@@ -11,7 +11,7 @@
 import type { ShaderLevel } from "../../core/graphics";
 import { keywordConstantsWgsl, type ShaderKeyword } from "../../scene/shaderKeywords";
 import { OUTPUT_NODE_TYPE, portRef, splitPortRef, type ShaderGraph } from "../../scene/shaderGraph";
-import { OUTPUT_INPUTS, nodePorts, type ValueType } from "./nodes";
+import { OUTPUT_INPUTS, nodePorts, outputPorts, type ValueType } from "./nodes";
 import { HELPERS_WGSL, type HelperName } from "./wgslHelpers";
 import { BUILTINS_WGSL, FACE_NORMAL_WGSL, SHARED_UNIFORM_EXPR, sampleWgsl, textureDeclarationsWgsl, usedVaryings, varyingDeclarationsWgsl, varyingsWgsl, wgslType } from "./wgsl";
 import { convertIn, hash, ident, walkShaderGraph, type CompiledUniform, type GraphLanguage, type WalkStage } from "./graphWalk";
@@ -67,6 +67,12 @@ export interface CompiledShaderGraph {
      * null for other targets.
      */
     skin?: { outputs: Record<SkinInput, string>; profile: { color: [number, number, number]; radius: number }; translucent: boolean } | null;
+    /**
+     * Eye graphs (ADR 0691 §4): every eye output's expression; `prelude`, the lines that compute them, which go before
+     * the eye's refraction (`body` then holds the rest, whose UV reads see the refracted UV); and the inline values the
+     * eye plugin starts from. Absent or null for other targets (eye graphs also fill `skin`, for the sclera).
+     */
+    eye?: { outputs: Record<EyeInput, string>; prelude: string; inline: { irisDepth: number; corneaIOR: number; limbalRing: number } } | null;
   };
   uniforms: CompiledUniform[];
   /** Everything wrong, as "Title (id): message". */
@@ -126,6 +132,11 @@ export type SkinInput = "scatteringColor" | "scatteringRadius" | "skinThickness"
 
 const SKIN_INPUTS: readonly SkinInput[] = ["scatteringColor", "scatteringRadius", "skinThickness", "translucency", "skinSpecular", "skinSecondaryRoughness", "lobeMix"];
 
+/** The eye target's output inputs (ADR 0691 §4). */
+export type EyeInput = "eyeIrisUv" | "irisDepth" | "corneaIOR" | "limbalRing";
+
+const EYE_INPUTS: readonly EyeInput[] = ["eyeIrisUv", "irisDepth", "corneaIOR", "limbalRing"];
+
 /** Surfaces are WGSL (ADR 0081): Babylon's dialect, inside its PBR material through a material plugin. */
 const WGSL_LANGUAGE: GraphLanguage = {
   id: "wgsl",
@@ -182,12 +193,15 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const fragment = walk.stage("fragment");
   const output = graph.nodes.find((n) => n.type === OUTPUT_NODE_TYPE) ?? { id: "output", type: OUTPUT_NODE_TYPE, position: [0, 0] as [number, number] };
   const sub = graph.subgraph;
-  const lit = (graph.target === "lit" || graph.target === "physical" || graph.target === "skin") && !sub;
+  const lit = (graph.target === "lit" || graph.target === "physical" || graph.target === "skin" || graph.target === "eye") && !sub;
   const spriteLit = graph.target === "sprite-lit" && !sub;
   const physicalTarget = graph.target === "physical" && !sub;
   const hairTarget = graph.target === "hair" && !sub;
-  const skinTarget = graph.target === "skin" && !sub;
-  const port = (id: string) => OUTPUT_INPUTS.find((p) => p.id === id)!;
+  const eyeTarget = graph.target === "eye" && !sub;
+  const skinTarget = (graph.target === "skin" || eyeTarget) && !sub;
+  // The target's own ports first: an eye graph's skin ports have the eye's defaults.
+  const targetPorts = sub ? [] : outputPorts(graph.target);
+  const port = (id: string) => (targetPorts.find((p) => p.id === id) ?? OUTPUT_INPUTS.find((p) => p.id === id))!;
   const connected = (id: string) => root.incoming.has(portRef(output.id, id));
 
   let offset: string | null = null, baseColor: string, alpha: string;
@@ -195,6 +209,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   let physical: Partial<Record<PhysicalInput, string>> | null = null;
   let hair: Record<HairInput, string> | null = null;
   let skin: NonNullable<CompiledShaderGraph["fragment"]["skin"]> | null = null;
+  let eye: NonNullable<CompiledShaderGraph["fragment"]["eye"]> | null = null;
   if (sub) {
     // A sub-graph draws its first output, unlit (its preview).
     const first = sub.outputs[0];
@@ -211,6 +226,16 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     alpha = "1.0";
   } else {
     offset = connected("vertexOffset") && !graph.target.startsWith("sprite-") ? vertex.surface(output, port("vertexOffset")) : null;
+    if (eyeTarget) {
+      // The eye outputs first: their lines are the prelude, before the refraction the rest of the graph reads.
+      const outputs = Object.fromEntries(EYE_INPUTS.map((id) => [id, fragment.surface(output, port(id))])) as Record<EyeInput, string>;
+      const prelude = fragment.lines.splice(0).join("\n");
+      const inline = (id: EyeInput, fallback: number) => {
+        const v = output.inputs?.[id] ?? port(id).default;
+        return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+      };
+      eye = { outputs, prelude, inline: { irisDepth: Math.max(0, inline("irisDepth", 2.5)), corneaIOR: Math.max(1, inline("corneaIOR", 1.376)), limbalRing: Math.max(0, inline("limbalRing", 0.1)) } };
+    }
     baseColor = fragment.surface(output, port("baseColor"));
     alpha = fragment.surface(output, port("alpha"));
     metalness = lit ? fragment.surface(output, port("metalness")) : null;
@@ -268,7 +293,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
 
   const helperText = (s: WalkStage) => [...(Object.keys(HELPERS_WGSL) as HelperName[]).filter((h) => s.helpers.has(h)).map((h) => HELPERS_WGSL[h]), ...s.functions.values()];
   // Uniforms are the plugin's (read as `uniforms.<name>`); textures are declared here: all in the fragment stage, and those a vertex node samples in the vertex stage too.
-  const usedV = usedVaryings([...fragment.lines, ...fragment.functions.values()].join("\n"), tangentFrame);
+  const usedV = usedVaryings([eye?.prelude ?? "", ...fragment.lines, ...fragment.functions.values()].join("\n"), tangentFrame);
   const textureLines = (names: string[]) => names.flatMap(textureDeclarationsWgsl);
   const keywordLines = keywords.length ? [keywordConstantsWgsl(keywords)] : [];
   const vertexDeclarations = ["// Myco shader graph", ...keywordLines, ...textureLines(uniforms.filter((u) => u.type === "sampler2D" && vertex.textures.has(u.name)).map((u) => u.name)), ...varyingDeclarationsWgsl(usedV), ...helperText(vertex)].join("\n");
@@ -286,7 +311,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const target = sub ? "unlit" : graph.target;
   const surface = sub ? "opaque" : graph.surface;
   const linearKey = uniforms.filter((u) => u.linear).map((u) => u.name).join(",");
-  const keyParts = [target, surface, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify([skin.outputs, skin.translucent]) : "", usesShaderLevel ? shaderLevel : ""];
+  const keyParts = [target, surface, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify([skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : ""];
   const key = hash(keyParts.join("\u0000"));
 
   return {
@@ -294,7 +319,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     surface,
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
-    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, hair, skin },
+    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, hair, skin, eye },
     uniforms,
     problems,
     nodeProblems,
@@ -351,6 +376,7 @@ export function shaderGraphListing(c: CompiledShaderGraph): string {
     ...Object.entries(c.fragment.physical ?? {}).map(([k, v]) => `// ${k} ${v} (physical)`),
     ...Object.entries(c.fragment.hair ?? {}).map(([k, v]) => `// ${k} ${v} (hair)`),
     ...Object.entries(c.fragment.skin?.outputs ?? {}).map(([k, v]) => `// ${k} ${v} (skin)`),
+    ...Object.entries(c.fragment.eye?.outputs ?? {}).map(([k, v]) => `// ${k} ${v} (eye)`),
   ];
   const indent = (s: string) => s.split("\n").filter(Boolean).map((l) => `  ${l}`).join("\n");
   return [
@@ -367,6 +393,7 @@ export function shaderGraphListing(c: CompiledShaderGraph): string {
     c.fragment.declarations,
     "",
     "// in the fragment main, before the surface is set up:",
+    ...(c.fragment.eye ? [indent(c.fragment.eye.prelude), "  // (the eye refracts here: UV reads below see the refracted UV)"] : []),
     indent(c.fragment.body),
     "// then the graph sets the surface:",
     indent(surface.join("\n")),

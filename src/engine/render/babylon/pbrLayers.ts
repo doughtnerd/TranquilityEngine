@@ -7,6 +7,7 @@ import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { MATERIAL_MAPS, type MaterialMapKey } from "../../scene/material";
+import { setEyeIrisTexture, setEyeScleraTexture } from "./eyeMaterial";
 import { setHairFlowMap } from "./hairMaterial";
 import { setSkinCurvatureMap, setSkinSpecularMap } from "./skinMaterial";
 
@@ -37,6 +38,12 @@ export function setMaterialMap(m: PBRMaterial, key: MaterialMapKey, tex: BaseTex
       break;
     case "curvatureMap":
       setSkinCurvatureMap(m, tex);
+      break;
+    case "irisTexture":
+      setEyeIrisTexture(m, tex); // ADR 0691 §4: the eye plugin's
+      break;
+    case "scleraTexture":
+      setEyeScleraTexture(m, tex);
       break;
     case "metalRoughMap":
       m.metallicTexture = tex;

@@ -27,7 +27,8 @@ export function MaterialInspector(props: { path: string }) {
   const graphs = project.files.filter((f) => editor.assets.kindOf(f) === "shadergraph");
   const physical = settings.shader === "physical";
   const skin = settings.shader === "skin";
-  const lit = settings.shader === "lit" || physical || skin;
+  const eye = settings.shader === "eye";
+  const lit = settings.shader === "lit" || physical || skin || eye;
   const hair = settings.shader === "hair";
   const graphPath = materialGraph(settings);
   const graphFile = materialShaderFile(settings);
@@ -102,6 +103,7 @@ export function MaterialInspector(props: { path: string }) {
             <option value="physical">Physical (clearcoat, sheen, glass…)</option>
             <option value="hair">Hair (strands)</option>
             <option value="skin">Skin (subsurface scattering)</option>
+            <option value="eye">Eye (refracting cornea)</option>
             <option value="unlit">Unlit</option>
             {graphs.map((f) => (
               <option key={f} value={`asset:${f}`}>
@@ -301,6 +303,22 @@ export function MaterialInspector(props: { path: string }) {
             {number("Secondary Roughness", settings.secondaryRoughness, (v, drag) => set({ secondaryRoughness: v }, drag), [0, 1])}
             {number("Lobe Mix", settings.lobeMix, (v, drag) => set({ lobeMix: v }, drag), [0, 1])}
             {layerMaps("Skin")}
+          </>
+        )}
+        {eye && (
+          <>
+            <h4 class="material-group">Eye</h4>
+            {layerMaps("Eye")}
+            {number("Iris Radius (UV)", settings.irisRadius, (v, drag) => set({ irisRadius: v }, drag), [0, 0.5])}
+            {number("Iris Depth (mm)", settings.irisDepth, (v) => set({ irisDepth: Math.max(0, v) }))}
+            {number("Pupil Scale", settings.pupilScale, (v) => set({ pupilScale: Math.min(100, Math.max(0.01, v)) }))}
+            {number("Cornea IOR", settings.corneaIOR, (v) => set({ corneaIOR: Math.min(2.333, Math.max(1, v)) }))}
+            {number("Cornea Roughness", settings.corneaRoughness, (v, drag) => set({ corneaRoughness: v }, drag), [0, 1])}
+            {number("Limbal Ring Width", settings.limbalRingWidth, (v, drag) => set({ limbalRingWidth: v }, drag), [0, 1])}
+            {color("Limbal Ring Color", settings.limbalRingColor, (c, drag) => set({ limbalRingColor: c }, drag), false)}
+            <h4 class="material-group">Sclera</h4>
+            {color("Scattering Color", settings.scatteringColor, (c, drag) => set({ scatteringColor: c }, drag), false)}
+            {number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
           </>
         )}
         <label class="import-row" title="Auto blends when the colour's alpha is below 1; Mask cuts out pixels whose alpha is below the cutoff">

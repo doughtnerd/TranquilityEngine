@@ -14,6 +14,7 @@ import type { MaterialPropertyValue } from "../components";
 import { hairPlugin, type HairParams, type MycoHairPlugin } from "./hairMaterial";
 import { linearColor3, setLinearColor3 } from "./linearColor";
 import { skinPlugin, type MycoSkinPlugin, type SkinParams } from "./skinMaterial";
+import { eyePlugin, type EyeParams, type MycoEyePlugin } from "./eyeMaterial";
 import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
 import { parallaxPlugin, setParallax } from "./parallax";
 import type { TextureTransform } from "./textureTransform";
@@ -81,6 +82,8 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   if (hair) applyHairOverrides(hair, hairPlugin(base) ?? hair, values);
   const skin = skinPlugin(m);
   if (skin) applySkinOverrides(skin, skinPlugin(base) ?? skin, values);
+  const eye = eyePlugin(m);
+  if (eye) applyEyeOverrides(eye, eyePlugin(base) ?? eye, values);
   applyParallaxOverrides(m, base, values);
 
   const color = overrideColor(values.color);
@@ -152,6 +155,24 @@ function applyParallaxOverrides(m: PBRMaterial, base: PBRMaterial, values: Recor
   }
   const asked = values.parallax;
   setParallax(m, (MATERIAL_PARALLAX_MODES as readonly unknown[]).includes(asked) ? (asked as MaterialParallax) : drawn, scale);
+}
+
+/** The eye shader's own numeric overrides (ADR 0691 §4); its sclera takes skin's. */
+const EYE_NUMBERS = ["irisRadius", "irisDepth", "pupilScale", "corneaIOR", "corneaRoughness", "limbalRingWidth"] as const;
+
+/** An eye copy's values: the base's, then `values`' eye overrides (`limbalRingColor` an sRGB colour, made linear). */
+function applyEyeOverrides(eye: MycoEyePlugin, base: MycoEyePlugin, values: Record<string, GraphValue>): void {
+  const next: EyeParams = { ...base.values, limbalRingColor: [...base.values.limbalRingColor] };
+  for (const key of EYE_NUMBERS) {
+    const v = values[key];
+    if (typeof v === "number") next[key] = v;
+  }
+  const ring = overrideColor(values.limbalRingColor);
+  if (ring) {
+    const linear = linearColor3(ring);
+    next.limbalRingColor = [linear.r, linear.g, linear.b];
+  }
+  eye.values = next;
 }
 
 /** A slot override's numbers (a vector, colour or list of numbers), or null for a number or string. */

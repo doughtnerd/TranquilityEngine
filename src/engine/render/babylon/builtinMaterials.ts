@@ -9,6 +9,7 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, parallaxMode, type BUILTIN_SHADERS, type MaterialMapKey, type MaterialSettings } from "../../scene/material";
+import { eyeParams, setEye } from "./eyeMaterial";
 import { setHair } from "./hairMaterial";
 import { setSkin, skinParams } from "./skinMaterial";
 import { linearColor3 } from "./linearColor";
@@ -76,6 +77,15 @@ function applySkin(m: PBRMaterial, settings: MaterialSettings): void {
   m.metallicF0Factor = settings.specularIntensity;
 }
 
+/**
+ * The eye shader (ADR 0691 §4): the skin plugin with the sclera's profile (so the eye joins the subsurface pass), the
+ * eye plugin (`eyeMaterial.ts`) with the iris and cornea, and the cornea as Babylon's clear coat.
+ */
+function applyEye(m: PBRMaterial, settings: MaterialSettings): void {
+  applySkin(m, settings);
+  setEye(m, eyeParams(settings));
+}
+
 /** Each built-in shader's draw: one entry per name in `BUILTIN_SHADERS`. */
 const BUILTIN_SHADER_DRAWS: Readonly<Record<BuiltinShader, BuiltinShaderDraw>> = {
   lit: { maps: ["lit"] },
@@ -83,6 +93,7 @@ const BUILTIN_SHADER_DRAWS: Readonly<Record<BuiltinShader, BuiltinShaderDraw>> =
   physical: { maps: ["lit", "physical"], apply: applyPhysical },
   hair: { maps: ["hair"], apply: applyHair },
   skin: { maps: ["lit", "skin"], extraMaps: ["thicknessMap"], apply: applySkin },
+  eye: { maps: ["lit", "eye"], apply: applyEye },
   "sprite-lit": { maps: [] },
   "sprite-unlit": { maps: [] },
 };
@@ -114,7 +125,8 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
     m.emissiveColor = linearColor3(settings.emission).scale(settings.emissionIntensity);
   }
   if (settings.shader !== "hair") setHair(m, null); // a material that was hair (a script's Material) stops being it
-  if (settings.shader !== "skin") setSkin(m, null); // likewise skin
+  if (settings.shader !== "skin" && settings.shader !== "eye") setSkin(m, null); // likewise skin (an eye's sclera is skin)
+  if (settings.shader !== "eye") setEye(m, null); // and the eye
   setParallax(m, parallaxMode(settings), settings.heightScale); // ADR 0691 §1: lit and physical with a height map
   shaderDraw(settings.shader).apply?.(m, settings);
 }
