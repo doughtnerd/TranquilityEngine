@@ -7,6 +7,7 @@
  * hashed as 32-bit floats (what the bake reads) with -0 as 0 and every NaN alike. Two 32-bit FNV-1a lanes with
  * different offsets give a 64-bit digest as 16 hex digits. Not cryptographic: it only has to notice edits. Pure.
  */
+import { FNV1A_OFFSET, fnv1aWord, hex32 } from "../../core/hash";
 import { DEFAULT_LIGHTMAP_SETTINGS, type LightmapSettings } from "./settings";
 
 /** One hashed thing: a key that orders it, numbers and strings that describe it. */
@@ -27,33 +28,22 @@ export interface BakeInputs {
   readonly settings: LightmapSettings;
 }
 
-/** An incremental hasher over strings and numbers. */
+/** An incremental hasher over strings and numbers: two FNV-1a lanes over 32-bit words (`core/hash.ts`, ADR 0475). */
 export class InputHasher {
-  private a = 0x811c9dc5;
-  private b = 0x050c5d1f;
+  private a = FNV1A_OFFSET;
+  private b = FNV1A_OFFSET ^ 0x5bd1e995;
   private readonly f32 = new Float32Array(1);
   private readonly u32 = new Uint32Array(this.f32.buffer);
 
-  private byte(v: number): void {
-    this.a = Math.imul(this.a ^ v, 0x01000193) >>> 0;
-    this.b = Math.imul(this.b ^ v, 0x01000193) >>> 0;
-    this.b = (this.b ^ (this.b >>> 15)) >>> 0;
-  }
-
   private word(v: number): void {
-    this.byte(v & 255);
-    this.byte((v >>> 8) & 255);
-    this.byte((v >>> 16) & 255);
-    this.byte((v >>> 24) & 255);
+    this.a = fnv1aWord(this.a, v);
+    const b = fnv1aWord(this.b, v ^ 0x9e3779b9);
+    this.b = b ^ (b >>> 15);
   }
 
   string(s: string): this {
     this.word(s.length);
-    for (let i = 0; i < s.length; i++) {
-      const c = s.charCodeAt(i);
-      this.byte(c & 255);
-      this.byte(c >>> 8);
-    }
+    for (let i = 0; i < s.length; i++) this.word(s.charCodeAt(i));
     return this;
   }
 
@@ -83,7 +73,7 @@ export class InputHasher {
 
   /** 16 hex digits. */
   digest(): string {
-    return this.a.toString(16).padStart(8, "0") + this.b.toString(16).padStart(8, "0");
+    return hex32(this.a) + hex32(this.b);
   }
 }
 

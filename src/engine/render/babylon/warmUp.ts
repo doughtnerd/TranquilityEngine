@@ -437,14 +437,14 @@ export class PipelineWarmer {
           const instance = mesh.createInstance(`${mesh.name}:instance`);
           instance.isPickable = false;
           instance.freezeWorldMatrix(this.matrix.clone());
-          if (fade) instance.instancedBuffers[LOD_FADE_ATTRIBUTE] = 0;
           if (lightmap) setLightmapST(instance, [1, 1, 0, 0]);
+          if (fade) instance.instancedBuffers[LOD_FADE_ATTRIBUTE] = 0;
           else if (w.castShadows) b.casters.push(instance);
         } else if (mode === "thin") {
           mesh.freezeWorldMatrix(Matrix.Identity());
           mesh.thinInstanceSetBuffer("matrix", this.matrix.toArray() as Float32Array, 16, true);
-          if (fade) markFadeSource(mesh, new Float32Array(1));
           if (lightmap) markLightmapSource(mesh, lightmap, new Float32Array([1, 1, 0, 0]));
+          if (fade) markFadeSource(mesh, new Float32Array(1));
           else if (w.castShadows) b.casters.push(mesh);
         } else {
           mesh.freezeWorldMatrix(this.matrix.clone());
