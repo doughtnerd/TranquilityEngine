@@ -40,7 +40,7 @@
     },
     {
       "key": "station.4.features",
-      "text": "A stand-in for the fisherman until his head is chosen: the marble bust, a skin bust (subsurface scattering, translucent ears, dual-lobe specular), eyes (cornea refraction, iris depth, limbal ring) and a tuft of hair cards (two shifted highlights, backlit glow, hashed alpha), lit by a fill area light with contact shadows."
+      "text": "A MakeHuman head and shoulders: skin (subsurface scattering, translucent ears, dual-lobe specular), eyes (cornea refraction, iris depth, limbal ring), and eyebrows, eyelashes and hair (two shifted highlights, backlit glow, hashed alpha), lit by a fill area light with contact shadows, the sun behind."
     },
     {
       "key": "station.5.name",

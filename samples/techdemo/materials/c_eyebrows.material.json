@@ -1,0 +1,15 @@
+{
+  "format": "myco.material@1",
+  "shader": "hair",
+  "color": "#ffffff",
+  "texture": "asset:textures/makehuman/eyebrows.webp",
+  "flowMap": "asset:textures/makehuman/eyebrows_flow.png",
+  "doubleSided": true,
+  "primaryShift": -0.1,
+  "secondaryShift": 0.12,
+  "primaryRoughness": 0.3,
+  "secondaryRoughness": 0.5,
+  "rimTint": "#ffc890",
+  "alphaCutoff": 0.35,
+  "transmission": 0.5
+}

@@ -283,6 +283,7 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 |---|---|---|
 | `cinematics/finale.timeline.json` | `tools/ui.mjs` | the finale timeline: pull-back at dusk, lantern groups, the credits cue |
 | `cinematics/flythrough.timeline.json` | `tools/ui.mjs` | the fly-through timeline: shots, cuts, DoF focus, caption cues, stingers |
+| `CREDITS.md` | `tools/ui.mjs` | the sample's credits (through tools/credits.mjs) |
 | `input/cinematic.input.json` | `tools/ui.mjs` | the Cinematic input context (ADR 0336): skip the tour, pause or play it |
 | `input/freeroam.input.json` | `tools/ui.mjs` | free roam's input context: pause, the stats overlay |
 | `input/tour.actions.json` | `tools/ui.mjs` | the tour's action set (pause, stats, skip, play/pause) |
@@ -310,7 +311,7 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `strings/ui.de.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) (de) |
 | `strings/ui.fr.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) (fr) |
 | `strings/ui.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) |
-| `ui/creditList.ts` | `tools/ui.mjs` | the credits screen's list |
+| `ui/creditList.ts` | `tools/ui.mjs` | the credits screen's list (through tools/credits.mjs) |
 <!-- ui:end -->
 
 <!-- lighthouse:begin -->
@@ -379,30 +380,21 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 <!-- office:end -->
 
 <!-- materials:begin -->
-### Materials and the character study (M9) (written by `tools/materials.mjs`)
+### Materials and the character study (M9, M9b) (written by `tools/materials.mjs`)
 
 | File | Made by | Notes |
 |---|---|---|
-| `materials/c_brass.material.json` | `tools/materials.mjs` | material |
 | `materials/c_eye.material.json` | `tools/materials.mjs` | material |
+| `materials/c_eyebrows.material.json` | `tools/materials.mjs` | material |
+| `materials/c_eyelashes.material.json` | `tools/materials.mjs` | material |
 | `materials/c_hair.material.json` | `tools/materials.mjs` | material |
 | `materials/c_plinth.material.json` | `tools/materials.mjs` | material: ambientCG maps (see Third-party art) |
 | `materials/c_skin.material.json` | `tools/materials.mjs` | material |
-| `materials/c_stand_wood.material.json` | `tools/materials.mjs` | material: ambientCG maps (see Third-party art) |
-| `materials/c_velvet.material.json` | `tools/materials.mjs` | material: ambientCG maps (see Third-party art) |
-| `models/closeup_eyeball.glb` | `tools/materials.mjs` | station 4: eyeball mesh (12 mm, cornea bulge, UV centre at the pupil), generated |
-| `models/closeup_eyeball.glb.meta.json` | `tools/materials.mjs` | import settings |
-| `models/closeup_hair_tuft.glb` | `tools/materials.mjs` | station 4: hair card tuft (30 cards in two layers), generated |
-| `models/closeup_hair_tuft.glb.meta.json` | `tools/materials.mjs` | import settings |
-| `prefabs/closeup/character_study.prefab.json` | `tools/materials.mjs` | station 4: the character material study (placeholder for the fisherman: marble bust, skin bust, eyes, hair tuft, fill area light) |
-| `textures/closeup/bust_normal.webp` | `tools/materials.mjs` | station 4: marble_bust_01's normal map, copied out of models/marble_bust_01.glb (Poly Haven, CC0; see Third-party art) |
-| `textures/closeup/hair_flow.png` | `tools/materials.mjs` | station 4: hair card flow map (strand direction, RG) |
-| `textures/closeup/hair_strands.png` | `tools/materials.mjs` | station 4: hair card strand strip (four variants, colour with alpha) |
-| `textures/closeup/iris.png` | `tools/materials.mjs` | station 4: procedural iris (stroma fibres, collarette, crypts, pupil) |
-| `textures/closeup/sclera.png` | `tools/materials.mjs` | station 4: procedural sclera (warmer toward the back, branching vessels) |
-| `textures/closeup/skin_curvature.png` | `tools/materials.mjs` | station 4: skin curvature map (red), baked from marble_bust_01's mesh |
+| `prefabs/closeup/character_study.prefab.json` | `tools/materials.mjs` | station 4: the character study (a MakeHuman head and shoulders on a plinth: skin, eyes, eyebrows, eyelashes, hair; a fill area light) |
+| `textures/closeup/skin_curvature.png` | `tools/materials.mjs` | station 4: skin curvature map (red), baked from models/makehuman_head.glb's mesh |
+| `textures/closeup/skin_normal.webp` | `tools/materials.mjs` | station 4: skin pore normal map, from 3D noise over models/makehuman_head.glb's surface |
 | `textures/closeup/skin_specular.png` | `tools/materials.mjs` | station 4: skin specular strength (red): oily patches and pores |
-| `textures/closeup/skin_thickness.png` | `tools/materials.mjs` | station 4: skin thickness map (green), ray-cast through marble_bust_01's mesh |
+| `textures/closeup/skin_thickness.png` | `tools/materials.mjs` | station 4: skin thickness map (green), ray-cast through models/makehuman_head.glb's mesh |
 <!-- materials:end -->
 <!-- lightmaps:begin -->
 ### Baked lighting (written by `tools/bake-lightmaps.mjs`, the engine's lightmap baker, ADR 0690)
@@ -532,4 +524,24 @@ screen (M7) must name it.
 | `textures/models/dutch_ship_medium_hull_mr.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
 | `textures/models/dutch_ship_medium_hull_height.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
 | `materials/ship_hull.material.json` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `models/makehuman_head.glb` | [MakeHuman base mesh hm08 and macro targets](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier), originally Manuel Bastioni | CC0 1.0 | station 4's bust: hm08 with the young male macro targets, cropped to head, neck and shoulder tops (8980 of the body's 26756 triangles, no decimation needed), UVs repacked into the skin atlas |
+| `models/makehuman_head.glb.meta.json` | [MakeHuman base mesh hm08 and macro targets](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier), originally Manuel Bastioni | CC0 1.0 | import settings |
+| `models/makehuman_eyes.glb` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | the eyes: the eye shader's eyeball mesh (pupil at UV 0.5, 0.5; iris edge 25.6° from it) fitted to the boxes of the high-poly eye proxy's cornea shells |
+| `models/makehuman_eyes.glb.meta.json` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | import settings |
+| `models/makehuman_eyebrows.glb` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | the eyebrow001 proxy fitted to the bust (192 triangles) |
+| `models/makehuman_eyebrows.glb.meta.json` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | import settings |
+| `models/makehuman_eyelashes.glb` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | the eyelashes02 proxy fitted to the bust (368 triangles) |
+| `models/makehuman_eyelashes.glb.meta.json` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | import settings |
+| `models/makehuman_hair.glb` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | the short02 hair cap proxy fitted to the bust (3344 triangles) |
+| `models/makehuman_hair.glb.meta.json` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | import settings |
+| `textures/makehuman/skin_color.jpg` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | young_caucasian_male skin: the bust's UV islands cut from the 2048² texture and repacked at full resolution into 1536² (JPG) |
+| `textures/makehuman/iris.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | brown eye: the iris disc cut from brown_eye.png (centred on the measured pupil, edge at the limbus) |
+| `textures/makehuman/sclera.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | brown eye: brown_eye.png's painted eyeball re-projected into the eyeball mesh's UVs (azimuthal about the pupil) |
+| `textures/makehuman/eyebrows.webp` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | eyebrow001: colour and alpha, 512² WebP |
+| `textures/makehuman/eyebrows_flow.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | eyebrow001: flow map (strand direction from the texture's structure tensor, RG) |
+| `textures/makehuman/eyelashes.webp` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | eyelashes02: colour and alpha, 512² WebP |
+| `textures/makehuman/eyelashes_flow.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | eyelashes02: flow map (strand direction from the texture's structure tensor, RG) |
+| `textures/makehuman/hair.webp` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | short02 hair: colour and alpha, 1024² WebP |
+| `textures/makehuman/hair_flow.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | short02 hair: flow map (strand direction from the texture's structure tensor, RG) |
+| `textures/makehuman/hair_normal.webp` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | short02 hair: normal map, 1024² WebP |
 <!-- prepare-assets:end -->

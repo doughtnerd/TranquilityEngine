@@ -24,17 +24,17 @@
       ]
     },
     {
-      "id": "skin-bust",
-      "name": "Skin Bust",
+      "id": "bust",
+      "name": "MakeHuman Bust",
       "parent": "study",
       "components": [
         {
           "type": "engine.Transform",
           "data": {
             "position": [
-              -0.45,
               0,
-              -0.85
+              0,
+              -0.2
             ],
             "rotation": [
               0,
@@ -47,201 +47,16 @@
       ]
     },
     {
-      "id": "skin-plinth",
+      "id": "plinth",
       "name": "Plinth",
-      "parent": "skin-bust",
+      "parent": "bust",
       "components": [
         {
           "type": "engine.Transform",
           "data": {
             "position": [
               0,
-              0.575,
-              0
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              0.42,
-              1.15,
-              0.42
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/c_plinth.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "skin-head",
-      "name": "Bust (skin shader)",
-      "parent": "skin-bust",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              1.15,
-              0
-            ],
-            "rotation": [
-              0,
-              -0.104528,
-              0,
-              0.994522
-            ],
-            "scale": [
-              1,
-              1,
-              1
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/marble_bust_01.glb",
-            "material": "asset:materials/c_skin.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "marble-bust",
-      "name": "Marble Bust",
-      "parent": "study",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0.45,
-              0,
-              -0.85
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "marble-plinth",
-      "name": "Plinth",
-      "parent": "marble-bust",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              0.575,
-              0
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              0.42,
-              1.15,
-              0.42
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/c_plinth.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "marble-head",
-      "name": "Marble Bust (placeholder)",
-      "parent": "marble-bust",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              1.15,
-              0
-            ],
-            "rotation": [
-              0,
-              0.104528,
-              0,
-              0.994522
-            ],
-            "scale": [
-              1,
-              1,
-              1
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/marble_bust_01.glb"
-          }
-        }
-      ]
-    },
-    {
-      "id": "eyes",
-      "name": "Eyes",
-      "parent": "study",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              -0.42,
-              0,
-              0.05
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "eyes-stand",
-      "name": "Stand",
-      "parent": "eyes",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              0.475,
+              0.665,
               0
             ],
             "rotation": [
@@ -252,8 +67,8 @@
             ],
             "scale": [
               0.36,
-              0.95,
-              0.3
+              1.33,
+              0.36
             ]
           }
         },
@@ -261,22 +76,45 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/c_stand_wood.material.json"
+            "material": "asset:materials/c_plinth.material.json"
           }
         }
       ]
     },
     {
-      "id": "eyes-cushion",
-      "name": "Cushion",
-      "parent": "eyes",
+      "id": "head",
+      "name": "Head",
+      "parent": "bust",
       "components": [
         {
           "type": "engine.Transform",
           "data": {
             "position": [
               0,
-              0.98,
+              1.33,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.121869,
+              0,
+              0.992546
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "head-skin",
+      "name": "Skin",
+      "parent": "head",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
               0
             ],
             "rotation": [
@@ -284,34 +122,29 @@
               0,
               0,
               1
-            ],
-            "scale": [
-              0.32,
-              0.06,
-              0.24
             ]
           }
         },
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/c_velvet.material.json"
+            "mesh": "asset:models/makehuman_head.glb",
+            "material": "asset:materials/c_skin.material.json"
           }
         }
       ]
     },
     {
-      "id": "eye-cup-left",
-      "name": "Cup (left)",
-      "parent": "eyes",
+      "id": "head-eyes",
+      "name": "Eyes",
+      "parent": "head",
       "components": [
         {
           "type": "engine.Transform",
           "data": {
             "position": [
-              -0.055,
-              1.025,
+              0,
+              0,
               0
             ],
             "rotation": [
@@ -319,69 +152,29 @@
               0,
               0,
               1
-            ],
-            "scale": [
-              0.034,
-              0.03,
-              0.034
             ]
           }
         },
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "builtin:cylinder",
-            "material": "asset:materials/c_brass.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "eye-left",
-      "name": "Eyeball (left)",
-      "parent": "eyes",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              -0.055,
-              1.08,
-              0
-            ],
-            "rotation": [
-              0,
-              0.006981,
-              0,
-              0.999976
-            ],
-            "scale": [
-              3,
-              3,
-              3
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/closeup_eyeball.glb",
+            "mesh": "asset:models/makehuman_eyes.glb",
             "material": "asset:materials/c_eye.material.json"
           }
         }
       ]
     },
     {
-      "id": "eye-cup-right",
-      "name": "Cup (right)",
-      "parent": "eyes",
+      "id": "head-eyebrows",
+      "name": "Eyebrows",
+      "parent": "head",
       "components": [
         {
           "type": "engine.Transform",
           "data": {
             "position": [
-              0.055,
-              1.025,
+              0,
+              0,
               0
             ],
             "rotation": [
@@ -389,92 +182,29 @@
               0,
               0,
               1
-            ],
-            "scale": [
-              0.034,
-              0.03,
-              0.034
             ]
           }
         },
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "builtin:cylinder",
-            "material": "asset:materials/c_brass.material.json"
+            "mesh": "asset:models/makehuman_eyebrows.glb",
+            "material": "asset:materials/c_eyebrows.material.json"
           }
         }
       ]
     },
     {
-      "id": "eye-right",
-      "name": "Eyeball (right)",
-      "parent": "eyes",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0.055,
-              1.08,
-              0
-            ],
-            "rotation": [
-              0,
-              -0.006981,
-              0,
-              0.999976
-            ],
-            "scale": [
-              3,
-              3,
-              3
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/closeup_eyeball.glb",
-            "material": "asset:materials/c_eye.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "hair",
-      "name": "Hair Tuft",
-      "parent": "study",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0.42,
-              0,
-              0.05
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "hair-stand",
-      "name": "Stand",
-      "parent": "hair",
+      "id": "head-eyelashes",
+      "name": "Eyelashes",
+      "parent": "head",
       "components": [
         {
           "type": "engine.Transform",
           "data": {
             "position": [
               0,
-              0.475,
+              0,
               0
             ],
             "rotation": [
@@ -482,34 +212,29 @@
               0,
               0,
               1
-            ],
-            "scale": [
-              0.3,
-              0.95,
-              0.3
             ]
           }
         },
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/c_stand_wood.material.json"
+            "mesh": "asset:models/makehuman_eyelashes.glb",
+            "material": "asset:materials/c_eyelashes.material.json"
           }
         }
       ]
     },
     {
-      "id": "hair-rod",
-      "name": "Rod",
-      "parent": "hair",
+      "id": "head-hair",
+      "name": "Hair",
+      "parent": "head",
       "components": [
         {
           "type": "engine.Transform",
           "data": {
             "position": [
               0,
-              1.15,
+              0,
               0
             ],
             "rotation": [
@@ -517,88 +242,13 @@
               0,
               0,
               1
-            ],
-            "scale": [
-              0.012,
-              0.2,
-              0.012
             ]
           }
         },
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "builtin:cylinder",
-            "material": "asset:materials/c_brass.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "hair-clamp",
-      "name": "Clamp",
-      "parent": "hair",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              1.35,
-              0
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              0.04,
-              0.025,
-              0.04
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cylinder",
-            "material": "asset:materials/c_brass.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "hair-tuft",
-      "name": "Hair Cards",
-      "parent": "hair",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              1.345,
-              0
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              1,
-              1,
-              1
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/closeup_hair_tuft.glb",
+            "mesh": "asset:models/makehuman_hair.glb",
             "material": "asset:materials/c_hair.material.json"
           }
         }
@@ -615,13 +265,13 @@
             "position": [
               -0.95,
               2.3,
-              1.6
+              1.4
             ],
             "rotation": [
-              0.044261,
-              0.955557,
-              -0.19634,
-              0.215412
+              0.051598,
+              0.945831,
+              -0.187966,
+              0.259635
             ]
           }
         },

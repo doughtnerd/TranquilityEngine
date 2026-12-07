@@ -1,8 +1,8 @@
 // The tech demo's M9 materials (docs/design/techdemo/plan.md §1.3, §2.2 rows 4 and 11, §3; ADR 0691): parallax occlusion
 // on the village's cobbles, bricks, plaster, roof tiles and decks (ambientCG displacement maps; the pier's and the Dutch
 // ship's own surfaces through their import sidecars), the tiers' parallax steps and subsurface quality, the curio
-// shop's parallax tiles, and station 4's character material study (the marble bust placeholder beside a skin bust,
-// eyes and a hair tuft) with its plaque. Headless, through the scene loader, the model importer and the parsers callers
+// shop's parallax tiles, and station 4's character study (the MakeHuman head, M9b: skin, eyes, eyebrows, eyelashes
+// and hair) with its plaque. Headless, through the scene loader, the model importer and the parsers callers
 // use: the scene loads with no warning.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -89,48 +89,58 @@ describe("tech demo materials (M9)", () => {
     expect(by).toEqual({ Low: [0, "off"], Medium: [8, "low"], High: [16, "medium"], Ultra: [32, "high"], Cinematic: [64, "high"] });
   });
 
-  it("gives station 4 the marble bust placeholder, a skin bust, eyes and a hair tuft, a fill area light with contact shadows, and a plaque", async () => {
+  it("gives station 4 the MakeHuman head (skin, eyes, eyebrows, eyelashes, hair), a fill area light with contact shadows, and a plaque", async () => {
     const prefab = "prefabs/closeup/character_study.prefab.json";
     const renderers = componentsOf(prefab, "engine.MeshRenderer");
-    const busts = renderers.filter((r) => r.mesh === "asset:models/marble_bust_01.glb");
-    expect(busts.map((r) => r.material ?? "")).toEqual(expect.arrayContaining(["", "asset:materials/c_skin.material.json"]));
+    const drawnWith = Object.fromEntries(renderers.filter((r) => typeof r.mesh === "string" && (r.mesh as string).startsWith("asset:models/")).map((r) => [r.mesh, r.material]));
+    expect(drawnWith).toEqual({
+      "asset:models/makehuman_head.glb": "asset:materials/c_skin.material.json",
+      "asset:models/makehuman_eyes.glb": "asset:materials/c_eye.material.json",
+      "asset:models/makehuman_eyebrows.glb": "asset:materials/c_eyebrows.material.json",
+      "asset:models/makehuman_eyelashes.glb": "asset:materials/c_eyelashes.material.json",
+      "asset:models/makehuman_hair.glb": "asset:materials/c_hair.material.json",
+    });
+    expect(renderers.some((r) => r.mesh === "asset:models/marble_bust_01.glb"), "the placeholder bust is gone").toBe(false);
 
     const skin = material("materials/c_skin.material.json");
     expect(skin.shader).toBe("skin");
+    expect(skin.texture).toBe("asset:textures/makehuman/skin_color.jpg");
     expect(skin.translucency).toBeGreaterThan(0);
     expect(skin.scatteringRadius).toBeGreaterThan(0);
-    for (const key of ["curvatureMap", "specularMap", "thicknessMap", "normalMap"] as const) expect(skin[key], key).toMatch(/^asset:textures\/closeup\//);
+    for (const key of ["curvatureMap", "specularMap", "thicknessMap", "normalMap"] as const) expect(skin[key], key).toMatch(/^asset:textures\/closeup\/skin_/);
 
     const eye = material("materials/c_eye.material.json");
     expect(eye.shader).toBe("eye");
-    expect(eye.irisTexture).toBe("asset:textures/closeup/iris.png");
-    expect(eye.scleraTexture).toBe("asset:textures/closeup/sclera.png");
+    expect(eye.irisTexture).toBe("asset:textures/makehuman/iris.png");
+    expect(eye.scleraTexture).toBe("asset:textures/makehuman/sclera.png");
     expect(eye.irisDepth).toBeGreaterThan(0);
     expect(eye.limbalRingWidth).toBeGreaterThan(0);
-    expect(renderers.filter((r) => r.material === "asset:materials/c_eye.material.json").length).toBe(2);
 
-    const hair = material("materials/c_hair.material.json");
-    expect(hair.shader).toBe("hair");
-    expect(hair.flowMap).toBe("asset:textures/closeup/hair_flow.png");
-    expect(hair.texture).toBe("asset:textures/closeup/hair_strands.png");
-    expect(hair.doubleSided).toBe(true);
-    expect(renderers.some((r) => r.material === "asset:materials/c_hair.material.json" && r.mesh === "asset:models/closeup_hair_tuft.glb")).toBe(true);
+    for (const name of ["c_hair", "c_eyebrows", "c_eyelashes"]) {
+      const strands = material(`materials/${name}.material.json`);
+      expect(strands.shader, name).toBe("hair");
+      expect(strands.texture, name).toMatch(/^asset:textures\/makehuman\/\w+\.webp$/);
+      expect(strands.flowMap, name).toMatch(/^asset:textures\/makehuman\/\w+_flow\.png$/);
+      expect(strands.alphaCutoff, name).toBeGreaterThan(0);
+      expect(strands.doubleSided, name).toBe(true);
+    }
 
     const lights = componentsOf(prefab, "engine.Light");
     expect(lights.some((l) => l.type === "area" && l.contactShadows === true)).toBe(true);
 
-    // The eyeball's pupil (UV 0.5, 0.5) is its front: the vertex there is the most forward (+Z) after import.
-    const eyePath = "models/closeup_eyeball.glb";
+    // Each eyeball's pupil (UV 0.5, 0.5) is its front: the vertex there is that eye's most forward (+Z) after import.
+    const eyePath = "models/makehuman_eyes.glb";
     Assets.clearSources();
     Assets.addSource(Assets.fromObject({ [eyePath]: dataUrl(new Uint8Array(readFileSync(join(SAMPLE, eyePath)))), [`${eyePath}.meta.json`]: json(`${eyePath}.meta.json`) }));
     const [eyeMesh] = await loadMeshes(`asset:${eyePath}`);
     const { positions, uvs } = eyeMesh!.data;
-    let pupil = -1, front = -1, maxZ = -Infinity;
+    const pupils: number[] = [], front = [-1, -1], maxZ = [-Infinity, -Infinity];
     for (let i = 0; i < positions.length / 3; i++) {
-      if (Math.hypot(uvs![i * 2]! - 0.5, uvs![i * 2 + 1]! - 0.5) < 1e-4) pupil = i;
-      if (positions[i * 3 + 2]! > maxZ) (maxZ = positions[i * 3 + 2]!), (front = i);
+      const side = positions[i * 3]! < 0 ? 0 : 1;
+      if (Math.hypot(uvs![i * 2]! - 0.5, uvs![i * 2 + 1]! - 0.5) < 1e-4) pupils[side] = i;
+      if (positions[i * 3 + 2]! > maxZ[side]!) (maxZ[side] = positions[i * 3 + 2]!), (front[side] = i);
     }
-    expect(pupil).toBe(front);
+    expect(pupils).toEqual(front);
 
     // In the scene: the study at the pier's end, its viewpoint, and its plaque's Station (with captions in en, fr, de).
     const scene = json("scenes/main.scene.json").nodes as (Node & { overrides?: { component?: string; field?: string; value?: unknown }[] })[];
@@ -150,7 +160,7 @@ describe("tech demo materials (M9)", () => {
     }
   });
 
-  it("loads the scene headless with no warning, the study's skin, eye and hair materials drawn", async () => {
+  it("loads the scene headless with no warning, the study's skin, eye and strand materials drawn", async () => {
     const warn = vi.spyOn(console, "warn");
     const error = vi.spyOn(console, "error");
     const project = await readProject(SAMPLE);
@@ -162,7 +172,7 @@ describe("tech demo materials (M9)", () => {
     await SceneManager.load("scenes/main.scene.json");
     for (let i = 0; i < 10; i++) engine.step(1 / 60);
     const drawn = new Set(GameObject.findObjectsOfType(MeshRenderer).map((r) => bare(r.material)));
-    for (const m of ["c_skin", "c_eye", "c_hair", "gallery_pom"]) expect(drawn.has(`materials/${m}.material.json`), m).toBe(true);
+    for (const m of ["c_skin", "c_eye", "c_hair", "c_eyebrows", "c_eyelashes", "gallery_pom"]) expect(drawn.has(`materials/${m}.material.json`), m).toBe(true);
     const headlessLodNote = /asks for LOD levels, which only the editor generates and game builds bake/;
     expect(warn.mock.calls.map((c) => c.join(" ")).filter((m) => !headlessLodNote.test(m))).toEqual([]);
     expect(error.mock.calls.map((c) => c.join(" "))).toEqual([]);

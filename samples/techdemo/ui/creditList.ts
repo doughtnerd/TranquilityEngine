@@ -1,5 +1,5 @@
-// The credits screen's list (ui/Credits.svelte): every third-party source of LICENSES.md, written by tools/ui.mjs
-// from its third-party table. Don't edit by hand: run the tool again after prepare-assets.mjs.
+// The credits screen's list (ui/Credits.svelte): every third-party source of LICENSES.md, written by tools/credits.mjs
+// from its third-party table (as CREDITS.md is). Don't edit by hand: run the tool again after prepare-assets.mjs.
 
 /** A third-party source: what it is, who made it, its licence and where it's from; `attribution` when the licence asks for it. */
 export interface Credit {
@@ -49,4 +49,6 @@ export const CREDITS: readonly Credit[] = [
   { title: "Fabric085 (ambientCG)", author: "ambientCG (Lennart Demes)", licence: "CC0 1.0", source: "https://ambientcg.com/view?id=Fabric085", attribution: false },
   { title: "Metal049A (ambientCG)", author: "ambientCG (Lennart Demes)", licence: "CC0 1.0", source: "https://ambientcg.com/view?id=Metal049A", attribution: false },
   { title: "Leaking012A (ambientCG)", author: "ambientCG (Lennart Demes)", licence: "CC0 1.0", source: "https://ambientcg.com/view?id=Leaking012A", attribution: false },
+  { title: "MakeHuman base mesh hm08 and macro targets (MakeHuman)", author: "MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier), originally Manuel Bastioni", licence: "CC0 1.0", source: "https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data", attribution: false },
+  { title: "MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin) (MakeHuman)", author: "MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier)", licence: "CC0 1.0", source: "http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html", attribution: false },
 ];
