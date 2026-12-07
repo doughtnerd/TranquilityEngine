@@ -7,6 +7,7 @@ import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { MATERIAL_MAPS, type MaterialMapKey } from "../../scene/material";
+import { setHairFlowMap } from "./hairMaterial";
 
 /** The colour (sRGB) texture slots; the others are data. */
 const SRGB_MAPS: ReadonlySet<string> = new Set(MATERIAL_MAPS.filter((m) => m.srgb).map((m) => m.key));
@@ -26,6 +27,9 @@ export function setMaterialMap(m: PBRMaterial, key: MaterialMapKey, tex: BaseTex
   switch (key) {
     case "emissionMap":
       m.emissiveTexture = tex;
+      break;
+    case "flowMap":
+      setHairFlowMap(m, tex); // ADR 0691: the hair plugin's
       break;
     case "metalRoughMap":
       m.metallicTexture = tex;

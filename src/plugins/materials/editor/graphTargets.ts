@@ -6,6 +6,7 @@ import type { ShaderGraphTarget } from "../../../engine/scene/shaderGraph";
 export const GRAPH_TARGET_LABELS: Readonly<Record<ShaderGraphTarget, string>> = {
   lit: "Lit",
   physical: "Physical",
+  hair: "Hair",
   unlit: "Unlit",
   "sprite-lit": "Sprite Lit",
   "sprite-unlit": "Sprite Unlit",

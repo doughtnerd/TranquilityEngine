@@ -27,6 +27,18 @@ const noSpace = (s: string): string => s.replace(/\s+/g, "");
 const points = Object.keys(PBR_POINTS) as PbrPoint[];
 const PER_LIGHT: PbrPoint[] = ["lightShadow"];
 const READS: PbrPoint[] = ["clearcoatParams", "sheenColor", "sheenRoughness", "subSurfaceIntensity", "thicknessParam", "refractionInfos", "iridescenceParams", "anisotropy"];
+/** ADR 0691: points in both loops (two entries each). */
+const LIGHTING: PbrPoint[] = ["directDiffuse", "directSpecular"];
+/** Points matching more than once in both languages. */
+const MULTI: PbrPoint[] = ["alphaTestCutoff"];
+
+/** `text` with `entries` applied as Babylon applies "!" keys: each match replaced, `$n` standing for its captures. */
+function patch(text: string, entries: { [key: string]: string }): string {
+  let out = text;
+  for (const [key, replacement] of Object.entries(entries)) out = out.replace(new RegExp(key.slice(1), "g"), replacement);
+  return out;
+}
+const count = (text: string, re: RegExp): number => [...text.matchAll(re)].length;
 
 /** The one entry a point makes, as Babylon takes it: a regular expression key and its replacement. */
 function entry(language: PbrLanguage, point: PbrPoint, code = "CODE"): [RegExp, string] {
@@ -46,6 +58,53 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
       });
 
       for (const point of points) {
+        if (LIGHTING.includes(point)) {
+          it(`${point} goes in once per light of the unrolled loop (guarded to lights Babylon computes there) and once per clustered loop, and leaves Babylon's statements as they were`, () => {
+            const entries = pbrInjections(language, "fragment", { [point]: "CODE;" });
+            const keys = Object.keys(entries);
+            expect(keys).toHaveLength(2);
+            const [unrolled, clustered] = keys.map((k) => new RegExp(k.slice(1), "g"));
+            const lights = count(source.fragment, /aggShadow\s*\+=\s*shadow\s*;/g);
+            expect(lights).toBeGreaterThan(1);
+            const unrolledMatches = [...source.fragment.matchAll(unrolled)];
+            expect(unrolledMatches).toHaveLength(lights);
+            const clusteredMatches = count(source.fragment, clustered);
+            // WGSL has one clustered function per light index, GLSL one shared.
+            expect(clusteredMatches).toBe(language === "wgsl" ? lights : 1);
+            const patched = patch(source.fragment, entries);
+            expect(count(patched, /CODE;/g)).toBe(lights + clusteredMatches);
+            for (let i = 0; i < lights; i++) expect(patched).toContain(`#if !defined(CLUSTLIGHT${i}) && !defined(AREALIGHT${i})`);
+            expect(patched).toContain(`diffuse${lights - 1}.rgb`);
+            expect(patched).toContain("light.vLightDiffuse.rgb");
+            // Babylon's own statements are all still there, once each.
+            for (const re of [/diffuseBase\s*\+=\s*info\.diffuse\s*\*\s*shadowDebug\d+\s*;/g, /specularBase\s*\+=\s*info\.specular\s*\*\s*shadow\s*;/g, /result\.diffuse\s*\+=\s*info\.diffuse\s*;/g, /result\.specular\s*\+=\s*info\.specular\s*;/g, /#ifdef\s+SHADOWCSMDEBUG\d+/g]) {
+              expect(count(patched, re)).toBe(count(source.fragment, re));
+            }
+            // The specular code sits just before the specular is added, the diffuse code before the diffuse.
+            const at = patched.indexOf("CODE;", patched.indexOf("#if !defined(CLUSTLIGHT0)"));
+            const next = point === "directDiffuse" ? /^CODE;\s*\}\s*#endif\s*#ifdef\s+SHADOWCSMDEBUG0\s+diffuseBase/ : /^CODE;\s*\}\s*#endif\s*specularBase\s*\+=\s*info\.specular\s*\*\s*shadow\s*;/;
+            expect(next.test(patched.slice(at))).toBe(true);
+            const inCluster = point === "directDiffuse" ? /CODE;\s*\}\s*result\.diffuse\s*\+=\s*info\.diffuse\s*;/g : /CODE;\s*\}\s*result\.specular\s*\+=\s*info\.specular\s*;/g;
+            expect(count(patched, inCluster)).toBe(clusteredMatches);
+          });
+          it(`${point} refuses "$" and "{X}" in its code`, () => {
+            expect(() => pbrInjections(language, "fragment", { [point]: "a$1" })).toThrow(/"\$"/);
+            expect(() => pbrInjections(language, "fragment", { [point]: "light{X}" })).toThrow(/\{X\}/);
+          });
+          continue;
+        }
+        if (MULTI.includes(point)) {
+          it(`${point} matches every comparison it replaces, in both languages`, () => {
+            const [regex, replacement] = entry(language, point, "CUT");
+            const matches = [...source.fragment.matchAll(regex)];
+            expect(matches.length).toBe(2);
+            expect(replacement).toContain("(CUT)");
+            const patched = patch(source.fragment, pbrInjections(language, "fragment", { [point]: "CUT" }));
+            expect(count(patched, /alpha\s*<\s*\(CUT\)/g)).toBe(2);
+            expect(count(patched, /ALPHATESTVALUE/g)).toBe(count(source.fragment, /ALPHATESTVALUE/g) - 2);
+          });
+          continue;
+        }
         if (PER_LIGHT.includes(point)) {
           it(`${point} matches once per light of the unrolled loop, capturing that light's index, and re-declares what it replaced`, () => {
             const [regex, replacement] = entry(language, point, "CODE({X})");
@@ -98,6 +157,8 @@ describe("pbrInjections", () => {
     expect(Object.values(pbrInjections("wgsl", "fragment", { probeReflection: "CODE" }))[0]).toBe("#define CUSTOM_REFLECTION\n#endif\n#endif\nCODE");
     expect(Object.values(pbrInjections("wgsl", "fragment", { irradiance: "CODE" }))[0]).toBe("var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;\nCODE");
     expect(Object.values(pbrInjections("glsl", "fragment", { irradiance: "CODE" }))[0]).toBe("vec3 finalIrradiance = reflectionOut.environmentIrradiance;\nCODE");
+    expect(Object.values(pbrInjections("wgsl", "fragment", { finalDiffuse: "CODE" }))[0]).toBe("finalAmbient*=aoOut.ambientOcclusionColor;finalDiffuse*=ambientOcclusionForDirectDiffuse;\nCODE");
+    expect(Object.values(pbrInjections("glsl", "fragment", { alphaTestCutoff: "cut" }))[0]).toBe("$1(cut)");
     expect(Object.values(pbrInjections("wgsl", "fragment", { reflectivity: "vec4f(1.0)" }))[0]).toBe("reflectivityBlock(vec4f(1.0)");
     expect(Object.values(pbrInjections("glsl", "fragment", { clearcoatNormal: "n" }))[0]).toBe("clearcoatOut = clearcoatBlock(vPositionW, n");
     expect(Object.values(pbrInjections("wgsl", "fragment", { reflectanceFactors: "vec4f(1.0)" }))[0]).toBe("var metallicReflectanceFactors: vec4f = vec4f(1.0);");

@@ -9,6 +9,7 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, type BUILTIN_SHADERS, type MaterialSettings } from "../../scene/material";
+import { setHair } from "./hairMaterial";
 import { linearColor3 } from "./linearColor";
 import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
 
@@ -45,11 +46,29 @@ function applyPhysical(m: PBRMaterial, settings: MaterialSettings): void {
   });
 }
 
+/**
+ * The hair shader (ADR 0691 §3): the hair plugin (`hairMaterial.ts`) with the material's lobes; always alpha tested
+ * (hashed with TAA) at `alphaCutoff`, whatever `alphaMode` says.
+ */
+function applyHair(m: PBRMaterial, settings: MaterialSettings): void {
+  const rim = linearColor3(settings.rimTint);
+  setHair(m, {
+    primaryShift: settings.primaryShift,
+    secondaryShift: settings.secondaryShift,
+    primaryRoughness: settings.primaryRoughness,
+    secondaryRoughness: settings.secondaryRoughness,
+    transmission: settings.transmission,
+    alphaCutoff: settings.alphaCutoff,
+    rimTint: [rim.r, rim.g, rim.b],
+  });
+}
+
 /** Each built-in shader's draw: one entry per name in `BUILTIN_SHADERS`. */
 const BUILTIN_SHADER_DRAWS: Readonly<Record<BuiltinShader, BuiltinShaderDraw>> = {
   lit: { maps: ["lit"] },
   unlit: { maps: [] },
   physical: { maps: ["lit", "physical"], apply: applyPhysical },
+  hair: { maps: ["hair"], apply: applyHair },
   "sprite-lit": { maps: [] },
   "sprite-unlit": { maps: [] },
 };
@@ -80,6 +99,7 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
     m.roughness = settings.roughness;
     m.emissiveColor = linearColor3(settings.emission).scale(settings.emissionIntensity);
   }
+  if (settings.shader !== "hair") setHair(m, null); // a material that was hair (a script's Material) stops being it
   shaderDraw(settings.shader).apply?.(m, settings);
 }
 

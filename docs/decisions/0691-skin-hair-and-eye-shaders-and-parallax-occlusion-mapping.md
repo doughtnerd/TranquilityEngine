@@ -92,6 +92,34 @@ What HDRP and Unreal have and we don't:
 - **Shadows:** the alpha-clipped cards cast into the shadow maps. Contact shadows (0688) add the self-shadowing that
   deep opacity maps would give.
 - **Shader graphs:** `hair` target with outputs Tangent, Shift, Roughness ×2, Transmission.
+- **As built (2026-12-07):**
+  - **Points are regular expressions, not Babylon's `CUSTOMUSERLIGHTING`.** That hook exists only in the unrolled
+    include, sees no `preInfo`, replaces the whole accumulation and is one material-wide define, so it can't reach the
+    clustered loop. `directDiffuse` / `directSpecular` (kind `lighting`) each make two entries: one on the unrolled
+    statement (`diffuseBase += info.diffuse * shadow` behind `SHADOWCSMDEBUG{X}`, `specularBase += info.specular *
+    shadow`), whose code is guarded `#if !defined(CLUSTLIGHT{X}) && !defined(AREALIGHT{X})`, and one on the clustered
+    loop's `result.diffuse += info.diffuse` / `result.specular += info.specular` (one function per light in WGSL, one
+    shared function in GLSL). The code runs just before Babylon's sum, inside a block that names `N`, `V`,
+    `lightColor` and `shadow` (1 in the clustered loop, which has none), may assign `info.diffuse` / `info.specular`,
+    and must not contain `$` or `{X}`. Also new: `finalDiffuse` (after the AO multiply) and `alphaTestCutoff` (kind
+    `replace`: the `ALPHATESTVALUE` in every `alpha < ALPHATESTVALUE`).
+  - **The plugin lives only on hair materials** (`setHair`); Babylon can't remove a plugin, so leaving hair sets its
+    own flag off and the `MYCO_HAIR` define goes with it. Its class is registered so material clones carry it.
+  - **Strand tangent:** hair turns on Babylon's anisotropy at intensity 0 to get its `TBN` (and UV1 on meshes without
+    tangents); the tangent is `TBN[0]`, or the flow map's RG through `TBN`, kept across the shaded normal.
+  - **IBL:** at `finalDiffuse`, under `REFLECTION`, two reads through Babylon's `createReflectionCoords` /
+    `sampleReflectionTexture` along each lobe's tilted normal at its roughness replace `finalRadianceScaled`. Probe
+    blending (0690) isn't applied to those reads yet.
+  - **Coverage:** hashed alpha uses world position plus a per-frame salt (`frameId % 256`), selected by `MYCO_HAIR_HASHED`
+    when the tier's antialiasing is TAA (the warm-up already keys on it). No depth prepass yet; shadow and geometry
+    passes use the plain cutoff.
+  - **`transmission`** is shared with `physical`; hair's default 0.5 comes from `defaultMaterialSettings("hair")`, and
+    `withShader` (the Inspector's shader switch) moves fields still at the old shader's default to the new one's.
+    `flowMap` is a `MATERIAL_MAPS` entry (group Hair). `rimTint` tints TT.
+  - **Graphs:** the hair output ports are `hairTangent` (tangent space, default +X), `hairShift` (added to both lobes'
+    shifts), `primaryRoughness`, `secondaryRoughness`, `hairTransmission`; hair graphs also take colour, alpha,
+    emission and the normal. A hair graph material is a hair material whose graph plugin overrides the hair values
+    just before the lights; its alpha clip runs after the graph's alpha against the hair threshold.
 
 **4. Eyes: an `eye` shader and graph target.**
 - **Fields:** `irisTexture`, `scleraTexture`, `irisRadius` (0.15 of the UV), `irisDepth` (mm, 2.5), `pupilScale` (1),

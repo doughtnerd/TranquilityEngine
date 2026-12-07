@@ -33,6 +33,8 @@ export interface PortDef {
   litOnly?: boolean;
   /** Output node: only for physical graphs (ADR 0052); compiled in only when connected or away from its default. */
   physicalOnly?: boolean;
+  /** Output node: only for hair graphs (ADR 0691 §3). */
+  hairOnly?: boolean;
   /** Output node: only for Sprite Lit graphs (ADR 0415). */
   spriteLitOnly?: boolean;
   /** Output node: only for fog graphs (ADR 0676), which take these and Emission. */
@@ -191,6 +193,13 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
   vec("vec2", "anisotropyDirection", "Anisotropy Direction", [1, 0], { physicalOnly: true }),
   { ...float("specularIntensity", "Specular Intensity", 1), physicalOnly: true },
   vec("vec3", "specularColor", "Specular Color", [1, 1, 1], { color: true, physicalOnly: true }),
+  // ADR 0691 §3: a hair graph's strand direction (tangent space, the mesh's tangent by default), a shift added to both
+  // highlights' own, each highlight's roughness and the light through the strand. The defaults are the hair shader's.
+  vec("vec3", "hairTangent", "Tangent (Tangent)", [1, 0, 0], { hairOnly: true }),
+  { ...float("hairShift", "Shift", 0), hairOnly: true },
+  { ...float("primaryRoughness", "Primary Roughness", 0.3), hairOnly: true },
+  { ...float("secondaryRoughness", "Secondary Roughness", 0.5), hairOnly: true },
+  { ...float("hairTransmission", "Transmission", 0.5), hairOnly: true },
   { ...float("alphaClip", "Alpha Clip", 0), optional: true },
 ];
 
@@ -198,7 +207,8 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
 const SPRITE_TARGETS: readonly ShaderGraphTarget[] = ["sprite-lit", "sprite-unlit", "sprite-custom-lit"];
 
 /**
- * The output node's ports for a target: lit and physical take the lit ports (physical its own too); unlit only colour
+ * The output node's ports for a target: lit and physical take the lit ports (physical its own too); hair (ADR 0691)
+ * its own with emission and the normal; unlit only colour
  * and alpha; the sprite targets (ADR 0415) colour and alpha, Sprite Lit also a tangent-space normal and a mask; fog
  * (ADR 0676) Density, Albedo and Emission alone.
  */
@@ -208,8 +218,10 @@ export function outputPorts(target: ShaderGraphTarget): PortDef[] {
   return OUTPUT_INPUTS.filter((p) => {
     if (p.fogOnly) return false;
     if (p.physicalOnly) return target === "physical";
+    if (p.hairOnly) return target === "hair";
     if (p.spriteLitOnly) return target === "sprite-lit";
-    if (p.id === "normal") return target === "lit" || target === "physical" || target === "sprite-lit";
+    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "sprite-lit";
+    if (p.id === "emission" && target === "hair") return true; // hair takes emission and the normal, not metalness or roughness
     if (p.litOnly) return target === "lit" || target === "physical";
     if (p.vertex && sprite) return false; // 2D draws have no vertex stage of their own to offset
     return true;
