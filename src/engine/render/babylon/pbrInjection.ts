@@ -261,9 +261,17 @@ const LIGHTING_BLOCKS: Record<PbrLanguage, { unrolled: (code: string) => string;
  * The entries for Babylon's `getCustomCode` that put `points`' code in the PBR `shader` of `language`:
  * spread them beside Babylon's own `CUSTOM_*` points. A point in the other shader, or one the language
  * has no spelling of, throws: that is a bug in the caller, and a silent miss would draw plain PBR.
+ *
+ * `layer` (ADR 0691 §4) is for a second plugin on one material at the same "lighting" point. Babylon joins the code of
+ * every plugin that gives the same key and replaces each match with it once, so two plugins' replacements, each
+ * restating Babylon's statement, would add the light twice. A plugin at layer n > 0 gets keys of its own (the same
+ * pattern behind n empty groups); Babylon applies them after the layer below, whose restated statement they match
+ * again, so its code runs after the other plugin's, before the same sum. Only "lighting" points take a layer.
  */
-export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: { [P in PbrPoint]?: PbrCode }): { [key: string]: string } {
+export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: { [P in PbrPoint]?: PbrCode }, options: { layer?: number } = {}): { [key: string]: string } {
   const entries: { [key: string]: string } = {};
+  const layer = options.layer ?? 0;
+  const layered = (key: string): string => (layer > 0 ? `!${"(?:)".repeat(layer)}${key.slice(1)}` : key);
   for (const name of Object.keys(points) as PbrPoint[]) {
     const code = points[name];
     if (code === undefined) continue;
@@ -276,13 +284,14 @@ export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: {
       continue;
     }
     if (typeof code !== "string" && def.kind !== "statement") throw new Error(`PBR point "${name}" takes plain code`);
+    if (layer > 0 && def.kind !== "lighting") throw new Error(`PBR point "${name}" takes no layer: only "lighting" points do`);
     if (def.kind === "lighting") {
       const plain = code as string;
       if (plain.includes("$") || plain.includes("{X}")) throw new Error(`PBR point "${name}" takes no "$" or "{X}" in its code`); // Babylon reads "$n" as a capture
       const blocks = LIGHTING_BLOCKS[language];
       const { unrolled, clustered } = def;
-      entries[unrolled.match] = `${unrolled.before}${blocks.unrolled(plain).replace(/\{X\}/g, `$${unrolled.index}`)}\n${unrolled.after}`;
-      entries[clustered.match] = `${clustered.before}${blocks.clustered(plain)}\n${clustered.after}`;
+      entries[layered(unrolled.match)] = `${unrolled.before}${blocks.unrolled(plain).replace(/\{X\}/g, `$${unrolled.index}`)}\n${unrolled.after}`;
+      entries[layered(clustered.match)] = `${clustered.before}${blocks.clustered(plain)}\n${clustered.after}`;
       continue;
     }
     if (def.kind === "replace") {

@@ -5,7 +5,7 @@
  * ```jsonc
  * {
  *   "format": "myco.material@1",
- *   "shader": "lit",                    // "lit" (default) | "unlit" | "physical" (ADR 0052) | "hair" | "skin" (ADR 0691) | "sprite-lit" | "sprite-unlit" (ADR 0399) | a shader graph's path (ADR 0047)
+ *   "shader": "lit",                    // "lit" (default) | "unlit" | "physical" (ADR 0052) | "hair" | "skin" | "eye" (ADR 0691) | "sprite-lit" | "sprite-unlit" (ADR 0399) | a shader graph's path (ADR 0047)
  *   "color": "#ffffffff",               // base colour, #rrggbb or #rrggbbaa; alpha < 1 is see-through
  *   "texture": "asset:textures/a.png",  // base colour texture, multiplied by color (default none)
  *   "tiling": [1, 1],                   // how often the textures repeat across the mesh (default once)
@@ -38,6 +38,11 @@
  *   "translucency": 0, "thicknessMap": "",          // skin: light through thin parts 0 … 1; thickness in green (glTF's layout)
  *   "curvatureMap": "", "specularMap": "",          // skin: curvature in red (0 … 1 = 0 … 0.5 per mm) for the fallback; specular strength in red
  *   "specularIntensity": 0.7, "secondaryRoughness": 0.6, "lobeMix": 0.15, // skin: F0 0.04 × this; the second, rougher lobe and its share
+ *   "irisTexture": "", "scleraTexture": "",         // eye only (ADR 0691 §4): the iris (its edge the limbus) and the whole eye's white, colour
+ *   "irisRadius": 0.15, "irisDepth": 2.5,           // eye: the iris's radius in UV (around the pupil at UV 0.5, 0.5); the iris plane's depth behind the cornea, mm
+ *   "pupilScale": 1, "corneaIOR": 1.376, "corneaRoughness": 0.02, // eye: > 1 widens the pupil; the cornea's index of refraction and roughness
+ *   "limbalRingWidth": 0.1, "limbalRingColor": "#1f1712", // eye: the dark band at the iris's edge, in iris radii either side, and its colour
+ *                                       // eye: the sclera scatters as skin does, with eye defaults "scatteringColor": "#e6b0a0", "scatteringRadius": 1
  *   "doubleSided": false,               // draw back faces too (default false)
  *   "fog": true,                        // take the World's Fog (default true; false for glows, ADR 0071)
  *   "properties": { "Tint": "#ff0000" }, // shader graph and shader asset materials: values for the shader's properties
@@ -66,10 +71,10 @@ export const isMaterialPath = (path: string): boolean => path.toLowerCase().ends
  * `lit`, `unlit`, `physical`, the 2D sprite shaders `sprite-lit` and `sprite-unlit` (ADR 0399: for layered 2D draws;
  * a mesh draws them unlit), or the path of a shader graph or shader asset (`asset:shaders/water.shadergraph.json`, `asset:shaders/rim.shader.json`).
  */
-export type MaterialShader = "lit" | "unlit" | "physical" | "hair" | "skin" | "sprite-lit" | "sprite-unlit" | (string & {});
+export type MaterialShader = "lit" | "unlit" | "physical" | "hair" | "skin" | "eye" | "sprite-lit" | "sprite-unlit" | (string & {});
 
 /** The built-in shaders (everything but a shader graph or shader asset path). */
-export const BUILTIN_SHADERS = ["lit", "unlit", "physical", "hair", "skin", "sprite-lit", "sprite-unlit"] as const;
+export const BUILTIN_SHADERS = ["lit", "unlit", "physical", "hair", "skin", "eye", "sprite-lit", "sprite-unlit"] as const;
 
 /** Whether a shader is one of the 2D sprite shaders (ADR 0399). */
 export const isSpriteShader = (shader: string): shader is "sprite-lit" | "sprite-unlit" => shader === "sprite-lit" || shader === "sprite-unlit";
@@ -125,7 +130,9 @@ export const MATERIAL_MAPS = [
   { key: "specularMap", label: "Specular Map", shader: "skin", group: "Skin", srgb: false },
   { key: "curvatureMap", label: "Curvature Map", shader: "skin", group: "Skin", srgb: false },
   { key: "heightMap", label: "Height Map", shader: "lit", group: "Parallax", srgb: false },
-] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical" | "hair" | "skin"; group?: string; srgb: boolean }[];
+  { key: "irisTexture", label: "Iris Texture", shader: "eye", group: "Eye", srgb: true },
+  { key: "scleraTexture", label: "Sclera Texture", shader: "eye", group: "Eye", srgb: true },
+] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical" | "hair" | "skin" | "eye"; group?: string; srgb: boolean }[];
 export type MaterialMapKey = (typeof MATERIAL_MAPS)[number]["key"];
 
 /**
@@ -224,6 +231,21 @@ export interface MaterialSettings extends Record<MaterialMapKey, string> {
   /** Skin only: the second specular lobe's share, 0–1 (Unreal's dual-lobe skin specular). */
   lobeMix: number;
   /**
+   * Eye only (ADR 0691 §4): the iris's radius in UV units around the pupil (UV 0.5, 0.5), 0–0.5; the depth of the iris
+   * plane behind the cornea's apex in millimetres (the view refracts onto it); the pupil's scale (> 1 wider); the
+   * cornea's index of refraction (1–2.333) and roughness (its clear coat), 0–1. The eye also reads the skin fields for
+   * its sclera (with a lighter profile by default: `scatteringColor` #e6b0a0, `scatteringRadius` 1), and the
+   * `irisTexture` and `scleraTexture` maps.
+   */
+  irisRadius: number;
+  irisDepth: number;
+  pupilScale: number;
+  corneaIOR: number;
+  corneaRoughness: number;
+  /** Eye only: the limbal ring (the dark band at the iris's edge), its half-width in iris radii (0–1) and colour. */
+  limbalRingWidth: number;
+  limbalRingColor: Color;
+  /**
    * Lit and physical (ADR 0691 §1): how far the deepest point of `heightMap` shifts the UVs, in UV units (Babylon's
    * parallax scale), and how the height map draws. `parallax` applies only with a height map (`parallaxMode`).
    */
@@ -252,9 +274,14 @@ export function defaultMaterialSettings(shader?: MaterialShader): MaterialSettin
   if (shader === undefined) return d;
   d.shader = shader;
   if (shader === "hair") d.transmission = 0.5;
-  if (shader === "skin") {
+  if (shader === "skin" || shader === "eye") {
     d.specularIntensity = 0.7;
     d.secondaryRoughness = 0.6;
+  }
+  if (shader === "eye") {
+    // The sclera's lighter profile (ADR 0691 §4): shorter, and less red, than skin's.
+    d.scatteringColor = Color.from(EYE_SCATTERING_COLOR);
+    d.scatteringRadius = 1;
   }
   return d;
 }
@@ -268,6 +295,7 @@ export function withShader(settings: MaterialSettings, shader: MaterialShader): 
   const after = defaultMaterialSettings(shader);
   const out: MaterialSettings = { ...settings, shader };
   for (const key of SHADER_DEFAULT_KEYS) if (settings[key] === before[key]) out[key] = after[key];
+  if (colorHex(settings.scatteringColor) === colorHex(before.scatteringColor)) out.scatteringColor = after.scatteringColor;
   return out;
 }
 
@@ -314,6 +342,13 @@ const commonDefaults = (): MaterialSettings => ({
   scatteringRadius: 3,
   translucency: 0,
   lobeMix: 0.15,
+  irisRadius: 0.15,
+  irisDepth: 2.5,
+  pupilScale: 1,
+  corneaIOR: 1.376,
+  corneaRoughness: 0.02,
+  limbalRingWidth: 0.1,
+  limbalRingColor: Color.from("#1f1712"),
   heightScale: 0.05,
   parallax: "occlusion",
   doubleSided: false,
@@ -351,8 +386,19 @@ const SKIN_NUMBERS: readonly { key: "scatteringRadius" | "translucency" | "lobeM
   { key: "translucency", min: 0, max: 1, expected: "a number from 0 to 1" },
   { key: "lobeMix", min: 0, max: 1, expected: "a number from 0 to 1" },
 ];
-/** The numeric fields whose default depends on the shader (`defaultMaterialSettings(shader)`). */
-const SHADER_DEFAULT_KEYS = ["transmission", "specularIntensity", "secondaryRoughness"] as const;
+/** The eye's numbers (ADR 0691 §4) with their allowed range. */
+const EYE_NUMBERS: readonly { key: "irisRadius" | "irisDepth" | "pupilScale" | "corneaIOR" | "corneaRoughness" | "limbalRingWidth"; min: number; max: number; expected: string }[] = [
+  { key: "irisRadius", min: 0, max: 0.5, expected: "a number from 0 to 0.5 (UV units)" },
+  { key: "irisDepth", min: 0, max: Infinity, expected: "a number of millimetres, 0 or more" },
+  { key: "pupilScale", min: 0.01, max: 100, expected: "a number above 0" },
+  { key: "corneaIOR", min: 1, max: 2.333, expected: "a number from 1 to 2.333" },
+  { key: "corneaRoughness", min: 0, max: 1, expected: "a number from 0 to 1" },
+  { key: "limbalRingWidth", min: 0, max: 1, expected: "a number from 0 to 1" },
+];
+/** The eye's sclera scattering colour (ADR 0691 §4): a lighter profile than skin's. */
+const EYE_SCATTERING_COLOR = "#e6b0a0";
+/** The numeric fields whose default depends on the shader (`defaultMaterialSettings(shader)`); `scatteringColor` too. */
+const SHADER_DEFAULT_KEYS = ["transmission", "specularIntensity", "secondaryRoughness", "scatteringRadius"] as const;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -396,10 +442,11 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
   };
   if (raw.shader !== undefined) {
     if ((BUILTIN_SHADERS as readonly unknown[]).includes(raw.shader) || (typeof raw.shader === "string" && (isShaderGraphPath(raw.shader) || isShaderAssetPath(raw.shader)))) settings.shader = raw.shader as MaterialShader;
-    else bad("shader", '"lit", "unlit", "physical", "hair", "skin", "sprite-lit", "sprite-unlit", a shader graph (*.shadergraph.json) or a shader asset (*.shader.json)');
+    else bad("shader", '"lit", "unlit", "physical", "hair", "skin", "eye", "sprite-lit", "sprite-unlit", a shader graph (*.shadergraph.json) or a shader asset (*.shader.json)');
   }
   const shaderDefaults = defaultMaterialSettings(settings.shader);
   for (const key of SHADER_DEFAULT_KEYS) settings[key] = shaderDefaults[key];
+  settings.scatteringColor = shaderDefaults.scatteringColor;
   if (raw.properties !== undefined) {
     if (isObject(raw.properties)) {
       for (const [name, v] of Object.entries(raw.properties)) {
@@ -457,6 +504,13 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
     else bad(key, expected);
   }
   settings.scatteringColor = color("scatteringColor", settings.scatteringColor);
+  for (const { key, min, max, expected } of EYE_NUMBERS) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max) settings[key] = v;
+    else bad(key, expected);
+  }
+  settings.limbalRingColor = color("limbalRingColor", settings.limbalRingColor);
   if (raw.parallax !== undefined) {
     if ((MATERIAL_PARALLAX_MODES as readonly unknown[]).includes(raw.parallax)) settings.parallax = raw.parallax as MaterialParallax;
     else bad("parallax", '"off", "offset" or "occlusion"');
@@ -507,6 +561,8 @@ function materialJSON(settings: MaterialSettings): Record<string, unknown> {
   if (colorHex(settings.rimTint) !== colorHex(d.rimTint)) out.rimTint = colorHex(settings.rimTint);
   for (const { key } of SKIN_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (colorHex(settings.scatteringColor) !== colorHex(d.scatteringColor)) out.scatteringColor = colorHex(settings.scatteringColor);
+  for (const { key } of EYE_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
+  if (colorHex(settings.limbalRingColor) !== colorHex(d.limbalRingColor)) out.limbalRingColor = colorHex(settings.limbalRingColor);
   for (const { key } of MATERIAL_MAPS) if (settings[key]) out[key] = settings[key];
   for (const { key } of EXTRA_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (settings.alphaMode !== d.alphaMode) out.alphaMode = settings.alphaMode;

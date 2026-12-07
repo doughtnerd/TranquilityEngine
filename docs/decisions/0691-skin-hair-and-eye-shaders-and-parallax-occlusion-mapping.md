@@ -223,6 +223,51 @@ What HDRP and Unreal have and we don't:
   cornea mesh.
 - **Shader graphs:** `eye` target with outputs Iris UV, Iris Depth, Cornea IOR, Limbal Ring, and the `skin` outputs for
   the sclera.
+- **As built (eye, 2026-12-07):**
+  - **Three parts on one PBR material:** the skin plugin with the sclera's profile, the eye plugin
+    (`render/babylon/eyeMaterial.ts`, `MycoEyePlugin`, priority 195: after skin's 190, before a graph's 200) and
+    Babylon's clear coat as the cornea (intensity 1, `corneaRoughness`, `corneaIOR`; over the whole eye, as the tear
+    film covers the sclera). `BUILTIN_SHADER_DRAWS.eye` is `lit` and `Eye` maps, applying skin then eye. Because the
+    eye carries the skin plugin, it joins `SkinScene`: its profile goes in the frame's table and its draws count as skin
+    drawn, so the subsurface pass runs for eyes alone. Without the pass (Low) the sclera is pre-integrated, as skin.
+  - **Fields:** `irisTexture` and `scleraTexture` are `MATERIAL_MAPS` entries (group Eye, colour). `limbalRingWidth`
+    is in iris radii either side of the limbus (default 0.1), `limbalRingColor` `#1f1712`. The eye's own defaults for
+    the skin fields it shares: `scatteringColor` `#e6b0a0` and `scatteringRadius` 1 mm (the lighter profile; skin is
+    `#d1593a`, 3), `specularIntensity` 0.7 and `secondaryRoughness` 0.6 as skin. `scatteringRadius` joined the
+    shader-dependent defaults, and `withShader` and the parser treat `scatteringColor` the same way.
+  - **Refraction** (`render/eyeShading.ts`, KSL, tested as JS): Snell at the cornea onto an iris plane `irisDepth`
+    behind the apex, the anterior chamber a paraboloid (depth `irisDepth · (1 − ρ²)` under a point `ρ` iris radii from
+    the pupil). The plane is taken parallel to the cornea's tangent plane at the pixel: exact at the pupil, and the
+    error goes with the depth to 0 at the limbus, so no eye-forward axis is needed (instancing and skinning work as
+    is). The surface offset becomes a UV offset through the cotangent frame of the screen derivatives of position and
+    UV, so `irisDepth` is in real millimetres for an eye modelled in metres; a scaled eye refracts in proportion.
+  - **The iris:** its texture covers the iris, its edge the limbus; `pupilScale` remaps the radius
+    `ρ' = ρ / (s + (1 − s)ρ)` (the centre scales by 1/s, the limbus stays). The albedo (Babylon's colour × base
+    texture) is multiplied by the sclera map (mesh UV) or the iris map (refracted), by the iris mask (the cornea's
+    footprint, soft over 0.04 iris radii), then mixed to the ring colour by a band around the limbus, at
+    `CUSTOM_FRAGMENT_BEFORE_LIGHTS` (after a graph's base colour, before the reflectivity block reads the albedo).
+  - **Caustic:** each light's diffuse times `1 + 1.5 · max(−d·Lₜ, 0)`, `d` the pupil-to-pixel direction on the iris
+    scaled by its radius and the mask, `Lₜ` the light's component along the surface (grazing light focuses most). An
+    approximation, not fitted to a reference (the open question stands).
+  - **Two plugins at one lighting point:** Babylon joins the code of every plugin giving the same injection key and
+    replaces each match once, so the eye's `directDiffuse` beside skin's would have restated Babylon's sum twice.
+    `pbrInjections(…, { layer })` gives a second plugin keys of its own for "lighting" points (the same pattern behind
+    empty groups), applied after the first, matching its restated statement again; the eye is layer 1.
+  - **The iris stays out of the subsurface blur:** at `CUSTOM_FRAGMENT_MAIN_END`, after skin's output, pixels with mask
+    > 0.5 write `vec4(0)` (no profile) to the diffuse target.
+  - **Graphs:** the `eye` target takes the lit and skin ports (skin's at the eye's defaults, through `outputPorts`) and
+    `eyeIrisUv` (Iris UV, bound to the mesh UV when unconnected), `irisDepth`, `corneaIOR` and `limbalRing` (width).
+    The compiler emits the eye outputs first (`fragment.eye.prelude`); the graph material then resolves the eye from
+    them (`eyeResolveCode`, per pixel, with the material's iris radius and pupil scale) and every UV read in the rest of
+    the graph reads the refracted UV (`mycoEyeUv`), so the graph's own textures refract. Nodes the eye outputs already
+    computed are shared unrefracted. The cornea's clear coat and the plugin's start values use the inline values.
+  - **Overrides and Inspector:** `setMaterialProperty` takes `irisRadius`, `irisDepth`, `pupilScale`, `corneaIOR`,
+    `corneaRoughness`, `limbalRingWidth`, `limbalRingColor` (and skin's, for the sclera). The Inspector has an Eye
+    section (maps, the iris, cornea and ring) and a Sclera one (scattering colour and radius).
+  - **Not built / not checked:** nothing has been drawn on a GPU (the tests read the generated WGSL and GLSL on a
+    NullEngine). The iris has no own normal (a concave iris normal for its lighting); the clear coat's IOR doesn't
+    follow a graph's per-pixel Cornea IOR; graphs have no iris-radius or ring-colour output; the eye maps ignore the
+    material's tiling. The skin pre-integrated lookup (Low) still applies to the iris.
 
 **5. Where the code goes.**
 - **Formats, defaults and lenient parsing:** `scene/material.ts`.

@@ -25,6 +25,12 @@
  *   for the subsurface pass), and the graph's scattering, second lobe and specular strength replace the plugin's values
  *   just before the lights; translucency and thickness replace the sub-surface block's reads (translucency compiled in
  *   when the graph uses it).
+ * - eye graphs (ADR 0691 §4): the material is an eye material (the skin plugin for the sclera, as skin graphs, and the
+ *   eye plugin with the cornea's clear coat, from the output node's inline values). The graph's eye outputs come first
+ *   (their lines, the prelude), then the eye resolves from them (`eyeResolveCode`: the iris UV, depth, cornea IOR and
+ *   ring width per pixel), and every UV read of the rest of the graph reads the refracted UV inside the cornea
+ *   (`mycoEyeUv`): its textures refract with the view. The eye plugin then mixes the limbal ring into the base colour,
+ *   adds the caustic per light and keeps the iris out of the subsurface pass.
  *
  * Shadows: a graph with a vertex offset gives its material a `ShadowDepthWrapper`, so shadow maps draw
  * the displaced mesh. The wrapper is
@@ -55,11 +61,12 @@ import { useEngineLightFalloff } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { setHair } from "./hairMaterial";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "./skinMaterial";
+import { DEFAULT_EYE_PARAMS, eyeResolveCode, setEye } from "./eyeMaterial";
 import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
 import { DEFAULT_RIG, DEFAULT_SUN_TOWARD } from "./defaultRig";
 import { allKeywordDefines, keywordDefines, type KeywordValue } from "../../scene/shaderKeywords";
 import { srgbToLinear } from "../../core/colorSpace";
-import { linearColor, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform, type HairInput, type PhysicalInput, type SkinInput } from "../shaderGraph/compile";
+import { linearColor, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform, type EyeInput, type HairInput, type PhysicalInput, type SkinInput } from "../shaderGraph/compile";
 import { normalizeAssetPath } from "../../scene/assetPath";
 
 /** Values every graph material reads, owned by the renderer and updated each frame. */
@@ -201,12 +208,14 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
   if (c.target.startsWith("sprite-")) return spriteGraphCode(c);
   const code: { [point: string]: string } = {
     CUSTOM_FRAGMENT_DEFINITIONS: `${f.declarations}\n${f.normal || f.physical?.clearcoatNormal ? TANGENT_FRAME : ""}`,
-    CUSTOM_FRAGMENT_MAIN_BEGIN: `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
+    CUSTOM_FRAGMENT_MAIN_BEGIN: f.eye
+      ? `${usesColor(f.eye.prelude, f.body) ? FRAGMENT_COLOR : ""}${f.eye.prelude}\n${eyeGraphResolve(f.eye.outputs)}\n${f.body.replaceAll(GRAPH_UV, "mycoEyeUv")}`
+      : `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
     CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? `if (alpha < ${f.alphaClip}) { discard; }` : ""].join("\n"),
   };
   if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
   if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs);
-  if (c.target === "lit" || c.target === "physical" || c.target === "hair" || c.target === "skin") {
+  if (c.target === "lit" || c.target === "physical" || c.target === "hair" || c.target === "skin" || c.target === "eye") {
     const points: { [P in PbrPoint]?: PbrCode } = {};
     const ior = f.physical?.ior;
     if (f.metalness || f.roughness || ior) {
@@ -264,6 +273,17 @@ function skinGraphCode(s: Record<SkinInput, string>): string {
     `mycoSkinLobe = vec2f(${s.skinSecondaryRoughness}, ${s.lobeMix});`,
     `mycoSkinSpec = ${s.skinSpecular};`,
   ].join("\n");
+}
+
+/** How a graph reads the mesh's UV (the walker's `uv` built-in): an eye graph's body reads the refracted UV in its place. */
+const GRAPH_UV = "fragmentInputs.vMycoUv";
+
+/**
+ * An eye graph's refraction (ADR 0691 §4), after its eye outputs: the eye resolved from the graph's iris UV, depth,
+ * cornea IOR and ring width, with the material's iris radius and pupil scale.
+ */
+function eyeGraphResolve(e: Record<EyeInput, string>): string {
+  return eyeResolveCode("wgsl", e.eyeIrisUv, `vec4f(uniforms.mycoEyeShape.x, ${e.irisDepth}, uniforms.mycoEyeShape.z, ${e.corneaIOR})`, e.limbalRing);
 }
 
 /**
@@ -538,7 +558,10 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   if (c.target === "hair") setHair(material, { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] });
   // A skin graph is a skin material (ADR 0691 §2): its profile from the graph's inline scattering, its values replaced by the graph's.
   const skin = c.fragment.skin;
-  if (c.target === "skin" && skin) setSkin(material, { ...DEFAULT_SKIN_PARAMS, scatteringColor: skin.profile.color, scatteringRadius: skin.profile.radius, translucency: skin.translucent ? 1 : 0 });
+  if ((c.target === "skin" || c.target === "eye") && skin) setSkin(material, { ...DEFAULT_SKIN_PARAMS, scatteringColor: skin.profile.color, scatteringRadius: skin.profile.radius, translucency: skin.translucent ? 1 : 0 });
+  // An eye graph is an eye material too (ADR 0691 §4): its cornea and refraction from the output node's inline values.
+  const eye = c.fragment.eye;
+  if (c.target === "eye" && eye) setEye(material, { ...DEFAULT_EYE_PARAMS, irisDepth: eye.inline.irisDepth, corneaIOR: eye.inline.corneaIOR, limbalRingWidth: eye.inline.limbalRing });
   const state: GraphState = { numbers: new Map(), textures: new Map(), defines: new Set() };
   // Babylon refuses a plugin for a language it can't draw: graphs on the WebGL2 fallback (and shader
   // assets without GLSL there, or without WGSL on WebGPU) draw plain PBR.

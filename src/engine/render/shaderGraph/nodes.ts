@@ -35,8 +35,10 @@ export interface PortDef {
   physicalOnly?: boolean;
   /** Output node: only for hair graphs (ADR 0691 §3). */
   hairOnly?: boolean;
-  /** Output node: only for skin graphs (ADR 0691 §2), which take the lit ports too. */
+  /** Output node: only for skin graphs (ADR 0691 §2), which take the lit ports too; and eye graphs, for the sclera. */
   skinOnly?: boolean;
+  /** Output node: only for eye graphs (ADR 0691 §4), which take the lit and skin ports too. */
+  eyeOnly?: boolean;
   /** Output node: only for Sprite Lit graphs (ADR 0415). */
   spriteLitOnly?: boolean;
   /** Output node: only for fog graphs (ADR 0676), which take these and Emission. */
@@ -212,14 +214,25 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
   { ...float("skinSpecular", "Specular Intensity", 0.7), skinOnly: true },
   { ...float("skinSecondaryRoughness", "Secondary Roughness", 0.6), skinOnly: true },
   { ...float("lobeMix", "Lobe Mix", 0.15), skinOnly: true },
+  // ADR 0691 §4: an eye graph's refraction: the eye UV it starts from (centre the pupil; the mesh UV unconnected), the
+  // iris plane's depth behind the cornea (mm), the cornea's index and the limbal ring's width (iris radii). UV reads
+  // in the rest of the graph see the refracted UV inside the cornea. The defaults are the eye shader's.
+  vec("vec2", "eyeIrisUv", "Iris UV", undefined, { bind: "uv", eyeOnly: true }),
+  { ...float("irisDepth", "Iris Depth (mm)", 2.5), eyeOnly: true },
+  { ...float("corneaIOR", "Cornea IOR", 1.376), eyeOnly: true },
+  { ...float("limbalRing", "Limbal Ring", 0.1), eyeOnly: true },
   { ...float("alphaClip", "Alpha Clip", 0), optional: true },
 ];
 
 /** The sprite targets (ADR 0415), where the sprite nodes work. */
 const SPRITE_TARGETS: readonly ShaderGraphTarget[] = ["sprite-lit", "sprite-unlit", "sprite-custom-lit"];
 
+/** The eye target's own defaults for the skin ports it shares (ADR 0691 §4): the sclera's lighter profile (#e6b0a0, 1 mm). */
+const EYE_PORT_DEFAULTS: Readonly<Record<string, InputValue>> = { scatteringColor: [0.901961, 0.690196, 0.627451], scatteringRadius: 1 };
+
 /**
- * The output node's ports for a target: lit, physical and skin take the lit ports (physical and skin their own too); hair
+ * The output node's ports for a target: lit, physical, skin and eye take the lit ports (physical, skin and eye their
+ * own too; eye skin's as well, with its own defaults); hair
  * (ADR 0691) its own with emission and the normal; unlit only colour
  * and alpha; the sprite targets (ADR 0415) colour and alpha, Sprite Lit also a tangent-space normal and a mask; fog
  * (ADR 0676) Density, Albedo and Emission alone.
@@ -227,18 +240,20 @@ const SPRITE_TARGETS: readonly ShaderGraphTarget[] = ["sprite-lit", "sprite-unli
 export function outputPorts(target: ShaderGraphTarget): PortDef[] {
   if (target === "fog") return OUTPUT_INPUTS.filter((p) => p.fogOnly || p.id === "emission");
   const sprite = target.startsWith("sprite-");
-  return OUTPUT_INPUTS.filter((p) => {
+  const ports = OUTPUT_INPUTS.filter((p) => {
     if (p.fogOnly) return false;
     if (p.physicalOnly) return target === "physical";
     if (p.hairOnly) return target === "hair";
-    if (p.skinOnly) return target === "skin";
+    if (p.skinOnly) return target === "skin" || target === "eye";
+    if (p.eyeOnly) return target === "eye";
     if (p.spriteLitOnly) return target === "sprite-lit";
-    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "sprite-lit";
+    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "eye" || target === "sprite-lit";
     if (p.id === "emission" && target === "hair") return true; // hair takes emission and the normal, not metalness or roughness
-    if (p.litOnly) return target === "lit" || target === "physical" || target === "skin";
+    if (p.litOnly) return target === "lit" || target === "physical" || target === "skin" || target === "eye";
     if (p.vertex && sprite) return false; // 2D draws have no vertex stage of their own to offset
     return true;
   });
+  return target === "eye" ? ports.map((p) => (p.id in EYE_PORT_DEFAULTS ? { ...p, default: EYE_PORT_DEFAULTS[p.id] } : p)) : ports;
 }
 
 export const NODES: readonly NodeDef[] = [

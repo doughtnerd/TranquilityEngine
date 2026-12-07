@@ -293,6 +293,7 @@ const BUILTIN_PROPERTIES: ReadonlySet<string> = new Set([
   "iridescence", "iridescenceIOR", "anisotropy", "anisotropyRotation", "specularIntensity", "specularColor",
   "primaryShift", "secondaryShift", "primaryRoughness", "secondaryRoughness", "rimTint", // hair (ADR 0691)
   "scatteringColor", "scatteringRadius", "translucency", "lobeMix", // skin (ADR 0691), with specularIntensity and secondaryRoughness
+  "irisRadius", "irisDepth", "pupilScale", "corneaIOR", "corneaRoughness", "limbalRingWidth", "limbalRingColor", // eye (ADR 0691 §4), with skin's
   "heightScale", "parallax", // parallax (ADR 0691 §1)
 ]);
 
