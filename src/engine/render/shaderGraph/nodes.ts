@@ -35,6 +35,8 @@ export interface PortDef {
   physicalOnly?: boolean;
   /** Output node: only for hair graphs (ADR 0691 §3). */
   hairOnly?: boolean;
+  /** Output node: only for skin graphs (ADR 0691 §2), which take the lit ports too. */
+  skinOnly?: boolean;
   /** Output node: only for Sprite Lit graphs (ADR 0415). */
   spriteLitOnly?: boolean;
   /** Output node: only for fog graphs (ADR 0676), which take these and Emission. */
@@ -200,6 +202,16 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
   { ...float("primaryRoughness", "Primary Roughness", 0.3), hairOnly: true },
   { ...float("secondaryRoughness", "Secondary Roughness", 0.5), hairOnly: true },
   { ...float("hairTransmission", "Transmission", 0.5), hairOnly: true },
+  // ADR 0691 §2: a skin graph's scattering (the tint and radius in mm the pre-integrated shading reads per pixel; the
+  // subsurface pass blurs with their inline values), translucency and thickness, and the dual-lobe specular. The
+  // defaults are the skin shader's.
+  vec("vec3", "scatteringColor", "Scattering Color", [0.819608, 0.34902, 0.227451], { color: true, skinOnly: true }),
+  { ...float("scatteringRadius", "Scattering Radius (mm)", 3), skinOnly: true },
+  { ...float("skinThickness", "Thickness", 1), skinOnly: true },
+  { ...float("translucency", "Translucency", 0), skinOnly: true },
+  { ...float("skinSpecular", "Specular Intensity", 0.7), skinOnly: true },
+  { ...float("skinSecondaryRoughness", "Secondary Roughness", 0.6), skinOnly: true },
+  { ...float("lobeMix", "Lobe Mix", 0.15), skinOnly: true },
   { ...float("alphaClip", "Alpha Clip", 0), optional: true },
 ];
 
@@ -207,8 +219,8 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
 const SPRITE_TARGETS: readonly ShaderGraphTarget[] = ["sprite-lit", "sprite-unlit", "sprite-custom-lit"];
 
 /**
- * The output node's ports for a target: lit and physical take the lit ports (physical its own too); hair (ADR 0691)
- * its own with emission and the normal; unlit only colour
+ * The output node's ports for a target: lit, physical and skin take the lit ports (physical and skin their own too); hair
+ * (ADR 0691) its own with emission and the normal; unlit only colour
  * and alpha; the sprite targets (ADR 0415) colour and alpha, Sprite Lit also a tangent-space normal and a mask; fog
  * (ADR 0676) Density, Albedo and Emission alone.
  */
@@ -219,10 +231,11 @@ export function outputPorts(target: ShaderGraphTarget): PortDef[] {
     if (p.fogOnly) return false;
     if (p.physicalOnly) return target === "physical";
     if (p.hairOnly) return target === "hair";
+    if (p.skinOnly) return target === "skin";
     if (p.spriteLitOnly) return target === "sprite-lit";
-    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "sprite-lit";
+    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "sprite-lit";
     if (p.id === "emission" && target === "hair") return true; // hair takes emission and the normal, not metalness or roughness
-    if (p.litOnly) return target === "lit" || target === "physical";
+    if (p.litOnly) return target === "lit" || target === "physical" || target === "skin";
     if (p.vertex && sprite) return false; // 2D draws have no vertex stage of their own to offset
     return true;
   });

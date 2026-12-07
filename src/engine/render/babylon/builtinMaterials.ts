@@ -8,8 +8,9 @@
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { normalizeAssetPath } from "../../scene/assetPath";
-import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, type BUILTIN_SHADERS, type MaterialSettings } from "../../scene/material";
+import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, type BUILTIN_SHADERS, type MaterialMapKey, type MaterialSettings } from "../../scene/material";
 import { setHair } from "./hairMaterial";
+import { setSkin, skinParams } from "./skinMaterial";
 import { linearColor3 } from "./linearColor";
 import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
 
@@ -25,6 +26,8 @@ interface BuiltinShaderDraw {
    * (`isUnlitShader`) sample only the base texture, so theirs is empty.
    */
   readonly maps: readonly MapShader[];
+  /** Other shaders' slots it samples too, by key (skin's thickness map is the physical one). */
+  readonly extraMaps?: readonly MaterialMapKey[];
   /** Its own settings on `m`, after the shared ones. */
   readonly apply?: (m: PBRMaterial, settings: MaterialSettings) => void;
 }
@@ -63,12 +66,22 @@ function applyHair(m: PBRMaterial, settings: MaterialSettings): void {
   });
 }
 
+/**
+ * The skin shader (ADR 0691 §2): the skin plugin (`skinMaterial.ts`) with the material's scattering profile, second
+ * lobe and translucency; `specularIntensity` is Babylon's F0 factor (skin's default 0.7: F0 0.028).
+ */
+function applySkin(m: PBRMaterial, settings: MaterialSettings): void {
+  setSkin(m, skinParams(settings));
+  m.metallicF0Factor = settings.specularIntensity;
+}
+
 /** Each built-in shader's draw: one entry per name in `BUILTIN_SHADERS`. */
 const BUILTIN_SHADER_DRAWS: Readonly<Record<BuiltinShader, BuiltinShaderDraw>> = {
   lit: { maps: ["lit"] },
   unlit: { maps: [] },
   physical: { maps: ["lit", "physical"], apply: applyPhysical },
   hair: { maps: ["hair"], apply: applyHair },
+  skin: { maps: ["lit", "skin"], extraMaps: ["thicknessMap"], apply: applySkin },
   "sprite-lit": { maps: [] },
   "sprite-unlit": { maps: [] },
 };
@@ -100,6 +113,7 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
     m.emissiveColor = linearColor3(settings.emission).scale(settings.emissionIntensity);
   }
   if (settings.shader !== "hair") setHair(m, null); // a material that was hair (a script's Material) stops being it
+  if (settings.shader !== "skin") setSkin(m, null); // likewise skin
   shaderDraw(settings.shader).apply?.(m, settings);
 }
 
@@ -127,9 +141,9 @@ export function builtinTextureSlots(m: PBRMaterial, settings: MaterialSettings):
     tex.level = settings.normalScale;
     m.bumpTexture = tex;
   });
-  const maps = shaderDraw(settings.shader).maps;
+  const { maps, extraMaps } = shaderDraw(settings.shader);
   for (const slot of MATERIAL_MAPS) {
-    if (!maps.includes(slot.shader)) continue;
+    if (!maps.includes(slot.shader) && !extraMaps?.includes(slot.key)) continue;
     add(settings[slot.key], slot.srgb, (tex) => setMaterialMap(m, slot.key, tex, settings));
   }
   return out;

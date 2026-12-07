@@ -12,6 +12,7 @@ import type { GraphValue } from "../../scene/shaderGraph";
 import type { MaterialPropertyValue } from "../components";
 import { hairPlugin, type HairParams, type MycoHairPlugin } from "./hairMaterial";
 import { linearColor3, setLinearColor3 } from "./linearColor";
+import { skinPlugin, type MycoSkinPlugin, type SkinParams } from "./skinMaterial";
 import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
 import type { TextureTransform } from "./textureTransform";
 
@@ -76,6 +77,8 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
 
   const hair = hairPlugin(m);
   if (hair) applyHairOverrides(hair, hairPlugin(base) ?? hair, values);
+  const skin = skinPlugin(m);
+  if (skin) applySkinOverrides(skin, skinPlugin(base) ?? skin, values);
 
   const color = overrideColor(values.color);
   if (color) {
@@ -113,6 +116,24 @@ function applyHairOverrides(hair: MycoHairPlugin, base: MycoHairPlugin, values: 
     next.rimTint = [linear.r, linear.g, linear.b];
   }
   hair.values = next;
+}
+
+/** The skin shader's own numeric overrides (ADR 0691 §2); `specularIntensity` is Babylon's F0 factor, set above. */
+const SKIN_NUMBERS = ["scatteringRadius", "translucency", "secondaryRoughness", "lobeMix"] as const;
+
+/** A skin copy's values: the base's, then `values`' skin overrides (`scatteringColor` an sRGB colour, made linear). */
+function applySkinOverrides(skin: MycoSkinPlugin, base: MycoSkinPlugin, values: Record<string, GraphValue>): void {
+  const next: SkinParams = { ...base.values, scatteringColor: [...base.values.scatteringColor] };
+  for (const key of SKIN_NUMBERS) {
+    const v = values[key];
+    if (typeof v === "number") next[key] = v;
+  }
+  const scatter = overrideColor(values.scatteringColor);
+  if (scatter) {
+    const linear = linearColor3(scatter);
+    next.scatteringColor = [linear.r, linear.g, linear.b];
+  }
+  skin.values = next;
 }
 
 /** A slot override's numbers (a vector, colour or list of numbers), or null for a number or string. */
