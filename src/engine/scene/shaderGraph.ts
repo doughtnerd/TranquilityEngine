@@ -5,7 +5,7 @@
  * ```jsonc
  * {
  *   "format": "myco.shadergraph@1",
- *   "target": "lit",                 // "lit" (default) | "unlit" | "physical" | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" (ADR 0415) | "fog" (ADR 0676)
+ *   "target": "lit",                 // "lit" (default) | "unlit" | "physical" | "hair" (ADR 0691) | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" (ADR 0415) | "fog" (ADR 0676)
  *   "surface": "opaque",             // "opaque" (default) | "transparent"
  *   "doubleSided": false,
  *   "properties": [{ "name": "Tint", "type": "color", "value": "#ff8800" }],
@@ -31,9 +31,9 @@ export const isShaderGraphPath = (path: string): boolean => path.toLowerCase().e
 /** True for a shader sub-graph asset path. */
 export const isShaderSubGraphPath = (path: string): boolean => path.toLowerCase().endsWith(SHADER_SUBGRAPH_SUFFIX);
 
-export type ShaderGraphTarget = "lit" | "unlit" | "physical" | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" | "fog";
+export type ShaderGraphTarget = "lit" | "unlit" | "physical" | "hair" | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" | "fog";
 /** `fog` (ADR 0676): a volumetric fog medium (Density, Albedo, Emission), compiled to KSL for the froxel media pass; it shades no surface. */
-export const SHADER_GRAPH_TARGETS: readonly ShaderGraphTarget[] = ["lit", "unlit", "physical", "sprite-lit", "sprite-unlit", "sprite-custom-lit", "fog"];
+export const SHADER_GRAPH_TARGETS: readonly ShaderGraphTarget[] = ["lit", "unlit", "physical", "hair", "sprite-lit", "sprite-unlit", "sprite-custom-lit", "fog"];
 /** A graph target 2D draws take (ADR 0415): a material shaded by one is a 2D material (sprites, tiles, 2D decals and lines). */
 export const isSpriteGraphTarget = (t: ShaderGraphTarget): t is "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" => t.startsWith("sprite-");
 export type ShaderGraphSurface = "opaque" | "transparent";

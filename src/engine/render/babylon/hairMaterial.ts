@@ -1,0 +1,381 @@
+/**
+ * The `hair` built-in shader on Babylon's PBR material (ADR 0691 §3): a Myco material plugin (the shared base, ADR
+ * 0225) that replaces each light's diffuse and specular with the hair lobes of `render/hairShading.ts` (Marschner-style
+ * R, TRT and TT, and a Kajiya-style wrap diffuse), the environment's specular with the two highlights sampled along
+ * their shifted reflections at their roughness, and the alpha test with a hashed one when TAA is on.
+ *
+ * Where the code goes (`pbrInjection.ts`, ADR 0222, and Babylon's named points):
+ * - `CUSTOM_FRAGMENT_DEFINITIONS`: the KSL lobes in the material's language, the per-pixel globals the lighting reads
+ *   (strand tangent, shifts, roughness, transmission, rim tint, alpha cutoff) and the flow map;
+ * - `CUSTOM_FRAGMENT_MAIN_BEGIN`: the alpha test's threshold (hashed from the world position and its screen
+ *   derivative, salted per frame, or the cutoff), read where Babylon tests alpha (`alphaTestCutoff`);
+ * - `CUSTOM_FRAGMENT_BEFORE_LIGHTS`: the strand tangent (the flow map's direction in tangent space, or the mesh
+ *   tangent), made perpendicular to the final normal, and the lobe parameters. A hair shader graph (the `hair` target)
+ *   writes the same globals after this, at the same point (its plugin's priority is higher);
+ * - `directDiffuse`, `directSpecular`: each light's lighting, in the unrolled and the clustered loops;
+ * - `finalDiffuse`: the environment's specular, both lobes.
+ *
+ * Babylon's anisotropy is switched on at strength 0 on hair materials: that gives every hair pixel Babylon's tangent
+ * frame (`TBN`, from the mesh's tangents or its UVs) and an `anisotropicOut` whose normal the environment lookup bends.
+ * The plugin lives only on hair materials (`setHair`), which `MYCO_HAIR` marks; it registers its class with Babylon so
+ * a material's clone (a renderer's copy, ADR 0049) carries it.
+ *
+ * Not public API (ADR 0010).
+ */
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import type { Material } from "@babylonjs/core/Materials/material.js";
+import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import { HAIR_SHADING } from "../hairShading";
+import { shaderSource } from "../shaderSource/shaderSource";
+import { Graphics } from "../Graphics";
+import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { pbrInjections, type PbrLanguage } from "./pbrInjection";
+
+/** A hair material's values (ADR 0691 §3), as the shader takes them: the rim tint linear. */
+export interface HairParams {
+  primaryShift: number;
+  secondaryShift: number;
+  primaryRoughness: number;
+  secondaryRoughness: number;
+  transmission: number;
+  alphaCutoff: number;
+  rimTint: readonly [number, number, number];
+}
+
+/** The plugin's name on a material. */
+export const HAIR_PLUGIN = "MycoHair";
+
+const DEFAULT_PARAMS: HairParams = { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] };
+
+class HairDefines extends MaterialDefines {
+  MYCO_HAIR = false;
+  MYCO_HAIR_HASHED = false;
+  MYCO_HAIR_FLOW = false;
+}
+
+/** Whether hair draws its hashed alpha test: when the tier's anti-aliasing is TAA, which resolves the noise (ADR 0685). */
+const hashedAlpha = (): boolean => Graphics.tier.antialias === "taa";
+
+/** The per-pixel values the lighting code reads: a private global each (the clustered loop has none of `main`'s locals). */
+const GLOBALS = shaderSource(/* KSL */ `
+GLOBAL(KV3, mycoHairT);
+GLOBAL(KV2, mycoHairShifts);
+GLOBAL(KV2, mycoHairRough);
+GLOBAL(KF, mycoHairTT);
+GLOBAL(KV3, mycoHairRimTint);
+GLOBAL(KF, mycoHairCut);
+`);
+
+const FLOW_SAMPLER = "mycoHairFlow";
+
+/** Language-specific spellings of the glue. */
+interface Glue {
+  flowDeclaration: string;
+  position: string;
+  derivative: (p: string) => string;
+  uniform: (name: string) => string;
+  flowSample: string;
+  mainUv: string;
+  vec3: string;
+}
+
+const GLUE: Record<PbrLanguage, Glue> = {
+  wgsl: {
+    flowDeclaration: `var ${FLOW_SAMPLER}Sampler: sampler;\nvar ${FLOW_SAMPLER}: texture_2d<f32>;`,
+    position: "fragmentInputs.vPositionW",
+    derivative: (p) => `max(length(dpdx(${p})), length(dpdy(${p})))`,
+    uniform: (name) => `uniforms.${name}`,
+    flowSample: `textureSample(${FLOW_SAMPLER}, ${FLOW_SAMPLER}Sampler, fragmentInputs.vMainUV1).rg`,
+    mainUv: "fragmentInputs.vMainUV1",
+    vec3: "vec3f",
+  },
+  glsl: {
+    flowDeclaration: `uniform sampler2D ${FLOW_SAMPLER};`,
+    position: "vPositionW",
+    derivative: (p) => `max(length(dFdx(${p})), length(dFdy(${p})))`,
+    uniform: (name) => name,
+    flowSample: `texture(${FLOW_SAMPLER}, vMainUV1).rg`,
+    mainUv: "vMainUV1",
+    vec3: "vec3",
+  },
+};
+
+/** The definitions: the lobes, the globals and the flow map. */
+const definitions = (language: PbrLanguage): string => {
+  const g = GLUE[language];
+  return [`#ifdef MYCO_HAIR_FLOW\n${g.flowDeclaration}\n#endif`, GLOBALS.text(language), HAIR_SHADING.text(language)].join("\n");
+};
+
+/** The alpha test's threshold, before Babylon's albedo block tests alpha: Babylon's cutoff, or hashed. */
+const mainBegin = (language: PbrLanguage): string => {
+  const g = GLUE[language];
+  const decl = language === "wgsl" ? "let hairP: vec3f" : "vec3 hairP";
+  return [
+    "#ifdef ALPHATEST",
+    "mycoHairCut = ALPHATESTVALUE;",
+    "#if defined(MYCO_HAIR) && defined(MYCO_HAIR_HASHED)",
+    `{\n${decl} = ${g.position};\nmycoHairCut = mycoHairHashedThreshold(hairP, ${g.derivative("hairP")}, ${g.uniform("mycoHairParams")}.z);\n}`,
+    "#endif",
+    "#endif",
+  ].join("\n");
+};
+
+/** The strand tangent and the lobe parameters, once the normal is final. */
+const beforeLights = (language: PbrLanguage): string => {
+  const g = GLUE[language];
+  const wgsl = language === "wgsl";
+  return [
+    "#ifdef MYCO_HAIR",
+    "{",
+    wgsl ? "var hairT: vec3f = TBN[0];" : "vec3 hairT = TBN[0];",
+    "#ifdef MYCO_HAIR_FLOW",
+    wgsl ? `let hairFlow: vec2f = ${g.flowSample} * 2.0 - vec2f(1.0);` : `vec2 hairFlow = ${g.flowSample} * 2.0 - 1.0;`,
+    `hairT = TBN * ${g.vec3}(hairFlow, 0.0);`,
+    "#endif",
+    "hairT = hairT - normalW * dot(normalW, hairT);",
+    `mycoHairT = hairT * ${wgsl ? "inverseSqrt" : "inversesqrt"}(max(dot(hairT, hairT), 0.00000001));`,
+    `mycoHairShifts = ${g.uniform("mycoHairLobes")}.xy;`,
+    `mycoHairRough = ${g.uniform("mycoHairLobes")}.zw;`,
+    `mycoHairTT = ${g.uniform("mycoHairParams")}.x;`,
+    `mycoHairRimTint = ${g.uniform("mycoHairRim")}.rgb;`,
+    "}",
+    "#endif",
+  ].join("\n");
+};
+
+/** Each light's diffuse and specular: the same text in both languages and both loops. */
+const DIRECT_DIFFUSE = "#ifdef MYCO_HAIR\ninfo.diffuse = lightColor * (preInfo.attenuation * mycoHairDiffuse(mycoHairT, V, preInfo.L));\n#endif";
+const DIRECT_SPECULAR = "#ifdef MYCO_HAIR\ninfo.specular = lightColor * preInfo.attenuation * mycoHairSpecular(mycoHairT, V, preInfo.L, surfaceAlbedo, mycoHairShifts, mycoHairRough, mycoHairTT, mycoHairRimTint);\n#endif";
+
+/**
+ * The environment's specular for both lobes, through Babylon's own `createReflectionCoords` (the lobe's tilted normal
+ * in a copy of `anisotropicOut`) and `sampleReflectionTexture` (the lobe's roughness), in place of Babylon's radiance.
+ */
+function environment(language: PbrLanguage): string {
+  const wgsl = language === "wgsl";
+  const u = GLUE[language].uniform;
+  const sample = (lobe: "R" | "TRT", shift: string, rough: string): string => {
+    const coords = `hairCoords${lobe}`;
+    const head = wgsl
+      ? [`hairLobe.anisotropicNormal = mycoHairLobeNormal(mycoHairT, viewDirectionW, ${shift});`, `let ${coords} = createReflectionCoords(fragmentInputs.vPositionW, normalW, hairLobe);`, `let hairEnv${lobe}: vec3f = sampleReflectionTexture(convertRoughnessToAverageSlope(${rough}), uniforms.vReflectionMicrosurfaceInfos, uniforms.vReflectionInfos, uniforms.vReflectionColor`]
+      : [`hairLobe.anisotropicNormal = mycoHairLobeNormal(mycoHairT, viewDirectionW, ${shift});`, `createReflectionCoords(vPositionW, normalW, hairLobe, hairCoords);`, `sampleReflectionTexture(convertRoughnessToAverageSlope(${rough}), vReflectionMicrosurfaceInfos, vReflectionInfos, vReflectionColor`];
+    return [
+      ...head,
+      "#if defined(LODINREFLECTIONALPHA) && !defined(REFLECTIONMAP_SKYBOX)",
+      ", NdotVUnclamped",
+      "#endif",
+      "#ifdef LINEARSPECULARREFLECTION",
+      `, ${rough}`,
+      "#endif",
+      wgsl ? `, reflectionSampler, reflectionSamplerSampler, ${coords}` : ", reflectionSampler, hairCoords",
+      "#ifndef LODBASEDMICROSFURACE",
+      wgsl ? ", reflectionLowSampler, reflectionLowSamplerSampler, reflectionHighSampler, reflectionHighSamplerSampler" : ", reflectionSamplerLow, reflectionSamplerHigh",
+      "#endif",
+      "#ifdef REALTIME_FILTERING",
+      `, ${u("vReflectionFilteringInfo")}`,
+      "#endif",
+      wgsl ? ").rgb;" : `, hairEnv${lobe});`,
+    ].join("\n");
+  };
+  return [
+    "#if defined(MYCO_HAIR) && defined(REFLECTION) && defined(ANISOTROPIC)",
+    "{",
+    wgsl ? "var hairLobe: anisotropicOutParams = anisotropicOut;" : "anisotropicOutParams hairLobe = anisotropicOut;",
+    ...(wgsl ? [] : ["#ifdef REFLECTIONMAP_3D", "vec3 hairCoords;", "#else", "vec2 hairCoords;", "#endif", "vec4 hairEnvR;", "vec4 hairEnvTRT;"]),
+    sample("R", "mycoHairShifts.x", "mycoHairRough.x"),
+    sample("TRT", "mycoHairShifts.y", "mycoHairRough.y"),
+    wgsl
+      ? "finalRadianceScaled = (hairEnvR * mycoHairIblR(mycoHairT, viewDirectionW) + hairEnvTRT * mycoHairIblTRT(mycoHairT, viewDirectionW, surfaceAlbedo)) * uniforms.vLightingIntensity.z;"
+      : "finalRadianceScaled = (hairEnvR.rgb * mycoHairIblR(mycoHairT, viewDirectionW) + hairEnvTRT.rgb * mycoHairIblTRT(mycoHairT, viewDirectionW, surfaceAlbedo)) * vLightingIntensity.z;",
+    "}",
+    "#endif",
+  ].join("\n");
+}
+
+/** The plugin's code in one language, for Babylon's `getCustomCode`. */
+export function hairFragmentCode(language: PbrLanguage): { [point: string]: string } {
+  return {
+    CUSTOM_FRAGMENT_DEFINITIONS: definitions(language),
+    CUSTOM_FRAGMENT_MAIN_BEGIN: mainBegin(language),
+    CUSTOM_FRAGMENT_BEFORE_LIGHTS: beforeLights(language),
+    ...pbrInjections(language, "fragment", {
+      alphaTestCutoff: "mycoHairCut",
+      directDiffuse: DIRECT_DIFFUSE,
+      directSpecular: DIRECT_SPECULAR,
+      finalDiffuse: environment(language),
+    }),
+  };
+}
+
+/** @internal The hair shader's plugin on one PBR material. */
+export class MycoHairPlugin extends MycoMaterialPlugin {
+  private params: HairParams = { ...DEFAULT_PARAMS, rimTint: [...DEFAULT_PARAMS.rimTint] };
+  private flow: BaseTexture | null = null;
+  /** Whether the program compiled with the hashed alpha test (the tier's TAA can change under it). */
+  private compiledHashed: boolean | null = null;
+
+  constructor(material: Material) {
+    super(material, HAIR_PLUGIN, 190, new HairDefines()); // before a hair graph's plugin (200), which overrides its globals
+    this.register();
+  }
+
+  override getClassName(): string {
+    return "MycoHairPlugin";
+  }
+
+  /** The hair values, as the shader takes them. */
+  get values(): Readonly<HairParams> {
+    return this.params;
+  }
+
+  set values(p: HairParams) {
+    this.params = { ...p, rimTint: [...p.rimTint] };
+  }
+
+  /**
+   * Whether the material draws as hair. Babylon can't take a plugin off a material, so a material that stops being
+   * hair keeps the plugin with `MYCO_HAIR` off: its code is then inert, and the alpha test is Babylon's own.
+   */
+  get hair(): boolean {
+    return this.on;
+  }
+
+  set hair(on: boolean) {
+    if (on === this.on) return;
+    this.on = on;
+    this.markAllDefinesAsDirty();
+  }
+
+  private on = true;
+
+  /** The flow map (strand direction in tangent space), or null for the mesh tangent. */
+  get flowMap(): BaseTexture | null {
+    return this.flow;
+  }
+
+  set flowMap(t: BaseTexture | null) {
+    if (t === this.flow) return;
+    const had = !!this.flow;
+    this.flow = t;
+    if (had !== !!t) this.markAllDefinesAsDirty();
+  }
+
+  override isReadyForSubMesh(): boolean {
+    return !this.flow || this.flow.isReady();
+  }
+
+  override prepareDefinesBeforeAttributes(defines: MaterialDefines): void {
+    if (this.flow) {
+      defines._needUVs = true;
+      defines["MAINUV1"] = true;
+    }
+  }
+
+  override prepareDefines(defines: HairDefines): void {
+    defines.MYCO_HAIR = this.on;
+    defines.MYCO_HAIR_HASHED = this.compiledHashed = this.on && hashedAlpha();
+    defines.MYCO_HAIR_FLOW = this.on && !!this.flow;
+  }
+
+  override getSamplers(samplers: string[]): void {
+    samplers.push(FLOW_SAMPLER);
+  }
+
+  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
+    return {
+      ubo: [
+        { name: "mycoHairLobes", size: 4, type: "vec4" },
+        { name: "mycoHairParams", size: 4, type: "vec4" },
+        { name: "mycoHairRim", size: 4, type: "vec4" },
+      ],
+      fragment: "",
+    };
+  }
+
+  override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
+    // A tier change that switches TAA switches the alpha test: compile that variant next.
+    if (this.compiledHashed !== null && this.compiledHashed !== (this.on && hashedAlpha())) this.markAllDefinesAsDirty();
+    const p = this.params;
+    ubo.updateFloat4("mycoHairLobes", p.primaryShift, p.secondaryShift, p.primaryRoughness, p.secondaryRoughness);
+    ubo.updateFloat4("mycoHairParams", p.transmission, p.alphaCutoff, scene.getFrameId() % 256, 0);
+    ubo.updateFloat4("mycoHairRim", p.rimTint[0], p.rimTint[1], p.rimTint[2], 0);
+    if (this.flow) ubo.setTexture(FLOW_SAMPLER, this.flow);
+  }
+
+  override getActiveTextures(active: BaseTexture[]): void {
+    if (this.flow) active.push(this.flow);
+  }
+
+  override hasTexture(texture: BaseTexture): boolean {
+    return texture === this.flow;
+  }
+
+  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
+    if (shaderType !== "fragment") return null;
+    return hairFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl");
+  }
+
+  /** A clone's plugin (Babylon's `_clonePlugins`) takes the values and shares the flow map. */
+  override copyTo(plugin: MycoHairPlugin): void {
+    plugin.values = this.params;
+    plugin.flowMap = this.flow;
+    plugin.hair = this.on;
+  }
+
+  override serialize(): ReturnType<MycoMaterialPlugin["serialize"]> {
+    return { ...super.serialize(), hair: { ...this.params, rimTint: [...this.params.rimTint] }, hairOn: this.on };
+  }
+
+  override parse(source: { hair?: HairParams; hairOn?: boolean }, scene: Scene, rootUrl: string): void {
+    super.parse(source, scene, rootUrl);
+    if (source.hair) this.values = source.hair;
+    if (source.hairOn !== undefined) this.hair = source.hairOn;
+  }
+}
+
+// Babylon re-creates a material's plugins by class name when it clones the material (`Material._ParsePlugins`).
+RegisterClass("BABYLON.MycoHairPlugin", MycoHairPlugin);
+
+/** @internal The hair plugin on `m`, or null when `m` isn't a hair material. */
+export function hairPlugin(m: Material): MycoHairPlugin | null {
+  const p = m.pluginManager?.getPlugin<MycoHairPlugin>(HAIR_PLUGIN);
+  return p instanceof MycoHairPlugin && p.hair ? p : null;
+}
+
+/**
+ * @internal Make `m` a hair material with `params` (adding the plugin the first time), or plain PBR again (null): the
+ * PBR settings hair needs (alpha tested, from the albedo's alpha; dielectric; Babylon's anisotropy at strength 0 for its
+ * tangent frame) are set here.
+ */
+export function setHair(m: PBRMaterial, params: HairParams | null): void {
+  const existing = m.pluginManager?.getPlugin<MycoHairPlugin>(HAIR_PLUGIN) as MycoHairPlugin | null | undefined;
+  if (!params) {
+    if (existing?.hair) {
+      existing.hair = false;
+      m.anisotropy.isEnabled = false;
+    }
+    return;
+  }
+  const plugin = existing ?? new MycoHairPlugin(m);
+  plugin.hair = true;
+  plugin.values = params;
+  m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+  m.alphaCutOff = params.alphaCutoff;
+  m.useAlphaFromAlbedoTexture = true;
+  m.metallic = 0;
+  m.roughness = params.primaryRoughness;
+  m.anisotropy.isEnabled = true;
+  m.anisotropy.intensity = 0;
+}
+
+/** @internal A hair material's flow map. */
+export function setHairFlowMap(m: PBRMaterial, tex: BaseTexture | null): void {
+  const p = hairPlugin(m);
+  if (p) p.flowMap = tex;
+}

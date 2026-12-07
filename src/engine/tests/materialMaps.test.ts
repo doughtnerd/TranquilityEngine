@@ -61,7 +61,9 @@ describe("material asset maps (ADR 0118)", () => {
       settings.shader = "physical";
       const m = new PBRMaterial("physical", scene);
       const slots = builtinTextureSlots(m, settings);
-      expect(slots).toHaveLength(2 + MATERIAL_MAPS.length - 1); // no base texture set; the normal map and every map
+      expect(slots).toHaveLength(2 + MATERIAL_MAPS.filter((x) => x.shader !== "hair").length - 1); // no base texture set; the normal map and every map but hair's (ADR 0691)
+      expect(slots.some((s) => s.image === "t/flowMap.png")).toBe(false);
+      expect(builtinTextureSlots(new PBRMaterial("hair", scene), { ...settings, shader: "hair" }).map((s) => s.image)).toContain("t/flowMap.png");
       expect(slots.find((s) => s.image === "t/sheenColorMap.png")!.srgb).toBe(true);
       expect(slots.find((s) => s.image === "t/thicknessMap.png")!.srgb).toBe(false);
       for (const s of slots) s.apply(new Texture(null, scene));

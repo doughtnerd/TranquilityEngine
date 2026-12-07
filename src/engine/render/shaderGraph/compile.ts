@@ -57,6 +57,8 @@ export interface CompiledShaderGraph {
     physical: Partial<Record<PhysicalInput, string>> | null;
     /** The alpha clip threshold's expression, or null when clipping is off. */
     alphaClip: string | null;
+    /** Hair graphs (ADR 0691 §3): every hair output's expression; absent or null for other targets. */
+    hair?: Record<HairInput, string> | null;
   };
   uniforms: CompiledUniform[];
   /** Everything wrong, as "Title (id): message". */
@@ -105,6 +107,11 @@ export type PhysicalInput =
   | "anisotropyDirection"
   | "specularIntensity"
   | "specularColor";
+
+/** The hair target's output inputs (ADR 0691 §3). */
+export type HairInput = "hairTangent" | "hairShift" | "primaryRoughness" | "secondaryRoughness" | "hairTransmission";
+
+const HAIR_INPUTS: readonly HairInput[] = ["hairTangent", "hairShift", "primaryRoughness", "secondaryRoughness", "hairTransmission"];
 
 /** Surfaces are WGSL (ADR 0081): Babylon's dialect, inside its PBR material through a material plugin. */
 const WGSL_LANGUAGE: GraphLanguage = {
@@ -165,12 +172,14 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const lit = (graph.target === "lit" || graph.target === "physical") && !sub;
   const spriteLit = graph.target === "sprite-lit" && !sub;
   const physicalTarget = graph.target === "physical" && !sub;
+  const hairTarget = graph.target === "hair" && !sub;
   const port = (id: string) => OUTPUT_INPUTS.find((p) => p.id === id)!;
   const connected = (id: string) => root.incoming.has(portRef(output.id, id));
 
   let offset: string | null = null, baseColor: string, alpha: string;
   let metalness: string | null = null, roughness: string | null = null, emission: string | null = null, normal: string | null = null, alphaClip: string | null = null, mask: string | null = null;
   let physical: Partial<Record<PhysicalInput, string>> | null = null;
+  let hair: Record<HairInput, string> | null = null;
   if (sub) {
     // A sub-graph draws its first output, unlit (its preview).
     const first = sub.outputs[0];
@@ -191,11 +200,12 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     alpha = fragment.surface(output, port("alpha"));
     metalness = lit ? fragment.surface(output, port("metalness")) : null;
     roughness = lit ? fragment.surface(output, port("roughness")) : null;
-    emission = lit ? fragment.surface(output, port("emission")) : null;
-    normal = (lit || spriteLit) && connected("normal") ? fragment.surface(output, port("normal")) : null;
+    emission = lit || hairTarget ? fragment.surface(output, port("emission")) : null;
+    normal = (lit || spriteLit || hairTarget) && connected("normal") ? fragment.surface(output, port("normal")) : null;
     mask = spriteLit && connected("mask") ? fragment.surface(output, port("mask")) : null;
     const clipValue = output.inputs?.alphaClip;
     alphaClip = connected("alphaClip") || (typeof clipValue === "number" && clipValue > 0) ? fragment.surface(output, port("alphaClip")) : null;
+    if (hairTarget) hair = Object.fromEntries(HAIR_INPUTS.map((id) => [id, fragment.surface(output, port(id))])) as Record<HairInput, string>;
     if (physicalTarget) {
       // Each feature compiles in only when it's used: connected, or its inline value away from the default.
       const used = (id: PhysicalInput) => {
@@ -253,7 +263,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const target = sub ? "unlit" : graph.target;
   const surface = sub ? "opaque" : graph.surface;
   const linearKey = uniforms.filter((u) => u.linear).map((u) => u.name).join(",");
-  const keyParts = [target, surface, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), usesShaderLevel ? shaderLevel : ""];
+  const keyParts = [target, surface, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", usesShaderLevel ? shaderLevel : ""];
   const key = hash(keyParts.join("\u0000"));
 
   return {
@@ -261,7 +271,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     surface,
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
-    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip },
+    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, hair },
     uniforms,
     problems,
     nodeProblems,
@@ -316,6 +326,7 @@ export function shaderGraphListing(c: CompiledShaderGraph): string {
     ...(c.fragment.normal ? [`// tangent-space normal ${c.fragment.normal}`] : []),
     ...(c.fragment.emission ? [`// emission ${c.fragment.emission}`] : []),
     ...Object.entries(c.fragment.physical ?? {}).map(([k, v]) => `// ${k} ${v} (physical)`),
+    ...Object.entries(c.fragment.hair ?? {}).map(([k, v]) => `// ${k} ${v} (hair)`),
   ];
   const indent = (s: string) => s.split("\n").filter(Boolean).map((l) => `  ${l}`).join("\n");
   return [

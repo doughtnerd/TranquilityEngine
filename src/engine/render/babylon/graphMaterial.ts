@@ -17,6 +17,10 @@
  *   values (`physicalPoints`): clear coat and its roughness, sheen colour and roughness,
  *   transmission and thickness (the sub-surface block's refraction), IOR (F0 and the refraction),
  *   iridescence, and specular intensity (the F0 factor).
+ * - hair graphs (ADR 0691 §3): the material is a hair material (`setHair`, the hair plugin's lobes in every light), and
+ *   the graph's tangent, shift, roughnesses and transmission replace the plugin's values just before the lights (this
+ *   plugin's code comes after the hair plugin's at that point); the alpha clip tests against the hair threshold (hashed
+ *   with TAA), after the graph's alpha.
  *
  * Shadows: a graph with a vertex offset gives its material a `ShadowDepthWrapper`, so shadow maps draw
  * the displaced mesh. The wrapper is
@@ -45,11 +49,12 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { propertyOverride, type GraphValue } from "../../scene/shaderGraph";
 import { useEngineLightFalloff } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { setHair } from "./hairMaterial";
 import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
 import { DEFAULT_RIG, DEFAULT_SUN_TOWARD } from "./defaultRig";
 import { allKeywordDefines, keywordDefines, type KeywordValue } from "../../scene/shaderKeywords";
 import { srgbToLinear } from "../../core/colorSpace";
-import { linearColor, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform, type PhysicalInput } from "../shaderGraph/compile";
+import { linearColor, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform, type HairInput, type PhysicalInput } from "../shaderGraph/compile";
 import { normalizeAssetPath } from "../../scene/assetPath";
 
 /** Values every graph material reads, owned by the renderer and updated each frame. */
@@ -192,9 +197,10 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
   const code: { [point: string]: string } = {
     CUSTOM_FRAGMENT_DEFINITIONS: `${f.declarations}\n${f.normal || f.physical?.clearcoatNormal ? TANGENT_FRAME : ""}`,
     CUSTOM_FRAGMENT_MAIN_BEGIN: `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.alphaClip ? `if (alpha < ${f.alphaClip}) { discard; }` : ""].join("\n"),
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? `if (alpha < ${f.alphaClip}) { discard; }` : ""].join("\n"),
   };
-  if (c.target === "lit" || c.target === "physical") {
+  if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
+  if (c.target === "lit" || c.target === "physical" || c.target === "hair") {
     const points: { [P in PbrPoint]?: PbrCode } = {};
     const ior = f.physical?.ior;
     if (f.metalness || f.roughness || ior) {
@@ -209,6 +215,31 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
     Object.assign(code, pbrInjections("wgsl", "fragment", points));
   }
   return code;
+}
+
+/**
+ * A hair graph's alpha test (ADR 0691 §3), after its alpha: the hashed threshold with TAA, else the graph's clip (or the
+ * material's cutoff). Babylon's own test runs earlier, on the albedo colour's alpha alone.
+ */
+function hairGraphClip(clip: string | null): string {
+  return ["#ifdef MYCO_HAIR_HASHED", "if (alpha < mycoHairCut) { discard; }", "#else", `if (alpha < ${clip ?? "mycoHairCut"}) { discard; }`, "#endif"].join("\n");
+}
+
+/**
+ * A hair graph's values (ADR 0691 §3), over the hair plugin's just before the lights: the strand tangent from tangent
+ * space (kept across the shaded normal), the shift added to both highlights' own, the roughnesses and transmission.
+ */
+function hairGraphCode(h: Record<HairInput, string>): string {
+  return [
+    "{",
+    `var hairGT: vec3f = TBN * (${h.hairTangent});`,
+    "hairGT = hairGT - normalW * dot(normalW, hairGT);",
+    "mycoHairT = hairGT * inverseSqrt(max(dot(hairGT, hairGT), 0.00000001));",
+    "}",
+    `mycoHairShifts = mycoHairShifts + vec2f(${h.hairShift});`,
+    `mycoHairRough = vec2f(${h.primaryRoughness}, ${h.secondaryRoughness});`,
+    `mycoHairTT = ${h.hairTransmission};`,
+  ].join("\n");
 }
 
 /**
@@ -479,6 +510,8 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   material.twoSidedLighting = c.doubleSided;
   if (c.surface === "transparent") material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   if (c.target === "physical") enablePhysicalLayers(material, c.fragment.physical ?? {});
+  // A hair graph is a hair material (ADR 0691 §3): the plugin at the hair shader's defaults, which the graph's outputs replace.
+  if (c.target === "hair") setHair(material, { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] });
   const state: GraphState = { numbers: new Map(), textures: new Map(), defines: new Set() };
   // Babylon refuses a plugin for a language it can't draw: graphs on the WebGL2 fallback (and shader
   // assets without GLSL there, or without WGSL on WebGPU) draw plain PBR.

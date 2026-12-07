@@ -10,7 +10,8 @@ import { parseHex } from "../../core/colorSpace";
 import { Color as EngineColor } from "../../core/math";
 import type { GraphValue } from "../../scene/shaderGraph";
 import type { MaterialPropertyValue } from "../components";
-import { setLinearColor3 } from "./linearColor";
+import { hairPlugin, type HairParams, type MycoHairPlugin } from "./hairMaterial";
+import { linearColor3, setLinearColor3 } from "./linearColor";
 import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
 import type { TextureTransform } from "./textureTransform";
 
@@ -73,6 +74,9 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   m.metallicF0Factor = base.metallicF0Factor;
   m.metallicReflectanceColor.copyFrom(base.metallicReflectanceColor);
 
+  const hair = hairPlugin(m);
+  if (hair) applyHairOverrides(hair, hairPlugin(base) ?? hair, values);
+
   const color = overrideColor(values.color);
   if (color) {
     setLinearColor3(m.albedoColor, color);
@@ -83,7 +87,7 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   if (emission) setLinearColor3(m.emissiveColor, emission);
   for (const [key, set] of NUMBER_OVERRIDES) {
     const v = values[key];
-    if (typeof v === "number") set(m, v);
+    if (typeof v === "number" && !(hair && key === "transmission")) set(m, v); // hair's transmission is its glow (TT), not glass
   }
   const rotation = values.anisotropyRotation;
   if (typeof rotation === "number") m.anisotropy.angle = (rotation * Math.PI) / 180;
@@ -91,6 +95,24 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   if (sheenColor) setLinearColor3(m.sheen.color, sheenColor);
   const specular = overrideColor(values.specularColor);
   if (specular) setLinearColor3(m.metallicReflectanceColor, specular);
+}
+
+/** The hair shader's numeric overrides (ADR 0691 §3), as `MeshRenderer.setMaterialProperty` names them. */
+const HAIR_NUMBERS = ["primaryShift", "secondaryShift", "primaryRoughness", "secondaryRoughness", "transmission"] as const;
+
+/** A hair copy's values: the base's, then `values`' hair overrides (`rimTint` an sRGB colour, made linear). */
+function applyHairOverrides(hair: MycoHairPlugin, base: MycoHairPlugin, values: Record<string, GraphValue>): void {
+  const next: HairParams = { ...base.values, rimTint: [...base.values.rimTint] };
+  for (const key of HAIR_NUMBERS) {
+    const v = values[key];
+    if (typeof v === "number") next[key] = v;
+  }
+  const rim = overrideColor(values.rimTint);
+  if (rim) {
+    const linear = linearColor3(rim);
+    next.rimTint = [linear.r, linear.g, linear.b];
+  }
+  hair.values = next;
 }
 
 /** A slot override's numbers (a vector, colour or list of numbers), or null for a number or string. */
