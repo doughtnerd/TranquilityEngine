@@ -87,5 +87,29 @@
     "roots": [
       "audio/vo"
     ]
-  }
+  },
+  "ducking": [
+    {
+      "target": "Music",
+      "trigger": "Voice",
+      "mode": "presence",
+      "detector": "rms",
+      "thresholdDb": -36,
+      "amountDb": -8,
+      "attackMs": 60,
+      "releaseMs": 700,
+      "enabled": true
+    },
+    {
+      "target": "Ambience",
+      "trigger": "Voice",
+      "mode": "presence",
+      "detector": "rms",
+      "thresholdDb": -36,
+      "amountDb": -5,
+      "attackMs": 60,
+      "releaseMs": 700,
+      "enabled": true
+    }
+  ]
 }

@@ -43,6 +43,10 @@ import "../../../samples/techdemo/scripts/behaviors/RopeLine";
 import { Townsfolk } from "../../../samples/techdemo/scripts/behaviors/Townsfolk";
 import { Barker } from "../../../samples/techdemo/scripts/behaviors/Barker";
 import "../../../samples/techdemo/scripts/behaviors/Flicker";
+import { TourGame } from "../../../samples/techdemo/scripts/behaviors/TourGame";
+import "../../../samples/techdemo/scripts/systems/stations";
+import "../../../samples/techdemo/scripts/systems/presentation";
+import { serveSampleUI } from "./sampleUI";
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/techdemo", import.meta.url));
 /** The size tripwire (plan §4.5). Raise it with a reason in docs/design/techdemo/build-log.md (CLAUDE.md: gates are tripwires). */
@@ -82,10 +86,18 @@ async function startScene(): Promise<Engine> {
   const project = await readProject(SAMPLE);
   Assets.clearSources();
   Assets.addSource(project.assets);
+  serveSampleUI(import.meta.glob("../../../samples/techdemo/ui/*.svelte", { eager: true }));
   const engine = await Engine.create({ headless: true, project: project.settings });
   engines.push(engine);
   await SceneManager.load("scenes/main.scene.json");
   return engine;
+}
+/** Skip the title (M7a): free roam, optionally from a station's viewpoint, so the stations near it switch their heavy parts on. */
+function explore(engine: Engine, station?: number): void {
+  engine.step(1 / 60);
+  const game = GameObject.findObjectOfType(TourGame)!;
+  game.explore();
+  if (station !== undefined) game.teleport(station);
 }
 const allOf = GameObject.findObjectsOfType.bind(GameObject);
 afterAll(() => releaseBakeCaches());
@@ -125,6 +137,7 @@ describe("tech demo sample", () => {
     const project = await readProject(SAMPLE);
     Assets.clearSources();
     Assets.addSource(project.assets);
+    serveSampleUI(import.meta.glob("../../../samples/techdemo/ui/*.svelte", { eager: true }));
     const engine = await Engine.create({ headless: true, project: project.settings });
     engines.push(engine);
     await SceneManager.load("scenes/main.scene.json");
@@ -148,7 +161,7 @@ describe("tech demo sample", () => {
     const headlessLodNote = /asks for LOD levels, which only the editor generates and game builds bake/;
     expect(warn.mock.calls.map((c) => c.join(" ")).filter((m) => !headlessLodNote.test(m))).toEqual([]);
     expect(error.mock.calls.map((c) => c.join(" "))).toEqual([]);
-  });
+  }, 60_000); // with the game UI mounted it takes a few seconds under load
 
   it("decodes every compressed model through the importer, with triangles and finite positions", async () => {
     const models = files(join(SAMPLE, "models")).filter((f) => f.endsWith(".glb"));
@@ -218,7 +231,7 @@ describe("tech demo sample", () => {
       expect(problems, m).toEqual([]);
       for (const tex of [settings.texture, settings.normalMap, settings.metalRoughMap, settings.occlusionMap].filter(Boolean)) expect(all, `${m}: ${tex}`).toContain(tex.replace(/^asset:/, ""));
     }
-    expect(json("project.json").input.actionSets).toEqual(["input/techdemo.actions.json"]);
+    expect(json("project.json").input.actionSets).toEqual(expect.arrayContaining(["input/techdemo.actions.json", "input/tour.actions.json"]));
     const actions = json("input/techdemo.actions.json").actions.map((a: { name: string }) => a.name);
     for (const m of json("input/yard.input.json").mappings) expect(actions).toContain(m.action);
     const graph = json("graphs/villager.animgraph.json");
@@ -228,6 +241,7 @@ describe("tech demo sample", () => {
 
   it("runs the village and harbour: clustered lights, decals, lines, a sailing pinnace and floating buoys", async () => {
     const engine = await startScene();
+    explore(engine);
     for (let i = 0; i < 30; i++) engine.step(1 / 60);
     const lamps = allOf(Light).filter((l) => l.type === "point" || l.type === "spot");
     expect(lamps.length).toBeGreaterThanOrEqual(40);
@@ -253,6 +267,7 @@ describe("tech demo sample", () => {
 
   it("throws a crate with F in the cargo yard, which knocks the ragdoll villager down; he gets up again", async () => {
     const engine = await startScene();
+    explore(engine);
     const ragdoll = GameObject.findObjectOfType(Ragdoll)!;
     const villager = ragdoll.node.transform!.worldPosition;
     // Stand the free-fly camera in the yard, 6 m east of the villager, looking west at him.
@@ -362,6 +377,7 @@ describe("tech demo sample", () => {
   it("brings the market square to life headless: smoke on the chimneys, townsfolk walking the baked navmesh, barks subtitled in three languages", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {}); // the navigation runtime's route reports
     const engine = await startScene();
+    explore(engine, 6); // the vendors and the fiddler are heavy parts of stations 6 and 7: on near them
     for (let i = 0; i < 20; i++) {
       await settle();
       engine.step(1 / 60);

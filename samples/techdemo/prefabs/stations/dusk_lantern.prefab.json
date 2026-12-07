@@ -1,0 +1,135 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "lantern",
+      "name": "Dusk Lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "globe",
+      "name": "Globe",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.24,
+              0.24,
+              0.24
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/dusk_lantern_glow.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cap",
+      "name": "Cap",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.15,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.18,
+              0.06,
+              0.18
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/dusk_lantern_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "name": "Dusk Light",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 320,
+            "color": [
+              1,
+              0.7,
+              0.4,
+              1
+            ],
+            "range": 9
+          }
+        }
+      ]
+    }
+  ]
+}

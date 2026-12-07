@@ -1,0 +1,25 @@
+{
+  "name": "cinematic",
+  "mappings": [
+    {
+      "action": "tourSkip",
+      "control": "<Keyboard>/escape"
+    },
+    {
+      "action": "tourSkip",
+      "control": "<Gamepad>/buttonEast"
+    },
+    {
+      "action": "tourPlayPause",
+      "control": "<Keyboard>/space"
+    },
+    {
+      "action": "tourPlayPause",
+      "control": "<Gamepad>/start"
+    },
+    {
+      "action": "tourStats",
+      "control": "<Keyboard>/f3"
+    }
+  ]
+}

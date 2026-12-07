@@ -1,0 +1,15 @@
+{
+  "format": "myco.playlist@1",
+  "type": "clip",
+  "output": "Music",
+  "playback": {
+    "plays": "oneShot",
+    "maxInstances": 2,
+    "priority": 180
+  },
+  "entries": [
+    {
+      "sample": "music/stinger_chime.wav"
+    }
+  ]
+}

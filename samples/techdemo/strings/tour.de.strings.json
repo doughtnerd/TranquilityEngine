@@ -1,0 +1,86 @@
+{
+  "format": "myco.translation@1",
+  "language": "de",
+  "strings": {
+    "station.0.name": {
+      "text": "Die Bucht von oben",
+      "status": "translated",
+      "source": null
+    },
+    "station.0.features": {
+      "text": "Himmel, Wolken und Wasser hinter dem Svelte-Titelbildschirm; der Bildschirmstapel; das Musiksegment Außen; der Ladefortschritt.",
+      "status": "translated",
+      "source": null
+    },
+    "station.1.name": {
+      "text": "Überblick über die Bucht",
+      "status": "translated",
+      "source": null
+    },
+    "station.1.features": {
+      "text": "Prozeduraler Himmel zur goldenen Stunde, volumetrische Wolken, Sonne mit kaskadierten Schatten, Höhen- und Volumennebel, Gelände, LOD und Verdeckung des fernen Dorfs, automatische Belichtung.",
+      "status": "translated",
+      "source": null
+    },
+    "station.2.name": {
+      "text": "Boote auf dem Wasser",
+      "status": "translated",
+      "source": null
+    },
+    "station.2.features": {
+      "text": "Gerstner-Wasser, Brandung aus der Tiefenkarte, GPU-Kielwasser mit Rumpfabdrücken, Auftrieb, Aufprallgischt.",
+      "status": "translated",
+      "source": null
+    },
+    "station.3.name": {
+      "text": "Der Steg",
+      "status": "translated",
+      "source": null
+    },
+    "station.3.features": {
+      "text": "Instanzierter modularer Steg, Seile und Wimpel als Linien, Decals, geclusterte Laternenlichter, Möwenspuren, räumlicher Klang.",
+      "status": "translated",
+      "source": null
+    },
+    "station.5.name": {
+      "text": "Der Frachthof",
+      "status": "translated",
+      "source": null
+    },
+    "station.5.features": {
+      "text": "Starrkörper, Scharnier-, Seil-, Kugel-, Schiebe- und Federgelenke, eine Ragdoll, die wieder aufsteht, Trigger, Kamerawackeln. F wirft eine Kiste, G schwenkt den Kran.",
+      "status": "translated",
+      "source": null
+    },
+    "station.10.name": {
+      "text": "Die Klippenwiese",
+      "status": "translated",
+      "source": null
+    },
+    "station.10.features": {
+      "text": "Geländeschichten und triplanare Klippen, instanzierte Bäume mit LOD-Überblendung, Verdeckung hinter der Landzunge.",
+      "status": "translated",
+      "source": null
+    },
+    "station.11.name": {
+      "text": "Das Schaufenster des Kuriositätenladens",
+      "status": "translated",
+      "source": null
+    },
+    "station.11.features": {
+      "text": "Materialgalerie: Klarlack, Glanz, Transmission, Irisieren, Anisotropie, eine Reflexionssonde.",
+      "status": "translated",
+      "source": null
+    },
+    "station.13.name": {
+      "text": "Finale",
+      "status": "translated",
+      "source": null
+    },
+    "station.13.features": {
+      "text": "Eine Timeline fährt in der Dämmerung zurück: Laternengruppen gehen nacheinander an, die Sonne wird schwächer, das Finale-Thema spielt und ein Marker öffnet den Abspann.",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

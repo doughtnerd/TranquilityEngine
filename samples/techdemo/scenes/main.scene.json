@@ -93,6 +93,12 @@
         {
           "type": "engine.AudioListener",
           "data": {}
+        },
+        {
+          "type": "techdemo.Viewer",
+          "data": {
+            "priority": 0
+          }
         }
       ]
     },
@@ -16451,6 +16457,2451 @@
               0.070519,
               0.43702
             ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-stations",
+      "name": "Stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-station-1",
+      "name": "Station 1 Plaque",
+      "parent": "u-stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              52,
+              15.056,
+              -136
+            ],
+            "rotation": [
+              0,
+              0.9665,
+              0,
+              0.256668
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Station",
+          "data": {
+            "index": 1,
+            "name": "station.1.name",
+            "features": "station.1.features",
+            "adrs": "0112, 0689, 0542, 0543, 0079",
+            "view": {
+              "$node": "station-1"
+            },
+            "captionRadius": 50,
+            "heavyRadius": 100,
+            "heavy": [],
+            "music": "exterior",
+            "near": false,
+            "heavyOn": true
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Plaque.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              600,
+              340
+            ],
+            "pixelSize": 0.002,
+            "maxUpdateRate": 4,
+            "dataProps": {
+              "station": "techdemo.Station"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-plaque-1",
+      "name": "Plaque",
+      "prefab": "prefabs/stations/plaque.prefab.json",
+      "parent": "u-station-1",
+      "overrides": [
+        {
+          "name": "Plaque"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-station-2",
+      "name": "Station 2 Plaque",
+      "parent": "u-stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -18,
+              3.15,
+              13.2
+            ],
+            "rotation": [
+              0,
+              -0.999488,
+              0,
+              0.032002
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Station",
+          "data": {
+            "index": 2,
+            "name": "station.2.name",
+            "features": "station.2.features",
+            "adrs": "0072, 0459, 0663, 0665",
+            "view": {
+              "$node": "v-station-2"
+            },
+            "captionRadius": 38,
+            "heavyRadius": 76,
+            "heavy": [],
+            "music": "exterior",
+            "near": false,
+            "heavyOn": true
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Plaque.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              600,
+              340
+            ],
+            "pixelSize": 0.002,
+            "maxUpdateRate": 4,
+            "dataProps": {
+              "station": "techdemo.Station"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-plaque-2",
+      "name": "Plaque",
+      "prefab": "prefabs/stations/plaque.prefab.json",
+      "parent": "u-station-2",
+      "overrides": [
+        {
+          "name": "Plaque"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-station-3",
+      "name": "Station 3 Plaque",
+      "parent": "u-stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              20,
+              3.15,
+              13.2
+            ],
+            "rotation": [
+              0,
+              0.958543,
+              0,
+              0.284947
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Station",
+          "data": {
+            "index": 3,
+            "name": "station.3.name",
+            "features": "station.3.features",
+            "adrs": "0396, 0395, 0688, 0347",
+            "view": {
+              "$node": "v-station-3"
+            },
+            "captionRadius": 18,
+            "heavyRadius": 36,
+            "heavy": [],
+            "music": "exterior",
+            "near": false,
+            "heavyOn": true
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Plaque.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              600,
+              340
+            ],
+            "pixelSize": 0.002,
+            "maxUpdateRate": 4,
+            "dataProps": {
+              "station": "techdemo.Station"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-plaque-3",
+      "name": "Plaque",
+      "prefab": "prefabs/stations/plaque.prefab.json",
+      "parent": "u-station-3",
+      "overrides": [
+        {
+          "name": "Plaque"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-station-5",
+      "name": "Station 5 Plaque",
+      "parent": "u-stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              30,
+              4.35,
+              -18
+            ],
+            "rotation": [
+              0,
+              0.266934,
+              0,
+              0.963715
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Station",
+          "data": {
+            "index": 5,
+            "name": "station.5.name",
+            "features": "station.5.features",
+            "adrs": "0092, 0375, 0336",
+            "view": {
+              "$node": "v-station-5"
+            },
+            "captionRadius": 19,
+            "heavyRadius": 38,
+            "heavy": [],
+            "music": "exterior",
+            "near": false,
+            "heavyOn": true
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Plaque.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              600,
+              340
+            ],
+            "pixelSize": 0.002,
+            "maxUpdateRate": 4,
+            "dataProps": {
+              "station": "techdemo.Station"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-plaque-5",
+      "name": "Plaque",
+      "prefab": "prefabs/stations/plaque.prefab.json",
+      "parent": "u-station-5",
+      "overrides": [
+        {
+          "name": "Plaque"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-station-6",
+      "name": "Station 6 Plaque",
+      "parent": "u-stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              55,
+              9.05,
+              8
+            ],
+            "rotation": [
+              0,
+              -0.861871,
+              0,
+              0.507128
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Station",
+          "data": {
+            "index": 6,
+            "name": "station.6.name",
+            "features": "station.6.features",
+            "adrs": "0057, 0671, 0065, 0355, 0357",
+            "view": {
+              "$node": "v-station-6"
+            },
+            "captionRadius": 17,
+            "heavyRadius": 70,
+            "heavy": [
+              {
+                "$node": "l-brazier"
+              },
+              {
+                "$node": "l-fish-stall"
+              },
+              {
+                "$node": "l-vendor-fish"
+              },
+              {
+                "$node": "l-vendor-fruit"
+              }
+            ],
+            "music": "market",
+            "near": false,
+            "heavyOn": true
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Plaque.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              600,
+              340
+            ],
+            "pixelSize": 0.002,
+            "maxUpdateRate": 4,
+            "dataProps": {
+              "station": "techdemo.Station"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-plaque-6",
+      "name": "Plaque",
+      "prefab": "prefabs/stations/plaque.prefab.json",
+      "parent": "u-station-6",
+      "overrides": [
+        {
+          "name": "Plaque"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-station-7",
+      "name": "Station 7 Plaque",
+      "parent": "u-stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              48.5,
+              5.148,
+              -20
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Station",
+          "data": {
+            "index": 7,
+            "name": "station.7.name",
+            "features": "station.7.features",
+            "adrs": "0687, 0688, 0079, 0347",
+            "view": {
+              "$node": "t-station-7"
+            },
+            "captionRadius": 12,
+            "heavyRadius": 40,
+            "heavy": [
+              {
+                "$node": "t-fiddler"
+              }
+            ],
+            "music": "tavern",
+            "near": false,
+            "heavyOn": true
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Plaque.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              600,
+              340
+            ],
+            "pixelSize": 0.002,
+            "maxUpdateRate": 4,
+            "dataProps": {
+              "station": "techdemo.Station"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-plaque-7",
+      "name": "Plaque",
+      "prefab": "prefabs/stations/plaque.prefab.json",
+      "parent": "u-station-7",
+      "overrides": [
+        {
+          "name": "Plaque"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-station-10",
+      "name": "Station 10 Plaque",
+      "parent": "u-stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -48,
+              36.891,
+              196
+            ],
+            "rotation": [
+              0,
+              0.894427,
+              0,
+              0.447214
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Station",
+          "data": {
+            "index": 10,
+            "name": "station.10.name",
+            "features": "station.10.features",
+            "adrs": "0689, 0542, 0543",
+            "view": {
+              "$node": "station-10"
+            },
+            "captionRadius": 17,
+            "heavyRadius": 34,
+            "heavy": [],
+            "music": "exterior",
+            "near": false,
+            "heavyOn": true
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Plaque.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              600,
+              340
+            ],
+            "pixelSize": 0.002,
+            "maxUpdateRate": 4,
+            "dataProps": {
+              "station": "techdemo.Station"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-plaque-10",
+      "name": "Plaque",
+      "prefab": "prefabs/stations/plaque.prefab.json",
+      "parent": "u-station-10",
+      "overrides": [
+        {
+          "name": "Plaque"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-station-11",
+      "name": "Station 11 Plaque",
+      "parent": "u-stations",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              41,
+              4.796,
+              31
+            ],
+            "rotation": [
+              0,
+              -0.963715,
+              0,
+              0.266934
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Station",
+          "data": {
+            "index": 11,
+            "name": "station.11.name",
+            "features": "station.11.features",
+            "adrs": "0043, 0052, 0118",
+            "view": {
+              "$node": "v-station-11"
+            },
+            "captionRadius": 12,
+            "heavyRadius": 24,
+            "heavy": [],
+            "music": "exterior",
+            "near": false,
+            "heavyOn": true
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Plaque.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              600,
+              340
+            ],
+            "pixelSize": 0.002,
+            "maxUpdateRate": 4,
+            "dataProps": {
+              "station": "techdemo.Station"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-plaque-11",
+      "name": "Plaque",
+      "prefab": "prefabs/stations/plaque.prefab.json",
+      "parent": "u-station-11",
+      "overrides": [
+        {
+          "name": "Plaque"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-title-cam",
+      "name": "Station 0: Title Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              150,
+              70,
+              -140
+            ],
+            "rotation": [
+              0.152728,
+              -0.343621,
+              0.056744,
+              0.924867
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 50,
+            "near": 0.3,
+            "far": 6000,
+            "occlusionCulling": true
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {
+            "toneMapping": "agx",
+            "exposureMode": "automatic",
+            "exposureCompensation": 0,
+            "autoExposureMin": 4,
+            "autoExposureMax": 15,
+            "autoExposureLowPercent": 40,
+            "autoExposureHighPercent": 95,
+            "adaptationSpeedUp": 2,
+            "adaptationSpeedDown": 1,
+            "bloom": true,
+            "bloomIntensity": 0.6,
+            "bloomThreshold": 0.9,
+            "bloomRadius": 0.8,
+            "ambientOcclusion": true,
+            "aoIntensity": 1.4,
+            "aoRadius": 1.5,
+            "contrast": 0.06,
+            "saturation": 0.08,
+            "vignette": true,
+            "vignetteDarkness": 0.35,
+            "vignetteOffset": 0.6,
+            "depthOfField": false,
+            "focusDistance": 60,
+            "focusRange": 40,
+            "screenSpaceReflections": true,
+            "ssrIntensity": 1,
+            "ssrMaxDistance": 120,
+            "ssrThickness": 0.6,
+            "screenSpaceGI": true,
+            "ssgiIntensity": 0.8,
+            "ssgiRadius": 6
+          }
+        },
+        {
+          "type": "techdemo.Viewer",
+          "data": {
+            "priority": 1
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-flythrough",
+      "name": "Cinematics: Fly-through",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.TimelineDirector",
+          "data": {
+            "timeline": "asset:cinematics/flythrough.timeline.json",
+            "playOnStart": false,
+            "wrapMode": "hold"
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-shot-a",
+      "name": "Shot A",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              106.483,
+              69.875,
+              -156.369
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 50,
+            "near": 0.3,
+            "far": 6000,
+            "occlusionCulling": true
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {
+            "toneMapping": "agx",
+            "exposureMode": "automatic",
+            "exposureCompensation": 0,
+            "autoExposureMin": 4,
+            "autoExposureMax": 15,
+            "autoExposureLowPercent": 40,
+            "autoExposureHighPercent": 95,
+            "adaptationSpeedUp": 2,
+            "adaptationSpeedDown": 1,
+            "bloom": true,
+            "bloomIntensity": 0.6,
+            "bloomThreshold": 0.9,
+            "bloomRadius": 0.8,
+            "ambientOcclusion": true,
+            "aoIntensity": 1.4,
+            "aoRadius": 1.5,
+            "contrast": 0.06,
+            "saturation": 0.08,
+            "vignette": true,
+            "vignetteDarkness": 0.35,
+            "vignetteOffset": 0.6,
+            "depthOfField": true,
+            "focusDistance": 30,
+            "focusRange": 24,
+            "screenSpaceReflections": true,
+            "ssrIntensity": 1,
+            "ssrMaxDistance": 120,
+            "ssrThickness": 0.6,
+            "screenSpaceGI": true,
+            "ssgiIntensity": 0.8,
+            "ssgiRadius": 6
+          }
+        },
+        {
+          "type": "techdemo.Viewer",
+          "data": {
+            "priority": 2
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-shot-b",
+      "name": "Shot B",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -11.522,
+              12.254,
+              -29.599
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 50,
+            "near": 0.3,
+            "far": 6000,
+            "occlusionCulling": true
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {
+            "toneMapping": "agx",
+            "exposureMode": "automatic",
+            "exposureCompensation": 0,
+            "autoExposureMin": 4,
+            "autoExposureMax": 15,
+            "autoExposureLowPercent": 40,
+            "autoExposureHighPercent": 95,
+            "adaptationSpeedUp": 2,
+            "adaptationSpeedDown": 1,
+            "bloom": true,
+            "bloomIntensity": 0.6,
+            "bloomThreshold": 0.9,
+            "bloomRadius": 0.8,
+            "ambientOcclusion": true,
+            "aoIntensity": 1.4,
+            "aoRadius": 1.5,
+            "contrast": 0.06,
+            "saturation": 0.08,
+            "vignette": true,
+            "vignetteDarkness": 0.35,
+            "vignetteOffset": 0.6,
+            "depthOfField": true,
+            "focusDistance": 30,
+            "focusRange": 24,
+            "screenSpaceReflections": true,
+            "ssrIntensity": 1,
+            "ssrMaxDistance": 120,
+            "ssrThickness": 0.6,
+            "screenSpaceGI": true,
+            "ssgiIntensity": 0.8,
+            "ssgiRadius": 6
+          }
+        },
+        {
+          "type": "techdemo.Viewer",
+          "data": {
+            "priority": 2
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-cue-1",
+      "name": "Cue 1",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.CaptionCue",
+          "data": {
+            "station": 1
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-cue-2",
+      "name": "Cue 2",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.CaptionCue",
+          "data": {
+            "station": 2
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-cue-3",
+      "name": "Cue 3",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.CaptionCue",
+          "data": {
+            "station": 3
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-cue-5",
+      "name": "Cue 5",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.CaptionCue",
+          "data": {
+            "station": 5
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-cue-6",
+      "name": "Cue 6",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.CaptionCue",
+          "data": {
+            "station": 6
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-cue-7",
+      "name": "Cue 7",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.CaptionCue",
+          "data": {
+            "station": 7
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-cue-10",
+      "name": "Cue 10",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.CaptionCue",
+          "data": {
+            "station": 10
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-fly-cue-11",
+      "name": "Cue 11",
+      "parent": "u-flythrough",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.CaptionCue",
+          "data": {
+            "station": 11
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-finale",
+      "name": "Cinematics: Finale (station 13)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.TimelineDirector",
+          "data": {
+            "timeline": "asset:cinematics/finale.timeline.json",
+            "playOnStart": false,
+            "wrapMode": "hold",
+            "bindingTracks": [
+              "Sun"
+            ],
+            "bindingNodes": [
+              {
+                "$node": "sun"
+              }
+            ]
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-finale-camera",
+      "name": "Camera",
+      "parent": "u-finale",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              10,
+              6,
+              4
+            ],
+            "rotation": [
+              -0.00979,
+              0.726923,
+              0.010366,
+              0.686571
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 50,
+            "near": 0.3,
+            "far": 6000,
+            "occlusionCulling": true
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {
+            "toneMapping": "agx",
+            "exposureMode": "automatic",
+            "exposureCompensation": 0,
+            "autoExposureMin": 4,
+            "autoExposureMax": 15,
+            "autoExposureLowPercent": 40,
+            "autoExposureHighPercent": 95,
+            "adaptationSpeedUp": 2,
+            "adaptationSpeedDown": 1,
+            "bloom": true,
+            "bloomIntensity": 0.6,
+            "bloomThreshold": 0.9,
+            "bloomRadius": 0.8,
+            "ambientOcclusion": true,
+            "aoIntensity": 1.4,
+            "aoRadius": 1.5,
+            "contrast": 0.06,
+            "saturation": 0.08,
+            "vignette": true,
+            "vignetteDarkness": 0.35,
+            "vignetteOffset": 0.6,
+            "depthOfField": false,
+            "focusDistance": 60,
+            "focusRange": 40,
+            "screenSpaceReflections": true,
+            "ssrIntensity": 1,
+            "ssrMaxDistance": 120,
+            "ssrThickness": 0.6,
+            "screenSpaceGI": true,
+            "ssgiIntensity": 0.8,
+            "ssgiRadius": 6
+          }
+        },
+        {
+          "type": "techdemo.Viewer",
+          "data": {
+            "priority": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-lanterns-1",
+      "name": "Lanterns 1",
+      "parent": "u-finale",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-lantern-1-0",
+      "name": "Dusk Lantern 1",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-1",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -16,
+            2.9,
+            12.2
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-1-1",
+      "name": "Dusk Lantern 2",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-1",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -6,
+            2.9,
+            14.2
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-1-2",
+      "name": "Dusk Lantern 3",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-1",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            4,
+            2.9,
+            12.2
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-1-3",
+      "name": "Dusk Lantern 4",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-1",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            14,
+            2.9,
+            14.2
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lanterns-2",
+      "name": "Lanterns 2",
+      "parent": "u-finale",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-lantern-2-0",
+      "name": "Dusk Lantern 1",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-2",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            28,
+            4.831,
+            -12
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-2-1",
+      "name": "Dusk Lantern 2",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-2",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            34,
+            5.043,
+            -4
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-2-2",
+      "name": "Dusk Lantern 3",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-2",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            40,
+            5.566,
+            -14
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-2-3",
+      "name": "Dusk Lantern 4",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-2",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            30,
+            4.919,
+            -22
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lanterns-3",
+      "name": "Lanterns 3",
+      "parent": "u-finale",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-lantern-3-0",
+      "name": "Dusk Lantern 1",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-3",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            50,
+            10.2,
+            4
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-3-1",
+      "name": "Dusk Lantern 2",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-3",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            58,
+            10.2,
+            6
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-3-2",
+      "name": "Dusk Lantern 3",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-3",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            52,
+            10.2,
+            12
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-3-3",
+      "name": "Dusk Lantern 4",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-3",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            60,
+            10.2,
+            12
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lanterns-4",
+      "name": "Lanterns 4",
+      "parent": "u-finale",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-lantern-4-0",
+      "name": "Dusk Lantern 1",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-4",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            38,
+            6.08,
+            26
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-4-1",
+      "name": "Dusk Lantern 2",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-4",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            44,
+            6.829,
+            34
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-4-2",
+      "name": "Dusk Lantern 3",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-4",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            36,
+            6.12,
+            36
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-lantern-4-3",
+      "name": "Dusk Lantern 4",
+      "prefab": "prefabs/stations/dusk_lantern.prefab.json",
+      "parent": "u-lanterns-4",
+      "overrides": [
+        {
+          "name": "Dusk Lantern 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            46,
+            6.795,
+            24
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "u-credits-cue",
+      "name": "Credits Cue",
+      "parent": "u-finale",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.ScreenCue",
+          "data": {
+            "screen": "credits",
+            "fired": false
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-ui",
+      "name": "Game UI",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-ui-loading",
+      "name": "Loading Screen",
+      "parent": "u-ui",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Loading.svelte",
+            "referenceResolution": [
+              1920,
+              1080
+            ],
+            "route": "loading",
+            "sortOrder": 60,
+            "cancelPops": false,
+            "dataProps": {
+              "loading": "techdemo.Loading"
+            }
+          }
+        },
+        {
+          "type": "techdemo.Loading",
+          "data": {
+            "progress": 0,
+            "detail": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-ui-title",
+      "name": "Title Screen",
+      "parent": "u-ui",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Title.svelte",
+            "referenceResolution": [
+              1920,
+              1080
+            ],
+            "route": "title",
+            "sortOrder": 20,
+            "cancelPops": false,
+            "firstSelected": "tour"
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-ui-pause",
+      "name": "Pause Menu",
+      "parent": "u-ui",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Pause.svelte",
+            "referenceResolution": [
+              1920,
+              1080
+            ],
+            "route": "pause",
+            "sortOrder": 30,
+            "firstSelected": "resume"
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-ui-settings",
+      "name": "Settings Screen",
+      "parent": "u-ui",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Settings.svelte",
+            "referenceResolution": [
+              1920,
+              1080
+            ],
+            "route": "settings",
+            "sortOrder": 40,
+            "firstSelected": "tab-graphics"
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-ui-credits",
+      "name": "Credits Screen",
+      "parent": "u-ui",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Credits.svelte",
+            "referenceResolution": [
+              1920,
+              1080
+            ],
+            "route": "credits",
+            "sortOrder": 45,
+            "firstSelected": "credits-back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-ui-caption",
+      "name": "Caption Card",
+      "parent": "u-ui",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Caption.svelte",
+            "referenceResolution": [
+              1920,
+              1080
+            ],
+            "sortOrder": 5,
+            "dataProps": {
+              "caption": "techdemo.Caption"
+            }
+          }
+        },
+        {
+          "type": "techdemo.Caption",
+          "data": {
+            "shown": false,
+            "index": 0,
+            "name": "",
+            "features": "",
+            "adrs": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-ui-stats",
+      "name": "Stats Overlay",
+      "parent": "u-ui",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/Stats.svelte",
+            "referenceResolution": [
+              1920,
+              1080
+            ],
+            "sortOrder": 90,
+            "maxUpdateRate": 8,
+            "dataProps": {
+              "stats": "techdemo.Stats"
+            }
+          }
+        },
+        {
+          "type": "techdemo.Stats",
+          "data": {
+            "shown": false,
+            "frameMs": 0,
+            "fps": 0,
+            "tier": "",
+            "station": 255,
+            "stationName": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "u-ui-controls",
+      "name": "Rebinding Screen",
+      "parent": "u-ui",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIControlMapper",
+          "data": {
+            "player": 0,
+            "actions": "tourPause, tourStats, tourSkip, tourPlayPause, throwCrate, swingCrane",
+            "width": "760"
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-ctx-cinematic",
+      "name": "Cinematic Input",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.InputContext",
+          "data": {
+            "context": "input/cinematic.input.json",
+            "priority": 30
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "u-game",
+      "name": "Tour Game",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.TourGame",
+          "data": {
+            "freeCamera": {
+              "$node": "camera"
+            },
+            "titleCamera": {
+              "$node": "u-title-cam"
+            },
+            "flythrough": {
+              "$node": "u-flythrough"
+            },
+            "finale": {
+              "$node": "u-finale"
+            },
+            "sun": {
+              "$node": "sun"
+            },
+            "cinematicContext": {
+              "$node": "u-ctx-cinematic"
+            },
+            "controls": {
+              "$node": "u-ui-controls"
+            },
+            "titleView": {
+              "$node": "u-ui-title"
+            },
+            "pauseView": {
+              "$node": "u-ui-pause"
+            },
+            "settingsView": {
+              "$node": "u-ui-settings"
+            },
+            "creditsView": {
+              "$node": "u-ui-credits"
+            },
+            "loadingView": {
+              "$node": "u-ui-loading"
+            },
+            "shotCameras": [
+              {
+                "$node": "u-title-cam"
+              },
+              {
+                "$node": "u-fly-shot-a"
+              },
+              {
+                "$node": "u-fly-shot-b"
+              },
+              {
+                "$node": "u-finale-camera"
+              }
+            ],
+            "stations": [
+              {
+                "$node": "u-station-1"
+              },
+              {
+                "$node": "u-station-2"
+              },
+              {
+                "$node": "u-station-3"
+              },
+              {
+                "$node": "u-station-5"
+              },
+              {
+                "$node": "u-station-6"
+              },
+              {
+                "$node": "u-station-7"
+              },
+              {
+                "$node": "u-station-10"
+              },
+              {
+                "$node": "u-station-11"
+              }
+            ],
+            "startStation": 3,
+            "warmFrames": 30
+          }
+        },
+        {
+          "type": "techdemo.Tour",
+          "data": {
+            "mode": "loading",
+            "station": 255,
+            "music": "exterior"
+          }
+        },
+        {
+          "type": "engine.InputContext",
+          "data": {
+            "context": "input/freeroam.input.json",
+            "priority": 10
           }
         }
       ]

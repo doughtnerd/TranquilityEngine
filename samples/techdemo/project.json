@@ -217,7 +217,8 @@
   "autoload": [],
   "input": {
     "actionSets": [
-      "input/techdemo.actions.json"
+      "input/techdemo.actions.json",
+      "input/tour.actions.json"
     ]
   },
   "navigation": {

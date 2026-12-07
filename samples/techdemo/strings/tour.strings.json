@@ -1,0 +1,70 @@
+{
+  "format": "myco.strings@1",
+  "language": "en",
+  "strings": [
+    {
+      "key": "station.0.name",
+      "text": "The Bay from Above"
+    },
+    {
+      "key": "station.0.features",
+      "text": "Sky, clouds and water behind the Svelte title screen; the screen stack; the Exterior music segment; load progress."
+    },
+    {
+      "key": "station.1.name",
+      "text": "Bay Overview"
+    },
+    {
+      "key": "station.1.features",
+      "text": "Procedural golden-hour sky, volumetric clouds, sun with cascaded shadows, height and volumetric fog, terrain, LOD and occlusion of the far village, auto exposure."
+    },
+    {
+      "key": "station.2.name",
+      "text": "Boats on the Water"
+    },
+    {
+      "key": "station.2.features",
+      "text": "Gerstner water, shoreline surf from the depth map, GPU wakes with hull footprints, buoyancy, impact spray."
+    },
+    {
+      "key": "station.3.name",
+      "text": "The Pier"
+    },
+    {
+      "key": "station.3.features",
+      "text": "Instanced modular pier, ropes and bunting as lines, decals, clustered lantern lights, gull trails, spatial audio."
+    },
+    {
+      "key": "station.5.name",
+      "text": "Cargo Yard"
+    },
+    {
+      "key": "station.5.features",
+      "text": "Rigid bodies, hinge, rope, ball, slider and spring joints, a ragdoll that gets up, trigger events, camera shake. F throws a crate, G swings the crane."
+    },
+    {
+      "key": "station.10.name",
+      "text": "Clifftop Meadow"
+    },
+    {
+      "key": "station.10.features",
+      "text": "Terrain splat layers and triplanar cliffs, instanced trees with LOD crossfade, occlusion behind the headland."
+    },
+    {
+      "key": "station.11.name",
+      "text": "Curio Shop Window"
+    },
+    {
+      "key": "station.11.features",
+      "text": "Material gallery: clear coat, sheen, transmission, iridescence, anisotropy, a reflection probe."
+    },
+    {
+      "key": "station.13.name",
+      "text": "Finale"
+    },
+    {
+      "key": "station.13.features",
+      "text": "A timeline pulls back at dusk: lantern groups light in sequence, the sun dims, the Finale music stem plays and a marker opens the credits."
+    }
+  ]
+}

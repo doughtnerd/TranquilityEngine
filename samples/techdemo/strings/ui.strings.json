@@ -1,0 +1,286 @@
+{
+  "format": "myco.strings@1",
+  "language": "en",
+  "strings": [
+    {
+      "key": "ui.title",
+      "text": "Golden Hour Harbour"
+    },
+    {
+      "key": "ui.subtitle",
+      "text": "A Myco Engine tech demo"
+    },
+    {
+      "key": "ui.title.tour",
+      "text": "Watch the tour"
+    },
+    {
+      "key": "ui.title.explore",
+      "text": "Explore"
+    },
+    {
+      "key": "ui.title.settings",
+      "text": "Settings"
+    },
+    {
+      "key": "ui.title.credits",
+      "text": "Credits"
+    },
+    {
+      "key": "ui.title.hint",
+      "text": "Escape pauses · F3 shows the stats"
+    },
+    {
+      "key": "ui.loading.title",
+      "text": "Casting off…"
+    },
+    {
+      "key": "ui.loading.settings",
+      "text": "Reading your settings"
+    },
+    {
+      "key": "ui.loading.terrain",
+      "text": "Raising the cliffs"
+    },
+    {
+      "key": "ui.loading.warm",
+      "text": "Warming up the shaders"
+    },
+    {
+      "key": "ui.loading.ready",
+      "text": "Ready"
+    },
+    {
+      "key": "ui.pause.title",
+      "text": "Paused"
+    },
+    {
+      "key": "ui.pause.resume",
+      "text": "Resume"
+    },
+    {
+      "key": "ui.pause.settings",
+      "text": "Settings"
+    },
+    {
+      "key": "ui.pause.quit",
+      "text": "Back to the title"
+    },
+    {
+      "key": "ui.pause.stations",
+      "text": "Go to a station"
+    },
+    {
+      "key": "ui.settings.title",
+      "text": "Settings"
+    },
+    {
+      "key": "ui.settings.tab.graphics",
+      "text": "Graphics"
+    },
+    {
+      "key": "ui.settings.tab.audio",
+      "text": "Audio"
+    },
+    {
+      "key": "ui.settings.tab.language",
+      "text": "Language"
+    },
+    {
+      "key": "ui.settings.tab.controls",
+      "text": "Controls"
+    },
+    {
+      "key": "ui.settings.tab.accessibility",
+      "text": "Accessibility"
+    },
+    {
+      "key": "ui.settings.back",
+      "text": "Back"
+    },
+    {
+      "key": "ui.settings.tier",
+      "text": "Quality tier"
+    },
+    {
+      "key": "ui.settings.effects",
+      "text": "Effects"
+    },
+    {
+      "key": "ui.settings.effect.bloom",
+      "text": "Bloom"
+    },
+    {
+      "key": "ui.settings.effect.ao",
+      "text": "Ambient occlusion"
+    },
+    {
+      "key": "ui.settings.effect.ssr",
+      "text": "Screen-space reflections"
+    },
+    {
+      "key": "ui.settings.effect.ssgi",
+      "text": "Screen-space global illumination"
+    },
+    {
+      "key": "ui.settings.effect.dof",
+      "text": "Depth of field"
+    },
+    {
+      "key": "ui.settings.effect.motionBlur",
+      "text": "Motion blur"
+    },
+    {
+      "key": "ui.settings.effect.volumetricFog",
+      "text": "Volumetric fog"
+    },
+    {
+      "key": "ui.settings.effect.offByTier",
+      "text": "(off at this tier)"
+    },
+    {
+      "key": "ui.settings.bus.Master",
+      "text": "Master"
+    },
+    {
+      "key": "ui.settings.bus.Music",
+      "text": "Music"
+    },
+    {
+      "key": "ui.settings.bus.Ambience",
+      "text": "Ambience"
+    },
+    {
+      "key": "ui.settings.bus.SFX",
+      "text": "Sound effects"
+    },
+    {
+      "key": "ui.settings.bus.Voice",
+      "text": "Voices"
+    },
+    {
+      "key": "ui.settings.bus.UI",
+      "text": "Interface"
+    },
+    {
+      "key": "ui.settings.language",
+      "text": "Language"
+    },
+    {
+      "key": "ui.settings.subtitles.size",
+      "text": "Subtitle size"
+    },
+    {
+      "key": "ui.settings.subtitles.size.small",
+      "text": "Small"
+    },
+    {
+      "key": "ui.settings.subtitles.size.medium",
+      "text": "Medium"
+    },
+    {
+      "key": "ui.settings.subtitles.size.large",
+      "text": "Large"
+    },
+    {
+      "key": "ui.settings.subtitles.size.extraLarge",
+      "text": "Extra large"
+    },
+    {
+      "key": "ui.settings.subtitles.background",
+      "text": "Subtitle background"
+    },
+    {
+      "key": "ui.settings.reducedMotion",
+      "text": "Reduce motion"
+    },
+    {
+      "key": "ui.settings.controls.note",
+      "text": "Choose a binding, then press the new key or button. Save keeps your changes."
+    },
+    {
+      "key": "ui.controls.title",
+      "text": "Controls"
+    },
+    {
+      "key": "ui.controls.action.tourPause",
+      "text": "Pause"
+    },
+    {
+      "key": "ui.controls.action.tourStats",
+      "text": "Show the stats"
+    },
+    {
+      "key": "ui.controls.action.tourSkip",
+      "text": "Skip the tour"
+    },
+    {
+      "key": "ui.controls.action.tourPlayPause",
+      "text": "Pause or play the tour"
+    },
+    {
+      "key": "ui.controls.action.throwCrate",
+      "text": "Throw a crate"
+    },
+    {
+      "key": "ui.controls.action.swingCrane",
+      "text": "Swing the crane"
+    },
+    {
+      "key": "ui.caption.adrs",
+      "text": "Decision records: {adrs}"
+    },
+    {
+      "key": "ui.plaque.station",
+      "text": "Station {index}"
+    },
+    {
+      "key": "ui.plaque.adrs",
+      "text": "ADR {adrs}"
+    },
+    {
+      "key": "ui.credits.title",
+      "text": "Credits"
+    },
+    {
+      "key": "ui.credits.engine",
+      "text": "Engine"
+    },
+    {
+      "key": "ui.credits.art",
+      "text": "Attribution"
+    },
+    {
+      "key": "ui.credits.cc0",
+      "text": "Art (CC0, credited with thanks)"
+    },
+    {
+      "key": "ui.credits.generated",
+      "text": "Music, sounds, terrain and buildings were generated for this sample (CC0)."
+    },
+    {
+      "key": "ui.credits.back",
+      "text": "Back"
+    },
+    {
+      "key": "ui.stats.title",
+      "text": "Stats"
+    },
+    {
+      "key": "ui.stats.frame",
+      "text": "{ms} ms · {fps} fps"
+    },
+    {
+      "key": "ui.stats.tier",
+      "text": "Tier: {tier}"
+    },
+    {
+      "key": "ui.stats.station",
+      "text": "Station {index}: {name}"
+    },
+    {
+      "key": "ui.stats.none",
+      "text": "No station nearby"
+    }
+  ]
+}
