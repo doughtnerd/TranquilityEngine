@@ -5,7 +5,7 @@
  * so a camera drawing into it shows up wherever it's sampled.
  *
  * The texture is only a target here: its own render loop is never used. The frame graph imports its
- * GPU texture and the camera's finish pass writes into it (`frameGraph.ts`, `CameraView.target`).
+ * GPU texture and the camera's finish pass writes into it (`postChain.ts`, `CameraView.target`).
  *
  * A changed asset (the editor's inspector) resizes the texture in place; a changed format makes a new
  * one under the same path and disposes the old: the material library hears of that and rebuilds the

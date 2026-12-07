@@ -17,7 +17,7 @@ import { canvasCameras, type FrameCamera, type PlannedView, type Rgb, type ViewR
 import { snapToGrid } from "../pixelPerfect";
 import type { PixelGrid } from "../RenderSurface";
 import { viewportRect } from "../viewportRect";
-import type { CameraView } from "./frameGraph";
+import type { CameraView } from "./cameraView";
 import type { BabylonRenderTextures } from "./renderTextures";
 
 interface CameraEntry {

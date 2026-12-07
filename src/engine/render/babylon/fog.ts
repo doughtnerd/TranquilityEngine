@@ -23,7 +23,7 @@ import type { RenderFeatureSpec } from "../renderFeatures";
 import type { BabylonFeature, FeatureSyncContext } from "./feature";
 import { setFogVolumes, setHeightFog, type FogVolumeState } from "./heightFog";
 import type { LightingContributions } from "./lighting";
-import { hasSceneFrame } from "./frameGraph";
+import { hasSceneFrame } from "./sceneDepthRegistry";
 import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } from "./froxelPasses";
 import { FogMediaBuilder } from "./fogMedia";
 import { emptyFogGraphValues, setVolumetricFog, type VolumetricFogSettings } from "./volumetricFog";

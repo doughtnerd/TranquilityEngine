@@ -1,0 +1,215 @@
+/**
+ * A camera's effects after TAA and its finish (part of the frame graph, ADR 0693; ADR 0051, filtered by the quality
+ * tier): automatic exposure's metering (ADR 0686), ambient occlusion, depth of field, object motion blur (ADR 0685),
+ * bloom, chromatic aberration, then the finish pass (`finishShader.ts`: grade, colour lookup table, vignette, tone map,
+ * sRGB encode) into the camera's rectangle of the canvas or its render texture, and FXAA on tiers that ask for it.
+ */
+import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import { backbufferColorTextureHandle, type FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import { FrameGraphBloomTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/bloomTask.js";
+import { FrameGraphChromaticAberrationTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/chromaticAberrationTask.js";
+import type { FrameGraphCustomPostProcessTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/customPostProcessTask.js";
+import { FrameGraphDepthOfFieldTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/depthOfFieldTask.js";
+import { FrameGraphFXAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/fxaaTask.js";
+import { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
+import { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
+import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
+import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import { ThinDepthOfFieldEffectBlurLevel } from "@babylonjs/core/PostProcesses/thinDepthOfFieldEffect.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import { AO_SETTINGS } from "../postEffects";
+import type { CameraPassPlan } from "../passPlan";
+import { BabylonAutoExposure, FrameGraphExposedPostProcessTask } from "./autoExposure";
+import { viewSize, type CameraView } from "./cameraView";
+import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
+import type { BabylonLuts } from "./lutTextures";
+
+/** A camera's effect passes (each null without it), its finish pass and the values it reads. */
+export interface PostChain {
+  /** Automatic exposure's passes (ADR 0686), or null without them. */
+  exposure: BabylonAutoExposure | null;
+  ao: FrameGraphSSAO2RenderingPipelineTask | null;
+  dof: FrameGraphDepthOfFieldTask | null;
+  motionBlur: FrameGraphMotionBlurTask | null;
+  bloom: FrameGraphBloomTask | null;
+  ca: FrameGraphChromaticAberrationTask | null;
+  finish: FrameGraphCustomPostProcessTask;
+  fxaa: FrameGraphFXAATask | null;
+  /** The vec4s the finish pass reads, refreshed each frame. */
+  finishValues: Record<string, [number, number, number, number]>;
+  /** The camera's colour lookup table this frame (ADR 0111). */
+  lutPath: string | null;
+}
+
+export interface PostChainOptions {
+  index: number;
+  view: CameraView;
+  plan: CameraPassPlan;
+  size: { width: number; height: number };
+  geometry: FrameGraphGeometryRendererTask | null;
+  /** The image the chain starts from (after TAA). */
+  source: FrameGraphTextureHandle;
+  /** Colour lookup tables for the finish pass (ADR 0111). */
+  luts: BabylonLuts;
+  /** Where automatic exposure's buffers and textures outside the graph go, to be freed with the graph (ADR 0686). */
+  exposures: BabylonAutoExposure[];
+}
+
+/** Adds camera `o.index`'s effects (as its plan asks), its finish pass and FXAA to `graph`. */
+export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOptions): PostChain {
+  const { index: i, view: v, plan, size, geometry } = o;
+  const camera: TargetCamera = v.camera;
+  const tm = graph.textureManager;
+  const has = (pass: CameraPassPlan["passes"][number]) => plan.passes.includes(pass);
+  let source = o.source;
+
+  // ADR 0686: automatic exposure meters the anti-aliased image; the finish pass reads the adapted EV it leaves on the GPU.
+  let exposure: BabylonAutoExposure | null = null;
+  if (has("exposure")) {
+    exposure = new BabylonAutoExposure(graph, scene, i, source);
+    o.exposures.push(exposure);
+  }
+
+  let ao: FrameGraphSSAO2RenderingPipelineTask | null = null;
+  if (plan.aoRatio !== null && geometry) {
+    ao = new FrameGraphSSAO2RenderingPipelineTask(`ao${i}`, graph, plan.aoRatio, 1, Constants.TEXTURETYPE_HALF_FLOAT);
+    ao.sourceTexture = source;
+    ao.depthTexture = geometry.geometryViewDepthTexture;
+    ao.normalTexture = geometry.geometryViewNormalTexture;
+    ao.camera = camera;
+    graph.addTask(ao);
+    source = ao.outputTexture;
+  }
+  let dof: FrameGraphDepthOfFieldTask | null = null;
+  if (has("dof") && geometry) {
+    dof = new FrameGraphDepthOfFieldTask(`dof${i}`, graph, ThinDepthOfFieldEffectBlurLevel.Medium, true);
+    dof.sourceTexture = source;
+    dof.depthTexture = geometry.geometryViewDepthTexture;
+    dof.camera = camera;
+    graph.addTask(dof);
+    source = dof.outputTexture;
+  }
+  // ADR 0685: object motion blur from the geometry pass's motion vectors; its strength and samples are set in `updatePostChain`.
+  let motionBlur: FrameGraphMotionBlurTask | null = null;
+  if (has("motionBlur") && geometry) {
+    motionBlur = new FrameGraphMotionBlurTask(`motionBlur${i}`, graph);
+    motionBlur.postProcess.isObjectBased = true;
+    motionBlur.sourceTexture = source;
+    motionBlur.velocityTexture = geometry.geometryVelocityTexture;
+    graph.addTask(motionBlur);
+    source = motionBlur.outputTexture;
+  }
+  let bloom: FrameGraphBloomTask | null = null;
+  if (has("bloom")) {
+    // Its weight, threshold and kernel are set each frame (`updatePostChain`), before the graph first runs.
+    bloom = new FrameGraphBloomTask(`bloom${i}`, graph, 0.3, 64, 0.9, true, 0.5);
+    bloom.sourceTexture = source;
+    graph.addTask(bloom);
+    source = bloom.outputTexture;
+  }
+  let ca: FrameGraphChromaticAberrationTask | null = null;
+  if (has("ca")) {
+    ca = new FrameGraphChromaticAberrationTask(`ca${i}`, graph);
+    ca.sourceTexture = source;
+    graph.addTask(ca);
+    source = ca.outputTexture;
+  }
+
+  const webgpu = scene.getEngine().isWebGPU;
+  const finish = new FrameGraphExposedPostProcessTask(`finish${i}`, graph, {
+    name: FINISH_SHADER,
+    fragmentShader: FINISH_SHADER,
+    useShaderStore: true,
+    shaderLanguage: webgpu ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
+    uniforms: [...FINISH_UNIFORMS], // a copy: Babylon adds the vertex stage's "scale" to the list it's given
+    samplers: [...FINISH_SAMPLERS],
+  });
+  const finishValues: Record<string, [number, number, number, number]> = {};
+  const luts = o.luts;
+  const chain: PostChain = { exposure, ao, dof, motionBlur, bloom, ca, finish, fxaa: null, finishValues, lutPath: null };
+  finish.onApplyObservable.add((effect: Effect) => {
+    // The camera's colour lookup table once loaded (ADR 0111), else the identity table at intensity 0.
+    const path = chain.lutPath;
+    const lut = path ? luts.get(path) : null;
+    effect.setTexture(FINISH_SAMPLERS[0], lut?.texture ?? luts.identity());
+    if (!exposure) effect.setTexture(FINISH_SAMPLERS[1], luts.identity()); // unread while autoExposure.x is 0 (ADR 0686)
+    const l = finishValues.lut ?? [0, 2, 0, 0];
+    effect.setFloat4("lut", lut ? l[0] : 0, lut?.size ?? 2, 0, 0);
+    for (const u of FINISH_UNIFORMS) {
+      if (u === "lut") continue;
+      const [x, y, z, w] = finishValues[u] ?? [0, 0, 0, 0];
+      effect.setFloat4(u, x, y, z, w);
+    }
+  });
+  finish.sourceTexture = source;
+  exposure?.bindTo(finish);
+  // A render texture asset (ADR 0109) is the whole target; otherwise the camera's rectangle of the canvas.
+  const output = v.target ? tm.importTexture(`target${i}`, v.target.texture) : backbufferColorTextureHandle;
+  const viewport = { x: v.viewport.x, y: v.viewport.y, width: v.viewport.width, height: v.viewport.height };
+  if (i > 0 && !v.clear) finish.postProcess.alphaMode = Constants.ALPHA_COMBINE; // an overlay camera blends over the ones before
+  if (plan.finishToLdr) {
+    finish.targetTexture = tm.createRenderTargetTexture(`ldr${i}`, { size, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_UNSIGNED_BYTE], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`ldr${i}`] } });
+    graph.addTask(finish);
+    const fxaa = new FrameGraphFXAATask(`fxaa${i}`, graph);
+    fxaa.sourceTexture = finish.outputTexture;
+    fxaa.targetTexture = output;
+    if (!v.target) fxaa.viewport = viewport;
+    if (i > 0 && !v.clear) fxaa.postProcess.alphaMode = Constants.ALPHA_COMBINE;
+    graph.addTask(fxaa);
+    chain.fxaa = fxaa;
+  } else {
+    finish.targetTexture = output;
+    if (!v.target) finish.viewport = viewport;
+    graph.addTask(finish);
+  }
+  return chain;
+}
+
+/** Each frame: the effects' settings and the finish pass's values from the view's effects, exposure and tone mapping. */
+export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEngine): void {
+  const e = v.effects;
+  if (t.motionBlur && e?.motionBlur) {
+    const blur = t.motionBlur.postProcess;
+    blur.motionStrength = e.motionBlur.intensity;
+    // Only on a change: the sample count is a shader define, so setting it recompiles.
+    if (blur.motionBlurSamples !== e.motionBlur.samples) blur.motionBlurSamples = e.motionBlur.samples;
+  }
+  if (t.ao && e?.ambientOcclusion) {
+    t.ao.ssao.totalStrength = e.ambientOcclusion.intensity * 0.5;
+    t.ao.ssao.radius = e.ambientOcclusion.radius;
+    // Only on a change: Babylon's setter recompiles and draws a new random kernel (the AO noise shimmered every frame).
+    const samples = AO_SETTINGS[e.ambientOcclusion.quality].samples;
+    if (t.ao.ssao.samples !== samples) t.ao.ssao.samples = samples;
+  }
+  if (t.dof && e?.depthOfField) {
+    const d = t.dof.depthOfField;
+    d.focusDistance = e.depthOfField.focusDistance * 1000; // Babylon's is in millimetres
+    d.focalLength = 50;
+    d.fStop = Math.max(0.5, e.depthOfField.focusRange / Math.max(0.1, e.depthOfField.bokehScale));
+  }
+  if (t.bloom && e?.bloom) {
+    t.bloom.bloom.weight = e.bloom.intensity * 0.3;
+    t.bloom.bloom.threshold = e.bloom.threshold;
+    t.bloom.bloom.kernel = Math.max(8, Math.round(64 * e.bloom.radius));
+  }
+  if (t.ca && e?.chromaticAberration) {
+    t.ca.postProcess.aberrationAmount = e.chromaticAberration.amount * viewSize(v, engine).width;
+  }
+  const f = t.finishValues;
+  const g = e?.colorGrading;
+  f.grade = [g?.brightness ?? 0, Math.min(0.99, g?.contrast ?? 0), g?.saturation ?? 0, ((g?.hue ?? 0) * Math.PI) / 180];
+  // An HDR render texture (ADR 0109) keeps linear colour: no tone mapping, clamp or sRGB encode.
+  f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, v.overdraw ? 1 : 0];
+  f.vignetteShape = [e?.vignette?.darkness ?? 0, e?.vignette?.offset ?? 0, 0, 0];
+  // ADR 0686: with automatic exposure, `tone.x` is its compensation on top of the adapted EV.
+  if (t.exposure && e?.autoExposure) t.exposure.prepare(e.autoExposure, engine.getDeltaTime() / 1000);
+  f.autoExposure = [t.exposure && e?.autoExposure ? 1 : 0, 0, 0, 0];
+  t.lutPath = e?.lut?.path ?? null;
+  f.lut = [e?.lut?.intensity ?? 0, 2, 0, 0];
+  const b = v.backdrop;
+  f.backdrop = b ? [b.r, b.g, b.b, 1] : [0, 0, 0, 0];
+}

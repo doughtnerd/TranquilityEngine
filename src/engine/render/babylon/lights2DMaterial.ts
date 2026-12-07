@@ -18,7 +18,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { LIGHT2D_SHADER } from "../lights2D/lightShader";
-import { lights2DTextures } from "./frameGraph";
+import { lights2DTextures } from "./sceneDepthRegistry";
 import { ACCURATE_FLOATS, lights2DOf } from "./lights2D";
 import { SHADOW2D_LOOKUP } from "./lights2DShaders";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";

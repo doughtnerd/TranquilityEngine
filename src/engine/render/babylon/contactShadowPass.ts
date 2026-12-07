@@ -3,7 +3,7 @@
  * `contactShadows`, after the geometry pass and before the render pass. It marches the geometry pass's view depth
  * toward each of the frame's contact-shadow lights (`render/lights/contactShadowMarch.ts`, KSL compiled to WGSL and
  * GLSL) and writes a full-resolution RGBA8 mask, one channel per light, 1 lit … 0 shadowed. Lit materials read it in
- * the render pass (`contactShadowMaterial.ts`, through `contactShadowMask` in `frameGraph.ts`).
+ * the render pass (`contactShadowMaterial.ts`, through `contactShadowMask` in `sceneDepthRegistry.ts`).
  *
  * Its uniforms (the camera's projection and view, the lights in forward view space) are packed each time the pass runs,
  * from the camera and the lights the lighting rig chose this frame; nothing of them is in the graph's layout but the

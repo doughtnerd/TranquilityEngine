@@ -17,7 +17,7 @@ import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, MAX_WAVES, gerstner } from "../
 import { buildWaterDepthMap, sampleDepthMap, setSurfaceDepthMap, type WaterDepthMap } from "../render/water/depthMap";
 import { SHORE_SHADER } from "../render/water/shoreShader";
 import { shaderSource } from "../render/shaderSource/shaderSource";
-import * as frameGraph from "../render/babylon/frameGraph";
+import * as sceneDepthRegistry from "../render/babylon/sceneDepthRegistry";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
@@ -605,8 +605,8 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
 
     it("asks for the scene depth only while the tier and the surface have contact foam, keeps the water out of it, and lets it go", () => {
       const release = vi.fn();
-      const request = vi.spyOn(frameGraph, "requestSceneDepth").mockReturnValue(release);
-      const keepOut = vi.spyOn(frameGraph, "keepOutOfSceneDepth");
+      const request = vi.spyOn(sceneDepthRegistry, "requestSceneDepth").mockReturnValue(release);
+      const keepOut = vi.spyOn(sceneDepthRegistry, "keepOutOfSceneDepth");
       try {
         const w = sea();
         const shoreFoam = () => vec(bound(waterMeshes()[0].material as PBRMaterial).mycoShoreFoam);
@@ -670,9 +670,9 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
 
     // ADR 0663: every other reader of the scene depth sees opaque water again; transparent water stays out of it.
     it("has opaque water written back into the scene depth, not transparent water, and reads the depth behind itself", () => {
-      const keepOut = vi.spyOn(frameGraph, "keepOutOfSceneDepth");
-      const behind = vi.spyOn(frameGraph, "sceneDepthBehind");
-      const plain = vi.spyOn(frameGraph, "sceneDepth");
+      const keepOut = vi.spyOn(sceneDepthRegistry, "keepOutOfSceneDepth");
+      const behind = vi.spyOn(sceneDepthRegistry, "sceneDepthBehind");
+      const plain = vi.spyOn(sceneDepthRegistry, "sceneDepth");
       const camera = new TargetCamera("view", Vector3.Zero(), scene);
       const previous = scene.activeCamera;
       try {
