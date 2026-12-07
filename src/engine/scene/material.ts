@@ -5,7 +5,7 @@
  * ```jsonc
  * {
  *   "format": "myco.material@1",
- *   "shader": "lit",                    // "lit" (default) | "unlit" | "physical" (ADR 0052) | "hair" (ADR 0691) | "sprite-lit" | "sprite-unlit" (ADR 0399) | a shader graph's path (ADR 0047)
+ *   "shader": "lit",                    // "lit" (default) | "unlit" | "physical" (ADR 0052) | "hair" | "skin" (ADR 0691) | "sprite-lit" | "sprite-unlit" (ADR 0399) | a shader graph's path (ADR 0047)
  *   "color": "#ffffffff",               // base colour, #rrggbb or #rrggbbaa; alpha < 1 is see-through
  *   "texture": "asset:textures/a.png",  // base colour texture, multiplied by color (default none)
  *   "tiling": [1, 1],                   // how often the textures repeat across the mesh (default once)
@@ -31,6 +31,10 @@
  *   "primaryShift": -0.1, "secondaryShift": 0.1,    // hair only: the R and TRT highlights' shift along the strand, -1 … 1
  *   "primaryRoughness": 0.3, "secondaryRoughness": 0.5, // hair only: the R and TRT highlights' roughness, 0 … 1
  *   "transmission": 0.5, "rimTint": "#ffffff",      // hair: backlit glow (TT) 0 … 1 (hair's default 0.5) and its tint
+ *   "scatteringColor": "#d1593a", "scatteringRadius": 3, // skin only (ADR 0691 §2): how far R, G, B scatter (a tint) and the radius in mm
+ *   "translucency": 0, "thicknessMap": "",          // skin: light through thin parts 0 … 1; thickness in green (glTF's layout)
+ *   "curvatureMap": "", "specularMap": "",          // skin: curvature in red (0 … 1 = 0 … 0.5 per mm) for the fallback; specular strength in red
+ *   "specularIntensity": 0.7, "secondaryRoughness": 0.6, "lobeMix": 0.15, // skin: F0 0.04 × this; the second, rougher lobe and its share
  *   "doubleSided": false,               // draw back faces too (default false)
  *   "fog": true,                        // take the World's Fog (default true; false for glows, ADR 0071)
  *   "properties": { "Tint": "#ff0000" }, // shader graph and shader asset materials: values for the shader's properties
@@ -59,10 +63,10 @@ export const isMaterialPath = (path: string): boolean => path.toLowerCase().ends
  * `lit`, `unlit`, `physical`, the 2D sprite shaders `sprite-lit` and `sprite-unlit` (ADR 0399: for layered 2D draws;
  * a mesh draws them unlit), or the path of a shader graph or shader asset (`asset:shaders/water.shadergraph.json`, `asset:shaders/rim.shader.json`).
  */
-export type MaterialShader = "lit" | "unlit" | "physical" | "hair" | "sprite-lit" | "sprite-unlit" | (string & {});
+export type MaterialShader = "lit" | "unlit" | "physical" | "hair" | "skin" | "sprite-lit" | "sprite-unlit" | (string & {});
 
 /** The built-in shaders (everything but a shader graph or shader asset path). */
-export const BUILTIN_SHADERS = ["lit", "unlit", "physical", "hair", "sprite-lit", "sprite-unlit"] as const;
+export const BUILTIN_SHADERS = ["lit", "unlit", "physical", "hair", "skin", "sprite-lit", "sprite-unlit"] as const;
 
 /** Whether a shader is one of the 2D sprite shaders (ADR 0399). */
 export const isSpriteShader = (shader: string): shader is "sprite-lit" | "sprite-unlit" => shader === "sprite-lit" || shader === "sprite-unlit";
@@ -115,7 +119,9 @@ export const MATERIAL_MAPS = [
   { key: "specularIntensityMap", label: "Specular Intensity Map", shader: "physical", group: "Specular", srgb: false },
   { key: "specularColorMap", label: "Specular Color Map", shader: "physical", group: "Specular", srgb: true },
   { key: "flowMap", label: "Flow Map", shader: "hair", group: "Hair", srgb: false },
-] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical" | "hair"; group?: string; srgb: boolean }[];
+  { key: "specularMap", label: "Specular Map", shader: "skin", group: "Skin", srgb: false },
+  { key: "curvatureMap", label: "Curvature Map", shader: "skin", group: "Skin", srgb: false },
+] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical" | "hair" | "skin"; group?: string; srgb: boolean }[];
 export type MaterialMapKey = (typeof MATERIAL_MAPS)[number]["key"];
 
 /** How a material's alpha is used: `auto` blends when the colour's alpha is below 1 (ADR 0043); `mask` cuts out below `alphaCutoff`. */
@@ -184,6 +190,18 @@ export interface MaterialSettings extends Record<MaterialMapKey, string> {
   secondaryRoughness: number;
   /** Hair only: tint of the backlit glow (TT). */
   rimTint: Color;
+  /**
+   * Skin only (ADR 0691 §2): how far each of red, green and blue scatters under the surface, as a tint (linear 0–1 per
+   * channel times `scatteringRadius`), and that radius in millimetres. Skin also reads `specularIntensity` (skin's
+   * default 0.7: F0 0.028), `secondaryRoughness` (its second specular lobe; skin's default 0.6), `thicknessMap` and
+   * the skin maps (`specularMap`, `curvatureMap`).
+   */
+  scatteringColor: Color;
+  scatteringRadius: number;
+  /** Skin only: light through thin parts (Babylon's translucency, tinted by `scatteringColor`), 0–1. */
+  translucency: number;
+  /** Skin only: the second specular lobe's share, 0–1 (Unreal's dual-lobe skin specular). */
+  lobeMix: number;
   doubleSided: boolean;
   /** Take the World's Fog (ADR 0071). */
   fog: boolean;
@@ -199,13 +217,18 @@ export type MaterialInstancing = "auto" | "thin" | "off";
 
 /**
  * A material's defaults. Most fields default alike for every shader; with `shader` given, that shader's own defaults
- * where they differ (hair: `transmission` 0.5, its backlit glow), and `shader` itself.
+ * where they differ (hair: `transmission` 0.5, its backlit glow; skin: `specularIntensity` 0.7 and `secondaryRoughness`
+ * 0.6), and `shader` itself.
  */
 export function defaultMaterialSettings(shader?: MaterialShader): MaterialSettings {
   const d = commonDefaults();
   if (shader === undefined) return d;
   d.shader = shader;
   if (shader === "hair") d.transmission = 0.5;
+  if (shader === "skin") {
+    d.specularIntensity = 0.7;
+    d.secondaryRoughness = 0.6;
+  }
   return d;
 }
 
@@ -260,6 +283,10 @@ const commonDefaults = (): MaterialSettings => ({
   primaryRoughness: 0.3,
   secondaryRoughness: 0.5,
   rimTint: Color.white,
+  scatteringColor: Color.from("#d1593a"),
+  scatteringRadius: 3,
+  translucency: 0,
+  lobeMix: 0.15,
   doubleSided: false,
   fog: true,
   properties: {},
@@ -288,8 +315,14 @@ const HAIR_NUMBERS: readonly { key: "primaryShift" | "secondaryShift" | "primary
   { key: "primaryRoughness", min: 0, max: 1, expected: "a number from 0 to 1" },
   { key: "secondaryRoughness", min: 0, max: 1, expected: "a number from 0 to 1" },
 ];
+/** Skin's own numbers (ADR 0691 §2) with their allowed range. */
+const SKIN_NUMBERS: readonly { key: "scatteringRadius" | "translucency" | "lobeMix"; min: number; max: number; expected: string }[] = [
+  { key: "scatteringRadius", min: 0, max: Infinity, expected: "a number of millimetres, 0 or more" },
+  { key: "translucency", min: 0, max: 1, expected: "a number from 0 to 1" },
+  { key: "lobeMix", min: 0, max: 1, expected: "a number from 0 to 1" },
+];
 /** The numeric fields whose default depends on the shader (`defaultMaterialSettings(shader)`). */
-const SHADER_DEFAULT_KEYS = ["transmission"] as const;
+const SHADER_DEFAULT_KEYS = ["transmission", "specularIntensity", "secondaryRoughness"] as const;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -333,7 +366,7 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
   };
   if (raw.shader !== undefined) {
     if ((BUILTIN_SHADERS as readonly unknown[]).includes(raw.shader) || (typeof raw.shader === "string" && (isShaderGraphPath(raw.shader) || isShaderAssetPath(raw.shader)))) settings.shader = raw.shader as MaterialShader;
-    else bad("shader", '"lit", "unlit", "physical", "hair", "sprite-lit", "sprite-unlit", a shader graph (*.shadergraph.json) or a shader asset (*.shader.json)');
+    else bad("shader", '"lit", "unlit", "physical", "hair", "skin", "sprite-lit", "sprite-unlit", a shader graph (*.shadergraph.json) or a shader asset (*.shader.json)');
   }
   const shaderDefaults = defaultMaterialSettings(settings.shader);
   for (const key of SHADER_DEFAULT_KEYS) settings[key] = shaderDefaults[key];
@@ -387,6 +420,13 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
     else bad(key, expected);
   }
   settings.rimTint = color("rimTint", settings.rimTint);
+  for (const { key, min, max, expected } of SKIN_NUMBERS) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max) settings[key] = v;
+    else bad(key, expected);
+  }
+  settings.scatteringColor = color("scatteringColor", settings.scatteringColor);
   if (raw.tiling !== undefined) {
     const t = raw.tiling;
     if (Array.isArray(t) && t.length === 2 && t.every((n) => typeof n === "number" && Number.isFinite(n) && n !== 0)) settings.tiling = [t[0], t[1]];
@@ -431,6 +471,8 @@ function materialJSON(settings: MaterialSettings): Record<string, unknown> {
   if (colorHex(settings.specularColor) !== colorHex(d.specularColor)) out.specularColor = colorHex(settings.specularColor);
   for (const { key } of HAIR_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (colorHex(settings.rimTint) !== colorHex(d.rimTint)) out.rimTint = colorHex(settings.rimTint);
+  for (const { key } of SKIN_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
+  if (colorHex(settings.scatteringColor) !== colorHex(d.scatteringColor)) out.scatteringColor = colorHex(settings.scatteringColor);
   for (const { key } of MATERIAL_MAPS) if (settings[key]) out[key] = settings[key];
   for (const { key } of EXTRA_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (settings.alphaMode !== d.alphaMode) out.alphaMode = settings.alphaMode;

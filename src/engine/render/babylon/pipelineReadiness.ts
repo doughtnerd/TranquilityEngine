@@ -82,6 +82,8 @@ export class PipelineReadiness {
   private warmedTier = pipelineTierKey(Graphics.tier);
   /** How many probes had captured when the warm-up last covered their copies. */
   private warmedProbes = 0;
+  /** The tier (`pipelineTierKey`) whose pipelines were last warmed again for the subsurface pass's render pass (ADR 0691). */
+  private warmedSubsurface: string | null = null;
   /** When a frame was last drawn. */
   private lastFrameAt = -Infinity;
   private disposed = false;
@@ -208,6 +210,22 @@ export class PipelineReadiness {
   probesCaptured(count: number): void {
     if (count > this.warmedProbes) void this.warmer.rewarm();
     this.warmedProbes = count;
+  }
+
+  /** Whether the warm-up has meshes queued or drawing. */
+  get warming(): boolean {
+    return this.warmer.busy;
+  }
+
+  /**
+   * ADR 0691 §2: the frame runs the subsurface pass, whose render pass draws opaque surfaces into two targets (another
+   * variant of every PBR material). The first time per tier, everything warmed so far is warmed again under it; the
+   * renderer keeps the pass on while the warm-up draws and the scene has skin, so those draws compile that variant.
+   */
+  subsurfaceRuns(): void {
+    if (this.warmedSubsurface === this.warmedTier) return;
+    this.warmedSubsurface = this.warmedTier;
+    void this.warmer.rewarm();
   }
 
   /** Before the frame graph runs: a tier change warms everything again in the new passes; the warmer places this frame's batch. */

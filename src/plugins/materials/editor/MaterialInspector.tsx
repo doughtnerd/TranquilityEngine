@@ -26,7 +26,8 @@ export function MaterialInspector(props: { path: string }) {
   const readOnly = doc.readOnly;
   const graphs = project.files.filter((f) => editor.assets.kindOf(f) === "shadergraph");
   const physical = settings.shader === "physical";
-  const lit = settings.shader === "lit" || physical;
+  const skin = settings.shader === "skin";
+  const lit = settings.shader === "lit" || physical || skin;
   const hair = settings.shader === "hair";
   const graphPath = materialGraph(settings);
   const graphFile = materialShaderFile(settings);
@@ -100,6 +101,7 @@ export function MaterialInspector(props: { path: string }) {
             <option value="lit">Lit (physically based)</option>
             <option value="physical">Physical (clearcoat, sheen, glass…)</option>
             <option value="hair">Hair (strands)</option>
+            <option value="skin">Skin (subsurface scattering)</option>
             <option value="unlit">Unlit</option>
             {graphs.map((f) => (
               <option key={f} value={`asset:${f}`}>
@@ -271,6 +273,19 @@ export function MaterialInspector(props: { path: string }) {
             {number("Transmission", settings.transmission, (v, drag) => set({ transmission: v }, drag), [0, 1])}
             {color("Rim Tint", settings.rimTint, (c, drag) => set({ rimTint: c }, drag), false)}
             {layerMaps("Hair")}
+          </>
+        )}
+        {skin && (
+          <>
+            <h4 class="material-group">Skin</h4>
+            {color("Scattering Color", settings.scatteringColor, (c, drag) => set({ scatteringColor: c }, drag), false)}
+            {number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
+            {number("Translucency", settings.translucency, (v, drag) => set({ translucency: v }, drag), [0, 1])}
+            {texture("Thickness Map", settings.thicknessMap, (v) => set({ thicknessMap: v }))}
+            {number("Specular Intensity", settings.specularIntensity, (v, drag) => set({ specularIntensity: v }, drag), [0, 1])}
+            {number("Secondary Roughness", settings.secondaryRoughness, (v, drag) => set({ secondaryRoughness: v }, drag), [0, 1])}
+            {number("Lobe Mix", settings.lobeMix, (v, drag) => set({ lobeMix: v }, drag), [0, 1])}
+            {layerMaps("Skin")}
           </>
         )}
         <label class="import-row" title="Auto blends when the colour's alpha is below 1; Mask cuts out pixels whose alpha is below the cutoff">

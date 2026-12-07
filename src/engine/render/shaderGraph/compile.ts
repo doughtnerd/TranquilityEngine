@@ -17,6 +17,7 @@ import { BUILTINS_WGSL, FACE_NORMAL_WGSL, SHARED_UNIFORM_EXPR, sampleWgsl, textu
 import { convertIn, hash, ident, walkShaderGraph, type CompiledUniform, type GraphLanguage, type WalkStage } from "./graphWalk";
 import { compileFogGraph, fogHelpersKsl } from "./fogGraph";
 import { deepEqual } from "../../core/deepEqual";
+import { srgbToLinear } from "../../core/colorSpace";
 
 export { hash, linearColor, PROPERTY_UNIFORM, type CompiledUniform } from "./graphWalk";
 
@@ -59,6 +60,13 @@ export interface CompiledShaderGraph {
     alphaClip: string | null;
     /** Hair graphs (ADR 0691 §3): every hair output's expression; absent or null for other targets. */
     hair?: Record<HairInput, string> | null;
+    /**
+     * Skin graphs (ADR 0691 §2): every skin output's expression, and the profile the subsurface pass blurs with (the
+     * Scattering Color's inline value, linear, and the Scattering Radius's: a profile is per material, not per pixel);
+     * whether Translucency is used (connected or above 0: the material then compiles Babylon's translucency); absent or
+     * null for other targets.
+     */
+    skin?: { outputs: Record<SkinInput, string>; profile: { color: [number, number, number]; radius: number }; translucent: boolean } | null;
   };
   uniforms: CompiledUniform[];
   /** Everything wrong, as "Title (id): message". */
@@ -112,6 +120,11 @@ export type PhysicalInput =
 export type HairInput = "hairTangent" | "hairShift" | "primaryRoughness" | "secondaryRoughness" | "hairTransmission";
 
 const HAIR_INPUTS: readonly HairInput[] = ["hairTangent", "hairShift", "primaryRoughness", "secondaryRoughness", "hairTransmission"];
+
+/** The skin target's output inputs (ADR 0691 §2). */
+export type SkinInput = "scatteringColor" | "scatteringRadius" | "skinThickness" | "translucency" | "skinSpecular" | "skinSecondaryRoughness" | "lobeMix";
+
+const SKIN_INPUTS: readonly SkinInput[] = ["scatteringColor", "scatteringRadius", "skinThickness", "translucency", "skinSpecular", "skinSecondaryRoughness", "lobeMix"];
 
 /** Surfaces are WGSL (ADR 0081): Babylon's dialect, inside its PBR material through a material plugin. */
 const WGSL_LANGUAGE: GraphLanguage = {
@@ -169,10 +182,11 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const fragment = walk.stage("fragment");
   const output = graph.nodes.find((n) => n.type === OUTPUT_NODE_TYPE) ?? { id: "output", type: OUTPUT_NODE_TYPE, position: [0, 0] as [number, number] };
   const sub = graph.subgraph;
-  const lit = (graph.target === "lit" || graph.target === "physical") && !sub;
+  const lit = (graph.target === "lit" || graph.target === "physical" || graph.target === "skin") && !sub;
   const spriteLit = graph.target === "sprite-lit" && !sub;
   const physicalTarget = graph.target === "physical" && !sub;
   const hairTarget = graph.target === "hair" && !sub;
+  const skinTarget = graph.target === "skin" && !sub;
   const port = (id: string) => OUTPUT_INPUTS.find((p) => p.id === id)!;
   const connected = (id: string) => root.incoming.has(portRef(output.id, id));
 
@@ -180,6 +194,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   let metalness: string | null = null, roughness: string | null = null, emission: string | null = null, normal: string | null = null, alphaClip: string | null = null, mask: string | null = null;
   let physical: Partial<Record<PhysicalInput, string>> | null = null;
   let hair: Record<HairInput, string> | null = null;
+  let skin: NonNullable<CompiledShaderGraph["fragment"]["skin"]> | null = null;
   if (sub) {
     // A sub-graph draws its first output, unlit (its preview).
     const first = sub.outputs[0];
@@ -206,6 +221,14 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     const clipValue = output.inputs?.alphaClip;
     alphaClip = connected("alphaClip") || (typeof clipValue === "number" && clipValue > 0) ? fragment.surface(output, port("alphaClip")) : null;
     if (hairTarget) hair = Object.fromEntries(HAIR_INPUTS.map((id) => [id, fragment.surface(output, port(id))])) as Record<HairInput, string>;
+    if (skinTarget) {
+      const outputs = Object.fromEntries(SKIN_INPUTS.map((id) => [id, fragment.surface(output, port(id))])) as Record<SkinInput, string>;
+      const inline = (id: SkinInput) => output.inputs?.[id] ?? port(id).default;
+      const c = inline("scatteringColor"), r = inline("scatteringRadius");
+      const color: [number, number, number] = Array.isArray(c) && c.length >= 3 ? [srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2])] : [1, 1, 1];
+      const t = inline("translucency");
+      skin = { outputs, profile: { color, radius: typeof r === "number" && Number.isFinite(r) ? Math.max(0, r) : 3 }, translucent: connected("translucency") || (typeof t === "number" && t > 0) };
+    }
     if (physicalTarget) {
       // Each feature compiles in only when it's used: connected, or its inline value away from the default.
       const used = (id: PhysicalInput) => {
@@ -263,7 +286,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const target = sub ? "unlit" : graph.target;
   const surface = sub ? "opaque" : graph.surface;
   const linearKey = uniforms.filter((u) => u.linear).map((u) => u.name).join(",");
-  const keyParts = [target, surface, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", usesShaderLevel ? shaderLevel : ""];
+  const keyParts = [target, surface, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify([skin.outputs, skin.translucent]) : "", usesShaderLevel ? shaderLevel : ""];
   const key = hash(keyParts.join("\u0000"));
 
   return {
@@ -271,7 +294,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     surface,
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
-    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, hair },
+    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, hair, skin },
     uniforms,
     problems,
     nodeProblems,
@@ -327,6 +350,7 @@ export function shaderGraphListing(c: CompiledShaderGraph): string {
     ...(c.fragment.emission ? [`// emission ${c.fragment.emission}`] : []),
     ...Object.entries(c.fragment.physical ?? {}).map(([k, v]) => `// ${k} ${v} (physical)`),
     ...Object.entries(c.fragment.hair ?? {}).map(([k, v]) => `// ${k} ${v} (hair)`),
+    ...Object.entries(c.fragment.skin?.outputs ?? {}).map(([k, v]) => `// ${k} ${v} (skin)`),
   ];
   const indent = (s: string) => s.split("\n").filter(Boolean).map((l) => `  ${l}`).join("\n");
   return [

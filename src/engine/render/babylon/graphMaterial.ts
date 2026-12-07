@@ -21,6 +21,10 @@
  *   the graph's tangent, shift, roughnesses and transmission replace the plugin's values just before the lights (this
  *   plugin's code comes after the hair plugin's at that point); the alpha clip tests against the hair threshold (hashed
  *   with TAA), after the graph's alpha.
+ * - skin graphs (ADR 0691 §2): the material is a skin material (`setSkin`, with the graph's inline scattering profile
+ *   for the subsurface pass), and the graph's scattering, second lobe and specular strength replace the plugin's values
+ *   just before the lights; translucency and thickness replace the sub-surface block's reads (translucency compiled in
+ *   when the graph uses it).
  *
  * Shadows: a graph with a vertex offset gives its material a `ShadowDepthWrapper`, so shadow maps draw
  * the displaced mesh. The wrapper is
@@ -50,11 +54,12 @@ import { propertyOverride, type GraphValue } from "../../scene/shaderGraph";
 import { useEngineLightFalloff } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { setHair } from "./hairMaterial";
+import { DEFAULT_SKIN_PARAMS, setSkin } from "./skinMaterial";
 import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
 import { DEFAULT_RIG, DEFAULT_SUN_TOWARD } from "./defaultRig";
 import { allKeywordDefines, keywordDefines, type KeywordValue } from "../../scene/shaderKeywords";
 import { srgbToLinear } from "../../core/colorSpace";
-import { linearColor, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform, type HairInput, type PhysicalInput } from "../shaderGraph/compile";
+import { linearColor, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform, type HairInput, type PhysicalInput, type SkinInput } from "../shaderGraph/compile";
 import { normalizeAssetPath } from "../../scene/assetPath";
 
 /** Values every graph material reads, owned by the renderer and updated each frame. */
@@ -200,7 +205,8 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
     CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? `if (alpha < ${f.alphaClip}) { discard; }` : ""].join("\n"),
   };
   if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
-  if (c.target === "lit" || c.target === "physical" || c.target === "hair") {
+  if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs);
+  if (c.target === "lit" || c.target === "physical" || c.target === "hair" || c.target === "skin") {
     const points: { [P in PbrPoint]?: PbrCode } = {};
     const ior = f.physical?.ior;
     if (f.metalness || f.roughness || ior) {
@@ -212,6 +218,11 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
     if (f.emission) code.CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION = `finalEmissive = ${f.emission};`;
     if (f.normal) points.albedoBlock = `normalW = normalize(mycoBabylonTangentFrame(normalW, fragmentInputs.vPositionW, fragmentInputs.vMycoUv) * (${f.normal}));`;
     if (f.physical) Object.assign(points, physicalPoints(f.physical));
+    if (f.skin?.translucent) {
+      // Babylon's translucency intensity (y) and, with no thickness map, its thickness (the parameters' y).
+      points.subSurfaceIntensity = `vec3f(uniforms.vSubSurfaceIntensity.x, ${f.skin.outputs.translucency}, uniforms.vSubSurfaceIntensity.z)`;
+      points.thicknessParam = `vec2f(0.0, ${f.skin.outputs.skinThickness})`;
+    }
     Object.assign(code, pbrInjections("wgsl", "fragment", points));
   }
   return code;
@@ -239,6 +250,19 @@ function hairGraphCode(h: Record<HairInput, string>): string {
     `mycoHairShifts = mycoHairShifts + vec2f(${h.hairShift});`,
     `mycoHairRough = vec2f(${h.primaryRoughness}, ${h.secondaryRoughness});`,
     `mycoHairTT = ${h.hairTransmission};`,
+  ].join("\n");
+}
+
+/**
+ * A skin graph's values (ADR 0691 §2), over the skin plugin's just before the lights: the per-channel shape distances
+ * (the scattering colour times the radius, in mm) the pre-integrated shading reads, the second lobe's roughness and
+ * share, and the specular strength (F0's factor; the graph material's own factor is 1).
+ */
+function skinGraphCode(s: Record<SkinInput, string>): string {
+  return [
+    `mycoSkinD = max((${s.scatteringColor}) * max(${s.scatteringRadius}, 0.0), vec3f(0.0001));`,
+    `mycoSkinLobe = vec2f(${s.skinSecondaryRoughness}, ${s.lobeMix});`,
+    `mycoSkinSpec = ${s.skinSpecular};`,
   ].join("\n");
 }
 
@@ -512,6 +536,9 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   if (c.target === "physical") enablePhysicalLayers(material, c.fragment.physical ?? {});
   // A hair graph is a hair material (ADR 0691 §3): the plugin at the hair shader's defaults, which the graph's outputs replace.
   if (c.target === "hair") setHair(material, { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] });
+  // A skin graph is a skin material (ADR 0691 §2): its profile from the graph's inline scattering, its values replaced by the graph's.
+  const skin = c.fragment.skin;
+  if (c.target === "skin" && skin) setSkin(material, { ...DEFAULT_SKIN_PARAMS, scatteringColor: skin.profile.color, scatteringRadius: skin.profile.radius, translucency: skin.translucent ? 1 : 0 });
   const state: GraphState = { numbers: new Map(), textures: new Map(), defines: new Set() };
   // Babylon refuses a plugin for a language it can't draw: graphs on the WebGL2 fallback (and shader
   // assets without GLSL there, or without WGSL on WebGPU) draw plain PBR.

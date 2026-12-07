@@ -102,6 +102,41 @@ What HDRP and Unreal have and we don't:
     21 (High), `"high"` 32 (Ultra). The pipeline key changes only between off and on.
   - **Pre-integrated lookup:** Burley's profile has a 1/r peak, which has no finite integral along Penner's ring, so the
     table lays the profile's radial energy (its CDF over the chord distance) along the ring instead.
+- **As built (skin, 2026-12-07):**
+  - **The plugin** (`render/babylon/skinMaterial.ts`, `MycoSkinPlugin` on the PBR material, registered in
+    `BUILTIN_SHADER_DRAWS` as `skin`: `lit` and `Skin` maps plus `thicknessMap`) sets `MYCO_SKIN`, and with the pass on
+    `MYCO_SUBSURFACE`, whose `subsurfaceFragmentOutput` writes `irradiance / max(albedo, ε)` (diffuse before albedo)
+    and `2 + profile id`, from the diffuse light Babylon's `PREPASS` configuration writes at the irradiance index.
+  - **Profiles:** each live skin material's `{ colour, radius }` goes in a per-scene table (`SkinScene`), rebuilt only
+    when membership or a profile changes (equal profiles share an id; past 8 the nearest, with the table's warning).
+    The table holds every live skin material's profile, not only the ones visible this frame.
+  - **When the pass runs:** each skin draw records `scene.getFrameId()` in `hardBindForSubMesh` (which needs
+    `registerForExtraEvents`); before rendering, the renderer turns the pass on when a skin material drew in the last
+    rendered frame, or while the pipeline warm-up is busy and the scene has skin. `subsurfaceFrame` returns null with
+    no allocation for scenes that never had skin and reuses its frame object otherwise. A probe capture that draws skin
+    also counts as a draw.
+  - **Warm-up:** `PipelineReadiness.subsurfaceRuns()` re-warms once per tier the first time the pass runs, so the
+    `PREPASS` variants compile before they're seen.
+  - **Dual-lobe specular** is a factor on each light's specular, `(1 − mix) + mix · D₂V₂ / D₁V₁` (GGX with
+    height-correlated Smith visibility, KSL in `render/skinShading.ts`), at `directSpecular` in both the unrolled and
+    clustered loops. The IBL second lobe is a second read of the environment at `secondaryRoughness`, mixed in at
+    `finalDiffuse`; it reads the scene environment only, not blended probes.
+  - **`specularMap`** (red) and `specularIntensity` scale F0 through Babylon's `metallicF0Factor` and the
+    `reflectanceFactors` point.
+  - **Translucency** is Babylon's `isTranslucencyEnabled` with `translucencyIntensity = translucency`, tint and
+    diffusion distance from the scattering colour, and `thicknessMap` as Babylon's thickness texture (green, 0–1).
+    Thickness from shadow-map depth isn't built.
+  - **Low tier (pass off):** pre-integrated lookup. Because Penner's integral depends only on curvature × distance,
+    one 64×32 table baked once per engine (unit profile) serves every profile, looked up at `curvature × d / 0.5`
+    per channel. Curvature comes from `curvatureMap` (red) or `fwidth(N) / fwidth(P)`. The table is sampled at level 0
+    since the clustered loop isn't uniform control flow. It replaces N·L in the diffuse term, so wrap past the
+    terminator is lost where a shadow map already darkens it.
+  - **Shader graphs:** the `skin` target has the seven outputs (`scatteringColor`, `scatteringRadius`,
+    `skinThickness`, `translucency`, `skinSpecular`, `skinSecondaryRoughness`, `lobeMix`) beside the lit ones. The
+    graph's values overwrite the plugin's before the lights; the profile comes from the output node's inline scattering
+    values (a wired colour or radius shades per pixel but the pass's profile keeps the inline values).
+  - **Not built:** baked lightmaps (0690) are added after Babylon's irradiance, so they stay in the main image and
+    aren't blurred; the skin maps (`specularMap`, `curvatureMap`) ignore the material's tiling.
 
 **3. Hair: a `hair` shader and graph target.**
 - **Fields:** `color`, `texture` (with alpha), `alphaCutoff` (0.5), `flowMap` (optional strand direction; otherwise
