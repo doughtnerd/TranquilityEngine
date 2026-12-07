@@ -20,6 +20,10 @@
 //    so their height is derived from the surface's ambient-occlusion map (dark gaps between planks are low); the
 //    surface's own colour, normal and metal/rough images are copied out of the committed .glb unchanged, a material
 //    asset draws them with that height, and the model's sidecar `materials` maps the surface to it (ADR 0089).
+//    Station 4's head (M9b, `--only makehuman`): MakeHuman's CC0 base mesh and two macro targets (from MakeHuman's
+//    repository at a pinned commit) and its system assets pack (eyes, eyebrows, eyelashes, a hair cap, a skin texture),
+//    each file's CC0 statement checked; makehuman.mjs crops the body to a head-and-shoulders bust, fits the proxies,
+//    repacks the skin's UV islands, re-cuts the eye texture for the eye shader and derives the strands' flow maps.
 // 4. Rewrites the generated part of LICENSES.md: every file written here with its source, author and licence.
 //
 // meshoptimizer and sharp are the repository's own dependencies; nothing is added to package.json.
@@ -29,6 +33,8 @@ import { join } from "node:path";
 import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import sharp from "sharp";
 import { SAMPLE, arg, download, fetchJson, sourceDir } from "./lib.mjs";
+import { bleedColour, buildBust, eyeTextures, packAtlas, strandFlow } from "./makehuman.mjs";
+import { glb, irisUv } from "./meshkit.mjs";
 
 sharp.concurrency(2);
 
@@ -110,6 +116,31 @@ export const MODEL_PARALLAX = [
 
 /** Khronos glTF sample models: copied as they are (already small). `licence` is checked against the model's metadata.json. */
 export const KHRONOS_MODELS = [{ name: "RiggedFigure", licence: "CC-BY-4.0", use: "the cargo yard's ragdoll villager (a stand-in until M4's characters)" }];
+
+/**
+ * Station 4's head (M9b, plan §4.4 option B): MakeHuman's CC0 assets. The hm08 base mesh and two macro targets (a
+ * young, average, caucasian male: MakeHuman's own weights for gender 1, age 25, muscle and weight 0.5) come from
+ * MakeHuman's repository at a pinned commit; the eyes, eyebrows, eyelashes, hair cap and skin texture from MakeHuman's
+ * "system assets" pack (the assets MakeHuman ships, CC0 since September 2020). Each text file is checked for its CC0
+ * statement, and each image for the CC0 statement of the material file beside it. `keep(x, y)` (decimetres) crops
+ * the body to head, neck and the top of the shoulders, the cut rising over the shoulders like a sculpted bust.
+ */
+export const MAKEHUMAN = {
+  commit: "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+  base: "3dobjs/base.obj",
+  targets: [["targets/macrodetails/caucasian-male-young.target", 1], ["targets/macrodetails/universal-male-young-averagemuscle-averageweight.target", 1]],
+  pack: "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+  packPage: "http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+  eyes: "eyes/high-poly/high-poly",
+  eyebrows: "eyebrows/eyebrow001/eyebrow001",
+  eyelashes: "eyelashes/eyelashes02/eyelashes02",
+  hair: "hair/short02/short02",
+  skin: ["skins/young_caucasian_male/young_lightskinned_male_diffuse.png", "skins/young_caucasian_male/young_caucasian_male.mhmat"],
+  eyeTexture: ["eyes/materials/brown_eye.png", "eyes/materials/brown.mhmat", [300, 724]],
+  keep: (x, y) => y > 6.0 + 0.55 * Math.max(0, Math.abs(x) - 1.15),
+};
+const MAKEHUMAN_RAW = `https://raw.githubusercontent.com/makehumancommunity/makehuman/${MAKEHUMAN.commit}/makehuman/data`;
+const MAKEHUMAN_AUTHORS = ["MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier)"];
 
 const KHRONOS_RAW = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models";
 const POLYHAVEN_API = "https://api.polyhaven.com";
@@ -322,6 +353,108 @@ function processKhronosModel(spec) {
     files: [`models/${spec.name}.glb`, `models/${spec.name}.glb.meta.json`],
     settings: `copied unchanged: ${spec.use}`,
   };
+}
+
+// --- MakeHuman (M9b) -----------------------------------------------------------------------------------------------
+
+const CC0_STATEMENT = /released as CC0/;
+
+async function processMakeHuman() {
+  const dir = join(src, "makehuman");
+  const repoFile = (rel) => {
+    const path = join(dir, "repo", rel);
+    if (!skipDownload) download(`${MAKEHUMAN_RAW}/${rel}`, path);
+    return path;
+  };
+  const zip = join(dir, "makehuman_system_assets_cc0.zip");
+  if (!skipDownload) download(MAKEHUMAN.pack, zip);
+  const packDir = join(dir, "pack");
+  const names = [MAKEHUMAN.eyes, MAKEHUMAN.eyebrows, MAKEHUMAN.eyelashes, MAKEHUMAN.hair];
+  const packFiles = [...names.flatMap((n) => [`${n}.mhclo`, `${n}.obj`]), ...MAKEHUMAN.skin, ...MAKEHUMAN.eyeTexture.slice(0, 2), `${MAKEHUMAN.eyebrows}.png`, `${MAKEHUMAN.eyebrows}.mhmat`, `${MAKEHUMAN.eyelashes}.png`, `${MAKEHUMAN.eyelashes}.mhmat`, `${MAKEHUMAN.hair}_diffuse.png`, `${MAKEHUMAN.hair}_normal.png`, `${MAKEHUMAN.hair}.mhmat`];
+  if (!packFiles.every((f) => existsSync(join(packDir, f)))) {
+    mkdirSync(packDir, { recursive: true });
+    execFileSync("unzip", ["-oq", zip, ...packFiles, "-d", packDir], { stdio: "inherit" });
+  }
+  const text = (path) => {
+    const t = readFileSync(path, "utf8");
+    if (!CC0_STATEMENT.test(t)) throw new Error(`${path}: no CC0 statement in the file`);
+    return t;
+  };
+  const pack = (rel) => join(packDir, rel);
+  for (const f of packFiles.filter((f) => f.endsWith(".mhmat"))) text(pack(f)); // the images' licences
+  const proxy = (n) => ({ mhclo: text(pack(`${n}.mhclo`)), obj: text(pack(`${n}.obj`)) });
+
+  const [eyePng, , seed] = MAKEHUMAN.eyeTexture;
+  const eyeTex = await eyeTextures(pack(eyePng), { seed });
+  const skinPath = pack(MAKEHUMAN.skin[0]);
+  const skinSize = (await sharp(skinPath).metadata()).width;
+  const bust = buildBust({
+    base: text(repoFile(MAKEHUMAN.base)),
+    targets: MAKEHUMAN.targets.map(([rel, weight]) => [text(repoFile(rel)), weight]),
+    skinSize,
+    eyes: proxy(MAKEHUMAN.eyes),
+    eyebrows: proxy(MAKEHUMAN.eyebrows),
+    eyelashes: proxy(MAKEHUMAN.eyelashes),
+    hair: proxy(MAKEHUMAN.hair),
+    irisAngle: eyeTex.irisAngle,
+    keep: MAKEHUMAN.keep,
+  });
+
+  const written = { base: {}, pack: {} };
+  const out = (rel, data, from, note) => {
+    mkdirSync(join(SAMPLE, rel, ".."), { recursive: true });
+    writeFileSync(join(SAMPLE, rel), data);
+    written[from][rel] = note;
+  };
+  const copyright = "MakeHuman (makehumancommunity.org) assets, CC0 1.0";
+  const model = (name, m, from, note, extras) => {
+    out(`models/makehuman_${name}.glb`, glb(`makehuman_${name}`, m.positions, m.normals, m.uvs, m.indices, { copyright, extras }), from, note);
+    out(`models/makehuman_${name}.glb.meta.json`, JSON.stringify({ format: "myco.import@1", occluder: "none" }, null, 2) + "\n", from, "import settings");
+  };
+  const tris = (m) => m.indices.length / 3;
+  model("head", bust.head, "base", `station 4's bust: hm08 with the young male macro targets, cropped to head, neck and shoulder tops (${tris(bust.head)} of the body's ${bust.bodyTriangles} triangles, no decimation needed), UVs repacked into the skin atlas`);
+  model("eyes", bust.eyes, "pack", `the eyes: the eye shader's eyeball mesh (pupil at UV 0.5, 0.5; iris edge ${eyeTex.irisAngle.toFixed(1)}° from it) fitted to the boxes of the high-poly eye proxy's cornea shells`, { irisUv: irisUv(eyeTex.irisAngle) });
+  model("eyebrows", bust.eyebrows, "pack", `the eyebrow001 proxy fitted to the bust (${tris(bust.eyebrows)} triangles)`);
+  model("eyelashes", bust.eyelashes, "pack", `the eyelashes02 proxy fitted to the bust (${tris(bust.eyelashes)} triangles)`);
+  model("hair", bust.hair, "pack", `the short02 hair cap proxy fitted to the bust (${tris(bust.hair)} triangles)`);
+
+  const tex = "textures/makehuman";
+  out(`${tex}/skin_color.jpg`, await (await packAtlas(skinPath, bust.atlas)).jpeg({ quality: 88, mozjpeg: true }).toBuffer(), "pack", `young_caucasian_male skin: the bust's UV islands cut from the ${skinSize}² texture and repacked at full resolution into ${bust.atlas.side}² (JPG)`);
+  out(`${tex}/iris.png`, eyeTex.iris, "pack", "brown eye: the iris disc cut from brown_eye.png (centred on the measured pupil, edge at the limbus)");
+  out(`${tex}/sclera.png`, eyeTex.sclera, "pack", "brown eye: brown_eye.png's painted eyeball re-projected into the eyeball mesh's UVs (azimuthal about the pupil)");
+  // Strand textures: colour bled under the transparent texels, a flow map from the strands' structure tensor.
+  const strands = async (srcRel, name, size, sigma, note) => {
+    const { data, info } = await sharp(pack(srcRel)).ensureAlpha().resize(size, size, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+    const bled = await bleedColour(data, info.width, info.height);
+    out(`${tex}/${name}.webp`, await sharp(bled, { raw: { width: size, height: size, channels: 4 } }).webp({ quality: 88, alphaQuality: 100, effort: 6 }).toBuffer(), "pack", `${note}: colour and alpha, ${size}² WebP`);
+    out(`${tex}/${name}_flow.png`, await sharp(strandFlow(data, size, size, sigma), { raw: { width: size, height: size, channels: 3 } }).png({ compressionLevel: 9 }).toBuffer(), "pack", `${note}: flow map (strand direction from the texture's structure tensor, RG)`);
+  };
+  await strands(`${MAKEHUMAN.eyebrows}.png`, "eyebrows", 512, 3, "eyebrow001");
+  await strands(`${MAKEHUMAN.eyelashes}.png`, "eyelashes", 512, 2, "eyelashes02");
+  await strands(`${MAKEHUMAN.hair}_diffuse.png`, "hair", 1024, 10, "short02 hair");
+  out(`${tex}/hair_normal.webp`, await sharp(pack(`${MAKEHUMAN.hair}_normal.png`)).resize(1024, 1024).webp({ quality: 88, effort: 6 }).toBuffer(), "pack", "short02 hair: normal map, 1024² WebP");
+
+  sources["makehuman"] = {
+    kind: "model",
+    title: "MakeHuman base mesh hm08 and macro targets",
+    url: `https://github.com/makehumancommunity/makehuman/tree/${MAKEHUMAN.commit}/makehuman/data`,
+    authors: [...MAKEHUMAN_AUTHORS, "originally Manuel Bastioni"],
+    licence: CC0,
+    site: "MakeHuman",
+    files: Object.keys(written.base),
+    notes: written.base,
+  };
+  sources["makehuman:system-assets"] = {
+    kind: "model",
+    title: "MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)",
+    url: MAKEHUMAN.packPage,
+    authors: MAKEHUMAN_AUTHORS,
+    licence: CC0,
+    site: "MakeHuman",
+    files: Object.keys(written.pack),
+    notes: written.pack,
+  };
+  console.log(`  head ${tris(bust.head)} triangles, atlas ${bust.atlas.side}², iris edge ${eyeTex.irisAngle.toFixed(1)}° (iris ${eyeTex.irisRadius.toFixed(0)} px, ball ${eyeTex.ballRadius.toFixed(0)} px)`);
 }
 
 // --- Models ---------------------------------------------------------------------------------------------------------
@@ -595,6 +728,10 @@ function writeLicences() {
     const s = sources[`${p.model}:${p.surface}`];
     for (const f of s?.files ?? []) if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${s.settings} |`);
   }
+  for (const key of ["makehuman", "makehuman:system-assets"]) {
+    const s = sources[key];
+    for (const f of s?.files ?? []) if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${s.notes[f]} |`);
+  }
   const table = [begin, "| File | Source | Author | Licence | Notes |", "|---|---|---|---|---|", ...rows, end].join("\n");
   const text = existsSync(path) ? readFileSync(path, "utf8") : `# Tech demo: asset licences\n\n${begin}\n${end}\n`;
   const at = text.indexOf(begin), to = text.indexOf(end);
@@ -640,6 +777,10 @@ for (const spec of MODEL_PARALLAX) {
   if (only.length && !only.includes(spec.key)) continue;
   console.log(spec.key);
   await processModelParallax(spec);
+}
+if (!only.length || only.includes("makehuman")) {
+  console.log("makehuman");
+  await processMakeHuman();
 }
 saveSources();
 writeLicences();

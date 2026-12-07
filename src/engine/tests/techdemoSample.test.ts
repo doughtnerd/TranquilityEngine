@@ -498,6 +498,18 @@ describe("tech demo sample", () => {
     expect(unlisted).toEqual([]);
   });
 
+  it("credits every third-party source of LICENSES.md in CREDITS.md, the CC BY Rigged Figure first", () => {
+    const licences = readFileSync(join(SAMPLE, "LICENSES.md"), "utf8");
+    const credits = readFileSync(join(SAMPLE, "CREDITS.md"), "utf8");
+    const attribution = credits.slice(credits.indexOf("## Attribution required"), credits.indexOf("## CC0"));
+    expect(attribution).toMatch(/Rigged Figure.*Cesium.*CC BY 4\.0/s);
+    expect(attribution).toContain("`models/RiggedFigure.glb`");
+    const sources = new Set([...licences.matchAll(/^\| `[^`]+` \| \[([^\]]+)\]\(/gm)].map((m) => m[1]!));
+    expect(sources.size).toBeGreaterThan(0);
+    for (const title of sources) expect(credits, title).toContain(title);
+    for (const name of ["MakeHuman", "Poly Haven", "ambientCG"]) expect(credits, name).toContain(name);
+  });
+
   it(`stays under its ${SIZE_LIMIT_MB} MB size tripwire`, () => {
     const bytes = files(SAMPLE).reduce((sum, f) => sum + statSync(join(SAMPLE, f)).size, 0);
     expect(bytes / 2 ** 20).toBeLessThan(SIZE_LIMIT_MB);

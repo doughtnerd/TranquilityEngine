@@ -2,6 +2,28 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## M9b: MakeHuman head (station 4) (2026-12-07)
+
+### Built
+- **Sources (plan §4.4 option B, the owner's choice), all CC0, fetched with plain curl into a scratch folder:**
+  - MakeHuman's repository at commit `a8bc2d54ff0ac92e78ff71431b1023eda42bf482` (raw.githubusercontent.com): `makehuman/data/3dobjs/base.obj` (hm08) and the macro targets `caucasian-male-young` and `universal-male-young-averagemuscle-averageweight`. The repository's `LICENSE.md`/`LICENSE.ASSETS.md` and each file's header ("explicitly released as CC0 in september 2020") say CC0.
+  - The MakeHuman system assets pack, `https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip` (its page lists every asset used as CC0): eyes `high-poly` with `brown_eye.png`, `eyebrow001`, `eyelashes02`, hair `short02`, skin `young_caucasian_male`. `prepare-assets.mjs` checks for the CC0 statement in every text file taken and in the `.mhmat` beside every image, and stops otherwise.
+- **`tools/makehuman.mjs`** (run by `prepare-assets.mjs --only makehuman`): parses the OBJ, the targets and the `.mhclo` proxies; applies the targets; crops the body to head, neck and shoulders (8980 of ~26.7k triangles, no decimation, UVs kept); fits eyebrows, eyelashes and hair with MakeHuman's own proxy fitting (barycentric + scaled offset); repacks the skin's kept UV islands into a 1536² atlas at the texture's native resolution (`textures/makehuman/skin_color.jpg`); builds each eyeball from `meshkit.mjs`'s eye mesh (UV (0.5, 0.5) at the pupil) fitted to the high-poly eye's cornea box, with the iris edge measured from `brown_eye.png` (25.6°, stored as `irisUv` in the GLB's node extras for `c_eye.irisRadius`); re-cuts the eye texture into `iris.png`/`sclera.png`; and derives the strands' flow maps from a structure tensor (signs propagated along the most coherent neighbours), bleeding colour under transparent texels.
+- **`tools/materials.mjs`:** bakes curvature, thickness (ray cast), specular and a pore normal map (3D noise over the baked positions) from `makehuman_head.glb` at 1024²; materials `c_skin`, `c_eye`, `c_hair`, `c_eyebrows`, `c_eyelashes` (hashed alpha through `alphaCutoff`), `c_plinth`. The prefab is a plinth with the head on it, yawed 14°; the fill area light (contact shadows) in front at the face, the sun behind for the rim. The eyes stay in the head (the cushion eyes and the hair tuft are gone: they didn't read beside a whole head), and the marble bust placeholder is removed from station 4. The viewpoint and plaque moved to frame the face; station 4's features caption changed in en, fr and de (`tools/ui.mjs`).
+- **`tools/credits.mjs`** (run by `ui.mjs`): writes `CREDITS.md` and `ui/creditList.ts` from LICENSES.md's third-party table, so the credits can't drift from the licences; the Rigged Figure (CC BY 4.0, © 2017 Cesium) comes first under "Attribution required".
+- Removed: `models/closeup_eyeball.glb`, `models/closeup_hair_tuft.glb`, `textures/closeup/{iris,sclera,hair_strands,hair_flow}.png`, `bust_normal.webp`, materials `c_stand_wood`, `c_brass`, `c_velvet`.
+
+### Asset budget (tripwire 60 MB)
+The sample folder is **45.6 MB**: the MakeHuman meshes 0.58 MB (head 206 KB, eyes 266 KB, hair 87 KB, eyelashes 11 KB, eyebrows 6 KB) and its textures 1.62 MB (the largest the hair flow map 490 KB and the iris 435 KB), the skin bakes 1.45 MB (`skin_specular.png` 1.0 MB, noise that PNG can't shrink; a JPG or WebP would be a third of it if the budget gets tight). Under the tripwire.
+
+### Engine gaps found (reported, not worked around in engine code)
+1. **The `eye` shader wants its own eyeball UV layout** (UV (0.5, 0.5) at the pupil, iris radius in UV), so MakeHuman's eye mesh can't be used as is: the tool builds a new eyeball and re-cuts the texture. An `eye` option for a planar iris texture on an imported mesh would take character packs directly.
+2. **Strands are hashed alpha only (no alpha-to-coverage or blended pass):** eyebrows, eyelashes and the hair cap use `alphaCutoff`, so their edges rely on TAA at the close-up distance; MakeHuman's hair cap is one layer.
+3. **The area light casts contact shadows only** (no shadow map), so the fill doesn't shadow the nose and brows onto the face beyond contact range.
+
+### Not checked
+The GPU look (no browser here): skin tone and scattering, ear translucency, iris size and refraction, the brows (MakeHuman's eyebrow texture is near black against the brown hair), the hair cap's hairline, the flow-map highlights, the plaque and viewpoint framing, tour shot 4.
+
 ## M10a: README, e2e smoke, web export, size check (2026-12-07)
 
 ### Built

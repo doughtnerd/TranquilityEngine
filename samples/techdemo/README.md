@@ -49,7 +49,7 @@ shows and its decision records (`docs/decisions/`).
 | 1 | Bay overview | procedural golden-hour sky, volumetric clouds, the sun's cascaded shadows, height and volumetric fog, terrain, LOD and occlusion of the far village, automatic exposure | 0112, 0689, 0542, 0543, 0079 |
 | 2 | Boats on the water | Gerstner water, shoreline surf from the depth map, GPU wakes with hull footprints, buoyancy, impact spray | 0072, 0459, 0663, 0665 |
 | 3 | The pier | instanced modular pier, ropes and bunting as lines, decals, clustered lantern lights, gull trails, spatial audio | 0396, 0395, 0688, 0347 |
-| 4 | The character study | skin (subsurface scattering, translucent ears), eyes (refraction, iris depth, limbal ring) and hair cards, beside a marble bust; a placeholder until the fisherman's head is chosen | 0691, 0688, 0685 |
+| 4 | The character study | a MakeHuman head and shoulders (CC0): skin (subsurface scattering, translucent ears, baked curvature and thickness, pore normals), eyes (refraction, iris depth, limbal ring), eyebrows, eyelashes and a hair cap on the `hair` shader; a fill area light in front, the sun behind | 0691, 0688, 0685 |
 | 5 | Cargo yard | rigid bodies, hinge, rope, ball, slider and spring joints, a ragdoll that gets up, trigger events, camera shake | 0092, 0375, 0336 |
 | 6 | Market square | particles (smoke, sparks with collisions and trails, mist, feathers), townsfolk on the navmesh with Animator graphs and look-at, crowd ambience, barks with subtitles in English, French and German | 0057, 0671, 0065, 0355, 0357 |
 | 7 | The tavern | light probe volume, reflection probe, area window lights, an IES lamp, candles, volumetric light shafts, SSR on the polished floor, SSGI, reverb and occlusion, diegetic music | 0687, 0688, 0079, 0347 |
@@ -111,7 +111,8 @@ work. From the repository root, in this order:
 1. `node samples/techdemo/tools/prepare-assets.mjs [--src DIR] [--only name,name] [--skip-download]`: downloads the
    Poly Haven, ambientCG and Khronos sources (plain curl; `tools/sources.json` lists them), decimates and compresses the
    models, re-encodes textures to WebP, writes the import sidecars, the height maps and the third-party table of
-   `LICENSES.md`.
+   `LICENSES.md`. `--only makehuman` builds station 4's head from MakeHuman's CC0 base mesh and system assets
+   (`tools/makehuman.mjs`; each file's CC0 statement is checked).
 2. `node samples/techdemo/tools/terrain.mjs`: the heightmap, splat map, terrain asset and the sea's shore map
    (overwrites hand sculpting).
 3. `node samples/techdemo/tools/scene.mjs`: the M1 outdoor layout and the scan prefabs. **A starting point only:** it
@@ -123,17 +124,18 @@ work. From the repository root, in this order:
 7. `node samples/techdemo/tools/arcade.mjs` (nodes `a-`; after tavern.mjs).
 8. `node samples/techdemo/tools/lighthouse.mjs` (nodes `lh-`) and `node samples/techdemo/tools/office.mjs` (nodes
    `h-`), in either order.
-9. `node samples/techdemo/tools/materials.mjs` (nodes `c-`; parallax materials, tiers, station 4; after
-   prepare-assets.mjs).
-10. `node samples/techdemo/tools/ui.mjs` (nodes `u-`; screens, plaques, music, timelines; last, because it reads the
-    stations the others placed).
+9. `node samples/techdemo/tools/materials.mjs` (nodes `c-`; parallax materials, tiers, station 4 and its skin bakes
+   from the MakeHuman head; after prepare-assets.mjs).
+10. `node samples/techdemo/tools/ui.mjs` (nodes `u-`; screens, plaques, music, timelines, and the credits through
+    `tools/credits.mjs`; last, because it reads the stations the others placed).
 
-`tools/lib.mjs`, `tools/scenekit.mjs` and `tools/bay.mjs` are shared helpers. The tests in
+`tools/lib.mjs`, `tools/scenekit.mjs`, `tools/meshkit.mjs` and `tools/bay.mjs` are shared helpers. The tests in
 `src/engine/tests/techdemo*.test.ts` check what the tools wrote (`npx vitest run src/engine/tests/techdemo`).
 
 ## Credits
 
-Every file's origin and licence is in [LICENSES.md](LICENSES.md); the Credits screen lists the third-party art from it.
+Every file's origin and licence is in [LICENSES.md](LICENSES.md); [CREDITS.md](CREDITS.md) and the Credits screen list
+the third-party art from it (both written by `tools/credits.mjs`).
 
 - **Rigged Figure** (`models/RiggedFigure.glb`, the cargo yard's ragdoll villager, the townsfolk and the fiddler) is
   the Khronos glTF sample model *Rigged Figure*, © 2017 Cesium, licensed under
@@ -142,5 +144,8 @@ Every file's origin and licence is in [LICENSES.md](LICENSES.md); the Credits sc
   copied unchanged.
 - Models from [Poly Haven](https://polyhaven.com) (their authors are named in LICENSES.md) and materials from
   [ambientCG](https://ambientcg.com), CC0 1.0: no attribution is required, they are credited anyway.
+- Station 4's head: the [MakeHuman](http://www.makehumancommunity.org) base mesh, macro targets and system assets
+  (eyes, eyebrows, eyelashes, hair, skin texture) by the MakeHuman Team, released as CC0; cropped, fitted and re-cut
+  by `tools/makehuman.mjs`.
 - Everything else (scenes, prefabs, materials, generated textures, sound, music, the arcade's pixel art, UI, scripts)
   was made for this sample, CC0 1.0, by the Myco Engine contributors.

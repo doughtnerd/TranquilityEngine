@@ -331,8 +331,8 @@ Use only models whose `metadata` lists CC0 or CC-BY 4.0, and check each one in `
 - `FlightHelmet` (CC0)
 - `SheenChair`, `AnisotropyBarnLamp`, `IridescenceLamp`, `MosquitoInAmber` (transmission), `GlassVaseFlowers`, `DragonAttenuation`: licence per model, mostly CC-BY 4.0. Attribution goes in the credits screen and `LICENSES.md`.
 
-### 4.4 Open gap: the close-up head (owner to choose)
-No CC0 human head with skin detail has been found. Options:
+### 4.4 The close-up head (chosen: B, MakeHuman)
+**Status (2026-12-07, M9b):** the owner chose B. Station 4 shows a MakeHuman head and shoulders built from the CC0 hm08 base mesh, two macro targets and the system assets pack (eyes, eyebrows, eyelashes, the `short02` hair cap, the young caucasian male skin) by `tools/prepare-assets.mjs --only makehuman` (`tools/makehuman.mjs`); `tools/materials.mjs` bakes its curvature, thickness, specular and pore normal maps. The marble bust placeholder (D) is gone from station 4 (the curio shop keeps its `marble_bust_01`). Not rigged in the sample (a static bust). See the build log, M9b. The options as weighed:
 
 | Option | Licence | Skin / hair / eyes | Effort | Notes |
 |---|---|---|---|---|
@@ -385,11 +385,11 @@ Milestones are each shippable (the sample opens and plays). Following the repo r
 | **M6 Arcade** | the 2D mini-game, render texture, CRT shader, Arcade input context (station 8) | no |
 | **M7 UI, audio, cinematics** | Title/Loading/Pause/Settings/Credits, captions, plaques, rebinding, interactive music, fly-through and finale timelines, lighthouse, harbour office, regatta Worlds (stations 0, 9, 12, 13) | M7b built (stations 9, 12; headless only) |
 | **M8 Lightmaps** | UV2 import on interior and market meshes, `contributeGI`/`bakeMode`, a bake of the tavern and the market fronts, probe volumes re-baked by the tracer — **built 2026-12-07** (build log, M8; GPU look unchecked) | **0690** |
-| **M9 Materials** | POM on cobbles, bricks, roofs and deck; the close-up character with skin/hair/eye after the owner picks the head (marble bust placeholder before that) | **0691** (built: POM, tiers, station 4 placeholder + material study; the head still waits on the owner) |
+| **M9 Materials** | POM on cobbles, bricks, roofs and deck; the close-up character with skin/hair/eye after the owner picks the head (marble bust placeholder before that) | **0691** (built: POM, tiers, station 4's material study; M9b: the MakeHuman head, option B of §4.4) |
 | **M10 Polish** | perf pass per tier (Low must still run), size budget check, web and desktop exports, README (controls, the debug-link how-to, credits) | — |
 
 **Before 0690/0691 land:** M0–M7, about 80% of the demo. Stations 4 and 7 run on placeholders until then:
-- Station 4: the marble bust with `lit`/`physical`.
+- Station 4: the marble bust with `lit`/`physical` (replaced by the MakeHuman head in M9b).
 - Station 7: the probe-volume-only tavern.
 
 Switching later is data only: set `contributeGI` and bake, and change the material shader to `skin`/`hair`/`eye`/POM fields.

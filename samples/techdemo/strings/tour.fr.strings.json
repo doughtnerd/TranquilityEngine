@@ -48,7 +48,7 @@
       "source": null
     },
     "station.4.features": {
-      "text": "En attendant la tête du pêcheur : le buste de marbre, un buste en peau (diffusion sous-surfacique, oreilles translucides, double lobe spéculaire), des yeux (réfraction de la cornée, profondeur de l'iris, anneau limbique) et une mèche de cartes de cheveux (deux reflets décalés, lueur en contre-jour, alpha haché), sous une lumière d'appoint surfacique avec ombres de contact.",
+      "text": "Une tête et des épaules MakeHuman : la peau (diffusion sous-surfacique, oreilles translucides, double lobe spéculaire), les yeux (réfraction de la cornée, profondeur de l'iris, anneau limbique), les sourcils, les cils et les cheveux (deux reflets décalés, lueur en contre-jour, alpha haché), sous une lumière d'appoint surfacique avec ombres de contact, le soleil derrière.",
       "status": "translated",
       "source": null
     },
