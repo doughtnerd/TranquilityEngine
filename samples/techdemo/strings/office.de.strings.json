@@ -1,0 +1,101 @@
+{
+  "format": "myco.translation@1",
+  "language": "de",
+  "strings": {
+    "office.station.name": {
+      "text": "Hafenmeisterei",
+      "status": "translated",
+      "source": null
+    },
+    "office.station.features": {
+      "text": "Netzwerk in einer Seite: eine Regatta, in einer Server-Welt gesegelt und über eine Loopback-Verbindung in einer Client-Welt gezeigt, mit vorhergesagten und interpolierten Booten, Interest-Management sowie umschaltbarer Latenz und Paketverlust. Eine UI-Tafel in der Szene, Tastenbelegung, der Debug-Link.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.title": {
+      "text": "Hafenmeister · Regatta",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.subtitle": {
+      "text": "Zwei Boote segeln in einer Server-Welt. Die Bucht zeigt sie so, wie eine Client-Welt sie sieht, über eine Verbindung in dieser Seite.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.latency": {
+      "text": "Latenz: {ms} ms (± {jitter} ms)",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.loss": {
+      "text": "Paketverlust: {percent} %",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.toggle": {
+      "text": "Ändern [{key}]",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.switching": {
+      "text": "Client-Welt verbindet neu …",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.connecting": {
+      "text": "Die Client-Welt verbindet sich …",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.rtt": {
+      "text": "Vom Client gemessene Umlaufzeit: {ms} ms",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.blue.predicted": {
+      "text": "Blau, das eigene Boot des Clients: vorhergesagt. Es segelt seiner Server-Markierung voraus und springt zurück, wenn ein Snapshot widerspricht.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.blue.waiting": {
+      "text": "Blau, das eigene Boot des Clients: wartet darauf, dass der Server es übergibt …",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.red": {
+      "text": "Rot, das Boot des Servers: interpoliert. Es folgt seiner Markierung um die Latenz plus 100 ms Puffer.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.mark.seen": {
+      "text": "Ferne Tonne: relevant. Das Interest-Management sendet sie, solange das blaue Boot nah ist (ihre Lampe leuchtet).",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.mark.hidden": {
+      "text": "Ferne Tonne: nicht relevant. Das blaue Boot ist zu weit weg, also sendet der Server sie nicht (ihre Lampe ist dunkel).",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.rebind": {
+      "text": "Neu belegen: [{key}] drücken, dann die gewünschte Taste für die Latenz (jetzt [{latencyKey}]). Einstellungen › Steuerung für den Rest.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.rebind.waiting": {
+      "text": "Taste oder Knopf für die Latenz drücken … (Esc bricht ab)",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.debug": {
+      "text": "Debug-Link: mit aktiviertem Debugging exportieren, den Build starten und den angezeigten Kopplungscode (F8 zeigt ihn erneut) im Verbinden-Dialog des Desktop-Editors eingeben, um ihn live zu profilieren.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.splitscreen": {
+      "text": "Zwei lokale Spieler im geteilten Bildschirm gehören nicht zu dieser Demo: Sie hat eine Kamera und eine Ansicht.",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

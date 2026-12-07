@@ -1,0 +1,389 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "boat",
+      "name": "Blue Sailboat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "kinematic",
+            "points": [
+              [
+                -0.6,
+                0,
+                -2
+              ],
+              [
+                0.6,
+                0,
+                -2
+              ],
+              [
+                -0.8,
+                0,
+                0
+              ],
+              [
+                0.8,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                2.2
+              ]
+            ],
+            "follow": 3
+          }
+        },
+        {
+          "type": "engine.WaterWake",
+          "data": {
+            "fullSpeed": 4.5,
+            "width": 1.8,
+            "life": 2.4,
+            "bow": 2.4,
+            "stern": -2.3,
+            "foam": 0.6,
+            "ripples": 0.7,
+            "draft": 0.35
+          }
+        }
+      ]
+    },
+    {
+      "id": "hull",
+      "name": "Hull",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.05,
+              -0.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.6,
+              0.6,
+              3.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/regatta_hull_blue.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bow",
+      "name": "Bow",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.05,
+              1.6
+            ],
+            "rotation": [
+              0,
+              0.382683,
+              0,
+              0.92388
+            ],
+            "scale": [
+              1.13,
+              0.6,
+              1.13
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/regatta_hull_blue.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "deck",
+      "name": "Deck",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.37,
+              -0.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.44,
+              0.05,
+              3.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/regatta_deck.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mast",
+      "name": "Mast",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.4,
+              0.6
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.1,
+              6,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/regatta_spar.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "boom",
+      "name": "Boom",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.15,
+              -0.55
+            ],
+            "rotation": [
+              0.707107,
+              0,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.08,
+              2.3,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/regatta_spar.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main-low",
+      "name": "Mainsail (foot)",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.45,
+              -0.5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.03,
+              2.6,
+              2.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/regatta_sail.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main-high",
+      "name": "Mainsail (head)",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              4.85,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.03,
+              2.2,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/regatta_sail.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jib",
+      "name": "Jib",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.6,
+              1.55
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.03,
+              2.8,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/regatta_sail.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pennant",
+      "name": "Pennant",
+      "parent": "boat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6.5,
+              0.4
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.02,
+              0.25,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/regatta_hull_blue.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

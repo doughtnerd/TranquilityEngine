@@ -1,0 +1,16 @@
+{
+  "format": "myco.translation@1",
+  "language": "de",
+  "strings": {
+    "lighthouse.station.name": {
+      "text": "Der Leuchtturm",
+      "status": "translated",
+      "source": null
+    },
+    "lighthouse.station.features": {
+      "text": "Volumetrische Spotstrahlen, die mit einer drehenden Fresnel-Linse kreisen (Transmission und Irisieren, von einem Endlos-Tween bewegt), PCSS-Schatten, ein Nebelvolumen, das die Klippe hinaufzieht, vom Wind getriebene Gischt, Kamerawackeln im Wind.",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "techdemo.Office",
+  "actions": [
+    {
+      "name": "toggleLatency",
+      "type": "button"
+    },
+    {
+      "name": "toggleLoss",
+      "type": "button"
+    },
+    {
+      "name": "rebindLatency",
+      "type": "button"
+    }
+  ]
+}

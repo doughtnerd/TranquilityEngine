@@ -1,0 +1,206 @@
+{
+  "format": "myco.particles@2",
+  "settings": {
+    "effectType": "builtin:effecttype/ambient"
+  },
+  "properties": [],
+  "systems": [
+    {
+      "id": "s1",
+      "name": "Spindrift",
+      "position": [
+        0,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 260
+      },
+      "spawn": {
+        "settings": {
+          "duration": 3,
+          "looping": true,
+          "startDelay": 0,
+          "prewarm": true
+        },
+        "blocks": [
+          {
+            "id": "b1",
+            "type": "spawn.rate",
+            "inputs": {
+              "rate": 55
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "b2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  3,
+                  5
+                ]
+              }
+            }
+          },
+          {
+            "id": "b3",
+            "type": "init.positionRectangle",
+            "inputs": {
+              "width": 60,
+              "height": 8,
+              "thickness": 1,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                90,
+                0
+              ]
+            }
+          },
+          {
+            "id": "b4",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  0.5,
+                  1.5
+                ]
+              }
+            }
+          },
+          {
+            "id": "b5",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.04,
+                  0.09
+                ]
+              }
+            }
+          },
+          {
+            "id": "b6",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#f4f1eaff",
+                  "#dfe6e8ff"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "b7",
+            "type": "update.forceOverLife",
+            "inputs": {
+              "x": 7,
+              "y": 0.6,
+              "z": 0.4
+            }
+          },
+          {
+            "id": "b8",
+            "type": "update.limitSpeed",
+            "inputs": {
+              "speed": 11
+            }
+          },
+          {
+            "id": "b9",
+            "type": "update.turbulence",
+            "inputs": {
+              "scale": [
+                6,
+                3,
+                6
+              ],
+              "octaves": 2,
+              "velocity": [
+                2.5,
+                1.2,
+                2.5
+              ],
+              "timeScale": [
+                0.8,
+                0.8,
+                0.8
+              ]
+            }
+          },
+          {
+            "id": "b10",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.15,
+                      0.7
+                    ],
+                    [
+                      0.8,
+                      0.5
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "stretched",
+        "settings": {
+          "material": "",
+          "texture": "asset:textures/generated/spark.png",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0.06,
+          "lengthScale": 1,
+          "trailLength": 20,
+          "softness": 0.3
+        },
+        "blocks": []
+      }
+    }
+  ]
+}

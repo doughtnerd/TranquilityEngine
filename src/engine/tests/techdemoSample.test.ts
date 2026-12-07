@@ -43,6 +43,12 @@ import "../../../samples/techdemo/scripts/behaviors/RopeLine";
 import { Townsfolk } from "../../../samples/techdemo/scripts/behaviors/Townsfolk";
 import { Barker } from "../../../samples/techdemo/scripts/behaviors/Barker";
 import "../../../samples/techdemo/scripts/behaviors/Flicker";
+// M7b (stations 9 and 12, techdemoStations.test.ts): the regatta Worlds' components and systems, the lighthouse and office behaviors.
+import "../../../samples/techdemo/scripts/systems/regatta";
+import "../../../samples/techdemo/scripts/behaviors/HarbourBoard";
+import "../../../samples/techdemo/scripts/behaviors/RegattaView";
+import "../../../samples/techdemo/scripts/behaviors/LighthouseLens";
+import "../../../samples/techdemo/scripts/behaviors/WindZone";
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/techdemo", import.meta.url));
 /** The size tripwire (plan §4.5). Raise it with a reason in docs/design/techdemo/build-log.md (CLAUDE.md: gates are tripwires). */
@@ -218,7 +224,7 @@ describe("tech demo sample", () => {
       expect(problems, m).toEqual([]);
       for (const tex of [settings.texture, settings.normalMap, settings.metalRoughMap, settings.occlusionMap].filter(Boolean)) expect(all, `${m}: ${tex}`).toContain(tex.replace(/^asset:/, ""));
     }
-    expect(json("project.json").input.actionSets).toEqual(["input/techdemo.actions.json"]);
+    expect(json("project.json").input.actionSets).toEqual(expect.arrayContaining(["input/techdemo.actions.json"]));
     const actions = json("input/techdemo.actions.json").actions.map((a: { name: string }) => a.name);
     for (const m of json("input/yard.input.json").mappings) expect(actions).toContain(m.action);
     const graph = json("graphs/villager.animgraph.json");
@@ -234,7 +240,7 @@ describe("tech demo sample", () => {
     expect(allOf(DecalProjector).length).toBeGreaterThanOrEqual(40);
     expect(allOf(LineRenderer).length).toBeGreaterThanOrEqual(8);
     expect(allOf(TrailRenderer).length).toBe(4);
-    expect(allOf(WaterWake).length).toBe(2);
+    expect(allOf(WaterWake).length).toBe(4); // the pinnace, the Dutch ship and the two regatta sailboats (M7b)
     expect(allOf(ReflectionProbe).length).toBe(2); // the harbour's and the tavern's
     expect(allOf(InputContext).map((c) => c.context)).toContain("input/yard.input.json");
     expect(GameObject.findObjectOfType(FreeFlyCamera)!.node.getComponent(CameraShake)).not.toBeNull();
