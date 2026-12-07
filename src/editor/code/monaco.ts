@@ -11,6 +11,7 @@ import JsonWorker from "monaco-editor/languages/features/json/json.worker.js?wor
 import CssWorker from "monaco-editor/languages/features/css/css.worker.js?worker";
 import HtmlWorker from "monaco-editor/languages/features/html/html.worker.js?worker";
 import TsWorker from "monaco-editor/languages/features/typescript/ts.worker.js?worker";
+import { errorHandler } from "monaco-editor/base/common/errors.js";
 import engineTypes from "virtual:myco-types";
 import { codeLanguageOf, isScriptPath } from "../projectPaths";
 import { codeFilePath, codeFileUri, tabKeyOf } from "./codeBuffers";
@@ -20,6 +21,19 @@ import { isRuneModulePath, isSvelteComponentPath } from "../../projectCode/uiMod
 import { componentTypeScript, generatedPathOf, inComponentCode, SVELTE_CHECK_TYPES, type ComponentRange, type ComponentTypeScript } from "./svelteCheck";
 
 
+/**
+ * Monaco reports its listener-leak warning, after printing it, also as an unexpected error, which it rethrows as an
+ * uncaught one: the editor then says "Something went wrong" and a page error fails its specs. Every model holds one
+ * listener on Monaco's language service (one model per project code file, kept on purpose), so a project with over
+ * 200 code files (the tech demo) trips the warning without leaking anything. Only that warning is dropped here;
+ * every other error goes on to Monaco's handler as before.
+ */
+const monacoUnexpectedError = errorHandler.unexpectedErrorHandler;
+errorHandler.unexpectedErrorHandler = (e) => {
+  if (e instanceof Error && e.name === "ListenerLeakError") return;
+  monacoUnexpectedError(e);
+};
+
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
   // Each language service runs in its own worker; everything else in the editor's.
   // CSS for UI stylesheets (ADR 0077), HTML for Svelte components (which edit as HTML, projectPaths.ts); XML needs no worker.
@@ -28,6 +42,22 @@ import { componentTypeScript, generatedPathOf, inComponentCode, SVELTE_CHECK_TYP
 };
 
 const ts = monaco.typescript;
+
+/**
+ * Monaco's TypeScript worker. Monaco sets its TypeScript service up when it first meets a TypeScript model, a little
+ * after the model is made (with many models, later still); until then `getTypeScriptWorker` rejects with "TypeScript
+ * not registered!". So this waits for the setup (a few tries 50 ms apart, up to 10 s) instead of failing a check.
+ */
+async function typeScriptWorker(): Promise<Awaited<ReturnType<typeof ts.getTypeScriptWorker>>> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await ts.getTypeScriptWorker();
+    } catch (err) {
+      if (tries >= 200 || !String(err).includes("not registered")) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
 // Scripts are checked as every host compiles and resolves them (ADR 0332), as an external editor
 // checks them with the project's tsconfig.json.
 ts.typescriptDefaults.setCompilerOptions({ ...compilerOptions(SCRIPT_CHECK), noEmit: true, allowNonTsExtensions: true });
@@ -160,7 +190,7 @@ export async function warmUp(project: unknown, files: ReadonlyMap<string, string
   syncProject(project, files);
   const script = [...files.keys()].find((p) => p.endsWith(".ts"));
   if (!script) return;
-  const worker = await ts.getTypeScriptWorker();
+  const worker = await typeScriptWorker();
   const client = await worker(uriOf(script));
   await client.getSemanticDiagnostics(uriOf(script).toString());
 }
@@ -278,7 +308,7 @@ async function componentErrors(): Promise<ComponentError[]> {
   await syncComponents();
   const checks = [...componentLibs.values()].map((e) => e.check);
   if (checks.length === 0) return [];
-  const worker = await ts.getTypeScriptWorker();
+  const worker = await typeScriptWorker();
   const client = await worker();
   const out: ComponentError[] = [];
   for (const check of checks) {
@@ -360,7 +390,7 @@ async function componentPlace(model: monaco.editor.ITextModel, position: monaco.
 }
 
 async function tsClient() {
-  return (await ts.getTypeScriptWorker())();
+  return (await typeScriptWorker())();
 }
 
 type DisplayPart = { text: string };
@@ -495,7 +525,7 @@ export async function checkScripts(project: unknown, files: ReadonlyMap<string, 
   const scripts = [...files.keys()].filter((p) => isScriptPath(p) || (isRuneModulePath(p) && p.endsWith(".ts"))).sort(); // plugin sources too (ADR 0139), and rune modules (ADR 0423)
   const components = [...files.keys()].some(isSvelteComponentPath); // and Svelte components (ADR 0432)
   if (scripts.length === 0 && !components) return [];
-  const worker = await ts.getTypeScriptWorker();
+  const worker = await typeScriptWorker();
   const client = await worker(...scripts.map(uriOf));
   const out: ScriptDiagnostic[] = [];
   for (const path of scripts) {

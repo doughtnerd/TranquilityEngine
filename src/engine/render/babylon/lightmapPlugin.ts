@@ -43,6 +43,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
+import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 
 /** The per-instance attribute (and instanced-buffer kind) holding each instance's `[sx, sy, ox, oy]`. */
 export const LIGHTMAP_ST_ATTRIBUTE = "mycoLightmapST";
@@ -281,3 +282,7 @@ export function setLightmapST(mesh: AbstractMesh, st: ArrayLike<number>): void {
 export function lightmapAtlasOf(mesh: AbstractMesh): LightmapAtlas | null {
   return sources.get(mesh) ?? null;
 }
+
+// Babylon re-creates a material's plugins by class name when it clones the material (`Material._ParsePlugins`): a
+// reflection probe's material copy (`probeCopy`) clones it. The plugin keeps no state of its own (it reads per-mesh maps).
+RegisterClass("BABYLON.MycoLightmapPlugin", MycoLightmapPlugin);

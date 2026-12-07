@@ -27,6 +27,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.registerInstancedBuffer
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstanceSetBuffer
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 
 /** The per-instance attribute (and instanced-buffer kind) holding each instance's fade value. */
 export const LOD_FADE_ATTRIBUTE = "mycoLodFade";
@@ -156,3 +157,7 @@ export function markFadeSource(mesh: Mesh, thin?: Float32Array): void {
   if (thin) mesh.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, thin, 1, false);
   else mesh.registerInstancedBuffer(LOD_FADE_ATTRIBUTE, 1);
 }
+
+// Babylon re-creates a material's plugins by class name when it clones the material (`Material._ParsePlugins`): a
+// reflection probe's material copy (`probeCopy`) clones it. The plugin keeps no state of its own (it reads per-mesh maps).
+RegisterClass("BABYLON.MycoLodFadePlugin", MycoLodFadePlugin);

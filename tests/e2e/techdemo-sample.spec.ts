@@ -4,16 +4,19 @@ import { inLiveWorld } from "./liveWorld";
 import { captureView, pixelsChanged, type ViewCapture } from "./viewCapture";
 
 // The tech demo sample, "Golden Hour Harbour" (samples/techdemo, docs/design/techdemo/plan.md §5.1): it opens and plays in
-// the editor. The fast test plays it to the title screen and checks the game view keeps changing, the graphics tier is
-// the project's default for this platform and nothing errors. The @slow one watches the whole fly-through and the finale
+// the editor. The first test plays it to the title screen and checks the game view keeps changing, the graphics tier is
+// the project's default for this platform and nothing errors. The second watches the whole fly-through and the finale
 // until the Credits screen opens, then drops to the Low tier and plays on (the fallback paths). What each station holds
 // is checked headless in src/engine/tests/techdemo*.test.ts.
 //
 // The game is read through the public `myco` API only (`UIScreens`, `Graphics`, `Time`, `UIView.query`); its menus are
 // driven as a player drives them, by focusing a button and pressing Enter.
 
-/** How long Play may take to start: it type-checks the sample's ~30 scripts in a cold worker. */
-const START = 60_000;
+/**
+ * How long Play may take to start. Under the e2e browser's software GL it takes about 4–5 minutes: the script check,
+ * importing 26 models (LOD levels, UV2) and loading the scene. Both tests are `@slow` for that reason.
+ */
+const START = 480_000;
 /** The fly-through plays at this game speed (`Time.timeScale`) in the @slow test, so its ~240 s fit a test. */
 const TOUR_SPEED = 4;
 
@@ -100,8 +103,8 @@ async function keepsChanging(page: Page, seconds: number, message: string): Prom
   }
 }
 
-test("the tech demo plays to its title: the view keeps changing on the platform's default tier, with no errors", async ({ page }) => {
-  test.setTimeout(240_000);
+test("the tech demo plays to its title: the view keeps changing on the platform's default tier, with no errors", { tag: "@slow" }, async ({ page }) => {
+  test.setTimeout(900_000);
   const errors = trackErrors(page);
   await openEditor(page, { sample: "techdemo", timeout: 90_000 });
   await expect(page.locator(".project-name")).toHaveText("Golden Hour Harbour (tech demo) (sample, read-only)");
@@ -124,7 +127,7 @@ test("the tech demo plays to its title: the view keeps changing on the platform'
 });
 
 test("the tech demo's whole fly-through reaches the credits, then plays on at Low with no errors", { tag: "@slow" }, async ({ page }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_500_000);
   const errors = trackErrors(page);
   await openEditor(page, { sample: "techdemo", timeout: 90_000 });
   await play(page, { startTimeout: START });

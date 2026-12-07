@@ -14,6 +14,7 @@ import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 
 /** The per-vertex attributes a ribbon carries. */
 export const RIBBON_TANGENT = "mycoRibbonT";
@@ -85,3 +86,7 @@ export class MycoRibbonPlugin extends MycoMaterialPlugin {
     return ribbonCode(shaderType, shaderLanguage ?? ShaderLanguage.GLSL);
   }
 }
+
+// Babylon re-creates a material's plugins by class name when it clones the material (`Material._ParsePlugins`): a
+// reflection probe's material copy (`probeCopy`) clones it. The plugin keeps no state of its own (it reads per-mesh maps).
+RegisterClass("BABYLON.MycoRibbonPlugin", MycoRibbonPlugin);
