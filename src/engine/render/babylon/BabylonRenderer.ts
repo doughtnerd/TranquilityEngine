@@ -547,6 +547,8 @@ export class BabylonRenderer {
     }
     const first = plan[0]?.output.kind === "canvas" ? views[0] : undefined;
     this.lastPost = first ? { composed: !!first.effects, toneMapping: first.toneMapping, effects: first.effects, composedCameras } : null;
+    // ADR 0685: the scene view's camera moves under the user's hand: its TAA history resets on each navigation step.
+    if (first && this.policy.sceneView) first.resetHistoryOnMove = true;
     // ADR 0674: the scene view's transparent overdraw view, on its own camera only (game views, the camera preview
     // inset and probe captures draw as they always do), without its effects: the finish pass shows the count.
     const overdraw = this.policy.sceneView && this.policy.debugView === "overdraw" && first ? first : null;
@@ -567,6 +569,7 @@ export class BabylonRenderer {
     if (views.length) {
       const draw = (): boolean => {
         this.frame.volumetricSun = this.lighting.volumetricSun; // ADR 0675
+        this.frame.contactShadows = this.lighting.contactShadows; // ADR 0688
         this.frame.render(views, this.lighting.shadows(), this.casters, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };

@@ -8,7 +8,7 @@ export { AxisJoint2D, FixedJoint2D, HingeJoint2D, Joint2D, RopeJoint2D, SliderJo
 export { ShapeCollider2D } from "./ShapeCollider2D";
 export { CollisionEvents2D, TriggerEvents2D, type PhysicsEvent2D } from "./systems2d";
 export { RigidBody, type RigidBodyConstraints } from "./RigidBody";
-export { BoxCollider, CapsuleCollider, Collider, MeshCollider, SphereCollider, type CapsuleDirection, type Collision } from "./Collider";
+export { BoxCollider, CapsuleCollider, Collider, MeshCollider, SphereCollider, TerrainCollider, type CapsuleDirection, type Collision } from "./Collider";
 export { Physics, type RaycastHit, type ShapeCastHit } from "./Physics";
 export { CharacterController, type CollisionFlags, type ControllerColliderHit } from "./CharacterController";
 export { AxisJoint, BallJoint, FixedJoint, HingeJoint, Joint, RopeJoint, SliderJoint, SpringJoint, type BallDrive, type BallSwing, type JointKind, type JointLimits, type JointMotor, type JointSpring } from "./Joint";

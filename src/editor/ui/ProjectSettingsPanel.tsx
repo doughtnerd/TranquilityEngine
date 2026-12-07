@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { Panel } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useDraftText } from "../widgets/draftText";
-import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
+import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
 import { inputActionSets } from "../../engine/editor";
@@ -553,7 +553,7 @@ function InputSettings(props: { s: PanelState; draft: SettingsDraft; project: Ed
   );
 }
 
-const LEVEL_LABELS: Record<string, string> = { off: "Off", low: "Low", medium: "Medium", high: "High", ultra: "Ultra", msaa: "MSAA", smaa: "SMAA", fxaa: "FXAA" };
+const LEVEL_LABELS: Record<string, string> = { off: "Off", low: "Low", medium: "Medium", high: "High", ultra: "Ultra", msaa: "MSAA", smaa: "SMAA", fxaa: "FXAA", taa: "TAA" };
 const ANISOTROPY_LEVELS = [1, 2, 4, 8, 16];
 const PLATFORM_LABELS = { desktop: "Desktop", web: "Web", mobile: "Mobile" } as const;
 const CASCADE_COUNTS = [1, 2, 3, 4];
@@ -601,7 +601,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
       }}
     />
   );
-  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles", label: string, disabled = false) => (
+  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles" | "motionBlur" | "softShadows" | "contactShadows", label: string, disabled = false) => (
     <input
       type="checkbox"
       aria-label={`${g.tiers[i].name} ${label}`}
@@ -748,6 +748,38 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label class={t.postProcessing ? "" : "disabled"}>
               <span class="tier-label">Depth of field</span>
               {toggle(i, "depthOfField", "depth of field", !t.postProcessing)}
+            </label>
+            <label class={t.postProcessing ? "" : "disabled"} title="Motion blur from motion vectors, for cameras whose PostProcessing asks for it (ADR 0685)">
+              <span class="tier-label">Motion blur</span>
+              {toggle(i, "motionBlur", "motion blur", !t.postProcessing)}
+            </label>
+            <label class={t.postProcessing ? "" : "disabled"} title="Screen-space reflections: low half-res 32 steps, medium half-res 64, high full-res 128 (ADR 0687)">
+              <span class="tier-label">Screen-space reflections</span>
+              {choice(i, "ssr", "screen-space reflections", SCREEN_EFFECT_QUALITIES, !t.postProcessing)}
+            </label>
+            <label class={t.postProcessing ? "" : "disabled"} title="Screen-space global illumination: low quarter-res 1 ray, medium half-res 1 ray, high half-res 2 rays (ADR 0687)">
+              <span class="tier-label">Screen-space GI</span>
+              {choice(i, "ssgi", "screen-space GI", SCREEN_EFFECT_QUALITIES, !t.postProcessing)}
+            </label>
+            <label title="Contact-hardening (PCSS) shadows for lights set to PCSS; off, they use PCF (ADR 0688)">
+              <span class="tier-label">Soft shadows</span>
+              {toggle(i, "softShadows", "soft shadows")}
+            </label>
+            <label title="Screen-space contact shadows for lights with Contact Shadows on (ADR 0688)">
+              <span class="tier-label">Contact shadows</span>
+              {toggle(i, "contactShadows", "contact shadows")}
+            </label>
+            <label title="The most area lights a camera draws, nearest first (ADR 0688)">
+              <span class="tier-label">Area lights</span>
+              {tierNumber(i, "areaLights", "area lights", 0, 16, 1)}
+            </label>
+            <label title="Volumetric cloud layers: off draws them flat; low/medium/high march 48/64/96 steps (ADR 0689)">
+              <span class="tier-label">Volumetric clouds</span>
+              {choice(i, "volumetricClouds", "volumetric clouds", VOLUMETRIC_CLOUD_QUALITIES)}
+            </label>
+            <label title="Terrain patches split past 8 (low), 4 (medium) or 2 (high) pixels of error (ADR 0689)">
+              <span class="tier-label">Terrain detail</span>
+              {choice(i, "terrainDetail", "terrain detail", TERRAIN_DETAILS)}
             </label>
             <label>
               <span class="tier-label">Reflection probes</span>

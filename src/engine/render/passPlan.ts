@@ -7,10 +7,12 @@
  * task property, updated each frame without a rebuild.
  */
 import { AO_SETTINGS, type PostEffects } from "./postEffects";
+import { SSGI_SETTINGS } from "./ssgi";
+import { SSR_SETTINGS } from "./ssr";
 import type { FroxelGrid } from "./volumetricGrid";
 
 /** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "ao" | "dof" | "bloom" | "ca" | "finish" | "fxaa" | "lowres";
+export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
 
 export interface CameraPassPlan {
   /**
@@ -19,12 +21,23 @@ export interface CameraPassPlan {
    * (ADR 0109). The finish pass grades, vignettes, applies the LUT and tone maps (all uniforms).
    */
   readonly passes: readonly PassKind[];
-  /** The geometry pass's textures, or null without one: view depth (with its own depth buffer), and normals when ambient occlusion reads them. */
-  readonly geometry: { readonly normals: boolean } | null;
-  /** Whether the camera's colour and depth may be multisampled: not when ambient occlusion's geometry pass would need to share a multisampled depth. */
+  /**
+   * The geometry pass's textures, or null without one: view depth (with its own depth buffer), normals when ambient
+   * occlusion reads them, and motion vectors (ADR 0685): `velocity` (linear screen-space motion, RG half float) for
+   * what reprojects history (`needsVelocity`), `blurVelocity` (Babylon's encoded motion, RGBA half float) for motion blur.
+   */
+  readonly geometry: GeometryTextures | null;
+  /**
+   * Whether the camera's colour and depth may be multisampled: not when ambient occlusion's geometry pass would need to
+   * share a multisampled depth, nor with temporal anti-aliasing (ADR 0685), which resolves edges itself.
+   */
   readonly multisample: boolean;
   /** Ambient occlusion's share of the camera's resolution (a build-time choice), or null without it. */
   readonly aoRatio: number | null;
+  /** Screen-space reflections' share of the camera's resolution (ADR 0687, a build-time choice), or null without them. */
+  readonly ssrRatio: number | null;
+  /** Screen-space GI's resolution share and rays per pixel (ADR 0687; each a build-time choice), or null without it. */
+  readonly ssgi: { readonly ratio: number; readonly rays: number } | null;
   /** The finish pass writes an 8-bit texture for the FXAA pass after it, rather than the camera's output. */
   readonly finishToLdr: boolean;
   /**
@@ -37,8 +50,35 @@ export interface CameraPassPlan {
    * and its apply-to-opaque pass after it (`volumetricApply`), reading the geometry pass's depth.
    */
   readonly volumetric: VolumetricLayout | null;
+  /**
+   * ADR 0688: how many contact-shadow channels the camera's mask has (0: no `contactShadows` pass). The pass runs after
+   * the geometry pass, whose depth it marches, and before the render pass, whose lit materials read the mask. Which
+   * lights hold the channels is per-frame data, so only the count is in the key.
+   */
+  readonly contactShadows: number;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
+}
+
+/** The geometry pass's textures beside view depth (see `CameraPassPlan.geometry`). */
+export interface GeometryTextures {
+  readonly normals: boolean;
+  readonly velocity: boolean;
+  readonly blurVelocity: boolean;
+  /** Specular colour and smoothness, for screen-space reflections (ADR 0687). */
+  readonly reflectivity: boolean;
+  /** Surface albedo, which screen-space GI's bounced light is multiplied by (ADR 0687). */
+  readonly albedo: boolean;
+}
+
+/**
+ * Whether a camera's effects read linear motion vectors (ADR 0685): the one rule for `geometry.velocity`. Temporal
+ * anti-aliasing reprojects its history through them, and so does screen-space GI (ADR 0687: its accumulation, and the
+ * previous frame's colour its rays gather); screen-space reflections keep no history. Motion blur reads Babylon's
+ * encoded motion instead (`geometry.blurVelocity`).
+ */
+export function needsVelocity(effects: PostEffects | null): boolean {
+  return effects?.antialias === "taa" || !!effects?.ssgi;
 }
 
 /**
@@ -73,33 +113,57 @@ export interface VolumetricLayout {
  * the scene depth (ADR 0109). Babylon's frame graph has no SMAA: FXAA stands in for it, so the two plan
  * the same pass. With `lowRes` (the camera's scene has a half-res particle output, ADR 0673) a `lowres` pass follows
  * the render pass, and the geometry pass runs for its depth.
+ *
+ * ADR 0685: temporal anti-aliasing (`taa`) runs after the render pass and its composites (volumetric, low-res), before
+ * ambient occlusion; motion blur after depth of field, before bloom. Each adds motion vectors to the geometry pass.
+ *
+ * ADR 0687: screen-space GI (`ssgi`) and then reflections (`ssr`) follow the render pass and its composites, before TAA,
+ * which resolves their noise; so reflections show the bounced light. Both read the geometry pass's normals, SSR its
+ * reflectivity and SSGI its albedo and motion vectors.
+ *
+ * ADR 0686: automatic exposure (`exposure`) meters the image after TAA, before the effects, on every tier.
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null): CameraPassPlan {
+export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
-  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric;
+  const taa = effects?.antialias === "taa";
+  const velocity = needsVelocity(effects);
+  const motionBlur = !!effects?.motionBlur;
+  const contact = Math.max(0, Math.floor(contactShadows));
+  const ssr = effects?.ssr ?? null;
+  const ssgi = effects?.ssgi ?? null;
+  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
+  if (contact > 0) passes.push("contactShadows");
   const lit = lights2D && lights2D.batches.length > 0 ? lights2D : null;
   if (lit) passes.push("lights2d");
   if (volumetric) passes.push("volumetric");
   passes.push("render");
   if (volumetric) passes.push("volumetricApply");
   if (lowRes) passes.push("lowres");
+  if (ssgi) passes.push("ssgi");
+  if (ssr) passes.push("ssr");
+  if (taa) passes.push("taa");
+  if (effects?.autoExposure) passes.push("exposure"); // ADR 0686: metered on the anti-aliased image, before the effects
   if (ao) passes.push("ao");
   if (effects?.depthOfField) passes.push("dof");
+  if (motionBlur) passes.push("motionBlur");
   if (effects?.bloom) passes.push("bloom");
   if (effects?.chromaticAberration) passes.push("ca");
   passes.push("finish");
   if (fxaa) passes.push("fxaa");
   const plan = {
     passes,
-    geometry: geometry ? { normals: !!ao } : null,
-    multisample: !ao,
+    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi, velocity, blurVelocity: motionBlur, reflectivity: !!ssr, albedo: !!ssgi } : null,
+    multisample: !ao && !taa,
     aoRatio: ao ? AO_SETTINGS[ao.quality].ratio : null,
+    ssrRatio: ssr ? SSR_SETTINGS[ssr.quality].ratio : null,
+    ssgi: ssgi ? { ratio: SSGI_SETTINGS[ssgi.quality].ratio, rays: SSGI_SETTINGS[ssgi.quality].rays } : null,
     finishToLdr: fxaa,
     lights2D: lit,
     volumetric,
+    contactShadows: contact,
   };
   return { ...plan, key: layoutKey(plan) };
 }
@@ -109,16 +173,24 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
   return p.passes
     .map((pass) => {
       switch (pass) {
-        case "geometry":
-          return p.geometry?.normals ? "geometry(depth,normals)" : "geometry(depth)";
+        case "geometry": {
+          const g = p.geometry!;
+          return `geometry(depth${g.normals ? ",normals" : ""}${g.velocity ? ",velocity" : ""}${g.blurVelocity ? ",blurVelocity" : ""}${g.reflectivity ? ",reflectivity" : ""}${g.albedo ? ",albedo" : ""})`;
+        }
         case "render":
           return p.multisample ? "render(msaa)" : "render";
         case "ao":
           return `ao@${p.aoRatio}`;
+        case "ssr":
+          return `ssr@${p.ssrRatio}`;
+        case "ssgi":
+          return `ssgi@${p.ssgi!.ratio}x${p.ssgi!.rays}`;
         case "lights2d":
           return `lights2d(${p.lights2D!.batches.map((b) => `${b.styles}${b.directional ? "d" : ""}`).join(",")}@${p.lights2D!.scale}${p.lights2D!.lowPrecision ? "/8" : ""}+${p.lights2D!.shadowTextures}s)`;
         case "volumetric":
           return `volumetric(${p.volumetric!.grid.join("x")},${p.volumetric!.temporal ? "t" : "-"},${p.volumetric!.shadow},${p.volumetric!.media})`;
+        case "contactShadows":
+          return `contactShadows(${p.contactShadows})`;
         case "finish":
           return p.finishToLdr ? "finish>ldr" : "finish";
         default:

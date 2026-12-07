@@ -24,7 +24,7 @@ const post = (over: Partial<PostSettings> = {}): PostSettings => ({
   enabled: true, toneMapping: "aces", exposure: 1, bloom: true, bloomIntensity: 1, bloomThreshold: 1, bloomRadius: 1,
   ambientOcclusion: false, aoIntensity: 1, aoRadius: 1, brightness: 0, contrast: 0, saturation: 0, hue: 0, lut: "", lutIntensity: 1,
   vignette: false, vignetteDarkness: 0.5, vignetteOffset: 0.5, depthOfField: true, focusDistance: 10, focusRange: 5, bokehScale: 1,
-  chromaticAberration: false, chromaticAberrationAmount: 0, ...over,
+  chromaticAberration: false, chromaticAberrationAmount: 0, motionBlur: false, motionBlurIntensity: 0.5, motionBlurSamples: 16, screenSpaceReflections: false, ssrIntensity: 1, ssrMaxDistance: 50, ssrThickness: 0.5, screenSpaceGI: false, ssgiIntensity: 1, ssgiRadius: 5, ...over,
 });
 const CLEAR: Rgb = [0.1, 0.2, 0.3];
 const input = (cameras: FrameCamera[], over: Partial<FrameInput> = {}): FrameInput => ({
@@ -80,12 +80,13 @@ describe("planFrame (ADR 0129)", () => {
     expect(t.post.toneMapping).toBe("none");
   });
 
-  it("scene view: view 0 gets the scene post minus depth of field, later views do not", () => {
-    const withPost = cam("p", { editMode: true, post: post() });
+  it("scene view: view 0 gets the scene post minus depth of field and motion blur (ADR 0685), later views do not", () => {
+    const withPost = cam("p", { editMode: true, post: post({ motionBlur: true }) });
     const v = planFrame(input([withPost, cam("a"), cam("b", { depth: 1 })], { sceneView: true }));
     expect(v.map((x) => x.editorContent)).toEqual([true, true]);
     expect(v[0].post.composer?.bloom).not.toBeNull();
     expect(v[0].post.composer?.depthOfField).toBeNull();
+    expect(v[0].post.composer?.motionBlur).toBeNull();
     expect(v[0].post.toneMapping).toBe("aces");
     expect(v[1].post.composer?.bloom ?? null).toBeNull();
     expect(v[1].post.toneMapping).toBe("none");

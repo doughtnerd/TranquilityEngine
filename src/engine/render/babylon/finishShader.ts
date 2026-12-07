@@ -6,6 +6,10 @@
  * with before ADR 0081). The maths is written once in KSL (ADR 0250) and compiled to WGSL for WebGPU and
  * GLSL for the WebGL2 fallback; only the entry point is written per language.
  *
+ * With automatic exposure (ADR 0686, `autoExposure.x` 1) the exposure is read from a 1×1 texture of the adapted EV100
+ * (`exposureSampler`, written on the GPU by `autoExposure.ts`) and multiplied by `tone.x` (the compensation); otherwise
+ * `tone.x` is the exposure.
+ *
  * In the scene view's overdraw view (ADR 0674, `tone.w` 1) it shows the overdraw count through the ramp
  * instead (`render/overdraw.ts`), replacing grading and tone mapping.
  */
@@ -17,10 +21,13 @@ import { shaderSource } from "../shaderSource/shaderSource";
 export const FINISH_SHADER = "mycoFinish";
 
 /** The finish pass's uniforms (vec4s; see the shaders for their components). */
-export const FINISH_UNIFORMS: readonly string[] = Object.freeze(["grade", "tone", "vignetteShape", "lut", "backdrop"]);
+export const FINISH_UNIFORMS: readonly string[] = Object.freeze(["grade", "tone", "vignetteShape", "lut", "backdrop", "autoExposure"]);
 
-/** The finish pass's extra textures: the colour lookup table strip (ADR 0111, `lutTextures.ts`). */
-export const FINISH_SAMPLERS: readonly string[] = Object.freeze(["lutSampler"]);
+/**
+ * The finish pass's extra textures: the colour lookup table strip (ADR 0111, `lutTextures.ts`), and automatic exposure's
+ * adapted EV100 (ADR 0686; any texture while `autoExposure.x` is 0).
+ */
+export const FINISH_SAMPLERS: readonly string[] = Object.freeze(["lutSampler", "exposureSampler"]);
 
 /** `toneMapping` uniform values. */
 export const TONE_MAPPING_CODE = { none: 0, aces: 1, agx: 2, neutral: 3 } as const;
@@ -28,7 +35,7 @@ export const TONE_MAPPING_CODE = { none: 0, aces: 1, agx: 2, neutral: 3 } as con
 /** The pass's uniforms, textures and colour maths. */
 const FINISH = shaderSource(/* KSL */ `
 TEXTURE2D(textureSampler);
-// Five vec4s keep the parameters few and aligned.
+// Six vec4s keep the parameters few and aligned.
 // grade: brightness, contrast, saturation, hue (radians)
 UNIFORM(KV4, grade);
 // tone: exposure, tone mapping (TONE_MAPPING_CODE, -1 linear out), vignette on (0/1), overdraw view (0/1, ADR 0674)
@@ -39,7 +46,16 @@ UNIFORM(KV4, vignetteShape);
 UNIFORM(KV4, lut);
 // backdrop: editor background (sRGB) behind the scene, on (a = 1) or off (ADR 0111)
 UNIFORM(KV4, backdrop);
+// autoExposure: read the exposure from exposureSampler (1, ADR 0686) or not (0), -, -, -
+UNIFORM(KV4, autoExposure);
 TEXTURE2D(lutSampler);
+TEXTURE2D(exposureSampler);
+
+// The exposure: tone.x, times, with automatic exposure, 1 / (1.2 * 2^EV100) of the adapted EV in exposureSampler.
+FN(KF, exposureScale) {
+  VAR(KF, ev) = KTEX(exposureSampler, KV2(0.5, 0.5)).x;
+  return UNI(tone).x * select(1.0, 1.0 / (1.2 * exp2(ev)), UNI(autoExposure).x > 0.5);
+}
 
 // A colour lookup table laid out as a strip of slices (render/lut.ts), blending two slices for blue.
 FN(KV3, applyLut, KV3 c0) {
@@ -120,7 +136,7 @@ FN(KV3, gradeColor, KV3 source, KV2 uv) {
     VAR(KF, d) = distance(uv, KV2(0.5));
     c = c * smoothstep(0.8, UNI(vignetteShape).y * 0.799, d * (UNI(vignetteShape).x + UNI(vignetteShape).y));
   }
-  return c * UNI(tone).x;
+  return c * exposureScale();
 }
 
 // Tone mapping, the sRGB encode, then a .cube table grades the display-referred image.

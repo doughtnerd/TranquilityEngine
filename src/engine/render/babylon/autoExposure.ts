@@ -1,0 +1,206 @@
+/**
+ * Automatic exposure's passes for one camera on the Babylon backend (ADR 0686), added to its frame graph after the
+ * render pass and TAA (`frameGraph.ts`). The shaders and maths are renderer-neutral (`render/exposureShaders.ts`,
+ * `render/exposure.ts`); this module only runs them.
+ *
+ * 1. A post-process writes the camera's colour as EV100 into a 256×256 texture.
+ * 2. WebGPU (with compute): a compute shader counts it into a 64-bin histogram (a storage buffer); a second one averages
+ *    the bins between the two percentiles, adapts the EV kept in a storage buffer, and writes it into a 1×1 storage
+ *    texture the finish pass samples the same frame.
+ *    WebGL2: four post-processes average it down to 1×1 (the mean EV, no percentiles), and a fifth adapts last frame's
+ *    EV (a 1×1 history texture) toward it; the finish pass samples the history texture, one frame behind.
+ *
+ * Nothing is read back to the CPU. The finish pass binds the result through `FrameGraphExposedPostProcessTask`.
+ */
+import "@babylonjs/core/Engines/WebGPU/Extensions/engine.computeShader.js";
+import { StorageBuffer } from "@babylonjs/core/Buffers/storageBuffer.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
+import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGraphRenderContext.js";
+import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import type { FrameGraphRenderPass } from "@babylonjs/core/FrameGraph/Passes/renderPass.js";
+import { FrameGraphComputeShaderTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/computeShaderTask.js";
+import { FrameGraphCustomPostProcessTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/customPostProcessTask.js";
+import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
+import { EXPOSURE_HISTOGRAM_BINS } from "../exposure";
+import { EXPOSURE_ADAPT_WGSL, EXPOSURE_HISTOGRAM_WGSL, EXPOSURE_KERNELS, EXPOSURE_LUMINANCE_SIZE, EXPOSURE_PARAMS, EXPOSURE_UNIFORMS } from "../exposureShaders";
+import type { AutoExposure } from "../postEffects";
+
+/** The finish pass's sampler for the adapted EV (`finishShader.ts`). */
+const FINISH_EXPOSURE_SAMPLER = "exposureSampler";
+
+type Kernel = keyof typeof EXPOSURE_KERNELS;
+
+/** Registers each kernel's fragment shader in Babylon's shader store (once). */
+function registerKernels(): void {
+  for (const kernel of Object.keys(EXPOSURE_KERNELS) as Kernel[]) {
+    const { source, entry } = EXPOSURE_KERNELS[kernel];
+    const name = `mycoExposure_${kernel}PixelShader`;
+    if (ShaderStore.ShadersStoreWGSL[name]) continue;
+    ShaderStore.ShadersStoreWGSL[name] = `varying vUV: vec2f;\n${source.text("wgsl")}\n@fragment\nfn main(input: FragmentInputs) -> FragmentOutputs {\n  fragmentOutputs.color = ${entry}(fragmentInputs.vUV);\n}\n`;
+    ShaderStore.ShadersStore[name] = `precision highp float;\nvarying vec2 vUV;\n${source.text("glsl")}\nvoid main(void) {\n  gl_FragColor = ${entry}(vUV);\n}\n`;
+  }
+}
+
+/**
+ * A custom post-process that also samples other frame-graph textures (`handles`, declared as reads so the graph keeps
+ * them until it runs) and plain textures (`textures`), bound before its own `onApplyObservable`.
+ */
+export class FrameGraphExposedPostProcessTask extends FrameGraphCustomPostProcessTask {
+  readonly handles: { name: string; handle: FrameGraphTextureHandle }[] = [];
+  readonly textures: { name: string; texture: BaseTexture }[] = [];
+
+  override getClassName(): string {
+    return "FrameGraphExposedPostProcessTask";
+  }
+
+  override record(skipCreationOfDisabledPasses?: boolean, additionalExecute?: (context: FrameGraphRenderContext) => void): FrameGraphRenderPass {
+    const pass = super.record(skipCreationOfDisabledPasses, additionalExecute, (context) => {
+      const effect = this._postProcessDrawWrapper.effect!;
+      for (const h of this.handles) context.bindTextureHandle(effect, h.name, h.handle);
+      for (const t of this.textures) effect.setTexture(t.name, t.texture);
+    });
+    for (const h of this.handles) pass.addDependencies(h.handle);
+    return pass;
+  }
+}
+
+/** One camera's automatic exposure passes. */
+export class BabylonAutoExposure {
+  /** The fragment kernels' uniform values (`EXPOSURE_UNIFORMS`), refreshed by `prepare`. */
+  private readonly range: [number, number, number, number] = [-4, 16, 0, 0];
+  private readonly adapt: [number, number, number, number] = [3, 1, 0, 1];
+  private readonly percent: [number, number, number, number] = [50, 95, 0, 0];
+  /** The next frame jumps straight to the metered EV (the first after a build). */
+  private fresh = true;
+  /** WebGL2: the adapted EV's history texture. */
+  private history: FrameGraphTextureHandle | null = null;
+  /** WebGPU: the histogram and state buffers, the parameters and the 1×1 result. */
+  private bins: StorageBuffer | null = null;
+  private state: StorageBuffer | null = null;
+  private params: UniformBuffer | null = null;
+  private result: RawTexture | null = null;
+
+  constructor(graph: FrameGraph, scene: Scene, index: number, source: FrameGraphTextureHandle) {
+    registerKernels();
+    const engine = scene.getEngine();
+    const tm = graph.textureManager;
+    const target = (name: string, size: number, format: number, history = false) =>
+      tm.createRenderTargetTexture(`${name}${index}`, {
+        size: { width: size, height: size },
+        sizeIsPercentage: false,
+        isHistoryTexture: history,
+        options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [format], useSRGBBuffers: [false], labels: [`${name}${index}`] },
+      });
+    const pass = (kernel: Kernel, name: string, src: FrameGraphTextureHandle, out: FrameGraphTextureHandle, texel: number) => {
+      const task = new FrameGraphExposedPostProcessTask(name, graph, {
+        name: `mycoExposure_${kernel}`,
+        fragmentShader: `mycoExposure_${kernel}`,
+        useShaderStore: true,
+        shaderLanguage: engine.isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
+        uniforms: [...EXPOSURE_UNIFORMS],
+        samplers: [...EXPOSURE_KERNELS[kernel].samplers],
+      });
+      task.sourceTexture = src;
+      task.targetTexture = out;
+      task.onApplyObservable.add((effect: Effect) => {
+        effect.setFloat4("exposureRange", this.range[0], this.range[1], 0, 0);
+        effect.setFloat4("exposureStep", texel, texel, 0, 0);
+        effect.setFloat4("exposureAdapt", this.adapt[0], this.adapt[1], this.adapt[2], this.adapt[3]);
+      });
+      graph.addTask(task);
+      return task;
+    };
+
+    const size = EXPOSURE_LUMINANCE_SIZE;
+    const ev = pass("luminance", `exposureLuminance${index}`, source, target("exposureEv", size, Constants.TEXTUREFORMAT_R), 1 / size).outputTexture;
+
+    if (engine.isWebGPU && engine.getCaps().supportComputeShaders) {
+      this.bins = new StorageBuffer(engine as WebGPUEngine, EXPOSURE_HISTOGRAM_BINS * 4, Constants.BUFFER_CREATIONFLAG_READWRITE, `exposureBins${index}`);
+      this.state = new StorageBuffer(engine as WebGPUEngine, 16, Constants.BUFFER_CREATIONFLAG_READWRITE, `exposureState${index}`);
+      const params = (this.params = new UniformBuffer(engine, undefined, true, `exposureParams${index}`));
+      for (const [name, floats] of Object.entries(EXPOSURE_PARAMS)) params.addUniform(name, floats);
+      params.create();
+      this.result = new RawTexture(new Uint16Array(4), 1, 1, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT, Constants.TEXTURE_CREATIONFLAG_STORAGE);
+
+      const histogram = new FrameGraphComputeShaderTask(`exposureHistogram${index}`, graph, { computeSource: EXPOSURE_HISTOGRAM_WGSL }, {
+        bindingsMapping: { evTexture: { group: 0, binding: 0 }, bins: { group: 0, binding: 1 }, params: { group: 0, binding: 2 } },
+      });
+      histogram.setStorageBuffer("bins", this.bins);
+      histogram.setUniformBuffer("params", params);
+      histogram.dispatchSize.set(Math.ceil(size / 16), Math.ceil(size / 16), 1);
+      histogram.execute = () => {
+        const texture = tm.getTextureFromHandle(ev);
+        if (texture) histogram.setInternalTexture("evTexture", texture);
+      };
+      graph.addTask(histogram);
+
+      const adapt = new FrameGraphComputeShaderTask(`exposureAdapt${index}`, graph, { computeSource: EXPOSURE_ADAPT_WGSL }, {
+        bindingsMapping: { bins: { group: 0, binding: 0 }, state: { group: 0, binding: 1 }, params: { group: 0, binding: 2 }, exposureOut: { group: 0, binding: 3 } },
+      });
+      adapt.setStorageBuffer("bins", this.bins);
+      adapt.setStorageBuffer("state", this.state);
+      adapt.setUniformBuffer("params", params);
+      adapt.setStorageTexture("exposureOut", this.result);
+      adapt.dispatchSize.set(1, 1, 1);
+      graph.addTask(adapt);
+      return;
+    }
+
+    // WebGL2 (and WebGPU without compute): 256 → 64 → 16 → 4 → 1, the mean EV, then one adaptation step.
+    let src = ev;
+    let s = size;
+    for (let k = 0; s > 1; k++) {
+      const next = Math.max(1, s / 4);
+      src = pass("reduce", `exposureReduce${index}_${k}`, src, target(`exposureReduce${k}_`, next, Constants.TEXTUREFORMAT_R), 1 / s).outputTexture;
+      s = next;
+    }
+    const history = (this.history = target("exposureHistory", 1, Constants.TEXTUREFORMAT_RGBA, true));
+    const adapt = pass("adapt", `exposureAdapt${index}`, src, history, 1);
+    adapt.handles.push({ name: EXPOSURE_KERNELS.adapt.samplers[0]!, handle: history });
+  }
+
+  /** This frame's settings and time step (seconds). No allocation. */
+  prepare(a: AutoExposure, dt: number): void {
+    this.range[0] = a.minEv;
+    this.range[1] = a.maxEv;
+    this.adapt[0] = a.speedUp;
+    this.adapt[1] = a.speedDown;
+    this.adapt[2] = Math.min(Math.max(dt, 0), 0.5); // a long stall (a breakpoint, a hidden tab) adapts at most half a second
+    this.adapt[3] = this.fresh ? 1 : 0;
+    this.fresh = false;
+    this.percent[0] = a.lowPercent;
+    this.percent[1] = a.highPercent;
+    const p = this.params;
+    if (p) {
+      p.updateFloat4("range", this.range[0], this.range[1], 0, 0);
+      p.updateFloat4("adapt", this.adapt[0], this.adapt[1], this.adapt[2], this.adapt[3]);
+      p.updateFloat4("percent", this.percent[0], this.percent[1], 0, 0);
+      p.update();
+    }
+  }
+
+  /** Has the finish pass sample the adapted EV (`exposureSampler`). */
+  bindTo(finish: FrameGraphExposedPostProcessTask): void {
+    if (this.result) finish.textures.push({ name: FINISH_EXPOSURE_SAMPLER, texture: this.result });
+    else if (this.history !== null) finish.handles.push({ name: FINISH_EXPOSURE_SAMPLER, handle: this.history });
+  }
+
+  /** Frees what the frame graph doesn't own (its tasks and textures go with the graph). */
+  dispose(): void {
+    this.bins?.dispose();
+    this.state?.dispose();
+    this.params?.dispose();
+    this.result?.dispose();
+    this.bins = this.state = null;
+    this.params = null;
+    this.result = null;
+  }
+}

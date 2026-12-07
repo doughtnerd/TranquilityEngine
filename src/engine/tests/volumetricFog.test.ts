@@ -675,7 +675,7 @@ describe("the froxel passes' shaders (ADR 0675)", () => {
   });
 });
 
-const fx = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, ...over });
+const fx = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null, ...over });
 
 describe("a camera's passes with volumetric fog (ADR 0675)", () => {
   const layout: VolumetricLayout = { grid: [128, 72, 48], temporal: true, shadow: "cascades", media: "m1" };
@@ -684,7 +684,7 @@ describe("a camera's passes with volumetric fog (ADR 0675)", () => {
     expect(planCameraPasses(null, false, null, false, layout).passes).toEqual(["clear", "geometry", "volumetric", "render", "volumetricApply", "finish"]);
     const all = planCameraPasses(fx({ ambientOcclusion: { intensity: 1, radius: 1, quality: "low" }, bloom: { intensity: 1, threshold: 0.9, radius: 0.85 } }), false, null, false, layout);
     expect(all.passes).toEqual(["clear", "geometry", "volumetric", "render", "volumetricApply", "ao", "bloom", "finish"]);
-    expect(planCameraPasses(null, false, null, false, layout).geometry).toEqual({ normals: false });    // Half-res particles (ADR 0673) composite after the opaque surfaces are fogged and the transparent ones drawn.
+    expect(planCameraPasses(null, false, null, false, layout).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });    // Half-res particles (ADR 0673) composite after the opaque surfaces are fogged and the transparent ones drawn.
     expect(planCameraPasses(null, false, null, true, layout).passes).toEqual(["clear", "geometry", "volumetric", "render", "volumetricApply", "lowres", "finish"]);
   });
 

@@ -25,6 +25,7 @@ import { ragdollManifest } from "./ragdoll/manifest";
 import { skyManifest } from "./sky/manifest";
 import { spritesManifest } from "./sprites/manifest";
 import { subtitlesManifest } from "./subtitles/manifest";
+import { terrainManifest } from "./terrain/manifest";
 import { tilemapsManifest } from "./tilemaps/manifest";
 import { uiManifest } from "./ui/manifest";
 import { waterManifest } from "./water/manifest";
@@ -61,6 +62,8 @@ export const FIRST_PARTY = {
   animation: animationManifest,
   // After physics and animation, which it needs (ADR 0375).
   ragdoll: ragdollManifest,
+  // ADR 0689 §2. Its collider is the physics plugin's TerrainCollider, through a core port: no dependency.
+  terrain: terrainManifest,
 } as const satisfies Readonly<Record<string, PluginManifest>>;
 
 /** A first-party plugin's catalogue key: its folder under `src/plugins/`. */

@@ -51,11 +51,14 @@ export type SizedShapeFields3D =
   | { readonly kind: "capsule"; readonly radius: number; readonly height: number; readonly axis: 0 | 1 | 2; readonly upright?: boolean };
 
 /**
- * A 3D collider's shape as its class describes it (ADR 0305): a sized shape, or a mesh (`mesh`, an asset reference;
- * empty takes the node's MeshRenderer's) exact or wrapped in its convex hull. Its rebuild signature is
- * `shapeSignature(fields)` (`shape2d.ts`).
+ * A 3D collider's shape as its class describes it (ADR 0305): a sized shape, a mesh (`mesh`, an asset reference;
+ * empty takes the node's MeshRenderer's) exact or wrapped in its convex hull, or a heightfield taken from a
+ * `HeightfieldSource3D` on its node (a Terrain, ADR 0689 §2). Its rebuild signature is `shapeSignature(fields)` (`shape2d.ts`).
  */
-export type ShapeFields3D = SizedShapeFields3D | { readonly kind: "mesh"; readonly mesh: string; readonly convex: boolean };
+export type ShapeFields3D =
+  | SizedShapeFields3D
+  | { readonly kind: "mesh"; readonly mesh: string; readonly convex: boolean }
+  | { readonly kind: "heightfield" };
 
 /** The collider as the physics backend builds it (world units): the sizes above, every one at least `MIN_SHAPE_SIZE` (a capsule's straight part may be zero). */
 export type ShapeSize3D =

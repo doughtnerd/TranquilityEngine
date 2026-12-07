@@ -9,6 +9,9 @@ import { Color, Vector2, Vector3 } from "../core/math";
 import { AssetRef, PlainObject, component, field } from "../core/registry";
 import { World } from "../core/World";
 import { sampleLights2D } from "./lights2D/sample";
+import type { LightUnit } from "./exposure";
+
+export type { LightUnit } from "./exposure";
 
 export { Camera, type Projection } from "./camera";
 export { LODGroup, MeshRenderer, type LodFade, type MaterialPropertyValue } from "./meshRenderer";
@@ -153,25 +156,55 @@ export class CompositeShadowCaster2D extends Component {
   @field([String], { choices: (s) => s.lighting2D.shadowLayers, description: "The shadow layers it's on (ADR 0415). Empty: every light." }) shadowMask: string[] = [];
 }
 
-export type LightType = "directional" | "point" | "spot" | "ambient";
+export type LightType = "directional" | "point" | "spot" | "ambient" | "area";
+
+/** How a Light filters its shadow map (ADR 0688): percentage-closer, or percentage-closer soft shadows (contact hardening). */
+export type LightShadowQuality = "pcf" | "pcss";
+
+/** Directional, point and spot lights cast shadow maps; with `castShadows` on, their shadow fields show (ADR 0688). */
+const castsShadowMaps = (t: Readonly<Record<string, unknown>>): boolean => (t.type === "directional" || t.type === "point" || t.type === "spot") && t.castShadows === true;
 
 /**
  * A light (ADR 0043). Directional and spot lights shine along their node's +Z axis (like a
- * Camera); point lights shine every way; ambient light lights everything evenly. Intensity is
+ * Camera); point lights shine every way; ambient light lights everything evenly; area lights are a
+ * rectangle facing their node's +Z (ADR 0688). Intensity is
  * physical: 1 is full brightness for a directional light, and point and spot lights fade with the
  * square of distance (1 = full brightness at 1 m), reaching nothing beyond `range`.
  */
 @component("engine.Light")
 export class Light extends Component {
-  @field(String, { choices: ["directional", "point", "spot", "ambient"] }) type: LightType = "directional";
+  @field(String, { choices: ["directional", "point", "spot", "ambient", "area"] }) type: LightType = "directional";
   @field(Color) color = Color.white;
   @field(Number) intensity = 1;
+  /**
+   * ADR 0686: what `intensity` is measured in. `legacy` (the default) keeps the unitless scale above. Directional
+   * lights take `lux`; point and spot `lumen` or `candela`; area lights `lumen` or `nits`; any other pairing reads as
+   * `legacy`. A spot light with an IES profile in `candela` shines at the profile's own candela times `intensity`.
+   */
+  @field(String, {
+    choices: ["legacy", "lux", "lumen", "candela", "nits"],
+    description: "What intensity is measured in. Legacy keeps the engine's unitless scale; physical units (lux for the sun, lumen or candela for lamps, nits for area lights) pair with a physical or automatic exposure.",
+    shownWhen: (t) => t.type !== "ambient",
+  })
+  unit: LightUnit = "legacy";
   /** Point and spot: how far the light reaches, in metres (0 = no limit). */
   @field(Number) range = 10;
   /** Spot: the cone's full angle in degrees. */
   @field(Number) spotAngle = 30;
   /** Spot: how soft the cone's edge is, 0 (hard) to 1. */
   @field(Number) spotSoftness = 0.2;
+  /** Area (ADR 0688): the rectangle's width along the node's X axis, in metres. */
+  @field(Number, { description: "The area light's width (along its node's X axis), in metres.", shownWhen: (t) => t.type === "area" })
+  width = 1;
+  /** Area: the rectangle's height along the node's Y axis, in metres. */
+  @field(Number, { description: "The area light's height (along its node's Y axis), in metres.", shownWhen: (t) => t.type === "area" })
+  height = 1;
+  /**
+   * Spot (ADR 0688): a photometric profile (`.ies`, IESNA LM-63) that shapes the light by angle in place of the
+   * cone's soft edge. Empty: none. Point lights don't take profiles yet.
+   */
+  @field(AssetRef, { kind: "ies", description: "A photometric profile (.ies) that shapes the light by angle, in place of the cone's soft edge.", shownWhen: (t) => t.type === "spot" })
+  iesProfile = "";
   /**
    * Directional: this is the World's sun (ADR 0393), the light shader graphs' Main Light nodes read. Its rotation
    * places a procedural sky's sun, which colours it (ADR 0539), unless a `Sky` component runs the time of day. Without one flagged, the brightest directional light is the sun; with several, the
@@ -186,6 +219,36 @@ export class Light extends Component {
   @field(Boolean) castShadows = false;
   @field(Number) shadowArea = 20;
   /**
+   * ADR 0688: `pcss` softens shadows with distance from their caster (contact hardening), sized by `lightSize` or
+   * `sourceRadius`, on tiers with soft shadows; other tiers, and point lights, use `pcf`.
+   */
+  @field(String, { choices: ["pcf", "pcss"], description: "PCSS softens shadows with distance from what casts them, on quality tiers with soft shadows; PCF keeps an even edge.", shownWhen: castsShadowMaps })
+  shadowQuality: LightShadowQuality = "pcf";
+  /** How soft shadow edges are, 0 (hard) to 1: PCF's kernel, or PCSS's light size (0.3 is the light's own size). */
+  @field(Number, { description: "How soft shadow edges are, 0 (hard) to 1. With PCSS, 0.3 is the light's physical size.", shownWhen: castsShadowMaps })
+  shadowSoftness = 0.3;
+  /** The shadow map's depth bias, against shadow acne. */
+  @field(Number, { description: "Pushes shadow tests away from surfaces, against shadow acne. Too much detaches shadows from their casters.", shownWhen: castsShadowMaps })
+  shadowBias = 0.0005;
+  /** The shadow map's normal bias, along the surface's normal. */
+  @field(Number, { description: "Moves shadow tests along the surface's normal, against acne on surfaces at grazing angles.", shownWhen: castsShadowMaps })
+  shadowNormalBias = 0.02;
+  /** Directional, PCSS: the light's angular diameter in degrees (the sun is about 0.53). */
+  @field(Number, { description: "The light's angular size in degrees, which sizes PCSS penumbrae (the sun is about 0.53).", shownWhen: (t) => t.type === "directional" && castsShadowMaps(t) && t.shadowQuality === "pcss" })
+  lightSize = 0.53;
+  /** Spot, PCSS: the emitter's radius in metres. */
+  @field(Number, { description: "The emitter's radius in metres, which sizes PCSS penumbrae.", shownWhen: (t) => t.type === "spot" && castsShadowMaps(t) && t.shadowQuality === "pcss" })
+  sourceRadius = 0.05;
+  /**
+   * ADR 0688: short screen-space shadows toward the light, for contact detail below the shadow map's texel size.
+   * Saved and shown; not drawn yet (a later wave builds the pass).
+   */
+  @field(Boolean, { description: "Short screen-space shadows toward the light, for small contact details the shadow map misses.", shownWhen: (t) => t.type !== "ambient" })
+  contactShadows = false;
+  /** How far contact shadows reach toward the light, in metres. */
+  @field(Number, { description: "How far contact shadows reach toward the light, in metres.", shownWhen: (t) => t.type !== "ambient" && t.contactShadows === true })
+  contactShadowLength = 0.3;
+  /**
    * Directional, point and spot: how strongly the light lights volumetric fog (ADR 0675), times its intensity; 0 keeps
    * it out of the fog. The sun's fog has its shadows; point and spot lights (the 8 nearest the camera) have none.
    */
@@ -199,6 +262,9 @@ export class Light extends Component {
 
 export type ToneMapping = "none" | "aces" | "agx" | "neutral";
 
+/** How a camera's exposure is set (ADR 0686). */
+export type ExposureMode = "manual" | "physical" | "automatic";
+
 /**
  * Post-processing for the camera on the same node (ADR 0051). Effects run when this component
  * asks for them and the graphics quality tier allows them. The main (lowest-depth) camera gets
@@ -208,8 +274,34 @@ export type ToneMapping = "none" | "aces" | "agx" | "neutral";
 export class PostProcessing extends Component {
   /** Tone mapping curve applied to the HDR scene. */
   @field(String, { choices: ["none", "aces", "agx", "neutral"] }) toneMapping: ToneMapping = "agx";
-  /** Exposure multiplier applied before tone mapping (1 = unchanged). */
-  @field(Number) exposure = 1;
+  /**
+   * ADR 0686: `manual` multiplies by `exposure`; `physical` exposes like a camera (`aperture`, `shutterSpeed`, `iso`);
+   * `automatic` adapts to the scene's brightness like an eye.
+   */
+  @field(String, { choices: ["manual", "physical", "automatic"], description: "Manual multiplies by Exposure; Physical exposes like a camera (aperture, shutter, ISO); Automatic adapts to the scene's brightness like an eye." })
+  exposureMode: ExposureMode = "manual";
+  /** Exposure multiplier applied before tone mapping (1 = unchanged), in `manual` mode. */
+  @field(Number, { shownWhen: (t) => t.exposureMode !== "physical" && t.exposureMode !== "automatic" }) exposure = 1;
+  /** Physical: the lens's f-number (16 = the sunny 16 rule). */
+  @field(Number, { description: "The lens's f-number: higher lets in less light.", shownWhen: (t) => t.exposureMode === "physical" }) aperture = 16;
+  /** Physical: the shutter time in seconds. */
+  @field(Number, { description: "How long the shutter is open, in seconds (0.01 = 1/100 s).", shownWhen: (t) => t.exposureMode === "physical" }) shutterSpeed = 0.01;
+  /** Physical: the sensor's sensitivity. */
+  @field(Number, { description: "The sensor's sensitivity (ISO): higher is brighter.", shownWhen: (t) => t.exposureMode === "physical" }) iso = 100;
+  /** Physical and automatic: stops added to the exposure (+1 = twice as bright). */
+  @field(Number, { description: "Stops added to the exposure: +1 is twice as bright, -1 half.", shownWhen: (t) => t.exposureMode === "physical" || t.exposureMode === "automatic" }) exposureCompensation = 0;
+  /** Automatic: the darkest scene brightness (EV100) it adapts to; darker scenes look darker. */
+  @field(Number, { description: "The darkest scene brightness it adapts to, in EV100 (darker scenes look darker).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureMin = -4;
+  /** Automatic: the brightest scene brightness (EV100) it adapts to. */
+  @field(Number, { description: "The brightest scene brightness it adapts to, in EV100 (brighter scenes look brighter).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureMax = 16;
+  /** Automatic: pixels darker than this percentile (0 to 100) are left out of the average. */
+  @field(Number, { description: "Pixels darker than this percentile are left out of the average (0 to 100).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureLowPercent = 50;
+  /** Automatic: pixels brighter than this percentile (a sky, a lamp; 0 to 100) are left out of the average. */
+  @field(Number, { description: "Pixels brighter than this percentile (a sky, a lamp) are left out of the average (0 to 100).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureHighPercent = 95;
+  /** Automatic: how fast it adapts to a brighter scene, in stops per second. */
+  @field(Number, { description: "How fast it adapts to a brighter scene, in stops per second.", shownWhen: (t) => t.exposureMode === "automatic" }) adaptationSpeedUp = 3;
+  /** Automatic: how fast it adapts to a darker scene, in stops per second. */
+  @field(Number, { description: "How fast it adapts to a darker scene, in stops per second.", shownWhen: (t) => t.exposureMode === "automatic" }) adaptationSpeedDown = 1;
 
   /** Bloom glow around bright areas. */
   @field(Boolean) bloom = false;
@@ -263,6 +355,29 @@ export class PostProcessing extends Component {
   @field(Boolean) chromaticAberration = false;
   /** Offset of the colour split, as a fraction of the screen (0.002 = default). */
   @field(Number) chromaticAberrationAmount = 0.002;
+
+  /** Blurs moving objects along their motion (ADR 0685; the quality tier must allow it). */
+  @field(Boolean) motionBlur = false;
+  /** The shutter, as a fraction of the frame, 0 to 1 (0.5 = default): how far the blur reaches along the motion. */
+  @field(Number) motionBlurIntensity = 0.5;
+  /** The most samples taken along a pixel's motion, 2 to 64 (16 = default). */
+  @field(Number, { integer: true }) motionBlurSamples = 16;
+
+  /** Screen-space reflections of what's on screen (ADR 0687; the quality tier must allow it). Misses keep the probe or environment reflection. */
+  @field(Boolean) screenSpaceReflections = false;
+  /** Strength of the screen-space reflections (1 = default). */
+  @field(Number) ssrIntensity = 1;
+  /** The farthest a reflected ray travels, in metres. */
+  @field(Number) ssrMaxDistance = 50;
+  /** How thick surfaces are assumed to be behind the depth buffer, in metres: thicker hides gaps, thinner avoids false hits. */
+  @field(Number) ssrThickness = 0.5;
+
+  /** Screen-space global illumination: light bounced from what's on screen (ADR 0687; the quality tier must allow it). */
+  @field(Boolean) screenSpaceGI = false;
+  /** Strength of the bounced light (1 = default). */
+  @field(Number) ssgiIntensity = 1;
+  /** How far the bounce rays reach, in metres. */
+  @field(Number) ssgiRadius = 5;
 }
 
 /**

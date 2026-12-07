@@ -25,6 +25,7 @@ async function expanded(language: PbrLanguage): Promise<ShaderText> {
 
 const noSpace = (s: string): string => s.replace(/\s+/g, "");
 const points = Object.keys(PBR_POINTS) as PbrPoint[];
+const PER_LIGHT: PbrPoint[] = ["lightShadow"];
 const READS: PbrPoint[] = ["clearcoatParams", "sheenColor", "sheenRoughness", "subSurfaceIntensity", "thicknessParam", "refractionInfos", "iridescenceParams", "anisotropy"];
 
 /** The one entry a point makes, as Babylon takes it: a regular expression key and its replacement. */
@@ -45,6 +46,21 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
       });
 
       for (const point of points) {
+        if (PER_LIGHT.includes(point)) {
+          it(`${point} matches once per light of the unrolled loop, capturing that light's index, and re-declares what it replaced`, () => {
+            const [regex, replacement] = entry(language, point, "CODE({X})");
+            const matches = [...source.fragment.matchAll(regex)];
+            const lights = [...source.fragment.matchAll(/aggShadow\s*\+=\s*shadow\s*;/g)].length;
+            expect(lights).toBeGreaterThan(1);
+            expect(matches).toHaveLength(lights);
+            expect(matches.map((m) => m[2])).toEqual(matches.map((_, i) => String(i)));
+            expect(replacement.startsWith("CODE($2)\n")).toBe(true);
+            // What Babylon writes back for a match: the code with the light's index, then the matched text unchanged.
+            const back = replacement.replace(/\$(\d+)/g, (_m, n: string) => matches[1][Number(n)]);
+            expect(back).toBe(`CODE(1)\n${matches[1][0].replace(/^aggShadow\s*\+=\s*shadow\s*;/, "aggShadow+=shadow;")}`);
+          });
+          continue;
+        }
         if (language === "glsl" && READS.includes(point)) {
           it(`${point} has no GLSL spelling and says so`, () => {
             expect(() => pbrInjections("glsl", PBR_POINTS[point], { [point]: "x" })).toThrow(/no GLSL spelling/);
@@ -80,6 +96,8 @@ describe("pbrInjections", () => {
 
   it("puts a point's code where its kind says: after the matched lines, as the call's argument, as a variable's value", () => {
     expect(Object.values(pbrInjections("wgsl", "fragment", { probeReflection: "CODE" }))[0]).toBe("#define CUSTOM_REFLECTION\n#endif\n#endif\nCODE");
+    expect(Object.values(pbrInjections("wgsl", "fragment", { irradiance: "CODE" }))[0]).toBe("var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;\nCODE");
+    expect(Object.values(pbrInjections("glsl", "fragment", { irradiance: "CODE" }))[0]).toBe("vec3 finalIrradiance = reflectionOut.environmentIrradiance;\nCODE");
     expect(Object.values(pbrInjections("wgsl", "fragment", { reflectivity: "vec4f(1.0)" }))[0]).toBe("reflectivityBlock(vec4f(1.0)");
     expect(Object.values(pbrInjections("glsl", "fragment", { clearcoatNormal: "n" }))[0]).toBe("clearcoatOut = clearcoatBlock(vPositionW, n");
     expect(Object.values(pbrInjections("wgsl", "fragment", { reflectanceFactors: "vec4f(1.0)" }))[0]).toBe("var metallicReflectanceFactors: vec4f = vec4f(1.0);");

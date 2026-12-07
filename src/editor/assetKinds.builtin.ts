@@ -100,6 +100,8 @@ const CORE_ASSET_KINDS: readonly AssetKindContribution[] = [
     referencedAs: ["rendertexture"],
     create: { label: "New Render Texture", category: "Rendering", create: (folder) => import("./renderTextureAssets").then((m) => m.createRenderTexture(folder)) },
   },
+  // IES photometric profiles (ADR 0688): core, as the Light component that takes them is. Plain text (LM-63).
+  { id: "ies", extensions: [".ies"], label: "IES Profile", icon: "M9 3h6l2 6H7zM12 9v3M6 21l6-9 6 9M3 17l9-5 9 5", referencedAs: ["ies"], codeEditor: true },
   // String tables and translations (ADR 0356 §1): asset documents the Localisation panel edits.
   STRINGS_ASSET_KIND,
   // Input contexts (ADR 0336): core, as the input system is.

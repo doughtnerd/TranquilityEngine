@@ -33,7 +33,7 @@ const num = (label: string, path: Path, min: number, max: number, step: number, 
 const SUN_POSITION = "Sun position";
 
 const SECTIONS: Section[] = [
-  { title: "Sky", fields: [{ kind: "choice", label: "Mode", path: ["mode"], options: [["atmosphere", "Atmosphere (physically based)"], ["gradient", "Gradient"]] }, num("Exposure", ["exposure"], -6, 6, 0.1, "Stops: +1 is twice as bright")] },
+  { title: "Sky", fields: [{ kind: "choice", label: "Mode", path: ["mode"], options: [["atmosphere", "Atmosphere (physically based)"], ["gradient", "Gradient"]] }, num("Exposure", ["exposure"], -6, 6, 0.1, "Stops: +1 is twice as bright"), { kind: "bool", label: "Physical units", path: ["physicalUnits"], hint: "The sky in nits and its sun in lux (noon intensity 3 = 100,000 lux), for physical lights and exposure" }] },
   {
     title: "Atmosphere",
     when: (s) => s.mode === "atmosphere",
@@ -111,14 +111,25 @@ const SECTIONS: Section[] = [
 
 const CLOUD_FIELDS: Field[] = [
   { kind: "bool", label: "Show", path: ["enabled"] },
+  { kind: "choice", label: "Type", path: ["type"], options: [["flat", "Flat"], ["volumetric", "Volumetric (ray-marched)"]] },
   num("Coverage", ["coverage"], 0, 1, 0.01),
   num("Density", ["density"], 0, 1, 0.01),
   num("Scale", ["scale"], 0.1, 10, 0.05),
   num("Speed", ["speed"], -20, 20, 0.1),
   num("Direction", ["direction"], 0, 360, 1, "Degrees clockwise from north the wind blows towards"),
   num("Altitude", ["altitude"], 0.1, 20, 0.1, "km: lower layers curve to the horizon sooner"),
+  num("Bottom", ["bottom"], 0, 10000, 50, "Metres above the ground where the clouds start"),
+  num("Top", ["top"], 100, 15000, 50, "Metres above the ground where the clouds end"),
+  num("Cloud type", ["cloudType"], 0, 1, 0.01, "0 stratus (flat sheets) to 1 cumulus (towers)"),
   { kind: "color", label: "Colour", path: ["color"] },
 ];
+
+/** A flat layer shows its altitude; a volumetric one its shell and cloud type (ADR 0689). */
+const VOLUMETRIC_ONLY = new Set(["bottom", "top", "cloudType"]);
+function cloudFieldVisible(f: Field, layer: SkySettings["clouds"][number]): boolean {
+  const key = f.path.join(".");
+  return layer.type === "volumetric" ? key !== "altitude" : !VOLUMETRIC_ONLY.has(key);
+}
 
 const get = (o: unknown, path: Path): unknown => path.reduce<unknown>((v, k) => (v as Record<string | number, unknown>)?.[k], o);
 function set<T>(o: T, path: Path, value: unknown): T {
@@ -196,7 +207,7 @@ function SkyEditor({ path }: { path: string }) {
                     Remove
                   </button>
                 </div>
-                {CLOUD_FIELDS.map((f) => (
+                {CLOUD_FIELDS.filter((f) => cloudFieldVisible(f, layer)).map((f) => (
                   <FieldRow key={f.path.join(".")} field={{ ...f, label: f.label, path: ["clouds", i, ...f.path] }} prefix={`Cloud ${i + 1} `} value={get(layer, f.path)} disabled={readOnly} onValue={(v, drag) => change(set(draft, ["clouds", i, ...f.path], v), drag)} />
                 ))}
               </div>

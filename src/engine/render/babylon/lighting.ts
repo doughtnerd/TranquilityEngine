@@ -17,6 +17,7 @@ import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
 import type { Light as BabylonLight } from "@babylonjs/core/Lights/light.js";
 import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
+import { RectAreaLight } from "@babylonjs/core/Lights/rectAreaLight.js";
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
@@ -33,11 +34,20 @@ import { Graphics } from "../Graphics";
 import type { ShadowRequest } from "./frameGraph";
 import { addDefaultLights, DEFAULT_RIG, DEFAULT_SUN, DEFAULT_SUN_TOWARD } from "./defaultRig";
 import { BabylonEnvironment } from "./environmentRig";
+import { provideAreaLightTables } from "./areaLightTables";
+import { BabylonIesProfiles } from "./iesTextures";
+import { contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "../lights/lightRules";
+import { CONTACT_LIGHT_FLOATS, contactShadowLights, type ContactShadowLights } from "../lights/contactShadowMarch";
+import { setContactShadowLights } from "./contactShadowMaterial";
+import { effectiveLightUnit, lightIntensityScale } from "../exposure";
 
 import { onceWarner } from "../../core/onceWarnings";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpBack = new Vector3();
+
+/** A RectAreaLight's edge vectors (Babylon keeps them private; `width`/`height` set only one component each). */
+type RectEdges = { _width: Vector3; _height: Vector3 };
 
 interface LightEntry {
   light: BabylonLight;
@@ -99,6 +109,12 @@ const MAX_KEPT_LIGHTS = 8;
  */
 export function setShadowEnabled(light: BabylonLight, casts: boolean): void {
   if (light.shadowEnabled !== casts) light.shadowEnabled = casts;
+}
+
+/** Dispose of a Babylon light, but not a spot's IES profile, which the rig's profile cache owns and shares (ADR 0688). */
+function disposeLight(light: BabylonLight | undefined): void {
+  if (light instanceof SpotLight) light.iesProfileTexture = null;
+  light?.dispose();
 }
 
 /** @internal A sun the sky drives the main directional light with (ADR 0114): a unit direction toward it, linear colour, intensity. */
@@ -185,12 +201,32 @@ export class BabylonLighting implements LightingContributions {
   private readonly resolved: Required<LightingContribution> = { sun: null, skyEnvironment: null, skyFog: 0 };
   /** The shadow maps the last `sync` asked for. */
   private requests: ShadowRequest[] = [];
+  /** Spot lights' IES profile textures (ADR 0688). */
+  private readonly ies: BabylonIesProfiles;
+  /** ADR 0688: this frame's enabled area Lights, their squared distances to the camera, and the ones given a slot (scratch, reused). */
+  private readonly areaCandidates: Light[] = [];
+  private readonly areaDistances: number[] = [];
+  private readonly areaChosen: number[] = [];
+  private readonly areaLit = new Set<Light>();
+  /**
+   * ADR 0688: this frame's contact-shadow lights, channel by channel (world space; the frame graph's pass reads them),
+   * updated in place by `sync`.
+   */
+  readonly contactShadows: ContactShadowLights = contactShadowLights();
+  /** ADR 0688: scratch for choosing them (reused), and each channel's Babylon light (the materials map it to an index). */
+  private readonly contactCandidates: Light[] = [];
+  private readonly contactTypes: string[] = [];
+  private readonly contactDistances: number[] = [];
+  private readonly contactChosen: number[] = [];
+  private readonly contactScratch = { index: [] as number[], distance: [] as number[], chosen: [] as number[] };
+  private readonly contactLights: BabylonLight[] = [];
 
   constructor(
     private readonly scene: Scene,
     options: LightingOptions = {},
   ) {
     this.environment = new BabylonEnvironment(scene, this.warnOnce, options.studio);
+    this.ies = new BabylonIesProfiles(scene);
     // The light a World without Lights gets: the default rig's (ADR 0277).
     const { ambient, sun } = addDefaultLights(scene, "myco.default");
     this.defaults = [ambient, sun];
@@ -246,14 +282,18 @@ export class BabylonLighting implements LightingContributions {
     const shadows: ShadowRequest[] = [];
     let main: BabylonLight | null = null;
     const sun = this.sunLight(world);
+    this.selectAreaLights(world, camera, tier.areaLights);
     for (const l of world._componentsOfType(Light)) {
-      const on = this.syncLight(world, l);
+      const slotted = l.type !== "area" || this.areaLit.has(l);
+      // An area light past the tier's slots is never made; one that had a slot stays, dark (see `parked`).
+      if (!slotted && !this.lights.has(l)) continue;
+      const on = this.syncLight(world, l, slotted);
       const entry = this.lights.get(l)!;
       if (on && l === sun) {
         if (this.resolved.sun) this.applySun(entry.light);
         main = entry.light;
       }
-      const casts = on && l.castShadows && l.type !== "ambient" && !!mapSize;
+      const casts = on && l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize;
       setShadowEnabled(entry.light, casts);
       if (!on) continue;
       any = true;
@@ -265,8 +305,21 @@ export class BabylonLighting implements LightingContributions {
         this.cascadedCount++;
       }
       else if (light instanceof DirectionalLight) this.fitShadowArea(light, l.shadowArea);
-      shadows.push({ light, cascaded, mapSize, numCascades: tier.shadowCascades, shadowMaxZ: tier.shadowDistance });
+      const filter = shadowFilterFor(l.shadowQuality, l.type, tier.softShadows);
+      shadows.push({
+        light,
+        cascaded,
+        mapSize,
+        numCascades: tier.shadowCascades,
+        shadowMaxZ: tier.shadowDistance,
+        filter,
+        kernel: shadowKernel(l.shadowSoftness),
+        bias: l.shadowBias,
+        normalBias: l.shadowNormalBias,
+        lightSizeUV: filter === "pcss" ? pcssLightSizeUV(l) : 0,
+      });
     }
+    this.selectContactShadows(world, camera, sun, tier.contactShadows);
     this.reservePointLights();
     // A World with no Light of its own gets the default ones, so meshes never draw black.
     for (const d of this.defaults) {
@@ -276,6 +329,72 @@ export class BabylonLighting implements LightingContributions {
     this.syncDefaultSun();
     this.syncMainLight(main ?? (any ? null : this.defaults[1]));
     return shadows;
+  }
+
+  /**
+   * ADR 0688: the enabled area Lights that light this frame, in `areaLit`: the tier's `areaLights` nearest the camera
+   * (Babylon doesn't cluster area lights, so each costs every lit pixel). Without a camera, the first ones.
+   */
+  private selectAreaLights(world: World, camera: BabylonCamera | null, max: number): void {
+    const { areaCandidates: candidates, areaDistances: distances, areaChosen: chosen, areaLit: lit } = this;
+    candidates.length = 0;
+    lit.clear();
+    const eye = camera?.globalPosition;
+    for (const l of world._componentsOfType(Light)) {
+      if (l.type !== "area" || !l.isActiveAndEnabled) continue;
+      const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+      distances[candidates.length] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
+      candidates.push(l);
+    }
+    selectNearest(distances, candidates.length, max, chosen);
+    for (const i of chosen) lit.add(candidates[i]);
+  }
+
+  /**
+   * ADR 0688: the lit Lights with `contactShadows` on that get a mask channel this frame (`contactShadowChannels`: the
+   * sun first, then the nearest point, spot and area lights, 4 in all), into `contactShadows` and the materials' table.
+   */
+  private selectContactShadows(world: World, camera: BabylonCamera | null, sun: Light | null, enabled: boolean): void {
+    const { contactCandidates: candidates, contactTypes: types, contactDistances: distances, contactChosen: chosen, contactLights: lights } = this;
+    candidates.length = types.length = 0;
+    let sunIndex = -1;
+    const eye = camera?.globalPosition;
+    if (enabled) {
+      for (const l of world._componentsOfType(Light)) {
+        if (!l.contactShadows || !l.isActiveAndEnabled || l.type === "ambient" || !this.lights.has(l)) continue;
+        if (l.type === "area" && !this.areaLit.has(l)) continue;
+        const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+        if (l === sun) sunIndex = candidates.length;
+        distances[candidates.length] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
+        types.push(l.type);
+        candidates.push(l);
+      }
+    }
+    const count = contactShadowChannels(types, distances, candidates.length, sunIndex, enabled, chosen, this.contactScratch);
+    const data = this.contactShadows.data;
+    lights.length = 0;
+    for (let c = 0; c < count; c++) {
+      const l = candidates[chosen[c]];
+      const light = this.lights.get(l)!.light;
+      const d = c * CONTACT_LIGHT_FLOATS;
+      if (light instanceof DirectionalLight) {
+        const v = light.direction, len = Math.hypot(v.x, v.y, v.z) || 1;
+        data[d] = 1;
+        data[d + 1] = -v.x / len;
+        data[d + 2] = -v.y / len;
+        data[d + 3] = -v.z / len;
+      } else {
+        const p = (light as BabylonLight & { position: Vector3 }).position;
+        data[d] = 2;
+        data[d + 1] = p.x;
+        data[d + 2] = p.y;
+        data[d + 3] = p.z;
+      }
+      data[d + 4] = Math.max(0, l.contactShadowLength);
+      lights.push(light);
+    }
+    this.contactShadows.count = count;
+    setContactShadowLights(this.scene, lights, count);
   }
 
   /**
@@ -348,8 +467,8 @@ export class BabylonLighting implements LightingContributions {
     }
   }
 
-  /** Mirror one Light; true if it lights the scene. */
-  private syncLight(world: World, l: Light): boolean {
+  /** Mirror one Light; true if it lights the scene. `slotted` false (an area light past the tier's slots) keeps it dark. */
+  private syncLight(world: World, l: Light, slotted: boolean): boolean {
     let entry = this.lights.get(l);
     const clustered = this.wantsCluster(l);
     if (!entry || entry.type !== l.type || entry.clustered !== clustered) {
@@ -359,7 +478,7 @@ export class BabylonLighting implements LightingContributions {
     }
     const { light } = entry;
     // A Light that's off stays enabled at zero intensity, so its material variants stay (see `parked`).
-    const on = l.isActiveAndEnabled;
+    const on = l.isActiveAndEnabled && slotted;
     if (!light.isEnabled()) light.setEnabled(true);
     if (!on) {
       light.intensity = 0;
@@ -368,8 +487,23 @@ export class BabylonLighting implements LightingContributions {
     }
     // In place: no new colours or vectors per light per frame (Babylon reads them by value).
     const color = light.diffuse.set(l.color.r, l.color.g, l.color.b).toLinearSpaceToRef(light.diffuse);
-    light.intensity = Math.max(0, l.intensity);
+    light.intensity = this.intensityOf(l);
     return this.pose(world, l, light, color);
+  }
+
+  /**
+   * ADR 0686: a Light's intensity in the shader's scale (Babylon's photometric one: lux, candela, nits), from its unit.
+   * A spot light with an IES profile in candela shines at the profile's peak candela times `intensity` (once loaded).
+   */
+  private intensityOf(l: Light): number {
+    const intensity = Math.max(0, l.intensity);
+    const unit = effectiveLightUnit(l.type, l.unit ?? "legacy");
+    if (unit === "legacy") return intensity;
+    if (unit === "candela" && l.type === "spot" && l.iesProfile) {
+      const peak = this.ies.peakCandela(l.iesProfile);
+      if (peak !== null) return intensity * peak;
+    }
+    return intensity * lightIntensityScale(l.type, unit, l.width, l.height);
   }
 
   /**
@@ -401,6 +535,9 @@ export class BabylonLighting implements LightingContributions {
   private wantsCluster(l: Light): boolean {
     if (l.type !== "point" && l.type !== "spot") return false;
     if (l.castShadows && SHADOW_MAP_SIZE[Graphics.tier.shadows]) return false;
+    if (l.type === "spot" && l.iesProfile) return false; // the container's shader has no IES profiles (ADR 0688)
+    // ADR 0688: contact shadows multiply a light's own shadow by its index in the material; the container's lights have none.
+    if (l.contactShadows && Graphics.tier.contactShadows) return false;
     return this.clusterContainer() !== null;
   }
 
@@ -436,9 +573,12 @@ export class BabylonLighting implements LightingContributions {
       return { light, type: l.type, clustered };
     }
     // Make room past the cap by giving up a parked light, so the new one stays in materials' first 8.
-    if (this.regularCount() >= MAX_KEPT_LIGHTS) this.parked.shift()?.light.dispose();
+    if (this.regularCount() >= MAX_KEPT_LIGHTS) disposeLight(this.parked.shift()?.light);
+    if (l.type === "area") provideAreaLightTables(this.scene); // the engine's LTC tables, before Babylon fetches its own
     const light =
-      l.type === "point"
+      l.type === "area"
+        ? new RectAreaLight(name, Vector3.Zero(), 1, 1, this.scene)
+        : l.type === "point"
         ? new PointLight(name, Vector3.Zero(), this.scene)
         : l.type === "spot"
           ? new SpotLight(name, Vector3.Zero(), new Vector3(0, 0, 1), Math.PI / 6, 2, this.scene)
@@ -468,6 +608,10 @@ export class BabylonLighting implements LightingContributions {
       return true;
     }
     light.specular.copyFrom(color);
+    if (light instanceof RectAreaLight) {
+      this.poseArea(l, light, m, o);
+      return true;
+    }
     // Set in place, then handed back so lights that react to a new position or direction (spot) do.
     const shadowLight = light as BabylonLight & IShadowLight;
     shadowLight.position = shadowLight.position.set(m[o + 12], m[o + 13], m[o + 14]);
@@ -482,10 +626,30 @@ export class BabylonLighting implements LightingContributions {
       const angle = (Math.min(Math.max(l.spotAngle, 1), 179) * Math.PI) / 180;
       light.angle = angle;
       light.innerAngle = angle * (1 - Math.min(Math.max(l.spotSoftness, 0), 1));
+      const profile = l.iesProfile ? this.ies.get(l.iesProfile) : null; // null while it loads
+      if (light.iesProfileTexture !== profile) {
+        light.iesProfileTexture = profile;
+        light._markMeshesAsLightDirty(); // the profile is a shader define (Babylon only re-checks it on dirty meshes)
+      }
     } else if (light instanceof PointLight) {
       light.range = lightRange(l.range);
     }
     return true;
+  }
+
+  /**
+   * ADR 0688: an area light is a `width` × `height` rectangle centred on its node, facing the node's +Z. Babylon's LTC
+   * shading lights the side `-(edgeW × edgeH)` faces, so the width edge runs along the node's -X and the height edge
+   * along its +Y ((-X) × Y = -Z). Edge lengths are metres, whatever the node's scale; a degenerate axis keeps the last pose.
+   */
+  private poseArea(l: Light, light: RectAreaLight, m: ArrayLike<number>, o: number): void {
+    light.position = light.position.set(m[o + 12], m[o + 13], m[o + 14]);
+    const xl = Math.hypot(m[o], m[o + 1], m[o + 2]), yl = Math.hypot(m[o + 4], m[o + 5], m[o + 6]);
+    if (!(xl > 1e-12 && yl > 1e-12 && Number.isFinite(xl + yl))) return;
+    const w = Math.max(0, l.width) / xl, h = Math.max(0, l.height) / yl;
+    const edges = light as unknown as RectEdges;
+    edges._width.set(-m[o] * w, -m[o + 1] * w, -m[o + 2] * w);
+    edges._height.set(m[o + 4] * h, m[o + 5] * h, m[o + 6] * h);
   }
 
   /** Shadows inside a box `shadowArea` metres wide around a directional light's node, in front of and behind it. */
@@ -532,7 +696,7 @@ export class BabylonLighting implements LightingContributions {
       return;
     }
     if (this.regularCount() >= MAX_KEPT_LIGHTS) {
-      e.light.dispose();
+      disposeLight(e.light);
       return;
     }
     e.light.intensity = 0;
@@ -546,7 +710,7 @@ export class BabylonLighting implements LightingContributions {
    * contributed sky environment, which the sky owns. Safe to call twice.
    */
   dispose(): void {
-    for (const e of [...this.lights.values(), ...this.parked, ...this.clusterParked]) e.light.dispose();
+    for (const e of [...this.lights.values(), ...this.parked, ...this.clusterParked]) disposeLight(e.light);
     this.lights.clear();
     this.parked.length = 0;
     this.clusterParked.length = 0;
@@ -554,6 +718,7 @@ export class BabylonLighting implements LightingContributions {
     this.cluster = null;
     for (const d of this.defaults) d.dispose();
     this.environment.dispose();
+    this.ies.dispose();
     this.requests = [];
     this.pending.sun = this.pending.skyEnvironment = this.resolved.sun = this.resolved.skyEnvironment = null;
   }

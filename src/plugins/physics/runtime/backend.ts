@@ -66,7 +66,12 @@ export type ShapeDesc3D =
   /** Along y; `halfHeight` is the straight part's. */
   | { readonly kind: "capsule"; readonly radius: number; readonly halfHeight: number }
   /** Triangles (`indices` into `vertices`, xyz triples). `convex` wraps them in their hull, falling back to the triangles (with a warning) when flat. */
-  | { readonly kind: "mesh"; readonly vertices: Float32Array; readonly indices: Uint32Array; readonly convex: boolean; readonly label?: string };
+  | { readonly kind: "mesh"; readonly vertices: Float32Array; readonly indices: Uint32Array; readonly convex: boolean; readonly label?: string }
+  /**
+   * A grid of heights (ADR 0689 §2) centred on the collider's origin, `sizeX` by `sizeZ`: sample (c, r) at
+   * x = (c / (columns − 1) − ½) · sizeX, z = (r / (rows − 1) − ½) · sizeZ, height `heights[r · columns + c]`.
+   */
+  | { readonly kind: "heightfield"; readonly columns: number; readonly rows: number; readonly sizeX: number; readonly sizeZ: number; readonly heights: Float32Array };
 
 /* `label` names what the shape is for (a node) in the backend's warnings. */
 

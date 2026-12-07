@@ -12,6 +12,10 @@
  *   materials would leave WebGPU drawing with a destroyed one (see `environmentRig.ts`).
  * - When: `SkyBakeScheduler` (on change, throttled; when the time of day moves past a threshold).
  *   Bakes run before the frame graph, like reflection probe captures.
+ * - Volumetric clouds (ADR 0689): `BabylonClouds` marches them for the main view's camera before the frame graph; the
+ *   sky composites the result by direction, and the bake marches them inline at reduced steps. The read-back cloud
+ *   shadow at the camera dims the sun the sky contributes. Off on the tier's `volumetricClouds: "off"`: volumetric
+ *   layers draw flat.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -39,9 +43,11 @@ import type { SkySettings } from "../../../sky/skyFormat";
 import { SkyBakeScheduler, skyLight } from "../../../sky/skyMath";
 import { Fog } from "../../components";
 import { overdrawShader, useOverdraw } from "../overdrawView";
-import { SKY_BAKE_SHADER, SKY_SAMPLERS, SKY_SHADER, SKY_UNIFORMS } from "./skyShader";
+import { SKY_BAKE_DEFINE, SKY_BAKE_SAMPLERS, SKY_BAKE_SHADER, SKY_BAKE_UNIFORMS, SKY_SAMPLERS, SKY_SHADER, SKY_UNIFORMS } from "./skyShader";
+import { CLOUD_UNIFORMS, volumetricLayers } from "../../clouds/cloudFrame";
+import { BabylonClouds, type CloudInput } from "./BabylonClouds";
 import { Graphics } from "../../Graphics";
-import type { BabylonFeature } from "../feature";
+import type { BabylonFeature, FeatureSyncContext } from "../feature";
 import type { LightingContributions } from "../lighting";
 import { packSkyUniforms, SKY_QUALITY, type SkyFrame } from "./skyUniforms";
 import "../prefilterGuard";
@@ -76,6 +82,8 @@ class SkyDrawable {
   private placeholder: RawTexture;
   private moonTex: BaseTexture | null = null;
   private milkyTex: BaseTexture | null = null;
+  private cloudNoise: { base: BaseTexture; detail: BaseTexture } | null = null;
+  private readonly cloudRows = [0, 1, 2, 3].map((r) => SKY_UNIFORMS.indexOf(`cloudVP${r}` as (typeof SKY_UNIFORMS)[number]));
 
   constructor(private readonly scene: Scene) {
     this.mesh = CreateBox("myco.sky", { size: 1 }, scene);
@@ -95,6 +103,7 @@ class SkyDrawable {
     this.placeholder = RawTexture.CreateRGBATexture(new Uint8Array([255, 255, 255, 255]), 1, 1, scene, false);
     this.material.setTexture("moonTex", this.placeholder);
     this.material.setTexture("milkyTex", this.placeholder);
+    this.material.setTexture("cloudTex", this.placeholder);
     this.mesh.material = this.material;
     useOverdraw(this.material, scene, "opaque"); // ADR 0674: grey in the scene view's overdraw view
   }
@@ -138,6 +147,21 @@ class SkyDrawable {
     return full;
   }
 
+  /**
+   * Volumetric clouds (ADR 0689): the resolved march to composite and the rows of the view-projection it was drawn
+   * with (null: the placeholder; `cloudVol` in the last `update` says whether they draw), and the noise the bake marches.
+   */
+  clouds(texture: BaseTexture | null, rows: Float32Array | null, noise: { base: BaseTexture; detail: BaseTexture } | null): void {
+    this.material.setTexture("cloudTex", texture ?? this.placeholder);
+    this.cloudNoise = noise;
+    if (!rows) return;
+    for (let r = 0; r < 4; r++) {
+      const i = this.cloudRows[r]!;
+      this.vectors[i]!.set(rows[r * 4]!, rows[r * 4 + 1]!, rows[r * 4 + 2]!, rows[r * 4 + 3]!);
+      this.packed.set(rows.subarray(r * 4, r * 4 + 4), i * 4);
+    }
+  }
+
   /** The packed uniforms of the last `update`, for the bake. */
   get uniforms(): Float32Array {
     return this.packed;
@@ -147,6 +171,9 @@ class SkyDrawable {
   bindTextures(set: (name: string, texture: BaseTexture) => void): void {
     set("moonTex", this.moonTex ?? this.placeholder);
     set("milkyTex", this.milkyTex ?? this.placeholder);
+    set("cloudTex", this.placeholder);
+    set("cloudBase", this.cloudNoise?.base ?? this.placeholder);
+    set("cloudDetail", this.cloudNoise?.detail ?? this.placeholder);
   }
 
   /** Centre and size the box for the camera about to draw: its corners stay inside the far plane. */
@@ -200,8 +227,9 @@ class SkyBaker {
       fragmentShader: SKY_BAKE_SHADER,
       useShaderStore: true,
       attributeNames: ["position"],
-      uniformNames: [...SKY_UNIFORMS, "up", "right", "front"],
-      samplerNames: [...SKY_SAMPLERS],
+      uniformNames: [...SKY_BAKE_UNIFORMS, "up", "right", "front"],
+      samplerNames: [...SKY_BAKE_SAMPLERS],
+      defines: `#define ${SKY_BAKE_DEFINE}`,
       shaderLanguage: language(engine),
     });
   }
@@ -210,7 +238,7 @@ class SkyBaker {
    * Draw the six faces with `uniforms` (packed with `baking` on) into a new `size`² cube and start
    * prefiltering it. Returns the bake (its texture swaps to the prefiltered one when `filtered`).
    */
-  bake(size: number, uniforms: Float32Array, bindTextures: (set: (name: string, t: BaseTexture) => void) => void): PendingBake | null {
+  bake(size: number, uniforms: Float32Array, clouds: Float32Array | null, bindTextures: (set: (name: string, t: BaseTexture) => void) => void): PendingBake | null {
     if (!this.ready()) return null;
     const engine = this.scene.getEngine();
     const caps = engine.getCaps();
@@ -232,6 +260,7 @@ class SkyBaker {
       engine.bindFramebuffer(rt, face, undefined, undefined, true);
       renderer.applyEffectWrapper(this.wrapper!);
       for (let i = 0; i < SKY_UNIFORMS.length; i++) effect.setFloat4(SKY_UNIFORMS[i], uniforms[i * 4], uniforms[i * 4 + 1], uniforms[i * 4 + 2], uniforms[i * 4 + 3]);
+      for (let i = 0; i < CLOUD_UNIFORMS.length; i++) effect.setFloat4(CLOUD_UNIFORMS[i], clouds?.[i * 4] ?? 0, clouds?.[i * 4 + 1] ?? 0, clouds?.[i * 4 + 2] ?? 0, clouds?.[i * 4 + 3] ?? 0);
       bindTextures((name, t) => effect.setTexture(name, t));
       effect.setVector3("up", FACES[face][0]);
       effect.setVector3("right", FACES[face][1]);
@@ -281,6 +310,10 @@ export interface SkyState {
   baked: boolean;
   time: number;
   lastBakeMs: number;
+  /** Volumetric clouds were marched this frame (ADR 0689). */
+  volumetricClouds: boolean;
+  /** The sunlight volumetric clouds let through at the camera, 0–1 (1 without them). */
+  cloudShadow: number;
 }
 
 /**
@@ -304,6 +337,14 @@ export class BabylonSky implements BabylonFeature {
   private bakes = 0;
   /** Milliseconds the last bake's draw calls took on the CPU (GPU time is not measured). */
   private lastBakeMs = 0;
+  /** Volumetric clouds (ADR 0689), made when a sky first has a volumetric layer on a tier that marches them. */
+  private clouds: BabylonClouds | null = null;
+  /** This frame's cloud input when volumetric clouds march, else null. */
+  private cloudInput: CloudInput | null = null;
+  private cloudsMarched = false;
+  /** The main view's camera (the clouds march for it), else the last camera the box was fitted to. */
+  private viewCamera: TargetCamera | null = null;
+  private fitted: TargetCamera | null = null;
 
   /**
    * `liveSky` finds the World's live sky control (the Sky plugin's `Sky` component, ADR 0135), or null
@@ -327,10 +368,12 @@ export class BabylonSky implements BabylonFeature {
    * (when it drives the main light) and its current bake to the lighting rig, which resolves them after
    * the phase (ADR 0252); without a sky it contributes nothing, and the rig's Lights stay as authored.
    */
-  sync(world: World): void {
+  sync(world: World, ctx?: FeatureSyncContext): void {
+    this.viewCamera = ctx?.viewCamera ?? null;
     this.path = worldSkyPath(world);
     this.ageTextures();
     if (!this.path) {
+      this.cloudInput = null;
       this.drawable?.mesh.setEnabled(false);
       if (this.current || this.pending) this.dropBakes();
       return;
@@ -348,11 +391,21 @@ export class BabylonSky implements BabylonFeature {
     this.drawable ??= new SkyDrawable(this.scene);
     this.drawable.mesh.setEnabled(env.skybox);
     const level = Graphics.tier.shaderLevel;
-    this.drawnFrame = { settings, time, seconds: world.time.realtimeSinceStartup, rotation: env.rotation, intensity: Math.max(0, env.skyboxIntensity), fog: fogFrame, baking: false, level };
+    const cloudQuality = Graphics.tier.volumetricClouds;
+    const seconds = world.time.realtimeSinceStartup;
+    this.cloudInput = env.skybox && volumetricLayers(settings, cloudQuality).length ? { settings, time, seconds, rotation: env.rotation, quality: cloudQuality } : null;
+    if (!this.cloudInput && this.cloudsMarched) {
+      this.clouds?.reset();
+      this.cloudsMarched = false;
+    }
+    const drawn = this.cloudInput && this.clouds?.drawn ? { rows: this.clouds.rows } : null;
+    this.drawnFrame = { settings, time, seconds, rotation: env.rotation, intensity: Math.max(0, env.skyboxIntensity), fog: fogFrame, baking: false, level, cloudQuality, clouds: drawn };
     this.drawable.update(this.drawnFrame);
 
     if (settings.lighting.driveSunLight) {
-      this.lighting.contribute({ sun: skyLight(skyInWorld(world, settings), time) });
+      // ADR 0689: marched clouds dim the sun by their shadow at the camera, read back from their shadow map.
+      const shadow = this.cloudInput ? this.clouds?.sunShadow : undefined;
+      this.lighting.contribute({ sun: skyLight(skyInWorld(world, settings), time, shadow) });
     }
 
     if (!settings.lighting.bake) {
@@ -380,16 +433,41 @@ export class BabylonSky implements BabylonFeature {
   /** This frame's drawn sky, put back after a bake packs its own uniforms. */
   private drawnFrame: Omit<SkyFrame, "moonTexture" | "milkyWayTexture"> | null = null;
 
-  /** Render a requested bake; runs before the frame graph. */
+  /** Render a requested bake, then march volumetric clouds; runs before the frame graph. */
   beforeFrame(): void {
+    this.bake();
+    this.marchClouds();
+  }
+
+  /** ADR 0689: march this frame's volumetric clouds for the main view and hand the result to the drawn sky. */
+  private marchClouds(): void {
+    const input = this.cloudInput;
+    const camera = this.viewCamera ?? this.fitted;
+    if (!input || !camera || !this.drawable) return;
+    this.clouds ??= new BabylonClouds(this.scene);
+    const was = this.clouds.drawn;
+    if (!this.clouds.render(camera, input)) return;
+    this.cloudsMarched = true;
+    this.drawable.clouds(this.clouds.texture, this.clouds.rows, this.clouds.noise);
+    // The first march: this frame's sky was packed without clouds; pack it again with them.
+    if (!was && this.drawnFrame) {
+      this.drawnFrame = { ...this.drawnFrame, clouds: { rows: this.clouds.rows } };
+      this.drawable.update(this.drawnFrame);
+    }
+  }
+
+  private bake(): void {
     if (!this.wantBake || this.pending || !this.settings || !this.drawable) return;
     this.baker ??= new SkyBaker(this.scene);
     const start = performance.now();
-    this.drawable.update({ settings: this.settings, time: this.time, seconds: 0, rotation: this.envRotation, intensity: 1, fog: this.fogFrame, baking: true });
+    const quality = Graphics.tier.volumetricClouds;
+    const noise = this.cloudInput ? (this.clouds?.noise ?? null) : null;
+    this.drawable.update({ settings: this.settings, time: this.time, seconds: 0, rotation: this.envRotation, intensity: 1, fog: this.fogFrame, baking: true, cloudQuality: quality, clouds: noise ? { rows: null } : null });
     const uniforms = this.drawable.uniforms.slice();
     // Put the drawn sky's uniforms back (the bake's differ: no discs, mirrored Z).
     if (this.drawnFrame) this.drawable.update(this.drawnFrame);
-    const pending = this.baker.bake(this.bakeSize, uniforms, (set) => this.drawable!.bindTextures(set));
+    const clouds = noise && this.cloudInput ? this.clouds!.bakeUniforms(this.cloudInput) : null;
+    const pending = this.baker.bake(this.bakeSize, uniforms, clouds, (set) => this.drawable!.bindTextures(set));
     if (!pending) return; // the bake shader is still compiling
     this.lastBakeMs = performance.now() - start;
     this.pending = pending;
@@ -431,6 +509,7 @@ export class BabylonSky implements BabylonFeature {
 
   /** Centre the sky on the camera about to draw. */
   fit(camera: TargetCamera): void {
+    this.fitted = camera;
     if (this.path) this.drawable?.fit(camera);
   }
 
@@ -446,12 +525,14 @@ export class BabylonSky implements BabylonFeature {
 
   /** `RenderDiagnostics.features.sky` (ADR 0154). */
   diagnostics(): SkyState {
-    return { active: this.active, drawn: !!this.drawable?.mesh.isEnabled(), bakes: this.bakes, baked: !!this.current, time: this.time, lastBakeMs: this.lastBakeMs };
+    const clouds = !!this.cloudInput && !!this.clouds?.drawn;
+    return { active: this.active, drawn: !!this.drawable?.mesh.isEnabled(), bakes: this.bakes, baked: !!this.current, time: this.time, lastBakeMs: this.lastBakeMs, volumetricClouds: clouds, cloudShadow: clouds ? (this.clouds!.sunShadow ?? 1) : 1 };
   }
 
   dispose(): void {
     this.drawable?.dispose();
     this.baker?.dispose();
+    this.clouds?.dispose();
     this.current?.dispose();
     this.pending?.texture.dispose();
     for (const r of this.retiring) r.texture.dispose();

@@ -1,0 +1,211 @@
+/**
+ * Screen-space global illumination on the Babylon frame graph (ADR 0687 §3): one task per camera running the passes of
+ * `ssgiShaders.ts` (trace, accumulate, blur across and down, composite) and keeping two histories, the accumulation and
+ * the lit colour the next frame's rays gather (the composite's output at the trace's resolution). The rules (the
+ * qualities, the frame's samples) are in `render/ssgi.ts`; the frame graph makes the task from the camera's pass plan
+ * and sets its values each frame (`prepare`), without a rebuild.
+ */
+import type { Camera } from "@babylonjs/core/Cameras/camera.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGraphRenderContext.js";
+import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
+import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
+import type { PostEffects } from "../postEffects";
+import { SSGI_HISTORY_WEIGHT, SSGI_MAX_RAYS, SSGI_THICKNESS_SHARE, ssgiSamples } from "../ssgi";
+import { SSGI_PASSES, ssgiTracePass, type SSGIPassShader } from "./ssgiShaders";
+
+/** The accumulation's history is rejected where its depth differs from the pixel's by more than this share. */
+const DEPTH_TOLERANCE = 0.1;
+
+function passEffect(frameGraph: FrameGraph, pass: SSGIPassShader): EffectWrapper {
+  const engine = frameGraph.engine;
+  return new EffectWrapper({
+    engine,
+    name: pass.name,
+    fragmentShader: pass.name,
+    useShaderStore: true,
+    useAsPostProcess: true,
+    allowEmptySourceTexture: true,
+    shaderLanguage: engine.isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
+    uniforms: [...pass.uniforms],
+    samplers: [...pass.samplers],
+  });
+}
+
+/**
+ * One camera's SSGI. Set its inputs (the colour drawn so far and the geometry pass's view depth, view normals, albedo
+ * and linear motion vectors), the camera and the quality's resolution share and rays before the graph records it;
+ * `outputTexture` holds the colour with the bounced light added.
+ */
+export class FrameGraphSSGITask extends FrameGraphTask {
+  sourceTexture: FrameGraphTextureHandle | undefined;
+  depthTexture: FrameGraphTextureHandle | undefined;
+  normalTexture: FrameGraphTextureHandle | undefined;
+  albedoTexture: FrameGraphTextureHandle | undefined;
+  velocityTexture: FrameGraphTextureHandle | undefined;
+  camera: Camera | undefined;
+  readonly outputTexture: FrameGraphTextureHandle;
+
+  private readonly trace: EffectWrapper;
+  private readonly accumulate: EffectWrapper;
+  private readonly blur: EffectWrapper;
+  private readonly composite: EffectWrapper;
+  /** This frame's values (`prepare`). */
+  private readonly samples = new Float32Array(2 * SSGI_MAX_RAYS);
+  private intensity = 1;
+  private radius = 5;
+  private historyWeight = 0;
+  private frame = 0;
+  /** The lit-colour history's read side (last frame's), wrapped to bind it from a pass that doesn't draw into it. */
+  private readonly litRead = new ThinTexture(null);
+  private traceSize = { width: 1, height: 1 };
+
+  constructor(
+    name: string,
+    frameGraph: FrameGraph,
+    /** The share of the camera's resolution the trace, accumulation and blur run at. */
+    readonly ratio: number,
+    /** Rays per pixel (1 or 2). */
+    readonly rays: number,
+  ) {
+    super(name, frameGraph);
+    this.trace = passEffect(frameGraph, ssgiTracePass(rays));
+    this.accumulate = passEffect(frameGraph, SSGI_PASSES.accumulate);
+    this.blur = passEffect(frameGraph, SSGI_PASSES.blur);
+    this.composite = passEffect(frameGraph, SSGI_PASSES.composite);
+    this.outputTexture = frameGraph.textureManager.createDanglingHandle();
+  }
+
+  override getClassName(): string {
+    return "MycoSSGITask";
+  }
+
+  override isReady(): boolean {
+    return this.trace.isReady() && this.accumulate.isReady() && this.blur.isReady() && this.composite.isReady();
+  }
+
+  /**
+   * This frame's values: the camera's SSGI settings, and whether its pose is a cut from the last (the accumulation
+   * starts again). Allocates nothing.
+   */
+  prepare(ssgi: NonNullable<PostEffects["ssgi"]>, cut: boolean): void {
+    this.intensity = ssgi.intensity;
+    this.radius = ssgi.radius;
+    this.historyWeight = cut ? 0 : SSGI_HISTORY_WEIGHT;
+    ssgiSamples(this.frame++, this.rays, this.samples);
+  }
+
+  record(): void {
+    const { sourceTexture: source, depthTexture: depth, normalTexture: normal, albedoTexture: albedo, velocityTexture: velocity } = this;
+    if (source === undefined || depth === undefined || normal === undefined || albedo === undefined || velocity === undefined || !this.camera) {
+      throw new Error(`SSGI task "${this.name}": source, depth, normal, albedo and velocity textures and the camera are required`);
+    }
+    const g = this._frameGraph;
+    const tm = g.textureManager;
+    const full = tm.getTextureDescription(source).size;
+    const size = { width: Math.max(1, Math.round(full.width * this.ratio)), height: Math.max(1, Math.round(full.height * this.ratio)) };
+    this.traceSize = size;
+    const target = (label: string, history = false, s = size) =>
+      tm.createRenderTargetTexture(`${this.name}_${label}`, {
+        size: s,
+        sizeIsPercentage: false,
+        isHistoryTexture: history,
+        options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`${this.name}_${label}`] },
+      });
+    const traced = target("trace");
+    const accumulated = target("accumulate", true);
+    const blurX = target("blurX");
+    const blurY = target("blurY");
+    const lit = target("lit", true);
+    tm.resolveDanglingHandle(this.outputTexture, target("output", false, full));
+
+    const camera = this.camera;
+    this.fullScreen("trace", traced, [depth, normal, velocity], this.trace, (context, effect) => {
+      const p = camera.getProjectionMatrix().m;
+      const ortho = p[11] === 0 && p[15] === 1;
+      effect.setFloat4("ssgiProj", p[0]!, p[5]!, ortho ? p[12]! : p[8]!, ortho ? p[13]! : p[9]!);
+      effect.setFloat4("ssgiInfo", ortho ? 1 : 0, this.radius, camera.maxZ, this.radius * SSGI_THICKNESS_SHARE);
+      effect.setFloat4("ssgiFrame", this.traceSize.width, this.traceSize.height, camera.minZ, 0);
+      const s = this.samples;
+      effect.setFloat4("ssgiSamples", s[0]!, s[1]!, s[2]!, s[3]!);
+      context.bindTextureHandle(effect, "ssgiDepth", depth);
+      context.bindTextureHandle(effect, "ssgiNormal", normal);
+      context.bindTextureHandle(effect, "ssgiVelocity", velocity);
+      // The lit colour as last frame left it: the frame graph binds a history's read side only to a pass drawing into it.
+      const read = tm.getTextureFromHandle(lit);
+      if (read) {
+        this.litRead._texture = read;
+        effect.setTexture("ssgiLit", this.litRead);
+      } else context.bindTextureHandle(effect, "ssgiLit", lit);
+    });
+    this.fullScreen("accumulate", accumulated, [traced, velocity], this.accumulate, (context, effect) => {
+      effect.setFloat4("ssgiTemporal", this.historyWeight, DEPTH_TOLERANCE, 0, 0);
+      context.setTextureSamplingMode(accumulated, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
+      context.bindTextureHandle(effect, "ssgiCurrent", traced);
+      context.bindTextureHandle(effect, "ssgiHistory", accumulated); // drawing into it: its read side, last frame's
+      context.bindTextureHandle(effect, "ssgiVelocity", velocity);
+    });
+    this.fullScreen("blurX", blurX, [accumulated, normal], this.blur, (context, effect) => {
+      effect.setFloat4("ssgiBlur", 1 / this.traceSize.width, 0, 0, 0);
+      context.bindTextureHandle(effect, "ssgiInput", accumulated);
+      context.bindTextureHandle(effect, "ssgiNormal", normal);
+    });
+    this.fullScreen("blurY", blurY, [blurX, normal], this.blur, (context, effect) => {
+      effect.setFloat4("ssgiBlur", 0, 1 / this.traceSize.height, 0, 0);
+      context.bindTextureHandle(effect, "ssgiInput", blurX);
+      context.bindTextureHandle(effect, "ssgiNormal", normal);
+    });
+    this.fullScreen("composite", this.outputTexture, [source, blurY, albedo], this.composite, (context, effect) => {
+      effect.setFloat4("ssgiComposite", this.intensity, 0, 0, 0);
+      context.setTextureSamplingMode(blurY, Constants.TEXTURE_BILINEAR_SAMPLINGMODE); // upsampled
+      context.bindTextureHandle(effect, "ssgiColor", source);
+      context.bindTextureHandle(effect, "ssgiResult", blurY);
+      context.bindTextureHandle(effect, "ssgiAlbedo", albedo);
+    });
+    // The lit colour the next frame's rays gather: this frame's result, at the trace's resolution.
+    const keep = g.addRenderPass(`${this.name}_keepLit`);
+    keep.setRenderTarget(lit);
+    keep.addDependencies(this.outputTexture);
+    keep.setExecuteFunc((context) => context.copyTexture(this.outputTexture));
+    // Babylon requires a task's last enabled pass to target the same texture as its disabled pass (it threw "The output
+    // texture of the task is different when it is enabled or disabled" and the graph never built): this pass names the
+    // output as the task's last target and draws nothing.
+    const output = g.addRenderPass(`${this.name}_output`);
+    output.setRenderTarget(this.outputTexture);
+    output.addDependencies(lit);
+    output.setExecuteFunc(() => {});
+
+    const disabled = g.addRenderPass(`${this.name}_disabled`, true);
+    disabled.addDependencies(source);
+    disabled.setRenderTarget(this.outputTexture);
+    disabled.setExecuteFunc((context) => context.copyTexture(source));
+  }
+
+  /** A full-screen pass drawing `wrapper` into `target`, reading `inputs`, bound by `bind`. */
+  private fullScreen(label: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void): void {
+    const pass = this._frameGraph.addRenderPass(`${this.name}_${label}`);
+    pass.setRenderTarget(target);
+    pass.addDependencies(inputs);
+    pass.setExecuteFunc((context) => {
+      const effect = wrapper.drawWrapper.effect;
+      if (!effect) return;
+      context.applyFullScreenEffect(wrapper.drawWrapper, () => {
+        bind(context, effect);
+        wrapper.bind();
+      });
+    });
+  }
+
+  override dispose(): void {
+    this.trace.dispose();
+    this.accumulate.dispose();
+    this.blur.dispose();
+    this.composite.dispose();
+    super.dispose();
+  }
+}

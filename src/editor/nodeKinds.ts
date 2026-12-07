@@ -13,7 +13,7 @@ export type NewNodeKind = "empty" | "sprite" | "camera" | Shape3D | `${LightKind
 /** A built-in node kind, or the id of a plugin's Hierarchy create entry (ADR 0146). */
 export type NodeKind = NewNodeKind | (string & {});
 type Shape3D = "cube" | "sphere" | "capsule" | "cylinder" | "plane";
-type LightKind = "directional" | "point" | "spot" | "ambient";
+type LightKind = "directional" | "point" | "spot" | "ambient" | "area";
 
 type Vec3 = readonly [number, number, number];
 
@@ -42,6 +42,7 @@ const NEW_NODE_KINDS: readonly (CreatableKind & { kind: NewNodeKind })[] = [
   { kind: "point-light", label: "Point Light", name: "Point Light", category: "Light" },
   { kind: "spot-light", label: "Spot Light", name: "Spot Light", category: "Light" },
   { kind: "ambient-light", label: "Ambient Light", name: "Ambient Light", category: "Light" },
+  { kind: "area-light", label: "Area Light", name: "Area Light", category: "Light" }, // ADR 0688
   { kind: "fog", label: "Fog", name: "Fog", category: "Effects" },
   { kind: "fog-volume", label: "Fog Volume", name: "Fog Volume", category: "Effects" },
   { kind: "reflection-probe", label: "Reflection Probe", name: "Reflection Probe", category: "Light" },
@@ -129,10 +130,10 @@ export function kindTemplate(kind: NodeKind, position: Vec3, topLevel: boolean, 
       // A Svelte component's view (ADR 0423): `asset` is the new `.svelte` written first (`kindAssetCreator`), or empty.
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.UIView", data: asset ? { component: asset } : {} }] };
     default: {
-      // A light: directional and spot lights point down and away, like a sun in the afternoon
+      // A light: directional, spot and area lights point down and away, like a sun in the afternoon
       // (a -30-degree yaw, then pitched 50 degrees down about the world X axis; a quaternion, ADR 0163, 0164).
       const type = builtin.replace(/-light$/, "");
-      const aimed = type === "directional" || type === "spot";
+      const aimed = type === "directional" || type === "spot" || type === "area";
       const position = type === "directional" && topLevel ? [at[0], at[1] + 5, at[2]] : at;
       return {
         name,

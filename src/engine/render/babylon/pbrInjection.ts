@@ -22,7 +22,9 @@
  * - "argument": the code is the call's argument, the module writes the call's head;
  * - "value": the code is the value of a variable, the module writes its declaration;
  * - "read": the code replaces every read of one of Babylon's PBR uniforms (WGSL only: GLSL passes
- *   them as function parameters, which a replacement would break).
+ *   them as function parameters, which a replacement would break);
+ * - "perLight": the code goes in once per light of Babylon's unrolled light loop, `{X}` in it standing for that
+ *   light's index (its place in the mesh's `lightSources`).
  */
 /** The shader languages Babylon's PBR material ships in: WGSL on WebGPU, GLSL on WebGL2. */
 export type PbrLanguage = "wgsl" | "glsl";
@@ -44,6 +46,16 @@ export const PBR_POINTS = {
   reflectanceFactors: "fragment",
   /** Fragment: after Babylon computes the primary probe's reflection. */
   probeReflection: "fragment",
+  /**
+   * Fragment, once per light (ADR 0688): statements just after Babylon computes light `{X}`'s `shadow` (1 for a light
+   * without a shadow map), before it adds it to its totals and multiplies the light's contribution by it.
+   */
+  lightShadow: "fragment",
+  /**
+   * Fragment: after `finalIrradiance` takes the environment's diffuse irradiance (before energy conservation, albedo and
+   * ambient occlusion scale it); code here may set `finalIrradiance` (light probe volumes, ADR 0687). Inside `#ifdef REFLECTION`.
+   */
+  irradiance: "fragment",
   /** Fragment, WGSL only: reads of the clear coat's (intensity, roughness). */
   clearcoatParams: "fragment",
   /** Fragment, WGSL only: reads of the sheen's (colour, intensity). */
@@ -75,7 +87,8 @@ type Definition =
   | { kind: "after"; wgsl: Spelling; glsl: Spelling }
   | { kind: "argument"; wgsl: Spelling; glsl: Spelling }
   | { kind: "value"; wgsl: Spelling & { head: string; tail: string }; glsl: Spelling & { head: string; tail: string } }
-  | { kind: "read"; wgsl: string };
+  | { kind: "read"; wgsl: string }
+  | { kind: "perLight"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } };
 
 /** A point matched by `match` (Babylon's "!" key form) and re-declared as `restate`. */
 const statement = (match: string, restate: string): Spelling => ({ match, restate });
@@ -113,6 +126,18 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "after",
     wgsl: statement("!#define CUSTOM_REFLECTION\\s*#endif\\s*#endif", "#define CUSTOM_REFLECTION\n#endif\n#endif"),
     glsl: statement("!#define CUSTOM_REFLECTION\\s*#endif\\s*#endif", "#define CUSTOM_REFLECTION\n#endif\n#endif"),
+  },
+  // Each light's `aggShadow` line, through to the next `#ifdef SHADOWCSMDEBUG<index>` (the same light's, a few lines
+  // on), which carries the index: the code goes before the line, `{X}` becoming the captured index.
+  lightShadow: {
+    kind: "perLight",
+    wgsl: { match: "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))", restate: "aggShadow+=shadow;$1", index: 2 },
+    glsl: { match: "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))", restate: "aggShadow+=shadow;$1", index: 2 },
+  },
+  irradiance: {
+    kind: "after",
+    wgsl: statement("!var\\s+finalIrradiance\\s*:\\s*vec3f\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;", "var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;"),
+    glsl: statement("!vec3\\s+finalIrradiance\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;", "vec3 finalIrradiance = reflectionOut.environmentIrradiance;"),
   },
   clearcoatParams: uniformRead("vClearCoatParams"),
   sheenColor: uniformRead("vSheenColor"),
@@ -158,6 +183,10 @@ export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: {
         break;
       case "value":
         entries[def[language].match] = `${def[language].head}${before ?? ""}${def[language].tail}`;
+        break;
+      case "perLight":
+        if (before?.includes("$")) throw new Error(`PBR point "${name}" takes no "$" in its code`); // Babylon reads "$n" as a capture
+        entries[def[language].match] = join(before?.replace(/\{X\}/g, `$${def[language].index}`), def[language].restate);
         break;
     }
   }

@@ -35,6 +35,21 @@ describe("sky format", () => {
     expect(problems.length).toBeGreaterThanOrEqual(4);
   });
 
+  it("reads volumetric cloud layers (ADR 0689): flat by default, the shell kept at least 100 m thick, bad types reported", () => {
+    expect(defaultSky().clouds[0]).toMatchObject({ type: "flat", bottom: 1500, top: 4000 });
+    const { settings, problems } = parseSky({ format: SKY_FORMAT, clouds: [{ type: "volumetric", bottom: 2000, top: 6000, cloudType: 2 }, { type: "puffy", bottom: 3000, top: 3010 }] }, "c.sky.json");
+    expect(settings.clouds[0]).toMatchObject({ type: "volumetric", bottom: 2000, top: 6000, cloudType: 1 });
+    expect(settings.clouds[1]).toMatchObject({ type: "flat", bottom: 3000, top: 3100 });
+    const text = problems.map((p) => p.message).join("\n");
+    expect(text).toMatch(/clouds\[1\]\.type isn't one of flat, volumetric/);
+    expect(text).toMatch(/clouds\[1\]\.top is less than 100 m above its bottom/);
+    expect(problems).toHaveLength(2);
+    // A sky written before volumetric layers reads them as flat, without problems.
+    const old = parseSky({ format: SKY_FORMAT, clouds: [{ coverage: 0.5, altitude: 3 }] });
+    expect(old.problems).toEqual([]);
+    expect(old.settings.clouds[0]).toMatchObject({ type: "flat", coverage: 0.5, altitude: 3 });
+  });
+
   it("reads a non-object as the default sky with an error", () => {
     const r = parseSky(42, "b.sky.json");
     expect(r.settings).toEqual(defaultSky());
@@ -113,6 +128,19 @@ describe("sky maths", () => {
     expect(night.intensity).toBeLessThanOrEqual(sky.lighting.moonIntensity);
     sky.moon.enabled = false;
     expect(skyLight(sky, 0).intensity).toBe(0);
+  });
+
+  it("dims the sun by marched volumetric clouds' shadow instead of their coverage (ADR 0689)", () => {
+    const sky = defaultSky();
+    sky.clouds = [{ ...sky.clouds[0]!, type: "volumetric", coverage: 1, density: 1 }];
+    const byCover = skyLight(sky, 12).intensity;
+    const clear = skyLight({ ...sky, clouds: [] }, 12).intensity;
+    near(byCover, clear * 0.25);
+    near(skyLight(sky, 12, 1).intensity, clear);
+    near(skyLight(sky, 12, 0.4).intensity, clear * 0.4);
+    // Flat layers still dim by their coverage.
+    sky.clouds.push({ ...sky.clouds[0]!, type: "flat", coverage: 1, density: 1 });
+    near(skyLight(sky, 12, 1).intensity, clear * 0.25);
   });
 
   it("turns the stars about the pole", () => {
@@ -302,6 +330,44 @@ describe("sky uniforms and cubemaps", async () => {
     for (const q of Object.values(SKY_QUALITY)) expect(q.viewSteps).toBeLessThanOrEqual(12); // the shaders' loop bounds
   });
 
+  it("marks volumetric layers for the march only on a tier that marches, and packs the march's view (ADR 0689)", () => {
+    const s = defaultSky();
+    s.clouds = [{ ...s.clouds[0]!, type: "volumetric" }, { ...s.clouds[0]! }];
+    const rows = Array.from({ length: 16 }, (_, i) => i);
+    const off = packSkyUniforms(frame({ settings: s, cloudQuality: "off", clouds: { rows } }));
+    expect(at(off, "cloudADrift")[3]).toBe(0); // drawn flat
+    expect(at(off, "cloudVol")[0]).toBe(0);
+    const on = packSkyUniforms(frame({ settings: s, cloudQuality: "medium", clouds: { rows } }));
+    expect(at(on, "cloudADrift")[3]).toBe(1);
+    expect(at(on, "cloudBDrift")[3]).toBe(0); // the flat layer
+    expect(at(on, "cloudVol")[0]).toBe(1);
+    expect(at(on, "cloudVP2")).toEqual([8, 9, 10, 11]);
+    // Not marched yet: the volumetric layer still draws flat where the march doesn't reach, so it stays marked.
+    expect(at(packSkyUniforms(frame({ settings: s, cloudQuality: "medium", clouds: null })), "cloudVol")[0]).toBe(0);
+  });
+
+  it("declares the clouds' composite in the drawn sky and their inline march in the bake only (ADR 0689)", async () => {
+    const { ShaderStore } = await import("@babylonjs/core/Engines/shaderStore.js");
+    const { SKY_BAKE_SAMPLERS, SKY_BAKE_UNIFORMS, SKY_BAKE_DEFINE } = await import("../render/babylon/sky/skyShader");
+    const glsl = ShaderStore.ShadersStore.mycoSkyFragmentShader!;
+    const wgsl = ShaderStore.ShadersStoreWGSL.mycoSkyFragmentShader!;
+    const bakeGlsl = ShaderStore.ShadersStore.mycoSkyBakeFragmentShader!;
+    const bakeWgsl = ShaderStore.ShadersStoreWGSL.mycoSkyBakeFragmentShader!;
+    expect(glsl).toContain("uniform sampler2D cloudTex;");
+    expect(wgsl).toContain("var cloudTex: texture_2d<f32>;");
+    for (const u of SKY_BAKE_UNIFORMS) {
+      expect(bakeGlsl).toContain(`uniform vec4 ${u};`);
+      expect(bakeWgsl).toContain(`uniform ${u}: vec4f;`);
+    }
+    for (const t of SKY_BAKE_SAMPLERS) expect(bakeGlsl).toContain(`uniform sampler2D ${t};`);
+    // The march's declarations and functions sit behind the bake's define, so the drawn sky binds none of them.
+    const from = glsl.indexOf(`#ifdef ${SKY_BAKE_DEFINE}`);
+    const guarded = glsl.slice(from, glsl.indexOf("#endif", from));
+    expect(guarded).toContain("uniform sampler2D cloudBase;");
+    expect(guarded).toContain("vec4 cloudMarch(");
+    expect(glsl.replace(guarded, "")).not.toContain("cloudBase");
+  });
+
   it("turns the sky with the Environment's rotation", () => {
     const a = at(packSkyUniforms(frame()), "sunDir");
     const b = at(packSkyUniforms(frame({ rotation: 90 })), "sunDir");
@@ -371,5 +437,33 @@ describe("a Light flagged sun places the sky's sun (ADR 0539)", () => {
     w = setUp({}, {}, 40);
     const { elevation, azimuth } = anglesFromDirection(w.assetSun);
     close(w.sky.sunDirection.toArray(), directionFromAngles(elevation, azimuth + 40));
+  });
+});
+
+describe("a sky in physical units (ADR 0686)", async () => {
+  const { packSkyUniforms } = await import("../render/babylon/sky/skyUniforms");
+  const { SKY_UNIFORMS } = await import("../render/babylon/sky/skyShader");
+  const { SKY_PHYSICAL_SCALE } = await import("../sky/skyFormat");
+  const at = (u: Float32Array, name: string) => Array.from(u.slice(SKY_UNIFORMS.indexOf(name as never) * 4, SKY_UNIFORMS.indexOf(name as never) * 4 + 4));
+  const frame = (settings = defaultSky()) => ({ settings, time: 12, seconds: 0, rotation: 0, intensity: 1, fog: { color: [0.5, 0.5, 0.5], amount: 0 }, baking: false, moonTexture: false, milkyWayTexture: false });
+  const physical = () => ({ ...defaultSky(), physicalUnits: true });
+
+  it("is off by default and saved only when on, so existing skies save as before", () => {
+    expect(defaultSky().physicalUnits).toBe(false);
+    expect(formatSky(defaultSky())).not.toContain("physicalUnits");
+    const text = formatSky(physical());
+    expect(JSON.parse(text).physicalUnits).toBe(true);
+    expect(parseSky(JSON.parse(text)).settings.physicalUnits).toBe(true);
+    expect(parseSky({ format: SKY_FORMAT, physicalUnits: "yes" }).problems[0]?.message).toContain("physicalUnits");
+  });
+
+  it("draws its radiance (and its horizon's fog) in nits, and drives the sun in lux: the default noon sun is 100,000 lux", () => {
+    const plain = packSkyUniforms(frame());
+    const nits = packSkyUniforms(frame(physical()));
+    near(at(nits, "skyOut")[0] / at(plain, "skyOut")[0], SKY_PHYSICAL_SCALE, SKY_PHYSICAL_SCALE * 1e-5); // float32 uniforms
+    near(at(nits, "fogCol")[0] / at(plain, "fogCol")[0], SKY_PHYSICAL_SCALE, SKY_PHYSICAL_SCALE * 1e-5);
+    expect(at(nits, "fogCol")[3]).toBe(at(plain, "fogCol")[3]);
+    expect(defaultSky().lighting.sunIntensity * SKY_PHYSICAL_SCALE).toBeCloseTo(100000);
+    near(skyLight(physical(), 12).intensity / skyLight(defaultSky(), 12).intensity, SKY_PHYSICAL_SCALE, 1e-6 * SKY_PHYSICAL_SCALE);
   });
 });

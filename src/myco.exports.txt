@@ -129,6 +129,7 @@ CharacterController: value
 CharacterHit: type
 CharacterSettings: type
 CircleCollider2D: value
+CloudLayerType: type
 Collider2D: value
 Collider: value
 ColliderDesc: type
@@ -193,6 +194,7 @@ Engine: value
 EngineOptions: type
 Environment: value
 EventOptions: type
+ExposureMode: type
 FLIP_DIAGONAL: value
 FLIP_X: value
 FLIP_Y: value
@@ -267,7 +269,12 @@ Light2DOverlap: type
 Light2DType: type
 Light: value
 LightBlendStyle: type
+LightProbeBakeProgress: type
+LightProbeRefresh: type
+LightProbeVolume: value
+LightShadowQuality: type
 LightType: type
+LightUnit: type
 Lighting2DSettings: type
 LineOptions: type
 LineRenderer: value
@@ -526,6 +533,8 @@ SystemRef: type
 SystemSelection: type
 SystemState: type
 TOUCH_SLOTS: value
+Terrain: value
+TerrainCollider: value
 TerrainDef: type
 TextureCompression: type
 TextureFilter: type

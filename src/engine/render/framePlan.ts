@@ -102,7 +102,7 @@ export function planFrame(input: FrameInput): PlannedView[] {
   let scenePost: PostSettings | null = null;
   if (input.sceneView) {
     const first = input.cameras.find((c) => c.post !== null);
-    if (first) scenePost = { ...first.post!, enabled: true, depthOfField: false };
+    if (first) scenePost = { ...first.post!, enabled: true, depthOfField: false, motionBlur: false }; // ADR 0685: navigating doesn't smear
   }
   const views: PlannedView[] = [];
   canvas.forEach((cam, i) => {
@@ -113,7 +113,7 @@ export function planFrame(input: FrameInput): PlannedView[] {
       output: { kind: "canvas", rect: cam.rect },
       clear: i === 0 || cam.background !== null ? background : null,
       backdrop: input.sceneView && i === 0 && cam.background === null && cam.post === null ? background : null,
-      post: resolvePostEffects(settings, tier),
+      post: resolvePostEffects(settings, tier, cam.camera.projection === "orthographic"),
       ui: input.overlay ? (i === 0 ? "screen" : null) : i === canvas.length - 1 ? "screen" : null,
       overlay: input.overlay && i === 0,
       editorContent: input.sceneView,
@@ -125,7 +125,7 @@ export function planFrame(input: FrameInput): PlannedView[] {
       output: { kind: "texture", texture: cam.target },
       clear: backgroundOf(cam),
       backdrop: null,
-      post: resolvePostEffects(cam.post, tier),
+      post: resolvePostEffects(cam.post, tier, cam.camera.projection === "orthographic"),
       ui: null,
       overlay: false,
       editorContent: false,
@@ -140,7 +140,7 @@ export function planFrame(input: FrameInput): PlannedView[] {
         output: { kind: "preview", rect: p.rect, aspect: p.aspect },
         clear: backgroundOf(cam),
         backdrop: null,
-        post: resolvePostEffects(cam.post, tier),
+        post: resolvePostEffects(cam.post, tier, cam.camera.projection === "orthographic"),
         ui: p.ui ? "preview" : null,
         overlay: false,
         editorContent: false,

@@ -17,6 +17,9 @@ export const SKY_FORMAT = "myco.sky@1";
 /** The most cloud layers a sky draws. */
 export const MAX_CLOUD_LAYERS = 2;
 
+/** The thinnest a volumetric cloud shell may be, in metres (`top` - `bottom`). */
+export const MIN_CLOUD_THICKNESS = 100;
+
 export type SkyMode = "atmosphere" | "gradient";
 export type SunPlacement = "timeOfDay" | "manual";
 
@@ -82,20 +85,35 @@ export interface SkyMoon {
   texture: string;
 }
 
+/** How a cloud layer draws (ADR 0689): flat noise on the sky dome, or a ray-marched shell with thickness. */
+export type CloudLayerType = "flat" | "volumetric";
+export const CLOUD_LAYER_TYPES: readonly CloudLayerType[] = ["flat", "volumetric"];
+
 export interface SkyCloudLayer {
   enabled: boolean;
+  /**
+   * `flat` (noise on the sky dome at `altitude`) or `volumetric` (a shell between `bottom` and `top`, ray-marched,
+   * ADR 0689). A volumetric layer draws flat when the quality tier's `volumetricClouds` is `off`.
+   */
+  type: CloudLayerType;
   /** How much of the sky is covered, 0–1. */
   coverage: number;
   /** How thick and opaque the clouds are, 0–1. */
   density: number;
   /** Size of the cloud shapes (larger = bigger clouds). */
   scale: number;
-  /** Drift speed (cloud widths per minute, roughly). */
+  /** Drift speed (flat: cloud widths per minute, roughly; volumetric: tens of metres per second). */
   speed: number;
   /** Degrees clockwise from north the wind blows towards. */
   direction: number;
-  /** Height of the layer in km: lower layers curve down to the horizon faster. */
+  /** Height of the layer in km: lower layers curve down to the horizon faster. Flat layers only. */
   altitude: number;
+  /** Volumetric layers: the shell's base, metres above the ground. */
+  bottom: number;
+  /** Volumetric layers: the shell's top, metres above the ground (at least `MIN_CLOUD_THICKNESS` above `bottom`). */
+  top: number;
+  /** Volumetric layers: the cloud shape over the shell's height, 0 (stratus, flat sheets) to 1 (cumulus, towers). */
+  cloudType: number;
   color: string;
 }
 
@@ -149,11 +167,25 @@ export interface SkySettings {
   horizon: SkyHorizon;
   /** Exposure in stops (0 = unchanged, +1 = twice as bright). */
   exposure: number;
+  /**
+   * ADR 0686: physical units. On, the sky's radiance (sun disc, moon, sky, clouds) is in nits and the light it drives in
+   * lux, `SKY_PHYSICAL_SCALE` times the unitless values (the default noon sun, `sunIntensity` 3, is a 100,000 lux sun),
+   * to pair with Lights in physical units and a physical or automatic exposure. Off (the default): unitless.
+   */
+  physicalUnits: boolean;
   lighting: SkyLighting;
 }
 
+/** ADR 0686: how much a sky with `physicalUnits` scales its radiance and driven light: `sunIntensity` 3 reads as 100,000 lux. */
+export const SKY_PHYSICAL_SCALE = 100000 / 3;
+
+/** The factor a sky's radiance and driven light are drawn at (ADR 0686): `SKY_PHYSICAL_SCALE` with physical units, else 1. */
+export function skyUnitScale(s: Pick<SkySettings, "physicalUnits">): number {
+  return s.physicalUnits ? SKY_PHYSICAL_SCALE : 1;
+}
+
 export function defaultCloudLayer(): SkyCloudLayer {
-  return { enabled: true, coverage: 0.4, density: 0.6, scale: 1, speed: 1, direction: 60, altitude: 2, color: "#ffffff" };
+  return { enabled: true, type: "flat", coverage: 0.4, density: 0.6, scale: 1, speed: 1, direction: 60, altitude: 2, bottom: 1500, top: 4000, cloudType: 0.75, color: "#ffffff" };
 }
 
 /** A clear midsummer morning at mid latitudes. */
@@ -169,6 +201,7 @@ export function defaultSky(): SkySettings {
     stars: { enabled: true, density: 0.5, brightness: 1, twinkle: 0.5, milkyWay: "", milkyWayIntensity: 0.5 },
     horizon: { fogBlend: 0, height: 10, color: "#c8d2dc" },
     exposure: 0,
+    physicalUnits: false,
     lighting: { driveSunLight: true, sunIntensity: 3, moonIntensity: 0.15, bake: true, bakeSize: 128, rebakeHours: 0.25, rebakeInterval: 0.5 },
   };
 }
@@ -222,6 +255,10 @@ export function parseSky(input: unknown, path = "sky"): { settings: SkySettings;
     if (typeof raw.exposure === "number" && Number.isFinite(raw.exposure)) settings.exposure = clamp(raw.exposure, -16, 16);
     else warn("exposure", "isn't a number");
   }
+  if (raw.physicalUnits !== undefined) {
+    if (typeof raw.physicalUnits === "boolean") settings.physicalUnits = raw.physicalUnits;
+    else warn("physicalUnits", "isn't true or false");
+  }
   if (raw.clouds !== undefined) {
     if (!Array.isArray(raw.clouds)) warn("clouds", "isn't a list");
     else {
@@ -229,7 +266,13 @@ export function parseSky(input: unknown, path = "sky"): { settings: SkySettings;
       settings.clouds = raw.clouds.slice(0, MAX_CLOUD_LAYERS).map((c, i) => {
         const layer = defaultCloudLayer();
         if (!isObj(c)) warn(`clouds[${i}]`, "isn't an object");
-        else readInto(`clouds[${i}].`, c, layer, { coverage: [0, 1], density: [0, 1], scale: [0.05, 20], speed: [-100, 100], direction: [-360, 360], altitude: [0.1, 20] }, {}, warn);
+        else {
+          readInto(`clouds[${i}].`, c, layer, { coverage: [0, 1], density: [0, 1], scale: [0.05, 20], speed: [-100, 100], direction: [-360, 360], altitude: [0.1, 20], bottom: [0, 20000], top: [100, 30000], cloudType: [0, 1] }, { type: CLOUD_LAYER_TYPES }, warn);
+          if (layer.top < layer.bottom + MIN_CLOUD_THICKNESS) {
+            problems.push({ severity: "warning", message: `${path}: clouds[${i}].top is less than ${MIN_CLOUD_THICKNESS} m above its bottom; using bottom + ${MIN_CLOUD_THICKNESS}.` });
+            layer.top = layer.bottom + MIN_CLOUD_THICKNESS;
+          }
+        }
         return layer;
       });
     }
@@ -275,9 +318,10 @@ function bakeSizeOf(size: number): number {
   return 2 ** p;
 }
 
-/** The file text for a sky asset: stable key order, two-space indent, trailing newline. */
+/** The file text for a sky asset: stable key order, two-space indent, trailing newline. `physicalUnits` is written only when on (ADR 0686), so existing skies save as before. */
 export function formatSky(settings: SkySettings): string {
-  return formatJson({ format: SKY_FORMAT, ...settings });
+  const { physicalUnits, ...rest } = settings;
+  return formatJson(physicalUnits ? { format: SKY_FORMAT, ...rest, physicalUnits } : { format: SKY_FORMAT, ...rest });
 }
 
 /** A deep copy of a sky's settings. */

@@ -39,6 +39,7 @@ const FILES = [
   "fx/smoke.particles.json",
   "nav/wedge.formation.json",
   "grade/warm.cube",
+  "lamps/down.ies",
   "env/studio.hdr",
   "env/probe.env",
   "env/day.sky.json",
@@ -68,6 +69,7 @@ describe("assetsForKinds", () => {
     expect(offered("particles")).toEqual(["fx/smoke.particles.json"]);
     expect(offered("formation")).toEqual(["nav/wedge.formation.json"]);
     expect(offered("lut")).toEqual(["grade/warm.cube"]);
+    expect(offered("ies")).toEqual(["lamps/down.ies"]); // ADR 0688
     expect(offered("environment")).toEqual(["images/bird.png", "images/sky.jpg", "env/studio.hdr", "env/probe.env", "env/day.sky.json", "env/box.cubemap.json"]);
     expect(offered("envmap")).toEqual(["env/probe.env"]);
     expect(offered("tileset")).toEqual(["tiles/grass.tileset.json"]);

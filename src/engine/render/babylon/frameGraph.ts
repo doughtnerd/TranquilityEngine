@@ -5,8 +5,12 @@
  *   for the one the lighting chose (ADR 0053).
  * - Each camera renders into its own HDR texture the size of its viewport rectangle (ADR 0056), so
  *   its projection has the rectangle's aspect ratio.
- * - Its effects follow (ADR 0051, filtered by the quality tier): ambient occlusion and depth of
- *   field (fed by a geometry pass of view depth and normals), bloom, chromatic aberration.
+ * - Its effects follow (ADR 0051, filtered by the quality tier): screen-space GI and reflections (ADR 0687), temporal
+ *   anti-aliasing (ADR 0685), ambient occlusion,
+ *   depth of field, motion blur (fed by a geometry pass of view depth, normals and motion vectors), bloom, chromatic
+ *   aberration.
+ * - ADR 0686: automatic exposure meters the image after TAA (`autoExposure.ts`) and leaves the adapted EV in a 1×1
+ *   texture the finish pass samples, on every tier.
  * - ADR 0663: opaque meshes kept out of the geometry pass so they can read the depth behind themselves (water's
  *   contact foam) are written back into it right after it: the pass's view depth is first copied (the depth behind
  *   them, `sceneDepthBehind`), then they are drawn alone into its view depth and normals, depth-tested against its
@@ -47,8 +51,10 @@ import { FrameGraphChromaticAberrationTask } from "@babylonjs/core/FrameGraph/Ta
 import { FrameGraphCustomPostProcessTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/customPostProcessTask.js";
 import { FrameGraphDepthOfFieldTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/depthOfFieldTask.js";
 import { FrameGraphFXAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/fxaaTask.js";
+import { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
 import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
+import { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask.js";
 import { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/csmShadowGeneratorTask.js";
 import { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
 import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
@@ -72,6 +78,9 @@ import { onceWarner } from "../../core/onceWarnings";
 import { refillIfChanged } from "../changeDetection";
 import { AO_SETTINGS, type PostEffects, type ToneMappingName } from "../postEffects";
 import { planCameraPasses, type CameraPassPlan } from "../passPlan";
+import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
+import { FrameGraphMycoTAATask } from "./temporalAA";
+import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
 import { reclusterForNextCamera } from "./lighting";
 import "./cascadesGuard";
@@ -83,6 +92,11 @@ import type { ScreenLayersHook } from "./screenLayers";
 import { addLowResTasks, keepHalfResOut, wantsLowResPass, type LowResTasks } from "./lowResTransparency";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { BabylonVolumetricView, volumetricLayout, type VolumetricSun } from "./volumetricFog";
+import { addContactShadowPass, type ContactShadowPass } from "./contactShadowPass";
+import type { ContactShadowLights } from "../lights/contactShadowMarch";
+import { BabylonAutoExposure, FrameGraphExposedPostProcessTask } from "./autoExposure";
+import { SSR_SETTINGS, ssrStepPixels } from "../ssr";
+import { FrameGraphSSGITask } from "./ssgiPasses";
 
 /** One camera's part of the frame. */
 export interface CameraView {
@@ -118,6 +132,11 @@ export interface CameraView {
   objects?: readonly AbstractMesh[];
   /** Editor (ADR 0674): the finish pass shows the transparent overdraw count instead of grading and tone mapping. */
   overdraw?: boolean;
+  /**
+   * Editor (ADR 0685): the scene view's own camera, moved by the user's hand. Its temporal anti-aliasing history resets
+   * on any change of view (each navigation step), not only on a cut, so the view never smears while it moves.
+   */
+  resetHistoryOnMove?: boolean;
 }
 
 /**
@@ -231,6 +250,14 @@ export interface ShadowRequest {
   mapSize: number;
   numCascades: number;
   shadowMaxZ: number;
+  /** ADR 0688: the filter (`pcss` only where the tier has soft shadows, `render/lights/lightRules.ts`) and PCF's kernel. */
+  filter: "pcf" | "pcss";
+  kernel: "low" | "medium" | "high";
+  /** The light's depth and normal bias. */
+  bias: number;
+  normalBias: number;
+  /** PCSS: the light's size as a share of the shadow map (`pcssLightSizeUV`); 0 with PCF. */
+  lightSizeUV: number;
 }
 
 /** A camera's 2D light textures (ADR 0399): handles per layer batch and style slot, and their wrapped textures once built. */
@@ -347,7 +374,22 @@ class FrameGraphDepthWriteBackTask extends FrameGraphGeometryRendererTask {
   /** The geometry pass's textures, in the order of its descriptions (so each material output lands in its own). */
   protected override _getTargetHandles(): FrameGraphTextureHandle[] {
     const g = this.geometry;
-    return this.textureDescriptions.map((d) => (d.type === Constants.PREPASS_NORMAL_TEXTURE_TYPE ? g.geometryViewNormalTexture : g.geometryViewDepthTexture));
+    return this.textureDescriptions.map((d) => {
+      switch (d.type) {
+        case Constants.PREPASS_NORMAL_TEXTURE_TYPE:
+          return g.geometryViewNormalTexture;
+        case Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE: // ADR 0685: written-back meshes write their motion too
+          return g.geometryLinearVelocityTexture;
+        case Constants.PREPASS_VELOCITY_TEXTURE_TYPE:
+          return g.geometryVelocityTexture;
+        case Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE: // ADR 0687
+          return g.geometryReflectivityTexture;
+        case Constants.PREPASS_ALBEDO_TEXTURE_TYPE:
+          return g.geometryAlbedoTexture;
+        default:
+          return g.geometryViewDepthTexture;
+      }
+    });
   }
 
   /** Depth states only: what the geometry pass drew stays (Babylon's geometry pass clears its textures here). */
@@ -378,8 +420,18 @@ interface ViewTasks {
   geometry: FrameGraphGeometryRendererTask | null;
   /** ADR 0663: the copy of the geometry pass's view depth made before meshes are written back into it, or null without. */
   behind: FrameGraphCopyToTextureTask | null;
+  /** Screen-space GI and reflections (ADR 0687), or null without them. */
+  ssgi: FrameGraphSSGITask | null;
+  ssr: FrameGraphSSRRenderingPipelineTask | null;
+  /** Temporal anti-aliasing (ADR 0685), or null without it. */
+  taa: FrameGraphMycoTAATask | null;
+  /** Automatic exposure's passes (ADR 0686), or null without them. */
+  exposure: BabylonAutoExposure | null;
+  /** Whether this frame's camera pose is a cut from the last, which resets the TAA and SSGI histories (ADR 0685, 0687). */
+  cut: CameraCutDetector;
   ao: FrameGraphSSAO2RenderingPipelineTask | null;
   dof: FrameGraphDepthOfFieldTask | null;
+  motionBlur: FrameGraphMotionBlurTask | null;
   bloom: FrameGraphBloomTask | null;
   ca: FrameGraphChromaticAberrationTask | null;
   finish: FrameGraphCustomPostProcessTask;
@@ -397,6 +449,16 @@ interface ViewTasks {
   lowres: LowResTasks | null;
   /** The camera's volumetric fog (ADR 0675), or null without the pass. */
   volumetric: BabylonVolumetricView | null;
+  /** ADR 0688: the camera's contact-shadow pass and its mask once wrapped, or null without the pass. */
+  contact: { pass: ContactShadowPass; mask: SceneMask | null } | null;
+}
+
+/** @internal ADR 0688: a camera's contact-shadow mask this frame (RGBA8, the camera's drawing size; 1 lit … 0 shadowed per channel). */
+export interface SceneMask {
+  /** For `Effect.setTexture`. */
+  texture: ThinTexture;
+  width: number;
+  height: number;
 }
 
 /** A camera's clear task, and the geometry pass's depth buffer (cleared) when it has one. */
@@ -503,6 +565,14 @@ export function lowResDepth(scene: Scene, camera: TargetCamera): BaseTexture | n
   return frames.get(scene)?.lowResDepth(camera) ?? null;
 }
 
+/**
+ * @internal ADR 0688: `camera`'s contact-shadow mask this frame, or null when it has no contact-shadow pass (or the
+ * graph is rebuilding). Fetch it at each draw, as `sceneDepth`; don't keep it across frames.
+ */
+export function contactShadowMask(scene: Scene, camera: TargetCamera): SceneMask | null {
+  return frames.get(scene)?.contactShadowMask(camera) ?? null;
+}
+
 /** @internal Whether `scene` is drawn by a frame graph (a World's renderer), so `sceneDepth` can serve it; previews and tools draw their own scenes. */
 export function hasSceneFrame(scene: Scene): boolean {
   return frames.has(scene);
@@ -556,6 +626,8 @@ export class BabylonFrame {
   /** ADR 0641: each distinct build error is logged once per frame graph, not on every retry. */
   private readonly logError = onceWarner({ log: (m) => console.error(m) });
   private views: ViewTasks[] = [];
+  /** Automatic exposure's buffers and textures outside the graph (ADR 0686), freed with the graph they were made for. */
+  private exposures: BabylonAutoExposure[] = [];
   /** The views of the frame being drawn (`beforeView` hands each its own). */
   private current: CameraView[] = [];
   private readonly expander = (): CascadeExpander | null => this.cascades;
@@ -594,6 +666,11 @@ export class BabylonFrame {
    * colour, and Babylon light (whose shadow task the froxel grid reads). Null: the fog has no sun.
    */
   volumetricSun: VolumetricSun | null = null;
+  /**
+   * ADR 0688: the lighting rig's contact-shadow lights, set by the renderer each frame before `render` (null: none). Their
+   * count is in each camera's pass plan; the lights themselves are read when the pass runs.
+   */
+  contactShadows: ContactShadowLights | null = null;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
 
@@ -651,6 +728,22 @@ export class BabylonFrame {
     return t.depthBehind;
   }
 
+  /** @internal ADR 0688: a camera's contact-shadow mask this frame (see `contactShadowMask`), or null. */
+  contactShadowMask(camera: TargetCamera): SceneMask | null {
+    if (!this.graph || this.building) return null;
+    const views = this.views;
+    let t: ViewTasks | undefined;
+    for (let k = 0; k < views.length; k++) if (views[k].render.camera === camera) t = views[k];
+    const c = t?.contact;
+    if (!c) return null;
+    if (!c.mask) {
+      const internal = this.graph.textureManager.getTextureFromHandle(c.pass.mask);
+      if (!internal) return null;
+      c.mask = { texture: new ThinTexture(internal), width: internal.width, height: internal.height };
+    }
+    return c.mask;
+  }
+
   /** @internal ADR 0673: a camera's half-size scene depth this frame (see `lowResDepth`), or null. */
   lowResDepth(camera: TargetCamera): BaseTexture | null {
     if (!this.graph || this.building) return null;
@@ -697,7 +790,7 @@ export class BabylonFrame {
     const lowRes = wantsLowResPass(this.scene); // ADR 0673
     const volumetric = volumetricLayout(this.scene, shadows, this.volumetricSun);
     // The overdraw view (ADR 0674) shows layer counts: fogging them would tint the count, so it draws without the grid.
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric));
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric, this.contactShadows?.count ?? 0));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
@@ -726,6 +819,7 @@ export class BabylonFrame {
     this.graph?.dispose();
     this.graph = null;
     this.views = [];
+    this.disposeExposures();
     this.shadowTasks = [];
     this.overlayTask = null;
     if (!views.length) return;
@@ -739,6 +833,7 @@ export class BabylonFrame {
         // a half-made graph may not dispose cleanly; the retry makes a new one
       }
       this.views = [];
+      this.disposeExposures();
       this.shadowTasks = [];
       this.overlayTask = null;
       this.buildFailed(err);
@@ -819,10 +914,7 @@ export class BabylonFrame {
     task.camera = camera;
     task.objectList = this.casterList;
     task.mapSize = s.mapSize;
-    task.filter = ShadowGenerator.FILTER_PCF;
-    task.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-    task.bias = 0.0005;
-    task.normalBias = 0.02;
+    this.shadowFilter(task, s);
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
       task.numCascades = s.numCascades;
       task.stabilizeCascades = true;
@@ -832,6 +924,22 @@ export class BabylonFrame {
     }
     graph.addTask(task);
     return task;
+  }
+
+  /**
+   * A light's shadow filter and bias (ADR 0688), at build and each frame: the task hands each value to its generator
+   * as it changes (a filter change recompiles the lit materials, not the graph), and nothing when it doesn't.
+   */
+  private shadowFilter(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): void {
+    const pcss = s.filter === "pcss";
+    task.filter = pcss ? ShadowGenerator.FILTER_PCSS : ShadowGenerator.FILTER_PCF;
+    task.filteringQuality = pcss || s.kernel === "medium" ? ShadowGenerator.QUALITY_MEDIUM : s.kernel === "high" ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_LOW;
+    task.bias = s.bias;
+    task.normalBias = s.normalBias;
+    const generator = task.shadowGenerator;
+    if (pcss && generator && generator.contactHardeningLightSizeUVRatio !== s.lightSizeUV) generator.contactHardeningLightSizeUVRatio = s.lightSizeUV;
+    // Each cascade's normal bias grows with its texel (a far cascade's lit ground shadowed itself in bands).
+    if (task instanceof FrameGraphCascadedShadowGeneratorTask && task.shadowGenerator) biasCascadesByTexel(task.shadowGenerator as unknown as CascadedGenerator, s.normalBias, pcss ? "medium" : s.kernel, s.mapSize);
   }
 
   /**
@@ -908,6 +1016,17 @@ export class BabylonFrame {
         { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_R },
       ];
       if (plan.geometry.normals) geometry.textureDescriptions.push({ type: Constants.PREPASS_NORMAL_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
+      // ADR 0685: motion vectors. TAA reprojects through the linear ones (the engine's resolve, `temporalAA.ts`); Babylon's motion
+      // blur decodes the other encoding (cube-rooted, biased, alpha as coverage), so it gets its own target.
+      if (plan.geometry.velocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RG });
+      // The geometry pass reads instances' previous world matrices (instanced and thin-instance batches: LOD levels, auto
+      // batching), which Babylon keeps only while the scene asks for them: without, their buffers were unbound, the
+      // motion vectors garbage and the TAA history of every batched mesh flickered. Never switched back off (cheap).
+      if (plan.geometry.velocity || plan.geometry.blurVelocity) this.scene.needsPreviousWorldMatrices = true;
+      if (plan.geometry.blurVelocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
+      // ADR 0687: specular colour and smoothness for screen-space reflections, albedo for screen-space GI (8 bits each).
+      if (plan.geometry.reflectivity) geometry.textureDescriptions.push({ type: Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_UNSIGNED_BYTE, textureFormat: Constants.TEXTUREFORMAT_RGBA });
+      if (plan.geometry.albedo) geometry.textureDescriptions.push({ type: Constants.PREPASS_ALBEDO_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_UNSIGNED_BYTE, textureFormat: Constants.TEXTUREFORMAT_RGBA });
       // ADR 0663: meshes kept out of the scene depth are skipped as Babylon skips materials that don't write depth
       // (ready while pre-warming, so they don't hold the pass back).
       const renderer = geometry.objectRenderer;
@@ -947,6 +1066,14 @@ export class BabylonFrame {
       graph.addTask(new FrameGraphLights2DTask(`lights2d${i}`, graph, this.lights2D, v.camera, lights2D, lightSize));
     }
 
+    // ADR 0688: the contact-shadow mask, marched through the finished scene depth (after any write-back) before the render
+    // pass, whose lit materials read it behind the graph's back (so the render pass names it as a read).
+    let contact: ViewTasks["contact"] = null;
+    if (plan.contactShadows > 0 && geometry) {
+      const pass = addContactShadowPass(graph, this.scene, { index: i, camera: v.camera, size, depth: geometry.geometryViewDepthTexture, lights: () => this.contactShadows });
+      contact = { pass, mask: null };
+    }
+
     // Volumetric fog (ADR 0675): the froxel grid lit and integrated before the render pass, whose transparent materials
     // read it (behind the graph's back, so the render pass names it as a read).
     let volumetric: BabylonVolumetricView | null = null;
@@ -966,6 +1093,7 @@ export class BabylonFrame {
     if (geometry) render.reads.push(geometry.geometryViewDepthTexture);
     if (behind) render.reads.push(behind.outputTexture);
     if (volumetric) render.reads.push(volumetric.integrated);
+    if (contact) render.reads.push(contact.pass.mask);
     render.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(this.scene), undefined, true);
     render.objectRenderer.onBeforeRenderObservable.add(() => {
       this.beforeView?.(v.camera, this.current[i]);
@@ -1020,6 +1148,59 @@ export class BabylonFrame {
       source = lowres.output;
     }
 
+    // ADR 0687: screen-space GI, then reflections (which then show the bounced light), on the whole drawn image before TAA,
+    // which resolves their noise. Their strengths, distances and steps are set in `update`.
+    let ssgi: FrameGraphSSGITask | null = null;
+    if (plan.ssgi && geometry) {
+      ssgi = new FrameGraphSSGITask(`ssgi${i}`, graph, plan.ssgi.ratio, plan.ssgi.rays);
+      ssgi.sourceTexture = source;
+      ssgi.depthTexture = geometry.geometryViewDepthTexture;
+      ssgi.normalTexture = geometry.geometryViewNormalTexture;
+      ssgi.albedoTexture = geometry.geometryAlbedoTexture;
+      ssgi.velocityTexture = geometry.geometryLinearVelocityTexture;
+      ssgi.camera = v.camera;
+      graph.addTask(ssgi);
+      source = ssgi.outputTexture;
+    }
+    let ssr: FrameGraphSSRRenderingPipelineTask | null = null;
+    if (plan.ssrRatio !== null && geometry) {
+      ssr = new FrameGraphSSRRenderingPipelineTask(`ssr${i}`, graph, Constants.TEXTURETYPE_HALF_FLOAT);
+      const r = ssr.ssr;
+      r.ssrDownsample = plan.ssrRatio < 1 ? Math.round(1 / plan.ssrRatio) - 1 : 0; // Babylon's: 0 full size, 1 half
+      r.inputTextureColorIsInGammaSpace = false; // linear HDR in and out; the finish pass tone maps
+      r.generateOutputInGammaSpace = false;
+      r.enableSmoothReflections = true; // refine hits between steps (the stride is over a pixel)
+      r.useFresnel = true;
+      r.reflectivityThreshold = 0.02; // below dielectrics' 0.04, so glossy floors reflect too
+      ssr.sourceTexture = source;
+      ssr.depthTexture = geometry.geometryViewDepthTexture; // linear view depth, as Babylon's SSR reads by default
+      ssr.normalTexture = geometry.geometryViewNormalTexture; // view-space, signed
+      ssr.reflectivityTexture = geometry.geometryReflectivityTexture;
+      ssr.camera = v.camera;
+      graph.addTask(ssr);
+      source = ssr.outputTexture;
+    }
+
+    // ADR 0685: temporal anti-aliasing on the whole drawn image, before the effects, so they work on a stable one. The
+    // jitter goes into the materials' vertex stage (Babylon's TAA material plugin), leaving the motion vectors unjittered;
+    // the history reprojects through them and is clamped to the current pixel's neighbourhood.
+    let taa: FrameGraphMycoTAATask | null = null;
+    if (has("taa") && geometry) {
+      taa = new FrameGraphMycoTAATask(`taa${i}`, graph); // jittered around its own pass only; cuts reset the history (`update`)
+      taa.sourceTexture = source;
+      taa.objectRenderer = render.objectRenderer;
+      taa.velocityTexture = geometry.geometryLinearVelocityTexture;
+      graph.addTask(taa);
+      source = taa.outputTexture;
+    }
+
+    // ADR 0686: automatic exposure meters the anti-aliased image; the finish pass reads the adapted EV it leaves on the GPU.
+    let exposure: BabylonAutoExposure | null = null;
+    if (has("exposure")) {
+      exposure = new BabylonAutoExposure(graph, this.scene, i, source);
+      this.exposures.push(exposure);
+    }
+
     let ao: FrameGraphSSAO2RenderingPipelineTask | null = null;
     if (plan.aoRatio !== null && geometry) {
       ao = new FrameGraphSSAO2RenderingPipelineTask(`ao${i}`, graph, plan.aoRatio, 1, Constants.TEXTURETYPE_HALF_FLOAT);
@@ -1039,6 +1220,16 @@ export class BabylonFrame {
       graph.addTask(dof);
       source = dof.outputTexture;
     }
+    // ADR 0685: object motion blur from the geometry pass's motion vectors; its strength and samples are set in `update`.
+    let motionBlur: FrameGraphMotionBlurTask | null = null;
+    if (has("motionBlur") && geometry) {
+      motionBlur = new FrameGraphMotionBlurTask(`motionBlur${i}`, graph);
+      motionBlur.postProcess.isObjectBased = true;
+      motionBlur.sourceTexture = source;
+      motionBlur.velocityTexture = geometry.geometryVelocityTexture;
+      graph.addTask(motionBlur);
+      source = motionBlur.outputTexture;
+    }
     let bloom: FrameGraphBloomTask | null = null;
     if (has("bloom")) {
       // Its weight, threshold and kernel are set each frame (`update`), before the graph first runs.
@@ -1056,7 +1247,7 @@ export class BabylonFrame {
     }
 
     const webgpu = this.scene.getEngine().isWebGPU;
-    const finish = new FrameGraphCustomPostProcessTask(`finish${i}`, graph, {
+    const finish = new FrameGraphExposedPostProcessTask(`finish${i}`, graph, {
       name: FINISH_SHADER,
       fragmentShader: FINISH_SHADER,
       useShaderStore: true,
@@ -1071,6 +1262,7 @@ export class BabylonFrame {
       const path = lutPath();
       const lut = path ? this.luts.get(path) : null;
       effect.setTexture(FINISH_SAMPLERS[0], lut?.texture ?? this.luts.identity());
+      if (!exposure) effect.setTexture(FINISH_SAMPLERS[1], this.luts.identity()); // unread while autoExposure.x is 0 (ADR 0686)
       const l = finishValues.lut ?? [0, 2, 0, 0];
       effect.setFloat4("lut", lut ? l[0] : 0, lut?.size ?? 2, 0, 0);
       for (const u of FINISH_UNIFORMS) {
@@ -1080,6 +1272,7 @@ export class BabylonFrame {
       }
     });
     finish.sourceTexture = source;
+    exposure?.bindTo(finish);
     // A render texture asset (ADR 0109) is the whole target; otherwise the camera's rectangle of the canvas.
     const output = v.target ? tm.importTexture(`target${i}`, v.target.texture) : backbufferColorTextureHandle;
     const viewport = { x: v.viewport.x, y: v.viewport.y, width: v.viewport.width, height: v.viewport.height };
@@ -1099,7 +1292,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric };
+    return { render, objects, lights2D, geometry, behind, ssgi, ssr, taa, exposure, cut: new CameraCutDetector(), ao, dof, motionBlur, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric, contact };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -1107,6 +1300,7 @@ export class BabylonFrame {
     this.current = views;
     shadows.forEach((s, i) => {
       const task = this.shadowTasks[i];
+      if (task) this.shadowFilter(task, s); // ADR 0688
       if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
         task.shadowMaxZ = s.shadowMaxZ;
         cullCascades(task, this.expander);
@@ -1121,6 +1315,32 @@ export class BabylonFrame {
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));
       const e = v.effects;
+      if (t.taa || t.ssgi) {
+        // ADR 0685: a camera cut (or, in the editor's scene view, any navigation step) leaves nothing to reproject.
+        const c = v.camera;
+        const viewMatrix = c.getViewMatrix().m;
+        const p = c.globalPosition;
+        const cut = t.cut.step(p.x, p.y, p.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE);
+        t.taa?.prepare(cut);
+        // ADR 0687: the SSGI accumulation starts again on a cut too.
+        if (t.ssgi && e?.ssgi) t.ssgi.prepare(e.ssgi, cut);
+      }
+      if (t.ssr && e?.ssr) {
+        const r = t.ssr.ssr;
+        const engine = this.scene.getEngine();
+        r.strength = e.ssr.intensity;
+        r.maxDistance = e.ssr.maxDistance;
+        r.thickness = e.ssr.thickness;
+        r.maxSteps = SSR_SETTINGS[e.ssr.quality].steps;
+        // Steps are in the camera's pixels (its drawing-buffer size, as `viewSize`, without allocating).
+        r.step = v.target ? ssrStepPixels(v.target.width, v.target.height, r.maxSteps) : ssrStepPixels(v.viewport.width * engine.getRenderWidth(), v.viewport.height * engine.getRenderHeight(), r.maxSteps);
+      }
+      if (t.motionBlur && e?.motionBlur) {
+        const blur = t.motionBlur.postProcess;
+        blur.motionStrength = e.motionBlur.intensity;
+        // Only on a change: the sample count is a shader define, so setting it recompiles.
+        if (blur.motionBlurSamples !== e.motionBlur.samples) blur.motionBlurSamples = e.motionBlur.samples;
+      }
       if (t.ao && e?.ambientOcclusion) {
         t.ao.ssao.totalStrength = e.ambientOcclusion.intensity * 0.5;
         t.ao.ssao.radius = e.ambientOcclusion.radius;
@@ -1148,6 +1368,9 @@ export class BabylonFrame {
       // An HDR render texture (ADR 0109) keeps linear colour: no tone mapping, clamp or sRGB encode.
       f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, v.overdraw ? 1 : 0];
       f.vignetteShape = [e?.vignette?.darkness ?? 0, e?.vignette?.offset ?? 0, 0, 0];
+      // ADR 0686: with automatic exposure, `tone.x` is its compensation on top of the adapted EV.
+      if (t.exposure && e?.autoExposure) t.exposure.prepare(e.autoExposure, this.scene.getEngine().getDeltaTime() / 1000);
+      f.autoExposure = [t.exposure && e?.autoExposure ? 1 : 0, 0, 0, 0];
       t.lutPath = e?.lut?.path ?? null;
       f.lut = [e?.lut?.intensity ?? 0, 2, 0, 0];
       const b = v.backdrop;
@@ -1161,6 +1384,12 @@ export class BabylonFrame {
     this.scene.frameGraph = null;
     this.graph?.dispose();
     this.graph = null;
+    this.disposeExposures();
+  }
+
+  private disposeExposures(): void {
+    for (const x of this.exposures) x.dispose();
+    this.exposures = [];
   }
 }
 
