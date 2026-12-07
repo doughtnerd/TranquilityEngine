@@ -1,0 +1,165 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "gull",
+      "name": "Gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.Glide",
+          "data": {}
+        },
+        {
+          "type": "engine.TrailRenderer",
+          "data": {
+            "lifetime": 1.4,
+            "minVertexDistance": 0.3,
+            "width": 0.06,
+            "colorGradient": {
+              "colors": [
+                [
+                  0,
+                  "#ffffff"
+                ]
+              ],
+              "alphas": [
+                [
+                  0,
+                  0.5
+                ],
+                [
+                  1,
+                  0
+                ]
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "body",
+      "name": "Body",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0.707107,
+              0,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.16,
+              0.22,
+              0.16
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:capsule",
+            "material": "asset:materials/gull_body.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wing-l",
+      "name": "Wing",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.42,
+              0.03,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0.069756,
+              0.997564
+            ],
+            "scale": [
+              0.7,
+              0.02,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gull_wing.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wing-r",
+      "name": "Wing",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.42,
+              0.03,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.069756,
+              0.997564
+            ],
+            "scale": [
+              0.7,
+              0.02,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gull_wing.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    }
+  ]
+}

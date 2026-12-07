@@ -1,0 +1,15 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#f2e4c8",
+  "tiling": [
+    2.4,
+    1.697
+  ],
+  "texture": "asset:textures/materials/Plaster001_color.jpg",
+  "normalMap": "asset:textures/materials/Plaster001_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/Plaster001_arm.jpg",
+  "occlusionMap": "asset:textures/materials/Plaster001_arm.jpg",
+  "roughness": 1,
+  "metalness": 1
+}

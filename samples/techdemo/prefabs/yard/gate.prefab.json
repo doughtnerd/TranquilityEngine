@@ -1,0 +1,383 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "gate",
+      "name": "Yard Gate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-l",
+      "name": "Gate Post",
+      "parent": "gate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2,
+              1.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "bodyType": "static"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.25,
+              2.2,
+              0.25
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-l-mesh",
+      "name": "Gate Post",
+      "parent": "post-l",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.25,
+              2.2,
+              0.25
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crane_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-l",
+      "name": "Gate Leaf",
+      "parent": "gate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1,
+              0.95,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 25,
+            "angularDrag": 0.6
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1.7,
+              1.5,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.HingeJoint",
+          "data": {
+            "connectedBody": {
+              "$node": "post-l"
+            },
+            "anchor": [
+              -0.95,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "useLimits": true,
+            "limits": {
+              "min": -100,
+              "max": 100
+            },
+            "useSpring": true,
+            "spring": {
+              "spring": 120,
+              "damper": 18,
+              "targetPosition": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-l-mesh",
+      "name": "Gate Leaf",
+      "parent": "leaf-l",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.7,
+              1.5,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gate_planks.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-r",
+      "name": "Gate Post",
+      "parent": "gate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2,
+              1.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "bodyType": "static"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.25,
+              2.2,
+              0.25
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-r-mesh",
+      "name": "Gate Post",
+      "parent": "post-r",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.25,
+              2.2,
+              0.25
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crane_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-r",
+      "name": "Gate Leaf",
+      "parent": "gate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1,
+              0.95,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 25,
+            "angularDrag": 0.6
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1.7,
+              1.5,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.HingeJoint",
+          "data": {
+            "connectedBody": {
+              "$node": "post-r"
+            },
+            "anchor": [
+              0.95,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "useLimits": true,
+            "limits": {
+              "min": -100,
+              "max": 100
+            },
+            "useSpring": true,
+            "spring": {
+              "spring": 120,
+              "damper": 18,
+              "targetPosition": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-r-mesh",
+      "name": "Gate Leaf",
+      "parent": "leaf-r",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.7,
+              1.5,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gate_planks.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

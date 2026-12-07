@@ -1,0 +1,15 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#a9583f",
+  "tiling": [
+    4.938,
+    3.375
+  ],
+  "texture": "asset:textures/materials/RoofingTiles013A_color.jpg",
+  "normalMap": "asset:textures/materials/RoofingTiles013A_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/RoofingTiles013A_arm.jpg",
+  "occlusionMap": "asset:textures/materials/RoofingTiles013A_arm.jpg",
+  "roughness": 1,
+  "metalness": 1
+}

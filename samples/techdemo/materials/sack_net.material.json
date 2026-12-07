@@ -1,0 +1,18 @@
+{
+  "format": "myco.material@1",
+  "shader": "physical",
+  "color": "#b8a27a",
+  "sheen": 0.6,
+  "sheenColor": "#e8d8b0",
+  "sheenRoughness": 0.6,
+  "tiling": [
+    2,
+    2
+  ],
+  "texture": "asset:textures/materials/Fabric085_color.jpg",
+  "normalMap": "asset:textures/materials/Fabric085_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/Fabric085_arm.jpg",
+  "occlusionMap": "asset:textures/materials/Fabric085_arm.jpg",
+  "roughness": 1,
+  "metalness": 1
+}

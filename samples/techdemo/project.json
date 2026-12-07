@@ -213,5 +213,10 @@
       }
     ]
   },
-  "autoload": []
+  "autoload": [],
+  "input": {
+    "actionSets": [
+      "input/techdemo.actions.json"
+    ]
+  }
 }

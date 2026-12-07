@@ -1,0 +1,11 @@
+{
+  "format": "myco.material@1",
+  "shader": "physical",
+  "color": "#1b1d22",
+  "roughness": 0.12,
+  "metalness": 1,
+  "iridescence": 1,
+  "iridescenceIOR": 1.3,
+  "iridescenceThicknessMin": 180,
+  "iridescenceThicknessMax": 620
+}

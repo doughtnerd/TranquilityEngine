@@ -1,0 +1,33 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "wicker_basket_01",
+      "name": "wicker_basket_01",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wicker_basket_01.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

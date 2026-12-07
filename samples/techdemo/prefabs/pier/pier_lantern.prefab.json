@@ -1,0 +1,172 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "lantern-post",
+      "name": "Pier Lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "post",
+      "name": "Post",
+      "parent": "lantern-post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.8,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.14,
+              1.6,
+              0.14
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lantern_post.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "arm",
+      "name": "Arm",
+      "parent": "lantern-post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.55,
+              0.18
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.06,
+              0.06,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern",
+      "name": "Lantern",
+      "parent": "lantern-post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.08,
+              0.36
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.7,
+              1.7,
+              1.7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/Lantern_01.glb",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "name": "Lantern Light",
+      "parent": "lantern-post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.3,
+              0.38
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 320,
+            "color": [
+              1,
+              0.7,
+              0.4,
+              1
+            ],
+            "range": 9,
+            "castShadows": false,
+            "volumetricIntensity": 0.8
+          }
+        }
+      ]
+    }
+  ]
+}

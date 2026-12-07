@@ -1,0 +1,92 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "fender",
+      "name": "Fender",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 12,
+            "drag": 0.4,
+            "angularDrag": 0.6
+          }
+        },
+        {
+          "type": "engine.CapsuleCollider",
+          "data": {
+            "radius": 0.22,
+            "height": 0.9
+          }
+        },
+        {
+          "type": "engine.SpringJoint",
+          "data": {
+            "anchor": [
+              0,
+              0.45,
+              0
+            ],
+            "autoConfigureConnectedAnchor": true,
+            "autoConfigureDistance": false,
+            "restLength": 0.2,
+            "spring": 900,
+            "damper": 20
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "fender",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.44,
+              0.45,
+              0.44
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:capsule",
+            "material": "asset:materials/fender.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

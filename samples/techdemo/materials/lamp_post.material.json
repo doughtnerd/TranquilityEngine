@@ -1,0 +1,7 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#2d2a26",
+  "roughness": 0.55,
+  "metalness": 0.8
+}

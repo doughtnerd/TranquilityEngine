@@ -1,0 +1,134 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "ship",
+      "name": "Dutch Ship (moored)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "kinematic",
+            "points": [
+              [
+                -2,
+                0,
+                -8
+              ],
+              [
+                2,
+                0,
+                -8
+              ],
+              [
+                -2.4,
+                0,
+                0
+              ],
+              [
+                2.4,
+                0,
+                0
+              ],
+              [
+                -1.6,
+                0,
+                9
+              ],
+              [
+                1.6,
+                0,
+                9
+              ]
+            ],
+            "follow": 1.5
+          }
+        },
+        {
+          "type": "engine.WaterWake",
+          "data": {
+            "fullSpeed": 4,
+            "width": 7,
+            "bow": 11.6,
+            "stern": -10.3,
+            "footprintSize": [
+              6,
+              24
+            ],
+            "footprintOffset": [
+              0,
+              0.6
+            ],
+            "footprint": "asset:textures/generated/dutch_ship_footprint.png",
+            "draft": 1.2,
+            "feather": 0.4
+          }
+        },
+        {
+          "type": "engine.WaterDisturber",
+          "data": {
+            "strength": 0.6,
+            "radius": 3,
+            "depth": 2,
+            "foam": 0.3,
+            "splash": 0,
+            "impactSpray": 0.35
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "ship",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.4,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.707107,
+              0,
+              0.707107
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/dutch_ship_medium.glb",
+            "occlusion": "occludee"
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.5
+          }
+        }
+      ]
+    }
+  ]
+}

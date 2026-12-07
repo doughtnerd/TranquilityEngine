@@ -1,0 +1,1676 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "house",
+      "name": "House D",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "plinth",
+      "name": "Plinth",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -2.15,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              6.8,
+              5,
+              6.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/plinth_stone.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "body",
+      "name": "Walls",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.15,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              6.5,
+              5.6,
+              6.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/house_d_walls.material.json",
+            "occlusion": "occluder"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable",
+      "name": "Gable",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              5.95,
+              0
+            ],
+            "rotation": [
+              0.382683,
+              0,
+              0,
+              0.92388
+            ],
+            "scale": [
+              6.48,
+              4.596,
+              4.596
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/house_d_gable.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof-front",
+      "name": "Roof (front)",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              7.465,
+              1.834
+            ],
+            "rotation": [
+              0.382683,
+              0,
+              0,
+              0.92388
+            ],
+            "scale": [
+              7.4,
+              0.14,
+              5.046
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/house_d_roof.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof-back",
+      "name": "Roof (back)",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              7.465,
+              -1.834
+            ],
+            "rotation": [
+              -0.382683,
+              0,
+              0,
+              0.92388
+            ],
+            "scale": [
+              7.4,
+              0.14,
+              5.046
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/house_d_roof.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ridge",
+      "name": "Ridge",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              9.28,
+              0
+            ],
+            "rotation": [
+              0.382683,
+              0,
+              0,
+              0.92388
+            ],
+            "scale": [
+              7.4,
+              0.22,
+              0.22
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_beam.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "door",
+      "name": "Door",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.17,
+              1.43,
+              3.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.1,
+              2.16,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_door.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "door-frame",
+      "name": "Door Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.17,
+              1.5,
+              3.27
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.32,
+              2.36,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0",
+      "name": "Window 1",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              1.9,
+              3.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_lit.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0-frame",
+      "name": "Window 1 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              1.9,
+              3.275
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0-sill",
+      "name": "Window 1 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              1.9,
+              3.35
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1",
+      "name": "Window 2",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              1.9,
+              -3.3
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_lit.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1-frame",
+      "name": "Window 2 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              1.9,
+              -3.275
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1-sill",
+      "name": "Window 2 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              1.9,
+              -3.35
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2",
+      "name": "Window 3",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              1.9,
+              -3.3
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_dark.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2-frame",
+      "name": "Window 3 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              1.9,
+              -3.275
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2-sill",
+      "name": "Window 3 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              1.9,
+              -3.35
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-3",
+      "name": "Window 4",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.3,
+              1.9,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_lit.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-3-frame",
+      "name": "Window 4 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.275,
+              1.9,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-3-sill",
+      "name": "Window 4 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.35,
+              1.9,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-4",
+      "name": "Window 5",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.3,
+              1.9,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_lit.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-4-frame",
+      "name": "Window 5 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.275,
+              1.9,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-4-sill",
+      "name": "Window 5 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.35,
+              1.9,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-5",
+      "name": "Window 6",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              4.7,
+              3.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_dark.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-5-frame",
+      "name": "Window 6 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              4.7,
+              3.275
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-5-sill",
+      "name": "Window 6 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              4.7,
+              3.35
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-6",
+      "name": "Window 7",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              4.7,
+              3.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_lit.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-6-frame",
+      "name": "Window 7 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              4.7,
+              3.275
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-6-sill",
+      "name": "Window 7 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              4.7,
+              3.35
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-7",
+      "name": "Window 8",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              4.7,
+              -3.3
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_lit.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-7-frame",
+      "name": "Window 8 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              4.7,
+              -3.275
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-7-sill",
+      "name": "Window 8 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.43,
+              4.7,
+              -3.35
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-8",
+      "name": "Window 9",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              4.7,
+              -3.3
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_dark.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-8-frame",
+      "name": "Window 9 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              4.7,
+              -3.275
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-8-sill",
+      "name": "Window 9 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              4.7,
+              -3.35
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-9",
+      "name": "Window 10",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.3,
+              4.7,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_lit.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-9-frame",
+      "name": "Window 10 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.275,
+              4.7,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-9-sill",
+      "name": "Window 10 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.35,
+              4.7,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-10",
+      "name": "Window 11",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.3,
+              4.7,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.95,
+              1.25,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/window_lit.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-10-frame",
+      "name": "Window 11 Frame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.275,
+              4.7,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.15,
+              1.45,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-10-sill",
+      "name": "Window 11 Sill",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.35,
+              4.7,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.3,
+              0.08,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_frame.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern-bracket",
+      "name": "Lantern Bracket",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.22,
+              2.9,
+              3.43
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern",
+      "name": "Lantern",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.22,
+              2.47,
+              3.59
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/Lantern_01.glb",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern-light",
+      "name": "Lantern Light",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.22,
+              2.67,
+              3.61
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 220,
+            "color": [
+              1,
+              0.72,
+              0.42,
+              1
+            ],
+            "range": 7,
+            "castShadows": false,
+            "volumetricIntensity": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "dirt-front",
+      "name": "Dirt Streaks (front)",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              4.95,
+              3.5
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "texture": "asset:textures/decals/Leaking012A.webp",
+            "size": [
+              6.175,
+              2,
+              0.5
+            ],
+            "pivot": [
+              0,
+              0,
+              0.5
+            ],
+            "uvScale": [
+              2.1666666666666665,
+              1
+            ],
+            "opacity": 0.75,
+            "drawDistance": 120,
+            "fadeRange": 30
+          }
+        }
+      ]
+    },
+    {
+      "id": "dirt-back",
+      "name": "Dirt Streaks (back)",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              4.85,
+              -3.5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "texture": "asset:textures/decals/Leaking012A.webp",
+            "size": [
+              6.175,
+              2.2,
+              0.5
+            ],
+            "pivot": [
+              0,
+              0,
+              0.5
+            ],
+            "uvScale": [
+              2.1666666666666665,
+              1.1
+            ],
+            "opacity": 0.85,
+            "drawDistance": 120,
+            "fadeRange": 30
+          }
+        }
+      ]
+    }
+  ]
+}

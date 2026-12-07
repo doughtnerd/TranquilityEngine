@@ -1,0 +1,14 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "tiling": [
+    13.636,
+    12.727
+  ],
+  "texture": "asset:textures/materials/PavingStones151_color.jpg",
+  "normalMap": "asset:textures/materials/PavingStones151_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/PavingStones151_arm.jpg",
+  "occlusionMap": "asset:textures/materials/PavingStones151_arm.jpg",
+  "roughness": 1,
+  "metalness": 1
+}
