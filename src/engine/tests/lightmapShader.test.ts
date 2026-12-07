@@ -20,7 +20,7 @@ function boxWithUv2(scene: Scene, name: string): Mesh {
   return box;
 }
 
-const atlas = (directional: boolean): LightmapAtlas => ({ scene: "s.scene.json", index: 0, width: 4, height: 4, lightUrl: "light-0.png", directionUrl: directional ? "dir-0.png" : null, filtering: "bilinear", generation: 0 });
+const atlas = (directional: boolean): LightmapAtlas => ({ scene: "s.scene.json", index: 0, width: 4, height: 4, lightUrl: "light-0.png", directionUrl: directional ? "dir-0.png" : null, filtering: "bilinear", scale: directional ? 64 : 1, generation: 0 });
 
 describe("lightmaps in the PBR shader (ADR 0690 §7)", () => {
   for (const language of ["wgsl", "glsl"] as const) {
@@ -57,6 +57,9 @@ describe("lightmaps in the PBR shader (ADR 0690 §7)", () => {
           expect(f.indexOf(language === "wgsl" ? "fn mycoLightmapIrradiance(" : "vec3 mycoLightmapIrradiance(")).toBeLessThan(declared);
           // RGBD with Babylon's approximate gamma, and the directional rule (`render/lightmaps/directional.ts`).
           expect(f).toContain(language === "wgsl" ? "pow(rgbd.rgb, vec3f(2.2)) / max(rgbd.a, 1.0 / 255.0)" : "pow(rgbd.rgb, vec3(2.2)) / max(rgbd.a, 1.0 / 255.0)");
+          // Times the atlas's RGBD scale (light in physical units bakes past 255), a per-atlas define.
+          expect(f).toContain(language === "wgsl" ? "* f32(MYCO_LIGHTMAP_SCALE)" : "* float(MYCO_LIGHTMAP_SCALE)");
+          expect(text.defines).toMatch(new RegExp(`^#define MYCO_LIGHTMAP_SCALE ${directional ? 64 : 1}$`, "m"));
           expect(f).toContain("(dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4)");
           // The probe volumes' replacement is there, but compiles out where the lightmap's compiles in.
           expect(f).toContain("#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)");

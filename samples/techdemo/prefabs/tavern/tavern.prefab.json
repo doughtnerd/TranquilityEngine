@@ -87,7 +87,8 @@
             ],
             "spacing": 1,
             "bounces": 2,
-            "refresh": "onLoad",
+            "refresh": "baked",
+            "bakedData": "asset:scenes/main.probes/probes.lpv",
             "normalBias": 0.3,
             "blendDistance": 0.5
           }
@@ -223,7 +224,7 @@
             "mesh": "builtin:cube",
             "material": "asset:materials/tavern_floor.material.json",
             "contributeGI": true,
-            "lightmapScale": 2
+            "lightmapScale": 1.5
           }
         }
       ]
@@ -259,7 +260,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/tavern_plaster.material.json",
-            "contributeGI": true
+            "contributeGI": true,
+            "lightmapScale": 0.6
           }
         }
       ]

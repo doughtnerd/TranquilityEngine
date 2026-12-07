@@ -42,7 +42,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 | Light probe volumes (0687 §1) | `LightProbeVolume` (tavern, market, yard), Inspector **Bake light probes** → `.lpv` | GPU? |
 | SSR, SSGI (0687 §2–3) | tier `ssr`, `ssgi` | GPU? |
 | Area lights, IES, PCSS, contact shadows (0688) | `Light` type `area` (`width/height`), `iesProfile` (`ies` assets), `shadowQuality`, `lightSize`/`sourceRadius`, `contactShadows` | done |
-| Lightmaps (0690) | `MeshRenderer.contributeGI`, `lightmapScale`; `Light.bakeMode`; scene Lightmapping settings; model sidecar `lightmapUVs`; `<scene>.lightmaps/` | building (bake core L1 done; runtime, UV2, panel not yet) |
+| Lightmaps (0690) | `MeshRenderer.contributeGI`, `lightmapScale`; `Light.bakeMode`; scene Lightmapping settings; model sidecar `lightmapUVs`; `<scene>.lightmaps/` | partial (M8: the tavern and the market fronts baked headless by `tools/bake-lightmaps.mjs` through the panel's orchestration and committed; GPU?) |
 | Volumetric light | `Light.volumetricIntensity` (0675) | partly done |
 
 ### 1.3 Materials and shaders
@@ -286,7 +286,7 @@ Per-scene and per-component settings at maximum:
 - **PostProcessing:** `exposureMode: "automatic"` with tuned min/max EV and adaptation, AgX tone mapping, the golden-hour LUT, a light vignette.
 - **Fog:** `volumetricSampling` at its best choice.
 - **Lights:** `shadowQuality: "high"`.
-- **Lightmapping:** `texelsPerUnit` 40 in the tavern (20 elsewhere), `samples` 1024, `bounces` 4, `directional` on, `denoise` on.
+- **Lightmapping:** `texelsPerUnit` 40 in the tavern (20 elsewhere), `samples` 1024, `bounces` 4, `directional` on, `denoise` on. *As built (M8):* 20 texels per metre with `lightmapScale` per renderer (tavern floor 1.5, ceiling 0.6, plinth and roof 0.5; houses 0.25, their plinths 0.15; the square 0.25), 256 samples, 4 bounces: the single-threaded wasm baker makes 1024 samples a multi-hour bake (build log, M8).
 - **Probe volumes:** `bounces` 3.
 
 **Measure before committing to Cinematic.** Ultra measured 26–33 FPS in Pirates' scenes (ADR 0665's table), and this scene is heavier. The plan targets 30 FPS at 1080p Ultra on the reference desktop GPU. Cinematic is a "screenshots and recordings" tier, labelled as such in Settings.
@@ -384,7 +384,7 @@ Milestones are each shippable (the sample opens and plays). Following the repo r
 | **M5 Tavern, real-time** | interior with probe volume (0687 cube bake), reflection probe, area + IES lights, volumetric haze, SSR/SSGI, reverb and occlusion, diegetic music (station 7) | no |
 | **M6 Arcade** | the 2D mini-game, render texture, CRT shader, Arcade input context (station 8) | no |
 | **M7 UI, audio, cinematics** | Title/Loading/Pause/Settings/Credits, captions, plaques, rebinding, interactive music, fly-through and finale timelines, lighthouse, harbour office, regatta Worlds (stations 0, 9, 12, 13) | no |
-| **M8 Lightmaps** | UV2 import on interior and market meshes, `contributeGI`/`bakeMode`, a bake of the tavern and the market fronts, probe volumes re-baked by the tracer | **0690** |
+| **M8 Lightmaps** | UV2 import on interior and market meshes, `contributeGI`/`bakeMode`, a bake of the tavern and the market fronts, probe volumes re-baked by the tracer — **built 2026-12-07** (build log, M8; GPU look unchecked) | **0690** |
 | **M9 Materials** | POM on cobbles, bricks, roofs and deck; the close-up character with skin/hair/eye after the owner picks the head (marble bust placeholder before that) | **0691** |
 | **M10 Polish** | perf pass per tier (Low must still run), size budget check, web and desktop exports, README (controls, the debug-link how-to, credits) | — |
 

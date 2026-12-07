@@ -58,13 +58,15 @@ const sources = new WeakMap<AbstractMesh, LightmapAtlas>();
 
 /** Atlases the warm-up draws with (ADR 0080): placeholder textures, flat or directional. */
 export const WARM_LIGHTMAP_ATLASES: { readonly flat: LightmapAtlas; readonly directional: LightmapAtlas } = {
-  flat: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: null, filtering: "bilinear", generation: -1 },
-  directional: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: "", filtering: "bilinear", generation: -1 },
+  flat: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: null, filtering: "bilinear", scale: 1, generation: -1 },
+  directional: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: "", filtering: "bilinear", scale: 1, generation: -1 },
 };
 
 class LightmapDefines extends MaterialDefines {
   MYCO_LIGHTMAP = false;
   MYCO_LIGHTMAP_DIR = false;
+  /** The atlas's RGBD `scale` (a power of two), a define like the direction flag, so it's per mesh with no uniform; false (not written) without a lightmap. */
+  MYCO_LIGHTMAP_SCALE: number | false = false;
 }
 
 const GLSL_VERTEX_DEFINITIONS = `
@@ -99,7 +101,7 @@ uniform sampler2D ${DIR_SAMPLER};
 #endif
 vec3 mycoLightmapIrradiance(vec2 uv, vec3 n) {
   vec4 rgbd = textureLod(${LIGHT_SAMPLER}, uv, 0.0);
-  vec3 e = pow(rgbd.rgb, vec3(2.2)) / max(rgbd.a, 1.0 / 255.0);
+  vec3 e = pow(rgbd.rgb, vec3(2.2)) / max(rgbd.a, 1.0 / 255.0) * float(MYCO_LIGHTMAP_SCALE);
 #ifdef MYCO_LIGHTMAP_DIR
   vec4 d = textureLod(${DIR_SAMPLER}, uv, 0.0);
   e *= (dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4);
@@ -119,7 +121,7 @@ var ${DIR_SAMPLER}: texture_2d<f32>;
 #endif
 fn mycoLightmapIrradiance(uv: vec2f, n: vec3f) -> vec3f {
   let rgbd = textureSampleLevel(${LIGHT_SAMPLER}, ${LIGHT_SAMPLER}Sampler, uv, 0.0);
-  var e = pow(rgbd.rgb, vec3f(2.2)) / max(rgbd.a, 1.0 / 255.0);
+  var e = pow(rgbd.rgb, vec3f(2.2)) / max(rgbd.a, 1.0 / 255.0) * f32(MYCO_LIGHTMAP_SCALE);
 #ifdef MYCO_LIGHTMAP_DIR
   let d = textureSampleLevel(${DIR_SAMPLER}, ${DIR_SAMPLER}Sampler, uv, 0.0);
   e *= (dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4);
@@ -201,6 +203,7 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     const atlas = MycoLightmapPlugin.lit(mesh);
     defines.MYCO_LIGHTMAP = !!atlas;
     defines.MYCO_LIGHTMAP_DIR = !!atlas && atlas.directionUrl !== null;
+    defines.MYCO_LIGHTMAP_SCALE = atlas ? atlas.scale : false;
   }
 
   override getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {

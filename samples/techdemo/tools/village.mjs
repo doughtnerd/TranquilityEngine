@@ -338,6 +338,12 @@ function houseNodes(key, spec, { shop = false } = {}) {
     T([0, top - 1.1, -w / 2 - 0.25]),
     C("engine.DecalProjector", { texture: "asset:textures/decals/Leaking012A.webp", size: [w * 0.95, 2.2, 0.5], pivot: [0, 0, 0.5], uvScale: [w / 3, 1.1], opacity: 0.85, drawDistance: 120, fadeRange: 30 }),
   ]);
+  // Lightmaps (M8, ADR 0690): a house's built-in shapes bake (bounce light and sky occlusion, the sun being mixed) at a
+  // quarter of the scene's texel density; the plinth, mostly underground, lower still. The curio shop's shell doesn't.
+  if (!shop) for (const node of nodes) {
+    const r = node.components.find((c) => c.type === "engine.MeshRenderer");
+    if (r?.data.mesh.startsWith("builtin:")) Object.assign(r.data, { contributeGI: true, lightmapScale: node.id === "plinth" ? 0.15 : 0.25 });
+  }
   return nodes;
 }
 const housePrefab = {};
@@ -408,8 +414,10 @@ const pierLanternPrefab = prefab("pier/pier_lantern", [
 ], "pier lantern post with a clustered point light");
 
 /** A prop prefab: a model, optionally scaled. Repeated props draw through automatic instancing (ADR 0108, 0544). */
-const propPrefab = (name, scale) => prefab(`props/${name}`, [n(name, name, null, [T([0, 0, 0], ID, scale), mesh(`asset:models/${name}.glb`)])], `prop: ${name}`);
-const props = Object.fromEntries(["Barrel_01", "wooden_barrels_01", "wooden_crate_01", "wicker_basket_01", "food_apple_01", "lemon"].map((p) => [p, propPrefab(p)]));
+const propPrefab = (name, scale, more) => prefab(`props/${name}`, [n(name, name, null, [T([0, 0, 0], ID, scale), mesh(`asset:models/${name}.glb`, null, more)])], `prop: ${name}`);
+/** The market's static props bake into the lightmaps (M8); their models get a second UV set on import (`lightmapUVs` auto). */
+const BAKED_PROPS = new Set(["Barrel_01", "wooden_crate_01", "wicker_basket_01"]);
+const props = Object.fromEntries(["Barrel_01", "wooden_barrels_01", "wooden_crate_01", "wicker_basket_01", "food_apple_01", "lemon"].map((p) => [p, propPrefab(p, undefined, BAKED_PROPS.has(p) ? { contributeGI: true } : {})]));
 
 // Market stall: wood frame (cylinders), a sheen cloth awning, a counter.
 for (const [key, colour] of [["red", "#a3262a"], ["blue", "#2b4f7c"], ["ochre", "#c98d2b"]])
@@ -422,6 +430,7 @@ function stallPrefab(key) {
   p("valance", "Valance", [T([0, 2.27, 1.2], ID, [3.3, 0.3, 0.03]), cube(`awning_${key}`)]);
   p("counter", "Counter", [T([0, 0.45, 0.45], ID, [2.9, 0.9, 0.8]), cube("wood_shelf")]);
   p("counter-top", "Counter Top", [T([0, 0.92, 0.5], ID, [3.0, 0.05, 0.9]), cube("wood_beam")]);
+  for (const node of nodes) for (const c of node.components) if (c.type === "engine.MeshRenderer") c.data.contributeGI = true; // M8: lightmapped
   return prefab(`market/stall_${key}`, nodes, "market stall: wood frame, sheen awning");
 }
 const stalls = { red: stallPrefab("red"), blue: stallPrefab("blue"), ochre: stallPrefab("ochre") };
@@ -739,15 +748,15 @@ material("paving_square", { pbr: "PavingStones151", tiling: tiling((SQ.x1 - SQ.x
 material("retaining_wall", { pbr: "Bricks105", color: "#a49b8c", tiling: tiling((SQ.z1 - SQ.z0) / 1.4, 6 / 1.4) });
 {
   const cx = (SQ.x0 + SQ.x1) / 2, cz = (SQ.z0 + SQ.z1) / 2, wx = SQ.x1 - SQ.x0, wz = SQ.z1 - SQ.z0;
-  add(n("v-square", "Square Paving", "v-market", [T([cx, sqTop - 3, cz], ID, [wx, 6, wz]), cube("paving_square"), C("engine.BoxCollider", { size: [1, 1, 1] })]));
+  add(n("v-square", "Square Paving", "v-market", [T([cx, sqTop - 3, cz], ID, [wx, 6, wz]), cube("paving_square", { contributeGI: true, lightmapScale: 0.25 }), C("engine.BoxCollider", { size: [1, 1, 1] })]));
   // The paving's sides read as a retaining wall: a brick skin a hand's breadth outside the west face.
-  add(n("v-square-wall", "Retaining Wall", "v-market", [T([SQ.x0 - 0.06, sqTop - 3.05, cz], ID, [0.1, 6, wz]), cube("retaining_wall")]));
+  add(n("v-square-wall", "Retaining Wall", "v-market", [T([SQ.x0 - 0.06, sqTop - 3.05, cz], ID, [0.1, 6, wz]), cube("retaining_wall", { contributeGI: true, lightmapScale: 0.35 })]));
   // Steps down from the west side toward the pier road.
   const drop = sqTop - ground(SQ.x0 - 4, cz);
   const steps = Math.max(2, Math.ceil(drop / 0.3));
   for (let s = 0; s < steps; s++) {
     const y = sqTop - (s + 1) * (drop / steps);
-    add(n(`v-step-${s}`, `Step ${s + 1}`, "v-market", [T([SQ.x0 - 0.2 - s * 0.35, y - 1.5, cz], ID, [0.4 + s * 0.0, 3 + drop / steps, 5]), cube("plinth_stone"), C("engine.BoxCollider", { size: [1, 1, 1] })]));
+    add(n(`v-step-${s}`, `Step ${s + 1}`, "v-market", [T([SQ.x0 - 0.2 - s * 0.35, y - 1.5, cz], ID, [0.4 + s * 0.0, 3 + drop / steps, 5]), cube("plinth_stone", { contributeGI: true, lightmapScale: 0.5 }), C("engine.BoxCollider", { size: [1, 1, 1] })]));
   }
 }
 const HOUSE_SPOTS = [

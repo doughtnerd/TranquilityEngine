@@ -21,7 +21,7 @@ import type { MeshRenderer } from "../../../engine/render/components";
 import { encodeDirections } from "../../../engine/render/lightmaps/directional";
 import { directionTextureName, formatLightmaps, LIGHTMAPS_FILE, lightTextureName, parseLightmaps, type LightmapAtlasEntry, type LightmapEntry, type LightmapPlacement, type LightmapsFile } from "../../../engine/render/lightmaps/format";
 import { applyScaleOffset, packCharts, uvChartStats, type LightmapChart } from "../../../engine/render/lightmaps/packing";
-import { decodeRGBD, encodeRGBD } from "../../../engine/render/lightmaps/rgbd";
+import { decodeRGBD, encodeRGBD, rgbdScaleFor } from "../../../engine/render/lightmaps/rgbd";
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
 import { _reloadLightmaps } from "../../../engine/render/lightmaps/worldLightmaps";
 import { primeProbeVolumeFile, probeVolumeBakePath } from "../../../engine/render/probeVolume/files";
@@ -290,9 +290,10 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
         { signal, onProgress: progress("atlas", a, packing.atlases.length) },
       );
       rays += r.rays;
-      images.push({ path: lightTextureName(a), image: { width, height, channels: 4, depth: 8, data: encodeRGBD(r.irradiance) } });
+      const scale = rgbdScaleFor(r.irradiance); // physical light units bake past RGBD's 255
+      images.push({ path: lightTextureName(a), image: { width, height, channels: 4, depth: 8, data: encodeRGBD(r.irradiance, undefined, scale) } });
       if (r.direction) images.push({ path: directionTextureName(a), image: { width, height, channels: 4, depth: 8, data: encodeDirections(r.direction, null) } });
-      atlases.push({ width, height, light: lightTextureName(a), ...(r.direction ? { direction: directionTextureName(a) } : {}) });
+      atlases.push({ width, height, light: lightTextureName(a), ...(r.direction ? { direction: directionTextureName(a) } : {}), ...(scale !== 1 ? { scale } : {}) });
     }
     // §4: light probe volumes from the same tracer.
     for (let i = 0; i < inputs.probeVolumes.length; i++) {

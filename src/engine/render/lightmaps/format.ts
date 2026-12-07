@@ -5,7 +5,9 @@
  *
  * - `atlases[i]`: `{ width, height, light, direction? }`, the file names relative to the folder (`light-0.png`, and
  *   `dir-0.png` when the bake was directional). `light` is RGBD-encoded 8-bit (`rgbd.ts`), `direction` the dominant
- *   direction (`directional.ts`). The PNG's first (top) row is v = 0, as the bake core lists texels.
+ *   direction (`directional.ts`). The PNG's first (top) row is v = 0, as the bake core lists texels. `scale` (default 1)
+ *   multiplies the decoded RGBD: RGBD holds at most 255, and a scene lit in physical units (a sun in lux) bakes far
+ *   brighter, so the bake divides each atlas by a power of two that fits its brightest texel (`rgbdScaleFor`).
  * - `renderers`: by node key (`lightmapNodeKey`: the node ids from just below its scene node down to it, joined by
  *   `/`), either one placement for every mesh the renderer draws, `{ atlas, scaleOffset }`, or one per model mesh,
  *   `{ meshes: [placement | null, …] }`. `scaleOffset` is `[sx, sy, ox, oy]`: the atlas UV of a vertex is
@@ -38,6 +40,8 @@ export interface LightmapAtlasEntry {
   readonly light: string;
   /** The direction texture's file name, when directional. */
   readonly direction?: string;
+  /** What the decoded RGBD texels are multiplied by (absent: 1). */
+  readonly scale?: number;
 }
 
 export interface LightmapsFile {
@@ -111,7 +115,9 @@ export function parseLightmaps(raw: unknown, where = LIGHTMAPS_FILE): { file: Li
       continue;
     }
     if (a.direction !== undefined && !isFileName(a.direction)) problems.push(`${where}: atlas ${i}'s "direction" must be a file name; it's drawn without direction.`);
-    atlases.push({ width: a.width, height: a.height, light: a.light, ...(isFileName(a.direction) ? { direction: a.direction } : {}) });
+    const scaled = typeof a.scale === "number" && a.scale > 0 && Number.isFinite(a.scale);
+    if (a.scale !== undefined && !scaled) problems.push(`${where}: atlas ${i}'s "scale" must be a positive number; using 1.`);
+    atlases.push({ width: a.width, height: a.height, light: a.light, ...(isFileName(a.direction) ? { direction: a.direction } : {}), ...(scaled && a.scale !== 1 ? { scale: a.scale as number } : {}) });
   }
   const renderers: Record<string, LightmapEntry> = {};
   const entries = isRecord(raw.renderers) ? raw.renderers : {};
@@ -143,7 +149,7 @@ export function formatLightmaps(file: LightmapsFile): string {
       format: LIGHTMAPS_FORMAT,
       settings,
       inputHash: file.inputHash,
-      atlases: file.atlases.map((a) => ({ width: a.width, height: a.height, light: a.light, ...(a.direction ? { direction: a.direction } : {}) })),
+      atlases: file.atlases.map((a) => ({ width: a.width, height: a.height, light: a.light, ...(a.direction ? { direction: a.direction } : {}), ...(a.scale !== undefined && a.scale !== 1 ? { scale: a.scale } : {}) })),
       renderers,
     },
     { inlineArrays: "numbers" },
