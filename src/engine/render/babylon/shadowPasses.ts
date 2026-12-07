@@ -1,0 +1,100 @@
+/**
+ * The frame graph's shadow maps (ADR 0053, 0688; part of the frame graph, ADR 0693): a task per shadow-casting light,
+ * shared by every camera (a plain map, or cascades following the first camera), its filter and bias, and each cascade's
+ * caster culling (ADR 0542 §3, `shadowCulling.ts`).
+ */
+import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/csmShadowGeneratorTask.js";
+import { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
+import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
+import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
+import "./cascadesGuard";
+import { cascadeCasterList, type CascadeExpander, type CustomRenderList } from "./shadowCulling";
+
+/** A light that casts shadows this frame. */
+export interface ShadowRequest {
+  light: IShadowLight;
+  /** Cascades (directional only), following the first camera. */
+  cascaded: boolean;
+  mapSize: number;
+  numCascades: number;
+  shadowMaxZ: number;
+  /** ADR 0688: the filter (`pcss` only where the tier has soft shadows, `render/lights/lightRules.ts`) and PCF's kernel. */
+  filter: "pcf" | "pcss";
+  kernel: "low" | "medium" | "high";
+  /** The light's depth and normal bias. */
+  bias: number;
+  normalBias: number;
+  /** PCSS: the light's size as a share of the shadow map (`pcssLightSizeUV`); 0 with PCF. */
+  lightSizeUV: number;
+}
+
+/** Adds light `i`'s shadow map task to `graph`, drawing `casters`; cascades follow `camera`. */
+export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, camera: TargetCamera, casters: FrameGraphObjectList): FrameGraphShadowGeneratorTask {
+  const task = s.cascaded ? new FrameGraphCascadedShadowGeneratorTask(`shadow${i}`, graph) : new FrameGraphShadowGeneratorTask(`shadow${i}`, graph);
+  task.light = s.light;
+  task.camera = camera;
+  task.objectList = casters;
+  task.mapSize = s.mapSize;
+  shadowFilter(task, s);
+  if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
+    task.numCascades = s.numCascades;
+    task.stabilizeCascades = true;
+    task.lambda = 0.8;
+    task.cascadeBlendPercentage = 0.1;
+    task.shadowMaxZ = s.shadowMaxZ;
+  }
+  graph.addTask(task);
+  return task;
+}
+
+/**
+ * Each frame: every light's filter and bias, its cascades' reach, and each cascade's casters (only those that reach it,
+ * compacted by `expander`'s casters that stand for many).
+ */
+export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null): void {
+  shadows.forEach((s, i) => {
+    const task = tasks[i];
+    if (task) shadowFilter(task, s); // ADR 0688
+    if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
+      task.shadowMaxZ = s.shadowMaxZ;
+      cullCascades(task, expander);
+    }
+  });
+}
+
+/**
+ * A light's shadow filter and bias (ADR 0688), at build and each frame: the task hands each value to its generator
+ * as it changes (a filter change recompiles the lit materials, not the graph), and nothing when it doesn't.
+ */
+function shadowFilter(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): void {
+  const pcss = s.filter === "pcss";
+  task.filter = pcss ? ShadowGenerator.FILTER_PCSS : ShadowGenerator.FILTER_PCF;
+  task.filteringQuality = pcss || s.kernel === "medium" ? ShadowGenerator.QUALITY_MEDIUM : s.kernel === "high" ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_LOW;
+  task.bias = s.bias;
+  task.normalBias = s.normalBias;
+  const generator = task.shadowGenerator;
+  if (pcss && generator && generator.contactHardeningLightSizeUVRatio !== s.lightSizeUV) generator.contactHardeningLightSizeUVRatio = s.lightSizeUV;
+  // Each cascade's normal bias grows with its texel (a far cascade's lit ground shadowed itself in bands).
+  if (task instanceof FrameGraphCascadedShadowGeneratorTask && task.shadowGenerator) biasCascadesByTexel(task.shadowGenerator as unknown as CascadedGenerator, s.normalBias, pcss ? "medium" : s.kernel, s.mapSize);
+}
+
+/** Each cascaded shadow generator's per-cascade caster list (see `shadowCulling.ts`). */
+const cascadeLists = new WeakMap<CascadedShadowGenerator, CustomRenderList>();
+
+/**
+ * Draw into each cascade only the casters that reach it. The task makes its generator when built and
+ * may make a new one when its settings change, so this checks every frame (a map lookup).
+ */
+function cullCascades(task: FrameGraphCascadedShadowGeneratorTask, expander: () => CascadeExpander | null): void {
+  const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
+  const map = generator?.getShadowMap();
+  if (!generator || !map) return;
+  let list = cascadeLists.get(generator);
+  if (!list) cascadeLists.set(generator, (list = cascadeCasterList((layer) => generator.getCascadeTransformMatrix(layer), expander)));
+  if (map.getCustomRenderList !== list) map.getCustomRenderList = list as typeof map.getCustomRenderList;
+}

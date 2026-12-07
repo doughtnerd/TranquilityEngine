@@ -1,6 +1,6 @@
 /**
  * The lighting rig on Babylon.js (ADR 0075 stages 2–3, ADR 0252): Light components (ADR 0043), which
- * lights cast shadows and how (ADR 0050, 0053; the frame graph draws the shadow maps, `frameGraph.ts`),
+ * lights cast shadows and how (ADR 0050, 0053; the frame graph draws the shadow maps, `shadowPasses.ts`),
  * and the World's environment (the Environment component's lighting and skybox, `environmentRig.ts`, ADR 0589).
  *
  * Other render features don't set its state; they contribute to it during the `lighting` phase (the
@@ -31,7 +31,7 @@ import type { World } from "../../core/World";
 import { Light } from "../components";
 import { worldSun } from "../sunLight";
 import { Graphics } from "../Graphics";
-import type { ShadowRequest } from "./frameGraph";
+import type { ShadowRequest } from "./shadowPasses";
 import { addDefaultLights, DEFAULT_RIG, DEFAULT_SUN, DEFAULT_SUN_TOWARD } from "./defaultRig";
 import { BabylonEnvironment } from "./environmentRig";
 import { provideAreaLightTables } from "./areaLightTables";
@@ -82,7 +82,7 @@ export function _setClustering(on: boolean): void {
 const PARKED_RANGE = 0.001;
 
 /**
- * @internal Before a camera's render pass (`frameGraph.ts`): make the scene's clustered light
+ * @internal Before a camera's render pass (`scenePasses.ts`): make the scene's clustered light
  * container sort its lights and fill its depth slices again, for that camera. Babylon does it once a
  * frame (`_lightDataRenderId`), for whichever camera renders first, so a second camera in the same
  * frame (the editor's camera preview, split screen) shaded against the first camera's slices (ADR 0079).
@@ -95,7 +95,7 @@ export function reclusterForNextCamera(scene: Scene): void {
 
 /**
  * The most Babylon lights the backend keeps, lit or parked: a material lights with the first
- * `maxSimultaneousLights` (8, `materials.ts`) enabled ones, so a parked light past that could push
+ * `maxSimultaneousLights` (8, `enginePbr.ts`) enabled ones, so a parked light past that could push
  * a lit one out of the material's list.
  */
 const MAX_KEPT_LIGHTS = 8;

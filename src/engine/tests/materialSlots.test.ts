@@ -13,7 +13,8 @@ import { MeshRenderer } from "../render/components";
 import { getFields } from "../core/registry";
 import { formatImportSettings, parseImportSettings } from "../scene/importSettings";
 import { DEFAULT_SLOT, loadMeshes, materialSlots, type ModelMesh, type SurfaceInfo } from "../scene/models";
-import { meshOf, modelBaseMaterial, modelSubMeshes } from "../render/babylon/materials";
+import { meshOf, modelSubMeshes } from "../render/babylon/modelVertices";
+import { modelBaseMaterial } from "../render/babylon/modelMaterials";
 
 const lamp = () => `data:application/octet-stream;base64,${readFileSync(new URL("../../../samples/playground3d/models/lamp.glb", import.meta.url)).toString("base64")}`;
 

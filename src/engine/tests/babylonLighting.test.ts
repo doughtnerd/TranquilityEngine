@@ -21,11 +21,11 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { CubeTexture } from "@babylonjs/core/Materials/Textures/cubeTexture.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
-import type { ShadowRequest } from "../render/babylon/frameGraph";
+import type { ShadowRequest } from "../render/babylon/shadowPasses";
 import { BabylonLighting, reclusterForNextCamera } from "../render/babylon/lighting";
 import { resolveObjectURL } from "node:buffer";
 import { studioHdrUrl } from "../render/babylon/studioEnvironment";
-import { pbr } from "../render/babylon/materials";
+import { pbr } from "../render/babylon/enginePbr";
 
 /**
  * A box under `scene`'s lights with clean shader defines. The returned function says whether anything

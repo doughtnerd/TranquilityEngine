@@ -16,7 +16,7 @@ import { World } from "../core/World";
 import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../index";
 import { MeshRenderer } from "../render/components";
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
-import { meshOf } from "../render/babylon/materials";
+import { meshOf } from "../render/babylon/modelVertices";
 import { previewMaterials } from "../render/babylon/previews/common";
 import { loadMeshes, materialSlots, meshesIfLoaded } from "../scene/models";
 import { defaultShaderGraph, defaultShaderSubGraph, formatShaderGraph } from "../scene/shaderGraph";

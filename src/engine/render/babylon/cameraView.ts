@@ -1,0 +1,57 @@
+/**
+ * What the Babylon frame graph (`frameGraph.ts`, ADR 0075 stage 3) is told about one camera each frame, and the
+ * drawing-buffer size that follows from it. The frame's pass builders (ADR 0693) read it too.
+ */
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import type { Color4 } from "@babylonjs/core/Maths/math.color.js";
+import type { PostEffects, ToneMappingName } from "../postEffects";
+import type { RenderTarget } from "./renderTextures";
+
+/** One camera's part of the frame. */
+export interface CameraView {
+  camera: TargetCamera;
+  /** Its rectangle on the canvas, fractions from the bottom-left (ADR 0056). */
+  viewport: { x: number; y: number; width: number; height: number };
+  /** Clear colour (sRGB), or null to draw over the cameras before it. */
+  clear: Color4 | null;
+  /** Its effects on this tier, or null for none. */
+  effects: PostEffects | null;
+  toneMapping: ToneMappingName;
+  exposure: number;
+  /** Draw the editor's overlay right after this camera (at most one). */
+  overlay?: boolean;
+  /** Draw the game's screen UI after this camera and its overlay (at most one; ADR 0076). */
+  ui?: boolean;
+  /** Editor: draw the camera preview's screen UI (`BabylonFrame.previewUI`) after this camera, the preview inset. */
+  previewUI?: boolean;
+  /**
+   * Draw into a render texture asset instead of the canvas (ADR 0109): the whole texture, at its size.
+   * `viewport` is ignored. With `hdr` the finish pass writes linear colour without tone mapping.
+   */
+  target?: RenderTarget;
+  /**
+   * Editor (ADR 0111): a colour (sRGB) shown behind the scene as it is, not tone mapped with it. The
+   * camera clears to transparent and the finish pass puts this behind what it drew.
+   */
+  backdrop?: Color4;
+  /**
+   * ADR 0542 §3: the meshes this view draws (its cull task's object list, so its geometry pass and render pass draw the
+   * same set), or absent for every mesh in the scene.
+   */
+  objects?: readonly AbstractMesh[];
+  /** Editor (ADR 0674): the finish pass shows the transparent overdraw count instead of grading and tone mapping. */
+  overdraw?: boolean;
+  /**
+   * Editor (ADR 0685): the scene view's own camera, moved by the user's hand. Its temporal anti-aliasing history resets
+   * on any change of view (each navigation step), not only on a cut, so the view never smears while it moves.
+   */
+  resetHistoryOnMove?: boolean;
+}
+
+/** The drawing-buffer size of a camera's rectangle (or its render texture). */
+export function viewSize(v: CameraView, engine: AbstractEngine): { width: number; height: number } {
+  if (v.target) return { width: v.target.width, height: v.target.height };
+  return { width: Math.max(1, Math.round(v.viewport.width * engine.getRenderWidth())), height: Math.max(1, Math.round(v.viewport.height * engine.getRenderHeight())) };
+}

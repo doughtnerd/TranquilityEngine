@@ -72,8 +72,8 @@ import { MAX_WAKES, TRAIL_TEXELS, updateWakes, type WakeFrame } from "../water/w
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { BabylonWakeField, canRunWakeFieldOnGpu } from "./wakeFieldGpu";
 import { waterLimits } from "../water/waterQuality";
-import { keepOutOfSceneDepth, requestSceneDepth, sceneDepthBehind } from "./frameGraph";
-import { useEngineLightFalloff } from "./materials";
+import { keepOutOfSceneDepth, requestSceneDepth, sceneDepthBehind } from "./sceneDepthRegistry";
+import { useEngineLightFalloff } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 

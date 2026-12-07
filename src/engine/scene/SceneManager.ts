@@ -12,7 +12,7 @@ import { normalizeAssetPath } from "./assetPath";
 import { sceneNodeName } from "./scenePath";
 import type { LoadPhase, LoadProgress, LoadProgressCallback } from "../core/loadProgress";
 import type { LoadTicket } from "../core/worldLifecycle";
-import { LOAD_DEADLINE_MS, phaseOf, type PhaseRunOptions } from "../render/phaseRun";
+import { LOAD_DEADLINE_MS, phaseOf, type PhaseRunOptions } from "../core/phaseRun";
 
 export interface LoadSceneOptions {
   /** Keep already-loaded scene nodes instead of replacing them (ADR 0016). */

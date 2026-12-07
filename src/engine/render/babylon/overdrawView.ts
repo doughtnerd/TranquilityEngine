@@ -14,7 +14,7 @@
  * - Custom `ShaderMaterial`s use the hook at the end (`overdrawShader`, `useOverdraw`): the kernel particle
  *   draws (transparent) and the sky (opaque).
  *
- * The finish pass shows the count (`finishShader.ts`, `CameraView.overdraw` in `frameGraph.ts`).
+ * The finish pass shows the count (`finishShader.ts`, `CameraView.overdraw` in `cameraView.ts`).
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";

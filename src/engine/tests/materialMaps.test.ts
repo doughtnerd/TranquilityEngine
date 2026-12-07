@@ -7,7 +7,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGraphMaterial } from "../render/babylon/graphMaterial";
 import { graphShaders } from "./graphPluginCode";
-import { applyBuiltinSettings, builtinTextureSlots } from "../render/babylon/materials";
+import { applyBuiltinSettings, builtinTextureSlots } from "../render/babylon/builtinMaterials";
 import { compileShaderGraph } from "../render/shaderGraph/compile";
 import { Color } from "../core/math";
 import { MATERIAL_MAPS, defaultMaterialSettings, parseMaterial, formatMaterial, type MaterialSettings } from "../scene/material";

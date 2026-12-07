@@ -36,3 +36,6 @@ sdl3-sys = { version = "0.7.3", default-features = false, features = ["no-sdl-au
 # The debug link's Tauri commands (ADR 0379, 0403), shared with the Studio's shell; they wrap
 # native/ws-listener (tungstenite on std threads). The editor only; exported games connect, never listen.
 myco-debug-link-tauri = { path = "../native/debug-link-tauri" }
+# The lightmap baker (ADR 0690 §3), threaded with rayon: the desktop editor's bake path (src/lightbake.rs). The
+# browser editor runs the same crate as wasm (native/lightbake/build.mjs).
+lb-core = { path = "../native/lightbake/crates/lb-core", features = ["threads"] }

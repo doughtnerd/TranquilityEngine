@@ -14,7 +14,9 @@ import { graphValues, overrideWarnings, type MaterialWarning } from "../material
 import type { BabylonGraphMaterial } from "./graphMaterial";
 import type { CopyTextures } from "./copyTextures";
 import type { HeldCopy, MaterialCopies } from "./materialCopies";
-import { applyBuiltinOverrides, applySlotOverrides, hasLiveTextureTransform, type SlotAdjust } from "./materials";
+import { applyBuiltinOverrides, applySlotOverrides } from "./materialOverrides";
+import { hasLiveTextureTransform } from "./liveTextureTransforms";
+import type { SlotAdjust } from "./modelMaterials";
 
 export interface RendererCopiesDeps {
   readonly copies: MaterialCopies;

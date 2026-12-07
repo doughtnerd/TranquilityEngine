@@ -17,7 +17,8 @@ import { cameraView as visibilityViewOf } from "../visibility/views";
 import { EDITOR_LAYER_MASK } from "./editorContext";
 import type { FeatureView } from "./feature";
 import type { RenderFeatureSet } from "./featureSet";
-import type { BabylonFrame, CameraView } from "./frameGraph";
+import type { CameraView } from "./cameraView";
+import type { BabylonFrame } from "./frameGraph";
 import { probeView, type BabylonProbes } from "./probes";
 import { ViewObjectLists, cascadesOf } from "./viewObjects";
 

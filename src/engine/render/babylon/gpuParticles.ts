@@ -32,7 +32,7 @@ import { overdrawShader, useOverdraw } from "./overdrawView";
 import type { KernelTextures } from "./kernelMaterial";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { WebGpuRun } from "../particles/gpu/webgpuRun";
-import { hasSceneFrame, lowResDepth, requestSceneDepth, sceneDepth } from "./frameGraph";
+import { hasSceneFrame, lowResDepth, requestSceneDepth, sceneDepth } from "./sceneDepthRegistry";
 import { drawAtHalfResolution, emptyLowResDepth, halfResAlphaMode } from "./lowResTransparency";
 import type { Draw } from "./particleDraw";
 import type { LiveDraw } from "./liveDraws";

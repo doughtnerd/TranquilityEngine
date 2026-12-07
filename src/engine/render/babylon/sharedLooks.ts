@@ -12,7 +12,7 @@ import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
-import { pbr } from "./materials";
+import { pbr } from "./enginePbr";
 
 /** A look as its users see it. */
 export interface SharedLook {

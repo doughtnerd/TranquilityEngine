@@ -97,7 +97,8 @@ describe("the geometry pass's depth (ADR 0075)", () => {
     const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
     const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
     const { Mesh } = await import("@babylonjs/core/Meshes/mesh.js");
-    const { BabylonFrame, keepOutOfSceneDepth, requestSceneDepth } = await import("../render/babylon/frameGraph");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const { keepOutOfSceneDepth, requestSceneDepth } = await import("../render/babylon/sceneDepthRegistry");
     const engine = new NullEngine();
     (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
     const scene = new Scene(engine);
@@ -139,7 +140,8 @@ describe("the geometry pass's depth (ADR 0075)", () => {
     const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
     const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
     const { Mesh } = await import("@babylonjs/core/Meshes/mesh.js");
-    const { BabylonFrame, keepOutOfSceneDepth, requestSceneDepth } = await import("../render/babylon/frameGraph");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const { keepOutOfSceneDepth, requestSceneDepth } = await import("../render/babylon/sceneDepthRegistry");
     const engine = new NullEngine();
     (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
     const scene = new Scene(engine);

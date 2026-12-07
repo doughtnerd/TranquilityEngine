@@ -11,7 +11,7 @@ import { decodeBakedModel, encodeBakedModel } from "../models/bakedModel";
 import { parseImportSettings } from "../scene/importSettings";
 import { migrateSceneFile } from "../scene/SceneLoader";
 import { drawnVariant, loadMeshes, loadModel, materialSlots } from "../scene/models";
-import { modelBaseMaterial } from "../render/babylon/materials";
+import { modelBaseMaterial } from "../render/babylon/modelMaterials";
 import { carGltf, dataUrl } from "./fixtures/gltf/carGltf";
 
 const round = (a: ArrayLike<number>) => Array.from(a, (n) => +n.toFixed(4) || 0);

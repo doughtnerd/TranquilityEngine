@@ -1,7 +1,7 @@
 // ADR 0616 §1: a run through a load's phases, in order, with its deadlines (a phase stalled for 5 s counts as done;
 // the whole run ends by its deadline), on fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LoadPhase } from "../core/loadProgress";
+import type { LoadPhase } from "./loadProgress";
 import { LOAD_DEADLINE_MS, PHASE_STALL_MS, PhaseRun, phaseOf } from "./phaseRun";
 
 beforeEach(() => vi.useFakeTimers());

@@ -9,7 +9,7 @@
  *
  * No renderer types: the scene loader runs its asset phases through it, the renderer its readiness phases.
  */
-import type { LoadPhase } from "../core/loadProgress";
+import type { LoadPhase } from "./loadProgress";
 
 /** A phase without progress for this long counts as done. */
 export const PHASE_STALL_MS = 5000;

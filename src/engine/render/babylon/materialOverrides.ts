@@ -1,0 +1,167 @@
+/**
+ * A renderer's own copy of a material, set in place from its property overrides (ADR 0049, 0371 T24, 0694): a
+ * built-in material asset's copy from `MeshRenderer` / script `Material` values (sRGB colours, degrees), and a model
+ * slot's copy from its slot overrides (linear colours, radians, glTF's extras and a live texture transform). Both put
+ * every property back to the base material's value first, so only uniforms change and an override can change every
+ * frame.
+ */
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { parseHex } from "../../core/colorSpace";
+import { Color as EngineColor } from "../../core/math";
+import type { GraphValue } from "../../scene/shaderGraph";
+import type { MaterialPropertyValue } from "../components";
+import { setLinearColor3 } from "./linearColor";
+import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
+import type { TextureTransform } from "./textureTransform";
+
+/** An override's colour value (a hex string or an [r, g, b, a] array), or null. */
+function overrideColor(v: GraphValue | undefined): EngineColor | null {
+  if (Array.isArray(v)) return EngineColor.from(v as number[]);
+  return typeof v === "string" && parseHex(v) ? EngineColor.from(v) : null;
+}
+
+/**
+ * The numeric overrides both a built-in copy and a model slot's copy take in the same units, each with its setter
+ * (a layer switches on above 0). The single list of them: `applySlotOverrides` hands exactly these on.
+ */
+const NUMBER_OVERRIDES: readonly (readonly [string, (m: PBRMaterial, v: number) => void])[] = [
+  ["metalness", (m, v) => (m.metallic = v)],
+  ["roughness", (m, v) => (m.roughness = v)],
+  ["clearcoat", (m, v) => ((m.clearCoat.isEnabled = v > 0), (m.clearCoat.intensity = v))],
+  ["clearcoatRoughness", (m, v) => (m.clearCoat.roughness = v)],
+  ["sheen", (m, v) => ((m.sheen.isEnabled = v > 0), (m.sheen.intensity = v))],
+  ["sheenRoughness", (m, v) => (m.sheen.roughness = v)],
+  ["transmission", (m, v) => ((m.subSurface.isRefractionEnabled = v > 0), (m.subSurface.refractionIntensity = v))],
+  ["thickness", (m, v) => (m.subSurface.maximumThickness = Math.max(v, 0.001))],
+  ["ior", (m, v) => (m.indexOfRefraction = v)],
+  ["iridescence", (m, v) => ((m.iridescence.isEnabled = v > 0), (m.iridescence.intensity = v))],
+  ["iridescenceIOR", (m, v) => (m.iridescence.indexOfRefraction = v)],
+  ["anisotropy", (m, v) => ((m.anisotropy.isEnabled = v > 0), (m.anisotropy.intensity = v))],
+  ["specularIntensity", (m, v) => (m.metallicF0Factor = v)],
+];
+
+/**
+ * A renderer's copy of a built-in material set in place (ADR 0049): every property an override can
+ * touch back to `base`'s value, then `values`' overrides (all but `texture`). Done in place so the copy
+ * (and the meshes drawing it, and its compiled effect) live as long as the renderer: changing an
+ * override every frame, as a fade does, only changes uniforms.
+ */
+export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values: Record<string, GraphValue>): void {
+  m.albedoColor.copyFrom(base.albedoColor);
+  m.alpha = base.alpha;
+  m.transparencyMode = base.transparencyMode;
+  m.emissiveColor.copyFrom(base.emissiveColor);
+  m.metallic = base.metallic;
+  m.roughness = base.roughness;
+  m.clearCoat.isEnabled = base.clearCoat.isEnabled;
+  m.clearCoat.intensity = base.clearCoat.intensity;
+  m.clearCoat.roughness = base.clearCoat.roughness;
+  m.sheen.isEnabled = base.sheen.isEnabled;
+  m.sheen.intensity = base.sheen.intensity;
+  m.sheen.roughness = base.sheen.roughness;
+  m.sheen.color.copyFrom(base.sheen.color);
+  m.subSurface.isRefractionEnabled = base.subSurface.isRefractionEnabled;
+  m.subSurface.refractionIntensity = base.subSurface.refractionIntensity;
+  m.subSurface.maximumThickness = base.subSurface.maximumThickness;
+  m.indexOfRefraction = base.indexOfRefraction;
+  m.iridescence.isEnabled = base.iridescence.isEnabled;
+  m.iridescence.intensity = base.iridescence.intensity;
+  m.iridescence.indexOfRefraction = base.iridescence.indexOfRefraction;
+  m.anisotropy.isEnabled = base.anisotropy.isEnabled;
+  m.anisotropy.intensity = base.anisotropy.intensity;
+  m.anisotropy.angle = base.anisotropy.angle;
+  m.metallicF0Factor = base.metallicF0Factor;
+  m.metallicReflectanceColor.copyFrom(base.metallicReflectanceColor);
+
+  const color = overrideColor(values.color);
+  if (color) {
+    setLinearColor3(m.albedoColor, color);
+    m.alpha = color.a;
+    m.transparencyMode = color.a < 1 ? PBRMaterial.PBRMATERIAL_ALPHABLEND : base.transparencyMode;
+  }
+  const emission = overrideColor(values.emission);
+  if (emission) setLinearColor3(m.emissiveColor, emission);
+  for (const [key, set] of NUMBER_OVERRIDES) {
+    const v = values[key];
+    if (typeof v === "number") set(m, v);
+  }
+  const rotation = values.anisotropyRotation;
+  if (typeof rotation === "number") m.anisotropy.angle = (rotation * Math.PI) / 180;
+  const sheenColor = overrideColor(values.sheenColor);
+  if (sheenColor) setLinearColor3(m.sheen.color, sheenColor);
+  const specular = overrideColor(values.specularColor);
+  if (specular) setLinearColor3(m.metallicReflectanceColor, specular);
+}
+
+/** A slot override's numbers (a vector, colour or list of numbers), or null for a number or string. */
+function components(v: MaterialPropertyValue | undefined): readonly number[] | null {
+  if (v === undefined || typeof v === "number" || typeof v === "string") return null;
+  if (v instanceof EngineColor) return [v.r, v.g, v.b, v.a];
+  if (Array.isArray(v)) return v as readonly number[];
+  const x = v as { x: number; y: number; z?: number };
+  return x.z === undefined ? [x.x, x.y] : [x.x, x.y, x.z];
+}
+
+/** The numeric properties of a slot that `applyBuiltinOverrides` drives; the other names of a slot are handled in {@link applySlotOverrides}. */
+const SLOT_NUMBERS: ReadonlySet<string> = new Set(NUMBER_OVERRIDES.map(([key]) => key));
+
+const NO_VALUES: Record<string, GraphValue> = Object.freeze({});
+
+/**
+ * One material slot of a renderer's copy of a model's material (`copy`, a clone of `base` with its own textures), set
+ * in place from the renderer's slot overrides (`MeshRenderer.setMaterialProperty(name, value, slot)`, ADR 0371's
+ * `materials[slot].<name>` tracks), back to `base`'s value for every property without one. Colours are linear, as
+ * a model surface holds them; `anisotropyRotation` and the glTF extras are radians and glTF's units. Only uniforms
+ * change, so an animation can change a slot every frame (`clearcoat`, `sheen`, `transmission`, `iridescence`,
+ * `anisotropy` and `dispersion` switch their layer on above 0, which compiles the shader once).
+ */
+export function applySlotOverrides(copy: PBRMaterial, base: PBRMaterial, values: ReadonlyMap<string, MaterialPropertyValue>): void {
+  let numbers: Record<string, GraphValue> | null = null;
+  for (const [k, v] of values) if (typeof v === "number" && SLOT_NUMBERS.has(k)) (numbers ??= {})[k] = v;
+  applyBuiltinOverrides(copy, base, numbers ?? NO_VALUES);
+  const num = (k: string): number | undefined => {
+    const v = values.get(k);
+    return typeof v === "number" ? v : undefined;
+  };
+  let n: number | undefined;
+  let c: readonly number[] | null;
+  if ((c = components(values.get("color"))) && c.length >= 3) {
+    copy.albedoColor.set(c[0], c[1], c[2]);
+    if (c.length > 3) {
+      copy.alpha = c[3];
+      if (c[3] < 1 && base.transparencyMode === null) copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    }
+  }
+  if ((c = components(values.get("emission"))) && c.length >= 3) copy.emissiveColor.set(c[0], c[1], c[2]);
+  if ((c = components(values.get("sheenColor"))) && c.length >= 3) copy.sheen.color.set(c[0], c[1], c[2]);
+  if ((c = components(values.get("specularColor"))) && c.length >= 3) copy.metallicReflectanceColor.set(c[0], c[1], c[2]);
+  copy.subSurface.tintColor.copyFrom(base.subSurface.tintColor);
+  if ((c = components(values.get("attenuationColor"))) && c.length >= 3) copy.subSurface.tintColor.set(c[0], c[1], c[2]);
+  copy.subSurface.tintColorAtDistance = (n = num("attenuationDistance")) !== undefined ? n : base.subSurface.tintColorAtDistance;
+  copy.alphaCutOff = (n = num("alphaCutoff")) !== undefined ? n : base.alphaCutOff;
+  copy.ambientTextureStrength = (n = num("occlusionStrength")) !== undefined ? n : base.ambientTextureStrength;
+  if (copy.bumpTexture && base.bumpTexture) copy.bumpTexture.level = (n = num("normalScale")) !== undefined ? n : base.bumpTexture.level;
+  if (copy.clearCoat.bumpTexture && base.clearCoat.bumpTexture) copy.clearCoat.bumpTexture.level = (n = num("clearcoatNormalScale")) !== undefined ? n : base.clearCoat.bumpTexture.level;
+  if ((n = num("anisotropyRotation")) !== undefined) copy.anisotropy.angle = n;
+  copy.iridescence.minimumThickness = (n = num("iridescenceThicknessMinimum")) !== undefined ? n : base.iridescence.minimumThickness;
+  copy.iridescence.maximumThickness = (n = num("iridescenceThicknessMaximum")) !== undefined ? n : base.iridescence.maximumThickness;
+  if ((n = num("dispersion")) !== undefined) {
+    copy.subSurface.isDispersionEnabled = n > 0;
+    copy.subSurface.dispersion = n;
+  } else {
+    copy.subSurface.isDispersionEnabled = base.subSurface.isDispersionEnabled;
+    copy.subSurface.dispersion = base.subSurface.dispersion;
+  }
+  const live = liveTextureTransform(base);
+  if (live) {
+    const offset = components(values.get("textureTransform.offset"));
+    const scale = components(values.get("textureTransform.scale"));
+    const rotation = num("textureTransform.rotation");
+    const t: TextureTransform = {
+      offset: offset && offset.length >= 2 ? [offset[0], offset[1]] : live.offset,
+      scale: scale && scale.length >= 2 ? [scale[0], scale[1]] : live.scale,
+      rotation: rotation ?? live.rotation,
+    };
+    setCopyTextureTransform(copy, base, t);
+  }
+}

@@ -29,7 +29,7 @@ import type { ParticleRaycast } from "../particles/gpu/kernelSteps";
 import { ProgramRunner, playTimes } from "../particles/programRunner";
 import { randomForSeed } from "../particles/random";
 import { BabylonKernelHost, SceneDepth } from "./gpuParticles";
-import { hasSceneFrame } from "./frameGraph";
+import { hasSceneFrame } from "./sceneDepthRegistry";
 import { outputDraws, outputHalfRes } from "../../scene/particleGraph";
 import { ParticleFogMedia, type ParticleFogGroup } from "./particleFog";
 import type { SystemRun } from "./particleDraw";

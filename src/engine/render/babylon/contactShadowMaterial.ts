@@ -12,7 +12,7 @@
  *   differs per mesh, so the channel → light-index table (`mycoContactLights`, -1 for none) is written for every draw in
  *   `hardBindForSubMesh` (Babylon skips `bindForSubMesh` between draws of one material). Lights in the clustered
  *   container have no index of their own, so a Light with contact shadows stays out of it (`lighting.ts`).
- * - **The mask:** the camera's `contactShadowMask` (`frameGraph.ts`), fetched at each draw, read at the fragment's
+ * - **The mask:** the camera's `contactShadowMask` (`sceneDepthRegistry.ts`), fetched at each draw, read at the fragment's
  *   pixel. A draw into a target of another size (a probe, a half-res pass) or a camera without the pass gets a white
  *   texture and no channels.
  *
@@ -33,7 +33,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { CONTACT_SHADOW_CHANNELS } from "../lights/lightRules";
-import { contactShadowMask } from "./frameGraph";
+import { contactShadowMask } from "./sceneDepthRegistry";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 
