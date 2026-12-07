@@ -57,8 +57,12 @@ export interface GeneratedLods {
   readonly bounds: Bounds6;
 }
 
-/** Attribute weights for `simplifyWithAttributes` (the spike's: normals 1, UVs 0.5; colours, used as wind weights, 0.5). */
-const WEIGHT = { normal: 1, uv: 0.5, color: 0.5 } as const;
+/**
+ * Attribute weights for `simplifyWithAttributes` (the spike's: normals 1, UVs 0.5; colours, used as wind weights, 0.5). The
+ * second UV set (lightmaps, ADR 0690 §2) is weighted as the first, so levels stretch its charts as little as they do the
+ * texture's.
+ */
+const WEIGHT = { normal: 1, uv: 0.5, uv2: 0.5, color: 0.5 } as const;
 /**
  * The normal weight under `Permissive`. The simplifier measures attributes against positions scaled to a unit box, so
  * at weight 1 a collapse across a hard edge (normals 90° apart) costs about a whole mesh size: far over any level's
@@ -73,6 +77,7 @@ function attributes(streams: VertexStreams, on: boolean, permissive: boolean): {
   if (on) {
     if (streams.normals) parts.push({ array: streams.normals, size: 3, weight: permissive ? PERMISSIVE_NORMAL_WEIGHT : WEIGHT.normal });
     if (streams.uvs) parts.push({ array: streams.uvs, size: 2, weight: WEIGHT.uv });
+    if (streams.uvs2) parts.push({ array: streams.uvs2, size: 2, weight: WEIGHT.uv2 });
     if (streams.colors) parts.push({ array: streams.colors, size: 4, weight: WEIGHT.color });
   }
   const stride = parts.reduce((n, p) => n + p.size, 0);

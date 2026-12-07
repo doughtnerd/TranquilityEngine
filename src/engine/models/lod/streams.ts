@@ -5,7 +5,7 @@
  * Welding and reordering permute the vertices, so every stream (positions, normals, UVs, second UVs, colours, tangents,
  * skin joints and weights, and each morph target's deltas) goes through the same remap, once.
  */
-import { FNV1A_OFFSET, fnv1aWord } from "../../core/hash";
+import { FNV1A_OFFSET, fnv1aWord, hex32 } from "../../core/hash";
 
 /** One morph target's deltas (any may be absent). */
 export interface MorphStreams {
@@ -172,3 +172,57 @@ export function remapIndices(indices: Uint32Array, remap: Uint32Array): Uint32Ar
 export function streamArrays(streams: VertexStreams): (Float32Array | Uint16Array)[] {
   return streamList(streams).map((l) => l.array);
 }
+
+/**
+ * Every stream of `streams` gathered through `source` (`source[new] = old`): a vertex may be copied to several new ones
+ * (xatlas splits vertices on chart seams, `lightmapUv/`).
+ */
+export function gatherStreams(streams: VertexStreams, source: Uint32Array): VertexStreams {
+  const gather = <T extends Float32Array | Uint16Array>(array: T, size: number): T => {
+    const out = new (array.constructor as new (n: number) => T)(source.length * size);
+    for (let i = 0; i < source.length; i++) {
+      const from = source[i] * size;
+      for (let k = 0; k < size; k++) out[i * size + k] = array[from + k];
+    }
+    return out;
+  };
+  const opt = <T extends Float32Array | Uint16Array>(a: T | null, size: number): T | null => (a && size > 0 ? gather(a, size) : null);
+  return {
+    positions: gather(streams.positions, 3),
+    normals: opt(streams.normals, 3),
+    uvs: opt(streams.uvs, 2),
+    uvs2: opt(streams.uvs2, 2),
+    colors: opt(streams.colors, 4),
+    tangents: opt(streams.tangents, 4),
+    joints: opt(streams.joints, streams.influences),
+    weights: opt(streams.weights, streams.influences),
+    influences: streams.influences,
+    morphs: streams.morphs.map((m) => ({ positions: opt(m.positions, 3), normals: opt(m.normals, 3), tangents: opt(m.tangents, 3) })),
+  };
+}
+
+/** Two 32-bit hashes (FNV-1a and a multiply-xorshift) over the bytes of `arrays`, as 16 hex digits. */
+export function hashArrays(arrays: readonly ArrayBufferView[]): string {
+  let a = FNV1A_OFFSET;
+  let b = 0x9e3779b9;
+  for (const view of arrays) {
+    const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    const words = Math.floor(bytes.length / 4);
+    const aligned = view.byteOffset % 4 === 0 ? new Uint32Array(view.buffer, view.byteOffset, words) : null;
+    for (let i = 0; i < words; i++) {
+      const w = aligned ? aligned[i] : bytes[i * 4] | (bytes[i * 4 + 1] << 8) | (bytes[i * 4 + 2] << 16) | (bytes[i * 4 + 3] << 24);
+      a = fnv1aWord(a, w);
+      b = Math.imul(b ^ w, 0x85ebca6b);
+      b ^= b >>> 13;
+    }
+    for (let i = words * 4; i < bytes.length; i++) {
+      a = fnv1aWord(a, bytes[i]);
+      b = Math.imul(b ^ bytes[i], 0x85ebca6b);
+    }
+    // The length separates [x][yz] from [xy][z].
+    a = fnv1aWord(a, bytes.length);
+    b = Math.imul(b ^ bytes.length, 0xc2b2ae35);
+  }
+  return hex32(a) + hex32(b);
+}
+

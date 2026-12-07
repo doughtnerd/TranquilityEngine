@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { GeneratedLods } from "../engine/models/lod/generate";
-import { decodeLods, diskLodCache, encodeLods } from "./lodDiskCache";
+import { decodeLightmapUvs, decodeLods, diskLightmapUvCache, diskLodCache, encodeLightmapUvs, encodeLods } from "./lodDiskCache";
+import type { LightmapUvResult } from "../engine/models/lightmapUv/layout";
 import { MemoryFileSystem } from "./memoryFs";
 
 /** A small skinned, morphed mesh with two levels and an occluder, with odd array lengths to test alignment. */
@@ -114,5 +115,35 @@ describe("diskLodCache", () => {
     vi.spyOn(fs, "writeBinary").mockRejectedValue(new Error("disk full"));
     await expect(cache.set("other:1:1", sample())).resolves.toBeUndefined();
     warn.mockRestore();
+  });
+});
+
+describe("lightmap UV cache files (ADR 0690 §2)", () => {
+  const generated: LightmapUvResult = { kind: "generated", uvs: new Float32Array([0, 0, 0.5, 0, 0.5, 0.5, 0.25, 1, 1]), source: new Uint32Array([0, 1, 2, 2, 0]), indices: new Uint32Array([0, 1, 2, 3, 4, 2]) };
+
+  it("round-trip a generated layout and the two decisions without one", () => {
+    const back = decodeLightmapUvs(encodeLightmapUvs(generated))!;
+    expect(back).toEqual(generated);
+    if (back.kind !== "generated") throw new Error("not generated");
+    expect(back.uvs).toBeInstanceOf(Float32Array);
+    expect(back.source).toBeInstanceOf(Uint32Array);
+    for (const kind of ["kept", "inUse"] as const) expect(decodeLightmapUvs(encodeLightmapUvs({ kind }))).toEqual({ kind });
+  });
+
+  it("read as a miss when the bytes are an LOD file, cut short or damaged", () => {
+    const bytes = encodeLightmapUvs(generated);
+    expect(decodeLightmapUvs(bytes.subarray(0, bytes.length - 4))).toBeNull();
+    expect(decodeLightmapUvs(new Uint8Array(4))).toBeNull();
+    expect(decodeLightmapUvs(encodeLods(sample()))).toBeNull();
+    expect(decodeLods(bytes)).toBeNull();
+  });
+
+  it("keep results in the project's .myco/lightmap-uv/, so a new session finds them", async () => {
+    const fs = new MemoryFileSystem();
+    const key = "fedcba9876543210:8:6";
+    await diskLightmapUvCache(() => ({ fs, root: "C:\\game" })).set(key, generated);
+    expect([...fs.files.keys()].filter((k) => k.includes(".myco\\lightmap-uv\\"))).toHaveLength(1);
+    expect(await diskLightmapUvCache(() => ({ fs, root: "C:\\game" })).get(key)).toEqual(generated);
+    expect(await diskLodCache(() => ({ fs, root: "C:\\game" })).get(key)).toBeUndefined();
   });
 });
