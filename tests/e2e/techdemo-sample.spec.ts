@@ -28,7 +28,7 @@ const graphics = (JSON.parse(readFileSync(new URL("../../samples/techdemo/projec
  * the e2e browser's software GL the editor's scene view draws this scene at about a frame a second, and the check, whose
  * TypeScript worker is fed from the page, then takes minutes. The sample's scripts are type-checked by `npm run typecheck`.
  */
-const skipScriptCheck = (page: Page): Promise<void> => page.addInitScript(() => localStorage.setItem("myco.editor.checkScriptsBeforePlay", "false"));
+const skipScriptCheck = async (page: Page): Promise<void> => void (await page.addInitScript(() => localStorage.setItem("myco.editor.checkScriptsBeforePlay", "false")));
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
