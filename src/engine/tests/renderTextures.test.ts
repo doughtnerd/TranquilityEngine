@@ -76,7 +76,8 @@ describe("render textures on the Babylon backend (ADR 0109)", () => {
     const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
     const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
     const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
-    const { BabylonFrame, requestSceneDepth, sceneDepth } = await import("../render/babylon/frameGraph");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const { requestSceneDepth, sceneDepth } = await import("../render/babylon/sceneDepthRegistry");
     const camera = new TargetCamera("c", Vector3.Zero(), scene);
     const frame = new BabylonFrame(scene);
     const release = requestSceneDepth(scene, {});
@@ -84,11 +85,11 @@ describe("render textures on the Babylon backend (ADR 0109)", () => {
     const view = { camera, viewport: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 }, clear: new Color4(0, 0, 0, 1), effects: null, toneMapping: "agx" as const, exposure: 1, target };
     try {
       frame.render([view], [], [], 1); // builds the tasks; the GPU build fails on NullEngine
-      type Tasks = { geometry: { size: { width: number; height: number } } | null; render: { depthTexture?: number }; clear: { depthTexture?: number }; finish: { targetTexture: number; viewport?: unknown }; finishValues: Record<string, number[]> };
+      type Tasks = { geometry: { geometry: { size: { width: number; height: number } } | null }; scene: { render: { depthTexture?: number } }; clear: { depthTexture?: number } };
       const t = (frame as unknown as { views: Tasks[] }).views[0];
-      expect(t.geometry!.size).toEqual({ width: 64, height: 32 }); // the texture's size, not the viewport's
+      expect(t.geometry.geometry!.size).toEqual({ width: 64, height: 32 }); // the texture's size, not the viewport's
       expect(t.clear.depthTexture).toBeUndefined(); // depth: false
-      expect(t.render.depthTexture).toBeUndefined();
+      expect(t.scene.render.depthTexture).toBeUndefined();
       expect(sceneDepth(scene, camera)).toBeNull(); // the graph hasn't built (no GPU)
       release();
     } finally {

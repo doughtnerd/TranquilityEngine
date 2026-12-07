@@ -10,7 +10,7 @@
  *   `version` changes when the batching or the texture layout does, and `onLayoutChange` tells the 2D materials
  *   (`materials2D.ts`), which pick their lit materials again.
  * - `layout()` is the light textures' layout for the pass plan (ADR 0274): only it rebuilds the frame graph.
- * - `draw…` are called by the frame graph's 2D light task (`frameGraph.ts`) for each camera: one draw per shadow
+ * - `draw…` are called by the frame graph's 2D light task (`lights2DPass.ts`) for each camera: one draw per shadow
  *   texture and one per light texture (plus one per sprite light's texture), with nothing per light but vertex data.
  *
  * With no Light2D (or the scene view's 2D Lighting off) there's no layout: the pass isn't planned and every 2D draw is

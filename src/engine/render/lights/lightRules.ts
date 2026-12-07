@@ -1,7 +1,7 @@
 /**
  * The renderer-neutral rules of ADR 0688's lights: which area lights get a slot per camera, which lights get a
  * contact-shadow channel, and how a Light's shadow settings become a shadow map's filter (PCSS where the tier allows
- * soft shadows, PCF otherwise), kernel and PCSS light size. The Babylon backend (`babylon/lighting.ts`, `babylon/frameGraph.ts`) applies them.
+ * soft shadows, PCF otherwise), kernel and PCSS light size. The Babylon backend (`babylon/lighting.ts`, `babylon/shadowPasses.ts`) applies them.
  */
 
 /**

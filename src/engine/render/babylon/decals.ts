@@ -35,7 +35,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { DecalBatch, DecalBlend, DecalHost, DecalLook } from "../decals";
-import { requestSceneDepth, sceneDepth } from "./frameGraph";
+import { requestSceneDepth, sceneDepth } from "./sceneDepthRegistry";
 import { placeDecal } from "./layeredQuads";
 import { linearRgba } from "./linearColor";
 import { SharedLooks, type SharedLook } from "./sharedLooks";

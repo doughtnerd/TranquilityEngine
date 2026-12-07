@@ -37,7 +37,7 @@ import { fogSphereSamplers, fogSphereShader } from "../particles/gpu/kernelShade
 import { FOG_RADIUS, outputBox } from "../particles/particleBounds";
 import type { SphereList } from "../volumetricGrid";
 import { VOLUMETRIC_GPU_SLOTS } from "./froxelPasses";
-import { hasSceneFrame } from "./frameGraph";
+import { hasSceneFrame } from "./sceneDepthRegistry";
 import type { BabylonRun } from "./gpuParticles";
 import { addVolumetricMediaSource, volumetricFogSettings, type VolumetricGpuSystem, type VolumetricMediaSource } from "./volumetricFog";
 
