@@ -14,6 +14,7 @@
  * - **Baked lighting.** The baked lightmap alone on a white, non-reflective surface (no albedo, no real-time lights);
  *   meshes without a lightmap are flat.
  */
+import { fnv1a } from "../../core/hash";
 import { DEFAULT_LIGHTMAP_SETTINGS } from "./settings";
 
 /** Which lightmap view: texel density, the atlas charts, or the baked lighting alone. */
@@ -81,12 +82,8 @@ function hsl(h: number, s: number, l: number): number {
   return (f(0) << 16) | (f(8) << 8) | f(4);
 }
 
-/** A string's FNV-1a hash (32 bits). */
-function hash(s: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
-  return h >>> 0;
-}
+/** A string's hash (32 bits): colours only, never stored. */
+const hash = (s: string): number => fnv1a(s);
 
 const GOLDEN_TURN = 0.381966; // 1 − 1/φ: neighbouring atlases get far-apart hues
 
