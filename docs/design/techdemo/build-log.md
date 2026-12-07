@@ -2,6 +2,41 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## M10a: README, e2e smoke, web export, size check (2026-12-07)
+
+### Built
+- **`samples/techdemo/README.md`:** what the demo is, how to open it (`npm run dev`, `/editor.html?sample=techdemo`: the sample id is the folder name, which the `myco:samples` plugin in `vite.shared.ts` lists from every folder with a `project.json`, so nothing needed wiring; `src/editor/sampleTypes.ts` registers only Flappy's types for editor unit tests), the controls read from `input/*.input.json` and `FreeFlyCamera`, the station table with ADRs (from the `Station` components' `adrs`, plus 8, 9 and 12, which have no plaque), the tiers, the debug-link steps for an exported build (ADRs 0376, 0379, 0403 and `docs/wiki/guide/debug-link.md`: a web build with `--debug-listen --debug-lan` paired by room code, or `--debug-link 7790` to the desktop editor on the same machine), the tools' run order, and the credits with the CC BY 4.0 Rigged Figure named.
+- **`sample.json`:** the start screen's description no longer says "in progress"; it names Play, the tour and the controls.
+- **`tests/e2e/techdemo-sample.spec.ts`** (plan §5.1; not run here, the coordinator runs it):
+  - fast: `openEditor(page, { sample: "techdemo" })`, Play, the top `UIScreens` screen goes from `loading` to `title`, `Graphics.tier.name` equals `Graphics.defaultQuality`, which equals `project.json`'s `platformDefaults[Graphics.platform]` (web → Ultra), the game view changes between captures at least 2 s and 2 frames apart for 10 s, no `pageerror` or console error.
+  - `@slow`: Watch the tour (the title's `#tour` button focused through `UIView.query` + `UIButton.focused`, then Enter, as `ui-navigation.spec.ts` drives game UI), `Time.timeScale = 4` once the screens clear (the 200 s fly-through plus the finale's 36 s to the credits cue would otherwise take far longer under software GL), wait for the `credits` screen, then `timeScale` 1, `Graphics.quality = "Low"`, Back to the title, 10 s of changing captures at Low, Stop, no errors. Timeout 15 min. Run it with `--project=chromium-slow`.
+  - Everything goes through the public `myco` API, the editor UI and captures. `fixtures.ts`'s `play()` takes an optional `startTimeout` (as `playWithAudio` does), because Play type-checks the sample's ~30 scripts in a cold worker.
+
+### Web export (`npm run export -- samples/techdemo --out <scratch> --target web`)
+- **Succeeds** in 5 min 42 s (the player built with `npm run build:player` first). 444 project files, 37 scripts. The 23 WAVs encode to Vorbis: 9.6 MB → 0.8 MB. `node serve.mjs` serves it (index, `game.json`, `myco.js`, the scene answer 200). The fly-through in the exported build wasn't watched (no browser here).
+- **Size: 120 MB** (project 95.5 MB, of which the baked `.mycomesh` files are 65.3 MB beside the 14.8 MB of `.glb` they came from; player assets 24.1 MB; code 0.45 MB). This is plan §4.5's owner decision 2: `.mycomesh` stores float copies, not the meshopt streams, so the models grow about 4×; island_tree_01 alone is 10.1 MB baked from 2.8 MB.
+- Warnings: `models/RiggedFigure.glb: its bone map wasn't guessed (the Animation plugin isn't active)` although the project enables every plugin (apparently the Node export doesn't apply the project's plugins to model import; not investigated; harmless here, the ragdoll and graphs list their bones explicitly). `clips/arcade_gull_flap.anim.json` (a `Skeleton2D` clip) is also compiled "for models/RiggedFigure.glb#Skeleton" (0 B raw → 304 B), because ADR 0371's export compiles every bone-track clip once per skeleton the build references; the runtime picks the one its Animator uses, so it only wastes the file.
+- **The export ships `tools/`** (the generator scripts, 0.44 MB of `.mjs` and `sources.json`) under `project/tools/`: the exporter copies every non-script file and has no per-project exclude list.
+- In this worktree the export first failed with `"svelte" isn't installed` (31 errors): `nodeUIRuntimeSource` reads Svelte's runtime from `<checkout>/node_modules/`, and a git worktree has none (Node's own resolution walks up to the main checkout's, the UI bundle's reader doesn't). A symlink to the main checkout's `node_modules` fixed it; not an issue in a normal checkout.
+
+### Asset budget (tripwire 60 MB)
+The sample folder is **40.5 MB** (38.6 MiB), under the tripwire: models 15.6 MB (26 GLBs), textures 10.1 MB, music 6.2 MB and audio 3.9 MB (all 22 kHz WAV), scenes 1.5 MB (the scene JSON 0.5 MB, the shore map 1.0 MB), prefabs 0.6 MB, tools 0.4 MB, terrain 0.4 MB, levels 0.3 MB, everything else under 0.1 MB a folder. By type: `.glb` 14.8 MB, `.wav` 9.6 MB, `.jpg` 5.9 MB, `.png` 2.3 MB, `.webp` 1.9 MB, `.json` 1.4 MB, `.waterdepth` 1.0 MB. Against plan §4.5: geometry 15.6 MB is over its 10 MB line (the scans decimated less than planned), textures and terrain are under theirs, audio 10 MB is over its 8 MB line as WAV but ships as 0.8 MB of Vorbis; lightmaps (M8) aren't in yet.
+
+### Engine gaps found (reported, not worked around in engine code)
+1. **Exports carry both a model's `.glb` and its baked `.mycomesh`**, and the bake is float data (owner decision §4.5 (2)): the web build is 3× the sample folder.
+2. **No way to keep a project folder out of an export** (here `tools/`).
+3. **The Node export reports the Animation plugin inactive** for a model's bone-map guess in a project that enables it.
+4. **`Skeleton2D` clips are compiled against 3D model skeletons** at export (harmless, wasted bytes).
+5. The animation guide (`docs/wiki/guide/animation.md`, "Debug link") still says no shipped editor can accept a connection; 0379 and 0403 built that. Not changed here (outside the sample).
+
+### Tests
+`npm run typecheck` is clean (it covers `tests/e2e`). The five techdemo Vitest files and `src/editor/samples.test.ts` pass (35 tests). `npm run test:quick -- related` found no tests for the changed files. No Playwright run.
+
+### For the coordinator
+- Run `npx playwright test --project=chromium techdemo-sample` and `npx playwright test --project=chromium-slow --trace off techdemo-sample` (the `@slow` test is skipped under `chromium`).
+- Watch for: console errors the heavy scene raises under SwiftShader (any `console.error` fails both tests); the fast test's 90 s allowance for the loading screen and the frame waits (60 s for 2 frames) if software GL draws Ultra very slowly; the tour at 4× game speed reaching `credits` within 12 min.
+- Manual (plan §5.1): serve the web export and watch the fly-through; a desktop export wasn't tried.
+
 ## M9: materials (2026-12-07)
 
 ### Built

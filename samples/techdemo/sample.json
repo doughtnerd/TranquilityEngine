@@ -1,4 +1,4 @@
 {
   "name": "Golden Hour Harbour (tech demo)",
-  "description": "The engine tech demo, in progress: a coastal bay at golden hour with terrain, Gerstner sea with surf, a procedural sky with volumetric clouds, volumetric fog, scanned cliffs with LODs and occlusion, and the full post stack. Fly with WASD, Q/E, right-drag to look, Shift to go faster."
+  "description": "The engine tech demo: a coastal bay at golden hour with every feature at its highest quality: procedural sky, volumetric clouds and fog, a Gerstner sea with surf and wakes, scanned cliffs, a parallax-mapped village, a lit tavern with an arcade game, a networked regatta and a fly-through. Press Play, then Watch the tour or Explore (WASD, Q/E, right-drag to look, Shift to go faster; Escape pauses, F3 shows the stats). See README.md."
 }
