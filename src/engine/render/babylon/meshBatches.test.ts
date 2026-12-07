@@ -290,7 +290,7 @@ describe("mesh batches (ADR 0108, 0542)", () => {
 
     it("gives a lightmapped key a batch of its own per atlas, whose instances and pass sources carry each scale-offset (ADR 0690 §7)", () => {
       const src = sphereWithLevel();
-      const atlas = (index: number): LightmapAtlas => ({ scene: "s.scene.json", index, width: 64, height: 64, lightUrl: `light-${index}.png`, directionUrl: null, filtering: "bilinear", generation: 0 });
+      const atlas = (index: number): LightmapAtlas => ({ scene: "s.scene.json", index, width: 64, height: 64, lightUrl: `light-${index}.png`, directionUrl: null, filtering: "bilinear", scale: 1, generation: 0 });
       const [a0, a1] = [atlas(0), atlas(1)];
       const lit = (lightmap: LightmapAtlas, mode: DrawKey["mode"] = "auto"): DrawKey => ({ ...key(src, mode), lightmap });
       expect(sameDraw(key(src), lit(a0))).toBe(false);

@@ -32,3 +32,22 @@ Log of builds, measurements and findings. Newest last.
   value, probes, abort, input checks, the source hash).
 - **Not verified:** the Tauri commands are not compiled here (no GTK/WebKit development libraries in the container);
   `lb-core` with `threads` builds and passes natively, and `src-tauri/Cargo.lock` was resolved with `cargo metadata`.
+
+## 2026-12-07 — first real scene: the tech demo's tavern and market (M8)
+
+- **Headless bake:** `tools/bake-lightmaps.mjs <projectDir> [scene] [--status | --licences]` runs `editor/bake.ts`
+  in Node with the committed wasm core: the project read with `readProject`, the scene instantiated into an Editor
+  World (`instantiateDocument`, as `npm run nav:bake` does), lightmap UVs generated inline (xatlas, the export's host),
+  settings from the scene file, mesh versions as file sizes (the Lighting panel's), so the editor reads the result as
+  current. No engine change was needed to drive it.
+- **Throughput on a real scene** (673 renderers, 17 baked/mixed lights incl. 3 area lights, one 2048 × 1024 atlas with
+  about 2.0 M chart texels, 256 samples, 4 bounces; container load 2–8 from other agents): 3,653 M rays in 4,185 s,
+  0.87 M rays/s single-threaded wasm (the L1 room measured 1.5 M). 1024 samples would take about 4.6 h; wasm threads
+  or a Node path to the native `threads` build would be the fix (ADR 0690 §3 open question).
+- **RGBD range bug:** the scene is lit in physical units, and over half its lit texels clipped at RGBD's 255. Fixed with
+  an optional per-atlas `scale` (ADR 0690 §6 as-built note).
+- **Built-in cube UV2 wastes texels on slabs:** a cube's six faces get equal square cells whatever its scale, so a
+  13 × 0.1 × 11 m floor spends two thirds of its chart on its thin sides (the first tavern bake: 0.76 M of 1.6 M texels on
+  the floor). Packing sizes charts by total surface area, so the big faces end up at about 0.6 of the target density (a sixth of the chart for half the area).
+  Not fixed (an area-proportional cube unwrap, or packing by the largest face, would); the tech demo lowers the floor's
+  `lightmapScale` instead.

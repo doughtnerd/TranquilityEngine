@@ -71,6 +71,49 @@ About +3.7 MB: the station 4 textures 1.9 MB (the hair strip PNG is 0.85 MB), th
 2. **Curio shop:** the two tiles side by side read as "with and without".
 3. **Station 4:** whether the busts face the viewer (the bust is assumed to face +Z); the skin bust's colour, scattering and the ears glowing against the sun; whether the bust's carved normal map reads as skin or stone (lower `normalScale`); the eyes' refraction as the camera moves, the limbal ring, the vessels, the cornea highlight, and that they look at the viewer; the hair tuft's two highlights, backlit glow, cut-out edges with TAA; the fill's strength against the auto exposure; the plaque's placement on the pier edge; the tour's station 4 shot and its focus.
 
+## M8: lightmaps (stations 6 and 7) (2026-12-07)
+
+### Built
+- **What bakes** (`contributeGI`, all set in data; the generator tools say the same, checked by rerunning `village.mjs`, `life.mjs` and `tavern.mjs` into a scratch copy, whose prefabs and GI nodes came out byte-identical):
+  - **The tavern** (`t-tavern`, set up in M5): every static shape, the floor now at `lightmapScale` 1.5 (was 2) and the ceiling at 0.6, plinth and roof 0.5 (see the cube UV2 gap below). Lights as in M5: the sun, window area lights, the IES spot, the hearth and the candles `mixed`, the four lanterns `baked`.
+  - **The market fronts:** the square's paving (0.25: a 6 m box mostly underground), retaining wall (0.35) and steps (0.5) in `main.scene.json` (the only scene edits besides `settings.lightmapping`); the house prefabs `house_a`–`d` (every built-in shape at 0.25, plinths 0.15; this covers all 13 houses, the 9 round the square and 4 elsewhere, since the prefab is shared); the three stall prefabs and the fish stall's frame (not its fish or gull); and the market's props `Barrel_01`, `wooden_crate_01`, `wicker_basket_01` (prefab-level; every instance is in the market). The curio shop's shell stays out (station 11's own lighting).
+  - **UV2:** built-in shapes carry their hand-written UV2; the three prop models get theirs from the import's `lightmapUVs: "auto"` (xatlas; default, so their sidecars needed no change).
+- **Settings** (`settings.lightmapping` in `main.scene.json`): `bounces` 4, everything else the default: `texelsPerUnit` 20, `maxAtlasSize` 2048, `samples` 256, `directional` on, `denoise` on, bilinear. Plan §4 asked for 1024 samples and 40 texels/m in the tavern; with the single-threaded wasm baker that is a 4–5 h bake (below), so 256 samples with the denoiser, and density by `lightmapScale`.
+- **The bake, for real and headless:** `node tools/bake-lightmaps.mjs samples/techdemo` (new repo tool; documented at its head and in `docs/design/lightmaps/build-log.md`). It drives `src/plugins/lightmaps/editor/bake.ts`, the Lighting panel's own orchestration, with the committed wasm core in Node: the project read with `readProject`, the scene in an Editor World (`instantiateDocument`, as `npm run nav:bake` does), lightmap UVs generated inline, the panel's settings and mesh versions. `--status` prints whether the committed bake is current; `--licences` rewrites its `LICENSES.md` block (the bake does too).
+  - **Result:** 673 renderers in one 2048 × 1024 atlas (≈ 2.0 M chart texels: tavern 1.14 M, houses 0.42 M, square and stalls 0.43 M), plus the tavern's light probe volume (15 × 5 × 13 = 975 probes) traced by the same baker. 3,653 M rays in 4,185 s (70 min; 0.87 M rays/s, one thread, container load 2–8 from other agents). The re-bake after the RGBD fix took 3,988 s (66 min, 0.92 M rays/s; deterministic seed, so the same texels, only encoded with the scale).
+  - **Files:** `scenes/main.lightmaps/light-0.png` (2.1 MB), `dir-0.png` (1.9 MB), `lightmaps.json` (114 KB, `scale` 64), `scenes/main.probes/probes.lpv` (25 KB). `tools/bake-lightmaps.mjs --status` reads **current** (input hash `78b4eedd7aa27051`).
+- **Probe volume:** the tavern's `LightProbeVolume` is now `refresh: "baked"`, `bakedData: "asset:scenes/main.probes/probes.lpv"` (prefab and `tavern.mjs`), so it no longer cube-bakes on load. The reflection probe stays `onLoad` (it captures after the lightmaps load, ADR 0690 §7).
+- `LICENSES.md`: a `lightmaps` block written by the tool.
+
+### Asset budget (tripwire 60 MB)
+About 4.3 MB added (the atlases and the json). The sample is now ≈ 38 MB (39.8 MB counted by the size test's rule), under the tripwire; not raised.
+
+### Engine fixes
+- **RGBD lightmaps clipped light in physical units** (`render/lightmaps/rgbd.ts`, `format.ts`, `worldLightmaps.ts`, `babylon/lightmapPlugin.ts`, `plugins/lightmaps/editor/bake.ts`). RGBD holds at most 255, and the first bake of this scene (a 12,000 lux sun, lamps in lumen) clipped there in more than half its lit texels. An atlas entry now has an optional `scale` (a power of two fitting the brightest channel, `rgbdScaleFor`), written by the bake and multiplied back in the shader through a per-atlas define (`MYCO_LIGHTMAP_SCALE`). Additive (`myco.lightmaps@1`; older files read as scale 1). ADR 0690 §6 as-built note; tests in `lightmaps.test.ts` and `lightmapShader.test.ts`. The scene was baked again with it.
+
+### Engine gaps found (reported, not worked around in engine code)
+1. **The wasm baker is single-threaded and Node can't reach the native one.** 0.87 M rays/s here; 1024 samples (plan §4) would be ≈ 4.6 h. wasm threads (ADR 0690 §3, open) or a Node binding of `lb-core` with `threads` would make the plan's settings practical.
+2. **Built-in cube UV2 gives every face the same cell**, whatever the cube's scale: a thin slab (floor, ceiling, walls) spends two thirds of its chart on its edges, so its big faces get ≈ 0.6 of the target density. The tavern's floor alone took 0.76 M of 1.6 M texels in the first trial bake. An area-proportional unwrap for scaled cubes (or packing by face) would fix it.
+3. **Physical light units bake very bright values**, so dim texels in a bright atlas lose precision (RGBD's floor is about `scale / 2000`); BC6H or half-float storage (ADR 0690 open question) would avoid both this and the scale.
+4. **The Lighting panel's atlas preview** shows stored values, not times `scale`, and its exposure is fixed at 1: for a physically lit scene it reads almost all white.
+5. **The warm-up warms only scale-1 lightmap variants**, so the first lightmapped draw of this scene compiles its scaled variant.
+6. **A prefab-level `contributeGI` lightmaps every instance**: there is no per-instance "don't bake" short of an override per renderer, so the 4 houses away from the square bake too (cheap at 0.25).
+7. **Materials bake as constant colours** (ADR 0690 §8 as built): the tavern's planks, plaster and the houses' textures bounce their tint only.
+
+### Tests
+- New `src/engine/tests/techdemoLightmaps.test.ts` (4 tests, headless): the committed `lightmaps.json` parses as `myco.lightmaps@1` with no problems, its atlases decode at their recorded size, carry a scale, are lit (> 20 % of texels) with nothing non-finite and nothing clipped; its renderer keys are exactly the scene's static renderers (tavern, square, houses, stalls, a model prop) and its input hash is the scene's as the panel computes it (`lightmapStatus` reads `current`); the tavern volume is `baked` and its `.lpv` loads through `loadProbeVolumeFile` with the volume's grid and the bake's bounces, most probes valid and lit; in the running game (headless) every lightmapped renderer gets its atlas slot, the World's lightmaps read as active (so `baked` lights stop lighting in real time), and nothing warns about lightmaps or probes.
+- `techdemoSample.test.ts`: the tavern probe expectation is now `refresh: "baked"` with its `bakedData`.
+- Run: `npm run typecheck`; `npm run test:quick -- related` over the changed tests (techdemo, lightmaps, lightmap shader, mesh batches, the lightmaps plugin); `src/editor/samples.test.ts`. No Playwright.
+
+### Check by eye (in a browser: `?sample=techdemo`, viewpoints "Station 6" and "Station 7")
+1. **Brightness against the real-time light:** baked bounce in the tavern and under the market's awnings and eaves should match the probes on moving things (the fiddler, townsfolk) and not look washed out or dark. The units go through the new `scale`: if everything baked is ~16× too dark or bright, that's the scale path.
+2. **The lanterns (baked):** they light nothing in real time once the lightmap is active; their pools on tables and floor come from the lightmap only. Check they're there and soft.
+3. **Seams and leaks:** cube faces of walls, beams and the bar (built-in UV2 cells), light leaking under walls at floor level, dark lines between tavern floor and walls (dilation), and the houses' plinth tops at ground level.
+4. **Directional lightmaps on normal-mapped planks and plaster:** relief should still shade under baked light.
+5. **The props' xatlas UV2:** barrels, crates and baskets lightmapped without blotches; in the editor (import worker) and the game (inline) they should be identical.
+6. **Density:** View > Draw mode > Lightmap texel density at both stations (the floor and the houses read low, by design).
+7. **Exposure at the tavern door** with the baked interior.
+8. **A few small charts read speckled** in a log-scaled look at the atlas (some props and window frames): the denoiser at 256 samples leaves noise on tiny charts. More samples need gap 1.
 
 ## M6: the arcade (2026-12-07)
 

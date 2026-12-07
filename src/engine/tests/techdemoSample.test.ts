@@ -435,7 +435,7 @@ describe("tech demo sample", () => {
 
   it("gives the M5 tavern prefabs probes, area, IES and point lights, fog shafts, occluding walls and a reverb zone, all ready for the lightmap bake (station 7)", () => {
     const tavern = prefabComponents("prefabs/tavern/tavern.prefab.json");
-    expect(tavern.get("engine.LightProbeVolume")).toEqual([expect.objectContaining({ refresh: "onLoad", spacing: 1 })]);
+    expect(tavern.get("engine.LightProbeVolume")).toEqual([expect.objectContaining({ refresh: "baked", bakedData: "asset:scenes/main.probes/probes.lpv", spacing: 1 })]);
     expect(tavern.get("engine.ReflectionProbe")).toEqual([expect.objectContaining({ refresh: "onLoad", boxProjection: true })]);
     expect(tavern.get("engine.AudioReverbZone")).toEqual([expect.objectContaining({ preset: "room" })]);
     expect(tavern.get("engine.AudioZone")![0]).toMatchObject({ heard: "inside" });

@@ -6,7 +6,7 @@ import { decodeDirection, encodeDirections, shadeDirectional } from "./direction
 import { formatLightmaps, lightmapsFileOf, parseLightmaps, placementOf, type LightmapsFile } from "./format";
 import { hashBakeInputs, lightInput, rendererInput, type BakeInputs } from "./inputHash";
 import { applyScaleOffset, packCharts, uvChartStats, type LightmapChart } from "./packing";
-import { decodeRGBD, encodeRGBD } from "./rgbd";
+import { decodeRGBD, encodeRGBD, rgbdScaleFor } from "./rgbd";
 import { DEFAULT_LIGHTMAP_SETTINGS, lightmapSettingsJson, parseLightmapSettings, sceneLightmapSettings } from "./settings";
 
 describe("Lightmapping settings (ADR 0690 §5)", () => {
@@ -44,7 +44,7 @@ describe("the myco.lightmaps@1 file (ADR 0690 §6)", () => {
     inputHash: "0123456789abcdef",
     atlases: [
       { width: 512, height: 256, light: "light-0.png", direction: "dir-0.png" },
-      { width: 64, height: 64, light: "light-1.png" },
+      { width: 64, height: 64, light: "light-1.png", scale: 16 },
     ],
     renderers: {
       "wall": { atlas: 0, scaleOffset: [0.5, 0.25, 0.125, 0] },
@@ -81,6 +81,9 @@ describe("the myco.lightmaps@1 file (ADR 0690 §6)", () => {
     expect(back!.inputHash).toBe("");
     expect(back!.atlases[0]).toEqual({ width: 0, height: 0, light: "" }); // keeps its place; its renderers fall back
     expect(back!.atlases[1]).toEqual({ width: 32, height: 32, light: "light-1.png" });
+    const scales = parseLightmaps({ format: "myco.lightmaps@1", inputHash: "", atlases: [{ width: 4, height: 4, light: "a.png", scale: -2 }, { width: 4, height: 4, light: "b.png", scale: 1 }] });
+    expect(scales.file!.atlases.map((a) => a.scale)).toEqual([undefined, undefined]); // a bad scale reads as 1, with a problem
+    expect(scales.problems).toHaveLength(1);
     expect(Object.keys(back!.renderers)).toEqual(["c"]);
     expect(problems.length).toBeGreaterThanOrEqual(6);
     expect(parseLightmaps({ format: "myco.lightmaps@2" }).file).toBeNull();
@@ -262,5 +265,23 @@ describe("RGBD (ADR 0690 §6)", () => {
       const max = Math.max(values[i * 3]!, values[i * 3 + 1]!, values[i * 3 + 2]!);
       for (let c = 0; c < 3; c++) expect(Math.abs(out[c]! - values[i * 3 + c]!)).toBeLessThanOrEqual(max * 0.012 + 1e-4);
     }
+  });
+
+  it("scales light in physical units into its range by a power of two, and back, instead of clipping at 255", () => {
+    expect(rgbdScaleFor([0, 12, 255])).toBe(1);
+    expect(rgbdScaleFor([3000, 10, 1])).toBe(16); // 3000 / 255 = 11.8 → 16
+    expect(rgbdScaleFor([Number.POSITIVE_INFINITY, 300, Number.NaN])).toBe(2);
+    const values = [3000, 1500, 40, 255, 255, 255, 0.5, 0.25, 0.125];
+    const scale = rgbdScaleFor(values);
+    const bytes = encodeRGBD(values, undefined, scale);
+    const out = [0, 0, 0];
+    for (let i = 0; i < 3; i++) {
+      decodeRGBD(bytes, i, out, scale);
+      const max = Math.max(values[i * 3]!, values[i * 3 + 1]!, values[i * 3 + 2]!);
+      // Precision is relative to the texel's brightest channel, with a floor that grows with the scale (dim texels of a bright atlas).
+      for (let c = 0; c < 3; c++) expect(Math.abs(out[c]! - values[i * 3 + c]!)).toBeLessThanOrEqual(max * 0.012 + scale * 5e-4);
+    }
+    decodeRGBD(encodeRGBD([3000, 0, 0]), 0, out);
+    expect(out[0]).toBeCloseTo(255, 0); // unscaled, it clips
   });
 });

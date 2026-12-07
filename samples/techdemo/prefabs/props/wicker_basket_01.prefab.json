@@ -24,7 +24,8 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/wicker_basket_01.glb"
+            "mesh": "asset:models/wicker_basket_01.glb",
+            "contributeGI": true
           }
         }
       ]

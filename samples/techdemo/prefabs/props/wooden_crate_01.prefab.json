@@ -24,7 +24,8 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/wooden_crate_01.glb"
+            "mesh": "asset:models/wooden_crate_01.glb",
+            "contributeGI": true
           }
         }
       ]

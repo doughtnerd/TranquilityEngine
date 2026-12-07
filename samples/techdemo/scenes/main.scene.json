@@ -1,7 +1,10 @@
 {
   "format": "myco.scene@6",
   "settings": {
-    "physics": "3d"
+    "physics": "3d",
+    "lightmapping": {
+      "bounces": 4
+    }
   },
   "nodes": [
     {
@@ -5216,7 +5219,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/paving_square.material.json"
+            "material": "asset:materials/paving_square.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         },
         {
@@ -5261,7 +5266,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/retaining_wall.material.json"
+            "material": "asset:materials/retaining_wall.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.35
           }
         }
       ]
@@ -5296,7 +5303,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5341,7 +5350,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5386,7 +5397,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5431,7 +5444,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5476,7 +5491,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5521,7 +5538,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5566,7 +5585,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5611,7 +5632,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5656,7 +5679,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5701,7 +5726,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5746,7 +5773,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5791,7 +5820,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5836,7 +5867,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {
@@ -5881,7 +5914,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
           }
         },
         {

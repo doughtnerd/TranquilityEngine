@@ -37,6 +37,8 @@ export interface LightmapAtlas {
   /** The direction texture's URL, or null when the bake wasn't directional. "" stands for a placeholder. */
   readonly directionUrl: string | null;
   readonly filtering: LightmapFiltering;
+  /** What the decoded RGBD texels are multiplied by (the file's `scale`, 1 when absent). */
+  readonly scale: number;
   /** The asset generation it was read in: a later generation's atlases replace it. */
   readonly generation: number;
 }
@@ -258,7 +260,7 @@ export class WorldLightmaps {
           }
           const directionUrl = a.direction ? urlOf(`${folder}/${a.direction}`) : null;
           if (a.direction && !directionUrl) this.warnOnce(`lightmap:missing:${folder}/${a.direction}`, `"${path}" names "${a.direction}", which isn't in the project; its atlas draws without direction.`);
-          return { scene, index, width: a.width, height: a.height, lightUrl, directionUrl, filtering: file.settings.filtering, generation };
+          return { scene, index, width: a.width, height: a.height, lightUrl, directionUrl, filtering: file.settings.filtering, scale: a.scale ?? 1, generation };
         });
         bake = { file, atlases };
       }

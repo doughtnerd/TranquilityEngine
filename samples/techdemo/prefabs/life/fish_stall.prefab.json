@@ -53,7 +53,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/stall_wood.material.json"
+            "material": "asset:materials/stall_wood.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -88,7 +89,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/stall_wood.material.json"
+            "material": "asset:materials/stall_wood.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -123,7 +125,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/stall_wood.material.json"
+            "material": "asset:materials/stall_wood.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -158,7 +161,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/stall_wood.material.json"
+            "material": "asset:materials/stall_wood.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -193,7 +197,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/awning_stripe.material.json"
+            "material": "asset:materials/awning_stripe.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -228,7 +233,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/stall_wood.material.json"
+            "material": "asset:materials/stall_wood.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -264,7 +270,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/ice_bed.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -299,7 +306,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/stall_board.material.json"
+            "material": "asset:materials/stall_board.material.json",
+            "contributeGI": true
           }
         }
       ]

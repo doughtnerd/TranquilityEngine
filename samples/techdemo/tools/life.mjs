@@ -427,12 +427,13 @@ let fishStallPrefab;
 // The fish stall: a slanted ice bed under silver fish, the ice mist, a striped awning.
 {
   const nodes = [n("stall", "Fish Stall", null, [T()])];
+  const GI = { contributeGI: true }; // M8: the stall's frame bakes into the lightmaps (the fish and the gull don't)
   const p = (id, name, comps, parent = "stall") => nodes.push(n(id, name, parent, comps));
-  for (const [i, [x, z, hh]] of [[-1.5, 1.0, 2.5], [1.5, 1.0, 2.5], [-1.5, -1.0, 2.2], [1.5, -1.0, 2.2]].entries()) p(`pole-${i}`, "Pole", [T([x, hh / 2, z], ID, [0.09, hh / 2, 0.09]), cylinder("stall_wood")]);
-  p("awning", "Awning (sheen cloth)", [T([0, 2.42, 0.05], qAxis([1, 0, 0], 8), [3.5, 0.04, 2.5]), cube("awning_stripe")]);
-  p("counter", "Counter", [T([0, 0.42, 0.45], ID, [3.1, 0.84, 0.95]), cube("stall_wood")]);
-  p("ice", "Ice Bed", [T([0, 0.92, 0.5], qAxis([1, 0, 0], 12), [2.9, 0.14, 0.85]), cube("ice_bed", { castShadows: false })]);
-  p("sign", "Price Board", [T([1.35, 1.25, 1.0], qAxis([1, 0, 0], -12), [0.5, 0.36, 0.03]), cube("stall_board")]);
+  for (const [i, [x, z, hh]] of [[-1.5, 1.0, 2.5], [1.5, 1.0, 2.5], [-1.5, -1.0, 2.2], [1.5, -1.0, 2.2]].entries()) p(`pole-${i}`, "Pole", [T([x, hh / 2, z], ID, [0.09, hh / 2, 0.09]), cylinder("stall_wood", GI)]);
+  p("awning", "Awning (sheen cloth)", [T([0, 2.42, 0.05], qAxis([1, 0, 0], 8), [3.5, 0.04, 2.5]), cube("awning_stripe", GI)]);
+  p("counter", "Counter", [T([0, 0.42, 0.45], ID, [3.1, 0.84, 0.95]), cube("stall_wood", GI)]);
+  p("ice", "Ice Bed", [T([0, 0.92, 0.5], qAxis([1, 0, 0], 12), [2.9, 0.14, 0.85]), cube("ice_bed", { castShadows: false, ...GI })]);
+  p("sign", "Price Board", [T([1.35, 1.25, 1.0], qAxis([1, 0, 0], -12), [0.5, 0.36, 0.03]), cube("stall_board", GI)]);
   const r = seeded(17);
   for (let f = 0; f < 14; f++) {
     const x = -1.25 + (f % 7) * 0.4 + (r() - 0.5) * 0.08, z = 0.32 + Math.floor(f / 7) * 0.32;

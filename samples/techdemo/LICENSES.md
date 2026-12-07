@@ -404,6 +404,16 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `textures/closeup/skin_specular.png` | `tools/materials.mjs` | station 4: skin specular strength (red): oily patches and pores |
 | `textures/closeup/skin_thickness.png` | `tools/materials.mjs` | station 4: skin thickness map (green), ray-cast through marble_bust_01's mesh |
 <!-- materials:end -->
+<!-- lightmaps:begin -->
+### Baked lighting (written by `tools/bake-lightmaps.mjs`, the engine's lightmap baker, ADR 0690)
+
+| File | Made by | Notes |
+|---|---|---|
+| `scenes/main.lightmaps/dir-0.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: dominant light direction |
+| `scenes/main.lightmaps/light-0.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: irradiance, RGBD |
+| `scenes/main.lightmaps/lightmaps.json` | `tools/bake-lightmaps.mjs` | which atlas and where each lightmapped renderer samples, the settings and input hash |
+| `scenes/main.probes/probes.lpv` | `tools/bake-lightmaps.mjs` | light probe volume traced by the lightmap baker (L1 SH, validity) |
+<!-- lightmaps:end -->
 
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
