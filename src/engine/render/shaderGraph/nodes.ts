@@ -473,6 +473,26 @@ export const NODES: readonly NodeDef[] = [
     targets: ["sprite-custom-lit"],
     emit: () => ({ out: "mycoL2DLightDirection(fragmentInputs.position.xy)" }),
   },
+  // ADR 0691 §1: parallax occlusion for lit graphs: the UV a height map's surface shows at this pixel, for the graph's
+  // other samples. Height in red (white high); Scale in UV units, as a material's heightScale; Steps at most 64.
+  {
+    type: "parallaxOcclusion",
+    title: "Parallax Occlusion",
+    category: "Input",
+    keywords: "parallax pom height displacement depth bump uv offset",
+    targets: ["lit", "physical", "hair"],
+    fragmentOnly: true,
+    inputs: [{ id: "texture", label: "Height", type: "texture" }, uvIn(), float("scale", "Scale", 0.05), float("steps", "Steps", 16)],
+    outputs: [out("vec2", "uv", "UV")],
+    settings: [{ id: "texture", label: "Height", kind: "texture", default: "" }],
+    emit: (c) => {
+      c.sampleMode(c.in.texture, true);
+      c.helper("parallaxOcclusion");
+      const frame = `mycoTangentFrame(${c.builtin("worldPosition")}, ${c.builtin("worldNormal")}, ${c.in.uv})`;
+      // WGSL hands a texture on with its sampler (`<name>Sampler`), as Sub Graph functions take them.
+      return { uv: `mycoParallaxOcclusion(${c.in.texture}, ${c.in.texture}Sampler, ${c.in.uv}, ${frame}, ${c.builtin("viewDirection")}, ${c.in.scale}, ${c.in.steps})` };
+    },
+  },
   {
     type: "textureAsset",
     title: "Texture 2D Asset",

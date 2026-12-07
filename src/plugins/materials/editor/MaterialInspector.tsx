@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { Color } from "../../../engine";
 import { compileShaderGraph } from "../../../engine/render/shaderGraph/compile";
-import { MATERIAL_MAPS, colorHex, materialGraph, withShader, type MaterialAlphaMode, type MaterialInstancing, type MaterialMapKey, type MaterialSettings } from "../../../engine/scene/material";
+import { MATERIAL_MAPS, MATERIAL_PARALLAX_MODES, colorHex, materialGraph, withShader, type MaterialAlphaMode, type MaterialInstancing, type MaterialMapKey, type MaterialParallax, type MaterialSettings } from "../../../engine/scene/material";
 import { isShaderAssetPath, type ShaderAsset } from "../../../engine/scene/shaderAsset";
 import { propertyOverride, type GraphProperty, type GraphValue, type ShaderGraph } from "../../../engine/scene/shaderGraph";
 import { formatHex } from "../../../engine/core/colorSpace";
@@ -222,6 +222,21 @@ export function MaterialInspector(props: { path: string }) {
             {color("Emission", settings.emission, (c, drag) => set({ emission: c }, drag), false)}
             {number("Emission Intensity", settings.emissionIntensity, (v) => set({ emissionIntensity: Math.max(0, v) }))}
             {texture("Emission Map", settings.emissionMap, (v) => set({ emissionMap: v }))}
+            <h4 class="material-group">Parallax</h4>
+            {layerMaps("Parallax")}
+            {settings.heightMap && (
+              <label class="import-row" title="Off; offset (one shift along the view); or occlusion (ray-marched, steps by the graphics tier)">
+                <span>Parallax</span>
+                <select aria-label="Parallax" disabled={readOnly} value={settings.parallax} onChange={(e) => set({ parallax: (e.currentTarget as HTMLSelectElement).value as MaterialParallax })}>
+                  {MATERIAL_PARALLAX_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m === "off" ? "Off" : m === "offset" ? "Offset" : "Occlusion"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {settings.heightMap && number("Height Scale", settings.heightScale, (v, drag) => set({ heightScale: v }, drag), [0, 1])}
           </>
         )}
         {physical && (

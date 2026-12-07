@@ -8,9 +8,10 @@
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { normalizeAssetPath } from "../../scene/assetPath";
-import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, type BUILTIN_SHADERS, type MaterialSettings } from "../../scene/material";
+import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, parallaxMode, type BUILTIN_SHADERS, type MaterialSettings } from "../../scene/material";
 import { setHair } from "./hairMaterial";
 import { linearColor3 } from "./linearColor";
+import { setParallax } from "./parallax";
 import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
 
 /** A built-in shader's name. */
@@ -100,6 +101,7 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
     m.emissiveColor = linearColor3(settings.emission).scale(settings.emissionIntensity);
   }
   if (settings.shader !== "hair") setHair(m, null); // a material that was hair (a script's Material) stops being it
+  setParallax(m, parallaxMode(settings), settings.heightScale); // ADR 0691 §1: lit and physical with a height map
   shaderDraw(settings.shader).apply?.(m, settings);
 }
 
@@ -123,14 +125,35 @@ export function builtinTextureSlots(m: PBRMaterial, settings: MaterialSettings):
   };
   add(settings.texture, true, (tex) => (m.albedoTexture = tex));
   if (isUnlitShader(settings.shader)) return out;
-  add(settings.normalMap, false, (tex) => {
-    tex.level = settings.normalScale;
-    m.bumpTexture = tex;
-  });
+  // With parallax, the normal map arrives composed with the height map instead (`builtinParallaxMap`).
+  if (parallaxMode(settings) === "off") {
+    add(settings.normalMap, false, (tex) => {
+      tex.level = settings.normalScale;
+      m.bumpTexture = tex;
+    });
+  }
   const maps = shaderDraw(settings.shader).maps;
   for (const slot of MATERIAL_MAPS) {
-    if (!maps.includes(slot.shader)) continue;
+    if (!maps.includes(slot.shader) || slot.key === "heightMap") continue; // the height map goes in the normal map's alpha
     add(settings[slot.key], slot.srgb, (tex) => setMaterialMap(m, slot.key, tex, settings));
   }
   return out;
+}
+
+/**
+ * A built-in material asset's parallax map (ADR 0691 §1), when it draws parallax: the normal map's and the height map's
+ * image paths (no `asset:`; `normal` "" for none, a flat one), and how the composed map (`ParallaxMaps`) goes in: as
+ * the bump texture, at the normal map's strength. Null without parallax.
+ */
+export function builtinParallaxMap(m: PBRMaterial, settings: MaterialSettings): { normal: string; height: string; apply(tex: Texture): void } | null {
+  const height = parallaxMode(settings) === "off" ? "" : normalizeAssetPath(settings.heightMap);
+  if (!height) return null;
+  return {
+    normal: normalizeAssetPath(settings.normalMap),
+    height,
+    apply: (tex) => {
+      tex.level = settings.normalMap ? settings.normalScale : 1;
+      m.bumpTexture = tex;
+    },
+  };
 }

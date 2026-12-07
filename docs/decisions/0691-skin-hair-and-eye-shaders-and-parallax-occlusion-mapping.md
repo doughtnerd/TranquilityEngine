@@ -40,6 +40,30 @@ What HDRP and Unreal have and we don't:
 - **Quality:** the tier picks the step count (`parallaxSteps`: Low off → offset, Medium 8, High 16, Ultra 32).
 - **Shader graphs:** a **Parallax Occlusion** node (Height texture, Scale, Steps; outputs UV) for every lit target.
 - Self-shadowing from height is an open question.
+- **As built (2026-12-07):**
+  - **The default:** `parallax` is stored as `"occlusion"` by default and written only when it differs; it applies only
+    with a `heightMap` (`parallaxMode(settings)`, `off` otherwise, and for every shader but `lit` and `physical`).
+    `heightScale` is 0–1 UV units. `heightMap` is a `MATERIAL_MAPS` entry (group Parallax, linear), height in red.
+  - **Babylon's step count is hard-coded** (`minSamples` 4, `maxSamples` and `iMaxSamples` 15 in
+    `bumpFragmentFunctions`), with no define. Two new `pbrInjection.ts` points of kind `value`,
+    `parallaxMaxSamples` and `parallaxIterations`, replace the 15s with the tier's count (at least 4); `minSamples`
+    (head-on) stays 4. `MYCO_PARALLAX_STEPS` carries the count in the defines so each is its own program.
+  - **The plugin** (`render/babylon/parallax.ts`, `MycoParallax`) sets Babylon's `PARALLAX`, `PARALLAX_RHS` and
+    `PARALLAXOCCLUSION` itself whenever there is a bump texture: Babylon's own rule also asks for an albedo texture,
+    which a height-mapped surface need not have. Occlusion at tier steps 0 (Low) draws offset parallax. A tier change
+    marks the material dirty at its next bind. The material still gets `useParallax`, `useParallaxOcclusion` and
+    `parallaxScaleBias`. The pipeline key includes `parallaxSteps`.
+  - **Composed maps** (`ParallaxMaps`, one per material library): an `EffectRenderer` draw in the engine's language,
+    RGBA8, mipmapped, as large as the larger input. They're cached by the (normal, height) pair, not by tiling:
+    each user gets its own `Texture` on the shared image with its tiling (a reference on the image), released with
+    its build. The last release frees the image. Inputs are sampled untransformed, so a KTX2 normal map whose flip is in
+    its matrix would compose upside down.
+  - **Overrides:** `setMaterialProperty` takes `heightScale` always and `parallax` on a material whose asset draws
+    parallax. Only that material's normal map holds height: `parallax: "off"` in the asset composes nothing, so an
+    override can't turn it on.
+  - **Graph node:** `parallaxOcclusion` (Height texture, UV, Scale 0.05, Steps 16; output UV), for `lit`, `physical`
+    and `hair`. It's the helper `mycoParallaxOcclusion` (WGSL): screen-derivative tangent frame, up to 64 steps of
+    `textureSampleGrad` with gradients taken before the loop, then a linear crossing.
 
 **2. Skin: a `skin` shader and graph target.**
 - **Fields:** everything `lit` has, plus `scatteringColor` (how far each of R, G and B travels, as a tint; skin default

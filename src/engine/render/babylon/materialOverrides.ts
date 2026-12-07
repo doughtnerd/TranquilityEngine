@@ -9,10 +9,12 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { parseHex } from "../../core/colorSpace";
 import { Color as EngineColor } from "../../core/math";
 import type { GraphValue } from "../../scene/shaderGraph";
+import { MATERIAL_PARALLAX_MODES, type MaterialParallax } from "../../scene/material";
 import type { MaterialPropertyValue } from "../components";
 import { hairPlugin, type HairParams, type MycoHairPlugin } from "./hairMaterial";
 import { linearColor3, setLinearColor3 } from "./linearColor";
 import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
+import { parallaxPlugin, setParallax } from "./parallax";
 import type { TextureTransform } from "./textureTransform";
 
 /** An override's colour value (a hex string or an [r, g, b, a] array), or null. */
@@ -76,6 +78,7 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
 
   const hair = hairPlugin(m);
   if (hair) applyHairOverrides(hair, hairPlugin(base) ?? hair, values);
+  applyParallaxOverrides(m, base, values);
 
   const color = overrideColor(values.color);
   if (color) {
@@ -113,6 +116,21 @@ function applyHairOverrides(hair: MycoHairPlugin, base: MycoHairPlugin, values: 
     next.rimTint = [linear.r, linear.g, linear.b];
   }
   hair.values = next;
+}
+
+/**
+ * Parallax (ADR 0691 §1): `heightScale` (UV units) always, `parallax` ("off", "offset", "occlusion") on a material whose
+ * asset draws parallax (its normal map then holds the height): either back to the base's value without one.
+ */
+function applyParallaxOverrides(m: PBRMaterial, base: PBRMaterial, values: Record<string, GraphValue>): void {
+  const scale = typeof values.heightScale === "number" ? values.heightScale : base.parallaxScaleBias;
+  const drawn = parallaxPlugin(base)?.mode ?? "off";
+  if (drawn === "off") {
+    m.parallaxScaleBias = scale;
+    return;
+  }
+  const asked = values.parallax;
+  setParallax(m, (MATERIAL_PARALLAX_MODES as readonly unknown[]).includes(asked) ? (asked as MaterialParallax) : drawn, scale);
 }
 
 /** A slot override's numbers (a vector, colour or list of numbers), or null for a number or string. */
