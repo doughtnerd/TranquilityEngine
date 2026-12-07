@@ -47,6 +47,7 @@ import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { LIGHTMAP_ST_ATTRIBUTE, markLightmapSource, setLightmapST } from "./lightmapPlugin";
 import { meshOf, modelSubMeshes } from "./modelVertices";
 import { aabbInPlanes, type CascadeExpander } from "./shadowCulling";
+import { setMeshLayer } from "./layerMasks";
 
 /** What a drawable is drawn with: the batch it joins. */
 export interface DrawKey {
@@ -61,6 +62,8 @@ export interface DrawKey {
   fade?: boolean;
   /** The lightmap atlas its meshes sample (ADR 0690 §7); absent or null: not lightmapped. */
   lightmap?: LightmapAtlas | null;
+  /** Its node's layer (ADR 0695): its meshes' Babylon layer mask is that bit. Absent: 0, Default. */
+  layer?: number;
 }
 
 /** One renderer mesh in a batch. */
@@ -106,10 +109,10 @@ const idOf = (o: object): number => {
 
 /** Whether two keys name the same batch (as `drawKey` would, without allocating). */
 export const sameDraw = (a: DrawKey, b: DrawKey): boolean =>
-  a.mode === b.mode && a.src.data === b.src.data && a.material === b.material && a.receiveShadows === b.receiveShadows && a.applyFog === b.applyFog && (a.mode !== "thin" || a.castShadows === b.castShadows) && !a.fade === !b.fade && (a.lightmap ?? null) === (b.lightmap ?? null);
+  a.mode === b.mode && a.src.data === b.src.data && a.material === b.material && a.receiveShadows === b.receiveShadows && a.applyFog === b.applyFog && (a.mode !== "thin" || a.castShadows === b.castShadows) && !a.fade === !b.fade && (a.lightmap ?? null) === (b.lightmap ?? null) && (a.layer ?? 0) === (b.layer ?? 0);
 
 /** A drawable's batch key. */
-export const drawKey = (k: DrawKey): string => `${k.mode}|${idOf(k.src.data)}|${k.material.uniqueId}|${k.receiveShadows ? 1 : 0}|${k.mode === "thin" && k.castShadows ? 1 : 0}|${k.applyFog ? 1 : 0}${k.fade ? "|fade" : ""}${k.lightmap ? `|lm${idOf(k.lightmap)}` : ""}`;
+export const drawKey = (k: DrawKey): string => `${k.mode}|${idOf(k.src.data)}|${k.material.uniqueId}|${k.receiveShadows ? 1 : 0}|${k.mode === "thin" && k.castShadows ? 1 : 0}|${k.applyFog ? 1 : 0}${k.fade ? "|fade" : ""}${k.lightmap ? `|lm${idOf(k.lightmap)}` : ""}${k.layer ? `|L${k.layer}` : ""}`;
 
 interface InstanceBatch {
   kind: "auto";
@@ -362,6 +365,7 @@ export class MeshBatches implements CascadeExpander {
       instance = batch.source.createInstance(`mesh:${name}`);
       this.made.add(instance);
     }
+    setMeshLayer(instance, k.layer ?? 0); // ADR 0695: each instance is culled by its own mask
     const d = new MeshDrawable("auto", key, { ...k }, instance, batch.source);
     // A taken instance still stands where its last renderer did.
     if (matrix || reused) d.setMatrix(matrix ?? IDENTITY);
@@ -637,6 +641,7 @@ export class MeshBatches implements CascadeExpander {
     if (k.material instanceof MultiMaterial) modelSubMeshes(k.src, mesh);
     mesh.receiveShadows = k.receiveShadows;
     mesh.applyFog = k.applyFog;
+    setMeshLayer(mesh, k.layer ?? 0); // ADR 0695: the batch's layer
     this.made.add(mesh);
     return mesh;
   }

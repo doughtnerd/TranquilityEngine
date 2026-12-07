@@ -81,6 +81,7 @@ import { liveWarmContent } from "../liveWarmContent";
 import type { WarmContent } from "../../scene/warmUp";
 import { _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
+import { onDefaultLayer } from "./layerMasks";
 import { setOverdrawView } from "./overdrawView";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
@@ -197,7 +198,7 @@ export class BabylonRenderer {
     };
     this.probes = new BabylonProbes(scene);
     this.renderTextures = new BabylonRenderTextures(scene);
-    this.cameras = new BabylonCameras({ scene, renderTextures: this.renderTextures, pixelGrid: () => this.pixelGrid() });
+    this.cameras = new BabylonCameras({ scene, renderTextures: this.renderTextures, pixelGrid: () => this.pixelGrid(), sceneLayers: () => this.policy.sceneLayers });
     this.materials = new BabylonMaterialLibrary(scene, {
       shared: this.graphShared,
       renderTexture: (path) => this.renderTextures.texture(path),
@@ -464,7 +465,10 @@ export class BabylonRenderer {
     } else if (phase === "effects") {
       ctx.ready = this.contentLoaded = !this.materials.loading() && this.features.loaded();
       this.probeMeshes.length = 0;
-      for (const m of this.scene.meshes) if ((m.layerMask & EDITOR_LAYER_MASK) === 0) this.probeMeshes.push(m);
+      for (const m of this.scene.meshes) {
+        onDefaultLayer(m); // ADR 0695: a mesh no feature put on its node's layer is on Default
+        if ((m.layerMask & EDITOR_LAYER_MASK) === 0) this.probeMeshes.push(m);
+      }
       ctx.probeMeshes = this.probeMeshes;
     } else if (phase === "lighting") {
       this.lighting.sync(world, ctx.viewCamera, ctx.view?.far ?? 1000); // ADR 0252: what the phase contributed, resolved at once

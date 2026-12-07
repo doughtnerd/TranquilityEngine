@@ -44,6 +44,24 @@ export class SetTags implements Command {
 }
 
 /**
+ * Set a node's layer (ADR 0695): a plain node's (0, Default, removes the key), or a prefab instance's own (replacing the
+ * prefab root's; `undefined` goes back to it). Nodes inside an instance take a `layer` override instead (`SetOverrides`).
+ */
+export class SetLayer implements Command {
+  readonly label = "Set layer";
+
+  constructor(readonly node: string, readonly layer: number | undefined) {}
+
+  apply(doc: SceneDocument): Change[] {
+    const entry = doc.node(this.node);
+    if (this.layer === undefined || (this.layer === 0 && !entry.prefab)) delete entry.layer;
+    // After the tags (or id, name, parent and active), as a person would write it.
+    else setKey(entry, "layer", this.layer, ["id", "name", "parent", "active", "tags"]);
+    return [{ kind: "rebuild", node: this.node }];
+  }
+}
+
+/**
  * Change a top-level node's id: its entry, its children's `parent`, and every `{"$node": id}` reference in
  * the document (component data, overrides) that points at it. The caller checks `to` is free. Every top-level
  * node, before and after, is rebuilt, since a reference anywhere may have changed.

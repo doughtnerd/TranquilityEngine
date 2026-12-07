@@ -39,6 +39,7 @@ import { placeInLayer } from "./layeredQuads";
 import { TANGENT_2D_ATTRIBUTE } from "./lights2DMaterial";
 import { linearRgba } from "./linearColor";
 import type { BabylonMaterials2D, Material2D, Material2DRequest, Tint2D } from "./materials2D";
+import { setMeshLayer } from "./layerMasks";
 
 /** What the quad batches borrow from the renderer. */
 export interface BabylonQuadBatchDeps {
@@ -191,6 +192,8 @@ class BabylonQuadBatch implements QuadBatch {
   private _place = 0;
   private visible = false;
   private disposed = false;
+  /** Its node's layer (ADR 0695). */
+  private layer = 0;
 
   constructor(
     private readonly owner: BabylonQuadBatches,
@@ -252,6 +255,7 @@ class BabylonQuadBatch implements QuadBatch {
       this.applyColors(mesh, colors);
       mesh.alwaysSelectAsActiveMesh = true;
       placeInLayer(mesh, this._place);
+      setMeshLayer(mesh, this.layer);
       mesh.freezeWorldMatrix(this.cameraHeld ? this.cameraMatrix : this.matrix);
       mesh.setEnabled(this.visible);
       this.mesh = mesh;
@@ -360,6 +364,11 @@ class BabylonQuadBatch implements QuadBatch {
   setVisible(visible: boolean): void {
     this.visible = visible;
     this.mesh?.setEnabled(visible);
+  }
+
+  setLayer(layer: number): void {
+    this.layer = layer;
+    if (this.mesh) setMeshLayer(this.mesh, layer);
   }
 
   private request(): Material2DRequest {

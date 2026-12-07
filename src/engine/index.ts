@@ -67,6 +67,7 @@ export type { AntialiasMode, GraphicsSettings, OcclusionBufferQuality, ParticleQ
 export { Graphics } from "./render/Graphics";
 
 export { GameObject, type InstantiateOptions } from "./core/GameObject";
+export { LayerMask } from "./core/layers";
 export { Transform } from "./core/Transform";
 export { LocalToWorld } from "./core/LocalToWorld";
 export { SceneManager, type LoadSceneOptions } from "./scene/SceneManager";

@@ -1,6 +1,7 @@
 import { Component } from "./Component";
 import type { DataComponentDef, DataInit, DataView, Schema } from "./data";
 import { Vector3, type Vec3Input } from "./math";
+import { isLayer, MAX_LAYERS } from "./layers";
 import { getComponentId, getComponentOptions, type ComponentClass } from "./registry";
 import { World } from "./World";
 import { worldsMatch, type WorldTag } from "./worlds";
@@ -103,6 +104,18 @@ export class GameObject {
   get tags(): string[] { this.check(); return this.world.tags[this.entity]; }
   set tags(value: string[]) { this.check(); this.world.tags[this.entity] = [...value]; }
   hasTag(tag: string): boolean { return this.tags.includes(tag); }
+
+  /**
+   * The node's layer (ADR 0695, Unity's `GameObject.layer`): a number from 0 (Default) to 30, named in the project's
+   * layer table (`LayerMask.layerToName`). Cameras and lights draw and light it only when their `cullingMask` has its
+   * bit. Children don't inherit it. Setting anything else throws a RangeError.
+   */
+  get layer(): number { this.check(); return this.world.layers[this.entity]; }
+  set layer(value: number) {
+    this.check();
+    if (!isLayer(value)) throw new RangeError(`A layer is a whole number from 0 to ${MAX_LAYERS - 1} (got ${String(value)}).`);
+    this.world.layers[this.entity] = value;
+  }
 
   /** The node's own active flag. */
   get active(): boolean { this.check(); return this.world.activeSelf[this.entity] === 1; }

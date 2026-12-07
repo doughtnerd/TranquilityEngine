@@ -226,6 +226,7 @@ export class World {
   /** @internal */ names: string[] = [];
   /** @internal */ ids: string[] = [];
   /** @internal */ tags: string[][] = [];
+  /** @internal Each node's layer (ADR 0695), 0 (Default) until set. */ layers = new Uint8Array(0);
   private handles: (GameObject | undefined)[] = [];
 
   // transforms (struct of arrays)
@@ -1139,6 +1140,7 @@ export class World {
     this.names[e] = name;
     this.ids[e] = "";
     this.tags[e] = [];
+    this.layers[e] = 0;
     this.components.reset(e);
     this.hasTransform[e] = transform ? 1 : 0;
     this.resetTransform(e);
@@ -1225,6 +1227,7 @@ export class World {
     this.alive = u8(this.alive);
     this.flags = u8(this.flags);
     this.activeSelf = u8(this.activeSelf);
+    this.layers = u8(this.layers);
     this.activeInHierarchy = u8(this.activeInHierarchy);
     this.inWorld = u8(this.inWorld);
     this.hasTransform = u8(this.hasTransform);

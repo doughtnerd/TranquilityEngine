@@ -3,8 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { actionLabel, alignTargets, minNodes, runAlign, whyNotAlign, type AlignAction, type Axis } from "../align";
 import { statusSentence } from "../editGate";
 import { previewCamera, previewFrame, selectedCamera } from "../cameraPreview";
-import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, gizmoPivot, gizmoSpace, lighting2DShown, occlusionValidator, sceneDebugView, sceneOcclusion, snapSettings, toggleGizmoPivot, toggleGizmoSpace, updateSnap, visibilityDebug, type SnapSettings, type VisibilityDebugMode } from "../sceneTools";
-import { docVersion, openScene, sceneCamera, selectedKeys, viewMode } from "../state";
+import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, gizmoPivot, gizmoSpace, lighting2DShown, occlusionValidator, sceneDebugView, sceneLayers, sceneOcclusion, snapSettings, toggleGizmoPivot, toggleGizmoSpace, updateSnap, visibilityDebug, type SnapSettings, type VisibilityDebugMode } from "../sceneTools";
+import { currentProject, docVersion, openScene, sceneCamera, selectedKeys, viewMode } from "../state";
+import { resolveSettings } from "../../engine/core/settings";
+import { layerChoices, maskLabel, withLayer } from "../layerChoices";
 import { rotationAngles } from "../preferences";
 import { previewedQuality, previewQuality, qualityTiers } from "../graphicsPreview";
 import { sceneToolbarItems, type SceneToolbarItemContribution } from "../contributions";
@@ -43,6 +45,9 @@ export function SceneToolButtons() {
       <AlignMenu />
       <Popover label="View" buttonClass="view-menu" buttonText="View ▾" title="Draw mode (shaded or transparent overdraw) and visibility tools: occlusion culling, freeze culling, the validator and debug views">
         <ViewMenu />
+      </Popover>
+      <Popover label="Layers" buttonClass="layers-menu" buttonText="Layers ▾" title="Which layers the scene view shows (game cameras draw their own culling mask)">
+        <LayersMenu />
       </Popover>
       <SceneToolbarItems />
       <button
@@ -266,6 +271,35 @@ const DRAW_MODES: { mode: DebugView; label: string; title: string }[] = [
  * scene tab), occlusion culling for the scene view (off by default, so editing shows everything), freeze culling, the
  * validator, and the visibility debug view.
  */
+/**
+ * The scene view's Layers menu (ADR 0695, Unity's Layers dropdown): a checkbox per named layer, with Everything and
+ * Nothing. Hiding a layer hides it in the scene view only.
+ */
+function LayersMenu() {
+  docVersion.value;
+  const layers = resolveSettings(currentProject.value?.settings ?? {}).render.layers;
+  const mask = sceneLayers.value | 0;
+  const label = maskLabel(mask, layers);
+  return (
+    <div class="snap-form layers-menu-form" role="group" aria-label="Layers shown">
+      <label class="snap-row check">
+        <input type="checkbox" checked={label === "Everything"} aria-label="Everything" onChange={() => (sceneLayers.value = -1)} />
+        <span>Everything</span>
+      </label>
+      <label class="snap-row check">
+        <input type="checkbox" checked={label === "Nothing"} aria-label="Nothing" onChange={() => (sceneLayers.value = 0)} />
+        <span>Nothing</span>
+      </label>
+      {layerChoices(layers).map((c) => (
+        <label key={c.layer} class="snap-row check">
+          <input type="checkbox" checked={(mask & (1 << c.layer)) !== 0} aria-label={`Show ${c.label}`} onChange={(e) => (sceneLayers.value = withLayer(mask, c.layer, (e.currentTarget as HTMLInputElement).checked, layers))} />
+          <span>{c.label}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function ViewMenu() {
   const debug = cleanDebugMode(visibilityDebug.value);
   const check = (label: string, title: string, value: boolean, set: (on: boolean) => void) => (

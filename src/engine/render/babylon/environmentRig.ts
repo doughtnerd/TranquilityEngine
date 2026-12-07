@@ -23,6 +23,7 @@ import { createStudioTexture } from "./studioCube";
 import { cubemapReady, loadCubemap } from "./sky/cubemaps";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import type { onceWarner } from "../../core/onceWarnings";
+import { EVERY_LAYER } from "./layerMasks";
 
 interface EnvMap {
   path: string;
@@ -125,6 +126,7 @@ export class BabylonEnvironment {
     if (!this.skybox) {
       this.skybox = CreateBox("myco.skybox", { size: 1 }, this.scene);
       this.skybox.isPickable = false;
+      this.skybox.layerMask = EVERY_LAYER; // ADR 0695: as in Unity, layers don't hide the sky
       // One box serves every camera: `fit` centres and sizes it for each camera just before it draws
       // (not `infiniteDistance`, whose matrix followed whichever camera computed it last, nor a size from
       // the first camera's far plane, which put the sky past the editor's camera preview inset's far

@@ -61,6 +61,9 @@ export const cameraPreviewEnabled = persisted("myco.editor.cameraPreview", true)
 /** Light 2D draws by their 2D lights in the scene view (ADR 0399); off draws them unlit, like Unity's scene lighting toggle. */
 export const lighting2DShown = persisted("myco.editor.lighting2D", true);
 
+/** The layers the scene view shows (ADR 0695, Unity's Layers dropdown): a mask, -1 every layer. Per user, remembered. */
+export const sceneLayers = persisted("myco.editor.sceneLayers", -1, (v) => typeof v === "number" && Number.isInteger(v));
+
 /** The scene view's visibility debug view (ADR 0542 §7, 0543 §6): none, renderers tinted by LOD level, or the occlusion buffer. */
 export type VisibilityDebugMode = "none" | "lodLevels" | "occlusion";
 

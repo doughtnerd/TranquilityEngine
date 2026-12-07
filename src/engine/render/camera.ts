@@ -6,6 +6,7 @@ import { Component } from "../core/Component";
 import { Color, Quaternion, Ray, Vector2, Vector3 } from "../core/math";
 import { AssetRef, component, field } from "../core/registry";
 import { World } from "../core/World";
+import { EVERYTHING } from "../core/layers";
 import { pixelCenterOffset, pixelPerfectView } from "./pixelPerfect";
 import type { PixelGrid } from "./RenderSurface";
 import { renderTextureSize } from "./renderTextureAsset";
@@ -57,6 +58,12 @@ export class Camera extends Component {
    */
   @field(Boolean, { description: "Skip drawing objects hidden behind others. Perspective cameras drawing to the canvas only; the quality tier can turn it off." })
   occlusionCulling = true;
+  /**
+   * The layers the camera draws (ADR 0695, Unity's `cullingMask`): bit `n` for layer `n` (`LayerMask.getMask`), -1 for
+   * Everything (the default). Shadows aren't culled by it: a light's shadow map is the light's.
+   */
+  @field(Number, { integer: true, layerMask: true, animatable: false, description: "The layers this camera draws. Objects on other layers are left out of its view (their shadows still fall)." })
+  cullingMask = EVERYTHING;
 
   /** The enabled camera with the lowest depth in the current World (ADR 0032). */
   static get main(): Camera | null {

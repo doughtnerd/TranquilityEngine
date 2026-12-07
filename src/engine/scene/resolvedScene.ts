@@ -47,6 +47,8 @@ export interface ResolvedNode {
   activeInHierarchy: boolean;
   /** The node's tags (its entry's, an instance entry's or an override's), when it has any. */
   tags?: string[];
+  /** The node's layer (ADR 0695), when it isn't 0. */
+  layer?: number;
   /** The file this node is written in (for instances, the file instanced). */
   source: string;
   /** Set on the node a prefab or scene instance entry stands for: the file it instances. */
@@ -125,6 +127,7 @@ class Resolver implements FoldAdapter<RNode, ResolvedComponent> {
       active: entry.active !== false,
       activeInHierarchy: true,
       ...(tags ? { tags } : {}),
+      ...(typeof entry.layer === "number" && entry.layer !== 0 ? { layer: entry.layer } : {}),
       source,
       ...(step.added ? { added: true } : {}),
       components: [],
@@ -168,6 +171,11 @@ class Resolver implements FoldAdapter<RNode, ResolvedComponent> {
   }
   tags(node: RNode, tags: string[]): void {
     node.tags = strings(tags);
+  }
+  layer(node: RNode, layer: unknown): void {
+    if (typeof layer !== "number") return;
+    if (layer === 0) delete node.layer;
+    else node.layer = layer;
   }
   active(node: RNode, active: boolean): void {
     node.active = active;

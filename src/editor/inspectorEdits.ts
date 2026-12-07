@@ -135,6 +135,27 @@ export function setNodeTags(scene: OpenScene, paths: readonly NodePath[], tagsFo
   });
 }
 
+// --- layer ------------------------------------------------------------------------------------
+
+/** A node's layer (ADR 0695), as the override writer names it. */
+export const LAYER = { kind: "layer" } as const;
+
+/**
+ * Put each node on `layer`, as one undo step: a plain node's or an instance's own `layer`, or a `layer` override for a
+ * node inside an instance. `undefined` goes back to the prefab's layer (instances only).
+ */
+export function setNodeLayer(scene: OpenScene, paths: readonly NodePath[], layer: number | undefined, label = "Set layer"): void {
+  if (!editableNow({ kind: "scene", scene })) return;
+  const { doc, stack } = scene;
+  undoStep(stack, paths.length === 1 ? label : `${label} on ${paths.length} nodes`, () => {
+    for (const path of paths) {
+      if (layer !== undefined && scene.sync.nodeFor(path)?.layer === layer) continue;
+      const command = writeProperty(doc, path, LAYER, layer, label);
+      if (command) stack.execute(command);
+    }
+  });
+}
+
 /** A tag typed by a person, cleaned: trimmed, inner whitespace collapsed. Empty if nothing's left. */
 export function cleanTag(text: string): string {
   return text.trim().replace(/\s+/g, " ");

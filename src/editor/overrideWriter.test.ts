@@ -62,6 +62,8 @@ function seen(path: NodePath, p: OverrideProperty): unknown {
       return n.active;
     case "tags":
       return n.tags;
+    case "layer":
+      return n.layer ?? 0;
     case "order":
       return behaviours(n);
     case "enabled":
@@ -83,6 +85,7 @@ const kinds: { name: string; property: (s: Shape) => OverrideProperty; value: (s
   { name: "name", property: () => ({ kind: "name" }), value: () => "Renamed" },
   { name: "active flag", property: () => ({ kind: "active" }), value: () => false },
   { name: "tags", property: () => ({ kind: "tags" }), value: () => ["t1", "t2"] },
+  { name: "layer", property: () => ({ kind: "layer" }), value: () => 3 }, // ADR 0695
   { name: "switch", property: (s) => ({ kind: "enabled", ...s.behaviour }), value: () => false },
   { name: "Worlds", property: (s) => ({ kind: "worlds", ...s.behaviour }), value: () => ["client"] },
   { name: "field", property: (s) => ({ kind: "field", type: s.field.type, index: s.field.index, field: s.field.field }), value: (s) => s.field.value },
@@ -99,8 +102,8 @@ describe("write, then fold, gives what was asked (ADR 0287)", () => {
         run(command);
         expect(seen(shape.path, p)).toEqual(value);
         // An override inside an instance; a plain node's entry, or an instance root's own name, flag and tags.
-        const asOverride = inside && (shape.path.length > 1 || !["name", "active", "tags"].includes(p.kind));
-        expect(isOverridden(doc, shape.path, p)).toBe(asOverride || (p.kind === "tags" && inside));
+        const asOverride = inside && (shape.path.length > 1 || !["name", "active", "tags", "layer"].includes(p.kind));
+        expect(isOverridden(doc, shape.path, p)).toBe(asOverride || ((p.kind === "tags" || p.kind === "layer") && inside));
         expect(stack.undo()).toBe(true);
         expect(doc.toJSON()).toEqual(before);
         if (!asOverride) return;
@@ -117,7 +120,7 @@ describe("write, then fold, gives what was asked (ADR 0287)", () => {
       const before = doc.toJSON();
       for (const kind of kinds.filter((k) => k.name !== "field")) {
         const p = kind.property(shape);
-        if (shape.path.length === 1 && ["name", "active", "tags"].includes(p.kind)) continue;
+        if (shape.path.length === 1 && ["name", "active", "tags", "layer"].includes(p.kind)) continue;
         const inherited = inheritedValue(doc, shape.path, p);
         run(writeProperty(doc, shape.path, p, kind.value(shape)));
         run(writeProperty(doc, shape.path, p, inherited));

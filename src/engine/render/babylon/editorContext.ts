@@ -67,8 +67,8 @@ export interface BabylonEditorRendererHooks {
 }
 
 /**
- * @internal Layer mask bit of editor-only meshes in the main scene (the grid and axes). Only an editor
- * World's view cameras see it; game cameras (the camera preview inset, reflection probes) keep
- * Babylon's default mask (0x0FFFFFFF), which leaves it out.
+ * @internal Layer mask bit of editor-only meshes in the main scene (the grid and axes): bit 31, which is no layer
+ * (ADR 0695: layers are bits 0–30). Only the scene view's cameras add it; game cameras (the camera preview inset,
+ * render textures) draw their culling mask's layers only, and reflection probes leave these meshes out.
  */
-export const EDITOR_LAYER_MASK = 0x10000000;
+export const EDITOR_LAYER_MASK = 1 << 31;

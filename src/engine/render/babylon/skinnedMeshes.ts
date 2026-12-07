@@ -34,6 +34,7 @@ import type { Box6 } from "../skinning/skinBounds";
 import type { SkinnedDraw, SkinnedDraws } from "../skinning/skinnedDraws";
 import { FeedbackSkinRuns, JsSkinRuns, WebGpuSkinRuns, type SkinExecutor, type SkinPalette, type SkinRun, type SkinRuns } from "../skinning/skinRuns";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
+import { setMeshLayer } from "./layerMasks";
 
 /**
  * @internal What a skinned draw adds over `SkinnedDraw` for its model mesh's LOD levels (ADR 0542 §6): each level is a
@@ -202,6 +203,8 @@ class BabylonSkinnedDraw implements SkinnedDraw<Mesh>, BabylonSkinnedLevels {
   private shown: number | null = null;
   private on = true;
   private receive = true;
+  /** Its node's layer (ADR 0695). */
+  private layer = 0;
   readonly levelCount: number;
 
   constructor(
@@ -274,6 +277,7 @@ class BabylonSkinnedDraw implements SkinnedDraw<Mesh>, BabylonSkinnedLevels {
     m.isPickable = true;
     m.setBoundingInfo(this.bounds);
     m.receiveShadows = this.receive;
+    setMeshLayer(m, this.layer);
     m.freezeWorldMatrix(this.matrix);
     if (this.material) this.applyMaterial(m, l);
     m.setEnabled(false);
@@ -312,6 +316,11 @@ class BabylonSkinnedDraw implements SkinnedDraw<Mesh>, BabylonSkinnedLevels {
   setEnabled(enabled: boolean): void {
     this.on = enabled;
     this.applyEnabled();
+  }
+
+  setLayer(layer: number): void {
+    this.layer = layer;
+    for (const mesh of this.meshes) if (mesh) setMeshLayer(mesh, layer);
   }
 
   setShadows(_cast: boolean, receive: boolean): void {

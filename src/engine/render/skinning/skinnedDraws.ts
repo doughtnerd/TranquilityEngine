@@ -31,6 +31,8 @@ export interface SkinnedDraw<M> {
   setBounds(box: Box6): void;
   setEnabled(enabled: boolean): void;
   setShadows(cast: boolean, receive: boolean): void;
+  /** Its node's layer (ADR 0695): cameras and lights cull it by their masks. */
+  setLayer(layer: number): void;
   /** Its materials: the renderer-wide material asset and per-slot ones (ADR 0089), else the model's own. */
   setMaterials(request: SlotRequest): void;
   dispose(): void;

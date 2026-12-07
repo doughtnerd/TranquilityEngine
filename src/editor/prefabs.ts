@@ -17,6 +17,7 @@ import {
   SetComponents,
   SetField,
   SetOverrides,
+  SetLayer,
   SetTags,
   RenameNode,
   SetActive,
@@ -44,8 +45,8 @@ function prefabFile(path: string): SceneFile | null {
 }
 
 /** Keys of an override that sets only a node's own properties. */
-const NODE_PROPERTIES = new Set(["target", "name", "active", "tags"]);
-const nodeProperty = (o: OverrideEntry) => (o.name !== undefined || o.active !== undefined || o.tags !== undefined) && Object.keys(o).every((k) => NODE_PROPERTIES.has(k));
+const NODE_PROPERTIES = new Set(["target", "name", "active", "tags", "layer"]);
+const nodeProperty = (o: OverrideEntry) => (o.name !== undefined || o.active !== undefined || o.tags !== undefined || o.layer !== undefined) && Object.keys(o).every((k) => NODE_PROPERTIES.has(k));
 
 /**
  * A name, active or tags override on a node inside the instance, with nothing else in it (ADR
@@ -77,6 +78,7 @@ function mergeable(o: OverrideEntry): [OverrideProperty, unknown][] | null {
   if (o.name !== undefined) out.push([{ kind: "name" }, o.name]);
   if (o.active !== undefined) out.push([{ kind: "active" }, o.active]);
   if (o.tags !== undefined) out.push([{ kind: "tags" }, o.tags]);
+  if (o.layer !== undefined) out.push([{ kind: "layer" }, o.layer]);
   if (o.order !== undefined) out.push([{ kind: "order" }, o.order]);
   const c = overrideComponent(o);
   if (c && o.enabled !== undefined) out.push([{ kind: "enabled", ...c }, o.enabled]);
@@ -139,6 +141,9 @@ class ApplyToPrefab implements FoldAdapter<string, symbol> {
   tags(node: string, tags: string[]): void {
     if (node !== SCENE_NODE) new SetTags(node, tags).apply(this.prefab);
   }
+  layer(node: string, layer: unknown): void {
+    if (node !== SCENE_NODE && typeof layer === "number") new SetLayer(node, layer).apply(this.prefab);
+  }
   removeNode(node: string): void {
     if (this.prefab.has(node)) new RemoveNode(node).apply(this.prefab);
   }
@@ -176,6 +181,7 @@ class ApplyToPrefab implements FoldAdapter<string, symbol> {
       if (o.name !== undefined) new RenameNode(node, o.name).apply(this.prefab);
       if (o.active !== undefined) new SetActive(node, o.active).apply(this.prefab);
       if (o.tags !== undefined) new SetTags(node, o.tags).apply(this.prefab);
+      if (o.layer !== undefined) new SetLayer(node, o.layer).apply(this.prefab);
     } else {
       const list = this.prefab.node(node).overrides ?? [];
       const props = mergeable(o);

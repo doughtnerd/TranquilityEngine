@@ -31,6 +31,8 @@ export interface MemoryQuadBatch extends QuadBatch {
   tint: [string, number];
   mask: QuadMask | null;
   visible: boolean;
+  /** The layer of the last `setLayer` (ADR 0695), 0 until one. */
+  layer: number;
   disposed: boolean;
 }
 
@@ -65,7 +67,7 @@ export function memoryQuadHost(options: MemoryQuadHostOptions = {}) {
       };
       const b: MemoryQuadBatch & { cameraMatrix(): number[] | null; dropCameraMatrix(): void } = {
         name, texture: "", positions: new Float32Array(0), uvs: new Float32Array(0), indices: new Uint32Array(0), colors: null, quads: 0, sets: 0,
-        matrix: [], drawnWith: [], sortingLayer: "", orderInLayer: 0, material: null, blend: "alpha", tint: ["#ffffff", 1], mask: null, visible: false, disposed: false,
+        matrix: [], drawnWith: [], sortingLayer: "", orderInLayer: 0, material: null, blend: "alpha", tint: ["#ffffff", 1], mask: null, visible: false, layer: 0, disposed: false,
         get place() {
           return place;
         },
@@ -86,6 +88,7 @@ export function memoryQuadHost(options: MemoryQuadHostOptions = {}) {
         setMask(m) { b.mask = m; },
         setBlend(m) { b.blend = m; },
         setVisible(v) { b.visible = v; },
+        setLayer(l) { b.layer = l; },
         dispose() { b.disposed = true; },
         cameraMatrix: () => cameraMatrix,
         dropCameraMatrix: () => void (cameraMatrix = null),

@@ -197,6 +197,7 @@ export class LinesRenderer implements BabylonFeature {
     e.batch.setTriangles(c.texture, mesh.positions, mesh.uvs, mesh.indices, mesh.colors);
     e.batch.setTint("#ffffff", 1);
     e.batch.setMatrix(matrix);
+    e.batch.setLayer(c.node.layer); // ADR 0695
     e.batch.setVisible(true);
     return e.batch.place;
   }

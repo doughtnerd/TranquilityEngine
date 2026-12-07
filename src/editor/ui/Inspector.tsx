@@ -17,7 +17,7 @@ import { skeletonBones, type BoneInspectorProps, type SkeletonBonesContribution 
 import { lazyComponent, type LazyComponent } from "../widgets/lazy";
 import { EmptyState } from "../widgets/EmptyState";
 import { ComponentCard } from "./ComponentCard";
-import { MissingComponents, NodeIdField, NodeTags, PrefabActionsBar } from "./NodeSections";
+import { MissingComponents, NodeIdField, NodeLayer, NodeTags, PrefabActionsBar } from "./NodeSections";
 import { SceneReadOnlyNote, SceneSettings } from "./SceneSettings";
 import { sameComponent } from "../componentNames";
 
@@ -117,6 +117,7 @@ function NodeInspector(props: { scene: OpenScene; path: NodePath }) {
             </>
           )}
         </dl>
+        <NodeLayer scene={scene} paths={[path]} />
         <NodeTags scene={scene} paths={[path]} />
         <PrefabActionsBar scene={scene} paths={paths} />
         {components.map((c) => (
@@ -163,6 +164,7 @@ function MultiInspector(props: { scene: OpenScene; paths: NodePath[] }) {
       <p class="multi-names" title={names.join(", ")}>
         {names.join(", ")}
       </p>
+      <NodeLayer scene={scene} paths={paths} />
       <NodeTags scene={scene} paths={paths} />
       {shared.length === 0 && <EmptyState compact title="No components in common" />}
       {shared.map((c) => (

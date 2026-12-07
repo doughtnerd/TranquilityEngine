@@ -22,6 +22,8 @@ import { currentProject, status } from "../state";
 import { AssetPicker } from "../assetPicker";
 import { useDraftText } from "../widgets/draftText";
 import { ColorField } from "../widgets/valueControls";
+import { resolveSettings } from "../../engine/core/settings";
+import { layerChoices, maskLabel, withLayer } from "../layerChoices";
 import "./inspector-fields.css";
 
 /** A component's fields as rows. `readOnly` fields show their value as JSON. */
@@ -193,6 +195,7 @@ const WIDGETS: Readonly<Record<FieldKindName, (props: WidgetProps) => VNode | nu
   node: ({ field, mixed, nodes, onCommit }) => <NodeRefInput value={nodes.keyOf(field.value)} mixed={mixed} nodes={nodes} label={field.name} onCommit={onCommit} />,
   object: ({ field, mixed, onCommit }) =>
     mixed ? <span class="none">{MIXED} (differs)</span> : <ObjectInput value={(field.value ?? {}) as Record<string, unknown>} onCommit={onCommit} />,
+  layerMask: ({ field, mixed, onCommit }) => <LayerMaskInput value={Number(field.value)} mixed={mixed} label={field.name} onCommit={onCommit} />,
   choice: ({ field, mixed, onCommit }) => <ChoiceInput choices={choicesFor(field, currentProject.value?.settings) ?? []} value={field.value} mixed={mixed} label={field.name} onCommit={onCommit} />,
   // A codec component (ADR 0165): Euler radians or degrees, or x, y, z, w, as the field or Settings say.
   quaternion: ({ field, values, rowKey, onCommitEach }) =>
@@ -365,6 +368,37 @@ function ChoiceInput(props: { choices: readonly FieldChoice[]; value: unknown; m
         </option>
       ))}
     </select>
+  );
+}
+
+/**
+ * A layer mask (ADR 0695), as Unity's mask field: a dropdown whose summary says Nothing, Everything, the one layer or
+ * Mixed…, opening on Nothing, Everything and a checkbox per named layer of the project. Each tick commits.
+ */
+function LayerMaskInput(props: { value: number; mixed?: boolean; label: string; onCommit: (v: number) => void }) {
+  const layers = resolveSettings(currentProject.value?.settings ?? {}).render.layers;
+  const mask = props.value | 0;
+  return (
+    <details class="layer-mask">
+      <summary aria-label={props.label}>{props.mixed ? MIXED : maskLabel(mask, layers)}</summary>
+      <div class="layer-mask-menu" role="group" aria-label={`${props.label} layers`}>
+        <label>
+          <input type="checkbox" checked={!props.mixed && maskLabel(mask, layers) === "Nothing"} onChange={() => props.onCommit(0)} />
+          Nothing
+        </label>
+        <label>
+          <input type="checkbox" checked={!props.mixed && maskLabel(mask, layers) === "Everything"} onChange={() => props.onCommit(-1)} />
+          Everything
+        </label>
+        <hr />
+        {layerChoices(layers).map((c) => (
+          <label key={c.layer}>
+            <input type="checkbox" checked={!props.mixed && (mask & (1 << c.layer)) !== 0} onChange={(e) => props.onCommit(withLayer(mask, c.layer, (e.currentTarget as HTMLInputElement).checked, layers))} />
+            {c.label}
+          </label>
+        ))}
+      </div>
+    </details>
   );
 }
 
