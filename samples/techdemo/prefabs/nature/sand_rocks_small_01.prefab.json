@@ -1,0 +1,31 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "sand_rocks_small_01",
+      "name": "Sand Rocks Small 01",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/sand_rocks_small_01.glb",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.3
+          }
+        }
+      ]
+    }
+  ]
+}

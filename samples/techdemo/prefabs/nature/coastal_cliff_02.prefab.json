@@ -1,0 +1,31 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "coastal_cliff_02",
+      "name": "Coastal Cliff 02",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coastal_cliff_02.glb",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occluder"
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.5
+          }
+        }
+      ]
+    }
+  ]
+}

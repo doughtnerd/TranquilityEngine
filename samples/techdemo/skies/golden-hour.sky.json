@@ -1,0 +1,96 @@
+{
+  "format": "myco.sky@1",
+  "mode": "atmosphere",
+  "sun": {
+    "placement": "manual",
+    "timeOfDay": 19.4,
+    "latitude": 50,
+    "dayOfYear": 200,
+    "northOffset": 0,
+    "elevation": 6,
+    "azimuth": 270
+  },
+  "atmosphere": {
+    "rayleigh": 1.15,
+    "mie": 2.2,
+    "mieAnisotropy": 0.8,
+    "groundColor": "#4a4038"
+  },
+  "gradient": {
+    "zenith": "#3a6bb0",
+    "horizon": "#f2b880",
+    "ground": "#4a4038",
+    "sharpness": 2
+  },
+  "sunDisc": {
+    "enabled": true,
+    "size": 0.9,
+    "glow": 0.8,
+    "color": "#ffd9a8",
+    "intensity": 1
+  },
+  "moon": {
+    "enabled": false,
+    "size": 1.6,
+    "glow": 0.3,
+    "color": "#e6ecff",
+    "intensity": 1,
+    "autoPhase": false,
+    "phase": 0.5,
+    "texture": ""
+  },
+  "clouds": [
+    {
+      "enabled": true,
+      "type": "volumetric",
+      "coverage": 0.42,
+      "density": 0.55,
+      "scale": 1.3,
+      "speed": 0.3,
+      "direction": 70,
+      "altitude": 2,
+      "bottom": 1400,
+      "top": 3600,
+      "cloudType": 0.7,
+      "color": "#ffffff"
+    },
+    {
+      "enabled": true,
+      "type": "flat",
+      "coverage": 0.3,
+      "density": 0.35,
+      "scale": 2.2,
+      "speed": 0.15,
+      "direction": 80,
+      "altitude": 8,
+      "bottom": 1500,
+      "top": 4000,
+      "cloudType": 0.2,
+      "color": "#ffe4cc"
+    }
+  ],
+  "stars": {
+    "enabled": true,
+    "density": 0.5,
+    "brightness": 1,
+    "twinkle": 0.4,
+    "milkyWay": "",
+    "milkyWayIntensity": 0.5
+  },
+  "horizon": {
+    "fogBlend": 0.35,
+    "height": 6,
+    "color": "#f2b880"
+  },
+  "exposure": 0,
+  "physicalUnits": true,
+  "lighting": {
+    "driveSunLight": true,
+    "sunIntensity": 3,
+    "moonIntensity": 0.1,
+    "bake": true,
+    "bakeSize": 256,
+    "rebakeHours": 0.25,
+    "rebakeInterval": 0.5
+  }
+}
