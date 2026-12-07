@@ -23,6 +23,13 @@ const TOUR_SPEED = 4;
 /** The sample's graphics settings, as project.json writes them: the tier the game should start on is this platform's default. */
 const graphics = (JSON.parse(readFileSync(new URL("../../samples/techdemo/project.json", import.meta.url), "utf8")) as { graphics: { defaultTier: string; platformDefaults?: Record<string, string> } }).graphics;
 
+/**
+ * Turns off the editor's "check scripts before Play" preference (ADR 0125), as a user can from the check's dialog. Under
+ * the e2e browser's software GL the editor's scene view draws this scene at about a frame a second, and the check, whose
+ * TypeScript worker is fed from the page, then takes minutes. The sample's scripts are type-checked by `npm run typecheck`.
+ */
+const skipScriptCheck = (page: Page): Promise<void> => page.addInitScript(() => localStorage.setItem("myco.editor.checkScriptsBeforePlay", "false"));
+
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
@@ -106,6 +113,7 @@ async function keepsChanging(page: Page, seconds: number, message: string): Prom
 test("the tech demo plays to its title: the view keeps changing on the platform's default tier, with no errors", { tag: "@slow" }, async ({ page }) => {
   test.setTimeout(900_000);
   const errors = trackErrors(page);
+  await skipScriptCheck(page);
   await openEditor(page, { sample: "techdemo", timeout: 90_000 });
   await expect(page.locator(".project-name")).toHaveText("Golden Hour Harbour (tech demo) (sample, read-only)");
 
@@ -129,6 +137,7 @@ test("the tech demo plays to its title: the view keeps changing on the platform'
 test("the tech demo's whole fly-through reaches the credits, then plays on at Low with no errors", { tag: "@slow" }, async ({ page }) => {
   test.setTimeout(1_500_000);
   const errors = trackErrors(page);
+  await skipScriptCheck(page);
   await openEditor(page, { sample: "techdemo", timeout: 90_000 });
   await play(page, { startTimeout: START });
   await page.locator("#game-view canvas").first().focus();
