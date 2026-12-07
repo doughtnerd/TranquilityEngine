@@ -1,0 +1,125 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "figure",
+      "name": "Fiddler",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/RiggedFigure.glb#Skeleton"
+          }
+        },
+        {
+          "type": "engine.Animator",
+          "data": {
+            "graph": "asset:graphs/townsfolk.animgraph.json",
+            "cullingMode": "always",
+            "lodMetric": "distance",
+            "lodEvery2": 40,
+            "lodEvery4": 80,
+            "rigCullDistance": 60,
+            "ikTargets": [
+              "look"
+            ],
+            "ikTargetNodes": [
+              null
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "body",
+      "name": "Body",
+      "parent": "figure",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.15,
+              1.15,
+              1.15
+            ]
+          }
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/RiggedFigure.glb",
+            "material": "asset:materials/townsfolk_plum.material.json",
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fiddle",
+      "name": "Fiddle",
+      "parent": "figure",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.25,
+              0.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.AudioSource",
+          "data": {
+            "clip": "asset:audio/tavern/fiddle_jig.wav",
+            "loop": true,
+            "volume": 0.8,
+            "playOnAwake": true,
+            "spatial": true,
+            "minDistance": 1.5,
+            "maxDistance": 30,
+            "rolloff": "inverse",
+            "output": "Music",
+            "dopplerLevel": 0,
+            "occlusion": true
+          }
+        }
+      ]
+    }
+  ]
+}

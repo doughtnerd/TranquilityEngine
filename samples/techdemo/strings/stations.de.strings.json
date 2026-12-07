@@ -1,0 +1,26 @@
+{
+  "format": "myco.translation@1",
+  "language": "de",
+  "strings": {
+    "station.6.name": {
+      "text": "Marktplatz",
+      "status": "translated",
+      "source": null
+    },
+    "station.6.features": {
+      "text": "Partikel: Rauch, Funken mit Kollisionen und Spuren, Eisnebel, Federn. Dorfbewohner auf dem Navmesh mit Animator-Graphen und Blickrichtung. Menschenmenge als Klangkulisse, Zurufe mit Untertiteln in drei Sprachen.",
+      "status": "translated",
+      "source": null
+    },
+    "station.7.name": {
+      "text": "Die Taverne",
+      "status": "translated",
+      "source": null
+    },
+    "station.7.features": {
+      "text": "Lichtsonden-Volumen, Reflexionssonde, Flächenlicht am Fenster, IES-Wandlampe, Kerzen, volumetrische Lichtstrahlen, SSR auf dem polierten Boden, SSGI. Hall und Verdeckung, diegetische Musik.",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

@@ -1,0 +1,209 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "lantern",
+      "name": "Lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "chain",
+      "name": "Chain",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.35,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.02,
+              0.5,
+              0.02
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lantern_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cap",
+      "name": "Cap",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.08,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.2,
+              0.05,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lantern_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "glass",
+      "name": "Glass",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.06,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.14,
+              0.22,
+              0.14
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lantern_glow.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "base",
+      "name": "Base",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.19,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.2,
+              0.04,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lantern_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "name": "Lamplight",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.06,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 280,
+            "color": [
+              1,
+              0.72,
+              0.42,
+              1
+            ],
+            "range": 6,
+            "castShadows": false,
+            "volumetricIntensity": 0.6,
+            "bakeMode": "baked"
+          }
+        }
+      ]
+    }
+  ]
+}

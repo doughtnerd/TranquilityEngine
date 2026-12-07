@@ -14,7 +14,8 @@
       -9.81
     ],
     "layers": [
-      "Default"
+      "Default",
+      "Walls"
     ]
   },
   "render": {
@@ -218,5 +219,81 @@
     "actionSets": [
       "input/techdemo.actions.json"
     ]
+  },
+  "navigation": {
+    "agentTypes": [
+      {
+        "id": "villager",
+        "name": "Villager",
+        "canWalk": true,
+        "walk": {
+          "radius": 0.32,
+          "height": 1.8,
+          "pivotOffset": 0,
+          "stepHeight": 0.32,
+          "speed": 1.322,
+          "turnSpeed": 6,
+          "motion": {
+            "ease": "inOutSine",
+            "easeInTime": 0.6,
+            "easeOutTime": 0.8
+          },
+          "waypointReachedDistance": 0.4,
+          "arrivalDistance": 0.5,
+          "maxSnapDistance": 2,
+          "offPathDistance": 4
+        },
+        "canFly": false,
+        "avoidance": {
+          "neighborDistance": 5,
+          "radius": 0.4
+        }
+      }
+    ],
+    "areas": [],
+    "chunkGrid": 4,
+    "avoidanceLayers": [
+      "Default"
+    ]
+  },
+  "languages": {
+    "list": [
+      {
+        "code": "en",
+        "name": "English"
+      },
+      {
+        "code": "fr",
+        "name": "Français"
+      },
+      {
+        "code": "de",
+        "name": "Deutsch"
+      }
+    ],
+    "reference": "en"
+  },
+  "subtitles": {
+    "defaults": {
+      "enabled": true,
+      "size": "medium",
+      "background": 0.55,
+      "speakerNames": true,
+      "captions": true
+    },
+    "speakers": {
+      "maud": {
+        "name": "speaker.maud",
+        "color": "#e3a35b"
+      },
+      "tobias": {
+        "name": "speaker.tobias",
+        "color": "#9fc46b"
+      },
+      "townsfolk": {
+        "name": "speaker.townsfolk",
+        "color": "#a9c3dc"
+      }
+    }
   }
 }

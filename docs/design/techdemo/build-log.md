@@ -2,6 +2,45 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## M4 + M5: market life, the tavern (2026-12-07)
+
+### Built
+- `tools/scenekit.mjs`: what `life.mjs` and `tavern.mjs` share (a `Tool` that owns one id prefix and one `LICENSES.md` block and merges only its own scene nodes; quaternion and scene-node helpers; generated sprites; mono WAV writing, speech-like babble, loop crossfades). `village.mjs` predates it and is unchanged.
+- **Station 6, market life (`tools/life.mjs`, nodes `l-`):**
+  - Particles: chimney smoke on all 10 house chimneys (effect type `ambient`, half resolution, soft particles, an extra `volumetricFog` output so the smoke lands in the froxel fog), ice mist over the fish stall's ice bed, a brazier (additive flames; sparks that bounce off colliders (`update.collisionColliders`), stretched, with an extra trail output; smoke) with a flickering point light and a spatial crackle, gull feathers (a `burst` effect type, colliding) from a gull perched on the fish stall.
+  - Townsfolk: the Khronos Rigged Figure (its only clip is a two-key arm pose) with three clips the tool authors from the rig's rest pose (`clips/townsfolk_{idle,walk,talk}.anim.json`), an Animator graph (`graphs/townsfolk.animgraph.json`: a 1D blend space stand/walk/brisk on `speed`, a state machine Idle/Move/Talk, a rig `lookAt` over the spine and neck), animation LOD by distance. 8 walkers (`NavAgent`, agent type `villager`) stroll between 12 stops on the square's baked navmesh (`NavChunk` → `scenes/main.nav.bin`, 87 polygons, baked with `npm run nav:bake -- samples/techdemo`); the stalls, barrels, lamps, the fish stall and the brazier are `NavObstacle` boxes. `techdemo.Townsfolk` only picks the next stop and feeds `speed`. Two vendors (Maud, Tobias) stand behind stalls. Every figure's look-at goal is the camera, set in scene data (`Animator.ikTargetNodes` override → `{"$node": "camera"}`).
+  - Sound (all generated: no source data, nothing to license): the crowd's murmur (an `AudioZone` over the square, heard from its edge), the brazier's crackle, 10 bark voices (babble; the words are in the subtitles). `audio.json` (buses Master/Music/Ambience/SFX/Voice/UI, occlusion layer `Walls`, localised root `audio/vo`). The camera has the `AudioListener`.
+  - Barks and subtitles: a line table (`audio/vo/market.lines.json`) whose subtitles live in `strings/barks.strings.json`, dialogue events `market.vendor` (picked by a `topic` argument: fish, fruit, late) and `market.passerby`, the line index, speakers with name keys and colours in `project.json` `subtitles`, one `SubtitleDisplay`. `techdemo.Barker` calls `Audio.say` when the listener comes near and asks the graph for the Talk gesture.
+  - Localisation: `project.json` `languages` en (reference), fr, de; every string table (barks, speaker names, the station captions in `strings/stations.strings.json`) has French and German translations.
+- **Station 7, the tavern (`tools/tavern.mjs`, nodes `t-`):**
+  - `prefabs/tavern/tavern.prefab.json`, a room of built-in shapes on a stone plinth east of the cargo yard (floor 4.8 m): a polished plank floor (Planks037A, roughness 0.3, clear coat) for SSR, whitewashed walls, beams, a crow-stepped gable roof, three west windows the setting sun shines straight through, an open door to the north with steps down, a hearth, a bar with shelves and 37 bottles, tables, stools, barrels. The camera's SSR and SSGI were already on.
+  - Lighting: a `LightProbeVolume` (1 m spacing, 2 bounces, `refresh: onLoad`), a box-projected `ReflectionProbe` (`onLoad`), an area light (nits) in each window, an IES-profiled spot over the bar (`lights/tavern_bar.ies`, an LM-63 profile the tool writes: a bright ring at 35°), the hearth's flickering firelight (PCF shadows), 7 candles (flickering point lights) and 4 lanterns (`prefabs/tavern/candle|lantern.prefab.json`), fog volumes along the three window shafts (tilted 6° with the sun) and a faint room haze.
+  - Lightmap set-up: every static mesh has `contributeGI: true` (the floor at `lightmapScale` 2, plinth and roof at 0.5); the window lights, the spot, the hearth and the candles are `bakeMode: mixed`, the lanterns `baked`, the sun `mixed`. **The bake itself is the next step** (Lighting > Bake in the editor); until it runs, the baked lanterns still light in real time.
+  - Sound: walls and windows are `AudioOccluder`s (concrete; the panes glass) with box colliders on the `Walls` layer; a `room` `AudioReverbZone`; the room's murmur (an `AudioZone` heard inside); the hearth's crackle; a fiddler (the townsfolk figure, idle, looking at the camera) playing a generated 17 s jig (fiddle, drone, foot taps) as a spatial, occluded source on the Music bus.
+  - Chimney smoke on the tavern's stack (life's prefab); viewpoint `t-station-7`.
+
+### Asset budget (tripwire 60 MB)
+Added about 4.7 MB, almost all generated sound (3.8 MB: crowd murmur, crackle, 10 barks, room murmur, the jig; 22 kHz mono 16-bit WAV), plus the navmesh (60 KB), clips (80 KB), sprites. The sample is now ≈ 29 MB. Compressing the WAVs (the audio importer's encode) would take most of that back.
+
+### Engine fix
+- **A project folder read headless couldn't list its files** (`src/node/projectFolder.ts`): its asset source had no `paths()`, so `Locale` found no string tables and every subtitle (`AudioLineHandle.text`) was null in headless runs and the CLI. It now lists them (ADR 0356 finds string tables by name).
+
+### Engine gaps found (reported, not worked around in engine code)
+1. **No heat-shimmer / distortion particle output.** The brazier has no heat haze; an output that offsets the scene colour behind it (a screen-space refraction quad) would add it.
+2. **The Rigged Figure has no locomotion clip**, and the engine has no procedural walk; the clips are authored by the tool from rest-pose bone turns (a rough walk; check by eye).
+3. **The look-at's bone axes are a guess.** The figure's bones come from a Z-up export; `forward [0, 1, 0]`, `up [0, 0, 1]` in the graph's `lookAt` node may turn the head the wrong way. The Animator has no gizmo or warning for that.
+4. **Village props have no colliders**, so the navmesh obstacles are separate `NavObstacle` boxes (`l-obstacles`) duplicating the stalls' footprints; moving a stall needs both moved.
+5. **`UIView` on the built-in `SubtitleDisplay` warns headless** (`there's no component "@myco/ui/Subtitles.svelte"`): the built-in UI modules aren't registered in a headless World.
+6. Navigation (frozen) behaved: the bake, headless loading, paths and agent motion all worked; no navigation bug found. NavGroups weren't used.
+
+### Tests
+`techdemoSample.test.ts` (15 tests): the M4 prefabs' components; every effect, clip, graph, line table, dialogue, string table and translation parses with no problems, every bark has its voice and fr/de subtitles; headless, chimney smoke, the crowd zone and the subtitle display load, every figure's look-at follows the camera, the navmesh loads, at least 6 of 8 walkers move more than 3 m in 20 s without a failed path while staying on the paving, the graph reaches Move, and `Audio.say` picks a fish line for Maud whose subtitle changes with `Locale.setLanguage` fr/de; the M5 prefabs' probes, lights (area, IES, bake modes), occluders on the `Walls` layer, reverb, music, the IES file parses; headless, the tavern's probes, lights, flickering candles, fog volumes and audio zones load.
+
+### Not done in M4/M5
+- The lightmap bake (next step: bake in the editor, commit the lightmaps and `.lpv`/envmap files, then switch the probes to `refresh: baked` if the load-time bake costs too much).
+- Nothing was seen in a browser: the GPU look is unchecked. Check by eye: the walk clip and the look-at axes; the window shafts' fog against the sun; the area lights' direction (the node's +Z, turned east); the IES ring on the bar; candle and hearth flicker; SSR on the floor; whether the roof's gables close the attic; the chimney smoke's volumetric output; the jig and barks' loudness.
+- Spatial bark e2e: none (audio e2e kept light).
+
 ## M2 + M3: village, pier, harbour, cargo yard (2026-12-07)
 
 ### Built

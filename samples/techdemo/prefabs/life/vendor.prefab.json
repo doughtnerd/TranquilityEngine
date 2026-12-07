@@ -1,0 +1,101 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "figure",
+      "name": "Townsfolk",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/RiggedFigure.glb#Skeleton"
+          }
+        },
+        {
+          "type": "engine.Animator",
+          "data": {
+            "graph": "asset:graphs/townsfolk.animgraph.json",
+            "cullingMode": "always",
+            "lodMetric": "distance",
+            "lodEvery2": 40,
+            "lodEvery4": 80,
+            "rigCullDistance": 60,
+            "ikTargets": [
+              "look"
+            ],
+            "ikTargetNodes": [
+              null
+            ]
+          }
+        },
+        {
+          "type": "engine.AudioSpeaker",
+          "data": {
+            "speaker": "townsfolk"
+          }
+        },
+        {
+          "type": "techdemo.Barker",
+          "data": {
+            "event": "market.vendor",
+            "topic": "fish",
+            "radius": 9,
+            "interval": 11
+          }
+        }
+      ]
+    },
+    {
+      "id": "body",
+      "name": "Body",
+      "parent": "figure",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.15,
+              1.15,
+              1.15
+            ]
+          }
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/RiggedFigure.glb",
+            "material": "asset:materials/townsfolk_ochre.material.json",
+            "castShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

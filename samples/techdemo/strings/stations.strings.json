@@ -1,0 +1,22 @@
+{
+  "format": "myco.strings@1",
+  "language": "en",
+  "strings": [
+    {
+      "key": "station.6.name",
+      "text": "Market Square"
+    },
+    {
+      "key": "station.6.features",
+      "text": "Particles: smoke, sparks with collisions and trails, ice mist, feathers. Townsfolk on the navmesh with Animator graphs and look-at. Crowd ambience, barks with subtitles in three languages."
+    },
+    {
+      "key": "station.7.name",
+      "text": "The Tavern"
+    },
+    {
+      "key": "station.7.features",
+      "text": "Light probe volume, reflection probe, area window light, IES wall lamp, candles, volumetric light shafts, SSR on the polished floor, SSGI. Reverb and occlusion, diegetic music."
+    }
+  ]
+}

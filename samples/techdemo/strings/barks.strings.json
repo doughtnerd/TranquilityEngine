@@ -1,0 +1,58 @@
+{
+  "format": "myco.strings@1",
+  "language": "en",
+  "strings": [
+    {
+      "key": "bark.fish.1",
+      "text": "Fresh off the boats this morning! Mackerel, two a penny!"
+    },
+    {
+      "key": "bark.fish.2",
+      "text": "Smell that? That's the sea, that is. Best herring on the coast."
+    },
+    {
+      "key": "bark.fish.late",
+      "text": "Last of the catch, going cheap before the lamps are lit!"
+    },
+    {
+      "key": "bark.fruit.1",
+      "text": "Apples from the hill farms, sweet as you like!"
+    },
+    {
+      "key": "bark.fruit.2",
+      "text": "Lemons off the southern trader. Mind the pips!"
+    },
+    {
+      "key": "bark.fruit.late",
+      "text": "Half price on the bruised ones, sun's nearly down!"
+    },
+    {
+      "key": "bark.passer.1",
+      "text": "Evening! Lovely light on the water tonight."
+    },
+    {
+      "key": "bark.passer.2",
+      "text": "Did you see the pinnace come round the point?"
+    },
+    {
+      "key": "bark.passer.3",
+      "text": "Mind the gulls, they'll have the hat off your head."
+    },
+    {
+      "key": "bark.passer.4",
+      "text": "I'm off to the tavern, the fiddler's playing tonight."
+    },
+    {
+      "key": "speaker.maud",
+      "text": "Maud"
+    },
+    {
+      "key": "speaker.tobias",
+      "text": "Tobias"
+    },
+    {
+      "key": "speaker.townsfolk",
+      "text": "Villager"
+    }
+  ]
+}

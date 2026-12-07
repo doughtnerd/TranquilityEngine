@@ -80,7 +80,7 @@ export async function readProject(dir: string): Promise<ProjectFolder> {
   return {
     root,
     settings: withAudio.project, // a headless server plays no sound: audio.json's warnings aren't its to report
-    assets: { has: (p) => values.has(p), get: (p) => values.get(p) },
+    assets: { has: (p) => values.has(p), get: (p) => values.get(p), paths: () => values.keys() }, // listed, so string tables are found by name (ADR 0356)
     json,
     scripts,
     ui,

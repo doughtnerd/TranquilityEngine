@@ -1,0 +1,26 @@
+{
+  "format": "myco.translation@1",
+  "language": "fr",
+  "strings": {
+    "station.6.name": {
+      "text": "Place du marché",
+      "status": "translated",
+      "source": null
+    },
+    "station.6.features": {
+      "text": "Particules : fumée, étincelles avec collisions et traînées, brume glacée, plumes. Villageois sur le navmesh avec graphes d'animation et regard. Ambiance de foule, répliques sous-titrées en trois langues.",
+      "status": "translated",
+      "source": null
+    },
+    "station.7.name": {
+      "text": "La taverne",
+      "status": "translated",
+      "source": null
+    },
+    "station.7.features": {
+      "text": "Volume de sondes de lumière, sonde de réflexion, lumière de fenêtre surfacique, applique IES, bougies, rayons volumétriques, SSR sur le parquet ciré, SSGI. Réverbération et occlusion, musique diégétique.",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

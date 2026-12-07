@@ -1,0 +1,17 @@
+{
+  "format": "myco.material@1",
+  "shader": "physical",
+  "color": "#8a5a3a",
+  "roughness": 0.3,
+  "clearcoat": 0.75,
+  "clearcoatRoughness": 0.05,
+  "tiling": [
+    5,
+    4
+  ],
+  "texture": "asset:textures/materials/Planks037A_color.jpg",
+  "normalMap": "asset:textures/materials/Planks037A_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/Planks037A_arm.jpg",
+  "occlusionMap": "asset:textures/materials/Planks037A_arm.jpg",
+  "metalness": 1
+}
