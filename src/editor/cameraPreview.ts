@@ -3,11 +3,11 @@
 // draws the inset's frame, `previewFrame`; the engine renders into the canvas under it).
 import { computed, effect, signal } from "@preact/signals";
 import { Camera, type Engine, type GameObject } from "../engine";
-import { addEditorOverlay, removeEditorOverlay, viewport } from "../engine/editor";
+import { addEditorOverlay, removeEditorOverlay, sceneLightmapSettings, viewport } from "../engine/editor";
 import { boxLines } from "./visibilityDebugLogic";
 import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, installSceneToolKeys, lighting2DShown, occlusionValidator, sceneDebugView, sceneOcclusion, snapSettings, visibilityDebug } from "./sceneTools";
 import { theme, visibilityColors } from "./theme";
-import { docVersion, playState, selectedWorldNode } from "./state";
+import { docVersion, openScene, playState, selectedWorldNode } from "./state";
 
 /** The overlay id of the occlusion debug view's culled boxes (ADR 0543 §6). */
 const CULLED_OVERLAY = "myco.visibility.culled";
@@ -35,8 +35,13 @@ export function installSceneView(engine: Engine): () => void {
   });
   const stopPreview = effect(() => viewport(world).setCameraPreview(previewCamera.value?.getBehavior(Camera) ?? null, previewFrame.value));
   const stopLighting = effect(() => viewport(world).setLighting2D(lighting2DShown.value));
-  // The View menu's draw mode (ADR 0674): shaded or the transparent overdraw view, per scene tab.
-  const stopDebugView = effect(() => viewport(world).setDebugView(sceneDebugView.value));
+  // The View menu's draw mode (ADR 0674, 0690 §8): shaded, the transparent overdraw view or a lightmap view, per scene
+  // tab; the texel density view measures against the open scene's Lightmapping target.
+  const stopDebugView = effect(() => {
+    docVersion.value;
+    const texelsPerUnit = sceneLightmapSettings(openScene.value?.doc.settings).texelsPerUnit;
+    viewport(world).setDebugView(sceneDebugView.value, { texelsPerUnit });
+  });
   // The View menu's visibility tools (ADR 0543 §6), tinted from the theme's --lod0..7 and --danger tokens.
   const stopVisibility = effect(() => {
     const colors = visibilityColors(theme.value);

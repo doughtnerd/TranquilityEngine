@@ -23,7 +23,9 @@ import type { DownRayGrid, DownRayHits } from "./downRays";
 import type { ParticlePreviewSettings } from "./RenderSurface";
 import type { World } from "../core/World";
 import { visibilityService, type OcclusionDebug } from "./visibility/service";
-import { sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
+import { DEFAULT_LIGHTMAP_SETTINGS } from "./lightmaps/settings";
+import type { LightmapDebugSettings } from "./lightmaps/debugView";
+import { lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
 
 /** @internal Editor gizmo settings (ADR 0022). */
 export interface GizmoOptions {
@@ -144,10 +146,11 @@ export interface EditorViewport {
    */
   setSceneVisibility(tools: Partial<SceneVisibilityTools>): void;
   /**
-   * The scene view's draw mode (ADR 0674): shaded ("none", the default) or the transparent overdraw view. Game views
-   * ignore it.
+   * The scene view's draw mode (ADR 0674, 0690 §8): shaded ("none", the default), the transparent overdraw view, or a
+   * lightmap debug view, which colours texel density against `lightmap.texelsPerUnit` (the open scene's Lightmapping
+   * target; default 20). Game views ignore it.
    */
-  setDebugView(view: DebugView): void;
+  setDebugView(view: DebugView, lightmap?: { texelsPerUnit?: number }): void;
 
   // --- Queries (canvas CSS pixels, origin top-left) ------------------------------------------
   /** The grid as drawn, or null. */
@@ -254,6 +257,7 @@ export class ViewportHandle implements EditorViewport {
   private lodPreviewNode: GameObject | null = null;
   /** The scene view's visibility tools as last handed to the policy. */
   private sceneVisibility: SceneVisibilityTools = SCENE_VISIBILITY_OFF;
+  private lightmapDebug: LightmapDebugSettings | null = null;
 
   /**
    * `policy` is the surface's render policy port. An eager handle (an editor World) sets the scene
@@ -403,8 +407,14 @@ export class ViewportHandle implements EditorViewport {
     this.policy.setPolicy({ sceneVisibility: next });
   }
 
-  setDebugView(view: DebugView): void {
-    this.policy.setPolicy({ debugView: view === "overdraw" ? "overdraw" : "none" });
+  setDebugView(view: DebugView, lightmap?: { texelsPerUnit?: number }): void {
+    const mode = lightmapDebugMode(view);
+    const tpu = lightmap?.texelsPerUnit;
+    const texelsPerUnit = tpu !== undefined && Number.isFinite(tpu) && tpu > 0 ? tpu : DEFAULT_LIGHTMAP_SETTINGS.texelsPerUnit;
+    const was = this.lightmapDebug;
+    // Kept when nothing changed (the editor sets it again on every edit, for the target).
+    this.lightmapDebug = !mode ? null : was?.mode === mode && was.texelsPerUnit === texelsPerUnit ? was : Object.freeze({ mode, texelsPerUnit });
+    this.policy.setPolicy({ debugView: view === "overdraw" || mode ? view : "none", lightmapDebug: this.lightmapDebug });
   }
 
   // --- Queries -----------------------------------------------------------------------------------

@@ -74,6 +74,24 @@ describe("viewport handle render policy (ADR 0129)", () => {
     expect(adapter.calls).toEqual([]); // a policy, not an editor tool: no adapter needed
   });
 
+  it("setDebugView hands a lightmap view to the policy with the scene's target texels per unit (ADR 0690 §8)", () => {
+    const { port, handle } = setup(true);
+    expect(port.policy.lightmapDebug).toBeNull();
+    handle.setDebugView("lightmapDensity", { texelsPerUnit: 8 });
+    expect(port.policy.debugView).toBe("lightmapDensity");
+    expect(port.policy.lightmapDebug).toEqual({ mode: "density", texelsPerUnit: 8 });
+    const kept = port.policy.lightmapDebug;
+    handle.setDebugView("lightmapDensity", { texelsPerUnit: 8 });
+    expect(port.policy.lightmapDebug).toBe(kept); // the same settings again: the same object
+    handle.setDebugView("lightmapCharts");
+    expect(port.policy.lightmapDebug).toEqual({ mode: "charts", texelsPerUnit: 20 }); // no target: the default
+    handle.setDebugView("lightmapBaked", { texelsPerUnit: -1 });
+    expect(port.policy.lightmapDebug).toEqual({ mode: "baked", texelsPerUnit: 20 });
+    handle.setDebugView("overdraw");
+    expect(port.policy.lightmapDebug).toBeNull();
+    expect(port.policy.debugView).toBe("overdraw");
+  });
+
   it("a non-eager handle sets nothing at construction and perObject once, on first use", () => {
     const { port, handle } = setup(false);
     expect(port.calls).toEqual([]);

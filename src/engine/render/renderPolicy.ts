@@ -7,6 +7,7 @@
 import type { GameObject } from "../core/GameObject";
 import type { Camera } from "./components";
 import type { ParticlePreviewSettings } from "./RenderSurface";
+import type { LightmapDebugMode, LightmapDebugSettings } from "./lightmaps/debugView";
 
 /** @internal What a World's renderer does beyond game rules (ADR 0129). Engine types only. */
 export interface RenderPolicy {
@@ -39,14 +40,27 @@ export interface RenderPolicy {
   sceneVisibility: SceneVisibilityTools;
   /**
    * The scene view's draw mode (ADR 0674, its View menu): shaded ("none"), or the transparent overdraw view, where
-   * opaque geometry shows dark grey and each pixel's colour says how many transparent layers cover it. Game views
-   * ignore it.
+   * opaque geometry shows dark grey and each pixel's colour says how many transparent layers cover it, or a lightmap
+   * debug view (ADR 0690 §8, with `lightmapDebug`). Game views ignore it.
    */
   debugView: DebugView;
+  /**
+   * The lightmap debug view the scene view's draw mode asks for (ADR 0690 §8: texel density, charts, or the baked
+   * lighting alone) with the scene's target texels per unit, or null. Set with `debugView`; game views ignore it.
+   */
+  lightmapDebug: LightmapDebugSettings | null;
 }
 
-/** @internal The scene view's draw modes (ADR 0674). */
-export type DebugView = "none" | "overdraw";
+/**
+ * @internal The scene view's draw modes: shaded, the transparent overdraw view (ADR 0674), or a lightmap debug view
+ * (ADR 0690 §8): texel density, atlas charts, or the baked lighting alone.
+ */
+export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked";
+
+/** @internal The lightmap debug mode a draw mode stands for, or null. */
+export function lightmapDebugMode(view: DebugView): LightmapDebugMode | null {
+  return view === "lightmapDensity" ? "density" : view === "lightmapCharts" ? "charts" : view === "lightmapBaked" ? "baked" : null;
+}
 
 /**
  * @internal The scene view's visibility tools (ADR 0542 §7, 0543 §6), from the editor's View menu. All off by default,
@@ -126,7 +140,7 @@ export function sameInset(a: PreviewInset | null, b: PreviewInset | null): boole
 }
 
 /** @internal A game's policy: everything off. */
-export const GAME_POLICY: Readonly<RenderPolicy> = Object.freeze({ sceneView: false, drawPolicy: "batched", cameraPreview: null, particlePreview: null, lighting2D: true, lodPreview: null, sceneVisibility: SCENE_VISIBILITY_OFF, debugView: "none" });
+export const GAME_POLICY: Readonly<RenderPolicy> = Object.freeze({ sceneView: false, drawPolicy: "batched", cameraPreview: null, particlePreview: null, lighting2D: true, lodPreview: null, sceneVisibility: SCENE_VISIBILITY_OFF, debugView: "none", lightmapDebug: null });
 
 /**
  * @internal What a render surface gives its editor viewport handle (ADR 0129): live from the start,
