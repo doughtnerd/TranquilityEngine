@@ -1,0 +1,31 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "island_tree_01",
+      "name": "Island Tree 01",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/island_tree_01.glb",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.4
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "name": "Golden Hour Harbour (tech demo)",
+  "description": "The engine tech demo, in progress: a coastal bay at golden hour with terrain, Gerstner sea with surf, a procedural sky with volumetric clouds, volumetric fog, scanned cliffs with LODs and occlusion, and the full post stack. Fly with WASD, Q/E, right-drag to look, Shift to go faster."
+}

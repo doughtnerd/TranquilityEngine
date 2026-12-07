@@ -1,0 +1,2485 @@
+{
+  "format": "myco.scene@6",
+  "settings": {
+    "physics": "3d"
+  },
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Main Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              60,
+              55,
+              -150
+            ],
+            "rotation": [
+              0.055329,
+              -0.42183,
+              0.0258,
+              0.904617
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55,
+            "near": 0.3,
+            "far": 6000,
+            "occlusionCulling": true
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {
+            "toneMapping": "agx",
+            "exposureMode": "automatic",
+            "exposureCompensation": 0,
+            "autoExposureMin": 4,
+            "autoExposureMax": 15,
+            "autoExposureLowPercent": 40,
+            "autoExposureHighPercent": 95,
+            "adaptationSpeedUp": 2,
+            "adaptationSpeedDown": 1,
+            "bloom": true,
+            "bloomIntensity": 0.6,
+            "bloomThreshold": 0.9,
+            "bloomRadius": 0.8,
+            "ambientOcclusion": true,
+            "aoIntensity": 1.4,
+            "aoRadius": 1.5,
+            "contrast": 0.06,
+            "saturation": 0.08,
+            "vignette": true,
+            "vignetteDarkness": 0.35,
+            "vignetteOffset": 0.6,
+            "depthOfField": false,
+            "focusDistance": 60,
+            "focusRange": 40,
+            "screenSpaceReflections": true,
+            "ssrIntensity": 1,
+            "ssrMaxDistance": 120,
+            "ssrThickness": 0.6,
+            "screenSpaceGI": true,
+            "ssgiIntensity": 0.8,
+            "ssgiRadius": 6
+          }
+        },
+        {
+          "type": "techdemo.FreeFlyCamera",
+          "data": {
+            "yaw": -50,
+            "pitch": -7,
+            "speed": 18
+          }
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              120,
+              0
+            ],
+            "rotation": [
+              0.037007,
+              0.706138,
+              -0.037007,
+              0.706138
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "unit": "lux",
+            "intensity": 12000,
+            "color": [
+              1,
+              0.86,
+              0.7,
+              1
+            ],
+            "sun": true,
+            "castShadows": true,
+            "shadowArea": 250,
+            "shadowQuality": "pcss",
+            "lightSize": 0.53,
+            "shadowSoftness": 0.3,
+            "contactShadows": true,
+            "contactShadowLength": 0.4,
+            "volumetricIntensity": 1.2
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Sky and Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "asset:skies/golden-hour.sky.json",
+            "intensity": 1,
+            "skybox": true
+          }
+        },
+        {
+          "type": "engine.Sky",
+          "data": {
+            "timeOfDay": -1,
+            "daySpeed": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog",
+      "name": "Fog",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Fog",
+          "data": {
+            "mode": "exponential",
+            "color": [
+              0.86,
+              0.68,
+              0.52,
+              1
+            ],
+            "density": 0.0006,
+            "affectsSkybox": true,
+            "skyboxFog": 0.3,
+            "heightFog": true,
+            "heightFogDensity": 0.012,
+            "heightFogBase": 0,
+            "heightFogFalloff": 0.07,
+            "volumetric": true,
+            "volumetricDistance": 180,
+            "albedo": [
+              1,
+              0.93,
+              0.84,
+              1
+            ],
+            "anisotropy": 0.6,
+            "ambient": 0.8,
+            "temporal": true,
+            "volumetricSampling": "jitteredSupersampled",
+            "noise": 0.35,
+            "noiseScale": 30,
+            "wind": [
+              1.5,
+              0,
+              0.4
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mist-south",
+      "name": "Mist Bank (South Stacks)",
+      "parent": "fog",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -255,
+              3,
+              -205
+            ],
+            "scale": [
+              2.2,
+              0.18,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.025,
+            "color": [
+              1,
+              0.9,
+              0.8,
+              1
+            ],
+            "falloff": 1,
+            "radius": 45,
+            "noise": 0.6,
+            "noiseScale": 14,
+            "wind": [
+              1.2,
+              0,
+              0.3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mist-north",
+      "name": "Mist Bank (North Cliffs)",
+      "parent": "fog",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -235,
+              4,
+              235
+            ],
+            "scale": [
+              2.6,
+              0.16,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.02,
+            "color": [
+              1,
+              0.9,
+              0.8,
+              1
+            ],
+            "falloff": 1,
+            "radius": 50,
+            "noise": 0.6,
+            "noiseScale": 14,
+            "wind": [
+              1.2,
+              0,
+              0.3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mist-sea",
+      "name": "Mist Bank (Open Sea)",
+      "parent": "fog",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -520,
+              6,
+              40
+            ],
+            "scale": [
+              4,
+              0.12,
+              2.5
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.012,
+            "color": [
+              1,
+              0.9,
+              0.8,
+              1
+            ],
+            "falloff": 1,
+            "radius": 70,
+            "noise": 0.6,
+            "noiseScale": 14,
+            "wind": [
+              1.2,
+              0,
+              0.3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "terrain",
+      "name": "Bay Terrain",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -512,
+              -45,
+              -512
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Terrain",
+          "data": {
+            "terrain": "asset:terrain/bay.terrain.json",
+            "castShadows": true,
+            "lodBias": 1
+          }
+        },
+        {
+          "type": "engine.TerrainCollider",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sea",
+      "name": "Sea",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -450,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.WaterSurface",
+          "data": {
+            "size": 2048,
+            "resolution": 1024,
+            "waves": [
+              {
+                "direction": 0,
+                "wavelength": 42,
+                "steepness": 0.1,
+                "speed": 0
+              },
+              {
+                "direction": -18,
+                "wavelength": 25,
+                "steepness": 0.09,
+                "speed": 0
+              },
+              {
+                "direction": 22,
+                "wavelength": 15,
+                "steepness": 0.08,
+                "speed": 0
+              },
+              {
+                "direction": -55,
+                "wavelength": 10,
+                "steepness": 0.06,
+                "speed": 0
+              }
+            ],
+            "waveScale": 1,
+            "deepColor": [
+              0.03,
+              0.15,
+              0.22,
+              1
+            ],
+            "shallowColor": [
+              0.15,
+              0.45,
+              0.47,
+              1
+            ],
+            "foamColor": [
+              0.96,
+              0.94,
+              0.9,
+              1
+            ],
+            "foamAmount": 0.35,
+            "normalDetail": 0.6,
+            "roughness": 0.06,
+            "reflectivity": 0.7,
+            "interaction": "auto",
+            "farWakes": true,
+            "depthMap": "asset:scenes/main.water/sea.waterdepth",
+            "shoreResolution": 512,
+            "shoreFoam": 2.5,
+            "contactFoam": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "cliffs",
+      "name": "Cliffs",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "cliff-0",
+      "name": "Sea Cliff 1",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -140.91,
+            -2.2,
+            127.293
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.00338,
+            -0.994693,
+            -0.034735,
+            0.096791
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.55,
+            1.55,
+            1.55
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-1",
+      "name": "Sea Cliff 2",
+      "prefab": "prefabs/nature/coastal_cliff_01.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -159.071,
+            -2.8,
+            132.736
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.006109,
+            -0.983962,
+            -0.034361,
+            0.174932
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.85,
+            0.85,
+            0.85
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-2",
+      "name": "Sea Cliff 3",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -179.898,
+            -2.2,
+            140.58
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.005312,
+            -0.987745,
+            -0.034493,
+            0.152124
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.401,
+            1.401,
+            1.401
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-3",
+      "name": "Sea Cliff 4",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -205.195,
+            -2.8,
+            153.012
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.007816,
+            -0.974007,
+            -0.034013,
+            0.223813
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.637,
+            1.637,
+            1.637
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-4",
+      "name": "Sea Cliff 5",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 5"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -228.125,
+            -2.2,
+            175.219
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.017163,
+            -0.87018,
+            -0.030387,
+            0.491497
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.583,
+            1.583,
+            1.583
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-5",
+      "name": "Sea Cliff 6",
+      "prefab": "prefabs/nature/coastal_cliff_01.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 6"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -234.406,
+            -2.8,
+            206.467
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.02914,
+            -0.549983,
+            -0.019206,
+            0.834446
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.85,
+            0.85,
+            0.85
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-6",
+      "name": "Sea Cliff 7",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 7"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -212.691,
+            -2.2,
+            231.821
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.03262,
+            -0.355271,
+            -0.012406,
+            0.934112
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.692,
+            1.692,
+            1.692
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-7",
+      "name": "Sea Cliff 8",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 8"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -186.006,
+            -2.8,
+            246.06
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.03401,
+            -0.224198,
+            -0.007829,
+            0.973918
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.493,
+            1.493,
+            1.493
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-8",
+      "name": "Sea Cliff 9",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 9"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -164.265,
+            -2.2,
+            254.803
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.034715,
+            -0.102569,
+            -0.003582,
+            0.994114
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.485,
+            1.485,
+            1.485
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-9",
+      "name": "Sea Cliff 10",
+      "prefab": "prefabs/nature/coastal_cliff_01.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 10"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -145.699,
+            -2.8,
+            260.849
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.034758,
+            -0.089978,
+            -0.003142,
+            0.995332
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.85,
+            0.85,
+            0.85
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-10",
+      "name": "Sea Cliff 11",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 11"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -128.708,
+            -2.2,
+            265.555
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.034543,
+            -0.142516,
+            -0.004977,
+            0.989177
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.423,
+            1.423,
+            1.423
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-11",
+      "name": "Sea Cliff 12",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 12"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -95.36,
+            -2.8,
+            -247.483
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.003998,
+            -0.992811,
+            -0.03467,
+            0.114491
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.575,
+            1.575,
+            1.575
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-12",
+      "name": "Sea Cliff 13",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 13"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -110.969,
+            -2.2,
+            -242.499
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.007736,
+            -0.974529,
+            -0.034031,
+            0.221528
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.644,
+            1.644,
+            1.644
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-13",
+      "name": "Sea Cliff 14",
+      "prefab": "prefabs/nature/coastal_cliff_01.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 14"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -127.869,
+            -2.8,
+            -235.911
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.0074,
+            -0.976665,
+            -0.034106,
+            0.211912
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.85,
+            0.85,
+            0.85
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-14",
+      "name": "Sea Cliff 15",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 15"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -147.658,
+            -2.2,
+            -225.971
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.007529,
+            -0.975859,
+            -0.034078,
+            0.215595
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.656,
+            1.656,
+            1.656
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-15",
+      "name": "Sea Cliff 16",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 16"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -169.705,
+            -2.8,
+            -208.76
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.01471,
+            -0.906279,
+            -0.031648,
+            0.421237
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.559,
+            1.559,
+            1.559
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-16",
+      "name": "Sea Cliff 17",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 17"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -176.792,
+            -2.2,
+            -180.45
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.031071,
+            -0.455119,
+            -0.015893,
+            0.889746
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.433,
+            1.433,
+            1.433
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-17",
+      "name": "Sea Cliff 18",
+      "prefab": "prefabs/nature/coastal_cliff_01.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 18"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -159.514,
+            -2.8,
+            -158.123
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.032569,
+            -0.359096,
+            -0.01254,
+            0.932648
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.85,
+            0.85,
+            0.85
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-18",
+      "name": "Sea Cliff 19",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 19"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -137.358,
+            -2.2,
+            -145.305
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.033763,
+            -0.252921,
+            -0.008832,
+            0.966857
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.47,
+            1.47,
+            1.47
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cliff-19",
+      "name": "Sea Cliff 20",
+      "prefab": "prefabs/nature/coastal_cliff_02.prefab.json",
+      "parent": "cliffs",
+      "overrides": [
+        {
+          "name": "Sea Cliff 20"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -118.725,
+            -2.8,
+            -137.321
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.034629,
+            -0.12415,
+            -0.004335,
+            0.99165
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.508,
+            1.508,
+            1.508
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rocks",
+      "name": "Rocks",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "stack-0",
+      "name": "Sea Stack 1",
+      "prefab": "prefabs/nature/coast_land_rocks_02.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Sea Stack 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -262,
+            8.2,
+            -196
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0.696364,
+            0.122788,
+            -0.122788,
+            0.696364
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.6,
+            2.6,
+            2.6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stack-1",
+      "name": "Sea Stack 2",
+      "prefab": "prefabs/nature/coast_land_rocks_02.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Sea Stack 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -281,
+            7.2,
+            -164
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0.420603,
+            0.568413,
+            -0.568413,
+            0.420603
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.1,
+            2.1,
+            2.1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stack-2",
+      "name": "Sea Stack 3",
+      "prefab": "prefabs/nature/coast_land_rocks_02.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Sea Stack 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -246,
+            7.6,
+            -238
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.206738,
+            0.67621,
+            -0.67621,
+            -0.206738
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stack-3",
+      "name": "Sea Stack 4",
+      "prefab": "prefabs/nature/coast_land_rocks_02.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Sea Stack 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -298,
+            6.4,
+            -212
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            -0.525483,
+            0.473147,
+            -0.473147,
+            -0.525483
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.7,
+            1.7,
+            1.7
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shelf-0",
+      "name": "Rock Shelf 1",
+      "prefab": "prefabs/nature/coast_rocks_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Rock Shelf 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -77.5,
+            -0.6,
+            -118
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.300706,
+            0,
+            0.953717
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shelf-1",
+      "name": "Rock Shelf 2",
+      "prefab": "prefabs/nature/coast_rocks_02.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Rock Shelf 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -73,
+            -0.6,
+            112
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.984808,
+            0,
+            0.173648
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shelf-2",
+      "name": "Rock Shelf 3",
+      "prefab": "prefabs/nature/coast_rocks_02.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Rock Shelf 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -151.5,
+            -0.6,
+            -150
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.819152,
+            0,
+            -0.573576
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.8,
+            0.8,
+            0.8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-0",
+      "name": "Beach Rocks 1",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -10.478,
+            0.414,
+            -75.27
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.991397,
+            0,
+            0.130887
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.249,
+            1.249,
+            1.249
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-1",
+      "name": "Beach Rocks 2",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            1.432,
+            0.534,
+            -50.499
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.94711,
+            0,
+            0.320909
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.199,
+            1.199,
+            1.199
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-2",
+      "name": "Beach Rocks 3",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            3.766,
+            0.433,
+            -39.617
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.463492,
+            0,
+            0.886101
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.849,
+            0.849,
+            0.849
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-3",
+      "name": "Beach Rocks 4",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            11.013,
+            0.495,
+            -19.154
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.727107,
+            0,
+            0.686524
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.821,
+            0.821,
+            0.821
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-4",
+      "name": "Beach Rocks 5",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 5"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            10.778,
+            0.426,
+            -6.19
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.922347,
+            0,
+            0.386361
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.28,
+            1.28,
+            1.28
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-5",
+      "name": "Beach Rocks 6",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 6"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            9.814,
+            0.403,
+            16.511
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.800721,
+            0,
+            0.599037
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.216,
+            1.216,
+            1.216
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-6",
+      "name": "Beach Rocks 7",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 7"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            8.329,
+            0.44,
+            29.269
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.998154,
+            0,
+            0.060726
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.207,
+            1.207,
+            1.207
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-7",
+      "name": "Beach Rocks 8",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 8"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            7.361,
+            0.77,
+            45.986
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.815362,
+            0,
+            0.578951
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.814,
+            0.814,
+            0.814
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pebbles-8",
+      "name": "Beach Rocks 9",
+      "prefab": "prefabs/nature/sand_rocks_small_01.prefab.json",
+      "parent": "rocks",
+      "overrides": [
+        {
+          "name": "Beach Rocks 9"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -3.36,
+            0.424,
+            60.266
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.368639,
+            0,
+            0.929572
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            0.932,
+            0.932,
+            0.932
+          ]
+        }
+      ]
+    },
+    {
+      "id": "meadow",
+      "name": "Clifftop Meadow",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "tree-0",
+      "name": "Tree 1",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -82.4,
+            45.711,
+            215
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.897239,
+            0,
+            0.441546
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.202,
+            2.202,
+            2.202
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-1",
+      "name": "Tree 2",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -109.967,
+            43.175,
+            224.796
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.57146,
+            0,
+            0.82063
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.368,
+            2.368,
+            2.368
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-2",
+      "name": "Tree 3",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -92.953,
+            46.298,
+            198.286
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.646019,
+            0,
+            0.763321
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.787,
+            2.787,
+            2.787
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-3",
+      "name": "Tree 4",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -79.211,
+            44.732,
+            229.698
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.91646,
+            0,
+            0.400127
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.223,
+            2.223,
+            2.223
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-4",
+      "name": "Tree 5",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 5"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -122.575,
+            43.106,
+            211.527
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.641885,
+            0,
+            0.766801
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.428,
+            2.428,
+            2.428
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-5",
+      "name": "Tree 6",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 6"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -69.852,
+            44.373,
+            203.556
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.792973,
+            0,
+            0.609256
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.586,
+            2.586,
+            2.586
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-6",
+      "name": "Tree 7",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 7"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -103.143,
+            42.007,
+            236.706
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.561406,
+            0,
+            0.82754
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.268,
+            2.268,
+            2.268
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-7",
+      "name": "Tree 8",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 8"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -110.225,
+            44.283,
+            194.109
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.731697,
+            0,
+            0.68163
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.859,
+            1.859,
+            1.859
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-8",
+      "name": "Tree 9",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 9"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -62.694,
+            41.934,
+            223.399
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.178993,
+            0,
+            0.98385
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.86,
+            1.86,
+            1.86
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-9",
+      "name": "Tree 10",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 10"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -127.982,
+            41.35,
+            224.758
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.797398,
+            0,
+            0.603454
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            1.98,
+            1.98,
+            1.98
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-10",
+      "name": "Tree 11",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 11"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -79.384,
+            46.332,
+            191.08
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.989397,
+            0,
+            0.145236
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.063,
+            2.063,
+            2.063
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-11",
+      "name": "Tree 12",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 12"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -83.532,
+            44.398,
+            240.981
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.384704,
+            0,
+            0.92304
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.383,
+            2.383,
+            2.383
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-12",
+      "name": "Tree 13",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 13"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -129.012,
+            43.375,
+            200.974
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.941468,
+            0,
+            0.337103
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.613,
+            2.613,
+            2.613
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree-13",
+      "name": "Tree 14",
+      "prefab": "prefabs/nature/island_tree_01.prefab.json",
+      "parent": "meadow",
+      "overrides": [
+        {
+          "name": "Tree 14"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -55.594,
+            39.157,
+            208.76
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.266171,
+            0,
+            0.963926
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "scale",
+          "value": [
+            2.499,
+            2.499,
+            2.499
+          ]
+        }
+      ]
+    },
+    {
+      "id": "viewpoints",
+      "name": "Viewpoints",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "station-1",
+      "name": "Station 1: Bay Overview",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              60,
+              55,
+              -150
+            ],
+            "rotation": [
+              0.055329,
+              -0.42183,
+              0.0258,
+              0.904617
+            ]
+          }
+        }
+      ],
+      "parent": "viewpoints"
+    },
+    {
+      "id": "station-10",
+      "name": "Station 10: Clifftop Meadow",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -40,
+              37.871,
+              190
+            ],
+            "rotation": [
+              0.027688,
+              -0.608391,
+              0.021245,
+              0.79287
+            ]
+          }
+        }
+      ],
+      "parent": "viewpoints"
+    }
+  ]
+}
