@@ -1,0 +1,17 @@
+{
+  "format": "myco.material@1",
+  "shader": "physical",
+  "color": "#d6d2cc",
+  "roughness": 0.32,
+  "anisotropy": 0.85,
+  "anisotropyRotation": 90,
+  "tiling": [
+    1,
+    2
+  ],
+  "texture": "asset:textures/materials/Metal049A_color.jpg",
+  "normalMap": "asset:textures/materials/Metal049A_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/Metal049A_arm.jpg",
+  "occlusionMap": "asset:textures/materials/Metal049A_arm.jpg",
+  "metalness": 1
+}

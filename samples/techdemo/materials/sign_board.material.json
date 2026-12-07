@@ -1,0 +1,6 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "texture": "asset:textures/generated/sign_curiosities.png",
+  "roughness": 0.6
+}

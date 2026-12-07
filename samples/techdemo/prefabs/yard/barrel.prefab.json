@@ -1,0 +1,86 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "barrel",
+      "name": "Barrel",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 30,
+            "angularDrag": 0.3
+          }
+        },
+        {
+          "type": "engine.CapsuleCollider",
+          "data": {
+            "radius": 0.28,
+            "height": 0.88,
+            "center": [
+              0,
+              0.44,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.ShakeImpulseSource",
+          "data": {
+            "preset": "bump",
+            "force": 0.2,
+            "trigger": "collision",
+            "minImpactSpeed": 4,
+            "radius": 12,
+            "dissipationDistance": 40
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "barrel",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/Barrel_01.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

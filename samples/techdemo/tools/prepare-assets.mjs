@@ -10,6 +10,10 @@
 //    as WebP (EXT_texture_webp) at the size below with sharp, and writes one .glb plus its import sidecar (LOD levels
 //    the importer generates from the decimated LOD0, ADR 0542; occluder stand-in, ADR 0543) to models/.
 // 3. Terrain layers: colour, normal and height maps from the ambientCG zips, resized to 1k JPG in textures/terrain/.
+//    Surface materials (village, M2): colour, OpenGL normal and a packed ARM map (red ambient occlusion, green
+//    roughness, blue metalness: glTF's layout, so one texture feeds a material's `occlusionMap` and `metalRoughMap`),
+//    1k JPG in textures/materials/. Decal sheets: colour with the zip's opacity as alpha, WebP in textures/decals/.
+//    Khronos glTF sample models (CC0 or CC-BY 4.0 only, checked in their metadata.json) are copied as they are.
 // 4. Rewrites the generated part of LICENSES.md: every file written here with its source, author and licence.
 //
 // meshoptimizer and sharp are the repository's own dependencies; nothing is added to package.json.
@@ -67,6 +71,30 @@ export const TERRAIN_TEXTURES = [
   { id: "Ground037", use: "mossy ground" },
 ];
 
+/** Surface materials (ambientCG, CC0) for the village's built-in-shape blockouts (M2): colour, normal, packed ARM. */
+export const MATERIAL_TEXTURES = [
+  { id: "Plaster001", use: "house walls (lime plaster)" },
+  { id: "PaintedPlaster017", use: "house walls (painted plaster)" },
+  { id: "Bricks105", use: "house walls, plinths and chimneys (bricks)" },
+  { id: "RoofingTiles013A", use: "roofs (clay tiles)" },
+  { id: "Wood098", use: "doors, shutters, beams, stall frames, shelves, crane" },
+  { id: "PavingStones151", use: "market square and cargo yard paving" },
+  { id: "Planks037A", use: "yard decking, gate and hatch planks" },
+  { id: "Fabric085", use: "stall awnings and the curio shop's cushion (sheen cloth)" },
+  { id: "Metal049A", use: "the curio shop's brushed (anisotropic) metal" },
+];
+
+/**
+ * Decal sheets (ambientCG, CC0): colour with the opacity map as alpha. A set without an opacity map (the Leaking sets
+ * are a clean metal with streaks only in its roughness) gives `alpha`: the map whose values below `below` become
+ * opaque over `range`, and `tint`, the sheet's flat colour.
+ */
+export const DECAL_TEXTURES = [{ id: "Leaking012A", use: "dirt and damp streaks under eaves and windows (DecalProjector)", alpha: { map: "Roughness", below: 34, range: 18 }, tint: [46, 38, 28] }];
+
+/** Khronos glTF sample models: copied as they are (already small). `licence` is checked against the model's metadata.json. */
+export const KHRONOS_MODELS = [{ name: "RiggedFigure", licence: "CC-BY-4.0", use: "the cargo yard's ragdoll villager (a stand-in until M4's characters)" }];
+
+const KHRONOS_RAW = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models";
 const POLYHAVEN_API = "https://api.polyhaven.com";
 const AMBIENTCG_API = "https://ambientcg.com/api/v2/full_json";
 const CC0 = "CC0 1.0";
@@ -136,6 +164,69 @@ async function processTerrainTexture({ id }) {
     const img = sharp(join(dir, file)).resize(1024, 1024, { fit: "fill" });
     await (name === "height" ? img.greyscale() : img).jpeg({ quality, mozjpeg: true }).toFile(join(out, `${id}_${name}.jpg`));
   }
+}
+
+// --- Surface materials and decals ----------------------------------------------------------------------------------
+
+async function processMaterialTexture({ id }) {
+  const dir = join(src, "textures", id);
+  const files = readdirSync(dir);
+  const pick = (suffix) => files.find((f) => f.endsWith(`_${suffix}.jpg`));
+  const out = join(SAMPLE, "textures", "materials");
+  mkdirSync(out, { recursive: true });
+  const size = 1024;
+  const fit = (file) => sharp(join(dir, file)).resize(size, size, { fit: "fill" });
+  if (!pick("Color") || !pick("NormalGL") || !pick("Roughness")) throw new Error(`${id}: the zip lacks a colour, normal or roughness map`);
+  await fit(pick("Color")).jpeg({ quality: 82, mozjpeg: true }).toFile(join(out, `${id}_color.jpg`));
+  await fit(pick("NormalGL")).jpeg({ quality: 88, mozjpeg: true }).toFile(join(out, `${id}_normal.jpg`));
+  // ARM: occlusion (white when the zip has none), roughness, metalness (black when none).
+  const grey = async (file, fill) => (file ? fit(file).greyscale().raw().toBuffer() : Buffer.alloc(size * size, fill));
+  const [ao, rough, metal] = await Promise.all([grey(pick("AmbientOcclusion"), 255), grey(pick("Roughness"), 255), grey(pick("Metalness"), 0)]);
+  const arm = Buffer.alloc(size * size * 3);
+  for (let i = 0; i < size * size; i++) (arm[i * 3] = ao[i]), (arm[i * 3 + 1] = rough[i]), (arm[i * 3 + 2] = metal[i]);
+  await sharp(arm, { raw: { width: size, height: size, channels: 3 } }).jpeg({ quality: 85, mozjpeg: true }).toFile(join(out, `${id}_arm.jpg`));
+}
+
+async function processDecalTexture({ id, alpha: from, tint }) {
+  const dir = join(src, "textures", id);
+  const files = readdirSync(dir);
+  const pick = (suffix) => files.find((f) => f.endsWith(`_${suffix}.jpg`));
+  const alphaMap = from ? pick(from.map) : pick("Opacity");
+  if (!pick("Color") || !alphaMap) throw new Error(`${id}: the zip lacks a colour or opacity map`);
+  const out = join(SAMPLE, "textures", "decals");
+  mkdirSync(out, { recursive: true });
+  const meta = await sharp(join(dir, pick("Color"))).metadata();
+  const w = Math.min(1024, meta.width), h = Math.round((w * meta.height) / meta.width);
+  const alpha = await sharp(join(dir, alphaMap)).resize(w, h, { fit: "fill" }).greyscale().raw().toBuffer();
+  if (from) for (let i = 0; i < alpha.length; i++) alpha[i] = Math.round(255 * Math.min(1, Math.max(0, (from.below - alpha[i]) / from.range)));
+  const color = tint
+    ? sharp(Buffer.alloc(w * h * 3).map((_, i) => tint[i % 3]), { raw: { width: w, height: h, channels: 3 } })
+    : sharp(join(dir, pick("Color"))).resize(w, h, { fit: "fill" }).removeAlpha();
+  await color.joinChannel(alpha, { raw: { width: w, height: h, channels: 1 } }).webp({ quality: 80, alphaQuality: 85, effort: 6 }).toFile(join(out, `${id}.webp`));
+}
+
+// --- Khronos glTF sample models -------------------------------------------------------------------------------------
+
+function processKhronosModel(spec) {
+  const meta = fetchJson(`${KHRONOS_RAW}/${spec.name}/metadata.json`);
+  const legal = meta.legal ?? [];
+  if (!legal.length || !legal.every((l) => l.spdx === spec.licence || l.license === spec.licence)) throw new Error(`${spec.name}: metadata.json doesn't list ${spec.licence} for every part (${legal.map((l) => l.license).join(", ")})`);
+  if (!["CC0-1.0", "CC-BY-4.0"].includes(spec.licence)) throw new Error(`${spec.name}: only CC0 and CC-BY 4.0 models are used (plan §4.3)`);
+  const out = join(SAMPLE, "models");
+  download(`${KHRONOS_RAW}/${spec.name}/glTF-Binary/${spec.name}.glb`, join(src, "khronos", `${spec.name}.glb`));
+  writeFileSync(join(out, `${spec.name}.glb`), readFileSync(join(src, "khronos", `${spec.name}.glb`)));
+  writeFileSync(join(out, `${spec.name}.glb.meta.json`), JSON.stringify({ format: "myco.import@1" }, null, 2) + "\n");
+  const l = legal[0];
+  sources[spec.name] = {
+    kind: "model",
+    title: meta.name ?? spec.name,
+    url: `https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/${spec.name}`,
+    authors: [`${l.artist} (© ${l.year} ${l.owner})`],
+    licence: spec.licence === "CC-BY-4.0" ? "CC BY 4.0 (attribution required)" : CC0,
+    site: "Khronos glTF Sample Assets",
+    files: [`models/${spec.name}.glb`, `models/${spec.name}.glb.meta.json`],
+    settings: `copied unchanged: ${spec.use}`,
+  };
 }
 
 // --- Models ---------------------------------------------------------------------------------------------------------
@@ -383,6 +474,24 @@ function writeLicences() {
       if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | terrain layer (${t.use}), 1k JPG |`);
     }
   }
+  for (const spec of KHRONOS_MODELS) {
+    const s = sources[spec.name];
+    if (!s?.files || !existsSync(join(SAMPLE, s.files[0]))) continue;
+    for (const f of s.files) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${f.endsWith(".glb") ? s.settings : "import settings"} |`);
+  }
+  for (const t of MATERIAL_TEXTURES) {
+    const s = sources[t.id];
+    if (!s) continue;
+    for (const kind of ["color", "normal", "arm"]) {
+      const f = `textures/materials/${t.id}_${kind}.jpg`;
+      if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${t.use}; ${kind === "arm" ? "AO/roughness/metalness packed" : kind}, 1k JPG |`);
+    }
+  }
+  for (const t of DECAL_TEXTURES) {
+    const s = sources[t.id];
+    const f = `textures/decals/${t.id}.webp`;
+    if (s && existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${t.use}; colour + opacity, WebP |`);
+  }
   const table = [begin, "| File | Source | Author | Licence | Notes |", "|---|---|---|---|---|", ...rows, end].join("\n");
   const text = existsSync(path) ? readFileSync(path, "utf8") : `# Tech demo: asset licences\n\n${begin}\n${end}\n`;
   const at = text.indexOf(begin), to = text.indexOf(end);
@@ -405,6 +514,23 @@ for (const t of TERRAIN_TEXTURES) {
   console.log(t.id);
   if (!skipDownload) fetchAmbientCg(t.id);
   await processTerrainTexture(t);
+}
+for (const t of MATERIAL_TEXTURES) {
+  if (only.length && !only.includes(t.id)) continue;
+  console.log(t.id);
+  if (!skipDownload) fetchAmbientCg(t.id);
+  await processMaterialTexture(t);
+}
+for (const t of DECAL_TEXTURES) {
+  if (only.length && !only.includes(t.id)) continue;
+  console.log(t.id);
+  if (!skipDownload) fetchAmbientCg(t.id);
+  await processDecalTexture(t);
+}
+for (const spec of KHRONOS_MODELS) {
+  if (only.length && !only.includes(spec.name)) continue;
+  console.log(spec.name);
+  processKhronosModel(spec);
 }
 saveSources();
 writeLicences();

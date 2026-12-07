@@ -1,0 +1,21 @@
+{
+  "name": "yard",
+  "mappings": [
+    {
+      "action": "throwCrate",
+      "control": "<Keyboard>/f"
+    },
+    {
+      "action": "throwCrate",
+      "control": "<Gamepad>/buttonWest"
+    },
+    {
+      "action": "swingCrane",
+      "control": "<Keyboard>/g"
+    },
+    {
+      "action": "swingCrane",
+      "control": "<Gamepad>/buttonNorth"
+    }
+  ]
+}

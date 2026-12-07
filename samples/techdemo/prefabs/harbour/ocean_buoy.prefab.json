@@ -1,0 +1,124 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "ocean_buoy",
+      "name": "ocean_buoy",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 120,
+            "angularDrag": 0.5,
+            "drag": 0.2
+          }
+        },
+        {
+          "type": "engine.SphereCollider",
+          "data": {
+            "radius": 0.55,
+            "center": [
+              0,
+              -0.35,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "physics",
+            "points": [
+              [
+                0.45,
+                -0.1,
+                0
+              ],
+              [
+                -0.45,
+                -0.1,
+                0
+              ],
+              [
+                0,
+                -0.1,
+                0.45
+              ],
+              [
+                0,
+                -0.1,
+                -0.45
+              ]
+            ],
+            "strength": 2.2,
+            "drag": 1.2,
+            "angularDrag": 1.5
+          }
+        },
+        {
+          "type": "engine.RopeJoint",
+          "data": {
+            "anchor": [
+              0,
+              -0.6,
+              0
+            ],
+            "autoConfigureConnectedAnchor": false,
+            "connectedAnchor": [
+              0,
+              0,
+              0
+            ],
+            "autoConfigureDistance": false,
+            "maxDistance": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "ocean_buoy",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/ocean_buoy.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

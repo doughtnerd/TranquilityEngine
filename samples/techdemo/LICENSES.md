@@ -21,10 +21,121 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `prefabs/nature/sand_rocks_small_01.prefab.json` | `tools/scene.mjs` | references a Poly Haven model below |
 | `prefabs/nature/island_tree_01.prefab.json` | `tools/scene.mjs` | references a Poly Haven model below |
 
+<!-- village:begin -->
+### Village and harbour (M2, M3; written by `tools/village.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `effects/bowspray.particles.json` | `tools/village.mjs` | copied from samples/pirates (King of Pirates' bow spray) |
+| `graphs/villager.animgraph.json` | `tools/village.mjs` | the ragdoll villager's graph: reference pose, physical pose blend, get-up states |
+| `input/techdemo.actions.json` | `tools/village.mjs` | the tech demo's action set (ADR 0433) |
+| `input/yard.input.json` | `tools/village.mjs` | the cargo yard's input context (ADR 0336): F throws a crate, G swings the crane |
+| `materials/awning_blue.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/awning_ochre.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/awning_red.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/chimney_brick.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/crane_wood.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/fender.material.json` | `tools/village.mjs` | material |
+| `materials/gallery_brushed.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/gallery_carpaint.material.json` | `tools/village.mjs` | material |
+| `materials/gallery_glass.material.json` | `tools/village.mjs` | material |
+| `materials/gallery_gold.material.json` | `tools/village.mjs` | material |
+| `materials/gallery_iridescent.material.json` | `tools/village.mjs` | material |
+| `materials/gallery_velvet.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/gate_planks.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/gull_body.material.json` | `tools/village.mjs` | material |
+| `materials/gull_wing.material.json` | `tools/village.mjs` | material |
+| `materials/house_a_gable.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_a_roof.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_a_walls.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_b_gable.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_b_roof.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_b_walls.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_c_gable.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_c_roof.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_c_walls.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_d_gable.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_d_roof.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_d_walls.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_shop_gable.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_shop_roof.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/house_shop_walls.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/iron.material.json` | `tools/village.mjs` | material |
+| `materials/lamp_post.material.json` | `tools/village.mjs` | material |
+| `materials/lantern_post.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/paving_square.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/paving_yard.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/plinth_stone.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/quay_wall.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/retaining_wall.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/rope_line.material.json` | `tools/village.mjs` | material |
+| `materials/rope.material.json` | `tools/village.mjs` | material |
+| `materials/sack_net.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/shop_window.material.json` | `tools/village.mjs` | material |
+| `materials/sign_board.material.json` | `tools/village.mjs` | material |
+| `materials/window_dark.material.json` | `tools/village.mjs` | material |
+| `materials/window_lit.material.json` | `tools/village.mjs` | material |
+| `materials/wood_beam.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/wood_door.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/wood_frame.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/wood_shelf.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `prefabs/boats/dutch_ship_medium.prefab.json` | `tools/village.mjs` | station 2: the moored Dutch ship (kinematic buoyancy, wake, footprint, disturber) |
+| `prefabs/boats/ship_pinnace.prefab.json` | `tools/village.mjs` | station 2: the pinnace on its scripted course (kinematic buoyancy, wake, footprint, spray) |
+| `prefabs/harbour/floating_crate.prefab.json` | `tools/village.mjs` | station 2: a crate adrift (physics buoyancy) |
+| `prefabs/harbour/gull.prefab.json` | `tools/village.mjs` | a gull: built-in shapes, a TrailRenderer, the Glide script |
+| `prefabs/harbour/lateral_sea_marker.prefab.json` | `tools/village.mjs` | station 2: lateral_sea_marker, floating on its tether (physics buoyancy, rope joint) |
+| `prefabs/harbour/lifebuoy_floating.prefab.json` | `tools/village.mjs` | station 2: a lifebuoy riding the waves (kinematic buoyancy) |
+| `prefabs/harbour/ocean_buoy.prefab.json` | `tools/village.mjs` | station 2: ocean_buoy, floating on its tether (physics buoyancy, rope joint) |
+| `prefabs/market/stall_blue.prefab.json` | `tools/village.mjs` | market stall: wood frame, sheen awning |
+| `prefabs/market/stall_ochre.prefab.json` | `tools/village.mjs` | market stall: wood frame, sheen awning |
+| `prefabs/market/stall_red.prefab.json` | `tools/village.mjs` | market stall: wood frame, sheen awning |
+| `prefabs/pier/pier_lantern.prefab.json` | `tools/village.mjs` | pier lantern post with a clustered point light |
+| `prefabs/pier/pier_section_1.prefab.json` | `tools/village.mjs` | pier section (modular_wooden_pier), repeated through automatic instancing |
+| `prefabs/pier/pier_section_2.prefab.json` | `tools/village.mjs` | pier section (modular_wooden_pier), repeated through automatic instancing |
+| `prefabs/pier/pier_section_3.prefab.json` | `tools/village.mjs` | pier section (modular_wooden_pier), repeated through automatic instancing |
+| `prefabs/props/Barrel_01.prefab.json` | `tools/village.mjs` | prop: Barrel_01 |
+| `prefabs/props/food_apple_01.prefab.json` | `tools/village.mjs` | prop: food_apple_01 |
+| `prefabs/props/lemon.prefab.json` | `tools/village.mjs` | prop: lemon |
+| `prefabs/props/wicker_basket_01.prefab.json` | `tools/village.mjs` | prop: wicker_basket_01 |
+| `prefabs/props/wooden_barrels_01.prefab.json` | `tools/village.mjs` | prop: wooden_barrels_01 |
+| `prefabs/props/wooden_crate_01.prefab.json` | `tools/village.mjs` | prop: wooden_crate_01 |
+| `prefabs/village/curio_shop.prefab.json` | `tools/village.mjs` | station 11: curio shop with the material gallery bay window |
+| `prefabs/village/house_a.prefab.json` | `tools/village.mjs` | house blockout: built-in shapes, ambientCG materials, lantern light, dirt decals |
+| `prefabs/village/house_b.prefab.json` | `tools/village.mjs` | house blockout: built-in shapes, ambientCG materials, lantern light, dirt decals |
+| `prefabs/village/house_c.prefab.json` | `tools/village.mjs` | house blockout: built-in shapes, ambientCG materials, lantern light, dirt decals |
+| `prefabs/village/house_d.prefab.json` | `tools/village.mjs` | house blockout: built-in shapes, ambientCG materials, lantern light, dirt decals |
+| `prefabs/village/street_lamp.prefab.json` | `tools/village.mjs` | street_lamp_01 with its clustered point light |
+| `prefabs/yard/barrel.prefab.json` | `tools/village.mjs` | station 5: a barrel with a rigid body and capsule collider |
+| `prefabs/yard/crane.prefab.json` | `tools/village.mjs` | station 5: crane (hinge joint with motor, rope joints, rope lines) |
+| `prefabs/yard/crate.prefab.json` | `tools/village.mjs` | station 5: a crate with a rigid body, collider and a collision camera-shake source |
+| `prefabs/yard/fender.prefab.json` | `tools/village.mjs` | station 5: a fender hung on a spring joint |
+| `prefabs/yard/gate.prefab.json` | `tools/village.mjs` | station 5: gate leaves on spring hinges |
+| `prefabs/yard/net_bag.prefab.json` | `tools/village.mjs` | station 5: a net bag on a ball joint with swing limits and a drive |
+| `prefabs/yard/shed.prefab.json` | `tools/village.mjs` | station 5: shed with a sliding door (slider joint with limits) |
+| `prefabs/yard/thrown_crate.prefab.json` | `tools/village.mjs` | station 5: the crate thrown with F (rigid body, continuous collision, camera shake, water splash) |
+| `prefabs/yard/villager_ragdoll.prefab.json` | `tools/village.mjs` | station 5: the ragdoll villager (RiggedFigure, Ragdoll, knock sensor) |
+| `textures/generated/bunting.png` | `tools/village.mjs` | bunting flags for the LineRenderers (SVG) |
+| `textures/generated/dutch_ship_footprint.png` | `tools/village.mjs` | hull footprint baked from the model (ADR 0665) |
+| `textures/generated/poster_cat.png` | `tools/village.mjs` | poster decal (SVG drawn by tools/village.mjs) |
+| `textures/generated/poster_fish.png` | `tools/village.mjs` | poster decal (SVG drawn by tools/village.mjs) |
+| `textures/generated/poster_regatta.png` | `tools/village.mjs` | poster decal (SVG drawn by tools/village.mjs) |
+| `textures/generated/rope.png` | `tools/village.mjs` | rope texture for LineRenderers (SVG) |
+| `textures/generated/ship_pinnace_footprint.png` | `tools/village.mjs` | hull footprint baked from the model (ADR 0665) |
+| `textures/generated/sign_curiosities.png` | `tools/village.mjs` | the curio shop's sign (SVG) |
+| `textures/generated/smoke.png` | `tools/village.mjs` | copied from samples/pirates (generated by its tools/textures.mjs) |
+| `textures/generated/tar_stain.png` | `tools/village.mjs` | tar stain decal: noise blob |
+| `textures/generated/wet_patch.png` | `tools/village.mjs` | wet patch decal: noise blob |
+<!-- village:end -->
+
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
-Models are decimated, compressed (meshopt) and re-encoded (WebP textures) from the sources named; the licence of
-every source is CC0 1.0 (public domain dedication), so no attribution is required. Credited anyway.
+Poly Haven models are decimated, compressed (meshopt) and re-encoded (WebP textures) from the sources named;
+ambientCG materials are resized to 1k and their roughness, occlusion and metalness packed into one ARM map. Those
+sources are CC0 1.0 (public domain dedication), so no attribution is required; they are credited anyway.
+
+**Attribution required:** `models/RiggedFigure.glb` is the Khronos glTF sample model *Rigged Figure*, (c) 2017 Cesium,
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode); it is copied unchanged. The credits
+screen (M7) must name it.
 
 <!-- prepare-assets:begin -->
 | File | Source | Author | Licence | Notes |
@@ -87,4 +198,34 @@ every source is CC0 1.0 (public domain dedication), so no attribution is require
 | `textures/terrain/Ground037_color.jpg` | [Ground037](https://ambientcg.com/view?id=Ground037) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | terrain layer (mossy ground), 1k JPG |
 | `textures/terrain/Ground037_normal.jpg` | [Ground037](https://ambientcg.com/view?id=Ground037) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | terrain layer (mossy ground), 1k JPG |
 | `textures/terrain/Ground037_height.jpg` | [Ground037](https://ambientcg.com/view?id=Ground037) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | terrain layer (mossy ground), 1k JPG |
+| `models/RiggedFigure.glb` | [Rigged Figure](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/RiggedFigure) (Khronos glTF Sample Assets) | Cesium (© 2017 Cesium) | CC BY 4.0 (attribution required) | copied unchanged: the cargo yard's ragdoll villager (a stand-in until M4's characters) |
+| `models/RiggedFigure.glb.meta.json` | [Rigged Figure](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/RiggedFigure) (Khronos glTF Sample Assets) | Cesium (© 2017 Cesium) | CC BY 4.0 (attribution required) | import settings |
+| `textures/materials/Plaster001_color.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); color, 1k JPG |
+| `textures/materials/Plaster001_normal.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); normal, 1k JPG |
+| `textures/materials/Plaster001_arm.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/PaintedPlaster017_color.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); color, 1k JPG |
+| `textures/materials/PaintedPlaster017_normal.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); normal, 1k JPG |
+| `textures/materials/PaintedPlaster017_arm.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Bricks105_color.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); color, 1k JPG |
+| `textures/materials/Bricks105_normal.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); normal, 1k JPG |
+| `textures/materials/Bricks105_arm.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/RoofingTiles013A_color.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); color, 1k JPG |
+| `textures/materials/RoofingTiles013A_normal.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); normal, 1k JPG |
+| `textures/materials/RoofingTiles013A_arm.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Wood098_color.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; color, 1k JPG |
+| `textures/materials/Wood098_normal.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; normal, 1k JPG |
+| `textures/materials/Wood098_arm.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/PavingStones151_color.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; color, 1k JPG |
+| `textures/materials/PavingStones151_normal.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; normal, 1k JPG |
+| `textures/materials/PavingStones151_arm.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Planks037A_color.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; color, 1k JPG |
+| `textures/materials/Planks037A_normal.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; normal, 1k JPG |
+| `textures/materials/Planks037A_arm.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Fabric085_color.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); color, 1k JPG |
+| `textures/materials/Fabric085_normal.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); normal, 1k JPG |
+| `textures/materials/Fabric085_arm.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Metal049A_color.jpg` | [Metal049A](https://ambientcg.com/view?id=Metal049A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | the curio shop's brushed (anisotropic) metal; color, 1k JPG |
+| `textures/materials/Metal049A_normal.jpg` | [Metal049A](https://ambientcg.com/view?id=Metal049A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | the curio shop's brushed (anisotropic) metal; normal, 1k JPG |
+| `textures/materials/Metal049A_arm.jpg` | [Metal049A](https://ambientcg.com/view?id=Metal049A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | the curio shop's brushed (anisotropic) metal; AO/roughness/metalness packed, 1k JPG |
+| `textures/decals/Leaking012A.webp` | [Leaking012A](https://ambientcg.com/view?id=Leaking012A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | dirt and damp streaks under eaves and windows (DecalProjector); colour + opacity, WebP |
 <!-- prepare-assets:end -->

@@ -1,0 +1,73 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "lamp",
+      "name": "Street Lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/street_lamp_01.glb"
+          }
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "name": "Lamp Light",
+      "parent": "lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.42,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 900,
+            "color": [
+              1,
+              0.74,
+              0.46,
+              1
+            ],
+            "range": 14,
+            "castShadows": false,
+            "volumetricIntensity": 1
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,16 @@
     ],
     "settings": "LOD0 2682 triangles (from 2682), textures WebP ≤ 512px"
   },
+  "Bricks105": {
+    "kind": "texture",
+    "title": "Bricks105",
+    "url": "https://ambientcg.com/view?id=Bricks105",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
   "coast_land_rocks_02": {
     "kind": "model",
     "title": "Coast Land Rocks 02",
@@ -109,6 +119,16 @@
       "models/dutch_ship_medium.glb.meta.json"
     ],
     "settings": "LOD0 59997 triangles (from 69162), textures WebP ≤ 1024px"
+  },
+  "Fabric085": {
+    "kind": "texture",
+    "title": "Fabric085",
+    "url": "https://ambientcg.com/view?id=Fabric085",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
   },
   "fishermans_hat": {
     "kind": "model",
@@ -217,6 +237,16 @@
     ],
     "settings": "LOD0 8000 triangles (from 13014), textures WebP ≤ 512px"
   },
+  "Leaking012A": {
+    "kind": "texture",
+    "title": "Leaking012A",
+    "url": "https://ambientcg.com/view?id=Leaking012A",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
   "lemon": {
     "kind": "model",
     "title": "Lemon",
@@ -262,6 +292,16 @@
     ],
     "settings": "LOD0 17456 triangles (from 17456), textures WebP ≤ 1024px"
   },
+  "Metal049A": {
+    "kind": "texture",
+    "title": "Metal049A",
+    "url": "https://ambientcg.com/view?id=Metal049A",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
   "modular_wooden_pier": {
     "kind": "model",
     "title": "Modular Wooden Pier",
@@ -292,10 +332,75 @@
     ],
     "settings": "LOD0 7999 triangles (from 12240), textures WebP ≤ 512px"
   },
+  "PaintedPlaster017": {
+    "kind": "texture",
+    "title": "PaintedPlaster017",
+    "url": "https://ambientcg.com/view?id=PaintedPlaster017",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "PavingStones151": {
+    "kind": "texture",
+    "title": "PavingStones151",
+    "url": "https://ambientcg.com/view?id=PavingStones151",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "Planks037A": {
+    "kind": "texture",
+    "title": "Planks037A",
+    "url": "https://ambientcg.com/view?id=Planks037A",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "Plaster001": {
+    "kind": "texture",
+    "title": "Plaster001",
+    "url": "https://ambientcg.com/view?id=Plaster001",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "RiggedFigure": {
+    "kind": "model",
+    "title": "Rigged Figure",
+    "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/RiggedFigure",
+    "authors": [
+      "Cesium (© 2017 Cesium)"
+    ],
+    "licence": "CC BY 4.0 (attribution required)",
+    "site": "Khronos glTF Sample Assets",
+    "files": [
+      "models/RiggedFigure.glb",
+      "models/RiggedFigure.glb.meta.json"
+    ],
+    "settings": "copied unchanged: the cargo yard's ragdoll villager (a stand-in until M4's characters)"
+  },
   "Rock064": {
     "kind": "texture",
     "title": "Rock064",
     "url": "https://ambientcg.com/view?id=Rock064",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "RoofingTiles013A": {
+    "kind": "texture",
+    "title": "RoofingTiles013A",
+    "url": "https://ambientcg.com/view?id=RoofingTiles013A",
     "authors": [
       "ambientCG (Lennart Demes)"
     ],
@@ -365,6 +470,16 @@
       "models/wicker_basket_01.glb.meta.json"
     ],
     "settings": "LOD0 7994 triangles (from 22276), textures WebP ≤ 512px"
+  },
+  "Wood098": {
+    "kind": "texture",
+    "title": "Wood098",
+    "url": "https://ambientcg.com/view?id=Wood098",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
   },
   "wooden_barrels_01": {
     "kind": "model",

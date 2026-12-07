@@ -1,0 +1,15 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#6b4a33",
+  "tiling": [
+    1,
+    4
+  ],
+  "texture": "asset:textures/materials/Wood098_color.jpg",
+  "normalMap": "asset:textures/materials/Wood098_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/Wood098_arm.jpg",
+  "occlusionMap": "asset:textures/materials/Wood098_arm.jpg",
+  "roughness": 1,
+  "metalness": 1
+}

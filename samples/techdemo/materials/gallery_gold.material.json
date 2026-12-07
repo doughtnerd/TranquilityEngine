@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "shader": "physical",
+  "color": "#f2c46b",
+  "roughness": 0.22,
+  "metalness": 1,
+  "specularIntensity": 1
+}

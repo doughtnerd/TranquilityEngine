@@ -1,0 +1,307 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "stall",
+      "name": "Market Stall (red)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-0",
+      "name": "Pole",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.4,
+              1.2,
+              0.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.2,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/wood_beam.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-1",
+      "name": "Pole",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              1.2,
+              0.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.2,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/wood_beam.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-2",
+      "name": "Pole",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.4,
+              1.05,
+              -0.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.05,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/wood_beam.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-3",
+      "name": "Pole",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              1.05,
+              -0.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.05,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/wood_beam.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "awning",
+      "name": "Awning (sheen cloth)",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.35,
+              0.05
+            ],
+            "rotation": [
+              0.069756,
+              0,
+              0,
+              0.997564
+            ],
+            "scale": [
+              3.3,
+              0.04,
+              2.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/awning_red.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "valance",
+      "name": "Valance",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.27,
+              1.2
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.3,
+              0.3,
+              0.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/awning_red.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "counter",
+      "name": "Counter",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.45,
+              0.45
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              2.9,
+              0.9,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_shelf.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "counter-top",
+      "name": "Counter Top",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.92,
+              0.5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3,
+              0.05,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wood_beam.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "lateral_sea_marker",
+      "name": "lateral_sea_marker",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 900,
+            "angularDrag": 0.5,
+            "drag": 0.2
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              2.6,
+              1.4,
+              2.6
+            ],
+            "center": [
+              0,
+              -0.55,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "physics",
+            "points": [
+              [
+                1.25,
+                -0.2,
+                0
+              ],
+              [
+                -1.25,
+                -0.2,
+                0
+              ],
+              [
+                0,
+                -0.2,
+                1.25
+              ],
+              [
+                0,
+                -0.2,
+                -1.25
+              ]
+            ],
+            "strength": 1.8,
+            "drag": 1.2,
+            "angularDrag": 1.5
+          }
+        },
+        {
+          "type": "engine.RopeJoint",
+          "data": {
+            "anchor": [
+              0,
+              -0.6,
+              0
+            ],
+            "autoConfigureConnectedAnchor": false,
+            "connectedAnchor": [
+              0,
+              0,
+              0
+            ],
+            "autoConfigureDistance": false,
+            "maxDistance": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "lateral_sea_marker",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/lateral_sea_marker.glb"
+          }
+        }
+      ]
+    }
+  ]
+}
