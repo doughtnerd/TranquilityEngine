@@ -90,7 +90,7 @@
     "svelte2tsx": "0.7.63",
     "three": "^0.187.0",
     "universal-router": "10.0.3",
-    "ws": "^8.22.1",
+    "ws": "^8.23.1",
     "xatlas-wasm": "0.2.0"
   },
   "devDependencies": {
