@@ -53,6 +53,15 @@ export class MeshRenderer extends Component implements LodMember {
     description: "Its part in occlusion culling. Auto: hides what's behind it when wide enough on screen, and is hidden when covered. Occluder: always hides what's behind it. Occludee: is hidden when covered, hides nothing. None: always drawn.",
   })
   occlusion: OcclusionRole = "auto";
+  /**
+   * ADR 0690 §1: bake this renderer into the scene's lightmaps. It must not move at runtime: a lightmapped renderer
+   * whose node moves warns once and falls back to the light probes.
+   */
+  @field(Boolean, { description: "Bake it into the scene's lightmaps (static: it must not move at runtime). Its baked light then replaces the environment's and the light probes' diffuse light." })
+  contributeGI = false;
+  /** ADR 0690 §1: how many lightmap texels it gets, relative to the scene's texels per unit (1). */
+  @field(Number, { description: "Its share of lightmap texels, times the scene's texels per unit: 2 is twice as sharp, 0.5 half.", shownWhen: (t) => t.contributeGI === true })
+  lightmapScale = 1;
 
   /** @internal The LOD0 model meshes it draws (ADR 0542 §2: what an `LODGroup` controls), or null while its model loads. */
   lodMeshes(): readonly ModelMesh[] | null {

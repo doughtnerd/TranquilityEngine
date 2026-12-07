@@ -24,6 +24,11 @@
  * variant (`lodFade.ts`): fading instances draw there, so steady ones never pay for a shader `discard`. Each drawable
  * carries a fade value (`setFade`), as an instanced buffer (auto) or a second thin-instance buffer beside each pass's
  * matrices (thin). `reserve` makes a fade batch ahead of its first fade and keeps it while reserved.
+ *
+ * **Lightmapped batches (ADR 0690 §7).** A key with a `lightmap` atlas names a batch of its own (the atlas joins the
+ * key), whose sources compile the lightmapped variant (`lightmapPlugin.ts`). Each drawable carries its scale-offset into
+ * the atlas (`setLightmapST`), as an instanced buffer (auto, and a mesh of its own for `off`, which Babylon then draws
+ * as one instance) or a thin-instance buffer beside each pass's matrices (thin).
  */
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
@@ -38,6 +43,8 @@ import type { MaterialInstancing } from "../../scene/material";
 import type { ModelMesh } from "../../scene/models";
 import { meshBounds, transformAabb } from "../visibility/bounds";
 import { addLodFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
+import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
+import { LIGHTMAP_ST_ATTRIBUTE, markLightmapSource, setLightmapST } from "./lightmapPlugin";
 import { meshOf, modelSubMeshes } from "./modelVertices";
 import { aabbInPlanes, type CascadeExpander } from "./shadowCulling";
 
@@ -52,6 +59,8 @@ export interface DrawKey {
   applyFog: boolean;
   /** A fade batch (ADR 0542 §4): its sources draw the crossfade variant. Absent: steady. Not for `off`. */
   fade?: boolean;
+  /** The lightmap atlas its meshes sample (ADR 0690 §7); absent or null: not lightmapped. */
+  lightmap?: LightmapAtlas | null;
 }
 
 /** One renderer mesh in a batch. */
@@ -70,6 +79,8 @@ export interface Drawable {
   readonly enabled: boolean;
   /** In a fade batch: its fade value (ADR 0542 §4 sign convention); ignored elsewhere. */
   setFade(value: number): void;
+  /** In a lightmapped batch: its `[sx, sy, ox, oy]` into the atlas (ADR 0690 §7); ignored elsewhere. */
+  setLightmapST(st: ArrayLike<number>): void;
 }
 
 /** A pass a thin batch draws in (ADR 0542 §3): a view's key, `CASTERS_PASS`, a probe capture's key. */
@@ -95,10 +106,10 @@ const idOf = (o: object): number => {
 
 /** Whether two keys name the same batch (as `drawKey` would, without allocating). */
 export const sameDraw = (a: DrawKey, b: DrawKey): boolean =>
-  a.mode === b.mode && a.src.data === b.src.data && a.material === b.material && a.receiveShadows === b.receiveShadows && a.applyFog === b.applyFog && (a.mode !== "thin" || a.castShadows === b.castShadows) && !a.fade === !b.fade;
+  a.mode === b.mode && a.src.data === b.src.data && a.material === b.material && a.receiveShadows === b.receiveShadows && a.applyFog === b.applyFog && (a.mode !== "thin" || a.castShadows === b.castShadows) && !a.fade === !b.fade && (a.lightmap ?? null) === (b.lightmap ?? null);
 
 /** A drawable's batch key. */
-export const drawKey = (k: DrawKey): string => `${k.mode}|${idOf(k.src.data)}|${k.material.uniqueId}|${k.receiveShadows ? 1 : 0}|${k.mode === "thin" && k.castShadows ? 1 : 0}|${k.applyFog ? 1 : 0}${k.fade ? "|fade" : ""}`;
+export const drawKey = (k: DrawKey): string => `${k.mode}|${idOf(k.src.data)}|${k.material.uniqueId}|${k.receiveShadows ? 1 : 0}|${k.mode === "thin" && k.castShadows ? 1 : 0}|${k.applyFog ? 1 : 0}${k.fade ? "|fade" : ""}${k.lightmap ? `|lm${idOf(k.lightmap)}` : ""}`;
 
 interface InstanceBatch {
   kind: "auto";
@@ -124,6 +135,8 @@ interface ThinPass {
   buffer: Float32Array;
   /** Its fade values, one per instance, in a fade batch (ADR 0542 §4); else null. */
   fades: Float32Array | null;
+  /** Its lightmap scale-offsets, four per instance, in a lightmapped batch (ADR 0690 §7); else null. */
+  sts: Float32Array | null;
   /** What it draws this frame. */
   readonly list: ThinDrawable[];
   /** Instances uploaded. */
@@ -145,6 +158,8 @@ interface ThinBatch {
   /** Enabled slots, packed at the front of `buffer` in this order. */
   slots: ThinDrawable[];
   buffer: Float32Array;
+  /** The slots' lightmap scale-offsets, four each in the same order, in a lightmapped batch; else null. */
+  sts: Float32Array | null;
   dirty: boolean;
   castShadows: boolean;
   /** Its per-pass sources (ADR 0542 §3). */
@@ -160,6 +175,8 @@ class ThinDrawable implements Drawable {
   readonly box = new Float32Array(6);
   /** Its fade value in a fade batch (written into each pass's fade buffer). */
   fade = 0;
+  /** Its lightmap scale-offset in a lightmapped batch. */
+  readonly st = new Float32Array([1, 1, 0, 0]);
   constructor(
     readonly key: string,
     readonly draw: DrawKey,
@@ -175,6 +192,14 @@ class ThinDrawable implements Drawable {
   }
   setFade(value: number): void {
     this.fade = value;
+  }
+  setLightmapST(st: ArrayLike<number>): void {
+    for (let i = 0; i < 4; i++) this.st[i] = st[i]!;
+    const b = this.batch;
+    if (this.index >= 0 && b.sts) {
+      b.sts.set(this.st, this.index * 4);
+      b.dirty = true;
+    }
   }
   setMatrix(m: Matrix): void {
     m.copyToArray(this.matrix);
@@ -193,10 +218,17 @@ class ThinDrawable implements Drawable {
         grown.set(b.buffer);
         b.buffer = grown;
         b.source.thinInstanceSetBuffer("matrix", b.buffer, 16, false);
+        if (b.sts) {
+          const sts = new Float32Array(grown.length / 4);
+          sts.set(b.sts);
+          b.sts = sts;
+          b.source.thinInstanceSetBuffer(LIGHTMAP_ST_ATTRIBUTE, sts, 4, false);
+        }
       }
       this.index = b.slots.length;
       b.slots.push(this);
       b.buffer.set(this.matrix, this.index * 16);
+      b.sts?.set(this.st, this.index * 4);
     } else {
       // Swap-remove: the last slot moves into this one.
       const last = b.slots.pop()!;
@@ -204,6 +236,7 @@ class ThinDrawable implements Drawable {
         last.index = this.index;
         b.slots[this.index] = last;
         b.buffer.set(last.matrix, this.index * 16);
+        b.sts?.set(last.st, this.index * 4);
       }
       this.index = -1;
     }
@@ -222,12 +255,16 @@ class MeshDrawable implements Drawable {
     private readonly matrix = new Matrix(),
   ) {
     if (draw.fade && mode === "auto") mesh.instancedBuffers[LOD_FADE_ATTRIBUTE] = 0;
+    if (draw.lightmap) setLightmapST(mesh, NO_SCALE_OFFSET); // a value until the renderer sets its own
   }
   get enabled(): boolean {
     return this.on;
   }
   setFade(value: number): void {
     if (this.draw.fade && this.mode === "auto") this.mesh.instancedBuffers[LOD_FADE_ATTRIBUTE] = value;
+  }
+  setLightmapST(st: ArrayLike<number>): void {
+    if (this.draw.lightmap) setLightmapST(this.mesh, st);
   }
   setMatrix(m: Matrix): void {
     // Babylon keeps the matrix it's given: each drawable keeps one, refilled when the node moves.
@@ -242,6 +279,8 @@ class MeshDrawable implements Drawable {
 }
 
 const IDENTITY = Matrix.Identity();
+/** The scale-offset a lightmapped drawable starts with: UV2 as it is. */
+const NO_SCALE_OFFSET = [1, 1, 0, 0] as const;
 
 export class MeshBatches implements CascadeExpander {
   private readonly batches = new Map<string, InstanceBatch | ThinBatch>();
@@ -297,6 +336,8 @@ export class MeshBatches implements CascadeExpander {
     const key = drawKey(k);
     if (k.mode === "off") {
       const mesh = this.makeSource({ ...k, fade: false }, `mesh:${name}`);
+      // Drawn alone, it reads its scale-offset from its own instanced buffer value.
+      if (k.lightmap) markLightmapSource(mesh, k.lightmap);
       const d = new MeshDrawable("off", key, { ...k, fade: false }, mesh, mesh);
       if (matrix) d.setMatrix(matrix);
       return d;
@@ -355,13 +396,16 @@ export class MeshBatches implements CascadeExpander {
         source.alwaysSelectAsActiveMesh = false;
         const buffer = new Float32Array(16 * 16);
         source.thinInstanceSetBuffer("matrix", buffer, 16, false);
+        const sts = k.lightmap ? new Float32Array(16 * 4) : null;
+        if (sts) markLightmapSource(source, k.lightmap!, sts);
         source.thinInstanceCount = 0;
         source.setEnabled(false);
-        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, dirty: true, castShadows: k.castShadows, passes: new Map() };
+        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, passes: new Map() };
       } else {
         source.isVisible = false; // only its instances draw
         source.isPickable = false;
         if (k.fade) markFadeSource(source);
+        if (k.lightmap) markLightmapSource(source, k.lightmap);
         batch = { kind: "auto", key, source, free: [], freedAt: [], members: 0, reserved: 0, emptySince: -1 };
       }
       this.batches.set(key, batch);
@@ -423,6 +467,7 @@ export class MeshBatches implements CascadeExpander {
       b.source.thinInstanceCount = n;
       if (n === 0) continue;
       b.source.thinInstanceBufferUpdated("matrix");
+      if (b.sts) b.source.thinInstanceBufferUpdated(LIGHTMAP_ST_ATTRIBUTE);
       b.source.thinInstanceRefreshBoundingInfo(false);
     }
   }
@@ -517,9 +562,12 @@ export class MeshBatches implements CascadeExpander {
     // A fade batch's pass sources draw the crossfade variant, each instance's value beside its matrix.
     const fades = b.draw.fade ? new Float32Array(16) : null;
     if (fades) markFadeSource(source, fades);
+    // A lightmapped batch's pass sources read each instance's scale-offset beside its matrix.
+    const sts = b.draw.lightmap ? new Float32Array(16 * 4) : null;
+    if (sts) markLightmapSource(source, b.draw.lightmap!, sts);
     source.thinInstanceCount = 0;
     source.setEnabled(false);
-    p = { source, buffer, fades, list: [], count: 0, used: this.now, deferred };
+    p = { source, buffer, fades, sts, list: [], count: 0, used: this.now, deferred };
     b.passes.set(key, p);
     this.passOwner.set(source, b);
     if (key === CASTERS_PASS) this.casterOwner.set(source, b);
@@ -543,19 +591,24 @@ export class MeshBatches implements CascadeExpander {
       while (size < n * 16) size *= 2;
       p.buffer = new Float32Array(size);
       if (p.fades) p.fades = new Float32Array(size / 16);
+      if (p.sts) p.sts = new Float32Array(size / 4);
       grown = true;
     }
     for (let i = 0; i < n; i++) p.buffer.set(list[i].matrix, i * 16);
     const fades = p.fades;
     if (fades) for (let i = 0; i < n; i++) fades[i] = list[i].fade;
+    const sts = p.sts;
+    if (sts) for (let i = 0; i < n; i++) sts.set(list[i].st, i * 4);
     if (grown) {
       p.source.thinInstanceSetBuffer("matrix", p.buffer, 16, false);
       if (fades) p.source.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, fades, 1, false);
+      if (sts) p.source.thinInstanceSetBuffer(LIGHTMAP_ST_ATTRIBUTE, sts, 4, false);
     }
     p.source.thinInstanceCount = n;
     if (!grown) {
       p.source.thinInstanceBufferUpdated("matrix");
       if (fades) p.source.thinInstanceBufferUpdated(LOD_FADE_ATTRIBUTE);
+      if (sts) p.source.thinInstanceBufferUpdated(LIGHTMAP_ST_ATTRIBUTE);
     }
     if (p.count === 0) p.source.setEnabled(true);
     p.count = n;

@@ -158,6 +158,43 @@ loads its lightmaps, and the editor shows "Lighting is out of date".
   batch key.
 - SSGI keeps running on top. With lightmaps it adds only what changed on screen since the bake.
 - The draw key gains `lightmapped`. The warm-up (0080) warms the lightmapped variants a scene names.
+- **As built (L3/L4, 2026-12-07), §1 and §5–7:**
+  - *Baked lights (§1, §7).* Not per-mesh `excludedMeshes` or a clustered include mask: once any renderer in the World
+    draws with a lightmap, a `baked` Light lights nothing at runtime (zero intensity, `lighting.ts`). That matches §1
+    (dynamic meshes get baked light only through the probe volumes) and works the same for clustered lights. Before a
+    bake (nothing lightmapped) it lights as a real-time light. `WorldLightmaps.active` counts this frame and the last,
+    so the order of the mesh and lighting features in a frame doesn't matter.
+  - *Moved renderers (§1).* Checked at runtime, not only by the bake: a lightmapped renderer keeps its world matrix
+    from its first lightmapped frame; if it changes, it warns once and draws without its lightmap (probes and
+    environment) until a new bake is read (`render/lightmaps/worldLightmaps.ts`).
+  - *Settings (§5).* Stored as `settings.lightmapping` in the scene file, only the keys that differ from the defaults
+    (`render/lightmaps/settings.ts`). `filtering` is `"bilinear" | "point"`; `maxAtlasSize` snaps to a power of two in
+    [32, 8192]. The bake copies the settings it used into `lightmaps.json`, and the runtime reads `filtering` from
+    there, not from the scene.
+  - *Keys and entries (§6).* A renderer's key is its node ids from just below its scene node down to it, joined by `/`
+    (`lightmapNodeKey`), so nested-scene instances and children key uniquely. An entry is either one placement
+    (`{ atlas, scaleOffset }`, every model mesh of the renderer shares it) or `{ meshes: [placement | null, …] }`, one per
+    model mesh. `scaleOffset` is `[sx, sy, ox, oy]`: atlas UV = UV2 × (sx, sy) + (ox, oy), with v = 0 at the PNG's top
+    row (textures load with `invertY: false`).
+  - *RGBD (§6).* `rgbdEncode.ts` isn't used: the CPU encoder is `render/lightmaps/rgbd.ts`, which matches Babylon's
+    `toRGBD`/`fromRGBD` (approximate gamma 2.2, as the engine doesn't set `useExactSrgbConversions`), and the shader
+    decodes it in the plugin, not through Babylon's texture-level RGBD flag. `dir-N.png` stores the direction as
+    `rgb = d × 0.5 + 0.5` and in alpha the rebalancing weight `w = dot(N, d) × 0.5 + 0.5` (with N the baked surface
+    normal), so the shading rule `E × (dot(n, d) × 0.5 + 0.5) / max(w, 1e-4)` gives back E exactly for the baked normal
+    (`render/lightmaps/directional.ts`).
+  - *The plugin (§7).* `render/babylon/lightmapPlugin.ts`, priority 206, added on demand to a PBR material the first
+    time a lightmapped batch draws it. Per-mesh atlas textures bind in `hardBindForSubMesh` (Babylon skips
+    `bindForSubMesh` for a second mesh of the same material and effect). The `irradiance` point is inside Babylon's
+    `#ifdef REFLECTION`, so a lightmap draws only where the material has an environment (every engine material does).
+    The probe volumes' replacement there is now guarded by `!defined(MYCO_LIGHTMAP)`, so plugin order doesn't matter.
+    Only PBR materials lightmap (`canLightmap`); a mesh without UV2 compiles none of it and draws as before.
+  - *Batches (§7).* The atlas joins the batch key (`DrawKey.lightmap`); the per-instance `vec4` is `mycoLightmapST`, as
+    an instanced buffer (auto instances, and an `off` mesh drawn as one instance of itself) or a thin-instance buffer
+    beside the matrices (thin batches and their per-pass sources).
+  - *Warm-up (§7).* The warm key's field is `lightmapped: "flat" | "directional"`; the warm-up draws placeholder 1 × 1
+    atlases (`WARM_LIGHTMAP_ATLASES`), since the variant depends only on whether there's a direction texture.
+  - *Reloading.* Any asset change under a `.lightmaps/` folder makes every World read its bake again;
+    `_reloadLightmaps()` does the same for the editor after a bake writes files no asset source reports.
 
 **8. Editor and code.**
 - **Plugin `myco.lightmaps`:** the Lighting panel (settings, **Bake**, progress, cancel, Clear, out-of-date state,
