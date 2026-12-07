@@ -60,6 +60,7 @@ import type { PostEffects, ToneMappingName } from "../postEffects";
 import type { CameraView } from "./cameraView";
 import { BabylonFrame } from "./frameGraph";
 import { subsurfaceFrame } from "./skinMaterial";
+import { hairPrepassFrame } from "./hairMaterial";
 import { BabylonLighting } from "./lighting";
 import { BabylonLights2D } from "./lights2D";
 import { LIGHTS_2D_QUALITY } from "../../core/graphics";
@@ -575,6 +576,9 @@ export class BabylonRenderer {
         // ADR 0691 §2: the subsurface pass while skin drew last frame (or the warm-up draws a scene with skin).
         this.frame.subsurface = subsurfaceFrame(this.scene, Graphics.tier.subsurface, readiness?.warming ?? false);
         if (this.frame.subsurface) readiness?.subsurfaceRuns();
+        // ADR 0691 §3: hair's depth prepass while hair drew last frame (or the warm-up draws a scene with hair).
+        this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.shaderLevel, readiness?.warming ?? false);
+        if (this.frame.hairPrepass === "run") readiness?.hairPrepassRuns();
         this.frame.render(views, this.lighting.shadows(), this.casters, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };

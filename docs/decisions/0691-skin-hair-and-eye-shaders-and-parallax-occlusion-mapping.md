@@ -208,6 +208,41 @@ What HDRP and Unreal have and we don't:
     shifts), `primaryRoughness`, `secondaryRoughness`, `hairTransmission`; hair graphs also take colour, alpha,
     emission and the normal. A hair graph material is a hair material whose graph plugin overrides the hair values
     just before the lights; its alpha clip runs after the graph's alpha against the hair threshold.
+- **As built (hair depth prepass, 2026-12-07):**
+  - **In the frame graph, not Babylon's `needDepthPrePass`.** Babylon's flag draws a submesh twice in the same render
+    pass: depth only (its `DEPTHPREPASS` variant), then lit with depth writes on and the alpha test's `discard`, which
+    stops the hardware rejecting hidden layers before shading them, so alpha-tested cards save nothing. Both draws share
+    the pass's draw wrapper, so the variant flips on every draw (it sets `checkReadyOnEveryCall`: the defines rebuilt
+    each draw).
+  - **The pass:** `hairPrepass` in the pass plan, right before `render` (after contact shadows and volumetric fog's
+    grid, which the render pass reads). A `FrameGraphObjectRendererTask` (`render/babylon/hairPrepass.ts`) draws the
+    alpha-tested submeshes of the culled meshes that use a hair material into the camera's cleared colour and depth
+    targets with colour writes off. It has its own render pass id, so Babylon compiles hair's `DEPTHPREPASS` variant for
+    it once: the material up to its alpha test (the hashed threshold at `CUSTOM_FRAGMENT_MAIN_BEGIN`, a hair graph's
+    clip at `CUSTOM_FRAGMENT_UPDATE_ALPHA`) and nothing lit. Same code, same uniforms, same per-frame salt: the same
+    coverage as the render pass. TAA (0685) jitters the prepass as it jitters the render pass (`FrameGraphMycoTAATask.prepass`),
+    so both draw at the same sub-pixel offset.
+  - **The render pass** draws each hair submesh the prepass drew this frame without writing depth (the plugin sets
+    `disableDepthWrite` per draw in `hardBindForSubMesh`; Babylon applies it after binding and restores it after the
+    draw), with Babylon's less-or-equal test and the alpha test kept, so only the nearest kept layer is shaded, once.
+    Less-or-equal rather than equal because the two are different programs (the depth-only variant, and with skin's
+    pass the two-target one): a last-bit difference in position would drop the pixel under an equal test. Keeping the
+    alpha test makes less-or-equal exact: a fragment the test dropped in front of the nearest kept layer is dropped
+    again.
+  - **When:** the task is built while the scene has a hair material and the tier's `shaderLevel` is above low (Medium,
+    High, Ultra; no new tier field), for views with a depth buffer, not the overdraw view. Each frame it's `disabled`
+    (an empty pass: nothing bound or drawn) unless hair drew in the last rendered frame or the warm-up is busy, so hair
+    going in and out of view never rebuilds the graph (unlike the subsurface pass, whose plan key follows visibility).
+    No per-frame allocation: a reused mesh list, counters and a `WeakMap` keyed by submesh.
+  - **Which draws skip depth:** each prepass run bumps a count and marks the submeshes it draws; a hair draw skips depth
+    only in the render pass that follows, in the same engine frame, for a submesh marked in that run. Everywhere else
+    (a frame whose prepass skipped, another camera, the geometry pass, probe captures, Babylon's readiness checks) hair
+    writes depth as before.
+  - **Shadows and the geometry pass** are unchanged: they draw hair once with its own alpha test, and the prepass
+    doesn't touch the geometry pass's depth buffer. The prepass takes the render pass's shadow maps so lights'
+    `shadowEnabled` doesn't flip between the two passes (which would mark every material dirty).
+  - **Warm-up:** `PipelineReadiness.hairPrepassRuns()` warms everything again once per tier the first time the prepass
+    runs; the warm draws then compile the depth-only variant and the no-depth-write pipeline state.
 
 **4. Eyes: an `eye` shader and graph target.**
 - **Fields:** `irisTexture`, `scleraTexture`, `irisRadius` (0.15 of the UV), `irisDepth` (mm, 2.5), `pupilScale` (1),

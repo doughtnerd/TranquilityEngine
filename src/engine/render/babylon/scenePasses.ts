@@ -9,6 +9,9 @@
  * `PREPASS_COLOR_INDEX`) and their irradiance to the diffuse target (attachment 1, `PREPASS_IRRADIANCE_INDEX`), where a
  * skin material overwrites it (`subsurfaceOutput.ts`); every other effect draws into the image alone. So the transparent
  * surfaces, drawn afterwards in their own pass, never reach the diffuse target.
+ *
+ * ADR 0691 §3: a task can be put right before the render pass, drawing into the same cleared targets (hair's depth
+ * prepass): the render pass then draws into that task's outputs.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
@@ -74,6 +77,8 @@ export interface ScenePasses {
   transparent: FrameGraphObjectRendererTask | null;
   /** The drawn image. */
   output: FrameGraphTextureHandle;
+  /** ADR 0691 §3: the task `prepass` added just before the render pass, or null. */
+  prepass: FrameGraphObjectRendererTask | null;
 }
 
 export interface ScenePassOptions {
@@ -98,6 +103,12 @@ export interface ScenePassOptions {
    * cleared beforehand; null: none. Needs `splitTransparent`, so the transparent surfaces draw into the image alone.
    */
   diffuse: FrameGraphTextureHandle | null;
+  /**
+   * ADR 0691 §3: adds a task that draws into the cleared targets just before the render pass (hair's depth prepass),
+   * given the render pass's task (not yet added: its render pass id is set); the render pass draws into its outputs.
+   * Null: none.
+   */
+  prepass: ((render: FrameGraphObjectRendererTask) => FrameGraphObjectRendererTask) | null;
 }
 
 /** Adds camera `o.index`'s render pass (and, split, its transparent pass) to `graph`. */
@@ -117,8 +128,9 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
     // does for each camera: raise it here, before this camera draws (ADR 0444: quad batches' per-camera matrices).
     scene.onBeforeCameraRenderObservable.notifyObservers(camera);
   });
-  render.targetTexture = clear.outputTexture;
-  if (clear.depthTexture) render.depthTexture = clear.outputDepthTexture;
+  const before = o.prepass ? o.prepass(render) : null;
+  render.targetTexture = before ? before.outputTexture : clear.outputTexture;
+  if (clear.depthTexture) render.depthTexture = before ? before.outputDepthTexture : clear.outputDepthTexture;
   render.camera = camera;
   render.objectList = o.objects;
   render.shadowGenerators = o.shadowGenerators;
@@ -127,7 +139,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   render.disableImageProcessing = true; // linear HDR out; the finish pass tone maps
   render.resolveMSAAColors = true; // the passes after it sample the resolved colours
   graph.addTask(render);
-  if (!o.splitTransparent) return { render, transparent: null, output: render.outputTexture };
+  if (!o.splitTransparent) return { render, transparent: null, output: render.outputTexture, prepass: before };
 
   // ADR 0675: the render pass draws the opaque scene only; it's fogged from its view depth, then a second pass draws the
   // transparent surfaces and particles over it (they read the grid themselves).
@@ -151,7 +163,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   transparent.renderAlphaTestMeshes = false;
   releaseUndrawn(transparent);
   graph.addTask(transparent);
-  return { render, transparent, output: transparent.outputTexture };
+  return { render, transparent, output: transparent.outputTexture, prepass: before };
 }
 
 /**
@@ -160,7 +172,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
  * an instance's source mesh that keeps it is skipped by every later pass, so every instanced mesh vanished while
  * volumetric fog was on. Babylon's shadow generator does the same for the transparent submeshes it skips.
  */
-function releaseUndrawn(task: FrameGraphObjectRendererTask): void {
+export function releaseUndrawn(task: FrameGraphObjectRendererTask): void {
   const renderer = task.objectRenderer;
   renderer.onFinishRenderingObservable.add(() => {
     const groups = (renderer as unknown as { _renderingManager: { _renderingGroups: (RenderingGroupLists | undefined)[] } })._renderingManager._renderingGroups;

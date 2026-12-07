@@ -20,6 +20,13 @@
  * The plugin lives only on hair materials (`setHair`), which `MYCO_HAIR` marks; it registers its class with Babylon so
  * a material's clone (a renderer's copy, ADR 0049) carries it.
  *
+ * The depth prepass (ADR 0691 §3, `hairPrepass.ts`): each scene's hair (`HairScene`) records when hair last drew, so
+ * the renderer runs the prepass only while hair is visible (`hairPrepassFrame`). The prepass draws hair's own material
+ * with colour writes off, which Babylon compiles as its `DEPTHPREPASS` variant: the hair alpha test (the same hash and
+ * per-frame salt) and nothing after it. Each submesh the prepass drew then draws in the camera's render pass without
+ * writing depth (`hardBindForSubMesh`), so the default less-or-equal test keeps only the nearest hair layer, which is
+ * shaded once.
+ *
  * Not public API (ADR 0010).
  */
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -29,8 +36,11 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import type { ShaderLevel } from "../../core/graphics";
 import { HAIR_SHADING } from "../hairShading";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { Graphics } from "../Graphics";
@@ -213,15 +223,93 @@ export function hairFragmentCode(language: PbrLanguage): { [point: string]: stri
   };
 }
 
+// --- The scene's hair: visibility and the depth prepass ------------------------------------------------------------
+
+/**
+ * Whether a camera's frame has hair's depth prepass (ADR 0691 §3): `"none"` (no task: the scene has no hair, or the
+ * tier's shader level is low), `"idle"` (the task is built but skips this frame: no hair drew in the last frame) or
+ * `"run"`.
+ */
+export type HairPrepass = "none" | "idle" | "run";
+
+/** @internal One Babylon scene's hair (ADR 0691 §3): its hair materials, when hair last drew, and the prepass's record. */
+export class HairScene {
+  /** The materials drawing as hair: the prepass draws the meshes that use them. */
+  readonly materials = new Set<Material>();
+  /** The scene's frame id when a hair material last drew (`hardBindForSubMesh`). */
+  drawnFrame = -1;
+  /** The render pass id of the prepass drawing now (each camera's prepass sets its own before it draws). */
+  prepassId = -1;
+  /** The render pass id whose hair draws follow the prepass that last ran (-1 while a prepass draws). */
+  colourPass = -1;
+  /** The engine frame (`frameId`) the prepass last ran in: its marks count in that frame only. */
+  prepassFrame = -1;
+  /** Counts the prepass's runs: each submesh the prepass drew holds the count of the run it drew in. */
+  run = 0;
+  /** The run each submesh was last drawn in by the prepass. */
+  readonly drawn = new WeakMap<SubMesh, number>();
+
+  constructor(private readonly scene: Scene) {}
+
+  /** Whether `mesh` draws with a hair material (a multi-material with one among its materials included). */
+  isHair(mesh: AbstractMesh): boolean {
+    const m = mesh.material;
+    if (!m) return false;
+    if (this.materials.has(m)) return true;
+    const subs = (m as { subMaterials?: (Material | null)[] }).subMaterials;
+    if (!subs) return false;
+    for (let k = 0; k < subs.length; k++) {
+      const sub = subs[k];
+      if (sub && this.materials.has(sub)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * This frame's prepass (see `HairPrepass`) for a tier's shader level: built while the scene has hair and the level is
+   * above low, run while hair drew in the scene's last rendered frame (or, `warming`, while the warm-up draws, so its
+   * draws compile the prepass's variant and pipelines). Allocates nothing.
+   */
+  frame(shaderLevel: ShaderLevel, warming: boolean): HairPrepass {
+    if (shaderLevel === "low" || this.materials.size === 0) return "none";
+    // Before this frame's `scene.render`, the frame id is the last rendered frame's; hair drawn then recorded it.
+    return warming || this.drawnFrame >= this.scene.getFrameId() ? "run" : "idle";
+  }
+}
+
+const scenes = new WeakMap<Scene, HairScene>();
+
+/** @internal The scene's hair, made on first use. */
+export function hairScene(scene: Scene): HairScene {
+  let s = scenes.get(scene);
+  if (!s) scenes.set(scene, (s = new HairScene(scene)));
+  return s;
+}
+
+/**
+ * @internal What the renderer hands `BabylonFrame.hairPrepass` before each frame (ADR 0691 §3; see `HairScene.frame`).
+ * `"none"` for a scene that never had hair, without making anything.
+ */
+export function hairPrepassFrame(scene: Scene, shaderLevel: ShaderLevel, warming = false): HairPrepass {
+  return scenes.get(scene)?.frame(shaderLevel, warming) ?? "none";
+}
+
+// --- The plugin -------------------------------------------------------------------------------------------------
+
 /** @internal The hair shader's plugin on one PBR material. */
 export class MycoHairPlugin extends MycoMaterialPlugin {
   private params: HairParams = { ...DEFAULT_PARAMS, rimTint: [...DEFAULT_PARAMS.rimTint] };
   private flow: BaseTexture | null = null;
   /** Whether the program compiled with the hashed alpha test (the tier's TAA can change under it). */
   private compiledHashed: boolean | null = null;
+  private readonly hairs: HairScene;
+  /** For `hardBindForSubMesh`, which Babylon calls on every draw (`bindForSubMesh` only when the material rebinds). */
+  override registerForExtraEvents = true;
 
   constructor(material: Material) {
     super(material, HAIR_PLUGIN, 190, new HairDefines()); // before a hair graph's plugin (200), which overrides its globals
+    this.hairs = hairScene(material.getScene());
+    this.hairs.materials.add(material);
     this.register();
   }
 
@@ -249,6 +337,11 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
   set hair(on: boolean) {
     if (on === this.on) return;
     this.on = on;
+    if (on) this.hairs.materials.add(this._material);
+    else {
+      this.hairs.materials.delete(this._material);
+      this._material.disableDepthWrite = false;
+    }
     this.markAllDefinesAsDirty();
   }
 
@@ -298,6 +391,26 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
     };
   }
 
+  /**
+   * Every draw: records that hair drew, and does the depth prepass's part (ADR 0691 §3). A draw in the prepass marks its
+   * submesh with the prepass's run; in the render pass that follows, a submesh so marked draws without writing depth
+   * (Babylon's `_afterBind` applies `disableDepthWrite` and `unbind` restores it): the prepass already wrote hair's depth,
+   * and with depth writes off the hardware can reject the hidden layers before shading them. Everywhere else (other
+   * cameras' passes, the geometry pass, probes, a frame without the prepass) hair writes depth as before.
+   */
+  override hardBindForSubMesh(_ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
+    if (!this.on) return;
+    const h = this.hairs;
+    h.drawnFrame = scene.getFrameId();
+    const pass = engine.currentRenderPassId;
+    if (pass === h.prepassId) {
+      h.drawn.set(subMesh, h.run);
+      this._material.disableDepthWrite = false;
+      return;
+    }
+    this._material.disableDepthWrite = pass === h.colourPass && h.prepassFrame === engine.frameId && h.drawn.get(subMesh) === h.run;
+  }
+
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
     // A tier change that switches TAA switches the alpha test: compile that variant next.
     if (this.compiledHashed !== null && this.compiledHashed !== (this.on && hashedAlpha())) this.markAllDefinesAsDirty();
@@ -314,6 +427,11 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
 
   override hasTexture(texture: BaseTexture): boolean {
     return texture === this.flow;
+  }
+
+  override dispose(forceDisposeTextures?: boolean): void {
+    this.hairs.materials.delete(this._material);
+    super.dispose(forceDisposeTextures);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {

@@ -512,6 +512,81 @@ describe("skin's subsurface pass (ADR 0691 §2)", () => {
   });
 });
 
+describe("hair's depth prepass (ADR 0691 §3)", () => {
+  it("is built while the scene has hair, just before the render pass, which draws into its outputs; skipped per frame without a rebuild", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    // A NullEngine can't build the graph's textures or run its passes: what's checked is the tasks and their switches.
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.resolve());
+    const run = vi.spyOn(scene, "render").mockImplementation(() => {});
+    const draw = async () => {
+      frame.render([view], [], [], 1);
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    try {
+      await draw();
+      expect(added.mock.calls.map(([t]) => t.name)).not.toContain("hairPrepass0"); // no hair: no task
+      added.mockClear();
+
+      frame.hairPrepass = "run";
+      await draw(); // a new plan key: rebuilt with the prepass
+      const tasks = added.mock.calls.map(([task]) => task);
+      const names = tasks.map((t) => t.name);
+      expect(names.indexOf("hairPrepass0")).toBe(names.indexOf("render0") - 1);
+      const clear = tasks[names.indexOf("clear0")] as unknown as { outputTexture: number; outputDepthTexture: number };
+      const prepass = tasks[names.indexOf("hairPrepass0")] as FrameGraphObjectRendererTask & { colourPass: number };
+      const render = tasks[names.indexOf("render0")] as FrameGraphObjectRendererTask;
+      expect(prepass.targetTexture).toBe(clear.outputTexture);
+      expect(prepass.depthTexture).toBe(clear.outputDepthTexture);
+      expect(render.targetTexture).toBe(prepass.outputTexture);
+      expect(render.depthTexture).toBe(prepass.outputDepthTexture);
+      expect(prepass.colourPass).toBe(render.objectRenderer.renderPassId);
+      expect(prepass.camera).toBe(camera);
+      // TAA jitters the prepass as it jitters the render pass, so the depths match.
+      const taa = tasks[names.indexOf("taa0")] as FrameGraphMycoTAATask;
+      expect(taa.objectRenderer).toBe(render.objectRenderer);
+      expect(taa.prepass).toBe(prepass.objectRenderer);
+      // Alpha-tested hair only: no opaque, transparent or depth-only lists, particles or sprites.
+      expect([prepass.renderAlphaTestMeshes, prepass.renderOpaqueMeshes, prepass.renderTransparentMeshes, prepass.renderDepthOnlyMeshes, prepass.renderParticles, prepass.renderSprites]).toEqual([true, false, false, false, false, false]);
+      await draw();
+      expect(frame.ready).toBe(true);
+      expect(prepass.disabled).toBe(false);
+
+      // No hair drew last frame: the task skips (an empty pass) and the graph isn't rebuilt; back on likewise.
+      added.mockClear();
+      build.mockClear();
+      frame.hairPrepass = "idle";
+      await draw();
+      expect(prepass.disabled).toBe(true);
+      frame.hairPrepass = "run";
+      await draw();
+      expect(prepass.disabled).toBe(false);
+      expect(build).not.toHaveBeenCalled();
+      expect(added).not.toHaveBeenCalled();
+      expect(run).toHaveBeenCalled();
+    } finally {
+      added.mockRestore();
+      build.mockRestore();
+      run.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
 describe("a frame graph build that fails (ADR 0641)", () => {
   // It used to be tried again only when the layout changed: with the same cameras and effects the screen stayed undrawn.
   it("is retried for the same layout after 30 frames, then 60, logging each distinct error once, until one builds", async () => {
