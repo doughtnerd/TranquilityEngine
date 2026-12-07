@@ -1,0 +1,37 @@
+# Myco's lightmap baker (ADR 0690 §3): an engine-owned path tracer in Rust. Built by `npm run build:lightbake`
+# (native/lightbake/build.mjs) into src/plugins/lightmaps/editor/wasm/, which is committed, so the editor builds without
+# Rust; the desktop editor links lb-core natively (src-tauri, threaded). Its own workspace; it shares no code with
+# native/nav/ (frozen).
+#
+# Crates:
+#   lb-core   pure Rust, no wasm dependencies: the BVH, texel rasterisation into UV2, the path tracer, the probe tracer,
+#             denoise, dilation, seam stitching and the packed buffer format. The `threads` feature adds rayon.
+#   lb-wasm   the browser editor's module (wasm-bindgen; editor only, never shipped in games).
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+lb-core = { path = "crates/lb-core" }
+rayon = "1.10"
+# The boundary's glue; build.mjs checks wasm-bindgen-cli against this pin (the same pin as the other cores).
+wasm-bindgen = "=0.2.130"
+# The embedded source hash (lb-wasm's build script only).
+sha2 = { version = "0.10", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# The tests trace many thousands of paths; unoptimised they are slow.
+[profile.dev]
+opt-level = 2

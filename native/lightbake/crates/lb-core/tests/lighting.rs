@@ -1,0 +1,360 @@
+//! Lightmap texels against analytic answers: furnaces, a point light, a directional light, a spot cone, a range
+//! window, a rectangle light, and an occluder's shadow.
+mod common;
+use common::{ground_texel, material, Builder};
+use lb_core::atlas::{MASK_COVERED, MASK_PADDING};
+use lb_core::{AtlasBake, AtlasResult, AtlasSettings, Scene, LIGHT_FLOATS};
+use std::f32::consts::PI;
+use std::sync::atomic::AtomicBool;
+
+fn bake(
+    scene: &Scene,
+    atlas: u32,
+    n: u32,
+    samples: u32,
+    bounces: u32,
+    denoise: bool,
+) -> AtlasResult {
+    let settings = AtlasSettings {
+        atlas,
+        width: n,
+        height: n,
+        samples,
+        bounces,
+        directional: true,
+        denoise,
+        seed: 1,
+    };
+    let mut b = AtlasBake::new(scene, settings).unwrap();
+    assert!(b.bake_all(scene, &|_, _| {}, &AtomicBool::new(false)));
+    b.finish(scene)
+}
+
+fn texel(r: &AtlasResult, x: usize, y: usize) -> [f32; 3] {
+    let i = (y * r.width as usize + x) * 3;
+    [r.irradiance[i], r.irradiance[i + 1], r.irradiance[i + 2]]
+}
+
+fn close(a: f32, b: f32, rel: f32) -> bool {
+    (a - b).abs() <= rel * b.abs().max(1e-3)
+}
+
+#[test]
+fn open_furnace_a_plane_under_a_uniform_sky_sees_the_sky() {
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(1.0, m);
+    s.uniform_env([1.0, 0.5, 0.25]);
+    let r = bake(&s.scene(), 0, 8, 64, 3, false);
+    for y in 0..8 {
+        for x in 0..8 {
+            let t = texel(&r, x, y);
+            assert!(
+                close(t[0], 1.0, 1e-5) && close(t[1], 0.5, 1e-5) && close(t[2], 0.25, 1e-5),
+                "{t:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn closed_furnace_inside_an_emissive_box_sums_the_bounces() {
+    // Inside a closed box whose walls emit 1 and reflect half: L = Σ_{k=0..B} 0.5^k.
+    for (bounces, expect) in [(0, 1.0), (1, 1.5), (3, 1.875), (6, 1.984_375)] {
+        let mut s = Builder::new();
+        let m = s.add_material(material([0.5; 3], [1.0; 3], false));
+        s.cube([0.0, 0.0, 0.0], 1.0, true, m, Some(0));
+        s.uniform_env([10.0; 3]); // outside: never reached
+        let r = bake(&s.scene(), 0, 48, 16, bounces, true);
+        let mut covered = 0;
+        for (i, &mask) in r.mask.iter().enumerate() {
+            if mask == MASK_COVERED {
+                covered += 1;
+                let v = r.irradiance[i * 3];
+                assert!(close(v, expect, 1e-4), "bounces {bounces}: {v} vs {expect}");
+            }
+        }
+        assert!(covered > 500, "{covered} covered texels");
+    }
+}
+
+#[test]
+fn closed_furnace_with_many_bounces_approaches_the_infinite_sum() {
+    // Albedo 0.8, emission 1, 20 bounces: (1 − 0.8²¹) / (1 − 0.8).
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.8; 3], [1.0; 3], false));
+    s.cube([0.0, 0.0, 0.0], 1.0, true, m, Some(0));
+    let r = bake(&s.scene(), 0, 24, 8, 20, false);
+    let expect = (1.0 - 0.8f32.powi(21)) / 0.2;
+    for (i, &mask) in r.mask.iter().enumerate() {
+        if mask == MASK_COVERED {
+            let v = r.irradiance[i * 3];
+            assert!(close(v, expect, 1e-4), "{v} vs {expect}");
+        }
+    }
+}
+
+#[test]
+fn a_point_light_lights_the_plane_by_the_inverse_square_and_cosine() {
+    let (h, n, height, intensity) = (2.0, 16usize, 1.5, 3.0);
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(h, m);
+    s.point_light([0.0, height, 0.0], [intensity; 3], 0.0, 0.0);
+    let r = bake(&s.scene(), 0, n as u32, 1, 0, false);
+    for y in 0..n {
+        for x in 0..n {
+            let (px, pz) = ground_texel(h, n, x, y);
+            let d2 = px * px + pz * pz + height * height;
+            let expect = intensity * height / d2.sqrt() / d2;
+            let got = texel(&r, x, y)[0];
+            assert!(
+                close(got, expect, 1e-4),
+                "texel ({x}, {y}): {got} vs {expect}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_point_light_fades_out_with_the_gltf_range_window() {
+    let (h, n, height, range) = (4.0, 16usize, 1.0, 3.0);
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(h, m);
+    s.point_light([0.0, height, 0.0], [1.0; 3], 0.0, range);
+    let r = bake(&s.scene(), 0, n as u32, 1, 0, false);
+    for y in 0..n {
+        for x in 0..n {
+            let (px, pz) = ground_texel(h, n, x, y);
+            let d2: f32 = px * px + pz * pz + height * height;
+            let window = (1.0 - (d2 / (range * range)).powi(2))
+                .clamp(0.0, 1.0)
+                .powi(2);
+            let expect = height / d2.sqrt() / d2 * window;
+            let got = texel(&r, x, y)[0];
+            assert!(
+                (got - expect).abs() <= 1e-4 * expect.max(1e-2),
+                "texel ({x}, {y}): {got} vs {expect}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_spot_light_has_babylons_gltf_cone() {
+    let (h, n, height) = (3.0, 24usize, 2.0);
+    let (outer, inner) = (40f32.to_radians() / 2.0, 30f32.to_radians() / 2.0);
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(h, m);
+    let mut f = [0.0; LIGHT_FLOATS];
+    f[0] = 2.0;
+    f[1..4].copy_from_slice(&[2.0; 3]);
+    f[4..7].copy_from_slice(&[0.0, height, 0.0]);
+    f[7..10].copy_from_slice(&[0.0, -1.0, 0.0]);
+    f[15] = outer.cos();
+    f[16] = inner.cos();
+    s.light(f);
+    let r = bake(&s.scene(), 0, n as u32, 1, 0, false);
+    let (mut lit, mut dark) = (0, 0);
+    for y in 0..n {
+        for x in 0..n {
+            let (px, pz) = ground_texel(h, n, x, y);
+            let d2 = px * px + pz * pz + height * height;
+            let cd = height / d2.sqrt();
+            let cone = ((cd - outer.cos()) / (inner.cos() - outer.cos()).max(0.001))
+                .clamp(0.0, 1.0)
+                .powi(2);
+            let expect = 2.0 * cd / d2 * cone;
+            let got = texel(&r, x, y)[0];
+            assert!(
+                (got - expect).abs() <= 1e-4 * expect.max(1e-2),
+                "texel ({x}, {y}): {got} vs {expect}"
+            );
+            if expect > 0.0 {
+                lit += 1;
+            } else {
+                dark += 1;
+            }
+        }
+    }
+    assert!(lit > 10 && dark > 10);
+}
+
+#[test]
+fn a_directional_light_gives_intensity_times_cosine() {
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(1.0, m);
+    let d = 1.0 / 2f32.sqrt();
+    s.directional_light([0.0, -d, -d], [1.0, 2.0, 4.0], 0.0);
+    let r = bake(&s.scene(), 0, 8, 1, 0, false);
+    for y in 0..8 {
+        for x in 0..8 {
+            let t = texel(&r, x, y);
+            assert!(
+                close(t[0], d, 1e-5) && close(t[1], 2.0 * d, 1e-5) && close(t[2], 4.0 * d, 1e-5),
+                "{t:?}"
+            );
+        }
+    }
+    // The dominant direction points back at the light.
+    let dir = r.direction.as_ref().unwrap();
+    assert!(
+        (dir[1] - d).abs() < 1e-4 && (dir[2] - d).abs() < 1e-4,
+        "{:?}",
+        &dir[..3]
+    );
+}
+
+/// The form factor (irradiance over π per unit radiance) from a point to a parallel rectangle above it
+/// with one corner straight above the point, sides `a` and `b` at height `h` (signed sides give signed parts).
+fn corner_form_factor(a: f32, b: f32, h: f32) -> f32 {
+    let (sa, sb) = (a.signum(), b.signum());
+    let (x, y) = (a.abs() / h, b.abs() / h);
+    let f = (x / (1.0 + x * x).sqrt() * (y / (1.0 + x * x).sqrt()).atan()
+        + y / (1.0 + y * y).sqrt() * (x / (1.0 + y * y).sqrt()).atan())
+        / (2.0 * PI);
+    sa * sb * f
+}
+
+#[test]
+fn a_rectangle_light_matches_its_form_factor() {
+    let (h, n, height, size, radiance) = (2.0, 8usize, 1.0, 1.0, 2.0);
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(h, m);
+    let mut f = [0.0; LIGHT_FLOATS];
+    f[0] = 3.0;
+    f[1..4].copy_from_slice(&[radiance; 3]);
+    f[4..7].copy_from_slice(&[0.0, height, 0.0]);
+    f[7..10].copy_from_slice(&[0.0, -1.0, 0.0]);
+    f[10..13].copy_from_slice(&[1.0, 0.0, 0.0]);
+    f[17] = size;
+    f[18] = size;
+    s.light(f);
+    let r = bake(&s.scene(), 0, n as u32, 4096, 0, false);
+    let half = size / 2.0;
+    for y in 0..n {
+        for x in 0..n {
+            let (px, pz) = ground_texel(h, n, x, y);
+            let ff = corner_form_factor(half - px, half - pz, height)
+                - corner_form_factor(-half - px, half - pz, height)
+                - corner_form_factor(half - px, -half - pz, height)
+                + corner_form_factor(-half - px, -half - pz, height);
+            let expect = radiance * ff;
+            let got = texel(&r, x, y)[0];
+            assert!(
+                (got - expect).abs() <= 0.03 * expect + 2e-3,
+                "texel ({x}, {y}): {got} vs {expect}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_occluder_casts_a_shadow() {
+    let (h, n) = (2.0, 32usize);
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(h, m);
+    // A 1 m square at y = 1, facing down, not lightmapped; a point light above it at y = 3.
+    s.quad(
+        [-0.5, 1.0, -0.5],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0],
+        [1.0, 1.0],
+        m,
+        lb_core::NOT_LIGHTMAPPED,
+    );
+    s.point_light([0.0, 3.0, 0.0], [9.0; 3], 0.0, 0.0);
+    let r = bake(&s.scene(), 0, n as u32, 1, 0, false);
+    let (mut shadowed, mut lit) = (0, 0);
+    for y in 0..n {
+        for x in 0..n {
+            let (px, pz) = ground_texel(h, n, x, y);
+            // The shadow is the square projected from the light onto y = 0: 1.5 m wide.
+            let inside = px.abs() < 0.70 && pz.abs() < 0.70;
+            let outside = px.abs() > 0.80 || pz.abs() > 0.80;
+            let got = texel(&r, x, y)[0];
+            if inside {
+                assert_eq!(got, 0.0, "texel ({x}, {y}) is in the shadow");
+                shadowed += 1;
+            } else if outside {
+                let d2 = px * px + pz * pz + 9.0;
+                let expect = 9.0 * 3.0 / d2.sqrt() / d2;
+                assert!(
+                    close(got, expect, 1e-4),
+                    "texel ({x}, {y}): {got} vs {expect}"
+                );
+                lit += 1;
+            }
+        }
+    }
+    assert!(shadowed > 50 && lit > 200);
+}
+
+#[test]
+fn a_large_light_casts_a_soft_shadow() {
+    // The same occluder under a point light with a 0.5 m radius: the shadow's border has texels between dark and lit.
+    let (h, n) = (2.0, 32usize);
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(h, m);
+    s.quad(
+        [-0.5, 1.0, -0.5],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0],
+        [1.0, 1.0],
+        m,
+        lb_core::NOT_LIGHTMAPPED,
+    );
+    s.point_light([0.0, 3.0, 0.0], [9.0; 3], 0.5, 0.0);
+    let r = bake(&s.scene(), 0, n as u32, 256, 0, false);
+    let mut penumbra = 0;
+    for y in 0..n {
+        for x in 0..n {
+            let (px, pz) = ground_texel(h, n, x, y);
+            let d2 = px * px + pz * pz + 9.0;
+            let full = 9.0 * 3.0 / d2.sqrt() / d2;
+            let got = texel(&r, x, y)[0];
+            if got > 0.1 * full && got < 0.9 * full {
+                penumbra += 1;
+            }
+        }
+    }
+    assert!(penumbra > 20, "{penumbra} penumbra texels");
+}
+
+#[test]
+fn padding_is_filled_and_bakes_are_deterministic() {
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    // The quad covers only the middle of the atlas.
+    s.quad(
+        [-1.0, 0.0, -1.0],
+        [2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0],
+        [0.0, 1.0, 0.0],
+        [0.25, 0.25],
+        [0.75, 0.75],
+        m,
+        0,
+    );
+    s.uniform_env([0.3, 0.6, 0.9]);
+    s.point_light([0.3, 1.0, 0.2], [2.0; 3], 0.1, 0.0);
+    let scene = s.scene();
+    let a = bake(&scene, 0, 32, 32, 2, true);
+    let b = bake(&scene, 0, 32, 32, 2, true);
+    assert_eq!(a.irradiance, b.irradiance, "same seed, same result");
+    assert!(a.mask.contains(&MASK_PADDING));
+    for (i, &mask) in a.mask.iter().enumerate() {
+        let v = a.irradiance[i * 3];
+        assert!(v > 0.25, "texel {i} (mask {mask}) is filled: {v}");
+    }
+}

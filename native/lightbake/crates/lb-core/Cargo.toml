@@ -1,0 +1,15 @@
+[package]
+name = "lb-core"
+description = "Myco lightmap baker (ADR 0690 §3): BVH, texel rasterisation into UV2, path tracer, probes, denoise, dilation, seams."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Bake tiles and probes in parallel with rayon (the desktop editor's native path). Off: one thread (the wasm build).
+threads = ["dep:rayon"]
+
+[dependencies]
+rayon = { workspace = true, optional = true }

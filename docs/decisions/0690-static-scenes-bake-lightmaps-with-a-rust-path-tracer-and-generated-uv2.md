@@ -66,6 +66,29 @@ runtime. The bake checks this: a baked renderer whose node moves gets a warning 
 - **Interface:** the editor hands the core flat buffers (triangles, UV2, material albedo and emission sampled per
   texel, lights, a prefiltered environment). The core returns texels. It never sees Babylon or scene files.
 - **Progress:** reported per tile; the bake can be cancelled.
+- **As built (L1, 2026-12-07):**
+  - *One format for both builds.* The editor packs the flat buffers into one scene blob and gets one atlas result
+    blob back, the same for the wasm module and the Tauri commands (`lb_core::packed`; `lb_core::scene` documents each
+    buffer, `src/plugins/lightmaps/editor/bakeCore.ts` the same in TypeScript). Tauri commands: `lightbake_load_scene`
+    (raw body), `lightbake_bake_atlas`, `lightbake_bake_probes`, `lightbake_cancel`, `lightbake_free_scene`.
+  - *Units.* Results are irradiance over π (what a white Lambertian surface reflects), the quantity the `irradiance`
+    point and `probeVolume/sh.ts` hold. Lights follow the engine's falloff (glTF range window, Babylon's spot cone).
+  - *Materials.* A per-triangle index into a material table (albedo, alpha, emission, alpha cutoff, two-sided) times an
+    optional vertex colour; per atlas, optional albedo and emission texels (the meta pass) that rays hitting that
+    atlas read at the hit's UV2. That is what "sampled per texel" became.
+  - *Environment.* An equirectangular radiance map of any size (1 × 1 is a uniform sky), sampled bilinearly as the
+    miss, rather than SH, so a sun-lit sky's gradient bounces as it is. The editor prefilters it.
+  - *Texels inside geometry.* A texel whose rays hit back faces more than half the time is dropped and filled by
+    dilation (Unity's backface tolerance); its mask says so. Border texels are inset a little from chart edges so
+    they don't start rays on a neighbouring face's plane.
+  - *Denoise and seams.* The À-trous filter also has SVGF's luminance term, scaled by each texel's variance from its
+    own samples, so shadow edges on flat surfaces survive. Seams average the bilinear footprints on both sides along
+    the shared edge (two passes), not a least-squares solve.
+  - *Directional.* The core returns each texel's luminance-weighted mean light direction (length = how directional);
+    encoding it is `render/lightmaps/`'s.
+  - *The wasm build is single-threaded.* wasm threads need an atomics build of std, `wasm-bindgen-rayon` and a
+    cross-origin-isolated editor; not built. Parallel browser bakes would need the tile results of several workers
+    merged before the finish step, which the boundary doesn't offer yet. Open.
 
 **4. Probe volumes bake with the same tracer.** When a lightmap bake runs, each `LightProbeVolume` with
 `refresh: "baked"` is filled by tracing from its probes, so dynamic objects get the same light as the static ones. This
