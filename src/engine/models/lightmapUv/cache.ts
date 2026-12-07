@@ -2,9 +2,11 @@
  * Where lightmap UV generation runs and how its results are kept (ADR 0690 §2), as LOD generation's are
  * (`lod/cache.ts`). Internal: not public API.
  *
- * The editor installs a host (`setLightmapUvHost`): a generator (the import worker, `lod/workerGenerator.ts`) and a
- * cache (`.myco/lightmap-uv/` on disk). Model loading generates only through an installed host, so a game, which installs
- * none and reads baked models, never loads xatlas. The export's bake passes its own inline host.
+ * The editor installs a host (`setLightmapUvHost`): a generator (the import worker, `lod/workerGenerator.ts`), a
+ * cache (`.myco/lightmap-uv/` on disk) and a store that writes what the import decided beside the model as
+ * `<model>.lightmapuv` (`stored.ts`, ADR 0695). Model loading reads that stored file first and generates only through an
+ * installed host, so a game, which installs none, never loads xatlas. The export's bake passes its own inline host, which
+ * generates only for a model whose stored file is missing or stale.
  *
  * The key hashes what the result depends on: positions, normals, the mesh's own `uvs2`, the triangles, whether textures
  * read `uvs2`, the setting, the reference measures and the xatlas build. The result is only a gather table and the new
@@ -23,10 +25,15 @@ export interface LightmapUvCache {
   set(key: string, value: LightmapUvResult): Promise<void>;
 }
 
-/** Where generation runs, and its cache. */
+/** Where generation runs, its cache, and (the editor's) where the result is stored beside the model. */
 export interface LightmapUvHost {
   readonly generate: LightmapUvGenerator;
   readonly cache: LightmapUvCache;
+  /**
+   * Keep `bytes` (a `.lightmapuv` file) at `path` beside its model, or remove that file for null. Called when the stored
+   * file is missing, stale or no longer wanted; the editor writes it only into a project it can save.
+   */
+  readonly store?: (path: string, bytes: Uint8Array | null) => Promise<void>;
 }
 
 let installed: LightmapUvHost | null = null;
@@ -57,9 +64,8 @@ export function lightmapUvCacheKey(source: LightmapUvSource, setting: LightmapUv
   return `${hashArrays(arrays)}:${source.positions.length / 3}:${source.indices.length}`;
 }
 
-/** `source`'s layout under `auto` from `host`'s cache, deciding and caching it on a miss. */
-export async function cachedLightmapUvs(host: LightmapUvHost, source: LightmapUvSource): Promise<LightmapUvResult> {
-  const key = lightmapUvCacheKey(source, "auto");
+/** `source`'s layout under `auto` (its key `key`, when known) from `host`'s cache, deciding and caching it on a miss. */
+export async function cachedLightmapUvs(host: LightmapUvHost, source: LightmapUvSource, key = lightmapUvCacheKey(source, "auto")): Promise<LightmapUvResult> {
   const hit = await host.cache.get(key);
   if (hit) return hit;
   const result = await host.generate(source);

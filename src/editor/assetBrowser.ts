@@ -1,7 +1,7 @@
 // Asset browser logic (ADR 0022): the project's files, path helpers and search. No UI here; `ui/Assets.tsx`
 // renders it. The scene nodes adding an asset makes come from its kind and the node insertion (nodeInsertion.ts, ADR 0246), entries' encoding in assetEntry.ts (ADR 0241).
 import { fileName, folderOf } from "./projectPath";
-import { isSidecarPath } from "../engine/scene/importSettings";
+import { isImportCompanionPath } from "../engine/scene/importSettings";
 import { assetKind, hasSlices } from "./assetKindLookup";
 import { isSliceEntry, sliceEntry, splitSliceEntry } from "./assetEntry";
 import { matchesSearch, searchWords } from "./searchText";
@@ -10,8 +10,8 @@ import { matchesSearch, searchWords } from "./searchText";
 // many callers that have always imported them from here.
 export { assetKind, canAddToScene, opensInCodePanel, type AssetKind, type CoreAssetKind } from "./assetKindLookup";
 
-/** Files the Assets panel lists: everything but import settings sidecars, which travel with their files. */
-export const listedFiles = (files: readonly string[]) => files.filter((f) => !isSidecarPath(f));
+/** Files the Assets panel lists: everything but the files the import keeps beside an asset (its sidecar, stored lightmap UVs), which travel with it. */
+export const listedFiles = (files: readonly string[]) => files.filter((f) => !isImportCompanionPath(f));
 
 /** Files whose name contains every word of `words` (`searchWords`), across all folders. */
 function searchFiles(files: readonly string[], words: readonly string[]): string[] {
