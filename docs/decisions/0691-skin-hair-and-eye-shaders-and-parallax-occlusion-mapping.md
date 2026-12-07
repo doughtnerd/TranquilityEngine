@@ -73,6 +73,35 @@ What HDRP and Unreal have and we don't:
   stands in on WebGL2 without float targets.
 - **Shader graphs:** `skin` target with outputs Scattering Color, Scattering Radius, Thickness, Translucency, Specular
   Intensity, Secondary Roughness, Lobe Mix.
+- **As built (groundwork, 2026-12-07):**
+  - **The diffuse split is a second attachment of the render pass (MRT), not a second draw.** Babylon 9.32's
+    `FrameGraphObjectRendererTask` takes an array of target textures, and its materials already know how to write
+    several: a `MaterialHelperGeometryRendering` configuration registered for a render pass id makes PBR (and standard)
+    materials compile with `PREPASS`, writing the lit colour at `PREPASS_COLOR_INDEX` and Babylon's irradiance (diffuse
+    light) at `PREPASS_IRRADIANCE_INDEX`; per draw, Babylon binds every attachment for a multi-target effect and the
+    image alone for any other (shader materials, sprites, the sky), so nothing writes undefined values. The camera's
+    opaque render pass registers that configuration for itself (`scenePasses.ts`), with the image at 0 and the diffuse
+    target (half-float RGBA, cleared each frame) at 1. It costs one extra target's bandwidth for opaque PBR surfaces in
+    scenes with visible skin, against re-drawing every skin mesh.
+  - **The skin material's hook** (`render/babylon/subsurfaceOutput.ts`): its plugin sets `MYCO_SUBSURFACE` and returns
+    `subsurfaceFragmentOutput(language, diffuse, profile)` at Babylon's `CUSTOM_FRAGMENT_MAIN_END`, which overwrites
+    the irradiance Babylon wrote (after albedo) with `vec4(diffuse before albedo, 2 + profile id)`. The **profile id
+    lives in the diffuse target's alpha**: Babylon writes 0 or 1 there for every other surface, so alpha ≥ 1.5 marks
+    skin and no geometry-pass channel is needed. The renderer sets `BabylonFrame.subsurface` (`{ samples, profiles }`)
+    each frame while a skin draw is visible and the tier runs the pass, else null.
+  - **Where the pass runs.** With the pass, the render pass is split as volumetric fog splits it (ADR 0675): opaque
+    surfaces, then `subsurface`, then volumetric fog's apply, then the transparent pass. So neither fog nor
+    transparent surfaces are blurred into skin, and transparent surfaces never reach the diffuse target. In the pass
+    plan it follows `render`, before `volumetricApply`, `lowres`, SSGI, SSR and TAA. It also asks the geometry pass for
+    albedo and turns multisampling off for the camera.
+  - **Composite:** the pass adds `(blurred − diffuse) × albedo` to the opaque image with additive blending (one, one),
+    so the image keeps its specular and needs no copy. Weights are Burley's profile at each sample's true distance
+    (offset and depth difference) over the density it was drawn with, normalised per channel; samples that aren't skin
+    are dropped. Shape distance per channel is `scatteringRadius × scatteringColor` (HDRP's parameterisation).
+  - **Tiers:** `subsurface` `"off"` (Low: the pre-integrated lookup, no pass), `"low"` 11 samples (Medium), `"medium"`
+    21 (High), `"high"` 32 (Ultra). The pipeline key changes only between off and on.
+  - **Pre-integrated lookup:** Burley's profile has a 1/r peak, which has no finite integral along Penner's ring, so the
+    table lays the profile's radial energy (its CDF over the chord distance) along the ring instead.
 
 **3. Hair: a `hair` shader and graph target.**
 - **Fields:** `color`, `texture` (with alpha), `alphaCutoff` (0.5), `flowMap` (optional strand direction; otherwise

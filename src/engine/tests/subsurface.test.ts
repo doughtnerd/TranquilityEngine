@@ -1,0 +1,392 @@
+// ADR 0691 §2: skin's subsurface scattering. The renderer-neutral profile maths (Burley's normalised diffusion, the disk
+// samples, the rotation, the profile table, the pre-integrated lookup), the subsurface pass's shader run as JavaScript
+// (the KSL the GPU compiles), and the hook a skin material writes the diffuse target through, pinned to Babylon's PBR.
+import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
+import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
+import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
+import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { describe, expect, it, vi } from "vitest";
+import { SUBSURFACE_COMMON, SUBSURFACE_PASSES, SUBSURFACE_SAMPLERS, SUBSURFACE_UNIFORMS, subsurfacePass } from "../render/babylon/subsurfaceShaders";
+import { SUBSURFACE_DEFINE, subsurfaceFragmentOutput } from "../render/babylon/subsurfaceOutput";
+import {
+  bakePreintegratedSkin,
+  burleyCdf,
+  burleyDistances,
+  burleyFilterRadius,
+  burleyProfile,
+  burleyRadius,
+  PREINTEGRATED_MAX_CURVATURE,
+  preintegratedSkin,
+  SUBSURFACE_ENERGY,
+  SUBSURFACE_ID_BASE,
+  SUBSURFACE_MAX_PROFILES,
+  SUBSURFACE_MAX_SAMPLES,
+  SUBSURFACE_SAMPLES,
+  subsurfaceDiskSamples,
+  SubsurfaceProfileTable,
+  subsurfaceRotation,
+  type SubsurfaceProfile,
+} from "../render/subsurface";
+import type { PbrLanguage } from "../render/babylon/pbrInjection";
+import { nullEngine, shaderText } from "./pbrShaderSource";
+
+type V = number[];
+
+/** ADR 0691's default skin: `#d1593a` (linear) and 3 mm. */
+const SKIN: SubsurfaceProfile = { color: [0.637, 0.1, 0.0423], radius: 3 };
+
+describe("Burley's normalised diffusion (ADR 0691 §2)", () => {
+  it("integrates to 1 over the plane: the CDF's slope is 2πr R(r), from 0 at the centre towards 1", () => {
+    for (const d of [0.5, 1, 3]) {
+      expect(burleyCdf(0, d)).toBe(0);
+      expect(burleyCdf(1000 * d, d)).toBeCloseTo(1, 9);
+      for (const r of [0.1 * d, d, 4 * d]) {
+        const h = 1e-5 * d;
+        expect((burleyCdf(r + h, d) - burleyCdf(r - h, d)) / (2 * h)).toBeCloseTo(2 * Math.PI * r * burleyProfile(r, d), 6);
+      }
+      // A midpoint sum of 2πr R(r) out to 40 d.
+      let sum = 0;
+      const steps = 200000;
+      const dr = (40 * d) / steps;
+      for (let k = 0; k < steps; k++) {
+        const r = (k + 0.5) * dr;
+        sum += 2 * Math.PI * r * burleyProfile(r, d) * dr;
+      }
+      expect(sum).toBeCloseTo(1, 4);
+    }
+  });
+
+  it("falls with distance and scales with the shape distance", () => {
+    expect(burleyProfile(1, 1)).toBeGreaterThan(burleyProfile(2, 1));
+    expect(burleyProfile(2, 2)).toBeCloseTo(burleyProfile(1, 1) / 4, 12); // R_d(r) = R_1(r/d)/d²
+    expect(burleyCdf(3, 3)).toBeCloseTo(burleyCdf(1, 1), 12);
+  });
+
+  it("inverts the CDF, in proportion to the shape distance", () => {
+    for (const u of [0.001, 0.1, 0.5, 0.9, 0.997]) {
+      expect(burleyCdf(burleyRadius(u, 1), 1)).toBeCloseTo(u, 9);
+      expect(burleyRadius(u, 2.5)).toBeCloseTo(2.5 * burleyRadius(u, 1), 9);
+    }
+    expect(burleyRadius(0, 1)).toBe(0);
+  });
+
+  it("reaches the filter radius at 99.7% of the energy", () => {
+    expect(burleyCdf(burleyFilterRadius(1), 1)).toBeCloseTo(SUBSURFACE_ENERGY, 9);
+    expect(burleyFilterRadius(3)).toBeCloseTo(3 * burleyFilterRadius(1), 9);
+    expect(burleyFilterRadius(1)).toBeGreaterThan(15); // the e^(-r/3d) tail: about 16.6 d
+    expect(burleyFilterRadius(1)).toBeLessThan(18);
+  });
+
+  it("gives each channel radius × colour (mm), red widest for skin, never zero", () => {
+    const d = [0, 0, 0];
+    const widest = burleyDistances(SKIN, d);
+    expect(d[0]).toBeCloseTo(1.911, 6);
+    expect(d[1]).toBeCloseTo(0.3, 6);
+    expect(d[2]).toBeCloseTo(0.1269, 6);
+    expect(widest).toBe(d[0]);
+    burleyDistances({ color: [0, 1, Number.NaN], radius: 2 }, d);
+    expect(d[0]).toBeGreaterThan(0);
+    expect(d[1]).toBe(2);
+    expect(d[2]).toBeGreaterThan(0);
+  });
+});
+
+describe("the subsurface pass's disk samples and rotation (ADR 0691 §2)", () => {
+  it("stratify the widest profile's energy, one equal share a sample, turning by the golden angle", () => {
+    for (const n of Object.values(SUBSURFACE_SAMPLES).filter((n) => n > 0)) {
+      const s = new Float32Array(4 * n);
+      subsurfaceDiskSamples(n, s);
+      for (let i = 0; i < n; i++) {
+        const [x, y, r] = [s[4 * i]!, s[4 * i + 1]!, s[4 * i + 2]!];
+        expect(Math.hypot(x, y)).toBeCloseTo(r, 5);
+        expect(burleyCdf(r, 1)).toBeCloseTo((i + 0.5) / n, 5);
+        if (i > 0) expect(r).toBeGreaterThan(s[4 * (i - 1) + 2]!);
+      }
+      const turn = Math.atan2(s[5]!, s[4]!) - Math.atan2(s[1]!, s[0]!);
+      expect(((turn % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)).toBeCloseTo(Math.PI * (3 - Math.sqrt(5)), 5);
+    }
+    expect(Math.max(...Object.values(SUBSURFACE_SAMPLES))).toBe(SUBSURFACE_MAX_SAMPLES);
+  });
+
+  it("weigh each channel so its samples average its whole profile's energy (1), the widest exactly 1 each", () => {
+    const weight = SUBSURFACE_COMMON.js().fn("mycoSssWeight");
+    const d = [0, 0, 0];
+    const dm = burleyDistances(SKIN, d);
+    for (const n of [21, 32]) {
+      const s = new Float32Array(4 * n);
+      subsurfaceDiskSamples(n, s);
+      const mean = [0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        const rp = s[4 * i + 2]! * dm;
+        const w = weight(rp, rp, d, dm) as V;
+        expect(w[0]).toBeCloseTo(1, 5);
+        for (let c = 0; c < 3; c++) mean[c] += w[c]! / n;
+        // The shader's weight is the profile over the density the sample was drawn with.
+        expect(w[1]).toBeCloseTo(burleyProfile(rp, d[1]!) / burleyProfile(rp, dm), 3);
+      }
+      expect(mean[0]).toBeCloseTo(1, 5);
+      expect(mean[1]).toBeGreaterThan(0.85);
+      expect(mean[1]).toBeLessThan(1.15);
+      expect(mean[2]).toBeGreaterThan(0.75);
+      expect(mean[2]).toBeLessThan(1.25);
+    }
+  });
+
+  it("weigh a sample across a depth difference by the profile at its true distance", () => {
+    const weight = SUBSURFACE_COMMON.js().fn("mycoSssWeight");
+    const d = [2, 1, 0.5];
+    const flat = weight(1, 1, d, 2) as V;
+    const step = weight(Math.hypot(1, 3), 1, d, 2) as V;
+    const far = weight(Math.hypot(1, 100), 1, d, 2) as V;
+    for (let c = 0; c < 3; c++) {
+      expect(step[c]).toBeLessThan(flat[c]!);
+      expect(far[c]).toBeLessThan(1e-9);
+    }
+  });
+
+  it("turn the disk to a new angle in [0, 2π) each frame, the same for the same frame", () => {
+    const seen = new Set<number>();
+    for (let f = 0; f < 64; f++) {
+      const a = subsurfaceRotation(f);
+      expect(a).toBeGreaterThanOrEqual(0);
+      expect(a).toBeLessThan(2 * Math.PI);
+      seen.add(Math.round(a * 1e6));
+    }
+    expect(seen.size).toBe(64);
+    expect(subsurfaceRotation(7)).toBe(subsurfaceRotation(7));
+    expect(subsurfaceRotation(-1)).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("the frame's profile table (ADR 0691 §2)", () => {
+  const profile = (r: number): SubsurfaceProfile => ({ color: [1, 0.5, 0.25], radius: r });
+
+  it("shares an id between equal profiles and lays each out as its shape distances and the widest (mm)", () => {
+    const table = new SubsurfaceProfileTable(() => {});
+    expect(table.add(SKIN)).toBe(0);
+    expect(table.add(profile(1))).toBe(1);
+    expect(table.add({ color: [...SKIN.color], radius: 3 })).toBe(0);
+    expect(table.count).toBe(2);
+    expect(Array.from(table.data.slice(4, 8))).toEqual([1, 0.5, 0.25, 1]);
+    expect(table.data[3]).toBeCloseTo(1.911, 5);
+    expect(Array.from(table.data.slice(8))).toEqual(new Array(24).fill(0));
+  });
+
+  it("holds 8, then gives the nearest one's id with a warning, once", () => {
+    const warn = vi.fn();
+    const table = new SubsurfaceProfileTable(warn);
+    for (let k = 0; k < SUBSURFACE_MAX_PROFILES; k++) expect(table.add(profile(k + 1))).toBe(k);
+    expect(table.add(profile(3.1))).toBe(2);
+    expect(table.add(profile(7.8))).toBe(7);
+    expect(table.count).toBe(SUBSURFACE_MAX_PROFILES);
+    expect(warn).toHaveBeenCalledTimes(2); // the warner keeps it to once per key
+    expect(warn.mock.calls[0]![0]).toBe(warn.mock.calls[1]![0]);
+  });
+
+  it("counts changes, and starts again when cleared", () => {
+    const table = new SubsurfaceProfileTable(() => {});
+    const v0 = table.version;
+    table.add(SKIN);
+    const v1 = table.version;
+    table.add(SKIN);
+    expect(v1).toBe(v0 + 1);
+    expect(table.version).toBe(v1);
+    table.clear();
+    expect(table.version).toBe(v1 + 1);
+    expect(table.count).toBe(0);
+    expect(table.add(profile(2))).toBe(0);
+  });
+});
+
+describe("pre-integrated skin (ADR 0691 §2, the tier without the pass)", () => {
+  const d = [0, 0, 0];
+  burleyDistances(SKIN, d);
+
+  it("is plain N·L on a flat surface", () => {
+    for (const ndl of [-0.5, 0, 0.3, 1]) expect(preintegratedSkin(ndl, 0, d[0]!)).toBeCloseTo(Math.max(ndl, 0), 12);
+  });
+
+  it("rises with N·L at every curvature, and stays within 0 and 1", () => {
+    for (const k of [0.05, 0.2, PREINTEGRATED_MAX_CURVATURE]) {
+      for (const c of d) {
+        let prev = -1;
+        for (let x = -1; x <= 1.0001; x += 0.05) {
+          const v = preintegratedSkin(x, k, c);
+          expect(v).toBeGreaterThanOrEqual(prev - 1e-12);
+          expect(v).toBeGreaterThanOrEqual(0);
+          expect(v).toBeLessThanOrEqual(1);
+          prev = v;
+        }
+      }
+    }
+  });
+
+  it("wraps light past the terminator, further on tighter curves and for wider channels (red over blue)", () => {
+    const past = -0.2;
+    expect(preintegratedSkin(past, 0.05, d[0]!)).toBeGreaterThan(0);
+    expect(preintegratedSkin(past, 0.4, d[0]!)).toBeGreaterThan(preintegratedSkin(past, 0.05, d[0]!));
+    expect(preintegratedSkin(past, 0.4, d[0]!)).toBeGreaterThan(preintegratedSkin(past, 0.4, d[1]!));
+    expect(preintegratedSkin(past, 0.4, d[1]!)).toBeGreaterThan(preintegratedSkin(past, 0.4, d[2]!));
+  });
+
+  it("bakes N·L across and curvature down, alpha 1", () => {
+    const w = 16;
+    const h = 8;
+    const out = new Float32Array(w * h * 4);
+    bakePreintegratedSkin(SKIN, w, h, out);
+    const at = (x: number, y: number) => Array.from(out.slice(4 * (y * w + x), 4 * (y * w + x) + 4));
+    expect(at(w - 1, 0)[3]).toBe(1);
+    expect(at(w - 1, 0)[0]).toBeCloseTo(preintegratedSkin((w - 0.5) / w * 2 - 1, (0.5 / h) * PREINTEGRATED_MAX_CURVATURE, d[0]!), 6);
+    expect(at(0, h - 1)[0]).toBeGreaterThan(at(0, 0)[0]!); // the darkest column wraps more on the tightest row
+  });
+});
+
+describe("the subsurface pass's shader (ADR 0691 §2)", () => {
+  const n = 32;
+  const disk = new Float32Array(4 * n);
+  subsurfaceDiskSamples(n, disk);
+  const samples = Array.from({ length: SUBSURFACE_MAX_SAMPLES }, (_, i) => Array.from(disk.slice(4 * i, 4 * i + 4)));
+  const table = new SubsurfaceProfileTable(() => {});
+  const id = table.add(SKIN);
+  const profiles = Array.from({ length: SUBSURFACE_MAX_PROFILES }, (_, k) => Array.from(table.data.slice(4 * k, 4 * k + 4)));
+  /** The pass at `uv` over a scene 1 m away, a 90° view (P00 = P11 = 1), 1024 texels square. */
+  const run = (diffuse: (uv: V) => V, depth: (uv: V) => V = () => [1, 0, 0, 1], uv: V = [0.5, 0.5]) =>
+    subsurfacePass(n)
+      .source.js({
+        uniforms: { sssProj: [1, 1, 0, 0.001], sssFrame: [1, 0, 1024, 1024], sssSamples: samples, sssProfiles: profiles },
+        textures: { sssDiffuse: diffuse, sssDepth: depth, sssAlbedo: () => [0.5, 0.5, 0.5, 1] },
+      })
+      .fn("mycoSubsurface")(uv) as V;
+  const skin = SUBSURFACE_ID_BASE + id;
+
+  it("reads the profile id from the diffuse target's alpha: Babylon's 0 and 1 aren't skin", () => {
+    const decode = SUBSURFACE_COMMON.js().fn("mycoSssProfileId");
+    expect([decode(0), decode(1), decode(SUBSURFACE_ID_BASE), decode(SUBSURFACE_ID_BASE + 0.4), decode(SUBSURFACE_ID_BASE + 7), decode(99)]).toEqual([-1, -1, 0, 0, 7, 7]);
+  });
+
+  it("adds nothing off skin, nor where skin's diffuse light is even", () => {
+    expect(run(() => [1, 1, 1, 1])).toEqual([0, 0, 0, 0]);
+    const even = run(() => [0.4, 0.3, 0.2, skin]);
+    for (let c = 0; c < 4; c++) expect(Math.abs(even[c]!)).toBeLessThan(1e-9);
+  });
+
+  it("carries light across an edge in the diffuse light, red furthest, times albedo", () => {
+    const edge = (uv: V): V => (uv[0]! < 0.5 ? [1, 1, 1, skin] : [0, 0, 0, skin]);
+    const dark = run(edge, undefined, [0.5005, 0.5]); // 1 mm into the dark side (0.0005 UV per mm at 1 m)
+    const lit = run(edge, undefined, [0.4995, 0.5]);
+    expect(dark[0]).toBeGreaterThan(0);
+    expect(dark[0]).toBeGreaterThan(dark[2]!);
+    expect(lit[0]).toBeLessThan(0);
+    expect(dark[0]).toBeLessThanOrEqual(0.5); // at most the albedo's worth
+    expect(dark[3]).toBe(0);
+  });
+
+  it("carries nothing across a depth jump, nor from surfaces that aren't skin", () => {
+    const edge = (uv: V): V => (uv[0]! < 0.5 ? [1, 1, 1, skin] : [0, 0, 0, skin]);
+    const behind = (uv: V): V => [uv[0]! < 0.5 ? 1.5 : 1, 0, 0, 1]; // the bright side half a metre further away
+    const dark = run(edge, behind, [0.5005, 0.5]);
+    for (let c = 0; c < 3; c++) expect(Math.abs(dark[c]!)).toBeLessThan(1e-6);
+    const notSkin = run((uv) => (uv[0]! < 0.5 ? [1, 1, 1, 1] : [0, 0, 0, skin]), undefined, [0.5005, 0.5]);
+    for (let c = 0; c < 3; c++) expect(Math.abs(notSkin[c]!)).toBeLessThan(1e-9);
+  });
+
+  it("registers a variant per sample count in WGSL and GLSL, declaring its uniforms and textures", () => {
+    expect([...SUBSURFACE_PASSES.keys()].sort((a, b) => a - b)).toEqual([11, 21, 32]);
+    expect(subsurfacePass(21).samples).toBe(21);
+    expect(subsurfacePass(12).samples).toBe(21);
+    expect(subsurfacePass(64).samples).toBe(32);
+    for (const pass of SUBSURFACE_PASSES.values()) {
+      const wgsl = ShaderStore.ShadersStoreWGSL[`${pass.name}PixelShader`]!;
+      const glsl = ShaderStore.ShadersStore[`${pass.name}PixelShader`]!;
+      expect(wgsl).toContain(`fragmentOutputs.color = ${pass.entry}(input.vUV);`);
+      expect(glsl).toContain(`gl_FragColor = ${pass.entry}(vUV);`);
+      expect(wgsl).toContain(`i < ${pass.samples}`);
+      for (const u of ["sssProj", "sssFrame"]) {
+        expect(wgsl).toContain(`uniform ${u}: vec4f;`);
+        expect(glsl).toContain(`uniform vec4 ${u};`);
+      }
+      expect(wgsl).toContain(`uniform sssSamples: array<vec4f, ${SUBSURFACE_MAX_SAMPLES}>;`);
+      expect(glsl).toContain(`uniform vec4 sssSamples[${SUBSURFACE_MAX_SAMPLES}];`);
+      expect(wgsl).toContain(`uniform sssProfiles: array<vec4f, ${SUBSURFACE_MAX_PROFILES}>;`);
+      expect(glsl).toContain(`uniform vec4 sssProfiles[${SUBSURFACE_MAX_PROFILES}];`);
+      for (const s of SUBSURFACE_SAMPLERS) {
+        expect(wgsl).toContain(`var ${s}: texture_2d<f32>;`);
+        expect(glsl).toContain(`uniform sampler2D ${s};`);
+      }
+      expect(wgsl).not.toMatch(/\b(VAR|FN|UNI|KTEX|KV[234]|KF)\b/);
+      expect(glsl).not.toMatch(/\b(VAR|FN|UNI|KTEX|KV[234]|KF)\b/);
+    }
+    expect(SUBSURFACE_UNIFORMS).toEqual(["sssProj", "sssFrame", "sssSamples", "sssProfiles"]);
+  });
+});
+
+/** A stand-in skin plugin: sets the define and writes the diffuse target through the hook, as `skinMaterial.ts` will. */
+class SkinOutputPlugin extends MaterialPluginBase {
+  constructor(material: PBRMaterial) {
+    const defines = new MaterialDefines();
+    (defines as unknown as Record<string, boolean>)[SUBSURFACE_DEFINE] = false;
+    super(material, "SkinOutputTest", 200, defines);
+    this._enable(true);
+  }
+  override prepareDefines(defines: MaterialDefines): void {
+    (defines as unknown as Record<string, boolean>)[SUBSURFACE_DEFINE] = true;
+  }
+  override getCustomCode(shaderType: string, language?: ShaderLanguage): { [point: string]: string } | null {
+    if (shaderType !== "fragment") return null;
+    const wgsl = language === ShaderLanguage.WGSL;
+    return { CUSTOM_FRAGMENT_MAIN_END: subsurfaceFragmentOutput(wgsl ? "wgsl" : "glsl", wgsl ? "vec3f(0.25)" : "vec3(0.25)", "3.0") };
+  }
+  override getClassName(): string {
+    return "SkinOutputPlugin";
+  }
+  override isCompatible(): boolean {
+    return true;
+  }
+}
+
+describe("the hook a skin material writes the diffuse target through (ADR 0691 §2)", () => {
+  /** A PBR material's shader under a render pass configured as the opaque pass with a diffuse target configures it. */
+  async function underDiffusePass(language: PbrLanguage) {
+    const engine = nullEngine(language);
+    const scene = new Scene(engine);
+    const id = engine.createRenderPassId("diffuse test");
+    const configuration = MaterialHelperGeometryRendering.CreateConfiguration(id);
+    configuration.defines["PREPASS_COLOR_INDEX"] = 0;
+    configuration.defines["PREPASS_IRRADIANCE_INDEX"] = 1;
+    MaterialHelperGeometryRendering._PrepareConfiguration(id, [0, 1], [0]);
+    const material = new PBRMaterial("skin", scene);
+    new SkinOutputPlugin(material);
+    const previous = engine.currentRenderPassId;
+    engine.currentRenderPassId = id;
+    try {
+      return await shaderText(material);
+    } finally {
+      engine.currentRenderPassId = previous;
+      MaterialHelperGeometryRendering.DeleteConfiguration(id);
+      scene.dispose();
+      engine.dispose();
+    }
+  }
+
+  it("compiles PBR with its lit colour to the image and the skin's diffuse after Babylon's irradiance (GLSL)", async () => {
+    const text = await underDiffusePass("glsl");
+    for (const define of ["#define PREPASS", "#define PREPASS_COLOR_INDEX 0", "#define PREPASS_IRRADIANCE_INDEX 1", "#define SCENE_MRT_COUNT 2", `#define ${SUBSURFACE_DEFINE}`]) expect(text.defines).toContain(define);
+    const babylon = text.fragment.indexOf("WRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_IRRADIANCE_INDEX");
+    const skin = text.fragment.indexOf("WRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_IRRADIANCE_INDEX, vec4((vec3(0.25)), 2.0 + (3.0)));");
+    expect(babylon).toBeGreaterThan(0);
+    expect(skin).toBeGreaterThan(babylon);
+  });
+
+  it("writes the same output last in WGSL, by the index Babylon gives it", async () => {
+    const text = await underDiffusePass("wgsl");
+    expect(text.defines).toContain("#define PREPASS_IRRADIANCE_INDEX 1");
+    const babylon = text.fragment.lastIndexOf("fragmentOutputs.fragData{X}");
+    const copy = Math.max(babylon, text.fragment.lastIndexOf("fragmentOutputs.fragData1=fragData[1]"));
+    const skin = text.fragment.indexOf("#if PREPASS_IRRADIANCE_INDEX==1\nfragmentOutputs.fragData1 = vec4f((vec3f(0.25)), 2.0 + (3.0));");
+    expect(copy).toBeGreaterThan(0);
+    expect(skin).toBeGreaterThan(copy);
+  });
+});

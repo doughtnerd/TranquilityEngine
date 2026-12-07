@@ -2,6 +2,13 @@
  * A camera's render pass (part of the frame graph, ADR 0693): its objects drawn into its colour target in linear HDR,
  * with clustered lights re-clustered for it (ADR 0079), and, with volumetric fog (ADR 0675), split into an opaque pass
  * and a second pass for transparent surfaces and particles drawn over the fogged image.
+ *
+ * ADR 0691 §2: with skin's subsurface pass the opaque pass also writes a second colour target, the diffuse target. It
+ * registers a Babylon geometry-rendering configuration for its own render pass id (as Babylon's geometry renderer task
+ * does for its passes): PBR materials then compile with `PREPASS`, writing their lit colour to the image (attachment 0,
+ * `PREPASS_COLOR_INDEX`) and their irradiance to the diffuse target (attachment 1, `PREPASS_IRRADIANCE_INDEX`), where a
+ * skin material overwrites it (`subsurfaceOutput.ts`); every other effect draws into the image alone. So the transparent
+ * surfaces, drawn afterwards in their own pass, never reach the diffuse target.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
@@ -12,6 +19,7 @@ import type { FrameGraphRenderPass } from "@babylonjs/core/FrameGraph/Passes/ren
 import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
+import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { reclusterForNextCamera } from "./lighting";
 
@@ -19,11 +27,43 @@ import { reclusterForNextCamera } from "./lighting";
 class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
   /** Textures the pass's materials sample (the scene depth, the depth behind written-back meshes): kept until it has run. */
   readonly reads: FrameGraphTextureHandle[] = [];
+  /** ADR 0691 §2: the diffuse target, the second colour attachment PBR materials write their irradiance to; or null. */
+  diffuse: FrameGraphTextureHandle | null = null;
+  /** With a diffuse target: the attachment layout binding the image alone (what every effect but PBR draws into). */
+  private colorOnly: number[] | null = null;
 
   override record(skipCreationOfDisabledPasses?: boolean, additionalExecute?: (context: FrameGraphRenderContext) => void): FrameGraphRenderPass {
+    if (this.diffuse !== null) this.registerDiffuseTarget();
     const pass = super.record(skipCreationOfDisabledPasses, additionalExecute);
     if (this.reads.length) pass.addDependencies(this.reads);
     return pass;
+  }
+
+  /**
+   * ADR 0691 §2: draw into the image and the diffuse target, with a geometry-rendering configuration for this pass that
+   * puts PBR's lit colour in the first and its irradiance in the second, and binds the image alone for other effects.
+   */
+  private registerDiffuseTarget(): void {
+    const color = Array.isArray(this.targetTexture) ? this.targetTexture[0]! : this.targetTexture;
+    this.targetTexture = [color, this.diffuse!];
+    const id = this.objectRenderer.renderPassId;
+    const configuration = MaterialHelperGeometryRendering.CreateConfiguration(id);
+    configuration.defines["PREPASS_COLOR_INDEX"] = 0;
+    configuration.defines["PREPASS_IRRADIANCE_INDEX"] = 1;
+    this.colorOnly = this._engine.buildTextureLayout([true, false]);
+    MaterialHelperGeometryRendering._PrepareConfiguration(id, this._engine.buildTextureLayout([true, true]), this.colorOnly);
+    MaterialHelperGeometryRendering.MarkAsDirty(id, this.objectList.meshes ?? this._scene.meshes);
+  }
+
+  /** With a diffuse target, start with the image alone bound: effects that draw outside a material bind nothing more. */
+  protected override _prepareRendering(context: FrameGraphRenderContext, depthEnabled: boolean): number[] | null {
+    const attachments = super._prepareRendering(context, depthEnabled);
+    return this.colorOnly ?? attachments;
+  }
+
+  override dispose(): void {
+    if (this.colorOnly) MaterialHelperGeometryRendering.DeleteConfiguration(this.objectRenderer.renderPassId);
+    super.dispose();
   }
 }
 
@@ -53,6 +93,11 @@ export interface ScenePassOptions {
    * draw the transparent surfaces and particles over it in a second pass; null: one pass draws everything.
    */
   splitTransparent: ((opaque: FrameGraphTextureHandle) => void) | null;
+  /**
+   * ADR 0691 §2: the diffuse target the opaque pass also writes (PBR's irradiance; skin's diffuse light and profile id),
+   * cleared beforehand; null: none. Needs `splitTransparent`, so the transparent surfaces draw into the image alone.
+   */
+  diffuse: FrameGraphTextureHandle | null;
 }
 
 /** Adds camera `o.index`'s render pass (and, split, its transparent pass) to `graph`. */
@@ -64,6 +109,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   // The scene depth is sampled while the camera draws (soft particles, decals; ADR 0109), and the depth behind
   // written-back meshes by those meshes (ADR 0663).
   render.reads.push(...o.reads);
+  render.diffuse = o.diffuse;
   render.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(scene), undefined, true);
   render.objectRenderer.onBeforeRenderObservable.add(() => {
     o.beforeDraw();
