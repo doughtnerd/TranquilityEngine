@@ -239,7 +239,34 @@ loads its lightmaps, and the editor shows "Lighting is out of date".
   - *§7.* After a bake: `_reloadLightmaps()`, then `capture()` on each non-`baked` reflection probe. That runs at once, so
     a capture can come before the new atlases have loaded; the order when a game loads a scene isn't changed.
   - *Out of date.* The panel recomputes `sceneInputs(…).inputHash` on every project change (mesh version = file size).
-  - *Not built:* the texel-density and atlas debug view.
+- **As built (debug views, 2026-12-07):**
+  - *Where.* Three entries in the scene view's View menu, Draw mode (beside 0674's overdraw view, per scene tab):
+    **Lightmap texel density**, **Lightmap charts** and **Baked lighting**. They live in the core editor's View menu,
+    not in the `myco.lightmaps` plugin, since the menu has no plugin extension point and drawing a bake is the
+    renderer core's (§8 above). `DebugView` gained `lightmapDensity | lightmapCharts | lightmapBaked`;
+    `setDebugView(view, { texelsPerUnit })` takes the open scene's Lightmapping target (the editor passes it on every
+    edit) and the render policy carries `lightmapDebug: { mode, texelsPerUnit } | null`.
+  - *Rules.* Renderer-neutral and unit-tested in `render/lightmaps/debugView.ts`: `lightmapDebugLook` says per mesh
+    what to draw. Texel density colours by texels per world unit ÷ target on a ramp over log₂ (blue ≤ ¼, cyan ½, green
+    1, orange 2, red ≥ 4, rounded to eighths of an octave), with a checker of lightmap texels on UV2. Before a bake the
+    density is what packing gives (`texelsPerUnit × lightmapScale`, checker at packing's `k` texels per UV2 unit);
+    once baked it is measured from the atlas rectangle, `√(uvArea · sx·W · sy·H / surfaceArea)`, so a chart packing
+    shrank shows, and the checker sits on the atlas's texel grid. Charts: a hue per atlas (golden-angle steps), a shade
+    per chart, the same atlas checker. Baked lighting: the lightmap alone. Flat colours for renderers without
+    `contributeGI` (grey), meshes without UV2 (magenta) and, in the charts and baked views, unbaked ones (near black).
+  - *Babylon.* Like 0542's LOD tints, a material swap in the mesh feature, not a material plugin: while
+    `lightmapDebug` is set, each renderer mesh's draw key takes the material `render/babylon/lightmapDebug.ts` makes
+    for its look (a lit standard material in the colour, a quarter emissive, its diffuse times a 2 × 2 checker on UV2
+    with nearest filtering; for baked lighting one white PBR material with `metallicF0Factor` 0 and `disableLighting`,
+    kept in its lightmapped batch so the lightmap plugin fills its irradiance). Off, it costs one host call per sync;
+    turning a view on or off moves every renderer to other batches once. World areas are worked out per mesh only in
+    the density view, and again only when the renderer moves.
+  - *Legend.* `LightmapLegend` in the scene view's corner (the overdraw legend's box): the density ramp against the
+    target, the first atlases' hues, and the flat colours. Its colours are data, as the overdraw legend's.
+  - *Limits.* Unlike the overdraw view it isn't per camera: the camera preview inset (and a reflection probe captured
+    while it's on) draws it too, and post effects (tone mapping, grading) still apply to its colours. The checker is
+    unfiltered, so it aliases far away. Charts with a per-renderer checker each get their own material, so the view
+    draws less batched than the scene does. Density on a mesh is one value (its whole chart), not per triangle.
 
 ## Alternatives considered
 
