@@ -63,7 +63,7 @@ export function ModelImportSettings(props: ImportSettingsViewProps) {
         <label class="import-row" title="The second UV set baked lighting is stored in (ADR 0690)">
           <span>Lightmap UVs</span>
           <select aria-label="Lightmap UVs" value={draft.lightmapUVs} onChange={(e) => set({ lightmapUVs: (e.currentTarget as HTMLSelectElement).value as ImportSettings["lightmapUVs"] })}>
-            <option value="auto" title="The model's own second UV set when it has no overlaps and enough padding, else a generated one">Automatic</option>
+            <option value="auto" title="The model's own second UV set when it has no overlaps and enough padding, else a generated one, saved beside the model (.lightmapuv) so games and builds read it">Automatic</option>
             <option value="keep" title="The model's own second UV set, as it is">The model's own</option>
             <option value="off" title="None: this model isn't lightmapped">Off</option>
           </select>

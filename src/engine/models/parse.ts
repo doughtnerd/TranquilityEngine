@@ -3,14 +3,16 @@
 // animation finished (`animation.ts`). three.js loads with the first file parsed (ADR 0082).
 import type { LoadingManager, Object3D } from "three";
 import { Assets, fetchAssetBytes, normalizeAssetPath } from "../scene/Assets";
-import { splitSpriteRef, type ImportSettings } from "../scene/importSettings";
+import { LIGHTMAP_UV_SUFFIX, splitSpriteRef, type ImportSettings } from "../scene/importSettings";
 import type { ModelData } from "../scene/models";
 import { fileName, folderOf, resolveRelative } from "../core/projectPath";
 import { finishAnimation } from "./animation";
 import { cachedLods, lodHost, memoryLodCache, type LodHost } from "./lod/cache";
 import { lodSourceOf, meshWithLods } from "./lod/meshLods";
-import { cachedLightmapUvs, lightmapUvHost, memoryLightmapUvCache, type LightmapUvHost } from "./lightmapUv/cache";
+import { cachedLightmapUvs, lightmapUvCacheKey, lightmapUvHost, memoryLightmapUvCache, type LightmapUvHost } from "./lightmapUv/cache";
+import type { LightmapUvResult } from "./lightmapUv/layout";
 import { lightmapUvSourceOf, meshWithLightmapUvs } from "./lightmapUv/meshUvs";
+import { decodeStoredLightmapUvs, encodeStoredLightmapUvs, type StoredLightmapUv } from "./lightmapUv/stored";
 import { bakeMeshes } from "./bake";
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
 import { setImageSource } from "./imageSources";
@@ -219,27 +221,59 @@ async function generated(path: string, data: ModelData, settings: ImportSettings
 }
 
 /**
- * `data` with each mesh's lightmap UVs (ADR 0690 §2) under `auto`: its own `uvs2` kept when it can hold a lightmap,
- * else a generated layout, through `host` (cached). Skinned and morphed meshes are skipped. `keep` and `off` leave the
- * meshes as they are, and so does a missing host (a game: its baked model already has them). A mesh whose generation
- * fails keeps its own data, with a warning.
+ * `data` with each mesh's lightmap UVs (ADR 0690 §2, ADR 0695) under `auto`: its own `uvs2` kept when it can hold a
+ * lightmap, else a generated layout. What the import decided is read from `<model>.lightmapuv` beside the model (an
+ * entry per mesh, by its cache key); only a mesh without a current entry goes to `host` (the editor's import worker, or
+ * the export's inline xatlas), and the host's `store` (the editor's) then writes the file again. Without a host (a game)
+ * a mesh without a current entry keeps its own `uvs2`, so it can't be lightmapped, and a stale file says so once; a
+ * missing file says nothing (a model never imported in a saved project). Skinned and morphed meshes are skipped. `keep`
+ * and `off` leave the meshes as they are and have the host remove a stored file. A mesh whose generation fails keeps its
+ * own data, with a warning.
  */
 async function withLightmapUvs(path: string, data: ModelData, settings: ImportSettings, host: LightmapUvHost | null): Promise<ModelData> {
-  if (settings.lightmapUVs !== "auto" || !host) return data;
+  const storedPath = path + LIGHTMAP_UV_SUFFIX;
+  const hasStored = Assets.has(storedPath);
+  if (settings.lightmapUVs !== "auto") {
+    if (hasStored) await host?.store?.(storedPath, null);
+    return data;
+  }
+  let stored: Map<string, LightmapUvResult> | null = null;
+  if (hasStored) {
+    stored = await fetchBytes(Assets.url(storedPath)).then((b) => decodeStoredLightmapUvs(new Uint8Array(b)), () => null);
+    if (!stored) warnOnce(`${storedPath} can't be read as stored lightmap UVs; ${host ? "they're generated again" : "the model's meshes keep their own second UV set"}.`);
+  }
+  if (!host && !stored) return data;
+  const entries: (StoredLightmapUv | null)[] = new Array(data.meshes.length).fill(null);
+  const stale: string[] = [];
+  let generated = false;
   const meshes = await Promise.all(
-    data.meshes.map(async (mesh) => {
+    data.meshes.map(async (mesh, i) => {
       // Skinned and morphed meshes deform, so they never bake (their renderer has no `contributeGI`).
       if (mesh.data.indices.length < 3 || mesh.skin || mesh.morphTargets?.length) return mesh;
-      try {
-        const result = await cachedLightmapUvs(host, lightmapUvSourceOf(mesh));
-        if (result.kind === "inUse") warnOnce(`${path}: ${mesh.name}'s second UV set overlaps or lacks padding, but its textures read it, so it isn't replaced; it can't be lightmapped.`);
-        return result.kind === "generated" ? meshWithLightmapUvs(mesh, result) : mesh;
-      } catch (err) {
-        warnOnce(`${path}: couldn't generate lightmap UVs for ${mesh.name} (${(err as Error)?.message ?? err}); it keeps its own.`);
-        return mesh;
+      const source = lightmapUvSourceOf(mesh);
+      const key = lightmapUvCacheKey(source, "auto");
+      let result = stored?.get(key);
+      if (!result) {
+        if (!host) {
+          stale.push(mesh.name);
+          return mesh;
+        }
+        try {
+          result = await cachedLightmapUvs(host, source, key);
+          generated = true;
+        } catch (err) {
+          warnOnce(`${path}: couldn't generate lightmap UVs for ${mesh.name} (${(err as Error)?.message ?? err}); it keeps its own.`);
+          return mesh;
+        }
       }
+      entries[i] = { key, result };
+      if (result.kind === "inUse") warnOnce(`${path}: ${mesh.name}'s second UV set overlaps or lacks padding, but its textures read it, so it isn't replaced; it can't be lightmapped.`);
+      return result.kind === "generated" ? meshWithLightmapUvs(mesh, result) : mesh;
     }),
   );
+  if (stale.length) warnOnce(`${storedPath} is out of date for ${stale.join(", ")} (the model or its import settings changed since the editor stored its lightmap UVs): ${stale.length === 1 ? "that mesh keeps its" : "those meshes keep their"} own second UV set and can't be lightmapped. Open the project in the editor to store them again.`);
+  const kept = entries.filter((e): e is StoredLightmapUv => e !== null);
+  if (host?.store && (generated || !stored || stored.size !== kept.length)) await host.store(storedPath, kept.length ? await encodeStoredLightmapUvs(kept) : null);
   return { ...data, meshes };
 }
 
@@ -269,16 +303,22 @@ async function withLods(path: string, data: ModelData, settings: ImportSettings,
   return { ...data, meshes };
 }
 
-/** The bake's own lightmap UV host when the editor installed none (the export CLI): generation inline, cached for the session. */
-let inlineLightmapHost: LightmapUvHost | null = null;
-async function bakeLightmapUvHost(): Promise<LightmapUvHost> {
+/**
+ * The bake's own lightmap UV host when the editor installed none (the export CLI), cached for the session. A model's
+ * stored `.lightmapuv` is read first (`withLightmapUvs`), so this generates, loading xatlas, only for a mesh whose
+ * stored entry is missing or stale, and says so once per model (ADR 0695).
+ */
+const inlineLightmapCache = memoryLightmapUvCache();
+function bakeLightmapUvHost(path: string): LightmapUvHost {
   const installed = lightmapUvHost();
   if (installed) return installed;
-  if (!inlineLightmapHost) {
-    const { lightmapUvsFor } = await import("./lightmapUv/generate");
-    inlineLightmapHost = { generate: (source) => lightmapUvsFor(source), cache: memoryLightmapUvCache() };
-  }
-  return inlineLightmapHost;
+  return {
+    cache: inlineLightmapCache,
+    generate: async (source) => {
+      warnOnce(`${path}: its lightmap UVs aren't stored beside it (or are out of date), so the build generates them. Open the project in the editor to store them.`);
+      return (await import("./lightmapUv/generate")).lightmapUvsFor(source);
+    },
+  };
 }
 
 /** The bake's own LOD host when the editor installed none (the export CLI): generation inline, cached for the session. */
@@ -296,13 +336,14 @@ async function bakeLodHost(): Promise<LodHost> {
 /**
  * @internal A model file baked for a game build (ADR 0090): loaded from the file itself (never an
  * earlier baked copy) with its import settings, then encoded. `dropped` lists textures that
- * couldn't be kept (neither a project file nor stored in the model). Its lightmap UVs (ADR 0690 §2)
- * and LOD levels (ADR 0542) are generated here when its sidecar asks for them, so the game only reads them.
+ * couldn't be kept (neither a project file nor stored in the model). Its lightmap UVs (ADR 0690 §2: read from the
+ * model's stored `.lightmapuv`, ADR 0695, generated only where that is missing or stale) and LOD levels (ADR 0542)
+ * are generated here when its sidecar asks for them, so the game only reads them.
  */
 export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[] }> {
   const path = splitSpriteRef(normalizeAssetPath(ref)).path;
   const settings = Assets.importSettings(path);
-  const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null, settings.lightmapUVs === "auto" ? await bakeLightmapUvHost() : null);
+  const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null, settings.lightmapUVs === "auto" ? bakeLightmapUvHost(path) : null);
   try {
     return encodeBakedModel(data, settings);
   } finally {

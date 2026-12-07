@@ -11,7 +11,7 @@ import { pickMainScene } from "../engine/scene/scenePath";
 import { Assets, type AssetSource, type ProjectSettingsInput } from "../engine";
 import { acquireProjectContext, type ProjectContext } from "../engine/boot/projectContext";
 import type { FileSystem } from "../engine/platform/FileSystem";
-import { isSidecarPath, sidecarPath } from "../engine/scene/importSettings";
+import { importCompanionPaths, isImportCompanionPath } from "../engine/scene/importSettings";
 import { isProjectFile, isProjectFileText, isTsxPath, loadProjectFiles, projectFileKind, skipsFolder, textFileValue } from "../engine/scene/projectFiles";
 import { isScriptPath, isTextAsset, joinPath } from "./projectPaths";
 import { isUISourcePath } from "../projectCode/uiModules";
@@ -60,7 +60,7 @@ export interface EditorProject {
    * URL for it changes, so loaders see the new file.
    */
   writeBinary(path: string, bytes: Uint8Array): Promise<void>;
-  /** Delete a file (an asset or a script) from disk and from the project, with its import settings sidecar (ADR 0040). */
+  /** Delete a file (an asset or a script) from disk and from the project, with its import settings sidecar (ADR 0040) and stored lightmap UVs (ADR 0695). */
   deleteFile(path: string): Promise<void>;
   /** Every folder (project-relative, sorted), empty ones included. */
   readonly folders: readonly string[];
@@ -68,9 +68,9 @@ export interface EditorProject {
   sizeOf(path: string): number | undefined;
   /** Create a folder on disk (and its parents). */
   createFolder(path: string): Promise<void>;
-  /** Rename or move a file or folder (with everything in it) on disk and in the project. A file takes its sidecar along. */
+  /** Rename or move a file or folder (with everything in it) on disk and in the project. A file takes its sidecar and stored lightmap UVs along. */
   move(from: string, to: string): Promise<void>;
-  /** Copy a file to `to` (which mustn't exist), with a copy of its sidecar. */
+  /** Copy a file to `to` (which mustn't exist), with copies of its sidecar and stored lightmap UVs. */
   copyFile(from: string, to: string): Promise<void>;
   /** Delete a folder and everything in it from disk and from the project. */
   deleteFolder(path: string): Promise<void>;
@@ -133,6 +133,12 @@ const blobUrl = (path: string, bytes: Uint8Array) =>
   URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeOf(path) ?? "application/octet-stream" }));
 
 const textBytes = (text: string) => new TextEncoder().encode(text).length;
+
+/** Each file the import keeps beside `from` (`importCompanionPaths`), with its name beside `to`. */
+const companionPairs = (from: string, to: string): [string, string][] => {
+  const toPaths = importCompanionPaths(to);
+  return importCompanionPaths(from).map((c, i) => [c, toPaths[i]!]);
+};
 
 class MapProject implements EditorProject {
   readonly mainScene: string | null;
@@ -338,11 +344,10 @@ class MapProject implements EditorProject {
     if (!this.write || from === to) return;
     const known = this.values.has(from) || this.scriptMap.has(from) || this.folders.includes(from);
     if (known) {
-      const meta = sidecarPath(from), toMeta = sidecarPath(to);
       const isFile = this.values.has(from);
       this.rekeyMoved(from, to);
-      // A file's sidecar went with it (the other app moved it as `move` does).
-      if (isFile && !isSidecarPath(from) && this.values.has(meta)) this.rekeyMoved(meta, toMeta);
+      // A file's sidecar and stored lightmap UVs went with it (the other app moved them as `move` does).
+      if (isFile && !isImportCompanionPath(from)) companionPairs(from, to).forEach(([c, toC]) => this.values.has(c) && this.rekeyMoved(c, toC));
     }
     await this.rereadFiles([to]);
   }
@@ -351,11 +356,12 @@ class MapProject implements EditorProject {
     const { fs, root } = this.disk();
     await fs.remove(joinPath(root, path));
     this.forget(path);
-    // Its import settings go with it (ADR 0040).
-    const meta = sidecarPath(path);
-    if (!isSidecarPath(path) && this.values.has(meta)) {
-      await fs.remove(joinPath(root, meta));
-      this.forget(meta);
+    // Its import settings and stored lightmap UVs go with it (ADR 0040, 0695).
+    if (isImportCompanionPath(path)) return;
+    for (const c of importCompanionPaths(path)) {
+      if (!this.values.has(c)) continue;
+      await fs.remove(joinPath(root, c));
+      this.forget(c);
     }
   }
 
@@ -382,17 +388,18 @@ class MapProject implements EditorProject {
     const { fs, root } = this.disk();
     await fs.rename(joinPath(root, from), joinPath(root, to));
     this.rekeyMoved(from, to);
-    // A file's import settings go with it (ADR 0040). A sidecar already at the new name belongs
-    // to no file (that name was free), so it's replaced rather than adopted.
-    const meta = sidecarPath(from), toMeta = sidecarPath(to);
-    if (isSidecarPath(from) || !this.values.has(to)) return;
-    if (this.values.has(toMeta)) {
-      await fs.remove(joinPath(root, toMeta));
-      this.forget(toMeta);
-    }
-    if (this.values.has(meta)) {
-      await fs.rename(joinPath(root, meta), joinPath(root, toMeta));
-      this.rekeyMoved(meta, toMeta);
+    // A file's import settings and stored lightmap UVs go with it (ADR 0040, 0695). A sidecar already at
+    // the new name belongs to no file (that name was free), so it's replaced rather than adopted.
+    if (isImportCompanionPath(from) || !this.values.has(to)) return;
+    for (const [c, toC] of companionPairs(from, to)) {
+      if (this.values.has(toC)) {
+        await fs.remove(joinPath(root, toC));
+        this.forget(toC);
+      }
+      if (this.values.has(c)) {
+        await fs.rename(joinPath(root, c), joinPath(root, toC));
+        this.rekeyMoved(c, toC);
+      }
     }
   }
 
@@ -424,11 +431,13 @@ class MapProject implements EditorProject {
 
   async copyFile(from: string, to: string): Promise<void> {
     await this.copyOne(from, to);
-    // A copy gets a copy of the import settings (ADR 0040), replacing a stray sidecar at its name.
-    const meta = sidecarPath(from), toMeta = sidecarPath(to);
-    if (isSidecarPath(from) || !this.values.has(meta)) return;
-    if (this.values.has(toMeta)) await this.deleteFile(toMeta);
-    await this.copyOne(meta, toMeta);
+    // A copy gets a copy of the import settings and stored lightmap UVs (ADR 0040, 0695), replacing a stray at its name.
+    if (isImportCompanionPath(from)) return;
+    for (const [c, toC] of companionPairs(from, to)) {
+      if (!this.values.has(c)) continue;
+      if (this.values.has(toC)) await this.deleteFile(toC);
+      await this.copyOne(c, toC);
+    }
   }
 
   private async copyOne(from: string, to: string): Promise<void> {

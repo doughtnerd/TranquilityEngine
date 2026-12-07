@@ -9,7 +9,7 @@
 // A file's import settings sidecar (`<file>.meta.json`, ADR 0040) moves, copies and deletes with
 // it (projects.ts), and references to its slices (`<file>#<slice>`) are updated like the file's.
 import { signal } from "@preact/signals";
-import { isSidecarPath, sidecarAsset, type ImportSettings } from "../engine/scene/importSettings";
+import { importCompanionAsset, isImportCompanionPath, type ImportSettings } from "../engine/scene/importSettings";
 import { readImportSettings, writeImportSettings } from "./assetImport";
 import { flipbookPathRenames, flipbookRenames, withoutRenameMarks } from "./flipbookRenames";
 import { fileName, folderOf, pathIn } from "./projectPath";
@@ -284,9 +284,9 @@ async function copyAssets(entries: readonly string[], folder: string): Promise<s
       if (isFolderEntry(entry)) {
         if (isWithin(folder, path)) throw new Error(`can't copy ${fileName(path)} into itself`);
         const target = freePath(project, folder, fileName(path), true);
-        // Sidecars come with their files (ADR 0040); only strays are copied on their own.
+        // Sidecars and stored lightmap UVs come with their files (ADR 0040, 0695); only strays are copied on their own.
         const all = filesIn(project, path);
-        const inside = all.filter((f) => !isSidecarPath(f) || !all.includes(sidecarAsset(f)));
+        const inside = all.filter((f) => !isImportCompanionPath(f) || !all.includes(importCompanionAsset(f)));
         await project.createFolder(target);
         for (const f of project.folders.filter((d) => isWithin(d, path) && d !== path)) await project.createFolder(target + f.slice(path.length));
         for (const f of inside) await project.copyFile(f, target + f.slice(path.length));

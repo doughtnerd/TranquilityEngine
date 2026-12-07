@@ -4,7 +4,7 @@
 // `folder` (a folder entry), `sprite` (a `#slice` entry of a kind with `slices`, ADR 0149) and `other`
 // (no match), and `image` for the panorama field rule below.
 // Light on imports (no editor state), so `assetBrowser.ts` and `thumbnails/keys.ts` can both use it.
-import { isSidecarPath } from "../engine/scene/importSettings";
+import { isImportCompanionPath } from "../engine/scene/importSettings";
 import { studioScreenFor } from "./studioAssets";
 import { assetKinds, assetNodesAugments, importSettingsSections, type AssetKindContribution, type AssetSceneNodes, type ImportSettingsContribution, type ImportSettingsSectionContribution, type LoadComponent } from "./contributions";
 
@@ -141,9 +141,9 @@ export function kindImportSettings(kind: AssetKind): ImportSettingsContribution 
   return k?.inspector ? undefined : k?.importSettings;
 }
 
-/** The thumbnail renderer that draws the file at `path`, or null: slices and sidecars have none. */
+/** The thumbnail renderer that draws the file at `path`, or null: slices, sidecars and stored lightmap UVs have none. */
 export function previewOf(path: string): PreviewKind | null {
-  if (path.includes("#") || isSidecarPath(path.toLowerCase())) return null;
+  if (path.includes("#") || isImportCompanionPath(path)) return null;
   return registeredKind(assetKind(path))?.preview ?? null;
 }
 
