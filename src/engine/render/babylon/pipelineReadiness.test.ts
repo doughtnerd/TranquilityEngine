@@ -9,7 +9,7 @@ import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoadPhase } from "../../core/loadProgress";
-import { LOAD_DEADLINE_MS, PHASE_STALL_MS } from "../phaseRun";
+import { LOAD_DEADLINE_MS, PHASE_STALL_MS } from "../../core/phaseRun";
 import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
 import type { WarmMaterials } from "./warmUp";
 

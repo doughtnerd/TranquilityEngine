@@ -6,7 +6,7 @@
  * (it never draws through `render`, and its engine is shared, so it's never hooked).
  *
  * ADR 0616 §1: it also says when a load is ready (`ready`): the warm-up has drained, the lighting has settled and a
- * frame drew that compiled and skipped nothing, each phase with its units and deadlines (`phaseRun.ts`).
+ * frame drew that compiled and skipped nothing, each phase with its units and deadlines (`core/phaseRun.ts`).
  */
 import type { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -15,7 +15,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { pipelineTierKey } from "../../core/graphics";
 import { Graphics } from "../Graphics";
-import { PhaseRun, PhaseRuns, type PhaseState, type PhaseStep } from "../phaseRun";
+import { PhaseRun, PhaseRuns, type PhaseState, type PhaseStep } from "../../core/phaseRun";
 import type { ReadinessReport } from "../RenderSurface";
 import { AsyncPipelines, FirstFrames } from "./asyncPipelines";
 import { effectClock, PipelineWarmer, VariantReport, type DescribedDraw, type EffectClock, type WarmItem, type WarmMaterials, type WarmRecordSink } from "./warmUp";
