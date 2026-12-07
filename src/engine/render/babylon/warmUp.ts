@@ -14,7 +14,9 @@
  * a particle effect's draws holding one particle each, a world-space UI canvas's plane. Built-in
  * materials are also drawn with the renderer's reflection-probe copies (`probeVariants`). While the tier crossfades
  * LOD changes, a mesh with levels is also drawn as a fade batch draws it (ADR 0542 §4), so a first transition doesn't
- * wait for that variant; a tier change that switches crossfade on warms everything again (`pipelineTierKey`).
+ * wait for that variant; a tier change that switches crossfade on warms everything again (`pipelineTierKey`). A
+ * lightmapped renderer (ADR 0690 §7, `WarmMesh.lightmapped`) is drawn as a lightmapped batch draws it, with a placeholder
+ * atlas.
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -33,6 +35,7 @@ import type { WarmMiss } from "../../scene/warmRecording";
 import { nextBatchSize } from "../batchSize";
 import { Graphics } from "../Graphics";
 import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
+import { canLightmap, markLightmapSource, setLightmapST, WARM_LIGHTMAP_ATLASES } from "./lightmapPlugin";
 import { meshOf } from "./modelVertices";
 import type { MaterialInstancing } from "../../scene/material";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
@@ -86,7 +89,7 @@ export type WarmItem = WarmMesh | WarmCustom;
 const isCustom = (w: WarmItem): w is WarmCustom => typeof (w as WarmCustom).build === "function";
 
 /** What a warm item draws, so warming it again (another load, `rewarm`) is recognised: a custom item's key, a mesh's layout. */
-const warmKey = (w: WarmItem): string => (isCustom(w) ? w.key : `mesh|${w.mesh}|${w.material}|${w.materials?.join(",") ?? ""}|${w.castShadows}|${w.receiveShadows}`);
+const warmKey = (w: WarmItem): string => (isCustom(w) ? w.key : `mesh|${w.mesh}|${w.material}|${w.materials?.join(",") ?? ""}|${w.castShadows}|${w.receiveShadows}|${w.lightmapped ?? ""}`);
 
 /**
  * What the warmer asks of the scene's material library (`BabylonMaterialLibrary`, ADR 0127), so warm
@@ -420,6 +423,8 @@ export class PipelineWarmer {
         mesh.receiveShadows = w.receiveShadows;
         mesh.applyFog = !mats.fogless(fogOf);
         mesh.isPickable = false;
+        // ADR 0690 §7: a lightmapped renderer draws the lightmapped variant (a placeholder atlas stands in for its own).
+        const lightmap = w.lightmapped && canLightmap(material) ? WARM_LIGHTMAP_ATLASES[w.lightmapped] : null;
         // Instances and thin instances draw through their source's `_draw` too.
         this.own(mesh, "_draw");
         b.meshes.push(mesh);
@@ -428,18 +433,22 @@ export class PipelineWarmer {
         if (mode === "auto") {
           mesh.isVisible = false;
           if (fade) markFadeSource(mesh);
+          if (lightmap) markLightmapSource(mesh, lightmap);
           const instance = mesh.createInstance(`${mesh.name}:instance`);
           instance.isPickable = false;
           instance.freezeWorldMatrix(this.matrix.clone());
           if (fade) instance.instancedBuffers[LOD_FADE_ATTRIBUTE] = 0;
+          if (lightmap) setLightmapST(instance, [1, 1, 0, 0]);
           else if (w.castShadows) b.casters.push(instance);
         } else if (mode === "thin") {
           mesh.freezeWorldMatrix(Matrix.Identity());
           mesh.thinInstanceSetBuffer("matrix", this.matrix.toArray() as Float32Array, 16, true);
           if (fade) markFadeSource(mesh, new Float32Array(1));
+          if (lightmap) markLightmapSource(mesh, lightmap, new Float32Array([1, 1, 0, 0]));
           else if (w.castShadows) b.casters.push(mesh);
         } else {
           mesh.freezeWorldMatrix(this.matrix.clone());
+          if (lightmap) markLightmapSource(mesh, lightmap);
           if (w.castShadows) b.casters.push(mesh);
         }
       };

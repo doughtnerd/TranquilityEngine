@@ -42,3 +42,11 @@ export function pickMainScene(files: readonly string[]): string | null {
   if (files.includes("scenes/main.scene.json")) return "scenes/main.scene.json";
   return files.find(isScenePath) ?? null;
 }
+
+/**
+ * The folder holding a scene's baked lightmaps (ADR 0690 §6), beside the scene and not embedded in it:
+ * `scenes/bay.scene.json` → `scenes/bay.lightmaps`. Its `lightmaps.json` names the atlases.
+ */
+export function lightmapsFolderOf(scene: string): string {
+  return `${scene.replace(/\.(scene|prefab)\.json$/i, "").replace(/\.[^./]*$/, "")}.lightmaps`;
+}

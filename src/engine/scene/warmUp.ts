@@ -9,7 +9,7 @@ import { Assets } from "./Assets";
 import { resolveScene } from "./resolvedScene";
 import { readWarmFile, warmFileOf, warmMeshKey } from "./warmRecording";
 import { normalizeAssetPath } from "./assetPath";
-import { isPrefabPath } from "./scenePath";
+import { isPrefabPath, lightmapsFolderOf } from "./scenePath";
 import type { LoadPhase } from "../core/loadProgress";
 import { isMaterialPath } from "./material";
 import { isParticleEffectPath } from "./particles";
@@ -33,6 +33,11 @@ export interface WarmMesh {
    * ancestor (a ship's script fades its sails, a child node).
    */
   blended: boolean;
+  /**
+   * ADR 0690 §7: it draws with a baked lightmap, in this variant (the lightmapped shader, with a direction texture or
+   * without). Absent: not lightmapped.
+   */
+  lightmapped?: "flat" | "directional";
 }
 
 /**
@@ -82,6 +87,17 @@ export function _setScriptAssetRefs(paths: readonly string[]): void {
 }
 
 const has = (p: string) => Assets.has(p) || Assets.has(`asset:${p}`);
+
+/**
+ * The lightmapped variant renderers of the scene at `scene` draw (ADR 0690 §7): from its bake's `lightmaps.json`
+ * settings, directional unless they say otherwise; undefined when the scene has no bake.
+ */
+function lightmapVariant(scene: string): "flat" | "directional" | undefined {
+  const file = `${lightmapsFolderOf(scene)}/lightmaps.json`;
+  if (!has(file)) return undefined;
+  const raw = read(file) as { settings?: { directional?: unknown } } | null;
+  return raw?.settings?.directional === false ? "flat" : "directional";
+}
 
 /** A project file's value, or undefined when it's missing or can't be read. */
 function read(p: string): unknown {
@@ -137,6 +153,7 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
     for (const f of scene.files) if (isPrefabPath(f)) prefabs.add(normalizeAssetPath(f));
     const referenced: string[] = [];
     const scriptedIds = new Set<string>(); // nodes with a script on them or an ancestor (parents come first)
+    const lightmapped = lightmapVariant(p);
     for (const node of scene.nodes) {
       const components = node.components;
       const scripted = (node.parent !== undefined && scriptedIds.has(node.parent)) || warmsBlended(components.map((c) => c.type));
@@ -152,6 +169,8 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
             castShadows: data.castShadows !== false,
             receiveShadows: data.receiveShadows !== false,
             blended: scripted,
+            // ADR 0690 §7: a renderer the scene's bake can have lightmapped draws the lightmapped variant.
+            ...(lightmapped && data.contributeGI === true ? { lightmapped } : {}),
           });
         }
         else if (c.type === "engine.ParticleSystem") {

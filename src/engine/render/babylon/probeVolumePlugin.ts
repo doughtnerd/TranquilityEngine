@@ -136,9 +136,9 @@ function blend(wgsl: boolean): string {
 
 const definitions = (wgsl: boolean): string => `${declarations(wgsl)}#ifdef MYCO_PV1\n${wgsl ? SAMPLE_WGSL : SAMPLE_GLSL}${blend(wgsl)}#endif\n`;
 
-/** At the `irradiance` point: the volumes' irradiance in place of the environment's. */
-const APPLY_WGSL = "#ifdef MYCO_PV1\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif";
-const APPLY_GLSL = "#ifdef MYCO_PV1\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, vPositionW, normalW);\n#endif";
+/** At the `irradiance` point: the volumes' irradiance in place of the environment's; not on lightmapped meshes, whose lightmap holds it (ADR 0690 §7). */
+const APPLY_WGSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif";
+const APPLY_GLSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, vPositionW, normalW);\n#endif";
 
 /** @internal Light probe volumes on one PBR material. */
 export class MycoProbeVolumePlugin extends MycoMaterialPlugin {

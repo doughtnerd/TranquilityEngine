@@ -158,6 +158,9 @@ export class CompositeShadowCaster2D extends Component {
 
 export type LightType = "directional" | "point" | "spot" | "ambient" | "area";
 
+/** What the lightmap bake takes of a Light (ADR 0690 §1). */
+export type LightBakeMode = "realtime" | "mixed" | "baked";
+
 /** How a Light filters its shadow map (ADR 0688): percentage-closer, or percentage-closer soft shadows (contact hardening). */
 export type LightShadowQuality = "pcf" | "pcss";
 
@@ -254,6 +257,17 @@ export class Light extends Component {
    */
   @field(Number, { description: "How strongly this light lights volumetric fog (times its intensity); 0 keeps it out of the fog.", shownWhen: (t) => t.type !== "ambient" })
   volumetricIntensity = 1;
+  /**
+   * ADR 0690 §1: what the lightmap bake takes of it. `realtime`: nothing. `mixed`: its bounced light is baked, its direct
+   * light and shadows stay real-time. `baked`: direct and bounced light are baked; once the scene's lightmaps are
+   * loaded it lights nothing at runtime (lightmapped meshes have it baked, others get it through the light probes).
+   */
+  @field(String, {
+    choices: ["realtime", "mixed", "baked"],
+    description: "What the lightmap bake takes of it. Realtime: nothing. Mixed: its bounced light is baked, its direct light and shadows stay real-time. Baked: all of its light is baked, and it costs nothing at runtime once the lightmaps load.",
+    shownWhen: (t) => t.type !== "ambient",
+  })
+  bakeMode: LightBakeMode = "realtime";
 
   override _onDetach(): void {
     this._world.render?.release(this);
