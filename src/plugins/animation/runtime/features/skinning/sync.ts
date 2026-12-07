@@ -222,6 +222,7 @@ export class SkinningSync<M> {
       d.draw.setPalette(p.palette);
       d.draw.setEnabled(e.visible);
       d.draw.setShadows(r.castShadows, r.receiveShadows);
+      d.draw.setLayer(r.node.layer);
       d.draw.setMaterials({ mesh: r.mesh, material: r.material, materials: r.materials });
     }
     if (!e.visible || !e.draws.length) return;

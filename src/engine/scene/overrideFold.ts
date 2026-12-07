@@ -91,6 +91,8 @@ export interface FoldAdapter<N, C> {
   component(node: N, entry: ComponentEntry, worlds: readonly string[] | undefined, scope: FoldScope<N>, source: string, at: FoldPath, home?: OverrideHome): C | undefined;
   name?(node: N, name: string): void;
   tags?(node: N, tags: string[]): void;
+  /** The node's layer (ADR 0696), as written: the adapter checks it. */
+  layer?(node: N, layer: unknown): void;
   active?(node: N, active: boolean): void;
   removeNode?(node: N): void;
   removeComponent?(node: N, c: C): void;
@@ -141,6 +143,7 @@ export type OverrideProperty =
   | { readonly kind: "name" }
   | { readonly kind: "active" }
   | { readonly kind: "tags" }
+  | { readonly kind: "layer" }
   | { readonly kind: "order" }
   | { readonly kind: "enabled"; readonly type: string; readonly index: number }
   | { readonly kind: "worlds"; readonly type: string; readonly index: number }
@@ -170,6 +173,8 @@ export function setsProperty(o: OverrideEntry, p: OverrideProperty): boolean {
       return typeof o.active === "boolean";
     case "tags":
       return Array.isArray(o.tags);
+    case "layer":
+      return typeof o.layer === "number";
     case "order":
       return Array.isArray(o.order);
   }
@@ -183,6 +188,7 @@ export function setsProperty(o: OverrideEntry, p: OverrideProperty): boolean {
 const NAME = { kind: "name" } as const;
 const ACTIVE = { kind: "active" } as const;
 const TAGS = { kind: "tags" } as const;
+const LAYER = { kind: "layer" } as const;
 const ORDER = { kind: "order" } as const;
 
 const MAX_DEPTH = 32;
@@ -320,6 +326,7 @@ class Fold<N, C> {
     if (node === undefined) return undefined;
     if (entry.name) this.a.name?.(node, entry.name);
     if (entry.tags) this.a.tags?.(node, entry.tags);
+    if (entry.layer !== undefined) this.a.layer?.(node, entry.layer);
     if (entry.active === false) this.a.active?.(node, false);
     const rootInst = scene ? undefined : [...ids.values()].find((i) => i.node === node && i.folded);
     const inst: Inst<N> = { node, nested: ids, at, ...(rootInst ? { root: rootInst } : {}) };
@@ -395,6 +402,7 @@ class Fold<N, C> {
     if (Array.isArray(o.addNodes)) this.addNodes(o.addNodes, node, container, source, at);
     if (setsProperty(o, NAME)) this.a.name?.(node, o.name!);
     if (setsProperty(o, TAGS)) this.a.tags?.(node, o.tags!);
+    if (setsProperty(o, LAYER)) this.a.layer?.(node, o.layer!);
     if (setsProperty(o, ACTIVE)) this.a.active?.(node, o.active!);
     const list = this.slots.get(node) ?? [];
     if (typeof o.removeComponent === "string") {

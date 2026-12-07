@@ -126,6 +126,8 @@ export interface EditorViewport {
   setSelectionShown(shown: boolean): void;
   /** Light 2D draws by their 2D lights (default), or draw them unlit, as the scene view's 2D Lighting toggle does (ADR 0399). */
   setLighting2D(on: boolean): void;
+  /** The layers the scene view shows (ADR 0696, Unity's Layers dropdown): a mask, -1 for every layer. Game views ignore it. */
+  setSceneLayers(mask: number): void;
   /** Draw `provider`'s overlay every frame (null: none). */
   setOverlay(provider: (() => EditorOverlay) | null): void;
   /** Show a move/rotate/scale gizmo on `nodes` (none hides it); drags report each node's new local pose. */
@@ -334,6 +336,10 @@ export class ViewportHandle implements EditorViewport {
 
   setLighting2D(on: boolean): void {
     this.policy.setPolicy({ lighting2D: on });
+  }
+
+  setSceneLayers(mask: number): void {
+    this.policy.setPolicy({ sceneLayers: mask | 0 });
   }
 
   setSelectionShown(shown: boolean): void {

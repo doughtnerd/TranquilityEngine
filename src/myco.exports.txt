@@ -262,6 +262,7 @@ JointSpring: type
 KeyOfId: type
 KnownAssetFieldKind: type
 LODGroup: value
+LayerMask: value
 LifecycleHooks: type
 Light2D: value
 Light2DNormals: type

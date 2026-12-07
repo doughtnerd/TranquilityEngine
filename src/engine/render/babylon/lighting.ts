@@ -43,6 +43,8 @@ import { effectiveLightUnit, lightIntensityScale } from "../exposure";
 
 import { onceWarner } from "../../core/onceWarnings";
 import { worldLightmaps } from "../lightmaps/worldLightmaps";
+import { EVERYTHING } from "../../core/layers";
+import { setLightLayers } from "./layerMasks";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpBack = new Vector3();
@@ -478,6 +480,7 @@ export class BabylonLighting implements LightingContributions {
       this.lights.set(l, entry);
     }
     const { light } = entry;
+    setLightLayers(light, l.cullingMask); // ADR 0696: the layers it lights
     // A Light that's off stays enabled at zero intensity, so its material variants stay (see `parked`).
     // ADR 0690 §1: a `baked` light's light is in the lightmaps (lightmapped meshes) and the light probes (the rest), so
     // once the World draws with lightmaps it lights nothing at runtime. Before a bake it lights as a real-time light.
@@ -537,6 +540,7 @@ export class BabylonLighting implements LightingContributions {
   /** Whether `l` goes in the clustered light container (ADR 0079): a point or spot light without a shadow map, where the engine can cluster. */
   private wantsCluster(l: Light): boolean {
     if (l.type !== "point" && l.type !== "spot") return false;
+    if ((l.cullingMask | 0) !== EVERYTHING) return false; // ADR 0696: the container's shader lights every mesh
     if (l.castShadows && SHADOW_MAP_SIZE[Graphics.tier.shadows]) return false;
     if (l.type === "spot" && l.iesProfile) return false; // the container's shader has no IES profiles (ADR 0688)
     // ADR 0688: contact shadows multiply a light's own shadow by its index in the material; the container's lights have none.

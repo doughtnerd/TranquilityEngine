@@ -150,7 +150,7 @@ function uvAreaOf(src: ModelMesh): number {
 
 const tmpMatrix = new Matrix();
 /** The batch a renderer mesh wants this frame, refilled per mesh (ADR 0108). */
-const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null };
+const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null, layer: 0 };
 
 /** A Babylon material in the engine's material terms (diagnostics, ADR 0128). */
 function drawnMaterial(m: BabylonMaterial): DrawnMaterial {
@@ -735,6 +735,7 @@ export class BabylonMeshes implements BabylonFeature {
       key.castShadows = r.castShadows;
       key.mode = mode;
       key.applyFog = !materials.fogless(base);
+      key.layer = r.node.layer; // ADR 0696: another layer is another batch
       const slot = lightmap?.slot(i) ?? null;
       key.lightmap = slot && canLightmap(drawn) ? slot.atlas : null;
       entry!.lightmaps[i] = key.lightmap ? slot : null;

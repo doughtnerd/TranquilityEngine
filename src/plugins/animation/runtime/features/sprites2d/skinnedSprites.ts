@@ -167,6 +167,7 @@ export class SkinnedSprites {
     e.batch.setOrder(r.sortingLayer, r.orderInLayer, { y });
     e.batch.setTint(r.color.toHex(), r.color.a);
     e.batch.setMaterial(r.material); // ADR 0399: a normal map then follows the bones (the host's tangents)
+    e.batch.setLayer(r.node.layer); // ADR 0696
     e.visible = r.isActiveAndEnabled && !!e.run;
     e.batch.setVisible(e.visible);
     if (!e.run || !e.visible) return;

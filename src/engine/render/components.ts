@@ -8,6 +8,7 @@ import { Component } from "../core/Component";
 import { Color, Vector2, Vector3 } from "../core/math";
 import { AssetRef, PlainObject, component, field } from "../core/registry";
 import { World } from "../core/World";
+import { EVERYTHING } from "../core/layers";
 import { sampleLights2D } from "./lights2D/sample";
 import type { LightUnit } from "./exposure";
 
@@ -268,6 +269,13 @@ export class Light extends Component {
     shownWhen: (t) => t.type !== "ambient",
   })
   bakeMode: LightBakeMode = "realtime";
+  /**
+   * The layers it lights (ADR 0696, Unity's `Light.cullingMask`): bit `n` for layer `n`, -1 for Everything (the default).
+   * A point or spot light with any other mask is one of the scene's own lights rather than a clustered one (ADR 0079).
+   * It doesn't choose which objects cast its shadows.
+   */
+  @field(Number, { integer: true, layerMask: true, animatable: false, description: "The layers this light lights. Objects on other layers are left unlit by it (they still cast its shadows).", shownWhen: (t) => t.type !== "ambient" })
+  cullingMask = EVERYTHING;
 
   override _onDetach(): void {
     this._world.render?.release(this);

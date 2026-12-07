@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionSetsOf, addActionSet, moveActionSetTo, removeActionSet, addAutoload, addSortingLayer, autoloadsOf, removeAutoload, sortingLayersOf, addTier, graphicsOf, isYSortedLayer, removeSortingLayer, renameSortingLayer, setYSortedLayer, moveTier, removeTier, renameTier, setPlatformDefault, setAutoDetect, setDefaultTier, setTargetFrameRate, setTierValue, moveAutoload, moveSortingLayer, setName, settingsKeys, settingsProblems, settingsWarnings, setValue, withSettings, type SettingsDraft } from "./projectSettingsModel";
+import { actionSetsOf, addActionSet, addLayer, canAddLayer, layersOf, removeLayer, renameLayer, moveActionSetTo, removeActionSet, addAutoload, addSortingLayer, autoloadsOf, removeAutoload, sortingLayersOf, addTier, graphicsOf, isYSortedLayer, removeSortingLayer, renameSortingLayer, setYSortedLayer, moveTier, removeTier, renameTier, setPlatformDefault, setAutoDetect, setDefaultTier, setTargetFrameRate, setTierValue, moveAutoload, moveSortingLayer, setName, settingsKeys, settingsProblems, settingsWarnings, setValue, withSettings, type SettingsDraft } from "./projectSettingsModel";
 import { raw, readDraft } from "./testing";
 
 const FLAPPY = raw["../../samples/flappy/project.json"];
@@ -337,5 +337,23 @@ describe("every key the Project panel edits (ADR 0446)", () => {
       expect(found.length, `a bad ${key}`).toBeGreaterThan(0);
       expect(found.every((f) => f === key || f.startsWith(`${key}.`)), `${key}: ${found.join(", ")}`).toBe(true);
     }
+  });
+
+  it("names render layers by slot, keeps Default and numbers, and writes nothing for the default table (ADR 0696)", () => {
+    let d = flappy();
+    expect(layersOf(d)).toEqual(["Default"]);
+    d = addLayer(addLayer(d));
+    expect(layersOf(d)).toEqual(["Default", "Layer", "Layer 2"]);
+    d = renameLayer(renameLayer(d, 1, "Water"), 0, "Ground");
+    expect(layersOf(d)).toEqual(["Default", "Water", "Layer 2"]);
+    d = removeLayer(d, 1);
+    expect(layersOf(d)).toEqual(["Default", "", "Layer 2"]); // Layer 2 keeps its number
+    d = addLayer(d);
+    expect(layersOf(d)[1]).toBe("Layer"); // the free slot first
+    d = removeLayer(removeLayer(removeLayer(d, 2), 1), 0);
+    expect(d.render?.layers).toBeUndefined();
+    const full = setValue(flappy(), "render", "layers", ["Default", ...Array.from({ length: 30 }, (_, i) => `L${i}`)]);
+    expect(canAddLayer(full)).toBe(false);
+    expect(canAddLayer(removeLayer(full, 3))).toBe(true);
   });
 });

@@ -43,6 +43,11 @@ import {
   settingsWarnings,
   setValue,
   sortingLayersOf,
+  layersOf,
+  addLayer,
+  canAddLayer,
+  renameLayer,
+  removeLayer,
   isYSortedLayer,
   setYSortedLayer,
   type SettingsDraft,
@@ -175,6 +180,19 @@ export function ProjectSettingsPanel() {
                   checked: (i) => isYSortedLayer(draft, i),
                   onChange: (i, on) => set(on ? "Y-sort sorting layer" : "Stop y-sorting sorting layer", setYSortedLayer(draft, i, on)),
                 }}
+              />
+              <NameList
+                title="Layers"
+                hint="by number: objects keep theirs when a layer is renamed"
+                names={layersOf(draft)}
+                field="render.layers"
+                problems={problems}
+                item="layer"
+                fixed={(i) => i === 0}
+                addDisabled={!canAddLayer(draft)}
+                onAdd={() => set("Add layer", addLayer(draft))}
+                onRename={(i, v) => set(`Rename layer to ${v}`, renameLayer(draft, i, v))}
+                onRemove={(i) => set("Remove layer", removeLayer(draft, i))}
               />
               <Row label="Record missed warm-up in play" problems={problemsAt("render.recordWarmUp")}>
                 <input

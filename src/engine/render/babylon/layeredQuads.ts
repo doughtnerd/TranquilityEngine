@@ -46,6 +46,7 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { pbr } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { Light2DPlugin, type LitQuadSetup } from "./lights2DMaterial";
+import { setMeshLayer } from "./layerMasks";
 
 // --- the material ----------------------------------------------------------------------------------
 
@@ -193,6 +194,8 @@ export interface SpriteItem {
   order: number;
   /** In a y-sorted layer (ADR 0440): runs at one place step by a far smaller amount, so they stay below the next height. */
   ySorted?: boolean;
+  /** Its node's layer (ADR 0696): only sprites on the same layer share runs, each run's mesh on that layer. Absent: 0. */
+  layer?: number;
   /** World matrix, column-major (Babylon's layout). */
   matrix: Float32Array;
   /** Linear tint and alpha. */
@@ -277,7 +280,7 @@ export class SpriteBatcher {
     sorted.length = 0;
     for (const it of items) sorted.push(it);
     const id = (m: Material) => this.materialIds.get(m) ?? this.materialIds.set(m, this.nextMaterialId++).get(m)!;
-    sorted.sort((a, b) => a.order - b.order || id(a.material) - id(b.material));
+    sorted.sort((a, b) => a.order - b.order || id(a.material) - id(b.material) || (a.layer ?? 0) - (b.layer ?? 0));
     let run = -1;
     let start = 0;
     const flushRun = (end: number) => {
@@ -285,7 +288,7 @@ export class SpriteBatcher {
       this.fill(run, sorted, start, end);
     };
     for (let i = 0; i < sorted.length; i++) {
-      if (i === 0 || sorted[i].material !== sorted[i - 1].material || sorted[i].order !== sorted[i - 1].order) {
+      if (i === 0 || sorted[i].material !== sorted[i - 1].material || sorted[i].order !== sorted[i - 1].order || (sorted[i].layer ?? 0) !== (sorted[i - 1].layer ?? 0)) {
         flushRun(i);
         run++;
         start = i;
@@ -331,6 +334,7 @@ export class SpriteBatcher {
     }
     const material = sorted[start].material;
     if (run.mesh.material !== material) run.mesh.material = material;
+    setMeshLayer(run.mesh, sorted[start].layer ?? 0);
     // Its order, or a step past the previous run when that has the same order (any number: orders aren't
     // only whole ones). The last item of the previous run is the one before this run's first.
     const order = sorted[start].order;

@@ -90,6 +90,7 @@ function recordingDraws() {
           this.enabled = on;
         },
         setShadows() {},
+        setLayer() {},
         setMaterials() {},
         dispose() {
           this.disposed = true;

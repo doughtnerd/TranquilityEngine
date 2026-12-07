@@ -67,6 +67,7 @@ export class Lights2DVolumes implements BabylonFeature {
     }
     e.batch.setOrder(volumeLayer(world.settings.render.sortingLayers, l.targetSortingLayers), MAX_ORDER_IN_LAYER); // the top of the layer (ADR 0612); unlit: a new batch has no material
     e.batch.setMatrix(world.worldMatrix(l.node.entity), l.node.entity * 16);
+    e.batch.setLayer(l.node.layer); // ADR 0696
     if (!e.shown) e.batch.setVisible(true);
     e.shown = true;
   }

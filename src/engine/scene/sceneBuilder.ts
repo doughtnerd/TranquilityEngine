@@ -68,6 +68,7 @@ export class NodeBuilder {
   private _id?: string;
   private _active?: boolean;
   private _tags?: string[];
+  private _layer?: number;
   private _componentNode?: boolean;
   private _transform?: boolean;
   private _prefab?: string;
@@ -88,6 +89,11 @@ export class NodeBuilder {
   }
   tags(...tags: string[]): this {
     this._tags = tags;
+    return this;
+  }
+  /** Put the node on a layer (ADR 0696): 0 to 30. */
+  layer(layer: number): this {
+    this._layer = layer;
     return this;
   }
   /** Mark a component-only child node (`componentNode`). */
@@ -131,6 +137,7 @@ export class NodeBuilder {
       ...(parent !== undefined ? { parent } : {}),
       ...(this._active !== undefined ? { active: this._active } : {}),
       ...(this._tags ? { tags: this._tags } : {}),
+      ...(this._layer ? { layer: this._layer } : {}),
       ...(this._componentNode ? { componentNode: true } : {}),
       ...(this._transform === false ? { transform: false } : {}),
       ...(this._prefab === undefined ? { components: this.components } : { prefab: this._prefab }),
