@@ -63,6 +63,9 @@ export const WARM_LIGHTMAP_ATLASES: { readonly flat: LightmapAtlas; readonly dir
   directional: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: "", filtering: "bilinear", scale: 1, generation: -1 },
 };
 
+/** The atlas each effect's defines were prepared with (defines are per submesh and render pass), so binding matches the compiled shader. */
+const compiledAtlas = new WeakMap<MaterialDefines, LightmapAtlas>();
+
 class LightmapDefines extends MaterialDefines {
   MYCO_LIGHTMAP = false;
   MYCO_LIGHTMAP_DIR = false;
@@ -202,6 +205,8 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
 
   override prepareDefines(defines: LightmapDefines, _scene: Scene, mesh: AbstractMesh): void {
     const atlas = MycoLightmapPlugin.lit(mesh);
+    if (atlas) compiledAtlas.set(defines, atlas);
+    else compiledAtlas.delete(defines);
     defines.MYCO_LIGHTMAP = !!atlas;
     defines.MYCO_LIGHTMAP_DIR = !!atlas && atlas.directionUrl !== null;
     defines.MYCO_LIGHTMAP_SCALE = atlas ? atlas.scale : false;
@@ -223,11 +228,14 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
   }
 
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
-    const atlas = MycoLightmapPlugin.lit(subMesh.getRenderingMesh());
-    if (!atlas) return;
+    // Bind what the effect was compiled with (its defines), not what the mesh reads as now: a WebGPU bind group that
+    // lacks a texture its shader declares fails the whole draw ("Required member is undefined").
+    const defines = subMesh.materialDefines as LightmapDefines | null;
+    if (!defines?.MYCO_LIGHTMAP) return;
+    const atlas = compiledAtlas.get(defines) ?? MycoLightmapPlugin.lit(subMesh.getRenderingMesh()) ?? (defines.MYCO_LIGHTMAP_DIR ? WARM_LIGHTMAP_ATLASES.directional : WARM_LIGHTMAP_ATLASES.flat);
     const t = lightmapTextures(scene, atlas);
     ubo.setTexture(LIGHT_SAMPLER, t.light);
-    if (t.direction) ubo.setTexture(DIR_SAMPLER, t.direction);
+    if (defines.MYCO_LIGHTMAP_DIR) ubo.setTexture(DIR_SAMPLER, t.direction ?? lightmapTextures(scene, WARM_LIGHTMAP_ATLASES.directional).direction!);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {

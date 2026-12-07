@@ -8,7 +8,8 @@ import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it } from "vitest";
-import { LIGHTMAP_ST_ATTRIBUTE, lightmapTextures, markLightmapSource, WARM_LIGHTMAP_ATLASES } from "../render/babylon/lightmapPlugin";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import { LIGHTMAP_ST_ATTRIBUTE, lightmapTextures, type MycoLightmapPlugin, markLightmapSource, WARM_LIGHTMAP_ATLASES } from "../render/babylon/lightmapPlugin";
 import { setProbeVolumes } from "../render/babylon/probeVolumePlugin";
 import type { LightmapAtlas } from "../render/lightmaps/worldLightmaps";
 import { nullEngine, shaderText } from "./pbrShaderSource";
@@ -110,6 +111,31 @@ describe("lightmaps in the PBR shader (ADR 0690 §7)", () => {
         const text = await shaderText(material, mesh);
         expect(/^#define MYCO_LIGHTMAP_DIR\b/m.test(text.defines)).toBe(variant === "directional");
       }
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+  it("binds the atlas the effect was compiled with even when the mesh no longer reads as lightmapped (a WebGPU bind group must hold every texture its shader declares)", async () => {
+    const engine = nullEngine("wgsl");
+    const scene = new Scene(engine);
+    try {
+      const material = new PBRMaterial("lit", scene);
+      const mesh = boxWithUv2(scene, "lit");
+      mesh.material = material;
+      const a = atlas(true);
+      markLightmapSource(mesh, a);
+      const t = lightmapTextures(scene, a);
+      for (const x of [t.light, t.direction]) if (x) x.getInternalTexture()!.isReady = true;
+      await shaderText(material, mesh);
+      // The geometry changes between the effect's compile and the draw: the defines still say lightmapped.
+      mesh.removeVerticesData("uv2");
+      const subMesh = mesh.subMeshes[0]!;
+      const bound = new Map<string, unknown>();
+      const ubo = { setTexture: (name: string, texture: unknown) => void bound.set(name, texture) } as unknown as UniformBuffer;
+      material.pluginManager!.getPlugin<MycoLightmapPlugin>("MycoLightmap")!.hardBindForSubMesh(ubo, scene, engine, subMesh);
+      expect(bound.get("mycoLightmap")).toBe(t.light);
+      expect(bound.get("mycoLightmapDir")).toBe(t.direction);
     } finally {
       scene.dispose();
       engine.dispose();
