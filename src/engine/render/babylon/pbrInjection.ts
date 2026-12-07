@@ -96,6 +96,13 @@ export const PBR_POINTS = {
    * use globals (a plugin sets a private global in `main` first: hashed alpha).
    */
   alphaTestCutoff: "fragment",
+  /**
+   * Fragment (ADR 0691 §1): the value of Babylon's parallax occlusion's most steps (`maxSamples`, a float constant;
+   * 15 as shipped), the step count at a grazing view (head-on it takes `minSamples`, 4). The code is a float literal.
+   */
+  parallaxMaxSamples: "fragment",
+  /** Fragment (ADR 0691 §1): the bound of Babylon's parallax occlusion loop (`iMaxSamples`, an int constant; 15). The code is an int literal. */
+  parallaxIterations: "fragment",
   /** Fragment, WGSL only: reads of the clear coat's (intensity, roughness). */
   clearcoatParams: "fragment",
   /** Fragment, WGSL only: reads of the sheen's (colour, intensity). */
@@ -209,6 +216,17 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "replace",
     wgsl: statement("!(\\balpha\\s*<\\s*)ALPHATESTVALUE\\b", "$1"),
     glsl: statement("!(\\balpha\\s*<\\s*)ALPHATESTVALUE\\b", "$1"),
+  },
+  // ADR 0691 §1: the constants of Babylon's `parallaxOcclusion` (bumpFragmentFunctions), module-scope in WGSL.
+  parallaxMaxSamples: {
+    kind: "value",
+    wgsl: { match: "!const\\s+maxSamples\\s*:\\s*f32\\s*=\\s*[\\d.]+\\s*;", restate: "", head: "const maxSamples: f32 = ", tail: ";" },
+    glsl: { match: "!const\\s+float\\s+maxSamples\\s*=\\s*[\\d.]+\\s*;", restate: "", head: "const float maxSamples = ", tail: ";" },
+  },
+  parallaxIterations: {
+    kind: "value",
+    wgsl: { match: "!const\\s+iMaxSamples\\s*:\\s*i32\\s*=\\s*\\d+\\s*;", restate: "", head: "const iMaxSamples: i32 = ", tail: ";" },
+    glsl: { match: "!const\\s+int\\s+iMaxSamples\\s*=\\s*\\d+\\s*;", restate: "", head: "const int iMaxSamples = ", tail: ";" },
   },
   clearcoatParams: uniformRead("vClearCoatParams"),
   sheenColor: uniformRead("vSheenColor"),

@@ -785,6 +785,10 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">Subsurface scattering</span>
               {choice(i, "subsurface", "subsurface scattering", SUBSURFACE_QUALITIES)}
             </label>
+            <label title="Parallax occlusion mapping's most ray-march steps for height maps; 0 draws offset parallax instead (ADR 0691)">
+              <span class="tier-label">Parallax steps</span>
+              {tierNumber(i, "parallaxSteps", "parallax steps", 0, 64, 1)}
+            </label>
             <label>
               <span class="tier-label">Reflection probes</span>
               {choice(i, "reflectionProbes", "reflection probes", PROBE_QUALITIES)}

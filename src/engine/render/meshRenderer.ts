@@ -182,7 +182,8 @@ export class MeshRenderer extends Component implements LodMember {
    * Override one of the material's properties for this renderer only (ADR 0049), like Unity's
    * MaterialPropertyBlock: the material asset and other renderers are unchanged. Names are a
    * shader graph's property names, or `color`, `emission`, `metalness`, `roughness` and
-   * `texture` for the built-in lit and unlit materials. A texture is an asset path.
+   * `texture` for the built-in lit and unlit materials (lit and physical also take `heightScale` and `parallax`, ADR
+   * 0691). A texture is an asset path.
    *
    * With `slot` (ADR 0371: an animation's `materials[slot].<name>` track), the override is for that material slot
    * only, whatever draws it (the model's own material included), and the built-in names also take the glTF

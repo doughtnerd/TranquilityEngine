@@ -18,9 +18,10 @@ import { Graphics } from "../Graphics";
 import { isStampCurrent, resolveMaterial, type AssetRead, type MaterialStamp, type MaterialWarning, type ResolvedMaterial } from "../materialResolution";
 import type { BabylonGraphMaterial, LoadGraphTexture } from "./graphMaterial";
 import type { MaterialCopies } from "./materialCopies";
-import { applyBuiltinSettings, builtinTextureSlots } from "./builtinMaterials";
+import { applyBuiltinSettings, builtinParallaxMap, builtinTextureSlots } from "./builtinMaterials";
 import { pbr } from "./enginePbr";
 import { tiledTexture } from "./liveTextureTransforms";
+import { ParallaxMaps, type ParallaxLease } from "./parallax";
 
 /** @internal A 2D material's sprite shader graph (`BabylonMaterialLibrary.spriteGraph`, ADR 0415). */
 export interface SpriteGraph {
@@ -48,6 +49,8 @@ interface AssetEntry {
   graph?: BabylonGraphMaterial;
   /** Tiled texture copies it owns. */
   owned: Texture[];
+  /** Its composed parallax map (ADR 0691 §1), given back when it goes. */
+  parallax?: ParallaxLease;
   /** The texture paths it loaded (no `asset:`): a render texture among them replaced means a rebuild (ADR 0109). */
   uses: Set<string>;
   /** A shared Material's texture value was taken back: rebuild next time (ADR 0107). */
@@ -59,8 +62,12 @@ export class AssetMaterials {
   private readonly assets = new Map<string, AssetEntry>();
   /** 2D materials' sprite graphs, by material path. */
   private readonly spriteGraphs = new Map<string, { stamp: MaterialStamp; graph: SpriteGraph | null }>();
+  /** Normal maps with a height map in their alpha (ADR 0691 §1), shared by the builds that draw the same pair. */
+  private readonly parallaxMaps: ParallaxMaps;
 
-  constructor(private readonly deps: AssetMaterialsDeps) {}
+  constructor(private readonly deps: AssetMaterialsDeps) {
+    this.parallaxMaps = new ParallaxMaps(deps.scene);
+  }
 
   /** A material asset's build, without its shared script Material: rebuilt when stale; null for none. */
   get(path: string): BabylonMaterial | null {
@@ -127,6 +134,7 @@ export class AssetMaterials {
   dispose(): void {
     for (const e of this.assets.values()) this.disposeEntry(e);
     this.assets.clear();
+    this.parallaxMaps.dispose();
   }
 
   private webGPU(): boolean {
@@ -144,6 +152,7 @@ export class AssetMaterials {
     if (e.graph) e.graph.dispose();
     else e.material?.dispose();
     for (const t of e.owned) t.dispose();
+    e.parallax?.release();
   }
 
   /** A lit, unlit or physical material asset as a PBR material; its textures arrive as they load. */
@@ -163,6 +172,20 @@ export class AssetMaterials {
           slot.apply(texture);
         })
         .catch((err) => console.error(`[myco] failed to load texture "${image}" for ${path}:`, err));
+    }
+    const parallax = builtinParallaxMap(m, settings);
+    if (parallax) {
+      // ADR 0691 §1: the normal map (or a flat one) with the height map in its alpha, composed once per pair.
+      if (parallax.normal) entry.uses.add(parallax.normal);
+      entry.uses.add(parallax.height);
+      const load = async () => {
+        const [normal, height] = await Promise.all([parallax.normal ? this.deps.loadTexture(parallax.normal) : null, this.deps.loadTexture(parallax.height)]);
+        return { normal, height };
+      };
+      entry.parallax = this.parallaxMaps.acquire(parallax.normal, parallax.height, load, settings.tiling);
+      entry.parallax.texture.then((tex) => {
+        if (tex && this.assets.get(path) === entry) parallax.apply(tex);
+      });
     }
     return m;
   }

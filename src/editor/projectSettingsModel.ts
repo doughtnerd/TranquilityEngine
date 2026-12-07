@@ -194,7 +194,7 @@ export function moveTier(draft: SettingsDraft, index: number, by: number): Setti
   return withGraphics(draft, moved(g.tiers, index, by), g.defaultTier);
 }
 
-export type TierValueKey = "renderScale" | "antialias" | "shadows" | "shadowCascades" | "cascadedLights" | "shadowDistance" | "anisotropy" | "shaderLevel" | "postProcessing" | "bloom" | "ambientOcclusion" | "depthOfField" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "lodBias" | "lodFirstLevel" | "lodCrossfade" | "occlusionBuffer" | "occluderBudget" | "occlusionViews" | "halfResParticles" | "motionBlur" | "ssr" | "ssgi" | "softShadows" | "contactShadows" | "areaLights" | "volumetricClouds" | "terrainDetail" | "subsurface";
+export type TierValueKey = "renderScale" | "antialias" | "shadows" | "shadowCascades" | "cascadedLights" | "shadowDistance" | "anisotropy" | "shaderLevel" | "postProcessing" | "bloom" | "ambientOcclusion" | "depthOfField" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "lodBias" | "lodFirstLevel" | "lodCrossfade" | "occlusionBuffer" | "occluderBudget" | "occlusionViews" | "halfResParticles" | "motionBlur" | "ssr" | "ssgi" | "softShadows" | "contactShadows" | "areaLights" | "volumetricClouds" | "terrainDetail" | "subsurface" | "parallaxSteps";
 
 /** Set one value of a tier (as given: a bad one is reported by `settingsProblems`). */
 export function setTierValue(draft: SettingsDraft, index: number, key: TierValueKey, value: unknown): SettingsDraft {

@@ -27,6 +27,9 @@
  *   "attenuationColor": "#ffffff", "attenuationDistance": 0, // physical only: glass tint reached after that many metres (0: none)
  *   "iridescenceThicknessMin": 100, "iridescenceThicknessMax": 400, // physical only: film thickness range, nanometres
  *   "clearcoatMap": "", "clearcoatNormalMap": "", "clearcoatNormalScale": 1, … // physical only: each layer's texture (ADR 0118, MATERIAL_MAPS)
+ *   "heightMap": "",                    // lit and physical (ADR 0691 §1): height in red (white high), drawn with parallax
+ *   "heightScale": 0.05,                // lit and physical: how far the deepest height shifts the UVs at a grazing view, in UV units
+ *   "parallax": "occlusion",            // lit and physical: "off" | "offset" | "occlusion" (the default; applies only with a heightMap)
  *   "flowMap": "",                      // hair only (ADR 0691): strand direction in tangent space (RG, 0.5 = none); default the mesh tangent
  *   "primaryShift": -0.1, "secondaryShift": 0.1,    // hair only: the R and TRT highlights' shift along the strand, -1 … 1
  *   "primaryRoughness": 0.3, "secondaryRoughness": 0.5, // hair only: the R and TRT highlights' roughness, 0 … 1
@@ -121,8 +124,26 @@ export const MATERIAL_MAPS = [
   { key: "flowMap", label: "Flow Map", shader: "hair", group: "Hair", srgb: false },
   { key: "specularMap", label: "Specular Map", shader: "skin", group: "Skin", srgb: false },
   { key: "curvatureMap", label: "Curvature Map", shader: "skin", group: "Skin", srgb: false },
+  { key: "heightMap", label: "Height Map", shader: "lit", group: "Parallax", srgb: false },
 ] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical" | "hair" | "skin"; group?: string; srgb: boolean }[];
 export type MaterialMapKey = (typeof MATERIAL_MAPS)[number]["key"];
+
+/**
+ * How a lit or physical material draws its height map (ADR 0691 §1): not at all, by a single offset along the view, or
+ * by parallax occlusion mapping (ray-marched, steps by tier).
+ */
+export type MaterialParallax = "off" | "offset" | "occlusion";
+export const MATERIAL_PARALLAX_MODES: readonly MaterialParallax[] = ["off", "offset", "occlusion"];
+
+/** The built-in shaders that draw a height map with parallax (ADR 0691 §1). */
+const PARALLAX_SHADERS: readonly string[] = ["lit", "physical"];
+
+/**
+ * How a material draws parallax (ADR 0691 §1): its `parallax` when its shader takes a height map and it has one,
+ * else `off`. `parallax` defaults to `occlusion`, so a lit material with a height map draws occlusion unless told not to.
+ */
+export const parallaxMode = (settings: Pick<MaterialSettings, "shader" | "heightMap" | "parallax">): MaterialParallax =>
+  PARALLAX_SHADERS.includes(settings.shader) && settings.heightMap ? settings.parallax : "off";
 
 /** How a material's alpha is used: `auto` blends when the colour's alpha is below 1 (ADR 0043); `mask` cuts out below `alphaCutoff`. */
 export type MaterialAlphaMode = "auto" | "opaque" | "blend" | "mask";
@@ -202,6 +223,12 @@ export interface MaterialSettings extends Record<MaterialMapKey, string> {
   translucency: number;
   /** Skin only: the second specular lobe's share, 0–1 (Unreal's dual-lobe skin specular). */
   lobeMix: number;
+  /**
+   * Lit and physical (ADR 0691 §1): how far the deepest point of `heightMap` shifts the UVs, in UV units (Babylon's
+   * parallax scale), and how the height map draws. `parallax` applies only with a height map (`parallaxMode`).
+   */
+  heightScale: number;
+  parallax: MaterialParallax;
   doubleSided: boolean;
   /** Take the World's Fog (ADR 0071). */
   fog: boolean;
@@ -287,6 +314,8 @@ const commonDefaults = (): MaterialSettings => ({
   scatteringRadius: 3,
   translucency: 0,
   lobeMix: 0.15,
+  heightScale: 0.05,
+  parallax: "occlusion",
   doubleSided: false,
   fog: true,
   properties: {},
@@ -296,7 +325,7 @@ const commonDefaults = (): MaterialSettings => ({
 
 type PhysicalNumberKey = "clearcoat" | "clearcoatRoughness" | "sheen" | "sheenRoughness" | "transmission" | "thickness" | "ior" | "iridescence" | "iridescenceIOR" | "anisotropy" | "specularIntensity";
 /** Numbers of ADR 0118 with their allowed range. */
-const EXTRA_NUMBERS: readonly { key: "emissionIntensity" | "normalScale" | "occlusionStrength" | "alphaCutoff" | "clearcoatNormalScale" | "attenuationDistance" | "iridescenceThicknessMin" | "iridescenceThicknessMax"; min: number; max: number; expected: string }[] = [
+const EXTRA_NUMBERS: readonly { key: "emissionIntensity" | "normalScale" | "occlusionStrength" | "alphaCutoff" | "clearcoatNormalScale" | "attenuationDistance" | "iridescenceThicknessMin" | "iridescenceThicknessMax" | "heightScale"; min: number; max: number; expected: string }[] = [
   { key: "emissionIntensity", min: 0, max: Infinity, expected: "a number of 0 or more" },
   { key: "normalScale", min: -Infinity, max: Infinity, expected: "a number" },
   { key: "occlusionStrength", min: 0, max: 1, expected: "a number from 0 to 1" },
@@ -305,6 +334,7 @@ const EXTRA_NUMBERS: readonly { key: "emissionIntensity" | "normalScale" | "occl
   { key: "attenuationDistance", min: 0, max: Infinity, expected: "a number of 0 or more (0: no tint)" },
   { key: "iridescenceThicknessMin", min: 0, max: Infinity, expected: "a number of nanometres" },
   { key: "iridescenceThicknessMax", min: 0, max: Infinity, expected: "a number of nanometres" },
+  { key: "heightScale", min: 0, max: 1, expected: "a number from 0 to 1 (UV units)" },
 ];
 const PHYSICAL_UNIT_KEYS: PhysicalNumberKey[] = ["clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness", "transmission", "iridescence", "anisotropy", "specularIntensity"];
 const PHYSICAL_NUMBER_KEYS: (PhysicalNumberKey | "anisotropyRotation")[] = [...PHYSICAL_UNIT_KEYS, "thickness", "ior", "iridescenceIOR", "anisotropyRotation"];
@@ -427,6 +457,10 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
     else bad(key, expected);
   }
   settings.scatteringColor = color("scatteringColor", settings.scatteringColor);
+  if (raw.parallax !== undefined) {
+    if ((MATERIAL_PARALLAX_MODES as readonly unknown[]).includes(raw.parallax)) settings.parallax = raw.parallax as MaterialParallax;
+    else bad("parallax", '"off", "offset" or "occlusion"');
+  }
   if (raw.tiling !== undefined) {
     const t = raw.tiling;
     if (Array.isArray(t) && t.length === 2 && t.every((n) => typeof n === "number" && Number.isFinite(n) && n !== 0)) settings.tiling = [t[0], t[1]];
@@ -476,6 +510,7 @@ function materialJSON(settings: MaterialSettings): Record<string, unknown> {
   for (const { key } of MATERIAL_MAPS) if (settings[key]) out[key] = settings[key];
   for (const { key } of EXTRA_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (settings.alphaMode !== d.alphaMode) out.alphaMode = settings.alphaMode;
+  if (settings.parallax !== d.parallax) out.parallax = settings.parallax;
   if (colorHex(settings.attenuationColor) !== colorHex(d.attenuationColor)) out.attenuationColor = colorHex(settings.attenuationColor);
   if (settings.doubleSided) out.doubleSided = true;
   if (!settings.fog) out.fog = false;
