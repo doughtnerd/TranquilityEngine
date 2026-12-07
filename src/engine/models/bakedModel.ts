@@ -4,13 +4,13 @@
  * (`models/robot.fbx` → `models/robot.fbx.mycomesh`). Loading one needs no model loader, no parsing
  * and no three.js: typed arrays are views of the file's bytes. Internal: nothing here is public API.
  *
- * Layout (little-endian): the magic `MYCOMESH`, a u32 version (5), a u32 JSON length, the JSON
+ * Layout (little-endian): the magic `MYCOMESH`, a u32 version (6), a u32 JSON length, the JSON
  * (UTF-8, padded with spaces to 4 bytes), then the binary data every offset in the JSON points into
  * (each 4-byte aligned).
  *
  * ```jsonc
  * {
- *   "settings": { "scale": 1, "upAxis": "y", "normals": "import", "facing": "forward", "lod": {…} | null, "occluder": "auto" },  // what it was baked with
+ *   "settings": { "scale": 1, "upAxis": "y", "normals": "import", "facing": "forward", "lod": {…} | null, "occluder": "auto", "lightmapUVs": "auto" },  // what it was baked with
  *   "meshes": [{ "name": "Body", "path": ["Robot"], "positions": [offset, count], "normals": …,
  *                "uvs": …, "uvs2": …, "colors": …, "indices": [offset, count], "groups": […], "surfaces": [0, 1],
  *                "pose": { … }, "variantSurfaces": { "Red": [2, 1] } }],          // pose, variants: ADR 0118
@@ -30,7 +30,10 @@
  * }
  * ```
  *
- * A file of another version (older or newer) is refused, and the model loads from its file instead.
+ * Version 6 (ADR 0690 §2) keeps version 5's layout: its `uvs2` went through the `lightmapUVs` setting (kept, generated
+ * by xatlas with every stream remapped, or left as it was), and its settings name that setting. A version 5 file still
+ * loads as it is, whatever the setting: its `uvs2` is the model's own (the lightmap bake asks for such a model to be
+ * re-imported). A file of any other version (older or newer) is refused, and the model loads from its file instead.
  */
 import type { ImportSettings } from "../scene/importSettings";
 import { LAYER_MAP_KEYS, type MeshData, type ModelData, type ModelMesh, type ModelNode, type NodePose, type SurfaceInfo, type TextureInfo } from "../scene/models";
@@ -46,9 +49,11 @@ import type { Bounds6 } from "../scene/lod/types";
 /** @internal The suffix of a baked model beside its model file. */
 export const BAKED_SUFFIX = ".mycomesh";
 const MAGIC = "MYCOMESH";
-const VERSION = 5; // 2: node poses, lights and cameras, layer textures, variants (ADR 0118); 3: mirrored left-handed, `facing` (ADR 0164); 4: skins, morphs, tangents, skeleton, takes and clips, the `animation` settings (ADR 0371); 5: LOD levels, occluder stand-ins, bounds, the `lod` and `occluder` settings (ADR 0542)
+const VERSION = 6; // 2: node poses, lights and cameras, layer textures, variants (ADR 0118); 3: mirrored left-handed, `facing` (ADR 0164); 4: skins, morphs, tangents, skeleton, takes and clips, the `animation` settings (ADR 0371); 5: LOD levels, occluder stand-ins, bounds, the `lod` and `occluder` settings (ADR 0542); 6: lightmap UVs in `uvs2`, the `lightmapUVs` setting (ADR 0690 §2)
+/** The older version still read: version 5, before lightmap UVs, loads with the model's own `uvs2`. */
+const READS_BEFORE_LIGHTMAP_UVS = 5;
 
-type BakeSettings = Pick<ImportSettings, "scale" | "upAxis" | "normals" | "facing"> & Partial<Pick<ImportSettings, "animation" | "lod" | "occluder">>;
+type BakeSettings = Pick<ImportSettings, "scale" | "upAxis" | "normals" | "facing"> & Partial<Pick<ImportSettings, "animation" | "lod" | "occluder" | "lightmapUVs">>;
 type Range = [offset: number, count: number];
 type BakedTexture = { path: string; mimeType?: string | null; uvSet?: number } | { image: number; mimeType?: string | null; uvSet?: number };
 
@@ -190,7 +195,7 @@ export function encodeBakedModel(data: ModelData, settings: BakeSettings): { byt
   }));
   const a = data.animation;
   const json: BakedJson = {
-    settings: { scale: settings.scale, upAxis: settings.upAxis, normals: settings.normals, facing: settings.facing, ...(settings.animation ? { animation: settings.animation } : {}), lod: settings.lod ?? null, occluder: settings.occluder ?? "auto" },
+    settings: { scale: settings.scale, upAxis: settings.upAxis, normals: settings.normals, facing: settings.facing, ...(settings.animation ? { animation: settings.animation } : {}), lod: settings.lod ?? null, occluder: settings.occluder ?? "auto", lightmapUVs: settings.lightmapUVs ?? "auto" },
     meshes,
     surfaces,
     images,
@@ -252,10 +257,11 @@ export function decodeBakedModel(bytes: ArrayBuffer, settings: BakeSettings, url
   if (!isBakedModel(bytes)) throw new Error("not a baked model");
   const view = new DataView(bytes);
   const version = view.getUint32(8, true);
-  if (version !== VERSION) throw new Error(`baked model version ${version}; this engine reads ${VERSION}`);
+  if (version !== VERSION && version !== READS_BEFORE_LIGHTMAP_UVS) throw new Error(`baked model version ${version}; this engine reads ${READS_BEFORE_LIGHTMAP_UVS} and ${VERSION}`);
   const length = view.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 16, length))) as BakedJson;
   if (json.settings.scale !== settings.scale || json.settings.upAxis !== settings.upAxis || json.settings.normals !== settings.normals || json.settings.facing !== settings.facing || animationKey(json.settings) !== animationKey(settings) || lodKey(json.settings) !== lodKey(settings)) return null;
+  if (version === VERSION && (json.settings.lightmapUVs ?? "auto") !== (settings.lightmapUVs ?? "auto")) return null;
   const base = 16 + length;
   const f32 = (r: Range | undefined) => (r ? new Float32Array(bytes, base + r[0], r[1]) : null);
   const u16 = (r: Range) => new Uint16Array(bytes, base + r[0], r[1]);

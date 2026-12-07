@@ -45,7 +45,9 @@
  *     "levels": [{ "ratio": 0.5, "error": 0.01 }, { "ratio": 0.25, "error": 0.02 }],
  *     "attributes": true, "permissive": false, "lockBorders": false, "pixelError": 1
  *   },
- *   "occluder": "none"            // models: the occluder stand-in (ADR 0543 §3), "auto" (default) | "lod" | "none"
+ *   "occluder": "none",           // models: the occluder stand-in (ADR 0543 §3), "auto" (default) | "lod" | "none"
+ *   "lightmapUVs": "keep"         // models: the second UV set lightmaps use (ADR 0690 §2), "auto" (default: the
+ *                                 //   model's own when it can hold a lightmap, else generated) | "keep" | "off"
  * }
  * ```
  *
@@ -113,6 +115,11 @@ export type ModelFacing = "forward" | "back";
 export const MODEL_FACINGS: readonly ModelFacing[] = ["forward", "back"];
 /** Where a model's parts turn (ADR 0118): about the model's origin, or about their own node in the file. */
 export type ModelPivots = "model" | "node";
+/**
+ * Models (ADR 0690 §2): the second UV set lightmaps use. `auto` keeps the model's own when it can hold a lightmap (no
+ * overlaps, enough padding) and generates one otherwise; `keep` uses the model's own as it is; `off` gives the model none.
+ */
+export type LightmapUvSetting = "auto" | "keep" | "off";
 
 /** An ambisonic clip's channel convention (ADR 0162 §2.4): AmbiX is ACN order with SN3D, FuMa the older B-format. */
 export type AmbisonicConvention = "ambix" | "fuma";
@@ -265,6 +272,8 @@ export interface ImportSettings {
   lod: LodSettings | null;
   /** Models (ADR 0543 §3): the occluder stand-in, beside `lod`. */
   occluder: OccluderSetting;
+  /** Models (ADR 0690 §2): the second UV set lightmaps use. */
+  lightmapUVs: LightmapUvSetting;
   /**
    * Top-level keys this engine doesn't know (a newer engine's, a tool's), kept as written so rewriting the sidecar
    * doesn't lose them (ADR 0574); written back after the known keys. Absent when there are none.
@@ -303,6 +312,7 @@ const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSe
   animation: null,
   lod: null,
   occluder: "auto",
+  lightmapUVs: "auto",
 });
 
 /** The top-level sidecar keys this engine reads: every setting's, and the format header. */
@@ -500,6 +510,10 @@ export function parseImportSettings(input: unknown, where = "import settings"): 
   if (raw.occluder !== undefined) {
     if (raw.occluder === "auto" || raw.occluder === "lod" || raw.occluder === "none") settings.occluder = raw.occluder;
     else bad("occluder", '"auto", "lod" or "none"');
+  }
+  if (raw.lightmapUVs !== undefined) {
+    if (raw.lightmapUVs === "auto" || raw.lightmapUVs === "keep" || raw.lightmapUVs === "off") settings.lightmapUVs = raw.lightmapUVs;
+    else bad("lightmapUVs", '"auto", "keep" or "off"');
   }
   if (raw.sprites !== undefined) {
     if (!Array.isArray(raw.sprites)) bad("sprites", "a list");
@@ -710,6 +724,7 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
   if (animation) out.animation = animation;
   if (settings.lod) out.lod = lodSettingsToJson(settings.lod);
   if (settings.occluder !== d.occluder) out.occluder = settings.occluder;
+  if (settings.lightmapUVs !== d.lightmapUVs) out.lightmapUVs = settings.lightmapUVs;
   if (settings.sprites.length > 0) {
     out.sprites = settings.sprites.map((s) => ({ name: s.name, rect: [...s.rect], pivot: [...s.pivot], ...(s.border && s.border.some((b) => b !== 0) ? { border: [...s.border] } : {}), ...(s.fill === "tile" ? { fill: "tile" } : {}), ...(s.skin ? { skin: sectionJson("skin", s.skin) } : {}), ...(s.outline && s.outline.length ? { outline: s.outline.map((poly) => poly.map((p) => [p[0], p[1]])) } : {}) }));
   }

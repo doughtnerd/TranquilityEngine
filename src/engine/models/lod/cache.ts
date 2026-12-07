@@ -12,8 +12,7 @@
  */
 import type { LodSettings, OccluderSetting } from "../../scene/lod/types";
 import type { GeneratedLods, LodSource } from "./generate";
-import { streamArrays } from "./streams";
-import { FNV1A_OFFSET, fnv1aWord, hex32 } from "../../core/hash";
+import { hashArrays, streamArrays } from "./streams";
 
 /** Generates a mesh's levels (`generate.ts`'s `generateLods`, inline or through a worker). */
 export type LodGenerator = (source: LodSource, settings: LodSettings, occluder: OccluderSetting) => Promise<GeneratedLods>;
@@ -49,37 +48,12 @@ export function memoryLodCache(): LodCache {
   };
 }
 
-/** Two 32-bit hashes (FNV-1a and a multiply-xorshift) over the bytes of `arrays`, as 16 hex digits. */
-function hashArrays(arrays: readonly ArrayBufferView[]): string {
-  let a = FNV1A_OFFSET;
-  let b = 0x9e3779b9;
-  for (const view of arrays) {
-    const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-    const words = Math.floor(bytes.length / 4);
-    const aligned = view.byteOffset % 4 === 0 ? new Uint32Array(view.buffer, view.byteOffset, words) : null;
-    for (let i = 0; i < words; i++) {
-      const w = aligned ? aligned[i] : bytes[i * 4] | (bytes[i * 4 + 1] << 8) | (bytes[i * 4 + 2] << 16) | (bytes[i * 4 + 3] << 24);
-      a = fnv1aWord(a, w);
-      b = Math.imul(b ^ w, 0x85ebca6b);
-      b ^= b >>> 13;
-    }
-    for (let i = words * 4; i < bytes.length; i++) {
-      a = fnv1aWord(a, bytes[i]);
-      b = Math.imul(b ^ bytes[i], 0x85ebca6b);
-    }
-    // The length separates [x][yz] from [xy][z].
-    a = fnv1aWord(a, bytes.length);
-    b = Math.imul(b ^ bytes.length, 0xc2b2ae35);
-  }
-  return hex32(a) + hex32(b);
-}
-
 /**
  * What the generator makes, beyond its input: bumped whenever the same input would give other output, so entries made by
  * an older generator (memory or `.myco/lod/` files) are never hit. 2: hole-trimmed stand-ins with per-triangle errors
  * and neighbours (ADR 0543 §3).
  */
-const GENERATOR_VERSION = 3; // 2: trimmed stand-ins; 3: lighter normals under Permissive
+const GENERATOR_VERSION = 4; // 2: trimmed stand-ins; 3: lighter normals under Permissive; 4: the second UV set weighted (ADR 0690 §2)
 
 /** The cache key of `source` generated with `settings` and `occluder`. */
 export function lodCacheKey(source: LodSource, settings: LodSettings, occluder: OccluderSetting): string {

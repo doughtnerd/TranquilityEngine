@@ -50,6 +50,33 @@ runtime. The bake checks this: a baked renderer whose node moves gets a warning 
 - **Built-in shapes** (`builtin:cube` …) get a UV2 written by hand.
 - **Storage:** `.mycomesh` moves to v6 with the stream. v5 files load without it, and a bake asks to re-import them.
 - **Code:** `models/lightmapUv/`, renderer-neutral.
+- **As built (2026-12-07, L2):**
+  - *Library:* npm `xatlas-wasm` 0.2.0 (MIT, xatlas © Jonathan Young, MIT; published 2026-11-09). About 50 KB of JS
+    and a 173 KB `xatlas.wasm` fetched on first use; it runs unchanged in Node (tests, export) and module workers, and
+    exposes `padding`, `resolution` and `texelsPerUnit`. Not chosen: `xatlas-three` (depends on three.js),
+    `xatlasjs` (2024, comlink), `xatlas-web` (2022). Only `lightmapUv/xatlas.ts` imports it; the dev server serves it
+    unbundled (`optimizeDeps.exclude`), since it finds its wasm beside its own module.
+  - *Measures:* UVs are xatlas's texels over its atlas's larger side, in [0, 1] with square texels. Generation leaves
+    2 texels around each chart at a 512 reference (about 4 between charts). `auto` keeps the model's own `uvs2` when
+    every used coordinate is in [0, 1], no two triangles overlap and charts are at least 2 texels apart at 512
+    (`lightmapUv/check.ts`, a grid-binned pure checker; a chart is triangles joined by a corner with the same UV and
+    position).
+  - *`uvs2` is also glTF `TEXCOORD_1`*, which textures may read. When one does and the model's own set can't hold a
+    lightmap, `auto` leaves it alone with a warning (that mesh can't be lightmapped), rather than break the texture.
+  - *Skinned and morphed meshes are skipped:* they deform, and their renderer has no `contributeGI`. The stream
+    remap still covers skin and morph streams (tested).
+  - *LOD levels:* generation runs before LOD generation, so every level indexes LOD0's vertices and their UV2; the
+    simplifier now weights `uvs2` like `uvs` (LOD cache generator version 4). No level triangle crosses a chart seam,
+    but coarse levels can fold a few triangles over inside a chart (11 pairs of 2,256 triangles at LOD2 of a dense
+    sphere; the simplifier bounds attribute error, not UV flips). Left open.
+  - *Storage:* `.mycomesh` v6 has v5's layout: the version says its `uvs2` went through `lightmapUVs`, and the settings
+    name it (compared only for v6). A v5 file loads as it is under any setting. The editor runs generation in the
+    LOD worker (one worker, two request kinds) and caches in `.myco/lightmap-uv/`, keyed by positions, normals, own
+    `uvs2`, triangles, whether textures read `uvs2`, the setting, the measures and the xatlas build; an entry holds only
+    the gather table and the layout. Games never generate; the export bakes inline.
+  - *Built-in shapes:* cube faces in a 3 × 2 grid of square cells; sphere and capsule latitude-longitude (without the
+    poles' half-segment offset); cylinder caps side by side under the unrolled side at one texel density; plane and
+    quad the whole square. Each chart is inset 2 texels at 512.
 
 **3. The baker is a Rust core, `native/lightbake/`.**
 - **What it does:** builds a BVH (SAH, binned) over the static triangles, puts texels on the surface (positions and

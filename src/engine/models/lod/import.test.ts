@@ -1,5 +1,5 @@
 // ADR 0542 §1: the sidecar's `lod` and `occluder`, model loading with and without a generation host (the editor and a
-// game), and `.mycomesh` version 5, driven through the sidecar parser, `loadMeshes`, `bakeModelFile` and
+// game), and `.mycomesh` version 5 (6 since ADR 0690), driven through the sidecar parser, `loadMeshes`, `bakeModelFile` and
 // `decodeBakedModel`.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../../scene/Assets";
@@ -10,6 +10,8 @@ import { bakeModelFile } from "../parse";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { memoryLodCache, setLodHost } from "./cache";
 import { generateLods } from "./generate";
+import { memoryLightmapUvCache, setLightmapUvHost } from "../lightmapUv/cache";
+import { lightmapUvsFor } from "../lightmapUv/generate";
 
 describe("the sidecar's lod and occluder (ADR 0542 §1, 0543 §3)", () => {
   it("defaults to no levels and an automatic occluder, and an old sidecar writes back unchanged", () => {
@@ -130,6 +132,7 @@ function expectShared(mesh: ModelMesh): void {
 describe("models with generated levels", () => {
   afterEach(() => {
     setLodHost(null);
+    setLightmapUvHost(null);
     Assets.clearSources();
     vi.restoreAllMocks();
   });
@@ -160,13 +163,15 @@ describe("models with generated levels", () => {
     expectShared(mesh);
   }, 60_000);
 
-  it("bake into .mycomesh version 5 and decode to the same levels, re-baked when the lod settings change", async () => {
+  it("bake into .mycomesh version 6 and decode to the same levels, re-baked when the lod settings change", async () => {
     use({ "models/baked-rock.obj": OBJ_URL, "models/baked-rock.obj.meta.json": SIDECAR });
     setLodHost({ generate: generateLods, cache: memoryLodCache() });
+    setLightmapUvHost({ generate: (s) => lightmapUvsFor(s), cache: memoryLightmapUvCache() }); // as the editor (ADR 0690 §2)
     const [loaded] = await loadMeshes("asset:models/baked-rock.obj");
-    setLodHost(null); // the export bakes inline without the editor's host
+    setLodHost(null); // the export bakes inline without the editor's hosts
+    setLightmapUvHost(null);
     const { bytes } = await bakeModelFile("models/baked-rock.obj");
-    expect(new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true)).toBe(5);
+    expect(new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true)).toBe(6);
     const decoded = decodeBakedModel(bytes.slice().buffer, settingsWithLod(), (p) => p)!;
     const [mesh] = decoded.meshes;
     expectShared(mesh);
@@ -216,7 +221,7 @@ describe("models with generated levels", () => {
     const { bytes } = await bakeModelFile("models/old-rock.obj");
     const old = bytes.slice();
     new DataView(old.buffer).setUint32(8, 4, true);
-    expect(() => decodeBakedModel(old.buffer, defaultImportSettings(), (p) => p)).toThrow(/version 4; this engine reads 5/);
+    expect(() => decodeBakedModel(old.buffer, defaultImportSettings(), (p) => p)).toThrow(/version 4; this engine reads 5 and 6/);
   });
 
   it("load a game's baked levels without generating anything", async () => {

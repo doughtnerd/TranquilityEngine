@@ -1,25 +1,26 @@
 /**
- * LOD generation in a Web Worker (ADR 0542 §1): the editor's model load hands each mesh to one worker (`worker.ts`) and
- * awaits its levels, so meshoptimizer and the Hausdorff sampling stay off the main thread. Internal: not public API.
+ * The model import worker (ADR 0542 §1, ADR 0690 §2): the editor's model load hands each mesh to one worker
+ * (`worker.ts`) and awaits its LOD levels or its lightmap UVs, so meshoptimizer, the Hausdorff sampling and xatlas stay
+ * off the main thread. Internal: not public API.
  *
- * The protocol is two ends of a message port: `lodGeneratorOver` (the editor's side) and `serveLodGeneration` (the
- * worker's). Requests copy the mesh; replies transfer the generated arrays.
+ * The protocol is two ends of a message port: `importGeneratorsOver` (the editor's side) and `serveImportGeneration`
+ * (the worker's). Requests copy the mesh; replies transfer the generated arrays.
  */
 import type { LodSettings, OccluderSetting } from "../../scene/lod/types";
 import { generateLods, type GeneratedLods, type LodSource } from "./generate";
 import type { LodGenerator } from "./cache";
 import { streamArrays } from "./streams";
+import { lightmapUvsFor } from "../lightmapUv/generate";
+import type { LightmapUvResult, LightmapUvSource } from "../lightmapUv/layout";
+import type { LightmapUvGenerator } from "../lightmapUv/cache";
 
-/** A request to the worker. */
-interface LodRequest {
-  readonly id: number;
-  readonly source: LodSource;
-  readonly settings: LodSettings;
-  readonly occluder: OccluderSetting;
-}
+/** A request to the worker: one mesh's levels, or its lightmap UVs. */
+type ImportRequest =
+  | { readonly id: number; readonly kind: "lods"; readonly source: LodSource; readonly settings: LodSettings; readonly occluder: OccluderSetting }
+  | { readonly id: number; readonly kind: "lightmapUvs"; readonly source: LightmapUvSource };
 
-/** The worker's reply: the levels, or why it failed. */
-type LodReply = { readonly id: number; readonly lods: GeneratedLods } | { readonly id: number; readonly error: string };
+/** The worker's reply: the result, or why it failed. */
+type ImportReply = { readonly id: number; readonly result: GeneratedLods | LightmapUvResult } | { readonly id: number; readonly error: string };
 
 /** One end of a message channel (a Worker, the worker's own scope, or a `MessagePort`). */
 export interface LodPort {
@@ -36,7 +37,7 @@ function portFailure(event: Event): Error {
 }
 
 /** Every buffer of `lods`, once each (the occluder's indices may be its level's own). */
-function transferList(lods: GeneratedLods): Transferable[] {
+function lodTransferList(lods: GeneratedLods): Transferable[] {
   const buffers = new Set<ArrayBufferLike>();
   for (const a of streamArrays(lods.streams)) buffers.add(a.buffer);
   for (const l of lods.levels) buffers.add(l.indices.buffer);
@@ -44,32 +45,41 @@ function transferList(lods: GeneratedLods): Transferable[] {
   return [...buffers] as Transferable[];
 }
 
-/** The worker's side: answers every request on `port` with `generateLods`. */
-export function serveLodGeneration(port: LodPort): void {
+/** The buffers of a lightmap UV result. */
+const lightmapTransferList = (result: LightmapUvResult): Transferable[] => (result.kind === "generated" ? [result.uvs.buffer, result.source.buffer, result.indices.buffer] : []) as Transferable[];
+
+/** The worker's side: answers every request on `port` with `generateLods` or `lightmapUvsFor`. */
+export function serveImportGeneration(port: LodPort): void {
   port.addEventListener("message", (event) => {
-    const request = event.data as LodRequest;
-    generateLods(request.source, request.settings, request.occluder).then(
-      (lods) => port.postMessage({ id: request.id, lods } satisfies LodReply, transferList(lods)),
-      (err: unknown) => port.postMessage({ id: request.id, error: (err as Error)?.message ?? String(err) } satisfies LodReply),
-    );
+    const request = event.data as ImportRequest;
+    const reply = (result: GeneratedLods | LightmapUvResult, transfer: Transferable[]) => port.postMessage({ id: request.id, result } satisfies ImportReply, transfer);
+    const fail = (err: unknown) => port.postMessage({ id: request.id, error: (err as Error)?.message ?? String(err) } satisfies ImportReply);
+    if (request.kind === "lightmapUvs") lightmapUvsFor(request.source).then((r) => reply(r, lightmapTransferList(r)), fail);
+    else generateLods(request.source, request.settings, request.occluder).then((lods) => reply(lods, lodTransferList(lods)), fail);
   });
 }
 
+/** Both kinds of generation over one port. */
+export interface ImportGenerators {
+  readonly lods: LodGenerator;
+  readonly lightmapUvs: LightmapUvGenerator;
+}
+
 /**
- * The editor's side: a generator that sends each mesh over `port` and resolves with the reply. A failure of the port
+ * The editor's side: generators that send each mesh over `port` and resolve with the reply. A failure of the port
  * itself (a worker whose module didn't load, a reply that can't be read) rejects every request still waiting, since
- * none of them will be answered; the model then loads without levels, with a warning (`parse.ts`).
+ * none of them will be answered; the model then loads without levels or generated UVs, with a warning (`parse.ts`).
  */
-export function lodGeneratorOver(port: LodPort): LodGenerator {
+export function importGeneratorsOver(port: LodPort): ImportGenerators {
   let nextId = 1;
-  const waiting = new Map<number, { resolve: (lods: GeneratedLods) => void; reject: (err: Error) => void }>();
+  const waiting = new Map<number, { resolve: (result: never) => void; reject: (err: Error) => void }>();
   port.addEventListener("message", (event) => {
-    const reply = event.data as LodReply;
+    const reply = event.data as ImportReply;
     const w = waiting.get(reply.id);
     if (!w) return;
     waiting.delete(reply.id);
     if ("error" in reply) w.reject(new Error(reply.error));
-    else w.resolve(reply.lods);
+    else w.resolve(reply.result as never);
   });
   const fail = (event: Event) => {
     const err = portFailure(event);
@@ -79,27 +89,35 @@ export function lodGeneratorOver(port: LodPort): LodGenerator {
   };
   port.addEventListener("error", fail);
   port.addEventListener("messageerror", fail);
-  return (source, settings, occluder) =>
-    new Promise<GeneratedLods>((resolve, reject) => {
+  const send = <T,>(request: ImportRequest extends infer R ? (R extends unknown ? Omit<R, "id"> : never) : never): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
       const id = nextId++;
-      waiting.set(id, { resolve, reject });
-      port.postMessage({ id, source, settings, occluder } satisfies LodRequest);
+      waiting.set(id, { resolve: resolve as (result: never) => void, reject });
+      port.postMessage({ id, ...request } as ImportRequest);
     });
+  return {
+    lods: (source, settings, occluder) => send<GeneratedLods>({ kind: "lods", source, settings, occluder }),
+    lightmapUvs: (source) => send<LightmapUvResult>({ kind: "lightmapUvs", source }),
+  };
 }
 
-/** The editor's generator: one module Worker running `worker.ts`, started on first use, and started again after it fails. */
-export function workerLodGenerator(): LodGenerator {
-  let generator: LodGenerator | null = null;
-  return (source, settings, occluder) => {
-    if (!generator) {
+/** The editor's generators: one module Worker running `worker.ts`, shared by both, started on first use and again after it fails. */
+export function workerImportGenerators(): ImportGenerators {
+  let current: ImportGenerators | null = null;
+  const generators = (): ImportGenerators => {
+    if (!current) {
       const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-      const own = lodGeneratorOver(worker);
-      generator = own;
+      const own = importGeneratorsOver(worker);
+      current = own;
       worker.addEventListener("error", () => {
         worker.terminate();
-        if (generator === own) generator = null;
+        if (current === own) current = null;
       });
     }
-    return generator(source, settings, occluder);
+    return current;
+  };
+  return {
+    lods: (source, settings, occluder) => generators().lods(source, settings, occluder),
+    lightmapUvs: (source) => generators().lightmapUvs(source),
   };
 }
