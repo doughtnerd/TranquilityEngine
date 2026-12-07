@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { Panel } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useDraftText } from "../widgets/draftText";
-import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
+import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, SUBSURFACE_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
 import { inputActionSets } from "../../engine/editor";
@@ -780,6 +780,10 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label title="Terrain patches split past 8 (low), 4 (medium) or 2 (high) pixels of error (ADR 0689)">
               <span class="tier-label">Terrain detail</span>
               {choice(i, "terrainDetail", "terrain detail", TERRAIN_DETAILS)}
+            </label>
+            <label title="Skin's subsurface scattering: off uses the pre-integrated lookup; low/medium/high blur skin's diffuse light with 11/21/32 samples per pixel (ADR 0691)">
+              <span class="tier-label">Subsurface scattering</span>
+              {choice(i, "subsurface", "subsurface scattering", SUBSURFACE_QUALITIES)}
             </label>
             <label>
               <span class="tier-label">Reflection probes</span>

@@ -10,6 +10,7 @@ import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Ta
 import type { FrameGraphMycoTAATask } from "../render/babylon/temporalAA";
 import type { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask.js";
 import type { FrameGraphSSGITask } from "../render/babylon/ssgiPasses";
+import type { FrameGraphSubsurfaceTask } from "../render/babylon/subsurfacePasses";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { _ObserveArray } from "@babylonjs/core/Misc/arrayTools.js";
 import { matrixChanged, refillIfChanged } from "../render/changeDetection";
@@ -433,6 +434,74 @@ describe("screen-space GI and reflections (ADR 0687)", () => {
       expect((tasks[at("taa0")] as FrameGraphMycoTAATask).sourceTexture).toBe(ssr.outputTexture);
       // Recording the SSGI task (Babylon's build) didn't fail for want of an input.
       expect(logged.mock.calls.flat().join(" ")).not.toContain("SSGI task");
+    } finally {
+      added.mockRestore();
+      logged.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
+describe("skin's subsurface pass (ADR 0691 §2)", () => {
+  it("is built only while skin is visible: a diffuse target the opaque pass writes, then the pass, before the transparent pass", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { Constants } = await import("@babylonjs/core/Engines/constants.js");
+    const { MaterialHelperGeometryRendering } = await import("@babylonjs/core/Materials/materialHelper.geometryrendering.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const { SubsurfaceProfileTable } = await import("../render/subsurface");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    engine.getCaps().maxDrawBuffers = 8; // NullEngine says 0, and the geometry pass checks its targets against it
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {}); // the GPU build itself fails on NullEngine
+    try {
+      frame.render([view], [], [], 1);
+      expect(added.mock.calls.map(([t]) => t.name)).not.toContain("subsurface0");
+      await vi.waitFor(() => expect(frame.ready || logged.mock.calls.length > 0).toBe(true)); // the (failing) build settles
+      await new Promise((r) => setTimeout(r, 0));
+      added.mockClear();
+
+      frame.subsurface = { samples: 21, profiles: new SubsurfaceProfileTable(() => {}) };
+      frame.render([view], [], [], 1); // a new plan key: rebuilt with the pass
+      await new Promise((r) => setTimeout(r, 20)); // Babylon records the tasks, then waits for them to be ready
+      const tasks = added.mock.calls.map(([task]) => task);
+      const names = tasks.map((t) => t.name);
+      const at = (name: string) => names.indexOf(name);
+      expect(at("sssClear0")).toBeGreaterThanOrEqual(0);
+      expect(at("sssClear0")).toBeLessThan(at("render0"));
+      expect(at("render0")).toBeLessThan(at("subsurface0"));
+      expect(at("subsurface0")).toBeLessThan(at("renderTransparent0")); // the transparent surfaces aren't blurred
+      expect(at("renderTransparent0")).toBeLessThan(at("taa0"));
+      const geometry = tasks[at("geometry0")] as FrameGraphGeometryRendererTask;
+      expect(geometry.textureDescriptions.map((d) => d.type)).toContain(Constants.PREPASS_ALBEDO_TEXTURE_TYPE);
+      const clear = tasks[at("sssClear0")] as unknown as { outputTexture: number };
+      const render = tasks[at("render0")] as FrameGraphObjectRendererTask;
+      const sss = tasks[at("subsurface0")] as FrameGraphSubsurfaceTask;
+      expect(sss.sampleCount).toBe(21);
+      expect(sss.colorTexture).toBe(render.outputTexture);
+      expect(sss.diffuseTexture).toBe(clear.outputTexture);
+      expect(sss.depthTexture).toBe(geometry.geometryViewDepthTexture);
+      expect(sss.albedoTexture).toBe(geometry.geometryAlbedoTexture);
+      expect(sss.camera).toBe(camera);
+      // Recorded: the opaque pass draws into the image and the diffuse target, PBR's colour to the first, irradiance to the second.
+      expect(Array.isArray(render.targetTexture) && render.targetTexture[1]).toBe(clear.outputTexture);
+      const configuration = MaterialHelperGeometryRendering.GetConfiguration(render.objectRenderer.renderPassId);
+      expect(configuration.defines).toMatchObject({ PREPASS_COLOR_INDEX: 0, PREPASS_IRRADIANCE_INDEX: 1 });
+      const transparent = tasks[at("renderTransparent0")] as FrameGraphObjectRendererTask;
+      expect(Array.isArray(transparent.targetTexture)).toBe(false);
+      expect(MaterialHelperGeometryRendering.GetConfiguration(transparent.objectRenderer.renderPassId)).toBeUndefined();
+      expect(logged.mock.calls.flat().join(" ")).not.toContain("Subsurface task");
     } finally {
       added.mockRestore();
       logged.mockRestore();

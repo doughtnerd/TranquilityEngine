@@ -12,7 +12,7 @@ import { SSR_SETTINGS } from "./ssr";
 import type { FroxelGrid } from "./volumetricGrid";
 
 /** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
+export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "render" | "subsurface" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
 
 export interface CameraPassPlan {
   /**
@@ -29,7 +29,8 @@ export interface CameraPassPlan {
   readonly geometry: GeometryTextures | null;
   /**
    * Whether the camera's colour and depth may be multisampled: not when ambient occlusion's geometry pass would need to
-   * share a multisampled depth, nor with temporal anti-aliasing (ADR 0685), which resolves edges itself.
+   * share a multisampled depth, nor with temporal anti-aliasing (ADR 0685), which resolves edges itself, nor with skin's
+   * subsurface pass (ADR 0691), whose render pass writes a second, single-sampled target.
    */
   readonly multisample: boolean;
   /** Ambient occlusion's share of the camera's resolution (a build-time choice), or null without it. */
@@ -56,6 +57,11 @@ export interface CameraPassPlan {
    * lights hold the channels is per-frame data, so only the count is in the key.
    */
   readonly contactShadows: number;
+  /**
+   * ADR 0691 §2: the subsurface pass's disk samples per pixel (0: no `subsurface` pass). With it the render pass writes
+   * skin's diffuse light to a second target, the geometry pass adds albedo, and the camera isn't multisampled.
+   */
+  readonly subsurface: number;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
 }
@@ -122,8 +128,13 @@ export interface VolumetricLayout {
  * reflectivity and SSGI its albedo and motion vectors.
  *
  * ADR 0686: automatic exposure (`exposure`) meters the image after TAA, before the effects, on every tier.
+ *
+ * ADR 0691 §2: with `subsurface` samples (above 0: a skin draw is visible and the tier runs the pass) the `subsurface`
+ * pass blurs skin's diffuse light right after the render pass's opaque surfaces, before volumetric fog applies to them
+ * and before the transparent surfaces draw over them (so neither is blurred into the skin); it reads the geometry pass's
+ * depth and albedo.
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0): CameraPassPlan {
+export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0, subsurface = 0): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
   const taa = effects?.antialias === "taa";
   const velocity = needsVelocity(effects);
@@ -131,7 +142,8 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   const contact = Math.max(0, Math.floor(contactShadows));
   const ssr = effects?.ssr ?? null;
   const ssgi = effects?.ssgi ?? null;
-  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0;
+  const sss = Math.max(0, Math.floor(subsurface));
+  const geometry = sss > 0 || depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
@@ -140,6 +152,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   if (lit) passes.push("lights2d");
   if (volumetric) passes.push("volumetric");
   passes.push("render");
+  if (sss > 0) passes.push("subsurface");
   if (volumetric) passes.push("volumetricApply");
   if (lowRes) passes.push("lowres");
   if (ssgi) passes.push("ssgi");
@@ -155,8 +168,8 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   if (fxaa) passes.push("fxaa");
   const plan = {
     passes,
-    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi, velocity, blurVelocity: motionBlur, reflectivity: !!ssr, albedo: !!ssgi } : null,
-    multisample: !ao && !taa,
+    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi, velocity, blurVelocity: motionBlur, reflectivity: !!ssr, albedo: !!ssgi || sss > 0 } : null,
+    multisample: !ao && !taa && sss === 0,
     aoRatio: ao ? AO_SETTINGS[ao.quality].ratio : null,
     ssrRatio: ssr ? SSR_SETTINGS[ssr.quality].ratio : null,
     ssgi: ssgi ? { ratio: SSGI_SETTINGS[ssgi.quality].ratio, rays: SSGI_SETTINGS[ssgi.quality].rays } : null,
@@ -164,6 +177,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
     lights2D: lit,
     volumetric,
     contactShadows: contact,
+    subsurface: sss,
   };
   return { ...plan, key: layoutKey(plan) };
 }
@@ -191,6 +205,8 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
           return `volumetric(${p.volumetric!.grid.join("x")},${p.volumetric!.temporal ? "t" : "-"},${p.volumetric!.shadow},${p.volumetric!.media})`;
         case "contactShadows":
           return `contactShadows(${p.contactShadows})`;
+        case "subsurface":
+          return `subsurface(${p.subsurface})`;
         case "finish":
           return p.finishToLdr ? "finish>ldr" : "finish";
         default:

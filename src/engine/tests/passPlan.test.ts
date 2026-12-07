@@ -254,3 +254,36 @@ describe("contact shadows (ADR 0688)", () => {
     expect(k(4)).toContain("contactShadows(4)");
   });
 });
+
+describe("skin's subsurface pass (ADR 0691 §2)", () => {
+  const fog = { grid: [96, 54, 32] as const, temporal: true, shadow: "none" as const, media: "" };
+  const plan = (samples: number, e: PostEffects | null = null, lowRes = false, volumetric: typeof fog | null = null) => planCameraPasses(e, false, null, lowRes, volumetric, 0, samples);
+
+  it("is planned only when a skin draw is visible (samples above 0), off by default", () => {
+    expect(planCameraPasses(null).passes).not.toContain("subsurface");
+    expect(plan(0).passes).toEqual(["clear", "render", "finish"]);
+    expect(plan(0).subsurface).toBe(0);
+    expect(plan(21).subsurface).toBe(21);
+  });
+
+  it("runs right after the render pass, before volumetric fog's apply, the half-res pass, SSGI, SSR and TAA", () => {
+    const e = effects({ antialias: "taa", ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" }, ssgi: { intensity: 1, radius: 5, quality: "low" } });
+    const passes = plan(11, e, true, fog).passes;
+    expect(passes.slice(0, 9)).toEqual(["clear", "geometry", "volumetric", "render", "subsurface", "volumetricApply", "lowres", "ssgi", "ssr"]);
+    expect(passes.indexOf("subsurface")).toBeLessThan(passes.indexOf("taa"));
+  });
+
+  it("asks the geometry pass for depth and albedo, and turns multisampling off", () => {
+    const p = plan(11);
+    expect(p.passes).toEqual(["clear", "geometry", "render", "subsurface", "finish"]);
+    expect(p.geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: true });
+    expect(p.multisample).toBe(false);
+    expect(plan(0).multisample).toBe(true);
+  });
+
+  it("keys the sample count (a shader variant), not the profiles", () => {
+    expect(plan(11).key).toContain("subsurface(11)");
+    expect(plan(11).key).not.toBe(plan(21).key);
+    expect(plan(0).key).toBe(planCameraPasses(null).key);
+  });
+});
