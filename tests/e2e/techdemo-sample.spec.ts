@@ -17,6 +17,11 @@ import { captureView, pixelsChanged, type ViewCapture } from "./viewCapture";
  * importing 26 models (LOD levels, UV2) and loading the scene. Both tests are `@slow` for that reason.
  */
 const START = 480_000;
+/**
+ * How long the game's loading screen may take to hand over to the title: it counts 30 warm-up frames after the settings
+ * and the terrain load, and under software GL the first frames of this scene take seconds each while shaders compile.
+ */
+const LOAD = 300_000;
 /** The fly-through plays at this game speed (`Time.timeScale`) in the @slow test, so its ~240 s fit a test. */
 const TOUR_SPEED = 4;
 
@@ -122,7 +127,7 @@ test("the tech demo plays to its title: the view keeps changing on the platform'
   await page.locator("#game-view canvas").first().focus();
 
   // The loading screen (settings, the terrain's heights, warm-up frames) hands over to the title.
-  await expect.poll(async () => (await demoState(page))?.screen, { timeout: 90_000, message: "the loading screen finishes" }).toBe("title");
+  await expect.poll(async () => (await demoState(page))?.screen, { timeout: LOAD, message: "the loading screen finishes" }).toBe("title");
   const state = (await demoState(page))!;
   expect(state.screens).toBe(1);
 
@@ -141,7 +146,7 @@ test("the tech demo's whole fly-through reaches the credits, then plays on at Lo
   await openEditor(page, { sample: "techdemo", timeout: 90_000 });
   await play(page, { startTimeout: START });
   await page.locator("#game-view canvas").first().focus();
-  await expect.poll(async () => (await demoState(page))?.screen, { timeout: 90_000 }).toBe("title");
+  await expect.poll(async () => (await demoState(page))?.screen, { timeout: LOAD }).toBe("title");
 
   // Watch the tour: the title goes, the fly-through plays (sped up), then the finale, whose last cue opens the credits.
   await pressButton(page, "tour");
