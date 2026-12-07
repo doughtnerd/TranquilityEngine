@@ -6,26 +6,13 @@
  * step. Mirrors the reflection probe's bake (ADR 0110) and the Water plugin's shoreline bake (ADR 0663 §2).
  */
 import type { GameObject } from "../../../engine/core/GameObject";
-import { primeProbeVolumeFile } from "../../../engine/render/probeVolume/files";
+import { primeProbeVolumeFile, probeVolumeBakePath } from "../../../engine/render/probeVolume/files";
 import { LightProbeVolume, type LightProbeBakeProgress } from "../../../engine/render/probeVolume/LightProbeVolume";
 import { decodeProbeVolume } from "../../../engine/render/probeVolume/lpvFile";
-import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
+import { Assets } from "../../../engine/scene/Assets";
 
 /** How long a bake may take before the editor gives up on it (a big volume, several bounces). */
 const LIGHT_PROBE_BAKE_TIMEOUT_MS = 10 * 60_000;
-
-/** A file-name-safe version of a node id or name. */
-const safe = (s: string) => s.replace(/[\\/:*?"<>|#]+/g, "-").trim() || "probes";
-
-/** A scene path without its `.scene.json` / `.prefab.json` (or other) ending: `scenes/hall.scene.json` → `scenes/hall`. */
-const sceneStem = (scenePath: string) => scenePath.replace(/\.(scene|prefab)\.json$/i, "").replace(/\.[^./]*$/, "");
-
-/** Where a volume's bake goes: the `.lpv` file its `bakedData` already names (overwritten), else `<scene>.probes/<node id>.lpv`. */
-function lightProbeBakePath(scenePath: string, node: GameObject, current: unknown): string {
-  const named = typeof current === "string" ? normalizeAssetPath(current).split("#")[0]! : "";
-  if (/\.lpv$/i.test(named)) return named;
-  return `${sceneStem(scenePath)}.probes/${safe(node.id || node.name)}.lpv`;
-}
 
 export interface LightProbeBakeOptions {
   readonly project: { readonly canSave: boolean; readonly name: string; writeBinary(path: string, bytes: Uint8Array): Promise<void> };
@@ -52,7 +39,7 @@ export async function bakeLightProbes(options: LightProbeBakeOptions): Promise<s
       timer = setTimeout(() => reject(new Error("the bake didn't finish in time: is the scene view showing, and has the scene loaded?")), timeout);
     }),
   ]).finally(() => clearTimeout(timer));
-  const path = lightProbeBakePath(options.scenePath, node, volume.bakedData);
+  const path = probeVolumeBakePath(options.scenePath, node, volume.bakedData);
   await project.writeBinary(path, bytes);
   try {
     if (Assets.has(path)) primeProbeVolumeFile(Assets.url(path), decodeProbeVolume(bytes));

@@ -121,6 +121,12 @@ runtime. The bake checks this: a baked renderer whose node moves gets a warning 
 `refresh: "baked"` is filled by tracing from its probes, so dynamic objects get the same light as the static ones. This
 replaces 0687's cube-capture bake for `baked` volumes. `onLoad` volumes keep the cube capture, since a bake can't run
 in an exported game. Validity comes from the same rays (the share that hit back faces).
+- **As built (L5, 2026-12-07):** the Lighting panel's Bake traces every enabled `baked` volume under the scene after the
+  atlases, with the scene's `samples` and `bounces` (not the volume's own `bounces`, which stays the cube capture's),
+  writes the `.lpv` where the cube bake would (`probeVolume/files.ts`'s `probeVolumeBakePath`, now shared by both) and
+  points `bakedData` at it. The volume Inspector's "Bake light probes" (cube capture) is still there.
+- **Mixed lights in probes:** a `mixed` light lights dynamic objects in real time, so probes get only its bounces, like
+  lightmap texels (below, §8).
 
 **5. Settings.** In scene settings (the Inspector's scene page, beside `preload`), a Lightmapping section:
 
@@ -202,6 +208,38 @@ loads its lightmaps, and the editor shows "Lighting is out of date".
 - **Core changes:** the `MeshRenderer` and `Light` fields, UV2 import, the material plugin.
 - **Renderer-neutral rules in `render/lightmaps/`:** the format, packing each renderer's charts into atlases by
   `texelsPerUnit × lightmapScale × surface area`, the input hash, and directional encode/decode. All unit-tested.
+- **As built (L5, 2026-12-07):**
+  - *Plugin.* `src/plugins/lightmaps/`: an empty runtime half (drawing a bake is the renderer core's, so games read
+    `<scene>.lightmaps/` with or without the plugin) and the editor half: the Lighting panel (`lighting`, on demand,
+    beside the Inspector; also opened by opening a `lightmaps.json`) and the asset kind. The orchestration is
+    `editor/bake.ts` (no UI; `bakeLightmaps`, `clearLightmaps`, `lightmapStatus`), the scene reading and input hash
+    `editor/sceneInputs.ts`, the sky `editor/environmentMap.ts`.
+  - *Settings live in the panel*, not the Inspector's scene page: the SDK gained `editor.scene.writeSetting(key,
+    value, label)` (a `SetSceneSetting` command, one undo step through the edit gate) for a plugin's own scene settings.
+  - *Asset kind.* `lightmaps` is `.lightmaps/lightmaps.json`: an asset kind ending with a `/` in it now names a file in a
+    kind of folder, matched whole (`assetKindLookup.ts`), so another `lightmaps.json` stays plain JSON.
+  - *Mixed lights (§1).* The core had no direct/indirect split: light float 19 is now 1 for a `mixed` light, which the
+    tracer leaves out of the direct light at texels and probes and keeps where paths reflect (`cargo test`:
+    `a_bounces_only_light_*`). A lone plane under a mixed light bakes dark.
+  - *Materials.* Constant colours only: the renderer's material asset (colour, emission × intensity, mask cutoff,
+    two-sided), else the model's own surface. Textures aren't averaged, vertex colours aren't passed, and no per-atlas
+    albedo texels (the meta pass) are made. Ambient lights and IES profiles aren't traced.
+  - *Environment.* A 64 × 32 equirect made on the CPU: no map → the studio room (`render/studioRoom.ts`, now shared with
+    the Babylon studio cube); a sky asset → its gradient exactly, or for `atmosphere` mode an approximation (zenith to
+    horizon blue scaled by the sun, ground colour below), without the sun (its driven Light is real-time); other maps
+    (`.hdr`, `.env`, cubemaps) aren't decoded yet and the studio room stands in, with a note. Times `intensity`, turned by
+    `rotation`.
+  - *Meshes.* World space from the editor World's matrices; one chart per model mesh; a mesh without UV2 still occludes
+    and bounces with a note. Entries are one placement for a one-mesh renderer, else `{ meshes }`.
+  - *PNGs* go through the shared codec, moved to `engine/core/png.ts` (was the Terrain plugin's), so RGBD stays
+    unpremultiplied. `dir-N.png`'s weight uses no baked normal (`encodeDirections(d, null)`): exact only where the light
+    comes along the normal.
+  - *Running.* `loadBakeCore()` on the page: native in Tauri, otherwise the wasm stepped tile by tile with yields (not a
+    Worker). Progress shows atlas/volume, tiles, rays/s from finished atlases, elapsed time. Cancel writes nothing.
+  - *§7.* After a bake: `_reloadLightmaps()`, then `capture()` on each non-`baked` reflection probe. That runs at once, so
+    a capture can come before the new atlases have loaded; the order when a game loads a scene isn't changed.
+  - *Out of date.* The panel recomputes `sceneInputs(…).inputHash` on every project change (mesh version = file size).
+  - *Not built:* the texel-density and atlas debug view.
 
 ## Alternatives considered
 

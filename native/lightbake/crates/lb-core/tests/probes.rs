@@ -87,3 +87,14 @@ fn probes_inside_closed_geometry_are_invalid() {
     assert_eq!(v[12], 0.0, "inside");
     assert_eq!(v[PROBE_FLOATS + 12], 1.0, "outside");
 }
+
+#[test]
+fn a_bounces_only_light_adds_nothing_to_a_probe_in_free_space() {
+    let mut s = Builder::new();
+    s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.directional_light([0.0, -1.0, 0.0], [2.0, 2.0, 2.0], 0.0);
+    let last = s.lights.len() - 1;
+    s.lights[last] = 1.0; // float 19: bounces only
+    let v = bake(&s.scene(), &[0.0, 0.0, 0.0], 64);
+    assert!(v[..12].iter().all(|&c| c == 0.0), "{:?}", &v[..12]);
+}

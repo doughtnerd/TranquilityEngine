@@ -46,8 +46,9 @@ export function assetKind(path: string): AssetKind {
   void assetKinds.version.value;
   const p = path.toLowerCase();
   const nameLength = p.length - p.lastIndexOf("/") - 1;
-  // The ending must follow a name: a dotfile such as `.env` is no environment map.
-  const matches = (e: string) => p.endsWith(e) && nameLength > e.length;
+  // The ending must follow a name: a dotfile such as `.env` is no environment map. An ending with a "/" in it names a
+  // file in a folder of its kind (`.lightmaps/lightmaps.json`, ADR 0690 §6), matched whole.
+  const matches = (e: string) => p.endsWith(e) && (e.includes("/") || nameLength > e.length);
   let best: { id: string; length: number } | null = null;
   for (const kind of assetKinds.list()) {
     for (const ext of kind.extensions) {

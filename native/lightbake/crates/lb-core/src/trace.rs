@@ -212,17 +212,22 @@ impl Scene {
     }
 
     /// Direct light at a surface point `p` with shading normal `n` and geometric normal `ng`: one sample of every light,
-    /// as irradiance over π. Adds each sample's luminance-weighted direction to `dir_acc` when given.
+    /// as irradiance over π. Adds each sample's luminance-weighted direction to `dir_acc` when given. `primary`: the
+    /// point is the baked one (a texel), so bounces-only lights are left out; along a path they light the surface.
     pub(crate) fn direct(
         &self,
         p: Vec3,
         n: Vec3,
         ng: Vec3,
+        primary: bool,
         ctx: &mut Ctx,
         mut dir_acc: Option<&mut Vec3>,
     ) -> Vec3 {
         let mut sum = Vec3::ZERO;
-        for light in &self.lights {
+        for (light, &bounce_only) in self.lights.iter().zip(&self.bounce_only) {
+            if primary && bounce_only {
+                continue;
+            }
             if let Some(s) = self.sample_light(light, p, ng, ctx) {
                 let c = s.dir.dot(n);
                 if c > 0.0 && s.dir.dot(ng) > 0.0 {
@@ -278,7 +283,7 @@ impl Scene {
                 break;
             }
             let p = origin + dir * hit.t;
-            radiance += throughput * self.direct(p, n, ng, ctx, None);
+            radiance += throughput * self.direct(p, n, ng, false, ctx, None);
             let next = cosine_hemisphere(n, ctx.rng.next_f32(), ctx.rng.next_f32());
             if next.dot(ng) <= 0.0 {
                 break;

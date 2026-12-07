@@ -19,7 +19,7 @@ import { parseSky } from "../sky/skyFormat";
 import { decodeWaterDepthMap } from "../render/water/depthMap";
 import { parseTerrain } from "../../plugins/terrain/runtime/format";
 import { parseMaterial } from "../scene/material";
-import { decodePng } from "../../plugins/terrain/runtime/png";
+import { decodePng } from "../core/png";
 import { FreeFlyCamera } from "../../../samples/techdemo/scripts/behaviors/FreeFlyCamera";
 import { PathSailer } from "../../../samples/techdemo/scripts/behaviors/PathSailer";
 import "../../../samples/techdemo/scripts/behaviors/Glide";

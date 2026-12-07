@@ -11,6 +11,7 @@ import { cameraShakeManifest } from "./camera-shake/manifest";
 import { audioManifest } from "./audio/manifest";
 import { decalsManifest } from "./decals/manifest";
 import { environmentManifest } from "./environment/manifest";
+import { lightmapsManifest } from "./lightmaps/manifest";
 import { lights2dManifest } from "./lights2d/manifest";
 import { materialsManifest } from "./materials/manifest";
 import { linesManifest } from "./lines/manifest";
@@ -51,6 +52,8 @@ export const FIRST_PARTY = {
   decals: decalsManifest,
   ui: uiManifest,
   environment: environmentManifest,
+  // After environment, whose light probe volumes its bake fills (ADR 0690 §4).
+  lightmaps: lightmapsManifest,
   lights2d: lights2dManifest,
   "post-processing": postProcessingManifest,
   // After physics, its optional dependency (ADR 0436).
