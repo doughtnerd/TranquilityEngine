@@ -1,6 +1,6 @@
 # 0695. Lightmap UVs are stored beside the model at import, and the browser editor bakes in a Web Worker
 
-- **Status:** Accepted
+- **Status:** Accepted, amended 2026-12-07 at the owner's word (§6: only lightmapped models get stored lightmap UVs)
 - **Date:** 2026-12-07
 - **Deciders:** Chris Carlson
 - **Supersedes:** 0690 in part (§2 "the export bakes inline"; §8 as built, "Running": "the wasm stepped tile by tile with
@@ -73,6 +73,32 @@ cross-origin-isolated editor page (COOP/COEP, 0156), which the browser editor do
 baking a share of an atlas's tiles would need the core to merge tile results before its finish step (denoise, seams,
 dilation), which `lb_core::packed` doesn't offer yet. Neither is cheap; both are recorded in 0690's open question.
 
+**6. As amended 2026-12-07 at the owner's word: only lightmapped models get lightmap UVs.** ("Only generate lightmap
+UVs for lightmapped models.") This replaces "When" in §1 and the export's rule in §2:
+- **Lightmapped model:** one a renderer with `contributeGI` uses (in a scene or prefab, overrides included). Loading a
+  model never generates its UVs on its own, in the editor either.
+- **When they're generated and stored:** `storeLightmapUvs(ref)` (`scene/models.ts`, through the model importer and the
+  same host, import worker and cache) generates the model's layout and writes `<model>.lightmapuv`; the model then loads
+  again with it (the stored file's URL is part of the model cache's identity). Three callers:
+  - **Inspector:** a MeshRenderer section (`plugins/lightmaps/editor/MeshRendererLightmapSection.tsx`) runs it when a
+    selected renderer is lightmapped (`contributeGI` turned on, or its mesh changed while on) and shows the file's state
+    ("Generating…", stored, skinned, `keep`/`off`, read-only project).
+  - **Bake start:** the Lighting panel's bake first runs it for every model its lightmapped renderers use (covers
+    prefabs, multi-selection and edits made outside the Inspector), as a "Lightmap UVs: model i of n" progress phase
+    (stage `uvs`); a model that fails is listed in the bake's problems.
+  - **Headless:** `node tools/bake-lightmaps.mjs <project> --uvs` stores them for the scene's lightmapped models (and
+    their LICENSES.md rows) without baking.
+- **A stored file marks the model as lightmapped.** When it's stale (the model or the xatlas build changed), the editor
+  generates and stores it again as the model loads; **the export** generates only for a model whose stored file is stale
+  (one warning per model). No file means not lightmapped: the export bakes the model as it is, and a game says nothing.
+- **When the last use goes away** the file stays (Unity keeps a model's generated UVs while its "Generate Lightmap UVs"
+  box is ticked, whether or not a scene lightmaps it). Nothing scans the project to prune; setting the model's
+  `lightmapUVs` to `keep` or `off` removes it.
+- **`lightmapUVs` keeps its meaning:** it decides what the UVs are when they're generated (`auto`: kept if usable, else
+  xatlas; `keep`; `off`), not whether a model is lightmapped.
+- **The tech demo** commits the stored files of its three lightmapped props (`Barrel_01`, `wicker_basket_01`,
+  `wooden_crate_01`; 161 KB), written by `--uvs`; its committed bake still reads `current` (hash `78b4eedd7aa27051`).
+
 ## Alternatives considered
 
 - **Commit the editor's cache (`.myco/lightmap-uv/`).** Already the data, but keyed by content hash in a hidden folder:
@@ -94,10 +120,11 @@ dilation), which `lb_core::packed` doesn't offer yet. Neither is cheap; both are
 - The browser editor stays responsive during a bake: the main thread only builds the scene, packs it and encodes PNGs.
 
 **Negative / costs**
-- Opening a writable project in the editor adds `.lightmapuv` files next to every `auto` model, including ones that are
-  never lightmapped (`auto` is the default); a new xatlas build or a changed model rewrites them.
-- Until a project's stored files are committed, its export warns once per model and unwraps as before (the tech demo
-  today: its sample folder isn't edited here).
+- Opening a writable project in the editor added `.lightmapuv` files next to every `auto` model, including ones that are
+  never lightmapped (`auto` is the default). Since §6 only lightmapped models get one; a new xatlas build or a changed
+  model rewrites them, and a file outlives the model's last lightmapped renderer until `keep` or `off`.
+- A model made lightmapped outside the editor (a scene edited by hand) has no stored file until the editor's Inspector
+  or a bake sees it, so its export doesn't generate UVs for it and it can't use a committed bake.
 - The export still copies `.lightmapuv` files into a build beside the `.mycomesh` that already holds the layout.
 - The bake scene is copied to the worker (one extra copy of the triangle buffers).
 
@@ -110,7 +137,7 @@ editor. The `.myco/lightmap-uv/` cache stays as the editor's import cache.
 
 - Wasm threads and multi-worker bakes (above).
 - Leaving `.lightmapuv` files out of exports whose models baked to `.mycomesh`.
-- Whether `auto` should store only for models a scene lightmaps (Unity's checkbox is off by default).
+- Pruning a `.lightmapuv` whose model no lightmapped renderer uses any more (§6 keeps it).
 
 ## References
 
@@ -118,5 +145,7 @@ editor. The `.myco/lightmap-uv/` cache stays as the editor's import cache.
   `src/engine/models/lightmapUv/cache.ts` (`LightmapUvHost.store`), `src/editor/lightmapUvStore.ts`,
   `src/engine/scene/importSettings.ts` (`importCompanionPaths`), `src/editor/projects.ts`
 - `src/plugins/lightmaps/editor/bakeCore.ts`, `bakeWorkerCore.ts`, `bakeWorker.ts`
+- §6: `src/engine/scene/models.ts` (`storeLightmapUvs`), `src/engine/models/parse.ts` (`storeModelLightmapUvs`),
+  `src/plugins/lightmaps/editor/bake.ts` (stage `uvs`), `MeshRendererLightmapSection.tsx`, `tools/bake-lightmaps.mjs --uvs`
 - Unity Manual: "Generating lightmap UVs", "Progressive Lightmapper"; meshoptimizer vertex and index codecs
 - `docs/design/lightmaps/build-log.md` (sizes)

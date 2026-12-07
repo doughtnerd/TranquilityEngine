@@ -33,7 +33,8 @@ describe("baked models (ADR 0090)", () => {
     const { bytes, dropped } = await bakeModelFile("models/lamp.glb");
     expect(dropped).toEqual([]);
     expect(() => decodeBakedModel(new ArrayBuffer(32), defaultImportSettings(), (p) => p)).toThrow(/not a baked model/);
-    // Loaded as the editor loads it, with lightmap UVs generated (ADR 0690 §2), which the bake generates too.
+    // Loaded as the editor loads it: no lightmap UVs are generated for a model that isn't lightmapped (no stored file,
+    // ADR 0695 as amended), in the editor or the bake.
     setLightmapUvHost({ generate: (s) => lightmapUvsFor(s), cache: memoryLightmapUvCache() });
     const original = await loadMeshes("asset:models/lamp.glb");
     const baked = decodeBakedModel(bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => p)!;
@@ -44,7 +45,7 @@ describe("baked models (ADR 0090)", () => {
       expect(Array.from(m.data.positions)).toEqual(Array.from(o.data.positions));
       expect(Array.from(m.data.indices)).toEqual(Array.from(o.data.indices));
       expect(m.data.groups).toEqual(o.data.groups);
-      expect(Array.from(m.data.uvs2!)).toEqual(Array.from(o.data.uvs2!));
+      expect(m.data.uvs2 ? Array.from(m.data.uvs2) : null).toEqual(o.data.uvs2 ? Array.from(o.data.uvs2) : null);
       expect(m.surfaces.map((s) => s.name)).toEqual(o.surfaces.map((s) => s.name));
       expect(m.geometry).toBeUndefined(); // no three.js geometry: a baked game never loads three.js
     }

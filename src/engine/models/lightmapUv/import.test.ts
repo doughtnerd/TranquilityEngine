@@ -1,11 +1,11 @@
-// ADR 0690 §2: the sidecar's `lightmapUVs`, model loading with and without a generation host (the editor and a game),
+// ADR 0690 §2, 0695: the sidecar's `lightmapUVs`, lightmap UVs stored for a lightmapped model and loaded with and without a host,
 // LOD levels on top of generated UVs, and `.mycomesh` version 6 (version 5 still read), driven through the sidecar
 // parser, `loadMeshes`, `bakeModelFile` and `decodeBakedModel`.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../../scene/Assets";
 import { decodeBakedModel } from "../bakedModel";
 import { defaultImportSettings, formatImportSettings, parseImportSettings } from "../../scene/importSettings";
-import { loadMeshes } from "../../scene/models";
+import { loadMeshes, storeLightmapUvs } from "../../scene/models";
 import { bakeModelFile } from "../parse";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { memoryLodCache, setLodHost } from "../lod/cache";
@@ -41,7 +41,12 @@ function boxObj(): string {
 }
 
 const OBJ_URL = `data:text/plain;base64,${Buffer.from(boxObj()).toString("base64")}`;
-const inlineHost = () => ({ generate: (s: Parameters<typeof lightmapUvsFor>[0]) => lightmapUvsFor(s), cache: memoryLightmapUvCache() });
+/** xatlas inline, storing `<model>.lightmapuv` by serving it (as the editor's project does, ADR 0695). */
+const inlineHost = () => ({
+  generate: (s: Parameters<typeof lightmapUvsFor>[0]) => lightmapUvsFor(s),
+  cache: memoryLightmapUvCache(),
+  store: async (path: string, bytes: Uint8Array | null) => void (bytes && Assets.addSource(Assets.fromObject({ [path]: `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}` }))),
+});
 
 function use(files: Record<string, unknown>): void {
   Assets.clearSources();
@@ -73,8 +78,9 @@ describe("models with lightmap UVs", () => {
 
   it("get a generated layout through the editor's host, every stream remapped", async () => {
     const generate = vi.fn(inlineHost().generate);
-    setLightmapUvHost({ generate, cache: memoryLightmapUvCache() });
+    setLightmapUvHost({ ...inlineHost(), generate });
     use({ "models/editor-crate.obj": OBJ_URL });
+    await storeLightmapUvs("models/editor-crate.obj"); // a lightmapped renderer uses it (ADR 0695 as amended)
     const [mesh] = await loadMeshes("asset:models/editor-crate.obj");
     expect(generate).toHaveBeenCalledTimes(1);
     const d = mesh.data;
@@ -84,9 +90,9 @@ describe("models with lightmap UVs", () => {
     expect(d.uvs!.length / 2).toBe(d.positions.length / 3);
     expect(d.indices.length).toBe(36);
     expect(isLightmapLayout(d.uvs2!, d.indices, d.positions, keepPadding)).toBe(true);
-    // Loading again hits the cache.
+    // Storing again with a fresh project hits the cache.
     use({ "models/editor-crate.obj": OBJ_URL });
-    await loadMeshes("asset:models/editor-crate.obj");
+    await storeLightmapUvs("models/editor-crate.obj");
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
@@ -94,6 +100,7 @@ describe("models with lightmap UVs", () => {
     setLightmapUvHost(inlineHost());
     setLodHost({ generate: generateLods, cache: memoryLodCache() });
     use({ "models/lod-crate.obj": OBJ_URL, "models/lod-crate.obj.meta.json": { format: "myco.import@1", lod: DEFAULT_LOD_SETTINGS } });
+    await storeLightmapUvs("models/lod-crate.obj");
     const [mesh] = await loadMeshes("asset:models/lod-crate.obj");
     expect(mesh.lods!.levels.length).toBe(4);
     for (const level of mesh.lods!.levels) expect(level.mesh.data.uvs2).toBe(mesh.data.uvs2);
@@ -103,8 +110,9 @@ describe("models with lightmap UVs", () => {
   it("bake into .mycomesh version 6 with what the editor showed, re-baked when the setting changes", async () => {
     use({ "models/baked-crate.obj": OBJ_URL });
     setLightmapUvHost(inlineHost());
+    await storeLightmapUvs("models/baked-crate.obj");
     const [loaded] = await loadMeshes("asset:models/baked-crate.obj");
-    setLightmapUvHost(null); // the export generates inline without the editor's host
+    setLightmapUvHost(null); // the export reads the stored file without the editor's host
     const { bytes } = await bakeModelFile("models/baked-crate.obj");
     expect(new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true)).toBe(6);
     const [mesh] = decodeBakedModel(bytes.slice().buffer, defaultImportSettings(), (p) => p)!.meshes;

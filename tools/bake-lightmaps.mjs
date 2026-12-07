@@ -2,12 +2,13 @@
 // Bake a scene's lightmaps (ADR 0690) headless in Node, through the editor's own orchestration
 // (`src/plugins/lightmaps/editor/bake.ts`, what the Lighting panel's Bake runs) and the committed wasm bake core.
 //
-//   node tools/bake-lightmaps.mjs <projectDir> [scene] [--status | --licences]
+//   node tools/bake-lightmaps.mjs <projectDir> [scene] [--status | --licences | --uvs]
 //
 // - Reads the project folder as the Node commands do (`readProject`), instantiates the scene into an Editor World where
-//   nothing runs (as the editor's scene tab and `npm run nav:bake` do). Models whose sidecar says `lightmapUVs: "auto"`
-//   use the lightmap UVs the editor stored beside them (`<model>.lightmapuv`, ADR 0695); a model without a current
-//   stored file gets them generated inline (the editor's import worker runs the same xatlas). Nothing is stored.
+//   nothing runs (as the editor's scene tab and `npm run nav:bake` do). The bake first stores the lightmap UVs of every
+//   model it bakes whose sidecar says `lightmapUVs: "auto"` (`<model>.lightmapuv` beside the model, ADR 0695 as amended;
+//   generated inline with the xatlas the editor's import worker runs, only where missing or stale), as the editor does.
+// - `--uvs` only stores those lightmap UVs (no bake), so a project can commit them before or without a bake.
 // - The settings are the scene file's `settings.lightmapping` (the Lighting panel's), and a mesh's data version for the
 //   input hash is its file's size, as the panel's is, so the editor reads the bake as current.
 // - Writes `<scene>.lightmaps/` and each `refresh: "baked"` light probe volume's `.lpv`. A volume whose `bakedData`
@@ -28,7 +29,7 @@ if (typeof nodeModule.registerHooks === "function") nodeModule.registerHooks(awa
 else nodeModule.register(hooks.href);
 process.setSourceMapsEnabled?.(true);
 
-const USAGE = "Usage: node tools/bake-lightmaps.mjs <projectDir> [scene, default scenes/main.scene.json] [--status | --licences]";
+const USAGE = "Usage: node tools/bake-lightmaps.mjs <projectDir> [scene, default scenes/main.scene.json] [--status | --licences | --uvs]";
 const args = process.argv.slice(2);
 if (args.includes("-h") || args.includes("--help") || args.filter((a) => !a.startsWith("-")).length === 0) {
   console.log(USAGE);
@@ -36,6 +37,7 @@ if (args.includes("-h") || args.includes("--help") || args.filter((a) => !a.star
 }
 const statusOnly = args.includes("--status");
 const licencesOnly = args.includes("--licences");
+const uvsOnly = args.includes("--uvs");
 const [projectDir, scenePath = "scenes/main.scene.json"] = args.filter((a) => !a.startsWith("-"));
 
 const src = (path) => import(new URL(`../src/${path}`, import.meta.url).href);
@@ -53,6 +55,8 @@ const { sceneInputs } = await src("plugins/lightmaps/editor/sceneInputs.ts");
 const { lightmapsFolderOf } = await src("engine/scene/scenePath.ts");
 const { probeVolumeBakePath } = await src("engine/render/probeVolume/files.ts");
 const { normalizeAssetPath } = await src("engine/scene/assetPath.ts");
+const { splitSpriteRef } = await src("engine/scene/importSettings.ts");
+const { BUILTIN_PREFIX, storeLightmapUvs } = await src("engine/scene/models.ts");
 
 const project = await readProject(projectDir);
 const full = (path) => join(project.root, ...path.split("/"));
@@ -63,7 +67,17 @@ const meshVersion = (mesh) => String(sizes.get(assetRefPath(mesh)) ?? "");
 
 Assets.clearSources();
 Assets.addSource(project.assets);
-setLightmapUvHost({ generate: (source) => lightmapUvsFor(source), cache: memoryLightmapUvCache() });
+/** Stored lightmap UVs go to disk, and are served from then on (the model loads again with them). */
+async function storeUvs(path, bytes) {
+  if (!bytes) return rm(full(path), { force: true });
+  const old = await readFile(full(path)).catch(() => null);
+  if (!old || Buffer.compare(old, Buffer.from(bytes)) !== 0) {
+    await writeFile(full(path), bytes);
+    console.log(`  stored ${path} (${(bytes.length / 1024).toFixed(0)} KB)`);
+  }
+  Assets.addSource(Assets.fromObject({ [path]: `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}` }));
+}
+setLightmapUvHost({ generate: (source) => lightmapUvsFor(source), cache: memoryLightmapUvCache(), store: storeUvs });
 
 const file = project.assets.get(scenePath);
 if (!file) throw new Error(`No scene ${scenePath} in ${project.root}.`);
@@ -80,6 +94,9 @@ if (statusOnly) {
   process.exit(status.state === "current" ? 0 : 1);
 }
 
+/** The model files the scene's lightmapped renderers use (what the bake stores lightmap UVs for). */
+const bakedModels = () => [...new Set(sceneInputs(world, sceneNode, settings, meshVersion).renderers.map((s) => splitSpriteRef(normalizeAssetPath(s.renderer.mesh)).path).filter((m) => m && !m.startsWith(BUILTIN_PREFIX)))].sort();
+
 /** Rewrite the `lightmaps` block of the project's LICENSES.md (see the head of this file) to list the bake's files. */
 async function writeLicences() {
   const path = full("LICENSES.md");
@@ -90,11 +107,19 @@ async function writeLicences() {
   const folder = lightmapsFolderOf(scenePath);
   const baked = (await readdir(full(folder)).catch(() => [])).sort().map((name) => `${folder}/${name}`);
   const volumes = sceneInputs(world, sceneNode, settings, meshVersion).probeVolumes.map((v) => probeVolumeBakePath(scenePath, v.node, v.bakedData));
-  const note = (f) => (f.endsWith(".json") ? "which atlas and where each lightmapped renderer samples, the settings and input hash" : f.endsWith(".lpv") ? "light probe volume traced by the lightmap baker (L1 SH, validity)" : /\/dir-\d+\.png$/.test(f) ? "lightmap atlas: dominant light direction" : "lightmap atlas: irradiance, RGBD");
-  const rows = [...baked, ...new Set(volumes)].map((f) => `| \`${f}\` | \`tools/bake-lightmaps.mjs\` | ${note(f)} |`);
+  const uvs = [];
+  for (const m of bakedModels()) if (await stat(full(m + ".lightmapuv")).catch(() => null)) uvs.push(m + ".lightmapuv");
+  const note = (f) => (f.endsWith(".lightmapuv") ? `lightmap UVs of \`${f.slice(0, -".lightmapuv".length)}\` (xatlas, ADR 0695)` : f.endsWith(".json") ? "which atlas and where each lightmapped renderer samples, the settings and input hash" : f.endsWith(".lpv") ? "light probe volume traced by the lightmap baker (L1 SH, validity)" : /\/dir-\d+\.png$/.test(f) ? "lightmap atlas: dominant light direction" : "lightmap atlas: irradiance, RGBD");
+  const rows = [...baked, ...new Set(volumes), ...uvs].map((f) => `| \`${f}\` | \`tools/bake-lightmaps.mjs\` | ${note(f)} |`);
   const block = [begin, `### Baked lighting (written by \`tools/bake-lightmaps.mjs\`, the engine's lightmap baker, ADR 0690)`, "", "| File | Made by | Notes |", "|---|---|---|", ...rows, end].join("\n");
   await writeFile(path, at >= 0 && to > at ? text.slice(0, at) + block + text.slice(to + end.length) : text.replace(anchor, `${block}\n\n${anchor}`));
   console.log(`  listed ${rows.length} files in LICENSES.md`);
+}
+
+if (uvsOnly) {
+  for (const m of bakedModels()) console.log(`${m}: ${(await storeLightmapUvs(m)) ? "lightmap UVs stored" : "already current (or not auto)"}`);
+  await writeLicences();
+  process.exit(0);
 }
 
 if (licencesOnly) {

@@ -1,10 +1,13 @@
-// ADR 0695: lightmap UVs stored beside the model (`<model>.lightmapuv`). The editor's import writes them through its
-// host's `store`; a game reads them without generating; the export reads them and generates only where they're missing
-// or stale; `keep` and `off` remove them. Driven through `loadMeshes`, `bakeModelFile` and the file's codec.
+// ADR 0695 (as amended 2026-12-07): lightmap UVs stored beside the model (`<model>.lightmapuv`), only for lightmapped
+// models. Loading a model never generates them on its own; `storeLightmapUvs` (what the editor runs for a model a
+// lightmapped renderer uses, and the bake for every model it bakes) generates and stores them, and the model loads again
+// with them. A stored file marks the model as lightmapped, so the editor and the export generate its stale entries again;
+// a game never generates; `keep` and `off` remove the file. Driven through `loadMeshes`, `storeLightmapUvs`,
+// `bakeModelFile` and the file's codec.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../../scene/Assets";
 import { LIGHTMAP_UV_SUFFIX } from "../../scene/importSettings";
-import { loadMeshes } from "../../scene/models";
+import { loadMeshes, storeLightmapUvs } from "../../scene/models";
 import { defaultImportSettings } from "../../scene/importSettings";
 import { decodeBakedModel } from "../bakedModel";
 import { bakeModelFile } from "../parse";
@@ -30,11 +33,18 @@ function use(files: Record<string, unknown>): void {
   Assets.addSource(Assets.fromObject(files));
 }
 
-/** The editor's host: xatlas inline, with a store that keeps what it's handed. */
+/** The editor's host: xatlas inline, with a store that keeps what it's handed and serves it, as the editor's project does. */
 function editorHost() {
   const stored = new Map<string, Uint8Array | null>();
   const generate = vi.fn((s: Parameters<typeof lightmapUvsFor>[0]) => lightmapUvsFor(s));
-  const host: LightmapUvHost = { generate, cache: memoryLightmapUvCache(), store: async (path, bytes) => void stored.set(path, bytes) };
+  const host: LightmapUvHost = {
+    generate,
+    cache: memoryLightmapUvCache(),
+    store: async (path, bytes) => {
+      stored.set(path, bytes);
+      if (bytes) Assets.addSource(Assets.fromObject({ [path]: dataUrl(bytes) }));
+    },
+  };
   return { host, generate, stored };
 }
 
@@ -47,37 +57,50 @@ describe("stored lightmap UVs", () => {
     vi.restoreAllMocks();
   });
 
-  it("are written by the editor's import and read by a game, which then has the same layout without generating", async () => {
+  it("aren't made when a model only loads, even in the editor (no lightmapped renderer asked)", async () => {
+    const editor = editorHost();
+    setLightmapUvHost(editor.host);
+    use({ "models/plain.obj": BOX });
+    const [mesh] = await loadMeshes("asset:models/plain.obj");
+    expect(mesh.data.uvs2 ?? null).toBeNull();
+    expect(editor.generate).not.toHaveBeenCalled();
+    expect(editor.stored.size).toBe(0);
+  });
+
+  it("are stored for a lightmapped model, which loads again with them, and read by a game without generating", async () => {
     const editor = editorHost();
     setLightmapUvHost(editor.host);
     use({ "models/a.obj": BOX });
-    const [inEditor] = await loadMeshes("asset:models/a.obj");
+    await loadMeshes("asset:models/a.obj");
+    expect(await storeLightmapUvs("asset:models/a.obj")).toBe(true);
     expect(editor.generate).toHaveBeenCalledTimes(1);
     const bytes = editor.stored.get(`models/a.obj${LIGHTMAP_UV_SUFFIX}`)!;
     expect(bytes).toBeInstanceOf(Uint8Array);
+    const [inEditor] = await loadMeshes("asset:models/a.obj"); // the stored file is new, so the model loads again
+    expect(inEditor.data.uvs2).toBeInstanceOf(Float32Array);
+    expect(isLightmapLayout(inEditor.data.uvs2!, inEditor.data.indices, inEditor.data.positions, LIGHTMAP_UV_OPTIONS.keepPadding)).toBe(true);
 
-    // Loading again with the file there: nothing generated, nothing stored again.
+    // Asking again with the file current: nothing generated, nothing stored.
     editor.stored.clear();
-    use({ "models/a.obj": BOX, [`models/a.obj${LIGHTMAP_UV_SUFFIX}`]: dataUrl(bytes) });
-    await loadMeshes("asset:models/a.obj");
+    expect(await storeLightmapUvs("asset:models/a.obj")).toBe(false);
     expect(editor.generate).toHaveBeenCalledTimes(1);
     expect(editor.stored.size).toBe(0);
 
     // A game: no host at all.
     setLightmapUvHost(null);
     use({ "models/a.obj": BOX, [`models/a.obj${LIGHTMAP_UV_SUFFIX}`]: dataUrl(bytes) });
+    expect(await storeLightmapUvs("asset:models/a.obj")).toBe(false);
     const [inGame] = await loadMeshes("asset:models/a.obj");
     expect(Array.from(inGame.data.uvs2!)).toEqual(Array.from(inEditor.data.uvs2!));
     expect(Array.from(inGame.data.positions)).toEqual(Array.from(inEditor.data.positions));
     expect(Array.from(inGame.data.indices)).toEqual(Array.from(inEditor.data.indices));
-    expect(isLightmapLayout(inGame.data.uvs2!, inGame.data.indices, inGame.data.positions, LIGHTMAP_UV_OPTIONS.keepPadding)).toBe(true);
   });
 
   it("are ignored when stale: a game keeps the mesh's own UVs and says so, the editor generates and stores again", async () => {
     const editor = editorHost();
     setLightmapUvHost(editor.host);
     use({ "models/b.obj": BOX });
-    await loadMeshes("asset:models/b.obj");
+    await storeLightmapUvs("models/b.obj");
     const forSmallBox = editor.stored.get(`models/b.obj${LIGHTMAP_UV_SUFFIX}`)!;
 
     // The model changed (a bigger box) but its stored file didn't.
@@ -88,17 +111,17 @@ describe("stored lightmap UVs", () => {
     expect(inGame.data.uvs2 ?? null).toBeNull();
     expect(warnings().some((w) => w.includes(`models/stale.obj${LIGHTMAP_UV_SUFFIX} is out of date for Crate`))).toBe(true);
 
+    // The editor: the file marks the model as lightmapped, so loading it brings the file up to date.
     setLightmapUvHost(editor.host);
     editor.stored.clear();
     use({ "models/stale2.obj": BIG_BOX, [`models/stale2.obj${LIGHTMAP_UV_SUFFIX}`]: dataUrl(forSmallBox) });
     const [inEditor] = await loadMeshes("asset:models/stale2.obj");
     expect(inEditor.data.uvs2).toBeInstanceOf(Float32Array);
     expect(editor.generate).toHaveBeenCalledTimes(2);
-    const fresh = editor.stored.get(`models/stale2.obj${LIGHTMAP_UV_SUFFIX}`)!;
-    expect(fresh).not.toEqual(forSmallBox);
+    expect(editor.stored.get(`models/stale2.obj${LIGHTMAP_UV_SUFFIX}`)).not.toEqual(forSmallBox);
   });
 
-  it("say nothing in a game when a model has none (never imported in a saved project)", async () => {
+  it("say nothing in a game when a model has none (it isn't lightmapped)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     use({ "models/never.obj": BOX });
     const [mesh] = await loadMeshes("asset:models/never.obj");
@@ -106,10 +129,11 @@ describe("stored lightmap UVs", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("are what the export bakes, generating only for a model without them, with a warning", async () => {
+  it("are what the export bakes; it generates only for a lightmapped model whose file is stale, with a warning", async () => {
     const editor = editorHost();
     setLightmapUvHost(editor.host);
     use({ "models/c.obj": BOX });
+    await storeLightmapUvs("models/c.obj");
     const [inEditor] = await loadMeshes("asset:models/c.obj");
     const bytes = editor.stored.get(`models/c.obj${LIGHTMAP_UV_SUFFIX}`)!;
     setLightmapUvHost(null);
@@ -119,13 +143,18 @@ describe("stored lightmap UVs", () => {
     const baked = await bakeModelFile("models/c.obj");
     const [mesh] = decodeBakedModel(baked.bytes.slice().buffer, defaultImportSettings(), (p) => p)!.meshes;
     expect(Array.from(mesh.data.uvs2!)).toEqual(Array.from(inEditor.data.uvs2!));
+
+    // Not lightmapped (no file): baked as it is, nothing generated.
+    use({ "models/unstored.obj": BOX });
+    const plain = await bakeModelFile("models/unstored.obj");
+    expect(decodeBakedModel(plain.bytes.slice().buffer, defaultImportSettings(), (p) => p)!.meshes[0]!.data.uvs2).toBeNull();
     expect(warnings().filter((w) => w.includes("the build generates them"))).toEqual([]);
 
-    use({ "models/unstored.obj": BOX });
-    const generated = await bakeModelFile("models/unstored.obj");
-    const [genMesh] = decodeBakedModel(generated.bytes.slice().buffer, defaultImportSettings(), (p) => p)!.meshes;
-    expect(Array.from(genMesh.data.uvs2!)).toEqual(Array.from(inEditor.data.uvs2!));
-    expect(warnings().filter((w) => w.includes("models/unstored.obj: its lightmap UVs aren't stored"))).toHaveLength(1);
+    // Lightmapped, but the model changed since: generated again, with a warning.
+    use({ "models/changed.obj": BIG_BOX, [`models/changed.obj${LIGHTMAP_UV_SUFFIX}`]: dataUrl(bytes) });
+    const regenerated = await bakeModelFile("models/changed.obj");
+    expect(decodeBakedModel(regenerated.bytes.slice().buffer, defaultImportSettings(), (p) => p)!.meshes[0]!.data.uvs2).toBeInstanceOf(Float32Array);
+    expect(warnings().filter((w) => w.includes("models/changed.obj: its stored lightmap UVs are out of date, so the build generates them again"))).toHaveLength(1);
   }, 60_000);
 
   it("are removed by the editor when the model is set to keep or off", async () => {

@@ -2,7 +2,8 @@
  * Baking a scene's lightmaps (ADR 0690 §3, §4, §6, §7): what the Lighting panel's Bake, Clear and out-of-date state
  * run, with no UI, so it is testable without a browser.
  *
- * **Bake.** Reads the scene (`sceneInputs.ts`), loads each static renderer's meshes and puts them in world space (a mesh
+ * **Bake.** Reads the scene (`sceneInputs.ts`), stores the lightmap UVs of the models it bakes where they're missing or
+ * stale (ADR 0695 as amended: only lightmapped models get them), loads each static renderer's meshes and puts them in world space (a mesh
  * without a second UV set occludes and bounces light but gets no texels, with a problem saying so), packs one chart
  * per lightmapped mesh into atlases (`packing.ts`, `texelsPerUnit × lightmapScale`), builds the core's flat scene (each
  * triangle's material: the renderer's material asset's constant colours, else the model's own surface's; textures
@@ -30,7 +31,9 @@ import type { LightProbeVolume } from "../../../engine/render/probeVolume/LightP
 import { encodeProbeVolume, type ProbeVolumeData } from "../../../engine/render/probeVolume/lpvFile";
 import { SH_FLOATS } from "../../../engine/render/probeVolume/sh";
 import { Assets, type AssetSource } from "../../../engine/scene/Assets";
-import { DEFAULT_SLOT, loadMeshes, materialSlots, type ModelMesh, type SurfaceInfo } from "../../../engine/scene/models";
+import { normalizeAssetPath } from "../../../engine/scene/assetPath";
+import { splitSpriteRef } from "../../../engine/scene/importSettings";
+import { BUILTIN_PREFIX, DEFAULT_SLOT, loadMeshes, materialSlots, storeLightmapUvs, type ModelMesh, type SurfaceInfo } from "../../../engine/scene/models";
 import { lightmapsFolderOf } from "../../../engine/scene/scenePath";
 import { loadBakeCore, MATERIAL_FLOATS, NOT_LIGHTMAPPED, PROBE_FLOATS, type BakeScene } from "./bakeCore";
 import { bakeEnvironment } from "./environmentMap";
@@ -54,9 +57,9 @@ export interface LightmapProject {
 
 /** How a bake is going. */
 export interface LightmapBakeProgress {
-  /** Tracing an atlas, or the light probe volumes. */
-  readonly stage: "atlas" | "probes";
-  /** Which atlas (or volume), from 0, of how many. */
+  /** Generating the baked models' lightmap UVs (ADR 0695), tracing an atlas, or the light probe volumes. */
+  readonly stage: "uvs" | "atlas" | "probes";
+  /** Which model, atlas or volume, from 0, of how many. */
   readonly item: number;
   readonly items: number;
   /** Tiles done of tiles in the current atlas or volume. */
@@ -257,6 +260,18 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   const inputs = sceneInputs(options.world, options.sceneNode, settings, options.meshVersion);
   const problems = [...inputs.problems];
   if (inputs.renderers.length === 0 && inputs.probeVolumes.length === 0) throw new Error("Nothing to bake: turn on Contribute GI for the static Mesh Renderers (or add a Light Probe Volume with Refresh set to baked).");
+  // ADR 0695 as amended: the models baked here are lightmapped, so their lightmap UVs are generated and stored first
+  // where missing or stale (each model then loads again with them).
+  const models = [...new Set(inputs.renderers.map((s) => splitSpriteRef(normalizeAssetPath(s.renderer.mesh)).path).filter((m) => m && !m.startsWith(BUILTIN_PREFIX)))].sort();
+  for (let i = 0; i < models.length; i++) {
+    if (signal?.aborted) throw abortError();
+    options.onProgress?.({ stage: "uvs", item: i, items: models.length, done: 0, total: 1, rays: 0, elapsedMs: performance.now() - started });
+    try {
+      await storeLightmapUvs(models[i]!);
+    } catch (err) {
+      problems.push(`${models[i]}: couldn't generate its lightmap UVs (${err instanceof Error ? err.message : String(err)}).`);
+    }
+  }
   const table = new MaterialTable();
   const { pieces, meshCounts } = await gatherPieces(inputs.renderers, table, problems);
   if (signal?.aborted) throw abortError();

@@ -21,7 +21,7 @@
 import { Assets, normalizeAssetPath, sidecarValue } from "./Assets";
 import { BUILTIN_MESHES, builtinMeshData, type BuiltinMesh } from "./builtinMeshes";
 import { Mat4 } from "../core/math";
-import { splitSpriteRef, type ImportSettings } from "./importSettings";
+import { LIGHTMAP_UV_SUFFIX, splitSpriteRef, type ImportSettings } from "./importSettings";
 import type { ModelLods } from "./lod/types";
 import { onceWarner } from "../core/onceWarnings";
 
@@ -271,6 +271,8 @@ export interface ModelData {
 interface CacheEntry {
   url: string;
   sidecar: object | undefined;
+  /** The URL of the model's stored lightmap UVs (ADR 0695), "" without: a new file loads the model again. */
+  storedUvs: string;
   promise: Promise<ModelData>;
   data: ModelData | null;
   error: unknown;
@@ -290,6 +292,11 @@ export interface ModelImporter {
   load(path: string, url: string, settings: ImportSettings): Promise<ModelData>;
   /** Frees what `load` made for a model that has been replaced. */
   dispose(data: ModelData): void;
+  /**
+   * Generates the model's lightmap UVs where its stored file lacks a current entry and stores them through the installed
+   * lightmap UV host (ADR 0695 as amended: only for lightmapped models). Resolves true when it stored a file.
+   */
+  storeLightmapUvs?(path: string, url: string, settings: ImportSettings): Promise<boolean>;
 }
 
 let importer: ModelImporter | null = null;
@@ -312,9 +319,11 @@ export function loadModel(ref: string): Promise<ModelData> {
   const path = splitSpriteRef(normalizeAssetPath(ref)).path;
   const url = Assets.url(path);
   const sidecar = sidecarValue(path);
+  const storedPath = path + LIGHTMAP_UV_SUFFIX;
+  const storedUvs = Assets.has(storedPath) ? Assets.url(storedPath) : "";
   const cached = cache.get(path);
-  if (cached && cached.url === url && cached.sidecar === sidecar) return cached.promise;
-  const entry: CacheEntry = { url, sidecar, data: null, error: null, promise: null! };
+  if (cached && cached.url === url && cached.sidecar === sidecar && cached.storedUvs === storedUvs) return cached.promise;
+  const entry: CacheEntry = { url, sidecar, storedUvs, data: null, error: null, promise: null! };
   entry.promise = importModel(path, url, Assets.importSettings(path)).then(
     (data) => {
       entry.data = data;
@@ -336,6 +345,21 @@ export function loadModel(ref: string): Promise<ModelData> {
     });
   }
   return entry.promise;
+}
+
+/**
+ * @internal Make sure the model a mesh reference names has current stored lightmap UVs (ADR 0695 as amended: the editor
+ * calls this for models a lightmapped renderer uses, and the bake for every model it bakes). Generates only meshes its
+ * `<model>.lightmapuv` has no current entry for, through the installed lightmap UV host, which stores the file; the
+ * model then loads again with them. Resolves true when a file was stored, false when it was already current, the model
+ * isn't set to `auto`, or nothing can store (a game).
+ */
+export async function storeLightmapUvs(ref: string): Promise<boolean> {
+  const path = splitSpriteRef(normalizeAssetPath(ref)).path;
+  if (!path || path.startsWith(BUILTIN_PREFIX) || !Assets.has(path) || !importer?.storeLightmapUvs) return false;
+  const settings = Assets.importSettings(path);
+  if (settings.lightmapUVs !== "auto") return false;
+  return importer.storeLightmapUvs(path, Assets.url(path), settings);
 }
 
 /**
