@@ -1,6 +1,6 @@
 # 0691. Materials get skin (screen-space subsurface scattering), hair and eye shaders, and parallax occlusion mapping
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
@@ -45,6 +45,11 @@ What HDRP and Unreal have and we don't:
 - **Fields:** everything `lit` has, plus `scatteringColor` (how far each of R, G and B travels, as a tint; skin default
   about `#d1593a`), `scatteringRadius` (mm, 3), `thicknessMap` and `translucency` (0–1, light through thin parts),
   `curvatureMap` (optional, for the fallback).
+- **Specular:** skin is a dielectric with reflectance about F0 0.028 (`specularIntensity` default 0.7 of the usual
+  0.04). `specularMap` (strength in red, times `specularIntensity`) lets oily areas (nose, forehead) shine more than
+  cheeks. Specular is dual-lobe, as in Unreal's skin: the material's roughness and a second, rougher lobe
+  (`secondaryRoughness`, 0.6; `lobeMix`, 0.15 for the second), averaged. Both lobes stay out of the scattering blur.
+  The second lobe goes in at the `directSpecular` point of §3 and in the IBL as a second prefiltered read.
 - **Diffusion profile:** Christensen–Burley normalised diffusion, the model HDRP uses. The profile is computed from
   colour and radius on the CPU (`render/subsurface.ts`, renderer-neutral: the profile, sample offsets and weights, the
   per-frame rotation, unit-tested).
@@ -56,7 +61,8 @@ What HDRP and Unreal have and we don't:
   - Specular stays in the main image. Babylon's PBR exposes diffuse and specular apart through the existing
     `reflectivity` / `irradiance` points, and a new `finalDiffuse` point.
   - If Babylon 9.32's frame-graph render task can't write a second attachment, skin meshes draw their diffuse a second
-    time in a pass that can. Decide when building, and record which.
+    time in a pass that can. Decide when building, and record which (owner, 2026-12-07: either is fine; the look is
+    the same, only the cost differs).
 - **`subsurface` pass:** in the pass plan after the render pass and before SSGI/SSR. A 2D disk blur of the diffuse
   target weighted by the profile, depth-aware (it scales with distance, and stops where depth jumps), with
   `sssSamples` per pixel by tier (Medium 11, High 21, Ultra 32), rotated each frame so TAA (0685) resolves the noise.
@@ -65,7 +71,8 @@ What HDRP and Unreal have and we don't:
   map's depth for thickness where 0688's lights have one.
 - **Low tier:** no pass. The fallback is pre-integrated skin (Penner): a small lookup by curvature and N·L, which also
   stands in on WebGL2 without float targets.
-- **Shader graphs:** `skin` target with outputs Scattering Color, Scattering Radius, Thickness, Translucency.
+- **Shader graphs:** `skin` target with outputs Scattering Color, Scattering Radius, Thickness, Translucency, Specular
+  Intensity, Secondary Roughness, Lobe Mix.
 
 **3. Hair: a `hair` shader and graph target.**
 - **Fields:** `color`, `texture` (with alpha), `alphaCutoff` (0.5), `flowMap` (optional strand direction; otherwise
