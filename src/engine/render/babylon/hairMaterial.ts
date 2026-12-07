@@ -40,7 +40,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import type { ShaderLevel } from "../../core/graphics";
+import type { HairQuality } from "../../core/graphics";
 import { HAIR_SHADING } from "../hairShading";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { Graphics } from "../Graphics";
@@ -227,7 +227,7 @@ export function hairFragmentCode(language: PbrLanguage): { [point: string]: stri
 
 /**
  * Whether a camera's frame has hair's depth prepass (ADR 0691 §3): `"none"` (no task: the scene has no hair, or the
- * tier's shader level is low), `"idle"` (the task is built but skips this frame: no hair drew in the last frame) or
+ * tier's hair quality is low), `"idle"` (the task is built but skips this frame: no hair drew in the last frame) or
  * `"run"`.
  */
 export type HairPrepass = "none" | "idle" | "run";
@@ -266,12 +266,12 @@ export class HairScene {
   }
 
   /**
-   * This frame's prepass (see `HairPrepass`) for a tier's shader level: built while the scene has hair and the level is
-   * above low, run while hair drew in the scene's last rendered frame (or, `warming`, while the warm-up draws, so its
+   * This frame's prepass (see `HairPrepass`) for a tier's hair quality: built while the scene has hair and the quality is
+   * high, run while hair drew in the scene's last rendered frame (or, `warming`, while the warm-up draws, so its
    * draws compile the prepass's variant and pipelines). Allocates nothing.
    */
-  frame(shaderLevel: ShaderLevel, warming: boolean): HairPrepass {
-    if (shaderLevel === "low" || this.materials.size === 0) return "none";
+  frame(quality: HairQuality, warming: boolean): HairPrepass {
+    if (quality === "low" || this.materials.size === 0) return "none";
     // Before this frame's `scene.render`, the frame id is the last rendered frame's; hair drawn then recorded it.
     return warming || this.drawnFrame >= this.scene.getFrameId() ? "run" : "idle";
   }
@@ -290,8 +290,8 @@ export function hairScene(scene: Scene): HairScene {
  * @internal What the renderer hands `BabylonFrame.hairPrepass` before each frame (ADR 0691 §3; see `HairScene.frame`).
  * `"none"` for a scene that never had hair, without making anything.
  */
-export function hairPrepassFrame(scene: Scene, shaderLevel: ShaderLevel, warming = false): HairPrepass {
-  return scenes.get(scene)?.frame(shaderLevel, warming) ?? "none";
+export function hairPrepassFrame(scene: Scene, quality: HairQuality, warming = false): HairPrepass {
+  return scenes.get(scene)?.frame(quality, warming) ?? "none";
 }
 
 // --- The plugin -------------------------------------------------------------------------------------------------

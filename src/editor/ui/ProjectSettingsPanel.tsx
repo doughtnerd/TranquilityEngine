@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { Panel } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useDraftText } from "../widgets/draftText";
-import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, SUBSURFACE_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
+import { ANTIALIAS_MODES, HAIR_QUALITIES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, SUBSURFACE_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
 import { inputActionSets } from "../../engine/editor";
@@ -788,6 +788,10 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label title="Parallax occlusion mapping's most ray-march steps for height maps; 0 draws offset parallax instead (ADR 0691)">
               <span class="tier-label">Parallax steps</span>
               {tierNumber(i, "parallaxSteps", "parallax steps", 0, 64, 1)}
+            </label>
+            <label title="Hair: low draws hair with the alpha test alone; high adds a depth prepass so dense cards shade each pixel once (ADR 0691)">
+              <span class="tier-label">Hair quality</span>
+              {choice(i, "hairQuality", "hair quality", HAIR_QUALITIES)}
             </label>
             <label>
               <span class="tier-label">Reflection probes</span>

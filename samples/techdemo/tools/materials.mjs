@@ -8,7 +8,7 @@
 // - parallax occlusion on every material drawing an ambientCG set with a height map (cobbles, bricks, plaster, roof
 //   tiles, planks): `heightMap` and the set's `heightScale` from `PARALLAX_HEIGHTS` (scenekit.mjs), added to material
 //   files other tools wrote before M9 (their generators now add the same through `pbrMaps`, so a re-run keeps it);
-// - the project's tiers' `parallaxSteps` and `subsurface` (plan §3);
+// - the project's tiers' `parallaxSteps`, `subsurface` and `hairQuality` (plan §3; ADR 0691 §3);
 // - station 4, the close-up, as a placeholder until the owner picks a head (plan §4.4 option D): at the pier's end,
 //   Poly Haven's marble bust on a plinth, and beside it a "character material study" showing every ADR 0691 shader:
 //   - a skin bust (the marble bust's mesh drawn with the `skin` shader): scattering colour and radius, translucency
@@ -50,11 +50,11 @@ for (const file of readdirSync(join(SAMPLE, "materials")).filter((f) => f.endsWi
 // =====================================================================================================================
 
 const TIER_MATERIALS = {
-  Low: { subsurface: "off", parallaxSteps: 0 },
-  Medium: { subsurface: "low", parallaxSteps: 8 },
-  High: { subsurface: "medium", parallaxSteps: 16 },
-  Ultra: { subsurface: "high", parallaxSteps: 32 },
-  Cinematic: { subsurface: "high", parallaxSteps: 64 },
+  Low: { subsurface: "off", parallaxSteps: 0, hairQuality: "low" },
+  Medium: { subsurface: "low", parallaxSteps: 8, hairQuality: "high" },
+  High: { subsurface: "medium", parallaxSteps: 16, hairQuality: "high" },
+  Ultra: { subsurface: "high", parallaxSteps: 32, hairQuality: "high" },
+  Cinematic: { subsurface: "high", parallaxSteps: 64, hairQuality: "high" },
 };
 {
   const path = join(SAMPLE, "project.json");

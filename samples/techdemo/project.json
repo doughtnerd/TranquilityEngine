@@ -94,7 +94,8 @@
         "volumetricClouds": "off",
         "terrainDetail": "low",
         "subsurface": "off",
-        "parallaxSteps": 0
+        "parallaxSteps": 0,
+        "hairQuality": "low"
       },
       {
         "name": "Medium",
@@ -131,7 +132,8 @@
         "volumetricClouds": "low",
         "terrainDetail": "medium",
         "subsurface": "low",
-        "parallaxSteps": 8
+        "parallaxSteps": 8,
+        "hairQuality": "high"
       },
       {
         "name": "High",
@@ -168,7 +170,8 @@
         "volumetricClouds": "medium",
         "terrainDetail": "high",
         "subsurface": "medium",
-        "parallaxSteps": 16
+        "parallaxSteps": 16,
+        "hairQuality": "high"
       },
       {
         "name": "Ultra",
@@ -205,7 +208,8 @@
         "volumetricClouds": "high",
         "terrainDetail": "high",
         "subsurface": "high",
-        "parallaxSteps": 32
+        "parallaxSteps": 32,
+        "hairQuality": "high"
       },
       {
         "name": "Cinematic",
@@ -242,7 +246,8 @@
         "volumetricClouds": "high",
         "terrainDetail": "high",
         "subsurface": "high",
-        "parallaxSteps": 64
+        "parallaxSteps": 64,
+        "hairQuality": "high"
       }
     ]
   },

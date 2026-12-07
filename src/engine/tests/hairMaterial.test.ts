@@ -208,8 +208,7 @@ describe("when hair's depth prepass runs (ADR 0691 §3)", () => {
       expect(hairPrepassFrame(scene, "high", true)).toBe("run"); // the warm-up draws a scene with hair through it
       scene.render();
       expect(hairPrepassFrame(scene, "high")).toBe("run");
-      expect(hairPrepassFrame(scene, "medium")).toBe("run");
-      expect(hairPrepassFrame(scene, "low")).toBe("none"); // the low tier has no prepass
+      expect(hairPrepassFrame(scene, "low")).toBe("none"); // low hair quality has no prepass
       // Out of view: the next rendered frame draws no hair.
       card.position.z = -100;
       scene.render();

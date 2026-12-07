@@ -243,6 +243,11 @@ What HDRP and Unreal have and we don't:
     `shadowEnabled` doesn't flip between the two passes (which would mark every material dirty).
   - **Warm-up:** `PipelineReadiness.hairPrepassRuns()` warms everything again once per tier the first time the prepass
     runs; the warm draws then compile the depth-only variant and the no-depth-write pipeline state.
+  - **Own tier setting (2026-12-07, owner's decision):** the prepass follows the tier's `hairQuality` (`"low"` | `"high"`),
+    not `shaderLevel`: low draws hair with the alpha test alone, high adds the prepass (`HairScene.frame`,
+    `hairPrepassFrame`). Two levels because nothing else about hair is tier-dependent: hashed alpha still follows TAA.
+    Defaults Low low, Medium to Ultra high; a tier without it takes low at shader level low, else high (what the prepass
+    did before). In the pipeline key (the warm-up re-runs on a change) and in Project settings > Graphics.
 
 **4. Eyes: an `eye` shader and graph target.**
 - **Fields:** `irisTexture`, `scleraTexture`, `irisRadius` (0.15 of the UV), `irisDepth` (mm, 2.5), `pupilScale` (1),

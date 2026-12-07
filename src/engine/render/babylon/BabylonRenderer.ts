@@ -577,7 +577,7 @@ export class BabylonRenderer {
         this.frame.subsurface = subsurfaceFrame(this.scene, Graphics.tier.subsurface, readiness?.warming ?? false);
         if (this.frame.subsurface) readiness?.subsurfaceRuns();
         // ADR 0691 §3: hair's depth prepass while hair drew last frame (or the warm-up draws a scene with hair).
-        this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.shaderLevel, readiness?.warming ?? false);
+        this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.hairQuality, readiness?.warming ?? false);
         if (this.frame.hairPrepass === "run") readiness?.hairPrepassRuns();
         this.frame.render(views, this.lighting.shadows(), this.casters, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
