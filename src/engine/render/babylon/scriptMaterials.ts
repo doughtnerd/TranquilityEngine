@@ -10,7 +10,8 @@ import { scriptValues, sharedAction, type MaterialWarning, type ResolvedMaterial
 import type { BabylonGraphMaterial } from "./graphMaterial";
 import type { CopyTextures } from "./copyTextures";
 import type { HeldCopy, MaterialCopies } from "./materialCopies";
-import { applyBuiltinOverrides, applyBuiltinSettings } from "./materials";
+import { applyBuiltinOverrides } from "./materialOverrides";
+import { applyBuiltinSettings } from "./builtinMaterials";
 
 export interface ScriptMaterialsDeps {
   readonly copies: MaterialCopies;

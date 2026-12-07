@@ -18,7 +18,7 @@ import { asDecalMaterial, BabylonDecals } from "../render/babylon/decals";
 import { BabylonDynamicMeshes } from "../render/babylon/dynamicMeshes";
 import { placeInLayer } from "../render/babylon/layeredQuads";
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
-import { pbr } from "../render/babylon/materials";
+import { pbr } from "../render/babylon/enginePbr";
 import { BabylonQuadBatches } from "../render/babylon/quadBatches";
 import { BabylonMaterials2D } from "../render/babylon/materials2D";
 import { MycoRibbonPlugin } from "../render/babylon/ribbonPlugin";

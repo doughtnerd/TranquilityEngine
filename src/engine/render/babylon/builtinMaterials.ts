@@ -1,0 +1,116 @@
+/**
+ * Material assets with a built-in shader (ADR 0043, 0052, 0399, 0694) on Babylon's PBR material: the settings every
+ * built-in shader shares (colour, sides, alpha, and for the lit ones metalness, roughness and emission), then the
+ * shader's own entry in {@link BUILTIN_SHADER_DRAWS}, which names the texture slots it samples and sets its own
+ * settings. A new built-in shader (`BUILTIN_SHADERS` in `scene/material.ts`) is one more entry there; the record type
+ * makes the compiler ask for it. Shared by the World renderer and the previews.
+ */
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import { normalizeAssetPath } from "../../scene/assetPath";
+import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, type BUILTIN_SHADERS, type MaterialSettings } from "../../scene/material";
+import { linearColor3 } from "./linearColor";
+import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
+
+/** A built-in shader's name. */
+type BuiltinShader = (typeof BUILTIN_SHADERS)[number];
+/** The shader a `MATERIAL_MAPS` slot belongs to. */
+type MapShader = (typeof MATERIAL_MAPS)[number]["shader"];
+
+/** How one built-in shader draws on Babylon's PBR material, after the settings every built-in shader shares. */
+interface BuiltinShaderDraw {
+  /**
+   * The `MATERIAL_MAPS` slots it samples (by their `shader`), after the base texture and the normal map. Unlit shaders
+   * (`isUnlitShader`) sample only the base texture, so theirs is empty.
+   */
+  readonly maps: readonly MapShader[];
+  /** Its own settings on `m`, after the shared ones. */
+  readonly apply?: (m: PBRMaterial, settings: MaterialSettings) => void;
+}
+
+/** The defaults the physical layers' optional values are compared with. */
+const DEFAULTS = defaultMaterialSettings();
+
+/** The physical shader's layers (ADR 0052, 0118): clearcoat, sheen, transmission, iridescence, anisotropy, specular, volume tint. */
+function applyPhysical(m: PBRMaterial, settings: MaterialSettings): void {
+  setPhysicalLayers(m, settings, linearColor3(settings.sheenColor), linearColor3(settings.specularColor));
+  m.anisotropy.isEnabled = settings.anisotropy > 0;
+  m.anisotropy.intensity = settings.anisotropy;
+  m.anisotropy.angle = (settings.anisotropyRotation * Math.PI) / 180;
+  const thicknessChanged = settings.iridescenceThicknessMin !== DEFAULTS.iridescenceThicknessMin || settings.iridescenceThicknessMax !== DEFAULTS.iridescenceThicknessMax;
+  setPhysicalExtras(m, {
+    attenuationColor: linearColor3(settings.attenuationColor),
+    attenuationDistance: settings.attenuationDistance,
+    iridescenceThickness: thicknessChanged ? [settings.iridescenceThicknessMin, settings.iridescenceThicknessMax] : null,
+  });
+}
+
+/** Each built-in shader's draw: one entry per name in `BUILTIN_SHADERS`. */
+const BUILTIN_SHADER_DRAWS: Readonly<Record<BuiltinShader, BuiltinShaderDraw>> = {
+  lit: { maps: ["lit"] },
+  unlit: { maps: [] },
+  physical: { maps: ["lit", "physical"], apply: applyPhysical },
+  "sprite-lit": { maps: [] },
+  "sprite-unlit": { maps: [] },
+};
+
+/** The draw of a material's shader: a shader that isn't built in draws as `lit` does. */
+const shaderDraw = (shader: string): BuiltinShaderDraw => BUILTIN_SHADER_DRAWS[shader as BuiltinShader] ?? BUILTIN_SHADER_DRAWS.lit;
+
+/** A built-in material asset's settings (all but its textures) on a PBR material (ADR 0043, 0052). */
+export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings): void {
+  m.albedoColor = linearColor3(settings.color);
+  m.backFaceCulling = !settings.doubleSided;
+  m.twoSidedLighting = settings.doubleSided;
+  // Alpha (ADR 0118): "auto" blends when the colour's alpha is below 1 (ADR 0043).
+  const mode = settings.alphaMode === "auto" ? (settings.color.a < 1 ? "blend" : null) : settings.alphaMode;
+  if (mode === "blend") {
+    m.alpha = settings.color.a;
+    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    m.useAlphaFromAlbedoTexture = settings.alphaMode === "blend";
+  } else if (mode === "mask") {
+    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+    m.alphaCutOff = settings.alphaCutoff;
+    m.useAlphaFromAlbedoTexture = true;
+  } else if (mode === "opaque") m.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+  if (isUnlitShader(settings.shader)) {
+    m.unlit = true;
+  } else {
+    m.metallic = settings.metalness;
+    m.roughness = settings.roughness;
+    m.emissiveColor = linearColor3(settings.emission).scale(settings.emissionIntensity);
+  }
+  shaderDraw(settings.shader).apply?.(m, settings);
+}
+
+/** One texture slot of a built-in material asset: its image path (no `asset:`), whether it holds colour, and how a loaded texture goes in. */
+export interface BuiltinTextureSlot {
+  readonly image: string;
+  readonly srgb: boolean;
+  apply(tex: Texture): void;
+}
+
+/**
+ * Every texture slot of a built-in material asset (ADR 0043, 0118) that its shader uses, with its
+ * image path (no `asset:`): the base texture, the normal map, then the shader's `MATERIAL_MAPS`. `apply` puts a
+ * loaded texture in its slot. Shared by the World renderer and the previews.
+ */
+export function builtinTextureSlots(m: PBRMaterial, settings: MaterialSettings): BuiltinTextureSlot[] {
+  const out: BuiltinTextureSlot[] = [];
+  const add = (ref: string, srgb: boolean, apply: (tex: Texture) => void) => {
+    const image = normalizeAssetPath(ref);
+    if (image) out.push({ image, srgb, apply });
+  };
+  add(settings.texture, true, (tex) => (m.albedoTexture = tex));
+  if (isUnlitShader(settings.shader)) return out;
+  add(settings.normalMap, false, (tex) => {
+    tex.level = settings.normalScale;
+    m.bumpTexture = tex;
+  });
+  const maps = shaderDraw(settings.shader).maps;
+  for (const slot of MATERIAL_MAPS) {
+    if (!maps.includes(slot.shader)) continue;
+    add(settings[slot.key], slot.srgb, (tex) => setMaterialMap(m, slot.key, tex, settings));
+  }
+  return out;
+}

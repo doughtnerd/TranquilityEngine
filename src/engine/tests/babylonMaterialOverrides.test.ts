@@ -6,7 +6,8 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyBuiltinOverrides, pbr } from "../render/babylon/materials";
+import { applyBuiltinOverrides } from "../render/babylon/materialOverrides";
+import { pbr } from "../render/babylon/enginePbr";
 
 describe("Babylon built-in material overrides", () => {
   let engine: NullEngine;

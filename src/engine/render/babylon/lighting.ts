@@ -95,7 +95,7 @@ export function reclusterForNextCamera(scene: Scene): void {
 
 /**
  * The most Babylon lights the backend keeps, lit or parked: a material lights with the first
- * `maxSimultaneousLights` (8, `materials.ts`) enabled ones, so a parked light past that could push
+ * `maxSimultaneousLights` (8, `enginePbr.ts`) enabled ones, so a parked light past that could push
  * a lit one out of the material's list.
  */
 const MAX_KEPT_LIGHTS = 8;

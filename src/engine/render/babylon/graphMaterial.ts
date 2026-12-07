@@ -43,7 +43,7 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { propertyOverride, type GraphValue } from "../../scene/shaderGraph";
-import { useEngineLightFalloff } from "./materials";
+import { useEngineLightFalloff } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
 import { DEFAULT_RIG, DEFAULT_SUN_TOWARD } from "./defaultRig";

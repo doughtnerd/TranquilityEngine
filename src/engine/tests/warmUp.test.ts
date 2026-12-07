@@ -19,7 +19,8 @@ import { nextBatchSize } from "../render/batchSize";
 import { projectScriptAssetRefs, scriptAssetRefs } from "../scene/scriptAssetRefs";
 import { _setScriptAssetRefs, warmSet } from "../scene/warmUp";
 import { loadMeshes, materialSlots } from "../scene/models";
-import { modelBaseMaterial, modelSubMeshes } from "../render/babylon/materials";
+import { modelBaseMaterial } from "../render/babylon/modelMaterials";
+import { modelSubMeshes } from "../render/babylon/modelVertices";
 
 const renderer = (data: Record<string, unknown>) => ({ type: "engine.MeshRenderer", data });
 
