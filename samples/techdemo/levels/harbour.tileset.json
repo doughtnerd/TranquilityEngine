@@ -1,0 +1,146 @@
+{
+  "format": "myco.tileset@1",
+  "tileSize": [
+    16,
+    16
+  ],
+  "terrains": [
+    {
+      "name": "Sea",
+      "color": "#23608a"
+    }
+  ],
+  "tiles": [
+    {
+      "id": 1,
+      "uuid": "a7c0de00-0000-4000-a000-000000000001",
+      "name": "Sea surface",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_0",
+      "collision": "none",
+      "terrain": "Sea",
+      "pattern": "0*******",
+      "animation": {
+        "frames": [
+          {
+            "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_0",
+            "duration": 0.18
+          },
+          {
+            "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_1",
+            "duration": 0.18
+          },
+          {
+            "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_2",
+            "duration": 0.18
+          },
+          {
+            "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_3",
+            "duration": 0.18
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "uuid": "a7c0de00-0000-4000-a000-000000000002",
+      "name": "Sea",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_a0",
+      "collision": "none",
+      "terrain": "Sea",
+      "pattern": "1*******",
+      "weight": 3,
+      "animation": {
+        "frames": [
+          {
+            "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_a0",
+            "duration": 0.5
+          },
+          {
+            "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_a1",
+            "duration": 0.5
+          }
+        ],
+        "start": "random"
+      }
+    },
+    {
+      "id": 3,
+      "uuid": "a7c0de00-0000-4000-a000-000000000003",
+      "name": "Sea (weed)",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_b0",
+      "collision": "none",
+      "terrain": "Sea",
+      "pattern": "1*******",
+      "weight": 1,
+      "animation": {
+        "frames": [
+          {
+            "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_b0",
+            "duration": 0.5
+          },
+          {
+            "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_b1",
+            "duration": 0.5
+          }
+        ],
+        "start": "random"
+      }
+    },
+    {
+      "id": 10,
+      "uuid": "a7c0de00-0000-4000-a000-00000000000a",
+      "name": "cloud_l",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#cloud_l",
+      "collision": "none"
+    },
+    {
+      "id": 11,
+      "uuid": "a7c0de00-0000-4000-a000-00000000000b",
+      "name": "cloud_m",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#cloud_m",
+      "collision": "none"
+    },
+    {
+      "id": 12,
+      "uuid": "a7c0de00-0000-4000-a000-00000000000c",
+      "name": "cloud_r",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#cloud_r",
+      "collision": "none"
+    },
+    {
+      "id": 13,
+      "uuid": "a7c0de00-0000-4000-a000-00000000000d",
+      "name": "cloud_m2",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#cloud_m2",
+      "collision": "none"
+    },
+    {
+      "id": 14,
+      "uuid": "a7c0de00-0000-4000-a000-00000000000e",
+      "name": "roof_a",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#roof_a",
+      "collision": "none"
+    },
+    {
+      "id": 15,
+      "uuid": "a7c0de00-0000-4000-a000-00000000000f",
+      "name": "roof_b",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#roof_b",
+      "collision": "none"
+    },
+    {
+      "id": 16,
+      "uuid": "a7c0de00-0000-4000-a000-000000000010",
+      "name": "roof_c",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#roof_c",
+      "collision": "none"
+    },
+    {
+      "id": 17,
+      "uuid": "a7c0de00-0000-4000-a000-000000000011",
+      "name": "lighthouse",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#lighthouse",
+      "collision": "none"
+    }
+  ]
+}

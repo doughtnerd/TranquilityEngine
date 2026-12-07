@@ -20,9 +20,31 @@
   },
   "render": {
     "sortingLayers": [
-      "Default"
+      "Default",
+      "ArcadeBackdrop",
+      "ArcadeSky",
+      "ArcadeWorld",
+      "ArcadeActors",
+      "ArcadeFront"
     ],
-    "pixelsPerUnit": 100
+    "pixelsPerUnit": 100,
+    "ySortedLayers": [
+      "ArcadeActors"
+    ]
+  },
+  "lighting2D": {
+    "shadowLayers": [
+      "Default",
+      "Arcade"
+    ],
+    "blendStyles": [
+      {
+        "name": "Multiply",
+        "mask": "none",
+        "multiply": 1,
+        "add": 0
+      }
+    ]
   },
   "plugins": {
     "disabled": []
@@ -217,7 +239,8 @@
   "autoload": [],
   "input": {
     "actionSets": [
-      "input/techdemo.actions.json"
+      "input/techdemo.actions.json",
+      "input/arcade.actions.json"
     ]
   },
   "navigation": {

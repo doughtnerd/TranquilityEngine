@@ -1,0 +1,14 @@
+{
+  "format": "myco.generator@1",
+  "kind": "blip",
+  "params": {
+    "waveform": "saw",
+    "sustain": 0.163441158994101,
+    "decay": 0.10823757811449469,
+    "baseFrequency": 0.40353901023045186,
+    "highpassCutoff": 0.1
+  },
+  "seed": 41,
+  "preset": "blip",
+  "note": "Harbour Runner: land"
+}

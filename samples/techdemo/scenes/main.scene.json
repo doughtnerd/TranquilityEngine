@@ -16454,6 +16454,105 @@
           }
         }
       ]
+    },
+    {
+      "id": "a-cabinet",
+      "name": "Arcade Cabinet",
+      "prefab": "prefabs/arcade/cabinet.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Arcade Cabinet"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -5.35,
+            0,
+            5.05
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "component": "techdemo.ArcadeCabinet",
+          "field": "game",
+          "value": {
+            "$node": "a-minigame"
+          }
+        },
+        {
+          "component": "techdemo.ArcadeCabinet",
+          "field": "viewer",
+          "value": {
+            "$node": "camera"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-minigame",
+      "name": "Harbour Runner (mini-game)",
+      "prefab": "prefabs/arcade/harbour_runner.prefab.json",
+      "overrides": [
+        {
+          "name": "Harbour Runner (mini-game)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            2400,
+            1100,
+            2400
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "active": false
+        }
+      ]
+    },
+    {
+      "id": "a-station-8",
+      "name": "Station 8: The Arcade",
+      "parent": "viewpoints",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              40.05,
+              6.35,
+              -24.45
+            ],
+            "rotation": [
+              0.086678,
+              -0.104131,
+              0.00911,
+              0.990737
+            ]
+          }
+        }
+      ]
     }
   ]
 }

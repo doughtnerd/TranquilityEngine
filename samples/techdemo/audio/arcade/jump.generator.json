@@ -1,0 +1,14 @@
+{
+  "format": "myco.generator@1",
+  "kind": "blip",
+  "params": {
+    "sustain": 0.1146751414751634,
+    "decay": 0.18334786631166936,
+    "baseFrequency": 0.5507838112302124,
+    "slide": 0.2499320906121284,
+    "duty": 0.40335366963408886
+  },
+  "seed": 31,
+  "preset": "jump",
+  "note": "Harbour Runner: jump"
+}

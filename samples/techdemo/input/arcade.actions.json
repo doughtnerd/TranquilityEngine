@@ -1,0 +1,25 @@
+{
+  "id": "techdemo.Arcade",
+  "actions": [
+    {
+      "name": "arcadeMove",
+      "type": "axis"
+    },
+    {
+      "name": "arcadeJump",
+      "type": "button"
+    },
+    {
+      "name": "arcadeDown",
+      "type": "button"
+    },
+    {
+      "name": "arcadeStart",
+      "type": "button"
+    },
+    {
+      "name": "arcadeLeave",
+      "type": "button"
+    }
+  ]
+}

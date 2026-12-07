@@ -1,0 +1,51 @@
+{
+  "format": "myco.shader@1",
+  "target": "lit",
+  "properties": [
+    {
+      "name": "Screen",
+      "type": "texture",
+      "value": "asset:textures/arcade/arcade.rendertexture.json"
+    },
+    {
+      "name": "Resolution",
+      "type": "vector2",
+      "value": [
+        480,
+        270
+      ]
+    },
+    {
+      "name": "Curvature",
+      "type": "float",
+      "value": 0.12
+    },
+    {
+      "name": "Scanlines",
+      "type": "float",
+      "value": 0.45
+    },
+    {
+      "name": "Mask",
+      "type": "float",
+      "value": 0.3
+    },
+    {
+      "name": "Brightness",
+      "type": "float",
+      "value": 5.5
+    },
+    {
+      "name": "Vignette",
+      "type": "float",
+      "value": 0.35
+    },
+    {
+      "name": "FlipY",
+      "type": "float",
+      "value": 0
+    }
+  ],
+  "wgsl": "asset:shaders/crt.wgsl",
+  "glsl": "asset:shaders/crt.glsl"
+}

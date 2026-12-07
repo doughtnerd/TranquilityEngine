@@ -1,0 +1,15 @@
+{
+  "format": "myco.generator@1",
+  "kind": "blip",
+  "params": {
+    "sustain": 0.015277158934623003,
+    "decay": 0.10273756161332132,
+    "baseFrequency": 0.5480966398958117,
+    "slide": -0.6765441761352122,
+    "duty": 0.04540050532668829,
+    "highpassCutoff": 0.1920390941435471
+  },
+  "seed": 12,
+  "preset": "hit",
+  "note": "Harbour Runner: hit"
+}
