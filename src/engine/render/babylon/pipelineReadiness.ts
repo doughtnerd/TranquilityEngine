@@ -84,6 +84,8 @@ export class PipelineReadiness {
   private warmedProbes = 0;
   /** The tier (`pipelineTierKey`) whose pipelines were last warmed again for the subsurface pass's render pass (ADR 0691). */
   private warmedSubsurface: string | null = null;
+  /** The tier (`pipelineTierKey`) whose pipelines were last warmed again for hair's depth prepass (ADR 0691 §3). */
+  private warmedHairPrepass: string | null = null;
   /** When a frame was last drawn. */
   private lastFrameAt = -Infinity;
   private disposed = false;
@@ -225,6 +227,18 @@ export class PipelineReadiness {
   subsurfaceRuns(): void {
     if (this.warmedSubsurface === this.warmedTier) return;
     this.warmedSubsurface = this.warmedTier;
+    void this.warmer.rewarm();
+  }
+
+  /**
+   * ADR 0691 §3: the frame runs hair's depth prepass, which draws hair materials as Babylon's depth-only variant and then
+   * draws them in the render pass without writing depth (another pipeline state). The first time per tier, everything
+   * warmed so far is warmed again; the renderer runs the prepass while the warm-up draws and the scene has hair, so
+   * those draws compile both.
+   */
+  hairPrepassRuns(): void {
+    if (this.warmedHairPrepass === this.warmedTier) return;
+    this.warmedHairPrepass = this.warmedTier;
     void this.warmer.rewarm();
   }
 

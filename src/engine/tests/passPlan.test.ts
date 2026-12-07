@@ -287,3 +287,26 @@ describe("skin's subsurface pass (ADR 0691 §2)", () => {
     expect(plan(0).key).toBe(planCameraPasses(null).key);
   });
 });
+
+describe("hair's depth prepass (ADR 0691 §3)", () => {
+  const fog = { grid: [96, 54, 32] as const, temporal: true, shadow: "none" as const, media: "" };
+
+  it("is planned only when asked for, right before the render pass and after the passes it reads", () => {
+    expect(planCameraPasses(null).passes).not.toContain("hairPrepass");
+    expect(planCameraPasses(null).hairPrepass).toBe(false);
+    const p = planCameraPasses(effects({ antialias: "taa" }), false, null, false, fog, 2, 21, true);
+    expect(p.hairPrepass).toBe(true);
+    expect(p.passes.slice(0, 7)).toEqual(["clear", "geometry", "contactShadows", "volumetric", "hairPrepass", "render", "subsurface"]);
+  });
+
+  it("changes nothing else in the plan, and is in the key", () => {
+    const without = planCameraPasses(effects({ antialias: "taa" }));
+    const withIt = planCameraPasses(effects({ antialias: "taa" }), false, null, false, null, 0, 0, true);
+    expect(withIt.passes.filter((p) => p !== "hairPrepass")).toEqual(without.passes);
+    expect(withIt.geometry).toEqual(without.geometry);
+    expect(withIt.multisample).toBe(without.multisample);
+    expect(planCameraPasses(null, false, null, false, null, 0, 0, true).multisample).toBe(true); // it shares the render pass's targets, multisampled or not
+    expect(withIt.key).toContain("hairPrepass render");
+    expect(withIt.key).not.toBe(without.key);
+  });
+});

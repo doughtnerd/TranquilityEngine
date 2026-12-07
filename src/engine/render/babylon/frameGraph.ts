@@ -32,6 +32,10 @@
  * diffuse light to a second target, and the subsurface pass (`subsurfacePasses.ts`) blurs it into the opaque image
  * before volumetric fog applies and the transparent surfaces draw.
  *
+ * ADR 0691 §3: while the scene has hair (on a tier that runs it, `hairPrepass`, set by the renderer) a camera with a depth
+ * buffer gets hair's depth prepass (`hairPrepass.ts`) just before its render pass. It's switched off (`disabled`, an
+ * empty pass: nothing bound, nothing drawn) in frames after one in which no hair drew, without rebuilding the graph.
+ *
  * ADR 0673: particle outputs drawn at half resolution get, per camera, a downsampled depth, a half-size draw and a
  * depth-aware composite after the render pass, before the effects (`lowResTransparency.ts`).
  *
@@ -52,6 +56,7 @@ import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
 import { backbufferColorTextureHandle, type FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
@@ -69,6 +74,8 @@ import { viewSize, type CameraView } from "./cameraView";
 import { FrameGraphDrawTask, FrameGraphOverlayTask } from "./canvasLayerTasks";
 import { addContactShadowPass, type ContactShadowPass } from "./contactShadowPass";
 import { addGeometryPasses, addViewTargets, wrapSceneDepth, type GeometryPasses, type ViewTargets } from "./geometryPasses";
+import type { HairPrepass } from "./hairMaterial";
+import { addHairPrepass } from "./hairPrepass";
 import type { BabylonLights2D } from "./lights2D";
 import { addLights2DPass, wrapLights2D, type Lights2DTextures, type ViewLights2D } from "./lights2DPass";
 import { addLowResTasks, keepHalfResOut, wantsLowResPass, type LowResTasks } from "./lowResTransparency";
@@ -100,6 +107,8 @@ interface ViewTasks {
   scene: ScenePasses;
   /** ADR 0691 §2: the camera's subsurface pass, or null without it. */
   subsurface: FrameGraphSubsurfaceTask | null;
+  /** ADR 0691 §3: the camera's hair depth prepass, or null without it. */
+  hairPrepass: FrameGraphObjectRendererTask | null;
   /** ADR 0673: the camera's half-res passes, or null without them. */
   lowres: LowResTasks | null;
   screen: ScreenSpacePasses;
@@ -173,6 +182,12 @@ export class BabylonFrame implements SceneFrame {
    * count is in each camera's pass plan; the profiles are read when the pass runs.
    */
   subsurface: SubsurfaceFrameInput | null = null;
+  /**
+   * ADR 0691 §3: hair's depth prepass this frame, set by the renderer each frame before `render`: `"none"` (no prepass
+   * task: no hair, or a tier without it), `"idle"` (built, skipped this frame) or `"run"`. Only none or not is in each
+   * camera's pass plan.
+   */
+  hairPrepass: HairPrepass = "none";
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
 
@@ -261,7 +276,7 @@ export class BabylonFrame implements SceneFrame {
     const lowRes = wantsLowResPass(this.scene); // ADR 0673
     const volumetric = volumetricLayout(this.scene, shadows, this.volumetricSun);
     // The overdraw view (ADR 0674) shows layer counts: fogging them would tint the count, so it draws without the grid.
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric, this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0)));
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric, this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none"));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
@@ -418,6 +433,12 @@ export class BabylonFrame implements SceneFrame {
     const diffuse = plan.subsurface > 0 && geometry ? addSubsurfaceTarget(graph, { index: i, size }) : null;
     let subsurface: FrameGraphSubsurfaceTask | null = null;
 
+    // ADR 0691 §3: hair's depth prepass, into the camera's cleared depth just before the render pass draws over it.
+    const prepass =
+      plan.hairPrepass && clear.depthTexture
+        ? (render: FrameGraphObjectRendererTask) => addHairPrepass(graph, scene, { index: i, camera, color: clear.outputTexture, depth: clear.outputDepthTexture, objects: passes.culled, shadowGenerators, colourPass: render.objectRenderer.renderPassId })
+        : null;
+
     const reads: FrameGraphTextureHandle[] = [];
     if (geometry) reads.push(geometry.geometryViewDepthTexture);
     if (behind) reads.push(behind.outputTexture);
@@ -441,6 +462,7 @@ export class BabylonFrame implements SceneFrame {
             }
           : null,
       diffuse,
+      prepass,
     });
     let source = drawn.output;
 
@@ -453,9 +475,9 @@ export class BabylonFrame implements SceneFrame {
       source = lowres.output;
     }
 
-    const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, source });
+    const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, prepass: drawn.prepass, source });
     const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, source: screen.output, luts: this.luts, exposures: this.exposures });
-    return { camera, clear, geometry: passes, lights2D, contact, volumetric, scene: drawn, subsurface, lowres, screen, post, depth: null, depthBehind: null };
+    return { camera, clear, geometry: passes, lights2D, contact, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -469,6 +491,7 @@ export class BabylonFrame implements SceneFrame {
       t.geometry.objects.meshes = (v.objects as AbstractMesh[] | undefined) ?? this.scene.meshes;
       t.volumetric?.prepare(this.volumetricSun);
       if (t.subsurface && this.subsurface) t.subsurface.prepare(this.subsurface.profiles);
+      if (t.hairPrepass) t.hairPrepass.disabled = this.hairPrepass !== "run";
       if (v.overlay && this.overlayTask) this.overlayTask.view = v;
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));

@@ -46,6 +46,11 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
   velocityTexture: FrameGraphTextureHandle | undefined;
   /** The camera's render pass: jittered while it draws. */
   objectRenderer: ObjectRenderer | undefined;
+  /**
+   * A pass that draws the camera's scene just before its render pass, jittered alike (ADR 0691 §3: hair's depth prepass,
+   * whose depth the render pass tests against), or undefined.
+   */
+  prepass: ObjectRenderer | undefined;
   readonly outputTexture: FrameGraphTextureHandle;
 
   private readonly resolve: EffectWrapper;
@@ -57,7 +62,7 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
   private jitterY = 0;
   private width = 1;
   private height = 1;
-  private observed: ObjectRenderer | undefined;
+  private readonly observed: ObjectRenderer[] = [];
   private readonly begin = (): void => {
     if (!this.disabled) this.jitter.set(this.jitterX, this.jitterY);
   };
@@ -116,9 +121,11 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
     tm.resolveDanglingHandle(this.outputTexture, history);
 
     this.unhook();
-    objectRenderer.onInitRenderingObservable.add(this.begin);
-    objectRenderer.onFinishRenderingObservable.add(this.end);
-    this.observed = objectRenderer;
+    for (const r of this.prepass ? [this.prepass, objectRenderer] : [objectRenderer]) {
+      r.onInitRenderingObservable.add(this.begin);
+      r.onFinishRenderingObservable.add(this.end);
+      this.observed.push(r);
+    }
 
     const pass = this._frameGraph.addRenderPass(this.name);
     pass.setRenderTarget(this.outputTexture);
@@ -151,9 +158,11 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
   }
 
   private unhook(): void {
-    this.observed?.onInitRenderingObservable.removeCallback(this.begin);
-    this.observed?.onFinishRenderingObservable.removeCallback(this.end);
-    this.observed = undefined;
+    for (const r of this.observed) {
+      r.onInitRenderingObservable.removeCallback(this.begin);
+      r.onFinishRenderingObservable.removeCallback(this.end);
+    }
+    this.observed.length = 0;
     this.jitter.set(0, 0);
   }
 

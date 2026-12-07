@@ -31,11 +31,12 @@ export interface ScreenSpacePasses {
 
 /**
  * Adds camera `o.index`'s screen-space GI, reflections and TAA (as its plan asks, each needing the geometry pass) over
- * `o.source`. TAA jitters around `o.render`'s pass only.
+ * `o.source`. TAA jitters around `o.render`'s pass only, and the pass drawn just before it (`o.prepass`, hair's depth
+ * prepass, ADR 0691 §3: its depth must match the render pass's).
  */
 export function addScreenSpacePasses(
   graph: FrameGraph,
-  o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask | null; render: FrameGraphObjectRendererTask; source: FrameGraphTextureHandle },
+  o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask | null; render: FrameGraphObjectRendererTask; prepass?: FrameGraphObjectRendererTask | null; source: FrameGraphTextureHandle },
 ): ScreenSpacePasses {
   const { index: i, camera, plan, geometry } = o;
   let source = o.source;
@@ -80,6 +81,7 @@ export function addScreenSpacePasses(
     taa = new FrameGraphMycoTAATask(`taa${i}`, graph); // jittered around its own pass only; cuts reset the history (update)
     taa.sourceTexture = source;
     taa.objectRenderer = o.render.objectRenderer;
+    taa.prepass = o.prepass?.objectRenderer;
     taa.velocityTexture = geometry.geometryLinearVelocityTexture;
     graph.addTask(taa);
     source = taa.outputTexture;
