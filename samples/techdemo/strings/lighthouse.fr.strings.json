@@ -1,0 +1,16 @@
+{
+  "format": "myco.translation@1",
+  "language": "fr",
+  "strings": {
+    "lighthouse.station.name": {
+      "text": "Le phare",
+      "status": "translated",
+      "source": null
+    },
+    "lighthouse.station.features": {
+      "text": "Faisceaux volumétriques qui balaient la baie avec une lentille de Fresnel tournante (transmission et iridescence, animée par une interpolation en boucle), ombres PCSS, un volume de brouillard qui monte la falaise, embruns portés par le vent, tremblement de caméra dans le vent.",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

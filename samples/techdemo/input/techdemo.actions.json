@@ -1,0 +1,13 @@
+{
+  "id": "techdemo.Actions",
+  "actions": [
+    {
+      "name": "throwCrate",
+      "type": "button"
+    },
+    {
+      "name": "swingCrane",
+      "type": "button"
+    }
+  ]
+}

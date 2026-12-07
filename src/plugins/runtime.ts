@@ -7,6 +7,7 @@ import { cameraShakeRuntimePlugin } from "./camera-shake/runtime";
 import { FIRST_PARTY_KEYS, type FirstPartyPlugin } from "./catalogue";
 import { decalsRuntimePlugin } from "./decals/runtime";
 import { environmentRuntimePlugin } from "./environment/runtime";
+import { lightmapsRuntimePlugin } from "./lightmaps/runtime";
 import { lights2dRuntimePlugin } from "./lights2d/runtime";
 import { linesRuntimePlugin } from "./lines/runtime";
 import { materialsRuntimePlugin } from "./materials/runtime";
@@ -43,6 +44,7 @@ const RUNTIME_HALVES: { readonly [K in FirstPartyPlugin]: RuntimePlugin } = {
   decals: decalsRuntimePlugin,
   ui: uiRuntimePlugin,
   environment: environmentRuntimePlugin,
+  lightmaps: lightmapsRuntimePlugin,
   lights2d: lights2dRuntimePlugin,
   "post-processing": postProcessingRuntimePlugin,
   "camera-shake": cameraShakeRuntimePlugin,

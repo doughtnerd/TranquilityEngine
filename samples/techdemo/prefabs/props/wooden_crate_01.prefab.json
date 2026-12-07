@@ -1,0 +1,33 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "wooden_crate_01",
+      "name": "wooden_crate_01",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wooden_crate_01.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

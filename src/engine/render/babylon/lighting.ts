@@ -42,6 +42,7 @@ import { setContactShadowLights } from "./contactShadowMaterial";
 import { effectiveLightUnit, lightIntensityScale } from "../exposure";
 
 import { onceWarner } from "../../core/onceWarnings";
+import { worldLightmaps } from "../lightmaps/worldLightmaps";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpBack = new Vector3();
@@ -478,7 +479,9 @@ export class BabylonLighting implements LightingContributions {
     }
     const { light } = entry;
     // A Light that's off stays enabled at zero intensity, so its material variants stay (see `parked`).
-    const on = l.isActiveAndEnabled && slotted;
+    // ADR 0690 §1: a `baked` light's light is in the lightmaps (lightmapped meshes) and the light probes (the rest), so
+    // once the World draws with lightmaps it lights nothing at runtime. Before a bake it lights as a real-time light.
+    const on = l.isActiveAndEnabled && slotted && !(l.bakeMode === "baked" && worldLightmaps(world).active);
     if (!light.isEnabled()) light.setEnabled(true);
     if (!on) {
       light.intensity = 0;

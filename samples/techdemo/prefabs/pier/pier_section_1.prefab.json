@@ -1,0 +1,57 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "section",
+      "name": "Pier Section 1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mesh",
+      "name": "Section",
+      "parent": "section",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.05,
+              -2.67,
+              1.33
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/modular_wooden_pier.glb#modular_wooden_pier_section_01",
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    }
+  ]
+}

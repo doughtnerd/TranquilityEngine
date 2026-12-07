@@ -1,0 +1,514 @@
+{
+  "Barrel_01": {
+    "kind": "model",
+    "title": "Barrel_01",
+    "url": "https://polyhaven.com/a/Barrel_01",
+    "authors": [
+      "Jorge Camacho"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/Barrel_01.glb",
+      "models/Barrel_01.glb.meta.json"
+    ],
+    "settings": "LOD0 2682 triangles (from 2682), textures WebP ≤ 512px"
+  },
+  "Bricks105": {
+    "kind": "texture",
+    "title": "Bricks105",
+    "url": "https://ambientcg.com/view?id=Bricks105",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "coast_land_rocks_02": {
+    "kind": "model",
+    "title": "Coast Land Rocks 02",
+    "url": "https://polyhaven.com/a/coast_land_rocks_02",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/coast_land_rocks_02.glb",
+      "models/coast_land_rocks_02.glb.meta.json"
+    ],
+    "settings": "LOD0 49999 triangles (from 1291146), textures WebP ≤ 1024px"
+  },
+  "coast_rocks_01": {
+    "kind": "model",
+    "title": "Coast Rocks 01",
+    "url": "https://polyhaven.com/a/coast_rocks_01",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/coast_rocks_01.glb",
+      "models/coast_rocks_01.glb.meta.json"
+    ],
+    "settings": "LOD0 89999 triangles (from 679936), textures WebP ≤ 1024px"
+  },
+  "coast_rocks_02": {
+    "kind": "model",
+    "title": "Coast Rocks 02",
+    "url": "https://polyhaven.com/a/coast_rocks_02",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/coast_rocks_02.glb",
+      "models/coast_rocks_02.glb.meta.json"
+    ],
+    "settings": "LOD0 59999 triangles (from 1260423), textures WebP ≤ 1024px"
+  },
+  "coastal_cliff_01": {
+    "kind": "model",
+    "title": "Coastal Cliff 01",
+    "url": "https://polyhaven.com/a/coastal_cliff_01",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/coastal_cliff_01.glb",
+      "models/coastal_cliff_01.glb.meta.json"
+    ],
+    "settings": "LOD0 119999 triangles (from 461824), textures WebP ≤ 1024px"
+  },
+  "coastal_cliff_02": {
+    "kind": "model",
+    "title": "Coastal Cliff 02",
+    "url": "https://polyhaven.com/a/coastal_cliff_02",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/coastal_cliff_02.glb",
+      "models/coastal_cliff_02.glb.meta.json"
+    ],
+    "settings": "LOD0 120000 triangles (from 943284), textures WebP ≤ 1024px"
+  },
+  "dutch_ship_medium": {
+    "kind": "model",
+    "title": "Dutch Ship Medium",
+    "url": "https://polyhaven.com/a/dutch_ship_medium",
+    "authors": [
+      "James Ray Cock",
+      "Rico Cilliers",
+      "Nicolò Zubbini"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/dutch_ship_medium.glb",
+      "models/dutch_ship_medium.glb.meta.json"
+    ],
+    "settings": "LOD0 59997 triangles (from 69162), textures WebP ≤ 1024px"
+  },
+  "Fabric085": {
+    "kind": "texture",
+    "title": "Fabric085",
+    "url": "https://ambientcg.com/view?id=Fabric085",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "fishermans_hat": {
+    "kind": "model",
+    "title": "Fishermans Hat",
+    "url": "https://polyhaven.com/a/fishermans_hat",
+    "authors": [
+      "PierreB3D"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/fishermans_hat.glb",
+      "models/fishermans_hat.glb.meta.json"
+    ],
+    "settings": "LOD0 6000 triangles (from 10304), textures WebP ≤ 512px"
+  },
+  "food_apple_01": {
+    "kind": "model",
+    "title": "Food Apple 01",
+    "url": "https://polyhaven.com/a/food_apple_01",
+    "authors": [
+      "Oliver Harries"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/food_apple_01.glb",
+      "models/food_apple_01.glb.meta.json"
+    ],
+    "settings": "LOD0 3000 triangles (from 7012), textures WebP ≤ 512px"
+  },
+  "Grass004": {
+    "kind": "texture",
+    "title": "Grass004",
+    "url": "https://ambientcg.com/view?id=Grass004",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "Ground037": {
+    "kind": "texture",
+    "title": "Ground037",
+    "url": "https://ambientcg.com/view?id=Ground037",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "Ground054": {
+    "kind": "texture",
+    "title": "Ground054",
+    "url": "https://ambientcg.com/view?id=Ground054",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "island_tree_01": {
+    "kind": "model",
+    "title": "Island Tree 01",
+    "url": "https://polyhaven.com/a/island_tree_01",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/island_tree_01.glb",
+      "models/island_tree_01.glb.meta.json"
+    ],
+    "settings": "LOD0 86930 triangles (from 1599403), textures WebP ≤ 1024px"
+  },
+  "Lantern_01": {
+    "kind": "model",
+    "title": "Lantern 01",
+    "url": "https://polyhaven.com/a/Lantern_01",
+    "authors": [
+      "Rajil Jose Macatangay"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/Lantern_01.glb",
+      "models/Lantern_01.glb.meta.json"
+    ],
+    "settings": "LOD0 7999 triangles (from 33902), textures WebP ≤ 512px"
+  },
+  "lateral_sea_marker": {
+    "kind": "model",
+    "title": "Lateral Sea Marker",
+    "url": "https://polyhaven.com/a/lateral_sea_marker",
+    "authors": [
+      "James Ray Cock",
+      "Kuutti Siitonen"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/lateral_sea_marker.glb",
+      "models/lateral_sea_marker.glb.meta.json"
+    ],
+    "settings": "LOD0 8000 triangles (from 13014), textures WebP ≤ 512px"
+  },
+  "Leaking012A": {
+    "kind": "texture",
+    "title": "Leaking012A",
+    "url": "https://ambientcg.com/view?id=Leaking012A",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "lemon": {
+    "kind": "model",
+    "title": "Lemon",
+    "url": "https://polyhaven.com/a/lemon",
+    "authors": [
+      "Kuutti Siitonen"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/lemon.glb",
+      "models/lemon.glb.meta.json"
+    ],
+    "settings": "LOD0 2000 triangles (from 4012), textures WebP ≤ 512px"
+  },
+  "lifebuoy": {
+    "kind": "model",
+    "title": "Lifebuoy",
+    "url": "https://polyhaven.com/a/lifebuoy",
+    "authors": [
+      "Hank Kaamura"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/lifebuoy.glb",
+      "models/lifebuoy.glb.meta.json"
+    ],
+    "settings": "LOD0 5999 triangles (from 10728), textures WebP ≤ 512px"
+  },
+  "marble_bust_01": {
+    "kind": "model",
+    "title": "Marble Bust 01",
+    "url": "https://polyhaven.com/a/marble_bust_01",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/marble_bust_01.glb",
+      "models/marble_bust_01.glb.meta.json"
+    ],
+    "settings": "LOD0 17456 triangles (from 17456), textures WebP ≤ 1024px"
+  },
+  "Metal049A": {
+    "kind": "texture",
+    "title": "Metal049A",
+    "url": "https://ambientcg.com/view?id=Metal049A",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "modular_wooden_pier": {
+    "kind": "model",
+    "title": "Modular Wooden Pier",
+    "url": "https://polyhaven.com/a/modular_wooden_pier",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/modular_wooden_pier.glb",
+      "models/modular_wooden_pier.glb.meta.json"
+    ],
+    "settings": "LOD0 49986 triangles (from 84780), textures WebP ≤ 1024px"
+  },
+  "ocean_buoy": {
+    "kind": "model",
+    "title": "Ocean Buoy",
+    "url": "https://polyhaven.com/a/ocean_buoy",
+    "authors": [
+      "Mateusz Sadek"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/ocean_buoy.glb",
+      "models/ocean_buoy.glb.meta.json"
+    ],
+    "settings": "LOD0 7999 triangles (from 12240), textures WebP ≤ 512px"
+  },
+  "PaintedPlaster017": {
+    "kind": "texture",
+    "title": "PaintedPlaster017",
+    "url": "https://ambientcg.com/view?id=PaintedPlaster017",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "PavingStones151": {
+    "kind": "texture",
+    "title": "PavingStones151",
+    "url": "https://ambientcg.com/view?id=PavingStones151",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "Planks037A": {
+    "kind": "texture",
+    "title": "Planks037A",
+    "url": "https://ambientcg.com/view?id=Planks037A",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "Plaster001": {
+    "kind": "texture",
+    "title": "Plaster001",
+    "url": "https://ambientcg.com/view?id=Plaster001",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "RiggedFigure": {
+    "kind": "model",
+    "title": "Rigged Figure",
+    "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/RiggedFigure",
+    "authors": [
+      "Cesium (© 2017 Cesium)"
+    ],
+    "licence": "CC BY 4.0 (attribution required)",
+    "site": "Khronos glTF Sample Assets",
+    "files": [
+      "models/RiggedFigure.glb",
+      "models/RiggedFigure.glb.meta.json"
+    ],
+    "settings": "copied unchanged: the cargo yard's ragdoll villager (a stand-in until M4's characters)"
+  },
+  "Rock064": {
+    "kind": "texture",
+    "title": "Rock064",
+    "url": "https://ambientcg.com/view?id=Rock064",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "RoofingTiles013A": {
+    "kind": "texture",
+    "title": "RoofingTiles013A",
+    "url": "https://ambientcg.com/view?id=RoofingTiles013A",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "sand_rocks_small_01": {
+    "kind": "model",
+    "title": "Sand Rocks Small 01",
+    "url": "https://polyhaven.com/a/sand_rocks_small_01",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/sand_rocks_small_01.glb",
+      "models/sand_rocks_small_01.glb.meta.json"
+    ],
+    "settings": "LOD0 16000 triangles (from 739469), textures WebP ≤ 512px"
+  },
+  "ship_pinnace": {
+    "kind": "model",
+    "title": "Ship Pinnace",
+    "url": "https://polyhaven.com/a/ship_pinnace",
+    "authors": [
+      "James Ray Cock",
+      "Rico Cilliers",
+      "Nicolò Zubbini",
+      "Yann Kervran"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/ship_pinnace.glb",
+      "models/ship_pinnace.glb.meta.json"
+    ],
+    "settings": "LOD0 69993 triangles (from 168317), textures WebP ≤ 512px"
+  },
+  "street_lamp_01": {
+    "kind": "model",
+    "title": "Street Lamp 01",
+    "url": "https://polyhaven.com/a/street_lamp_01",
+    "authors": [
+      "Josh Dean"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/street_lamp_01.glb",
+      "models/street_lamp_01.glb.meta.json"
+    ],
+    "settings": "LOD0 11995 triangles (from 30610), textures WebP ≤ 512px"
+  },
+  "wicker_basket_01": {
+    "kind": "model",
+    "title": "Wicker Basket 01",
+    "url": "https://polyhaven.com/a/wicker_basket_01",
+    "authors": [
+      "Kuutti Siitonen"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/wicker_basket_01.glb",
+      "models/wicker_basket_01.glb.meta.json"
+    ],
+    "settings": "LOD0 7994 triangles (from 22276), textures WebP ≤ 512px"
+  },
+  "Wood098": {
+    "kind": "texture",
+    "title": "Wood098",
+    "url": "https://ambientcg.com/view?id=Wood098",
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "ambientCG"
+  },
+  "wooden_barrels_01": {
+    "kind": "model",
+    "title": "Wooden Barrels 01",
+    "url": "https://polyhaven.com/a/wooden_barrels_01",
+    "authors": [
+      "James Ray Cock"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/wooden_barrels_01.glb",
+      "models/wooden_barrels_01.glb.meta.json"
+    ],
+    "settings": "LOD0 12095 triangles (from 33142), textures WebP ≤ 512px"
+  },
+  "wooden_crate_01": {
+    "kind": "model",
+    "title": "Wooden Crate 01",
+    "url": "https://polyhaven.com/a/wooden_crate_01",
+    "authors": [
+      "James Ray Cock"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/wooden_crate_01.glb",
+      "models/wooden_crate_01.glb.meta.json"
+    ],
+    "settings": "LOD0 6576 triangles (from 6576), textures WebP ≤ 512px"
+  }
+}

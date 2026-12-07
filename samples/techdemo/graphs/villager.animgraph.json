@@ -1,0 +1,124 @@
+{
+  "format": "myco.animgraph-source@1",
+  "name": "Villager (ragdoll)",
+  "skeleton": "asset:models/RiggedFigure.glb#Skeleton",
+  "output": "blend",
+  "parameters": [
+    {
+      "name": "ragdollBlend",
+      "type": "float",
+      "default": 0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "idle",
+      "family": "sources",
+      "kind": "referencePose"
+    },
+    {
+      "id": "front",
+      "family": "sources",
+      "kind": "referencePose"
+    },
+    {
+      "id": "fallback",
+      "family": "sources",
+      "kind": "referencePose"
+    },
+    {
+      "id": "snapshot",
+      "family": "sources",
+      "kind": "poseSnapshot",
+      "params": {
+        "mode": "onEnter"
+      }
+    },
+    {
+      "id": "physical",
+      "family": "physics",
+      "kind": "physicalPose",
+      "inputs": [
+        "fallback"
+      ]
+    },
+    {
+      "id": "machine",
+      "family": "logic",
+      "kind": "stateMachine",
+      "name": "Base",
+      "machine": {
+        "entry": "Idle",
+        "states": [
+          {
+            "name": "Idle",
+            "root": "idle",
+            "transitions": [
+              {
+                "to": "GetUpFromBack",
+                "if": {
+                  "request": "Back"
+                },
+                "how": "cut"
+              },
+              {
+                "to": "GetUpFromFront",
+                "if": {
+                  "request": "Front"
+                },
+                "how": "cut"
+              }
+            ]
+          },
+          {
+            "name": "GetUpFromBack",
+            "root": "snapshot",
+            "transitions": [
+              {
+                "to": "Idle",
+                "if": {
+                  "operand": "stateTime",
+                  "op": ">=",
+                  "value": 0.2
+                },
+                "how": "crossfade",
+                "duration": 1.4,
+                "shape": "smoothstep"
+              }
+            ]
+          },
+          {
+            "name": "GetUpFromFront",
+            "root": "front",
+            "transitions": [
+              {
+                "to": "Idle",
+                "if": {
+                  "operand": "stateTime",
+                  "op": ">=",
+                  "value": 0.2
+                },
+                "how": "crossfade",
+                "duration": 1,
+                "shape": "smoothstep"
+              }
+            ]
+          }
+        ],
+        "anyState": []
+      }
+    },
+    {
+      "id": "blend",
+      "family": "physics",
+      "kind": "physicsBlend",
+      "inputs": [
+        "machine",
+        "physical"
+      ],
+      "params": {
+        "weight": "ragdollBlend"
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "office",
+  "mappings": [
+    {
+      "action": "toggleLatency",
+      "control": "<Keyboard>/l"
+    },
+    {
+      "action": "toggleLatency",
+      "control": "<Gamepad>/dpadLeft"
+    },
+    {
+      "action": "toggleLoss",
+      "control": "<Keyboard>/p"
+    },
+    {
+      "action": "toggleLoss",
+      "control": "<Gamepad>/dpadRight"
+    },
+    {
+      "action": "rebindLatency",
+      "control": "<Keyboard>/b"
+    },
+    {
+      "action": "rebindLatency",
+      "control": "<Gamepad>/dpadUp"
+    }
+  ]
+}

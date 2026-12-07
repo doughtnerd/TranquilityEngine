@@ -98,8 +98,11 @@ export interface NodeEntry {
 
 export interface SceneFile {
   format: string;
-  /** `preload` (ADR 0080): prefab and material files to warm up with the scene, for paths scripts compute at runtime. */
-  settings?: { physics?: "2d" | "3d" | "none"; preload?: string[] };
+  /**
+   * `preload` (ADR 0080): prefab and material files to warm up with the scene, for paths scripts compute at runtime.
+   * `lightmapping` (ADR 0690 §5): the lightmap bake's settings, read leniently by `render/lightmaps/settings.ts`.
+   */
+  settings?: { physics?: "2d" | "3d" | "none"; preload?: string[]; lightmapping?: Record<string, unknown> };
   nodes: NodeEntry[];
 }
 

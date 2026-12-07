@@ -17,6 +17,7 @@ import { terrainEditorPlugin } from "./terrain/editor";
 import { tilemapsEditorPlugin } from "./tilemaps/editor";
 import { meshesEditorPlugin } from "./meshes/editor";
 import { environmentEditorPlugin } from "./environment/editor";
+import { lightmapsEditorPlugin } from "./lightmaps/editor";
 import { lights2dEditorPlugin } from "./lights2d/editor";
 import { postProcessingEditorPlugin } from "./post-processing/editor";
 import { ragdollEditorPlugin } from "./ragdoll/editor";
@@ -37,6 +38,7 @@ const EDITOR_HALVES: { readonly [K in FirstPartyPlugin]?: EditorPlugin } = {
   physics: physicsEditorPlugin,
   meshes: meshesEditorPlugin,
   environment: environmentEditorPlugin,
+  lightmaps: lightmapsEditorPlugin,
   lights2d: lights2dEditorPlugin,
   "post-processing": postProcessingEditorPlugin,
   "camera-shake": cameraShakeEditorPlugin,

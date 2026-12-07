@@ -1,0 +1,259 @@
+/**
+ * Skin's subsurface scattering (ADR 0691 §2), renderer-neutral: Christensen–Burley normalised diffusion, the disk
+ * samples the screen-space `subsurface` pass blurs with, the per-frame rotation TAA resolves, the table of at most 8
+ * profiles a frame draws with, and the pre-integrated (Penner) lookup the tier without the pass uses. The Babylon pass
+ * (`render/babylon/subsurfacePasses.ts`) uploads what these produce; its shader (`subsurfaceShaders.ts`) evaluates the
+ * same profile per sample in KSL.
+ *
+ * **The profile.** Burley's normalised diffusion for a surface of albedo 1 and shape distance `d` (mm):
+ * `R(r) = (e^(-r/d) + e^(-r/3d)) / (8π d r)`, which integrates to 1 over the plane. Each channel has its own `d`: a
+ * skin material's `scatteringRadius` (mm) times its `scatteringColor`'s channel (linear, 0–1), so red, which travels
+ * furthest in skin, gets the widest profile. This is HDRP's parameterisation ("scattering distance" per channel; its
+ * shape parameter is `s = 1/d`).
+ *
+ * **Sampling.** The radial density `p(r) = 2πr R(r) = (e^(-r/d) + e^(-r/3d)) / 4d` has the CDF
+ * `1 - e^(-r/d)/4 - 3e^(-r/3d)/4`, a function of `r/d` alone, so one set of unit radii (stratified by the CDF of the
+ * widest channel, `d = 1`) serves every profile, scaled by its widest distance. Angles follow the golden angle; the
+ * whole disk turns each frame (`subsurfaceRotation`).
+ */
+import type { SubsurfaceQuality } from "../core/graphics";
+import { onceWarner, type WarnOnce } from "../core/onceWarnings";
+
+/** Disk samples per pixel for each tier quality (0: no pass; skin uses the pre-integrated lookup). */
+export const SUBSURFACE_SAMPLES: Readonly<Record<SubsurfaceQuality, number>> = { off: 0, low: 11, medium: 21, high: 32 };
+
+/** The most samples any quality takes (the sample uniform's length). */
+export const SUBSURFACE_MAX_SAMPLES = 32;
+
+/** Distinct profiles a frame draws with (3 bits of profile id). */
+export const SUBSURFACE_MAX_PROFILES = 8;
+
+/**
+ * The diffuse target's alpha for a skin pixel is this plus its profile id (0–7). Babylon's PBR writes 0 or 1 there
+ * for every other surface (its geometry coverage), so `alpha >= SUBSURFACE_ID_BASE - 0.5` marks skin.
+ */
+export const SUBSURFACE_ID_BASE = 2;
+
+/** The share of a profile's energy its filter radius holds (HDRP's 99.7%). */
+export const SUBSURFACE_ENERGY = 0.997;
+
+/** The shortest shape distance a channel may have (mm): a black channel would divide by zero. */
+const MIN_DISTANCE = 1e-4;
+
+/** Burley's normalised diffusion `R(r)` at distance `r` for shape distance `d` (same units; albedo 1). */
+export function burleyProfile(r: number, d: number): number {
+  const x = Math.max(r, 1e-6 * d);
+  return (Math.exp(-x / d) + Math.exp(-x / (3 * d))) / (8 * Math.PI * d * x);
+}
+
+/** The share of the profile's energy within distance `r` of the point light enters (its radial CDF). */
+export function burleyCdf(r: number, d: number): number {
+  const x = Math.max(0, r) / d;
+  return 1 - 0.25 * Math.exp(-x) - 0.75 * Math.exp(-x / 3);
+}
+
+/**
+ * The distance within which share `u` (0 ≤ u < 1) of the profile's energy lands (the CDF's inverse). Newton's method
+ * from 0: the CDF is concave, so each step stays short of the root and the iteration climbs to it.
+ */
+export function burleyRadius(u: number, d: number): number {
+  const target = Math.min(Math.max(u, 0), 1 - 1e-9);
+  let x = 0;
+  for (let i = 0; i < 64; i++) {
+    const f = 1 - 0.25 * Math.exp(-x) - 0.75 * Math.exp(-x / 3) - target;
+    const slope = 0.25 * (Math.exp(-x) + Math.exp(-x / 3));
+    const step = f / slope;
+    x -= step;
+    if (Math.abs(step) < 1e-10 * Math.max(1, x)) break;
+  }
+  return x * d;
+}
+
+/** The distance (same units as `d`) holding `SUBSURFACE_ENERGY` of the profile: how far the blur reaches. */
+export function burleyFilterRadius(d: number): number {
+  return burleyRadius(SUBSURFACE_ENERGY, d);
+}
+
+/** What a skin material's scattering fields describe: a linear RGB tint (0–1) and a radius in millimetres. */
+export interface SubsurfaceProfile {
+  readonly color: readonly [number, number, number];
+  /** Millimetres: the shape distance of a channel whose colour is 1. */
+  readonly radius: number;
+}
+
+/** Each channel's shape distance in millimetres (`radius × color`), written to `out[0..2]`; returns the widest. */
+export function burleyDistances(profile: SubsurfaceProfile, out: Float32Array | number[]): number {
+  const radius = Math.max(0, Number.isFinite(profile.radius) ? profile.radius : 0);
+  let widest = MIN_DISTANCE;
+  for (let c = 0; c < 3; c++) {
+    const v = profile.color[c];
+    const d = Math.max(MIN_DISTANCE, radius * (Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : 0));
+    out[c] = d;
+    if (d > widest) widest = d;
+  }
+  return widest;
+}
+
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+
+/**
+ * The pass's `n` disk samples for a profile whose widest distance is 1, four numbers each written to `out` at `4i`:
+ * the offset's x and y and its radius (all in units of the widest distance), and 0. Radii stratify the widest
+ * channel's CDF (`(i + ½)/n`), so each sample stands for an equal share of its energy; angles step by the golden angle.
+ */
+export function subsurfaceDiskSamples(n: number, out: Float32Array | number[]): void {
+  for (let i = 0; i < n; i++) {
+    const r = burleyRadius((i + 0.5) / n, 1);
+    const a = i * GOLDEN_ANGLE;
+    out[4 * i] = r * Math.cos(a);
+    out[4 * i + 1] = r * Math.sin(a);
+    out[4 * i + 2] = r;
+    out[4 * i + 3] = 0;
+  }
+}
+
+/** The frames after which the rotation sequence repeats (keeps the index small enough for exact float maths). */
+const PERIOD = 4096;
+
+/**
+ * The disk's rotation this frame, in radians [0, 2π): the golden ratio's Weyl sequence, so successive frames spread
+ * the samples' angles evenly and TAA (ADR 0685) averages them into a smooth blur. The shader adds a per-pixel offset.
+ */
+export function subsurfaceRotation(frame: number): number {
+  const n = ((Math.floor(frame) % PERIOD) + PERIOD) % PERIOD;
+  const f = n * 0.6180339887498949;
+  return 2 * Math.PI * (f - Math.floor(f));
+}
+
+/**
+ * The frame's profiles (ADR 0691 §2): at most `SUBSURFACE_MAX_PROFILES` distinct ones, each a profile id the skin
+ * material writes into the diffuse target and the pass looks up. Equal profiles share an id; past the limit a profile
+ * takes the nearest one's id, with a warning (once per table). `data` is the pass's uniform: per id, the red, green
+ * and blue shape distances and the widest, in millimetres. Adding a profile already in the table allocates nothing.
+ */
+export class SubsurfaceProfileTable {
+  /** Per id: d red, d green, d blue, widest (mm); zero past `count`. */
+  readonly data = new Float32Array(SUBSURFACE_MAX_PROFILES * 4);
+  private n = 0;
+  private changes = 0;
+  private readonly scratch = new Float32Array(3);
+  private readonly warn: WarnOnce;
+
+  constructor(warn: WarnOnce = onceWarner({ prefix: "[myco] " })) {
+    this.warn = warn;
+  }
+
+  /** Profiles in the table. */
+  get count(): number {
+    return this.n;
+  }
+
+  /** Counts every change to `data` (a new profile, a clear), so its uploader can skip unchanged frames. */
+  get version(): number {
+    return this.changes;
+  }
+
+  /** The id (0–7) `profile` draws with: an equal profile's, a new one, or past the limit the nearest one's. */
+  add(profile: SubsurfaceProfile): number {
+    const d = this.scratch;
+    const widest = burleyDistances(profile, d);
+    let nearest = 0;
+    let best = Infinity;
+    for (let id = 0; id < this.n; id++) {
+      const o = id * 4;
+      const dr = this.data[o] - d[0];
+      const dg = this.data[o + 1] - d[1];
+      const db = this.data[o + 2] - d[2];
+      const dist = dr * dr + dg * dg + db * db;
+      if (dist <= 1e-10 * widest * widest) return id;
+      if (dist < best) {
+        best = dist;
+        nearest = id;
+      }
+    }
+    if (this.n < SUBSURFACE_MAX_PROFILES) {
+      const o = this.n * 4;
+      this.data[o] = d[0];
+      this.data[o + 1] = d[1];
+      this.data[o + 2] = d[2];
+      this.data[o + 3] = widest;
+      this.changes++;
+      return this.n++;
+    }
+    this.warn("subsurface-profiles", `more than ${SUBSURFACE_MAX_PROFILES} distinct skin scattering profiles are drawn: the rest draw with the nearest one's (ADR 0691).`);
+    return nearest;
+  }
+
+  /** Empties the table (ids handed out before are no longer valid). */
+  clear(): void {
+    if (this.n === 0) return;
+    this.data.fill(0);
+    this.n = 0;
+    this.changes++;
+  }
+}
+
+/**
+ * What the renderer hands the frame each frame while a skin draw is visible and the tier runs the pass (else null):
+ * the samples per pixel (`SUBSURFACE_SAMPLES[tier.subsurface]`, a build-time choice) and the frame's profiles (values,
+ * read each frame).
+ */
+export interface SubsurfaceFrameInput {
+  readonly samples: number;
+  readonly profiles: SubsurfaceProfileTable;
+}
+
+/** The pre-integrated lookup's curvature axis ends at this curvature (1/mm: a 2 mm radius, tighter than ears). */
+export const PREINTEGRATED_MAX_CURVATURE = 0.5;
+
+/** Angle steps over half the ring (0 to π) when pre-integrating. */
+const RING_STEPS = 64;
+
+/**
+ * Pre-integrated skin (Penner, "Pre-Integrated Skin Shading", 2011) for one channel of shape distance `d` (mm): the
+ * diffuse light a point receives on a sphere of curvature `curvature` (1/mm) lit at `nDotL`, the light falling on a
+ * ring through it spread by the profile. Penner sums Gaussians along the ring; Burley's profile has a 1/r peak, which
+ * along a line has no finite integral, so here the profile's radial energy (its CDF over the chord distance) is laid
+ * along the ring, half each side. At curvature 0 this is `max(nDotL, 0)`; on a curved surface light wraps past the
+ * terminator, further for wider profiles.
+ */
+export function preintegratedSkin(nDotL: number, curvature: number, d: number): number {
+  const c = Math.min(Math.max(nDotL, -1), 1);
+  if (!(curvature > 0)) return Math.max(c, 0);
+  const theta = Math.acos(c);
+  const rho = 1 / curvature;
+  let sum = 0;
+  let total = 0;
+  let prev = 0; // the CDF at the previous step's chord distance
+  for (let k = 1; k <= RING_STEPS; k++) {
+    const x1 = (k / RING_STEPS) * Math.PI;
+    const cdf = burleyCdf(2 * rho * Math.sin(x1 / 2), d);
+    const w = cdf - prev;
+    prev = cdf;
+    const x = ((k - 0.5) / RING_STEPS) * Math.PI;
+    sum += w * 0.5 * (Math.max(Math.cos(theta + x), 0) + Math.max(Math.cos(theta - x), 0));
+    total += w;
+  }
+  return total > 0 ? sum / total : Math.max(c, 0);
+}
+
+/**
+ * Bakes the pre-integrated lookup for `profile` into `out` (RGBA, `width × height` texels, row by row): across, N·L
+ * from -1 to 1; down, curvature from 0 to `PREINTEGRATED_MAX_CURVATURE`; alpha 1. Texel centres sample the axes. The
+ * tier without the subsurface pass reads it in the skin material.
+ */
+export function bakePreintegratedSkin(profile: SubsurfaceProfile, width: number, height: number, out: Float32Array): void {
+  const d = [0, 0, 0];
+  burleyDistances(profile, d);
+  for (let y = 0; y < height; y++) {
+    const curvature = ((y + 0.5) / height) * PREINTEGRATED_MAX_CURVATURE;
+    for (let x = 0; x < width; x++) {
+      const nDotL = ((x + 0.5) / width) * 2 - 1;
+      const o = 4 * (y * width + x);
+      out[o] = preintegratedSkin(nDotL, curvature, d[0]);
+      out[o + 1] = preintegratedSkin(nDotL, curvature, d[1]);
+      out[o + 2] = preintegratedSkin(nDotL, curvature, d[2]);
+      out[o + 3] = 1;
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "format": "myco.generator@1",
+  "kind": "blip",
+  "params": {
+    "waveform": "saw",
+    "sustain": 0.23686597608029844,
+    "decay": 0.3880408982746303,
+    "baseFrequency": 0.43182298198807983,
+    "slide": 0.1746357644442469
+  },
+  "seed": 5,
+  "preset": "powerUp",
+  "note": "Harbour Runner: start"
+}

@@ -55,19 +55,26 @@ export function attachLods(mesh: ModelMesh, stored: StoredLods): ModelMesh {
   return lod0;
 }
 
-/** `mesh` with the generator's output: its streams as LOD0 (skin, morph targets and tangents remapped alike) and the levels. */
-export function meshWithLods(mesh: ModelMesh, generated: GeneratedLods, pixelError: number): ModelMesh {
-  const s = generated.streams;
-  const [lod0, ...rest] = generated.levels;
-  const data: MeshData = { positions: s.positions, normals: s.normals, uvs: s.uvs, uvs2: s.uvs2, colors: s.colors, indices: lod0.indices, groups: lod0.groups };
+/**
+ * `mesh` with new streams and triangles (from the LOD pipeline or lightmap UV generation, which renumber vertices): its
+ * data, skin, morph targets and tangents all taken from `s`.
+ */
+export function meshWithStreams(mesh: ModelMesh, s: VertexStreams, indices: Uint32Array, groups: readonly LodGroup[]): ModelMesh {
+  const data: MeshData = { positions: s.positions, normals: s.normals, uvs: s.uvs, uvs2: s.uvs2, colors: s.colors, indices, groups };
   const skin: MeshSkin | null = mesh.skin && s.joints && s.weights ? { ...mesh.skin, joints: s.joints, weights: s.weights } : null;
   const morphTargets: MorphTargetData[] | undefined = mesh.morphTargets?.map((t, i) => ({ ...t, positions: s.morphs[i].positions, normals: s.morphs[i].normals, ...("tangents" in t ? { tangents: s.morphs[i].tangents } : {}) }));
-  const base: ModelMesh = {
+  return {
     ...mesh,
     data,
     ...(mesh.skin !== undefined ? { skin } : {}),
     ...(morphTargets ? { morphTargets } : {}),
     ...(mesh.tangents !== undefined ? { tangents: s.tangents } : {}),
   };
+}
+
+/** `mesh` with the generator's output: its streams as LOD0 (skin, morph targets and tangents remapped alike) and the levels. */
+export function meshWithLods(mesh: ModelMesh, generated: GeneratedLods, pixelError: number): ModelMesh {
+  const [lod0, ...rest] = generated.levels;
+  const base = meshWithStreams(mesh, generated.streams, lod0.indices, lod0.groups);
   return attachLods(base, { levels: rest, occluder: generated.occluder, bounds: generated.bounds, pixelError });
 }

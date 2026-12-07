@@ -8,7 +8,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { NOISE3D_KSL } from "./kslHelpers";
 
 /** The helpers names a node can ask for (`EmitContext.helper`). */
-export type HelperName = "random" | "valueNoise" | "simpleNoise" | "gradientNoise" | "voronoi" | "hsv" | "rotate" | "mainLight" | "tangentFrame" | "noise3D";
+export type HelperName = "random" | "valueNoise" | "simpleNoise" | "gradientNoise" | "voronoi" | "hsv" | "rotate" | "mainLight" | "tangentFrame" | "noise3D" | "parallaxOcclusion";
 
 /**
  * Helper functions in WGSL, hand-written. WGSL has no overloading, so `mod` is spelled out as
@@ -117,10 +117,37 @@ fn mycoMainLightColor() -> vec3f {
 }`,
   // ADR 0676: written once in KSL (fog graphs run it there), so every target's Noise 3D is the same noise.
   noise3D: shaderSource(NOISE3D_KSL).text("wgsl").trimEnd(),
+  // ADR 0691 §1: parallax occlusion (Tatarchuk 2006). The view in tangent space, a march down from the top (height 1)
+  // in up to 64 steps of the height map's red until the ray is below the surface, then the crossing between the last two
+  // samples. Gradients are taken once, outside the loop, so the samples stay legal in non-uniform control flow and
+  // keep the surface's mip level.
+  parallaxOcclusion: `fn mycoParallaxOcclusion(t: texture_2d<f32>, s: sampler, uv: vec2f, tbn: mat3x3f, viewDir: vec3f, scale: f32, steps: f32) -> vec2f {
+  let v: vec3f = transpose(tbn) * normalize(viewDir);
+  let n: f32 = clamp(floor(steps), 1.0, 64.0);
+  let gx: vec2f = dpdx(uv);
+  let gy: vec2f = dpdy(uv);
+  let stepUv: vec2f = v.xy / max(v.z, 0.05) * scale / n;
+  let stepH: f32 = 1.0 / n;
+  var ray: f32 = 1.0;
+  var at: vec2f = uv;
+  var h: f32 = textureSampleGrad(t, s, at, gx, gy).r;
+  var lastH: f32 = h;
+  for (var i: i32 = 0; i < 64; i++) {
+    if (f32(i) >= n || h >= ray) { break; }
+    lastH = h;
+    at = at - stepUv;
+    ray = ray - stepH;
+    h = textureSampleGrad(t, s, at, gx, gy).r;
+  }
+  let below: f32 = h - ray;
+  let above: f32 = (ray + stepH) - lastH;
+  let w: f32 = select(clamp(below / (below + above), 0.0, 1.0), 0.0, below + above <= 0.0);
+  return mix(at, at + stepUv, w);
+}`,
 };
 
 /** Helpers each helper needs first. */
-export const HELPER_DEPS: Partial<Record<HelperName, HelperName[]>> = { valueNoise: ["random"], simpleNoise: ["valueNoise"] };
+export const HELPER_DEPS: Partial<Record<HelperName, HelperName[]>> = { valueNoise: ["random"], simpleNoise: ["valueNoise"], parallaxOcclusion: ["tangentFrame"] };
 
 /** `names` with the helpers each needs, those first, each once (the order a listing of their text needs). */
 export function helperOrder(names: Iterable<HelperName>): HelperName[] {

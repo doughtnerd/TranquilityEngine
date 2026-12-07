@@ -1,0 +1,15 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#a49b8c",
+  "tiling": [
+    20,
+    4.286
+  ],
+  "texture": "asset:textures/materials/Bricks105_color.jpg",
+  "normalMap": "asset:textures/materials/Bricks105_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/Bricks105_arm.jpg",
+  "occlusionMap": "asset:textures/materials/Bricks105_arm.jpg",
+  "roughness": 1,
+  "metalness": 1
+}

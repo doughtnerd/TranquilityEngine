@@ -31,6 +31,9 @@ export default defineConfig({
     // tsc (typescriptTranspile) adds, so on a cold cache it was found late, re-bundled, and every open
     // page reloaded: both desktop windows started over (ADR 0082).
     include: ["preact/jsx-runtime"],
+    // xatlas-wasm (ADR 0690 §2) finds its `xatlas.wasm` beside its own module (`new URL(…, import.meta.url)`); bundled
+    // into the dependency cache it would look for it there, so it's served from node_modules as it is.
+    exclude: ["xatlas-wasm"],
     // A cache built from older sources lacked modules newer ones import, found late with a reload of every page:
     // `dependencyFingerprint` (plugins, above) rescans when the sources' imports change.
     // svelte2tsx's `path` (ADR 0432), in the bundle of dependencies as in the build.

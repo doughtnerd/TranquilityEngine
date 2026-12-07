@@ -1,0 +1,33 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "Barrel_01",
+      "name": "Barrel_01",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/Barrel_01.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

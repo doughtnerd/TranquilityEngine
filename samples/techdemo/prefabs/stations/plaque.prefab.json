@@ -1,0 +1,132 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "plaque",
+      "name": "Plaque",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "post",
+      "name": "Post",
+      "parent": "plaque",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.675,
+              -0.07
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.35,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/plaque_post.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "plate",
+      "name": "Plate",
+      "parent": "plaque",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              -0.03
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.3,
+              0.76,
+              0.04
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/plaque_brass.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cap",
+      "name": "Cap",
+      "parent": "plaque",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.4,
+              -0.03
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.36,
+              0.05,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/plaque_brass.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -15,6 +15,8 @@ import { attachLods } from "../../models/lod/meshLods";
 import { meshOf } from "./modelVertices";
 import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import { LOD_FADE_ATTRIBUTE } from "./lodFade";
+import { LIGHTMAP_ST_ATTRIBUTE, lightmapAtlasOf } from "./lightmapPlugin";
+import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { BATCH_RETAIN_SECONDS, CASTERS_PASS, MeshBatches, drawKey, sameDraw, type DrawKey, type Drawable } from "./meshBatches";
 
 /** The built-in sphere with one more level: its first half of triangles (indices of its own, LOD0's vertices). */
@@ -284,6 +286,50 @@ describe("mesh batches (ADR 0108, 0542)", () => {
       expect(pass.thinInstanceCount).toBe(19);
       expect(values[0]).toBe(-0.5);
       expect(values[18]).toBeCloseTo(0.18, 6);
+    });
+
+    it("gives a lightmapped key a batch of its own per atlas, whose instances and pass sources carry each scale-offset (ADR 0690 §7)", () => {
+      const src = sphereWithLevel();
+      const atlas = (index: number): LightmapAtlas => ({ scene: "s.scene.json", index, width: 64, height: 64, lightUrl: `light-${index}.png`, directionUrl: null, filtering: "bilinear", generation: 0 });
+      const [a0, a1] = [atlas(0), atlas(1)];
+      const lit = (lightmap: LightmapAtlas, mode: DrawKey["mode"] = "auto"): DrawKey => ({ ...key(src, mode), lightmap });
+      expect(sameDraw(key(src), lit(a0))).toBe(false);
+      expect(sameDraw(lit(a0), lit(a1))).toBe(false);
+      expect(sameDraw(lit(a0), lit(a0))).toBe(true);
+      expect(sameDraw(key(src), { ...key(src), lightmap: null })).toBe(true);
+      expect(new Set([drawKey(key(src)), drawKey(lit(a0)), drawKey(lit(a1))]).size).toBe(3);
+      // auto: an instanced buffer per instance; the plain batch's source isn't lightmapped.
+      const plain = batches.acquire(key(src), "p");
+      const auto = batches.acquire(lit(a0), "a");
+      expect(auto.source).not.toBe(plain.source);
+      expect(lightmapAtlasOf(auto.source)).toBe(a0);
+      expect(lightmapAtlasOf(plain.source)).toBeNull();
+      expect([...((auto.mesh as InstancedMesh).instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] as { asArray(): number[] }).asArray()]).toEqual([1, 1, 0, 0]);
+      auto.setLightmapST([0.25, 0.5, 0.125, 0.75]);
+      expect([...((auto.mesh as InstancedMesh).instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] as { asArray(): number[] }).asArray()]).toEqual([0.25, 0.5, 0.125, 0.75]);
+      // off: the mesh of its own.
+      const off = batches.acquire(lit(a1, "off"), "o");
+      off.setLightmapST([0.5, 0.5, 0.5, 0]);
+      expect(lightmapAtlasOf(off.mesh!)).toBe(a1);
+      expect([...((off.mesh as Mesh).instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] as { asArray(): number[] }).asArray()]).toEqual([0.5, 0.5, 0.5, 0]);
+      // thin: beside each matrix, in the batch's own buffer and its pass sources'.
+      const [t0, t1] = [0, 1].map((i) => batches.acquire(lit(a0, "thin"), `t${i}`));
+      at(t0, 0);
+      at(t1, 10);
+      t0.setLightmapST([0.5, 0.5, 0, 0]);
+      t1.setLightmapST([0.5, 0.5, 0.5, 0.5]);
+      batches.flush();
+      expect([...(t0.source.getVertexBuffer(LIGHTMAP_ST_ATTRIBUTE)!.getData() as Float32Array).slice(0, 8)]).toEqual([0.5, 0.5, 0, 0, 0.5, 0.5, 0.5, 0.5]);
+      batches.setPassMode(true);
+      batches.beginPasses();
+      batches.add(t1, "A", []);
+      batches.add(t0, "A", []);
+      batches.endPasses();
+      const out: AbstractMesh[] = [];
+      batches.passMeshes("A", out);
+      const pass = out.find((m) => lightmapAtlasOf(m) === a0 && (m as Mesh).thinInstanceCount === 2) as Mesh;
+      expect(pass).toBeTruthy();
+      expect([...(pass.getVertexBuffer(LIGHTMAP_ST_ATTRIBUTE)!.getData() as Float32Array).slice(0, 8)]).toEqual([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0, 0]);
     });
 
     it("keeps a reserved batch, empty, until it's unreserved and its retention runs out", () => {

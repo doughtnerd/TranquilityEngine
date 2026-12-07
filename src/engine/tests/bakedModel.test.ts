@@ -6,6 +6,8 @@ import { BAKED_SUFFIX, decodeBakedModel } from "../models/bakedModel";
 import { defaultImportSettings } from "../scene/importSettings";
 import { loadMeshes } from "../scene/models";
 import { bakeModelFile } from "../models";
+import { memoryLightmapUvCache, setLightmapUvHost } from "../models/lightmapUv/cache";
+import { lightmapUvsFor } from "../models/lightmapUv/generate";
 
 const sample = (p: string) => readFileSync(new URL(`../../../samples/playground3d/${p}`, import.meta.url));
 const dataUrl = (bytes: Uint8Array | Buffer) => `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;
@@ -21,6 +23,7 @@ const MTL = "newmtl Painted\nKd 1 0.5 0\nmap_Kd textures/paint.png\n";
 
 describe("baked models (ADR 0090)", () => {
   afterEach(() => {
+    setLightmapUvHost(null);
     Assets.clearSources();
     vi.restoreAllMocks();
   });
@@ -30,6 +33,8 @@ describe("baked models (ADR 0090)", () => {
     const { bytes, dropped } = await bakeModelFile("models/lamp.glb");
     expect(dropped).toEqual([]);
     expect(() => decodeBakedModel(new ArrayBuffer(32), defaultImportSettings(), (p) => p)).toThrow(/not a baked model/);
+    // Loaded as the editor loads it, with lightmap UVs generated (ADR 0690 §2), which the bake generates too.
+    setLightmapUvHost({ generate: (s) => lightmapUvsFor(s), cache: memoryLightmapUvCache() });
     const original = await loadMeshes("asset:models/lamp.glb");
     const baked = decodeBakedModel(bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => p)!;
     expect(baked.meshes.map((m) => m.name)).toEqual(original.map((m) => m.name));
@@ -39,6 +44,7 @@ describe("baked models (ADR 0090)", () => {
       expect(Array.from(m.data.positions)).toEqual(Array.from(o.data.positions));
       expect(Array.from(m.data.indices)).toEqual(Array.from(o.data.indices));
       expect(m.data.groups).toEqual(o.data.groups);
+      expect(Array.from(m.data.uvs2!)).toEqual(Array.from(o.data.uvs2!));
       expect(m.surfaces.map((s) => s.name)).toEqual(o.surfaces.map((s) => s.name));
       expect(m.geometry).toBeUndefined(); // no three.js geometry: a baked game never loads three.js
     }

@@ -1,0 +1,204 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "ship",
+      "name": "Pinnace (sailing)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "kinematic",
+            "points": [
+              [
+                -1.8,
+                0,
+                -8
+              ],
+              [
+                1.8,
+                0,
+                -8
+              ],
+              [
+                -2.4,
+                0,
+                0
+              ],
+              [
+                2.4,
+                0,
+                0
+              ],
+              [
+                -1.2,
+                0,
+                8
+              ],
+              [
+                1.2,
+                0,
+                8
+              ]
+            ],
+            "follow": 2.5
+          }
+        },
+        {
+          "type": "engine.WaterWake",
+          "data": {
+            "fullSpeed": 6,
+            "width": 6.5,
+            "life": 3.2,
+            "bow": 10,
+            "stern": -10,
+            "foam": 0.7,
+            "ripples": 0.7,
+            "footprint": "asset:textures/generated/ship_pinnace_footprint.png",
+            "draft": 1,
+            "feather": 0.35,
+            "footprintSize": [
+              6,
+              22
+            ],
+            "footprintOffset": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "type": "techdemo.PathSailer",
+          "data": {
+            "sprays": [
+              {
+                "$node": "spray-port"
+              },
+              {
+                "$node": "spray-starboard"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "ship",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.35,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/ship_pinnace.glb",
+            "occlusion": "occludee"
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "spray-port",
+      "name": "Bow Spray (port)",
+      "parent": "ship",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.9,
+              0.3,
+              9.4
+            ],
+            "rotation": [
+              0,
+              0,
+              0.21644,
+              0.976296
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/bowspray.particles.json",
+            "emissionScale": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "spray-starboard",
+      "name": "Bow Spray (starboard)",
+      "parent": "ship",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.9,
+              0.3,
+              9.4
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.21644,
+              0.976296
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/bowspray.particles.json",
+            "emissionScale": 0
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,203 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "regatta",
+      "name": "Regatta",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "boat-blue",
+      "name": "Blue Boat",
+      "parent": "regatta",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -30,
+              0,
+              -60
+            ],
+            "rotation": [
+              0,
+              -0.5,
+              0,
+              0.866025
+            ]
+          }
+        },
+        {
+          "type": "net.Replicated",
+          "data": {
+            "mode": "predicted",
+            "group": "regatta",
+            "importance": 2
+          }
+        },
+        {
+          "type": "techdemo.RegattaBoat",
+          "data": {
+            "lane": 0,
+            "heading": -1.047,
+            "mark": 0,
+            "speed": 4.2,
+            "turnRate": 0.9
+          }
+        }
+      ]
+    },
+    {
+      "id": "boat-red",
+      "name": "Red Boat",
+      "parent": "regatta",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -33,
+              0,
+              -66
+            ],
+            "rotation": [
+              0,
+              -0.5,
+              0,
+              0.866025
+            ]
+          }
+        },
+        {
+          "type": "net.Replicated",
+          "data": {
+            "mode": "interpolated",
+            "group": "regatta",
+            "importance": 2
+          }
+        },
+        {
+          "type": "techdemo.RegattaBoat",
+          "data": {
+            "lane": 1,
+            "heading": -1.047,
+            "mark": 0,
+            "speed": 4,
+            "turnRate": 0.85
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-0",
+      "name": "Mark 1",
+      "parent": "regatta",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -24,
+              0,
+              -50
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.RegattaMark",
+          "data": {
+            "order": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-1",
+      "name": "Mark 2",
+      "parent": "regatta",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -70,
+              0,
+              -56
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.RegattaMark",
+          "data": {
+            "order": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "mark-2",
+      "name": "Mark 3",
+      "parent": "regatta",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -50,
+              0,
+              -86
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.RegattaMark",
+          "data": {
+            "order": 2
+          }
+        },
+        {
+          "type": "net.Replicated",
+          "data": {
+            "relevantDistance": 24,
+            "replicateTransform": true
+          }
+        }
+      ]
+    }
+  ]
+}

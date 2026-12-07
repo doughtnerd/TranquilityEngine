@@ -5,7 +5,7 @@
  * ```jsonc
  * {
  *   "format": "myco.material@1",
- *   "shader": "lit",                    // "lit" (default) | "unlit" | "physical" (ADR 0052) | "sprite-lit" | "sprite-unlit" (ADR 0399) | a shader graph's path (ADR 0047)
+ *   "shader": "lit",                    // "lit" (default) | "unlit" | "physical" (ADR 0052) | "hair" | "skin" | "eye" (ADR 0691) | "sprite-lit" | "sprite-unlit" (ADR 0399) | a shader graph's path (ADR 0047)
  *   "color": "#ffffffff",               // base colour, #rrggbb or #rrggbbaa; alpha < 1 is see-through
  *   "texture": "asset:textures/a.png",  // base colour texture, multiplied by color (default none)
  *   "tiling": [1, 1],                   // how often the textures repeat across the mesh (default once)
@@ -27,6 +27,22 @@
  *   "attenuationColor": "#ffffff", "attenuationDistance": 0, // physical only: glass tint reached after that many metres (0: none)
  *   "iridescenceThicknessMin": 100, "iridescenceThicknessMax": 400, // physical only: film thickness range, nanometres
  *   "clearcoatMap": "", "clearcoatNormalMap": "", "clearcoatNormalScale": 1, … // physical only: each layer's texture (ADR 0118, MATERIAL_MAPS)
+ *   "heightMap": "",                    // lit and physical (ADR 0691 §1): height in red (white high), drawn with parallax
+ *   "heightScale": 0.05,                // lit and physical: how far the deepest height shifts the UVs at a grazing view, in UV units
+ *   "parallax": "occlusion",            // lit and physical: "off" | "offset" | "occlusion" (the default; applies only with a heightMap)
+ *   "flowMap": "",                      // hair only (ADR 0691): strand direction in tangent space (RG, 0.5 = none); default the mesh tangent
+ *   "primaryShift": -0.1, "secondaryShift": 0.1,    // hair only: the R and TRT highlights' shift along the strand, -1 … 1
+ *   "primaryRoughness": 0.3, "secondaryRoughness": 0.5, // hair only: the R and TRT highlights' roughness, 0 … 1
+ *   "transmission": 0.5, "rimTint": "#ffffff",      // hair: backlit glow (TT) 0 … 1 (hair's default 0.5) and its tint
+ *   "scatteringColor": "#d1593a", "scatteringRadius": 3, // skin only (ADR 0691 §2): how far R, G, B scatter (a tint) and the radius in mm
+ *   "translucency": 0, "thicknessMap": "",          // skin: light through thin parts 0 … 1; thickness in green (glTF's layout)
+ *   "curvatureMap": "", "specularMap": "",          // skin: curvature in red (0 … 1 = 0 … 0.5 per mm) for the fallback; specular strength in red
+ *   "specularIntensity": 0.7, "secondaryRoughness": 0.6, "lobeMix": 0.15, // skin: F0 0.04 × this; the second, rougher lobe and its share
+ *   "irisTexture": "", "scleraTexture": "",         // eye only (ADR 0691 §4): the iris (its edge the limbus) and the whole eye's white, colour
+ *   "irisRadius": 0.15, "irisDepth": 2.5,           // eye: the iris's radius in UV (around the pupil at UV 0.5, 0.5); the iris plane's depth behind the cornea, mm
+ *   "pupilScale": 1, "corneaIOR": 1.376, "corneaRoughness": 0.02, // eye: > 1 widens the pupil; the cornea's index of refraction and roughness
+ *   "limbalRingWidth": 0.1, "limbalRingColor": "#1f1712", // eye: the dark band at the iris's edge, in iris radii either side, and its colour
+ *                                       // eye: the sclera scatters as skin does, with eye defaults "scatteringColor": "#e6b0a0", "scatteringRadius": 1
  *   "doubleSided": false,               // draw back faces too (default false)
  *   "fog": true,                        // take the World's Fog (default true; false for glows, ADR 0071)
  *   "properties": { "Tint": "#ff0000" }, // shader graph and shader asset materials: values for the shader's properties
@@ -55,10 +71,10 @@ export const isMaterialPath = (path: string): boolean => path.toLowerCase().ends
  * `lit`, `unlit`, `physical`, the 2D sprite shaders `sprite-lit` and `sprite-unlit` (ADR 0399: for layered 2D draws;
  * a mesh draws them unlit), or the path of a shader graph or shader asset (`asset:shaders/water.shadergraph.json`, `asset:shaders/rim.shader.json`).
  */
-export type MaterialShader = "lit" | "unlit" | "physical" | "sprite-lit" | "sprite-unlit" | (string & {});
+export type MaterialShader = "lit" | "unlit" | "physical" | "hair" | "skin" | "eye" | "sprite-lit" | "sprite-unlit" | (string & {});
 
 /** The built-in shaders (everything but a shader graph or shader asset path). */
-export const BUILTIN_SHADERS = ["lit", "unlit", "physical", "sprite-lit", "sprite-unlit"] as const;
+export const BUILTIN_SHADERS = ["lit", "unlit", "physical", "hair", "skin", "eye", "sprite-lit", "sprite-unlit"] as const;
 
 /** Whether a shader is one of the 2D sprite shaders (ADR 0399). */
 export const isSpriteShader = (shader: string): shader is "sprite-lit" | "sprite-unlit" => shader === "sprite-lit" || shader === "sprite-unlit";
@@ -110,8 +126,31 @@ export const MATERIAL_MAPS = [
   { key: "anisotropyMap", label: "Anisotropy Map", shader: "physical", group: "Anisotropy", srgb: false },
   { key: "specularIntensityMap", label: "Specular Intensity Map", shader: "physical", group: "Specular", srgb: false },
   { key: "specularColorMap", label: "Specular Color Map", shader: "physical", group: "Specular", srgb: true },
-] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical"; group?: string; srgb: boolean }[];
+  { key: "flowMap", label: "Flow Map", shader: "hair", group: "Hair", srgb: false },
+  { key: "specularMap", label: "Specular Map", shader: "skin", group: "Skin", srgb: false },
+  { key: "curvatureMap", label: "Curvature Map", shader: "skin", group: "Skin", srgb: false },
+  { key: "heightMap", label: "Height Map", shader: "lit", group: "Parallax", srgb: false },
+  { key: "irisTexture", label: "Iris Texture", shader: "eye", group: "Eye", srgb: true },
+  { key: "scleraTexture", label: "Sclera Texture", shader: "eye", group: "Eye", srgb: true },
+] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical" | "hair" | "skin" | "eye"; group?: string; srgb: boolean }[];
 export type MaterialMapKey = (typeof MATERIAL_MAPS)[number]["key"];
+
+/**
+ * How a lit or physical material draws its height map (ADR 0691 §1): not at all, by a single offset along the view, or
+ * by parallax occlusion mapping (ray-marched, steps by tier).
+ */
+export type MaterialParallax = "off" | "offset" | "occlusion";
+export const MATERIAL_PARALLAX_MODES: readonly MaterialParallax[] = ["off", "offset", "occlusion"];
+
+/** The built-in shaders that draw a height map with parallax (ADR 0691 §1). */
+const PARALLAX_SHADERS: readonly string[] = ["lit", "physical"];
+
+/**
+ * How a material draws parallax (ADR 0691 §1): its `parallax` when its shader takes a height map and it has one,
+ * else `off`. `parallax` defaults to `occlusion`, so a lit material with a height map draws occlusion unless told not to.
+ */
+export const parallaxMode = (settings: Pick<MaterialSettings, "shader" | "heightMap" | "parallax">): MaterialParallax =>
+  PARALLAX_SHADERS.includes(settings.shader) && settings.heightMap ? settings.parallax : "off";
 
 /** How a material's alpha is used: `auto` blends when the colour's alpha is below 1 (ADR 0043); `mask` cuts out below `alphaCutoff`. */
 export type MaterialAlphaMode = "auto" | "opaque" | "blend" | "mask";
@@ -168,6 +207,50 @@ export interface MaterialSettings extends Record<MaterialMapKey, string> {
   /** Physical only: strength 0–1 and tint of the specular reflection. */
   specularIntensity: number;
   specularColor: Color;
+  /**
+   * Hair only (ADR 0691): the primary (R, untinted) and secondary (TRT, tinted) highlights' shift along the strand
+   * (the cuticle tilt, in radians of the longitudinal angle; R negative, TRT the other way) and roughness. Hair also
+   * reads `transmission` (the backlit glow, TT; hair's default 0.5) and `alphaCutoff` (always cut out; hashed with TAA).
+   */
+  primaryShift: number;
+  secondaryShift: number;
+  primaryRoughness: number;
+  secondaryRoughness: number;
+  /** Hair only: tint of the backlit glow (TT). */
+  rimTint: Color;
+  /**
+   * Skin only (ADR 0691 §2): how far each of red, green and blue scatters under the surface, as a tint (linear 0–1 per
+   * channel times `scatteringRadius`), and that radius in millimetres. Skin also reads `specularIntensity` (skin's
+   * default 0.7: F0 0.028), `secondaryRoughness` (its second specular lobe; skin's default 0.6), `thicknessMap` and
+   * the skin maps (`specularMap`, `curvatureMap`).
+   */
+  scatteringColor: Color;
+  scatteringRadius: number;
+  /** Skin only: light through thin parts (Babylon's translucency, tinted by `scatteringColor`), 0–1. */
+  translucency: number;
+  /** Skin only: the second specular lobe's share, 0–1 (Unreal's dual-lobe skin specular). */
+  lobeMix: number;
+  /**
+   * Eye only (ADR 0691 §4): the iris's radius in UV units around the pupil (UV 0.5, 0.5), 0–0.5; the depth of the iris
+   * plane behind the cornea's apex in millimetres (the view refracts onto it); the pupil's scale (> 1 wider); the
+   * cornea's index of refraction (1–2.333) and roughness (its clear coat), 0–1. The eye also reads the skin fields for
+   * its sclera (with a lighter profile by default: `scatteringColor` #e6b0a0, `scatteringRadius` 1), and the
+   * `irisTexture` and `scleraTexture` maps.
+   */
+  irisRadius: number;
+  irisDepth: number;
+  pupilScale: number;
+  corneaIOR: number;
+  corneaRoughness: number;
+  /** Eye only: the limbal ring (the dark band at the iris's edge), its half-width in iris radii (0–1) and colour. */
+  limbalRingWidth: number;
+  limbalRingColor: Color;
+  /**
+   * Lit and physical (ADR 0691 §1): how far the deepest point of `heightMap` shifts the UVs, in UV units (Babylon's
+   * parallax scale), and how the height map draws. `parallax` applies only with a height map (`parallaxMode`).
+   */
+  heightScale: number;
+  parallax: MaterialParallax;
   doubleSided: boolean;
   /** Take the World's Fog (ADR 0071). */
   fog: boolean;
@@ -181,7 +264,42 @@ export interface MaterialSettings extends Record<MaterialMapKey, string> {
 
 export type MaterialInstancing = "auto" | "thin" | "off";
 
-export const defaultMaterialSettings = (): MaterialSettings => ({
+/**
+ * A material's defaults. Most fields default alike for every shader; with `shader` given, that shader's own defaults
+ * where they differ (hair: `transmission` 0.5, its backlit glow; skin: `specularIntensity` 0.7 and `secondaryRoughness`
+ * 0.6), and `shader` itself.
+ */
+export function defaultMaterialSettings(shader?: MaterialShader): MaterialSettings {
+  const d = commonDefaults();
+  if (shader === undefined) return d;
+  d.shader = shader;
+  if (shader === "hair") d.transmission = 0.5;
+  if (shader === "skin" || shader === "eye") {
+    d.specularIntensity = 0.7;
+    d.secondaryRoughness = 0.6;
+  }
+  if (shader === "eye") {
+    // The sclera's lighter profile (ADR 0691 §4): shorter, and less red, than skin's.
+    d.scatteringColor = Color.from(EYE_SCATTERING_COLOR);
+    d.scatteringRadius = 1;
+  }
+  return d;
+}
+
+/**
+ * `settings` drawn with `shader` instead: every field still at the old shader's default takes the new shader's (hair's
+ * `transmission`), the rest are kept. What the Inspector does when the shader changes.
+ */
+export function withShader(settings: MaterialSettings, shader: MaterialShader): MaterialSettings {
+  const before = defaultMaterialSettings(settings.shader);
+  const after = defaultMaterialSettings(shader);
+  const out: MaterialSettings = { ...settings, shader };
+  for (const key of SHADER_DEFAULT_KEYS) if (settings[key] === before[key]) out[key] = after[key];
+  if (colorHex(settings.scatteringColor) === colorHex(before.scatteringColor)) out.scatteringColor = after.scatteringColor;
+  return out;
+}
+
+const commonDefaults = (): MaterialSettings => ({
   ...(Object.fromEntries(MATERIAL_MAPS.map((m) => [m.key, ""])) as Record<MaterialMapKey, string>),
   emissionIntensity: 1,
   normalScale: 1,
@@ -215,6 +333,24 @@ export const defaultMaterialSettings = (): MaterialSettings => ({
   anisotropyRotation: 0,
   specularIntensity: 1,
   specularColor: Color.white,
+  primaryShift: -0.1,
+  secondaryShift: 0.1,
+  primaryRoughness: 0.3,
+  secondaryRoughness: 0.5,
+  rimTint: Color.white,
+  scatteringColor: Color.from("#d1593a"),
+  scatteringRadius: 3,
+  translucency: 0,
+  lobeMix: 0.15,
+  irisRadius: 0.15,
+  irisDepth: 2.5,
+  pupilScale: 1,
+  corneaIOR: 1.376,
+  corneaRoughness: 0.02,
+  limbalRingWidth: 0.1,
+  limbalRingColor: Color.from("#1f1712"),
+  heightScale: 0.05,
+  parallax: "occlusion",
   doubleSided: false,
   fog: true,
   properties: {},
@@ -224,7 +360,7 @@ export const defaultMaterialSettings = (): MaterialSettings => ({
 
 type PhysicalNumberKey = "clearcoat" | "clearcoatRoughness" | "sheen" | "sheenRoughness" | "transmission" | "thickness" | "ior" | "iridescence" | "iridescenceIOR" | "anisotropy" | "specularIntensity";
 /** Numbers of ADR 0118 with their allowed range. */
-const EXTRA_NUMBERS: readonly { key: "emissionIntensity" | "normalScale" | "occlusionStrength" | "alphaCutoff" | "clearcoatNormalScale" | "attenuationDistance" | "iridescenceThicknessMin" | "iridescenceThicknessMax"; min: number; max: number; expected: string }[] = [
+const EXTRA_NUMBERS: readonly { key: "emissionIntensity" | "normalScale" | "occlusionStrength" | "alphaCutoff" | "clearcoatNormalScale" | "attenuationDistance" | "iridescenceThicknessMin" | "iridescenceThicknessMax" | "heightScale"; min: number; max: number; expected: string }[] = [
   { key: "emissionIntensity", min: 0, max: Infinity, expected: "a number of 0 or more" },
   { key: "normalScale", min: -Infinity, max: Infinity, expected: "a number" },
   { key: "occlusionStrength", min: 0, max: 1, expected: "a number from 0 to 1" },
@@ -233,9 +369,36 @@ const EXTRA_NUMBERS: readonly { key: "emissionIntensity" | "normalScale" | "occl
   { key: "attenuationDistance", min: 0, max: Infinity, expected: "a number of 0 or more (0: no tint)" },
   { key: "iridescenceThicknessMin", min: 0, max: Infinity, expected: "a number of nanometres" },
   { key: "iridescenceThicknessMax", min: 0, max: Infinity, expected: "a number of nanometres" },
+  { key: "heightScale", min: 0, max: 1, expected: "a number from 0 to 1 (UV units)" },
 ];
 const PHYSICAL_UNIT_KEYS: PhysicalNumberKey[] = ["clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness", "transmission", "iridescence", "anisotropy", "specularIntensity"];
 const PHYSICAL_NUMBER_KEYS: (PhysicalNumberKey | "anisotropyRotation")[] = [...PHYSICAL_UNIT_KEYS, "thickness", "ior", "iridescenceIOR", "anisotropyRotation"];
+/** Hair's numbers (ADR 0691) with their allowed range. */
+const HAIR_NUMBERS: readonly { key: "primaryShift" | "secondaryShift" | "primaryRoughness" | "secondaryRoughness"; min: number; max: number; expected: string }[] = [
+  { key: "primaryShift", min: -1, max: 1, expected: "a number from -1 to 1" },
+  { key: "secondaryShift", min: -1, max: 1, expected: "a number from -1 to 1" },
+  { key: "primaryRoughness", min: 0, max: 1, expected: "a number from 0 to 1" },
+  { key: "secondaryRoughness", min: 0, max: 1, expected: "a number from 0 to 1" },
+];
+/** Skin's own numbers (ADR 0691 §2) with their allowed range. */
+const SKIN_NUMBERS: readonly { key: "scatteringRadius" | "translucency" | "lobeMix"; min: number; max: number; expected: string }[] = [
+  { key: "scatteringRadius", min: 0, max: Infinity, expected: "a number of millimetres, 0 or more" },
+  { key: "translucency", min: 0, max: 1, expected: "a number from 0 to 1" },
+  { key: "lobeMix", min: 0, max: 1, expected: "a number from 0 to 1" },
+];
+/** The eye's numbers (ADR 0691 §4) with their allowed range. */
+const EYE_NUMBERS: readonly { key: "irisRadius" | "irisDepth" | "pupilScale" | "corneaIOR" | "corneaRoughness" | "limbalRingWidth"; min: number; max: number; expected: string }[] = [
+  { key: "irisRadius", min: 0, max: 0.5, expected: "a number from 0 to 0.5 (UV units)" },
+  { key: "irisDepth", min: 0, max: Infinity, expected: "a number of millimetres, 0 or more" },
+  { key: "pupilScale", min: 0.01, max: 100, expected: "a number above 0" },
+  { key: "corneaIOR", min: 1, max: 2.333, expected: "a number from 1 to 2.333" },
+  { key: "corneaRoughness", min: 0, max: 1, expected: "a number from 0 to 1" },
+  { key: "limbalRingWidth", min: 0, max: 1, expected: "a number from 0 to 1" },
+];
+/** The eye's sclera scattering colour (ADR 0691 §4): a lighter profile than skin's. */
+const EYE_SCATTERING_COLOR = "#e6b0a0";
+/** The numeric fields whose default depends on the shader (`defaultMaterialSettings(shader)`); `scatteringColor` too. */
+const SHADER_DEFAULT_KEYS = ["transmission", "specularIntensity", "secondaryRoughness", "scatteringRadius"] as const;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -279,8 +442,11 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
   };
   if (raw.shader !== undefined) {
     if ((BUILTIN_SHADERS as readonly unknown[]).includes(raw.shader) || (typeof raw.shader === "string" && (isShaderGraphPath(raw.shader) || isShaderAssetPath(raw.shader)))) settings.shader = raw.shader as MaterialShader;
-    else bad("shader", '"lit", "unlit", "physical", "sprite-lit", "sprite-unlit", a shader graph (*.shadergraph.json) or a shader asset (*.shader.json)');
+    else bad("shader", '"lit", "unlit", "physical", "hair", "skin", "eye", "sprite-lit", "sprite-unlit", a shader graph (*.shadergraph.json) or a shader asset (*.shader.json)');
   }
+  const shaderDefaults = defaultMaterialSettings(settings.shader);
+  for (const key of SHADER_DEFAULT_KEYS) settings[key] = shaderDefaults[key];
+  settings.scatteringColor = shaderDefaults.scatteringColor;
   if (raw.properties !== undefined) {
     if (isObject(raw.properties)) {
       for (const [name, v] of Object.entries(raw.properties)) {
@@ -324,6 +490,31 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
   }
   settings.sheenColor = color("sheenColor", settings.sheenColor);
   settings.specularColor = color("specularColor", settings.specularColor);
+  for (const { key, min, max, expected } of HAIR_NUMBERS) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max) settings[key] = v;
+    else bad(key, expected);
+  }
+  settings.rimTint = color("rimTint", settings.rimTint);
+  for (const { key, min, max, expected } of SKIN_NUMBERS) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max) settings[key] = v;
+    else bad(key, expected);
+  }
+  settings.scatteringColor = color("scatteringColor", settings.scatteringColor);
+  for (const { key, min, max, expected } of EYE_NUMBERS) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max) settings[key] = v;
+    else bad(key, expected);
+  }
+  settings.limbalRingColor = color("limbalRingColor", settings.limbalRingColor);
+  if (raw.parallax !== undefined) {
+    if ((MATERIAL_PARALLAX_MODES as readonly unknown[]).includes(raw.parallax)) settings.parallax = raw.parallax as MaterialParallax;
+    else bad("parallax", '"off", "offset" or "occlusion"');
+  }
   if (raw.tiling !== undefined) {
     const t = raw.tiling;
     if (Array.isArray(t) && t.length === 2 && t.every((n) => typeof n === "number" && Number.isFinite(n) && n !== 0)) settings.tiling = [t[0], t[1]];
@@ -353,9 +544,9 @@ export function colorHex(c: Color): string {
 
 /** A material file's JSON: the format, then only what differs from the defaults. */
 function materialJSON(settings: MaterialSettings): Record<string, unknown> {
-  const d = defaultMaterialSettings();
+  const d = defaultMaterialSettings(settings.shader);
   const out: Record<string, unknown> = { format: MATERIAL_FORMAT };
-  if (settings.shader !== d.shader) out.shader = settings.shader;
+  if (settings.shader !== defaultMaterialSettings().shader) out.shader = settings.shader;
   if (colorHex(settings.color) !== colorHex(d.color)) out.color = colorHex(settings.color);
   if (settings.texture) out.texture = settings.texture;
   if (settings.tiling[0] !== 1 || settings.tiling[1] !== 1) out.tiling = [...settings.tiling];
@@ -366,9 +557,16 @@ function materialJSON(settings: MaterialSettings): Record<string, unknown> {
   for (const key of PHYSICAL_NUMBER_KEYS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (colorHex(settings.sheenColor) !== colorHex(d.sheenColor)) out.sheenColor = colorHex(settings.sheenColor);
   if (colorHex(settings.specularColor) !== colorHex(d.specularColor)) out.specularColor = colorHex(settings.specularColor);
+  for (const { key } of HAIR_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
+  if (colorHex(settings.rimTint) !== colorHex(d.rimTint)) out.rimTint = colorHex(settings.rimTint);
+  for (const { key } of SKIN_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
+  if (colorHex(settings.scatteringColor) !== colorHex(d.scatteringColor)) out.scatteringColor = colorHex(settings.scatteringColor);
+  for (const { key } of EYE_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
+  if (colorHex(settings.limbalRingColor) !== colorHex(d.limbalRingColor)) out.limbalRingColor = colorHex(settings.limbalRingColor);
   for (const { key } of MATERIAL_MAPS) if (settings[key]) out[key] = settings[key];
   for (const { key } of EXTRA_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (settings.alphaMode !== d.alphaMode) out.alphaMode = settings.alphaMode;
+  if (settings.parallax !== d.parallax) out.parallax = settings.parallax;
   if (colorHex(settings.attenuationColor) !== colorHex(d.attenuationColor)) out.attenuationColor = colorHex(settings.attenuationColor);
   if (settings.doubleSided) out.doubleSided = true;
   if (!settings.fog) out.fog = false;

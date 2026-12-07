@@ -1,0 +1,78 @@
+{
+  "name": "arcade",
+  "mappings": [
+    {
+      "action": "arcadeMove",
+      "composite": "axis",
+      "negative": "<Keyboard>/arrowleft",
+      "positive": "<Keyboard>/arrowright"
+    },
+    {
+      "action": "arcadeMove",
+      "composite": "axis",
+      "negative": "<Keyboard>/a",
+      "positive": "<Keyboard>/d"
+    },
+    {
+      "action": "arcadeMove",
+      "control": "<Gamepad>/leftStickX",
+      "modifiers": [
+        {
+          "deadzone": {
+            "min": 0.25
+          }
+        }
+      ]
+    },
+    {
+      "action": "arcadeMove",
+      "composite": "axis",
+      "negative": "<Gamepad>/dpadLeft",
+      "positive": "<Gamepad>/dpadRight"
+    },
+    {
+      "action": "arcadeJump",
+      "control": "<Keyboard>/space"
+    },
+    {
+      "action": "arcadeJump",
+      "control": "<Keyboard>/arrowup"
+    },
+    {
+      "action": "arcadeJump",
+      "control": "<Gamepad>/buttonSouth"
+    },
+    {
+      "action": "arcadeDown",
+      "control": "<Keyboard>/arrowdown"
+    },
+    {
+      "action": "arcadeDown",
+      "control": "<Keyboard>/s"
+    },
+    {
+      "action": "arcadeDown",
+      "control": "<Gamepad>/dpadDown"
+    },
+    {
+      "action": "arcadeStart",
+      "control": "<Keyboard>/enter"
+    },
+    {
+      "action": "arcadeStart",
+      "control": "<Gamepad>/start"
+    },
+    {
+      "action": "arcadeLeave",
+      "control": "<Keyboard>/escape"
+    },
+    {
+      "action": "arcadeLeave",
+      "control": "<Keyboard>/backspace"
+    },
+    {
+      "action": "arcadeLeave",
+      "control": "<Gamepad>/buttonEast"
+    }
+  ]
+}

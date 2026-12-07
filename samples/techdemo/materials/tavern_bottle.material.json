@@ -1,0 +1,10 @@
+{
+  "format": "myco.material@1",
+  "shader": "physical",
+  "color": "#3f6b45",
+  "roughness": 0.08,
+  "metalness": 0,
+  "transmission": 0.6,
+  "ior": 1.5,
+  "thickness": 0.05
+}

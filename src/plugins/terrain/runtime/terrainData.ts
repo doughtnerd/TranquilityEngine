@@ -11,7 +11,7 @@
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
 import { DEFAULT_HEIGHTMAP_RESOLUTION, isTerrainResolution, LAYERS_PER_SPLAT, parseTerrain, type TerrainProblem, type TerrainSettings } from "./format";
 import { flatHeightmap, heightsFromImage, type Heightmap } from "./heightmap";
-import { decodePng } from "./png";
+import { decodePng } from "../../../engine/core/png";
 import { TerrainTree } from "./quadtree";
 import { blankSplat, normalizeSplat, type SplatMaps } from "./splat";
 import type { DirtyRect } from "./brushes";

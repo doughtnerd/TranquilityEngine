@@ -23,6 +23,15 @@
  * `sceneVisibility` can draw each renderer in a flat tint batch instead of its own: by its LOD level ("LOD levels"), or,
  * with the validator, what occlusion hid, depth-tested in the validator's colour, so a false occlusion shows. Tint
  * drawables are kept per colour and level and pooled like levels. Game views never see them.
+ *
+ * **Lightmaps (ADR 0690 §7).** A renderer with `contributeGI` whose scene has a bake for it (`worldLightmaps`) draws
+ * each mesh in a lightmapped batch of its atlas (`DrawKey.lightmap`), its drawables carrying their scale-offset; one
+ * that moves falls back (the World's lightmaps warn once), which changes its key back.
+ *
+ * **The lightmap debug views (ADR 0690 §8).** While the host's `lightmapDebug` names one (the scene view's draw mode),
+ * each renderer mesh's key takes the material `render/lightmaps/debugView.ts` says it draws as (texel density, its
+ * chart, or the baked light alone), so turning a view on or off moves every renderer to other batches once; off, it
+ * costs one call per sync. It applies to every view of the editor World (the camera preview inset too).
  */
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
@@ -47,6 +56,11 @@ import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { matrixChanged } from "../changeDetection";
 import { CASTERS_PASS, MeshBatches, sameDraw, type DrawKey, type Drawable } from "./meshBatches";
 import type { ProbeHit } from "./probes";
+import { worldLightmaps, type LightmapSlot } from "../lightmaps/worldLightmaps";
+import { canLightmap, releaseLightmapTextures } from "./lightmapPlugin";
+import { lightmapDebugLook, worldSurfaceArea, type LightmapDebugSettings } from "../lightmaps/debugView";
+import { uvChartStats } from "../lightmaps/packing";
+import { LightmapDebugMaterials } from "./lightmapDebug";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -63,6 +77,8 @@ export interface BabylonMeshHost {
   reflected?(): void;
   /** The scene view's visibility tools from the render policy (ADR 0543 §6); absent: none. */
   sceneVisibility?(): SceneVisibilityTools;
+  /** The scene view's lightmap debug view from the render policy (ADR 0690 §8); absent or null: none. */
+  lightmapDebug?(): LightmapDebugSettings | null;
 }
 
 /** The diagnostics' occlusion part (ADR 0543 §6): views it ran for this frame, and their totals. */
@@ -118,11 +134,23 @@ interface MeshEntry {
   slotList: MaterialSlot[];
   /** The world matrix its meshes were last frozen with (null: freeze next sync). */
   matrix: Float32Array | null;
+  /** Per model mesh, the lightmap it samples (ADR 0690 §7), or null. */
+  lightmaps: (LightmapSlot | null)[];
+  /** Per model mesh, its world-space area for the texel density view (ADR 0690 §8), dropped when it moves; null: none yet. */
+  areas: number[] | null;
+}
+
+/** Each model mesh's UV2-space area (the texel density view's), worked out once. */
+const uvAreas = new WeakMap<ModelMesh, number>();
+function uvAreaOf(src: ModelMesh): number {
+  let a = uvAreas.get(src);
+  if (a === undefined) uvAreas.set(src, (a = src.data.uvs2 ? uvChartStats(src.data.uvs2, src.data.indices).uvArea : 0));
+  return a;
 }
 
 const tmpMatrix = new Matrix();
 /** The batch a renderer mesh wants this frame, refilled per mesh (ADR 0108). */
-const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true };
+const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null };
 
 /** A Babylon material in the engine's material terms (diagnostics, ADR 0128). */
 function drawnMaterial(m: BabylonMaterial): DrawnMaterial {
@@ -180,6 +208,11 @@ export class BabylonMeshes implements BabylonFeature {
   /** The debug tints' materials by colour (0xRRGGBB, and whether flat). */
   private readonly tintMaterials = new Map<string, StandardMaterial>();
   private readonly drawing: ViewDrawing;
+  /** The lightmap asset generation the atlas textures were last released for. */
+  private lightmapGeneration = -1;
+  /** This sync's lightmap debug view (ADR 0690 §8), or null, and its materials (made the first time one is on). */
+  private lightmapDebug: LightmapDebugSettings | null = null;
+  private debugMaterials: LightmapDebugMaterials | null = null;
 
   constructor(private readonly host: BabylonMeshHost) {
     this.batches = new MeshBatches(host.scene);
@@ -203,6 +236,14 @@ export class BabylonMeshes implements BabylonFeature {
     if (!this.perView) {
       this.stats = null;
       this.occlusion = null;
+    }
+    this.lightmapDebug = this.host.lightmapDebug?.() ?? null;
+    const lightmaps = worldLightmaps(world);
+    lightmaps.beginFrame();
+    if (lightmaps.generation !== this.lightmapGeneration) {
+      // A bake was written: the atlases read before it go (their batches go as renderers take the new ones).
+      this.lightmapGeneration = lightmaps.generation;
+      releaseLightmapTextures(this.host.scene, lightmaps.generation);
     }
     this.host.materials.beginSync();
     beginMeshLookups();
@@ -374,7 +415,7 @@ export class BabylonMeshes implements BabylonFeature {
     let ld = e.tints.get(id);
     if (ld) return ld;
     const src = e.sources![i];
-    const key: DrawKey = { ...e.keys[i], material: this.tintMaterial(color, flat), applyFog: false };
+    const key: DrawKey = { ...e.keys[i], material: this.tintMaterial(color, flat), applyFog: false, lightmap: null };
     if (level > 0) key.src = src.lods!.levels[level].mesh;
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:tint`, e.matrix ? tmpMatrix : undefined);
@@ -428,6 +469,8 @@ export class BabylonMeshes implements BabylonFeature {
     this.meshRenderers.clear();
     for (const m of this.tintMaterials.values()) m.dispose();
     this.tintMaterials.clear();
+    this.debugMaterials?.dispose();
+    this.debugMaterials = null;
   }
 
   /**
@@ -477,6 +520,7 @@ export class BabylonMeshes implements BabylonFeature {
     const owner = this.ownerOf(drawn);
     if (!owner) return null;
     const slots = owner.materials.map((m) => m || "");
+    const lightmapped = this.world ? worldLightmaps(this.world).variantOf(owner) : null;
     const mesh = {
       mesh: owner.mesh,
       material: owner.material,
@@ -484,6 +528,7 @@ export class BabylonMeshes implements BabylonFeature {
       castShadows: owner.castShadows,
       receiveShadows: owner.receiveShadows,
       blended: false, // the report sets it from the material drawn
+      ...(lightmapped ? { lightmapped } : {}),
     };
     return { node: owner.node, what: `"${owner.node.name}"`, warm: { mesh } };
   }
@@ -620,6 +665,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (level > 0) key.src = src.lods!.levels[level].mesh;
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, level > 0 ? `${r.node.name}:${src.name}:lod${level}` : `${r.node.name}:${src.name}`, e.matrix ? tmpMatrix : undefined);
+    if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset); // LOD levels share LOD0's UV2 (ADR 0690 §2)
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
   }
@@ -636,6 +682,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (level > 0) key.src = src.lods!.levels[level].mesh;
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:fade`, e.matrix ? tmpMatrix : undefined);
+    if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset);
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
   }
@@ -644,7 +691,7 @@ export class BabylonMeshes implements BabylonFeature {
     const { materials, probes } = this.host;
     let entry = this.meshRenderers.get(r);
     if (!entry) {
-      entry = { meshes: [], shown: [], levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null };
+      entry = { meshes: [], shown: [], levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null };
       this.meshRenderers.set(r, entry);
     }
     const sources = meshesIfLoaded(r.mesh); // null while the model loads
@@ -659,6 +706,7 @@ export class BabylonMeshes implements BabylonFeature {
       entry.sources = sources;
       entry.slotList = slots;
       entry.matrix = null;
+      entry.areas = null;
     }
     entry.material = material;
     const visible = r.isActiveAndEnabled;
@@ -666,13 +714,17 @@ export class BabylonMeshes implements BabylonFeature {
     const world16 = world.worldMatrix(e);
     // Refill the drawables' matrices only when the node moved: freezing recomputes their bounds.
     const moved = visible && (sources?.length ?? 0) > 0 && matrixChanged(entry, world16, e * 16);
+    if (moved) entry.areas = null;
+    const debug = this.lightmapDebug;
     const mode = this.instancingFor(r);
+    // Its baked lightmap (ADR 0690 §7): null when it has none, or moved since it got one.
+    const lightmap = sources?.length ? worldLightmaps(world).slotsOf(r) : null;
     let changed = !same;
     (sources ?? []).forEach((src, i) => {
       // One material, or a multi-material shared by every renderer with the same slot materials, so they batch (ADR 0108).
       const base = drawnBy.of(src);
       // A reflection probe (ADR 0054) for built-in materials; graph materials keep the scene's environment.
-      const probe = visible && probes.any && base instanceof PBRMaterial && !materials.isGraph(base) ? probes.lookup(world16[e * 16 + 12], world16[e * 16 + 13], world16[e * 16 + 14]) : null;
+      const probe = !debug && visible && probes.any && base instanceof PBRMaterial && !materials.isGraph(base) ? probes.lookup(world16[e * 16 + 12], world16[e * 16 + 13], world16[e * 16 + 14]) : null;
       const drawn = probe ? materials.probeCopy(base as PBRMaterial, probe) : base;
       if (probe) this.host.reflected?.();
       // The batch it draws in (ADR 0108): same geometry, material and shadow settings draw instanced.
@@ -683,6 +735,10 @@ export class BabylonMeshes implements BabylonFeature {
       key.castShadows = r.castShadows;
       key.mode = mode;
       key.applyFog = !materials.fogless(base);
+      const slot = lightmap?.slot(i) ?? null;
+      key.lightmap = slot && canLightmap(drawn) ? slot.atlas : null;
+      entry!.lightmaps[i] = key.lightmap ? slot : null;
+      if (debug) this.debugKey(debug, r, entry!, i, src, slot, world16, e * 16);
       const had = entry!.keys[i];
       if (!had || !sameDraw(had, key)) {
         // Another batch: every level's drawable goes, and comes back on first use in it.
@@ -725,6 +781,32 @@ export class BabylonMeshes implements BabylonFeature {
       entry.shown = entry.levels.map((part) => part[0]!.d);
       entry.meshes = entry.shown.flatMap((d) => (d.mesh ? [d.mesh] : []));
     }
+  }
+
+  /**
+   * The lightmap debug view's material for a renderer mesh (ADR 0690 §8), into `wantedKey`: lightmapped only for the
+   * baked lighting view (the lightmap is what it shows), never fogged.
+   */
+  private debugKey(debug: LightmapDebugSettings, r: MeshRenderer, entry: MeshEntry, i: number, src: ModelMesh, slot: LightmapSlot | null, world16: ArrayLike<number>, o: number): void {
+    let surfaceArea = 0;
+    if (debug.mode === "density" && r.contributeGI && src.data.uvs2) {
+      const areas = (entry.areas ??= []);
+      surfaceArea = areas[i] ??= worldSurfaceArea(src.data.positions, src.data.indices, world16, o);
+    }
+    const look = lightmapDebugLook(debug, {
+      contributeGI: r.contributeGI,
+      lightmapScale: r.lightmapScale,
+      hasUV2: !!src.data.uvs2,
+      surfaceArea,
+      uvArea: debug.mode === "density" ? uvAreaOf(src) : 0,
+      placement: slot ? { atlas: slot.atlas.index, width: slot.atlas.width, height: slot.atlas.height, scaleOffset: slot.scaleOffset } : null,
+      chart: `${r.node.entity}:${i}`,
+    });
+    const key = wantedKey;
+    key.material = (this.debugMaterials ??= new LightmapDebugMaterials(this.host.scene)).of(look);
+    key.applyFog = false;
+    key.lightmap = look.kind === "baked" ? slot!.atlas : null;
+    entry.lightmaps[i] = key.lightmap ? slot : null;
   }
 
   /**

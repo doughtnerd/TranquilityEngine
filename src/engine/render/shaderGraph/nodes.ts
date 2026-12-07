@@ -33,6 +33,12 @@ export interface PortDef {
   litOnly?: boolean;
   /** Output node: only for physical graphs (ADR 0052); compiled in only when connected or away from its default. */
   physicalOnly?: boolean;
+  /** Output node: only for hair graphs (ADR 0691 §3). */
+  hairOnly?: boolean;
+  /** Output node: only for skin graphs (ADR 0691 §2), which take the lit ports too; and eye graphs, for the sclera. */
+  skinOnly?: boolean;
+  /** Output node: only for eye graphs (ADR 0691 §4), which take the lit and skin ports too. */
+  eyeOnly?: boolean;
   /** Output node: only for Sprite Lit graphs (ADR 0415). */
   spriteLitOnly?: boolean;
   /** Output node: only for fog graphs (ADR 0676), which take these and Emission. */
@@ -191,29 +197,63 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
   vec("vec2", "anisotropyDirection", "Anisotropy Direction", [1, 0], { physicalOnly: true }),
   { ...float("specularIntensity", "Specular Intensity", 1), physicalOnly: true },
   vec("vec3", "specularColor", "Specular Color", [1, 1, 1], { color: true, physicalOnly: true }),
+  // ADR 0691 §3: a hair graph's strand direction (tangent space, the mesh's tangent by default), a shift added to both
+  // highlights' own, each highlight's roughness and the light through the strand. The defaults are the hair shader's.
+  vec("vec3", "hairTangent", "Tangent (Tangent)", [1, 0, 0], { hairOnly: true }),
+  { ...float("hairShift", "Shift", 0), hairOnly: true },
+  { ...float("primaryRoughness", "Primary Roughness", 0.3), hairOnly: true },
+  { ...float("secondaryRoughness", "Secondary Roughness", 0.5), hairOnly: true },
+  { ...float("hairTransmission", "Transmission", 0.5), hairOnly: true },
+  // ADR 0691 §2: a skin graph's scattering (the tint and radius in mm the pre-integrated shading reads per pixel; the
+  // subsurface pass blurs with their inline values), translucency and thickness, and the dual-lobe specular. The
+  // defaults are the skin shader's.
+  vec("vec3", "scatteringColor", "Scattering Color", [0.819608, 0.34902, 0.227451], { color: true, skinOnly: true }),
+  { ...float("scatteringRadius", "Scattering Radius (mm)", 3), skinOnly: true },
+  { ...float("skinThickness", "Thickness", 1), skinOnly: true },
+  { ...float("translucency", "Translucency", 0), skinOnly: true },
+  { ...float("skinSpecular", "Specular Intensity", 0.7), skinOnly: true },
+  { ...float("skinSecondaryRoughness", "Secondary Roughness", 0.6), skinOnly: true },
+  { ...float("lobeMix", "Lobe Mix", 0.15), skinOnly: true },
+  // ADR 0691 §4: an eye graph's refraction: the eye UV it starts from (centre the pupil; the mesh UV unconnected), the
+  // iris plane's depth behind the cornea (mm), the cornea's index and the limbal ring's width (iris radii). UV reads
+  // in the rest of the graph see the refracted UV inside the cornea. The defaults are the eye shader's.
+  vec("vec2", "eyeIrisUv", "Iris UV", undefined, { bind: "uv", eyeOnly: true }),
+  { ...float("irisDepth", "Iris Depth (mm)", 2.5), eyeOnly: true },
+  { ...float("corneaIOR", "Cornea IOR", 1.376), eyeOnly: true },
+  { ...float("limbalRing", "Limbal Ring", 0.1), eyeOnly: true },
   { ...float("alphaClip", "Alpha Clip", 0), optional: true },
 ];
 
 /** The sprite targets (ADR 0415), where the sprite nodes work. */
 const SPRITE_TARGETS: readonly ShaderGraphTarget[] = ["sprite-lit", "sprite-unlit", "sprite-custom-lit"];
 
+/** The eye target's own defaults for the skin ports it shares (ADR 0691 §4): the sclera's lighter profile (#e6b0a0, 1 mm). */
+const EYE_PORT_DEFAULTS: Readonly<Record<string, InputValue>> = { scatteringColor: [0.901961, 0.690196, 0.627451], scatteringRadius: 1 };
+
 /**
- * The output node's ports for a target: lit and physical take the lit ports (physical its own too); unlit only colour
+ * The output node's ports for a target: lit, physical, skin and eye take the lit ports (physical, skin and eye their
+ * own too; eye skin's as well, with its own defaults); hair
+ * (ADR 0691) its own with emission and the normal; unlit only colour
  * and alpha; the sprite targets (ADR 0415) colour and alpha, Sprite Lit also a tangent-space normal and a mask; fog
  * (ADR 0676) Density, Albedo and Emission alone.
  */
 export function outputPorts(target: ShaderGraphTarget): PortDef[] {
   if (target === "fog") return OUTPUT_INPUTS.filter((p) => p.fogOnly || p.id === "emission");
   const sprite = target.startsWith("sprite-");
-  return OUTPUT_INPUTS.filter((p) => {
+  const ports = OUTPUT_INPUTS.filter((p) => {
     if (p.fogOnly) return false;
     if (p.physicalOnly) return target === "physical";
+    if (p.hairOnly) return target === "hair";
+    if (p.skinOnly) return target === "skin" || target === "eye";
+    if (p.eyeOnly) return target === "eye";
     if (p.spriteLitOnly) return target === "sprite-lit";
-    if (p.id === "normal") return target === "lit" || target === "physical" || target === "sprite-lit";
-    if (p.litOnly) return target === "lit" || target === "physical";
+    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "eye" || target === "sprite-lit";
+    if (p.id === "emission" && target === "hair") return true; // hair takes emission and the normal, not metalness or roughness
+    if (p.litOnly) return target === "lit" || target === "physical" || target === "skin" || target === "eye";
     if (p.vertex && sprite) return false; // 2D draws have no vertex stage of their own to offset
     return true;
   });
+  return target === "eye" ? ports.map((p) => (p.id in EYE_PORT_DEFAULTS ? { ...p, default: EYE_PORT_DEFAULTS[p.id] } : p)) : ports;
 }
 
 export const NODES: readonly NodeDef[] = [
@@ -460,6 +500,26 @@ export const NODES: readonly NodeDef[] = [
     fragmentOnly: true,
     targets: ["sprite-custom-lit"],
     emit: () => ({ out: "mycoL2DLightDirection(fragmentInputs.position.xy)" }),
+  },
+  // ADR 0691 §1: parallax occlusion for lit graphs: the UV a height map's surface shows at this pixel, for the graph's
+  // other samples. Height in red (white high); Scale in UV units, as a material's heightScale; Steps at most 64.
+  {
+    type: "parallaxOcclusion",
+    title: "Parallax Occlusion",
+    category: "Input",
+    keywords: "parallax pom height displacement depth bump uv offset",
+    targets: ["lit", "physical", "hair"],
+    fragmentOnly: true,
+    inputs: [{ id: "texture", label: "Height", type: "texture" }, uvIn(), float("scale", "Scale", 0.05), float("steps", "Steps", 16)],
+    outputs: [out("vec2", "uv", "UV")],
+    settings: [{ id: "texture", label: "Height", kind: "texture", default: "" }],
+    emit: (c) => {
+      c.sampleMode(c.in.texture, true);
+      c.helper("parallaxOcclusion");
+      const frame = `mycoTangentFrame(${c.builtin("worldPosition")}, ${c.builtin("worldNormal")}, ${c.in.uv})`;
+      // WGSL hands a texture on with its sampler (`<name>Sampler`), as Sub Graph functions take them.
+      return { uv: `mycoParallaxOcclusion(${c.in.texture}, ${c.in.texture}Sampler, ${c.in.uv}, ${frame}, ${c.builtin("viewDirection")}, ${c.in.scale}, ${c.in.steps})` };
+    },
   },
   {
     type: "textureAsset",

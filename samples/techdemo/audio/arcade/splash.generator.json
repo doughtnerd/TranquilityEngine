@@ -1,0 +1,16 @@
+{
+  "format": "myco.generator@1",
+  "kind": "blip",
+  "params": {
+    "waveform": "noise",
+    "sustain": 0.2443541253451258,
+    "punch": 0.31694975108839574,
+    "decay": 0.24336478731129318,
+    "baseFrequency": 0.013332134866010497,
+    "phaserOffset": -0.06306935849133877,
+    "phaserSweep": -0.16578216736670584
+  },
+  "seed": 3,
+  "preset": "explosion",
+  "note": "Harbour Runner: splash"
+}

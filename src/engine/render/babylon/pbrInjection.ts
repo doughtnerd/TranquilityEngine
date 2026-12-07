@@ -24,7 +24,18 @@
  * - "read": the code replaces every read of one of Babylon's PBR uniforms (WGSL only: GLSL passes
  *   them as function parameters, which a replacement would break);
  * - "perLight": the code goes in once per light of Babylon's unrolled light loop, `{X}` in it standing for that
- *   light's index (its place in the mesh's `lightSources`).
+ *   light's index (its place in the mesh's `lightSources`);
+ * - "lighting" (ADR 0691): the code goes in once per light wherever Babylon adds a light's diffuse or specular to its
+ *   totals: in the unrolled loop (each light Babylon computes in `main`) and in the clustered-light loop (ADR 0079,
+ *   each light of a cluster, inside `computeClusteredLighting`). The module wraps the code in a block that names the
+ *   same things in both places (`N`, `V`, `lightColor`, `shadow`; `preInfo`, `info`, `surfaceAlbedo` and
+ *   `reflectivityOut` are Babylon's own in both), so one piece of code serves both loops. It makes two entries;
+ * - "replace": the code replaces each match (an expression in place of one of Babylon's).
+ *
+ * The "lighting" points are regular expressions rather than Babylon's `CUSTOMUSERLIGHTING` hook
+ * (`computeCustomDiffuseLighting(info, diffuseBase, shadow)`): that hook is only in the unrolled loop, sees the light's
+ * `info` but not its `preInfo` (L, H, N·L), replaces the whole accumulation (clear coat, sheen and transmission too),
+ * and is one define for the whole material, so two plugins can't share it.
  */
 /** The shader languages Babylon's PBR material ships in: WGSL on WebGPU, GLSL on WebGL2. */
 export type PbrLanguage = "wgsl" | "glsl";
@@ -56,6 +67,42 @@ export const PBR_POINTS = {
    * ambient occlusion scale it); code here may set `finalIrradiance` (light probe volumes, ADR 0687). Inside `#ifdef REFLECTION`.
    */
   irradiance: "fragment",
+  /**
+   * Fragment, once per light (ADR 0691): code that may set `info.diffuse`, the light's diffuse lighting (light colour ×
+   * attenuation × the diffuse term × N·L; before albedo, which Babylon applies to the sum, and before `shadow`, which
+   * Babylon multiplies in as it adds it). It runs where Babylon adds the light to its totals: in the unrolled loop
+   * (lights that aren't clustered or area lights, in Babylon's default branch: not with `CUSTOMUSERLIGHTING` or an
+   * excluded light's lightmap) and in the clustered loop. It reads `preInfo` (L, H, NdotL, NdotV, VdotH, attenuation,
+   * roughness), `N`, `V`, `lightColor`, `shadow` (1 in the clustered loop: clustered lights cast none), `surfaceAlbedo`
+   * and `reflectivityOut`. Babylon's tangent frame isn't in scope in the clustered loop: a plugin passes its own
+   * per-pixel values (a strand tangent) in private globals it declares and sets in `main`. `{X}` and `$` aren't allowed.
+   */
+  directDiffuse: "fragment",
+  /**
+   * Fragment, once per light (ADR 0691): as `directDiffuse`, for `info.specular` (light colour × attenuation × the
+   * specular term × N·L, before `shadow`). Inside `#ifdef SPECULARTERM`.
+   */
+  directSpecular: "fragment",
+  /**
+   * Fragment (ADR 0691): where the summed diffuse lighting is final, just before the final colour adds it to the
+   * specular. `finalDiffuse` (direct diffuse × albedo × lighting intensity × ambient occlusion), `finalAmbient`,
+   * `finalIrradiance` (the environment's diffuse, inside `#ifdef REFLECTION`) and the specular terms
+   * (`finalSpecularScaled`, `finalRadianceScaled`, each inside its own define) are in scope; code here may read or set them.
+   */
+  finalDiffuse: "fragment",
+  /**
+   * Fragment (ADR 0691): the threshold of Babylon's alpha test (`ALPHATESTVALUE`, a define) where the albedo and alpha
+   * blocks compare alpha with it. The code is a float expression; it is read inside those functions, so it may only
+   * use globals (a plugin sets a private global in `main` first: hashed alpha).
+   */
+  alphaTestCutoff: "fragment",
+  /**
+   * Fragment (ADR 0691 §1): the value of Babylon's parallax occlusion's most steps (`maxSamples`, a float constant;
+   * 15 as shipped), the step count at a grazing view (head-on it takes `minSamples`, 4). The code is a float literal.
+   */
+  parallaxMaxSamples: "fragment",
+  /** Fragment (ADR 0691 §1): the bound of Babylon's parallax occlusion loop (`iMaxSamples`, an int constant; 15). The code is an int literal. */
+  parallaxIterations: "fragment",
   /** Fragment, WGSL only: reads of the clear coat's (intensity, roughness). */
   clearcoatParams: "fragment",
   /** Fragment, WGSL only: reads of the sheen's (colour, intensity). */
@@ -82,13 +129,18 @@ export type PbrCode = string | { before?: string; after?: string };
 
 type Spelling = { match: string; restate: string };
 
+/** A "lighting" point's spelling: the code goes between `before` and `after`, which restate the match (with its captures). */
+type Around = { match: string; before: string; after: string };
+
 type Definition =
   | { kind: "statement"; wgsl: Spelling; glsl: Spelling }
   | { kind: "after"; wgsl: Spelling; glsl: Spelling }
   | { kind: "argument"; wgsl: Spelling; glsl: Spelling }
   | { kind: "value"; wgsl: Spelling & { head: string; tail: string }; glsl: Spelling & { head: string; tail: string } }
   | { kind: "read"; wgsl: string }
-  | { kind: "perLight"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } };
+  | { kind: "perLight"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
+  | { kind: "lighting"; unrolled: Around & { index: number }; clustered: Around }
+  | { kind: "replace"; wgsl: Spelling; glsl: Spelling };
 
 /** A point matched by `match` (Babylon's "!" key form) and re-declared as `restate`. */
 const statement = (match: string, restate: string): Spelling => ({ match, restate });
@@ -139,6 +191,43 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     wgsl: statement("!var\\s+finalIrradiance\\s*:\\s*vec3f\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;", "var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;"),
     glsl: statement("!vec3\\s+finalIrradiance\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;", "vec3 finalIrradiance = reflectionOut.environmentIrradiance;"),
   },
+  // ADR 0691. Unrolled loop: the diffuse code goes where Babylon's default branch adds the light's diffuse (the
+  // `SHADOWCSMDEBUG<index>` line, which carries the index), the specular code just before it adds the specular, a few
+  // lines on. Clustered loop: before `result.diffuse += info.diffuse` / `result.specular += info.specular`. Babylon
+  // spells these the same in both languages.
+  directDiffuse: {
+    kind: "lighting",
+    unrolled: { match: "!#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\1\\s*;", before: "", after: "#ifdef SHADOWCSMDEBUG$1\ndiffuseBase+=info.diffuse*shadowDebug$1;", index: 1 },
+    clustered: { match: "!result\\.diffuse\\s*\\+=\\s*info\\.diffuse\\s*;", before: "", after: "result.diffuse+=info.diffuse;" },
+  },
+  directSpecular: {
+    kind: "lighting",
+    unrolled: { match: "!(#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\2\\s*;[\\s\\S]*?)(specularBase\\s*\\+=\\s*info\\.specular\\s*\\*\\s*shadow\\s*;)", before: "$1", after: "$3", index: 2 },
+    clustered: { match: "!result\\.specular\\s*\\+=\\s*info\\.specular\\s*;", before: "", after: "result.specular+=info.specular;" },
+  },
+  finalDiffuse: {
+    kind: "after",
+    wgsl: statement("!finalAmbient\\s*\\*=\\s*aoOut\\.ambientOcclusionColor\\s*;\\s*finalDiffuse\\s*\\*=\\s*ambientOcclusionForDirectDiffuse\\s*;", "finalAmbient*=aoOut.ambientOcclusionColor;finalDiffuse*=ambientOcclusionForDirectDiffuse;"),
+    glsl: statement("!finalAmbient\\s*\\*=\\s*aoOut\\.ambientOcclusionColor\\s*;\\s*finalDiffuse\\s*\\*=\\s*ambientOcclusionForDirectDiffuse\\s*;", "finalAmbient*=aoOut.ambientOcclusionColor;finalDiffuse*=ambientOcclusionForDirectDiffuse;"),
+  },
+  // The alpha test's comparisons (`alpha<ALPHATESTVALUE`, `outParams.alpha<ALPHATESTVALUE`); not the geometry
+  // output's `finalColor.a>ALPHATESTVALUE`.
+  alphaTestCutoff: {
+    kind: "replace",
+    wgsl: statement("!(\\balpha\\s*<\\s*)ALPHATESTVALUE\\b", "$1"),
+    glsl: statement("!(\\balpha\\s*<\\s*)ALPHATESTVALUE\\b", "$1"),
+  },
+  // ADR 0691 §1: the constants of Babylon's `parallaxOcclusion` (bumpFragmentFunctions), module-scope in WGSL.
+  parallaxMaxSamples: {
+    kind: "value",
+    wgsl: { match: "!const\\s+maxSamples\\s*:\\s*f32\\s*=\\s*[\\d.]+\\s*;", restate: "", head: "const maxSamples: f32 = ", tail: ";" },
+    glsl: { match: "!const\\s+float\\s+maxSamples\\s*=\\s*[\\d.]+\\s*;", restate: "", head: "const float maxSamples = ", tail: ";" },
+  },
+  parallaxIterations: {
+    kind: "value",
+    wgsl: { match: "!const\\s+iMaxSamples\\s*:\\s*i32\\s*=\\s*\\d+\\s*;", restate: "", head: "const iMaxSamples: i32 = ", tail: ";" },
+    glsl: { match: "!const\\s+int\\s+iMaxSamples\\s*=\\s*\\d+\\s*;", restate: "", head: "const int iMaxSamples = ", tail: ";" },
+  },
   clearcoatParams: uniformRead("vClearCoatParams"),
   sheenColor: uniformRead("vSheenColor"),
   sheenRoughness: uniformRead("vSheenRoughness"),
@@ -152,12 +241,37 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
 const join = (...parts: (string | undefined)[]): string => parts.filter((p) => p).join("\n");
 
 /**
+ * A "lighting" point's code as it goes in each loop, `{X}` standing for the unrolled light's index: in a block that
+ * names the light's colour, the normal, the view direction and its shadow alike in both, and in the unrolled loop
+ * only for lights Babylon computes there (a clustered light's `info` is its cluster's sum, computed in the clustered
+ * loop; an area light's `preInfo` holds no single direction).
+ */
+const LIGHTING_BLOCKS: Record<PbrLanguage, { unrolled: (code: string) => string; clustered: (code: string) => string }> = {
+  wgsl: {
+    unrolled: (code) => `#if !defined(CLUSTLIGHT{X}) && !defined(AREALIGHT{X})\n{\nlet N: vec3f = normalW;\nlet V: vec3f = viewDirectionW;\nlet lightColor: vec3f = diffuse{X}.rgb;\n${code}\n}\n#endif`,
+    clustered: (code) => `{\nlet shadow: f32 = 1.0;\nlet lightColor: vec3f = light.vLightDiffuse.rgb;\n${code}\n}`,
+  },
+  glsl: {
+    unrolled: (code) => `#if !defined(CLUSTLIGHT{X}) && !defined(AREALIGHT{X})\n{\nvec3 N = normalW;\nvec3 V = viewDirectionW;\nvec3 lightColor = diffuse{X}.rgb;\n${code}\n}\n#endif`,
+    clustered: (code) => `{\nfloat shadow = 1.0;\nvec3 lightColor = light.vLightDiffuse.rgb;\n${code}\n}`,
+  },
+};
+
+/**
  * The entries for Babylon's `getCustomCode` that put `points`' code in the PBR `shader` of `language`:
  * spread them beside Babylon's own `CUSTOM_*` points. A point in the other shader, or one the language
  * has no spelling of, throws: that is a bug in the caller, and a silent miss would draw plain PBR.
+ *
+ * `layer` (ADR 0691 §4) is for a second plugin on one material at the same "lighting" point. Babylon joins the code of
+ * every plugin that gives the same key and replaces each match with it once, so two plugins' replacements, each
+ * restating Babylon's statement, would add the light twice. A plugin at layer n > 0 gets keys of its own (the same
+ * pattern behind n empty groups); Babylon applies them after the layer below, whose restated statement they match
+ * again, so its code runs after the other plugin's, before the same sum. Only "lighting" points take a layer.
  */
-export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: { [P in PbrPoint]?: PbrCode }): { [key: string]: string } {
+export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: { [P in PbrPoint]?: PbrCode }, options: { layer?: number } = {}): { [key: string]: string } {
   const entries: { [key: string]: string } = {};
+  const layer = options.layer ?? 0;
+  const layered = (key: string): string => (layer > 0 ? `!${"(?:)".repeat(layer)}${key.slice(1)}` : key);
   for (const name of Object.keys(points) as PbrPoint[]) {
     const code = points[name];
     if (code === undefined) continue;
@@ -170,6 +284,21 @@ export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: {
       continue;
     }
     if (typeof code !== "string" && def.kind !== "statement") throw new Error(`PBR point "${name}" takes plain code`);
+    if (layer > 0 && def.kind !== "lighting") throw new Error(`PBR point "${name}" takes no layer: only "lighting" points do`);
+    if (def.kind === "lighting") {
+      const plain = code as string;
+      if (plain.includes("$") || plain.includes("{X}")) throw new Error(`PBR point "${name}" takes no "$" or "{X}" in its code`); // Babylon reads "$n" as a capture
+      const blocks = LIGHTING_BLOCKS[language];
+      const { unrolled, clustered } = def;
+      entries[layered(unrolled.match)] = `${unrolled.before}${blocks.unrolled(plain).replace(/\{X\}/g, `$${unrolled.index}`)}\n${unrolled.after}`;
+      entries[layered(clustered.match)] = `${clustered.before}${blocks.clustered(plain)}\n${clustered.after}`;
+      continue;
+    }
+    if (def.kind === "replace") {
+      if ((code as string).includes("$")) throw new Error(`PBR point "${name}" takes no "$" in its code`);
+      entries[def[language].match] = `${def[language].restate}(${code as string})`;
+      continue;
+    }
     const { before, after } = typeof code === "string" ? { before: code, after: undefined } : code;
     switch (def.kind) {
       case "statement":

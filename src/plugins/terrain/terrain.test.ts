@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, Physics, RigidBody, SceneManager, SphereCollider, Terrain, TerrainCollider, Vector3 } from "../../myco";
 import { sculpt } from "./runtime/brushes";
 import { HEIGHT_MAX } from "./runtime/heightmap";
-import { encodePng } from "./runtime/png";
+import { encodePng } from "../../engine/core/png";
 import { whenTerrainLoaded } from "./runtime/terrainLoading";
 import { TerrainRenderer, type TerrainDrawingPort, type TerrainRenderHost } from "./runtime/terrainRenderer";
 

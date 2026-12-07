@@ -1,0 +1,67 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "lifebuoy",
+      "name": "Lifebuoy (floating)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "kinematic",
+            "size": [
+              0.7,
+              0.7
+            ],
+            "follow": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "lifebuoy",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.02,
+              0
+            ],
+            "rotation": [
+              0.707107,
+              0,
+              0,
+              0.707107
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/lifebuoy.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

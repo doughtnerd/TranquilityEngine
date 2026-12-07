@@ -28,6 +28,10 @@
  *
  * Each view culls its own object list (ADR 0542 §3: the levels and visibility chosen for it), by default every mesh.
  *
+ * ADR 0691 §2: while a skin draw is visible (`subsurface`, set by the renderer) a camera's render pass also writes skin's
+ * diffuse light to a second target, and the subsurface pass (`subsurfacePasses.ts`) blurs it into the opaque image
+ * before volumetric fog applies and the transparent surfaces draw.
+ *
  * ADR 0673: particle outputs drawn at half resolution get, per camera, a downsampled depth, a half-size draw and a
  * depth-aware composite after the render pass, before the effects (`lowResTransparency.ts`).
  *
@@ -75,6 +79,8 @@ import { addScreenSpacePasses, updateScreenSpacePasses, type ScreenSpacePasses }
 import { hasWriteBacks, registerSceneFrame, type SceneDepth, type SceneDepthRequest, type SceneFrame, type SceneMask } from "./sceneDepthRegistry";
 import type { ScreenLayersHook } from "./screenLayers";
 import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
+import { addSubsurfacePass, addSubsurfaceTarget, type FrameGraphSubsurfaceTask } from "./subsurfacePasses";
+import type { SubsurfaceFrameInput } from "../subsurface";
 import type { CascadeExpander } from "./shadowCulling";
 import { BabylonVolumetricView, volumetricLayout, type VolumetricSun } from "./volumetricFog";
 
@@ -92,6 +98,8 @@ interface ViewTasks {
   /** The camera's volumetric fog (ADR 0675), or null without the pass. */
   volumetric: BabylonVolumetricView | null;
   scene: ScenePasses;
+  /** ADR 0691 §2: the camera's subsurface pass, or null without it. */
+  subsurface: FrameGraphSubsurfaceTask | null;
   /** ADR 0673: the camera's half-res passes, or null without them. */
   lowres: LowResTasks | null;
   screen: ScreenSpacePasses;
@@ -159,6 +167,12 @@ export class BabylonFrame implements SceneFrame {
    * count is in each camera's pass plan; the lights themselves are read when the pass runs.
    */
   contactShadows: ContactShadowLights | null = null;
+  /**
+   * ADR 0691 §2: skin's subsurface scattering this frame, set by the renderer each frame before `render`: the samples per
+   * pixel and the profile table while a skin draw is visible and the tier runs the pass, else null (no pass). The sample
+   * count is in each camera's pass plan; the profiles are read when the pass runs.
+   */
+  subsurface: SubsurfaceFrameInput | null = null;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
 
@@ -247,7 +261,7 @@ export class BabylonFrame implements SceneFrame {
     const lowRes = wantsLowResPass(this.scene); // ADR 0673
     const volumetric = volumetricLayout(this.scene, shadows, this.volumetricSun);
     // The overdraw view (ADR 0674) shows layer counts: fogging them would tint the count, so it draws without the grid.
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric, this.contactShadows?.count ?? 0));
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric, this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0)));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
@@ -400,6 +414,10 @@ export class BabylonFrame implements SceneFrame {
 
     // What the render pass's materials sample behind the graph's back: the scene depth (soft particles, decals; ADR 0109),
     // the depth behind written-back meshes (ADR 0663), the fog grid (ADR 0675) and the contact-shadow mask (ADR 0688).
+    // ADR 0691 §2: the diffuse target the opaque pass writes for the subsurface pass, cleared before it.
+    const diffuse = plan.subsurface > 0 && geometry ? addSubsurfaceTarget(graph, { index: i, size }) : null;
+    let subsurface: FrameGraphSubsurfaceTask | null = null;
+
     const reads: FrameGraphTextureHandle[] = [];
     if (geometry) reads.push(geometry.geometryViewDepthTexture);
     if (behind) reads.push(behind.outputTexture);
@@ -414,7 +432,15 @@ export class BabylonFrame implements SceneFrame {
       reads,
       beforeDraw: () => this.beforeView?.(camera, this.current[i]),
       // ADR 0675: with volumetric fog the opaque scene is fogged from its view depth before the transparent pass draws over it.
-      splitTransparent: volumetric && geometry ? (opaque) => volumetric.addApply(opaque, geometry.geometryViewDepthTexture, size) : null,
+      // ADR 0691 §2: skin's diffuse light is blurred into the opaque scene before that, and before the transparent pass.
+      splitTransparent:
+        (volumetric || diffuse) && geometry
+          ? (opaque) => {
+              if (diffuse) subsurface = addSubsurfacePass(graph, { index: i, camera, samples: plan.subsurface, color: opaque, diffuse, depth: geometry.geometryViewDepthTexture, albedo: geometry.geometryAlbedoTexture });
+              volumetric?.addApply(opaque, geometry.geometryViewDepthTexture, size);
+            }
+          : null,
+      diffuse,
     });
     let source = drawn.output;
 
@@ -429,7 +455,7 @@ export class BabylonFrame implements SceneFrame {
 
     const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, source });
     const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, source: screen.output, luts: this.luts, exposures: this.exposures });
-    return { camera, clear, geometry: passes, lights2D, contact, volumetric, scene: drawn, lowres, screen, post, depth: null, depthBehind: null };
+    return { camera, clear, geometry: passes, lights2D, contact, volumetric, scene: drawn, subsurface, lowres, screen, post, depth: null, depthBehind: null };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -442,6 +468,7 @@ export class BabylonFrame implements SceneFrame {
       if (!t) return;
       t.geometry.objects.meshes = (v.objects as AbstractMesh[] | undefined) ?? this.scene.meshes;
       t.volumetric?.prepare(this.volumetricSun);
+      if (t.subsurface && this.subsurface) t.subsurface.prepare(this.subsurface.profiles);
       if (v.overlay && this.overlayTask) this.overlayTask.view = v;
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));

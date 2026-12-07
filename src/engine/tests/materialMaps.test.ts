@@ -54,6 +54,7 @@ describe("material asset maps (ADR 0118)", () => {
       const settings = defaultMaterialSettings();
       for (const m of MATERIAL_MAPS) settings[m.key] = `asset:t/${m.key}.png`;
       settings.normalMap = "asset:t/n.png";
+      settings.parallax = "off"; // with parallax (ADR 0691 §1) the normal map arrives composed with the height map, not as a slot
       settings.occlusionStrength = 0.5;
       settings.clearcoatNormalScale = 0.25;
       const lit = new PBRMaterial("lit", scene);
@@ -61,7 +62,9 @@ describe("material asset maps (ADR 0118)", () => {
       settings.shader = "physical";
       const m = new PBRMaterial("physical", scene);
       const slots = builtinTextureSlots(m, settings);
-      expect(slots).toHaveLength(2 + MATERIAL_MAPS.length - 1); // no base texture set; the normal map and every map
+      expect(slots).toHaveLength(2 + MATERIAL_MAPS.filter((x) => x.shader !== "hair" && x.shader !== "skin" && x.shader !== "eye" && x.key !== "heightMap").length - 1); // no base texture set; the normal map and every map but hair's, skin's, the eye's and the height map (ADR 0691: it goes in the normal map's alpha)
+      expect(slots.some((s) => s.image === "t/flowMap.png" || s.image === "t/specularMap.png" || s.image === "t/curvatureMap.png")).toBe(false);
+      expect(builtinTextureSlots(new PBRMaterial("hair", scene), { ...settings, shader: "hair" }).map((s) => s.image)).toContain("t/flowMap.png");
       expect(slots.find((s) => s.image === "t/sheenColorMap.png")!.srgb).toBe(true);
       expect(slots.find((s) => s.image === "t/thicknessMap.png")!.srgb).toBe(false);
       for (const s of slots) s.apply(new Texture(null, scene));

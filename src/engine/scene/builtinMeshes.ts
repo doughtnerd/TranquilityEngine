@@ -6,6 +6,9 @@
  * in z (ADR 0164): three.js is right-handed, so mirrored, each mesh looks as it did there, and its triangles wind as Babylon's
  * left-handed builders wind theirs (right-hand-rule normal inward), the renderer's default front face: the engine's one
  * winding (`winding.ts`, ADR 0546).
+ *
+ * Each also has a second UV set written by hand for lightmaps (ADR 0690 §2): no two triangles overlap, and charts sit
+ * `LIGHTMAP_MARGIN` inside their cells, so neighbouring charts are twice that apart (4 texels at 512, as generated layouts).
  */
 import type { MeshData } from "./models";
 
@@ -14,15 +17,25 @@ export type BuiltinMesh = (typeof BUILTIN_MESHES)[number];
 
 type Group = MeshData["groups"][number];
 
+/** Space around each lightmap chart: 2 texels at the 512-texel reference resolution (`models/lightmapUv/`). */
+const LIGHTMAP_MARGIN = 2 / 512;
+
 /** Growing buffers; `finish` packs them the way a three.js Float32BufferAttribute does. */
 class Builder {
   readonly p: number[] = [];
   readonly n: number[] = [];
   readonly uv: number[] = [];
+  /** The lightmap UV set. */
+  readonly uv2: number[] = [];
   readonly i: number[] = [];
   readonly groups: Group[] = [];
+  /** Pushes a lightmap UV: (u, v) in [0, 1] placed in the w × h cell at (x, y), inset by the margin. */
+  uv2In(u: number, v: number, x: number, y: number, w: number, h: number): void {
+    const m = LIGHTMAP_MARGIN;
+    this.uv2.push(x + m + u * (w - 2 * m), y + m + v * (h - 2 * m));
+  }
   finish(): MeshData {
-    return { positions: new Float32Array(this.p), normals: new Float32Array(this.n), uvs: new Float32Array(this.uv), indices: Uint32Array.from(this.i), groups: this.groups };
+    return { positions: new Float32Array(this.p), normals: new Float32Array(this.n), uvs: new Float32Array(this.uv), uvs2: new Float32Array(this.uv2), indices: Uint32Array.from(this.i), groups: this.groups };
   }
 }
 
@@ -37,7 +50,11 @@ function box(w: number, h: number, d: number): MeshData {
   let vertices = 0;
   let start = 0;
   // u, v, w are the axes (0 x, 1 y, 2 z) of a face's grid and normal.
+  let face = 0;
   const side = (u: number, v: number, wAxis: number, udir: number, vdir: number, width: number, height: number, depth: number, material: number): void => {
+    // Lightmap UVs: the faces in a 3 × 2 grid of square cells.
+    const cellX = (face % 3) / 3, cellY = Math.floor(face / 3) / 3;
+    face++;
     const segW = width, segH = height; // one segment per side
     const vec = [0, 0, 0];
     for (let iy = 0; iy < 2; iy++) {
@@ -53,6 +70,7 @@ function box(w: number, h: number, d: number): MeshData {
         vec[wAxis] = depth > 0 ? 1 : -1;
         b.n.push(vec[0], vec[1], vec[2]);
         b.uv.push(ix / 1, 1 - iy / 1);
+        b.uv2In(ix, 1 - iy, cellX, cellY, 1 / 3, 1 / 3);
       }
     }
     const a = vertices, bb = vertices + 2, c = vertices + 3, dd = vertices + 1;
@@ -86,6 +104,7 @@ function sphere(radius: number, wSeg: number, hSeg: number): MeshData {
       b.p.push(x, y, z);
       b.n.push(...normalize(x, y, z));
       b.uv.push(u + uOffset, 1 - v);
+      b.uv2In(u, 1 - v, 0, 0, 1, 1); // without the poles' offset, which would leave the unit square
     }
   }
   const row = wSeg + 1;
@@ -138,6 +157,7 @@ function capsule(radius: number, height: number, capSeg: number, radial: number)
       b.p.push(-pr * cos, py, pr * sin);
       b.n.push(...normalize(-pr * cos, ny, pr * sin));
       b.uv.push(u + uOffset, v);
+      b.uv2In(u, v, 0, 0, 1, 1);
     }
     if (iy > 0) {
       const prev = (iy - 1) * perRow;
@@ -153,6 +173,11 @@ function capsule(radius: number, height: number, capSeg: number, radial: number)
 function cylinder(radius: number, height: number, radial: number): MeshData {
   const b = new Builder();
   const half = height / 2;
+  // Lightmap UVs at one texel density: the caps side by side along the bottom, the unrolled torso above them.
+  const m = LIGHTMAP_MARGIN;
+  const s = (1 - 2 * m) / (2 * Math.PI * radius); // UV units per metre: the torso's circumference fills the width
+  const capSize = 2 * radius * s + 2 * m;
+  const torso = { x: 0, y: capSize, w: 1, h: height * s + 2 * m };
   // torso: two rings, one height segment
   for (let y = 0; y <= 1; y++) {
     for (let x = 0; x <= radial; x++) {
@@ -162,6 +187,7 @@ function cylinder(radius: number, height: number, radial: number): MeshData {
       b.p.push(radius * sin, -y * height + half, radius * cos);
       b.n.push(...normalize(sin, 0, cos));
       b.uv.push(u, 1 - y);
+      b.uv2In(u, 1 - y, torso.x, torso.y, torso.w, torso.h);
     }
   }
   const row = radial + 1;
@@ -176,6 +202,7 @@ function cylinder(radius: number, height: number, radial: number): MeshData {
       b.p.push(0, half * sign, 0);
       b.n.push(0, sign, 0);
       b.uv.push(0.5, 0.5);
+      b.uv2In(0.5, 0.5, top ? 0 : capSize, 0, capSize, capSize);
       index++;
     }
     const ringStart = index;
@@ -185,6 +212,7 @@ function cylinder(radius: number, height: number, radial: number): MeshData {
       b.p.push(radius * sin, half * sign, radius * cos);
       b.n.push(0, sign, 0);
       b.uv.push(cos * 0.5 + 0.5, sin * 0.5 * sign + 0.5);
+      b.uv2In(cos * 0.5 + 0.5, sin * 0.5 * sign + 0.5, top ? 0 : capSize, 0, capSize, capSize);
       index++;
     }
     for (let x = 0; x < radial; x++) {
@@ -208,6 +236,7 @@ function plane(size: number, rotateX: number): MeshData {
       b.p.push(ix * size - half, -y, 0);
       b.n.push(0, 0, 1);
       b.uv.push(ix, 1 - iy);
+      b.uv2In(ix, 1 - iy, 0, 0, 1, 1);
     }
   }
   b.i.push(0, 2, 1, 2, 3, 1);

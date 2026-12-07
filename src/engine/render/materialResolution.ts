@@ -291,6 +291,10 @@ const BUILTIN_PROPERTIES: ReadonlySet<string> = new Set([
   "color", "emission", "metalness", "roughness", "texture",
   "clearcoat", "clearcoatRoughness", "sheen", "sheenColor", "sheenRoughness", "transmission", "thickness", "ior",
   "iridescence", "iridescenceIOR", "anisotropy", "anisotropyRotation", "specularIntensity", "specularColor",
+  "primaryShift", "secondaryShift", "primaryRoughness", "secondaryRoughness", "rimTint", // hair (ADR 0691)
+  "scatteringColor", "scatteringRadius", "translucency", "lobeMix", // skin (ADR 0691), with specularIntensity and secondaryRoughness
+  "irisRadius", "irisDepth", "pupilScale", "corneaIOR", "corneaRoughness", "limbalRingWidth", "limbalRingColor", // eye (ADR 0691 §4), with skin's
+  "heightScale", "parallax", // parallax (ADR 0691 §1)
 ]);
 
 /** A script value as material-file data: colours as `#rrggbbaa`, vectors as number lists. */

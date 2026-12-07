@@ -9,6 +9,8 @@ import { fileName, folderOf, resolveRelative } from "../core/projectPath";
 import { finishAnimation } from "./animation";
 import { cachedLods, lodHost, memoryLodCache, type LodHost } from "./lod/cache";
 import { lodSourceOf, meshWithLods } from "./lod/meshLods";
+import { cachedLightmapUvs, lightmapUvHost, memoryLightmapUvCache, type LightmapUvHost } from "./lightmapUv/cache";
+import { lightmapUvSourceOf, meshWithLightmapUvs } from "./lightmapUv/meshUvs";
 import { bakeMeshes } from "./bake";
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
 import { setImageSource } from "./imageSources";
@@ -151,8 +153,11 @@ async function materialLibraryRoot(text: string, loading: LoadingManager): Promi
   return root;
 }
 
-/** A model file's data: its baked copy when `useBaked` and one matches `settings`, else the file itself, baked with them. */
-export async function parseModel(path: string, url: string, settings: ImportSettings, useBaked = true, lods: LodHost | null = lodHost()): Promise<ModelData> {
+/**
+ * A model file's data: its baked copy when `useBaked` and one matches `settings`, else the file itself, baked with them,
+ * with lightmap UVs (through `lightmapUvs`) and then LOD levels (through `lods`) generated as its settings ask.
+ */
+export async function parseModel(path: string, url: string, settings: ImportSettings, useBaked = true, lods: LodHost | null = lodHost(), lightmapUvs: LightmapUvHost | null = lightmapUvHost()): Promise<ModelData> {
   // A game build's baked copy (ADR 0090), when it was baked with these import settings.
   if (useBaked && Assets.has(path + BAKED_SUFFIX)) {
     try {
@@ -173,7 +178,7 @@ export async function parseModel(path: string, url: string, settings: ImportSett
     if (gltf.ignored.length) warnOnce(`${path}: not imported yet: ${gltf.ignored.join(", ")}.`);
     const data = bakeMeshes(gltf.root, settings, { flipV: true, gltf: gltf.animation, warn: (m) => warnOnce(`${path}: ${m}`) });
     if (!data.meshes.length) warnOnce(`${path} has no meshes.`);
-    return withLods(path, await finishAnimation(path, data, settings), settings, lods);
+    return generated(path, await finishAnimation(path, data, settings), settings, lods, lightmapUvs);
   }
   const loading = manager(path);
   let root: Object3D;
@@ -205,7 +210,37 @@ export async function parseModel(path: string, url: string, settings: ImportSett
   await loading.settled();
   const data = bakeMeshes(root, settings, { warn: (m) => warnOnce(`${path}: ${m}`) });
   if (!data.meshes.length) warnOnce(`${path} has no meshes.`);
-  return withLods(path, await finishAnimation(path, data, settings), settings, lods);
+  return generated(path, await finishAnimation(path, data, settings), settings, lods, lightmapUvs);
+}
+
+/** `data` with what the import generates: lightmap UVs first, so every LOD level shares LOD0's (ADR 0690 §2). */
+async function generated(path: string, data: ModelData, settings: ImportSettings, lods: LodHost | null, lightmapUvs: LightmapUvHost | null): Promise<ModelData> {
+  return withLods(path, await withLightmapUvs(path, data, settings, lightmapUvs), settings, lods);
+}
+
+/**
+ * `data` with each mesh's lightmap UVs (ADR 0690 §2) under `auto`: its own `uvs2` kept when it can hold a lightmap,
+ * else a generated layout, through `host` (cached). Skinned and morphed meshes are skipped. `keep` and `off` leave the
+ * meshes as they are, and so does a missing host (a game: its baked model already has them). A mesh whose generation
+ * fails keeps its own data, with a warning.
+ */
+async function withLightmapUvs(path: string, data: ModelData, settings: ImportSettings, host: LightmapUvHost | null): Promise<ModelData> {
+  if (settings.lightmapUVs !== "auto" || !host) return data;
+  const meshes = await Promise.all(
+    data.meshes.map(async (mesh) => {
+      // Skinned and morphed meshes deform, so they never bake (their renderer has no `contributeGI`).
+      if (mesh.data.indices.length < 3 || mesh.skin || mesh.morphTargets?.length) return mesh;
+      try {
+        const result = await cachedLightmapUvs(host, lightmapUvSourceOf(mesh));
+        if (result.kind === "inUse") warnOnce(`${path}: ${mesh.name}'s second UV set overlaps or lacks padding, but its textures read it, so it isn't replaced; it can't be lightmapped.`);
+        return result.kind === "generated" ? meshWithLightmapUvs(mesh, result) : mesh;
+      } catch (err) {
+        warnOnce(`${path}: couldn't generate lightmap UVs for ${mesh.name} (${(err as Error)?.message ?? err}); it keeps its own.`);
+        return mesh;
+      }
+    }),
+  );
+  return { ...data, meshes };
 }
 
 /**
@@ -234,6 +269,18 @@ async function withLods(path: string, data: ModelData, settings: ImportSettings,
   return { ...data, meshes };
 }
 
+/** The bake's own lightmap UV host when the editor installed none (the export CLI): generation inline, cached for the session. */
+let inlineLightmapHost: LightmapUvHost | null = null;
+async function bakeLightmapUvHost(): Promise<LightmapUvHost> {
+  const installed = lightmapUvHost();
+  if (installed) return installed;
+  if (!inlineLightmapHost) {
+    const { lightmapUvsFor } = await import("./lightmapUv/generate");
+    inlineLightmapHost = { generate: (source) => lightmapUvsFor(source), cache: memoryLightmapUvCache() };
+  }
+  return inlineLightmapHost;
+}
+
 /** The bake's own LOD host when the editor installed none (the export CLI): generation inline, cached for the session. */
 let inlineLodHost: LodHost | null = null;
 async function bakeLodHost(): Promise<LodHost> {
@@ -249,13 +296,13 @@ async function bakeLodHost(): Promise<LodHost> {
 /**
  * @internal A model file baked for a game build (ADR 0090): loaded from the file itself (never an
  * earlier baked copy) with its import settings, then encoded. `dropped` lists textures that
- * couldn't be kept (neither a project file nor stored in the model). Its LOD levels (ADR 0542) are
- * generated here when its sidecar asks for them, so the game only reads them.
+ * couldn't be kept (neither a project file nor stored in the model). Its lightmap UVs (ADR 0690 §2)
+ * and LOD levels (ADR 0542) are generated here when its sidecar asks for them, so the game only reads them.
  */
 export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[] }> {
   const path = splitSpriteRef(normalizeAssetPath(ref)).path;
   const settings = Assets.importSettings(path);
-  const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null);
+  const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null, settings.lightmapUVs === "auto" ? await bakeLightmapUvHost() : null);
   try {
     return encodeBakedModel(data, settings);
   } finally {

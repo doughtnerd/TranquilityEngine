@@ -10,7 +10,8 @@ import { previewedQuality, previewQuality, qualityTiers } from "../graphicsPrevi
 import { sceneToolbarItems, type SceneToolbarItemContribution } from "../contributions";
 import { lazyComponent, type LazyComponent } from "../widgets/lazy";
 import { usePopover } from "../widgets/popover";
-import { OVERDRAW_RAMP, overdrawCss, type DebugView } from "../../engine/editor";
+import { DENSITY_RAMP, LIGHTMAP_DEBUG_COLORS, OVERDRAW_RAMP, overdrawCss, type DebugView } from "../../engine/editor";
+import { atlasLegend, densityLabel, hexCss } from "./lightmapLegendLogic";
 import "./scene-tools.css";
 
 /**
@@ -255,6 +256,9 @@ const DEBUG_MODES: { mode: VisibilityDebugMode; label: string; title: string }[]
 const DRAW_MODES: { mode: DebugView; label: string; title: string }[] = [
   { mode: "none", label: "Shaded", title: "Draw the scene as it looks" },
   { mode: "overdraw", label: "Transparent overdraw", title: "Colour each pixel by how many transparent layers cover it (particles, sprites, water, glass); opaque geometry shows dark grey" },
+  { mode: "lightmapDensity", label: "Lightmap texel density", title: "Colour each Contribute GI renderer by its lightmap texels per metre against the scene's target, with a checker of its texels" },
+  { mode: "lightmapCharts", label: "Lightmap charts", title: "Colour each baked renderer by its chart: a hue per atlas, a shade per chart, with a checker of its atlas texels" },
+  { mode: "lightmapBaked", label: "Baked lighting", title: "Show the baked lightmaps alone, on white surfaces without real-time lights" },
 ];
 
 /**
@@ -322,6 +326,44 @@ export function OverdrawLegend() {
           </li>
         ))}
       </ol>
+    </div>
+  );
+}
+
+/**
+ * The lightmap views' legend (ADR 0690 §8), in the scene view's corner while the draw mode is one of them: the density
+ * ramp against the scene's target, the atlas hues, and the flat colours for renderers a view has nothing to show for.
+ */
+export function LightmapLegend() {
+  const view = sceneDebugView.value;
+  if (view !== "lightmapDensity" && view !== "lightmapCharts" && view !== "lightmapBaked") return null;
+  const flat: [string, number][] = [
+    ...(view === "lightmapDensity" ? [] : ([["Not baked yet", LIGHTMAP_DEBUG_COLORS.unbaked]] as [string, number][])),
+    ["No UV2", LIGHTMAP_DEBUG_COLORS.noUV2],
+    ["No Contribute GI", LIGHTMAP_DEBUG_COLORS.notGI],
+  ];
+  const swatch = (label: string, color: number) => (
+    <li key={label} class="overdraw-legend-stop">
+      <span class="overdraw-legend-swatch" style={{ background: hexCss(color) }} aria-hidden="true" />
+      <span>{label}</span>
+    </li>
+  );
+  return (
+    <div class="overdraw-legend lightmap-legend" role="region" aria-label="Lightmap legend">
+      {view === "lightmapDensity" && (
+        <>
+          <span class="overdraw-legend-title">Texels per metre ÷ target</span>
+          <ol class="overdraw-legend-stops">{DENSITY_RAMP.map((s, i) => swatch(densityLabel(s.ratio, i, DENSITY_RAMP.length), s.color))}</ol>
+        </>
+      )}
+      {view === "lightmapCharts" && (
+        <>
+          <span class="overdraw-legend-title">Hue: atlas · shade: chart</span>
+          <ol class="overdraw-legend-stops">{atlasLegend().map((a) => swatch(a.label, a.color))}</ol>
+        </>
+      )}
+      {view === "lightmapBaked" && <span class="overdraw-legend-title">Baked light alone (no albedo, no real-time lights)</span>}
+      <ol class="overdraw-legend-stops lightmap-legend-flat">{flat.map(([label, color]) => swatch(label, color))}</ol>
     </div>
   );
 }

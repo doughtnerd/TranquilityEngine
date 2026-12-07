@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { Color } from "../../../engine";
 import { compileShaderGraph } from "../../../engine/render/shaderGraph/compile";
-import { MATERIAL_MAPS, colorHex, materialGraph, type MaterialAlphaMode, type MaterialInstancing, type MaterialMapKey, type MaterialSettings } from "../../../engine/scene/material";
+import { MATERIAL_MAPS, MATERIAL_PARALLAX_MODES, colorHex, materialGraph, withShader, type MaterialAlphaMode, type MaterialInstancing, type MaterialMapKey, type MaterialParallax, type MaterialSettings } from "../../../engine/scene/material";
 import { isShaderAssetPath, type ShaderAsset } from "../../../engine/scene/shaderAsset";
 import { propertyOverride, type GraphProperty, type GraphValue, type ShaderGraph } from "../../../engine/scene/shaderGraph";
 import { formatHex } from "../../../engine/core/colorSpace";
@@ -26,7 +26,10 @@ export function MaterialInspector(props: { path: string }) {
   const readOnly = doc.readOnly;
   const graphs = project.files.filter((f) => editor.assets.kindOf(f) === "shadergraph");
   const physical = settings.shader === "physical";
-  const lit = settings.shader === "lit" || physical;
+  const skin = settings.shader === "skin";
+  const eye = settings.shader === "eye";
+  const lit = settings.shader === "lit" || physical || skin || eye;
+  const hair = settings.shader === "hair";
   const graphPath = materialGraph(settings);
   const graphFile = materialShaderFile(settings);
   const shaders = project.files.filter(isShaderAssetPath);
@@ -95,9 +98,12 @@ export function MaterialInspector(props: { path: string }) {
         <h3>Material</h3>
         <label class="import-row">
           <span>Shader</span>
-          <select aria-label="Shader" disabled={readOnly} value={settings.shader} onChange={(e) => set({ shader: (e.currentTarget as HTMLSelectElement).value as MaterialSettings["shader"] })}>
+          <select aria-label="Shader" disabled={readOnly} value={settings.shader} onChange={(e) => set((now) => withShader(now, (e.currentTarget as HTMLSelectElement).value as MaterialSettings["shader"]))}>
             <option value="lit">Lit (physically based)</option>
             <option value="physical">Physical (clearcoat, sheen, glass…)</option>
+            <option value="hair">Hair (strands)</option>
+            <option value="skin">Skin (subsurface scattering)</option>
+            <option value="eye">Eye (refracting cornea)</option>
             <option value="unlit">Unlit</option>
             {graphs.map((f) => (
               <option key={f} value={`asset:${f}`}>
@@ -220,6 +226,21 @@ export function MaterialInspector(props: { path: string }) {
             {color("Emission", settings.emission, (c, drag) => set({ emission: c }, drag), false)}
             {number("Emission Intensity", settings.emissionIntensity, (v) => set({ emissionIntensity: Math.max(0, v) }))}
             {texture("Emission Map", settings.emissionMap, (v) => set({ emissionMap: v }))}
+            <h4 class="material-group">Parallax</h4>
+            {layerMaps("Parallax")}
+            {settings.heightMap && (
+              <label class="import-row" title="Off; offset (one shift along the view); or occlusion (ray-marched, steps by the graphics tier)">
+                <span>Parallax</span>
+                <select aria-label="Parallax" disabled={readOnly} value={settings.parallax} onChange={(e) => set({ parallax: (e.currentTarget as HTMLSelectElement).value as MaterialParallax })}>
+                  {MATERIAL_PARALLAX_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m === "off" ? "Off" : m === "offset" ? "Offset" : "Occlusion"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {settings.heightMap && number("Height Scale", settings.heightScale, (v, drag) => set({ heightScale: v }, drag), [0, 1])}
           </>
         )}
         {physical && (
@@ -257,6 +278,49 @@ export function MaterialInspector(props: { path: string }) {
             {layerMaps("Specular")}
           </>
         )}
+        {hair && (
+          <>
+            {texture("Normal Map", settings.normalMap, (v) => set({ normalMap: v }))}
+            {settings.normalMap && number("Normal Scale", settings.normalScale, (v) => set({ normalScale: v }))}
+            <h4 class="material-group">Hair</h4>
+            {number("Primary Shift", settings.primaryShift, (v, drag) => set({ primaryShift: v }, drag), [-1, 1])}
+            {number("Secondary Shift", settings.secondaryShift, (v, drag) => set({ secondaryShift: v }, drag), [-1, 1])}
+            {number("Primary Roughness", settings.primaryRoughness, (v, drag) => set({ primaryRoughness: v }, drag), [0, 1])}
+            {number("Secondary Roughness", settings.secondaryRoughness, (v, drag) => set({ secondaryRoughness: v }, drag), [0, 1])}
+            {number("Transmission", settings.transmission, (v, drag) => set({ transmission: v }, drag), [0, 1])}
+            {color("Rim Tint", settings.rimTint, (c, drag) => set({ rimTint: c }, drag), false)}
+            {layerMaps("Hair")}
+          </>
+        )}
+        {skin && (
+          <>
+            <h4 class="material-group">Skin</h4>
+            {color("Scattering Color", settings.scatteringColor, (c, drag) => set({ scatteringColor: c }, drag), false)}
+            {number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
+            {number("Translucency", settings.translucency, (v, drag) => set({ translucency: v }, drag), [0, 1])}
+            {texture("Thickness Map", settings.thicknessMap, (v) => set({ thicknessMap: v }))}
+            {number("Specular Intensity", settings.specularIntensity, (v, drag) => set({ specularIntensity: v }, drag), [0, 1])}
+            {number("Secondary Roughness", settings.secondaryRoughness, (v, drag) => set({ secondaryRoughness: v }, drag), [0, 1])}
+            {number("Lobe Mix", settings.lobeMix, (v, drag) => set({ lobeMix: v }, drag), [0, 1])}
+            {layerMaps("Skin")}
+          </>
+        )}
+        {eye && (
+          <>
+            <h4 class="material-group">Eye</h4>
+            {layerMaps("Eye")}
+            {number("Iris Radius (UV)", settings.irisRadius, (v, drag) => set({ irisRadius: v }, drag), [0, 0.5])}
+            {number("Iris Depth (mm)", settings.irisDepth, (v) => set({ irisDepth: Math.max(0, v) }))}
+            {number("Pupil Scale", settings.pupilScale, (v) => set({ pupilScale: Math.min(100, Math.max(0.01, v)) }))}
+            {number("Cornea IOR", settings.corneaIOR, (v) => set({ corneaIOR: Math.min(2.333, Math.max(1, v)) }))}
+            {number("Cornea Roughness", settings.corneaRoughness, (v, drag) => set({ corneaRoughness: v }, drag), [0, 1])}
+            {number("Limbal Ring Width", settings.limbalRingWidth, (v, drag) => set({ limbalRingWidth: v }, drag), [0, 1])}
+            {color("Limbal Ring Color", settings.limbalRingColor, (c, drag) => set({ limbalRingColor: c }, drag), false)}
+            <h4 class="material-group">Sclera</h4>
+            {color("Scattering Color", settings.scatteringColor, (c, drag) => set({ scatteringColor: c }, drag), false)}
+            {number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
+          </>
+        )}
         <label class="import-row" title="Auto blends when the colour's alpha is below 1; Mask cuts out pixels whose alpha is below the cutoff">
           <span>Alpha</span>
           <select aria-label="Alpha Mode" disabled={readOnly} value={settings.alphaMode} onChange={(e) => set({ alphaMode: (e.currentTarget as HTMLSelectElement).value as MaterialAlphaMode })}>
@@ -266,7 +330,7 @@ export function MaterialInspector(props: { path: string }) {
             <option value="mask">Mask</option>
           </select>
         </label>
-        {settings.alphaMode === "mask" && number("Alpha Cutoff", settings.alphaCutoff, (v, drag) => set({ alphaCutoff: v }, drag), [0, 1])}
+        {(settings.alphaMode === "mask" || hair) && number("Alpha Cutoff", settings.alphaCutoff, (v, drag) => set({ alphaCutoff: v }, drag), [0, 1])}
         <label class="import-row">
           <span>Double Sided</span>
           <input type="checkbox" aria-label="Double Sided" disabled={readOnly} checked={settings.doubleSided} onChange={(e) => set({ doubleSided: (e.currentTarget as HTMLInputElement).checked })} />

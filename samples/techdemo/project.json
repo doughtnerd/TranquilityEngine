@@ -1,0 +1,455 @@
+{
+  "name": "Golden Hour Harbour",
+  "display": {
+    "width": 1920,
+    "height": 1080,
+    "backgroundColor": "#d9a77a"
+  },
+  "time": {
+    "fixedDeltaTime": 0.016666666666666666
+  },
+  "physics": {
+    "gravity": [
+      0,
+      -9.81
+    ],
+    "layers": [
+      "Default",
+      "Walls"
+    ]
+  },
+  "render": {
+    "sortingLayers": [
+      "Default",
+      "ArcadeBackdrop",
+      "ArcadeSky",
+      "ArcadeWorld",
+      "ArcadeActors",
+      "ArcadeFront"
+    ],
+    "pixelsPerUnit": 100,
+    "ySortedLayers": [
+      "ArcadeActors"
+    ]
+  },
+  "lighting2D": {
+    "shadowLayers": [
+      "Default",
+      "Arcade"
+    ],
+    "blendStyles": [
+      {
+        "name": "Multiply",
+        "mask": "none",
+        "multiply": 1,
+        "add": 0
+      }
+    ]
+  },
+  "plugins": {
+    "disabled": []
+  },
+  "graphics": {
+    "defaultTier": "Ultra",
+    "autoDetect": false,
+    "targetFrameRate": 60,
+    "platformDefaults": {
+      "desktop": "Cinematic",
+      "web": "Ultra",
+      "mobile": "High"
+    },
+    "tiers": [
+      {
+        "name": "Low",
+        "renderScale": 0.75,
+        "antialias": "off",
+        "shadows": "low",
+        "shadowCascades": 1,
+        "cascadedLights": 1,
+        "shadowDistance": 30,
+        "anisotropy": 1,
+        "shaderLevel": "low",
+        "postProcessing": false,
+        "bloom": false,
+        "ambientOcclusion": "off",
+        "depthOfField": false,
+        "reflectionProbes": "off",
+        "particles": "low",
+        "lights2D": "low",
+        "water": "low",
+        "volumetricFog": "off",
+        "lodBias": 0.6,
+        "lodFirstLevel": 1,
+        "lodCrossfade": false,
+        "occlusionBuffer": "off",
+        "occluderBudget": 0,
+        "occlusionViews": 1,
+        "halfResParticles": true,
+        "motionBlur": false,
+        "ssr": "off",
+        "ssgi": "off",
+        "softShadows": false,
+        "contactShadows": false,
+        "areaLights": 0,
+        "volumetricClouds": "off",
+        "terrainDetail": "low"
+      },
+      {
+        "name": "Medium",
+        "renderScale": 1,
+        "antialias": "smaa",
+        "shadows": "medium",
+        "shadowCascades": 2,
+        "cascadedLights": 1,
+        "shadowDistance": 50,
+        "anisotropy": 4,
+        "shaderLevel": "medium",
+        "postProcessing": true,
+        "bloom": true,
+        "ambientOcclusion": "off",
+        "depthOfField": false,
+        "reflectionProbes": "low",
+        "particles": "medium",
+        "lights2D": "medium",
+        "water": "medium",
+        "volumetricFog": "low",
+        "lodBias": 0.8,
+        "lodFirstLevel": 0,
+        "lodCrossfade": true,
+        "occlusionBuffer": "low",
+        "occluderBudget": 10000,
+        "occlusionViews": 1,
+        "halfResParticles": true,
+        "motionBlur": false,
+        "ssr": "low",
+        "ssgi": "off",
+        "softShadows": false,
+        "contactShadows": true,
+        "areaLights": 4,
+        "volumetricClouds": "low",
+        "terrainDetail": "medium"
+      },
+      {
+        "name": "High",
+        "renderScale": 1,
+        "antialias": "taa",
+        "shadows": "high",
+        "shadowCascades": 3,
+        "cascadedLights": 2,
+        "shadowDistance": 80,
+        "anisotropy": 8,
+        "shaderLevel": "high",
+        "postProcessing": true,
+        "bloom": true,
+        "ambientOcclusion": "medium",
+        "depthOfField": true,
+        "reflectionProbes": "medium",
+        "particles": "high",
+        "lights2D": "high",
+        "water": "high",
+        "volumetricFog": "medium",
+        "lodBias": 1,
+        "lodFirstLevel": 0,
+        "lodCrossfade": true,
+        "occlusionBuffer": "low",
+        "occluderBudget": 10000,
+        "occlusionViews": 1,
+        "halfResParticles": false,
+        "motionBlur": true,
+        "ssr": "medium",
+        "ssgi": "low",
+        "softShadows": true,
+        "contactShadows": true,
+        "areaLights": 8,
+        "volumetricClouds": "medium",
+        "terrainDetail": "high"
+      },
+      {
+        "name": "Ultra",
+        "renderScale": 1.25,
+        "antialias": "taa",
+        "shadows": "ultra",
+        "shadowCascades": 4,
+        "cascadedLights": 4,
+        "shadowDistance": 120,
+        "anisotropy": 16,
+        "shaderLevel": "high",
+        "postProcessing": true,
+        "bloom": true,
+        "ambientOcclusion": "high",
+        "depthOfField": true,
+        "reflectionProbes": "high",
+        "particles": "high",
+        "lights2D": "high",
+        "water": "high",
+        "volumetricFog": "high",
+        "lodBias": 1.5,
+        "lodFirstLevel": 0,
+        "lodCrossfade": true,
+        "occlusionBuffer": "high",
+        "occluderBudget": 20000,
+        "occlusionViews": 1,
+        "halfResParticles": false,
+        "motionBlur": true,
+        "ssr": "high",
+        "ssgi": "medium",
+        "softShadows": true,
+        "contactShadows": true,
+        "areaLights": 16,
+        "volumetricClouds": "high",
+        "terrainDetail": "high"
+      },
+      {
+        "name": "Cinematic",
+        "renderScale": 1.5,
+        "antialias": "taa",
+        "shadows": "ultra",
+        "shadowCascades": 4,
+        "cascadedLights": 4,
+        "shadowDistance": 250,
+        "anisotropy": 16,
+        "shaderLevel": "high",
+        "postProcessing": true,
+        "bloom": true,
+        "ambientOcclusion": "ultra",
+        "depthOfField": true,
+        "reflectionProbes": "high",
+        "particles": "high",
+        "lights2D": "high",
+        "water": "high",
+        "volumetricFog": "high",
+        "lodBias": 2,
+        "lodFirstLevel": 0,
+        "lodCrossfade": true,
+        "occlusionBuffer": "high",
+        "occluderBudget": 40000,
+        "occlusionViews": 1,
+        "halfResParticles": false,
+        "motionBlur": true,
+        "ssr": "high",
+        "ssgi": "high",
+        "softShadows": true,
+        "contactShadows": true,
+        "areaLights": 16,
+        "volumetricClouds": "high",
+        "terrainDetail": "high"
+      }
+    ]
+  },
+  "autoload": [],
+  "input": {
+    "actionSets": [
+      "input/techdemo.actions.json",
+      "input/arcade.actions.json",
+      "input/tour.actions.json",
+      "input/office.actions.json"
+    ]
+  },
+  "navigation": {
+    "agentTypes": [
+      {
+        "id": "villager",
+        "name": "Villager",
+        "canWalk": true,
+        "walk": {
+          "radius": 0.32,
+          "height": 1.8,
+          "pivotOffset": 0,
+          "stepHeight": 0.32,
+          "speed": 1.322,
+          "turnSpeed": 6,
+          "motion": {
+            "ease": "inOutSine",
+            "easeInTime": 0.6,
+            "easeOutTime": 0.8
+          },
+          "waypointReachedDistance": 0.4,
+          "arrivalDistance": 0.5,
+          "maxSnapDistance": 2,
+          "offPathDistance": 4
+        },
+        "canFly": false,
+        "avoidance": {
+          "neighborDistance": 5,
+          "radius": 0.4
+        }
+      }
+    ],
+    "areas": [],
+    "chunkGrid": 4,
+    "avoidanceLayers": [
+      "Default"
+    ]
+  },
+  "languages": {
+    "list": [
+      {
+        "code": "en",
+        "name": "English"
+      },
+      {
+        "code": "fr",
+        "name": "Français"
+      },
+      {
+        "code": "de",
+        "name": "Deutsch"
+      }
+    ],
+    "reference": "en"
+  },
+  "subtitles": {
+    "defaults": {
+      "enabled": true,
+      "size": "medium",
+      "background": 0.55,
+      "speakerNames": true,
+      "captions": true
+    },
+    "speakers": {
+      "maud": {
+        "name": "speaker.maud",
+        "color": "#e3a35b"
+      },
+      "tobias": {
+        "name": "speaker.tobias",
+        "color": "#9fc46b"
+      },
+      "townsfolk": {
+        "name": "speaker.townsfolk",
+        "color": "#a9c3dc"
+      }
+    }
+  },
+  "bootstrap": {
+    "worlds": [
+      {
+        "name": "Main"
+      },
+      {
+        "name": "RegattaServer",
+        "tags": [
+          "server"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ],
+        "replication": {
+          "sendRate": 20
+        }
+      },
+      {
+        "name": "RegattaClient",
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      }
+    ],
+    "links": [
+      {
+        "from": "RegattaClient",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "calm",
+          "latencyMs": 20,
+          "jitterMs": 0,
+          "loss": 0
+        }
+      },
+      {
+        "from": "RegattaClient Calm",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "calm",
+          "latencyMs": 20,
+          "jitterMs": 0,
+          "loss": 0
+        }
+      },
+      {
+        "from": "RegattaClient Lag",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "lag",
+          "latencyMs": 220,
+          "jitterMs": 30,
+          "loss": 0
+        }
+      },
+      {
+        "from": "RegattaClient Lossy",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "lossy",
+          "latencyMs": 20,
+          "jitterMs": 0,
+          "loss": 0.1
+        }
+      },
+      {
+        "from": "RegattaClient Storm",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "storm",
+          "latencyMs": 220,
+          "jitterMs": 30,
+          "loss": 0.1
+        }
+      }
+    ],
+    "templates": {
+      "RegattaClient Calm": {
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      },
+      "RegattaClient Lag": {
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      },
+      "RegattaClient Lossy": {
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      },
+      "RegattaClient Storm": {
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      }
+    }
+  }
+}

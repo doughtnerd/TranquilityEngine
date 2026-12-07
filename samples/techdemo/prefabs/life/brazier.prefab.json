@@ -1,0 +1,374 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "brazier",
+      "name": "Brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1.1,
+              1.1,
+              1.1
+            ],
+            "center": [
+              0,
+              0.55,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leg-0",
+      "name": "Leg",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.32,
+              0.38,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0.121869,
+              0.992546
+            ],
+            "scale": [
+              0.05,
+              0.4,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/brazier_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leg-1",
+      "name": "Leg",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.16,
+              0.38,
+              -0.277
+            ],
+            "rotation": [
+              0.105542,
+              0.85957,
+              0.060935,
+              0.496273
+            ],
+            "scale": [
+              0.05,
+              0.4,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/brazier_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leg-2",
+      "name": "Leg",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.16,
+              0.38,
+              0.277
+            ],
+            "rotation": [
+              0.105542,
+              0.85957,
+              -0.060935,
+              -0.496273
+            ],
+            "scale": [
+              0.05,
+              0.4,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/brazier_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bowl",
+      "name": "Bowl",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.86,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.95,
+              0.22,
+              0.95
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/brazier_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rim",
+      "name": "Rim",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.98,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              0.04,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/brazier_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "coals",
+      "name": "Coals",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.99,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.82,
+              0.05,
+              0.82
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/coals.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fire",
+      "name": "Fire",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/brazier_fire.particles.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "name": "Fire Light",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 1400,
+            "color": [
+              1,
+              0.58,
+              0.28,
+              1
+            ],
+            "range": 11,
+            "castShadows": true,
+            "shadowQuality": "pcf",
+            "volumetricIntensity": 1.2
+          }
+        },
+        {
+          "type": "techdemo.Flicker",
+          "data": {
+            "amount": 0.25,
+            "speed": 9
+          }
+        }
+      ]
+    },
+    {
+      "id": "crackle",
+      "name": "Crackle",
+      "parent": "brazier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.AudioSource",
+          "data": {
+            "clip": "asset:audio/market/brazier_crackle.wav",
+            "loop": true,
+            "volume": 0.7,
+            "playOnAwake": true,
+            "spatial": true,
+            "minDistance": 1.5,
+            "maxDistance": 22,
+            "rolloff": "inverse",
+            "output": "SFX",
+            "dopplerLevel": 0
+          }
+        }
+      ]
+    }
+  ]
+}

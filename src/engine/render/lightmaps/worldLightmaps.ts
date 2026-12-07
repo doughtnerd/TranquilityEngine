@@ -1,0 +1,287 @@
+/**
+ * A World's baked lightmaps at runtime (ADR 0690 §1, §6, §7), with no renderer types: which atlas and scale-offset each
+ * lightmapped `MeshRenderer` mesh samples, read from its scene's `<scene>.lightmaps/lightmaps.json`.
+ *
+ * - **Which file.** A renderer belongs to the nearest scene node above it (a loaded scene or a sub-scene instance); that
+ *   scene file's lightmaps folder holds its bake. Files are read once per scene (synchronously, as JSON assets are) and
+ *   again when an asset under a `.lightmaps/` folder changes (the editor's bake writes them).
+ * - **Which entry.** By `lightmapNodeKey`: the node ids from just below its scene node down to it, joined by `/`. The
+ *   editor's bake writes the same keys (it calls this function on its own World's nodes).
+ * - **Static check (§1).** A renderer's world matrix is kept when it first gets its lightmap. If its node moves after
+ *   that, it warns once and falls back (to the probes and the environment) until a new bake is read, since its baked light no longer
+ *   matches where it is.
+ *
+ * Renderer backends ask per renderer each frame (`slotsOf`), which allocates nothing once the renderer is resolved.
+ * Not public API.
+ */
+import { Assets } from "../../scene/Assets";
+import { normalizeAssetPath } from "../../scene/assetPath";
+import { lightmapsFolderOf } from "../../scene/scenePath";
+import { SceneInstance } from "../../scene/SceneLoader";
+import type { GameObject } from "../../core/GameObject";
+import type { World } from "../../core/World";
+import { onceWarner, type WarnOnce } from "../../core/onceWarnings";
+import type { MeshRenderer } from "../meshRenderer";
+import { LIGHTMAPS_FILE, parseLightmaps, type LightmapsFile } from "./format";
+import type { LightmapFiltering } from "./settings";
+
+/** One atlas of one scene's bake, as a renderer backend binds it. Compared by identity (it names a batch). */
+export interface LightmapAtlas {
+  /** The scene file it was baked for. */
+  readonly scene: string;
+  readonly index: number;
+  readonly width: number;
+  readonly height: number;
+  /** The RGBD irradiance texture's URL; "" stands for a 1 × 1 placeholder (the warm-up's). */
+  readonly lightUrl: string;
+  /** The direction texture's URL, or null when the bake wasn't directional. "" stands for a placeholder. */
+  readonly directionUrl: string | null;
+  readonly filtering: LightmapFiltering;
+  /** The asset generation it was read in: a later generation's atlases replace it. */
+  readonly generation: number;
+}
+
+/** Where one mesh of a renderer samples its lightmap. */
+export interface LightmapSlot {
+  readonly atlas: LightmapAtlas;
+  /** `[sx, sy, ox, oy]`: atlas UV = `uv2 · s + o`. */
+  readonly scaleOffset: Float32Array;
+}
+
+/** The shader variant a lightmapped mesh draws with: flat, or directional (a direction texture too). */
+export type LightmapVariant = "flat" | "directional";
+
+/** A renderer's lightmap: per model mesh, where it samples (null for a mesh that has none). */
+export interface RendererLightmap {
+  slot(mesh: number): LightmapSlot | null;
+  /** The variant its first lightmapped mesh draws with (the warm-up's, ADR 0080). */
+  readonly variant: LightmapVariant;
+}
+
+/** One placement for every mesh, or one per mesh. */
+class Slots implements RendererLightmap {
+  readonly variant: LightmapVariant;
+  constructor(
+    private readonly list: readonly (LightmapSlot | null)[],
+    private readonly shared: boolean,
+  ) {
+    this.variant = list.find(Boolean)?.atlas.directionUrl != null ? "directional" : "flat";
+  }
+  slot(mesh: number): LightmapSlot | null {
+    return this.shared ? this.list[0]! : (this.list[mesh] ?? null);
+  }
+}
+
+/** A scene's bake, read. */
+interface SceneBake {
+  readonly file: LightmapsFile;
+  readonly atlases: readonly (LightmapAtlas | null)[];
+}
+
+/** A renderer's resolved lightmap. */
+interface RendererState {
+  generation: number;
+  /** Its mesh reference when resolved: another mesh means other charts (it's resolved again). */
+  mesh: string;
+  /** Its slots, or null when it has none. */
+  slots: RendererLightmap | null;
+  /** Its world matrix when it first got slots. */
+  matrix: Float32Array | null;
+  /** It moved after getting a lightmap: not lightmapped again until a new bake is read. */
+  fellBack: boolean;
+}
+
+let generation = 0;
+Assets.onChanged((path) => {
+  if (/\.lightmaps\//i.test(normalizeAssetPath(path))) generation++;
+});
+
+/** @internal Make every World read its lightmaps again (the editor, after a bake writes files no asset source reports). */
+export function _reloadLightmaps(): void {
+  generation++;
+}
+
+/**
+ * The key a renderer's node has in its scene's `lightmaps.json`: its node ids from just below its scene node down to
+ * it, joined by `/`; null for a node in no scene, or one without ids (made at runtime).
+ */
+export function lightmapNodeKey(node: GameObject): string | null {
+  const ids: string[] = [];
+  const world = node.world;
+  for (let n: GameObject | null = node; n; n = n.parent) {
+    if (n.isSceneNode) return ids.length ? ids.reverse().join("/") : null;
+    const id = world.ids[n.entity];
+    if (!id) return null;
+    ids.push(id);
+  }
+  return null;
+}
+
+/** The scene file a node belongs to (its nearest scene node's source), or null. */
+function sceneOf(node: GameObject): string | null {
+  for (let n: GameObject | null = node.parent; n; n = n.parent) {
+    if (n.isSceneNode) return n.getBehavior(SceneInstance)?.source || null;
+  }
+  return null;
+}
+
+/** The URL of a file in a lightmaps folder, or null when the project doesn't have it. */
+function urlOf(path: string): string | null {
+  try {
+    return Assets.has(path) ? Assets.url(path) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @internal One World's lightmaps (`worldLightmaps`). */
+export class WorldLightmaps {
+  private readonly scenes = new Map<string, SceneBake | null>();
+  private readonly renderers = new WeakMap<MeshRenderer, RendererState>();
+  private sceneGeneration = generation;
+  /** Renderers given slots this frame and last frame (`beginFrame`): `active` reads both, so a frame's order doesn't matter. */
+  private current = 0;
+  private previous = 0;
+
+  constructor(
+    private readonly world: World,
+    private readonly warnOnce: WarnOnce = onceWarner({ prefix: "[myco] " }),
+  ) {}
+
+  /** The asset generation the World's atlases come from: it changes when a bake is written. */
+  get generation(): number {
+    return generation;
+  }
+
+  /** Start a frame's queries (the mesh feature calls it before asking for every renderer). */
+  beginFrame(): void {
+    this.previous = this.current;
+    this.current = 0;
+  }
+
+  /** Whether any renderer draws with a lightmap (this frame or the last): `baked` lights then light nothing at runtime. */
+  get active(): boolean {
+    return this.current > 0 || this.previous > 0;
+  }
+
+  /**
+   * Where `r`'s model meshes sample their lightmap, or null when it isn't lightmapped:
+   * `contributeGI` off, no bake for its scene or entry for its node, or it moved after getting one (warned once).
+   */
+  slotsOf(r: MeshRenderer): RendererLightmap | null {
+    const s = this.stateOf(r);
+    if (!s?.slots) return null;
+    const e = r.node.entity;
+    const m = this.world.worldMatrix(e);
+    const o = e * 16;
+    if (!s.matrix) s.matrix = m.slice(o, o + 16);
+    else if (moved(s.matrix, m, o)) {
+      s.fellBack = true;
+      s.slots = null;
+      this.warnOnce(`lightmap:moved:${r.node.name}:${e}`, `"${r.node.name}" has Contribute GI on and a baked lightmap, but it moved at runtime: it falls back to the light probes. Turn Contribute GI off for renderers that move.`);
+      return null;
+    }
+    this.current++;
+    return s.slots;
+  }
+
+  /**
+   * The variant `r` draws with if it's lightmapped, or null; unlike `slotsOf` it neither counts it as drawn nor checks
+   * that it stayed put (the live warm content asks, ADR 0616).
+   */
+  variantOf(r: MeshRenderer): LightmapVariant | null {
+    return this.stateOf(r)?.slots?.variant ?? null;
+  }
+
+  /** `r`'s state, resolved again when the bake or its mesh changed; null when `contributeGI` is off or it fell back. */
+  private stateOf(r: MeshRenderer): RendererState | null {
+    if (!r.contributeGI) return null;
+    let s = this.renderers.get(r);
+    if (!s) {
+      s = { generation: -1, mesh: "", slots: null, matrix: null, fellBack: false };
+      this.renderers.set(r, s);
+    }
+    if (s.generation !== generation || s.mesh !== r.mesh) {
+      // A new bake (or another mesh) is read afresh: a renderer that fell back gets the new bake's lightmap.
+      s.generation = generation;
+      s.mesh = r.mesh;
+      s.slots = this.resolve(r);
+      s.matrix = null; // kept again from where it stands now
+      s.fellBack = false;
+    }
+    return s.fellBack ? null : s;
+  }
+
+  /** The renderer's slots from its scene's bake, or null. */
+  private resolve(r: MeshRenderer): RendererLightmap | null {
+    const scene = sceneOf(r.node);
+    if (!scene) return null;
+    const bake = this.bakeOf(scene);
+    if (!bake) return null;
+    const key = lightmapNodeKey(r.node);
+    const entry = key ? bake.file.renderers[key] : undefined;
+    if (!entry) return null;
+    const placements = "meshes" in entry ? entry.meshes : [entry];
+    const list = placements.map((p): LightmapSlot | null => {
+      const atlas = p ? bake.atlases[p.atlas] : null;
+      return p && atlas ? { atlas, scaleOffset: Float32Array.from(p.scaleOffset) } : null;
+    });
+    return list.some(Boolean) ? new Slots(list, !("meshes" in entry)) : null;
+  }
+
+  /** A scene's bake, read once per asset generation; null when it has none (or it can't be read, warned once). */
+  private bakeOf(scene: string): SceneBake | null {
+    if (this.sceneGeneration !== generation) {
+      this.scenes.clear();
+      this.sceneGeneration = generation;
+    }
+    if (this.scenes.has(scene)) return this.scenes.get(scene)!;
+    let bake: SceneBake | null = null;
+    const folder = lightmapsFolderOf(normalizeAssetPath(scene));
+    const path = `${folder}/${LIGHTMAPS_FILE}`;
+    if (Assets.has(path)) {
+      let raw: unknown;
+      try {
+        raw = Assets.json(path);
+      } catch (err) {
+        this.warnOnce(`lightmap:read:${path}`, `couldn't read "${path}" (${err instanceof Error ? err.message : String(err)}); the scene draws without lightmaps.`);
+      }
+      const { file, problems } = raw === undefined ? { file: null, problems: [] } : parseLightmaps(raw, path);
+      for (const p of problems) this.warnOnce(`lightmap:problem:${p}`, p);
+      if (file) {
+        const atlases = file.atlases.map((a, index): LightmapAtlas | null => {
+          if (!a.light) return null;
+          const lightUrl = urlOf(`${folder}/${a.light}`);
+          if (!lightUrl) {
+            this.warnOnce(`lightmap:missing:${folder}/${a.light}`, `"${path}" names "${a.light}", which isn't in the project; its renderers draw without lightmaps. Bake the lighting again.`);
+            return null;
+          }
+          const directionUrl = a.direction ? urlOf(`${folder}/${a.direction}`) : null;
+          if (a.direction && !directionUrl) this.warnOnce(`lightmap:missing:${folder}/${a.direction}`, `"${path}" names "${a.direction}", which isn't in the project; its atlas draws without direction.`);
+          return { scene, index, width: a.width, height: a.height, lightUrl, directionUrl, filtering: file.settings.filtering, generation };
+        });
+        bake = { file, atlases };
+      }
+    }
+    this.scenes.set(scene, bake);
+    return bake;
+  }
+}
+
+/** Whether a kept matrix differs from the World's now (beyond float noise from re-propagating the same transform). */
+function moved(kept: Float32Array, m: Float32Array, o: number): boolean {
+  for (let i = 0; i < 16; i++) {
+    const a = kept[i]!, b = m[o + i]!;
+    if (Math.abs(a - b) > 1e-5 * Math.max(1, Math.abs(a))) return true;
+  }
+  return false;
+}
+
+const perWorld = new WeakMap<World, WorldLightmaps>();
+
+/** @internal The World's lightmaps, made on first use. */
+export function worldLightmaps(world: World): WorldLightmaps {
+  let l = perWorld.get(world);
+  if (!l) perWorld.set(world, (l = new WorldLightmaps(world)));
+  return l;
+}

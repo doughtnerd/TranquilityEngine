@@ -60,6 +60,14 @@ export function ModelImportSettings(props: ImportSettingsViewProps) {
           </select>
         </label>
         <ModelLodRows path={path} lod={draft.lod} occluder={draft.occluder} dirty={dirty} readOnly={readOnly} onLod={(lod) => set({ lod })} onOccluder={(occluder) => set({ occluder })} />
+        <label class="import-row" title="The second UV set baked lighting is stored in (ADR 0690)">
+          <span>Lightmap UVs</span>
+          <select aria-label="Lightmap UVs" value={draft.lightmapUVs} onChange={(e) => set({ lightmapUVs: (e.currentTarget as HTMLSelectElement).value as ImportSettings["lightmapUVs"] })}>
+            <option value="auto" title="The model's own second UV set when it has no overlaps and enough padding, else a generated one">Automatic</option>
+            <option value="keep" title="The model's own second UV set, as it is">The model's own</option>
+            <option value="off" title="None: this model isn't lightmapped">Off</option>
+          </select>
+        </label>
         <ModelMaterialRows path={path} materials={draft.materials} dirty={dirty} readOnly={readOnly} onChange={(materials) => set({ materials })} />
     </>
   );

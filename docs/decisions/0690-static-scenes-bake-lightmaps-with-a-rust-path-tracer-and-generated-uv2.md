@@ -50,6 +50,33 @@ runtime. The bake checks this: a baked renderer whose node moves gets a warning 
 - **Built-in shapes** (`builtin:cube` …) get a UV2 written by hand.
 - **Storage:** `.mycomesh` moves to v6 with the stream. v5 files load without it, and a bake asks to re-import them.
 - **Code:** `models/lightmapUv/`, renderer-neutral.
+- **As built (2026-12-07, L2):**
+  - *Library:* npm `xatlas-wasm` 0.2.0 (MIT, xatlas © Jonathan Young, MIT; published 2026-11-09). About 50 KB of JS
+    and a 173 KB `xatlas.wasm` fetched on first use; it runs unchanged in Node (tests, export) and module workers, and
+    exposes `padding`, `resolution` and `texelsPerUnit`. Not chosen: `xatlas-three` (depends on three.js),
+    `xatlasjs` (2024, comlink), `xatlas-web` (2022). Only `lightmapUv/xatlas.ts` imports it; the dev server serves it
+    unbundled (`optimizeDeps.exclude`), since it finds its wasm beside its own module.
+  - *Measures:* UVs are xatlas's texels over its atlas's larger side, in [0, 1] with square texels. Generation leaves
+    2 texels around each chart at a 512 reference (about 4 between charts). `auto` keeps the model's own `uvs2` when
+    every used coordinate is in [0, 1], no two triangles overlap and charts are at least 2 texels apart at 512
+    (`lightmapUv/check.ts`, a grid-binned pure checker; a chart is triangles joined by a corner with the same UV and
+    position).
+  - *`uvs2` is also glTF `TEXCOORD_1`*, which textures may read. When one does and the model's own set can't hold a
+    lightmap, `auto` leaves it alone with a warning (that mesh can't be lightmapped), rather than break the texture.
+  - *Skinned and morphed meshes are skipped:* they deform, and their renderer has no `contributeGI`. The stream
+    remap still covers skin and morph streams (tested).
+  - *LOD levels:* generation runs before LOD generation, so every level indexes LOD0's vertices and their UV2; the
+    simplifier now weights `uvs2` like `uvs` (LOD cache generator version 4). No level triangle crosses a chart seam,
+    but coarse levels can fold a few triangles over inside a chart (11 pairs of 2,256 triangles at LOD2 of a dense
+    sphere; the simplifier bounds attribute error, not UV flips). Left open.
+  - *Storage:* `.mycomesh` v6 has v5's layout: the version says its `uvs2` went through `lightmapUVs`, and the settings
+    name it (compared only for v6). A v5 file loads as it is under any setting. The editor runs generation in the
+    LOD worker (one worker, two request kinds) and caches in `.myco/lightmap-uv/`, keyed by positions, normals, own
+    `uvs2`, triangles, whether textures read `uvs2`, the setting, the measures and the xatlas build; an entry holds only
+    the gather table and the layout. Games never generate; the export bakes inline.
+  - *Built-in shapes:* cube faces in a 3 × 2 grid of square cells; sphere and capsule latitude-longitude (without the
+    poles' half-segment offset); cylinder caps side by side under the unrolled side at one texel density; plane and
+    quad the whole square. Each chart is inset 2 texels at 512.
 
 **3. The baker is a Rust core, `native/lightbake/`.**
 - **What it does:** builds a BVH (SAH, binned) over the static triangles, puts texels on the surface (positions and
@@ -94,6 +121,12 @@ runtime. The bake checks this: a baked renderer whose node moves gets a warning 
 `refresh: "baked"` is filled by tracing from its probes, so dynamic objects get the same light as the static ones. This
 replaces 0687's cube-capture bake for `baked` volumes. `onLoad` volumes keep the cube capture, since a bake can't run
 in an exported game. Validity comes from the same rays (the share that hit back faces).
+- **As built (L5, 2026-12-07):** the Lighting panel's Bake traces every enabled `baked` volume under the scene after the
+  atlases, with the scene's `samples` and `bounces` (not the volume's own `bounces`, which stays the cube capture's),
+  writes the `.lpv` where the cube bake would (`probeVolume/files.ts`'s `probeVolumeBakePath`, now shared by both) and
+  points `bakedData` at it. The volume Inspector's "Bake light probes" (cube capture) is still there.
+- **Mixed lights in probes:** a `mixed` light lights dynamic objects in real time, so probes get only its bounces, like
+  lightmap texels (below, §8).
 
 **5. Settings.** In scene settings (the Inspector's scene page, beside `preload`), a Lightmapping section:
 
@@ -131,6 +164,43 @@ loads its lightmaps, and the editor shows "Lighting is out of date".
   batch key.
 - SSGI keeps running on top. With lightmaps it adds only what changed on screen since the bake.
 - The draw key gains `lightmapped`. The warm-up (0080) warms the lightmapped variants a scene names.
+- **As built (L3/L4, 2026-12-07), §1 and §5–7:**
+  - *Baked lights (§1, §7).* Not per-mesh `excludedMeshes` or a clustered include mask: once any renderer in the World
+    draws with a lightmap, a `baked` Light lights nothing at runtime (zero intensity, `lighting.ts`). That matches §1
+    (dynamic meshes get baked light only through the probe volumes) and works the same for clustered lights. Before a
+    bake (nothing lightmapped) it lights as a real-time light. `WorldLightmaps.active` counts this frame and the last,
+    so the order of the mesh and lighting features in a frame doesn't matter.
+  - *Moved renderers (§1).* Checked at runtime, not only by the bake: a lightmapped renderer keeps its world matrix
+    from its first lightmapped frame; if it changes, it warns once and draws without its lightmap (probes and
+    environment) until a new bake is read (`render/lightmaps/worldLightmaps.ts`).
+  - *Settings (§5).* Stored as `settings.lightmapping` in the scene file, only the keys that differ from the defaults
+    (`render/lightmaps/settings.ts`). `filtering` is `"bilinear" | "point"`; `maxAtlasSize` snaps to a power of two in
+    [32, 8192]. The bake copies the settings it used into `lightmaps.json`, and the runtime reads `filtering` from
+    there, not from the scene.
+  - *Keys and entries (§6).* A renderer's key is its node ids from just below its scene node down to it, joined by `/`
+    (`lightmapNodeKey`), so nested-scene instances and children key uniquely. An entry is either one placement
+    (`{ atlas, scaleOffset }`, every model mesh of the renderer shares it) or `{ meshes: [placement | null, …] }`, one per
+    model mesh. `scaleOffset` is `[sx, sy, ox, oy]`: atlas UV = UV2 × (sx, sy) + (ox, oy), with v = 0 at the PNG's top
+    row (textures load with `invertY: false`).
+  - *RGBD (§6).* `rgbdEncode.ts` isn't used: the CPU encoder is `render/lightmaps/rgbd.ts`, which matches Babylon's
+    `toRGBD`/`fromRGBD` (approximate gamma 2.2, as the engine doesn't set `useExactSrgbConversions`), and the shader
+    decodes it in the plugin, not through Babylon's texture-level RGBD flag. `dir-N.png` stores the direction as
+    `rgb = d × 0.5 + 0.5` and in alpha the rebalancing weight `w = dot(N, d) × 0.5 + 0.5` (with N the baked surface
+    normal), so the shading rule `E × (dot(n, d) × 0.5 + 0.5) / max(w, 1e-4)` gives back E exactly for the baked normal
+    (`render/lightmaps/directional.ts`).
+  - *The plugin (§7).* `render/babylon/lightmapPlugin.ts`, priority 206, added on demand to a PBR material the first
+    time a lightmapped batch draws it. Per-mesh atlas textures bind in `hardBindForSubMesh` (Babylon skips
+    `bindForSubMesh` for a second mesh of the same material and effect). The `irradiance` point is inside Babylon's
+    `#ifdef REFLECTION`, so a lightmap draws only where the material has an environment (every engine material does).
+    The probe volumes' replacement there is now guarded by `!defined(MYCO_LIGHTMAP)`, so plugin order doesn't matter.
+    Only PBR materials lightmap (`canLightmap`); a mesh without UV2 compiles none of it and draws as before.
+  - *Batches (§7).* The atlas joins the batch key (`DrawKey.lightmap`); the per-instance `vec4` is `mycoLightmapST`, as
+    an instanced buffer (auto instances, and an `off` mesh drawn as one instance of itself) or a thin-instance buffer
+    beside the matrices (thin batches and their per-pass sources).
+  - *Warm-up (§7).* The warm key's field is `lightmapped: "flat" | "directional"`; the warm-up draws placeholder 1 × 1
+    atlases (`WARM_LIGHTMAP_ATLASES`), since the variant depends only on whether there's a direction texture.
+  - *Reloading.* Any asset change under a `.lightmaps/` folder makes every World read its bake again;
+    `_reloadLightmaps()` does the same for the editor after a bake writes files no asset source reports.
 
 **8. Editor and code.**
 - **Plugin `myco.lightmaps`:** the Lighting panel (settings, **Bake**, progress, cancel, Clear, out-of-date state,
@@ -138,6 +208,65 @@ loads its lightmaps, and the editor shows "Lighting is out of date".
 - **Core changes:** the `MeshRenderer` and `Light` fields, UV2 import, the material plugin.
 - **Renderer-neutral rules in `render/lightmaps/`:** the format, packing each renderer's charts into atlases by
   `texelsPerUnit × lightmapScale × surface area`, the input hash, and directional encode/decode. All unit-tested.
+- **As built (L5, 2026-12-07):**
+  - *Plugin.* `src/plugins/lightmaps/`: an empty runtime half (drawing a bake is the renderer core's, so games read
+    `<scene>.lightmaps/` with or without the plugin) and the editor half: the Lighting panel (`lighting`, on demand,
+    beside the Inspector; also opened by opening a `lightmaps.json`) and the asset kind. The orchestration is
+    `editor/bake.ts` (no UI; `bakeLightmaps`, `clearLightmaps`, `lightmapStatus`), the scene reading and input hash
+    `editor/sceneInputs.ts`, the sky `editor/environmentMap.ts`.
+  - *Settings live in the panel*, not the Inspector's scene page: the SDK gained `editor.scene.writeSetting(key,
+    value, label)` (a `SetSceneSetting` command, one undo step through the edit gate) for a plugin's own scene settings.
+  - *Asset kind.* `lightmaps` is `.lightmaps/lightmaps.json`: an asset kind ending with a `/` in it now names a file in a
+    kind of folder, matched whole (`assetKindLookup.ts`), so another `lightmaps.json` stays plain JSON.
+  - *Mixed lights (§1).* The core had no direct/indirect split: light float 19 is now 1 for a `mixed` light, which the
+    tracer leaves out of the direct light at texels and probes and keeps where paths reflect (`cargo test`:
+    `a_bounces_only_light_*`). A lone plane under a mixed light bakes dark.
+  - *Materials.* Constant colours only: the renderer's material asset (colour, emission × intensity, mask cutoff,
+    two-sided), else the model's own surface. Textures aren't averaged, vertex colours aren't passed, and no per-atlas
+    albedo texels (the meta pass) are made. Ambient lights and IES profiles aren't traced.
+  - *Environment.* A 64 × 32 equirect made on the CPU: no map → the studio room (`render/studioRoom.ts`, now shared with
+    the Babylon studio cube); a sky asset → its gradient exactly, or for `atmosphere` mode an approximation (zenith to
+    horizon blue scaled by the sun, ground colour below), without the sun (its driven Light is real-time); other maps
+    (`.hdr`, `.env`, cubemaps) aren't decoded yet and the studio room stands in, with a note. Times `intensity`, turned by
+    `rotation`.
+  - *Meshes.* World space from the editor World's matrices; one chart per model mesh; a mesh without UV2 still occludes
+    and bounces with a note. Entries are one placement for a one-mesh renderer, else `{ meshes }`.
+  - *PNGs* go through the shared codec, moved to `engine/core/png.ts` (was the Terrain plugin's), so RGBD stays
+    unpremultiplied. `dir-N.png`'s weight uses no baked normal (`encodeDirections(d, null)`): exact only where the light
+    comes along the normal.
+  - *Running.* `loadBakeCore()` on the page: native in Tauri, otherwise the wasm stepped tile by tile with yields (not a
+    Worker). Progress shows atlas/volume, tiles, rays/s from finished atlases, elapsed time. Cancel writes nothing.
+  - *§7.* After a bake: `_reloadLightmaps()`, then `capture()` on each non-`baked` reflection probe. That runs at once, so
+    a capture can come before the new atlases have loaded; the order when a game loads a scene isn't changed.
+  - *Out of date.* The panel recomputes `sceneInputs(…).inputHash` on every project change (mesh version = file size).
+- **As built (debug views, 2026-12-07):**
+  - *Where.* Three entries in the scene view's View menu, Draw mode (beside 0674's overdraw view, per scene tab):
+    **Lightmap texel density**, **Lightmap charts** and **Baked lighting**. They live in the core editor's View menu,
+    not in the `myco.lightmaps` plugin, since the menu has no plugin extension point and drawing a bake is the
+    renderer core's (§8 above). `DebugView` gained `lightmapDensity | lightmapCharts | lightmapBaked`;
+    `setDebugView(view, { texelsPerUnit })` takes the open scene's Lightmapping target (the editor passes it on every
+    edit) and the render policy carries `lightmapDebug: { mode, texelsPerUnit } | null`.
+  - *Rules.* Renderer-neutral and unit-tested in `render/lightmaps/debugView.ts`: `lightmapDebugLook` says per mesh
+    what to draw. Texel density colours by texels per world unit ÷ target on a ramp over log₂ (blue ≤ ¼, cyan ½, green
+    1, orange 2, red ≥ 4, rounded to eighths of an octave), with a checker of lightmap texels on UV2. Before a bake the
+    density is what packing gives (`texelsPerUnit × lightmapScale`, checker at packing's `k` texels per UV2 unit);
+    once baked it is measured from the atlas rectangle, `√(uvArea · sx·W · sy·H / surfaceArea)`, so a chart packing
+    shrank shows, and the checker sits on the atlas's texel grid. Charts: a hue per atlas (golden-angle steps), a shade
+    per chart, the same atlas checker. Baked lighting: the lightmap alone. Flat colours for renderers without
+    `contributeGI` (grey), meshes without UV2 (magenta) and, in the charts and baked views, unbaked ones (near black).
+  - *Babylon.* Like 0542's LOD tints, a material swap in the mesh feature, not a material plugin: while
+    `lightmapDebug` is set, each renderer mesh's draw key takes the material `render/babylon/lightmapDebug.ts` makes
+    for its look (a lit standard material in the colour, a quarter emissive, its diffuse times a 2 × 2 checker on UV2
+    with nearest filtering; for baked lighting one white PBR material with `metallicF0Factor` 0 and `disableLighting`,
+    kept in its lightmapped batch so the lightmap plugin fills its irradiance). Off, it costs one host call per sync;
+    turning a view on or off moves every renderer to other batches once. World areas are worked out per mesh only in
+    the density view, and again only when the renderer moves.
+  - *Legend.* `LightmapLegend` in the scene view's corner (the overdraw legend's box): the density ramp against the
+    target, the first atlases' hues, and the flat colours. Its colours are data, as the overdraw legend's.
+  - *Limits.* Unlike the overdraw view it isn't per camera: the camera preview inset (and a reflection probe captured
+    while it's on) draws it too, and post effects (tone mapping, grading) still apply to its colours. The checker is
+    unfiltered, so it aliases far away. Charts with a per-renderer checker each get their own material, so the view
+    draws less batched than the scene does. Density on a mesh is one value (its whole chart), not per triangle.
 
 ## Alternatives considered
 

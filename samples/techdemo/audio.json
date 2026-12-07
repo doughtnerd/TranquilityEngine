@@ -1,0 +1,115 @@
+{
+  "format": "myco.audio@1",
+  "settings": {
+    "occlusion": {
+      "layers": [
+        "Walls"
+      ],
+      "budgetMs": 0.25,
+      "defaultMaterial": "concrete",
+      "smoothingMs": 100,
+      "materials": []
+    }
+  },
+  "parameters": [],
+  "buses": [
+    {
+      "name": "Master",
+      "parent": null,
+      "volumeDb": 0,
+      "mute": false,
+      "voiceLimit": null,
+      "bed": {
+        "own": true,
+        "priority": 255
+      },
+      "meter": true,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Music",
+      "parent": "Master",
+      "volumeDb": -4,
+      "mute": false,
+      "voiceLimit": null,
+      "bed": null,
+      "meter": false,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Ambience",
+      "parent": "Master",
+      "volumeDb": -3,
+      "mute": false,
+      "voiceLimit": null,
+      "bed": null,
+      "meter": false,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "SFX",
+      "parent": "Master",
+      "volumeDb": 0,
+      "mute": false,
+      "voiceLimit": null,
+      "bed": null,
+      "meter": false,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Voice",
+      "parent": "Master",
+      "volumeDb": 0,
+      "mute": false,
+      "voiceLimit": null,
+      "bed": null,
+      "meter": false,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "UI",
+      "parent": "Master",
+      "volumeDb": -2,
+      "mute": false,
+      "voiceLimit": null,
+      "bed": null,
+      "meter": false,
+      "effects": [],
+      "sends": []
+    }
+  ],
+  "localisation": {
+    "roots": [
+      "audio/vo"
+    ]
+  },
+  "ducking": [
+    {
+      "target": "Music",
+      "trigger": "Voice",
+      "mode": "presence",
+      "detector": "rms",
+      "thresholdDb": -36,
+      "amountDb": -8,
+      "attackMs": 60,
+      "releaseMs": 700,
+      "enabled": true
+    },
+    {
+      "target": "Ambience",
+      "trigger": "Voice",
+      "mode": "presence",
+      "detector": "rms",
+      "thresholdDb": -36,
+      "amountDb": -5,
+      "attackMs": 60,
+      "releaseMs": 700,
+      "enabled": true
+    }
+  ]
+}

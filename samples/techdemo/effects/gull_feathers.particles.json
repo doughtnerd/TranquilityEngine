@@ -1,0 +1,228 @@
+{
+  "format": "myco.particles@2",
+  "settings": {
+    "effectType": "builtin:effecttype/burst"
+  },
+  "properties": [],
+  "systems": [
+    {
+      "id": "s1",
+      "name": "Feathers",
+      "position": [
+        0,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 60
+      },
+      "spawn": {
+        "settings": {
+          "duration": 5,
+          "looping": true,
+          "startDelay": 0,
+          "prewarm": false
+        },
+        "blocks": [
+          {
+            "id": "b1",
+            "type": "spawn.burst",
+            "inputs": {
+              "time": 0,
+              "count": 7,
+              "probability": 0.55
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "b2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  6,
+                  9
+                ]
+              }
+            }
+          },
+          {
+            "id": "b3",
+            "type": "init.positionSphere",
+            "inputs": {
+              "radius": 0.25,
+              "arc": 360,
+              "thickness": 1,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          },
+          {
+            "id": "b4",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  0.4,
+                  1.1
+                ]
+              }
+            }
+          },
+          {
+            "id": "b5",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.07,
+                  0.12
+                ]
+              }
+            }
+          },
+          {
+            "id": "b6",
+            "type": "init.rotation",
+            "inputs": {
+              "rotation": {
+                "random": [
+                  0,
+                  360
+                ]
+              }
+            }
+          },
+          {
+            "id": "b7",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#ffffffff",
+                  "#d8d6d0ff"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "b8",
+            "type": "update.gravity",
+            "inputs": {
+              "strength": 0.035
+            }
+          },
+          {
+            "id": "b9",
+            "type": "update.limitSpeed",
+            "inputs": {
+              "speed": 0.9,
+              "dampen": 0.3
+            }
+          },
+          {
+            "id": "b10",
+            "type": "update.noise",
+            "inputs": {
+              "frequency": 0.6,
+              "power": 0.5,
+              "positionAmount": 0.6,
+              "rotationAmount": 0.8
+            }
+          },
+          {
+            "id": "b11",
+            "type": "update.rotationOverLife",
+            "inputs": {
+              "speed": {
+                "random": [
+                  -120,
+                  120
+                ]
+              }
+            }
+          },
+          {
+            "id": "b12",
+            "type": "update.collisionColliders",
+            "inputs": {
+              "bounce": 0,
+              "friction": 1,
+              "kill": false,
+              "radius": 0.01
+            }
+          },
+          {
+            "id": "b13",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.05,
+                      1
+                    ],
+                    [
+                      0.85,
+                      1
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "quad",
+        "settings": {
+          "material": "",
+          "texture": "asset:textures/generated/feather.png",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0,
+          "lengthScale": 1,
+          "trailLength": 20
+        },
+        "blocks": []
+      }
+    }
+  ]
+}

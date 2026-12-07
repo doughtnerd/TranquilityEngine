@@ -358,3 +358,45 @@ fn padding_is_filled_and_bakes_are_deterministic() {
         assert!(v > 0.25, "texel {i} (mask {mask}) is filled: {v}");
     }
 }
+
+#[test]
+fn a_bounces_only_light_lights_what_the_texel_sees_but_not_the_texel() {
+    // A ground plane and a white wall beside it (not lightmapped), both under a directional light.
+    let build = |bounce_only: bool| {
+        let mut s = Builder::new();
+        let m = s.add_material(material([0.8; 3], [0.0; 3], true));
+        s.ground(1.0, m);
+        s.quad(
+            [1.0, 0.0, -1.0],
+            [0.0, 2.0, 0.0],
+            [0.0, 0.0, 2.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0],
+            [1.0, 1.0],
+            m,
+            lb_core::NOT_LIGHTMAPPED,
+        );
+        let mut f = [0.0; LIGHT_FLOATS];
+        let d = 1.0 / 3f32.sqrt();
+        f[1..4].copy_from_slice(&[1.0; 3]);
+        f[7..10].copy_from_slice(&[d, -d, d]);
+        f[19] = bounce_only as u32 as f32;
+        s.light(f);
+        s.scene()
+    };
+    let (mixed, baked) = (build(true), build(false));
+    // No bounces: a bounces-only light leaves the texels dark.
+    let r = bake(&mixed, 0, 8, 16, 0, false);
+    assert!(r.irradiance.iter().all(|&v| v == 0.0));
+    // One bounce: the wall's reflected light reaches the ground; baked − mixed is the direct light.
+    let m1 = bake(&mixed, 0, 8, 512, 1, false);
+    let b1 = bake(&baked, 0, 8, 512, 1, false);
+    let d = 1.0 / 3f32.sqrt();
+    let (tm, tb) = (texel(&m1, 5, 4)[0], texel(&b1, 5, 4)[0]);
+    assert!(tm > 0.01, "bounced light reaches the ground: {tm}");
+    assert!(
+        close(tb - tm, d, 0.15),
+        "baked − mixed = direct: {} vs {d}",
+        tb - tm
+    );
+}

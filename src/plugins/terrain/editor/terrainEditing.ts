@@ -10,7 +10,7 @@ import { normalizeAssetPath } from "../../../engine/scene/Assets";
 import { paintLayer, sculpt, unionRect, type DirtyRect, type SculptTool } from "../runtime/brushes";
 import { formatTerrain, type TerrainSettings } from "../runtime/format";
 import { heightsFromImage, heightsFromRaw, localHeightAt, type Heightmap } from "../runtime/heightmap";
-import { decodePng, encodePng } from "../runtime/png";
+import { decodePng, encodePng } from "../../../engine/core/png";
 import type { TerrainData } from "../runtime/terrainData";
 import { adoptTerrainFiles } from "../runtime/terrainLoading";
 

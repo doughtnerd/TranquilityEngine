@@ -1,0 +1,14 @@
+{
+  "format": "myco.strings@1",
+  "language": "en",
+  "strings": [
+    {
+      "key": "lighthouse.station.name",
+      "text": "The Lighthouse"
+    },
+    {
+      "key": "lighthouse.station.features",
+      "text": "Volumetric spot beams sweeping with a turning Fresnel lens (transmission and iridescence, driven by a looping tween), PCSS shadows, a fog volume rolling up the cliff, wind-blown spindrift, camera shake noise in the wind."
+    }
+  ]
+}

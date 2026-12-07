@@ -1,0 +1,699 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "cabinet",
+      "name": "Arcade Cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.ArcadeCabinet",
+          "data": {
+            "controls": {
+              "$node": "controls"
+            },
+            "playRadius": 1.8,
+            "wakeRadius": 22
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-l",
+      "name": "Side (left)",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.36,
+              0.9,
+              0.35
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.04,
+              1.8,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_side.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-r",
+      "name": "Side (right)",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.36,
+              0.9,
+              0.35
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.04,
+              1.8,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_side.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "back",
+      "name": "Back",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.9,
+              0.73
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.68,
+              1.8,
+              0.04
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_body.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "base",
+      "name": "Base",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.42,
+              0.33
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.68,
+              0.84,
+              0.66
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_body.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "coin-door",
+      "name": "Coin Door",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.45,
+              -0.005
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.26,
+              0.3,
+              0.02
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_bezel.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "coin-slot",
+      "name": "Coin Slot",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.52,
+              -0.02
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              0.08,
+              0.02
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_coin.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "panel",
+      "name": "Control Panel",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.95,
+              0.06
+            ],
+            "rotation": [
+              -0.104528,
+              0,
+              0,
+              0.994522
+            ],
+            "scale": [
+              0.7,
+              0.06,
+              0.34
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_panel.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "stick",
+      "name": "Joystick",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.16,
+              1,
+              0.03
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.025,
+              0.06,
+              0.025
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/arcade_bezel.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "stick-ball",
+      "name": "Joystick Ball",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.16,
+              1.07,
+              0.03
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/arcade_stick.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "button-a",
+      "name": "Jump Button",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.08,
+              0.99,
+              0.02
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              0.015,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/arcade_button_a.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "button-b",
+      "name": "Start Button",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.19,
+              0.99,
+              0.05
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              0.015,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/arcade_button_b.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "screen-housing",
+      "name": "Screen Housing",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.32,
+              0.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.68,
+              0.62,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_body.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bezel",
+      "name": "Bezel",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.32,
+              0.04
+            ],
+            "rotation": [
+              -0.069756,
+              0,
+              0,
+              0.997564
+            ],
+            "scale": [
+              0.66,
+              0.46,
+              0.02
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_bezel.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "screen",
+      "name": "CRT Screen",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.32,
+              0.025
+            ],
+            "rotation": [
+              -0.069756,
+              0,
+              0,
+              0.997564
+            ],
+            "scale": [
+              0.56,
+              0.315,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/arcade_crt.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "screen-glow",
+      "name": "Screen Glow",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.3,
+              -0.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": "#7fd8ff",
+            "intensity": 0.35,
+            "range": 3,
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "marquee-box",
+      "name": "Marquee Box",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.74,
+              0.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.7,
+              0.2,
+              0.42
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_body.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "marquee",
+      "name": "Marquee",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.74,
+              0.035
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.64,
+              0.16,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/arcade_marquee.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "trim-top",
+      "name": "Trim",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.85,
+              0.33
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.72,
+              0.02,
+              0.82
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/arcade_trim.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "controls",
+      "name": "Arcade Controls",
+      "parent": "cabinet",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.InputContext",
+          "data": {
+            "context": "input/arcade.input.json",
+            "priority": 20,
+            "player": 0
+          }
+        }
+      ],
+      "active": false
+    }
+  ]
+}

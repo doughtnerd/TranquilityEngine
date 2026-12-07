@@ -1,0 +1,96 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "crate",
+      "name": "Floating Crate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 25,
+            "angularDrag": 0.3
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1.148,
+              0.48999999999999994,
+              0.574
+            ],
+            "center": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "physics",
+            "size": [
+              0.9184,
+              0.4592
+            ],
+            "strength": 3,
+            "drag": 1,
+            "angularDrag": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "crate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.245,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wooden_crate_01.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

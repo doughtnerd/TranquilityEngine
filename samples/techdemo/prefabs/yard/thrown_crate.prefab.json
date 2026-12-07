@@ -1,0 +1,107 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "crate",
+      "name": "Thrown Crate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 14,
+            "collisionDetection": "continuous",
+            "angularDrag": 0.1
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1.148,
+              0.48999999999999994,
+              0.574
+            ],
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "material": {
+              "friction": 0.6,
+              "bounciness": 0.1
+            }
+          }
+        },
+        {
+          "type": "engine.ShakeImpulseSource",
+          "data": {
+            "preset": "bump",
+            "force": 0.5,
+            "trigger": "collision",
+            "minImpactSpeed": 3,
+            "radius": 12,
+            "dissipationDistance": 40
+          }
+        },
+        {
+          "type": "engine.WaterDisturber",
+          "data": {
+            "strength": 1,
+            "foam": 0.6,
+            "splash": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "crate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.245,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wooden_crate_01.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

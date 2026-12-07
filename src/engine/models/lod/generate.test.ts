@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_LOD_SETTINGS, type LodSettings, type OccluderStandIn } from "../../scene/lod/types";
 import { generateLods, type GeneratedLods, type LodSource } from "./generate";
 import { cachedLods, memoryLodCache, type LodHost } from "./cache";
-import { lodGeneratorOver, serveLodGeneration, type LodPort } from "./workerGenerator";
+import { importGeneratorsOver, serveImportGeneration, type LodPort } from "./workerGenerator";
 import type { VertexStreams } from "./streams";
 
 // --- Fixtures -------------------------------------------------------------------------------------------------------
@@ -460,8 +460,8 @@ describe("the LOD worker protocol", () => {
   it("generates over a message port what generateLods gives inline", async () => {
     const channel = new MessageChannel();
     const ends = [channel.port1, channel.port2] as const;
-    serveLodGeneration(ends[1] as unknown as LodPort);
-    const generate = lodGeneratorOver(ends[0] as unknown as LodPort);
+    serveImportGeneration(ends[1] as unknown as LodPort);
+    const generate = importGeneratorsOver(ends[0] as unknown as LodPort).lods;
     ends[0].start();
     ends[1].start();
     try {
@@ -484,7 +484,7 @@ describe("the LOD worker protocol", () => {
   it("rejects the requests waiting on a worker that fails, instead of leaving the model load hanging", async () => {
     // A worker whose module didn't load answers nothing and fires `error` (a port: `messageerror`).
     const port = Object.assign(new EventTarget(), { posted: 0, postMessage() { port.posted++; } });
-    const generate = lodGeneratorOver(port as unknown as LodPort);
+    const generate = importGeneratorsOver(port as unknown as LodPort).lods;
     const source = (): LodSource => ({ streams: streamsOf(rock(2)), indices: new Uint32Array(rock(2).indices), groups: [] });
     const waiting = [generate(source(), DEFAULT_LOD_SETTINGS, "auto"), generate(source(), DEFAULT_LOD_SETTINGS, "none")];
     expect(port.posted).toBe(2);

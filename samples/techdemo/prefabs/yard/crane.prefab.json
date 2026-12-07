@@ -1,0 +1,513 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "crane",
+      "name": "Cargo Crane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "post",
+      "name": "Post",
+      "parent": "crane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "bodyType": "static"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              6.4,
+              0.5
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-mesh",
+      "name": "Post",
+      "parent": "post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.5,
+              6.4,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crane_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jib",
+      "name": "Jib",
+      "parent": "crane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.1,
+              6.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 60,
+            "angularDrag": 2
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              7,
+              0.35,
+              0.35
+            ]
+          }
+        },
+        {
+          "type": "engine.HingeJoint",
+          "data": {
+            "connectedBody": {
+              "$node": "post"
+            },
+            "anchor": [
+              -3.1,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "useLimits": true,
+            "limits": {
+              "min": -75,
+              "max": 75
+            },
+            "useMotor": true,
+            "motor": {
+              "targetVelocity": 12,
+              "force": 4000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "jib-mesh",
+      "name": "Jib",
+      "parent": "jib",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              7,
+              0.35,
+              0.35
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crane_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jib-brace",
+      "name": "Brace",
+      "parent": "jib",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.9,
+              -0.9,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0.382683,
+              0.92388
+            ],
+            "scale": [
+              2.6,
+              0.18,
+              0.18
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crane_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hook",
+      "name": "Hook",
+      "parent": "crane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.4,
+              3.6,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 8,
+            "drag": 0.1
+          }
+        },
+        {
+          "type": "engine.SphereCollider",
+          "data": {
+            "radius": 0.18
+          }
+        },
+        {
+          "type": "engine.RopeJoint",
+          "data": {
+            "connectedBody": {
+              "$node": "jib"
+            },
+            "anchor": [
+              0,
+              0,
+              0
+            ],
+            "autoConfigureConnectedAnchor": false,
+            "connectedAnchor": [
+              3.3,
+              0,
+              0
+            ],
+            "autoConfigureDistance": false,
+            "maxDistance": 2.8
+          }
+        },
+        {
+          "type": "engine.LineRenderer",
+          "data": {
+            "positions": [
+              [
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                2.6,
+                0
+              ]
+            ],
+            "useWorldSpace": true,
+            "width": 0.05,
+            "texture": "asset:textures/generated/rope.png",
+            "textureMode": "tile",
+            "textureScale": [
+              6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.RopeLine",
+          "data": {
+            "from": {
+              "$node": "jib"
+            },
+            "fromOffset": [
+              3.3,
+              0,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "hook-mesh",
+      "name": "Hook",
+      "parent": "hook",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.36,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "load",
+      "name": "Load (crate)",
+      "parent": "crane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.4,
+              2.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 40,
+            "angularDrag": 0.3
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1.148,
+              0.48999999999999994,
+              0.574
+            ]
+          }
+        },
+        {
+          "type": "engine.RopeJoint",
+          "data": {
+            "connectedBody": {
+              "$node": "hook"
+            },
+            "anchor": [
+              0,
+              0.24499999999999997,
+              0
+            ],
+            "autoConfigureConnectedAnchor": false,
+            "connectedAnchor": [
+              0,
+              0,
+              0
+            ],
+            "autoConfigureDistance": false,
+            "maxDistance": 1
+          }
+        },
+        {
+          "type": "engine.LineRenderer",
+          "data": {
+            "positions": [
+              [
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0
+              ]
+            ],
+            "useWorldSpace": true,
+            "width": 0.04,
+            "texture": "asset:textures/generated/rope.png",
+            "textureMode": "tile",
+            "textureScale": [
+              3,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.RopeLine",
+          "data": {
+            "from": {
+              "$node": "hook"
+            },
+            "toOffset": [
+              0,
+              0.24499999999999997,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.ShakeImpulseSource",
+          "data": {
+            "preset": "bump",
+            "force": 0.3,
+            "trigger": "collision",
+            "minImpactSpeed": 3,
+            "radius": 12,
+            "dissipationDistance": 40
+          }
+        }
+      ]
+    },
+    {
+      "id": "load-mesh",
+      "name": "Load",
+      "parent": "load",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.245,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wooden_crate_01.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

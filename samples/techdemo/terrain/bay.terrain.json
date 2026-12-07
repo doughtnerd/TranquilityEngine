@@ -1,0 +1,43 @@
+{
+  "format": "myco.terrain@1",
+  "size": [
+    1024,
+    1024
+  ],
+  "height": 160,
+  "heightmap": "asset:terrain/bay.heightmap.png",
+  "splat": [
+    "asset:terrain/bay.splat.png"
+  ],
+  "layers": [
+    {
+      "albedo": "asset:textures/terrain/Ground054_color.jpg",
+      "normal": "asset:textures/terrain/Ground054_normal.jpg",
+      "mask": "asset:textures/terrain/Ground054_height.jpg",
+      "tiling": 5,
+      "tint": "#ffffff"
+    },
+    {
+      "albedo": "asset:textures/terrain/Grass004_color.jpg",
+      "normal": "asset:textures/terrain/Grass004_normal.jpg",
+      "mask": "asset:textures/terrain/Grass004_height.jpg",
+      "tiling": 3.5,
+      "tint": "#ffffff"
+    },
+    {
+      "albedo": "asset:textures/terrain/Rock064_color.jpg",
+      "normal": "asset:textures/terrain/Rock064_normal.jpg",
+      "mask": "asset:textures/terrain/Rock064_height.jpg",
+      "tiling": 10,
+      "tint": "#ffffff"
+    },
+    {
+      "albedo": "asset:textures/terrain/Ground037_color.jpg",
+      "normal": "asset:textures/terrain/Ground037_normal.jpg",
+      "mask": "asset:textures/terrain/Ground037_height.jpg",
+      "tiling": 4.5,
+      "tint": "#ffffff"
+    }
+  ],
+  "triplanarAngle": 38
+}

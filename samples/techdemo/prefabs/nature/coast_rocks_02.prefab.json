@@ -1,0 +1,31 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "coast_rocks_02",
+      "name": "Coast Rocks 02",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coast_rocks_02.glb",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "auto"
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.4
+          }
+        }
+      ]
+    }
+  ]
+}

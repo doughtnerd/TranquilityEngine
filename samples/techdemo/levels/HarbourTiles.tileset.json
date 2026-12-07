@@ -1,0 +1,299 @@
+{
+  "format": "myco.tileset@1",
+  "tileSize": [
+    16,
+    16
+  ],
+  "terrains": [],
+  "tiles": [
+    {
+      "id": 1,
+      "uuid": "a7c0de00-0000-4000-9000-000000000001",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_0",
+      "collision": "none"
+    },
+    {
+      "id": 2,
+      "uuid": "a7c0de00-0000-4000-9000-000000000002",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_1",
+      "collision": "none"
+    },
+    {
+      "id": 3,
+      "uuid": "a7c0de00-0000-4000-9000-000000000003",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_2",
+      "collision": "none"
+    },
+    {
+      "id": 4,
+      "uuid": "a7c0de00-0000-4000-9000-000000000004",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_3",
+      "collision": "none"
+    },
+    {
+      "id": 5,
+      "uuid": "a7c0de00-0000-4000-9000-000000000005",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_4",
+      "collision": "none"
+    },
+    {
+      "id": 6,
+      "uuid": "a7c0de00-0000-4000-9000-000000000006",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_5",
+      "collision": "none"
+    },
+    {
+      "id": 7,
+      "uuid": "a7c0de00-0000-4000-9000-000000000007",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_6",
+      "collision": "none"
+    },
+    {
+      "id": 8,
+      "uuid": "a7c0de00-0000-4000-9000-000000000008",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_7",
+      "collision": "none"
+    },
+    {
+      "id": 9,
+      "uuid": "a7c0de00-0000-4000-9000-000000000009",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_8",
+      "collision": "none"
+    },
+    {
+      "id": 10,
+      "uuid": "a7c0de00-0000-4000-9000-00000000000a",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_9",
+      "collision": "none"
+    },
+    {
+      "id": 11,
+      "uuid": "a7c0de00-0000-4000-9000-00000000000b",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_10",
+      "collision": "none"
+    },
+    {
+      "id": 12,
+      "uuid": "a7c0de00-0000-4000-9000-00000000000c",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_11",
+      "collision": "none"
+    },
+    {
+      "id": 13,
+      "uuid": "a7c0de00-0000-4000-9000-00000000000d",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_12",
+      "collision": "none"
+    },
+    {
+      "id": 14,
+      "uuid": "a7c0de00-0000-4000-9000-00000000000e",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_13",
+      "collision": "none"
+    },
+    {
+      "id": 15,
+      "uuid": "a7c0de00-0000-4000-9000-00000000000f",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_14",
+      "collision": "none"
+    },
+    {
+      "id": 16,
+      "uuid": "a7c0de00-0000-4000-9000-000000000010",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#quay_15",
+      "collision": "none"
+    },
+    {
+      "id": 17,
+      "uuid": "a7c0de00-0000-4000-9000-000000000011",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#plank_l",
+      "collision": "none"
+    },
+    {
+      "id": 18,
+      "uuid": "a7c0de00-0000-4000-9000-000000000012",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#plank_m",
+      "collision": "none"
+    },
+    {
+      "id": 19,
+      "uuid": "a7c0de00-0000-4000-9000-000000000013",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#plank_r",
+      "collision": "none"
+    },
+    {
+      "id": 20,
+      "uuid": "a7c0de00-0000-4000-9000-000000000014",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#plank_single",
+      "collision": "none"
+    },
+    {
+      "id": 21,
+      "uuid": "a7c0de00-0000-4000-9000-000000000015",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#barrel",
+      "collision": "none"
+    },
+    {
+      "id": 22,
+      "uuid": "a7c0de00-0000-4000-9000-000000000016",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#bollard",
+      "collision": "none"
+    },
+    {
+      "id": 23,
+      "uuid": "a7c0de00-0000-4000-9000-000000000017",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#rope",
+      "collision": "none"
+    },
+    {
+      "id": 24,
+      "uuid": "a7c0de00-0000-4000-9000-000000000018",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#net",
+      "collision": "none"
+    },
+    {
+      "id": 25,
+      "uuid": "a7c0de00-0000-4000-9000-000000000019",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_0",
+      "collision": "none"
+    },
+    {
+      "id": 26,
+      "uuid": "a7c0de00-0000-4000-9000-00000000001a",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_1",
+      "collision": "none"
+    },
+    {
+      "id": 27,
+      "uuid": "a7c0de00-0000-4000-9000-00000000001b",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_2",
+      "collision": "none"
+    },
+    {
+      "id": 28,
+      "uuid": "a7c0de00-0000-4000-9000-00000000001c",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_top_3",
+      "collision": "none"
+    },
+    {
+      "id": 29,
+      "uuid": "a7c0de00-0000-4000-9000-00000000001d",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_a0",
+      "collision": "none"
+    },
+    {
+      "id": 30,
+      "uuid": "a7c0de00-0000-4000-9000-00000000001e",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_a1",
+      "collision": "none"
+    },
+    {
+      "id": 31,
+      "uuid": "a7c0de00-0000-4000-9000-00000000001f",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_b0",
+      "collision": "none"
+    },
+    {
+      "id": 32,
+      "uuid": "a7c0de00-0000-4000-9000-000000000020",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#water_body_b1",
+      "collision": "none"
+    },
+    {
+      "id": 33,
+      "uuid": "a7c0de00-0000-4000-9000-000000000021",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#cloud_l",
+      "collision": "none"
+    },
+    {
+      "id": 34,
+      "uuid": "a7c0de00-0000-4000-9000-000000000022",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#cloud_m",
+      "collision": "none"
+    },
+    {
+      "id": 35,
+      "uuid": "a7c0de00-0000-4000-9000-000000000023",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#cloud_r",
+      "collision": "none"
+    },
+    {
+      "id": 36,
+      "uuid": "a7c0de00-0000-4000-9000-000000000024",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#cloud_m2",
+      "collision": "none"
+    },
+    {
+      "id": 37,
+      "uuid": "a7c0de00-0000-4000-9000-000000000025",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#roof_a",
+      "collision": "none"
+    },
+    {
+      "id": 38,
+      "uuid": "a7c0de00-0000-4000-9000-000000000026",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#roof_b",
+      "collision": "none"
+    },
+    {
+      "id": 39,
+      "uuid": "a7c0de00-0000-4000-9000-000000000027",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#roof_c",
+      "collision": "none"
+    },
+    {
+      "id": 40,
+      "uuid": "a7c0de00-0000-4000-9000-000000000028",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#lighthouse",
+      "collision": "none"
+    },
+    {
+      "id": 41,
+      "uuid": "a7c0de00-0000-4000-9000-000000000029",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#lamp_top",
+      "collision": "none"
+    },
+    {
+      "id": 42,
+      "uuid": "a7c0de00-0000-4000-9000-00000000002a",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#lamp_pole",
+      "collision": "none"
+    },
+    {
+      "id": 43,
+      "uuid": "a7c0de00-0000-4000-9000-00000000002b",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#sign",
+      "collision": "none"
+    },
+    {
+      "id": 44,
+      "uuid": "a7c0de00-0000-4000-9000-00000000002c",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#grass",
+      "collision": "none"
+    },
+    {
+      "id": 45,
+      "uuid": "a7c0de00-0000-4000-9000-00000000002d",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#flag",
+      "collision": "none"
+    },
+    {
+      "id": 46,
+      "uuid": "a7c0de00-0000-4000-9000-00000000002e",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#HarbourTiles_45",
+      "collision": "none"
+    },
+    {
+      "id": 47,
+      "uuid": "a7c0de00-0000-4000-9000-00000000002f",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#HarbourTiles_46",
+      "collision": "none"
+    },
+    {
+      "id": 48,
+      "uuid": "a7c0de00-0000-4000-9000-000000000030",
+      "sprite": "asset:textures/arcade/harbour_tiles.png#HarbourTiles_47",
+      "collision": "none"
+    }
+  ],
+  "previewGrid": "square"
+}

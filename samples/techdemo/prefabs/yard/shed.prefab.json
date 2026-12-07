@@ -1,0 +1,355 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "shed",
+      "name": "Yard Shed",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "walls",
+      "name": "Walls",
+      "parent": "shed",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.5,
+              -1.6
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              5,
+              3,
+              0.2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "walls-mesh",
+      "name": "Back Wall",
+      "parent": "walls",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5,
+              3,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gate_planks.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-l",
+      "name": "Side Wall",
+      "parent": "shed",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.4,
+              1.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.2,
+              3,
+              3.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gate_planks.material.json"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-r",
+      "name": "Side Wall",
+      "parent": "shed",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.4,
+              1.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.2,
+              3,
+              3.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gate_planks.material.json"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof",
+      "name": "Roof",
+      "parent": "shed",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.15,
+              0
+            ],
+            "rotation": [
+              -0.052336,
+              0,
+              0,
+              0.99863
+            ],
+            "scale": [
+              5.4,
+              0.15,
+              3.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/house_a_roof.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail",
+      "name": "Door Rail",
+      "parent": "shed",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.75,
+              1.75
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5.2,
+              0.1,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/iron.material.json"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "door",
+      "name": "Sliding Door",
+      "parent": "shed",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.1,
+              1.35,
+              1.65
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 40,
+            "drag": 1.5
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              2.3,
+              2.6,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.SliderJoint",
+          "data": {
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "useLimits": true,
+            "limits": {
+              "min": 0,
+              "max": 2.2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "door-mesh",
+      "name": "Sliding Door",
+      "parent": "door",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              2.3,
+              2.6,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gate_planks.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

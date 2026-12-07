@@ -221,6 +221,7 @@ impl AtlasBake {
                 p,
                 n,
                 ng,
+                true,
                 &mut ctx,
                 if s.directional {
                     Some(&mut d_acc)

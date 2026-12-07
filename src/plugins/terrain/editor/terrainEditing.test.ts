@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultTerrainSettings, parseTerrain } from "../runtime/format";
 import { flatHeightmap, HEIGHT_MAX, localHeightAt } from "../runtime/heightmap";
-import { decodePng, encodePng } from "../runtime/png";
+import { decodePng, encodePng } from "../../../engine/core/png";
 import { blankSplat } from "../runtime/splat";
 import { TerrainData } from "../runtime/terrainData";
 import { importEdit, importHeightmap, saveTerrain, TerrainHistory, TerrainStroke, terrainFilePath, DEFAULT_TERRAIN_BRUSH, type TerrainEdit } from "./terrainEditing";

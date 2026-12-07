@@ -1,0 +1,98 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "crate",
+      "name": "Crate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 18,
+            "angularDrag": 0.2
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1.148,
+              0.48999999999999994,
+              0.574
+            ],
+            "center": [
+              0,
+              0.24499999999999997,
+              0
+            ],
+            "material": {
+              "friction": 0.7,
+              "bounciness": 0.05
+            }
+          }
+        },
+        {
+          "type": "engine.ShakeImpulseSource",
+          "data": {
+            "preset": "bump",
+            "force": 0.25,
+            "trigger": "collision",
+            "minImpactSpeed": 4,
+            "radius": 12,
+            "dissipationDistance": 40
+          }
+        }
+      ]
+    },
+    {
+      "id": "visual",
+      "name": "Visual",
+      "parent": "crate",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wooden_crate_01.glb"
+          }
+        }
+      ]
+    }
+  ]
+}

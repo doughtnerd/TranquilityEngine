@@ -1,0 +1,5819 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "tavern",
+      "name": "The Anchor Tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.AudioReverbZone",
+          "data": {
+            "shape": "box",
+            "center": [
+              0,
+              1.8,
+              0
+            ],
+            "size": [
+              13.2,
+              3.6,
+              11.2
+            ],
+            "preset": "room",
+            "wet": 0.6,
+            "blendDistance": 0.6,
+            "priority": 10
+          }
+        },
+        {
+          "type": "engine.AudioZone",
+          "data": {
+            "sound": "asset:audio/tavern/murmur.wav",
+            "heard": "inside",
+            "feather": 1.5,
+            "volume": -9,
+            "width": 13.2,
+            "depth": 11.2,
+            "bottom": 0,
+            "top": 3.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "probes",
+      "name": "Light Probes",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.8,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.LightProbeVolume",
+          "data": {
+            "size": [
+              13.2,
+              3.6,
+              11.2
+            ],
+            "spacing": 1,
+            "bounces": 2,
+            "refresh": "onLoad",
+            "normalBias": 0.3,
+            "blendDistance": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "reflections",
+      "name": "Reflection Probe",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.4,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ReflectionProbe",
+          "data": {
+            "size": [
+              13.2,
+              3.6,
+              11.2
+            ],
+            "intensity": 1,
+            "refresh": "onLoad",
+            "boxProjection": true,
+            "blendDistance": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "shell",
+      "name": "Shell",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "plinth",
+      "name": "Stone Plinth",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -1.55,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              14.2,
+              3,
+              12.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "Polished Floor",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.05,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              13.2,
+              0.1,
+              11.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_floor.material.json",
+            "contributeGI": true,
+            "lightmapScale": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling",
+      "name": "Ceiling",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.725,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              13.2,
+              0.25,
+              11.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "beam-0",
+      "name": "Beam 1",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5,
+              3.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.26,
+              0.3,
+              11.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "beam-1",
+      "name": "Beam 2",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.5,
+              3.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.26,
+              0.3,
+              11.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "beam-2",
+      "name": "Beam 3",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.26,
+              0.3,
+              11.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "beam-3",
+      "name": "Beam 4",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.5,
+              3.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.26,
+              0.3,
+              11.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "beam-4",
+      "name": "Beam 5",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5,
+              3.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.26,
+              0.3,
+              11.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-east",
+      "name": "East Wall",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.8,
+              1.925,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.4,
+              3.85,
+              12
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-south",
+      "name": "South Wall",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.925,
+              -5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              13.2,
+              3.85,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-north-w",
+      "name": "North Wall (west)",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.1,
+              1.925,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              9,
+              3.85,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-north-e",
+      "name": "North Wall (east)",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.1,
+              1.925,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3,
+              3.85,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-north-lintel",
+      "name": "Door Lintel",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              3.025,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.2,
+              1.65,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "door",
+      "name": "Door",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.44,
+              0,
+              6.04
+            ],
+            "rotation": [
+              0,
+              -0.766044,
+              0,
+              0.642788
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "door-leaf",
+      "name": "Door Leaf",
+      "parent": "door",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.6,
+              1.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.2,
+              2.18,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-west-low",
+      "name": "West Wall (below sills)",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              0.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.4,
+              0.9,
+              12
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-west-high",
+      "name": "West Wall (above windows)",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              3.125,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.4,
+              1.45,
+              12
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-west-pier-0",
+      "name": "West Wall Pier 1",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              1.65,
+              -5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.4,
+              1.5,
+              2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-west-pier-1",
+      "name": "West Wall Pier 2",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              1.65,
+              -1.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.4,
+              1.5,
+              2.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-west-pier-2",
+      "name": "West Wall Pier 3",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              1.65,
+              1.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.4,
+              1.5,
+              2.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-west-pier-3",
+      "name": "West Wall Pier 4",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              1.65,
+              5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.4,
+              1.5,
+              2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_plaster.material.json",
+            "contributeGI": true
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "concrete"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0",
+      "name": "Window 1",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              1.65,
+              -3.4
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0-glass",
+      "name": "Glass",
+      "parent": "window-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.03,
+              1.5,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_glass.material.json"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "glass"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0-mullion",
+      "name": "Mullion",
+      "parent": "window-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.03,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1.5,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0-transom",
+      "name": "Transom",
+      "parent": "window-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.03,
+              0.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              0.06,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0-sill",
+      "name": "Sill",
+      "parent": "window-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.25,
+              -0.78,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.3,
+              0.06,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1",
+      "name": "Window 2",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              1.65,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1-glass",
+      "name": "Glass",
+      "parent": "window-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.03,
+              1.5,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_glass.material.json"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "glass"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1-mullion",
+      "name": "Mullion",
+      "parent": "window-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.03,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1.5,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1-transom",
+      "name": "Transom",
+      "parent": "window-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.03,
+              0.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              0.06,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1-sill",
+      "name": "Sill",
+      "parent": "window-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.25,
+              -0.78,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.3,
+              0.06,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2",
+      "name": "Window 3",
+      "parent": "shell",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.8,
+              1.65,
+              3.4
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2-glass",
+      "name": "Glass",
+      "parent": "window-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.03,
+              1.5,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_glass.material.json"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "layer": "Walls"
+          }
+        },
+        {
+          "type": "engine.AudioOccluder",
+          "data": {
+            "material": "glass"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2-mullion",
+      "name": "Mullion",
+      "parent": "window-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.03,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1.5,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2-transom",
+      "name": "Transom",
+      "parent": "window-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.03,
+              0.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              0.06,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_beam.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2-sill",
+      "name": "Sill",
+      "parent": "window-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.25,
+              -0.78,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.3,
+              0.06,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof",
+      "name": "Roof",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof-west",
+      "name": "Roof (west)",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.7,
+              7.075,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0.34202,
+              0.939693
+            ],
+            "scale": [
+              9.66,
+              0.24,
+              11.7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_roof.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof-east",
+      "name": "Roof (east)",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.7,
+              7.075,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.34202,
+              0.939693
+            ],
+            "scale": [
+              9.66,
+              0.24,
+              11.7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_roof.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-south-0",
+      "name": "Gable (south) step 1",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              4.417,
+              -5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              12.567,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-south-1",
+      "name": "Gable (south) step 2",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              5.552,
+              -5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              10.233,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-south-2",
+      "name": "Gable (south) step 3",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6.687,
+              -5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              7.9,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-south-3",
+      "name": "Gable (south) step 4",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              7.822,
+              -5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5.567,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-south-4",
+      "name": "Gable (south) step 5",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              8.957,
+              -5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.233,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-south-5",
+      "name": "Gable (south) step 6",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              10.092,
+              -5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-north-0",
+      "name": "Gable (north) step 1",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              4.417,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              12.567,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-north-1",
+      "name": "Gable (north) step 2",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              5.552,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              10.233,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-north-2",
+      "name": "Gable (north) step 3",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6.687,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              7.9,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-north-3",
+      "name": "Gable (north) step 4",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              7.822,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5.567,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-north-4",
+      "name": "Gable (north) step 5",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              8.957,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.233,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "gable-north-5",
+      "name": "Gable (north) step 6",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              10.092,
+              5.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1.135,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "chimney",
+      "name": "Chimney Stack",
+      "parent": "roof",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.9,
+              6.03,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              12.059,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth",
+      "name": "Hearth",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.25,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth-cheek-s",
+      "name": "Cheek (south)",
+      "parent": "hearth",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.6,
+              -1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.7,
+              1.2,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth-cheek-n",
+      "name": "Cheek (north)",
+      "parent": "hearth",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.6,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.7,
+              1.2,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth-breast",
+      "name": "Chimney Breast",
+      "parent": "hearth",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.4,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.7,
+              2.4,
+              2.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth-stone",
+      "name": "Hearthstone",
+      "parent": "hearth",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.35,
+              0.04,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.4,
+              0.08,
+              2.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth-coals",
+      "name": "Coals",
+      "parent": "hearth",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.05,
+              0.12,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.5,
+              0.1,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/coals.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth-fire",
+      "name": "Fire",
+      "parent": "hearth",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.05,
+              0.15,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/brazier_fire.particles.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth-light",
+      "name": "Firelight",
+      "parent": "hearth",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.5,
+              0.7,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 1100,
+            "color": [
+              1,
+              0.55,
+              0.25,
+              1
+            ],
+            "range": 10,
+            "castShadows": true,
+            "shadowQuality": "pcf",
+            "volumetricIntensity": 0.8,
+            "bakeMode": "mixed"
+          }
+        },
+        {
+          "type": "techdemo.Flicker",
+          "data": {
+            "amount": 0.25,
+            "speed": 7
+          }
+        }
+      ]
+    },
+    {
+      "id": "hearth-crackle",
+      "name": "Crackle",
+      "parent": "hearth",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.2,
+              0.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.AudioSource",
+          "data": {
+            "clip": "asset:audio/market/brazier_crackle.wav",
+            "loop": true,
+            "volume": 0.6,
+            "playOnAwake": true,
+            "spatial": true,
+            "minDistance": 1,
+            "maxDistance": 14,
+            "rolloff": "inverse",
+            "output": "SFX",
+            "dopplerLevel": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar",
+      "name": "Bar",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              0,
+              -4.1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-counter",
+      "name": "Counter",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.52,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5.2,
+              1.04,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-top",
+      "name": "Bar Top",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.07,
+              0.04
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5.4,
+              0.06,
+              0.75
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_bar_top.material.json",
+            "contributeGI": true,
+            "lightmapScale": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-foot",
+      "name": "Foot Rail",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.18,
+              0.42
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5,
+              0.05,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lantern_iron.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shelf-0",
+      "name": "Shelf 1",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.3,
+              -1.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.6,
+              0.05,
+              0.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shelf-1",
+      "name": "Shelf 2",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.85,
+              -1.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.6,
+              0.05,
+              0.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "shelf-2",
+      "name": "Shelf 3",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.4,
+              -1.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.6,
+              0.05,
+              0.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-0",
+      "name": "Bottle 1",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.1,
+              1.458,
+              -1.324
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.267,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-1",
+      "name": "Bottle 2",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.758,
+              1.48,
+              -1.33
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.31,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-2",
+      "name": "Bottle 3",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.456,
+              1.479,
+              -1.349
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.308,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-3",
+      "name": "Bottle 4",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.12,
+              1.487,
+              -1.332
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.323,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-4",
+      "name": "Bottle 5",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.791,
+              1.47,
+              -1.302
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.29,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-5",
+      "name": "Bottle 6",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.4,
+              1.482,
+              -1.262
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.314,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-6",
+      "name": "Bottle 7",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.028,
+              1.448,
+              -1.322
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.245,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-7",
+      "name": "Bottle 8",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.334,
+              1.486,
+              -1.283
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.321,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-8",
+      "name": "Bottle 9",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.73,
+              1.472,
+              -1.343
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.295,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-9",
+      "name": "Bottle 10",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.091,
+              1.473,
+              -1.303
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.297,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-10",
+      "name": "Bottle 11",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.472,
+              1.476,
+              -1.291
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.303,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-11",
+      "name": "Bottle 12",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.833,
+              1.474,
+              -1.34
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.299,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-12",
+      "name": "Bottle 13",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.1,
+              2.006,
+              -1.272
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.263,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-13",
+      "name": "Bottle 14",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.776,
+              2.034,
+              -1.286
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.318,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-14",
+      "name": "Bottle 15",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.463,
+              2.032,
+              -1.255
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.314,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-15",
+      "name": "Bottle 16",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.164,
+              2.044,
+              -1.263
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.338,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-16",
+      "name": "Bottle 17",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.834,
+              2.018,
+              -1.254
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.286,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-17",
+      "name": "Bottle 18",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.499,
+              2.034,
+              -1.272
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.318,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-18",
+      "name": "Bottle 19",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.154,
+              2.017,
+              -1.297
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.285,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-19",
+      "name": "Bottle 20",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.187,
+              2.034,
+              -1.336
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.317,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-20",
+      "name": "Bottle 21",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.548,
+              2.023,
+              -1.292
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.295,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-21",
+      "name": "Bottle 22",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.93,
+              1.997,
+              -1.34
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.244,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-22",
+      "name": "Bottle 23",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.249,
+              2.039,
+              -1.285
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.329,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-23",
+      "name": "Bottle 24",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.564,
+              2.044,
+              -1.261
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.339,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-24",
+      "name": "Bottle 25",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.958,
+              2.021,
+              -1.317
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.292,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-25",
+      "name": "Bottle 26",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.1,
+              2.568,
+              -1.291
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.287,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-26",
+      "name": "Bottle 27",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.811,
+              2.572,
+              -1.264
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.293,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-27",
+      "name": "Bottle 28",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.43,
+              2.556,
+              -1.255
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.262,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-28",
+      "name": "Bottle 29",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.04,
+              2.564,
+              -1.284
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.279,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-29",
+      "name": "Bottle 30",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.682,
+              2.578,
+              -1.329
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.307,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-30",
+      "name": "Bottle 31",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.334,
+              2.573,
+              -1.348
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.295,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-31",
+      "name": "Bottle 32",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.049,
+              2.592,
+              -1.339
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.335,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-32",
+      "name": "Bottle 33",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.426,
+              2.571,
+              -1.266
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.293,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-33",
+      "name": "Bottle 34",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.715,
+              2.561,
+              -1.265
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.271,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-34",
+      "name": "Bottle 35",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.046,
+              2.55,
+              -1.314
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.25,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-35",
+      "name": "Bottle 36",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.436,
+              2.587,
+              -1.333
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.323,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottle-36",
+      "name": "Bottle 37",
+      "parent": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.726,
+              2.593,
+              -1.345
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              0.336,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bottle_amber.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrel-0",
+      "name": "Barrel 1",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.6,
+              0.45,
+              -4.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.9,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_barrel.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrel-0-hoop",
+      "name": "Hoop",
+      "parent": "barrel-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.03,
+              0.04,
+              1.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lantern_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrel-1",
+      "name": "Barrel 2",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5,
+              0.45,
+              -4.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.9,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_barrel.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrel-1-hoop",
+      "name": "Hoop",
+      "parent": "barrel-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.03,
+              0.04,
+              1.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lantern_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrel-2",
+      "name": "Barrel 3",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.3,
+              0.45,
+              -4.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.9,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_barrel.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrel-2-hoop",
+      "name": "Hoop",
+      "parent": "barrel-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.03,
+              0.04,
+              1.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lantern_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrel-3",
+      "name": "Barrel 4",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.8,
+              0.45,
+              -4.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.9,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_barrel.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrel-3-hoop",
+      "name": "Hoop",
+      "parent": "barrel-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.03,
+              0.04,
+              1.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lantern_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-0",
+      "name": "Table 1",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.6,
+              0,
+              -1.6
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-0-top",
+      "name": "Top",
+      "parent": "table-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.76,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.1,
+              0.05,
+              1.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bar_top.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-0-leg",
+      "name": "Leg",
+      "parent": "table-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.37,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.12,
+              0.74,
+              0.12
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-0-foot",
+      "name": "Foot",
+      "parent": "table-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.02,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.04,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-0-stool-0",
+      "name": "Stool 1",
+      "parent": "table-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.85,
+              0.23,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-0-stool-1",
+      "name": "Stool 2",
+      "parent": "table-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.425,
+              0.23,
+              0.736
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-0-stool-2",
+      "name": "Stool 3",
+      "parent": "table-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.425,
+              0.23,
+              -0.736
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-1",
+      "name": "Table 2",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.6,
+              0,
+              2.4
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-1-top",
+      "name": "Top",
+      "parent": "table-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.76,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.1,
+              0.05,
+              1.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bar_top.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-1-leg",
+      "name": "Leg",
+      "parent": "table-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.37,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.12,
+              0.74,
+              0.12
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-1-foot",
+      "name": "Foot",
+      "parent": "table-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.02,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.04,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-1-stool-0",
+      "name": "Stool 1",
+      "parent": "table-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.459,
+              0.23,
+              0.715
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-1-stool-1",
+      "name": "Stool 2",
+      "parent": "table-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.849,
+              0.23,
+              0.04
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-1-stool-2",
+      "name": "Stool 3",
+      "parent": "table-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.39,
+              0.23,
+              -0.755
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-2",
+      "name": "Table 3",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.4,
+              0,
+              0.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-2-top",
+      "name": "Top",
+      "parent": "table-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.76,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.1,
+              0.05,
+              1.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bar_top.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-2-leg",
+      "name": "Leg",
+      "parent": "table-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.37,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.12,
+              0.74,
+              0.12
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-2-foot",
+      "name": "Foot",
+      "parent": "table-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.02,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.04,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-2-stool-0",
+      "name": "Stool 1",
+      "parent": "table-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.354,
+              0.23,
+              0.773
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-2-stool-1",
+      "name": "Stool 2",
+      "parent": "table-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.492,
+              0.23,
+              -0.693
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-2-stool-2",
+      "name": "Stool 3",
+      "parent": "table-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.846,
+              0.23,
+              -0.08
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-3",
+      "name": "Table 4",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.6,
+              0,
+              2.6
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-3-top",
+      "name": "Top",
+      "parent": "table-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.76,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.1,
+              0.05,
+              1.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_bar_top.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-3-leg",
+      "name": "Leg",
+      "parent": "table-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.37,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.12,
+              0.74,
+              0.12
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-3-foot",
+      "name": "Foot",
+      "parent": "table-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.02,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              0.04,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-3-stool-0",
+      "name": "Stool 1",
+      "parent": "table-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.841,
+              0.23,
+              0.12
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-3-stool-1",
+      "name": "Stool 2",
+      "parent": "table-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.317,
+              0.23,
+              -0.789
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "table-3-stool-2",
+      "name": "Stool 3",
+      "parent": "table-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.525,
+              0.23,
+              0.669
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              0.46,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-stool-0",
+      "name": "Bar Stool 1",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.6,
+              0.36,
+              -3.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.34,
+              0.72,
+              0.34
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-stool-1",
+      "name": "Bar Stool 2",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.4,
+              0.36,
+              -3.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.34,
+              0.72,
+              0.34
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-stool-2",
+      "name": "Bar Stool 3",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              0.36,
+              -3.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.34,
+              0.72,
+              0.34
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-stool-3",
+      "name": "Bar Stool 4",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.4,
+              0.36,
+              -3.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.34,
+              0.72,
+              0.34
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-stool-4",
+      "name": "Bar Stool 5",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.4,
+              0.36,
+              -3.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.34,
+              0.72,
+              0.34
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/tavern_wood.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-light-0",
+      "name": "Window Light 1",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.58,
+              1.65,
+              -3.4
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "area",
+            "unit": "nits",
+            "intensity": 1600,
+            "color": [
+              1,
+              0.78,
+              0.55,
+              1
+            ],
+            "width": 1.2,
+            "height": 1.5,
+            "volumetricIntensity": 1.5,
+            "bakeMode": "mixed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shaft-0",
+      "name": "Light Shaft 1",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4,
+              1.4,
+              -3.4
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.052336,
+              0.99863
+            ],
+            "scale": [
+              2.6,
+              0.75,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.35,
+            "color": [
+              1,
+              0.86,
+              0.68,
+              1
+            ],
+            "falloff": 1.5,
+            "radius": 1,
+            "noise": 0.6,
+            "noiseScale": 0.8,
+            "wind": [
+              0.05,
+              0.02,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-light-1",
+      "name": "Window Light 2",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.58,
+              1.65,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "area",
+            "unit": "nits",
+            "intensity": 1600,
+            "color": [
+              1,
+              0.78,
+              0.55,
+              1
+            ],
+            "width": 1.2,
+            "height": 1.5,
+            "volumetricIntensity": 1.5,
+            "bakeMode": "mixed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shaft-1",
+      "name": "Light Shaft 2",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4,
+              1.4,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.052336,
+              0.99863
+            ],
+            "scale": [
+              2.6,
+              0.75,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.35,
+            "color": [
+              1,
+              0.86,
+              0.68,
+              1
+            ],
+            "falloff": 1.5,
+            "radius": 1,
+            "noise": 0.6,
+            "noiseScale": 0.8,
+            "wind": [
+              0.05,
+              0.02,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-light-2",
+      "name": "Window Light 3",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.58,
+              1.65,
+              3.4
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "area",
+            "unit": "nits",
+            "intensity": 1600,
+            "color": [
+              1,
+              0.78,
+              0.55,
+              1
+            ],
+            "width": 1.2,
+            "height": 1.5,
+            "volumetricIntensity": 1.5,
+            "bakeMode": "mixed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shaft-2",
+      "name": "Light Shaft 3",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4,
+              1.4,
+              3.4
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.052336,
+              0.99863
+            ],
+            "scale": [
+              2.6,
+              0.75,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.35,
+            "color": [
+              1,
+              0.86,
+              0.68,
+              1
+            ],
+            "falloff": 1.5,
+            "radius": 1,
+            "noise": 0.6,
+            "noiseScale": 0.8,
+            "wind": [
+              0.05,
+              0.02,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "haze",
+      "name": "Room Haze",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.8,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              6.6,
+              1.8,
+              5.6
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.05,
+            "color": [
+              1,
+              0.9,
+              0.78,
+              1
+            ],
+            "falloff": 0.5,
+            "radius": 1,
+            "noise": 0.4,
+            "noiseScale": 2,
+            "wind": [
+              0.02,
+              0.01,
+              0.01
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-spot",
+      "name": "Bar Spot (IES)",
+      "parent": "tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              3.25,
+              -4.1
+            ],
+            "rotation": [
+              0.707107,
+              0,
+              0,
+              0.707107
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "unit": "lumen",
+            "intensity": 900,
+            "color": [
+              1,
+              0.82,
+              0.6,
+              1
+            ],
+            "range": 8,
+            "spotAngle": 80,
+            "spotSoftness": 0.3,
+            "iesProfile": "asset:lights/tavern_bar.ies",
+            "castShadows": true,
+            "shadowQuality": "pcss",
+            "sourceRadius": 0.05,
+            "bakeMode": "mixed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar-spot-fixture",
+      "name": "Fixture",
+      "parent": "bar-spot",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              -0.08
+            ],
+            "rotation": [
+              0.707107,
+              0,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.22,
+              0.22,
+              0.16
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lantern_iron.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

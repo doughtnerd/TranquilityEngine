@@ -1,0 +1,102 @@
+{
+  "format": "myco.dialogue@1",
+  "events": [
+    {
+      "name": "market.vendor",
+      "arguments": [
+        {
+          "name": "topic",
+          "labels": [
+            "fish",
+            "fruit",
+            "late"
+          ],
+          "default": "fish"
+        }
+      ],
+      "paths": [
+        {
+          "path": [
+            "fish"
+          ],
+          "lines": [
+            {
+              "key": "bark.fish.1",
+              "weight": 50
+            },
+            {
+              "key": "bark.fish.2",
+              "weight": 50
+            }
+          ]
+        },
+        {
+          "path": [
+            "fruit"
+          ],
+          "lines": [
+            {
+              "key": "bark.fruit.1",
+              "weight": 50
+            },
+            {
+              "key": "bark.fruit.2",
+              "weight": 50
+            }
+          ]
+        },
+        {
+          "path": [
+            "late"
+          ],
+          "lines": [
+            {
+              "key": "bark.fish.late",
+              "weight": 50
+            },
+            {
+              "key": "bark.fruit.late",
+              "weight": 50
+            }
+          ]
+        }
+      ],
+      "whenBusy": "drop",
+      "cooldown": 6,
+      "avoidRepeat": 1,
+      "skipMissing": false
+    },
+    {
+      "name": "market.passerby",
+      "arguments": [],
+      "paths": [
+        {
+          "path": [],
+          "lines": [
+            {
+              "key": "bark.passer.1",
+              "weight": 25
+            },
+            {
+              "key": "bark.passer.2",
+              "weight": 25
+            },
+            {
+              "key": "bark.passer.3",
+              "weight": 25
+            },
+            {
+              "key": "bark.passer.4",
+              "weight": 25
+            }
+          ]
+        }
+      ],
+      "whenBusy": "drop",
+      "cooldown": 9,
+      "chance": 0.7,
+      "avoidRepeat": 2,
+      "skipMissing": false
+    }
+  ]
+}

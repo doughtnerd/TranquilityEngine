@@ -9,9 +9,14 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { parseHex } from "../../core/colorSpace";
 import { Color as EngineColor } from "../../core/math";
 import type { GraphValue } from "../../scene/shaderGraph";
+import { MATERIAL_PARALLAX_MODES, type MaterialParallax } from "../../scene/material";
 import type { MaterialPropertyValue } from "../components";
-import { setLinearColor3 } from "./linearColor";
+import { hairPlugin, type HairParams, type MycoHairPlugin } from "./hairMaterial";
+import { linearColor3, setLinearColor3 } from "./linearColor";
+import { skinPlugin, type MycoSkinPlugin, type SkinParams } from "./skinMaterial";
+import { eyePlugin, type EyeParams, type MycoEyePlugin } from "./eyeMaterial";
 import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
+import { parallaxPlugin, setParallax } from "./parallax";
 import type { TextureTransform } from "./textureTransform";
 
 /** An override's colour value (a hex string or an [r, g, b, a] array), or null. */
@@ -73,6 +78,14 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   m.metallicF0Factor = base.metallicF0Factor;
   m.metallicReflectanceColor.copyFrom(base.metallicReflectanceColor);
 
+  const hair = hairPlugin(m);
+  if (hair) applyHairOverrides(hair, hairPlugin(base) ?? hair, values);
+  const skin = skinPlugin(m);
+  if (skin) applySkinOverrides(skin, skinPlugin(base) ?? skin, values);
+  const eye = eyePlugin(m);
+  if (eye) applyEyeOverrides(eye, eyePlugin(base) ?? eye, values);
+  applyParallaxOverrides(m, base, values);
+
   const color = overrideColor(values.color);
   if (color) {
     setLinearColor3(m.albedoColor, color);
@@ -83,7 +96,7 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   if (emission) setLinearColor3(m.emissiveColor, emission);
   for (const [key, set] of NUMBER_OVERRIDES) {
     const v = values[key];
-    if (typeof v === "number") set(m, v);
+    if (typeof v === "number" && !(hair && key === "transmission")) set(m, v); // hair's transmission is its glow (TT), not glass
   }
   const rotation = values.anisotropyRotation;
   if (typeof rotation === "number") m.anisotropy.angle = (rotation * Math.PI) / 180;
@@ -91,6 +104,75 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   if (sheenColor) setLinearColor3(m.sheen.color, sheenColor);
   const specular = overrideColor(values.specularColor);
   if (specular) setLinearColor3(m.metallicReflectanceColor, specular);
+}
+
+/** The hair shader's numeric overrides (ADR 0691 §3), as `MeshRenderer.setMaterialProperty` names them. */
+const HAIR_NUMBERS = ["primaryShift", "secondaryShift", "primaryRoughness", "secondaryRoughness", "transmission"] as const;
+
+/** A hair copy's values: the base's, then `values`' hair overrides (`rimTint` an sRGB colour, made linear). */
+function applyHairOverrides(hair: MycoHairPlugin, base: MycoHairPlugin, values: Record<string, GraphValue>): void {
+  const next: HairParams = { ...base.values, rimTint: [...base.values.rimTint] };
+  for (const key of HAIR_NUMBERS) {
+    const v = values[key];
+    if (typeof v === "number") next[key] = v;
+  }
+  const rim = overrideColor(values.rimTint);
+  if (rim) {
+    const linear = linearColor3(rim);
+    next.rimTint = [linear.r, linear.g, linear.b];
+  }
+  hair.values = next;
+}
+
+/** The skin shader's own numeric overrides (ADR 0691 §2); `specularIntensity` is Babylon's F0 factor, set above. */
+const SKIN_NUMBERS = ["scatteringRadius", "translucency", "secondaryRoughness", "lobeMix"] as const;
+
+/** A skin copy's values: the base's, then `values`' skin overrides (`scatteringColor` an sRGB colour, made linear). */
+function applySkinOverrides(skin: MycoSkinPlugin, base: MycoSkinPlugin, values: Record<string, GraphValue>): void {
+  const next: SkinParams = { ...base.values, scatteringColor: [...base.values.scatteringColor] };
+  for (const key of SKIN_NUMBERS) {
+    const v = values[key];
+    if (typeof v === "number") next[key] = v;
+  }
+  const scatter = overrideColor(values.scatteringColor);
+  if (scatter) {
+    const linear = linearColor3(scatter);
+    next.scatteringColor = [linear.r, linear.g, linear.b];
+  }
+  skin.values = next;
+}
+
+/**
+ * Parallax (ADR 0691 §1): `heightScale` (UV units) always, `parallax` ("off", "offset", "occlusion") on a material whose
+ * asset draws parallax (its normal map then holds the height): either back to the base's value without one.
+ */
+function applyParallaxOverrides(m: PBRMaterial, base: PBRMaterial, values: Record<string, GraphValue>): void {
+  const scale = typeof values.heightScale === "number" ? values.heightScale : base.parallaxScaleBias;
+  const drawn = parallaxPlugin(base)?.mode ?? "off";
+  if (drawn === "off") {
+    m.parallaxScaleBias = scale;
+    return;
+  }
+  const asked = values.parallax;
+  setParallax(m, (MATERIAL_PARALLAX_MODES as readonly unknown[]).includes(asked) ? (asked as MaterialParallax) : drawn, scale);
+}
+
+/** The eye shader's own numeric overrides (ADR 0691 §4); its sclera takes skin's. */
+const EYE_NUMBERS = ["irisRadius", "irisDepth", "pupilScale", "corneaIOR", "corneaRoughness", "limbalRingWidth"] as const;
+
+/** An eye copy's values: the base's, then `values`' eye overrides (`limbalRingColor` an sRGB colour, made linear). */
+function applyEyeOverrides(eye: MycoEyePlugin, base: MycoEyePlugin, values: Record<string, GraphValue>): void {
+  const next: EyeParams = { ...base.values, limbalRingColor: [...base.values.limbalRingColor] };
+  for (const key of EYE_NUMBERS) {
+    const v = values[key];
+    if (typeof v === "number") next[key] = v;
+  }
+  const ring = overrideColor(values.limbalRingColor);
+  if (ring) {
+    const linear = linearColor3(ring);
+    next.limbalRingColor = [linear.r, linear.g, linear.b];
+  }
+  eye.values = next;
 }
 
 /** A slot override's numbers (a vector, colour or list of numbers), or null for a number or string. */

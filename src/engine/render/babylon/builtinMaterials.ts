@@ -8,8 +8,12 @@
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { normalizeAssetPath } from "../../scene/assetPath";
-import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, type BUILTIN_SHADERS, type MaterialSettings } from "../../scene/material";
+import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, parallaxMode, type BUILTIN_SHADERS, type MaterialMapKey, type MaterialSettings } from "../../scene/material";
+import { eyeParams, setEye } from "./eyeMaterial";
+import { setHair } from "./hairMaterial";
+import { setSkin, skinParams } from "./skinMaterial";
 import { linearColor3 } from "./linearColor";
+import { setParallax } from "./parallax";
 import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
 
 /** A built-in shader's name. */
@@ -24,6 +28,8 @@ interface BuiltinShaderDraw {
    * (`isUnlitShader`) sample only the base texture, so theirs is empty.
    */
   readonly maps: readonly MapShader[];
+  /** Other shaders' slots it samples too, by key (skin's thickness map is the physical one). */
+  readonly extraMaps?: readonly MaterialMapKey[];
   /** Its own settings on `m`, after the shared ones. */
   readonly apply?: (m: PBRMaterial, settings: MaterialSettings) => void;
 }
@@ -45,11 +51,49 @@ function applyPhysical(m: PBRMaterial, settings: MaterialSettings): void {
   });
 }
 
+/**
+ * The hair shader (ADR 0691 §3): the hair plugin (`hairMaterial.ts`) with the material's lobes; always alpha tested
+ * (hashed with TAA) at `alphaCutoff`, whatever `alphaMode` says.
+ */
+function applyHair(m: PBRMaterial, settings: MaterialSettings): void {
+  const rim = linearColor3(settings.rimTint);
+  setHair(m, {
+    primaryShift: settings.primaryShift,
+    secondaryShift: settings.secondaryShift,
+    primaryRoughness: settings.primaryRoughness,
+    secondaryRoughness: settings.secondaryRoughness,
+    transmission: settings.transmission,
+    alphaCutoff: settings.alphaCutoff,
+    rimTint: [rim.r, rim.g, rim.b],
+  });
+}
+
+/**
+ * The skin shader (ADR 0691 §2): the skin plugin (`skinMaterial.ts`) with the material's scattering profile, second
+ * lobe and translucency; `specularIntensity` is Babylon's F0 factor (skin's default 0.7: F0 0.028).
+ */
+function applySkin(m: PBRMaterial, settings: MaterialSettings): void {
+  setSkin(m, skinParams(settings));
+  m.metallicF0Factor = settings.specularIntensity;
+}
+
+/**
+ * The eye shader (ADR 0691 §4): the skin plugin with the sclera's profile (so the eye joins the subsurface pass), the
+ * eye plugin (`eyeMaterial.ts`) with the iris and cornea, and the cornea as Babylon's clear coat.
+ */
+function applyEye(m: PBRMaterial, settings: MaterialSettings): void {
+  applySkin(m, settings);
+  setEye(m, eyeParams(settings));
+}
+
 /** Each built-in shader's draw: one entry per name in `BUILTIN_SHADERS`. */
 const BUILTIN_SHADER_DRAWS: Readonly<Record<BuiltinShader, BuiltinShaderDraw>> = {
   lit: { maps: ["lit"] },
   unlit: { maps: [] },
   physical: { maps: ["lit", "physical"], apply: applyPhysical },
+  hair: { maps: ["hair"], apply: applyHair },
+  skin: { maps: ["lit", "skin"], extraMaps: ["thicknessMap"], apply: applySkin },
+  eye: { maps: ["lit", "eye"], apply: applyEye },
   "sprite-lit": { maps: [] },
   "sprite-unlit": { maps: [] },
 };
@@ -80,6 +124,10 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
     m.roughness = settings.roughness;
     m.emissiveColor = linearColor3(settings.emission).scale(settings.emissionIntensity);
   }
+  if (settings.shader !== "hair") setHair(m, null); // a material that was hair (a script's Material) stops being it
+  if (settings.shader !== "skin" && settings.shader !== "eye") setSkin(m, null); // likewise skin (an eye's sclera is skin)
+  if (settings.shader !== "eye") setEye(m, null); // and the eye
+  setParallax(m, parallaxMode(settings), settings.heightScale); // ADR 0691 §1: lit and physical with a height map
   shaderDraw(settings.shader).apply?.(m, settings);
 }
 
@@ -103,14 +151,36 @@ export function builtinTextureSlots(m: PBRMaterial, settings: MaterialSettings):
   };
   add(settings.texture, true, (tex) => (m.albedoTexture = tex));
   if (isUnlitShader(settings.shader)) return out;
-  add(settings.normalMap, false, (tex) => {
-    tex.level = settings.normalScale;
-    m.bumpTexture = tex;
-  });
-  const maps = shaderDraw(settings.shader).maps;
+  // With parallax, the normal map arrives composed with the height map instead (`builtinParallaxMap`).
+  if (parallaxMode(settings) === "off") {
+    add(settings.normalMap, false, (tex) => {
+      tex.level = settings.normalScale;
+      m.bumpTexture = tex;
+    });
+  }
+  const { maps, extraMaps } = shaderDraw(settings.shader);
   for (const slot of MATERIAL_MAPS) {
-    if (!maps.includes(slot.shader)) continue;
+    if (!maps.includes(slot.shader) && !extraMaps?.includes(slot.key)) continue;
+    if (slot.key === "heightMap") continue; // the height map goes in the normal map's alpha
     add(settings[slot.key], slot.srgb, (tex) => setMaterialMap(m, slot.key, tex, settings));
   }
   return out;
+}
+
+/**
+ * A built-in material asset's parallax map (ADR 0691 §1), when it draws parallax: the normal map's and the height map's
+ * image paths (no `asset:`; `normal` "" for none, a flat one), and how the composed map (`ParallaxMaps`) goes in: as
+ * the bump texture, at the normal map's strength. Null without parallax.
+ */
+export function builtinParallaxMap(m: PBRMaterial, settings: MaterialSettings): { normal: string; height: string; apply(tex: Texture): void } | null {
+  const height = parallaxMode(settings) === "off" ? "" : normalizeAssetPath(settings.heightMap);
+  if (!height) return null;
+  return {
+    normal: normalizeAssetPath(settings.normalMap),
+    height,
+    apply: (tex) => {
+      tex.level = settings.normalMap ? settings.normalScale : 1;
+      m.bumpTexture = tex;
+    },
+  };
 }

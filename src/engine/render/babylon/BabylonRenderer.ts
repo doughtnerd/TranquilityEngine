@@ -59,6 +59,7 @@ import { GAME_POLICY, type PreviewInset, type RenderPolicy } from "../renderPoli
 import type { PostEffects, ToneMappingName } from "../postEffects";
 import type { CameraView } from "./cameraView";
 import { BabylonFrame } from "./frameGraph";
+import { subsurfaceFrame } from "./skinMaterial";
 import { BabylonLighting } from "./lighting";
 import { BabylonLights2D } from "./lights2D";
 import { LIGHTS_2D_QUALITY } from "../../core/graphics";
@@ -571,6 +572,9 @@ export class BabylonRenderer {
       const draw = (): boolean => {
         this.frame.volumetricSun = this.lighting.volumetricSun; // ADR 0675
         this.frame.contactShadows = this.lighting.contactShadows; // ADR 0688
+        // ADR 0691 §2: the subsurface pass while skin drew last frame (or the warm-up draws a scene with skin).
+        this.frame.subsurface = subsurfaceFrame(this.scene, Graphics.tier.subsurface, readiness?.warming ?? false);
+        if (this.frame.subsurface) readiness?.subsurfaceRuns();
         this.frame.render(views, this.lighting.shadows(), this.casters, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };

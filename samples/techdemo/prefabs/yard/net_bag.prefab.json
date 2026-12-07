@@ -1,0 +1,276 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "net",
+      "name": "Net Bag Stand",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole",
+      "name": "Pole",
+      "parent": "net",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.6,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "bodyType": "static"
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.2,
+              3.2,
+              0.2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-mesh",
+      "name": "Pole",
+      "parent": "pole",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.2,
+              3.2,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crane_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "arm",
+      "name": "Arm",
+      "parent": "net",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.6,
+              3.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.4,
+              0.15,
+              0.15
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crane_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bag",
+      "name": "Net Bag",
+      "parent": "net",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.2,
+              2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.RigidBody",
+          "data": {
+            "mass": 15,
+            "angularDrag": 0.4
+          }
+        },
+        {
+          "type": "engine.SphereCollider",
+          "data": {
+            "radius": 0.45
+          }
+        },
+        {
+          "type": "engine.BallJoint",
+          "data": {
+            "connectedBody": {
+              "$node": "pole"
+            },
+            "anchor": [
+              0,
+              1.05,
+              0
+            ],
+            "useLimits": true,
+            "swing": {
+              "y": 70,
+              "z": 70
+            },
+            "twistLimits": {
+              "min": -30,
+              "max": 30
+            },
+            "useDrive": true,
+            "drive": {
+              "targetRotation": [
+                0,
+                0,
+                0,
+                1
+              ],
+              "stiffness": 40,
+              "damping": 6,
+              "maxForce": 300
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "bag-mesh",
+      "name": "Net Bag",
+      "parent": "bag",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.9,
+              0.8,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/sack_net.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bag-rope",
+      "name": "Bag Rope",
+      "parent": "bag",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.75,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.04,
+              0.32,
+              0.04
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/rope.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

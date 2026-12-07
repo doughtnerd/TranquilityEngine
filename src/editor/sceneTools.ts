@@ -74,8 +74,8 @@ export const occlusionValidator = persisted("myco.editor.occlusionValidator", fa
 export const visibilityDebug = persisted<VisibilityDebugMode>("myco.editor.visibilityDebug", "none");
 
 /**
- * The scene view's draw mode (ADR 0674, the View menu): shaded ("none") or the transparent overdraw view. Per scene
- * tab (the scene tabs keep each tab's), not saved in the scene or the preferences: a new tab opens shaded.
+ * The scene view's draw mode (ADR 0674, 0690 §8, the View menu): shaded ("none"), the transparent overdraw view, or a
+ * lightmap debug view (texel density, atlas charts, baked lighting). Per scene tab (the scene tabs keep each tab's), not saved in the scene or the preferences: a new tab opens shaded.
  */
 export const sceneDebugView = signal<DebugView>("none");
 
