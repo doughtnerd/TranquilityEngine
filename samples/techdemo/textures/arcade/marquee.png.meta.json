@@ -1,0 +1,7 @@
+{
+  "format": "myco.import@1",
+  "pixelsPerUnit": 16,
+  "filter": "point",
+  "mipmaps": false,
+  "wrap": "clamp"
+}

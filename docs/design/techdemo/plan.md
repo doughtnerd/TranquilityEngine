@@ -101,14 +101,14 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 ### 1.10 2D (shown on the arcade screen)
 | Feature | What to author | Status |
 |---|---|---|
-| Sprites, batching, secondary textures (normal maps), outlines (0186, 0414, 0450) | `SpriteRenderer` with normal-map secondaries | done |
-| Tilemaps: tilesets, auto-tiling, animated tiles, variants, Y-sort, parallax layers (0103, 0136, 0400, 0437, 0440, 0441) | `harbour-runner.tilemap` with water tiles animated, a parallax sky layer | partial |
-| Tiled / LDtk import (0438) | the level authored in LDtk and imported once (shows the importer) | done |
-| 2D lights and shadows (0399, 0413, 0415) | `Light2D` (global, point, freeform, sprite), `ShadowCaster2D`, `CompositeShadowCaster2D` on the tile walls | done |
-| 2D physics, one-way platforms, `CharacterController2D` (0005, 0105, 0444) | the runner character and crates | done |
-| 2D skeletal animation, sprite flipbooks (0372 sprites) | `Skeleton2D` gull enemy; flipbook runner | partial |
-| Pixel-perfect camera (0108) | `Camera.pixelPerfect` on the mini-scene's orthographic camera | done |
-| `Decal2D` | splat decals in the mini-game | done |
+| Sprites, batching, secondary textures (normal maps), outlines (0186, 0414, 0450) | `SpriteRenderer` with normal-map secondaries | done; M6 built (sheets with normal maps and outlines; the look unchecked on a GPU) |
+| Tilemaps: tilesets, auto-tiling, animated tiles, variants, Y-sort, parallax layers (0103, 0136, 0400, 0437, 0440, 0441) | `harbour-runner.tilemap` with water tiles animated, a parallax sky layer | partial; M6 built (`levels/harbour.tileset.json`: the sea auto-tiled with animated, weighted variants; parallax sky and skyline layers; a Y-sorted actors layer) |
+| Tiled / LDtk import (0438) | the level authored in LDtk and imported once (shows the importer) | done; M6 built (`levels/harbour-runner.ldtk` through `parseLdtkProject` + `writeNative`; sorting layers set afterwards, build log M6) |
+| 2D lights and shadows (0399, 0413, 0415) | `Light2D` (global, point, freeform, sprite), `ShadowCaster2D`, `CompositeShadowCaster2D` on the tile walls | done; M6 built (the look unchecked on a GPU) |
+| 2D physics, one-way platforms, `CharacterController2D` (0005, 0105, 0444) | the runner character and crates | done; M6 built, headless-tested |
+| 2D skeletal animation, sprite flipbooks (0372 sprites) | `Skeleton2D` gull enemy; flipbook runner | partial; M6 built (wing beat and flipbook headless-tested; bone axes unchecked by eye) |
+| Pixel-perfect camera (0108) | `Camera.pixelPerfect` on the mini-scene's orthographic camera | done; M6 built (480×270 render texture on a hand-written CRT shader; GPU?) |
+| `Decal2D` | splat decals in the mini-game | done; M6 built (`Decal2D` in the prefab, `Decals.stamp` at run time) |
 
 ### 1.11 Game UI (Svelte on the UI core)
 | Feature | What to author | Status |

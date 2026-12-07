@@ -1,0 +1,10 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#ffffff",
+  "texture": "asset:textures/arcade/marquee.png",
+  "emission": "#ffffff",
+  "emissionMap": "asset:textures/arcade/marquee.png",
+  "emissionIntensity": 4,
+  "roughness": 0.4
+}

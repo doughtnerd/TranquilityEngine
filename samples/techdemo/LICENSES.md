@@ -220,6 +220,60 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `prefabs/tavern/tavern.prefab.json` | `tools/tavern.mjs` | station 7: the tavern room (shapes, probes, area/IES/point lights, fog shafts, audio occluders and reverb; lightmap-ready) |
 <!-- tavern:end -->
 
+<!-- arcade:begin -->
+### The arcade (M6) (written by `tools/arcade.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `audio/arcade/coin.generator.json` | `tools/arcade.mjs` | sound generator (ADR 0360, blip preset "coin", seed 7): no samples, synthesised as it plays |
+| `audio/arcade/hit.generator.json` | `tools/arcade.mjs` | sound generator (ADR 0360, blip preset "hit", seed 12): no samples, synthesised as it plays |
+| `audio/arcade/jump.generator.json` | `tools/arcade.mjs` | sound generator (ADR 0360, blip preset "jump", seed 31): no samples, synthesised as it plays |
+| `audio/arcade/land.generator.json` | `tools/arcade.mjs` | sound generator (ADR 0360, blip preset "blip", seed 41): no samples, synthesised as it plays |
+| `audio/arcade/splash.generator.json` | `tools/arcade.mjs` | sound generator (ADR 0360, blip preset "explosion", seed 3): no samples, synthesised as it plays |
+| `audio/arcade/start.generator.json` | `tools/arcade.mjs` | sound generator (ADR 0360, blip preset "powerUp", seed 5): no samples, synthesised as it plays |
+| `clips/arcade_gull_flap.anim.json` | `tools/arcade.mjs` | the arcade gull's wing beat: rotation tracks on its 2D bones |
+| `input/arcade.actions.json` | `tools/arcade.mjs` | the arcade's action set (ADR 0433) |
+| `input/arcade.input.json` | `tools/arcade.mjs` | the Arcade input context (ADR 0336): on at the cabinet; Enter plays, Esc leaves, arrows/WASD run, Space jumps |
+| `levels/harbour-runner.intgrid.tileset.json` | `tools/arcade.mjs` | tileset written by the LDtk import (ADR 0438) |
+| `levels/harbour-runner.ldtk` | `tools/arcade.mjs` | the level, authored as an LDtk 1.5 project (IntGrid collision with baked auto-layer tiles, decor, entities) |
+| `levels/harbour-runner/Quay.prefab.json` | `tools/arcade.mjs` | prefab written by the LDtk import (ADR 0438); sorting layers set by the tool |
+| `levels/harbour-runner/World.world.prefab.json` | `tools/arcade.mjs` | prefab written by the LDtk import (ADR 0438); sorting layers set by the tool |
+| `levels/harbour.tileset.json` | `tools/arcade.mjs` | the native harbour tileset: the sea terrain (neighbour patterns, animated waves, weighted variants), clouds and skyline |
+| `levels/HarbourTiles.tileset.json` | `tools/arcade.mjs` | tileset written by the LDtk import (ADR 0438) |
+| `materials/arcade_bezel.material.json` | `tools/arcade.mjs` | material |
+| `materials/arcade_body.material.json` | `tools/arcade.mjs` | material |
+| `materials/arcade_button_a.material.json` | `tools/arcade.mjs` | material |
+| `materials/arcade_button_b.material.json` | `tools/arcade.mjs` | material |
+| `materials/arcade_coin.material.json` | `tools/arcade.mjs` | material |
+| `materials/arcade_crt.material.json` | `tools/arcade.mjs` | the cabinet screen: the CRT shader sampling the arcade's render texture |
+| `materials/arcade_marquee.material.json` | `tools/arcade.mjs` | material |
+| `materials/arcade_panel.material.json` | `tools/arcade.mjs` | material |
+| `materials/arcade_side.material.json` | `tools/arcade.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/arcade_sprite_unlit.material.json` | `tools/arcade.mjs` | Sprite Unlit (ADR 0399): the backdrop, sky and text ignore the 2D lights |
+| `materials/arcade_stick.material.json` | `tools/arcade.mjs` | material |
+| `materials/arcade_trim.material.json` | `tools/arcade.mjs` | material |
+| `prefabs/arcade/cabinet.prefab.json` | `tools/arcade.mjs` | station 8: the arcade cabinet (built-in shapes, CRT screen, marquee, the Arcade input context) |
+| `prefabs/arcade/harbour_runner.prefab.json` | `tools/arcade.mjs` | station 8: the Harbour Runner mini-game (arcade camera into a render texture, tilemaps, 2D lights and shadows, 2D physics, Skeleton2D gulls, decals) |
+| `shaders/crt.glsl` | `tools/arcade.mjs` | the CRT shader's GLSL ES 3.0 code (written by hand) |
+| `shaders/crt.shader.json` | `tools/arcade.mjs` | the cabinet screen's hand-written CRT shader (ADR 0106) |
+| `shaders/crt.wgsl` | `tools/arcade.mjs` | the CRT shader's WGSL code (written by hand) |
+| `textures/arcade/arcade.rendertexture.json` | `tools/arcade.mjs` | the arcade camera's render texture (480 × 270, ADR 0109) |
+| `textures/arcade/backdrop.png` | `tools/arcade.mjs` | the mini-game's full-frame dusk backdrop (it also hides the skybox from the arcade camera) |
+| `textures/arcade/backdrop.png.meta.json` | `tools/arcade.mjs` | import settings (16 px a unit, point filter) |
+| `textures/arcade/harbour_sprites_n.png` | `tools/arcade.mjs` | the sprite atlas's normal map (luminance and an alpha bevel) |
+| `textures/arcade/harbour_sprites.png` | `tools/arcade.mjs` | Harbour Runner's sprite atlas: runner, crate, gull, splats (pixel art drawn by the tool) |
+| `textures/arcade/harbour_sprites.png.meta.json` | `tools/arcade.mjs` | slices, outlines, the runner's flipbooks and the gull's 2D skin |
+| `textures/arcade/harbour_tiles_n.png` | `tools/arcade.mjs` | the tile atlas's normal map (from its luminance) |
+| `textures/arcade/harbour_tiles.png` | `tools/arcade.mjs` | Harbour Runner's tile atlas (pixel art drawn by the tool) |
+| `textures/arcade/harbour_tiles.png.meta.json` | `tools/arcade.mjs` | slices of the tile atlas (the LDtk import reuses them), its normal map |
+| `textures/arcade/lamp_cookie.png` | `tools/arcade.mjs` | the sprite light's shape: a lamp seen through a window frame |
+| `textures/arcade/lamp_cookie.png.meta.json` | `tools/arcade.mjs` | import settings (16 px a unit, point filter) |
+| `textures/arcade/marquee.png` | `tools/arcade.mjs` | the cabinet's marquee |
+| `textures/arcade/marquee.png.meta.json` | `tools/arcade.mjs` | import settings (16 px a unit, point filter) |
+| `textures/arcade/text.png` | `tools/arcade.mjs` | the title and the PRESS ENTER prompt (a 5×7 pixel font drawn by the tool) |
+| `textures/arcade/text.png.meta.json` | `tools/arcade.mjs` | import settings (16 px a unit, point filter) |
+<!-- arcade:end -->
+
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
 Poly Haven models are decimated, compressed (meshopt) and re-encoded (WebP textures) from the sources named;

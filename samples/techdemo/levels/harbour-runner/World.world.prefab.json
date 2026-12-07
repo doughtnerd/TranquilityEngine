@@ -1,0 +1,17 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "a7c0de00-0000-4000-8000-000000000000",
+      "name": "World",
+      "components": [{ "type": "engine.Transform", "data": { "position": [0, 0, 0] } }]
+    },
+    {
+      "id": "a7c0de00-0000-4000-8000-000000000001",
+      "name": "Quay",
+      "parent": "a7c0de00-0000-4000-8000-000000000000",
+      "prefab": "levels/harbour-runner/Quay.prefab.json",
+      "overrides": [{ "component": "engine.Transform", "field": "position", "value": [0, -18, 0] }]
+    }
+  ]
+}

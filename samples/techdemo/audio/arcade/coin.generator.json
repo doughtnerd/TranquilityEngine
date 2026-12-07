@@ -1,0 +1,15 @@
+{
+  "format": "myco.generator@1",
+  "kind": "blip",
+  "params": {
+    "sustain": 0.006195825757458806,
+    "punch": 0.5097086117137224,
+    "decay": 0.4907630531117321,
+    "baseFrequency": 0.4058523765765131,
+    "arpeggioAmount": 0.38649305300787096,
+    "arpeggioSpeed": 0.5811043376103043
+  },
+  "seed": 7,
+  "preset": "coin",
+  "note": "Harbour Runner: coin"
+}

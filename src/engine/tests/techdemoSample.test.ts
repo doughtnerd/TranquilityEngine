@@ -43,6 +43,10 @@ import "../../../samples/techdemo/scripts/behaviors/RopeLine";
 import { Townsfolk } from "../../../samples/techdemo/scripts/behaviors/Townsfolk";
 import { Barker } from "../../../samples/techdemo/scripts/behaviors/Barker";
 import "../../../samples/techdemo/scripts/behaviors/Flicker";
+// The arcade (M6) is in the scene too; its own tests are techdemoArcade.test.ts.
+import "../../../samples/techdemo/scripts/behaviors/ArcadeCabinet";
+import "../../../samples/techdemo/scripts/behaviors/ArcadeGull";
+import "../../../samples/techdemo/scripts/behaviors/ArcadeFlicker";
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/techdemo", import.meta.url));
 /** The size tripwire (plan §4.5). Raise it with a reason in docs/design/techdemo/build-log.md (CLAUDE.md: gates are tripwires). */
@@ -218,7 +222,7 @@ describe("tech demo sample", () => {
       expect(problems, m).toEqual([]);
       for (const tex of [settings.texture, settings.normalMap, settings.metalRoughMap, settings.occlusionMap].filter(Boolean)) expect(all, `${m}: ${tex}`).toContain(tex.replace(/^asset:/, ""));
     }
-    expect(json("project.json").input.actionSets).toEqual(["input/techdemo.actions.json"]);
+    expect(json("project.json").input.actionSets).toEqual(["input/techdemo.actions.json", "input/arcade.actions.json"]);
     const actions = json("input/techdemo.actions.json").actions.map((a: { name: string }) => a.name);
     for (const m of json("input/yard.input.json").mappings) expect(actions).toContain(m.action);
     const graph = json("graphs/villager.animgraph.json");

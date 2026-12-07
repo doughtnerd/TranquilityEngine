@@ -1,0 +1,35 @@
+{
+  "format": "myco.tileset@1",
+  "tileSize": [
+    16,
+    16
+  ],
+  "terrains": [],
+  "tiles": [
+    {
+      "id": 1,
+      "uuid": "a7c0de00-0000-4000-9000-000000000031",
+      "name": "Solid",
+      "sprite": "",
+      "collision": "full",
+      "data": {
+        "intGrid": 1,
+        "name": "Solid",
+        "layer": "Collision"
+      }
+    },
+    {
+      "id": 2,
+      "uuid": "a7c0de00-0000-4000-9000-000000000032",
+      "name": "Platform",
+      "sprite": "",
+      "collision": "oneWay",
+      "data": {
+        "intGrid": 2,
+        "name": "Platform",
+        "layer": "Collision"
+      }
+    }
+  ],
+  "previewGrid": "square"
+}
