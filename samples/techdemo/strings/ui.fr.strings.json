@@ -1,0 +1,356 @@
+{
+  "format": "myco.translation@1",
+  "language": "fr",
+  "strings": {
+    "ui.title": {
+      "text": "Port à l'heure dorée",
+      "status": "translated",
+      "source": null
+    },
+    "ui.subtitle": {
+      "text": "Une démo technique de Myco Engine",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.tour": {
+      "text": "Regarder la visite",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.explore": {
+      "text": "Explorer",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.settings": {
+      "text": "Paramètres",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.credits": {
+      "text": "Crédits",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.hint": {
+      "text": "Échap met en pause · F3 affiche les statistiques",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.title": {
+      "text": "Larguez les amarres…",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.settings": {
+      "text": "Lecture de vos paramètres",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.terrain": {
+      "text": "Élévation des falaises",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.warm": {
+      "text": "Préchauffage des shaders",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.ready": {
+      "text": "Prêt",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.title": {
+      "text": "Pause",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.resume": {
+      "text": "Reprendre",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.settings": {
+      "text": "Paramètres",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.quit": {
+      "text": "Retour au titre",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.stations": {
+      "text": "Aller à une station",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.title": {
+      "text": "Paramètres",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.graphics": {
+      "text": "Graphismes",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.audio": {
+      "text": "Audio",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.language": {
+      "text": "Langue",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.controls": {
+      "text": "Commandes",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.accessibility": {
+      "text": "Accessibilité",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.back": {
+      "text": "Retour",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tier": {
+      "text": "Niveau de qualité",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effects": {
+      "text": "Effets",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.bloom": {
+      "text": "Halo lumineux",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.ao": {
+      "text": "Occlusion ambiante",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.ssr": {
+      "text": "Réflexions en espace écran",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.ssgi": {
+      "text": "Illumination globale en espace écran",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.dof": {
+      "text": "Profondeur de champ",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.motionBlur": {
+      "text": "Flou de mouvement",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.volumetricFog": {
+      "text": "Brouillard volumétrique",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.offByTier": {
+      "text": "(désactivé à ce niveau)",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.Master": {
+      "text": "Général",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.Music": {
+      "text": "Musique",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.Ambience": {
+      "text": "Ambiance",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.SFX": {
+      "text": "Effets sonores",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.Voice": {
+      "text": "Voix",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.UI": {
+      "text": "Interface",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.language": {
+      "text": "Langue",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size": {
+      "text": "Taille des sous-titres",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size.small": {
+      "text": "Petite",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size.medium": {
+      "text": "Moyenne",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size.large": {
+      "text": "Grande",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size.extraLarge": {
+      "text": "Très grande",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.background": {
+      "text": "Fond des sous-titres",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.reducedMotion": {
+      "text": "Réduire les animations",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.controls.note": {
+      "text": "Choisissez une commande, puis appuyez sur la nouvelle touche ou le nouveau bouton. Enregistrer conserve vos changements.",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.title": {
+      "text": "Commandes",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.tourPause": {
+      "text": "Pause",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.tourStats": {
+      "text": "Afficher les statistiques",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.tourSkip": {
+      "text": "Passer la visite",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.tourPlayPause": {
+      "text": "Pause ou lecture de la visite",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.throwCrate": {
+      "text": "Lancer une caisse",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.swingCrane": {
+      "text": "Faire pivoter la grue",
+      "status": "translated",
+      "source": null
+    },
+    "ui.caption.adrs": {
+      "text": "Décisions d'architecture : {adrs}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.plaque.station": {
+      "text": "Station {index}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.plaque.adrs": {
+      "text": "ADR {adrs}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.title": {
+      "text": "Crédits",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.engine": {
+      "text": "Moteur",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.art": {
+      "text": "Attribution",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.cc0": {
+      "text": "Ressources (CC0, créditées avec gratitude)",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.generated": {
+      "text": "La musique, les sons, le terrain et les bâtiments ont été générés pour cet exemple (CC0).",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.back": {
+      "text": "Retour",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.title": {
+      "text": "Statistiques",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.frame": {
+      "text": "{ms} ms · {fps} i/s",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.tier": {
+      "text": "Niveau : {tier}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.station": {
+      "text": "Station {index} : {name}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.none": {
+      "text": "Aucune station à proximité",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

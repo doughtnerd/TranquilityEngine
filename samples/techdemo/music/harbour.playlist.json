@@ -1,0 +1,379 @@
+{
+  "format": "myco.playlist@1",
+  "type": "switch",
+  "output": "Music",
+  "note": "The harbour's interactive music (plan §2.3): the Area parameter follows the station the camera is near (scripts/systems/presentation.ts). The tavern's segment is a quiet bed under the fiddler's spatial jig.",
+  "playback": {
+    "plays": "untilStopped",
+    "maxInstances": 1,
+    "priority": 200
+  },
+  "parameters": [
+    {
+      "name": "Area",
+      "labels": [
+        "exterior",
+        "market",
+        "tavern",
+        "finale"
+      ],
+      "default": "exterior"
+    }
+  ],
+  "entries": [
+    {
+      "embedded": {
+        "type": "sequence",
+        "entries": [],
+        "sequence": {
+          "length": 19.2,
+          "tempo": {
+            "bpm": 100,
+            "meter": "4/4"
+          },
+          "tracks": [
+            {
+              "id": "t1",
+              "name": "ext_pad",
+              "kind": "audio",
+              "color": 1,
+              "clips": [
+                {
+                  "id": "t1c1",
+                  "sample": "music/ext_pad.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            },
+            {
+              "id": "t2",
+              "name": "ext_harp",
+              "kind": "audio",
+              "color": 2,
+              "volume": -3,
+              "clips": [
+                {
+                  "id": "t2c1",
+                  "sample": "music/ext_harp.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            }
+          ],
+          "loops": [
+            {
+              "id": "loop",
+              "start": 0,
+              "end": 19.2,
+              "active": "always",
+              "exit": "finish",
+              "exitFadeMs": 0,
+              "reentry": "ignore"
+            }
+          ],
+          "markers": [
+            {
+              "id": "m1",
+              "name": "entry",
+              "at": 0,
+              "type": "exit"
+            },
+            {
+              "id": "m2",
+              "name": "exit",
+              "at": 19.2,
+              "type": "exit"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "embedded": {
+        "type": "sequence",
+        "entries": [],
+        "sequence": {
+          "length": 19.2,
+          "tempo": {
+            "bpm": 100,
+            "meter": "4/4"
+          },
+          "tracks": [
+            {
+              "id": "t1",
+              "name": "ext_pad",
+              "kind": "audio",
+              "color": 1,
+              "volume": -4,
+              "clips": [
+                {
+                  "id": "t1c1",
+                  "sample": "music/ext_pad.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            },
+            {
+              "id": "t2",
+              "name": "ext_harp",
+              "kind": "audio",
+              "color": 2,
+              "volume": -9,
+              "clips": [
+                {
+                  "id": "t2c1",
+                  "sample": "music/ext_harp.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            },
+            {
+              "id": "t3",
+              "name": "mkt_pulse",
+              "kind": "audio",
+              "color": 3,
+              "volume": -2,
+              "clips": [
+                {
+                  "id": "t3c1",
+                  "sample": "music/mkt_pulse.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            },
+            {
+              "id": "t4",
+              "name": "mkt_whistle",
+              "kind": "audio",
+              "color": 4,
+              "volume": -3,
+              "clips": [
+                {
+                  "id": "t4c1",
+                  "sample": "music/mkt_whistle.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            }
+          ],
+          "loops": [
+            {
+              "id": "loop",
+              "start": 0,
+              "end": 19.2,
+              "active": "always",
+              "exit": "finish",
+              "exitFadeMs": 0,
+              "reentry": "ignore"
+            }
+          ],
+          "markers": [
+            {
+              "id": "m1",
+              "name": "entry",
+              "at": 0,
+              "type": "exit"
+            },
+            {
+              "id": "m2",
+              "name": "exit",
+              "at": 19.2,
+              "type": "exit"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "embedded": {
+        "type": "sequence",
+        "entries": [],
+        "sequence": {
+          "length": 19.2,
+          "tempo": {
+            "bpm": 100,
+            "meter": "4/4"
+          },
+          "tracks": [
+            {
+              "id": "t1",
+              "name": "tav_drone",
+              "kind": "audio",
+              "color": 1,
+              "volume": -8,
+              "clips": [
+                {
+                  "id": "t1c1",
+                  "sample": "music/tav_drone.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            }
+          ],
+          "loops": [
+            {
+              "id": "loop",
+              "start": 0,
+              "end": 19.2,
+              "active": "always",
+              "exit": "finish",
+              "exitFadeMs": 0,
+              "reentry": "ignore"
+            }
+          ],
+          "markers": [
+            {
+              "id": "m1",
+              "name": "entry",
+              "at": 0,
+              "type": "exit"
+            },
+            {
+              "id": "m2",
+              "name": "exit",
+              "at": 19.2,
+              "type": "exit"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "embedded": {
+        "type": "sequence",
+        "entries": [],
+        "sequence": {
+          "length": 19.2,
+          "tempo": {
+            "bpm": 100,
+            "meter": "4/4"
+          },
+          "tracks": [
+            {
+              "id": "t1",
+              "name": "fin_strings",
+              "kind": "audio",
+              "color": 1,
+              "clips": [
+                {
+                  "id": "t1c1",
+                  "sample": "music/fin_strings.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            },
+            {
+              "id": "t2",
+              "name": "fin_bells",
+              "kind": "audio",
+              "color": 2,
+              "volume": -4,
+              "clips": [
+                {
+                  "id": "t2c1",
+                  "sample": "music/fin_bells.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            },
+            {
+              "id": "t3",
+              "name": "ext_pad",
+              "kind": "audio",
+              "color": 3,
+              "volume": -6,
+              "clips": [
+                {
+                  "id": "t3c1",
+                  "sample": "music/ext_pad.wav",
+                  "at": 0,
+                  "length": 19.2,
+                  "sync": true
+                }
+              ]
+            }
+          ],
+          "loops": [
+            {
+              "id": "loop",
+              "start": 0,
+              "end": 19.2,
+              "active": "always",
+              "exit": "finish",
+              "exitFadeMs": 0,
+              "reentry": "ignore"
+            }
+          ],
+          "markers": [
+            {
+              "id": "m1",
+              "name": "entry",
+              "at": 0,
+              "type": "exit"
+            },
+            {
+              "id": "m2",
+              "name": "exit",
+              "at": 19.2,
+              "type": "exit"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "switch": {
+    "parameter": "Area",
+    "map": {
+      "exterior": 0,
+      "market": 1,
+      "tavern": 2,
+      "finale": 3
+    },
+    "onChange": {
+      "when": "bar",
+      "how": "crossfade",
+      "length": {
+        "beats": 4
+      }
+    },
+    "rules": [
+      {
+        "from": "*",
+        "to": "finale",
+        "when": "bar",
+        "how": "crossfade",
+        "length": {
+          "beats": 8
+        }
+      },
+      {
+        "from": "exterior",
+        "to": "tavern",
+        "when": "beat",
+        "how": "crossfade",
+        "length": {
+          "beats": 2
+        }
+      }
+    ]
+  }
+}

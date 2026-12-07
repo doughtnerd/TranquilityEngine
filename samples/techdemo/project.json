@@ -240,7 +240,8 @@
   "input": {
     "actionSets": [
       "input/techdemo.actions.json",
-      "input/arcade.actions.json"
+      "input/arcade.actions.json",
+      "input/tour.actions.json"
     ]
   },
   "navigation": {

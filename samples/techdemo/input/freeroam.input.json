@@ -1,0 +1,21 @@
+{
+  "name": "freeroam",
+  "mappings": [
+    {
+      "action": "tourPause",
+      "control": "<Keyboard>/escape"
+    },
+    {
+      "action": "tourPause",
+      "control": "<Gamepad>/start"
+    },
+    {
+      "action": "tourStats",
+      "control": "<Keyboard>/f3"
+    },
+    {
+      "action": "tourStats",
+      "control": "<Gamepad>/select"
+    }
+  ]
+}

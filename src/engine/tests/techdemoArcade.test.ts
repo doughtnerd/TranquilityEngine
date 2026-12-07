@@ -24,6 +24,8 @@ import { parseLdtkProject } from "../../plugins/tilemaps/editor/import/ldtk";
 import { intGridKey, writeNative } from "../../plugins/tilemaps/editor/import/nativeWriter";
 import { parseInputContext } from "../../editor/inputContextModel";
 import { FreeFlyCamera } from "../../../samples/techdemo/scripts/behaviors/FreeFlyCamera";
+import { serveSampleUI } from "./sampleUI";
+import { TourGame } from "../../../samples/techdemo/scripts/behaviors/TourGame";
 import { ArcadeCabinet } from "../../../samples/techdemo/scripts/behaviors/ArcadeCabinet";
 import { HarbourRunner } from "../../../samples/techdemo/scripts/behaviors/HarbourRunner";
 import { ArcadeGull } from "../../../samples/techdemo/scripts/behaviors/ArcadeGull";
@@ -36,6 +38,9 @@ import "../../../samples/techdemo/scripts/behaviors/RopeLine";
 import "../../../samples/techdemo/scripts/behaviors/Townsfolk";
 import "../../../samples/techdemo/scripts/behaviors/Barker";
 import "../../../samples/techdemo/scripts/behaviors/Flicker";
+
+// Every script the sample's scene names registers here (each milestone adds some).
+import.meta.glob("../../../samples/techdemo/scripts/**/*.ts", { eager: true });
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/techdemo", import.meta.url));
 const text = (path: string) => readFileSync(join(SAMPLE, path), "utf8");
@@ -78,6 +83,7 @@ async function startScene(): Promise<Engine> {
   const project = await readProject(SAMPLE);
   Assets.clearSources();
   Assets.addSource(project.assets);
+  serveSampleUI(import.meta.glob("../../../samples/techdemo/ui/*.svelte", { eager: true })); // the M7a screens and plaques
   const engine = await Engine.create({ headless: true, project: project.settings });
   engines.push(engine);
   await SceneManager.load("scenes/main.scene.json");
@@ -173,6 +179,7 @@ describe("tech demo arcade (station 8)", () => {
     const fly = GameObject.findObjectOfType(FreeFlyCamera)!;
     await steps(engine, 5);
     expect(game.node.activeInHierarchy).toBe(false); // asleep: the camera starts far away
+    GameObject.findObjectOfType(TourGame)!.explore(); // skip the title (M7a): free roam
 
     // Stand the free-fly camera in front of the cabinet, looking at it.
     const at = cabinet.node.transform!.worldPosition;

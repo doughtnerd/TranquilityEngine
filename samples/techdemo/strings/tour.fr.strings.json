@@ -1,0 +1,86 @@
+{
+  "format": "myco.translation@1",
+  "language": "fr",
+  "strings": {
+    "station.0.name": {
+      "text": "La baie vue d'en haut",
+      "status": "translated",
+      "source": null
+    },
+    "station.0.features": {
+      "text": "Ciel, nuages et eau derrière l'écran titre en Svelte ; la pile d'écrans ; le segment musical Extérieur ; la progression du chargement.",
+      "status": "translated",
+      "source": null
+    },
+    "station.1.name": {
+      "text": "Vue d'ensemble de la baie",
+      "status": "translated",
+      "source": null
+    },
+    "station.1.features": {
+      "text": "Ciel procédural à l'heure dorée, nuages volumétriques, soleil avec ombres en cascade, brouillard de hauteur et volumétrique, terrain, LOD et occultation du village lointain, exposition automatique.",
+      "status": "translated",
+      "source": null
+    },
+    "station.2.name": {
+      "text": "Bateaux sur l'eau",
+      "status": "translated",
+      "source": null
+    },
+    "station.2.features": {
+      "text": "Eau de Gerstner, ressac côtier issu de la carte de profondeur, sillages GPU avec empreintes de coque, flottabilité, gerbes d'impact.",
+      "status": "translated",
+      "source": null
+    },
+    "station.3.name": {
+      "text": "La jetée",
+      "status": "translated",
+      "source": null
+    },
+    "station.3.features": {
+      "text": "Jetée modulaire instanciée, cordages et fanions en lignes, décalcomanies, lanternes en éclairage groupé, traînées de mouettes, audio spatial.",
+      "status": "translated",
+      "source": null
+    },
+    "station.5.name": {
+      "text": "Le parc à marchandises",
+      "status": "translated",
+      "source": null
+    },
+    "station.5.features": {
+      "text": "Corps rigides, liaisons pivot, corde, rotule, glissière et ressort, un pantin qui se relève, déclencheurs, tremblement de caméra. F lance une caisse, G fait pivoter la grue.",
+      "status": "translated",
+      "source": null
+    },
+    "station.10.name": {
+      "text": "La prairie de la falaise",
+      "status": "translated",
+      "source": null
+    },
+    "station.10.features": {
+      "text": "Couches de terrain et falaises triplanaires, arbres instanciés avec fondu de LOD, occultation derrière le promontoire.",
+      "status": "translated",
+      "source": null
+    },
+    "station.11.name": {
+      "text": "La vitrine du cabinet de curiosités",
+      "status": "translated",
+      "source": null
+    },
+    "station.11.features": {
+      "text": "Galerie de matériaux : vernis, lustre, transmission, irisation, anisotropie, une sonde de réflexion.",
+      "status": "translated",
+      "source": null
+    },
+    "station.13.name": {
+      "text": "Finale",
+      "status": "translated",
+      "source": null
+    },
+    "station.13.features": {
+      "text": "Une timeline recule au crépuscule : les groupes de lanternes s'allument tour à tour, le soleil baisse, le thème final joue et un repère ouvre les crédits.",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

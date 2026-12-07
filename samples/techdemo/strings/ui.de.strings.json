@@ -1,0 +1,356 @@
+{
+  "format": "myco.translation@1",
+  "language": "de",
+  "strings": {
+    "ui.title": {
+      "text": "Hafen zur goldenen Stunde",
+      "status": "translated",
+      "source": null
+    },
+    "ui.subtitle": {
+      "text": "Eine Technikdemo der Myco Engine",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.tour": {
+      "text": "Rundgang ansehen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.explore": {
+      "text": "Erkunden",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.settings": {
+      "text": "Einstellungen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.credits": {
+      "text": "Mitwirkende",
+      "status": "translated",
+      "source": null
+    },
+    "ui.title.hint": {
+      "text": "Esc pausiert · F3 zeigt die Statistik",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.title": {
+      "text": "Leinen los…",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.settings": {
+      "text": "Einstellungen werden gelesen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.terrain": {
+      "text": "Die Klippen entstehen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.warm": {
+      "text": "Shader werden vorgewärmt",
+      "status": "translated",
+      "source": null
+    },
+    "ui.loading.ready": {
+      "text": "Bereit",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.title": {
+      "text": "Pause",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.resume": {
+      "text": "Weiter",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.settings": {
+      "text": "Einstellungen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.quit": {
+      "text": "Zurück zum Titel",
+      "status": "translated",
+      "source": null
+    },
+    "ui.pause.stations": {
+      "text": "Zu einer Station",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.title": {
+      "text": "Einstellungen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.graphics": {
+      "text": "Grafik",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.audio": {
+      "text": "Audio",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.language": {
+      "text": "Sprache",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.controls": {
+      "text": "Steuerung",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tab.accessibility": {
+      "text": "Barrierefreiheit",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.back": {
+      "text": "Zurück",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.tier": {
+      "text": "Qualitätsstufe",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effects": {
+      "text": "Effekte",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.bloom": {
+      "text": "Bloom",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.ao": {
+      "text": "Umgebungsverdeckung",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.ssr": {
+      "text": "Bildschirmraum-Reflexionen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.ssgi": {
+      "text": "Globale Beleuchtung im Bildschirmraum",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.dof": {
+      "text": "Tiefenschärfe",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.motionBlur": {
+      "text": "Bewegungsunschärfe",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.volumetricFog": {
+      "text": "Volumetrischer Nebel",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.effect.offByTier": {
+      "text": "(auf dieser Stufe aus)",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.Master": {
+      "text": "Gesamt",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.Music": {
+      "text": "Musik",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.Ambience": {
+      "text": "Atmosphäre",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.SFX": {
+      "text": "Soundeffekte",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.Voice": {
+      "text": "Stimmen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.bus.UI": {
+      "text": "Oberfläche",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.language": {
+      "text": "Sprache",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size": {
+      "text": "Untertitelgröße",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size.small": {
+      "text": "Klein",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size.medium": {
+      "text": "Mittel",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size.large": {
+      "text": "Groß",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.size.extraLarge": {
+      "text": "Sehr groß",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.subtitles.background": {
+      "text": "Untertitelhintergrund",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.reducedMotion": {
+      "text": "Bewegung reduzieren",
+      "status": "translated",
+      "source": null
+    },
+    "ui.settings.controls.note": {
+      "text": "Wähle eine Belegung und drücke dann die neue Taste. Speichern behält deine Änderungen.",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.title": {
+      "text": "Steuerung",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.tourPause": {
+      "text": "Pause",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.tourStats": {
+      "text": "Statistik zeigen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.tourSkip": {
+      "text": "Rundgang überspringen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.tourPlayPause": {
+      "text": "Rundgang anhalten oder fortsetzen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.throwCrate": {
+      "text": "Kiste werfen",
+      "status": "translated",
+      "source": null
+    },
+    "ui.controls.action.swingCrane": {
+      "text": "Kran schwenken",
+      "status": "translated",
+      "source": null
+    },
+    "ui.caption.adrs": {
+      "text": "Architekturentscheidungen: {adrs}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.plaque.station": {
+      "text": "Station {index}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.plaque.adrs": {
+      "text": "ADR {adrs}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.title": {
+      "text": "Mitwirkende",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.engine": {
+      "text": "Engine",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.art": {
+      "text": "Namensnennung",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.cc0": {
+      "text": "Grafik (CC0, dankend genannt)",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.generated": {
+      "text": "Musik, Klänge, Gelände und Gebäude wurden für dieses Beispiel erzeugt (CC0).",
+      "status": "translated",
+      "source": null
+    },
+    "ui.credits.back": {
+      "text": "Zurück",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.title": {
+      "text": "Statistik",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.frame": {
+      "text": "{ms} ms · {fps} fps",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.tier": {
+      "text": "Stufe: {tier}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.station": {
+      "text": "Station {index}: {name}",
+      "status": "translated",
+      "source": null
+    },
+    "ui.stats.none": {
+      "text": "Keine Station in der Nähe",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

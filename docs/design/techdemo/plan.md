@@ -114,17 +114,17 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 | Feature | What to author | Status |
 |---|---|---|
 | Svelte UI, screen stack, actions, focus navigation (0423, 0668, 0340) | `ui/Title.svelte`, `Pause.svelte`, `Settings.svelte`, `Caption.svelte`, `Credits.svelte`, `Loading.svelte`; `UIView` + `UIScreens` | done |
-| Form controls, CSS filters / transforms / animation, SVG, video, `will-change` layers (0428, 0430, 0422, 0666) | settings sliders and selects; a blurred backdrop (`backdrop`/`filter`); an SVG compass; an intro video `UIVideo` (optional) | partial |
-| World-space UI (`UIView` space `"world"`) | a brass plaque at each station | done |
-| UI preferences (reduced motion, contrast) (0431) | Settings > Accessibility | built |
+| Form controls, CSS filters / transforms / animation, SVG, video, `will-change` layers (0428, 0430, 0422, 0666) | settings sliders and selects; a blurred backdrop (`backdrop`/`filter`); an SVG compass; an intro video `UIVideo` (optional) | partial (M7a: sliders, selects, checkboxes, a frosted-glass backdrop, the SVG compass; no intro video) |
+| World-space UI (`UIView` space `"world"`) | a brass plaque at each station | done (M7a: a plaque per built station; GPU?) |
+| UI preferences (reduced motion, contrast) (0431) | Settings > Accessibility | built (M7a: Settings > Accessibility) |
 
 ### 1.12 Audio (engine-owned Rust core)
 | Feature | What to author | Status |
 |---|---|---|
-| Audio core in an AudioWorklet, mixer buses, live mix (0157, 0097, 0171) | `audio.json` buses: Master > Music, Ambience, SFX, Voice, UI; a dialogue duck | partial (M1–M5 parts built) |
+| Audio core in an AudioWorklet, mixer buses, live mix (0157, 0097, 0171) | `audio.json` buses: Master > Music, Ambience, SFX, Voice, UI; a dialogue duck | partial (M1–M5 parts built; M7a: the Voice bus ducks Music and Ambience) |
 | Spatial audio: HRTF, attenuation curves, zones, occluders, reverb zones (0162, 0347) | `AudioSource` (spatial), `AudioListener` on the camera, `AudioZone` (shoreline wash along the beach), `AudioOccluder` on tavern walls, `AudioReverbZone` (tavern, cellar, under the pier) | partial |
 | Playlists: random/sequence, blends, fades (0343, 0350) | gull calls, footsteps per surface, crowd murmur | partly done |
-| Interactive music: segments, transitions, stems, beat clock (0166) | `music/harbour.music.json`: Exterior, Market, Tavern (diegetic fiddle), Finale stems | M4 complete (owner, 2026-11-12) |
+| Interactive music: segments, transitions, stems, beat clock (0166) | `music/harbour.music.json`: Exterior, Market, Tavern (diegetic fiddle), Finale stems | M4 complete (owner, 2026-11-12); M7a: `music/harbour.playlist.json`, a Switch playlist (the `.music.json` file was retired by ADR 0343), generated stems |
 | Sound generators (0360) | arcade bleeps synthesised live | partly done |
 | Dynamic dialogue, localised VO (0355, 0354) | villager barks chosen by context ("player near stall", "it's late") | partly done |
 | Per-platform encoding at export (0351) | sources as `.ogg`/`.flac`; export encodes | partly done |
@@ -137,7 +137,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 | IK and aim nodes (`twoBoneIk`, `lookAt`, `aim`) | villagers look at the camera; the fisherman's hands on his pipe | partial |
 | Retargeting (bone maps, `RetargetPanel`) | Quaternius clips retargeted onto the fisherman's rig | partial |
 | Root motion, `BoneAttachment` (0638) | the fisherman's pipe and hat attached to bones | partial |
-| Timelines (`TimelineDirector`: property, activation, audio, control, event, marker, subclip tracks) | `flythrough.timeline.json`, `finale.timeline.json` | partial |
+| Timelines (`TimelineDirector`: property, activation, audio, control, event, marker, subclip tracks) | `flythrough.timeline.json`, `finale.timeline.json` | partial (M7a: both timelines built; event keys aren't delivered yet, so caption cues are activation tracks) |
 | Tweens (0424) | lighthouse beam rotation, UI cards | partial |
 | Morph targets | the fisherman's blink and jaw (if the chosen head has blend shapes) | partial |
 
@@ -157,14 +157,14 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 ### 1.16 Input
 | Feature | What to author | Status |
 |---|---|---|
-| Action sets as assets, contexts, triggers, profiles, rebinding, glyphs, gamepads (0336–0340, 0433, 0335) | `input/techdemo.actions.json`; `InputContext` nodes: FreeRoam, Menu, Arcade, Cinematic; Settings > Controls rebinding; glyph prompts | done |
+| Action sets as assets, contexts, triggers, profiles, rebinding, glyphs, gamepads (0336–0340, 0433, 0335) | `input/techdemo.actions.json`; `InputContext` nodes: FreeRoam, Menu, Arcade, Cinematic; Settings > Controls rebinding; glyph prompts | done (M7a: the tour's action set, FreeRoam and Cinematic contexts, Settings > Controls rebinding; Arcade is M6) |
 | Local players (0338) | optional split-screen in free roam (section 2, station 12) | done |
 
 ### 1.17 Camera
 | Feature | What to author | Status |
 |---|---|---|
 | Camera shake impulses and noise (0436) | `CameraShake` on the cameras, `ShakeImpulseSource` on the crane drop and the cannon salute | done |
-| Cinematics | `TimelineDirector` driving camera transforms and cuts (activation tracks), DoF focus tracks | partial |
+| Cinematics | `TimelineDirector` driving camera transforms and cuts (activation tracks), DoF focus tracks | partial (M7a: built, headless-tested; GPU?) |
 | Camera rays and screen points (0073) | picking stations, in-world "inspect" clicks | done |
 
 ### 1.18 Networking and lobby
@@ -176,7 +176,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 ### 1.19 Localisation and subtitles
 | Feature | What to author | Status |
 |---|---|---|
-| `Locale`, `t()`, string tables, plurals, fallbacks (0356, 0391) | `strings/en.json`, `strings/fr.json`, `strings/de.json`; every caption and UI string by key | partly done |
+| `Locale`, `t()`, string tables, plurals, fallbacks (0356, 0391) | `strings/en.json`, `strings/fr.json`, `strings/de.json`; every caption and UI string by key | partly done (M7a: every UI string and caption by key in en/fr/de) |
 | Subtitles plugin (0357) | `SubtitleDisplay` on the UI root; playlist captions on barks and the fisherman's line | partly done |
 
 ### 1.20 Debug and profiling
@@ -184,16 +184,16 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 |---|---|---|
 | Debug link: a running build connects to the editor's profiler (0376, 0379, 0403) | nothing in data. The README says how to connect an exported build | partial |
 | Editor views: overdraw (0674), LOD colouring (0542), lightmap texel density (0690), navigation debug draw | used while authoring; listed on the "Under the hood" caption | done / building |
-| In-demo stats overlay | `ui/Stats.svelte` (F3): frame time from `Time`, active tier from `Graphics.tier`, station features | to build (sample code) |
+| In-demo stats overlay | `ui/Stats.svelte` (F3): frame time from `Time`, active tier from `Graphics.tier`, station features | built in M7a (GPU?) |
 | Plugin "diagnostics" contribution point | not built (owner's direction, no accepted ADR) | — |
 
 ### 1.21 Scripting and core
 | Feature | What to author | Status |
 |---|---|---|
 | `GameBehavior` scripts, `Waits`, messages (0018, 0303) | `scripts/behaviors/*.ts` (toggle and tune only) | done |
-| Class systems, update groups, typed queries, `any`/`none`, data components, refs, world services (0678–0684, 0680) | `scripts/systems/stations.ts` (a `StationSystem` over `Station` data components), `scripts/systems/lanterns.ts` | done / partial (0680) |
+| Class systems, update groups, typed queries, `any`/`none`, data components, refs, world services (0678–0684, 0680) | `scripts/systems/stations.ts` (a `StationSystem` over `Station` data components), `scripts/systems/lanterns.ts` | done / partial (0680); M7a: `StationSystem`, music, stats and screen-cue systems |
 | Worlds, bootstraps (0032, 0256) | `bootstrap.worlds`: Main; RegattaServer + RegattaClient (in-page) | partial |
-| Storage (0317) | settings and last station saved | done |
+| Storage (0317) | settings and last station saved | done (M7a: settings and last station) |
 | Game builds: web and desktop (0041, 0090) | `npm run export -- samples/techdemo --target web|desktop` | done |
 
 ---

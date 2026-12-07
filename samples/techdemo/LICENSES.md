@@ -274,6 +274,43 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `textures/arcade/text.png.meta.json` | `tools/arcade.mjs` | import settings (16 px a unit, point filter) |
 <!-- arcade:end -->
 
+<!-- ui:begin -->
+### UI, music and cinematics (M7a) (written by `tools/ui.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `cinematics/finale.timeline.json` | `tools/ui.mjs` | the finale timeline: pull-back at dusk, lantern groups, the credits cue |
+| `cinematics/flythrough.timeline.json` | `tools/ui.mjs` | the fly-through timeline: shots, cuts, DoF focus, caption cues, stingers |
+| `input/cinematic.input.json` | `tools/ui.mjs` | the Cinematic input context (ADR 0336): skip the tour, pause or play it |
+| `input/freeroam.input.json` | `tools/ui.mjs` | free roam's input context: pause, the stats overlay |
+| `input/tour.actions.json` | `tools/ui.mjs` | the tour's action set (pause, stats, skip, play/pause) |
+| `materials/dusk_lantern_glow.material.json` | `tools/ui.mjs` | material |
+| `materials/dusk_lantern_iron.material.json` | `tools/ui.mjs` | material |
+| `materials/plaque_brass.material.json` | `tools/ui.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/plaque_post.material.json` | `tools/ui.mjs` | material: ambientCG maps (see Third-party art) |
+| `music/chime.playlist.json` | `tools/ui.mjs` | the station stinger (a Clip playlist) |
+| `music/ext_harp.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
+| `music/ext_pad.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
+| `music/fin_bells.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
+| `music/fin_strings.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
+| `music/harbour.playlist.json` | `tools/ui.mjs` | the interactive music: a Switch playlist on the Area parameter (ADR 0343) |
+| `music/mkt_pulse.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
+| `music/mkt_whistle.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
+| `music/stinger_chime.wav` | `tools/ui.mjs` | stinger (generated): a bell arpeggio |
+| `music/stinger_swell.wav` | `tools/ui.mjs` | stinger (generated): a string swell |
+| `music/swell.playlist.json` | `tools/ui.mjs` | the finale stinger (a Clip playlist) |
+| `music/tav_drone.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
+| `prefabs/stations/dusk_lantern.prefab.json` | `tools/ui.mjs` | a finale lantern (emissive globe and point light) |
+| `prefabs/stations/plaque.prefab.json` | `tools/ui.mjs` | a station's brass plaque (the plate behind its world-space view) |
+| `strings/tour.de.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) (de) |
+| `strings/tour.fr.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) (fr) |
+| `strings/tour.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) |
+| `strings/ui.de.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) (de) |
+| `strings/ui.fr.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) (fr) |
+| `strings/ui.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) |
+| `ui/creditList.ts` | `tools/ui.mjs` | the credits screen's list |
+<!-- ui:end -->
+
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
 Poly Haven models are decimated, compressed (meshopt) and re-encoded (WebP textures) from the sources named;
