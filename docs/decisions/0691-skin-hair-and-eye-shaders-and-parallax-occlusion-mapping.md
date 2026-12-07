@@ -1,0 +1,171 @@
+# 0691. Materials get skin (screen-space subsurface scattering), hair and eye shaders, and parallax occlusion mapping
+
+- **Status:** Proposed
+- **Date:** 2026-12-07
+- **Deciders:** Chris Carlson
+- **Supersedes:** —
+- **Related:** 0043, 0047, 0050, 0052, 0222, 0225, 0274, 0685, 0687, 0688
+
+## Context
+
+Built-in material shaders are `lit`, `unlit` and `physical` (0052: clear coat, sheen, transmission, iridescence,
+anisotropy), plus the 2D sprite shaders. Shader graphs have matching targets, plus `water` and `fog`. All 3D lit
+shading is Babylon's PBR material. Engine code reaches it through named injection points (`pbrInjection.ts`, 0222) and
+material plugins that share one base (0225).
+
+What HDRP and Unreal have and we don't:
+
+- **Skin.** Light enters skin and leaves a few millimetres away, with red travelling furthest. Without that, faces look
+  like plastic or wax. HDRP and Unreal blur diffuse lighting in screen space with a diffusion profile, and add
+  transmission through thin parts (ears, nostrils).
+  - Babylon's PBR has `subSurface.isTranslucencyEnabled` (thickness-based transmission). Its screen-space scattering
+    (`isScatteringEnabled`) runs on Babylon's `PrePassRenderer`, which the engine's frame graph (0274) doesn't use.
+- **Hair.** Hair cards lit by a GGX lobe look like plastic sheets. Hair has two specular highlights shifted along the
+  strand (Marschner's R and TRT) and glows when backlit (TT). Babylon has no hair model; 0052's anisotropy gets
+  partway.
+- **Eyes.** An iris seen through a curved cornea refracts as the view moves, and the cornea reflects separately from the
+  iris. A flat textured sphere reads as dead.
+- **Height detail.** Bricks, cobbles and bark need parallax to stop looking painted on. Babylon's PBR has parallax and
+  parallax occlusion (`useParallax`, `useParallaxOcclusion`), reading height from the normal map's alpha; the engine
+  doesn't expose it. Tessellated displacement isn't possible: WebGPU and WebGL2 have no tessellation stages.
+
+## Decision
+
+**1. Parallax occlusion mapping on `lit` and `physical`.**
+- **Fields:** `heightMap` (texture), `heightScale` (0.05, in UV units), `parallax: "off" | "offset" | "occlusion"`
+  (default `occlusion` when a height map is set).
+- **Drawing:** Babylon's own parallax, so no new shader code. The material library writes the height map into the
+  normal map's alpha when it builds the material (a one-off GPU compose, cached by the pair). Without a normal map it
+  makes a flat one.
+- **Quality:** the tier picks the step count (`parallaxSteps`: Low off → offset, Medium 8, High 16, Ultra 32).
+- **Shader graphs:** a **Parallax Occlusion** node (Height texture, Scale, Steps; outputs UV) for every lit target.
+- Self-shadowing from height is an open question.
+
+**2. Skin: a `skin` shader and graph target.**
+- **Fields:** everything `lit` has, plus `scatteringColor` (how far each of R, G and B travels, as a tint; skin default
+  about `#d1593a`), `scatteringRadius` (mm, 3), `thicknessMap` and `translucency` (0–1, light through thin parts),
+  `curvatureMap` (optional, for the fallback).
+- **Diffusion profile:** Christensen–Burley normalised diffusion, the model HDRP uses. The profile is computed from
+  colour and radius on the CPU (`render/subsurface.ts`, renderer-neutral: the profile, sample offsets and weights, the
+  per-frame rotation, unit-tested).
+- **Profiles per frame:** up to 8 distinct ones, kept as a uniform table; a 3-bit id goes in a geometry-pass target.
+  More than 8 draw as the nearest match, with a warning.
+- **Splitting the light:**
+  - The render pass writes skin pixels' **diffuse** lighting (direct, IBL, probe volumes and lightmaps of 0690, before
+    albedo) to a second colour attachment.
+  - Specular stays in the main image. Babylon's PBR exposes diffuse and specular apart through the existing
+    `reflectivity` / `irradiance` points, and a new `finalDiffuse` point.
+  - If Babylon 9.32's frame-graph render task can't write a second attachment, skin meshes draw their diffuse a second
+    time in a pass that can. Decide when building, and record which.
+- **`subsurface` pass:** in the pass plan after the render pass and before SSGI/SSR. A 2D disk blur of the diffuse
+  target weighted by the profile, depth-aware (it scales with distance, and stops where depth jumps), with
+  `sssSamples` per pixel by tier (Medium 11, High 21, Ultra 32), rotated each frame so TAA (0685) resolves the noise.
+  The result is multiplied by albedo and composited.
+- **Translucency:** Babylon's `isTranslucencyEnabled`, with `thicknessMap`, tinted by the profile. It uses the shadow
+  map's depth for thickness where 0688's lights have one.
+- **Low tier:** no pass. The fallback is pre-integrated skin (Penner): a small lookup by curvature and N·L, which also
+  stands in on WebGL2 without float targets.
+- **Shader graphs:** `skin` target with outputs Scattering Color, Scattering Radius, Thickness, Translucency.
+
+**3. Hair: a `hair` shader and graph target.**
+- **Fields:** `color`, `texture` (with alpha), `alphaCutoff` (0.5), `flowMap` (optional strand direction; otherwise
+  the mesh tangent), `primaryShift` (−0.1), `secondaryShift` (0.1), `primaryRoughness` (0.3), `secondaryRoughness`
+  (0.5), `transmission` (0.5), `rimTint`.
+- **Shading:** a Marschner-style model like HDRP's "physical" hair, written as code at named points:
+  - **R lobe:** shifted, untinted.
+  - **TRT lobe:** shifted the other way, tinted by colour, wider.
+  - **TT:** transmission, for backlit glow.
+  - **Diffuse:** a Kajiya-style wrap term.
+- **New per-light points in `pbrInjection.ts`:** `directDiffuse` and `directSpecular`, covering the per-light include
+  and the clustered-light loop (0079). A per-material define selects the model, so lit materials compile unchanged.
+  `pbrInjection.test.ts` pins the new points to Babylon's shader source.
+- **IBL:** the environment and probes sampled along the shifted reflection direction at the lobe's roughness.
+- **Coverage:** hashed (stochastic) alpha test, which TAA resolves into soft edges. A depth prepass keeps overdraw down
+  on dense cards. Without TAA it's a plain alpha test.
+- **Shadows:** the alpha-clipped cards cast into the shadow maps. Contact shadows (0688) add the self-shadowing that
+  deep opacity maps would give.
+- **Shader graphs:** `hair` target with outputs Tangent, Shift, Roughness ×2, Transmission.
+
+**4. Eyes: an `eye` shader and graph target.**
+- **Fields:** `irisTexture`, `scleraTexture`, `irisRadius` (0.15 of the UV), `irisDepth` (mm, 2.5), `pupilScale` (1),
+  `corneaIOR` (1.376), `limbalRingWidth` and `limbalRingColor`, `corneaRoughness` (0.02).
+- **Shading:**
+  - The view ray refracts at the cornea (Snell's law with `corneaIOR`) and travels to an iris plane `irisDepth` behind
+    it, so the iris's UV shifts as the eye turns.
+  - The cornea is a separate smooth specular layer: Babylon's clear coat, driven by the shader.
+  - The sclera uses the skin pass with a lighter profile, so the eyeball isn't a matte white.
+  - The iris darkens towards its edge (the limbal ring) and gets a caustic brightening on the side away from the
+    light.
+- **Mesh:** one convex eyeball mesh whose UV centre is the pupil, as Unreal's and HDRP's eye samples use. No separate
+  cornea mesh.
+- **Shader graphs:** `eye` target with outputs Iris UV, Iris Depth, Cornea IOR, Limbal Ring, and the `skin` outputs for
+  the sclera.
+
+**5. Where the code goes.**
+- **Formats, defaults and lenient parsing:** `scene/material.ts`.
+- **Renderer-neutral maths:** `render/subsurface.ts`, `render/hairShading.ts` (lobe parameters), `render/eyeShading.ts`
+  (refraction offset). Each is written in KSL where the shader uses it, and tested as JS against reference numbers, as
+  0672 tests fog volumes.
+- **Babylon:** material plugins on the shared base (0225) in `render/babylon/`: `skinMaterial.ts`, `hairMaterial.ts`,
+  `eyeMaterial.ts`, `parallax.ts`. The `subsurface` pass is `subsurfacePasses.ts`.
+- **Pass plan:** `subsurface` joins it, keyed on whether any skin draw is visible, so scenes without skin pay nothing.
+- **Tiers:** `subsurface: "off" | "low" | "medium" | "high"` and `parallaxSteps`, edited in Project settings > Graphics.
+- **Inspector:** shows each shader's fields as it shows `physical`'s. `setMaterialProperty` (0049) takes the new names.
+
+## Alternatives considered
+
+- **Babylon's PrePassRenderer for subsurface scattering.** Already written, but it's a second rendering path beside the
+  frame graph (0274): one that the pass plan, TAA and the warm-up don't know about. 0687 wrote SSGI as our own pass for
+  the same reason.
+- **Separable SSS (Jimenez 2015) instead of a Burley disk.** Two 1D passes, cheaper, but the two directions show as a
+  cross on strong profiles. HDRP moved to the disk. Kept as the Low path if Penner's lookup proves too flat.
+- **Texture-space diffusion.** The highest quality (offline renders, early real-time), but it costs an unwrap pass and
+  a texture per character.
+- **Kajiya–Kay hair only.** Cheaper, one lobe pair, no TT. HDRP still offers it, but backlit hair looks dead without
+  TT, and the cost difference is a few ALU per light.
+- **Strand-based hair (Unreal Groom).** Needs compute rasterisation of millions of segments and its own LOD. Out of
+  reach for this round.
+- **Separate cornea mesh with real transmission (0052).** Physically literal, but it renders the scene behind each eye
+  into the transmission target. Refraction done in the shader gives the same look for a few instructions.
+- **Our own height-map sampler instead of Babylon's parallax.** Separate textures without packing, but it duplicates
+  Babylon's code. Packing once at build is cheaper.
+
+## Consequences
+
+**Positive**
+- Characters stop looking plastic: skin scatters, hair has two highlights and backlit glow, eyes refract.
+- Walls and floors get depth from one height map.
+- Each feature costs only where it's used. The subsurface pass runs only with skin on screen, and every model is behind
+  a define.
+
+**Negative / costs**
+- Three new shaders and graph targets, more material variants to warm (0080), and two new kinds of PBR injection point
+  (per-light diffuse and specular) that each Babylon upgrade must re-check.
+- The subsurface pass adds a full-resolution target and 11–32 samples per skin pixel. A full-screen face close-up is
+  the worst case: no measurement yet.
+- Hashed alpha needs TAA to look right. Tiers without TAA get hard-edged hair.
+- Parallax packs a texture per height/normal pair: memory for the alpha channel, and a compose on first use.
+
+## Deprecates
+
+Nothing.
+
+## Open questions
+
+- Parallax self-shadowing, and depth offset (writing parallax depth so contact shadows and decals match).
+- Skin wrinkle maps blended by animation, and sharing profiles across materials as profile assets.
+- Deep opacity maps or a strand-based path for hair.
+- Eye wetness (the tear line) and caustic accuracy against a reference.
+- Whether `physical`'s sheen should move to the new per-light points too.
+
+## References
+
+- Christensen & Burley, "Approximate Reflectance Profiles for Efficient Subsurface Scattering", 2015; Golubev, "Efficient
+  Screen-Space Subsurface Scattering Using Burley's Normalized Diffusion in Real-Time" (HDRP), SIGGRAPH 2018
+- Jimenez et al., "Separable Subsurface Scattering", 2015; Penner, "Pre-Integrated Skin Shading", GPU Pro 2, 2011
+- Marschner et al., "Light Scattering from Human Hair Fibers", 2003; Karis, "Physically Based Hair Shading in Unreal",
+  SIGGRAPH 2016; Wyman & McGuire, "Hashed Alpha Testing", 2017
+- Jimenez, "Next-Generation Character Rendering" (eyes), GDC 2013; Unity HDRP Eye and Hair shader documentation
+- Tatarchuk, "Practical Parallax Occlusion Mapping", 2006; Babylon `PBRMaterial` parallax and `PBRSubSurfaceConfiguration`
+- `src/engine/render/babylon/pbrInjection.ts`, `mycoMaterialPlugin.ts`, `materials.ts`, `frameGraph.ts`;
+  `src/engine/render/passPlan.ts`; `src/engine/scene/material.ts`

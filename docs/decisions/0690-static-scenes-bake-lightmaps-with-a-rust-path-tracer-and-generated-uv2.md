@@ -1,0 +1,171 @@
+# 0690. Static scenes bake lightmaps with an engine-owned Rust path tracer, into a generated second UV set
+
+- **Status:** Proposed
+- **Date:** 2026-12-07
+- **Deciders:** Chris Carlson
+- **Supersedes:** —
+- **Related:** 0054, 0109, 0110, 0222, 0542, 0543, 0544, 0686, 0687, 0688
+
+## Context
+
+Indirect light today comes from the environment, reflection probes (0054, 0110) and light probe volumes (0687), with
+SSGI on top on High and Ultra. Probe volumes store L1 irradiance every 2 m, so light can't change faster than that grid:
+a doorway, a shelf's underside or the gap behind a crate gets the light of the nearest probes, and SSGI only fills in
+what's on screen. 0687 left lightmaps open as "highest quality for static scenes"; the owner put baked lighting off on
+2026-11-06 and asked for this record on 2026-12-07.
+
+HDRP and Unreal both bake lightmaps for static geometry (HDRP's Progressive Lightmapper, Unreal's GPU Lightmass). What
+that takes:
+
+- **A second UV set without overlaps.** Model data already carries `uvs2` (`scene/models.ts`), but imported models rarely
+  bring one that's usable, and built-in shapes have none.
+- **A ray tracer.** WebGPU has no hardware ray tracing, but a bake is offline: what matters is rays per second over
+  seconds or minutes, not per frame.
+- **Somewhere to store it.** HDR textures plus, for each renderer, which atlas and where in it.
+- **A shader point.** 0687 added the `irradiance` point to `pbrInjection.ts`, which replaces the environment's diffuse
+  irradiance. Probe volumes already use it (`probeVolumePlugin.ts`).
+
+The engine already runs its heavy pure work in Rust cores (audio 0157, animation 0370, visibility 0543, navigation
+0065), built to wasm and tested with `cargo test`. The desktop editor is a Tauri app with a Rust side.
+
+## Decision
+
+**1. What bakes.** A mesh bakes when its `MeshRenderer` has `contributeGI` on (new, default off) and it doesn't move at
+runtime. The bake checks this: a baked renderer whose node moves gets a warning and falls back to the probes.
+`lightmapScale` (1) scales its share of texels. Each `Light` gets `bakeMode: "realtime" | "mixed" | "baked"` (default
+`realtime`):
+- **`realtime`:** not in the bake.
+- **`mixed`:** its bounced light is baked. Its direct light and shadows stay real-time, as today. This is Unity's Baked
+  Indirect.
+- **`baked`:** direct and bounced light are baked, including soft shadows from `lightSize`/`sourceRadius` (0688).
+  Lightmapped meshes skip it at runtime; dynamic meshes get it only through the probe volumes.
+- The environment and sky (0112, 0114) and emissive materials always contribute.
+
+**2. Second UV set at import.** Models gain an import setting `lightmapUVs: "auto" | "keep" | "off"`.
+- **`auto`, the default:** keep the model's own `uvs2` if it has no overlaps and enough padding, otherwise generate one.
+- **Generation:** xatlas, through a maintained npm wasm build, run in the import worker beside meshoptimizer (0542). It
+  follows the per-submesh stream remap that LOD generation already does, and the result is cached on disk the same way.
+- **LOD levels** share LOD0's UV2, carried through `meshopt` simplification's attribute remap. This keeps the lightmap
+  the same across dithered crossfades.
+- **Built-in shapes** (`builtin:cube` …) get a UV2 written by hand.
+- **Storage:** `.mycomesh` moves to v6 with the stream. v5 files load without it, and a bake asks to re-import them.
+- **Code:** `models/lightmapUv/`, renderer-neutral.
+
+**3. The baker is a Rust core, `native/lightbake/`.**
+- **What it does:** builds a BVH (SAH, binned) over the static triangles, puts texels on the surface (positions and
+  normals rasterised into UV2, with conservative coverage so thin geometry isn't missed), and path-traces from each
+  texel: cosine-weighted, `bounces` deep, next-event estimation towards each baked light, the environment as the miss.
+  Alpha-tested materials are traced with their cutout.
+- **Denoising:** in the core, an edge-aware À-trous filter guided by normal, position and albedo. Seams are stitched by
+  matching texels along shared UV2 edges.
+- **Dilation:** padding texels take the colour of nearby covered texels, so bilinear filtering doesn't bleed black.
+- **Two builds of one crate:**
+  - *Native in the Tauri shell* (a Tauri command, threaded with rayon). This is the desktop editor's path.
+  - *wasm* for the browser editor, with wasm threads where the page is cross-origin isolated (0156) and one thread
+    otherwise.
+- **Interface:** the editor hands the core flat buffers (triangles, UV2, material albedo and emission sampled per
+  texel, lights, a prefiltered environment). The core returns texels. It never sees Babylon or scene files.
+- **Progress:** reported per tile; the bake can be cancelled.
+
+**4. Probe volumes bake with the same tracer.** When a lightmap bake runs, each `LightProbeVolume` with
+`refresh: "baked"` is filled by tracing from its probes, so dynamic objects get the same light as the static ones. This
+replaces 0687's cube-capture bake for `baked` volumes. `onLoad` volumes keep the cube capture, since a bake can't run
+in an exported game. Validity comes from the same rays (the share that hit back faces).
+
+**5. Settings.** In scene settings (the Inspector's scene page, beside `preload`), a Lightmapping section:
+
+| Setting | Default |
+|---|---|
+| `texelsPerUnit` | 20 |
+| `maxAtlasSize` | 2048 |
+| `samples` | 256 |
+| `bounces` | 3 |
+| `directional` | on |
+| `denoise` | on |
+| `filtering` | bilinear |
+
+With `directional` on, a second texture stores each texel's dominant light direction (Unity's directional lightmaps,
+Enlighten's model), so normal maps still shade baked light.
+
+**6. Files.** Everything goes under `<scene>.lightmaps/`, which the scene doesn't embed (so baking doesn't dirty the
+scene):
+- `lightmaps.json` (`myco.lightmaps@1`): for each node id, an atlas index and scale-offset; the settings and a hash of
+  the inputs used.
+- `light-N.png`: RGBD-encoded 8-bit, which Babylon decodes natively (encode through `rgbdEncode.ts`).
+- `dir-N.png`, when directional.
+
+The asset kind is `lightmaps`. A scene whose inputs no longer match the hash (moved geometry, changed lights) still
+loads its lightmaps, and the editor shows "Lighting is out of date".
+
+**7. Runtime.** A Myco material plugin on lit, physical and lit-graph materials uses the `irradiance` point:
+- With a lightmap, the environment's diffuse irradiance (and the probe volumes' irradiance) is replaced by the lightmap
+  sampled at UV2. With `directional` on, it's reconstructed with the surface normal.
+- Specular stays with reflection probes and SSR. Reflection probes capture after the lightmaps load, so their cubes
+  hold baked light.
+- `mixed` lights draw their direct light as today. `baked` lights are left out of lightmapped meshes' light lists
+  (Babylon's `excludedMeshes`, or an include mask on the clustered container).
+- Auto-instanced batches (0544) carry the scale-offset as a per-instance `vec4` attribute, and the atlas index joins the
+  batch key.
+- SSGI keeps running on top. With lightmaps it adds only what changed on screen since the bake.
+- The draw key gains `lightmapped`. The warm-up (0080) warms the lightmapped variants a scene names.
+
+**8. Editor and code.**
+- **Plugin `myco.lightmaps`:** the Lighting panel (settings, **Bake**, progress, cancel, Clear, out-of-date state,
+  per-atlas preview), the asset kind, and a texel-density and atlas debug view (a draw mode like 0542's LOD colouring).
+- **Core changes:** the `MeshRenderer` and `Light` fields, UV2 import, the material plugin.
+- **Renderer-neutral rules in `render/lightmaps/`:** the format, packing each renderer's charts into atlases by
+  `texelsPerUnit × lightmapScale × surface area`, the input hash, and directional encode/decode. All unit-tested.
+
+## Alternatives considered
+
+- **WebGPU compute path tracer.** On a good GPU it may well be 5–10× faster. But it needs WebGPU in the editor, and
+  Tauri on Linux (WebKitGTK) has none. It can't run under `cargo test`, and timeouts and device loss on long dispatches
+  need care. Kept as a later accelerator over the same BVH layout.
+- **GPU rasterised hemicubes (render from each texel).** Uses the existing renderer, but costs millions of small
+  renders and has the hemicube's aliasing. Path tracing is what HDRP and Unreal moved to.
+- **Bake in a DCC tool (Blender) and import.** No engine work, but the lights and materials there aren't the engine's,
+  and users must round-trip.
+- **Higher-density probe volumes instead.** Cheap, and it covers dynamic objects too. But memory grows with the cube of
+  the density, and light still leaks through thin walls. HDRP ships both for this reason.
+- **Intel Open Image Denoise.** Best quality, but its native libraries and weights add tens of MB to the desktop
+  editor, and it has no wasm build. Left open, for the native path only.
+- **`.exr` or half-float KTX2 storage.** Exact HDR, but files about 4× larger, and KTX2 needs an encoder. RGBD 8-bit is
+  what Babylon and Unity (RGBM) use.
+
+## Consequences
+
+**Positive**
+- Static scenes get contact-scale indirect light, colour bleeding and soft baked shadows at runtime for one or two
+  texture reads, on every tier and on WebGL2.
+- `baked` lights cost nothing at runtime on lightmapped geometry.
+- Probe volumes become consistent with lightmaps, since one tracer produces both.
+- The core is testable with `cargo test` against analytic cases, such as a furnace test or a Cornell box against a
+  reference.
+
+**Negative / costs**
+- A new Rust core, a wasm build and a Tauri command; xatlas joins the import worker; `.mycomesh` v6.
+- Bakes take time, from seconds to minutes. Untested estimate for 1 M texels × 256 samples × 3 bounces: about 1 G rays,
+  roughly 20–60 s natively on 8–16 cores.
+- Disk and download size: a 2048² RGBD atlas is about 4–8 MB as PNG, doubled when directional.
+- A static flag users must set, and lighting that goes stale when they move things.
+- Lightmapped meshes are another material variant to warm.
+
+## Deprecates
+
+0687's cube-capture bake, for `LightProbeVolume`s with `refresh: "baked"`. It's kept for `onLoad`.
+
+## Open questions
+
+- Shadowmask: baked shadows for `mixed` lights past the real-time shadow distance.
+- Lightmaps for instanced foliage and terrain (0689 §2), which have no per-renderer atlas slot.
+- Progressive preview in the viewport while baking.
+- Streaming lightmaps for large worlds, and GPU-compressed formats (BC6H/ASTC HDR).
+- Whether a WebGPU accelerator is worth building once the CPU numbers are measured.
+
+## References
+
+- `src/engine/render/babylon/pbrInjection.ts` (`irradiance`), `probeVolumePlugin.ts`, `rgbdEncode.ts`, `meshBatches.ts`
+- `src/engine/scene/models.ts` (`uvs2`), `src/engine/models/lod/`, `models/bakedModel.ts`
+- xatlas (MIT); Jendersie et al. / Unity Progressive Lightmapper documentation; Unreal GPU Lightmass documentation
+- Pharr, Jakob & Humphreys, *Physically Based Rendering*, 4th ed. (BVH, path tracing); Dammertz et al., "Edge-Avoiding
+  À-Trous Wavelet Transform", 2010
