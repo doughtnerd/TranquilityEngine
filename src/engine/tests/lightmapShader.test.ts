@@ -51,6 +51,9 @@ describe("lightmaps in the PBR shader (ADR 0690 §7)", () => {
           expect(f).toContain(language === "wgsl" ? "var mycoLightmapDir: texture_2d<f32>;" : "uniform sampler2D mycoLightmapDir;");
           const declared = f.search(language === "wgsl" ? /var\s+finalIrradiance\s*:\s*vec3f\s*=\s*reflectionOut\.environmentIrradiance;/ : /vec3\s+finalIrradiance\s*=\s*reflectionOut\.environmentIrradiance;/);
           expect(declared).toBeGreaterThan(-1);
+          // Declared once: the probe volumes' code at the same point (a layer above) mustn't restate it a second time.
+          expect(f.match(language === "wgsl" ? /var\s+finalIrradiance\b/g : /vec3\s+finalIrradiance\b/g)).toHaveLength(1);
+          expect(f).toContain("mycoProbeIrradiance(finalIrradiance");
           const applied = f.indexOf("finalIrradiance = mycoLightmapIrradiance(");
           expect(f.match(/finalIrradiance = mycoLightmapIrradiance\(/g)).toHaveLength(1);
           expect(applied).toBeGreaterThan(declared);

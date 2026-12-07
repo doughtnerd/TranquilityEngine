@@ -186,7 +186,7 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: definitions(wgsl),
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { irradiance: wgsl ? APPLY_WGSL : APPLY_GLSL }), // ADR 0222
+      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { irradiance: wgsl ? APPLY_WGSL : APPLY_GLSL }, { layer: 1 }), // ADR 0222; layer 1: the lightmap plugin is at layer 0 of the same point
     };
   }
 }

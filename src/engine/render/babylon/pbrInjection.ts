@@ -266,7 +266,8 @@ const LIGHTING_BLOCKS: Record<PbrLanguage, { unrolled: (code: string) => string;
  * every plugin that gives the same key and replaces each match with it once, so two plugins' replacements, each
  * restating Babylon's statement, would add the light twice. A plugin at layer n > 0 gets keys of its own (the same
  * pattern behind n empty groups); Babylon applies them after the layer below, whose restated statement they match
- * again, so its code runs after the other plugin's, before the same sum. Only "lighting" points take a layer.
+ * again, so its code runs after the other plugin's, before the same sum. "lighting" and "after" points take a layer: an
+ * "after" point restates a declaration (`finalIrradiance`), so two plugins at one layer would declare it twice.
  */
 export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: { [P in PbrPoint]?: PbrCode }, options: { layer?: number } = {}): { [key: string]: string } {
   const entries: { [key: string]: string } = {};
@@ -284,7 +285,7 @@ export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: {
       continue;
     }
     if (typeof code !== "string" && def.kind !== "statement") throw new Error(`PBR point "${name}" takes plain code`);
-    if (layer > 0 && def.kind !== "lighting") throw new Error(`PBR point "${name}" takes no layer: only "lighting" points do`);
+    if (layer > 0 && def.kind !== "lighting" && def.kind !== "after") throw new Error(`PBR point "${name}" takes no layer: only "lighting" and "after" points do`);
     if (def.kind === "lighting") {
       const plain = code as string;
       if (plain.includes("$") || plain.includes("{X}")) throw new Error(`PBR point "${name}" takes no "$" or "{X}" in its code`); // Babylon reads "$n" as a capture
@@ -305,7 +306,7 @@ export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: {
         entries[def[language].match] = join(before, def[language].restate, after);
         break;
       case "after":
-        entries[def[language].match] = join(def[language].restate, before);
+        entries[layered(def[language].match)] = join(def[language].restate, before);
         break;
       case "argument":
         entries[def[language].match] = `${def[language].restate}${before ?? ""}`;
