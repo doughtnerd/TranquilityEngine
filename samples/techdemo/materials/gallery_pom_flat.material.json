@@ -1,0 +1,18 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#d8d0c4",
+  "heightScale": 0.08,
+  "parallax": "off",
+  "tiling": [
+    1,
+    1
+  ],
+  "texture": "asset:textures/materials/PavingStones151_color.jpg",
+  "normalMap": "asset:textures/materials/PavingStones151_normal.jpg",
+  "metalRoughMap": "asset:textures/materials/PavingStones151_arm.jpg",
+  "occlusionMap": "asset:textures/materials/PavingStones151_arm.jpg",
+  "roughness": 1,
+  "metalness": 1,
+  "heightMap": "asset:textures/materials/PavingStones151_height.webp"
+}

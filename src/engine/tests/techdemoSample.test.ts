@@ -478,7 +478,7 @@ describe("tech demo sample", () => {
     expect(allOf(LightProbeVolume).length).toBe(1);
     expect(allOf(ReflectionProbe).some((p) => p.boxProjection && p.refresh === "onLoad")).toBe(true);
     const lights = allOf(Light);
-    expect(lights.filter((l) => l.type === "area").length).toBe(3);
+    expect(lights.filter((l) => l.type === "area").length).toBe(4); // the tavern's three and station 4's fill (M9)
     expect(lights.filter((l) => l.type === "spot" && l.iesProfile.replace(/^asset:/, "") === "lights/tavern_bar.ies").length).toBe(1);
     // Seven candles flicker round their authored brightness; four lanterns hold steady.
     const candles = lights.filter((l) => l.node.name === "Candlelight");

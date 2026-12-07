@@ -41,6 +41,8 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `materials/gallery_glass.material.json` | `tools/village.mjs` | material |
 | `materials/gallery_gold.material.json` | `tools/village.mjs` | material |
 | `materials/gallery_iridescent.material.json` | `tools/village.mjs` | material |
+| `materials/gallery_pom.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/gallery_pom_flat.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/gallery_velvet.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/gate_planks.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/gull_body.material.json` | `tools/village.mjs` | material |
@@ -302,9 +304,9 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `music/tav_drone.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
 | `prefabs/stations/dusk_lantern.prefab.json` | `tools/ui.mjs` | a finale lantern (emissive globe and point light) |
 | `prefabs/stations/plaque.prefab.json` | `tools/ui.mjs` | a station's brass plaque (the plate behind its world-space view) |
-| `strings/tour.de.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) (de) |
-| `strings/tour.fr.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) (fr) |
-| `strings/tour.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) |
+| `strings/tour.de.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 4, 5, 10, 11 and 13) (de) |
+| `strings/tour.fr.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 4, 5, 10, 11 and 13) (fr) |
+| `strings/tour.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 4, 5, 10, 11 and 13) |
 | `strings/ui.de.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) (de) |
 | `strings/ui.fr.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) (fr) |
 | `strings/ui.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) |
@@ -375,6 +377,33 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `strings/office.strings.json` | `tools/office.mjs` | harbour master's office and board strings |
 | `textures/generated/sign_harbour_master.png` | `tools/office.mjs` | the harbour master's sign (SVG drawn by tools/office.mjs) |
 <!-- office:end -->
+
+<!-- materials:begin -->
+### Materials and the character study (M9) (written by `tools/materials.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `materials/c_brass.material.json` | `tools/materials.mjs` | material |
+| `materials/c_eye.material.json` | `tools/materials.mjs` | material |
+| `materials/c_hair.material.json` | `tools/materials.mjs` | material |
+| `materials/c_plinth.material.json` | `tools/materials.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/c_skin.material.json` | `tools/materials.mjs` | material |
+| `materials/c_stand_wood.material.json` | `tools/materials.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/c_velvet.material.json` | `tools/materials.mjs` | material: ambientCG maps (see Third-party art) |
+| `models/closeup_eyeball.glb` | `tools/materials.mjs` | station 4: eyeball mesh (12 mm, cornea bulge, UV centre at the pupil), generated |
+| `models/closeup_eyeball.glb.meta.json` | `tools/materials.mjs` | import settings |
+| `models/closeup_hair_tuft.glb` | `tools/materials.mjs` | station 4: hair card tuft (30 cards in two layers), generated |
+| `models/closeup_hair_tuft.glb.meta.json` | `tools/materials.mjs` | import settings |
+| `prefabs/closeup/character_study.prefab.json` | `tools/materials.mjs` | station 4: the character material study (placeholder for the fisherman: marble bust, skin bust, eyes, hair tuft, fill area light) |
+| `textures/closeup/bust_normal.webp` | `tools/materials.mjs` | station 4: marble_bust_01's normal map, copied out of models/marble_bust_01.glb (Poly Haven, CC0; see Third-party art) |
+| `textures/closeup/hair_flow.png` | `tools/materials.mjs` | station 4: hair card flow map (strand direction, RG) |
+| `textures/closeup/hair_strands.png` | `tools/materials.mjs` | station 4: hair card strand strip (four variants, colour with alpha) |
+| `textures/closeup/iris.png` | `tools/materials.mjs` | station 4: procedural iris (stroma fibres, collarette, crypts, pupil) |
+| `textures/closeup/sclera.png` | `tools/materials.mjs` | station 4: procedural sclera (warmer toward the back, branching vessels) |
+| `textures/closeup/skin_curvature.png` | `tools/materials.mjs` | station 4: skin curvature map (red), baked from marble_bust_01's mesh |
+| `textures/closeup/skin_specular.png` | `tools/materials.mjs` | station 4: skin specular strength (red): oily patches and pores |
+| `textures/closeup/skin_thickness.png` | `tools/materials.mjs` | station 4: skin thickness map (green), ray-cast through marble_bust_01's mesh |
+<!-- materials:end -->
 
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
@@ -452,24 +481,30 @@ screen (M7) must name it.
 | `textures/materials/Plaster001_color.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); color, 1k JPG |
 | `textures/materials/Plaster001_normal.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); normal, 1k JPG |
 | `textures/materials/Plaster001_arm.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Plaster001_height.webp` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/PaintedPlaster017_color.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); color, 1k JPG |
 | `textures/materials/PaintedPlaster017_normal.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); normal, 1k JPG |
 | `textures/materials/PaintedPlaster017_arm.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/PaintedPlaster017_height.webp` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/Bricks105_color.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); color, 1k JPG |
 | `textures/materials/Bricks105_normal.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); normal, 1k JPG |
 | `textures/materials/Bricks105_arm.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Bricks105_height.webp` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/RoofingTiles013A_color.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); color, 1k JPG |
 | `textures/materials/RoofingTiles013A_normal.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); normal, 1k JPG |
 | `textures/materials/RoofingTiles013A_arm.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/RoofingTiles013A_height.webp` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/Wood098_color.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; color, 1k JPG |
 | `textures/materials/Wood098_normal.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; normal, 1k JPG |
 | `textures/materials/Wood098_arm.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; AO/roughness/metalness packed, 1k JPG |
 | `textures/materials/PavingStones151_color.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; color, 1k JPG |
 | `textures/materials/PavingStones151_normal.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; normal, 1k JPG |
 | `textures/materials/PavingStones151_arm.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; AO/roughness/metalness packed, 1k JPG |
-| `textures/materials/Planks037A_color.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; color, 1k JPG |
-| `textures/materials/Planks037A_normal.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; normal, 1k JPG |
-| `textures/materials/Planks037A_arm.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/PavingStones151_height.webp` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; displacement (parallax occlusion height), 1k WebP |
+| `textures/materials/Planks037A_color.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks, boat decks; color, 1k JPG |
+| `textures/materials/Planks037A_normal.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks, boat decks; normal, 1k JPG |
+| `textures/materials/Planks037A_arm.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks, boat decks; AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Planks037A_height.webp` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks, boat decks; displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/Fabric085_color.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); color, 1k JPG |
 | `textures/materials/Fabric085_normal.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); normal, 1k JPG |
 | `textures/materials/Fabric085_arm.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); AO/roughness/metalness packed, 1k JPG |
@@ -477,4 +512,14 @@ screen (M7) must name it.
 | `textures/materials/Metal049A_normal.jpg` | [Metal049A](https://ambientcg.com/view?id=Metal049A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | the curio shop's brushed (anisotropic) metal; normal, 1k JPG |
 | `textures/materials/Metal049A_arm.jpg` | [Metal049A](https://ambientcg.com/view?id=Metal049A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | the curio shop's brushed (anisotropic) metal; AO/roughness/metalness packed, 1k JPG |
 | `textures/decals/Leaking012A.webp` | [Leaking012A](https://ambientcg.com/view?id=Leaking012A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | dirt and damp streaks under eaves and windows (DecalProjector); colour + opacity, WebP |
+| `textures/models/modular_wooden_pier_planks_color.webp` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `textures/models/modular_wooden_pier_planks_normal.webp` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `textures/models/modular_wooden_pier_planks_mr.webp` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `textures/models/modular_wooden_pier_planks_height.webp` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `materials/pier_planks.material.json` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `textures/models/dutch_ship_medium_hull_color.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `textures/models/dutch_ship_medium_hull_normal.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `textures/models/dutch_ship_medium_hull_mr.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `textures/models/dutch_ship_medium_hull_height.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `materials/ship_hull.material.json` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
 <!-- prepare-assets:end -->

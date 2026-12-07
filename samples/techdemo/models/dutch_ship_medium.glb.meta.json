@@ -20,5 +20,8 @@
     "lockBorders": false,
     "pixelError": 1
   },
-  "occluder": "auto"
+  "occluder": "auto",
+  "materials": {
+    "dutch_ship_medium_hull": "asset:materials/ship_hull.material.json"
+  }
 }

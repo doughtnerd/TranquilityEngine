@@ -120,6 +120,26 @@
     ],
     "settings": "LOD0 59997 triangles (from 69162), textures WebP ≤ 1024px"
   },
+  "dutch_ship_medium:hull": {
+    "kind": "model",
+    "title": "Dutch Ship Medium",
+    "url": "https://polyhaven.com/a/dutch_ship_medium",
+    "authors": [
+      "James Ray Cock",
+      "Rico Cilliers",
+      "Nicolò Zubbini"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "textures/models/dutch_ship_medium_hull_color.webp",
+      "textures/models/dutch_ship_medium_hull_normal.webp",
+      "textures/models/dutch_ship_medium_hull_mr.webp",
+      "textures/models/dutch_ship_medium_hull_height.webp",
+      "materials/ship_hull.material.json"
+    ],
+    "settings": "the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion"
+  },
   "Fabric085": {
     "kind": "texture",
     "title": "Fabric085",
@@ -316,6 +336,24 @@
       "models/modular_wooden_pier.glb.meta.json"
     ],
     "settings": "LOD0 49986 triangles (from 84780), textures WebP ≤ 1024px"
+  },
+  "modular_wooden_pier:planks": {
+    "kind": "model",
+    "title": "Modular Wooden Pier",
+    "url": "https://polyhaven.com/a/modular_wooden_pier",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "textures/models/modular_wooden_pier_planks_color.webp",
+      "textures/models/modular_wooden_pier_planks_normal.webp",
+      "textures/models/modular_wooden_pier_planks_mr.webp",
+      "textures/models/modular_wooden_pier_planks_height.webp",
+      "materials/pier_planks.material.json"
+    ],
+    "settings": "the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion"
   },
   "ocean_buoy": {
     "kind": "model",

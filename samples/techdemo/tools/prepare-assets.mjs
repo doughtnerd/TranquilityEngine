@@ -12,8 +12,14 @@
 // 3. Terrain layers: colour, normal and height maps from the ambientCG zips, resized to 1k JPG in textures/terrain/.
 //    Surface materials (village, M2): colour, OpenGL normal and a packed ARM map (red ambient occlusion, green
 //    roughness, blue metalness: glTF's layout, so one texture feeds a material's `occlusionMap` and `metalRoughMap`),
-//    1k JPG in textures/materials/. Decal sheets: colour with the zip's opacity as alpha, WebP in textures/decals/.
+//    1k JPG in textures/materials/. Sets with `height` (parallax occlusion, ADR 0691 §1, M9) also get the zip's
+//    displacement map as a greyscale 1k WebP (`<id>_height.webp`, white high). Decal sheets: colour with the zip's
+//    opacity as alpha, WebP in textures/decals/.
 //    Khronos glTF sample models (CC0 or CC-BY 4.0 only, checked in their metadata.json) are copied as they are.
+//    Model surfaces drawn with parallax (M9): Poly Haven publishes no displacement map for the pier or the Dutch ship,
+//    so their height is derived from the surface's ambient-occlusion map (dark gaps between planks are low); the
+//    surface's own colour, normal and metal/rough images are copied out of the committed .glb unchanged, a material
+//    asset draws them with that height, and the model's sidecar `materials` maps the surface to it (ADR 0089).
 // 4. Rewrites the generated part of LICENSES.md: every file written here with its source, author and licence.
 //
 // meshoptimizer and sharp are the repository's own dependencies; nothing is added to package.json.
@@ -33,6 +39,8 @@ sharp.concurrency(2);
  * `mask`: materials drawn alpha-tested instead of blended.
  */
 const LOD3 = { levels: [{ ratio: 0.5, error: 0.01 }, { ratio: 0.25, error: 0.02 }, { ratio: 0.1, error: 0.05 }], attributes: true, permissive: false, lockBorders: false, pixelError: 1 };
+/** Model surfaces drawn with parallax (M9, below): the model's sidecar maps each one to its material asset. */
+const surfaceMaterials = (model) => Object.fromEntries(MODEL_PARALLAX.filter((p) => p.model === model).map((p) => [`${model}_${p.surface}`, `asset:materials/${p.material}.material.json`]));
 const LOD2 = { levels: [{ ratio: 0.4, error: 0.015 }, { ratio: 0.15, error: 0.04 }], attributes: true, permissive: false, lockBorders: false, pixelError: 1 };
 export const MODELS = [
   // Bay and cliffs (M1): the heroes, at 1k.
@@ -73,13 +81,13 @@ export const TERRAIN_TEXTURES = [
 
 /** Surface materials (ambientCG, CC0) for the village's built-in-shape blockouts (M2): colour, normal, packed ARM. */
 export const MATERIAL_TEXTURES = [
-  { id: "Plaster001", use: "house walls (lime plaster)" },
-  { id: "PaintedPlaster017", use: "house walls (painted plaster)" },
-  { id: "Bricks105", use: "house walls, plinths and chimneys (bricks)" },
-  { id: "RoofingTiles013A", use: "roofs (clay tiles)" },
+  { id: "Plaster001", use: "house walls (lime plaster)", height: true },
+  { id: "PaintedPlaster017", use: "house walls (painted plaster)", height: true },
+  { id: "Bricks105", use: "house walls, plinths and chimneys (bricks)", height: true },
+  { id: "RoofingTiles013A", use: "roofs (clay tiles)", height: true },
   { id: "Wood098", use: "doors, shutters, beams, stall frames, shelves, crane" },
-  { id: "PavingStones151", use: "market square and cargo yard paving" },
-  { id: "Planks037A", use: "yard decking, gate and hatch planks" },
+  { id: "PavingStones151", use: "market square and cargo yard paving", height: true },
+  { id: "Planks037A", use: "yard decking, gate and hatch planks, boat decks", height: true },
   { id: "Fabric085", use: "stall awnings and the curio shop's cushion (sheen cloth)" },
   { id: "Metal049A", use: "the curio shop's brushed (anisotropic) metal" },
 ];
@@ -90,6 +98,15 @@ export const MATERIAL_TEXTURES = [
  * opaque over `range`, and `tint`, the sheet's flat colour.
  */
 export const DECAL_TEXTURES = [{ id: "Leaking012A", use: "dirt and damp streaks under eaves and windows (DecalProjector)", alpha: { map: "Roughness", below: 34, range: 18 }, tint: [46, 38, 28] }];
+
+/**
+ * Model surfaces drawn with parallax occlusion (M9). `ao`: the Poly Haven map the height comes from (1k JPG) and its
+ * channel (an ARM map's red is occlusion); `blur`: its softening in pixels; `heightScale`: the material's.
+ */
+export const MODEL_PARALLAX = [
+  { key: "pier_planks", model: "modular_wooden_pier", surface: "planks", ao: "planks_ao", channel: 0, blur: 0.8, material: "pier_planks", heightScale: 0.015, use: "the pier's deck planks" },
+  { key: "ship_hull", model: "dutch_ship_medium", surface: "hull", ao: "hull_arm", channel: 0, blur: 1, material: "ship_hull", heightScale: 0.008, use: "the Dutch ship's hull and deck planks" },
+];
 
 /** Khronos glTF sample models: copied as they are (already small). `licence` is checked against the model's metadata.json. */
 export const KHRONOS_MODELS = [{ name: "RiggedFigure", licence: "CC-BY-4.0", use: "the cargo yard's ragdoll villager (a stand-in until M4's characters)" }];
@@ -168,7 +185,7 @@ async function processTerrainTexture({ id }) {
 
 // --- Surface materials and decals ----------------------------------------------------------------------------------
 
-async function processMaterialTexture({ id }) {
+async function processMaterialTexture({ id, height }) {
   const dir = join(src, "textures", id);
   const files = readdirSync(dir);
   const pick = (suffix) => files.find((f) => f.endsWith(`_${suffix}.jpg`));
@@ -185,6 +202,84 @@ async function processMaterialTexture({ id }) {
   const arm = Buffer.alloc(size * size * 3);
   for (let i = 0; i < size * size; i++) (arm[i * 3] = ao[i]), (arm[i * 3 + 1] = rough[i]), (arm[i * 3 + 2] = metal[i]);
   await sharp(arm, { raw: { width: size, height: size, channels: 3 } }).jpeg({ quality: 85, mozjpeg: true }).toFile(join(out, `${id}_arm.jpg`));
+  if (height) {
+    // Parallax occlusion (ADR 0691 §1): height in red, white high, greyscale.
+    const disp = pick("Displacement");
+    if (!disp) throw new Error(`${id}: the zip has no displacement map`);
+    await fit(disp).greyscale().webp({ quality: 85, effort: 6 }).toFile(join(out, `${id}_height.webp`));
+  }
+}
+
+// --- Model surfaces with parallax (M9) -----------------------------------------------------------------------------
+
+/** One material's images in a committed .glb, by role, as their encoded bytes. */
+function glbSurfaceImages(path, materialName) {
+  const b = readFileSync(path);
+  const jsonLength = b.readUInt32LE(12);
+  const gltf = JSON.parse(b.subarray(20, 20 + jsonLength).toString("utf8"));
+  const binStart = 20 + jsonLength + 8;
+  const m = gltf.materials.find((x) => x.name === materialName);
+  if (!m) throw new Error(`${path}: no material ${materialName}`);
+  const image = (t) => {
+    if (!t) return null;
+    const tex = gltf.textures[t.index];
+    const img = gltf.images[tex.source ?? tex.extensions?.EXT_texture_webp?.source];
+    const view = gltf.bufferViews[img.bufferView];
+    const at = binStart + (view.byteOffset ?? 0);
+    return { bytes: b.subarray(at, at + view.byteLength), mime: img.mimeType };
+  };
+  return { color: image(m.pbrMetallicRoughness?.baseColorTexture), normal: image(m.normalTexture), metalRough: image(m.pbrMetallicRoughness?.metallicRoughnessTexture), doubleSided: !!m.doubleSided };
+}
+
+function fetchPolyHavenMap(model, map) {
+  const path = join(src, "models", model, "textures", `${model}_${map}_1k.jpg`);
+  if (existsSync(path) || skipDownload) return path;
+  const files = fetchJson(`${POLYHAVEN_API}/files/${model}`);
+  const f = files[map]?.["1k"]?.jpg;
+  if (!f) throw new Error(`${model}: Poly Haven has no 1k "${map}" map`);
+  return download(f.url, path);
+}
+
+async function processModelParallax(spec) {
+  const name = `${spec.model}_${spec.surface}`;
+  const images = glbSurfaceImages(join(SAMPLE, "models", `${spec.model}.glb`), name);
+  if (!images.color || !images.normal) throw new Error(`${name}: the model's material has no colour or normal image`);
+  mkdirSync(join(SAMPLE, "textures", "models"), { recursive: true });
+  const ext = (img) => (img.mime === "image/webp" ? "webp" : img.mime === "image/png" ? "png" : "jpg");
+  const rel = {};
+  for (const [role, suffix] of [["color", "color"], ["normal", "normal"], ["metalRough", "mr"]]) {
+    const img = images[role];
+    if (!img) continue;
+    rel[role] = `textures/models/${name}_${suffix}.${ext(img)}`;
+    writeFileSync(join(SAMPLE, rel[role]), img.bytes);
+  }
+  // Height from occlusion at half the colour's size: the channel, softened, stretched over its 2nd–98th percentile (gaps low).
+  // Both surfaces are atlases of small UV islands, so their scales stay small: a large shift would sample a neighbour.
+  const size = (await sharp(images.color.bytes).metadata()).width >> 1;
+  const ao = await sharp(fetchPolyHavenMap(spec.model, spec.ao)).resize(size, size, { fit: "fill" }).extractChannel(spec.channel).blur(spec.blur).raw().toBuffer();
+  const sorted = Uint8Array.from(ao).sort();
+  const lo = sorted[Math.floor(sorted.length * 0.02)], hi = sorted[Math.floor(sorted.length * 0.98)];
+  const h = Buffer.alloc(size * size);
+  for (let i = 0; i < h.length; i++) h[i] = Math.round(255 * Math.min(1, Math.max(0, (ao[i] - lo) / Math.max(1, hi - lo))) ** 0.8);
+  rel.height = `textures/models/${name}_height.webp`;
+  await sharp(h, { raw: { width: size, height: size, channels: 1 } }).webp({ quality: 85, effort: 6 }).toFile(join(SAMPLE, rel.height));
+  // The material: the model's own look plus the height (the tiling is the model's UVs).
+  const material = { format: "myco.material@1", shader: "lit", texture: `asset:${rel.color}`, normalMap: `asset:${rel.normal}` };
+  if (rel.metalRough) Object.assign(material, { metalRoughMap: `asset:${rel.metalRough}`, roughness: 1, metalness: 1 });
+  Object.assign(material, { heightMap: `asset:${rel.height}`, heightScale: spec.heightScale });
+  if (images.doubleSided) material.doubleSided = true;
+  const materialPath = `materials/${spec.material}.material.json`;
+  writeFileSync(join(SAMPLE, materialPath), JSON.stringify(material, null, 2) + "\n");
+  // The model's sidecar draws the surface with it (processModel writes the same `materials` from MODEL_PARALLAX).
+  const sidecarPath = join(SAMPLE, "models", `${spec.model}.glb.meta.json`);
+  const sidecar = JSON.parse(readFileSync(sidecarPath, "utf8"));
+  sidecar.materials = surfaceMaterials(spec.model);
+  writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2) + "\n");
+  sources[`${spec.model}:${spec.surface}`] = {
+    ...sources[spec.model],
+    files: [...Object.values(rel), materialPath],
+    settings: `${spec.use}: the model's own ${spec.surface} images copied out of its .glb, height derived from Poly Haven's ${spec.ao} map, drawn with parallax occlusion`,
+  };
 }
 
 async function processDecalTexture({ id, alpha: from, tint }) {
@@ -447,6 +542,8 @@ async function processModel(spec) {
   const sidecar = { format: "myco.import@1" };
   if (spec.lod) sidecar.lod = spec.lod;
   sidecar.occluder = spec.occluder;
+  const surfaces = surfaceMaterials(spec.name);
+  if (Object.keys(surfaces).length) sidecar.materials = surfaces;
   writeFileSync(join(out, `${spec.name}.glb.meta.json`), JSON.stringify(sidecar, null, 2) + "\n");
   const kb = (statSync(join(out, `${spec.name}.glb`)).size / 1024).toFixed(0);
   console.log(`  ${total} -> ${kept} triangles, ${kb} KB`);
@@ -486,11 +583,17 @@ function writeLicences() {
       const f = `textures/materials/${t.id}_${kind}.jpg`;
       if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${t.use}; ${kind === "arm" ? "AO/roughness/metalness packed" : kind}, 1k JPG |`);
     }
+    const height = `textures/materials/${t.id}_height.webp`;
+    if (t.height && existsSync(join(SAMPLE, height))) rows.push(`| \`${height}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${t.use}; displacement (parallax occlusion height), 1k WebP |`);
   }
   for (const t of DECAL_TEXTURES) {
     const s = sources[t.id];
     const f = `textures/decals/${t.id}.webp`;
     if (s && existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${t.use}; colour + opacity, WebP |`);
+  }
+  for (const p of MODEL_PARALLAX) {
+    const s = sources[`${p.model}:${p.surface}`];
+    for (const f of s?.files ?? []) if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${s.settings} |`);
   }
   const table = [begin, "| File | Source | Author | Licence | Notes |", "|---|---|---|---|---|", ...rows, end].join("\n");
   const text = existsSync(path) ? readFileSync(path, "utf8") : `# Tech demo: asset licences\n\n${begin}\n${end}\n`;
@@ -531,6 +634,12 @@ for (const spec of KHRONOS_MODELS) {
   if (only.length && !only.includes(spec.name)) continue;
   console.log(spec.name);
   processKhronosModel(spec);
+}
+// After the models: these surfaces' images come out of the committed .glb files.
+for (const spec of MODEL_PARALLAX) {
+  if (only.length && !only.includes(spec.key)) continue;
+  console.log(spec.key);
+  await processModelParallax(spec);
 }
 saveSources();
 writeLicences();

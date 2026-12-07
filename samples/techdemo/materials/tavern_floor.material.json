@@ -13,5 +13,7 @@
   "normalMap": "asset:textures/materials/Planks037A_normal.jpg",
   "metalRoughMap": "asset:textures/materials/Planks037A_arm.jpg",
   "occlusionMap": "asset:textures/materials/Planks037A_arm.jpg",
-  "metalness": 1
+  "metalness": 1,
+  "heightMap": "asset:textures/materials/Planks037A_height.webp",
+  "heightScale": 0.03
 }

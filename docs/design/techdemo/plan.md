@@ -52,8 +52,8 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 | Material slots, variants, runtime properties, script material API (0089, 0049, 0107, 0118) | glTF slots; `MeshRenderer.setMaterialProperty` from scripts | done |
 | Shader graphs, sub-graphs, custom functions, Quality Branch node (0046–0048, 0050) | `*.shadergraph.json` (wind sway, sail flutter, flag cloth, neon sign, lighthouse lens) | done / partial (0048) |
 | Hand-written shaders, keywords, variants (0106) | one `*.shader` (the arcade screen's CRT scanline look) | partial |
-| Parallax occlusion (0691 §1) | `heightMap`, `heightScale`, `parallax: "occlusion"` (cobbles, bricks, roof tiles, pier planks) | building |
-| Skin, hair, eye (0691 §2–4) | `skin`, `hair`, `eye` materials (or graph targets) on the close-up character | building |
+| Parallax occlusion (0691 §1) | `heightMap`, `heightScale`, `parallax: "occlusion"` (cobbles, bricks, plaster, roof tiles, pier planks, ship hull, curio shop tiles) | GPU? (M9) |
+| Skin, hair, eye (0691 §2–4) | `skin`, `hair`, `eye` materials (or graph targets) on the close-up character | GPU? (M9: on station 4's material study until the head is chosen) |
 | glTF import (Draco, meshopt, KTX2, KHR material extensions) (0088) | Poly Haven / Khronos `.gltf` + sidecars | partial (skins and animations come through the animation import) |
 
 ### 1.4 Post-processing
@@ -279,8 +279,8 @@ The demo ships the four default tiers and adds a **Cinematic** tier above Ultra.
 | `lodBias` / `lodFirstLevel` / `lodCrossfade` | 1.5 / 0 / on | 2.0 / 0 / on | |
 | `occlusionBuffer` / `occluderBudget` | high / 20000 | high / 40000 | |
 | `lights2D` | high | high | arcade |
-| `parallaxSteps` (0691) | 32 | 32 | new field |
-| `sssSamples` (0691) | 32 | 32 | new field |
+| `parallaxSteps` (0691) | 32 | 64 | set (M9); Low 0, Medium 8, High 16 |
+| `subsurface` (0691; the plan's `sssSamples`) | high (32 samples) | high | set (M9); Low off, Medium low, High medium |
 
 Per-scene and per-component settings at maximum:
 - **PostProcessing:** `exposureMode: "automatic"` with tuned min/max EV and adaptation, AgX tone mapping, the golden-hour LUT, a light vignette.
@@ -385,7 +385,7 @@ Milestones are each shippable (the sample opens and plays). Following the repo r
 | **M6 Arcade** | the 2D mini-game, render texture, CRT shader, Arcade input context (station 8) | no |
 | **M7 UI, audio, cinematics** | Title/Loading/Pause/Settings/Credits, captions, plaques, rebinding, interactive music, fly-through and finale timelines, lighthouse, harbour office, regatta Worlds (stations 0, 9, 12, 13) | M7b built (stations 9, 12; headless only) |
 | **M8 Lightmaps** | UV2 import on interior and market meshes, `contributeGI`/`bakeMode`, a bake of the tavern and the market fronts, probe volumes re-baked by the tracer | **0690** |
-| **M9 Materials** | POM on cobbles, bricks, roofs and deck; the close-up character with skin/hair/eye after the owner picks the head (marble bust placeholder before that) | **0691** |
+| **M9 Materials** | POM on cobbles, bricks, roofs and deck; the close-up character with skin/hair/eye after the owner picks the head (marble bust placeholder before that) | **0691** (built: POM, tiers, station 4 placeholder + material study; the head still waits on the owner) |
 | **M10 Polish** | perf pass per tier (Low must still run), size budget check, web and desktop exports, README (controls, the debug-link how-to, credits) | — |
 
 **Before 0690/0691 land:** M0–M7, about 80% of the demo. Stations 4 and 7 run on placeholders until then:

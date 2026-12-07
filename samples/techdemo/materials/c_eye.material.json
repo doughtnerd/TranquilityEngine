@@ -1,0 +1,15 @@
+{
+  "format": "myco.material@1",
+  "shader": "eye",
+  "color": "#ffffff",
+  "roughness": 0.25,
+  "irisTexture": "asset:textures/closeup/iris.png",
+  "scleraTexture": "asset:textures/closeup/sclera.png",
+  "irisRadius": 0.086,
+  "irisDepth": 2.5,
+  "pupilScale": 1.1,
+  "corneaIOR": 1.376,
+  "corneaRoughness": 0.02,
+  "limbalRingWidth": 0.12,
+  "limbalRingColor": "#1f1712"
+}

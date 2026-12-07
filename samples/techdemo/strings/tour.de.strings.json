@@ -42,6 +42,16 @@
       "status": "translated",
       "source": null
     },
+    "station.4.name": {
+      "text": "Die Charakterstudie",
+      "status": "translated",
+      "source": null
+    },
+    "station.4.features": {
+      "text": "Ein Platzhalter für den Fischer, bis sein Kopf gewählt ist: die Marmorbüste, eine Hautbüste (Subsurface-Streuung, durchscheinende Ohren, zweilappiges Glanzlicht), Augen (Hornhautbrechung, Iristiefe, Limbusring) und ein Büschel Haarkarten (zwei verschobene Glanzlichter, Gegenlichtschimmer, gehashtes Alpha), von einem Flächen-Fülllicht mit Kontaktschatten beleuchtet.",
+      "status": "translated",
+      "source": null
+    },
     "station.5.name": {
       "text": "Der Frachthof",
       "status": "translated",

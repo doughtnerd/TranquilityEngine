@@ -16,5 +16,8 @@
     "lockBorders": false,
     "pixelError": 1
   },
-  "occluder": "none"
+  "occluder": "none",
+  "materials": {
+    "modular_wooden_pier_planks": "asset:materials/pier_planks.material.json"
+  }
 }

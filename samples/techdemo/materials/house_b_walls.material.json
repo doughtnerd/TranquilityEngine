@@ -11,5 +11,7 @@
   "metalRoughMap": "asset:textures/materials/PaintedPlaster017_arm.jpg",
   "occlusionMap": "asset:textures/materials/PaintedPlaster017_arm.jpg",
   "roughness": 1,
-  "metalness": 1
+  "metalness": 1,
+  "heightMap": "asset:textures/materials/PaintedPlaster017_height.webp",
+  "heightScale": 0.025
 }

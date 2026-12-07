@@ -153,7 +153,7 @@ describe("tech demo UI, music and cinematics (M7a)", () => {
     expect(fly.duration).toBeGreaterThan(150);
     expect(fly.tracks.filter((t) => t.kind === "float" && t.target.field === "focusDistance").length).toBe(2);
     const stations = nodes.filter((nd) => component(nd, "techdemo.Station")).map((nd) => component(nd, "techdemo.Station")!.index);
-    expect(stations).toEqual([1, 2, 3, 5, 6, 7, 10, 11]);
+    expect(stations).toEqual([1, 2, 3, 4, 5, 6, 7, 10, 11]);
     const cues = nodes.filter((nd) => nd.parent === "u-flythrough" && component(nd, "techdemo.CaptionCue")).map((nd) => component(nd, "techdemo.CaptionCue")!.station);
     expect(cues).toEqual(stations);
     // The finale keys the sun's intensity and the exposure, never the sun's direction.

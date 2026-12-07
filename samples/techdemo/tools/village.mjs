@@ -12,12 +12,13 @@
 //
 // It reads the bay's height function (bay.mjs) to set houses, the pier and the yard on the ground, and the committed
 // models (decoded with meshoptimizer) for the footprints. Needs the ambientCG textures prepare-assets.mjs writes.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MeshoptDecoder } from "meshoptimizer";
 import sharp from "sharp";
 import { heightAt } from "./bay.mjs";
 import { REPO, SAMPLE } from "./lib.mjs";
+import { pbrMaps } from "./scenekit.mjs";
 
 const FORMAT = "myco.scene@6";
 const D = Math.PI / 180;
@@ -88,11 +89,7 @@ const materials = new Map();
 /** A material asset; `pbr` names an ambientCG set from prepare-assets (colour, normal, packed ARM). */
 function material(name, { pbr, ...settings }) {
   const m = { format: "myco.material@1", shader: "lit", ...settings };
-  if (pbr) {
-    const base = `asset:textures/materials/${pbr}`;
-    if (!existsSync(join(SAMPLE, "textures", "materials", `${pbr}_color.jpg`))) throw new Error(`${pbr}: run prepare-assets.mjs first`);
-    Object.assign(m, { texture: `${base}_color.jpg`, normalMap: `${base}_normal.jpg`, metalRoughMap: `${base}_arm.jpg`, occlusionMap: `${base}_arm.jpg`, roughness: 1, metalness: 1 }, settings);
-  }
+  if (pbr) Object.assign(m, pbrMaps(pbr), settings);
   if (materials.has(name) && JSON.stringify(materials.get(name)) !== JSON.stringify(m)) throw new Error(`material ${name} defined twice differently`);
   materials.set(name, m);
   return name;
@@ -348,6 +345,9 @@ for (const [key, spec] of Object.entries(HOUSES)) housePrefab[key] = prefab(`vil
 // Physical materials on built-in shapes (no Khronos models were needed): solid glass with transmission and a tinted
 // attenuation, car paint (metallic base under a clear coat), velvet (sheen over ambientCG Fabric085), an iridescent
 // shell, anisotropic brushed metal (ambientCG Metal049A), plus the marble bust; a ReflectionProbe over the bay.
+// M9: two cobble tiles side by side on the bay's floor, the same maps with parallax occlusion and without (ADR 0691 §1).
+material("gallery_pom", { pbr: "PavingStones151", color: "#d8d0c4", heightScale: 0.08, tiling: [1, 1] });
+material("gallery_pom_flat", { pbr: "PavingStones151", color: "#d8d0c4", heightScale: 0.08, parallax: "off", tiling: [1, 1] });
 material("gallery_glass", { shader: "physical", color: "#ffffff", roughness: 0.02, metalness: 0, transmission: 1, thickness: 0.3, ior: 1.5, attenuationColor: "#bfe8d6", attenuationDistance: 0.6 });
 material("gallery_carpaint", { shader: "physical", color: "#8e0f16", roughness: 0.38, metalness: 0.65, clearcoat: 1, clearcoatRoughness: 0.03 });
 material("gallery_velvet", { pbr: "Fabric085", shader: "physical", color: "#5b1a3a", sheen: 1, sheenColor: "#ff9cc4", sheenRoughness: 0.35, tiling: [1, 1] });
@@ -386,6 +386,8 @@ const curioPrefab = (() => {
   part("brushed", "Brushed Metal Cylinder (anisotropy)", [T([-0.9, 1.5 + 0.2, -0.15], ID, [0.24, 0.2, 0.24]), mesh("builtin:cylinder", "gallery_brushed")]);
   part("brushed-disc", "Brushed Metal Disc (anisotropy)", [T([0.1, 1.5 + 0.17, -0.25], qAxis([1, 0, 0], -75), [0.32, 0.02, 0.32]), mesh("builtin:cylinder", "gallery_brushed")]);
   part("gold-vase", "Gold Vase", [T([1.1, 1.5 + 0.18, -0.15], ID, [0.16, 0.18, 0.16]), mesh("builtin:cylinder", "gallery_gold")]);
+  part("pom-tile", "Cobble Tile (parallax occlusion)", [T([0.95, 0.24, -0.3], qAxis([1, 0, 0], -15), [0.5, 0.5, 0.03]), cube("gallery_pom")]);
+  part("pom-tile-flat", "Cobble Tile (normal map only)", [T([1.6, 0.24, -0.3], qAxis([1, 0, 0], -15), [0.5, 0.5, 0.03]), cube("gallery_pom_flat")]);
   part("bay-light", "Display Light", [T([0, bayH - 0.12, 0.1], qAxis([1, 0, 0], 90)), C("engine.Light", { type: "spot", unit: "lumen", intensity: 420, color: [1, 0.86, 0.7, 1], range: 4, spotAngle: 110, spotSoftness: 0.6, castShadows: true, shadowQuality: "pcf" })]);
   part("bay-probe", "Reflection Probe", [T([0, bayH / 2, 0]), C("engine.ReflectionProbe", { size: [bayW + 0.4, bayH + 0.4, bayD + 0.6], refresh: "onLoad", boxProjection: true, blendDistance: 0.3 })]);
   return prefab("village/curio_shop", nodes, "station 11: curio shop with the material gallery bay window");

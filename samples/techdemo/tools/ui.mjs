@@ -7,7 +7,7 @@
 // - string tables `ui` (every screen's text) and `tour` (the captions of stations 0, 1, 2, 3, 5, 10, 11 and 13; life.mjs
 //   owns 6 and 7) in English, French and German, and `ui/creditList.ts`, the credits screen's list, from LICENSES.md's
 //   third-party table;
-// - the brass plaque prefab and a station node per built station (1, 2, 3, 5, 6, 7, 10, 11): a `techdemo.Station`, a
+// - the brass plaque prefab and a station node per built station (1, 2, 3, 4, 5, 6, 7, 10, 11): a `techdemo.Station`, a
 //   world-space `UIView` (ui/Plaque.svelte) and the heavy parts the StationSystem switches by distance;
 // - the input assets: the tour's action set, the free-roam context (Escape/Start pause, F3 stats) and the Cinematic
 //   context (skip, play/pause);
@@ -129,6 +129,8 @@ stringTable("tour", [
   ["station.2.features", "Gerstner water, shoreline surf from the depth map, GPU wakes with hull footprints, buoyancy, impact spray.", "Eau de Gerstner, ressac côtier issu de la carte de profondeur, sillages GPU avec empreintes de coque, flottabilité, gerbes d'impact.", "Gerstner-Wasser, Brandung aus der Tiefenkarte, GPU-Kielwasser mit Rumpfabdrücken, Auftrieb, Aufprallgischt."],
   ["station.3.name", "The Pier", "La jetée", "Der Steg"],
   ["station.3.features", "Instanced modular pier, ropes and bunting as lines, decals, clustered lantern lights, gull trails, spatial audio.", "Jetée modulaire instanciée, cordages et fanions en lignes, décalcomanies, lanternes en éclairage groupé, traînées de mouettes, audio spatial.", "Instanzierter modularer Steg, Seile und Wimpel als Linien, Decals, geclusterte Laternenlichter, Möwenspuren, räumlicher Klang."],
+  ["station.4.name", "The Character Study", "L'étude de personnage", "Die Charakterstudie"],
+  ["station.4.features", "A stand-in for the fisherman until his head is chosen: the marble bust, a skin bust (subsurface scattering, translucent ears, dual-lobe specular), eyes (cornea refraction, iris depth, limbal ring) and a tuft of hair cards (two shifted highlights, backlit glow, hashed alpha), lit by a fill area light with contact shadows.", "En attendant la tête du pêcheur : le buste de marbre, un buste en peau (diffusion sous-surfacique, oreilles translucides, double lobe spéculaire), des yeux (réfraction de la cornée, profondeur de l'iris, anneau limbique) et une mèche de cartes de cheveux (deux reflets décalés, lueur en contre-jour, alpha haché), sous une lumière d'appoint surfacique avec ombres de contact.", "Ein Platzhalter für den Fischer, bis sein Kopf gewählt ist: die Marmorbüste, eine Hautbüste (Subsurface-Streuung, durchscheinende Ohren, zweilappiges Glanzlicht), Augen (Hornhautbrechung, Iristiefe, Limbusring) und ein Büschel Haarkarten (zwei verschobene Glanzlichter, Gegenlichtschimmer, gehashtes Alpha), von einem Flächen-Fülllicht mit Kontaktschatten beleuchtet."],
   ["station.5.name", "Cargo Yard", "Le parc à marchandises", "Der Frachthof"],
   ["station.5.features", "Rigid bodies, hinge, rope, ball, slider and spring joints, a ragdoll that gets up, trigger events, camera shake. F throws a crate, G swings the crane.", "Corps rigides, liaisons pivot, corde, rotule, glissière et ressort, un pantin qui se relève, déclencheurs, tremblement de caméra. F lance une caisse, G fait pivoter la grue.", "Starrkörper, Scharnier-, Seil-, Kugel-, Schiebe- und Federgelenke, eine Ragdoll, die wieder aufsteht, Trigger, Kamerawackeln. F wirft eine Kiste, G schwenkt den Kran."],
   ["station.10.name", "Clifftop Meadow", "La prairie de la falaise", "Die Klippenwiese"],
@@ -137,7 +139,7 @@ stringTable("tour", [
   ["station.11.features", "Material gallery: clear coat, sheen, transmission, iridescence, anisotropy, a reflection probe.", "Galerie de matériaux : vernis, lustre, transmission, irisation, anisotropie, une sonde de réflexion.", "Materialgalerie: Klarlack, Glanz, Transmission, Irisieren, Anisotropie, eine Reflexionssonde."],
   ["station.13.name", "Finale", "Finale", "Finale"],
   ["station.13.features", "A timeline pulls back at dusk: lantern groups light in sequence, the sun dims, the Finale music stem plays and a marker opens the credits.", "Une timeline recule au crépuscule : les groupes de lanternes s'allument tour à tour, le soleil baisse, le thème final joue et un repère ouvre les crédits.", "Eine Timeline fährt in der Dämmerung zurück: Laternengruppen gehen nacheinander an, die Sonne wird schwächer, das Finale-Thema spielt und ein Marker öffnet den Abspann."],
-], "station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13)");
+], "station captions (stations 0, 1, 2, 3, 4, 5, 10, 11 and 13)");
 
 // =====================================================================================================================
 // Credits (ui/creditList.ts, from LICENSES.md's third-party table)
@@ -438,6 +440,7 @@ const STATIONS = [
   [1, "station-1", [52, null, -136], null, "0112, 0689, 0542, 0543, 0079", "exterior", []],
   [2, "v-station-2", [-18, 1.8, 13.2], null, "0072, 0459, 0663, 0665", "exterior", []],
   [3, "v-station-3", [20, 1.8, 13.2], null, "0396, 0395, 0688, 0347", "exterior", []],
+  [4, "c-station-4", [-64.6, 1.75, 12.9], 180, "0691, 0688, 0685", "exterior", []],
   [5, "v-station-5", [30, 3.0, -18], null, "0092, 0375, 0336", "exterior", []],
   [6, "v-station-6", [55, 7.7, 8], null, "0057, 0671, 0065, 0355, 0357", "market", ["l-brazier", "l-fish-stall", "l-vendor-fish", "l-vendor-fruit"]],
   [7, "t-station-7", [48.5, null, -20], 0, "0687, 0688, 0079, 0347", "tavern", ["t-fiddler"]],
@@ -496,7 +499,7 @@ const smooth = (u) => u * u * (3 - 2 * u);
 const aboveGround = (p) => [p[0], Math.max(p[1], Math.max(heightAt(p[0], p[2]), 0) + 1.6), p[2]];
 
 // Each shot dollies toward its station's viewpoint: [look distance, back, side, rise] in metres.
-const SHOT = { 1: [150, 40, 25, 10], 2: [35, 12, -8, 2], 3: [25, 10, 6, 2], 5: [15, 8, -5, 3], 6: [20, 10, 6, 3], 7: [8, 0, -1.6, 0], 10: [40, 15, 10, 5], 11: [6, 5, 3, 0.5] };
+const SHOT = { 1: [150, 40, 25, 10], 2: [35, 12, -8, 2], 3: [25, 10, 6, 2], 4: [4.6, 4, 1.5, 0.3], 5: [15, 8, -5, 3], 6: [20, 10, 6, 3], 7: [8, 0, -1.6, 0], 10: [40, 15, 10, 5], 11: [6, 5, 3, 0.5] };
 const SHOT_LENGTH = 22, SAMPLE_STEP = 2;
 const FLY_LENGTH = STATIONS.length * SHOT_LENGTH + 2;
 const shots = STATIONS.map(([index, viewId], i) => {

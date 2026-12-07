@@ -42,6 +42,16 @@
       "status": "translated",
       "source": null
     },
+    "station.4.name": {
+      "text": "L'étude de personnage",
+      "status": "translated",
+      "source": null
+    },
+    "station.4.features": {
+      "text": "En attendant la tête du pêcheur : le buste de marbre, un buste en peau (diffusion sous-surfacique, oreilles translucides, double lobe spéculaire), des yeux (réfraction de la cornée, profondeur de l'iris, anneau limbique) et une mèche de cartes de cheveux (deux reflets décalés, lueur en contre-jour, alpha haché), sous une lumière d'appoint surfacique avec ombres de contact.",
+      "status": "translated",
+      "source": null
+    },
     "station.5.name": {
       "text": "Le parc à marchandises",
       "status": "translated",

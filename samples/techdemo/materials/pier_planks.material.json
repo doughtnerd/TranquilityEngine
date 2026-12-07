@@ -1,0 +1,12 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "texture": "asset:textures/models/modular_wooden_pier_planks_color.webp",
+  "normalMap": "asset:textures/models/modular_wooden_pier_planks_normal.webp",
+  "metalRoughMap": "asset:textures/models/modular_wooden_pier_planks_mr.webp",
+  "roughness": 1,
+  "metalness": 1,
+  "heightMap": "asset:textures/models/modular_wooden_pier_planks_height.webp",
+  "heightScale": 0.015,
+  "doubleSided": true
+}

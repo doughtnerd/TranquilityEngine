@@ -2398,6 +2398,76 @@
       ]
     },
     {
+      "id": "pom-tile",
+      "name": "Cobble Tile (parallax occlusion)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.95,
+              0.24,
+              -0.3
+            ],
+            "rotation": [
+              -0.130526,
+              0,
+              0,
+              0.991445
+            ],
+            "scale": [
+              0.5,
+              0.5,
+              0.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gallery_pom.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pom-tile-flat",
+      "name": "Cobble Tile (normal map only)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.6,
+              0.24,
+              -0.3
+            ],
+            "rotation": [
+              -0.130526,
+              0,
+              0,
+              0.991445
+            ],
+            "scale": [
+              0.5,
+              0.5,
+              0.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gallery_pom_flat.material.json"
+          }
+        }
+      ]
+    },
+    {
       "id": "bay-light",
       "name": "Display Light",
       "parent": "bay",

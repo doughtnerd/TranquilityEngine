@@ -1,0 +1,15 @@
+{
+  "format": "myco.material@1",
+  "shader": "hair",
+  "color": "#ffffff",
+  "texture": "asset:textures/closeup/hair_strands.png",
+  "flowMap": "asset:textures/closeup/hair_flow.png",
+  "alphaCutoff": 0.4,
+  "doubleSided": true,
+  "primaryShift": -0.1,
+  "secondaryShift": 0.12,
+  "primaryRoughness": 0.28,
+  "secondaryRoughness": 0.5,
+  "transmission": 0.65,
+  "rimTint": "#ffc890"
+}
