@@ -436,7 +436,7 @@ describe("tech demo sample", () => {
   it("gives the M5 tavern prefabs probes, area, IES and point lights, fog shafts, occluding walls and a reverb zone, all ready for the lightmap bake (station 7)", () => {
     const tavern = prefabComponents("prefabs/tavern/tavern.prefab.json");
     expect(tavern.get("engine.LightProbeVolume")).toEqual([expect.objectContaining({ refresh: "baked", bakedData: "asset:scenes/main.probes/probes.lpv", spacing: 1 })]);
-    expect(tavern.get("engine.ReflectionProbe")).toEqual([expect.objectContaining({ refresh: "onLoad", boxProjection: true })]);
+    expect(tavern.get("engine.ReflectionProbe")).toEqual([expect.objectContaining({ refresh: "baked", bakedMap: "asset:scenes/main.probes/tavern.env", boxProjection: true })]); // ADR 0697: no capture on load or a tier switch
     expect(tavern.get("engine.AudioReverbZone")).toEqual([expect.objectContaining({ preset: "room" })]);
     expect(tavern.get("engine.AudioZone")![0]).toMatchObject({ heard: "inside" });
     const lights = tavern.get("engine.Light")!;
@@ -476,7 +476,8 @@ describe("tech demo sample", () => {
       engine.step(1 / 60);
     }
     expect(allOf(LightProbeVolume).length).toBe(1);
-    expect(allOf(ReflectionProbe).some((p) => p.boxProjection && p.refresh === "onLoad")).toBe(true);
+    // ADR 0697: both probes use their baked maps, which are in the project.
+    expect(allOf(ReflectionProbe).every((p) => p.boxProjection && p.refresh === "baked" && Assets.has(p.bakedMap.replace(/^asset:/, "")))).toBe(true);
     const lights = allOf(Light);
     expect(lights.filter((l) => l.type === "area").length).toBe(4); // the tavern's three and station 4's fill (M9)
     expect(lights.filter((l) => l.type === "spot" && l.iesProfile.replace(/^asset:/, "") === "lights/tavern_bar.ies").length).toBe(1);

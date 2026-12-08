@@ -38,10 +38,12 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.registerInstancedBuffer
+import "./instancedBufferGuard"; // its per-pass WebGPU buffers follow the array when it grows
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstanceSetBuffer
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { compiledWith } from "./effectDefines";
 import { pbrInjections } from "./pbrInjection";
 import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 
@@ -63,8 +65,16 @@ export const WARM_LIGHTMAP_ATLASES: { readonly flat: LightmapAtlas; readonly dir
   directional: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: "", filtering: "bilinear", scale: 1, generation: -1 },
 };
 
-/** The atlas each effect's defines were prepared with (defines are per submesh and render pass), so binding matches the compiled shader. */
-const compiledAtlas = new WeakMap<MaterialDefines, LightmapAtlas>();
+const warmScaled = new Map<string, LightmapAtlas>();
+
+/** The warm-up's placeholder atlas for `variant` at RGBD scale `scale` (ADR 0080: the scale is part of the shader variant). */
+export function warmLightmapAtlas(variant: "flat" | "directional", scale = 1): LightmapAtlas {
+  if (scale === 1) return WARM_LIGHTMAP_ATLASES[variant];
+  const key = `${variant}|${scale}`;
+  let atlas = warmScaled.get(key);
+  if (!atlas) warmScaled.set(key, (atlas = { ...WARM_LIGHTMAP_ATLASES[variant], scale }));
+  return atlas;
+}
 
 class LightmapDefines extends MaterialDefines {
   MYCO_LIGHTMAP = false;
@@ -183,6 +193,9 @@ export function releaseLightmapTextures(scene: Scene, generation: number): void 
 
 /** @internal The lightmap plugin (ADR 0690 §7). */
 export class MycoLightmapPlugin extends MycoMaterialPlugin {
+  /** Babylon calls `hardBindForSubMesh` (the atlas, at every draw) only on plugins that ask for its extra events. */
+  override registerForExtraEvents = true;
+
   constructor(material: PBRBaseMaterial) {
     super(material, PLUGIN_NAME, PRIORITY, new LightmapDefines());
     this.register();
@@ -205,8 +218,6 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
 
   override prepareDefines(defines: LightmapDefines, _scene: Scene, mesh: AbstractMesh): void {
     const atlas = MycoLightmapPlugin.lit(mesh);
-    if (atlas) compiledAtlas.set(defines, atlas);
-    else compiledAtlas.delete(defines);
     defines.MYCO_LIGHTMAP = !!atlas;
     defines.MYCO_LIGHTMAP_DIR = !!atlas && atlas.directionUrl !== null;
     defines.MYCO_LIGHTMAP_SCALE = atlas ? atlas.scale : false;
@@ -228,14 +239,16 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
   }
 
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
-    // Bind what the effect was compiled with (its defines), not what the mesh reads as now: a WebGPU bind group that
-    // lacks a texture its shader declares fails the whole draw ("Required member is undefined").
-    const defines = subMesh.materialDefines as LightmapDefines | null;
-    if (!defines?.MYCO_LIGHTMAP) return;
-    const atlas = compiledAtlas.get(defines) ?? MycoLightmapPlugin.lit(subMesh.getRenderingMesh()) ?? (defines.MYCO_LIGHTMAP_DIR ? WARM_LIGHTMAP_ATLASES.directional : WARM_LIGHTMAP_ATLASES.flat);
+    // Bind what the drawn effect declares, not what the mesh or the defines say now: while a new variant compiles,
+    // Babylon draws with the previous effect (shader hot-swapping) though the defines already describe the new one, and
+    // a WebGPU bind group that lacks a texture its shader declares fails the whole draw.
+    const effect = subMesh.effect;
+    if (!compiledWith(effect, "MYCO_LIGHTMAP")) return;
+    const dir = compiledWith(effect, "MYCO_LIGHTMAP_DIR");
+    const atlas = MycoLightmapPlugin.lit(subMesh.getRenderingMesh()) ?? (dir ? WARM_LIGHTMAP_ATLASES.directional : WARM_LIGHTMAP_ATLASES.flat);
     const t = lightmapTextures(scene, atlas);
     ubo.setTexture(LIGHT_SAMPLER, t.light);
-    if (defines.MYCO_LIGHTMAP_DIR) ubo.setTexture(DIR_SAMPLER, t.direction ?? lightmapTextures(scene, WARM_LIGHTMAP_ATLASES.directional).direction!);
+    if (dir) ubo.setTexture(DIR_SAMPLER, t.direction ?? lightmapTextures(scene, WARM_LIGHTMAP_ATLASES.directional).direction!);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {

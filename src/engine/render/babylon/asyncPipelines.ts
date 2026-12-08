@@ -10,6 +10,10 @@
  * async compile with the state Babylon has just set up for it, and that one draw is skipped; once the
  * pipeline is in Babylon's cache, draws with that state find it there.
  *
+ * Every draw of a World's engine takes this path (ADR 0698 §5, as Unreal's `r.PSOPrecache.ProxyCreationWhenPSOReady` and
+ * Unity's asynchronous shader compilation): a mesh whose pipeline isn't made yet appears a few frames late instead of
+ * stopping the frame. A capture whose result must be complete (a probe's faces) draws `blocking`.
+ *
  * A World's first frames (`FirstFrames` below, run by `pipelineReadiness.ts`, ADR 0120, 0240) use the same path for every draw of the frame graph,
  * Babylon's own post-process passes and the screen UI layer included, and are held on the clear colour
  * while any was skipped.
@@ -28,6 +32,9 @@ interface GPUDevice {
   createRenderPipelineAsync(descriptor: GPURenderPipelineDescriptor): Promise<GPURenderPipeline>;
   createRenderPipeline(descriptor: GPURenderPipelineDescriptor): GPURenderPipeline;
 }
+
+/** Each engine's hook, for `blocking`. */
+const installed = new WeakMap<AbstractEngine, AsyncPipelines>();
 
 /** Thrown from the pipeline lookup to skip a draw whose pipeline is compiling. */
 const SKIP = Symbol("myco.skipDraw");
@@ -60,8 +67,17 @@ export class AsyncPipelines {
   finished = 0;
   /** Pipelines made blocking (`createRenderPipeline`) so far: a frame that made one stalled while it compiled (ADR 0616's frame phase). */
   blocking = 0;
+  /** `blocking` scopes open: draws make their pipelines as Babylon makes them. */
+  private holds = 0;
 
-  private constructor(cache: PipelineCache, device: GPUDevice, engine: WebGPUInternals, active: () => boolean, shown: () => boolean) {
+  private constructor(
+    private readonly owner: AbstractEngine,
+    cache: PipelineCache,
+    device: GPUDevice,
+    engine: WebGPUInternals,
+    active: () => boolean,
+    shown: () => boolean,
+  ) {
     const lookupOriginal = cache.getRenderPipeline;
     const drawOriginal = engine._draw!;
     const createOriginal = device.createRenderPipeline;
@@ -76,7 +92,7 @@ export class AsyncPipelines {
     // frame graph for good (the view stayed black).
     let inDraw = false;
     cache.getRenderPipeline = (fillMode, effect, sampleCount, textureState = 0) => {
-      if (!inDraw || !active() || cache.disabled) return lookupOriginal.call(cache, fillMode, effect, sampleCount, textureState);
+      if (!inDraw || this.holds || !active() || cache.disabled) return lookupOriginal.call(cache, fillMode, effect, sampleCount, textureState);
       const samples = sampleCount > 1 ? 4 : 1; // WebGPU takes 1 or 4 (`WebGPUTextureHelper.GetSample`)
       const cached = cache._lookupRenderPipeline(fillMode, effect, samples, textureState);
       if (cached) return cached;
@@ -125,7 +141,24 @@ export class AsyncPipelines {
     const cache = e._cacheRenderPipeline;
     if (!engine.isWebGPU || !cache || !e._device || typeof e._draw !== "function") return null;
     if (typeof cache._lookupRenderPipeline !== "function" || typeof cache._buildRenderPipelineDescriptor !== "function" || typeof cache._setRenderPipeline !== "function") return null;
-    return new AsyncPipelines(cache, e._device, e, active, shown);
+    const hook = new AsyncPipelines(engine, cache, e._device, e, active, shown);
+    installed.set(engine, hook);
+    return hook;
+  }
+
+  /**
+   * Run `draw` with every pipeline it needs made before it draws, as Babylon makes them (the frame waits for the GPU
+   * process): for a capture that must show everything, such as a probe's faces. Just runs it where nothing is hooked.
+   */
+  static blocking<T>(engine: AbstractEngine, draw: () => T): T {
+    const hook = installed.get(engine);
+    if (!hook) return draw();
+    hook.holds++;
+    try {
+      return draw();
+    } finally {
+      hook.holds--;
+    }
   }
 
   /** Compiles started and not finished. */
@@ -140,6 +173,7 @@ export class AsyncPipelines {
 
   dispose(): void {
     this.restore();
+    if (installed.get(this.owner) === this) installed.delete(this.owner);
   }
 }
 

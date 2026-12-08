@@ -378,6 +378,8 @@ npm run server -- path/to/project --port 9000 --max-connections 16
 
 To deploy with WebRTC, open the WebSocket port (TCP) and the UDP port: `--port 7777 --udp-port 7778`, plus `--public-ip` behind NAT. Without `--udp-port` each client's data channel uses its own ephemeral UDP port, which works on a machine with no firewall in front. Where UDP can't get through, clients stay on WebSocket.
 
+On Windows, don't host on a machine shared with programs or users you don't trust. Windows lets another program bind the server's UDP port too, and the WebRTC library the server uses doesn't ask Windows for the port alone. Such a program can't read or change your game's traffic (it's encrypted and authenticated), but it can catch the packets of clients still connecting, whose data channels then never open: they stay on WebSocket. Linux and macOS refuse the second bind.
+
 What it runs:
 
 - It reads `project.json`, the JSON assets (scenes, prefabs) and every script under `scripts/`, so your components, systems, RPCs and inputs are registered. Images and audio aren't loaded.

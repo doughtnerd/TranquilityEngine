@@ -41,7 +41,7 @@ const pixelRatio = (page: Page) => page.locator(".viewport canvas").evaluate((c:
 test("the scene view's Quality menu previews a tier: resolution, shadows and texture filtering follow it", async ({ page }) => {
   const errors = trackErrors(page);
   await openEditor(page, { sample: "playground3d" });
-  const menu = page.getByRole("combobox", { name: "Quality" });
+  const menu = page.getByRole("combobox", { name: "Quality", exact: true }); // not the tiers' "… hair quality"
   await expect(menu).toHaveValue("High"); // the default tiers' default
   await expect(menu.locator("option")).toHaveText(["Low", "Medium", "High", "Ultra"]);
   const high = await pixelRatio(page); // High's render scale is 1
@@ -86,7 +86,7 @@ test("the Project panel edits the tiers, saves them to project.json, and the edi
   // The scene view's menu lists the new tier and previews it, and Low as edited. (That the surface applies the
   // project's tiers, Low's shadows off included, is renderFeatureHooks.test.ts's.)
   await showTab(page, /^Scene$/);
-  const menu = page.getByRole("combobox", { name: "Quality" });
+  const menu = page.getByRole("combobox", { name: "Quality", exact: true }); // not the tiers' "… hair quality"
   await expect(menu.locator("option")).toHaveText(["Low", "Medium", "High", "Ultra", "Cinematic"]);
   const full = await pixelRatio(page); // High or Medium: render scale 1
   await menu.selectOption("Low");

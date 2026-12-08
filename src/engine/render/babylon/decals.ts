@@ -28,6 +28,7 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import { Buffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -41,9 +42,17 @@ import { linearRgba } from "./linearColor";
 import { SharedLooks, type SharedLook } from "./sharedLooks";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 
 /** The per-instance attributes beside Babylon's `matrix` and `instanceColor`: the box's inverse (rows 0..2), UV scale and offset, angle fade. */
 const ATTR = { r0: "mycoDecalR0", r1: "mycoDecalR1", r2: "mycoDecalR2", uv: "mycoDecalUv", ang: "mycoDecalAng" } as const;
+/**
+ * The five sit interleaved in one instanced buffer, 4 floats each in this order (the order the plugin lists them), so
+ * Babylon's WebGPU engine binds them as one vertex buffer: WebGPU allows 8 a pipeline, and the box's streams, the
+ * matrices, the previous matrices (velocity on) and the colour leave room for one.
+ */
+const EXTRA = [ATTR.r0, ATTR.r1, ATTR.r2, ATTR.uv, ATTR.ang] as const;
+const EXTRA_STRIDE = 4 * EXTRA.length;
 
 class DecalDefines extends MaterialDefines {
   MYCO_DECAL = true;
@@ -323,7 +332,9 @@ class BabylonDecalBatch implements DecalBatch {
   private readonly shared: SharedLook;
   private capacity = 0;
   count = 0;
-  private buffers: { matrix: Float32Array; color: Float32Array; r0: Float32Array; r1: Float32Array; r2: Float32Array; uv: Float32Array; ang: Float32Array } | null = null;
+  private buffers: { matrix: Float32Array; color: Float32Array; extra: Float32Array } | null = null;
+  /** The GPU buffer of `buffers.extra` (the five attributes interleaved, `EXTRA`). */
+  private extra: Buffer | null = null;
   private order = 0;
   private visible = false;
   private disposed = false;
@@ -355,35 +366,37 @@ class BabylonDecalBatch implements DecalBatch {
       if (count > this.capacity) {
         this.capacity = Math.max(8, count * 2);
         const n = this.capacity;
-        this.buffers = { matrix: new Float32Array(n * 16), color: new Float32Array(n * 4), r0: new Float32Array(n * 4), r1: new Float32Array(n * 4), r2: new Float32Array(n * 4), uv: new Float32Array(n * 4), ang: new Float32Array(n * 4) };
+        this.buffers = { matrix: new Float32Array(n * 16), color: new Float32Array(n * 4), extra: new Float32Array(n * EXTRA_STRIDE) };
         const b = this.buffers;
-        mesh.thinInstanceSetBuffer("matrix", b.matrix, 16, false);
+        setThinInstanceMatrices(mesh, b.matrix);
         mesh.thinInstanceSetBuffer("instanceColor", b.color, 4, false);
-        mesh.thinInstanceSetBuffer(ATTR.r0, b.r0, 4, false);
-        mesh.thinInstanceSetBuffer(ATTR.r1, b.r1, 4, false);
-        mesh.thinInstanceSetBuffer(ATTR.r2, b.r2, 4, false);
-        mesh.thinInstanceSetBuffer(ATTR.uv, b.uv, 4, false);
-        mesh.thinInstanceSetBuffer(ATTR.ang, b.ang, 4, false);
+        const old = this.extra;
+        this.extra = new Buffer(this.owner.scene.getEngine(), b.extra, true, EXTRA_STRIDE, false, true);
+        EXTRA.forEach((kind, i) => mesh.setVerticesBuffer(this.extra!.createVertexBuffer(kind, i * 4, 4, EXTRA_STRIDE, true)));
+        old?.dispose();
       }
       const b = this.buffers!;
       // In place, no arrays per decal (a decal plugin hands every decal again each frame).
       b.matrix.set(count * 16 < matrices.length ? matrices.subarray(0, count * 16) : matrices);
-      b.uv.set(count * 4 < uvs.length ? uvs.subarray(0, count * 4) : uvs);
       linearRgba(colors, b.color, count);
+      const x = b.extra;
       for (let i = 0; i < count; i++) {
         Matrix.FromArrayToRef(matrices as unknown as number[], i * 16, tmp);
         tmp.invertToRef(inv);
         // Babylon's matrices are row-vector (p' = p · M), so the column-vector rows of the inverse are its columns.
-        const m = inv.m, o = i * 4;
-        b.r0[o] = m[0]!, b.r0[o + 1] = m[4]!, b.r0[o + 2] = m[8]!, b.r0[o + 3] = m[12]!;
-        b.r1[o] = m[1]!, b.r1[o + 1] = m[5]!, b.r1[o + 2] = m[9]!, b.r1[o + 3] = m[13]!;
-        b.r2[o] = m[2]!, b.r2[o + 1] = m[6]!, b.r2[o + 2] = m[10]!, b.r2[o + 3] = m[14]!;
+        const m = inv.m, o = i * EXTRA_STRIDE;
+        x[o] = m[0]!, x[o + 1] = m[4]!, x[o + 2] = m[8]!, x[o + 3] = m[12]!;
+        x[o + 4] = m[1]!, x[o + 5] = m[5]!, x[o + 6] = m[9]!, x[o + 7] = m[13]!;
+        x[o + 8] = m[2]!, x[o + 9] = m[6]!, x[o + 10] = m[10]!, x[o + 11] = m[14]!;
+        x[o + 12] = uvs[i * 4]!, x[o + 13] = uvs[i * 4 + 1]!, x[o + 14] = uvs[i * 4 + 2]!, x[o + 15] = uvs[i * 4 + 3]!;
         const start = angles[i * 2]!;
-        b.ang[o] = start;
-        b.ang[o + 1] = Math.min(angles[i * 2 + 1]!, start - 1e-4);
+        x[o + 16] = start;
+        x[o + 17] = Math.min(angles[i * 2 + 1]!, start - 1e-4);
       }
       mesh.thinInstanceCount = count;
-      for (const kind of ["matrix", "instanceColor", ATTR.r0, ATTR.r1, ATTR.r2, ATTR.uv, ATTR.ang]) mesh.thinInstanceBufferUpdated(kind);
+      mesh.thinInstanceBufferUpdated("matrix");
+      mesh.thinInstanceBufferUpdated("instanceColor");
+      if (count > 0) this.extra!.updateDirectly(b.extra, 0, count);
       this.owner.refresh(this.key);
       if (this.shared.material && mesh.material !== this.shared.material) mesh.material = this.shared.material;
       mesh.setEnabled(this.visible && count > 0 && !!this.shared.material);
@@ -410,6 +423,8 @@ class BabylonDecalBatch implements DecalBatch {
     this.disposed = true;
     this.mesh?.dispose(false, false);
     this.mesh = null;
+    this.extra?.dispose();
+    this.extra = null;
     this.count = 0;
     this.owner.release(this.key);
     this.owner.forget(this);

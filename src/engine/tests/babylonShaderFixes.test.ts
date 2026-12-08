@@ -27,4 +27,22 @@ describe("Babylon PBR shader fixes", () => {
       }
     });
   }
+
+  it("wgsl: preLightingInfo's iridescence member ends with a comma, so the area light's members after it parse", async () => {
+    const engine = nullEngine("wgsl");
+    const scene = new Scene(engine);
+    try {
+      const m = pbr("iridescent", scene);
+      m.iridescence.isEnabled = true;
+      const fragment = (await shaderText(m)).fragment;
+      const struct = /struct preLightingInfo\s*\{[^}]*\}/.exec(fragment)?.[0] ?? "";
+      expect(struct).toContain("areaLightDiffuse: vec3f");
+      expect(noSpace(struct)).toContain("iridescenceIntensity:f32,");
+      // The iridescence block's local of the same name is left as it is.
+      expect(noSpace(fragment)).toContain("variridescenceIntensity:f32=iridescenceOut.iridescenceIntensity;");
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
 });

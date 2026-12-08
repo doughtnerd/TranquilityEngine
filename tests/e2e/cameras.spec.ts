@@ -42,9 +42,9 @@ test("a reflection probe from the Create menu goes in the scene, and the view dr
   }
   await expect(page.getByRole("textbox", { name: "position y" })).toHaveValue("1");
   await keepsDrawing(page); // the probe captures and the meshes inside it reflect it
-  await page.getByRole("combobox", { name: "Quality" }).selectOption("Low"); // reflectionProbes: off
+  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("Low"); // reflectionProbes: off
   await keepsDrawing(page);
-  await page.getByRole("combobox", { name: "Quality" }).selectOption("Ultra");
+  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("Ultra");
   await keepsDrawing(page);
   expect(errors).toEqual([]);
 });

@@ -297,6 +297,7 @@ function preintegratedLut(engine: AbstractEngine): RawTexture {
 interface FrameInput {
   samples: number;
   readonly profiles: SubsurfaceProfileTable;
+  drawn: boolean;
 }
 
 /** @internal One Babylon scene's skin (ADR 0691 §2): its live skin plugins, their profile table, and when skin last drew. */
@@ -307,7 +308,7 @@ export class SkinScene {
   drawnFrame = -1;
   private readonly members = new Set<MycoSkinPlugin>();
   private dirty = false;
-  private readonly input: FrameInput = { samples: 0, profiles: this.profiles };
+  private readonly input: FrameInput = { samples: 0, profiles: this.profiles, drawn: false };
 
   constructor(private readonly scene: Scene) {}
 
@@ -333,9 +334,11 @@ export class SkinScene {
   }
 
   /**
-   * The frame's subsurface input for a tier's `quality`, or null: the pass runs while skin drew in the scene's last
-   * rendered frame (or, `warming`, while the warm-up draws and the scene has skin: so its draws compile the render
-   * pass's two-target variant). Rebuilds the profile table first when a profile changed. Allocates nothing.
+   * The frame's subsurface input for a tier's `quality`, or null: the pass's targets are there while the scene has skin,
+   * whether or not it's in view, as Unreal's GBuffer layout follows the project's settings and not what's on screen
+   * (ADR 0699): every PBR material then draws one variant, not another each time a character enters or leaves the view.
+   * `drawn`: skin drew in the scene's last rendered frame (or `warming`), so the blur runs. Rebuilds the profile table
+   * first when a profile changed. Allocates nothing.
    */
   frame(quality: SubsurfaceQuality, warming: boolean): SubsurfaceFrameInput | null {
     if (this.dirty) {
@@ -346,7 +349,7 @@ export class SkinScene {
     const samples = SUBSURFACE_SAMPLES[quality];
     if (!samples || this.members.size === 0) return null;
     // Before this frame's `scene.render`, the frame id is the last rendered frame's; skin drawn then recorded it.
-    if (!warming && this.drawnFrame < this.scene.getFrameId()) return null;
+    this.input.drawn = warming || this.drawnFrame >= this.scene.getFrameId();
     this.input.samples = samples;
     return this.input;
   }

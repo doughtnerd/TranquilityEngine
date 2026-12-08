@@ -88,7 +88,8 @@ describe("baked lightmaps at runtime (ADR 0690)", () => {
     expect(lightmapAtlasOf(prop.sourceMesh)).toBeNull();
     expect(st(prop)).toBeNull();
     expect(prop.sourceMesh).not.toBe(wall.sourceMesh);
-    expect(worldLightmaps(engine.world).variantOf(renderer("wall"))).toBe("flat");
+    expect(worldLightmaps(engine.world).warmFieldsOf(renderer("wall"))).toEqual({ lightmapped: "flat" }); // scale 1: no lightmapScale
+    expect(worldLightmaps(engine.world).warmFieldsOf(renderer("prop"))).toEqual({});
     expect(worldLightmaps(engine.world).active).toBe(true);
   });
 

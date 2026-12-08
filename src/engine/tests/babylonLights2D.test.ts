@@ -12,6 +12,7 @@ import { Assets, Engine, GameObject, Light2D, SceneManager, ShadowCaster2D, Vect
 import { LIGHTS_2D_QUALITY } from "../core/graphics";
 import { World } from "../core/World";
 import { BabylonFrame } from "../render/babylon/frameGraph";
+import { addLights2DPass } from "../render/babylon/lights2DPass";
 import { layeredQuadMaterial, lightLayeredQuads } from "../render/babylon/layeredQuads";
 import { BabylonLights2D } from "../render/babylon/lights2D";
 import { LIGHT2D_PASS, LIGHT2D_PASS_DIR, SHADOW2D_PASS } from "../render/babylon/lights2DShaders";
@@ -289,6 +290,33 @@ describe("the frame graph's 2D light task (ADR 0274)", () => {
       logged.mockRestore();
       rig.dispose();
       frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+
+  it("disables into what it last draws, so a graph with several light textures and shadows builds", async () => {
+    const engine = nullEngine("glsl");
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const rig = rigOn(scene);
+    const graph = new FrameGraph(scene);
+    try {
+      // Two batches, one with two blend styles and directional textures, and shadow textures: the task's last pass draws
+      // into the second batch's texture, its first into a shadow texture.
+      const plan = { batches: [{ styles: 2, directional: true }, { styles: 1, directional: false }], scale: 0.5, lowPrecision: false, shadowTextures: 2 };
+      addLights2DPass(graph, rig, { index: 0, camera, size: { width: 64, height: 32 }, plan: plan as never });
+      // NullEngine can't make render targets: a stand-in texture for each handle, so Babylon's check compares handles.
+      const tm = graph.textureManager as unknown as { _allocateTextures(): void; getTextureFromHandle(h: number): unknown };
+      const stand = new Map<number, object>();
+      tm._allocateTextures = () => {};
+      tm.getTextureFromHandle = (h) => stand.get(h) ?? (stand.set(h, { handle: h }), stand.get(h));
+      // The build goes on past Babylon's check of each task (NullEngine then can't make the passes' framebuffers).
+      const failure = await graph.buildAsync(false).then(() => null, (e: Error) => e.message);
+      expect(failure ?? "").not.toMatch(/different when it is enabled or disabled/);
+    } finally {
+      graph.dispose();
+      rig.dispose();
       scene.dispose();
       engine.dispose();
     }

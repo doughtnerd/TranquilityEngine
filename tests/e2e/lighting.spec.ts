@@ -49,9 +49,9 @@ test("cascaded shadows follow the quality tier", async ({ page }) => {
   // High has 3 cascades, and the sample's Sun casts shadows; Low has 1 (ordinary shadows), Ultra 4. Frames keep coming
   // as the shadow maps are rebuilt for each.
   await keepsDrawing(page);
-  await page.getByRole("combobox", { name: "Quality" }).selectOption("Low");
+  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("Low");
   await keepsDrawing(page);
-  await page.getByRole("combobox", { name: "Quality" }).selectOption("Ultra");
+  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("Ultra");
   await keepsDrawing(page);
   expect(errors).toEqual([]);
 });

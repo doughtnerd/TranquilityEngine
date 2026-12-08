@@ -553,7 +553,8 @@ export class ReflectionProbe extends Component {
   @field(Number) intensity = 1;
   /**
    * `onLoad` captures once after the scene loads; `everyFrame` recaptures continuously; `baked` uses
-   * `bakedMap`, captured ahead of time in the editor (ADR 0110), and captures on load without one.
+   * `bakedMap`, captured ahead of time in the editor (ADR 0110), and captures on load without one. Bake probes in
+   * static scenery (ADR 0697): a baked probe never captures, on load or when the quality tier changes.
    */
   @field(String, { choices: ["onLoad", "everyFrame", "baked"] }) refresh: ProbeRefresh = "onLoad";
   /**

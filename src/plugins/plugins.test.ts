@@ -1,7 +1,7 @@
 // Import direction (ADR 0133): the editor half may import the runtime half, never the reverse; the
 // engine knows nothing of plugins' editor halves or the editor.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve, dirname } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const SRC = resolve(__dirname, "..");
@@ -43,7 +43,7 @@ describe("plugin import direction", () => {
     for (const f of runtimeFiles) {
       for (const { spec } of specifiers(f)) {
         const target = resolved(f, spec);
-        const r = target.startsWith("/") ? rel(target) : target;
+        const r = isAbsolute(target) ? rel(target) : target;
         if (editorSide(r) || /(^|\/)editor(\/|$)/.test(spec)) bad.push(`${rel(f)} imports ${spec}`);
       }
     }
@@ -56,7 +56,7 @@ describe("plugin import direction", () => {
       if (/\.test\.tsx?$/.test(f)) continue;
       for (const { spec } of specifiers(f)) {
         const target = resolved(f, spec);
-        const r = target.startsWith("/") ? rel(target) : target;
+        const r = isAbsolute(target) ? rel(target) : target;
         if (editorSide(r)) bad.push(`${rel(f)} imports ${spec}`);
       }
     }
@@ -69,7 +69,7 @@ describe("plugin import direction", () => {
       if (/\.test\.tsx?$/.test(f) || /^engine\/tests\//.test(rel(f))) continue;
       for (const { spec } of specifiers(f)) {
         const target = resolved(f, spec);
-        const r = target.startsWith("/") ? rel(target) : target;
+        const r = isAbsolute(target) ? rel(target) : target;
         if (/^plugins(\/|$)/.test(r)) bad.push(`${rel(f)} imports ${spec}`);
       }
     }
@@ -82,7 +82,7 @@ describe("plugin import direction", () => {
       if (/\.test\.tsx?$/.test(f)) continue;
       for (const { spec } of specifiers(f)) {
         const target = resolved(f, spec);
-        if (target.startsWith("/") && /^plugins\/runtime(\.ts)?$/.test(rel(target))) importers.push(rel(f));
+        if (isAbsolute(target) && /^plugins\/runtime(\.ts)?$/.test(rel(target))) importers.push(rel(f));
       }
     }
     // myco.ts: the default activation for games built on the engine library (ADR 0135).
@@ -97,7 +97,7 @@ describe("plugin import direction", () => {
       if (!own) continue;
       for (const { spec } of specifiers(f)) {
         const target = resolved(f, spec);
-        if (!target.startsWith("/")) continue;
+        if (!isAbsolute(target)) continue;
         const m = /^plugins\/([^/]+)\/(.+)$/.exec(rel(target));
         if (!m || m[1] === own) continue;
         if (!/^runtime(\/index)?(\.ts)?$/.test(m[2])) bad.push(`${rel(f)} imports ${spec}`);
@@ -117,7 +117,7 @@ describe("plugin import direction", () => {
       if (/\.test\.tsx?$/.test(f) || /^editor\/plugins\//.test(rel(f))) continue;
       for (const { spec } of specifiers(f)) {
         const target = resolved(f, spec);
-        const r = target.startsWith("/") ? rel(target) : target;
+        const r = isAbsolute(target) ? rel(target) : target;
         if (!r.startsWith("plugins/")) continue;
         const host = /^plugins\/([^/]+?)(\.ts)?$/.exec(r)?.[1];
         if (host && HOST.has(host)) continue;
@@ -154,7 +154,7 @@ describe("plugins reach the editor through its SDK (ADR 0147, 0510)", () => {
   const shellImports = pluginSources.flatMap((f) =>
     specifiers(f)
       .map(({ spec }) => resolved(f, spec))
-      .filter((t) => t.startsWith("/") && /^editor\//.test(rel(t)))
+      .filter((t) => isAbsolute(t) && /^editor\//.test(rel(t)))
       .map((t) => ({ file: rel(f), module: rel(t).replace(/\.tsx?$/, "") })),
   );
 
@@ -241,7 +241,7 @@ describe("plugin to plugin imports (ADR 0133, 0136)", () => {
         if (/\.test\.tsx?$/.test(f)) continue;
         for (const { spec, typeOnly, dynamic } of specifiers(f)) {
           const target = resolved(f, spec);
-          if (!target.startsWith("/")) continue;
+          if (!isAbsolute(target)) continue;
           const m = /^plugins\/([^/]+)(\/.*)?$/.exec(rel(target));
           if (!m || m[1] === dir || !pluginDirs.includes(m[1]!)) continue;
           if (!/^\/runtime(\/index(\.ts)?)?$/.test(m[2] ?? "")) bad.push(`${rel(f)} imports ${spec}: only another plugin's runtime/index.ts`);
@@ -254,7 +254,7 @@ describe("plugin to plugin imports (ADR 0133, 0136)", () => {
 
   it("keeps Physics and Tilemaps apart: 2D colliders read core shape sources (ADR 0136)", () => {
     const touches = (dir: string, other: string) =>
-      files(join(SRC, "plugins", dir)).some((f) => specifiers(f).some(({ spec }) => resolved(f, spec).startsWith("/") && rel(resolved(f, spec)).startsWith(`plugins/${other}/`)));
+      files(join(SRC, "plugins", dir)).some((f) => specifiers(f).some(({ spec }) => isAbsolute(resolved(f, spec)) && rel(resolved(f, spec)).startsWith(`plugins/${other}/`)));
     expect(touches("physics", "tilemaps")).toBe(false);
     expect(touches("tilemaps", "physics")).toBe(false);
     expect(touches("physics-rapier", "tilemaps")).toBe(false);

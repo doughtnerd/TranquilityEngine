@@ -338,7 +338,10 @@ export class ParallaxMaps {
       engine.unBindFramebuffer(target, false); // and its mipmaps
     } finally {
       renderer.restoreStates();
-      engine.restoreDefaultFramebuffer();
+      // Unbind only (ADR 0697 §7): between frames, a full restore opened a render pass on the canvas's current texture,
+      // which the browser presented and destroyed before the next frame submitted it (WebGPU: "Destroyed texture …
+      // SwapBufferProvider used in a submit").
+      engine.restoreDefaultFramebuffer(true);
     }
     return target;
   }

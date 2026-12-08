@@ -96,9 +96,13 @@ export class FrameGraphSubsurfaceTask extends FrameGraphTask {
     return this.blur.isReady();
   }
 
-  /** This frame's values: the profile table, and the next rotation of the disk. Allocates nothing. */
-  prepare(profiles: SubsurfaceProfileTable): void {
-    this.profiles = profiles.data;
+  /**
+   * This frame's values: the profile table, and the next rotation of the disk; null when no skin drew (ADR 0699): the
+   * pass draws nothing, and the opaque image keeps its lit colour. Allocates nothing.
+   */
+  prepare(profiles: SubsurfaceProfileTable | null): void {
+    this.profiles = profiles?.data ?? null;
+    if (!profiles) return;
     const a = subsurfaceRotation(this.frame++);
     this.cos = Math.cos(a);
     this.sin = Math.sin(a);

@@ -41,6 +41,7 @@ import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { LOW_RES_DEPTH } from "../lowResDepth";
+import { unmarked } from "./materialDirty";
 
 // --- which meshes draw at half resolution -------------------------------------------------------------------
 
@@ -325,7 +326,7 @@ export function addLowResTasks(graph: FrameGraph, scene: Scene, input: LowResInp
   draw.shadowGenerators = input.shadowGenerators;
   draw.isMainObjectRenderer = false;
   draw.forceLayerMaskCheck = true;
-  draw.disableImageProcessing = true;
+  unmarked(scene, () => (draw.disableImageProcessing = true)); // as the render pass (ADR 0698 §3)
   draw.reads.push(down.outputTexture);
   draw.objectRenderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (drawsAtHalfResolution(mesh) ? mesh.isReady(!!preWarm || refreshRate === 0) : !!preWarm);
   graph.addTask(draw);

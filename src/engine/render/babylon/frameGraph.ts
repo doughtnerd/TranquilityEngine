@@ -28,9 +28,9 @@
  *
  * Each view culls its own object list (ADR 0542 §3: the levels and visibility chosen for it), by default every mesh.
  *
- * ADR 0691 §2: while a skin draw is visible (`subsurface`, set by the renderer) a camera's render pass also writes skin's
- * diffuse light to a second target, and the subsurface pass (`subsurfacePasses.ts`) blurs it into the opaque image
- * before volumetric fog applies and the transparent surfaces draw.
+ * ADR 0691 §2, ADR 0699: while the scene has skin (`subsurface`, set by the renderer) a camera's render pass also writes
+ * skin's diffuse light to a second target, and the subsurface pass (`subsurfacePasses.ts`) blurs it into the opaque
+ * image before volumetric fog applies and the transparent surfaces draw; frames in which no skin drew skip the blur.
  *
  * ADR 0691 §3: while the scene has hair (on a tier that runs it, `hairPrepass`, set by the renderer) a camera with a depth
  * buffer gets hair's depth prepass (`hairPrepass.ts`) just before its render pass. It's switched off (`disabled`, an
@@ -56,8 +56,9 @@ import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
 import { backbufferColorTextureHandle, type FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
-import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
+import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
+import type { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
@@ -188,6 +189,11 @@ export class BabylonFrame implements SceneFrame {
    * camera's pass plan.
    */
   hairPrepass: HairPrepass = "none";
+  /**
+   * ADR 0699: draw the shadow maps of Lights that are off too (set by the renderer while the warm-up draws), so their
+   * shadow-depth variants compile with the rest.
+   */
+  drawUndrawnShadows = false;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
 
@@ -303,7 +309,7 @@ export class BabylonFrame implements SceneFrame {
   private rebuild(key: string, views: CameraView[], plans: CameraPassPlan[], writeBacks: boolean[], shadows: ShadowRequest[], samples: number): void {
     this.key = key;
     this.scene.frameGraph = null;
-    this.graph?.dispose();
+    if (this.graph) disposeGraph(this.graph);
     this.graph = null;
     this.views = [];
     this.disposeExposures();
@@ -315,7 +321,7 @@ export class BabylonFrame implements SceneFrame {
       this.addTasks(graph, views, plans, writeBacks, shadows, samples);
     } catch (err) {
       try {
-        graph.dispose();
+        disposeGraph(graph);
       } catch {
         // a half-made graph may not dispose cleanly; the retry makes a new one
       }
@@ -327,11 +333,10 @@ export class BabylonFrame implements SceneFrame {
       return;
     }
     this.building = true;
-    graph
-      .buildAsync()
+    buildWithoutMeshes(graph, () => this.disposed || this.key !== key)
       .then(() => {
         this.building = false;
-        if (this.disposed || this.key !== key) return graph.dispose(); // disposed or replaced meanwhile
+        if (this.disposed || this.key !== key) return disposeGraph(graph); // disposed or replaced meanwhile
         this.retry.reset();
         this.graph = graph;
         this.scene.frameGraph = graph;
@@ -340,7 +345,7 @@ export class BabylonFrame implements SceneFrame {
       .catch((err) => {
         this.building = false;
         try {
-          graph.dispose(); // what the failed build allocated; a retry makes a new graph
+          disposeGraph(graph); // what the failed build allocated; a retry makes a new graph
         } catch {
           // a half-built graph may not dispose cleanly; the retry doesn't need it
         }
@@ -483,14 +488,14 @@ export class BabylonFrame implements SceneFrame {
   /** Values that change without changing the graph's layout. */
   private update(views: CameraView[], shadows: ShadowRequest[]): void {
     this.current = views;
-    updateShadowTasks(this.shadowTasks, shadows, this.expander);
+    updateShadowTasks(this.shadowTasks, shadows, this.expander, this.drawUndrawnShadows);
     const engine = this.scene.getEngine();
     views.forEach((v, i) => {
       const t = this.views[i];
       if (!t) return;
       t.geometry.objects.meshes = (v.objects as AbstractMesh[] | undefined) ?? this.scene.meshes;
       t.volumetric?.prepare(this.volumetricSun);
-      if (t.subsurface && this.subsurface) t.subsurface.prepare(this.subsurface.profiles);
+      if (t.subsurface && this.subsurface) t.subsurface.prepare(this.subsurface.drawn ? this.subsurface.profiles : null);
       if (t.hairPrepass) t.hairPrepass.disabled = this.hairPrepass !== "run";
       if (v.overlay && this.overlayTask) this.overlayTask.view = v;
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
@@ -504,7 +509,7 @@ export class BabylonFrame implements SceneFrame {
     this.disposed = true;
     this.luts.dispose();
     this.scene.frameGraph = null;
-    this.graph?.dispose();
+    if (this.graph) disposeGraph(this.graph);
     this.graph = null;
     this.disposeExposures();
   }
@@ -513,4 +518,54 @@ export class BabylonFrame implements SceneFrame {
     for (const x of this.exposures) x.dispose();
     this.exposures = [];
   }
+}
+
+/** How long a build waits for its passes' own shaders, as Babylon's `whenReadyAsync` does for everything. */
+const PASSES_READY_MS = 10_000;
+
+/**
+ * Tasks whose readiness is their meshes' materials, which skip a mesh until it's ready, so running early is safe: the
+ * object renderers. Not shadow maps: a material that draws its own depth (`shadowDepthWrapper`, the terrain's displaced
+ * heights) drawn into one before every caster was ready bound none of its textures on WebGPU ("Texture … not found in
+ * the material context" on each tier switch). Shadow maps compile only depth shaders, so waiting for them is short.
+ */
+const drawsMeshes = (t: FrameGraphTask) => t instanceof FrameGraphObjectRendererTask;
+
+/**
+ * ADR 0697 §3: build `graph` without waiting for every mesh's shaders. Babylon's `buildAsync()` waits until every task is
+ * ready, its object renderers until every mesh they draw has compiled; it gives up after 10 s and rejects, and ADR 0641
+ * retried: a big scene's first build took 34 s, undrawn, and the warm-up couldn't draw meanwhile. This waits only for
+ * what running needs (the graph's copy shaders, each post-process's effects, the shadow maps); object renderers skip a
+ * mesh until its material is ready and ask it to compile, so meshes appear as their shaders finish. ADR 0120 and 0616
+ * hide that from players. Stops waiting once `cancelled` says so (the graph was replaced or the frame went).
+ */
+async function buildWithoutMeshes(graph: FrameGraph, cancelled: () => boolean): Promise<void> {
+  await graph.buildAsync(false);
+  const context = (graph as unknown as { _renderContext: { _isReady(): boolean } })._renderContext;
+  const ready = () => context._isReady() && graph.tasks.every((t) => drawsMeshes(t) || t.isReady());
+  const start = performance.now();
+  while (!cancelled() && !ready()) {
+    if (performance.now() - start > PASSES_READY_MS) {
+      const waiting = graph.tasks.find((t) => !drawsMeshes(t) && !t.isReady());
+      throw new Error(`the frame graph's passes weren't ready in ${PASSES_READY_MS / 1000} s${waiting ? ` (first: ${waiting.name})` : ""}`);
+    }
+    await new Promise((r) => setTimeout(r, 16));
+  }
+}
+
+/**
+ * Dispose a frame graph and its tasks. Babylon's `FrameGraph.dispose` only resets its tasks (their owner disposes them,
+ * as node render graphs do), so without this every rebuild (a tier switch, a resize, a camera added) left the old
+ * graph's tasks undisposed: the volumetric fog kept publishing the camera's grid from a released texture (WebGPU:
+ * "Trying to bind a null gpu texture", and the frame threw), TAA stayed hooked, and their effects and textures leaked.
+ */
+function disposeGraph(graph: FrameGraph): void {
+  for (const task of [...graph.tasks]) {
+    try {
+      task.dispose();
+    } catch {
+      // a half-built task may not dispose cleanly; the graph's own dispose still frees what it allocated
+    }
+  }
+  graph.dispose();
 }

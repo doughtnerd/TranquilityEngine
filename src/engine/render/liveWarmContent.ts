@@ -23,8 +23,7 @@ export function liveWarmContent(world: World): WarmContent {
   for (const r of world._componentsOfType(MeshRenderer)) {
     if (!r.isActiveAndEnabled) continue;
     const slots = r.materials.some(Boolean) ? [...r.materials] : null;
-    const lightmapped = lightmaps.variantOf(r); // ADR 0690 §7
-    const m: WarmMesh = { mesh: r.mesh, material: r.material, ...(slots ? { materials: slots } : {}), castShadows: r.castShadows, receiveShadows: r.receiveShadows, blended: scripted(r), ...(lightmapped ? { lightmapped } : {}) };
+    const m: WarmMesh = { mesh: r.mesh, material: r.material, ...(slots ? { materials: slots } : {}), castShadows: r.castShadows, receiveShadows: r.receiveShadows, blended: scripted(r), ...lightmaps.warmFieldsOf(r) }; // ADR 0690 §7
     const key = warmMeshKey(m);
     const had = meshes.get(key);
     if (!had || (m.blended && !had.blended)) meshes.set(key, m);

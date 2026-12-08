@@ -15,8 +15,8 @@
  *   `name` in GLSL); `TEXTURE2D(name);` declares a texture and `KTEX(name, uv)` samples it at level 0.
  *   With `{ declarations: "omit" }` the declarations are left out (a material plugin's uniform buffer and
  *   samplers declare them);
- * - `KBITU(i)` reinterprets an int as uint; `select(f, t, cond)` (scalar `cond`) and `atan2(y, x)` are
- *   spelled for each language;
+ * - `KBITU(i)` reinterprets an int as uint; `select(f, t, cond)` (scalar `cond`), `atan2(y, x)` and
+ *   `inversesqrt(x)` (WGSL's `inverseSqrt`) are spelled for each language;
  * - braces around every `if`/`for` body, no ternaries, no multi-component swizzle writes, no implicit
  *   int/float conversions (a literal with `.` or `e` is a float, `u` a uint, else an int), no vector
  *   comparisons, `%` on integers only (GLSL ES has no float `%`), integer division by zero as WGSL
@@ -53,9 +53,17 @@ export interface ShaderSource {
 /** A shader source of KSL text and other sources, joined in order. */
 export function shaderSource(...parts: (string | ShaderSource)[]): ShaderSource {
   const text = parts.map((p) => (typeof p === "string" ? p : p.ksl)).join("");
+  // Each translation once (ADR 0698 §2): material plugins hand their code to Babylon for every effect a material makes,
+  // and translating it again each time took about 0.4 s of the tech demo's Play load.
+  const translated = new Map<string, string>();
   return {
     ksl: text,
-    text: (dialect, options) => translate(text, dialect, options),
+    text: (dialect, options) => {
+      const key = `${dialect}:${options?.declarations ?? "declare"}`;
+      let out = translated.get(key);
+      if (out === undefined) translated.set(key, (out = translate(text, dialect, options)));
+      return out;
+    },
     js: (options) => compileKsl(text, options),
   };
 }
@@ -143,6 +151,7 @@ function translate(src: string, dialect: ShaderDialect, options: ShaderTextOptio
     s = replaceCalls(s, "select", ([f, t, c]) => `((${c}) ? (${t}) : (${f}))`);
     s = s.replace(/\batan2\(/g, "atan(");
   }
+  if (dialect === "wgsl") s = s.replace(/\binversesqrt\(/g, "inverseSqrt(");
   s = s.replace(/KBITU\(/g, dialect === "glsl" ? "uint(" : "bitcast<u32>(");
   const types = TYPES[dialect];
   s = s.replace(/\b(KF|KV2|KV3|KV4|KU|KI|KB|KM3)\b/g, (t) => types[t]);

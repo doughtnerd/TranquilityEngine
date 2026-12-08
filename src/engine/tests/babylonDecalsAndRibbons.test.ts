@@ -98,6 +98,40 @@ describe("decal volumes on Babylon (ADR 0395)", () => {
     });
   }
 
+  it("packs its five per-instance attributes into one buffer, in the plugin's order (WebGPU allows 8 vertex buffers a pipeline)", () => {
+    const scene = sceneOf();
+    const decals = new BabylonDecals({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });
+    const batch = decals.createBatch("b", { material: "", texture: "", blend: "alpha" });
+    const m = new Float32Array(32);
+    m.set(IDENTITY, 0);
+    m.set(IDENTITY, 16);
+    m[28] = 5; // the second box 5 m along x: its inverse moves points back by 5
+    batch.setVisible(true);
+    // What reaches the GPU: Babylon writes the instances' slice of the buffer each frame (`updateDynamicVertexBuffer`).
+    const engine = scene.getEngine();
+    const writes: { buffer: unknown; data: Float32Array }[] = [];
+    const write = engine.updateDynamicVertexBuffer.bind(engine);
+    engine.updateDynamicVertexBuffer = (buffer, data, ...rest) => {
+      writes.push({ buffer, data: data as Float32Array });
+      write(buffer, data, ...rest);
+    };
+    batch.setInstances(2, m, new Float32Array(8).fill(1), new Float32Array([1, 1, 0, 0, 2, 3, 0.25, 0.5]), new Float32Array([0.5, 0.2, 0.9, 0.1]));
+    const mesh = scene.meshes.find((x) => x.name.startsWith("decals:")) as Mesh;
+    const kinds = ["mycoDecalR0", "mycoDecalR1", "mycoDecalR2", "mycoDecalUv", "mycoDecalAng"];
+    const views = kinds.map((k) => mesh.getVertexBuffer(k)!);
+    const gpu = views[0]!.getBuffer();
+    expect(views.every((v) => v.getBuffer() === gpu)).toBe(true);
+    expect(views.map((v) => v.byteOffset / 4)).toEqual([0, 4, 8, 12, 16]);
+    expect(views.every((v) => v.getIsInstanced() && v.byteStride === 80)).toBe(true);
+    // The second instance's 20 floats: its inverse's rows (moved back 5 m along x), its UV rect, its angle fade.
+    const data = writes.filter((w) => w.buffer === gpu).at(-1)!.data;
+    const second = Array.from(data.slice(20, 40));
+    expect(second.slice(0, 12).map((x) => x + 0)).toEqual([1, 0, 0, -5, 0, 1, 0, 0, 0, 0, 1, 0]); // + 0: -0 reads as 0
+    expect(second.slice(12, 16)).toEqual([2, 3, 0.25, 0.5]);
+    expect(second[16]).toBeCloseTo(0.9, 6);
+    expect(second[17]).toBeCloseTo(0.1, 6);
+  });
+
   it("shares one material per look between batches and frees it with the last one (ADR 0492)", () => {
     const scene = sceneOf();
     const decals = new BabylonDecals({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });

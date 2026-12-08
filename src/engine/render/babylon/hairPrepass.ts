@@ -30,6 +30,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { hairScene, type HairScene } from "./hairMaterial";
 import { releaseUndrawn } from "./scenePasses";
+import { unmarked } from "./materialDirty";
 
 /** @internal A camera's hair depth prepass: hair's alpha-tested submeshes, depth only, before its render pass. */
 export class FrameGraphHairPrepassTask extends FrameGraphObjectRendererTask {
@@ -99,7 +100,7 @@ export function addHairPrepass(graph: FrameGraph, scene: Scene, o: HairPrepassOp
   task.objectList = o.objects;
   task.shadowGenerators = o.shadowGenerators;
   task.forceLayerMaskCheck = true; // as the render pass: editor-only meshes show to editor cameras only
-  task.disableImageProcessing = true;
+  unmarked(scene, () => (task.disableImageProcessing = true)); // as the render pass (ADR 0698 §3)
   task.resolveMSAAColors = false; // nothing written to resolve
   // Hair is alpha tested: the other lists (a multi-material's other submeshes) are left to the render pass.
   task.renderDepthOnlyMeshes = false;

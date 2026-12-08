@@ -68,14 +68,14 @@ export interface ReadyOptions {
 export class PipelineReadiness {
   /** ADR 0080: draws queued meshes once, hidden, so their shader pipelines exist before they're shown. */
   private readonly warmer: PipelineWarmer;
-  /** WebGPU: missing pipelines compile asynchronously while the warmer draws or a first frame runs; null elsewhere. */
+  /** WebGPU: missing pipelines compile asynchronously and their draws wait (ADR 0698 §5); null elsewhere. */
   private readonly asyncPipelines: AsyncPipelines | null;
   /** Time spent creating effects, which sizes the warm-up's batches, and the effects made (a frame that made one compiled). */
   private readonly effects: EffectClock;
   /** A World's first frames, held while their pipelines compile asynchronously (ADR 0120). */
   private readonly firstFrames = new FirstFrames();
-  /** True while the frame graph runs in a held first frame: every missing pipeline compiles asynchronously then. */
-  private firstFrameDrawing = false;
+  /** True while the frame graph runs (`drawFrame`): its draws wait for their pipelines (ADR 0698 §5). */
+  private frameDrawing = false;
   /** ADR 0080: editor play mode's log of shader variants compiled after loading; null when off. */
   private report: VariantReport | null = null;
   /** The tier settings the warmed pipelines were made for (`pipelineTierKey`). */
@@ -110,17 +110,22 @@ export class PipelineReadiness {
     private readonly scene: Scene,
     private readonly deps: ReadinessDeps,
   ) {
-    // Before the warmer, which asks whether compiles are async. Only while it's busy or a first frame
-    // runs: everywhere else a missing pipeline is made as Babylon makes it, so what's drawn never skips a
-    // frame. The warmer's own skipped draws aren't "shown".
-    this.asyncPipelines = AsyncPipelines.install(engine, () => (this.warmer?.drawing ?? false) || this.firstFrameDrawing, () => !(this.warmer?.drawing ?? false));
+    // Before the warmer, which asks whether compiles are async. Every draw of a frame (ADR 0698 §5, as Unreal's
+    // `ProxyCreationWhenPSOReady` and Unity's asynchronous shader compilation): a missing pipeline compiles in the GPU
+    // process while its draw is skipped, so a mesh appears a few frames late instead of stopping the frame. A tier
+    // change (ADR 0697 §5) made blocking stalled one frame 9–15 s in the tech demo; a variant the background warm-up
+    // hasn't reached yet stalled too. Only the frame's draws, which run again next frame: a draw made once outside it
+    // (Babylon's environment and BRDF lookup textures, a filter pass) skipped would stay missing, and lit surfaces drew
+    // black. Captures that must be complete draw `AsyncPipelines.blocking`. The warmer's own skipped draws aren't "shown".
+    this.asyncPipelines = AsyncPipelines.install(engine, () => this.frameDrawing || (this.warmer?.drawing ?? false), () => !(this.warmer?.drawing ?? false));
     this.effects = effectClock(engine);
     const pipelines = this.asyncPipelines;
     this.warmer = new PipelineWarmer({
       scene,
       materials: deps.materials,
-      ...(pipelines ? { compiling: () => pipelines.settled() } : {}),
+      ...(pipelines ? { compiling: () => pipelines.settled(), pendingCompiles: () => pipelines.compiling } : {}),
       effectMs: () => this.effects.ms(),
+      loading: () => this.runs.active,
       probeVariants: (base) => deps.probeVariants(base),
       levelsApplied: () => deps.levelsApplied?.() ?? false,
     });
@@ -263,12 +268,12 @@ export class PipelineReadiness {
     const pipelines = this.asyncPipelines;
     const first = !!pipelines && this.firstFrames.begin(graphReady, performance.now());
     const skipped = pipelines?.skippedShown ?? 0;
-    this.firstFrameDrawing = first;
+    this.frameDrawing = true;
     let ready: boolean;
     try {
       ready = draw();
     } finally {
-      this.firstFrameDrawing = false;
+      this.frameDrawing = false;
     }
     this.lastLoaded = loaded();
     this.lastHeld = first && ready ? this.firstFrames.end(pipelines!.skippedShown > skipped, this.lastLoaded, performance.now()) : false;
@@ -278,6 +283,8 @@ export class PipelineReadiness {
   /** After a frame the graph drew: the warmer's batch and the report move on, and readiness looks at the frame. */
   afterFrame(): void {
     this.warmer.afterRender();
+    // Variants the background warm-up hasn't reached yet aren't misses (ADR 0698 §4).
+    if (this.warmer.variantsPending) this.report?.quiet();
     this.report?.afterRender();
     this.lastFrameAt = performance.now();
     this.framesDrawn++;

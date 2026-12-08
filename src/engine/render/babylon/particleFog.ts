@@ -251,6 +251,7 @@ class GpuFogSpheres implements FogOutput {
     try {
       engine.bindFramebuffer(target, 0, undefined, undefined, true);
       renderer.setViewport();
+      engine.setAlphaMode(Constants.ALPHA_DISABLE); // data, not colour: and a float32 target can't blend (WebGPU rejects the pipeline)
       renderer.applyEffectWrapper(wrapper);
       const effect = wrapper.effect;
       effect.setFloat2("scale", 1, 1);

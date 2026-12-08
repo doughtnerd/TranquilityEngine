@@ -1,8 +1,74 @@
 diff --git a/node_modules/@babylonjs/core/Engines/Processors/shaderProcessor.js b/node_modules/@babylonjs/core/Engines/Processors/shaderProcessor.js
-index 6a04f91..7d1d565 100644
+index 6a04f91..ee79df6 100644
 --- a/node_modules/@babylonjs/core/Engines/Processors/shaderProcessor.js
 +++ b/node_modules/@babylonjs/core/Engines/Processors/shaderProcessor.js
-@@ -304,8 +304,41 @@ function ApplyPreProcessing(sourceCode, options, engine) {
+@@ -26,6 +26,13 @@ export function Initialize(options) {
+ }
+ /** @internal */
+ export function Process(sourceCode, options, callback, engine) {
++    PrepareStage(sourceCode, options, (codeWithIncludes) => {
++        const migratedCode = ProcessShaderConversion(codeWithIncludes, options, engine);
++        callback(migratedCode, codeWithIncludes);
++    });
++}
++/** @internal Myco patch (ADR 0698): `Process`'s first half, a stage's code with its includes and injected code (`options.isFragment` says which). */
++export function PrepareStage(sourceCode, options, callback) {
+     if (options.processor?.preProcessShaderCode) {
+         sourceCode = options.processor.preProcessShaderCode(sourceCode, options.isFragment);
+     }
+@@ -33,10 +40,13 @@ export function Process(sourceCode, options, callback, engine) {
+         if (options.processCodeAfterIncludes) {
+             codeWithIncludes = options.processCodeAfterIncludes(options.isFragment ? "fragment" : "vertex", codeWithIncludes, options.defines);
+         }
+-        const migratedCode = ProcessShaderConversion(codeWithIncludes, options, engine);
+-        callback(migratedCode, codeWithIncludes);
++        callback(codeWithIncludes);
+     });
+ }
++/** @internal Myco patch (ADR 0698): `Process`'s second half, a prepared stage converted for the processor (defines evaluated). */
++export function ConvertStage(codeWithIncludes, options, engine) {
++    return ProcessShaderConversion(codeWithIncludes, options, engine);
++}
+ /** @internal */
+ export function PreProcess(sourceCode, options, callback, engine) {
+     if (options.processor?.preProcessShaderCode) {
+@@ -220,13 +230,29 @@ function MoveCursor(cursor, rootNode, preProcessorsFromCode) {
+     }
+     return false;
+ }
++// Myco patch (ADR 0698): remember the parsed #if structure of each source. It depends on the text alone (the defines are
++// only read when it's evaluated, which doesn't change it), and every variant of a material reparsed the same text:
++// about half of processing an effect.
++const TreeCache = new Map();
++const TreeCacheSize = 32;
+ function EvaluatePreProcessors(sourceCode, preprocessors, options, preProcessorsFromCode) {
+-    const rootNode = new ShaderCodeNode();
+-    const cursor = new ShaderCodeCursor();
+-    cursor.lineIndex = -1;
+-    cursor.lines = sourceCode.split("\n");
+-    // Decompose (We keep it in 2 steps so it is easier to maintain and perf hit is insignificant)
+-    MoveCursor(cursor, rootNode, preProcessorsFromCode);
++    let rootNode = TreeCache.get(sourceCode);
++    if (rootNode) {
++        TreeCache.delete(sourceCode); // most recently used last
++        TreeCache.set(sourceCode, rootNode);
++    }
++    else {
++        rootNode = new ShaderCodeNode();
++        const cursor = new ShaderCodeCursor();
++        cursor.lineIndex = -1;
++        cursor.lines = sourceCode.split("\n");
++        // Decompose (We keep it in 2 steps so it is easier to maintain and perf hit is insignificant)
++        MoveCursor(cursor, rootNode, preProcessorsFromCode);
++        TreeCache.set(sourceCode, rootNode);
++        if (TreeCache.size > TreeCacheSize) {
++            TreeCache.delete(TreeCache.keys().next().value);
++        }
++    }
+     // Recompose
+     return rootNode.process(preprocessors, options, preProcessorsFromCode);
+ }
+@@ -304,8 +330,42 @@ function ApplyPreProcessing(sourceCode, options, engine) {
      }
      return preparedSourceCode;
  }
@@ -35,16 +101,17 @@ index 6a04f91..7d1d565 100644
 +        callback(code);
 +    }, read);
 +}
-+/** @internal Myco patch (ADR 0120): tests forget the remembered include expansions. */
++/** @internal Myco patch (ADR 0120, 0698): tests forget the remembered include expansions and parsed sources. */
 +export function _ClearIncludeCache() {
 +    IncludeCache.clear();
++    TreeCache.clear();
 +}
 +/** @internal Myco patch (ADR 0120): the expansion itself, recording the includes it read in `read`. */
 +function _ProcessIncludes(sourceCode, options, callback, read) {
      ReusableMatches.length = 0;
      let match;
      // stay back-compat to the old matchAll syntax
-@@ -327,6 +360,7 @@ export function ProcessIncludes(sourceCode, options, callback) {
+@@ -327,6 +387,7 @@ export function ProcessIncludes(sourceCode, options, callback) {
          if (options.includesShadersStore[includeFile]) {
              // Substitution
              let includeContent = options.includesShadersStore[includeFile];
@@ -52,7 +119,7 @@ index 6a04f91..7d1d565 100644
              if (match[2]) {
                  const splits = match[3].split(",");
                  for (let index = 0; index < splits.length; index += 2) {
-@@ -382,9 +416,10 @@ export function ProcessIncludes(sourceCode, options, callback) {
+@@ -382,9 +443,10 @@ export function ProcessIncludes(sourceCode, options, callback) {
          }
          else {
              const includeShaderUrl = options.shadersRepository + "ShadersInclude/" + includeFile + ".fx";
@@ -64,7 +131,7 @@ index 6a04f91..7d1d565 100644
              });
              return;
          }
-@@ -392,7 +427,7 @@ export function ProcessIncludes(sourceCode, options, callback) {
+@@ -392,7 +454,7 @@ export function ProcessIncludes(sourceCode, options, callback) {
      ReusableMatches.length = 0;
      const returnValue = parts.join("");
      if (keepProcessing) {
@@ -88,6 +155,213 @@ index 4e54dfc..54c66d4 100644
          context.pushDebugGroup(`Clear attachments`);
          this._clearAttachmentsLayout.forEach((layout, clearType) => {
              context.clearColorAttachments(ClearColors[clearType], layout);
+diff --git a/node_modules/@babylonjs/core/Materials/Textures/texture.pure.js b/node_modules/@babylonjs/core/Materials/Textures/texture.pure.js
+index a614bf7..12c8558 100644
+--- a/node_modules/@babylonjs/core/Materials/Textures/texture.pure.js
++++ b/node_modules/@babylonjs/core/Materials/Textures/texture.pure.js
+@@ -199,6 +199,7 @@ let Texture = (() => {
+                 this._cachedWRotationCenter = -1;
+                 this._cachedHomogeneousRotationInUVTransform = false;
+                 this._cachedIdentity3x2 = true;
++                this._identity3x2Known = false;
+                 this._cachedReflectionTextureMatrix = null;
+                 this._cachedReflectionUOffset = -1;
+                 this._cachedReflectionVOffset = -1;
+@@ -491,7 +492,12 @@ let Texture = (() => {
+                 }
+                 const previousIdentity3x2 = this._cachedIdentity3x2;
+                 this._cachedIdentity3x2 = this._cachedTextureMatrix.isIdentityAs3x2();
+-                if (this.optimizeUVAllocation && previousIdentity3x2 !== this._cachedIdentity3x2) {
++                // Myco patch (ADR 0698 §3): the first matrix has nothing to mark. Every material using the texture asks for it
++                // while working out its defines, so the first to ask is the first to use it: no defines were worked out from
++                // the matrix before. Marking walked every material and submesh for each tiled texture's first use.
++                const first = !this._identity3x2Known;
++                this._identity3x2Known = true;
++                if (this.optimizeUVAllocation && !first && previousIdentity3x2 !== this._cachedIdentity3x2) {
+                     // We flag the materials that are using this texture as "texture dirty" because depending on the fact that the matrix is the identity or not, some defines
+                     // will get different values (see PrepareDefinesForMergedUV), meaning we should regenerate the effect accordingly
+                     scene.markAllMaterialsAsDirty(1, (mat) => {
+diff --git a/node_modules/@babylonjs/core/Materials/effect.functions.js b/node_modules/@babylonjs/core/Materials/effect.functions.js
+index da5d78d..410a25e 100644
+--- a/node_modules/@babylonjs/core/Materials/effect.functions.js
++++ b/node_modules/@babylonjs/core/Materials/effect.functions.js
+@@ -2,7 +2,7 @@ import { GetDOMTextContent, IsWindowObjectExist } from "../Misc/domManagement.js
+ import { getStateObject } from "../Engines/thinEngine.functions.js";
+ import { ShaderStore } from "../Engines/shaderStore.js";
+ import { Logger } from "../Misc/logger.js";
+-import { Finalize, Initialize, Process } from "../Engines/Processors/shaderProcessor.js";
++import { ConvertStage, Finalize, Initialize, PrepareStage } from "../Engines/Processors/shaderProcessor.js";
+ import { _LoadFile } from "../Engines/abstractEngine.functions.js";
+ /**
+  * Get a cached pipeline context
+@@ -72,27 +72,46 @@ export function _ProcessShaderCode(processorOptions, baseName, processFinalCode,
+         if (shaderCodes[0] && shaderCodes[1]) {
+             const [vertexCode, fragmentCode] = shaderCodes;
+             Initialize(processorOptions);
+-            Process(vertexCode, processorOptions, (migratedVertexCode, codeBeforeMigration) => {
+-                if (effectContext) {
+-                    effectContext._vertexSourceCodeBeforeMigration = codeBeforeMigration;
+-                }
+-                if (processFinalCode) {
+-                    migratedVertexCode = processFinalCode("vertex", migratedVertexCode);
+-                }
++            // Myco patch (ADR 0698): both stages' code with includes and injected code first (cheap: includes are
++            // remembered, ADR 0120), then the processed result of the same inputs from any engine, or the processing.
++            processorOptions.isFragment = false;
++            PrepareStage(vertexCode, processorOptions, (vertexWithIncludes) => {
+                 processorOptions.isFragment = true;
+-                Process(fragmentCode, processorOptions, (migratedFragmentCode, codeBeforeMigration) => {
++                PrepareStage(fragmentCode, processorOptions, (fragmentWithIncludes) => {
+                     if (effectContext) {
+-                        effectContext._fragmentSourceCodeBeforeMigration = codeBeforeMigration;
++                        effectContext._vertexSourceCodeBeforeMigration = vertexWithIncludes;
++                        effectContext._fragmentSourceCodeBeforeMigration = fragmentWithIncludes;
+                     }
++                    const key = processFinalCode ? null : ProcessedKey(processorOptions, engine, shaderLanguage, vertexWithIncludes, fragmentWithIncludes);
++                    const hit = key === null ? undefined : ProcessedCache.get(key);
++                    if (hit) {
++                        ProcessedCache.delete(key); // most recently used last
++                        ProcessedCache.set(key, hit);
++                        RestoreContext(processorOptions.processingContext, hit.context);
++                        processorOptions = null;
++                        const finalCode = UseFinalCode(hit.vertexCode, hit.fragmentCode, baseName, shaderLanguage);
++                        onFinalCodeReady?.(finalCode.vertexSourceCode, finalCode.fragmentSourceCode);
++                        return;
++                    }
++                    processorOptions.isFragment = false;
++                    let migratedVertexCode = ConvertStage(vertexWithIncludes, processorOptions, engine);
++                    if (processFinalCode) {
++                        migratedVertexCode = processFinalCode("vertex", migratedVertexCode);
++                    }
++                    processorOptions.isFragment = true;
++                    let migratedFragmentCode = ConvertStage(fragmentWithIncludes, processorOptions, engine);
+                     if (processFinalCode) {
+                         migratedFragmentCode = processFinalCode("fragment", migratedFragmentCode);
+                     }
+                     const finalShaders = Finalize(migratedVertexCode, migratedFragmentCode, processorOptions);
++                    if (key !== null) {
++                        RememberProcessed(key, finalShaders.vertexCode, finalShaders.fragmentCode, processorOptions.processingContext);
++                    }
+                     processorOptions = null;
+                     const finalCode = UseFinalCode(finalShaders.vertexCode, finalShaders.fragmentCode, baseName, shaderLanguage);
+                     onFinalCodeReady?.(finalCode.vertexSourceCode, finalCode.fragmentSourceCode);
+-                }, engine);
+-            }, engine);
++                });
++            });
+         }
+     };
+     LoadShader(vertexSource, "Vertex", "", (vertexCode) => {
+@@ -110,6 +129,88 @@ export function _ProcessShaderCode(processorOptions, baseName, processFinalCode,
+         shadersLoaded();
+     }, shaderLanguage);
+ }
++// Myco patch (ADR 0698): remember each effect's processed code, shared by every engine. Processing (defines evaluated,
++// the processor's conversion and its bindings) depends only on the stages' code with includes and injected code, the
++// defines, the language and a few engine settings, but each engine redid it: a World entering play prepared again every
++// effect the editor's World had just prepared. Keyed by those inputs (the codes as `CodeId`s); the processing context
++// (bindings, attributes, varyings: plain data) is copied in and out.
++const ProcessedCache = new Map();
++let ProcessedBytes = 0;
++const ProcessedCacheBytes = 128 * 1024 * 1024;
++// Each distinct stage code seen lately, by its text (V8 hashes a string natively, once), as a number for the key. A
++// material's variants share their code and differ by defines, so there are few. Ids are never reused: an entry keyed by
++// a forgotten id is never matched again, and ages out.
++const CodeIds = new Map();
++let NextCodeId = 0;
++const CodeIdsSize = 256;
++function CodeId(code) {
++    let id = CodeIds.get(code);
++    if (id === undefined) {
++        id = NextCodeId++;
++        if (CodeIds.size >= CodeIdsSize) {
++            CodeIds.delete(CodeIds.keys().next().value);
++        }
++    }
++    else {
++        CodeIds.delete(code); // most recently used last
++    }
++    CodeIds.set(code, id);
++    return id;
++}
++function ProcessedKey(options, engine, shaderLanguage, vertexCode, fragmentCode) {
++    const processor = options.processor;
++    const settings = [
++        shaderLanguage,
++        processor ? processor.shaderLanguage + (processor.pureMode ? "p" : "") + (processor.noPrecision ? "n" : "") : "-",
++        options.shouldUseHighPrecisionShader ? 1 : 0,
++        options.supportsUniformBuffers ? 1 : 0,
++        options.version,
++        options.platformName,
++        options.isNDCHalfZRange ? 1 : 0,
++        options.useReverseDepthBuffer ? 1 : 0,
++        engine?.useExactSrgbConversions ? 1 : 0,
++        engine?.getCaps?.().drawBuffersExtension ? 1 : 0,
++        engine?._features?.needShaderCodeInlining ? 1 : 0,
++        options.processingContext ? 1 : 0,
++    ].join(",");
++    return settings + "\u0000" + options.defines.join("\n") + "\u0000" + CodeId(vertexCode) + "," + CodeId(fragmentCode);
++}
++function RememberProcessed(key, vertexCode, fragmentCode, context) {
++    let saved = null;
++    try {
++        saved = context ? structuredClone({ ...context }) : null;
++    }
++    catch {
++        return; // something in it isn't plain data: not remembered
++    }
++    const entry = { vertexCode, fragmentCode, context: saved, bytes: vertexCode.length + fragmentCode.length + key.length };
++    const old = ProcessedCache.get(key);
++    if (old) {
++        ProcessedBytes -= old.bytes;
++        ProcessedCache.delete(key);
++    }
++    ProcessedCache.set(key, entry);
++    ProcessedBytes += entry.bytes;
++    while (ProcessedBytes > ProcessedCacheBytes && ProcessedCache.size > 1) {
++        const [oldest, value] = ProcessedCache.entries().next().value;
++        ProcessedCache.delete(oldest);
++        ProcessedBytes -= value.bytes;
++    }
++}
++function RestoreContext(context, saved) {
++    if (!context || !saved) {
++        return;
++    }
++    const copy = structuredClone(saved);
++    for (const name of Object.keys(copy)) {
++        context[name] = copy[name];
++    }
++}
++/** @internal Myco patch (ADR 0698): tests forget the remembered processed effects. */
++export function _ClearProcessedCache() {
++    ProcessedCache.clear();
++    ProcessedBytes = 0;
++}
+ function LoadShader(shader, key, optionalKey, callback, shaderLanguage, _loadFileInjection) {
+     if (typeof HTMLElement !== "undefined") {
+         // DOM element ?
+diff --git a/node_modules/@babylonjs/core/Materials/material.pure.js b/node_modules/@babylonjs/core/Materials/material.pure.js
+index 04f90c6..ff3caef 100644
+--- a/node_modules/@babylonjs/core/Materials/material.pure.js
++++ b/node_modules/@babylonjs/core/Materials/material.pure.js
+@@ -1378,6 +1378,16 @@ let Material = (() => {
+                 if (scene.blockMaterialDirtyMechanism || this._blockDirtyMechanism) {
+                     return;
+                 }
++                // Myco patch (ADR 0698 §3): the scene marking many materials walked its submeshes once, into each one's passes.
++                const indexed = scene._dirtyIndex;
++                if (indexed) {
++                    for (const drawWrapper of indexed.get(this) ?? []) {
++                        if (this._materialContext === drawWrapper.materialContext) {
++                            func(drawWrapper.defines);
++                        }
++                    }
++                    return;
++                }
+                 const meshes = scene.meshes;
+                 for (const mesh of meshes) {
+                     if (!mesh.subMeshes) {
 diff --git a/node_modules/@babylonjs/core/Materials/materialHelper.functions.js b/node_modules/@babylonjs/core/Materials/materialHelper.functions.js
 index 81218c3..6150006 100644
 --- a/node_modules/@babylonjs/core/Materials/materialHelper.functions.js
@@ -103,3 +377,114 @@ index 81218c3..6150006 100644
      }
      if (defines.INSTANCESCOLOR) {
          attribs.push(`instanceColor`);
+diff --git a/node_modules/@babylonjs/core/Misc/observable.pure.js b/node_modules/@babylonjs/core/Misc/observable.pure.js
+index f0566a2..188b6b5 100644
+--- a/node_modules/@babylonjs/core/Misc/observable.pure.js
++++ b/node_modules/@babylonjs/core/Misc/observable.pure.js
+@@ -134,6 +134,8 @@ export class Observable {
+         this.notifyIfTriggered = notifyIfTriggered;
+         this._observers = new Array();
+         this._numObserversMarkedAsDeleted = 0;
++        /** Myco patch (ADR 0698 §3): observers unregistered since the last removal pass. */
++        this._pendingRemovals = null;
+         this._hasNotified = false;
+         this._eventState = new EventState(0);
+         if (onObserverAdded) {
+@@ -218,8 +220,29 @@ export class Observable {
+         this._numObserversMarkedAsDeleted++;
+         observer.unregisterOnNextCall = false;
+         observer._willBeUnregistered = true;
++        // Myco patch (ADR 0698 §3): the observers unregistered meanwhile go in one pass. One at a time, each searched and
++        // spliced the whole list: freeing a warm-up batch's material copies took 0.5 s of removals from shared observables.
++        if (this._pendingRemovals) {
++            this._pendingRemovals.add(observer);
++            return;
++        }
++        this._pendingRemovals = new Set([observer]);
+         setTimeout(() => {
+-            this._remove(observer);
++            const pending = this._pendingRemovals;
++            this._pendingRemovals = null;
++            if (pending.size === 1) {
++                this._remove(observer);
++                return;
++            }
++            const observers = this._observers;
++            let kept = 0;
++            for (let i = 0; i < observers.length; i++) {
++                if (!pending.has(observers[i])) {
++                    observers[kept++] = observers[i];
++                }
++            }
++            this._numObserversMarkedAsDeleted -= observers.length - kept;
++            observers.length = kept;
+         }, 0);
+     }
+     // This should only be called when not iterating over _observers to avoid callback skipping.
+diff --git a/node_modules/@babylonjs/core/scene.pure.js b/node_modules/@babylonjs/core/scene.pure.js
+index 07e0f7e..032ca68 100644
+--- a/node_modules/@babylonjs/core/scene.pure.js
++++ b/node_modules/@babylonjs/core/scene.pure.js
+@@ -1561,6 +1561,8 @@ export class Scene {
+         /** @internal */
+         this._registeredActions = 0;
+         this._blockMaterialDirtyMechanism = false;
++        /** @internal Myco patch (ADR 0698 §3): while marking many materials, the passes each draws in. */
++        this._dirtyIndex = null;
+         /**
+          * Internal perfCollector instance used for sharing between inspector and playground.
+          * Marked as protected to allow sharing between prototype extensions, but disallow access at toplevel.
+@@ -5260,10 +5262,53 @@ export class Scene {
+         if (this._blockMaterialDirtyMechanism) {
+             return;
+         }
++        const marked = [];
+         for (const material of this.materials) {
+             if (predicate && !predicate(material)) {
+                 continue;
+             }
++            marked.push(material);
++        }
++        // Myco patch (ADR 0698 §3): each material's marking walks every submesh of the scene, so marking them all was
++        // materials x submeshes. With more than one to mark, the submeshes are walked once, into the passes each
++        // material draws in, and each material marks only its own.
++        if (marked.length > 1 && !this._dirtyIndex) {
++            const index = new Map();
++            for (const mesh of this.meshes) {
++                if (!mesh.subMeshes) {
++                    continue;
++                }
++                for (const subMesh of mesh.subMeshes) {
++                    const drawWrappers = subMesh._drawWrappers;
++                    for (let passId = 0; passId < drawWrappers.length; passId++) {
++                        const drawWrapper = drawWrappers[passId];
++                        if (!drawWrapper || !drawWrapper.defines || !drawWrapper.defines.markAllAsDirty) {
++                            continue;
++                        }
++                        const material = subMesh.getMaterial(true, passId);
++                        if (!material) {
++                            continue;
++                        }
++                        let list = index.get(material);
++                        if (!list) {
++                            index.set(material, (list = []));
++                        }
++                        list.push(drawWrapper);
++                    }
++                }
++            }
++            this._dirtyIndex = index;
++            try {
++                for (const material of marked) {
++                    material.markAsDirty(flag);
++                }
++            }
++            finally {
++                this._dirtyIndex = null;
++            }
++            return;
++        }
++        for (const material of marked) {
+             material.markAsDirty(flag);
+         }
+     }

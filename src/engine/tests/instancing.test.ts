@@ -152,6 +152,25 @@ describe("GPU instancing in the Babylon mesh feature (ADR 0108)", () => {
     expect(xs).toEqual([0, 4]);
   });
 
+  it("draws a model mesh's vertex streams from one interleaved buffer, which CPU reads still see per stream (WebGPU allows 8 vertex buffers a pipeline)", () => {
+    box("a", THIN);
+    box("b", THIN, 2);
+    sync();
+    const source = batchSources()[0]!;
+    const kinds = ["position", "normal", "uv"];
+    const views = kinds.map((k) => source.getVertexBuffer(k)!);
+    expect(views.every(Boolean)).toBe(true);
+    expect(new Set(views.map((v) => v.getBuffer())).size).toBe(1);
+    expect(views.map((v) => v.byteOffset / 4)).toEqual([0, 3, 6]);
+    // Picking and the down ray read positions and normals through Babylon: de-interleaved, one vertex after another.
+    const positions = source.getVerticesData("position")!;
+    const normals = source.getVerticesData("normal")!;
+    expect(positions.length).toBe(source.getTotalVertices() * 3);
+    expect(normals.length).toBe(source.getTotalVertices() * 3);
+    for (let i = 0; i < positions.length; i++) expect(Math.abs(positions[i]!)).toBeCloseTo(0.5, 6); // a unit cube's corners
+    for (let v = 0; v < normals.length; v += 3) expect(Math.hypot(normals[v]!, normals[v + 1]!, normals[v + 2]!)).toBeCloseTo(1, 6);
+  });
+
   it("keeps per-object instances in the editor's scene view, where picking needs them", () => {
     const editor = make(true); // the host's policy: what the editor's viewport handle sets (ADR 0129)
     box("a", THIN);

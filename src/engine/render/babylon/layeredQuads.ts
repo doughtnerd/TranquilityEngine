@@ -47,6 +47,7 @@ import { pbr } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { Light2DPlugin, type LitQuadSetup } from "./lights2DMaterial";
 import { setMeshLayer } from "./layerMasks";
+import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 
 // --- the material ----------------------------------------------------------------------------------
 
@@ -322,7 +323,7 @@ export class SpriteBatcher {
       run.matrices = new Float32Array(run.capacity * 16);
       run.colors = new Float32Array(run.capacity * 4);
       run.uvs = new Float32Array(run.capacity * 4);
-      run.mesh.thinInstanceSetBuffer("matrix", run.matrices, 16, false);
+      setThinInstanceMatrices(run.mesh, run.matrices);
       run.mesh.thinInstanceSetBuffer("instanceColor", run.colors, 4, false);
       run.mesh.thinInstanceSetBuffer(UV_RECT_ATTRIBUTE, run.uvs, 4, false);
     }

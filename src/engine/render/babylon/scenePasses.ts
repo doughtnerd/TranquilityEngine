@@ -25,6 +25,7 @@ import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Task
 import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { reclusterForNextCamera } from "./lighting";
+import { unmarked } from "./materialDirty";
 
 /** The camera's render pass, which also declares the textures its objects sample behind the graph's back. */
 class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
@@ -136,7 +137,9 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   render.shadowGenerators = o.shadowGenerators;
   render.isMainObjectRenderer = i === 0;
   render.forceLayerMaskCheck = true; // editor-only meshes (EDITOR_LAYER_MASK) show to editor cameras only
-  render.disableImageProcessing = true; // linear HDR out; the finish pass tone maps
+  // Linear HDR out; the finish pass tone maps. Every object renderer here draws so, and a new one has its own pass: no
+  // material to mark dirty (ADR 0698 §3).
+  unmarked(scene, () => (render.disableImageProcessing = true));
   render.resolveMSAAColors = true; // the passes after it sample the resolved colours
   graph.addTask(render);
   if (!o.splitTransparent) return { render, transparent: null, output: render.outputTexture, prepass: before };
@@ -156,7 +159,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   transparent.objectList = o.objects;
   transparent.shadowGenerators = o.shadowGenerators;
   transparent.forceLayerMaskCheck = true;
-  transparent.disableImageProcessing = true;
+  unmarked(scene, () => (transparent.disableImageProcessing = true));
   transparent.resolveMSAAColors = true;
   transparent.renderDepthOnlyMeshes = false;
   transparent.renderOpaqueMeshes = false;

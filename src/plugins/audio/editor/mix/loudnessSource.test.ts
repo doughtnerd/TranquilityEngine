@@ -20,14 +20,15 @@ function inProcessWorker(): CaptureWorkerLike & { requests: CaptureRequest[] } {
     postMessage(message, transfer) {
       const copy = structuredClone(message, { transfer: transfer as Transferable[] });
       w.requests.push(copy);
-      setTimeout(() => void handler.handle(copy), 0);
+      // A task, as a Worker message is: a 0 ms timer waits a whole timer tick on Windows (15.6 ms).
+      setImmediate(() => void handler.handle(copy));
     },
     terminate() {},
   };
   const handler = createCaptureWorkerHandler({
     post: (r: CaptureResponse, transfer) => {
       const copy = structuredClone(r, { transfer: transfer as Transferable[] });
-      setTimeout(() => w.onmessage?.({ data: copy }), 0);
+      setImmediate(() => w.onmessage?.({ data: copy }));
     },
   });
   return w;

@@ -466,7 +466,8 @@ describe("desktop project", () => {
     // SDL3 doesn't build for Android: the dependencies are for other targets only.
     expect(files.get("Cargo.toml")).toContain(`[target.'cfg(not(target_os = "android"))'.dependencies]\n${GAMEPAD_DEPENDENCIES}`);
     // The same SDL3 build as the editor's shell, and the commands gamepad.rs defines and the editor registers.
-    expect(readFileSync(join(SRC_TAURI, "Cargo.toml"), "utf8")).toContain(GAMEPAD_DEPENDENCIES);
+    // Lines, whatever the checkout's line endings (Git for Windows checks out CRLF by default).
+    expect(readFileSync(join(SRC_TAURI, "Cargo.toml"), "utf8").replaceAll("\r\n", "\n")).toContain(GAMEPAD_DEPENDENCIES);
     const module = readFileSync(join(SRC_TAURI, "src", "gamepad.rs"), "utf8");
     const editorLib = readFileSync(join(SRC_TAURI, "src", "lib.rs"), "utf8");
     for (const command of GAMEPAD_COMMANDS) {

@@ -19,6 +19,7 @@ import { CubeMapToSphericalPolynomialTools } from "@babylonjs/core/Misc/HighDyna
 import { ReflectionProbe as BabylonReflectionProbe } from "@babylonjs/core/Probes/reflectionProbe.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import "./prefilterGuard";
+import { AsyncPipelines } from "./asyncPipelines";
 
 /** Samples per texel when a bake is prefiltered (the sky bakes with as many, at lower resolutions and more often). */
 const PREFILTER_QUALITY = 1024;
@@ -134,21 +135,95 @@ export class CubeCopier {
   }
 }
 
+/**
+ * The cube a scene's captures of one resolution draw into, shared. Each render pass (a Babylon render target has one per
+ * cube face) gives every material and mesh drawn in it a draw context of its own, and on WebGPU each draw context holds
+ * a uniform buffer per effect (Babylon 9's owner-keyed slots). A drawing cube per probe made the harbour's ~10 probes
+ * 60 passes: thousands of GPU buffers made again after every tier switch (37 s of `createBuffer` on Cinematic, the
+ * editor frozen). Captures run one after another, so one drawing cube serves them all, each moving it to its probe.
+ */
+interface Drawer {
+  probe: BabylonReflectionProbe;
+  users: number;
+}
+const drawers = new WeakMap<Scene, Map<number, Drawer>>();
+
+function acquireDrawer(scene: Scene, resolution: number): Drawer {
+  let byResolution = drawers.get(scene);
+  if (!byResolution) drawers.set(scene, (byResolution = new Map()));
+  let d = byResolution.get(resolution);
+  if (!d) {
+    // Float, linear: the scene renders in linear HDR (the frame graph's finish pass tone maps). Babylon's linear probe
+    // turns image processing off around each face through `applyByPostProcess`'s setter, which marks every material in
+    // the scene dirty twice a face: every capture then recomputed every mesh's defines in every pass (seconds of a
+    // Cinematic scene's load). It's turned off here as Babylon's object renderer does it, without marking anything.
+    const probe = new BabylonReflectionProbe(`myco.probeCapture${resolution}`, resolution, scene, false, true, false);
+    const drawn = probe.cubeTexture;
+    drawn.gammaSpace = false;
+    const config = () => scene.imageProcessingConfiguration;
+    let applied = false;
+    drawn.onBeforeBindObservable.add(() => {
+      applied = config()._applyByPostProcess;
+      config()._applyByPostProcess = true;
+    });
+    // First, before Babylon's own observer sets it back through the setter (a no-op once it's back).
+    drawn.onAfterUnbindObservable.add(
+      () => {
+        config()._applyByPostProcess = applied;
+      },
+      undefined,
+      true,
+    );
+    drawn.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE; // rendered by hand in `capture`
+    byResolution.set(resolution, (d = { probe, users: 0 }));
+  }
+  d.users++;
+  return d;
+}
+
+function releaseDrawer(scene: Scene, resolution: number, d: Drawer): void {
+  if (--d.users > 0) return;
+  d.probe.dispose();
+  drawers.get(scene)?.delete(resolution);
+}
+
+/**
+ * ADR 0697 §2: the fewest pixels across a mesh's bounding sphere must cover on a capture's face to be drawn. A probe's
+ * map is prefiltered and sampled blurred by roughness, so smaller detail is lost anyway, and each mesh drawn costs a
+ * draw context (and on WebGPU a uniform buffer per effect) in each of the six faces: a quarter of the harbour's 1,514
+ * meshes are under 4 px from its probes.
+ */
+const MIN_CAPTURE_PX = 4;
+
+/**
+ * The meshes a capture at `at` draws: a 90° face of `resolution` pixels shows a sphere of radius r at distance d about
+ * `resolution · r / d` pixels across. A mesh whose sphere holds the probe is always drawn.
+ */
+function visibleFrom(at: Vector3, resolution: number, meshes: AbstractMesh[]): AbstractMesh[] {
+  return meshes.filter((m) => {
+    const sphere = m.getBoundingInfo().boundingSphere;
+    const d = Vector3.Distance(at, sphere.centerWorld);
+    return d <= sphere.radiusWorld || (resolution * sphere.radiusWorld) / d >= MIN_CAPTURE_PX;
+  });
+}
+
 /** @internal One probe's capture. */
 export class ProbeCapture {
   /** What materials sample: the last finished capture. */
   readonly texture: RenderTargetTexture;
-  private readonly probe: BabylonReflectionProbe;
+  private readonly drawer: Drawer;
+  private readonly scene: Scene;
+  private readonly at = new Vector3();
+  private meshes: AbstractMesh[] = [];
 
   constructor(
     name: string,
     readonly resolution: number,
     scene: Scene,
   ) {
-    // Float, linear: the scene renders in linear HDR (the frame graph's finish pass tone maps).
-    this.probe = new BabylonReflectionProbe(name, resolution, scene, false, true, true);
-    const drawn = this.probe.cubeTexture;
-    drawn.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE; // rendered by hand in `capture`
+    this.scene = scene;
+    this.drawer = acquireDrawer(scene, resolution);
+    const drawn = this.drawer.probe.cubeTexture;
     this.texture = new RenderTargetTexture(name, resolution, scene, true, true, drawn.textureType, true, undefined, false);
     this.texture.gammaSpace = false;
     this.texture.invertZ = drawn.invertZ;
@@ -159,22 +234,32 @@ export class ProbeCapture {
   }
 
   set position(p: Vector3) {
-    this.probe.position = p;
+    this.at.copyFrom(p);
   }
 
   set renderList(meshes: AbstractMesh[]) {
-    this.probe.renderList = meshes;
+    this.meshes = meshes;
+  }
+
+  /** The shared drawing cube, moved to this probe and drawing those of its meshes a face can show. */
+  private drawing(): BabylonReflectionProbe {
+    const probe = this.drawer.probe;
+    probe.position.copyFrom(this.at);
+    probe.renderList = visibleFrom(this.at, this.resolution, this.meshes);
+    return probe;
   }
 
   /** Whether every mesh it draws can be drawn into its faces now; asking starts compiling those that can't. */
   ready(): boolean {
-    return this.probe.cubeTexture.isReadyForRendering();
+    return this.drawing().cubeTexture.isReadyForRendering();
   }
 
   /** Draw the six faces from the probe's position, and make them what materials sample. */
   capture(copier: CubeCopier): void {
-    this.probe.cubeTexture.render();
-    copier.copy(this.probe.cubeTexture, this.texture.renderTarget);
+    const drawn = this.drawing().cubeTexture;
+    // Every face complete: a draw isn't left out while its pipeline compiles (ADR 0698 §5).
+    AsyncPipelines.blocking(drawn.getScene()!.getEngine(), () => drawn.render());
+    copier.copy(drawn, this.texture.renderTarget);
   }
 
   /**
@@ -225,7 +310,7 @@ export class ProbeCapture {
   }
 
   dispose(): void {
-    this.probe.dispose();
+    releaseDrawer(this.scene, this.resolution, this.drawer);
     this.texture.dispose();
   }
 }

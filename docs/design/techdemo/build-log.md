@@ -2,6 +2,228 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## LOD fades, WebGL2, backdrop blur, parked shadow maps (ADR 0700) (2026-12-08)
+
+- **LOD fade at load:** the tour's last miss (`coast_land_rocks_02`, `MYCO_LOD_FADE`) was a fade variant the background
+  warm-up hadn't reached. A mesh's own fade is now drawn in its load batch. Compiling the fade into every LOD mesh's main
+  shader (Unreal's dithered transitions) was turned down: with no depth prepass, every LOD mesh pixel would lose early
+  depth testing.
+- **WebGL2:** checked, and nothing to do. Edge exposes `KHR_parallel_shader_compile` on WebGL2, and Babylon links
+  through it and skips a submesh until its program has linked. The earlier note that WebGL2 stalls on a miss was wrong
+  for browsers with the extension.
+- **Backdrop blur (Edge, CPU canvas, `blur(10px) saturate(1.3)`):**
+
+  | Size | Full size | Shrunk 4× |
+  | --- | --- | --- |
+  | 1280×800 | 6.2 ms | 2.6 ms (down 0.4, blur 0.3, up 1.9) |
+  | 1920×1080 | 13.7 ms | 5.2 ms (down 0.7, blur 0.6, up 3.9) |
+
+  Only the tech demo's frosted panels use a backdrop filter; the pirates sample has none, so its HUD pays nothing.
+- **Parked shadow maps:** a shadow-casting point or spot light that goes away parks with its map, undrawn, and the
+  next such light takes it. No slots are reserved ahead of time: one point light's cube map at High is about 150 MB.
+
+## Vitest on Windows: the failures it carried (2026-12-08)
+
+Ten tests failed on this Windows machine at HEAD as well. Their causes, and the fixes:
+
+- **Plugin import direction (`plugins/plugins.test.ts`):** it took a resolved import for a project file when it started
+  with `/`, which no Windows path does, so the scans found nothing. It now asks `isAbsolute`.
+- **esbuild-wasm's two thread tests (`loudnessSource.thread`, `profilerSource.thread`):** esbuild-wasm's launcher deletes
+  every environment variable but four before the Go runtime starts, `SystemRoot` among them. Without it Node's OpenSSL
+  can't seed its random generator on Windows (`ERR_OSSL_ENTROPY_SOURCE_STRENGTH_TOO_WEAK`), and the Go runtime asks for
+  random bytes as it starts. `patches/esbuild-wasm+0.28.2.patch` keeps `SystemRoot`, matched without case (Git Bash
+  spells it `SYSTEMROOT`). The export's package bundling (`node/packages.ts`) runs esbuild-wasm the same way.
+- **The loudness capture test's timeout:** its in-process Worker delivered each message with a 0 ms timer, a whole
+  15.5 ms timer tick on Windows, and 170 requests took longer than 5 s. A Worker message is a task, so the stand-ins
+  (`loudnessSource.test.ts`, `cpuTrack.test.ts`, `cpuCountersTestSupport.ts`) use `setImmediate`.
+- **Plural categories' order:** Node 26 lists `Intl.PluralRules` categories in CLDR's order, Node 22 alphabetically.
+  `pluralCategories` sorts them into CLDR's order, so "Arabic needs zero, two, few and many" reads the same everywhere.
+- **The pirates HUD's scoreboard:** keyed by team, it had two rows of one team for a moment after a player left (their
+  ship still replicated, the bot that took the slot already there): Svelte's `each_key_duplicate`. Rows are keyed by the
+  ship's entity.
+- **The WebRTC shared port:** libjuice binds the shared UDP port with `SO_REUSEADDR`, which on Windows admits any later
+  bind, so the test's "a second bind fails" check can't see the holder there. On Windows it reads `netstat`'s UDP table.
+  Checked for its security cost: another process binding the server's port mid-session caught 21 stray packets in 60 s
+  while the open lane still delivered 1,867 of 1,868 datagrams; it can catch a connecting client's packets, whose lane
+  then times out onto the WebSocket (covered by "gives up on a lane that doesn't open in time"). The traffic is DTLS and
+  ICE-authenticated. The multiplayer guide now warns against hosting on a shared Windows machine; libjuice not asking
+  for `SO_EXCLUSIVEADDRUSE` is for upstream.
+- **The desktop export's SDL3 lines:** compared with `src-tauri/Cargo.toml` as checked out, CRLF under Git for Windows.
+  The comparison is by lines.
+
+## Play's warm-up and the load deadline (ADR 0698) (2026-12-07/08)
+
+Play's load against ADR 0616's 15 s deadline, at Cinematic. Measured in Edge (DXC, as WebView2) on the built editor
+with one-off Playwright scripts (CPU profiles over CDP, Chrome traces), not committed. The dev server isn't used for
+this: Svelte 5's dev build patches `Array.prototype.indexOf`, about 6 s of the window in `mesh.isReady`.
+
+### Built
+- Async compiles for every draw while a load waits, and 256-mesh warm batches behind the loading screen (ADR 0698 §1).
+- Babylon's processed shader code and `#if` trees remembered across engines; KSL translations remembered (§2).
+- Dirty marking skipped where it can't reach anything, one submesh walk for many materials, no mark for a texture's
+  first matrix, batched observer removals (§3).
+- graphics.spec: the Quality select is found by its exact name (the hair quality select matched too).
+- The 2D light task's disabled pass draws into what its last pass draws (`render/babylon/lights2DPass.ts`). It drew into
+  the first light texture, and Babylon refuses a graph whose task disables into another target: with several light or
+  shadow textures the frame graph never built ("output texture of the task lights2d0 is different when it is enabled
+  or disabled", the fly-through e2e at Low after the credits). Test: `tests/babylonLights2D.test.ts`.
+
+### Measured
+| Change | Warm-up draws left at the deadline | Warm-up done (after Play) |
+|---|---|---|
+| ADR 0697 only | 171–185, at 5–8 frames a second | long after |
+| §1 (async during load, 256-mesh batches) | 187 | ≈ 28 s |
+| + processed-effect and `#if` caches | 187 | ≈ 28 s, longest frame 6.0 → 5.3 s |
+| + §3 and KSL translations | 112 | ≈ 25.4 s (deadline at ≈ 24.8 s) |
+| + §4 two speeds (as Unreal), §5 frame draws wait for pipelines | 0 (ready ≈ 9–10 s after the load starts) | variants in the background after |
+
+- The editor's World prepared only 142 of Play's ~475 effects, so the cross-engine cache helps less on the first Play
+  than expected; the warm-up's variants (blend copies, probe copies, shadow passes) are the rest.
+- Chrome trace of the load window: the GPU process's main thread spends 10.6–11.2 s in `APICreateShaderModule` for
+  ~925 modules (about 12 ms each), and the renderer waits on it in `DawnClientSerializer::GetCommandSpace` (3.9 s). Once
+  §2 and §3 were in, the page's own native calls (`writeBuffer`, `createBuffer`) took the waiting time instead.
+- Tried and dropped: one warm batch of everything (6.4 s frame, done later); shared shader modules by code without
+  Babylon's define comments (925 of 950 still distinct).
+
+- §4/§5 modelled on Unreal (owner's guidance: when in doubt, do what Unreal or Unity does). Making every draw async at
+  first broke the LOD and animation e2e specs: one-time draws outside the frame (Babylon's environment and BRDF lookup
+  textures) were skipped once and never redrawn, so lit surfaces drew black. Only the frame's draws are async now.
+- After the load the background variants keep frames at 150–200 ms for about 20 s in headless Edge (about 90 ms before
+  Play): the GPU process parses their shader modules.
+
+- Background batches paced as Unreal's background mode (4 meshes, once no compile is pending): frames after Play's load
+  115–145 ms in headless Edge, from 150–200 ms.
+
+## The tour's warm-up misses (ADR 0699) (2026-12-08)
+
+The tour, played after Play's warm-up with two minutes for the background variants (a temporary e2e spec counting
+"wasn't warmed up" lines):
+
+| Change | Misses |
+|---|---|
+| ADR 0698 | 205 |
+| + skin's subsurface targets while the scene has skin (§1) | 127 |
+| + one build per material asset (`asset:` and bare references were two) | 127 |
+| + an off shadow-casting Light keeps its map (§2), drawn while warming (§3) | 2 |
+
+- Most misses came at once as the camera reached the village: its lanterns light (each turning on added a `SHADOWn`
+  variant to every lit material) and the first character came into view (the subsurface layout).
+- The one left: `coast_land_rocks_02`'s LOD crossfade variant on a batch, which the background warm-up hadn't reached
+  in 120 s under the e2e browser's software GL. It draws a few frames late.
+- `techdemo-sample.spec.ts` "plays to its title" failed 4 of 4 single-worker runs at HEAD; 4 of 6 pass with this work.
+
+### Open
+- `techdemo-sample.spec.ts` "plays to its title" is still flaky: the title shot changes too few pixels between captures
+  under software GL in some runs. (Fixed 2026-12-08: its check counts finer colour steps; see ADR 0700's section.)
+- WebGL2 has no asynchronous compiles: a variant the warm-up misses still stalls a frame there. (Wrong: Babylon compiles
+  in parallel there too, ADR 0700 §2.)
+
+## Baked reflection probes, capture culling, frame-graph builds without the materials' wait (ADR 0697) (2026-12-07)
+
+The previous entry's freeze after a tier switch, done the way Unity and Unreal do it (ADR 0697). Checked with one-off
+Playwright scripts against the dev editor (WebGPU, `?sample=techdemo`), not committed.
+
+### Built
+- **The two reflection probes are baked** (the tavern's, the curio shop's bay window), at 512 (Ultra), lightmaps
+  loaded: `scenes/main.probes/tavern.env` (1.8 MB) and `curio_shop.env` (2.4 MB), `refresh: "baked"` in the prefabs
+  and in `tools/tavern.mjs` and `tools/village.mjs`, listed in `LICENSES.md`. Opening the scene and switching tiers
+  capture nothing now. Re-bake them with each probe's **Bake** button in the Inspector when the scenery around them
+  changes (on a copy of the sample: the sample opens read-only).
+- **A runtime capture skips meshes under 4 px** on a face of its resolution (`probeCapture.ts`): of the harbour's 1,514
+  meshes a probe's capture drew about 1,150–1,210.
+- **A frame-graph build no longer waits for every material** (`frameGraph.ts`): it waits for its passes' effects and
+  the shadow maps, and the object renderers skip a mesh until its material is ready.
+- **A bake waits for its faces' shaders**, since a frame graph no longer compiles everything first.
+- **A tier change's pipelines compile asynchronously** (ADR 0697 §5, `pipelineReadiness.ts`): every draw whose pipeline
+  is missing is skipped until its compile finishes, until a frame skips nothing new. The first switch to a new tier
+  had stalled 9–15 s because one frame compiled hundreds of pipelines in the GPU process, and the next readback waited
+  for all of them.
+
+### Found while building
+- **The probe copies of the parallax materials never drew** (the tavern's floor, walls, bar, sills): Babylon's
+  `Material.clone` copies a texture by loading its URL again, and a parallax material's composed normal-and-height map
+  has none, so the copy's normal map never loaded and the material was never ready. They were missing from the view
+  inside the probe boxes and from every capture. Material copies now share such a texture (`materialClone.ts`).
+- **Shadow maps drawn before their casters were ready** bound none of the terrain's textures (its material draws its
+  own depth): "Texture "mycoHeight" not found in the material context" right after each tier switch. The build waits
+  for shadow maps again.
+- **A backdrop filter's scratch canvases were on the GPU** while the UI texture's canvas is on the CPU (ADR 0697 §6,
+  `uiDrawnControl.ts`): drawing one back read it back from the GPU process, behind every compile there. One upload of
+  the UI texture waited up to 11 s during Play's load (CPU profile: `getImageData`). They're CPU canvases now.
+- **The swap-buffer error came from the parallax compose** (ADR 0697 §7, `parallax.ts`): between frames it went back
+  to the canvas, opening a render pass on a texture the browser then presented. It only unbinds now.
+
+### Measured (dev editor, WebGPU, Cinematic, headless Chromium on the GPU)
+| | Before (previous entry) | Now |
+|---|---|---|
+| Longest frame, switch back to a tier seen before | 3.8 s (graph waiting), 71 s first probe capture | 0.4–0.8 s |
+| Longest frame, first switch to a tier not seen yet | 12–20 s | 0.8 s (High), 0.8 s (Medium); 15.4 s and 9.0 s without §5 |
+| GPU errors and binding warnings over open + 4 switches | the swap-buffer one | none |
+| Longest UI readback during Play's load | 11 s | under 50 ms |
+| Play's warm-up at the 15 s deadline (built editor too) | 188 draws left | 179–185 draws left |
+
+### Still open
+- **Play's warm-up still misses its 15 s deadline**, in the built editor as well. The window holds about 7 frames of
+  1.5–2.8 s (the scene's setup and its own effects), because Play's World has its own engine and prepares every effect
+  and compiles every pipeline again. Bigger warm batches behind the loading screen didn't fix it (one batch of
+  everything made a 9 s frame and still finished after the deadline), so they were dropped. The candidates are a
+  prepared-shader cache shared across engines, or reusing the editor's engine for Play. Either needs a record (ADR
+  0697's open questions). The dev server adds Svelte 5's dev-only `Array.indexOf` patch (about 6 s in `mesh.isReady`):
+  measure on a built editor.
+- **Warm-up gaps:** spot and point lights' shadow-map variants (the warm mesh is outside the lamps' shadow frustums)
+  and the subsurface pass's prepass variants (`PREPASS_*`, `SCENE_MRT_COUNT`). Most of the 152 "wasn't warmed up"
+  lines are items the unfinished warm-up hadn't reached yet.
+
+## WebGPU fixes: the editor at Cinematic, tier switches (2026-12-07)
+
+The editor (Tauri, WebGPU) couldn't draw the harbour at Cinematic, and switching tiers threw every frame. Each cause
+was found with a temporary e2e that opened the sample at Cinematic, switched tiers and pressed Play, logging the
+console (removed afterwards).
+
+### Fixed
+- **"Vertex buffer count (10) exceeds the maximum (8)".** WebGPU allows 8 vertex buffers per pipeline; Babylon gives
+  each attribute stream its own unless they're consecutive views of one buffer. A model mesh had position, normal,
+  uv, uv2 and colour apart, plus world, previous world (velocity at Cinematic), lightmap placement and LOD fade.
+  `modelVertices.ts` now uploads a model mesh's streams interleaved in one buffer (`getVerticesData` still reads them
+  per stream), and decals (`decals.ts`) pack their five per-instance attributes into one instanced buffer.
+- **"The number of samplers (17) in the Fragment stage exceeds the maximum per-stage limit (16)".** A lightmapped,
+  area-lit material with five shadowed lights inside a probe volume. The probe volumes' samplers now compile out of
+  lightmapped variants (`probeVolumePlugin.ts`), whose lightmap replaces them anyway (ADR 0690 §7).
+- **"Trying to bind a null gpu texture … name=mycoVolumetricFog" and "A frame threw: Required member is undefined"**
+  after a tier switch. Babylon's `FrameGraph.dispose` only resets its tasks; their owner disposes them. Ours didn't,
+  so after every rebuild the old graph's volumetric fog task kept publishing the camera's grid from a released
+  texture (and TAA stayed hooked, and every task's effects leaked). `frameGraph.ts` disposes the tasks with the graph.
+  Separately, the fog plugin binds the atlas by what the *drawn* effect was compiled with (`effectDefines.ts`), as the
+  lightmap plugin does: while Babylon hot-swaps to a new variant the old effect keeps drawing, and it declares the
+  sampler even when the material's defines say fog is off. The froxel view also re-wraps its graph texture when the
+  graph reallocates it.
+- **"Write range (size 4096) does not fit in [Buffer … size1024]".** On WebGPU Babylon keeps an instanced mesh's
+  registered per-instance attributes (lightmap placement, LOD fade) in one buffer per render pass, and when the
+  instance count grows it replaces only the current pass's buffer; the other passes then overflow theirs every
+  frame. `instancedBufferGuard.ts` drops a pass's buffer that is smaller than the data, so Babylon makes it again.
+- **"Blending is enabled but color format (RGBA32Float) is not blendable".** The particle fog sphere copy and the
+  wake field's GPU passes drew with whatever blend state the last draw left; they now turn blending off.
+- **Every reflection probe capture marked every material dirty.** Babylon's linear `ReflectionProbe` turns image
+  processing off around each face through `applyByPostProcess`'s setter, so each face made every mesh recompute its
+  defines in every pass (seconds of the Play world's load, and a large share of its garbage collection).
+  `probeCapture.ts` turns it off the way Babylon's object renderer does, without marking anything.
+- **Each reflection probe had a drawing cube of its own**, six render passes each, and on WebGPU every pass gives every
+  mesh a draw context with a uniform buffer per effect. The captures of one resolution now share one drawing cube
+  (each probe keeps its own map), so a capture after the first reuses those passes.
+
+### Still open
+- **The first capture after a tier switch freezes the editor.** Measured with the harbour at Cinematic in the e2e
+  browser: the first reflection probe capture after a switch took 71 s (later first captures 7 s and 31 s, and the next
+  ones about 0.3 s), almost all of it in native `createBuffer`/`writeBuffer`. That capture draws 1,508 meshes into six
+  face passes with effects that are new after the switch, and Babylon 9.32's WebGPU engine makes a uniform buffer per
+  draw context per effect, plus per-pass instance buffers. Turning off its owner-keyed uniform slots made no difference.
+  Ways forward: cull small meshes from 256–512 px probe faces, capture with fewer passes, or spread a recapture over
+  frames.
+- **Play's warm-up misses its 15 s deadline** (about 188 warm-up draws left). Play's World has its own engine, so
+  nothing the editor compiled carries over, and its first frame graph build waits for every mesh's material in every
+  pass (34 s after the fixes above, 40 s before). The warm-up draws nothing while the graph builds.
+- "Destroyed texture … SwapBufferProvider used in a submit" still appears once, on an early editor frame.
+
 ## M9b: MakeHuman head (station 4) (2026-12-07)
 
 ### Built
@@ -118,7 +340,7 @@ About 4.3 MB added (the atlases and the json). The sample is now ≈ 38 MB (39.8
 2. **Built-in cube UV2 gives every face the same cell**, whatever the cube's scale: a thin slab (floor, ceiling, walls) spends two thirds of its chart on its edges, so its big faces get ≈ 0.6 of the target density. The tavern's floor alone took 0.76 M of 1.6 M texels in the first trial bake. An area-proportional unwrap for scaled cubes (or packing by face) would fix it.
 3. **Physical light units bake very bright values**, so dim texels in a bright atlas lose precision (RGBD's floor is about `scale / 2000`); BC6H or half-float storage (ADR 0690 open question) would avoid both this and the scale.
 4. **The Lighting panel's atlas preview** shows stored values, not times `scale`, and its exposure is fixed at 1: for a physically lit scene it reads almost all white.
-5. **The warm-up warms only scale-1 lightmap variants**, so the first lightmapped draw of this scene compiles its scaled variant.
+5. ~~**The warm-up warms only scale-1 lightmap variants**, so the first lightmapped draw of this scene compiles its scaled variant.~~ Closed 2026-12-07: warm meshes carry the atlas scale (`docs/design/lightmaps/build-log.md`).
 6. **A prefab-level `contributeGI` lightmaps every instance**: there is no per-instance "don't bake" short of an override per renderer, so the 4 houses away from the square bake too (cheap at 0.25).
 7. **Materials bake as constant colours** (ADR 0690 §8 as built): the tavern's planks, plaster and the houses' textures bounce their tint only.
 

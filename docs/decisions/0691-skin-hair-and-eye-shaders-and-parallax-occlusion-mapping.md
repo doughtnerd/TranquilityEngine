@@ -1,6 +1,6 @@
 # 0691. Materials get skin (screen-space subsurface scattering), hair and eye shaders, and parallax occlusion mapping
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0699 (§2: the subsurface targets while the scene has skin; the blur while it's in view)
 - **Date:** 2026-12-07
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

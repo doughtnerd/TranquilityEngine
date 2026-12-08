@@ -48,6 +48,7 @@ import { LIGHTMAP_ST_ATTRIBUTE, markLightmapSource, setLightmapST } from "./ligh
 import { meshOf, modelSubMeshes } from "./modelVertices";
 import { aabbInPlanes, type CascadeExpander } from "./shadowCulling";
 import { setMeshLayer } from "./layerMasks";
+import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 
 /** What a drawable is drawn with: the batch it joins. */
 export interface DrawKey {
@@ -220,7 +221,7 @@ class ThinDrawable implements Drawable {
         const grown = new Float32Array(Math.max(16 * 16, b.buffer.length * 2));
         grown.set(b.buffer);
         b.buffer = grown;
-        b.source.thinInstanceSetBuffer("matrix", b.buffer, 16, false);
+        setThinInstanceMatrices(b.source, b.buffer);
         if (b.sts) {
           const sts = new Float32Array(grown.length / 4);
           sts.set(b.sts);
@@ -399,7 +400,7 @@ export class MeshBatches implements CascadeExpander {
         source.freezeWorldMatrix(IDENTITY.clone());
         source.alwaysSelectAsActiveMesh = false;
         const buffer = new Float32Array(16 * 16);
-        source.thinInstanceSetBuffer("matrix", buffer, 16, false);
+        setThinInstanceMatrices(source, buffer);
         const sts = k.lightmap ? new Float32Array(16 * 4) : null;
         if (sts) markLightmapSource(source, k.lightmap!, sts);
         source.thinInstanceCount = 0;
@@ -562,7 +563,7 @@ export class MeshBatches implements CascadeExpander {
     source.alwaysSelectAsActiveMesh = true;
     source.isPickable = false;
     const buffer = new Float32Array(16 * 16);
-    source.thinInstanceSetBuffer("matrix", buffer, 16, false);
+    setThinInstanceMatrices(source, buffer);
     // A fade batch's pass sources draw the crossfade variant, each instance's value beside its matrix.
     const fades = b.draw.fade ? new Float32Array(16) : null;
     if (fades) markFadeSource(source, fades);
@@ -604,7 +605,7 @@ export class MeshBatches implements CascadeExpander {
     const sts = p.sts;
     if (sts) for (let i = 0; i < n; i++) sts.set(list[i].st, i * 4);
     if (grown) {
-      p.source.thinInstanceSetBuffer("matrix", p.buffer, 16, false);
+      setThinInstanceMatrices(p.source, p.buffer);
       if (fades) p.source.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, fades, 1, false);
       if (sts) p.source.thinInstanceSetBuffer(LIGHTMAP_ST_ATTRIBUTE, sts, 4, false);
     }

@@ -35,8 +35,8 @@ describe("checkTranslation", () => {
   it("asks for each plural category the language needs", () => {
     expect(messages(checkTranslation(ref, "{count, plural, one {# moneta} other {# monety}} {name}", "pl", "Polish"))).toEqual(['Polish needs few and many in the plural of "count"']);
     expect(messages(checkTranslation(ref, "{count, plural, one {#} few {#} many {#} other {#}} {name}", "pl"))).toEqual([]);
-    expect(messages(checkTranslation(ref, "{count, plural, one {#} other {#}} {name}", "ar", "Arabic"))).toEqual(['Arabic needs few, many, two and zero in the plural of "count"']);
-    expect(messages(checkTranslation("{n, selectordinal, other {#.}}", "{n, selectordinal, one {#st} other {#th}}", "en"))).toEqual(['en needs few and two in the selectordinal of "n"']);
+    expect(messages(checkTranslation(ref, "{count, plural, one {#} other {#}} {name}", "ar", "Arabic"))).toEqual(['Arabic needs zero, two, few and many in the plural of "count"']);
+    expect(messages(checkTranslation("{n, selectordinal, other {#.}}", "{n, selectordinal, one {#st} other {#th}}", "en"))).toEqual(['en needs two and few in the selectordinal of "n"']);
   });
 
   it("reports parse errors of the translation", () => {

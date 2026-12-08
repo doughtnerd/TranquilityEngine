@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { createTransport, type Transport, type TransportConnection, type TransportEvent } from "../net/Transport";
 import { hostCandidateRewriter, type PeerConnectionConstructor } from "../net/transport/datagramLane";
@@ -71,15 +72,25 @@ async function freeUdpPort(): Promise<number> {
   return port;
 }
 
-/** Whether a UDP socket can bind `port` on every interface. */
-async function udpPortFree(port: number): Promise<boolean> {
+/**
+ * Whether a socket of this process holds UDP `port`. Elsewhere a second bind fails; Windows lets it succeed (libjuice binds
+ * its shared port with SO_REUSEADDR, which on Windows admits any later bind), so there the OS's UDP table is read.
+ */
+async function udpPortHeld(port: number): Promise<boolean> {
+  if (process.platform === "win32") {
+    const table = execFileSync("netstat", ["-ano", "-p", "UDP"], { encoding: "utf8" });
+    return table.split(/\r?\n/).some((line) => {
+      const [proto, local, , pid] = line.trim().split(/\s+/);
+      return proto === "UDP" && local?.endsWith(`:${port}`) === true && Number(pid) === process.pid;
+    });
+  }
   const socket = createSocket("udp4");
-  const ok = await new Promise<boolean>((resolve) => {
+  const free = await new Promise<boolean>((resolve) => {
     socket.once("error", () => resolve(false));
     socket.bind(port, () => resolve(true));
   });
   socket.close();
-  return ok;
+  return !free;
 }
 
 describe("the WebSocket transport's datagram lane (ADR 0333)", () => {
@@ -172,7 +183,7 @@ describe("the WebSocket transport's datagram lane (ADR 0333)", () => {
     const first = await connect(s, a);
     const second = await connect(s, b);
     await lanesOpen([s, a, b], first.toServer, first.toClient, second.toServer, second.toClient);
-    expect(await udpPortFree(udpPort)).toBe(false); // the server's channels hold it
+    expect(await udpPortHeld(udpPort)).toBe(true); // the server's channels hold it
     first.toClient.send("unreliable", new Uint8Array([1]));
     second.toClient.send("unreliable", new Uint8Array([2]));
     const [, ae, be] = await pollUntil([s, a, b], ([, ae, be]) => payloads(ae, "unreliable").length > 0 && payloads(be, "unreliable").length > 0);

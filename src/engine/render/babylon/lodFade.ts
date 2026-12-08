@@ -25,6 +25,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js"
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.registerInstancedBuffer
+import "./instancedBufferGuard"; // its per-pass WebGPU buffers follow the array when it grows
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstanceSetBuffer
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
@@ -97,7 +98,8 @@ const WGSL_FRAGMENT_BEGIN = `
   let mycoF = fragmentInputs.vMycoLodFade;
   let mycoT = floor(abs(mycoF) * 16.0 + 0.5);
   let mycoRank = mycoBayer4(floor(fragmentInputs.position.xy));
-  if (select(mycoRank < mycoT, mycoRank >= mycoT, mycoF < 0.0)) { discard; }
+  // Each comparison in parentheses: unwrapped, "mycoRank < mycoT, mycoRank >=" parses as a template list.
+  if (select((mycoRank < mycoT), (mycoRank >= mycoT), mycoF < 0.0)) { discard; }
 }
 #endif
 `;

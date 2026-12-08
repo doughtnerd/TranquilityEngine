@@ -398,15 +398,15 @@ export class BabylonVolumetricView {
     v.lights.set(settings.lights.subarray(0, v.lights.length));
     v.lightInfo[0] = Math.min(VOLUMETRIC_LIGHT_MAX, settings.lightCount);
     this.gatherParticles();
-    // The lookup for transparent materials: the integrated atlas, wrapped once the graph has allocated it.
-    if (!this.wrapped) {
-      const internal = this.graph.textureManager.getTextureFromHandle(this.integrated);
-      if (internal) {
-        this.wrapped = new ThinTexture(internal);
-        this.wrapped.wrapU = this.wrapped.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
-      }
+    // The lookup for transparent materials: the integrated atlas, wrapped again whenever the graph allocates it anew (a
+    // tier switch or a resize rebuilds the graph's textures, and a wrapper of the old one binds a disposed texture).
+    const internal = this.graph.textureManager.getTextureFromHandle(this.integrated);
+    if (internal && this.wrapped?.getInternalTexture() !== internal) {
+      this.wrapped = new ThinTexture(internal);
+      this.wrapped.wrapU = this.wrapped.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
     }
-    if (this.wrapped) setVolumetricView(this.scene, cam, { texture: this.wrapped, data: L });
+    if (internal && this.wrapped) setVolumetricView(this.scene, cam, { texture: this.wrapped, data: L });
+    else setVolumetricView(this.scene, cam, null);
     this.frames++;
   }
 

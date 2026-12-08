@@ -2,13 +2,16 @@
 // batch source with UV2 compiles the lightmap (and with a directional atlas its direction) and replaces
 // `finalIrradiance` right where Babylon sets it, the probe volumes' replacement compiling out; any other mesh of the
 // same material compiles none of it.
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import { Effect } from "@babylonjs/core/Materials/effect.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { describe, expect, it } from "vitest";
-import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import { describe, expect, it, vi } from "vitest";
 import { LIGHTMAP_ST_ATTRIBUTE, lightmapTextures, type MycoLightmapPlugin, markLightmapSource, WARM_LIGHTMAP_ATLASES } from "../render/babylon/lightmapPlugin";
 import { setProbeVolumes } from "../render/babylon/probeVolumePlugin";
 import type { LightmapAtlas } from "../render/lightmaps/worldLightmaps";
@@ -67,6 +70,8 @@ describe("lightmaps in the PBR shader (ADR 0690 §7)", () => {
           expect(f).toContain("(dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4)");
           // The probe volumes' replacement is there, but compiles out where the lightmap's compiles in.
           expect(f).toContain("#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)");
+          // Its samplers too: on WebGPU every declared sampler counts against a stage's 16.
+          expect(f).toContain(language === "wgsl" ? "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nvar mycoPV0Sampler: sampler;" : "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nuniform highp sampler3D mycoPV0;");
         } finally {
           scene.dispose();
           engine.dispose();
@@ -116,9 +121,11 @@ describe("lightmaps in the PBR shader (ADR 0690 §7)", () => {
       engine.dispose();
     }
   });
-  it("binds the atlas the effect was compiled with even when the mesh no longer reads as lightmapped (a WebGPU bind group must hold every texture its shader declares)", async () => {
+  it("binds the atlas at every draw, and every lightmap texture the drawn effect declares even when the mesh no longer reads as lightmapped (a WebGPU bind group must hold every texture its shader declares)", async () => {
     const engine = nullEngine("wgsl");
     const scene = new Scene(engine);
+    const camera = new FreeCamera("view", new Vector3(0, 0, -5), scene);
+    camera.setTarget(Vector3.Zero());
     try {
       const material = new PBRMaterial("lit", scene);
       const mesh = boxWithUv2(scene, "lit");
@@ -128,14 +135,23 @@ describe("lightmaps in the PBR shader (ADR 0690 §7)", () => {
       const t = lightmapTextures(scene, a);
       for (const x of [t.light, t.direction]) if (x) x.getInternalTexture()!.isReady = true;
       await shaderText(material, mesh);
-      // The geometry changes between the effect's compile and the draw: the defines still say lightmapped.
-      mesh.removeVerticesData("uv2");
       const subMesh = mesh.subMeshes[0]!;
-      const bound = new Map<string, unknown>();
-      const ubo = { setTexture: (name: string, texture: unknown) => void bound.set(name, texture) } as unknown as UniformBuffer;
+      // What a draw binds: a rendered frame (Babylon calls the plugin's per-draw bind only if it asks for it).
+      const drawn = new Map<string, unknown>();
+      const setTexture = vi.spyOn(Effect.prototype, "setTexture").mockImplementation((name: string, texture: unknown) => void drawn.set(name, texture));
+      scene.render();
+      setTexture.mockRestore();
+      expect(drawn.get("mycoLightmap")).toBe(t.light);
+      expect(drawn.get("mycoLightmapDir")).toBe(t.direction);
+      // The geometry changes after the effect's compile, and a draw still uses that effect (as while Babylon hot-swaps
+      // to a new variant, whose defines already say unlit): the placeholder atlas fills its samplers.
+      mesh.removeVerticesData("uv2");
+      const after = new Map<string, unknown>();
+      const ubo = { setTexture: (name: string, texture: unknown) => void after.set(name, texture) } as unknown as UniformBuffer;
       material.pluginManager!.getPlugin<MycoLightmapPlugin>("MycoLightmap")!.hardBindForSubMesh(ubo, scene, engine, subMesh);
-      expect(bound.get("mycoLightmap")).toBe(t.light);
-      expect(bound.get("mycoLightmapDir")).toBe(t.direction);
+      const placeholder = lightmapTextures(scene, WARM_LIGHTMAP_ATLASES.directional);
+      expect(after.get("mycoLightmap")).toBe(placeholder.light);
+      expect(after.get("mycoLightmapDir")).toBe(placeholder.direction);
     } finally {
       scene.dispose();
       engine.dispose();

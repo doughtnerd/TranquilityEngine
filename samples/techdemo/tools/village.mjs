@@ -395,7 +395,7 @@ const curioPrefab = (() => {
   part("pom-tile", "Cobble Tile (parallax occlusion)", [T([0.95, 0.24, -0.3], qAxis([1, 0, 0], -15), [0.5, 0.5, 0.03]), cube("gallery_pom")]);
   part("pom-tile-flat", "Cobble Tile (normal map only)", [T([1.6, 0.24, -0.3], qAxis([1, 0, 0], -15), [0.5, 0.5, 0.03]), cube("gallery_pom_flat")]);
   part("bay-light", "Display Light", [T([0, bayH - 0.12, 0.1], qAxis([1, 0, 0], 90)), C("engine.Light", { type: "spot", unit: "lumen", intensity: 420, color: [1, 0.86, 0.7, 1], range: 4, spotAngle: 110, spotSoftness: 0.6, castShadows: true, shadowQuality: "pcf" })]);
-  part("bay-probe", "Reflection Probe", [T([0, bayH / 2, 0]), C("engine.ReflectionProbe", { size: [bayW + 0.4, bayH + 0.4, bayD + 0.6], refresh: "onLoad", boxProjection: true, blendDistance: 0.3 })]);
+  part("bay-probe", "Reflection Probe", [T([0, bayH / 2, 0]), C("engine.ReflectionProbe", { size: [bayW + 0.4, bayH + 0.4, bayD + 0.6], refresh: "baked", bakedMap: "asset:scenes/main.probes/curio_shop.env", boxProjection: true, blendDistance: 0.3 })]);
   return prefab("village/curio_shop", nodes, "station 11: curio shop with the material gallery bay window");
 })();
 

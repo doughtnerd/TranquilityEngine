@@ -45,6 +45,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { FROXEL_ATLAS, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS } from "./froxelLookup";
+import { compiledWith } from "./effectDefines";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 
 /** A scene's height fog: off, or its values (colour linear). */
@@ -330,6 +331,8 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
   /** Standard materials fog `color` before Babylon's own fog; PBR ones `finalColor` at the end. */
   private readonly standard: boolean;
 
+  override registerForExtraEvents = true;
+
   constructor(material: PBRMaterial | StandardMaterial) {
     super(material, "MycoHeightFog", 220, new HeightFogDefines());
     this.standard = material instanceof StandardMaterial;
@@ -380,16 +383,22 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     // The count every time, 0 too: the define stays on with no volumes (`fogVolumesCompiled`), and a stale count drew the last ones.
     ubo.updateFloat4("mycoFogVolumeInfo", v?.count ?? 0, 0, 0, 0);
     if (v && v.count > 0) ubo.updateFloatArray("mycoFogVolumes", v.data);
-    if ((subMesh?.materialDefines as HeightFogDefines | null)?.MYCO_VOLUMETRIC_FOG) {
-      const view = volumetricView(scene, scene.activeCamera);
-      const d = view?.data ?? VOLUMETRIC_OFF;
+    // What the drawn effect was compiled with, not the current defines (`effectDefines.ts`): after volumetric fog turns
+    // on or off (a tier switch) the previous effect draws until the new one compiles.
+    if (compiledWith(subMesh?.effect, "MYCO_VOLUMETRIC_FOG")) {
+      const d = volumetricView(scene, scene.activeCamera)?.data ?? VOLUMETRIC_OFF;
       ubo.updateFloat4("mycoVolInfo", d[0]!, d[1]!, d[2]!, d[3]!);
       ubo.updateFloat4("mycoVolGrid", d[4]!, d[5]!, d[6]!, d[7]!);
       ubo.updateFloatArray("mycoVolView", d.subarray(8, 20));
       ubo.updateFloat4("mycoVolProj", d[20]!, d[21]!, d[22]!, d[23]!);
       ubo.updateFloat4("mycoVolProj2", d[24]!, d[25]!, d[26]!, d[27]!);
-      ubo.setTexture(FROXEL_ATLAS, view?.texture ?? volumetricPlaceholder(scene));
     }
+  }
+
+  /** The atlas at every draw (Babylon calls this only with `registerForExtraEvents`): the camera drawing's, or the placeholder. */
+  override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
+    if (!compiledWith(subMesh.effect, "MYCO_VOLUMETRIC_FOG")) return;
+    ubo.setTexture(FROXEL_ATLAS, volumetricView(scene, scene.activeCamera)?.texture ?? volumetricPlaceholder(scene));
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
@@ -585,7 +594,7 @@ export function useHeightFog(material: ShaderMaterial, scene: Scene): () => void
     const v = volumeStates.get(scene);
     effect.setFloat4("mycoFogVolumeInfo", v?.count ?? 0, 0, 0, 0); // 0 too (see bindForSubMesh)
     if (v && v.count > 0) effect.setFloatArray4("mycoFogVolumes", v.data);
-    if (volumetricFogOn(scene)) {
+    if (compiledWith(effect, "MYCO_VOLUMETRIC_FOG")) {
       const view = volumetricView(scene, scene.activeCamera);
       const d = view?.data ?? VOLUMETRIC_OFF;
       effect.setFloat4("mycoVolInfo", d[0]!, d[1]!, d[2]!, d[3]!);

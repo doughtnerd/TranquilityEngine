@@ -49,7 +49,7 @@ describe("the scene's preload list in the editor (ADR 0080)", () => {
 
   it("finds the file a warm-up warning names: the prefab, else the material asset", () => {
     // The warm-up's variant report words them so (`warmUpChecks.test.ts` checks its side).
-    const warning = (what: string, name: string, fix: string) => `[myco] ${what} drew a shader variant that wasn't warmed up (${name}: +ALPHABLEND), so its frame waited for the shader to compile. ${fix}, or SceneManager.preload it, or report the rule the warm-up is missing (ADR 0080).`;
+    const warning = (what: string, name: string, fix: string) => `[myco] ${what} drew a shader variant that wasn't warmed up (${name}: +ALPHABLEND), so it drew late while its shader compiled (or its frame waited, in a browser without asynchronous shader compiles). ${fix}, or SceneManager.preload it, or report the rule the warm-up is missing (ADR 0080).`;
     const fromPrefab = warning('"Splash" (from prefabs/splash.prefab.json)', "asset:materials/splash.material.json", "Add prefabs/splash.prefab.json to the scene's settings.preload list");
     expect(preloadSuggestion(fromPrefab)).toBe("prefabs/splash.prefab.json");
     const fromMaterial = warning('"Rock"', "materials/rock.material.json", "Add materials/rock.material.json to the scene's settings.preload list");

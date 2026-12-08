@@ -577,12 +577,13 @@ export class BabylonRenderer {
       const draw = (): boolean => {
         this.frame.volumetricSun = this.lighting.volumetricSun; // ADR 0675
         this.frame.contactShadows = this.lighting.contactShadows; // ADR 0688
-        // ADR 0691 §2: the subsurface pass while skin drew last frame (or the warm-up draws a scene with skin).
+        // ADR 0691 §2, ADR 0699: the subsurface targets while the scene has skin; its blur while skin drew last frame.
         this.frame.subsurface = subsurfaceFrame(this.scene, Graphics.tier.subsurface, readiness?.warming ?? false);
         if (this.frame.subsurface) readiness?.subsurfaceRuns();
         // ADR 0691 §3: hair's depth prepass while hair drew last frame (or the warm-up draws a scene with hair).
         this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.hairQuality, readiness?.warming ?? false);
         if (this.frame.hairPrepass === "run") readiness?.hairPrepassRuns();
+        this.frame.drawUndrawnShadows = readiness?.warming ?? false; // ADR 0699
         this.frame.render(views, this.lighting.shadows(), this.casters, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };

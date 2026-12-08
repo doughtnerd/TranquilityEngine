@@ -11,8 +11,9 @@ import { Matrix2D } from "@babylonjs/gui/2D/math2D.js";
 import type { ICanvas, ICanvasRenderingContext } from "@babylonjs/core/Engines/ICanvas.js";
 import type { Nullable } from "@babylonjs/core/types.js";
 import type { UIAffine, UICornerRadii, UIFilterStep } from "../../ui/draw/contract";
-import { filterReach, filterText, transformFilterSteps } from "../../ui/draw/filterSteps";
+import { filterReach, filterShrink, filterText, transformFilterSteps } from "../../ui/draw/filterSteps";
 import { filterPixels } from "../filterPixels";
+import { readableCanvas } from "./uiTextureUpload";
 
 /** What `Drawn` reaches of Babylon GUI's protected and private control state (checked when Babylon is upgraded, ADR 0430). */
 interface ControlInternals {
@@ -44,7 +45,9 @@ function drawsFilters(ctx: ICanvasRenderingContext): boolean {
  *   filter's reach) is copied from the texture's canvas into an offscreen canvas, filtered there (the context's `filter`,
  *   or `filterPixels` reading it back), and drawn back clipped to its box and rounded corners, so its own background goes
  *   over it. A redraw that touches it redraws all of it and what it samples (`growForBackdrops`), so it never samples its
- *   own last drawing.
+ *   own last drawing. A blurred backdrop is copied shrunk (`Backdrop.shrink`, up to 4×), filtered with its lengths shrunk
+ *   too and drawn back scaled up (ADR 0700 §3, as Unreal's Slate blur): a full-screen `blur(10px) saturate(1.3)` took 6.2 ms at
+ *   1280×800 on Edge's CPU canvas, and 2.6 ms shrunk by 4 (most of it the scaling back up).
  */
 export function Drawn<T extends ControlClass>(Base: T) {
   class DrawnControl extends Base {
@@ -142,26 +145,34 @@ export function Drawn<T extends ControlClass>(Base: T) {
       const x1 = Math.min(size.width, Math.ceil(em.left + em.width + r)), y1 = Math.min(size.height, Math.ceil(em.top + em.height + r));
       const w = x1 - x0, h = y1 - y0;
       if (w <= 0 || h <= 0) return;
+      // Copied, filtered and kept at 1/shrink of the size, scaled back up when drawn.
+      const k = b.shrink, sw = Math.ceil(w / k), sh = Math.ceil(h / k);
       let c = this.backdropCanvases;
-      if (!c || c.width < w || c.height < h) {
-        const cw = Math.max(w, c?.width ?? 0), ch = Math.max(h, c?.height ?? 0);
-        c = this.backdropCanvases = { copy: engine.createCanvas(cw, ch), filtered: engine.createCanvas(cw, ch), width: cw, height: ch };
+      if (!c || c.width < sw || c.height < sh) {
+        const cw = Math.max(sw, c?.width ?? 0), ch = Math.max(sh, c?.height ?? 0);
+        // On the CPU, as the texture's own canvas is on WebGPU (`readableCanvas`): drawing a GPU canvas back into it read
+        // the pixels back from the GPU process, which waited behind every pipeline compiling there (up to 11 s of one
+        // frame while the tech demo's warm-up compiled, ADR 0697 §6).
+        const scratch = () => readableCanvas(engine, () => engine.createCanvas(cw, ch));
+        c = this.backdropCanvases = { copy: scratch(), filtered: scratch(), width: cw, height: ch };
       }
       const copy = c.copy.getContext("2d") as unknown as ICanvasRenderingContext;
       copy.setTransform(1, 0, 0, 1, 0, 0);
       copy.clearRect(0, 0, c.width, c.height);
-      copy.drawImage(source, x0, y0, w, h, 0, 0, w, h);
+      // Shrunk with the browser's averaging filter, not bilinear's four samples, so thin text doesn't sparkle as it moves.
+      if (k > 1) (copy as unknown as { imageSmoothingQuality?: string }).imageSmoothingQuality = "medium";
+      copy.drawImage(source, x0, y0, w, h, 0, 0, sw, sh);
       let out: ICanvas = c.copy;
       const filtered = c.filtered.getContext("2d") as unknown as ICanvasRenderingContext;
       if (drawsFilters(filtered)) {
         filtered.setTransform(1, 0, 0, 1, 0, 0);
         filtered.clearRect(0, 0, c.width, c.height);
         filtered.filter = b.text;
-        filtered.drawImage(c.copy, 0, 0, w, h, 0, 0, w, h);
+        filtered.drawImage(c.copy, 0, 0, sw, sh, 0, 0, sw, sh);
         filtered.filter = "none";
         out = c.filtered;
       } else {
-        const image = copy.getImageData(0, 0, w, h);
+        const image = copy.getImageData(0, 0, sw, sh);
         filterPixels(image, b.steps);
         copy.putImageData(image, 0, 0);
       }
@@ -174,7 +185,7 @@ export function Drawn<T extends ControlClass>(Base: T) {
       context.setTransform(1, 0, 0, 1, 0, 0);
       if (drawsFilters(context)) context.filter = "none";
       context.globalAlpha = this.alpha;
-      context.drawImage(out, 0, 0, w, h, x0, y0, w, h);
+      context.drawImage(out, 0, 0, sw, sh, x0, y0, w, h);
       context.restore();
     }
 
@@ -195,7 +206,8 @@ export function Drawn<T extends ControlClass>(Base: T) {
       if (!getTransform || !engine) return super._render(context, invalidatedRectangle);
       let off = this.offscreen;
       if (!off || off.width < w || off.height < h) {
-        off = this.offscreen = { canvas: engine.createCanvas(Math.max(w, off?.width ?? 0), Math.max(h, off?.height ?? 0)), width: Math.max(w, off?.width ?? 0), height: Math.max(h, off?.height ?? 0) };
+        const ow = Math.max(w, off?.width ?? 0), oh = Math.max(h, off?.height ?? 0);
+        off = this.offscreen = { canvas: readableCanvas(engine, () => engine.createCanvas(ow, oh)), width: ow, height: oh }; // read back below: on the CPU
       }
       const octx = off.canvas.getContext("2d") as unknown as ICanvasRenderingContext;
       const t = getTransform.call(context);
@@ -222,8 +234,11 @@ export const DrawnImage = Drawn(Image);
 
 /** ADR 0432: a control's backdrop filter as `Drawn` draws it. */
 interface Backdrop {
+  /** The filter as drawn on the shrunk copy: CSS text and steps, lengths in texture pixels divided by `shrink`. */
   readonly text: string;
   readonly steps: readonly UIFilterStep[];
+  /** How many times smaller its copy is drawn and filtered (`filterShrink`): 1 without a blur. */
+  readonly shrink: number;
   readonly reach: number;
   readonly radii: readonly [number, number, number, number];
 }
@@ -310,8 +325,10 @@ export function applyBackdrop(ctl: Control, steps: readonly UIFilterStep[] | nul
   let next: Backdrop | null = null;
   if (steps?.length) {
     const scaled = transformFilterSteps(steps, null, scale);
+    const shrink = filterShrink(scaled);
+    const shrunk = shrink === 1 ? scaled : transformFilterSteps(scaled, null, 1 / shrink);
     const radii: [number, number, number, number] = [corners[0], corners[1], corners[2], corners[3]];
-    next = { text: filterText(scaled), steps: scaled, reach: filterReach(scaled), radii };
+    next = { text: filterText(shrunk), steps: shrunk, shrink, reach: filterReach(scaled), radii };
   }
   const adt = ctl.host;
   if (next && adt) {

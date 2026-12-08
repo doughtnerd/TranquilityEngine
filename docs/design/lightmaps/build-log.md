@@ -83,3 +83,18 @@ Log of builds, measurements and findings. Newest last.
   `Barrel_01.glb.lightmapuv` 21 KB, `wicker_basket_01.glb.lightmapuv` 87 KB, `wooden_crate_01.glb.lightmapuv` 53 KB
   (161 KB; the other 23 models get none, against 7.28 MB if every `auto` model had one). A second `--uvs` run finds them
   current. `--status` still reads `current`, hash `78b4eedd7aa27051`; no re-bake.
+
+## 2026-12-07 — lightmaps on WebGPU: the atlas is bound at every draw; the warm-up warms the atlas's scale
+
+- **The atlas was never bound.** Babylon calls a material plugin's `hardBindForSubMesh` only on plugins that set
+  `registerForExtraEvents`; `MycoLightmapPlugin` didn't, so no lightmapped draw had its `mycoLightmap`/`mycoLightmapDir`
+  textures. WebGPU rejects the draw ("Texture "mycoLightmap" not found in the material context", 200 errors in the
+  tech demo's first seconds of Play); WebGL2 sampled whatever was on the unit. The plugin now asks for the event, and binds
+  what the *drawn* effect declares (its compiled defines), not the submesh's current defines: while a new variant
+  compiles Babylon draws with the previous effect (shader hot-swapping) though the defines already describe the new one.
+  `lightmapShader.test.ts` checks the binding through a rendered frame (it failed before the fix).
+- **The warm-up's scale gap (tech demo M8 gap 5) is closed.** A warm mesh carries `lightmapScale` (the atlas's RGBD
+  scale, `MYCO_LIGHTMAP_SCALE`): a scene's warm set adds a lightmapped renderer once per atlas scale in its bake, live
+  content and the variant report take it from the renderer's atlas (`worldLightmaps.warmFieldsOf`), and the warmer draws
+  with a placeholder atlas at that scale (`warmLightmapAtlas`). Tests: `tests/warmUp.test.ts`, `render/babylon/warmUp.test.ts`,
+  `lightmapRuntime.test.ts`.

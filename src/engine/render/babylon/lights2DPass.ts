@@ -70,7 +70,10 @@ class FrameGraphLights2DTask extends FrameGraphTask {
       engine.setViewport(FULL_VIEWPORT);
       context.clear(zero, true, false); // `true`: the colour buffer (Babylon calls it the back buffer)
     };
+    // What the last pass draws into: Babylon requires the disabled pass to draw into the same (`_checkTask`).
+    let last: FrameGraphTextureHandle | FrameGraphTextureHandle[] | undefined;
     l.shadows.forEach((handle, k) => {
+      last = handle;
       const pass = this._frameGraph.addRenderPass(`${this.name}_shadow${k}`);
       pass.setRenderTarget(handle);
       pass.setExecuteFunc((context) => {
@@ -82,7 +85,8 @@ class FrameGraphLights2DTask extends FrameGraphTask {
       row.forEach((flat, s) => {
         const pass = this._frameGraph.addRenderPass(`${this.name}_light${b}_${s}`);
         const directional = l.dirColor[b]?.length ? [flat, l.dirColor[b]![s]!, l.dirVec[b]![s]!] : null;
-        pass.setRenderTarget(directional ?? flat);
+        last = directional ?? flat;
+        pass.setRenderTarget(last);
         if (l.shadows.length) pass.addDependencies(l.shadows);
         pass.setExecuteFunc((context) => {
           prepare(context as unknown as Parameters<typeof prepare>[0]);
@@ -96,7 +100,7 @@ class FrameGraphLights2DTask extends FrameGraphTask {
       }),
     );
     const disabled = this._frameGraph.addRenderPass(this.name + "_disabled", true);
-    if (first !== undefined) disabled.setRenderTarget(first);
+    if (last !== undefined) disabled.setRenderTarget(last);
     disabled.setExecuteFunc(() => {});
   }
 }

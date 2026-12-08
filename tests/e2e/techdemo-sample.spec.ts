@@ -99,7 +99,11 @@ async function frames(page: Page, n: number, timeout = 60_000): Promise<void> {
   await expect.poll(async () => (await demoState(page))?.frame ?? 0, { timeout }).toBeGreaterThanOrEqual(at + n);
 }
 
-/** The game view keeps changing for `seconds`: each capture, at least 2 s and 2 frames after the last, differs from it. */
+/**
+ * The game view keeps changing for `seconds`: each capture, at least 2 s and 2 frames after the last, differs from it.
+ * Compared at a small colour step (8): the title shot is mostly mist, and the sea moving behind it changes pixels by less
+ * than `pixelsChanged`'s default 24 (37 and 38 of them did, in two failed runs). A view that stopped changes none at all.
+ */
 async function keepsChanging(page: Page, seconds: number, message: string): Promise<void> {
   const view = page.locator("#game-view canvas").first();
   let before: ViewCapture = await captureView(view);
@@ -110,7 +114,7 @@ async function keepsChanging(page: Page, seconds: number, message: string): Prom
     const wait = 2_000 - (Date.now() - started);
     if (wait > 0) await page.waitForTimeout(wait); // the game runs on meanwhile: the water, the clouds, the camera
     const now = await captureView(view);
-    expect(pixelsChanged(before, now), `${message} (capture ${i})`).toBeGreaterThan(50);
+    expect(pixelsChanged(before, now, 8), `${message} (capture ${i})`).toBeGreaterThan(50);
     before = now;
   }
 }

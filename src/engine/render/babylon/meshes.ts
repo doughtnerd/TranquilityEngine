@@ -520,7 +520,6 @@ export class BabylonMeshes implements BabylonFeature {
     const owner = this.ownerOf(drawn);
     if (!owner) return null;
     const slots = owner.materials.map((m) => m || "");
-    const lightmapped = this.world ? worldLightmaps(this.world).variantOf(owner) : null;
     const mesh = {
       mesh: owner.mesh,
       material: owner.material,
@@ -528,7 +527,7 @@ export class BabylonMeshes implements BabylonFeature {
       castShadows: owner.castShadows,
       receiveShadows: owner.receiveShadows,
       blended: false, // the report sets it from the material drawn
-      ...(lightmapped ? { lightmapped } : {}),
+      ...(this.world ? worldLightmaps(this.world).warmFieldsOf(owner) : {}), // ADR 0690 §7
     };
     return { node: owner.node, what: `"${owner.node.name}"`, warm: { mesh } };
   }

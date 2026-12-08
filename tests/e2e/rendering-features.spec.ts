@@ -73,7 +73,7 @@ test("every new rendering feature draws together on each tier without an error",
   await waitForEditor(page);
   await keepsDrawing(page); // High: TAA, SSR medium, SSGI low, contact shadows, PCSS, area lights, clouds
   for (const tier of ["Ultra", "Medium", "Low"]) {
-    await page.getByRole("combobox", { name: "Quality" }).selectOption(tier);
+    await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption(tier);
     await keepsDrawing(page);
   }
   expect(errors).toEqual([]);

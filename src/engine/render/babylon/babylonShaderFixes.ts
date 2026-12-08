@@ -8,6 +8,10 @@
  *   (the function takes the normal as `N`), so any material with sheen failed to compile in a scene with clustered
  *   lights, and the frame graph never became ready. The unrolled loop's call (`lightFragment`) is right and isn't
  *   touched: it passes `AARoughnessFactors.x`, the clustered one `AARoughnessFactor`.
+ * - **Iridescence with area lights (Babylon 9.32, WGSL).** `preLightingInfo` in `pbrDirectLightingSetupFunctions` has
+ *   no comma after its `iridescenceIntensity` member, so with an area light in the scene (`AREALIGHTUSED`, whose
+ *   members follow it) any material with iridescence failed to parse ("expected '}' for struct declaration") and drew
+ *   nothing. WGSL takes a trailing comma, so the member always gets one.
  *
  * Not public API (ADR 0010).
  */
@@ -20,6 +24,10 @@ import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 /** The clustered loop's sheen call, as Babylon 9.32 ships it in both languages, and its fix. */
 const CLUSTERED_SHEEN = "!computeSheenLighting\\(preInfo,normalW,sheenOut\\.sheenColor,specularEnvironmentR90,AARoughnessFactor,";
 const CLUSTERED_SHEEN_FIXED = "computeSheenLighting(preInfo,N,sheenOut.sheenColor,specularEnvironmentR90,AARoughnessFactor,";
+/** `preLightingInfo`'s iridescence member as Babylon 9.32 ships it in WGSL (no comma), and its fix. */
+// Only the member, which ends its `#ifdef IRIDESCENCE` block: the other declarations of the name take a value or a comma.
+const IRIDESCENCE_MEMBER = "!iridescenceIntensity: f32(?=\\s*#endif)";
+const IRIDESCENCE_MEMBER_FIXED = "iridescenceIntensity: f32,";
 
 /** @internal The fixes, on every PBR material. No defines, uniforms or samplers: only code replacements. */
 export class MycoBabylonShaderFixes extends MycoMaterialPlugin {
@@ -33,7 +41,7 @@ export class MycoBabylonShaderFixes extends MycoMaterialPlugin {
   }
 
   override getCustomCode(shaderType: string): { [point: string]: string } | null {
-    return shaderType === "fragment" ? { [CLUSTERED_SHEEN]: CLUSTERED_SHEEN_FIXED } : null;
+    return shaderType === "fragment" ? { [CLUSTERED_SHEEN]: CLUSTERED_SHEEN_FIXED, [IRIDESCENCE_MEMBER]: IRIDESCENCE_MEMBER_FIXED } : null;
   }
 }
 

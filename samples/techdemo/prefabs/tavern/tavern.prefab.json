@@ -125,7 +125,8 @@
               11.2
             ],
             "intensity": 1,
-            "refresh": "onLoad",
+            "refresh": "baked",
+            "bakedMap": "asset:scenes/main.probes/tavern.env",
             "boxProjection": true,
             "blendDistance": 0.4
           }

@@ -20,6 +20,9 @@ FN(KV3, shade, KV3 c, KF t) {
 FN(KF, angle, KF y, KF x) {
   return atan2(y, x);
 }
+FN(KF, rlen, KV2 v) {
+  return inversesqrt(dot(v, v));
+}
 `);
 
   it("spells types, declarations, uniforms, textures, arrays and select in WGSL", () => {
@@ -32,6 +35,7 @@ FN(KF, angle, KF y, KF x) {
     expect(w).toContain("select(0.0, 1.0, t > HALF)");
     expect(w).toContain("uniforms.tint.xyz + textureSampleLevel(ramp, rampSampler, vec2f(t, 0.0), 0.0).xyz");
     expect(w).toContain("atan2(y, x)");
+    expect(w).toContain("inverseSqrt(dot(v, v))"); // GLSL's spelling is no WGSL built-in
   });
 
   it("spells them in GLSL", () => {
@@ -44,6 +48,7 @@ FN(KF, angle, KF y, KF x) {
     expect(g).toContain("((t > HALF) ? (1.0) : (0.0))");
     expect(g).toContain("tint.xyz + textureLod(ramp, vec2(t, 0.0), 0.0).xyz"); // level 0, as WGSL's textureSampleLevel
     expect(g).toContain("atan(y, x)");
+    expect(g).toContain("inversesqrt(dot(v, v))");
   });
 
   it("leaves declarations out for a material plugin's uniform buffer", () => {

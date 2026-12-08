@@ -6,6 +6,7 @@
 // the passes the frame graph adds and the material defines.
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { describe, expect, it, vi } from "vitest";
 import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, mediaPass, type FogMediaCode } from "../render/babylon/froxelPasses";
@@ -761,7 +762,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     const instance = source.createInstance("hull1");
     const frame = new BabylonFrame(scene);
     const added = vi.spyOn(FrameGraph.prototype, "addTask");
-    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.reject(new Error("no GPU")));
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.resolve()); // the graph goes live (a failed build disposes its tasks)
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const drawn = vi.spyOn(source, "render");
     try {
@@ -826,6 +827,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       expect(list.map((t) => t.name)).not.toContain("volumetric0");
       const readsBefore = list.find((t) => t.name === "render0")!.reads!.length;
 
+      const disposed = vi.spyOn(FrameGraphTask.prototype, "dispose");
       setVolumetricFog(scene, settings());
       list = await tasks(fx({ bloom: { intensity: 1, threshold: 0.9, radius: 0.85 } }));
       const names = list.map((t) => t.name);
@@ -849,9 +851,14 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       expect(transparent.depthTexture).toBe(render.outputDepthTexture);
       expect(task("bloom0").sourceTexture).toBe(transparent.outputTexture);
 
-      // Off again: the passes go.
+      // Off again: the passes go. The fogged graph's tasks were disposed with it (here when its build failed; Babylon's
+      // FrameGraph.dispose only resets them): the froxel task takes the camera's grid back, so no material binds its
+      // released texture.
       setVolumetricFog(scene, null);
       expect((await tasks(fx({ bloom: { intensity: 1, threshold: 0.9, radius: 0.85 } }))).map((t) => t.name)).not.toContain("volumetric0");
+      const gone = new Set(disposed.mock.contexts);
+      disposed.mockRestore();
+      for (const t of list) expect(gone.has(t as unknown as FrameGraphTask), t.name).toBe(true);
     } finally {
       added.mockRestore();
       build.mockRestore();

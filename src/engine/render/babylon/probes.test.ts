@@ -2,6 +2,8 @@
 // nothing off-screen) and draws the render list chosen for it.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
+import "@babylonjs/core/Materials/standardMaterial.js"; // the default material a capture draws a box with
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../../core/World";
@@ -33,11 +35,19 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
     engine.dispose();
   });
 
+  /** A box at the probe (so a capture draws it, ADR 0697 §2). */
+  const box = (name: string) => {
+    const m = CreateBox(name, {}, scene);
+    m.position.set(1, 2, 3);
+    m.computeWorldMatrix(true);
+    return m;
+  };
+
   it("lists this frame's captures with a probe view each, and captures each with the list chosen for it", () => {
     const n = GameObject.create("probe");
     n.transform!.position.set(1, 2, 3);
     n.addBehavior(ReflectionProbe, { size: new Vector3(4, 4, 4) });
-    const sceneWide = [new Mesh("everything", scene)];
+    const sceneWide = [box("everything")];
     engine.step(1 / 60);
     probes.sync(World.require(), sceneWide, true);
     const [capture, ...more] = probes.captures();
@@ -49,14 +59,15 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
     expect(view.fovY).toBeCloseTo(Math.PI / 2);
     // Every point is inside every plane: a cube capture sees all round.
     for (let p = 0; p < 6; p++) expect(view.planes[p * 4] * 1e6 + view.planes[p * 4 + 1] * -1e6 + view.planes[p * 4 + 2] * 3 + view.planes[p * 4 + 3]).toBeGreaterThanOrEqual(0);
-    const chosen = [new Mesh("level2", scene)];
+    const chosen = [box("level2")];
     probes.capture(null, (key) => (key === capture.key ? chosen : null));
-    expect(scene.reflectionProbes[0].renderList).toBe(chosen);
+    const drawn = () => scene.reflectionProbes[0].renderList?.map((m) => m.name);
+    expect(drawn()).toEqual(["level2"]); // less what a face can't show (ADR 0697): nothing here
     // Without a list of its own, it captures what `sync` gave it.
     engine.step(1 / 60);
     probes.sync(World.require(), sceneWide, true);
     probes.capture(null, () => null);
-    expect(scene.reflectionProbes[0].renderList).toBe(sceneWide);
+    expect(drawn()).toEqual(["everything"]);
   });
   it("captures again where an onLoad probe is now when it was moved while disabled", () => {
     const n = GameObject.create("probe");

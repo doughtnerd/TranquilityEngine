@@ -94,7 +94,7 @@ add("tavern", "The Anchor Tavern", null, [
 
 // Light probes and reflections, both captured when the scene loads (refresh onLoad); the probe grid at 1 m.
 add("probes", "Light Probes", "tavern", [T([0, H / 2, 0]), C("engine.LightProbeVolume", { size: [2 * IN_X, H, 2 * IN_Z], spacing: 1, bounces: 2, refresh: "baked", bakedData: "asset:scenes/main.probes/probes.lpv", normalBias: 0.3, blendDistance: 0.5 })]);
-add("reflections", "Reflection Probe", "tavern", [T([0, 1.4, 0]), C("engine.ReflectionProbe", { size: [2 * IN_X, H, 2 * IN_Z], intensity: 1, refresh: "onLoad", boxProjection: true, blendDistance: 0.4 })]);
+add("reflections", "Reflection Probe", "tavern", [T([0, 1.4, 0]), C("engine.ReflectionProbe", { size: [2 * IN_X, H, 2 * IN_Z], intensity: 1, refresh: "baked", bakedMap: "asset:scenes/main.probes/tavern.env", boxProjection: true, blendDistance: 0.4 })]);
 
 // Shell.
 add("shell", "Shell", "tavern", [T()]);

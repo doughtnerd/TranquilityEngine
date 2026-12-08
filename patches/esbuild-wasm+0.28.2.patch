@@ -1,0 +1,20 @@
+diff --git a/node_modules/esbuild-wasm/bin/esbuild b/node_modules/esbuild-wasm/bin/esbuild
+index e22567d..5739e5f 100644
+--- a/node_modules/esbuild-wasm/bin/esbuild
++++ b/node_modules/esbuild-wasm/bin/esbuild
+@@ -80,9 +80,14 @@ const esbuildUsedEnvVars = [
+   'NODE_PATH',
+   'npm_config_user_agent',
+   'WT_SESSION',
++  // Myco patch: Windows needs SystemRoot to seed Node's random generator (OpenSSL fails with
++  // ERR_OSSL_ENTROPY_SOURCE_STRENGTH_TOO_WEAK without it), and the Go runtime asks for random bytes as it starts.
++  'SystemRoot',
+ ]
+ for (let key in process.env) {
+-  if (esbuildUsedEnvVars.indexOf(key) < 0) {
++  // Myco patch: Windows environment names ignore case (Git Bash spells it SYSTEMROOT).
++  const name = process.platform === 'win32' ? esbuildUsedEnvVars.find((k) => k.toLowerCase() === key.toLowerCase()) : key
++  if (esbuildUsedEnvVars.indexOf(name) < 0) {
+     delete process.env[key]
+   }
+ }

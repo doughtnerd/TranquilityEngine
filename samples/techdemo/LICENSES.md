@@ -410,6 +410,13 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `models/wooden_crate_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/wooden_crate_01.glb` (xatlas, ADR 0695) |
 <!-- lightmaps:end -->
 
+### Baked reflection probes (the editor's probe Bake, ADR 0110 and 0697)
+
+| File | Made by | Notes |
+|---|---|---|
+| `scenes/main.probes/tavern.env` | the editor's ReflectionProbe Bake, at 512 | the tavern's reflection probe: a prefiltered capture of the scene, lightmaps loaded |
+| `scenes/main.probes/curio_shop.env` | the editor's ReflectionProbe Bake, at 512 | the curio shop's bay-window reflection probe (station 11) |
+
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
 Poly Haven models are decimated, compressed (meshopt) and re-encoded (WebP textures) from the sources named;

@@ -112,8 +112,8 @@ function setBoxProjection(texture: BaseTexture, box: BlendBox | null): void {
   if (!t.boundingBoxPosition.equalsToFloats(box.center.x, box.center.y, box.center.z)) t.boundingBoxPosition = new Vector3(box.center.x, box.center.y, box.center.z);
 }
 
-/** How long a bake waits for its fresh capture (frames must be drawn for one). */
-const BAKE_TIMEOUT_MS = 15_000;
+/** How long a bake waits for its fresh capture (frames must be drawn for one, and the faces' shaders compiled). */
+const BAKE_TIMEOUT_MS = 60_000;
 
 /** Syncs a map no longer used lives on: this frame's materials were chosen with it, before probes sync. */
 const RETIRE_SYNCS = 3;
@@ -332,6 +332,9 @@ export class BabylonProbes {
     }
     this.scene.activeCamera = previous;
     for (const e of this.toRender) {
+      // A bake keeps capturing until every mesh it draws had its shaders for the probe's faces (ADR 0697): a frame
+      // graph no longer waits for them, and the capture skips a mesh until they're ready.
+      if (e.baking && e.pending === 1 && !e.probe?.ready()) continue;
       if (e.pending > 0 && --e.pending === 0) {
         const read = e.probe?.refreshDiffuse();
         if (read) {

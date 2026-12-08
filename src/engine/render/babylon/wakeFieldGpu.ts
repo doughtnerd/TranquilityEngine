@@ -129,6 +129,7 @@ export class BabylonWakeField implements WakeFieldDevice {
     const engine = this.engine;
     engine.bindFramebuffer(rt, 0, undefined, undefined, true);
     this.renderer.setViewport();
+    engine.setAlphaMode(Constants.ALPHA_DISABLE); // data, not colour: and a float32 target can't blend (WebGPU rejects the pipeline)
     this.renderer.applyEffectWrapper(wrapper);
     const effect = wrapper.effect;
     effect.setFloat2("scale", 1, 1);
