@@ -23,6 +23,7 @@ import {
   SetComponentWorlds,
   SetField,
   SetOverrides,
+  SetLayer,
   SetTags,
   type Change,
   type Command,
@@ -82,6 +83,7 @@ function homeOf(doc: SceneDocument, path: NodePath, p: OverrideProperty): Home |
     case "name":
     case "active":
     case "tags":
+    case "layer":
       return instance && target.length > 0 ? { kind: "override" } : { kind: "entry" };
     case "order":
       return instance ? { kind: "override" } : null;
@@ -109,7 +111,7 @@ function valueIn(o: OverrideEntry, p: OverrideProperty): unknown {
 }
 
 /** The keys of an override that do something; one with none of them left is dropped. */
-const EFFECTS = ["name", "active", "tags", "order", "addComponent", "removeComponent", "addNodes", "removeNode", "enabled", "worlds", "field"] as const;
+const EFFECTS = ["name", "active", "tags", "layer", "order", "addComponent", "removeComponent", "addNodes", "removeNode", "enabled", "worlds", "field"] as const;
 const setsNothing = (o: OverrideEntry) => EFFECTS.every((k) => o[k] === undefined);
 
 /** `o` without `p`. */
@@ -124,7 +126,7 @@ function strip(o: OverrideEntry, p: OverrideProperty): OverrideEntry {
 
 /** A new override setting `p` of the node at `target` to `value`. */
 function overrideFor(target: readonly string[], p: OverrideProperty, value: unknown): OverrideEntry {
-  if (p.kind === "name" || p.kind === "active" || p.kind === "tags" || p.kind === "order") return { ...targetKey(target), [p.kind]: structuredClone(value) };
+  if (p.kind === "name" || p.kind === "active" || p.kind === "tags" || p.kind === "layer" || p.kind === "order") return { ...targetKey(target), [p.kind]: structuredClone(value) };
   const component = { component: p.type, ...(p.index > 0 ? { index: p.index } : {}) };
   if (p.kind === "field") return { ...targetKey(target), ...component, field: p.field, value: structuredClone(value) };
   return { ...targetKey(target), ...component, [p.kind]: structuredClone(value) };
@@ -165,6 +167,8 @@ function readResolved(node: ResolvedNode, path: NodePath, p: OverrideProperty): 
       return node.active;
     case "tags":
       return node.tags;
+    case "layer":
+      return node.layer ?? 0;
     case "order":
       return node.components.map((c) => c.type).filter((t) => t !== "engine.Transform" && !isDataComponent(t));
   }
@@ -185,7 +189,7 @@ export function isOverridden(doc: SceneDocument, path: NodePath, p: OverrideProp
   if (!home) return false;
   const [id, ...target] = path;
   if (home.kind === "override") return doc.overrides(id).some((o) => sets(o, target, p));
-  return home.kind === "entry" && p.kind === "tags" && doc.isPrefabInstance(id) && doc.node(id).tags !== undefined;
+  return home.kind === "entry" && (p.kind === "tags" || p.kind === "layer") && doc.isPrefabInstance(id) && doc.node(id)[p.kind] !== undefined;
 }
 
 /** What this scene writes for `p` of the node at `path` (the entry's value, the added component's, or the instance's override); undefined when nothing. */
@@ -203,7 +207,7 @@ export function writtenValue(doc: SceneDocument, path: NodePath, p: OverrideProp
     return p.kind === "enabled" || p.kind === "worlds" ? entry[p.kind] : undefined;
   }
   const node = doc.node(id);
-  if (p.kind === "name" || p.kind === "active" || p.kind === "tags") return node[p.kind];
+  if (p.kind === "name" || p.kind === "active" || p.kind === "tags" || p.kind === "layer") return node[p.kind];
   if (p.kind === "field") return doc.fieldValue(id, p.type, p.field, p.index);
   if (p.kind === "order" || home.position === undefined) return undefined;
   return node.components?.[home.position]?.[p.kind];
@@ -229,6 +233,8 @@ function defaultLabel(p: OverrideProperty, value: unknown): string {
       return value === false ? "Deactivate" : "Activate";
     case "tags":
       return value === undefined ? "Revert tags" : "Set tags";
+    case "layer":
+      return value === undefined ? "Revert layer" : "Set layer";
     case "order":
       return "Reorder components";
     case "enabled":
@@ -249,6 +255,8 @@ function entryCommand(doc: SceneDocument, id: string, position: number | undefin
       return new SetActive(id, value !== false);
     case "tags":
       return value === undefined && !doc.isPrefabInstance(id) ? null : new SetTags(id, value as readonly string[] | undefined);
+    case "layer":
+      return value === undefined && !doc.isPrefabInstance(id) ? null : new SetLayer(id, value as number | undefined);
     case "order":
       return null;
     case "field":

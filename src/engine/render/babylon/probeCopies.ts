@@ -11,6 +11,7 @@ import { MycoProbeBlendPlugin } from "./probeBlend";
 import type { ProbeHit } from "./probes";
 import type { MaterialPropertyValue } from "../components";
 import { applySlotOverrides } from "./materialOverrides";
+import { unmarked } from "./materialDirty";
 
 /** No slot overrides: `applySlotOverrides` with it gives a copy its base's values. */
 const NO_OVERRIDES: ReadonlyMap<string, MaterialPropertyValue> = new Map();
@@ -55,8 +56,11 @@ export class ProbeCopies {
     let m = byProbe.get(key);
     if (!m) {
       const made = (m = this.copies.clone(base, `${base.name}:probe`));
-      made.reflectionTexture = hit.texture;
-      if (b) new MycoProbeBlendPlugin(made, { texture: b.texture, weight: b.weight, intensityRatio: 1, box: null });
+      // Nothing draws with the copy yet: no submesh to mark dirty (ADR 0698 §3).
+      unmarked(made.getScene(), () => {
+        made.reflectionTexture = hit.texture;
+        if (b) new MycoProbeBlendPlugin(made, { texture: b.texture, weight: b.weight, intensityRatio: 1, box: null });
+      });
       byProbe.set(key, made);
       // A probe's map freed (the probe gone, recaptured at another size, baked): nothing finds this copy again.
       const copies = byProbe;

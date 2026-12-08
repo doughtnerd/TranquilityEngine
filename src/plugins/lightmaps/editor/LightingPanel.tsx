@@ -27,8 +27,9 @@ function elapsed(ms: number): string {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-/** The progress line: which atlas or volume, its tiles, the rate and the time so far. */
+/** The progress line: which model's lightmap UVs, or which atlas or volume, its tiles, the rate and the time so far. */
 function progressText(p: LightmapBakeProgress): string {
+  if (p.stage === "uvs") return [`Lightmap UVs: model ${p.item + 1} of ${p.items}`, elapsed(p.elapsedMs)].filter(Boolean).join(" · ");
   const what = p.stage === "atlas" ? `Atlas ${p.item + 1} of ${p.items}` : `Probe volume ${p.item + 1} of ${p.items}`;
   return [`${what}: ${p.done} / ${p.total} tiles`, rate(p.rays, p.elapsedMs), elapsed(p.elapsedMs)].filter(Boolean).join(" · ");
 }

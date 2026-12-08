@@ -25,8 +25,10 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js"
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.registerInstancedBuffer
+import "./instancedBufferGuard"; // its per-pass WebGPU buffers follow the array when it grows
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstanceSetBuffer
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 
 /** The per-instance attribute (and instanced-buffer kind) holding each instance's fade value. */
 export const LOD_FADE_ATTRIBUTE = "mycoLodFade";
@@ -96,7 +98,8 @@ const WGSL_FRAGMENT_BEGIN = `
   let mycoF = fragmentInputs.vMycoLodFade;
   let mycoT = floor(abs(mycoF) * 16.0 + 0.5);
   let mycoRank = mycoBayer4(floor(fragmentInputs.position.xy));
-  if (select(mycoRank < mycoT, mycoRank >= mycoT, mycoF < 0.0)) { discard; }
+  // Each comparison in parentheses: unwrapped, "mycoRank < mycoT, mycoRank >=" parses as a template list.
+  if (select((mycoRank < mycoT), (mycoRank >= mycoT), mycoF < 0.0)) { discard; }
 }
 #endif
 `;
@@ -156,3 +159,7 @@ export function markFadeSource(mesh: Mesh, thin?: Float32Array): void {
   if (thin) mesh.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, thin, 1, false);
   else mesh.registerInstancedBuffer(LOD_FADE_ATTRIBUTE, 1);
 }
+
+// Babylon re-creates a material's plugins by class name when it clones the material (`Material._ParsePlugins`): a
+// reflection probe's material copy (`probeCopy`) clones it. The plugin keeps no state of its own (it reads per-mesh maps).
+RegisterClass("BABYLON.MycoLodFadePlugin", MycoLodFadePlugin);

@@ -43,6 +43,8 @@ import { effectiveLightUnit, lightIntensityScale } from "../exposure";
 
 import { onceWarner } from "../../core/onceWarnings";
 import { worldLightmaps } from "../lightmaps/worldLightmaps";
+import { EVERYTHING } from "../../core/layers";
+import { setLightLayers } from "./layerMasks";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpBack = new Vector3();
@@ -55,7 +57,15 @@ interface LightEntry {
   type: string;
   /** In the clustered light container (ADR 0079) rather than a light of the scene's own. */
   clustered: boolean;
+  /**
+   * ADR 0700 §4: its last shadow map, while a point or spot light casts. Parked, it keeps asking for that map (undrawn)
+   * and its `shadowEnabled`, so its materials keep their shadow variant for the next shadow-casting Light of its type.
+   */
+  shadow?: ShadowRequest;
 }
+
+/** ADR 0700 §4: whether a Light of this type keeps its shadow map parked (local lights: a directional one's cascades follow the camera). */
+const parksShadow = (type: string) => type === "point" || type === "spot";
 
 /** WebGPU's guaranteed number of values between shader stages (`maxInterStageShaderVariables`). */
 const MIN_STAGE_VARIABLES = 16;
@@ -257,14 +267,14 @@ export class BabylonLighting implements LightingContributions {
     this.environment.sync(world, { far, skyEnvironment: resolved.skyEnvironment, skyFog: resolved.skyFog });
   }
 
-  /** The shadow maps the last `sync` asked for: one per enabled shadow-casting light. */
+  /** The shadow maps the last `sync` asked for: one per shadow-casting light, drawn while it's on (ADR 0699). */
   shadows(): ShadowRequest[] {
     return this.requests;
   }
 
   /**
-   * Mirror the World's Lights, and return the shadow maps this frame needs: one per enabled
-   * shadow-casting light, cascaded for the first `cascadedLights` directional ones (ADR 0110) on tiers
+   * Mirror the World's Lights, and return their shadow maps: one per shadow-casting light (drawn while it's on, ADR
+   * 0699), cascaded for the first `cascadedLights` directional ones (ADR 0110) on tiers
    * with cascades when a camera draws the view (cascades follow it).
    */
   private syncLights(world: World, camera: BabylonCamera | null): ShadowRequest[] {
@@ -294,11 +304,15 @@ export class BabylonLighting implements LightingContributions {
         if (this.resolved.sun) this.applySun(entry.light);
         main = entry.light;
       }
-      const casts = on && l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize;
+      // ADR 0699: a shadow-casting Light keeps its shadow map while it's off, undrawn, as it keeps its light (see `parked`):
+      // otherwise turning it on (a lantern lit at dusk, a station's lights) recompiled every material it lights.
+      const casts = l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize && slotted;
       setShadowEnabled(entry.light, casts);
-      if (!on) continue;
-      any = true;
-      if (!casts) continue;
+      if (on) any = true;
+      if (!casts) {
+        delete entry.shadow;
+        continue;
+      }
       const light = entry.light as BabylonLight & IShadowLight;
       const cascaded = cascadeLights.has(l);
       if (cascaded) {
@@ -307,8 +321,9 @@ export class BabylonLighting implements LightingContributions {
       }
       else if (light instanceof DirectionalLight) this.fitShadowArea(light, l.shadowArea);
       const filter = shadowFilterFor(l.shadowQuality, l.type, tier.softShadows);
-      shadows.push({
+      const request: ShadowRequest = {
         light,
+        drawn: on,
         cascaded,
         mapSize,
         numCascades: tier.shadowCascades,
@@ -318,7 +333,21 @@ export class BabylonLighting implements LightingContributions {
         bias: l.shadowBias,
         normalBias: l.shadowNormalBias,
         lightSizeUV: filter === "pcss" ? pcssLightSizeUV(l) : 0,
-      });
+      };
+      shadows.push(request);
+      if (parksShadow(l.type)) entry.shadow = request;
+      else delete entry.shadow;
+    }
+    // ADR 0700 §4: parked lights that cast keep their maps, undrawn, as Unity's shadowed-light slots: the next
+    // shadow-casting Light of their type takes one and recompiles nothing. A tier without shadows lets them go.
+    for (const e of this.parked) {
+      if (!e.shadow) continue;
+      if (!mapSize) {
+        delete e.shadow;
+        setShadowEnabled(e.light, false);
+        continue;
+      }
+      shadows.push({ ...e.shadow, drawn: false, mapSize });
     }
     this.selectContactShadows(world, camera, sun, tier.contactShadows);
     this.reservePointLights();
@@ -474,10 +503,11 @@ export class BabylonLighting implements LightingContributions {
     const clustered = this.wantsCluster(l);
     if (!entry || entry.type !== l.type || entry.clustered !== clustered) {
       if (entry) this.release(l);
-      entry = this.unpark(l, clustered) ?? this.create(l, clustered);
+      entry = this.unpark(l, clustered, this.castsLocal(l)) ?? this.create(l, clustered);
       this.lights.set(l, entry);
     }
     const { light } = entry;
+    setLightLayers(light, l.cullingMask); // ADR 0696: the layers it lights
     // A Light that's off stays enabled at zero intensity, so its material variants stay (see `parked`).
     // ADR 0690 §1: a `baked` light's light is in the lightmaps (lightmapped meshes) and the light probes (the rest), so
     // once the World draws with lightmaps it lights nothing at runtime. Before a bake it lights as a real-time light.
@@ -537,6 +567,7 @@ export class BabylonLighting implements LightingContributions {
   /** Whether `l` goes in the clustered light container (ADR 0079): a point or spot light without a shadow map, where the engine can cluster. */
   private wantsCluster(l: Light): boolean {
     if (l.type !== "point" && l.type !== "spot") return false;
+    if ((l.cullingMask | 0) !== EVERYTHING) return false; // ADR 0696: the container's shader lights every mesh
     if (l.castShadows && SHADOW_MAP_SIZE[Graphics.tier.shadows]) return false;
     if (l.type === "spot" && l.iesProfile) return false; // the container's shader has no IES profiles (ADR 0688)
     // ADR 0688: contact shadows multiply a light's own shadow by its index in the material; the container's lights have none.
@@ -591,10 +622,19 @@ export class BabylonLighting implements LightingContributions {
     return { light, type: l.type, clustered };
   }
 
-  /** A parked light of `l`'s type (clustered or not), renamed for it; null if there's none. */
-  private unpark(l: Light, clustered: boolean): LightEntry | null {
+  /** Whether `l` is a point or spot light with a shadow map on this tier: what takes a parked light's map (ADR 0700 §4). */
+  private castsLocal(l: Light): boolean {
+    return parksShadow(l.type) && l.castShadows && !!SHADOW_MAP_SIZE[Graphics.tier.shadows];
+  }
+
+  /**
+   * A parked light of `l`'s type (clustered or not), renamed for it; null if there's none. One with a shadow map goes to a
+   * Light that casts first, and one without to a Light that doesn't (ADR 0700 §4), so neither changes its variant.
+   */
+  private unpark(l: Light, clustered: boolean, casts = false): LightEntry | null {
     const pool = clustered ? this.clusterParked : this.parked;
-    const i = pool.findIndex((e) => e.type === l.type);
+    let i = pool.findIndex((e) => e.type === l.type && !!e.shadow === casts);
+    if (i < 0) i = pool.findIndex((e) => e.type === l.type);
     if (i < 0) return null;
     const entry = pool.splice(i, 1)[0];
     entry.light.name = `light:${l.node.name}`;
@@ -703,7 +743,8 @@ export class BabylonLighting implements LightingContributions {
       return;
     }
     e.light.intensity = 0;
-    setShadowEnabled(e.light, false);
+    // ADR 0700 §4: a point or spot light that cast keeps its map (`shadow`, asked for undrawn by `syncLights`).
+    if (!e.shadow) setShadowEnabled(e.light, false);
     this.parked.push(e);
   }
 

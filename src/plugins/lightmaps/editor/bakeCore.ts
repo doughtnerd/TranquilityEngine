@@ -1,9 +1,9 @@
 /**
  * The lightmap baker as the editor sees it (ADR 0690 §3): the Rust core in `native/lightbake/` behind one interface,
- * run either as the committed wasm module (the browser editor; lazy-loaded, one thread, stepped tile by tile so a
- * worker can report progress and stop) or natively through the desktop editor's Tauri commands (threaded,
- * `src-tauri/src/lightbake.rs`). The core never sees Babylon or scene files: the caller hands it flat buffers
- * ({@link BakeScene}) and gets texels and probe coefficients back.
+ * run either as the committed wasm module (the browser editor, in a Web Worker: `bakeWorkerCore.ts`; lazy-loaded, one
+ * thread, stepped tile by tile so the worker can report progress and stop) or natively through the desktop editor's
+ * Tauri commands (threaded, `src-tauri/src/lightbake.rs`, async IPC from the page). The core never sees Babylon or
+ * scene files: the caller hands it flat buffers ({@link BakeScene}) and gets texels and probe coefficients back.
  *
  * Both paths take the same packed scene blob and return the same atlas result blob, whose layout `lb_core::packed`
  * documents; `lb_core::scene` documents each buffer. The two descriptions here and there must agree.
@@ -15,6 +15,7 @@
 import { isTauri } from "../../../engine/platform/FileSystem";
 import { wasmModuleSource } from "../../../engine/wasm/moduleSource";
 import type * as LightbakeWasm from "./wasm/myco_lightbake.js";
+import { workerBakeCore } from "./bakeWorkerCore";
 
 /** Floats per material in {@link BakeScene.materials}. */
 export const MATERIAL_FLOATS = 12;
@@ -324,9 +325,11 @@ export function loadWasmBakeCore(): Promise<BakeCore> {
 }
 
 /**
- * The baker for where the editor runs: native in the desktop editor's page, the wasm module in a browser. A worker
- * always gets the wasm module (Tauri's IPC lives on the page), so the desktop editor calls this on its page.
+ * The baker for where the editor runs (ADR 0695): native in the desktop editor's page (Tauri commands, which run on
+ * their own threads), the wasm module in a Web Worker in a browser page (`bakeWorkerCore.ts`, so the page stays
+ * responsive), and the wasm module inline where there are no Workers (Node: tests and `tools/bake-lightmaps.mjs`).
  */
 export function loadBakeCore(): Promise<BakeCore> {
-  return isTauri() ? Promise.resolve(nativeCore()) : loadWasmBakeCore();
+  if (isTauri()) return Promise.resolve(nativeCore());
+  return typeof Worker === "function" ? Promise.resolve(workerBakeCore()) : loadWasmBakeCore();
 }

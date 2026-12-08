@@ -36,7 +36,7 @@ const PHASES: readonly LoadPhase[] = ["assets", "shaders", "lighting", "frame"];
 
 /** What a warm mesh draws, without `blended` (a blended item covers the plain one): one entry per key. */
 export function warmMeshKey(m: WarmMesh): string {
-  return `${m.mesh}|${m.material}|${m.materials?.join(",") ?? ""}|${m.castShadows}|${m.receiveShadows}${m.lightmapped ? `|lightmap:${m.lightmapped}` : ""}`;
+  return `${m.mesh}|${m.material}|${m.materials?.join(",") ?? ""}|${m.castShadows}|${m.receiveShadows}${m.lightmapped ? `|lightmap:${m.lightmapped}${m.lightmapScale ? `x${m.lightmapScale}` : ""}` : ""}`;
 }
 
 /** The warm file of the scene at `scene`: `scenes/bay.scene.json` → `scenes/bay.warm.json`. */
@@ -59,6 +59,9 @@ function readMesh(v: unknown): WarmMesh | null {
     receiveShadows: v.receiveShadows !== false,
     blended: v.blended === true,
     ...(v.lightmapped === "flat" || v.lightmapped === "directional" ? { lightmapped: v.lightmapped } : {}),
+    ...((v.lightmapped === "flat" || v.lightmapped === "directional") && typeof v.lightmapScale === "number" && Number.isFinite(v.lightmapScale) && v.lightmapScale > 0 && v.lightmapScale !== 1
+      ? { lightmapScale: v.lightmapScale }
+      : {}),
   };
 }
 

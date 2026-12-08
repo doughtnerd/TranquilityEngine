@@ -12,12 +12,13 @@
 //
 // It reads the bay's height function (bay.mjs) to set houses, the pier and the yard on the ground, and the committed
 // models (decoded with meshoptimizer) for the footprints. Needs the ambientCG textures prepare-assets.mjs writes.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MeshoptDecoder } from "meshoptimizer";
 import sharp from "sharp";
 import { heightAt } from "./bay.mjs";
 import { REPO, SAMPLE } from "./lib.mjs";
+import { pbrMaps } from "./scenekit.mjs";
 
 const FORMAT = "myco.scene@6";
 const D = Math.PI / 180;
@@ -88,11 +89,7 @@ const materials = new Map();
 /** A material asset; `pbr` names an ambientCG set from prepare-assets (colour, normal, packed ARM). */
 function material(name, { pbr, ...settings }) {
   const m = { format: "myco.material@1", shader: "lit", ...settings };
-  if (pbr) {
-    const base = `asset:textures/materials/${pbr}`;
-    if (!existsSync(join(SAMPLE, "textures", "materials", `${pbr}_color.jpg`))) throw new Error(`${pbr}: run prepare-assets.mjs first`);
-    Object.assign(m, { texture: `${base}_color.jpg`, normalMap: `${base}_normal.jpg`, metalRoughMap: `${base}_arm.jpg`, occlusionMap: `${base}_arm.jpg`, roughness: 1, metalness: 1 }, settings);
-  }
+  if (pbr) Object.assign(m, pbrMaps(pbr), settings);
   if (materials.has(name) && JSON.stringify(materials.get(name)) !== JSON.stringify(m)) throw new Error(`material ${name} defined twice differently`);
   materials.set(name, m);
   return name;
@@ -338,6 +335,12 @@ function houseNodes(key, spec, { shop = false } = {}) {
     T([0, top - 1.1, -w / 2 - 0.25]),
     C("engine.DecalProjector", { texture: "asset:textures/decals/Leaking012A.webp", size: [w * 0.95, 2.2, 0.5], pivot: [0, 0, 0.5], uvScale: [w / 3, 1.1], opacity: 0.85, drawDistance: 120, fadeRange: 30 }),
   ]);
+  // Lightmaps (M8, ADR 0690): a house's built-in shapes bake (bounce light and sky occlusion, the sun being mixed) at a
+  // quarter of the scene's texel density; the plinth, mostly underground, lower still. The curio shop's shell doesn't.
+  if (!shop) for (const node of nodes) {
+    const r = node.components.find((c) => c.type === "engine.MeshRenderer");
+    if (r?.data.mesh.startsWith("builtin:")) Object.assign(r.data, { contributeGI: true, lightmapScale: node.id === "plinth" ? 0.15 : 0.25 });
+  }
   return nodes;
 }
 const housePrefab = {};
@@ -348,6 +351,9 @@ for (const [key, spec] of Object.entries(HOUSES)) housePrefab[key] = prefab(`vil
 // Physical materials on built-in shapes (no Khronos models were needed): solid glass with transmission and a tinted
 // attenuation, car paint (metallic base under a clear coat), velvet (sheen over ambientCG Fabric085), an iridescent
 // shell, anisotropic brushed metal (ambientCG Metal049A), plus the marble bust; a ReflectionProbe over the bay.
+// M9: two cobble tiles side by side on the bay's floor, the same maps with parallax occlusion and without (ADR 0691 §1).
+material("gallery_pom", { pbr: "PavingStones151", color: "#d8d0c4", heightScale: 0.08, tiling: [1, 1] });
+material("gallery_pom_flat", { pbr: "PavingStones151", color: "#d8d0c4", heightScale: 0.08, parallax: "off", tiling: [1, 1] });
 material("gallery_glass", { shader: "physical", color: "#ffffff", roughness: 0.02, metalness: 0, transmission: 1, thickness: 0.3, ior: 1.5, attenuationColor: "#bfe8d6", attenuationDistance: 0.6 });
 material("gallery_carpaint", { shader: "physical", color: "#8e0f16", roughness: 0.38, metalness: 0.65, clearcoat: 1, clearcoatRoughness: 0.03 });
 material("gallery_velvet", { pbr: "Fabric085", shader: "physical", color: "#5b1a3a", sheen: 1, sheenColor: "#ff9cc4", sheenRoughness: 0.35, tiling: [1, 1] });
@@ -386,8 +392,10 @@ const curioPrefab = (() => {
   part("brushed", "Brushed Metal Cylinder (anisotropy)", [T([-0.9, 1.5 + 0.2, -0.15], ID, [0.24, 0.2, 0.24]), mesh("builtin:cylinder", "gallery_brushed")]);
   part("brushed-disc", "Brushed Metal Disc (anisotropy)", [T([0.1, 1.5 + 0.17, -0.25], qAxis([1, 0, 0], -75), [0.32, 0.02, 0.32]), mesh("builtin:cylinder", "gallery_brushed")]);
   part("gold-vase", "Gold Vase", [T([1.1, 1.5 + 0.18, -0.15], ID, [0.16, 0.18, 0.16]), mesh("builtin:cylinder", "gallery_gold")]);
+  part("pom-tile", "Cobble Tile (parallax occlusion)", [T([0.95, 0.24, -0.3], qAxis([1, 0, 0], -15), [0.5, 0.5, 0.03]), cube("gallery_pom")]);
+  part("pom-tile-flat", "Cobble Tile (normal map only)", [T([1.6, 0.24, -0.3], qAxis([1, 0, 0], -15), [0.5, 0.5, 0.03]), cube("gallery_pom_flat")]);
   part("bay-light", "Display Light", [T([0, bayH - 0.12, 0.1], qAxis([1, 0, 0], 90)), C("engine.Light", { type: "spot", unit: "lumen", intensity: 420, color: [1, 0.86, 0.7, 1], range: 4, spotAngle: 110, spotSoftness: 0.6, castShadows: true, shadowQuality: "pcf" })]);
-  part("bay-probe", "Reflection Probe", [T([0, bayH / 2, 0]), C("engine.ReflectionProbe", { size: [bayW + 0.4, bayH + 0.4, bayD + 0.6], refresh: "onLoad", boxProjection: true, blendDistance: 0.3 })]);
+  part("bay-probe", "Reflection Probe", [T([0, bayH / 2, 0]), C("engine.ReflectionProbe", { size: [bayW + 0.4, bayH + 0.4, bayD + 0.6], refresh: "baked", bakedMap: "asset:scenes/main.probes/curio_shop.env", boxProjection: true, blendDistance: 0.3 })]);
   return prefab("village/curio_shop", nodes, "station 11: curio shop with the material gallery bay window");
 })();
 
@@ -408,8 +416,10 @@ const pierLanternPrefab = prefab("pier/pier_lantern", [
 ], "pier lantern post with a clustered point light");
 
 /** A prop prefab: a model, optionally scaled. Repeated props draw through automatic instancing (ADR 0108, 0544). */
-const propPrefab = (name, scale) => prefab(`props/${name}`, [n(name, name, null, [T([0, 0, 0], ID, scale), mesh(`asset:models/${name}.glb`)])], `prop: ${name}`);
-const props = Object.fromEntries(["Barrel_01", "wooden_barrels_01", "wooden_crate_01", "wicker_basket_01", "food_apple_01", "lemon"].map((p) => [p, propPrefab(p)]));
+const propPrefab = (name, scale, more) => prefab(`props/${name}`, [n(name, name, null, [T([0, 0, 0], ID, scale), mesh(`asset:models/${name}.glb`, null, more)])], `prop: ${name}`);
+/** The market's static props bake into the lightmaps (M8); their models get a second UV set on import (`lightmapUVs` auto). */
+const BAKED_PROPS = new Set(["Barrel_01", "wooden_crate_01", "wicker_basket_01"]);
+const props = Object.fromEntries(["Barrel_01", "wooden_barrels_01", "wooden_crate_01", "wicker_basket_01", "food_apple_01", "lemon"].map((p) => [p, propPrefab(p, undefined, BAKED_PROPS.has(p) ? { contributeGI: true } : {})]));
 
 // Market stall: wood frame (cylinders), a sheen cloth awning, a counter.
 for (const [key, colour] of [["red", "#a3262a"], ["blue", "#2b4f7c"], ["ochre", "#c98d2b"]])
@@ -422,6 +432,7 @@ function stallPrefab(key) {
   p("valance", "Valance", [T([0, 2.27, 1.2], ID, [3.3, 0.3, 0.03]), cube(`awning_${key}`)]);
   p("counter", "Counter", [T([0, 0.45, 0.45], ID, [2.9, 0.9, 0.8]), cube("wood_shelf")]);
   p("counter-top", "Counter Top", [T([0, 0.92, 0.5], ID, [3.0, 0.05, 0.9]), cube("wood_beam")]);
+  for (const node of nodes) for (const c of node.components) if (c.type === "engine.MeshRenderer") c.data.contributeGI = true; // M8: lightmapped
   return prefab(`market/stall_${key}`, nodes, "market stall: wood frame, sheen awning");
 }
 const stalls = { red: stallPrefab("red"), blue: stallPrefab("blue"), ochre: stallPrefab("ochre") };
@@ -739,15 +750,15 @@ material("paving_square", { pbr: "PavingStones151", tiling: tiling((SQ.x1 - SQ.x
 material("retaining_wall", { pbr: "Bricks105", color: "#a49b8c", tiling: tiling((SQ.z1 - SQ.z0) / 1.4, 6 / 1.4) });
 {
   const cx = (SQ.x0 + SQ.x1) / 2, cz = (SQ.z0 + SQ.z1) / 2, wx = SQ.x1 - SQ.x0, wz = SQ.z1 - SQ.z0;
-  add(n("v-square", "Square Paving", "v-market", [T([cx, sqTop - 3, cz], ID, [wx, 6, wz]), cube("paving_square"), C("engine.BoxCollider", { size: [1, 1, 1] })]));
+  add(n("v-square", "Square Paving", "v-market", [T([cx, sqTop - 3, cz], ID, [wx, 6, wz]), cube("paving_square", { contributeGI: true, lightmapScale: 0.25 }), C("engine.BoxCollider", { size: [1, 1, 1] })]));
   // The paving's sides read as a retaining wall: a brick skin a hand's breadth outside the west face.
-  add(n("v-square-wall", "Retaining Wall", "v-market", [T([SQ.x0 - 0.06, sqTop - 3.05, cz], ID, [0.1, 6, wz]), cube("retaining_wall")]));
+  add(n("v-square-wall", "Retaining Wall", "v-market", [T([SQ.x0 - 0.06, sqTop - 3.05, cz], ID, [0.1, 6, wz]), cube("retaining_wall", { contributeGI: true, lightmapScale: 0.35 })]));
   // Steps down from the west side toward the pier road.
   const drop = sqTop - ground(SQ.x0 - 4, cz);
   const steps = Math.max(2, Math.ceil(drop / 0.3));
   for (let s = 0; s < steps; s++) {
     const y = sqTop - (s + 1) * (drop / steps);
-    add(n(`v-step-${s}`, `Step ${s + 1}`, "v-market", [T([SQ.x0 - 0.2 - s * 0.35, y - 1.5, cz], ID, [0.4 + s * 0.0, 3 + drop / steps, 5]), cube("plinth_stone"), C("engine.BoxCollider", { size: [1, 1, 1] })]));
+    add(n(`v-step-${s}`, `Step ${s + 1}`, "v-market", [T([SQ.x0 - 0.2 - s * 0.35, y - 1.5, cz], ID, [0.4 + s * 0.0, 3 + drop / steps, 5]), cube("plinth_stone", { contributeGI: true, lightmapScale: 0.5 }), C("engine.BoxCollider", { size: [1, 1, 1] })]));
   }
 }
 const HOUSE_SPOTS = [

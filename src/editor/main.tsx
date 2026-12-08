@@ -20,6 +20,7 @@ import { workerImportGenerators } from "../engine/models/lod/workerGenerator";
 import { setLightmapUvHost } from "../engine/models/lightmapUv/cache";
 import { prefetchWhenIdle } from "./prefetch";
 import { projectLightmapUvCache, projectLodCache } from "./lodDiskCache";
+import { projectLightmapUvStore } from "./lightmapUvStore";
 import { findSample } from "./samples";
 import { setStartActions, type StartActions } from "./startActions";
 import { installProjectTheme } from "./projectTheme";
@@ -33,11 +34,12 @@ import { forEachChildWindow } from "./windows/editorWindows";
 
 // The core asset kinds (ADR 0143): every per-kind question is answered from the registered kinds.
 registerCoreAssetKinds();
-// Generated LOD levels (ADR 0542) and lightmap UVs (ADR 0690 §2): the editor generates them in one worker; games only
-// read baked models.
+// Generated LOD levels (ADR 0542) and lightmap UVs (ADR 0690 §2): the editor generates them in one worker; lightmap UVs
+// are also stored beside each model as `<model>.lightmapuv` (ADR 0695), which games, the export and tools read. Games
+// never generate either.
 const importGenerators = workerImportGenerators();
 setLodHost({ generate: importGenerators.lods, cache: projectLodCache() });
-setLightmapUvHost({ generate: importGenerators.lightmapUvs, cache: projectLightmapUvCache() });
+setLightmapUvHost({ generate: importGenerators.lightmapUvs, cache: projectLightmapUvCache(), store: projectLightmapUvStore() });
 
 const session = () => import("./session");
 const opening = () => import("./editorOpening");

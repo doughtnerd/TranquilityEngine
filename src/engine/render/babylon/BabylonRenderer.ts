@@ -60,6 +60,7 @@ import type { PostEffects, ToneMappingName } from "../postEffects";
 import type { CameraView } from "./cameraView";
 import { BabylonFrame } from "./frameGraph";
 import { subsurfaceFrame } from "./skinMaterial";
+import { hairPrepassFrame } from "./hairMaterial";
 import { BabylonLighting } from "./lighting";
 import { BabylonLights2D } from "./lights2D";
 import { LIGHTS_2D_QUALITY } from "../../core/graphics";
@@ -81,6 +82,7 @@ import { liveWarmContent } from "../liveWarmContent";
 import type { WarmContent } from "../../scene/warmUp";
 import { _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
+import { onDefaultLayer } from "./layerMasks";
 import { setOverdrawView } from "./overdrawView";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
@@ -197,7 +199,7 @@ export class BabylonRenderer {
     };
     this.probes = new BabylonProbes(scene);
     this.renderTextures = new BabylonRenderTextures(scene);
-    this.cameras = new BabylonCameras({ scene, renderTextures: this.renderTextures, pixelGrid: () => this.pixelGrid() });
+    this.cameras = new BabylonCameras({ scene, renderTextures: this.renderTextures, pixelGrid: () => this.pixelGrid(), sceneLayers: () => this.policy.sceneLayers });
     this.materials = new BabylonMaterialLibrary(scene, {
       shared: this.graphShared,
       renderTexture: (path) => this.renderTextures.texture(path),
@@ -464,7 +466,10 @@ export class BabylonRenderer {
     } else if (phase === "effects") {
       ctx.ready = this.contentLoaded = !this.materials.loading() && this.features.loaded();
       this.probeMeshes.length = 0;
-      for (const m of this.scene.meshes) if ((m.layerMask & EDITOR_LAYER_MASK) === 0) this.probeMeshes.push(m);
+      for (const m of this.scene.meshes) {
+        onDefaultLayer(m); // ADR 0696: a mesh no feature put on its node's layer is on Default
+        if ((m.layerMask & EDITOR_LAYER_MASK) === 0) this.probeMeshes.push(m);
+      }
       ctx.probeMeshes = this.probeMeshes;
     } else if (phase === "lighting") {
       this.lighting.sync(world, ctx.viewCamera, ctx.view?.far ?? 1000); // ADR 0252: what the phase contributed, resolved at once
@@ -572,9 +577,13 @@ export class BabylonRenderer {
       const draw = (): boolean => {
         this.frame.volumetricSun = this.lighting.volumetricSun; // ADR 0675
         this.frame.contactShadows = this.lighting.contactShadows; // ADR 0688
-        // ADR 0691 §2: the subsurface pass while skin drew last frame (or the warm-up draws a scene with skin).
+        // ADR 0691 §2, ADR 0699: the subsurface targets while the scene has skin; its blur while skin drew last frame.
         this.frame.subsurface = subsurfaceFrame(this.scene, Graphics.tier.subsurface, readiness?.warming ?? false);
         if (this.frame.subsurface) readiness?.subsurfaceRuns();
+        // ADR 0691 §3: hair's depth prepass while hair drew last frame (or the warm-up draws a scene with hair).
+        this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.hairQuality, readiness?.warming ?? false);
+        if (this.frame.hairPrepass === "run") readiness?.hairPrepassRuns();
+        this.frame.drawUndrawnShadows = readiness?.warming ?? false; // ADR 0699
         this.frame.render(views, this.lighting.shadows(), this.casters, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };

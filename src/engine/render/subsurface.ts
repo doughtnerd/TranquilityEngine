@@ -194,13 +194,15 @@ export class SubsurfaceProfileTable {
 }
 
 /**
- * What the renderer hands the frame each frame while a skin draw is visible and the tier runs the pass (else null):
- * the samples per pixel (`SUBSURFACE_SAMPLES[tier.subsurface]`, a build-time choice) and the frame's profiles (values,
- * read each frame).
+ * What the renderer hands the frame each frame while the scene has skin and the tier runs the pass (else null): the
+ * samples per pixel (`SUBSURFACE_SAMPLES[tier.subsurface]`, a build-time choice), the frame's profiles (values, read
+ * each frame) and whether skin drew (the blur runs only then; the targets stay, so no material changes variant).
  */
 export interface SubsurfaceFrameInput {
   readonly samples: number;
   readonly profiles: SubsurfaceProfileTable;
+  /** Whether a skin draw was visible in the last rendered frame: the blur is skipped when not. */
+  readonly drawn: boolean;
 }
 
 /** The pre-integrated lookup's curvature axis ends at this curvature (1/mm: a 2 mm radius, tighter than ears). */

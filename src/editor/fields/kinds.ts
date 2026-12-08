@@ -9,6 +9,7 @@ import { AssetRef, Color, GameObject, PlainObject, Quaternion, Vector2, Vector3 
 import { formatHex } from "../../engine/core/colorSpace";
 import { isFixedStringType, isListType as isDataListType, isRefType, isScalarType, isSchema } from "../../engine/core/layout";
 import { isListType, type FieldChoice } from "../../engine/core/registry";
+import { normalMask } from "../../engine/core/layers";
 import type { FieldValue } from "../../engine/editor";
 import { itemField } from "../fieldValues";
 import { rotationCodec, rotationFrom, withRotationAxis, type RotationView } from "./rotationCodec";
@@ -27,6 +28,7 @@ export type FieldKindName =
   | "node"
   | "object"
   | "choice"
+  | "layerMask"
   | "list"
   | "unknown";
 
@@ -176,6 +178,8 @@ export const FIELD_KINDS: Readonly<Record<Exclude<FieldKindName, "list">, FieldK
   node: nodeKind,
   object: kind("object", (v) => structuredClone(v), () => ({}), { same: (a, b) => jsonText(a) === jsonText(b) }),
   choice: kind("choice", (v) => v, (choices) => choices?.[0]?.value ?? ""),
+  // A layer mask (ADR 0696): a 32-bit integer, -1 Everything.
+  layerMask: kind("layerMask", (v) => normalMask(v), () => -1),
   unknown: { ...kind("unknown", (v) => v, () => null), savable: false },
 };
 
@@ -199,6 +203,7 @@ function listKind(item: FieldKind): FieldKind {
 /** A non-list kind from the declared type, falling back to the live value's shape. */
 function scalarKind(field: FieldValue): FieldKind {
   const t = field.type as unknown;
+  if (field.options?.layerMask && t === Number) return FIELD_KINDS.layerMask;
   if (field.options?.choices !== undefined) return FIELD_KINDS.choice;
   if (t === Quaternion) return FIELD_KINDS.quaternion;
   if (t === Number) return field.options?.integer ? FIELD_KINDS.integer : FIELD_KINDS.number; // ADR 0657

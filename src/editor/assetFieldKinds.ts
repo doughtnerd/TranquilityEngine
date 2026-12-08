@@ -9,7 +9,7 @@
  */
 import { ASSET_FIELD_KINDS, AssetRef, isListType, type AssetFieldKind } from "../engine/core/registry";
 import type { FieldValue } from "../engine/editor";
-import { isSidecarPath } from "../engine/scene/importSettings";
+import { isImportCompanionPath } from "../engine/scene/importSettings";
 import { BUILTIN_MESHES } from "../engine/scene/models";
 import { BUILTIN_EFFECT_TYPES } from "../engine/scene/effectType";
 import { fieldKindKnown, satisfiesFieldKind, subAssetEntries } from "./assetKindLookup";
@@ -102,7 +102,7 @@ export function assetChoices(
   options: { stored?: AssetStoredForm; accepts?: (path: string) => boolean } = {},
 ): AssetChoices {
   const stored = options.stored ?? "asset";
-  const listed = files.filter((f) => !isSidecarPath(f));
+  const listed = files.filter((f) => !isImportCompanionPath(f));
   const isBuiltin = (ref: string) => ref.startsWith("builtin:");
   const offered = assetsForKinds(kinds, listed).filter((ref) => isBuiltin(ref) || !options.accepts || options.accepts(ref));
   const names = new Map<string, number>();

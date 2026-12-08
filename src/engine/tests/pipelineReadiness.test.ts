@@ -10,6 +10,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Assets, Engine, Graphics, SceneManager } from "../index";
+import { AsyncPipelines } from "../render/babylon/asyncPipelines";
 import { PipelineReadiness } from "../render/babylon/pipelineReadiness";
 import { WARM_PREFIX, type WarmMaterials } from "../render/babylon/warmUp";
 import type { WarmMesh } from "../scene/warmUp";
@@ -58,15 +59,16 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
 
   /** Frames as the renderer draws them, until the warm meshes are gone (at most `max`). */
   async function drawUntilWarmed(max = 300): Promise<number> {
+    // Until nothing is left to draw: the meshes as the scene draws them, then their variants (ADR 0698 §4).
     let frames = 0;
-    do {
+    for (;;) {
       readiness.beforeFrame(camera, []);
+      if ((frames > 0 && !warmMeshes().length) || frames >= max) return frames;
       expect(readiness.drawFrame(true, () => (scene.render(), true), () => true)).toBe(false); // WebGL2: never held
       readiness.afterFrame();
       frames++;
       await new Promise((r) => setTimeout(r, 2)); // Babylon finishes a compile on a timer
-    } while (warmMeshes().length && frames < max);
-    return frames;
+    }
   }
 
   it("resolves a warm-up at once before frames are drawn, and draws it over the first frames", async () => {
@@ -141,5 +143,111 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
     expect(createEffect()).toBe(original);
     readiness.setVariantReport(true); // a disposed readiness hooks nothing again
     expect(createEffect()).toBe(original);
+  });
+});
+
+describe("draws waiting for their pipelines on WebGPU (ADR 0697 §5, ADR 0698 §5)", () => {
+  // No WebGPU in Node: a NullEngine given stand-ins for the members of Babylon's WebGPU pipeline cache and engine the
+  // async-pipeline hook reads (as asyncPipelines.test.ts does). A draw asks the cache for the current state's pipeline.
+  it("compiles a frame's missing pipelines asynchronously, skipping those draws until made, but not a capture's or a draw outside a frame", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+    await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    Graphics.quality = "Low";
+    const babylon = new NullEngine();
+    const stored = new Map<string, object>();
+    let state = "low";
+    const compiles: ((p: object) => void)[] = [];
+    const blocking: string[] = [];
+    const drew: string[] = [];
+    const cache = {
+      disabled: false,
+      _parameter: { token: null as unknown, pipeline: null as object | null },
+      _lookupRenderPipeline() {
+        this._parameter.token = state;
+        return stored.get(state) ?? null;
+      },
+      _buildRenderPipelineDescriptor: () => ({ state }),
+      _setRenderPipeline(param: { token: unknown; pipeline: object | null }) {
+        stored.set(param.token as string, param.pipeline!);
+      },
+      getRenderPipeline() {
+        const cached = stored.get(state);
+        if (cached) return cached;
+        blocking.push(state); // made as Babylon makes it: the frame waits for the GPU process
+        const p = { state };
+        stored.set(state, p);
+        return p;
+      },
+      constructor: { _GetTopology: () => "triangle-list" },
+    };
+    Object.defineProperty(babylon, "isWebGPU", { value: true });
+    Object.assign(babylon, {
+      _cacheRenderPipeline: cache,
+      _device: { createRenderPipelineAsync: () => new Promise<object>((r) => compiles.push(r)) },
+      _draw: () => {
+        (cache.getRenderPipeline as (...args: unknown[]) => object)(0, {}, 1, 0);
+        drew.push(state);
+      },
+    });
+    const scene = new Scene(babylon);
+    const camera = new TargetCamera("view", new Vector3(0, 2, 10), scene);
+    scene.activeCamera = camera;
+    const fallback = new PBRMaterial("fallback", scene);
+    const materials: WarmMaterials = { material: () => null, slotMaterials: () => () => fallback, isGraph: () => false, fogless: () => false, loading: () => false, instancing: () => "off", warmVariants: () => [] };
+    const readiness = new PipelineReadiness(babylon, scene, { materials, probeVariants: () => [], describe: () => null });
+    const frame = () => {
+      readiness.beforeFrame(camera, []);
+      readiness.drawFrame(true, () => ((babylon as unknown as { _draw(): void })._draw(), true), () => true);
+      readiness.afterFrame();
+    };
+    const settle = async () => {
+      for (const done of compiles.splice(0)) done({ compiled: true });
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    try {
+      // The World's first frames compile asynchronously too, held until one draws complete (ADR 0120): past them.
+      for (let i = 0; i < 10 && !drew.length; i++) {
+        frame();
+        await settle();
+      }
+      frame();
+      blocking.length = 0;
+      // A mesh drawn for the first time: skipped while its pipeline compiles, then drawn; the frame never waits.
+      state = "low, a new mesh";
+      drew.length = 0;
+      frame();
+      expect(drew).toEqual([]);
+      await settle();
+      frame();
+      expect(drew).toEqual(["low, a new mesh"]);
+      // A tier change's new pipelines alike (ADR 0697 §5).
+      Graphics.quality = "High";
+      state = "high";
+      drew.length = 0;
+      frame();
+      frame();
+      expect(drew).toEqual([]);
+      await settle();
+      frame();
+      expect(drew).toEqual(["high"]);
+      expect(blocking).toEqual([]);
+      // A capture in the frame that must be complete makes its pipelines before drawing.
+      state = "high, a capture";
+      readiness.drawFrame(true, () => (AsyncPipelines.blocking(babylon, () => (babylon as unknown as { _draw(): void })._draw()), true), () => true);
+      expect(blocking).toEqual(["high, a capture"]);
+      expect(drew.at(-1)).toBe("high, a capture");
+      // A draw made once outside a frame (an environment's lookup texture) is never skipped: nothing would draw it again.
+      state = "high, once";
+      (babylon as unknown as { _draw(): void })._draw();
+      expect(blocking).toEqual(["high, a capture", "high, once"]);
+      expect(drew.at(-1)).toBe("high, once");
+    } finally {
+      readiness.dispose();
+      Graphics.quality = Graphics.defaultQuality;
+      scene.dispose();
+      babylon.dispose();
+    }
   });
 });

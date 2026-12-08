@@ -1,8 +1,9 @@
 // ADR 0075 stage 6: reflection probes on the Babylon backend, headless on Babylon's NullEngine.
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
 import { Vector3 as BabylonVector3 } from "@babylonjs/core/Maths/math.vector.js";
-import "@babylonjs/core/Materials/standardMaterial.js";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -35,6 +36,9 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
     babylon.dispose();
     engine.dispose();
   });
+
+  /** Shaders compile asynchronously: the probes' copy from their first sync, a mesh's material when a capture first asks (a tick on NullEngine). */
+  const copierCompiled = () => new Promise((r) => setTimeout(r, 0));
 
   const probe = (pos: [number, number, number], size: [number, number, number], props: Record<string, unknown> = {}) => {
     const n = GameObject.create("probe");
@@ -175,6 +179,76 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
       expect(drawn).not.toContain(sampled);
     });
 
+    it("draws every probe's faces into one shared cube, so a mesh has one draw context per face, not per probe and face", () => {
+      // On WebGPU each render pass gives each mesh a draw context, and each draw context a uniform buffer per effect:
+      // a cube per probe made thousands of GPU buffers in a scene with ten probes.
+      const bound: unknown[] = [];
+      const bind = babylon.bindFramebuffer.bind(babylon);
+      babylon.bindFramebuffer = (...args: Parameters<typeof bind>) => {
+        bound.push(args[0]);
+        return bind(...args);
+      };
+      const mesh = CreateBox("box", {}, scene);
+      new FreeCamera("camera", BabylonVector3.Zero(), scene);
+      probe([0, 0, 0], [10, 10, 10]);
+      probe([30, 0, 0], [10, 10, 10]);
+      engine.step(1 / 60);
+      probes.sync(World.require(), [mesh], true);
+      const sampled = [probes.lookup(0, 0, 0)!, probes.lookup(30, 0, 0)!].map((h) => (h.texture as RenderTargetTexture).renderTarget);
+      bound.length = 0;
+      probes.capture(null);
+      expect(sampled[0]).toBeTruthy();
+      expect(sampled[0]).not.toBe(sampled[1]); // each probe keeps a map of its own
+      const drawn = new Set(bound.filter((t) => !sampled.includes(t as never)));
+      expect(drawn.size).toBe(1);
+    });
+
+    it("leaves out of a capture the meshes too small to cover a few pixels of a face, but not one holding the probe (ADR 0697 §2)", async () => {
+      const box = (name: string, size: number, x: number) => {
+        const m = CreateBox(name, { size }, scene);
+        m.position.x = x;
+        m.computeWorldMatrix(true);
+        const drawn = { count: 0 };
+        m.onBeforeRenderObservable.add(() => drawn.count++);
+        return { m, drawn };
+      };
+      const near = box("near", 1, 5); // about 44 px across a 256 face
+      const speck = box("speck", 0.01, 20); // a tenth of a pixel
+      const around = box("around", 0.01, 0); // tiny, but the probe is inside it
+      new FreeCamera("camera", BabylonVector3.Zero(), scene);
+      probe([0, 0, 0], [50, 50, 50]);
+      engine.step(1 / 60);
+      probes.sync(World.require(), [near.m, speck.m, around.m], true);
+      for (let frame = 0; frame < 3; frame++) {
+        await copierCompiled(); // and the boxes' material, which the first capture starts compiling
+        probes.capture(null);
+      }
+      expect(near.drawn.count).toBeGreaterThan(0);
+      expect(around.drawn.count).toBeGreaterThan(0);
+      expect(speck.drawn.count).toBe(0);
+    });
+
+    it("draws its faces in linear HDR (image processing off) without marking the scene's materials dirty", async () => {
+      const mesh = CreateBox("box", {}, scene);
+      const applied: boolean[] = [];
+      mesh.onBeforeRenderObservable.add(() => applied.push(scene.imageProcessingConfiguration.applyByPostProcess));
+      new FreeCamera("camera", BabylonVector3.Zero(), scene);
+      probe([0, 0, 0], [10, 10, 10]);
+      engine.step(1 / 60);
+      probes.sync(World.require(), [mesh], true);
+      await copierCompiled();
+      // What marks every material using the scene's image processing dirty.
+      const dirty = vi.spyOn(scene.imageProcessingConfiguration.onUpdateParameters, "notifyObservers");
+      const before = scene.imageProcessingConfiguration.applyByPostProcess;
+      probes.capture(null);
+      expect(applied.length).toBeGreaterThan(0);
+      expect(applied.every(Boolean)).toBe(true);
+      expect(scene.imageProcessingConfiguration.applyByPostProcess).toBe(before);
+      // Every material dirty twice a face made each capture recompute every mesh's defines in every pass.
+      expect(dirty).not.toHaveBeenCalled();
+      dirty.mockRestore();
+    });
+
     it("captures onLoad probes again when the environment changes, only where it's asked to (the editor's scene view)", () => {
       const p = probe([0, 0, 0], [10, 10, 10]);
       let captures = 0;
@@ -202,6 +276,39 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
       expect(captures).toBe(0);
     });
 
+    it("keeps a bake's capture going while a mesh it draws is still compiling its shaders, and stops once it has (ADR 0697)", async () => {
+      const mesh = CreateBox("box", {}, scene);
+      const material = new StandardMaterial("compiling", scene);
+      let compiled = false;
+      material.isReadyForSubMesh = () => compiled;
+      mesh.material = material;
+      new FreeCamera("camera", BabylonVector3.Zero(), scene);
+      const p = probe([0, 0, 0], [10, 10, 10]);
+      let binds = 0;
+      const bind = babylon.bindFramebuffer.bind(babylon);
+      babylon.bindFramebuffer = (...args: Parameters<typeof bind>) => {
+        binds++;
+        return bind(...args);
+      };
+      const step = () => {
+        engine.step(1 / 60);
+        probes.sync(World.require(), [mesh], true);
+        probes.capture(null);
+      };
+      await copierCompiled();
+      for (let i = 0; i < 5; i++) step(); // the load's capture: done after its frames, compiled or not
+      void probes.bake(p).catch(() => undefined);
+      for (let i = 0; i < 10; i++) step();
+      binds = 0;
+      step();
+      expect(binds).toBeGreaterThan(0); // still capturing, ten frames on
+      compiled = true;
+      for (let i = 0; i < 5; i++) step();
+      binds = 0;
+      step();
+      expect(binds).toBe(0);
+    });
+
     it("refuses to bake a disabled probe, and says when no frame captured it in time", async () => {
       const p = probe([0, 0, 0], [10, 10, 10]);
       frame();
@@ -213,7 +320,7 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
       vi.useFakeTimers();
       try {
         const bake = expect(probes.bake(p)).rejects.toThrow(/didn't capture in time/);
-        await vi.advanceTimersByTimeAsync(20_000);
+        await vi.advanceTimersByTimeAsync(61_000); // its wait for a capture, which a frame must draw
         await bake;
       } finally {
         vi.useRealTimers();

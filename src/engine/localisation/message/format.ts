@@ -27,8 +27,14 @@ const numberFormat = (tag: string, options?: Intl.NumberFormatOptions) => intl("
 const pluralRules = (tag: string, ordinal: boolean) => intl("p", (t, o) => new Intl.PluralRules(t, o), tag, { type: ordinal ? "ordinal" : "cardinal" });
 const dateFormat = (tag: string, options: Intl.DateTimeFormatOptions) => intl("d", (t, o) => new Intl.DateTimeFormat(t, o), tag, options);
 
-/** The plural categories `tag` has (`Intl.PluralRules`), cardinal or ordinal. */
-export const pluralCategories = (tag: string, ordinal = false): readonly string[] => pluralRules(tag, ordinal).resolvedOptions().pluralCategories;
+const CLDR_ORDER = ["zero", "one", "two", "few", "many", "other"];
+
+/**
+ * The plural categories `tag` has (`Intl.PluralRules`), cardinal or ordinal, in CLDR's order (zero, one, two, few, many,
+ * other). ECMA-402 fixed that order only lately: older runtimes (Node 22) list them alphabetically.
+ */
+export const pluralCategories = (tag: string, ordinal = false): readonly string[] =>
+  [...pluralRules(tag, ordinal).resolvedOptions().pluralCategories].sort((a, b) => CLDR_ORDER.indexOf(a) - CLDR_ORDER.indexOf(b));
 
 const isMissing = (v: MessageArg): v is null | undefined => v === null || v === undefined;
 

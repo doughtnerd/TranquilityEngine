@@ -42,6 +42,16 @@
       "status": "translated",
       "source": null
     },
+    "station.4.name": {
+      "text": "L'étude de personnage",
+      "status": "translated",
+      "source": null
+    },
+    "station.4.features": {
+      "text": "Une tête et des épaules MakeHuman : la peau (diffusion sous-surfacique, oreilles translucides, double lobe spéculaire), les yeux (réfraction de la cornée, profondeur de l'iris, anneau limbique), les sourcils, les cils et les cheveux (deux reflets décalés, lueur en contre-jour, alpha haché), sous une lumière d'appoint surfacique avec ombres de contact, le soleil derrière.",
+      "status": "translated",
+      "source": null
+    },
     "station.5.name": {
       "text": "Le parc à marchandises",
       "status": "translated",

@@ -1,7 +1,8 @@
 // ADR 0690 §3, §4, §6: baking a scene end to end with the committed wasm core, into a project in memory: a ground plane
 // under a baked directional light writes its atlas, direction texture and `lightmaps.json`, whose texels decode to the
 // light; the input hash notices moved renderers and changed settings; Clear removes the folder; a mixed light bakes
-// only its bounces; a light probe volume set to baked gets its `.lpv` from the tracer.
+// only its bounces; a light probe volume set to baked gets its `.lpv` from the tracer; the models it bakes get stored
+// lightmap UVs first (ADR 0695).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decodePng } from "../../../engine/core/png";
 import { Assets, Engine, SceneManager } from "../../../engine/index";
@@ -17,6 +18,9 @@ import { closeTestProject, MemoryFileSystem, openTestProject, ROOT } from "../..
 import { joinPath } from "../../../editor/projects";
 import { bakeLightmaps, clearLightmaps, lightmapStatus, type LightmapBakeOptions } from "./bake";
 import { sceneInputs } from "./sceneInputs";
+import { memoryLightmapUvCache, setLightmapUvHost } from "../../../engine/models/lightmapUv/cache";
+import { lightmapUvsFor } from "../../../engine/models/lightmapUv/generate";
+import { projectLightmapUvStore } from "../../../editor/lightmapUvStore";
 
 const SCENE = "scenes/room.scene.json";
 const FOLDER = "scenes/room.lightmaps";
@@ -24,10 +28,11 @@ const DOWN = [Math.SQRT1_2, 0, 0, Math.SQRT1_2]; // +Z turned to −Y
 const node = (id: string, components: object[], transform: object = {}) => ({ id, name: id, components: [{ type: "engine.Transform", data: transform }, ...components] });
 const BLACK_SKY = { ...defaultSky(), mode: "gradient" as const, gradient: { zenith: "#000000", horizon: "#000000", ground: "#000000", sharpness: 2 } };
 
-function room(lightMode: "baked" | "mixed") {
+function room(lightMode: "baked" | "mixed", extra: object[] = []) {
   return {
     format: "myco.scene@5",
     nodes: [
+      ...extra,
       node("ground", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:plane", contributeGI: true } }]),
       node("sun", [{ type: "engine.Light", data: { type: "directional", intensity: 2, bakeMode: lightMode } }], { rotation: DOWN }),
       node("sky", [{ type: "engine.Environment", data: { map: "asset:skies/black.sky.json" } }]),
@@ -44,8 +49,8 @@ describe("baking lightmaps (ADR 0690)", () => {
   let project: EditorProject;
   let fs: MemoryFileSystem;
 
-  const open = async (lightMode: "baked" | "mixed" = "baked") => {
-    ({ project, fs } = await openTestProject({ [SCENE]: JSON.stringify(room(lightMode)), "skies/black.sky.json": formatSky(BLACK_SKY) }));
+  const open = async (lightMode: "baked" | "mixed" = "baked", extraNodes: object[] = [], extraFiles: Record<string, string | Uint8Array> = {}) => {
+    ({ project, fs } = await openTestProject({ [SCENE]: JSON.stringify(room(lightMode, extraNodes)), "skies/black.sky.json": formatSky(BLACK_SKY), ...extraFiles }));
     Assets.clearSources();
     Assets.addSource(project.assets);
     engine = await Engine.create({ headless: true });
@@ -144,6 +149,29 @@ describe("baking lightmaps (ADR 0690)", () => {
     expect(Array.from(data.validity).every((v) => v > 0.99)).toBe(true);
     expect(engine.world._componentsOfType(LightProbeVolume)).toHaveLength(1);
   });
+
+  it("stores lightmap UVs for the models it bakes first, and none for a model no lightmapped renderer uses (ADR 0695)", async () => {
+    // A box whose texture UVs overlap on every face, with no second set: `auto` generates one.
+    const box = ["o Crate", ...[[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map((v) => `v ${v.join(" ")}`), "vt 0 0", "vt 1 0", "vt 1 1", "vt 0 1"];
+    for (const f of [[1, 2, 3, 4], [6, 5, 8, 7], [5, 1, 4, 8], [2, 6, 7, 3], [4, 3, 7, 8], [5, 6, 2, 1]]) box.push(`f ${f.map((v, i) => `${v}/${i + 1}`).join(" ")}`);
+    const obj = new TextEncoder().encode(`${box.join("\n")}\n`);
+    setLightmapUvHost({ generate: (source) => lightmapUvsFor(source), cache: memoryLightmapUvCache(), store: projectLightmapUvStore() });
+    try {
+      await open("baked", [
+        node("crate", [{ type: "engine.MeshRenderer", data: { mesh: "asset:models/crate.obj", contributeGI: true } }], { position: [0, 1, 0] }),
+        node("prop", [{ type: "engine.MeshRenderer", data: { mesh: "asset:models/prop.obj" } }], { position: [3, 1, 0] }),
+      ], { "models/crate.obj": obj, "models/prop.obj": obj });
+      const stages: string[] = [];
+      const result = await bakeLightmaps(options({ onProgress: (p) => stages.push(p.stage) }));
+      expect(stages[0]).toBe("uvs");
+      expect(file("models/crate.obj.lightmapuv")).toBeInstanceOf(Uint8Array);
+      expect(file("models/prop.obj.lightmapuv")).toBeUndefined();
+      expect(result.problems).toEqual([]);
+      expect(result.lightmapped).toBe(2);
+    } finally {
+      setLightmapUvHost(null);
+    }
+  }, 60_000);
 
   it("refuses a read-only project and stops when cancelled", async () => {
     await open();

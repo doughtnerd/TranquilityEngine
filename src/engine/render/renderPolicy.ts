@@ -49,6 +49,11 @@ export interface RenderPolicy {
    * lighting alone) with the scene's target texels per unit, or null. Set with `debugView`; game views ignore it.
    */
   lightmapDebug: LightmapDebugSettings | null;
+  /**
+   * The layers the scene view shows (ADR 0696, its View menu's Layers, like Unity's Layers dropdown): a mask, -1 for
+   * every layer. Game views, previews and render textures ignore it: they draw their camera's culling mask.
+   */
+  sceneLayers: number;
 }
 
 /**
@@ -140,7 +145,7 @@ export function sameInset(a: PreviewInset | null, b: PreviewInset | null): boole
 }
 
 /** @internal A game's policy: everything off. */
-export const GAME_POLICY: Readonly<RenderPolicy> = Object.freeze({ sceneView: false, drawPolicy: "batched", cameraPreview: null, particlePreview: null, lighting2D: true, lodPreview: null, sceneVisibility: SCENE_VISIBILITY_OFF, debugView: "none", lightmapDebug: null });
+export const GAME_POLICY: Readonly<RenderPolicy> = Object.freeze({ sceneView: false, drawPolicy: "batched", cameraPreview: null, particlePreview: null, lighting2D: true, lodPreview: null, sceneVisibility: SCENE_VISIBILITY_OFF, debugView: "none", lightmapDebug: null, sceneLayers: -1 });
 
 /**
  * @internal What a render surface gives its editor viewport handle (ADR 0129): live from the start,

@@ -210,7 +210,7 @@ describe("the scene's skin: profiles and the subsurface pass (ADR 0691 §2)", ()
     }
   });
 
-  it("hands the frame the pass only while skin drew in the last rendered frame and the tier runs it", async () => {
+  it("hands the frame the pass while the scene has skin and the tier runs it, and the blur only while skin drew (ADR 0699)", async () => {
     const { engine, scene } = sceneWithCamera();
     try {
       expect(subsurfaceFrame(scene, "medium")).toBeNull(); // no skin ever
@@ -224,23 +224,27 @@ describe("the scene's skin: profiles and the subsurface pass (ADR 0691 §2)", ()
         if (tries > 200) throw new Error("never ready");
         await new Promise((r) => setTimeout(r, 5));
       }
-      expect(subsurfaceFrame(scene, "medium")).toBeNull(); // not drawn yet
-      expect(subsurfaceFrame(scene, "medium", true)?.samples).toBe(21); // the warm-up draws a scene with skin under the pass
+      // Not drawn yet: the targets are there (no material changes variant when it comes into view), the blur isn't.
+      expect(subsurfaceFrame(scene, "medium")).toMatchObject({ samples: 21, drawn: false });
+      expect(subsurfaceFrame(scene, "medium", true)?.drawn).toBe(true); // the warm-up draws a scene with skin, blur and all
       scene.render();
       const input = subsurfaceFrame(scene, "medium");
-      expect(input?.samples).toBe(21);
+      expect(input).toMatchObject({ samples: 21, drawn: true });
       expect(input?.profiles).toBe(skinScene(scene).profiles);
       expect(subsurfaceFrame(scene, "low")?.samples).toBe(11);
       expect(subsurfaceFrame(scene, "off")).toBeNull(); // the pre-integrated tier runs no pass
       // A frame the graph skipped (a rebuild: no scene render) keeps the answer.
       expect(subsurfaceFrame(scene, "high")?.samples).toBe(32);
-      // Out of view: the next rendered frame draws no skin.
+      // Out of view: the next rendered frame draws no skin; the pass stays, without its blur.
       box.position.z = -100;
       scene.render();
-      expect(subsurfaceFrame(scene, "medium")).toBeNull();
+      expect(subsurfaceFrame(scene, "medium")).toMatchObject({ samples: 21, drawn: false });
       box.position.z = 0;
       scene.render();
-      expect(subsurfaceFrame(scene, "medium")).not.toBeNull();
+      expect(subsurfaceFrame(scene, "medium")?.drawn).toBe(true);
+      // No skin left: no pass.
+      m.dispose();
+      expect(subsurfaceFrame(scene, "medium")).toBeNull();
     } finally {
       scene.dispose();
       engine.dispose();

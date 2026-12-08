@@ -24,8 +24,16 @@ export interface Dot {
   readonly border: string;
 }
 
+/** A captain on the board: a ship's score card and the ship's entity. */
+export type Captain = ScoreCardValues & { readonly entity: number };
+
 /** A leaderboard row. */
 export interface BoardRow {
+  /**
+   * The ship's entity, the row's key. Not its team: a leaver's ship and the bot that takes its slot share the team while
+   * the leaver's is still replicated.
+   */
+  readonly entity: number;
   readonly team: number;
   readonly rank: string;
   readonly name: string;
@@ -44,8 +52,8 @@ export interface BatteryView {
 }
 
 /** The captains, best first (the HUD's `captains` rows). */
-export function standings(rows: readonly ScoreCardRow[]): ScoreCardValues[] {
-  return rows.map((r) => r.scoreCard).sort(compareStanding);
+export function standings(rows: readonly ScoreCardRow[]): Captain[] {
+  return rows.map((r) => ({ ...r.scoreCard, entity: r.entity })).sort(compareStanding);
 }
 
 export function clockText(match: HudMatchValues, timers: HudTimersValues): string {
@@ -114,8 +122,8 @@ export function helpText(controls: HudControlsValues): string {
 }
 
 /** The leaderboard: a row per captain, best first, with the flag on its holder's row and this captain's row lit. */
-export function boardOf(order: readonly ScoreCardValues[], scores: HudScoresValues): BoardRow[] {
-  return order.slice(0, BOARD_ROWS).map((s, i) => ({ team: s.team, rank: `${i + 1}.`, name: s.name, score: String(s.score), swatch: s.color, mine: s.mine, sunk: s.sunk, holder: s.team === scores.holder }));
+export function boardOf(order: readonly Captain[], scores: HudScoresValues): BoardRow[] {
+  return order.slice(0, BOARD_ROWS).map((s, i) => ({ entity: s.entity, team: s.team, rank: `${i + 1}.`, name: s.name, score: String(s.score), swatch: s.color, mine: s.mine, sunk: s.sunk, holder: s.team === scores.holder }));
 }
 
 export function legendOf(scores: HudScoresValues): string {

@@ -14,6 +14,7 @@ import { parseHex } from "../core/colorSpace";
 import { Color, DEG2RAD, Quaternion, Vector2, Vector3 } from "../core/math";
 import { AssetRef, PlainObject, _componentAliasVersion, component, field, getComponentClass, getComponentId, getFields, isListType, resolveComponentId, type ComponentClass, type FieldInfo, type FieldOptions, type ScalarFieldType } from "../core/registry";
 import { _setPrefabLoader, type World } from "../core/World";
+import { isLayer, MAX_LAYERS } from "../core/layers";
 import { Assets } from "./Assets";
 import { GameObject, UI_FROM_VIEWS, _componentAllowedIn, _viewOnlyComponentId, type InstantiateOptions } from "../core/GameObject";
 import { assetRefs } from "./resolvedScene";
@@ -64,6 +65,8 @@ export interface OverrideEntry {
   worlds?: string[];
   /** The node's tags, replacing the prefab's (ADR 0042). */
   tags?: string[];
+  /** The node's layer, replacing the prefab's (ADR 0696). */
+  layer?: number;
   /**
    * The order of the node's components, as component ids (repeated for several of a type). Ones
    * not listed follow, in their order; listed ones that aren't there are skipped (ADR 0029).
@@ -88,6 +91,8 @@ export interface NodeEntry {
   parent?: string | null;
   active?: boolean;
   tags?: string[];
+  /** Its layer (ADR 0696), 0 to 30; absent: 0, Default. */
+  layer?: number;
   componentNode?: boolean;
   /** Set to false for nodes without a Transform (pure logic or grouping nodes). */
   transform?: boolean;
@@ -260,6 +265,7 @@ class Instantiation implements FoldAdapter<GameObject, Made> {
     this.made.push(node);
     if (entry.componentNode) this.world.setComponentNode(node.entity, true);
     if (entry.tags) node.tags = entry.tags;
+    if (entry.layer !== undefined) this.layer(node, entry.layer);
     if (entry.active === false) node.setActive(false);
     return node;
   }
@@ -327,6 +333,10 @@ class Instantiation implements FoldAdapter<GameObject, Made> {
   }
   tags(node: GameObject, tags: string[]): void {
     node.tags = tags;
+  }
+  layer(node: GameObject, layer: unknown): void {
+    if (isLayer(layer)) node.layer = layer;
+    else console.warn(`[myco] node "${node.name}": layer ${JSON.stringify(layer)} isn't a layer (0 to ${MAX_LAYERS - 1}); it stays on layer ${node.layer}.`);
   }
   active(node: GameObject, active: boolean): void {
     node.setActive(active);

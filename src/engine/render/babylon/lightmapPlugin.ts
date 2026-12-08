@@ -38,11 +38,14 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.registerInstancedBuffer
+import "./instancedBufferGuard"; // its per-pass WebGPU buffers follow the array when it grows
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstanceSetBuffer
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { compiledWith } from "./effectDefines";
 import { pbrInjections } from "./pbrInjection";
+import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 
 /** The per-instance attribute (and instanced-buffer kind) holding each instance's `[sx, sy, ox, oy]`. */
 export const LIGHTMAP_ST_ATTRIBUTE = "mycoLightmapST";
@@ -58,13 +61,26 @@ const sources = new WeakMap<AbstractMesh, LightmapAtlas>();
 
 /** Atlases the warm-up draws with (ADR 0080): placeholder textures, flat or directional. */
 export const WARM_LIGHTMAP_ATLASES: { readonly flat: LightmapAtlas; readonly directional: LightmapAtlas } = {
-  flat: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: null, filtering: "bilinear", generation: -1 },
-  directional: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: "", filtering: "bilinear", generation: -1 },
+  flat: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: null, filtering: "bilinear", scale: 1, generation: -1 },
+  directional: { scene: "", index: 0, width: 1, height: 1, lightUrl: "", directionUrl: "", filtering: "bilinear", scale: 1, generation: -1 },
 };
+
+const warmScaled = new Map<string, LightmapAtlas>();
+
+/** The warm-up's placeholder atlas for `variant` at RGBD scale `scale` (ADR 0080: the scale is part of the shader variant). */
+export function warmLightmapAtlas(variant: "flat" | "directional", scale = 1): LightmapAtlas {
+  if (scale === 1) return WARM_LIGHTMAP_ATLASES[variant];
+  const key = `${variant}|${scale}`;
+  let atlas = warmScaled.get(key);
+  if (!atlas) warmScaled.set(key, (atlas = { ...WARM_LIGHTMAP_ATLASES[variant], scale }));
+  return atlas;
+}
 
 class LightmapDefines extends MaterialDefines {
   MYCO_LIGHTMAP = false;
   MYCO_LIGHTMAP_DIR = false;
+  /** The atlas's RGBD `scale` (a power of two), a define like the direction flag, so it's per mesh with no uniform; false (not written) without a lightmap. */
+  MYCO_LIGHTMAP_SCALE: number | false = false;
 }
 
 const GLSL_VERTEX_DEFINITIONS = `
@@ -99,7 +115,7 @@ uniform sampler2D ${DIR_SAMPLER};
 #endif
 vec3 mycoLightmapIrradiance(vec2 uv, vec3 n) {
   vec4 rgbd = textureLod(${LIGHT_SAMPLER}, uv, 0.0);
-  vec3 e = pow(rgbd.rgb, vec3(2.2)) / max(rgbd.a, 1.0 / 255.0);
+  vec3 e = pow(rgbd.rgb, vec3(2.2)) / max(rgbd.a, 1.0 / 255.0) * float(MYCO_LIGHTMAP_SCALE);
 #ifdef MYCO_LIGHTMAP_DIR
   vec4 d = textureLod(${DIR_SAMPLER}, uv, 0.0);
   e *= (dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4);
@@ -119,7 +135,7 @@ var ${DIR_SAMPLER}: texture_2d<f32>;
 #endif
 fn mycoLightmapIrradiance(uv: vec2f, n: vec3f) -> vec3f {
   let rgbd = textureSampleLevel(${LIGHT_SAMPLER}, ${LIGHT_SAMPLER}Sampler, uv, 0.0);
-  var e = pow(rgbd.rgb, vec3f(2.2)) / max(rgbd.a, 1.0 / 255.0);
+  var e = pow(rgbd.rgb, vec3f(2.2)) / max(rgbd.a, 1.0 / 255.0) * f32(MYCO_LIGHTMAP_SCALE);
 #ifdef MYCO_LIGHTMAP_DIR
   let d = textureSampleLevel(${DIR_SAMPLER}, ${DIR_SAMPLER}Sampler, uv, 0.0);
   e *= (dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4);
@@ -177,6 +193,9 @@ export function releaseLightmapTextures(scene: Scene, generation: number): void 
 
 /** @internal The lightmap plugin (ADR 0690 §7). */
 export class MycoLightmapPlugin extends MycoMaterialPlugin {
+  /** Babylon calls `hardBindForSubMesh` (the atlas, at every draw) only on plugins that ask for its extra events. */
+  override registerForExtraEvents = true;
+
   constructor(material: PBRBaseMaterial) {
     super(material, PLUGIN_NAME, PRIORITY, new LightmapDefines());
     this.register();
@@ -201,6 +220,7 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     const atlas = MycoLightmapPlugin.lit(mesh);
     defines.MYCO_LIGHTMAP = !!atlas;
     defines.MYCO_LIGHTMAP_DIR = !!atlas && atlas.directionUrl !== null;
+    defines.MYCO_LIGHTMAP_SCALE = atlas ? atlas.scale : false;
   }
 
   override getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {
@@ -219,11 +239,16 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
   }
 
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
-    const atlas = MycoLightmapPlugin.lit(subMesh.getRenderingMesh());
-    if (!atlas) return;
+    // Bind what the drawn effect declares, not what the mesh or the defines say now: while a new variant compiles,
+    // Babylon draws with the previous effect (shader hot-swapping) though the defines already describe the new one, and
+    // a WebGPU bind group that lacks a texture its shader declares fails the whole draw.
+    const effect = subMesh.effect;
+    if (!compiledWith(effect, "MYCO_LIGHTMAP")) return;
+    const dir = compiledWith(effect, "MYCO_LIGHTMAP_DIR");
+    const atlas = MycoLightmapPlugin.lit(subMesh.getRenderingMesh()) ?? (dir ? WARM_LIGHTMAP_ATLASES.directional : WARM_LIGHTMAP_ATLASES.flat);
     const t = lightmapTextures(scene, atlas);
     ubo.setTexture(LIGHT_SAMPLER, t.light);
-    if (t.direction) ubo.setTexture(DIR_SAMPLER, t.direction);
+    if (dir) ubo.setTexture(DIR_SAMPLER, t.direction ?? lightmapTextures(scene, WARM_LIGHTMAP_ATLASES.directional).direction!);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
@@ -281,3 +306,7 @@ export function setLightmapST(mesh: AbstractMesh, st: ArrayLike<number>): void {
 export function lightmapAtlasOf(mesh: AbstractMesh): LightmapAtlas | null {
   return sources.get(mesh) ?? null;
 }
+
+// Babylon re-creates a material's plugins by class name when it clones the material (`Material._ParsePlugins`): a
+// reflection probe's material copy (`probeCopy`) clones it. The plugin keeps no state of its own (it reads per-mesh maps).
+RegisterClass("BABYLON.MycoLightmapPlugin", MycoLightmapPlugin);

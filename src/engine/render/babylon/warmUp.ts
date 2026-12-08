@@ -16,7 +16,14 @@
  * LOD changes, a mesh with levels is also drawn as a fade batch draws it (ADR 0542 §4), so a first transition doesn't
  * wait for that variant; a tier change that switches crossfade on warms everything again (`pipelineTierKey`). A
  * lightmapped renderer (ADR 0690 §7, `WarmMesh.lightmapped`) is drawn as a lightmapped batch draws it, with a placeholder
- * atlas.
+ * atlas at its atlas's scale (`WarmMesh.lightmapScale`).
+ *
+ * Two speeds, as Unreal's PSO precaching (ADR 0698 §4): a mesh is first drawn with the materials the scene draws it with
+ * (what a load waits for, `busy` and `units`; with a mesh with levels, its fade too, ADR 0700 §1), and queued again for its
+ * extra variants (blend, keyword, probe copies and their fades), which are drawn later in the background and which
+ * nothing waits for. A draw needing one of those before it's
+ * warm waits for its pipeline instead of stalling the frame (`asyncPipelines.ts` on WebGPU; on WebGL2 Babylon links
+ * programs with `KHR_parallel_shader_compile` and skips a mesh until its program has linked, ADR 0700 §2).
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -35,7 +42,8 @@ import type { WarmMiss } from "../../scene/warmRecording";
 import { nextBatchSize } from "../batchSize";
 import { Graphics } from "../Graphics";
 import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
-import { canLightmap, markLightmapSource, setLightmapST, WARM_LIGHTMAP_ATLASES } from "./lightmapPlugin";
+import { unmarked } from "./materialDirty";
+import { canLightmap, markLightmapSource, setLightmapST, warmLightmapAtlas } from "./lightmapPlugin";
 import { meshOf } from "./modelVertices";
 import type { MaterialInstancing } from "../../scene/material";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
@@ -50,11 +58,18 @@ const ASYNC_BATCH = 24;
 /** A first batch's size; later ones follow the time their effects took (`EFFECT_BUDGET_MS`). */
 const START_BATCH = 4;
 /**
+ * The most Babylon meshes a background batch takes (ADR 0698 §4), as Unreal's `r.ShaderPipelineCache.BackgroundBatchSize`
+ * and Unity's `ShaderVariantCollection.WarmUpProgressively(n)`: a few at a time, so gameplay keeps its frame rate.
+ */
+const BACKGROUND_BATCH = 4;
+/**
  * Milliseconds a batch may spend creating Babylon effects. Each new effect preprocesses Babylon's PBR
  * shader in JavaScript, about 10 ms in the pirates sample: 24 meshes at once made 220 ms frames. Batches
  * grow while their meshes share effects that already exist, and shrink when they don't.
  */
 const EFFECT_BUDGET_MS = 12;
+/** Meshes a batch takes behind a loading screen with async compiles, whatever their effects cost: nobody sees those frames (ADR 0698 §1). */
+const LOAD_BATCH = 256;
 /** Frames a batch waits for its materials (textures, shader imports) before it's given up. */
 const MAX_FRAMES = 240;
 /** Frames a warm mesh whose model is still loading is put back before it's dropped. */
@@ -89,7 +104,7 @@ export type WarmItem = WarmMesh | WarmCustom;
 const isCustom = (w: WarmItem): w is WarmCustom => typeof (w as WarmCustom).build === "function";
 
 /** What a warm item draws, so warming it again (another load, `rewarm`) is recognised: a custom item's key, a mesh's layout. */
-const warmKey = (w: WarmItem): string => (isCustom(w) ? w.key : `mesh|${w.mesh}|${w.material}|${w.materials?.join(",") ?? ""}|${w.castShadows}|${w.receiveShadows}|${w.lightmapped ?? ""}`);
+const warmKey = (w: WarmItem): string => (isCustom(w) ? w.key : `mesh|${w.mesh}|${w.material}|${w.materials?.join(",") ?? ""}|${w.castShadows}|${w.receiveShadows}|${w.lightmapped ?? ""}|${w.lightmapScale ?? ""}`);
 
 /**
  * What the warmer asks of the scene's material library (`BabylonMaterialLibrary`, ADR 0127), so warm
@@ -138,6 +153,13 @@ export interface WarmDeps {
   compiling?(): Promise<void>;
   /** Milliseconds spent creating effects so far (`effectClock`), to size the batches; without it batches keep their largest size. */
   effectMs?(): number;
+  /** Asynchronous pipeline compiles still running: a background batch waits until none is, as Unreal's background mode. */
+  pendingCompiles?(): number;
+  /**
+   * Whether the World waits for readiness behind its loading screen now (ADR 0616): batches are `LOAD_BATCH` then, and
+   * the background variants wait (ADR 0698 §4).
+   */
+  loading?(): boolean;
 }
 
 /** @internal What `effectClock` measures of `createEffect`. */
@@ -202,6 +224,8 @@ interface Batch {
   readyFrames: number;
   /** Queued items it took (its meshes and parts may be more): units of ADR 0616's shaders phase. */
   items: number;
+  /** Whether it draws the extra variants of items drawn before (ADR 0698 §4), which nothing waits for. */
+  background: boolean;
   /** `effectMs()` when the batch was built, and how many meshes it was meant to take. */
   effectStart: number;
   size: number;
@@ -210,6 +234,8 @@ interface Batch {
 /** @internal Queues meshes to warm and draws a batch of them each frame (ADR 0080). */
 export class PipelineWarmer {
   private queue: WarmItem[] = [];
+  /** Meshes drawn as the scene draws them, waiting to be drawn with their extra variants (ADR 0698 §4). */
+  private background: WarmMesh[] = [];
   private batch: Batch | null = null;
   private waiters: (() => void)[] = [];
   private readonly retries = new Map<WarmItem, number>();
@@ -232,9 +258,19 @@ export class PipelineWarmer {
     return this.deps.compiling ? ASYNC_BATCH : BATCH;
   }
 
-  /** Whether meshes are queued or being drawn. */
+  /** Whether batches are `LOAD_BATCH`: async compiles, behind a loading screen. */
+  private get loadBatches(): boolean {
+    return !!this.deps.compiling && !!this.deps.loading?.();
+  }
+
+  /** Whether meshes are queued or being drawn as the scene draws them (not their background variants, ADR 0698 §4). */
   get busy(): boolean {
-    return this.queue.length > 0 || this.batch !== null;
+    return this.queue.length > 0 || (this.batch !== null && !this.batch.background);
+  }
+
+  /** Whether meshes still wait to be drawn with their extra variants (ADR 0698 §4): the report keeps quiet meanwhile. */
+  get variantsPending(): boolean {
+    return this.background.length > 0 || (this.batch?.background ?? false);
   }
 
   /** Everything queued so far by key (`warmKey`), to warm again when the passes change (`rewarm`). */
@@ -287,8 +323,13 @@ export class PipelineWarmer {
 
   /** Before the frame graph runs: place this frame's batch in front of `camera`, its shadow casters onto `casters`. */
   beforeRender(camera: Camera | null, casters: AbstractMesh[]): void {
-    if (!this.batch && this.queue.length && camera) {
-      const b = this.build(camera);
+    // The background variants wait while a load or activation waits for readiness: it waits only for the rest, as
+    // Unreal's loading screens precache what's needed and leave the rest to gameplay (ADR 0698 §4).
+    // A few at a time, and only once the last ones' pipelines are made: the GPU process compiles them on its main thread,
+    // and the page's calls wait for it meanwhile (ADR 0698 §4).
+    const background = !this.queue.length && this.background.length > 0 && !this.deps.loading?.() && !(this.deps.pendingCompiles?.() ?? 0);
+    if (!this.batch && (this.queue.length || background) && camera) {
+      const b = this.build(camera, !this.queue.length);
       // Everything taken is still loading (put back): nothing to draw this frame.
       if (b.meshes.length || b.parts.length) this.batch = b;
     }
@@ -316,10 +357,11 @@ export class PipelineWarmer {
     b.frames++;
     if (!this.deps.materials.loading() && b.meshes.every((m) => m.isReady(true, m.hasInstances)) && b.parts.every((p) => p.ready())) b.readyFrames++;
     if (b.readyFrames < 2 && b.frames < MAX_FRAMES) return;
-    if (this.deps.effectMs) this.size = nextBatchSize(b.size, this.deps.effectMs() - b.effectStart, this.maxBatch, EFFECT_BUDGET_MS);
+    if (this.deps.effectMs && !this.loadBatches) this.size = nextBatchSize(b.size, this.deps.effectMs() - b.effectStart, this.maxBatch, EFFECT_BUDGET_MS);
     this.drop(b);
-    this.doneUnits += b.items;
     this.batch = null;
+    if (b.background) return;
+    this.doneUnits += b.items;
     if (!this.queue.length) this.drained();
   }
 
@@ -327,6 +369,7 @@ export class PipelineWarmer {
     if (this.batch) this.drop(this.batch);
     this.batch = null;
     this.queue = [];
+    this.background = [];
     this.doneUnits = this.queuedUnits;
     this.drained();
   }
@@ -367,8 +410,10 @@ export class PipelineWarmer {
     };
   }
 
-  private build(camera: Camera): Batch {
-    const b: Batch = { meshes: [], parts: [], clones: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, effectStart: this.deps.effectMs?.() ?? 0, size: this.size };
+  /** A batch from the queue, or (`background`) from the meshes waiting for their extra variants. */
+  private build(camera: Camera, background: boolean): Batch {
+    const b: Batch = { meshes: [], parts: [], clones: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, background, effectStart: this.deps.effectMs?.() ?? 0, size: background ? Math.min(this.size, BACKGROUND_BATCH) : this.loadBatches ? LOAD_BATCH : this.size };
+    const from: WarmItem[] = background ? this.background : this.queue;
     const forward = camera.getDirection(Vector3.Forward(this.deps.scene.useRightHandedSystem));
     const at = camera.globalPosition.add(forward.scale(Math.max(camera.minZ, 0.01) * 4));
     Matrix.ComposeToRef(new Vector3(WARM_SCALE, WARM_SCALE, WARM_SCALE), Quaternion.Identity(), at, this.matrix);
@@ -377,14 +422,14 @@ export class PipelineWarmer {
     // Each material's extra copies (`extrasOf`), shared by the batch's meshes: alone, and as a multi-material's part.
     const extras = new Map<BabylonMaterial, BabylonMaterial[]>();
     const multiExtras = new Map<BabylonMaterial, BabylonMaterial[]>();
-    while (this.queue.length && taken < b.size) {
-      const w = this.queue.shift()!;
+    while (from.length && taken < b.size) {
+      const w = from.shift()!;
       const retry = () => {
         // Something it needs is still loading: try again later, for a while.
         const n = (this.retries.get(w) ?? 0) + 1;
         this.retries.set(w, n);
         if (n < MAX_RETRIES) later.push(w);
-        else this.doneUnits++; // given up on: the variant report names it if it's drawn
+        else if (!background) this.doneUnits++; // given up on: the variant report names it if it's drawn
       };
       if (isCustom(w)) {
         const parts = w.build(this.matrix.clone(), at.clone(), camera);
@@ -406,6 +451,7 @@ export class PipelineWarmer {
       }
       this.retries.delete(w);
       b.items++;
+      if (!background) this.background.push(w); // its extra variants, later
       const mats = this.deps.materials;
       const base = w.material ? mats.material(w.material) : null;
       // What each model mesh draws with: its slots' materials (ADR 0089), one material or a multi-material.
@@ -424,7 +470,7 @@ export class PipelineWarmer {
         mesh.applyFog = !mats.fogless(fogOf);
         mesh.isPickable = false;
         // ADR 0690 §7: a lightmapped renderer draws the lightmapped variant (a placeholder atlas stands in for its own).
-        const lightmap = w.lightmapped && canLightmap(material) ? WARM_LIGHTMAP_ATLASES[w.lightmapped] : null;
+        const lightmap = w.lightmapped && canLightmap(material) ? warmLightmapAtlas(w.lightmapped, w.lightmapScale) : null;
         // Instances and thin instances draw through their source's `_draw` too.
         this.own(mesh, "_draw");
         b.meshes.push(mesh);
@@ -461,7 +507,7 @@ export class PipelineWarmer {
         const builtin = m instanceof PBRMaterial && !mats.isGraph(m);
         if (w.blended && m === base && builtin) {
           // What a renderer fading its colour draws (`applyBuiltinOverrides`: alpha below 1 blends).
-          const blend = m.clone(`${WARM_PREFIX}${m.name}:blend`);
+          const blend = unmarked(this.deps.scene, () => m.clone(`${WARM_PREFIX}${m.name}:blend`));
           blend.alpha = 0.5;
           blend.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
           b.clones.push(blend);
@@ -483,10 +529,16 @@ export class PipelineWarmer {
         place(plain, drawn, drawn);
         // A mesh with levels may crossfade (an `LODGroup` with `fade: "crossfade"` is what the editor adds to it,
         // ADR 0542 §2) while the tier allows it: its fade variants too, in every copy below (ADR 0542 §4).
+        // The fade of the material the scene draws it with is drawn with it, at the load's speed, as Unity warms
+        // `LOD_FADE_CROSSFADE` with the rest (ADR 0700 §1): a transition can come as soon as the camera moves. The extra
+        // copies' fades wait for the background batches (drawn again there: no compile).
         const fades = Graphics.tier.lodCrossfade && mode !== "off" && (src.lods?.levels.length ?? 1) > 1;
-        if (fades && canFade(drawn)) {
-          const faded = meshOf(this.deps.scene, `${WARM_PREFIX}${src.name}:fade`, src);
-          place(faded, drawnOf(src, faded), drawn, true);
+        if (!background) {
+          if (fades && canFade(drawn)) {
+            const faded = meshOf(this.deps.scene, `${WARM_PREFIX}${src.name}:fade`, src);
+            place(faded, drawnOf(src, faded), drawn, true);
+          }
+          continue;
         }
         // A multi-material's parts are varied on the whole mesh: a pipeline doesn't depend on which indices draw.
         const multi = drawn instanceof MultiMaterial;
@@ -499,7 +551,7 @@ export class PipelineWarmer {
         }
       }
     }
-    this.queue.push(...later);
+    from.push(...later);
     return b;
   }
 }
@@ -621,7 +673,7 @@ function variantWarning(what: string, material: string, change: string, prefab?:
   const name = material.replace(/^material:/, "");
   const asset = prefab ?? (/^(?:asset:)?([^#]+\.material\.json)/.exec(name)?.[1] ?? null);
   const fix = asset ? `Add ${normalizeAssetPath(asset)} to the scene's settings.preload list` : "Add its prefab to the scene's settings.preload list";
-  return `[myco] ${what} drew a shader variant that wasn't warmed up (${name}: ${change}), so its frame waited for the shader to compile. ${fix}, or SceneManager.preload it, or report the rule the warm-up is missing (ADR 0080).`;
+  return `[myco] ${what} drew a shader variant that wasn't warmed up (${name}: ${change}), so it drew late while its shader compiled (or its frame waited, in a browser without asynchronous shader compiles). ${fix}, or SceneManager.preload it, or report the rule the warm-up is missing (ADR 0080).`;
 }
 
 /**

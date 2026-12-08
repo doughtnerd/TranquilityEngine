@@ -52,6 +52,7 @@ import type { LightingContributions } from "../lighting";
 import { packSkyUniforms, SKY_QUALITY, type SkyFrame } from "./skyUniforms";
 import "../prefilterGuard";
 import { normalizeAssetPath } from "../../../scene/assetPath";
+import { EVERY_LAYER } from "../layerMasks";
 
 /** Samples per texel when prefiltering a bake: a sky is smooth, so far fewer than a photo's 4096. */
 const PREFILTER_QUALITY = 256;
@@ -88,6 +89,7 @@ class SkyDrawable {
   constructor(private readonly scene: Scene) {
     this.mesh = CreateBox("myco.sky", { size: 1 }, scene);
     this.mesh.isPickable = false;
+    this.mesh.layerMask = EVERY_LAYER; // ADR 0696: as in Unity, layers don't hide the sky
     // One box serves every camera (`fit` centres it on each); culling is skipped for the same reason.
     this.mesh.alwaysSelectAsActiveMesh = true;
     this.mesh.doNotSyncBoundingInfo = true;

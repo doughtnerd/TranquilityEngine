@@ -75,6 +75,12 @@ export interface CoreProjectSettings {
      * (`<scene>.warm.json`, ADR 0616 §3), which later loads warm. Optional in `project.json`: true.
      */
     recordWarmUp: boolean;
+    /**
+     * The project's layers (ADR 0696, Unity's Tags and Layers): index = layer number (0–30), entry 0 always "Default",
+     * "" an unnamed slot. Nodes have one (`GameObject.layer`); cameras and lights cull by a mask of them. Optional in
+     * `project.json`: `["Default"]`.
+     */
+    layers: string[];
   };
   /** Graphics quality tiers (ADR 0050). Omitted: Low, Medium, High and Ultra, defaulting to High. */
   graphics: GraphicsSettings;
@@ -151,6 +157,9 @@ export type ProjectSettingsInput = {
 
 // --- Runtime sections (ADR 0272) ------------------------------------------------------------------
 
+/** Layers (ADR 0696): bits 0–30 of a culling mask; bit 31 is the editor's. */
+export const MAX_LAYERS = 31;
+
 /** Physics layers are bits in a 16-bit collision mask. */
 export const MAX_PHYSICS_LAYERS = 16;
 
@@ -226,7 +235,7 @@ const nameListValue = (list: unknown, fallback: string[]): string[] => (isString
 const DEFAULT_DISPLAY: ProjectSettings["display"] = { width: 1280, height: 720, backgroundColor: "#000000", scaleMode: "fit" };
 const DEFAULT_TIME: ProjectSettings["time"] = { fixedDeltaTime: 1 / 60, maxSubSteps: 5, maxFrameTime: 0.25 };
 const DEFAULT_PHYSICS: ProjectSettings["physics"] = { gravity: [0, -9.81], layers: ["Default"] };
-const DEFAULT_RENDER: ProjectSettings["render"] = { sortingLayers: ["Default"], ySortedLayers: [], pixelsPerUnit: 100, maxDecals: 1000, recordWarmUp: true };
+const DEFAULT_RENDER: ProjectSettings["render"] = { sortingLayers: ["Default"], ySortedLayers: [], pixelsPerUnit: 100, maxDecals: 1000, recordWarmUp: true, layers: ["Default"] };
 const DEFAULT_INPUT: ProjectSettings["input"] = { join: "single", maxPlayers: 4, actionSets: [] };
 
 function parseName(written: unknown): Parsed<"name"> {
@@ -314,8 +323,37 @@ function parseRender(written: unknown): Parsed<"render"> {
         else value.ySortedLayers.push(name);
       });
   }
+  value.layers = parseLayers(isRecord(written) ? written.layers : undefined, problems);
   const warnings: SettingsIssue[] = value.sortingLayers.includes("Default") ? [] : [{ field: "render.sortingLayers", message: 'There\'s no "Default" sorting layer, which sprites use unless they name another.' }];
   return { value, problems, warnings };
+}
+
+/**
+ * The layer table (ADR 0696): at most `MAX_LAYERS` slots, entry 0 "Default", "" unnamed. A slot that isn't a string
+ * reads as unnamed, a repeated name is reported (the first one wins), and a list past the limit is cut.
+ */
+function parseLayers(written: unknown, problems: SettingsIssue[]): string[] {
+  if (written === undefined) return [...DEFAULT_RENDER.layers];
+  if (!Array.isArray(written)) {
+    problems.push({ field: "render.layers", message: "Layers must be a list of names (\"\" for an unnamed slot)." });
+    return [...DEFAULT_RENDER.layers];
+  }
+  if (written.length > MAX_LAYERS) problems.push({ field: "render.layers", message: `There can be at most ${MAX_LAYERS} layers (0 to ${MAX_LAYERS - 1}).` });
+  const out: string[] = [];
+  const seen = new Set<string>();
+  written.slice(0, MAX_LAYERS).forEach((name: unknown, i) => {
+    if (typeof name !== "string") {
+      problems.push({ field: `render.layers.${i}`, message: `Layer ${i}: ${describe(name)} isn't a name.` });
+      out.push("");
+      return;
+    }
+    if (i === 0 && name !== "Default") problems.push({ field: "render.layers.0", message: 'Layer 0 is always "Default".' });
+    else if (name !== "" && seen.has(name)) problems.push({ field: `render.layers.${i}`, message: `Layers: "${name}" is listed twice.` });
+    seen.add(name);
+    out.push(i === 0 ? "Default" : name);
+  });
+  if (out.length === 0) out.push("Default");
+  return out;
 }
 
 function parseInput(written: unknown): Parsed<"input"> {

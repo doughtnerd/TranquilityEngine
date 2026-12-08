@@ -209,6 +209,7 @@ export class BabylonSprites implements BabylonFeature {
       entry.order = batch.place;
       batch.setMaterial(s.material); // asked again each sync: a material or graph edited since takes effect
       batch.setTint(c, c.a); // its own material takes the tint in place
+      batch.setLayer(s.node.layer); // ADR 0696
       this.setSpriteGeometry(entry, batch, image, frame ?? WHOLE_FRAME, texSize?.width ?? 1, texSize?.height ?? 1);
       batch.setVisible(true);
     } else {
@@ -224,10 +225,11 @@ export class BabylonSprites implements BabylonFeature {
         entry.matrix = null;
         this.spritesDirty = true;
       }
-      const item = (entry.item ??= { material, order, ySorted, matrix: new Float32Array(16), color: [1, 1, 1, 1], uvRect: [0, 0, 1, 1] });
+      const layer = s.node.layer; // ADR 0696: the batcher splits runs by layer
+      const item = (entry.item ??= { material, order, ySorted, layer, matrix: new Float32Array(16), color: [1, 1, 1, 1], uvRect: [0, 0, 1, 1] });
       // The batch's instance colour multiplies the (white) albedo: linear, like the albedo colour.
       tmpColor.set(c.r, c.g, c.b).toLinearSpaceToRef(tmpColor);
-      if (item.color[0] !== tmpColor.r || item.color[1] !== tmpColor.g || item.color[2] !== tmpColor.b || item.color[3] !== c.a || item.order !== order || item.ySorted !== ySorted || item.material !== material) {
+      if (item.color[0] !== tmpColor.r || item.color[1] !== tmpColor.g || item.color[2] !== tmpColor.b || item.color[3] !== c.a || item.order !== order || item.ySorted !== ySorted || item.material !== material || item.layer !== layer) {
         item.color[0] = tmpColor.r;
         item.color[1] = tmpColor.g;
         item.color[2] = tmpColor.b;
@@ -235,6 +237,7 @@ export class BabylonSprites implements BabylonFeature {
         item.order = order;
         item.ySorted = ySorted;
         item.material = material;
+        item.layer = layer;
         this.spritesDirty = true;
       }
       const [u0, v0, u1, v1] = frame?.uv ?? [0, 0, 1, 1];

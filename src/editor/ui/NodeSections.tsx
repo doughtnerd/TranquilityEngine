@@ -5,7 +5,9 @@ import { useState } from "preact/hooks";
 import type { NodePath } from "../document";
 import { disabledPluginOf, missingBadge, removeMissingComponent, whyNotRemovableMissing } from "../componentEdits";
 import { componentShortName } from "../componentNames";
-import { cleanTag, setNodeTags, TAGS } from "../inspectorEdits";
+import { cleanTag, LAYER, setNodeLayer, setNodeTags, TAGS } from "../inspectorEdits";
+import { resolveSettings } from "../../engine/core/settings";
+import { layerChoices } from "../layerChoices";
 import { applyPrefabOverrides, createPrefabFrom, openPrefabOf, prefabActions, renameNodeId, revertAllOverrides } from "../nodeEdits";
 import { isOverridden } from "../overrideWriter";
 import { currentProject, docVersion, type OpenScene } from "../state";
@@ -77,6 +79,56 @@ export function NodeTags(props: { scene: OpenScene; paths: NodePath[] }) {
       />
       {overridden && (
         <button class="revert" aria-label="Revert tags" title="Tags overridden in this scene. Revert to the prefab's tags" onClick={() => setNodeTags(scene, paths.filter((p) => isOverridden(scene.doc, p, TAGS)), () => undefined, "Revert tags")}>
+          ↺
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A node's layer (ADR 0696, Unity's Layer dropdown): the project's named layers, and the node's own if it's on an
+ * unnamed one. With several nodes on different layers it shows a dash until one is picked. On a prefab instance (or a
+ * node inside one) the layer is an override, which ↺ reverts.
+ */
+export function NodeLayer(props: { scene: OpenScene; paths: NodePath[] }) {
+  const { scene, paths } = props;
+  docVersion.value;
+  const layers = resolveSettings(currentProject.value?.settings ?? {}).render.layers;
+  const values = paths.map((p) => scene.sync.nodeFor(p)?.layer ?? 0);
+  const mixed = values.some((v) => v !== values[0]);
+  const choices = layerChoices(layers, mixed ? [] : [values[0]]);
+  const overridden = paths.some((p) => isOverridden(scene.doc, p, LAYER));
+  const MIXED_VALUE = "mixed";
+  return (
+    <div class={`node-layer${overridden ? " overridden" : ""}`}>
+      <label class="node-layer-label" for="node-layer-select">
+        Layer
+      </label>
+      <select
+        id="node-layer-select"
+        class="choice-input"
+        aria-label="Layer"
+        title="The node's layer: cameras and lights include or leave it out by their culling mask"
+        value={mixed ? MIXED_VALUE : String(values[0])}
+        onChange={(e) => {
+          const picked = (e.currentTarget as HTMLSelectElement).value;
+          if (picked !== MIXED_VALUE) setNodeLayer(scene, paths, Number(picked));
+        }}
+      >
+        {mixed && (
+          <option value={MIXED_VALUE} disabled>
+            —
+          </option>
+        )}
+        {choices.map((c) => (
+          <option key={c.layer} value={String(c.layer)}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+      {overridden && (
+        <button class="revert" aria-label="Revert layer" title="Layer overridden in this scene. Revert to the prefab's layer" onClick={() => setNodeLayer(scene, paths.filter((p) => isOverridden(scene.doc, p, LAYER)), undefined, "Revert layer")}>
           ↺
         </button>
       )}

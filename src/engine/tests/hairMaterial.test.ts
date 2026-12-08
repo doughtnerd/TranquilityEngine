@@ -1,14 +1,17 @@
 // ADR 0691 §3: the hair shader on Babylon's PBR material. Reads the shader text Babylon compiles for a hair material
 // (ADR 0225), in both languages: the lobes in every light of both loops, the environment's two highlights, the hashed
 // alpha test, and the defines that select them; and the material settings and copies that carry it.
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { Color } from "../core/math";
 import { Graphics } from "../render/Graphics";
 import { applyBuiltinSettings } from "../render/babylon/builtinMaterials";
-import { hairPlugin, setHair, setHairFlowMap, type HairParams } from "../render/babylon/hairMaterial";
+import { hairPlugin, hairPrepassFrame, setHair, setHairFlowMap, type HairParams } from "../render/babylon/hairMaterial";
 import { applyBuiltinOverrides } from "../render/babylon/materialOverrides";
 import { cloneMaterial } from "../render/babylon/materialClone";
 import { defaultMaterialSettings } from "../scene/material";
@@ -110,6 +113,27 @@ for (const language of ["wgsl", "glsl"] as const) {
       expect(defined(off.defines, "ANISOTROPIC")).toBe(false);
       expect(off.fragment).toContain("mycoHairCut = ALPHATESTVALUE;");
     });
+
+    it("draws the depth prepass as Babylon's depth-only variant: the same hashed alpha test, then nothing lit", async () => {
+      Graphics._apply("High");
+      const depth = await hairText((m, scene) => {
+        setHair(m, PARAMS);
+        scene.getEngine().setColorWrite(false); // as the prepass draws
+      });
+      const lit = await hairText();
+      expect(defined(depth.defines, "DEPTHPREPASS")).toBe(true);
+      expect(defined(lit.defines, "DEPTHPREPASS")).toBe(false);
+      // Otherwise the same defines: the same hash, salted the same way, and the same cutoff.
+      const others = (t: { defines: string }) => t.defines.split("\n").filter((d) => !/\bDEPTHPREPASS\b/.test(d));
+      expect(others(depth)).toEqual(others(lit));
+      const f = depth.fragment;
+      const threshold = f.search(/mycoHairCut = mycoHairHashedThreshold\(/);
+      const stop = f.search(/#ifdef DEPTHPREPASS\b/);
+      expect(threshold).toBeGreaterThan(0);
+      expect(stop).toBeGreaterThan(threshold); // the threshold is set before Babylon's depth-only stop…
+      expect(f.slice(threshold, stop)).toMatch(/alpha\s*<\s*\(mycoHairCut\)|albedoOpacityBlock\(/); // …and alpha tested against it there
+      expect(f.slice(stop).search(/mycoHairSpecular\(/)).toBeGreaterThan(0); // the lights come after the stop
+    });
   });
 }
 
@@ -156,6 +180,49 @@ describe("hair material settings on Babylon (ADR 0691 §3)", () => {
       applyBuiltinOverrides(copy.material, base, {});
       expect(p.values).toEqual(hairPlugin(base)!.values);
       copy.dispose();
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
+describe("when hair's depth prepass runs (ADR 0691 §3)", () => {
+  it("is built while the scene has hair above the low shader level, and runs while hair drew in the last rendered frame", async () => {
+    const engine = nullEngine("glsl");
+    const scene = new Scene(engine);
+    const camera = new FreeCamera("view", new Vector3(0, 0, -5), scene);
+    camera.setTarget(Vector3.Zero());
+    try {
+      expect(hairPrepassFrame(scene, "high")).toBe("none"); // no hair ever
+      const card = CreatePlane("hair", { size: 1 }, scene);
+      const m = new PBRMaterial("hair", scene);
+      card.material = m;
+      expect(hairPrepassFrame(scene, "high")).toBe("none"); // not a hair material
+      setHair(m, PARAMS);
+      for (let tries = 0; !m.isReadyForSubMesh(card, card.subMeshes[0]); tries++) {
+        if (tries > 200) throw new Error("never ready");
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      expect(hairPrepassFrame(scene, "high")).toBe("idle"); // built, but nothing drew yet
+      expect(hairPrepassFrame(scene, "high", true)).toBe("run"); // the warm-up draws a scene with hair through it
+      scene.render();
+      expect(hairPrepassFrame(scene, "high")).toBe("run");
+      expect(hairPrepassFrame(scene, "low")).toBe("none"); // low hair quality has no prepass
+      // Out of view: the next rendered frame draws no hair.
+      card.position.z = -100;
+      scene.render();
+      expect(hairPrepassFrame(scene, "high")).toBe("idle");
+      card.position.z = 0;
+      scene.render();
+      expect(hairPrepassFrame(scene, "high")).toBe("run");
+      // No longer hair, or gone: no prepass.
+      setHair(m, null);
+      expect(hairPrepassFrame(scene, "high")).toBe("none");
+      setHair(m, PARAMS);
+      expect(hairPrepassFrame(scene, "high")).not.toBe("none");
+      m.dispose();
+      expect(hairPrepassFrame(scene, "high")).toBe("none");
     } finally {
       scene.dispose();
       engine.dispose();

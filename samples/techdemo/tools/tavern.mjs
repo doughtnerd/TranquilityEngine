@@ -93,14 +93,14 @@ add("tavern", "The Anchor Tavern", null, [
 ]);
 
 // Light probes and reflections, both captured when the scene loads (refresh onLoad); the probe grid at 1 m.
-add("probes", "Light Probes", "tavern", [T([0, H / 2, 0]), C("engine.LightProbeVolume", { size: [2 * IN_X, H, 2 * IN_Z], spacing: 1, bounces: 2, refresh: "onLoad", normalBias: 0.3, blendDistance: 0.5 })]);
-add("reflections", "Reflection Probe", "tavern", [T([0, 1.4, 0]), C("engine.ReflectionProbe", { size: [2 * IN_X, H, 2 * IN_Z], intensity: 1, refresh: "onLoad", boxProjection: true, blendDistance: 0.4 })]);
+add("probes", "Light Probes", "tavern", [T([0, H / 2, 0]), C("engine.LightProbeVolume", { size: [2 * IN_X, H, 2 * IN_Z], spacing: 1, bounces: 2, refresh: "baked", bakedData: "asset:scenes/main.probes/probes.lpv", normalBias: 0.3, blendDistance: 0.5 })]);
+add("reflections", "Reflection Probe", "tavern", [T([0, 1.4, 0]), C("engine.ReflectionProbe", { size: [2 * IN_X, H, 2 * IN_Z], intensity: 1, refresh: "baked", bakedMap: "asset:scenes/main.probes/tavern.env", boxProjection: true, blendDistance: 0.4 })]);
 
 // Shell.
 add("shell", "Shell", "tavern", [T()]);
 part("plinth", "Stone Plinth", "shell", [0, -1.55, 0], [2 * OUT_X + 0.2, 3, 2 * OUT_Z + 0.2], [box(M.stone, 0.5)]);
-part("floor", "Polished Floor", "shell", [0, -0.05, 0], [2 * IN_X, 0.1, 2 * IN_Z], [box(M.floor, 2)]);
-part("ceiling", "Ceiling", "shell", [0, H + 0.125, 0], [2 * IN_X, 0.25, 2 * IN_Z], [box(M.plaster)]);
+part("floor", "Polished Floor", "shell", [0, -0.05, 0], [2 * IN_X, 0.1, 2 * IN_Z], [box(M.floor, 1.5)]);
+part("ceiling", "Ceiling", "shell", [0, H + 0.125, 0], [2 * IN_X, 0.25, 2 * IN_Z], [box(M.plaster, 0.6)]);
 for (let i = 0; i < 5; i++) part(`beam-${i}`, `Beam ${i + 1}`, "shell", [-5 + 2.5 * i, H - 0.15, 0], [0.26, 0.3, 2 * IN_Z], [box(M.beam)]);
 part("wall-east", "East Wall", "shell", [IN_X + WT / 2, TOP / 2, 0], [WT, TOP, 2 * OUT_Z], [box(M.plaster), ...wall("concrete")]);
 part("wall-south", "South Wall", "shell", [0, TOP / 2, -(IN_Z + WT / 2)], [2 * IN_X, TOP, WT], [box(M.plaster), ...wall("concrete")]);

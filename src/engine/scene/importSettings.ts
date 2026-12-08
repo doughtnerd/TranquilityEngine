@@ -328,6 +328,18 @@ export const isSidecarPath = (path: string): boolean => path.toLowerCase().endsW
 /** The asset a sidecar belongs to: `images/a.png.meta.json` → `images/a.png`. */
 export const sidecarAsset = (path: string): string => path.slice(0, -SIDECAR_SUFFIX.length);
 
+/** The suffix of a model's stored lightmap UVs (ADR 0695, `models/lightmapUv/stored.ts`): `models/a.glb.lightmapuv`. */
+export const LIGHTMAP_UV_SUFFIX = ".lightmapuv";
+/**
+ * Files the import keeps beside an asset, which follow it (moved, copied and deleted with it) and aren't listed as
+ * assets: its import settings sidecar (ADR 0040) and a model's stored lightmap UVs (ADR 0695).
+ */
+export const importCompanionPaths = (assetPath: string): readonly string[] => [sidecarPath(assetPath), `${assetPath}${LIGHTMAP_UV_SUFFIX}`];
+/** True for a file {@link importCompanionPaths} names: a sidecar or stored lightmap UVs. */
+export const isImportCompanionPath = (path: string): boolean => isSidecarPath(path) || path.toLowerCase().endsWith(LIGHTMAP_UV_SUFFIX);
+/** The asset a companion file belongs to: `models/a.glb.lightmapuv` → `models/a.glb`. */
+export const importCompanionAsset = (path: string): string => (isSidecarPath(path) ? sidecarAsset(path) : path.slice(0, -LIGHTMAP_UV_SUFFIX.length));
+
 /** `splitSpriteRef`'s answers by reference: renderers resolve the same few references every frame. */
 const splitRefs = new Map<string, { readonly path: string; readonly slice: string | null }>();
 

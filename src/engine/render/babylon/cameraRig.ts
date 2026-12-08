@@ -19,6 +19,7 @@ import type { PixelGrid } from "../RenderSurface";
 import { viewportRect } from "../viewportRect";
 import type { CameraView } from "./cameraView";
 import type { BabylonRenderTextures } from "./renderTextures";
+import { cameraLayerMask } from "./layerMasks";
 
 interface CameraEntry {
   camera: TargetCamera;
@@ -92,6 +93,8 @@ export interface CameraRigDeps {
   readonly renderTextures: BabylonRenderTextures;
   /** The view's device-pixel grid, as the camera's maths reads it (ADR 0154). */
   pixelGrid(): PixelGrid;
+  /** The layers the scene view shows (ADR 0696, its Layers menu; the render policy's `sceneLayers`). */
+  sceneLayers(): number;
 }
 
 /** @internal The World's cameras as Babylon cameras (ADR 0533). */
@@ -155,7 +158,9 @@ export class BabylonCameras {
     const entry = this.cameras.get(v.camera);
     if (!entry) return null;
     const camera = entry.camera;
-    camera.layerMask = v.editorContent ? 0xffffffff : 0x0fffffff; // editor-only meshes (the grid) carry EDITOR_LAYER_MASK
+    // ADR 0696: the camera's culling mask; the scene view adds the editor-only meshes' bit (the grid) and hides the
+    // layers its Layers menu hides.
+    camera.layerMask = cameraLayerMask(v.camera.cullingMask, v.editorContent, this.deps.sceneLayers());
     const out = v.output;
     let viewport = FULL_VIEW;
     let target: CameraView["target"];

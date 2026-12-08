@@ -1,6 +1,6 @@
 # 0432. The UI closes its remaining CSS, text, scrolling and tooling gaps
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0700 (a blurred backdrop is drawn shrunk)
 - **Date:** 2026-11-26
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

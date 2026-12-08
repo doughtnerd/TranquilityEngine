@@ -167,6 +167,11 @@ export interface FieldOptions {
    * isn't rounded: what reads the field rounds it where that matters.
    */
   integer?: boolean;
+  /**
+   * For a `Number` field: it holds a layer mask (ADR 0696), bit `n` for layer `n`, -1 for Everything, as
+   * `Camera.cullingMask` does. The Inspector shows a dropdown of the project's layers with a checkbox each. Editor-only.
+   */
+  layerMask?: boolean;
 }
 
 /**

@@ -250,6 +250,7 @@ export class TilemapRenderer implements BabylonFeature {
         ce.batches.forEach((be, j) => {
           const b = be.batch;
           b.setVisible(visible);
+          b.setLayer(map.node.layer); // ADR 0696
           if (be.sortPoint) b.setOrder(sortingLayer, orderInLayer, { y: worldY(le.matrix!, be.sortPoint) });
           else if (place === undefined) b.setOrder(sortingLayer, orderInLayer);
           else b.setOrder(sortingLayer, orderInLayer, { within: place.start + (place.step * j) / ce.batches.length });

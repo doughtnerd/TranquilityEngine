@@ -2,7 +2,7 @@
 // functions, and writing the draft back into the file's text one top-level key at a time so the rest keeps its layout.
 // Which keys those are, and what's wrong with a draft, are the engine's settings module's (`projectSettingsKeys`,
 // `projectSettingsIssues`); the functions here only bind them to the registered settings sections.
-import { defaultSettings, projectSettingsIssues, projectSettingsKeys, sectionKeyConflict, type ProjectSettingsDraft, type ProjectSettingsInput, type SettingsIssue } from "../engine/core/settings";
+import { defaultSettings, MAX_LAYERS, projectSettingsIssues, projectSettingsKeys, sectionKeyConflict, type ProjectSettingsDraft, type ProjectSettingsInput, type SettingsIssue } from "../engine/core/settings";
 import { defaultTier, parseGraphics, PLATFORMS, type GraphicsSettings, type Platform, type PlatformDefaults, type QualityTier } from "../engine/core/graphics";
 import { projectSettingsSections } from "./contributions";
 import { withMember } from "./jsonMember";
@@ -122,6 +122,35 @@ export const setYSortedLayer = (d: SettingsDraft, index: number, on: boolean): S
 /** Move a sorting layer towards the back (-1) or front (+1). */
 export const moveSortingLayer = (d: SettingsDraft, index: number, by: number) => setValue(d, "render", "sortingLayers", moved(sortingLayersOf(d), index, by));
 
+// --- layers (ADR 0696): slots by number, never reordered ---------------------------------------------
+
+/** The layer table as written (index = layer number, "" an unnamed slot); the default when there's none. */
+export const layersOf = (d: SettingsDraft): string[] => {
+  const list: unknown = sectionOf(d, "render")?.layers;
+  return Array.isArray(list) ? (list as string[]) : [...defaultSettings.render.layers];
+};
+/** Write the layer table; the default (Default alone) removes the key. */
+const withLayers = (d: SettingsDraft, layers: string[]) => setValue(d, "render", "layers", layers.length === 1 && layers[0] === "Default" ? undefined : layers);
+/** Whether another layer can be named: a slot is free or the table is short of `MAX_LAYERS`. */
+export const canAddLayer = (d: SettingsDraft): boolean => layersOf(d).length < MAX_LAYERS || layersOf(d).some((n, i) => i > 0 && !n);
+/** Name the first unnamed slot (after Default), or add one at the end. */
+export const addLayer = (d: SettingsDraft): SettingsDraft => {
+  const layers = layersOf(d);
+  const name = uniqueName("Layer", layers.filter(Boolean));
+  const free = layers.findIndex((n, i) => i > 0 && !n);
+  if (free >= 0) return withLayers(d, layers.map((n, i) => (i === free ? name : n)));
+  return layers.length < MAX_LAYERS ? withLayers(d, [...layers, name]) : d;
+};
+/** Rename a layer (its objects keep their number, so they stay on it); Default can't be renamed. */
+export const renameLayer = (d: SettingsDraft, index: number, name: string): SettingsDraft => (index === 0 ? d : withLayers(d, layersOf(d).map((n, i) => (i === index ? name : n))));
+/** Clear a layer's slot (later layers keep their numbers); the last slots, once unnamed, are dropped. Default stays. */
+export const removeLayer = (d: SettingsDraft, index: number): SettingsDraft => {
+  if (index === 0) return d;
+  const layers = layersOf(d).map((n, i) => (i === index ? "" : n));
+  while (layers.length > 1 && !layers[layers.length - 1]) layers.pop();
+  return withLayers(d, layers);
+};
+
 export const addAutoload = (d: SettingsDraft, path: string): SettingsDraft => ({ ...d, autoload: [...autoloadsOf(d), path] });
 export const removeAutoload = (d: SettingsDraft, index: number): SettingsDraft => ({ ...d, autoload: autoloadsOf(d).filter((_, i) => i !== index) });
 export const moveAutoload = (d: SettingsDraft, index: number, by: number): SettingsDraft => ({ ...d, autoload: moved(autoloadsOf(d), index, by) });
@@ -194,7 +223,7 @@ export function moveTier(draft: SettingsDraft, index: number, by: number): Setti
   return withGraphics(draft, moved(g.tiers, index, by), g.defaultTier);
 }
 
-export type TierValueKey = "renderScale" | "antialias" | "shadows" | "shadowCascades" | "cascadedLights" | "shadowDistance" | "anisotropy" | "shaderLevel" | "postProcessing" | "bloom" | "ambientOcclusion" | "depthOfField" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "lodBias" | "lodFirstLevel" | "lodCrossfade" | "occlusionBuffer" | "occluderBudget" | "occlusionViews" | "halfResParticles" | "motionBlur" | "ssr" | "ssgi" | "softShadows" | "contactShadows" | "areaLights" | "volumetricClouds" | "terrainDetail" | "subsurface" | "parallaxSteps";
+export type TierValueKey = "renderScale" | "antialias" | "shadows" | "shadowCascades" | "cascadedLights" | "shadowDistance" | "anisotropy" | "shaderLevel" | "postProcessing" | "bloom" | "ambientOcclusion" | "depthOfField" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "lodBias" | "lodFirstLevel" | "lodCrossfade" | "occlusionBuffer" | "occluderBudget" | "occlusionViews" | "halfResParticles" | "motionBlur" | "ssr" | "ssgi" | "softShadows" | "contactShadows" | "areaLights" | "volumetricClouds" | "terrainDetail" | "subsurface" | "parallaxSteps" | "hairQuality";
 
 /** Set one value of a tier (as given: a bad one is reported by `settingsProblems`). */
 export function setTierValue(draft: SettingsDraft, index: number, key: TierValueKey, value: unknown): SettingsDraft {

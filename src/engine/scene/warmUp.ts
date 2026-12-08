@@ -38,6 +38,11 @@ export interface WarmMesh {
    * without). Absent: not lightmapped.
    */
   lightmapped?: "flat" | "directional";
+  /**
+   * With `lightmapped`: the RGBD scale of the atlas it samples (`MYCO_LIGHTMAP_SCALE`, part of the shader variant).
+   * Absent: 1.
+   */
+  lightmapScale?: number;
 }
 
 /**
@@ -89,14 +94,20 @@ export function _setScriptAssetRefs(paths: readonly string[]): void {
 const has = (p: string) => Assets.has(p) || Assets.has(`asset:${p}`);
 
 /**
- * The lightmapped variant renderers of the scene at `scene` draw (ADR 0690 §7): from its bake's `lightmaps.json`
- * settings, directional unless they say otherwise; undefined when the scene has no bake.
+ * The lightmapped variants renderers of the scene at `scene` draw (ADR 0690 §7), from its bake's `lightmaps.json`:
+ * directional unless its settings say otherwise, at each of its atlases' scales (each scale is a shader variant);
+ * undefined when the scene has no bake.
  */
-function lightmapVariant(scene: string): "flat" | "directional" | undefined {
+function lightmapVariant(scene: string): { variant: "flat" | "directional"; scales: number[] } | undefined {
   const file = `${lightmapsFolderOf(scene)}/lightmaps.json`;
   if (!has(file)) return undefined;
-  const raw = read(file) as { settings?: { directional?: unknown } } | null;
-  return raw?.settings?.directional === false ? "flat" : "directional";
+  const raw = read(file) as { settings?: { directional?: unknown }; atlases?: unknown } | null;
+  const scales = new Set<number>();
+  for (const a of Array.isArray(raw?.atlases) ? raw.atlases : []) {
+    const scale = (a as { scale?: unknown } | null)?.scale;
+    scales.add(typeof scale === "number" && Number.isFinite(scale) && scale > 0 ? scale : 1);
+  }
+  return { variant: raw?.settings?.directional === false ? "flat" : "directional", scales: scales.size ? [...scales] : [1] };
 }
 
 /** A project file's value, or undefined when it's missing or can't be read. */
@@ -162,16 +173,18 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
         const data = (c.data ?? {}) as Record<string, unknown>;
         if (c.type === "engine.MeshRenderer") {
           const slots = Array.isArray(data.materials) ? data.materials.map((x) => (typeof x === "string" ? x : "")) : [];
-          addMesh({
+          const renderer: WarmMesh = {
             mesh: typeof data.mesh === "string" ? data.mesh : "builtin:cube",
             material: typeof data.material === "string" ? data.material : "",
             ...(slots.some(Boolean) ? { materials: slots } : {}),
             castShadows: data.castShadows !== false,
             receiveShadows: data.receiveShadows !== false,
             blended: scripted,
-            // ADR 0690 §7: a renderer the scene's bake can have lightmapped draws the lightmapped variant.
-            ...(lightmapped && data.contributeGI === true ? { lightmapped } : {}),
-          });
+          };
+          // ADR 0690 §7: a renderer the scene's bake can have lightmapped draws the lightmapped variant, at its atlas's scale.
+          if (lightmapped && data.contributeGI === true) {
+            for (const scale of lightmapped.scales) addMesh({ ...renderer, lightmapped: lightmapped.variant, ...(scale !== 1 ? { lightmapScale: scale } : {}) });
+          } else addMesh(renderer);
         }
         else if (c.type === "engine.ParticleSystem") {
           if (typeof data.effect === "string" && data.effect) {

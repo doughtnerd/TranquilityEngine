@@ -159,7 +159,7 @@
     <!-- A row per captain, best first: this captain's row (.mine), sunk ships (.sunk) and the flag's holder (.holder). -->
     <div id="leaderboard">
       <span id="board-title">Captains</span>
-      {#each board as row (row.team)}
+      {#each board as row (row.entity)}
         <div class="board-row" class:mine={row.mine} class:sunk={row.sunk} class:holder={row.holder}>
           <span class="rank" text={row.rank}></span>
           <div class="swatch" style:background-color={row.swatch}></div>

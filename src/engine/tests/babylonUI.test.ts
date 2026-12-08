@@ -1541,7 +1541,7 @@ describe("ADR 0432 on Babylon GUI: backdrop-filter, part pseudo-elements, ::plac
     return { made, restore: () => ((babylon as unknown as { createCanvas: unknown }).createCanvas = create) };
   }
 
-  it("draws what's behind a backdrop element filtered, under it, clipped to its box, in texture pixels", async () => {
+  it("draws what's behind a backdrop element filtered, under it, clipped to its box, in texture pixels, a blur shrunk (ADR 0700 §3)", async () => {
     ui.screen.scaleTo(1280, 720);
     const doc = buildUI(`<Canvas><div id="under" position="absolute" left="0" top="0" width="200" height="200" background-color="#f00"/>
         <div id="glass" position="absolute" left="20" top="30" width="100" height="50" border-radius="8" backdrop-filter="blur(2px) grayscale(1)"/></Canvas>`);
@@ -1556,13 +1556,14 @@ describe("ADR 0432 on Babylon GUI: backdrop-filter, part pseudo-elements, ::plac
       ui.sync(World.require(), pointer.core, {}, 1280, 720, 2); // two texture pixels per UI pixel
       ui.screen._checkUpdate(null);
       const glass = controlOf(byId(doc, "glass", UIPanel)) as unknown as { backdrop: { text: string; reach: number; radii: number[] } };
-      expect(glass.backdrop).toMatchObject({ text: "blur(4px) grayscale(1)", reach: 12, radii: [8, 8, 8, 8] });
+      // A 4-pixel blur in texture pixels: copied at half size, blurred by 2 there.
+      expect(glass.backdrop).toMatchObject({ text: "blur(2px) grayscale(1)", shrink: 2, reach: 12, radii: [8, 8, 8, 8] });
       const [copy, filtered] = watch.made;
-      // The texture's canvas under the box, grown by the blur's reach: (40, 60) to (240, 160) in texture pixels.
-      expect(copy.drawn[0].slice(0, 9)).toEqual([ctx.canvas, 28, 48, 224, 124, 0, 0, 224, 124]);
-      expect(filtered.filters).toEqual(["blur(4px) grayscale(1)", "none"]);
-      // Drawn back where it came from, onto the texture.
-      expect(drawn.some((a) => a[0] !== ctx.canvas && a[5] === 28 && a[6] === 48 && a[7] === 224 && a[8] === 124)).toBe(true);
+      // The texture's canvas under the box, grown by the blur's reach: (40, 60) to (240, 160) in texture pixels, halved.
+      expect(copy.drawn[0].slice(0, 9)).toEqual([ctx.canvas, 28, 48, 224, 124, 0, 0, 112, 62]);
+      expect(filtered.filters).toEqual(["blur(2px) grayscale(1)", "none"]);
+      // Drawn back where it came from, onto the texture, at full size.
+      expect(drawn.some((a) => a[0] !== ctx.canvas && a[3] === 112 && a[4] === 62 && a[5] === 28 && a[6] === 48 && a[7] === 224 && a[8] === 124)).toBe(true);
     } finally {
       ctx.drawImage = draw;
       watch.restore();

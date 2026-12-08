@@ -41,6 +41,8 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `materials/gallery_glass.material.json` | `tools/village.mjs` | material |
 | `materials/gallery_gold.material.json` | `tools/village.mjs` | material |
 | `materials/gallery_iridescent.material.json` | `tools/village.mjs` | material |
+| `materials/gallery_pom.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/gallery_pom_flat.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/gallery_velvet.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/gate_planks.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/gull_body.material.json` | `tools/village.mjs` | material |
@@ -281,6 +283,7 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 |---|---|---|
 | `cinematics/finale.timeline.json` | `tools/ui.mjs` | the finale timeline: pull-back at dusk, lantern groups, the credits cue |
 | `cinematics/flythrough.timeline.json` | `tools/ui.mjs` | the fly-through timeline: shots, cuts, DoF focus, caption cues, stingers |
+| `CREDITS.md` | `tools/ui.mjs` | the sample's credits (through tools/credits.mjs) |
 | `input/cinematic.input.json` | `tools/ui.mjs` | the Cinematic input context (ADR 0336): skip the tour, pause or play it |
 | `input/freeroam.input.json` | `tools/ui.mjs` | free roam's input context: pause, the stats overlay |
 | `input/tour.actions.json` | `tools/ui.mjs` | the tour's action set (pause, stats, skip, play/pause) |
@@ -302,13 +305,13 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `music/tav_drone.wav` | `tools/ui.mjs` | music stem (generated: 100 bpm, 8 bars) |
 | `prefabs/stations/dusk_lantern.prefab.json` | `tools/ui.mjs` | a finale lantern (emissive globe and point light) |
 | `prefabs/stations/plaque.prefab.json` | `tools/ui.mjs` | a station's brass plaque (the plate behind its world-space view) |
-| `strings/tour.de.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) (de) |
-| `strings/tour.fr.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) (fr) |
-| `strings/tour.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 5, 10, 11 and 13) |
+| `strings/tour.de.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 4, 5, 10, 11 and 13) (de) |
+| `strings/tour.fr.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 4, 5, 10, 11 and 13) (fr) |
+| `strings/tour.strings.json` | `tools/ui.mjs` | station captions (stations 0, 1, 2, 3, 4, 5, 10, 11 and 13) |
 | `strings/ui.de.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) (de) |
 | `strings/ui.fr.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) (fr) |
 | `strings/ui.strings.json` | `tools/ui.mjs` | the game UI's text (every screen) |
-| `ui/creditList.ts` | `tools/ui.mjs` | the credits screen's list |
+| `ui/creditList.ts` | `tools/ui.mjs` | the credits screen's list (through tools/credits.mjs) |
 <!-- ui:end -->
 
 <!-- lighthouse:begin -->
@@ -375,6 +378,44 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `strings/office.strings.json` | `tools/office.mjs` | harbour master's office and board strings |
 | `textures/generated/sign_harbour_master.png` | `tools/office.mjs` | the harbour master's sign (SVG drawn by tools/office.mjs) |
 <!-- office:end -->
+
+<!-- materials:begin -->
+### Materials and the character study (M9, M9b) (written by `tools/materials.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `materials/c_eye.material.json` | `tools/materials.mjs` | material |
+| `materials/c_eyebrows.material.json` | `tools/materials.mjs` | material |
+| `materials/c_eyelashes.material.json` | `tools/materials.mjs` | material |
+| `materials/c_hair.material.json` | `tools/materials.mjs` | material |
+| `materials/c_plinth.material.json` | `tools/materials.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/c_skin.material.json` | `tools/materials.mjs` | material |
+| `prefabs/closeup/character_study.prefab.json` | `tools/materials.mjs` | station 4: the character study (a MakeHuman head and shoulders on a plinth: skin, eyes, eyebrows, eyelashes, hair; a fill area light) |
+| `textures/closeup/skin_curvature.png` | `tools/materials.mjs` | station 4: skin curvature map (red), baked from models/makehuman_head.glb's mesh |
+| `textures/closeup/skin_normal.webp` | `tools/materials.mjs` | station 4: skin pore normal map, from 3D noise over models/makehuman_head.glb's surface |
+| `textures/closeup/skin_specular.png` | `tools/materials.mjs` | station 4: skin specular strength (red): oily patches and pores |
+| `textures/closeup/skin_thickness.png` | `tools/materials.mjs` | station 4: skin thickness map (green), ray-cast through models/makehuman_head.glb's mesh |
+<!-- materials:end -->
+<!-- lightmaps:begin -->
+### Baked lighting (written by `tools/bake-lightmaps.mjs`, the engine's lightmap baker, ADR 0690)
+
+| File | Made by | Notes |
+|---|---|---|
+| `scenes/main.lightmaps/dir-0.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: dominant light direction |
+| `scenes/main.lightmaps/light-0.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: irradiance, RGBD |
+| `scenes/main.lightmaps/lightmaps.json` | `tools/bake-lightmaps.mjs` | which atlas and where each lightmapped renderer samples, the settings and input hash |
+| `scenes/main.probes/probes.lpv` | `tools/bake-lightmaps.mjs` | light probe volume traced by the lightmap baker (L1 SH, validity) |
+| `models/Barrel_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/Barrel_01.glb` (xatlas, ADR 0695) |
+| `models/wicker_basket_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/wicker_basket_01.glb` (xatlas, ADR 0695) |
+| `models/wooden_crate_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/wooden_crate_01.glb` (xatlas, ADR 0695) |
+<!-- lightmaps:end -->
+
+### Baked reflection probes (the editor's probe Bake, ADR 0110 and 0697)
+
+| File | Made by | Notes |
+|---|---|---|
+| `scenes/main.probes/tavern.env` | the editor's ReflectionProbe Bake, at 512 | the tavern's reflection probe: a prefiltered capture of the scene, lightmaps loaded |
+| `scenes/main.probes/curio_shop.env` | the editor's ReflectionProbe Bake, at 512 | the curio shop's bay-window reflection probe (station 11) |
 
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
@@ -452,24 +493,30 @@ screen (M7) must name it.
 | `textures/materials/Plaster001_color.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); color, 1k JPG |
 | `textures/materials/Plaster001_normal.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); normal, 1k JPG |
 | `textures/materials/Plaster001_arm.jpg` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Plaster001_height.webp` | [Plaster001](https://ambientcg.com/view?id=Plaster001) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (lime plaster); displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/PaintedPlaster017_color.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); color, 1k JPG |
 | `textures/materials/PaintedPlaster017_normal.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); normal, 1k JPG |
 | `textures/materials/PaintedPlaster017_arm.jpg` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/PaintedPlaster017_height.webp` | [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls (painted plaster); displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/Bricks105_color.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); color, 1k JPG |
 | `textures/materials/Bricks105_normal.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); normal, 1k JPG |
 | `textures/materials/Bricks105_arm.jpg` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Bricks105_height.webp` | [Bricks105](https://ambientcg.com/view?id=Bricks105) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | house walls, plinths and chimneys (bricks); displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/RoofingTiles013A_color.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); color, 1k JPG |
 | `textures/materials/RoofingTiles013A_normal.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); normal, 1k JPG |
 | `textures/materials/RoofingTiles013A_arm.jpg` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/RoofingTiles013A_height.webp` | [RoofingTiles013A](https://ambientcg.com/view?id=RoofingTiles013A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | roofs (clay tiles); displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/Wood098_color.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; color, 1k JPG |
 | `textures/materials/Wood098_normal.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; normal, 1k JPG |
 | `textures/materials/Wood098_arm.jpg` | [Wood098](https://ambientcg.com/view?id=Wood098) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | doors, shutters, beams, stall frames, shelves, crane; AO/roughness/metalness packed, 1k JPG |
 | `textures/materials/PavingStones151_color.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; color, 1k JPG |
 | `textures/materials/PavingStones151_normal.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; normal, 1k JPG |
 | `textures/materials/PavingStones151_arm.jpg` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; AO/roughness/metalness packed, 1k JPG |
-| `textures/materials/Planks037A_color.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; color, 1k JPG |
-| `textures/materials/Planks037A_normal.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; normal, 1k JPG |
-| `textures/materials/Planks037A_arm.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks; AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/PavingStones151_height.webp` | [PavingStones151](https://ambientcg.com/view?id=PavingStones151) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | market square and cargo yard paving; displacement (parallax occlusion height), 1k WebP |
+| `textures/materials/Planks037A_color.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks, boat decks; color, 1k JPG |
+| `textures/materials/Planks037A_normal.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks, boat decks; normal, 1k JPG |
+| `textures/materials/Planks037A_arm.jpg` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks, boat decks; AO/roughness/metalness packed, 1k JPG |
+| `textures/materials/Planks037A_height.webp` | [Planks037A](https://ambientcg.com/view?id=Planks037A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | yard decking, gate and hatch planks, boat decks; displacement (parallax occlusion height), 1k WebP |
 | `textures/materials/Fabric085_color.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); color, 1k JPG |
 | `textures/materials/Fabric085_normal.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); normal, 1k JPG |
 | `textures/materials/Fabric085_arm.jpg` | [Fabric085](https://ambientcg.com/view?id=Fabric085) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | stall awnings and the curio shop's cushion (sheen cloth); AO/roughness/metalness packed, 1k JPG |
@@ -477,4 +524,34 @@ screen (M7) must name it.
 | `textures/materials/Metal049A_normal.jpg` | [Metal049A](https://ambientcg.com/view?id=Metal049A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | the curio shop's brushed (anisotropic) metal; normal, 1k JPG |
 | `textures/materials/Metal049A_arm.jpg` | [Metal049A](https://ambientcg.com/view?id=Metal049A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | the curio shop's brushed (anisotropic) metal; AO/roughness/metalness packed, 1k JPG |
 | `textures/decals/Leaking012A.webp` | [Leaking012A](https://ambientcg.com/view?id=Leaking012A) (ambientCG) | ambientCG (Lennart Demes) | CC0 1.0 | dirt and damp streaks under eaves and windows (DecalProjector); colour + opacity, WebP |
+| `textures/models/modular_wooden_pier_planks_color.webp` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `textures/models/modular_wooden_pier_planks_normal.webp` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `textures/models/modular_wooden_pier_planks_mr.webp` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `textures/models/modular_wooden_pier_planks_height.webp` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `materials/pier_planks.material.json` | [Modular Wooden Pier](https://polyhaven.com/a/modular_wooden_pier) (Poly Haven) | Rico Cilliers | CC0 1.0 | the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion |
+| `textures/models/dutch_ship_medium_hull_color.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `textures/models/dutch_ship_medium_hull_normal.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `textures/models/dutch_ship_medium_hull_mr.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `textures/models/dutch_ship_medium_hull_height.webp` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `materials/ship_hull.material.json` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion |
+| `models/makehuman_head.glb` | [MakeHuman base mesh hm08 and macro targets](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier), originally Manuel Bastioni | CC0 1.0 | station 4's bust: hm08 with the young male macro targets, cropped to head, neck and shoulder tops (8980 of the body's 26756 triangles, no decimation needed), UVs repacked into the skin atlas |
+| `models/makehuman_head.glb.meta.json` | [MakeHuman base mesh hm08 and macro targets](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier), originally Manuel Bastioni | CC0 1.0 | import settings |
+| `models/makehuman_eyes.glb` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | the eyes: the eye shader's eyeball mesh (pupil at UV 0.5, 0.5; iris edge 25.6° from it) fitted to the boxes of the high-poly eye proxy's cornea shells |
+| `models/makehuman_eyes.glb.meta.json` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | import settings |
+| `models/makehuman_eyebrows.glb` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | the eyebrow001 proxy fitted to the bust (192 triangles) |
+| `models/makehuman_eyebrows.glb.meta.json` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | import settings |
+| `models/makehuman_eyelashes.glb` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | the eyelashes02 proxy fitted to the bust (368 triangles) |
+| `models/makehuman_eyelashes.glb.meta.json` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | import settings |
+| `models/makehuman_hair.glb` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | the short02 hair cap proxy fitted to the bust (3344 triangles) |
+| `models/makehuman_hair.glb.meta.json` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | import settings |
+| `textures/makehuman/skin_color.jpg` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | young_caucasian_male skin: the bust's UV islands cut from the 2048² texture and repacked at full resolution into 1536² (JPG) |
+| `textures/makehuman/iris.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | brown eye: the iris disc cut from brown_eye.png (centred on the measured pupil, edge at the limbus) |
+| `textures/makehuman/sclera.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | brown eye: brown_eye.png's painted eyeball re-projected into the eyeball mesh's UVs (azimuthal about the pupil) |
+| `textures/makehuman/eyebrows.webp` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | eyebrow001: colour and alpha, 512² WebP |
+| `textures/makehuman/eyebrows_flow.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | eyebrow001: flow map (strand direction from the texture's structure tensor, RG) |
+| `textures/makehuman/eyelashes.webp` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | eyelashes02: colour and alpha, 512² WebP |
+| `textures/makehuman/eyelashes_flow.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | eyelashes02: flow map (strand direction from the texture's structure tensor, RG) |
+| `textures/makehuman/hair.webp` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | short02 hair: colour and alpha, 1024² WebP |
+| `textures/makehuman/hair_flow.png` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | short02 hair: flow map (strand direction from the texture's structure tensor, RG) |
+| `textures/makehuman/hair_normal.webp` | [MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)](http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (MakeHuman) | MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier) | CC0 1.0 | short02 hair: normal map, 1024² WebP |
 <!-- prepare-assets:end -->

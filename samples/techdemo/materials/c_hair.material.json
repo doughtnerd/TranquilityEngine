@@ -1,0 +1,16 @@
+{
+  "format": "myco.material@1",
+  "shader": "hair",
+  "color": "#ffffff",
+  "texture": "asset:textures/makehuman/hair.webp",
+  "flowMap": "asset:textures/makehuman/hair_flow.png",
+  "doubleSided": true,
+  "primaryShift": -0.1,
+  "secondaryShift": 0.12,
+  "primaryRoughness": 0.3,
+  "secondaryRoughness": 0.5,
+  "rimTint": "#ffc890",
+  "normalMap": "asset:textures/makehuman/hair_normal.webp",
+  "alphaCutoff": 0.4,
+  "transmission": 0.65
+}

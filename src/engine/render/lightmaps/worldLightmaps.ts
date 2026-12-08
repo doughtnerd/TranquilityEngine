@@ -37,6 +37,8 @@ export interface LightmapAtlas {
   /** The direction texture's URL, or null when the bake wasn't directional. "" stands for a placeholder. */
   readonly directionUrl: string | null;
   readonly filtering: LightmapFiltering;
+  /** What the decoded RGBD texels are multiplied by (the file's `scale`, 1 when absent). */
+  readonly scale: number;
   /** The asset generation it was read in: a later generation's atlases replace it. */
   readonly generation: number;
 }
@@ -56,16 +58,21 @@ export interface RendererLightmap {
   slot(mesh: number): LightmapSlot | null;
   /** The variant its first lightmapped mesh draws with (the warm-up's, ADR 0080). */
   readonly variant: LightmapVariant;
+  /** Its first lightmapped mesh's atlas scale (`MYCO_LIGHTMAP_SCALE`, part of the shader variant). */
+  readonly scale: number;
 }
 
 /** One placement for every mesh, or one per mesh. */
 class Slots implements RendererLightmap {
   readonly variant: LightmapVariant;
+  readonly scale: number;
   constructor(
     private readonly list: readonly (LightmapSlot | null)[],
     private readonly shared: boolean,
   ) {
-    this.variant = list.find(Boolean)?.atlas.directionUrl != null ? "directional" : "flat";
+    const first = list.find(Boolean)?.atlas;
+    this.variant = first?.directionUrl != null ? "directional" : "flat";
+    this.scale = first?.scale ?? 1;
   }
   slot(mesh: number): LightmapSlot | null {
     return this.shared ? this.list[0]! : (this.list[mesh] ?? null);
@@ -186,11 +193,14 @@ export class WorldLightmaps {
   }
 
   /**
-   * The variant `r` draws with if it's lightmapped, or null; unlike `slotsOf` it neither counts it as drawn nor checks
-   * that it stayed put (the live warm content asks, ADR 0616).
+   * The lightmapped variant `r` draws with, as a warm item's fields (`WarmMesh.lightmapped`, `lightmapScale`), or none
+   * when it isn't lightmapped; unlike `slotsOf` it neither counts it as drawn nor checks that it stayed put (the live
+   * warm content and the variant report ask, ADR 0616).
    */
-  variantOf(r: MeshRenderer): LightmapVariant | null {
-    return this.stateOf(r)?.slots?.variant ?? null;
+  warmFieldsOf(r: MeshRenderer): { lightmapped?: LightmapVariant; lightmapScale?: number } {
+    const slots = this.stateOf(r)?.slots;
+    if (!slots) return {};
+    return { lightmapped: slots.variant, ...(slots.scale !== 1 ? { lightmapScale: slots.scale } : {}) };
   }
 
   /** `r`'s state, resolved again when the bake or its mesh changed; null when `contributeGI` is off or it fell back. */
@@ -258,7 +268,7 @@ export class WorldLightmaps {
           }
           const directionUrl = a.direction ? urlOf(`${folder}/${a.direction}`) : null;
           if (a.direction && !directionUrl) this.warnOnce(`lightmap:missing:${folder}/${a.direction}`, `"${path}" names "${a.direction}", which isn't in the project; its atlas draws without direction.`);
-          return { scene, index, width: a.width, height: a.height, lightUrl, directionUrl, filtering: file.settings.filtering, generation };
+          return { scene, index, width: a.width, height: a.height, lightUrl, directionUrl, filtering: file.settings.filtering, scale: a.scale ?? 1, generation };
         });
         bake = { file, atlases };
       }

@@ -35,6 +35,14 @@
       "text": "Instanced modular pier, ropes and bunting as lines, decals, clustered lantern lights, gull trails, spatial audio."
     },
     {
+      "key": "station.4.name",
+      "text": "The Character Study"
+    },
+    {
+      "key": "station.4.features",
+      "text": "A MakeHuman head and shoulders: skin (subsurface scattering, translucent ears, dual-lobe specular), eyes (cornea refraction, iris depth, limbal ring), and eyebrows, eyelashes and hair (two shifted highlights, backlit glow, hashed alpha), lit by a fill area light with contact shadows, the sun behind."
+    },
+    {
       "key": "station.5.name",
       "text": "Cargo Yard"
     },

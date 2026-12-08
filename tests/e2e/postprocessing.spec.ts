@@ -27,9 +27,9 @@ test("the scene view previews the camera's effects on High, and Low draws direct
   await openEditor(page, { sample: "playground3d" });
   // The libraries load on demand, then the composer draws: bloom, ambient occlusion and vignette, MSAA, AgX.
   await keepsDrawing(page);
-  await page.getByRole("combobox", { name: "Quality" }).selectOption("Low"); // no composer, the same tone mapping
+  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("Low"); // no composer, the same tone mapping
   await keepsDrawing(page);
-  await page.getByRole("combobox", { name: "Quality" }).selectOption("Medium"); // SMAA and bloom, no AO
+  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("Medium"); // SMAA and bloom, no AO
   await keepsDrawing(page);
   expect(errors).toEqual([]);
 });
@@ -40,7 +40,7 @@ test("the scene view previews the camera's effects on High, and Low draws direct
 test("the scene view keeps the composed frame under the editor's helpers when fog colours the sky", async ({ page }) => {
   const errors = trackErrors(page);
   await openEditor(page, { sample: "pirates" });
-  await page.getByRole("combobox", { name: "Quality" }).selectOption("Medium");
+  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("Medium");
   // The first composed frames can still be held on the clear colour while their pipelines compile (ADR 0120), so poll
   // until a drawn frame shows the scene; a wiped frame stayed wiped on every frame.
   const view = page.locator("#viewport canvas");

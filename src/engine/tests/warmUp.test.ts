@@ -123,6 +123,34 @@ describe("the warm set (ADR 0080)", () => {
     expect(lamps.filter((m) => !m.materials)).toHaveLength(1); // empty slots follow `material`
   });
 
+  it("warms a lightmapped renderer in its bake's variant at each atlas's scale, part of the shader (ADR 0690 §7)", () => {
+    Assets.addSource(
+      Assets.fromObject({
+        "scenes/lit.scene.json": {
+          format: "myco.scene@1",
+          nodes: [
+            { id: "a", name: "Wall", components: [renderer({ mesh: "builtin:cube", contributeGI: true })] },
+            { id: "b", name: "Prop", components: [renderer({ mesh: "builtin:sphere" })] },
+          ],
+        },
+        "scenes/lit.lightmaps/lightmaps.json": {
+          format: "myco.lightmaps@1",
+          settings: { directional: true },
+          atlases: [
+            { width: 64, height: 64, light: "light-0.png", direction: "dir-0.png", scale: 64 },
+            { width: 64, height: 64, light: "light-1.png", direction: "dir-1.png" },
+          ],
+          renderers: {},
+        },
+      }),
+    );
+    const meshes = warmSet("scenes/lit.scene.json").meshes;
+    const walls = meshes.filter((m) => m.mesh === "builtin:cube");
+    expect(walls.map((m) => [m.lightmapped, m.lightmapScale])).toEqual(expect.arrayContaining([["directional", 64], ["directional", undefined]]));
+    expect(walls).toHaveLength(2);
+    expect(meshes.find((m) => m.mesh === "builtin:sphere")).not.toHaveProperty("lightmapped");
+  });
+
   it("warms files given at runtime (SceneManager.preload) without a scene", () => {
     const set = warmSet(null, ["prefabs/boat.prefab.json"]);
     expect(set.meshes.map((m) => m.mesh)).toEqual(["builtin:capsule"]);
@@ -147,6 +175,22 @@ describe("the warm set (ADR 0080)", () => {
     expect(warmSet(null, ["prefabs/gone.prefab.json"]).meshes).toEqual([]);
   });
 });
+
+/**
+ * Draw `warmer`'s batches until its meshes are drawn as the scene draws them (all a load waits for), then place the
+ * batch of their extra variants, drawn later in the background (ADR 0698 §4).
+ */
+async function placeVariants(warmer: PipelineWarmer, scene: Scene, camera: TargetCamera, casters: AbstractMesh[] = []): Promise<void> {
+  scene.activeCamera = camera;
+  warmer.beforeRender(camera, []);
+  for (let i = 0; i < 300 && warmer.busy; i++) {
+    scene.render();
+    warmer.afterRender();
+    await new Promise((r) => setTimeout(r, 2)); // Babylon finishes a compile on a timer
+    if (warmer.busy) warmer.beforeRender(camera, []);
+  }
+  warmer.beforeRender(camera, casters);
+}
 
 describe("the Babylon warmer (ADR 0080)", () => {
   let babylon: NullEngine;
@@ -189,9 +233,8 @@ describe("the Babylon warmer (ADR 0080)", () => {
     const casters: Mesh[] = [];
     warmer.beforeRender(camera, casters);
     const meshes = warmMeshes();
-    expect(meshes).toHaveLength(2); // the shared material and its blended copy
-    expect(meshes.map((m) => (m.material as PBRMaterial).transparencyMode)).toContain(PBRMaterial.PBRMATERIAL_ALPHABLEND);
-    expect(casters).toHaveLength(2);
+    expect(meshes).toHaveLength(1); // as the scene draws it: the shared material; its blended copy comes later
+    expect(casters).toHaveLength(1);
     const at = meshes[0]!.getWorldMatrix().getTranslation();
     const d = Vector3.Distance(at, camera.position);
     expect(d).toBeGreaterThan(camera.minZ); // past the near plane, so it isn't clipped
@@ -211,13 +254,56 @@ describe("the Babylon warmer (ADR 0080)", () => {
     expect(frames).toBeLessThan(100); // done once drawn ready (240 frames is giving up)
     await done;
     expect(warmMeshes()).toHaveLength(0);
-    expect(scene.materials.some((m) => m.name.endsWith(":blend"))).toBe(false); // the copy went too
     expect(warmer.busy).toBe(false);
+    // Then, in the background (nothing waits: not busy), the blended copy, drawn beside the shared material again.
+    const later: Mesh[] = [];
+    warmer.beforeRender(camera, later);
+    expect(warmer.busy).toBe(false);
+    const variants = warmMeshes();
+    expect(variants).toHaveLength(2);
+    expect(variants.map((m) => (m.material as PBRMaterial).transparencyMode)).toContain(PBRMaterial.PBRMATERIAL_ALPHABLEND);
+    expect(later).toHaveLength(2);
+    for (let i = 0; i < 300 && warmMeshes().length; i++) {
+      scene.render();
+      warmer.afterRender();
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    expect(warmMeshes()).toHaveLength(0);
+    expect(scene.materials.some((m) => m.name.endsWith(":blend"))).toBe(false); // the copy went too
   });
 
-  it("keeps a blended copy's texture in step with a material whose texture arrives later", () => {
+  it("leaves the extra variants while a load waits or pipelines still compile, as Unreal's loading screens and background mode do (ADR 0698 §4)", async () => {
+    let loading = true;
+    let pending = 0;
+    const shared = scene.materials.find((m) => m.name === "material:materials/splash.material.json") as PBRMaterial;
+    const loadWarmer = new PipelineWarmer({
+      scene,
+      materials: { material: () => shared, slotMaterials: () => () => shared, isGraph: () => false, fogless: () => false, loading: () => false, instancing: () => "off", warmVariants: () => [] },
+      loading: () => loading,
+      pendingCompiles: () => pending,
+    });
+    try {
+      let resolved = false;
+      void loadWarmer.add([{ mesh: "builtin:sphere", material: "asset:materials/splash.material.json", castShadows: false, receiveShadows: true, blended: true }]).then(() => (resolved = true));
+      await placeVariants(loadWarmer, scene, camera);
+      await Promise.resolve();
+      expect(resolved).toBe(true); // the load had only to draw it as the scene does
+      expect(warmMeshes()).toHaveLength(0); // its blended copy waits for the load to end
+      loading = false;
+      pending = 2; // the last batch's pipelines (or the frame's) are still compiling
+      loadWarmer.beforeRender(camera, []);
+      expect(warmMeshes()).toHaveLength(0);
+      pending = 0;
+      loadWarmer.beforeRender(camera, []);
+      expect(warmMeshes().map((m) => m.material?.name)).toContain(`${WARM_PREFIX}${shared.name}:blend`);
+    } finally {
+      loadWarmer.dispose();
+    }
+  });
+
+  it("keeps a blended copy's texture in step with a material whose texture arrives later", async () => {
     void warmer.add([{ mesh: "builtin:sphere", material: "asset:materials/splash.material.json", castShadows: false, receiveShadows: true, blended: true }]);
-    warmer.beforeRender(camera, []);
+    await placeVariants(warmer, scene, camera);
     const shared = scene.materials.find((m) => m.name === "material:materials/splash.material.json") as PBRMaterial;
     const blend = scene.materials.find((m) => m.name.endsWith(":blend")) as PBRMaterial;
     expect(blend.albedoTexture).toBeNull();
@@ -226,11 +312,11 @@ describe("the Babylon warmer (ADR 0080)", () => {
     expect(blend.albedoTexture).toBe(shared.albedoTexture);
   });
 
-  it("draws the renderer's probe copies of a built-in material too, and keeps them (ADR 0080, 0054)", () => {
+  it("draws the renderer's probe copies of a built-in material too, and keeps them (ADR 0080, 0054)", async () => {
     const probeCopy = new PBRMaterial("material:materials/splash.material.json:probe", scene);
     (warmer as unknown as { deps: { probeVariants?: (b: PBRMaterial) => PBRMaterial[] } }).deps.probeVariants = () => [probeCopy];
     void warmer.add([{ mesh: "builtin:sphere", material: "asset:materials/splash.material.json", castShadows: false, receiveShadows: true, blended: false }]);
-    warmer.beforeRender(camera, []);
+    await placeVariants(warmer, scene, camera);
     expect(warmMeshes().map((m) => m.material)).toContain(probeCopy);
     warmer.dispose();
     expect(scene.materials).toContain(probeCopy); // the renderer's, not the batch's
@@ -331,11 +417,11 @@ describe("the warmer draws the variants the scene will (ADR 0106, 0108)", () => 
     warmer.dispose();
   });
 
-  it("draws every keyword variant it's given and disposes them with the batch", () => {
+  it("draws every keyword variant it's given and disposes them with the batch", async () => {
     const v1 = new PBRMaterial("variant1", scene), v2 = new PBRMaterial("variant2", scene);
     const { warmer, disposed } = warmerWith("off", [v1, v2]);
     void warm(warmer);
-    warmer.beforeRender(camera, []);
+    await placeVariants(warmer, scene, camera);
     expect(scene.meshes.filter((m) => m.name.startsWith(WARM_PREFIX)).map((m) => m.material?.name)).toEqual(["material:a", "variant1", "variant2"]);
     warmer.dispose();
     expect(disposed).toEqual(["variant1", "variant2"]);
@@ -401,7 +487,7 @@ describe("the warmer draws a model's material slots (ADR 0080, 0089)", () => {
     const rockSlot = slots.findIndex((s) => s.name === "Metal");
     const materials = slots.map((_, i) => (i === rockSlot ? "asset:rock.material.json" : ""));
     void warmer.add([{ mesh: "asset:models/lamp.glb", material: "", materials, castShadows: false, receiveShadows: true, blended: false }]);
-    warmer.beforeRender(camera, []);
+    await placeVariants(warmer, scene, camera);
     const warm = scene.meshes.filter((m) => m.name.startsWith(WARM_PREFIX));
     const drawn = warm.map((m) => m.material!);
     // The slot's material is drawn, alone (a one-material mesh) or as a multi-material's part.

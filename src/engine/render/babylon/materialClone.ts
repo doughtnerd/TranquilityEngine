@@ -2,8 +2,12 @@
  * Material copies that clean up after themselves: a clone freed with the texture copies Babylon made for
  * it, and copies (or multi-materials) freed once what they were made from goes.
  */
+import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
+import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { Observable } from "@babylonjs/core/Misc/observable.js";
+import { unmarked } from "./materialDirty";
 
 /**
  * A clone of a material that frees what Babylon made for it. `Material.clone` copies each of the
@@ -16,9 +20,17 @@ import type { Observable } from "@babylonjs/core/Misc/observable.js";
 export function cloneMaterial<T extends Material>(base: T, name: string): { material: T; dispose(): void } | null {
   const scene = base.getScene();
   const before = scene.textures.length;
-  const material = base.clone(name) as T | null;
-  if (!material) return null;
-  const made = scene.textures.slice(before);
+  const copied = unmarked(scene, () => {
+    const material = base.clone(name) as T | null;
+    if (!material) return null;
+    const made = shareUncopiable(base, material, scene.textures.slice(before));
+    // A tiled texture's first matrix marks every material using it dirty (`Texture.getTextureMatrix`): worked out here,
+    // where the copies' textures are used by nothing else yet.
+    for (const t of made) if (t instanceof Texture) t.getTextureMatrix();
+    return { material, made };
+  });
+  if (!copied) return null;
+  const { material, made } = copied;
   return {
     material,
     dispose: () => {
@@ -26,6 +38,30 @@ export function cloneMaterial<T extends Material>(base: T, name: string): { mate
       for (const t of made) t.dispose();
     },
   };
+}
+
+/**
+ * Babylon copies a texture by loading its URL again, so a texture made on the GPU (the composed normal-and-height map of
+ * a parallax material, ADR 0691 §1; anything wrapping an internal texture without a URL) copies empty: it never loads,
+ * and a material waiting on it is never ready, so the copy never draws. Probe copies of the tavern's parallax floor and
+ * walls weren't drawn at all, in the view or in a capture (ADR 0697). The clone shares its base's texture instead (not
+ * its to free); returns the textures the clone still owns.
+ */
+function shareUncopiable(base: Material, material: Material, made: BaseTexture[]): BaseTexture[] {
+  const own = new Set(made);
+  const b = base as unknown as Record<string, unknown>, m = material as unknown as Record<string, unknown>;
+  let shared = false;
+  for (const key of Object.keys(m)) {
+    const copy = m[key], from = b[key];
+    if (!(copy instanceof BaseTexture) || !own.has(copy) || !(from instanceof BaseTexture)) continue;
+    if (copy.getInternalTexture() || !from.getInternalTexture()) continue;
+    m[key] = from;
+    own.delete(copy);
+    copy.dispose();
+    shared = true;
+  }
+  if (shared) material.markAsDirty(Constants.MATERIAL_TextureDirtyFlag);
+  return [...own];
 }
 
 /** Something that says when it's disposed (a material, a texture). */

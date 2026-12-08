@@ -69,9 +69,14 @@ export class AssetMaterials {
     this.parallaxMaps = new ParallaxMaps(deps.scene);
   }
 
-  /** A material asset's build, without its shared script Material: rebuilt when stale; null for none. */
-  get(path: string): BabylonMaterial | null {
-    if (!path) return null;
+  /**
+   * A material asset's build, without its shared script Material: rebuilt when stale; null for none. One build per file,
+   * however the reference is written (`asset:materials/a.material.json` and `materials/a.material.json` are one):
+   * otherwise two renderers of one material drew two copies, and the warm-up warmed one the scene didn't draw.
+   */
+  get(ref: string): BabylonMaterial | null {
+    if (!ref) return null;
+    const path = normalizeAssetPath(ref);
     const level = Graphics.tier.shaderLevel;
     const cached = this.assets.get(path);
     if (cached && !cached.rebuild && isStampCurrent(cached.resolved.stamp, path, level, this.deps.read)) return cached.material;
@@ -100,12 +105,12 @@ export class AssetMaterials {
 
   /** How the asset at `path` resolved when last built, or null (not built). */
   resolved(path: string): ResolvedMaterial | null {
-    return this.assets.get(path)?.resolved ?? null;
+    return this.assets.get(normalizeAssetPath(path))?.resolved ?? null;
   }
 
   /** Build `path` afresh next time (its own texture has to load onto a new build, ADR 0107). */
   rebuild(path: string): void {
-    const e = this.assets.get(path);
+    const e = this.assets.get(normalizeAssetPath(path));
     if (e) e.rebuild = true;
   }
 
@@ -118,8 +123,9 @@ export class AssetMaterials {
    * A 2D material's sprite shader graph: the compiled graph and its values, when `path` is a material shaded by (or
    * itself is) a graph with a sprite target compiled for WGSL, else null. Resolved again when stale.
    */
-  spriteGraph(path: string): SpriteGraph | null {
-    if (!path) return null;
+  spriteGraph(ref: string): SpriteGraph | null {
+    if (!ref) return null;
+    const path = normalizeAssetPath(ref);
     const level = Graphics.tier.shaderLevel;
     let cached = this.spriteGraphs.get(path);
     if (!cached || !isStampCurrent(cached.stamp, path, level, this.deps.read)) {

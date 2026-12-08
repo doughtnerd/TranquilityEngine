@@ -89,6 +89,11 @@ export interface QuadBatch {
    * colour × alpha to it (a 2D light's volume glow).
    */
   setBlend(blend: QuadBlend): void;
+  /**
+   * The layer of the node it draws for (ADR 0696): cameras draw it, and lights light it, only when their culling mask
+   * has that layer. 0 (Default) until set. Cheap to call every sync: only a change does anything.
+   */
+  setLayer(layer: number): void;
   setVisible(visible: boolean): void;
   dispose(): void;
 }

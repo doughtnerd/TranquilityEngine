@@ -1,7 +1,7 @@
 // ADR 0110: height fog on the Babylon backend, headless. The fog maths is checked by running the shader
 // source the custom-shader hook hands out (`heightFogShader`, KSL, whose WGSL and GLSL outputs the
 // material plugin and custom shaders compile, ADR 0250) as JavaScript.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { heightFogShader } from "../render/babylon/heightFog";
 
 const fog = { density: 0.1, base: 0, falloff: 0.5 };
@@ -127,5 +127,55 @@ describe("height fog (ADR 0110)", () => {
     expect(custom.options.defines).toEqual(later.options.defines);
     scene.dispose();
     engine.dispose();
+  });
+});
+
+describe("volumetric fog's atlas on a transparent PBR material (ADR 0675)", () => {
+  it("is bound at every draw, and while the drawn effect declares it after volumetric fog turns off (a WebGPU bind group must hold every texture its shader declares)", async () => {
+    const { Effect } = await import("@babylonjs/core/Materials/effect.js");
+    const { FreeCamera } = await import("@babylonjs/core/Cameras/freeCamera.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { PBRMaterial } = await import("@babylonjs/core/Materials/PBR/pbrMaterial.js");
+    const { CreateBox } = await import("@babylonjs/core/Meshes/Builders/boxBuilder.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { setVolumetricFogOn } = await import("../render/babylon/heightFog");
+    const { nullEngine, shaderText } = await import("./pbrShaderSource");
+    const engine = nullEngine("wgsl");
+    const scene = new Scene(engine);
+    const camera = new FreeCamera("view", new Vector3(0, 0, -5), scene);
+    camera.setTarget(Vector3.Zero());
+    try {
+      const material = new PBRMaterial("glass", scene);
+      material.alpha = 0.5; // transparent: it reads the froxel atlas (opaque surfaces leave fog to the apply pass)
+      const mesh = CreateBox("glass", { size: 1 }, scene);
+      mesh.material = material;
+      setVolumetricFogOn(scene, true);
+      expect((await shaderText(material, mesh)).defines).toMatch(/^#define MYCO_VOLUMETRIC_FOG\b/m);
+      const bound = () => {
+        const drawn = new Map<string, unknown>();
+        const spy = vi.spyOn(Effect.prototype, "setTexture").mockImplementation((name: string, texture: unknown) => void drawn.set(name, texture));
+        try {
+          scene.render();
+        } finally {
+          spy.mockRestore();
+        }
+        return drawn.get("mycoVolumetricFog");
+      };
+      // No camera has a grid yet: the 1×1 placeholder fills the sampler.
+      const placeholder = bound();
+      expect(placeholder).toBeTruthy();
+      // Volumetric fog turns off (a tier switch): until the variant without it is ready the old effect draws, and it
+      // still declares the atlas.
+      const drawnEffect = mesh.subMeshes[0]!.effect!;
+      setVolumetricFogOn(scene, false);
+      const after = new Map<string, unknown>();
+      const ubo = { setTexture: (name: string, texture: unknown) => void after.set(name, texture), updateFloat4() {}, updateFloatArray() {} };
+      const plugin = material.pluginManager!.getPlugin("MycoHeightFog") as unknown as { hardBindForSubMesh(u: unknown, s: unknown, e: unknown, sm: unknown): void };
+      plugin.hardBindForSubMesh(ubo, scene, engine, { effect: drawnEffect });
+      expect(after.get("mycoVolumetricFog")).toBe(placeholder);
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
   });
 });

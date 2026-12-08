@@ -2,6 +2,363 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## LOD fades, WebGL2, backdrop blur, parked shadow maps (ADR 0700) (2026-12-08)
+
+- **LOD fade at load:** the tour's last miss (`coast_land_rocks_02`, `MYCO_LOD_FADE`) was a fade variant the background
+  warm-up hadn't reached. A mesh's own fade is now drawn in its load batch. Compiling the fade into every LOD mesh's main
+  shader (Unreal's dithered transitions) was turned down: with no depth prepass, every LOD mesh pixel would lose early
+  depth testing.
+- **WebGL2:** checked, and nothing to do. Edge exposes `KHR_parallel_shader_compile` on WebGL2, and Babylon links
+  through it and skips a submesh until its program has linked. The earlier note that WebGL2 stalls on a miss was wrong
+  for browsers with the extension.
+- **Backdrop blur (Edge, CPU canvas, `blur(10px) saturate(1.3)`):**
+
+  | Size | Full size | Shrunk 4× |
+  | --- | --- | --- |
+  | 1280×800 | 6.2 ms | 2.6 ms (down 0.4, blur 0.3, up 1.9) |
+  | 1920×1080 | 13.7 ms | 5.2 ms (down 0.7, blur 0.6, up 3.9) |
+
+  Only the tech demo's frosted panels use a backdrop filter; the pirates sample has none, so its HUD pays nothing.
+- **Parked shadow maps:** a shadow-casting point or spot light that goes away parks with its map, undrawn, and the
+  next such light takes it. No slots are reserved ahead of time: one point light's cube map at High is about 150 MB.
+
+## Vitest on Windows: the failures it carried (2026-12-08)
+
+Ten tests failed on this Windows machine at HEAD as well. Their causes, and the fixes:
+
+- **Plugin import direction (`plugins/plugins.test.ts`):** it took a resolved import for a project file when it started
+  with `/`, which no Windows path does, so the scans found nothing. It now asks `isAbsolute`.
+- **esbuild-wasm's two thread tests (`loudnessSource.thread`, `profilerSource.thread`):** esbuild-wasm's launcher deletes
+  every environment variable but four before the Go runtime starts, `SystemRoot` among them. Without it Node's OpenSSL
+  can't seed its random generator on Windows (`ERR_OSSL_ENTROPY_SOURCE_STRENGTH_TOO_WEAK`), and the Go runtime asks for
+  random bytes as it starts. `patches/esbuild-wasm+0.28.2.patch` keeps `SystemRoot`, matched without case (Git Bash
+  spells it `SYSTEMROOT`). The export's package bundling (`node/packages.ts`) runs esbuild-wasm the same way.
+- **The loudness capture test's timeout:** its in-process Worker delivered each message with a 0 ms timer, a whole
+  15.5 ms timer tick on Windows, and 170 requests took longer than 5 s. A Worker message is a task, so the stand-ins
+  (`loudnessSource.test.ts`, `cpuTrack.test.ts`, `cpuCountersTestSupport.ts`) use `setImmediate`.
+- **Plural categories' order:** Node 26 lists `Intl.PluralRules` categories in CLDR's order, Node 22 alphabetically.
+  `pluralCategories` sorts them into CLDR's order, so "Arabic needs zero, two, few and many" reads the same everywhere.
+- **The pirates HUD's scoreboard:** keyed by team, it had two rows of one team for a moment after a player left (their
+  ship still replicated, the bot that took the slot already there): Svelte's `each_key_duplicate`. Rows are keyed by the
+  ship's entity.
+- **The WebRTC shared port:** libjuice binds the shared UDP port with `SO_REUSEADDR`, which on Windows admits any later
+  bind, so the test's "a second bind fails" check can't see the holder there. On Windows it reads `netstat`'s UDP table.
+  Checked for its security cost: another process binding the server's port mid-session caught 21 stray packets in 60 s
+  while the open lane still delivered 1,867 of 1,868 datagrams; it can catch a connecting client's packets, whose lane
+  then times out onto the WebSocket (covered by "gives up on a lane that doesn't open in time"). The traffic is DTLS and
+  ICE-authenticated. The multiplayer guide now warns against hosting on a shared Windows machine; libjuice not asking
+  for `SO_EXCLUSIVEADDRUSE` is for upstream.
+- **The desktop export's SDL3 lines:** compared with `src-tauri/Cargo.toml` as checked out, CRLF under Git for Windows.
+  The comparison is by lines.
+
+## Play's warm-up and the load deadline (ADR 0698) (2026-12-07/08)
+
+Play's load against ADR 0616's 15 s deadline, at Cinematic. Measured in Edge (DXC, as WebView2) on the built editor
+with one-off Playwright scripts (CPU profiles over CDP, Chrome traces), not committed. The dev server isn't used for
+this: Svelte 5's dev build patches `Array.prototype.indexOf`, about 6 s of the window in `mesh.isReady`.
+
+### Built
+- Async compiles for every draw while a load waits, and 256-mesh warm batches behind the loading screen (ADR 0698 §1).
+- Babylon's processed shader code and `#if` trees remembered across engines; KSL translations remembered (§2).
+- Dirty marking skipped where it can't reach anything, one submesh walk for many materials, no mark for a texture's
+  first matrix, batched observer removals (§3).
+- graphics.spec: the Quality select is found by its exact name (the hair quality select matched too).
+- The 2D light task's disabled pass draws into what its last pass draws (`render/babylon/lights2DPass.ts`). It drew into
+  the first light texture, and Babylon refuses a graph whose task disables into another target: with several light or
+  shadow textures the frame graph never built ("output texture of the task lights2d0 is different when it is enabled
+  or disabled", the fly-through e2e at Low after the credits). Test: `tests/babylonLights2D.test.ts`.
+
+### Measured
+| Change | Warm-up draws left at the deadline | Warm-up done (after Play) |
+|---|---|---|
+| ADR 0697 only | 171–185, at 5–8 frames a second | long after |
+| §1 (async during load, 256-mesh batches) | 187 | ≈ 28 s |
+| + processed-effect and `#if` caches | 187 | ≈ 28 s, longest frame 6.0 → 5.3 s |
+| + §3 and KSL translations | 112 | ≈ 25.4 s (deadline at ≈ 24.8 s) |
+| + §4 two speeds (as Unreal), §5 frame draws wait for pipelines | 0 (ready ≈ 9–10 s after the load starts) | variants in the background after |
+
+- The editor's World prepared only 142 of Play's ~475 effects, so the cross-engine cache helps less on the first Play
+  than expected; the warm-up's variants (blend copies, probe copies, shadow passes) are the rest.
+- Chrome trace of the load window: the GPU process's main thread spends 10.6–11.2 s in `APICreateShaderModule` for
+  ~925 modules (about 12 ms each), and the renderer waits on it in `DawnClientSerializer::GetCommandSpace` (3.9 s). Once
+  §2 and §3 were in, the page's own native calls (`writeBuffer`, `createBuffer`) took the waiting time instead.
+- Tried and dropped: one warm batch of everything (6.4 s frame, done later); shared shader modules by code without
+  Babylon's define comments (925 of 950 still distinct).
+
+- §4/§5 modelled on Unreal (owner's guidance: when in doubt, do what Unreal or Unity does). Making every draw async at
+  first broke the LOD and animation e2e specs: one-time draws outside the frame (Babylon's environment and BRDF lookup
+  textures) were skipped once and never redrawn, so lit surfaces drew black. Only the frame's draws are async now.
+- After the load the background variants keep frames at 150–200 ms for about 20 s in headless Edge (about 90 ms before
+  Play): the GPU process parses their shader modules.
+
+- Background batches paced as Unreal's background mode (4 meshes, once no compile is pending): frames after Play's load
+  115–145 ms in headless Edge, from 150–200 ms.
+
+## The tour's warm-up misses (ADR 0699) (2026-12-08)
+
+The tour, played after Play's warm-up with two minutes for the background variants (a temporary e2e spec counting
+"wasn't warmed up" lines):
+
+| Change | Misses |
+|---|---|
+| ADR 0698 | 205 |
+| + skin's subsurface targets while the scene has skin (§1) | 127 |
+| + one build per material asset (`asset:` and bare references were two) | 127 |
+| + an off shadow-casting Light keeps its map (§2), drawn while warming (§3) | 2 |
+
+- Most misses came at once as the camera reached the village: its lanterns light (each turning on added a `SHADOWn`
+  variant to every lit material) and the first character came into view (the subsurface layout).
+- The one left: `coast_land_rocks_02`'s LOD crossfade variant on a batch, which the background warm-up hadn't reached
+  in 120 s under the e2e browser's software GL. It draws a few frames late.
+- `techdemo-sample.spec.ts` "plays to its title" failed 4 of 4 single-worker runs at HEAD; 4 of 6 pass with this work.
+
+### Open
+- `techdemo-sample.spec.ts` "plays to its title" is still flaky: the title shot changes too few pixels between captures
+  under software GL in some runs. (Fixed 2026-12-08: its check counts finer colour steps; see ADR 0700's section.)
+- WebGL2 has no asynchronous compiles: a variant the warm-up misses still stalls a frame there. (Wrong: Babylon compiles
+  in parallel there too, ADR 0700 §2.)
+
+## Baked reflection probes, capture culling, frame-graph builds without the materials' wait (ADR 0697) (2026-12-07)
+
+The previous entry's freeze after a tier switch, done the way Unity and Unreal do it (ADR 0697). Checked with one-off
+Playwright scripts against the dev editor (WebGPU, `?sample=techdemo`), not committed.
+
+### Built
+- **The two reflection probes are baked** (the tavern's, the curio shop's bay window), at 512 (Ultra), lightmaps
+  loaded: `scenes/main.probes/tavern.env` (1.8 MB) and `curio_shop.env` (2.4 MB), `refresh: "baked"` in the prefabs
+  and in `tools/tavern.mjs` and `tools/village.mjs`, listed in `LICENSES.md`. Opening the scene and switching tiers
+  capture nothing now. Re-bake them with each probe's **Bake** button in the Inspector when the scenery around them
+  changes (on a copy of the sample: the sample opens read-only).
+- **A runtime capture skips meshes under 4 px** on a face of its resolution (`probeCapture.ts`): of the harbour's 1,514
+  meshes a probe's capture drew about 1,150–1,210.
+- **A frame-graph build no longer waits for every material** (`frameGraph.ts`): it waits for its passes' effects and
+  the shadow maps, and the object renderers skip a mesh until its material is ready.
+- **A bake waits for its faces' shaders**, since a frame graph no longer compiles everything first.
+- **A tier change's pipelines compile asynchronously** (ADR 0697 §5, `pipelineReadiness.ts`): every draw whose pipeline
+  is missing is skipped until its compile finishes, until a frame skips nothing new. The first switch to a new tier
+  had stalled 9–15 s because one frame compiled hundreds of pipelines in the GPU process, and the next readback waited
+  for all of them.
+
+### Found while building
+- **The probe copies of the parallax materials never drew** (the tavern's floor, walls, bar, sills): Babylon's
+  `Material.clone` copies a texture by loading its URL again, and a parallax material's composed normal-and-height map
+  has none, so the copy's normal map never loaded and the material was never ready. They were missing from the view
+  inside the probe boxes and from every capture. Material copies now share such a texture (`materialClone.ts`).
+- **Shadow maps drawn before their casters were ready** bound none of the terrain's textures (its material draws its
+  own depth): "Texture "mycoHeight" not found in the material context" right after each tier switch. The build waits
+  for shadow maps again.
+- **A backdrop filter's scratch canvases were on the GPU** while the UI texture's canvas is on the CPU (ADR 0697 §6,
+  `uiDrawnControl.ts`): drawing one back read it back from the GPU process, behind every compile there. One upload of
+  the UI texture waited up to 11 s during Play's load (CPU profile: `getImageData`). They're CPU canvases now.
+- **The swap-buffer error came from the parallax compose** (ADR 0697 §7, `parallax.ts`): between frames it went back
+  to the canvas, opening a render pass on a texture the browser then presented. It only unbinds now.
+
+### Measured (dev editor, WebGPU, Cinematic, headless Chromium on the GPU)
+| | Before (previous entry) | Now |
+|---|---|---|
+| Longest frame, switch back to a tier seen before | 3.8 s (graph waiting), 71 s first probe capture | 0.4–0.8 s |
+| Longest frame, first switch to a tier not seen yet | 12–20 s | 0.8 s (High), 0.8 s (Medium); 15.4 s and 9.0 s without §5 |
+| GPU errors and binding warnings over open + 4 switches | the swap-buffer one | none |
+| Longest UI readback during Play's load | 11 s | under 50 ms |
+| Play's warm-up at the 15 s deadline (built editor too) | 188 draws left | 179–185 draws left |
+
+### Still open
+- **Play's warm-up still misses its 15 s deadline**, in the built editor as well. The window holds about 7 frames of
+  1.5–2.8 s (the scene's setup and its own effects), because Play's World has its own engine and prepares every effect
+  and compiles every pipeline again. Bigger warm batches behind the loading screen didn't fix it (one batch of
+  everything made a 9 s frame and still finished after the deadline), so they were dropped. The candidates are a
+  prepared-shader cache shared across engines, or reusing the editor's engine for Play. Either needs a record (ADR
+  0697's open questions). The dev server adds Svelte 5's dev-only `Array.indexOf` patch (about 6 s in `mesh.isReady`):
+  measure on a built editor.
+- **Warm-up gaps:** spot and point lights' shadow-map variants (the warm mesh is outside the lamps' shadow frustums)
+  and the subsurface pass's prepass variants (`PREPASS_*`, `SCENE_MRT_COUNT`). Most of the 152 "wasn't warmed up"
+  lines are items the unfinished warm-up hadn't reached yet.
+
+## WebGPU fixes: the editor at Cinematic, tier switches (2026-12-07)
+
+The editor (Tauri, WebGPU) couldn't draw the harbour at Cinematic, and switching tiers threw every frame. Each cause
+was found with a temporary e2e that opened the sample at Cinematic, switched tiers and pressed Play, logging the
+console (removed afterwards).
+
+### Fixed
+- **"Vertex buffer count (10) exceeds the maximum (8)".** WebGPU allows 8 vertex buffers per pipeline; Babylon gives
+  each attribute stream its own unless they're consecutive views of one buffer. A model mesh had position, normal,
+  uv, uv2 and colour apart, plus world, previous world (velocity at Cinematic), lightmap placement and LOD fade.
+  `modelVertices.ts` now uploads a model mesh's streams interleaved in one buffer (`getVerticesData` still reads them
+  per stream), and decals (`decals.ts`) pack their five per-instance attributes into one instanced buffer.
+- **"The number of samplers (17) in the Fragment stage exceeds the maximum per-stage limit (16)".** A lightmapped,
+  area-lit material with five shadowed lights inside a probe volume. The probe volumes' samplers now compile out of
+  lightmapped variants (`probeVolumePlugin.ts`), whose lightmap replaces them anyway (ADR 0690 §7).
+- **"Trying to bind a null gpu texture … name=mycoVolumetricFog" and "A frame threw: Required member is undefined"**
+  after a tier switch. Babylon's `FrameGraph.dispose` only resets its tasks; their owner disposes them. Ours didn't,
+  so after every rebuild the old graph's volumetric fog task kept publishing the camera's grid from a released
+  texture (and TAA stayed hooked, and every task's effects leaked). `frameGraph.ts` disposes the tasks with the graph.
+  Separately, the fog plugin binds the atlas by what the *drawn* effect was compiled with (`effectDefines.ts`), as the
+  lightmap plugin does: while Babylon hot-swaps to a new variant the old effect keeps drawing, and it declares the
+  sampler even when the material's defines say fog is off. The froxel view also re-wraps its graph texture when the
+  graph reallocates it.
+- **"Write range (size 4096) does not fit in [Buffer … size1024]".** On WebGPU Babylon keeps an instanced mesh's
+  registered per-instance attributes (lightmap placement, LOD fade) in one buffer per render pass, and when the
+  instance count grows it replaces only the current pass's buffer; the other passes then overflow theirs every
+  frame. `instancedBufferGuard.ts` drops a pass's buffer that is smaller than the data, so Babylon makes it again.
+- **"Blending is enabled but color format (RGBA32Float) is not blendable".** The particle fog sphere copy and the
+  wake field's GPU passes drew with whatever blend state the last draw left; they now turn blending off.
+- **Every reflection probe capture marked every material dirty.** Babylon's linear `ReflectionProbe` turns image
+  processing off around each face through `applyByPostProcess`'s setter, so each face made every mesh recompute its
+  defines in every pass (seconds of the Play world's load, and a large share of its garbage collection).
+  `probeCapture.ts` turns it off the way Babylon's object renderer does, without marking anything.
+- **Each reflection probe had a drawing cube of its own**, six render passes each, and on WebGPU every pass gives every
+  mesh a draw context with a uniform buffer per effect. The captures of one resolution now share one drawing cube
+  (each probe keeps its own map), so a capture after the first reuses those passes.
+
+### Still open
+- **The first capture after a tier switch freezes the editor.** Measured with the harbour at Cinematic in the e2e
+  browser: the first reflection probe capture after a switch took 71 s (later first captures 7 s and 31 s, and the next
+  ones about 0.3 s), almost all of it in native `createBuffer`/`writeBuffer`. That capture draws 1,508 meshes into six
+  face passes with effects that are new after the switch, and Babylon 9.32's WebGPU engine makes a uniform buffer per
+  draw context per effect, plus per-pass instance buffers. Turning off its owner-keyed uniform slots made no difference.
+  Ways forward: cull small meshes from 256–512 px probe faces, capture with fewer passes, or spread a recapture over
+  frames.
+- **Play's warm-up misses its 15 s deadline** (about 188 warm-up draws left). Play's World has its own engine, so
+  nothing the editor compiled carries over, and its first frame graph build waits for every mesh's material in every
+  pass (34 s after the fixes above, 40 s before). The warm-up draws nothing while the graph builds.
+- "Destroyed texture … SwapBufferProvider used in a submit" still appears once, on an early editor frame.
+
+## M9b: MakeHuman head (station 4) (2026-12-07)
+
+### Built
+- **Sources (plan §4.4 option B, the owner's choice), all CC0, fetched with plain curl into a scratch folder:**
+  - MakeHuman's repository at commit `a8bc2d54ff0ac92e78ff71431b1023eda42bf482` (raw.githubusercontent.com): `makehuman/data/3dobjs/base.obj` (hm08) and the macro targets `caucasian-male-young` and `universal-male-young-averagemuscle-averageweight`. The repository's `LICENSE.md`/`LICENSE.ASSETS.md` and each file's header ("explicitly released as CC0 in september 2020") say CC0.
+  - The MakeHuman system assets pack, `https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip` (its page lists every asset used as CC0): eyes `high-poly` with `brown_eye.png`, `eyebrow001`, `eyelashes02`, hair `short02`, skin `young_caucasian_male`. `prepare-assets.mjs` checks for the CC0 statement in every text file taken and in the `.mhmat` beside every image, and stops otherwise.
+- **`tools/makehuman.mjs`** (run by `prepare-assets.mjs --only makehuman`): parses the OBJ, the targets and the `.mhclo` proxies; applies the targets; crops the body to head, neck and shoulders (8980 of ~26.7k triangles, no decimation, UVs kept); fits eyebrows, eyelashes and hair with MakeHuman's own proxy fitting (barycentric + scaled offset); repacks the skin's kept UV islands into a 1536² atlas at the texture's native resolution (`textures/makehuman/skin_color.jpg`); builds each eyeball from `meshkit.mjs`'s eye mesh (UV (0.5, 0.5) at the pupil) fitted to the high-poly eye's cornea box, with the iris edge measured from `brown_eye.png` (25.6°, stored as `irisUv` in the GLB's node extras for `c_eye.irisRadius`); re-cuts the eye texture into `iris.png`/`sclera.png`; and derives the strands' flow maps from a structure tensor (signs propagated along the most coherent neighbours), bleeding colour under transparent texels.
+- **`tools/materials.mjs`:** bakes curvature, thickness (ray cast), specular and a pore normal map (3D noise over the baked positions) from `makehuman_head.glb` at 1024²; materials `c_skin`, `c_eye`, `c_hair`, `c_eyebrows`, `c_eyelashes` (hashed alpha through `alphaCutoff`), `c_plinth`. The prefab is a plinth with the head on it, yawed 14°; the fill area light (contact shadows) in front at the face, the sun behind for the rim. The eyes stay in the head (the cushion eyes and the hair tuft are gone: they didn't read beside a whole head), and the marble bust placeholder is removed from station 4. The viewpoint and plaque moved to frame the face; station 4's features caption changed in en, fr and de (`tools/ui.mjs`).
+- **`tools/credits.mjs`** (run by `ui.mjs`): writes `CREDITS.md` and `ui/creditList.ts` from LICENSES.md's third-party table, so the credits can't drift from the licences; the Rigged Figure (CC BY 4.0, © 2017 Cesium) comes first under "Attribution required".
+- Removed: `models/closeup_eyeball.glb`, `models/closeup_hair_tuft.glb`, `textures/closeup/{iris,sclera,hair_strands,hair_flow}.png`, `bust_normal.webp`, materials `c_stand_wood`, `c_brass`, `c_velvet`.
+
+### Asset budget (tripwire 60 MB)
+The sample folder is **45.6 MB**: the MakeHuman meshes 0.58 MB (head 206 KB, eyes 266 KB, hair 87 KB, eyelashes 11 KB, eyebrows 6 KB) and its textures 1.62 MB (the largest the hair flow map 490 KB and the iris 435 KB), the skin bakes 1.45 MB (`skin_specular.png` 1.0 MB, noise that PNG can't shrink; a JPG or WebP would be a third of it if the budget gets tight). Under the tripwire.
+
+### Engine gaps found (reported, not worked around in engine code)
+1. **The `eye` shader wants its own eyeball UV layout** (UV (0.5, 0.5) at the pupil, iris radius in UV), so MakeHuman's eye mesh can't be used as is: the tool builds a new eyeball and re-cuts the texture. An `eye` option for a planar iris texture on an imported mesh would take character packs directly.
+2. **Strands are hashed alpha only (no alpha-to-coverage or blended pass):** eyebrows, eyelashes and the hair cap use `alphaCutoff`, so their edges rely on TAA at the close-up distance; MakeHuman's hair cap is one layer.
+3. **The area light casts contact shadows only** (no shadow map), so the fill doesn't shadow the nose and brows onto the face beyond contact range.
+
+### Not checked
+The GPU look (no browser here): skin tone and scattering, ear translucency, iris size and refraction, the brows (MakeHuman's eyebrow texture is near black against the brown hair), the hair cap's hairline, the flow-map highlights, the plaque and viewpoint framing, tour shot 4.
+
+## M10a: README, e2e smoke, web export, size check (2026-12-07)
+
+### Built
+- **`samples/techdemo/README.md`:** what the demo is, how to open it (`npm run dev`, `/editor.html?sample=techdemo`: the sample id is the folder name, which the `myco:samples` plugin in `vite.shared.ts` lists from every folder with a `project.json`, so nothing needed wiring; `src/editor/sampleTypes.ts` registers only Flappy's types for editor unit tests), the controls read from `input/*.input.json` and `FreeFlyCamera`, the station table with ADRs (from the `Station` components' `adrs`, plus 8, 9 and 12, which have no plaque), the tiers, the debug-link steps for an exported build (ADRs 0376, 0379, 0403 and `docs/wiki/guide/debug-link.md`: a web build with `--debug-listen --debug-lan` paired by room code, or `--debug-link 7790` to the desktop editor on the same machine), the tools' run order, and the credits with the CC BY 4.0 Rigged Figure named.
+- **`sample.json`:** the start screen's description no longer says "in progress"; it names Play, the tour and the controls.
+- **`tests/e2e/techdemo-sample.spec.ts`** (plan §5.1; not run here, the coordinator runs it):
+  - fast: `openEditor(page, { sample: "techdemo" })`, Play, the top `UIScreens` screen goes from `loading` to `title`, `Graphics.tier.name` equals `Graphics.defaultQuality`, which equals `project.json`'s `platformDefaults[Graphics.platform]` (web → Ultra), the game view changes between captures at least 2 s and 2 frames apart for 10 s, no `pageerror` or console error.
+  - `@slow`: Watch the tour (the title's `#tour` button focused through `UIView.query` + `UIButton.focused`, then Enter, as `ui-navigation.spec.ts` drives game UI), `Time.timeScale = 4` once the screens clear (the 200 s fly-through plus the finale's 36 s to the credits cue would otherwise take far longer under software GL), wait for the `credits` screen, then `timeScale` 1, `Graphics.quality = "Low"`, Back to the title, 10 s of changing captures at Low, Stop, no errors. Timeout 15 min. Run it with `--project=chromium-slow`.
+  - Everything goes through the public `myco` API, the editor UI and captures. `fixtures.ts`'s `play()` takes an optional `startTimeout` (as `playWithAudio` does), because Play type-checks the sample's ~30 scripts in a cold worker.
+
+### Web export (`npm run export -- samples/techdemo --out <scratch> --target web`)
+- **Succeeds** in 5 min 42 s (the player built with `npm run build:player` first). 444 project files, 37 scripts. The 23 WAVs encode to Vorbis: 9.6 MB → 0.8 MB. `node serve.mjs` serves it (index, `game.json`, `myco.js`, the scene answer 200). The fly-through in the exported build wasn't watched (no browser here).
+- **Size: 120 MB** (project 95.5 MB, of which the baked `.mycomesh` files are 65.3 MB beside the 14.8 MB of `.glb` they came from; player assets 24.1 MB; code 0.45 MB). This is plan §4.5's owner decision 2: `.mycomesh` stores float copies, not the meshopt streams, so the models grow about 4×; island_tree_01 alone is 10.1 MB baked from 2.8 MB.
+- Warnings: `models/RiggedFigure.glb: its bone map wasn't guessed (the Animation plugin isn't active)` although the project enables every plugin (apparently the Node export doesn't apply the project's plugins to model import; not investigated; harmless here, the ragdoll and graphs list their bones explicitly). `clips/arcade_gull_flap.anim.json` (a `Skeleton2D` clip) is also compiled "for models/RiggedFigure.glb#Skeleton" (0 B raw → 304 B), because ADR 0371's export compiles every bone-track clip once per skeleton the build references; the runtime picks the one its Animator uses, so it only wastes the file.
+- **The export ships `tools/`** (the generator scripts, 0.44 MB of `.mjs` and `sources.json`) under `project/tools/`: the exporter copies every non-script file and has no per-project exclude list.
+- In this worktree the export first failed with `"svelte" isn't installed` (31 errors): `nodeUIRuntimeSource` reads Svelte's runtime from `<checkout>/node_modules/`, and a git worktree has none (Node's own resolution walks up to the main checkout's, the UI bundle's reader doesn't). A symlink to the main checkout's `node_modules` fixed it; not an issue in a normal checkout.
+
+### Asset budget (tripwire 60 MB)
+The sample folder is **40.5 MB** (38.6 MiB), under the tripwire: models 15.6 MB (26 GLBs), textures 10.1 MB, music 6.2 MB and audio 3.9 MB (all 22 kHz WAV), scenes 1.5 MB (the scene JSON 0.5 MB, the shore map 1.0 MB), prefabs 0.6 MB, tools 0.4 MB, terrain 0.4 MB, levels 0.3 MB, everything else under 0.1 MB a folder. By type: `.glb` 14.8 MB, `.wav` 9.6 MB, `.jpg` 5.9 MB, `.png` 2.3 MB, `.webp` 1.9 MB, `.json` 1.4 MB, `.waterdepth` 1.0 MB. Against plan §4.5: geometry 15.6 MB is over its 10 MB line (the scans decimated less than planned), textures and terrain are under theirs, audio 10 MB is over its 8 MB line as WAV but ships as 0.8 MB of Vorbis; lightmaps (M8) aren't in yet.
+
+### Engine gaps found (reported, not worked around in engine code)
+1. **Exports carry both a model's `.glb` and its baked `.mycomesh`**, and the bake is float data (owner decision §4.5 (2)): the web build is 3× the sample folder.
+2. **No way to keep a project folder out of an export** (here `tools/`).
+3. **The Node export reports the Animation plugin inactive** for a model's bone-map guess in a project that enables it.
+4. **`Skeleton2D` clips are compiled against 3D model skeletons** at export (harmless, wasted bytes).
+5. The animation guide (`docs/wiki/guide/animation.md`, "Debug link") still says no shipped editor can accept a connection; 0379 and 0403 built that. Not changed here (outside the sample).
+
+### Tests
+`npm run typecheck` is clean (it covers `tests/e2e`). The five techdemo Vitest files and `src/editor/samples.test.ts` pass (35 tests). `npm run test:quick -- related` found no tests for the changed files. No Playwright run.
+
+### For the coordinator
+- Run `npx playwright test --project=chromium techdemo-sample` and `npx playwright test --project=chromium-slow --trace off techdemo-sample` (the `@slow` test is skipped under `chromium`).
+- Watch for: console errors the heavy scene raises under SwiftShader (any `console.error` fails both tests); the fast test's 90 s allowance for the loading screen and the frame waits (60 s for 2 frames) if software GL draws Ultra very slowly; the tour at 4× game speed reaching `credits` within 12 min.
+- Manual (plan §5.1): serve the web export and watch the fly-through; a desktop export wasn't tried.
+
+## M9: materials (2026-12-07)
+
+### Built
+- **Parallax occlusion (ADR 0691 §1).** `tools/prepare-assets.mjs` now writes the ambientCG displacement map (greyscale 1k WebP, `textures/materials/<set>_height.webp`) for Plaster001, PaintedPlaster017, Bricks105, RoofingTiles013A, PavingStones151 and Planks037A (plain curl, from the same 1K-JPG zips). `PARALLAX_HEIGHTS` in `tools/scenekit.mjs` holds each set's `heightScale` (cobbles 0.05, roof tiles 0.045, bricks 0.04, planks 0.03, painted plaster 0.025, lime plaster 0.02), and `pbrMaps(pbr)` (used by `Tool.material` and by `village.mjs`'s own helper) adds `heightMap` + `heightScale`, so every generator keeps parallax on a re-run. `tools/materials.mjs` added the same to the 34 existing material files drawing those sets (market square and cargo yard paving, every house's walls, gables and roofs, plinths, retaining and quay walls, chimneys, the lighthouse, the office, the tavern's walls, roof and floor, the gate, the regatta boats' decks); `parallax` stays at its default, `occlusion`.
+- **The pier and the Dutch ship.** Poly Haven publishes no displacement map for `modular_wooden_pier` or `dutch_ship_medium`, so prepare-assets (`MODEL_PARALLAX`) derives a height from each surface's ambient occlusion (the pier's `planks_ao`, the hull's `hull_arm` red; blurred, stretched over its 2nd–98th percentile, half size), copies the surface's own colour, normal and metal/rough images out of the committed `.glb` unchanged (`textures/models/`), writes `materials/pier_planks.material.json` / `ship_hull.material.json`, and maps the surface to it in the model's sidecar `materials` (ADR 0089), so every instance draws it with no prefab change. Both surfaces are atlases of small UV islands, so their scales are small (0.015, 0.008).
+- **Tiers** (`project.json`, written by `materials.mjs`): `parallaxSteps` Low 0 (offset parallax), Medium 8, High 16, Ultra 32, Cinematic 64 (the plan said 32; Cinematic is the screenshot tier above Ultra elsewhere too); `subsurface` off / low / medium / high / high. The plan's `sssSamples` is the engine's `subsurface` choice (32 samples at `high`).
+- **Station 11:** two cobble tiles on the curio shop's bay floor, the same PavingStones151 maps at `heightScale` 0.08 with parallax occlusion (`gallery_pom`) and with `parallax: "off"` (`gallery_pom_flat`), side by side. Added to `village.mjs` and patched into its prefab and licence block without re-running it.
+- **Station 4, the close-up (placeholder, plan §4.4 option D)** — `tools/materials.mjs`, nodes `c-`, prefab `prefabs/closeup/character_study.prefab.json` at the pier's west end (`c-study` at (−66.3, 1.75, 12), facing east along the pier, the low sun behind it), viewpoint `c-station-4` 4 m back at eye height. No head asset was picked or downloaded.
+  - Back row: Poly Haven's `marble_bust_01` on a plinth, and beside it the same mesh drawn with `skin` (`c_skin`: scattering `#d1593a` / 3 mm, translucency 0.7, dual-lobe specular at the defaults). Its maps are baked by the tool from the bust's decoded mesh: curvature (red, mean normal turn per edge over welded seams), thickness (green, a ray cast through the head against the normal: ears and nostrils are thin), a generated specular map (oily patches, pores), and the bust's own normal map copied out of its `.glb`.
+  - Front row: two eyeballs (`c_eye`) on a velvet cushion, 3× life size (the iris depth scales with the mesh, ADR 0691 §4). The eyeball is a generated mesh (`models/closeup_eyeball.glb`: 12 mm, a 0.7 mm cornea dome, UVs an azimuthal projection so UV (0.5, 0.5) is the pupil and the iris edge is at UV radius 0.086); procedural iris (fibres, collarette, crypts, pupil) and sclera (warmer toward the back, branching vessels) textures; `irisDepth` 2.5, limbal ring 0.12, `pupilScale` 1.1. A hair tuft (`c_hair`) on a brass clamp: 30 generated cards in two layers (`models/closeup_hair_tuft.glb`), a 4-variant strand strip with alpha and a flow map (strand direction, RG), double-sided, warm `rimTint` for the backlit glow; hashed alpha comes with TAA.
+  - A fill area light (15 000 nits, 0.9 × 0.6 m) from the viewer's upper left with contact shadows; the sun is the rim.
+  - **Plaque and fly-through:** `ui.mjs` now lists station 4 (plaque on the pier's north edge facing the deck, ADRs 0691 · 0688 · 0685; strings `station.4.*` en/fr/de; a 22 s shot whose DoF focus is keyed to the study). Re-running `ui.mjs` moved its `u-` nodes after the lighthouse's and office's in `main.scene.json` (content unchanged) and made the fly-through 200 s (9 shots). The pause menu's station list includes it.
+- Run order: `prepare-assets.mjs` → `materials.mjs` → `ui.mjs`.
+
+### Asset budget (tripwire 60 MB)
+About +3.7 MB: the station 4 textures 1.9 MB (the hair strip PNG is 0.85 MB), the pier/hull images copied out of the models 1.1 MB, six height maps 0.5 MB, two generated meshes 0.16 MB. The sample is now ≈ 39 MB.
+
+### Engine gaps found (reported, not worked around in engine code)
+1. **Parallax on atlas surfaces samples across UV islands** (trim sheets such as the ship's hull): there is no per-island clamp, so the model surfaces' scales are kept small. Same for any glTF model's own material: there is no way to add only a height map to a model's material; the surface has to be replaced by a material asset (here through the sidecar).
+2. **`builtin:sphere` can't carry the eye shader**: its UVs are latitude/longitude, but the eye wants UV (0.5, 0.5) at the pupil with a round iris; the study uses a generated eyeball. A built-in eyeball mesh (or an eye UV option) would help anyone trying the shader.
+3. **No depth of field in free roam at a station:** only the fly-through's shot cameras key focus; the main camera's DoF is off and there is no focus volume or autofocus component. Station 4 is in focus only during the tour.
+4. Area lights cast no shadow maps (contact shadows only), so the fill doesn't shadow the busts beyond the contact range.
+5. Unchanged from 0691's notes: the skin maps ignore tiling; baked lightmaps aren't blurred by the skin pass; thickness from shadow-map depth isn't built.
+6. Navigation (frozen) wasn't touched.
+
+### Tests
+- New `src/engine/tests/techdemoMaterials.test.ts` (5 tests): the parallax materials parse with height maps, draw occlusion, keep `heightScale` ≤ 0.08 and resolve every map in the project, and no material drawing a set with a height map misses it; the curio shop's tiles (with and without parallax); the pier's and ship's sidecars parse and name a surface their decoded models have; the tiers' `parallaxSteps` and `subsurface`; station 4's prefab carries the marble bust, the skin bust, two eyes and the hair tuft with their materials (skin maps, iris and sclera, flow map), a fill area light with contact shadows, the eyeball's pupil vertex is its most forward one after import, the station's plaque, viewpoint and en/fr/de captions; headless, the scene loads with no warning and draws the study's materials.
+- `techdemoUi.test.ts`: the stations list now includes 4. `techdemoSample.test.ts`: four area lights (the tavern's three and the fill). Every techdemo test passes; `npm run typecheck` is clean.
+
+### Check by eye (in a browser: `?sample=techdemo`, viewpoint "Station 4: The Character Study", then the village)
+1. **Parallax:** the market cobbles, brick walls, roof tiles and plaster at grazing angles, Low (offset) against Ultra; swimming or stair-stepping; whether 0.05 on the cobbles is too much where the tiling is large; the pier's planks and the ship's hull for seams bleeding at UV island edges (lower `heightScale` in `MODEL_PARALLAX` if so); the tavern floor's SSR with parallax.
+2. **Curio shop:** the two tiles side by side read as "with and without".
+3. **Station 4:** whether the busts face the viewer (the bust is assumed to face +Z); the skin bust's colour, scattering and the ears glowing against the sun; whether the bust's carved normal map reads as skin or stone (lower `normalScale`); the eyes' refraction as the camera moves, the limbal ring, the vessels, the cornea highlight, and that they look at the viewer; the hair tuft's two highlights, backlit glow, cut-out edges with TAA; the fill's strength against the auto exposure; the plaque's placement on the pier edge; the tour's station 4 shot and its focus.
+
+## M8: lightmaps (stations 6 and 7) (2026-12-07)
+
+### Built
+- **What bakes** (`contributeGI`, all set in data; the generator tools say the same, checked by rerunning `village.mjs`, `life.mjs` and `tavern.mjs` into a scratch copy, whose prefabs and GI nodes came out byte-identical):
+  - **The tavern** (`t-tavern`, set up in M5): every static shape, the floor now at `lightmapScale` 1.5 (was 2) and the ceiling at 0.6, plinth and roof 0.5 (see the cube UV2 gap below). Lights as in M5: the sun, window area lights, the IES spot, the hearth and the candles `mixed`, the four lanterns `baked`.
+  - **The market fronts:** the square's paving (0.25: a 6 m box mostly underground), retaining wall (0.35) and steps (0.5) in `main.scene.json` (the only scene edits besides `settings.lightmapping`); the house prefabs `house_a`–`d` (every built-in shape at 0.25, plinths 0.15; this covers all 13 houses, the 9 round the square and 4 elsewhere, since the prefab is shared); the three stall prefabs and the fish stall's frame (not its fish or gull); and the market's props `Barrel_01`, `wooden_crate_01`, `wicker_basket_01` (prefab-level; every instance is in the market). The curio shop's shell stays out (station 11's own lighting).
+  - **UV2:** built-in shapes carry their hand-written UV2; the three prop models get theirs from the import's `lightmapUVs: "auto"` (xatlas; default, so their sidecars needed no change).
+- **Settings** (`settings.lightmapping` in `main.scene.json`): `bounces` 4, everything else the default: `texelsPerUnit` 20, `maxAtlasSize` 2048, `samples` 256, `directional` on, `denoise` on, bilinear. Plan §4 asked for 1024 samples and 40 texels/m in the tavern; with the single-threaded wasm baker that is a 4–5 h bake (below), so 256 samples with the denoiser, and density by `lightmapScale`.
+- **The bake, for real and headless:** `node tools/bake-lightmaps.mjs samples/techdemo` (new repo tool; documented at its head and in `docs/design/lightmaps/build-log.md`). It drives `src/plugins/lightmaps/editor/bake.ts`, the Lighting panel's own orchestration, with the committed wasm core in Node: the project read with `readProject`, the scene in an Editor World (`instantiateDocument`, as `npm run nav:bake` does), lightmap UVs generated inline, the panel's settings and mesh versions. `--status` prints whether the committed bake is current; `--licences` rewrites its `LICENSES.md` block (the bake does too).
+  - **Result:** 673 renderers in one 2048 × 1024 atlas (≈ 2.0 M chart texels: tavern 1.14 M, houses 0.42 M, square and stalls 0.43 M), plus the tavern's light probe volume (15 × 5 × 13 = 975 probes) traced by the same baker. 3,653 M rays in 4,185 s (70 min; 0.87 M rays/s, one thread, container load 2–8 from other agents). The re-bake after the RGBD fix took 3,988 s (66 min, 0.92 M rays/s; deterministic seed, so the same texels, only encoded with the scale).
+  - **Files:** `scenes/main.lightmaps/light-0.png` (2.1 MB), `dir-0.png` (1.9 MB), `lightmaps.json` (114 KB, `scale` 64), `scenes/main.probes/probes.lpv` (25 KB). `tools/bake-lightmaps.mjs --status` reads **current** (input hash `78b4eedd7aa27051`).
+- **Probe volume:** the tavern's `LightProbeVolume` is now `refresh: "baked"`, `bakedData: "asset:scenes/main.probes/probes.lpv"` (prefab and `tavern.mjs`), so it no longer cube-bakes on load. The reflection probe stays `onLoad` (it captures after the lightmaps load, ADR 0690 §7).
+- `LICENSES.md`: a `lightmaps` block written by the tool.
+
+### Asset budget (tripwire 60 MB)
+About 4.3 MB added (the atlases and the json). The sample is now ≈ 38 MB (39.8 MB counted by the size test's rule), under the tripwire; not raised.
+
+### Engine fixes
+- **RGBD lightmaps clipped light in physical units** (`render/lightmaps/rgbd.ts`, `format.ts`, `worldLightmaps.ts`, `babylon/lightmapPlugin.ts`, `plugins/lightmaps/editor/bake.ts`). RGBD holds at most 255, and the first bake of this scene (a 12,000 lux sun, lamps in lumen) clipped there in more than half its lit texels. An atlas entry now has an optional `scale` (a power of two fitting the brightest channel, `rgbdScaleFor`), written by the bake and multiplied back in the shader through a per-atlas define (`MYCO_LIGHTMAP_SCALE`). Additive (`myco.lightmaps@1`; older files read as scale 1). ADR 0690 §6 as-built note; tests in `lightmaps.test.ts` and `lightmapShader.test.ts`. The scene was baked again with it.
+
+### Engine gaps found (reported, not worked around in engine code)
+1. **The wasm baker is single-threaded and Node can't reach the native one.** 0.87 M rays/s here; 1024 samples (plan §4) would be ≈ 4.6 h. wasm threads (ADR 0690 §3, open) or a Node binding of `lb-core` with `threads` would make the plan's settings practical.
+2. **Built-in cube UV2 gives every face the same cell**, whatever the cube's scale: a thin slab (floor, ceiling, walls) spends two thirds of its chart on its edges, so its big faces get ≈ 0.6 of the target density. The tavern's floor alone took 0.76 M of 1.6 M texels in the first trial bake. An area-proportional unwrap for scaled cubes (or packing by face) would fix it.
+3. **Physical light units bake very bright values**, so dim texels in a bright atlas lose precision (RGBD's floor is about `scale / 2000`); BC6H or half-float storage (ADR 0690 open question) would avoid both this and the scale.
+4. **The Lighting panel's atlas preview** shows stored values, not times `scale`, and its exposure is fixed at 1: for a physically lit scene it reads almost all white.
+5. ~~**The warm-up warms only scale-1 lightmap variants**, so the first lightmapped draw of this scene compiles its scaled variant.~~ Closed 2026-12-07: warm meshes carry the atlas scale (`docs/design/lightmaps/build-log.md`).
+6. **A prefab-level `contributeGI` lightmaps every instance**: there is no per-instance "don't bake" short of an override per renderer, so the 4 houses away from the square bake too (cheap at 0.25).
+7. **Materials bake as constant colours** (ADR 0690 §8 as built): the tavern's planks, plaster and the houses' textures bounce their tint only.
+
+### Tests
+- New `src/engine/tests/techdemoLightmaps.test.ts` (4 tests, headless): the committed `lightmaps.json` parses as `myco.lightmaps@1` with no problems, its atlases decode at their recorded size, carry a scale, are lit (> 20 % of texels) with nothing non-finite and nothing clipped; its renderer keys are exactly the scene's static renderers (tavern, square, houses, stalls, a model prop) and its input hash is the scene's as the panel computes it (`lightmapStatus` reads `current`); the tavern volume is `baked` and its `.lpv` loads through `loadProbeVolumeFile` with the volume's grid and the bake's bounces, most probes valid and lit; in the running game (headless) every lightmapped renderer gets its atlas slot, the World's lightmaps read as active (so `baked` lights stop lighting in real time), and nothing warns about lightmaps or probes.
+- `techdemoSample.test.ts`: the tavern probe expectation is now `refresh: "baked"` with its `bakedData`.
+- Run: `npm run typecheck`; `npm run test:quick -- related` over the changed tests (techdemo, lightmaps, lightmap shader, mesh batches, the lightmaps plugin); `src/editor/samples.test.ts`. No Playwright.
+
+### Check by eye (in a browser: `?sample=techdemo`, viewpoints "Station 6" and "Station 7")
+1. **Brightness against the real-time light:** baked bounce in the tavern and under the market's awnings and eaves should match the probes on moving things (the fiddler, townsfolk) and not look washed out or dark. The units go through the new `scale`: if everything baked is ~16× too dark or bright, that's the scale path.
+2. **The lanterns (baked):** they light nothing in real time once the lightmap is active; their pools on tables and floor come from the lightmap only. Check they're there and soft.
+3. **Seams and leaks:** cube faces of walls, beams and the bar (built-in UV2 cells), light leaking under walls at floor level, dark lines between tavern floor and walls (dilation), and the houses' plinth tops at ground level.
+4. **Directional lightmaps on normal-mapped planks and plaster:** relief should still shade under baked light.
+5. **The props' xatlas UV2:** barrels, crates and baskets lightmapped without blotches; in the editor (import worker) and the game (inline) they should be identical.
+6. **Density:** View > Draw mode > Lightmap texel density at both stations (the floor and the houses read low, by design).
+7. **Exposure at the tavern door** with the baked interior.
+8. **A few small charts read speckled** in a log-scaled look at the atlas (some props and window frames): the denoiser at 256 samples leaves noise on tiny charts. More samples need gap 1.
+
 ## M6: the arcade (2026-12-07)
 
 ### Built

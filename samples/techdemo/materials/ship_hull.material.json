@@ -1,0 +1,12 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "texture": "asset:textures/models/dutch_ship_medium_hull_color.webp",
+  "normalMap": "asset:textures/models/dutch_ship_medium_hull_normal.webp",
+  "metalRoughMap": "asset:textures/models/dutch_ship_medium_hull_mr.webp",
+  "roughness": 1,
+  "metalness": 1,
+  "heightMap": "asset:textures/models/dutch_ship_medium_hull_height.webp",
+  "heightScale": 0.008,
+  "doubleSided": true
+}

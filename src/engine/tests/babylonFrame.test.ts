@@ -288,6 +288,64 @@ describe("a frame graph build that outlives its frame", () => {
   });
 });
 
+describe("a frame graph build while shaders compile (ADR 0697 §3)", () => {
+  it("goes live without waiting for its meshes' materials to be ready", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    // As Babylon's: waiting for readiness waits while any mesh's shaders compile (here, for ever).
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation((waitForReadiness = true) => (waitForReadiness ? new Promise<void>(() => undefined) : Promise.resolve()));
+    try {
+      frame.render([{ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects: null, toneMapping: "none", exposure: 1 }], [], [], 1);
+      await vi.waitFor(() => expect(frame.ready).toBe(true)); // once the finish pass's own shader has compiled
+      expect(scene.frameGraph).not.toBeNull();
+    } finally {
+      build.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+
+  it("waits for its passes' own shaders (a post-process run before its effect is ready throws)", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { FrameGraphPostProcessTask } = await import("@babylonjs/core/FrameGraph/Tasks/PostProcesses/postProcessTask.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.resolve());
+    const compiling = vi.spyOn(FrameGraphPostProcessTask.prototype, "isReady").mockReturnValue(false); // the finish pass's
+    try {
+      frame.render([{ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects: null, toneMapping: "none", exposure: 1 }], [], [], 1);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(frame.ready).toBe(false);
+      compiling.mockRestore();
+      await vi.waitFor(() => expect(frame.ready).toBe(true));
+    } finally {
+      compiling.mockRestore();
+      build.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
 describe("rebuilding the frame graph (ADR 0274)", () => {
   // A rebuilding frame shows the clear colour, so a change the finish pass's uniforms carry must not rebuild.
   it("rebuilds when a camera's pass plan changes, not when only finish-pass values do", async () => {
@@ -472,7 +530,7 @@ describe("skin's subsurface pass (ADR 0691 §2)", () => {
       await new Promise((r) => setTimeout(r, 0));
       added.mockClear();
 
-      frame.subsurface = { samples: 21, profiles: new SubsurfaceProfileTable(() => {}) };
+      frame.subsurface = { samples: 21, profiles: new SubsurfaceProfileTable(() => {}), drawn: true };
       frame.render([view], [], [], 1); // a new plan key: rebuilt with the pass
       await new Promise((r) => setTimeout(r, 20)); // Babylon records the tasks, then waits for them to be ready
       const tasks = added.mock.calls.map(([task]) => task);
@@ -505,6 +563,135 @@ describe("skin's subsurface pass (ADR 0691 §2)", () => {
     } finally {
       added.mockRestore();
       logged.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
+describe("hair's depth prepass (ADR 0691 §3)", () => {
+  it("is built while the scene has hair, just before the render pass, which draws into its outputs; skipped per frame without a rebuild", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    // A NullEngine can't build the graph's textures or run its passes: what's checked is the tasks and their switches.
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.resolve());
+    const run = vi.spyOn(scene, "render").mockImplementation(() => {});
+    const draw = async () => {
+      frame.render([view], [], [], 1);
+      await vi.waitFor(() => expect(frame.ready).toBe(true)); // a rebuild goes live once its passes' shaders compile
+    };
+    try {
+      await draw();
+      expect(added.mock.calls.map(([t]) => t.name)).not.toContain("hairPrepass0"); // no hair: no task
+      added.mockClear();
+
+      frame.hairPrepass = "run";
+      await draw(); // a new plan key: rebuilt with the prepass
+      const tasks = added.mock.calls.map(([task]) => task);
+      const names = tasks.map((t) => t.name);
+      expect(names.indexOf("hairPrepass0")).toBe(names.indexOf("render0") - 1);
+      const clear = tasks[names.indexOf("clear0")] as unknown as { outputTexture: number; outputDepthTexture: number };
+      const prepass = tasks[names.indexOf("hairPrepass0")] as FrameGraphObjectRendererTask & { colourPass: number };
+      const render = tasks[names.indexOf("render0")] as FrameGraphObjectRendererTask;
+      expect(prepass.targetTexture).toBe(clear.outputTexture);
+      expect(prepass.depthTexture).toBe(clear.outputDepthTexture);
+      expect(render.targetTexture).toBe(prepass.outputTexture);
+      expect(render.depthTexture).toBe(prepass.outputDepthTexture);
+      expect(prepass.colourPass).toBe(render.objectRenderer.renderPassId);
+      expect(prepass.camera).toBe(camera);
+      // TAA jitters the prepass as it jitters the render pass, so the depths match.
+      const taa = tasks[names.indexOf("taa0")] as FrameGraphMycoTAATask;
+      expect(taa.objectRenderer).toBe(render.objectRenderer);
+      expect(taa.prepass).toBe(prepass.objectRenderer);
+      // Alpha-tested hair only: no opaque, transparent or depth-only lists, particles or sprites.
+      expect([prepass.renderAlphaTestMeshes, prepass.renderOpaqueMeshes, prepass.renderTransparentMeshes, prepass.renderDepthOnlyMeshes, prepass.renderParticles, prepass.renderSprites]).toEqual([true, false, false, false, false, false]);
+      await draw();
+      expect(frame.ready).toBe(true);
+      expect(prepass.disabled).toBe(false);
+
+      // No hair drew last frame: the task skips (an empty pass) and the graph isn't rebuilt; back on likewise.
+      added.mockClear();
+      build.mockClear();
+      frame.hairPrepass = "idle";
+      await draw();
+      expect(prepass.disabled).toBe(true);
+      frame.hairPrepass = "run";
+      await draw();
+      expect(prepass.disabled).toBe(false);
+      expect(build).not.toHaveBeenCalled();
+      expect(added).not.toHaveBeenCalled();
+      expect(run).toHaveBeenCalled();
+    } finally {
+      added.mockRestore();
+      build.mockRestore();
+      run.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
+describe("the shadow map of a Light that's off (ADR 0699)", () => {
+  it("is kept and skipped per frame without a rebuild, and drawn while the warm-up draws", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { PointLight } = await import("@babylonjs/core/Lights/pointLight.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const light = new PointLight("lantern", new Vector3(0, 2, 0), scene);
+    const frame = new BabylonFrame(scene);
+    const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
+    const request = (drawn: boolean) => ({ light, drawn, cascaded: false, mapSize: 256, numCascades: 1, shadowMaxZ: 100, filter: "pcf" as const, kernel: "low" as const, bias: 0, normalBias: 0, lightSizeUV: 0 });
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.resolve());
+    const run = vi.spyOn(scene, "render").mockImplementation(() => {});
+    const draw = async (drawn: boolean) => {
+      frame.render([view], [request(drawn)], [], 1);
+      await vi.waitFor(() => expect(frame.ready).toBe(true));
+    };
+    try {
+      await draw(false);
+      const shadow = added.mock.calls.map(([t]) => t).find((t) => t.name === "shadow0")!;
+      expect(shadow).toBeDefined();
+      await draw(false);
+      expect(shadow.disabled).toBe(true); // off: its map kept, not drawn
+      build.mockClear();
+      added.mockClear();
+      await draw(true);
+      expect(shadow.disabled).toBe(false); // lit: drawn, the graph as it was
+      frame.drawUndrawnShadows = true;
+      await draw(false);
+      expect(shadow.disabled).toBe(false); // off, but the warm-up draws: drawn, so its casters' depth variants compile
+      frame.drawUndrawnShadows = false;
+      await draw(false);
+      expect(shadow.disabled).toBe(true);
+      expect(build).not.toHaveBeenCalled();
+      expect(added).not.toHaveBeenCalled();
+    } finally {
+      added.mockRestore();
+      build.mockRestore();
+      run.mockRestore();
       frame.dispose();
       scene.dispose();
       engine.dispose();
@@ -553,7 +740,7 @@ describe("a frame graph build that fails (ADR 0641)", () => {
       expect(String(logged.mock.calls[1][0])).toContain("out of memory");
       fail = false;
       expect(await frames(120)).toBe(1); // 120 frames later, the build succeeds and the frame draws
-      expect(frame.ready).toBe(true);
+      await vi.waitFor(() => expect(frame.ready).toBe(true)); // once its passes' shaders compile
       expect(scene.frameGraph).not.toBeNull();
     } finally {
       build.mockRestore();

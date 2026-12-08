@@ -160,7 +160,8 @@ function mapColor(language: PbrLanguage, name: string, sampler: string, uv: stri
     `#ifdef ${define}`,
     `${name} = ${g.sample(sampler, uv)}.rgb;`,
     `#ifdef ${define.replace("MAP", "")}_GAMMA`,
-    `${name} = toLinearSpace(${name});`,
+    // Babylon's WGSL `toLinearSpace` takes an f32; its vec3 overload is `toLinearSpaceVec3`.
+    `${name} = ${language === "wgsl" ? "toLinearSpaceVec3" : "toLinearSpace"}(${name});`,
     "#endif",
     "#endif",
   ];

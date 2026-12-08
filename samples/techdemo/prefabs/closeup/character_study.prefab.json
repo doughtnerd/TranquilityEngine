@@ -1,0 +1,299 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "study",
+      "name": "Character Study (station 4)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "bust",
+      "name": "MakeHuman Bust",
+      "parent": "study",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              -0.2
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "plinth",
+      "name": "Plinth",
+      "parent": "bust",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.665,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.36,
+              1.33,
+              0.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/c_plinth.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "head",
+      "name": "Head",
+      "parent": "bust",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.33,
+              0
+            ],
+            "rotation": [
+              0,
+              -0.121869,
+              0,
+              0.992546
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "head-skin",
+      "name": "Skin",
+      "parent": "head",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/makehuman_head.glb",
+            "material": "asset:materials/c_skin.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "head-eyes",
+      "name": "Eyes",
+      "parent": "head",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/makehuman_eyes.glb",
+            "material": "asset:materials/c_eye.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "head-eyebrows",
+      "name": "Eyebrows",
+      "parent": "head",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/makehuman_eyebrows.glb",
+            "material": "asset:materials/c_eyebrows.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "head-eyelashes",
+      "name": "Eyelashes",
+      "parent": "head",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/makehuman_eyelashes.glb",
+            "material": "asset:materials/c_eyelashes.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "head-hair",
+      "name": "Hair",
+      "parent": "head",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/makehuman_hair.glb",
+            "material": "asset:materials/c_hair.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fill",
+      "name": "Fill Light (area)",
+      "parent": "study",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.95,
+              2.3,
+              1.4
+            ],
+            "rotation": [
+              0.051598,
+              0.945831,
+              -0.187966,
+              0.259635
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "area",
+            "unit": "nits",
+            "intensity": 15000,
+            "color": [
+              1,
+              0.95,
+              0.9,
+              1
+            ],
+            "width": 0.9,
+            "height": 0.6,
+            "contactShadows": true,
+            "contactShadowLength": 0.15
+          }
+        }
+      ]
+    }
+  ]
+}

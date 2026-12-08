@@ -2,13 +2,14 @@
  * Baking a scene's lightmaps (ADR 0690 §3, §4, §6, §7): what the Lighting panel's Bake, Clear and out-of-date state
  * run, with no UI, so it is testable without a browser.
  *
- * **Bake.** Reads the scene (`sceneInputs.ts`), loads each static renderer's meshes and puts them in world space (a mesh
+ * **Bake.** Reads the scene (`sceneInputs.ts`), stores the lightmap UVs of the models it bakes where they're missing or
+ * stale (ADR 0695 as amended: only lightmapped models get them), loads each static renderer's meshes and puts them in world space (a mesh
  * without a second UV set occludes and bounces light but gets no texels, with a problem saying so), packs one chart
  * per lightmapped mesh into atlases (`packing.ts`, `texelsPerUnit × lightmapScale`), builds the core's flat scene (each
  * triangle's material: the renderer's material asset's constant colours, else the model's own surface's; textures
- * aren't averaged), traces each atlas with the bake core (`bakeCore.ts`: native in the desktop editor, wasm elsewhere,
- * stepped tile by tile so the page stays responsive), encodes the texels as RGBD and direction PNGs, and writes
- * `<scene>.lightmaps/` (stale atlas files go). Then every light probe volume with `refresh: "baked"` is traced from its
+ * aren't averaged), traces each atlas with the bake core (`bakeCore.ts`: native in the desktop editor, wasm in a Web
+ * Worker in a browser so the page stays responsive, ADR 0695; wasm inline in Node), encodes the texels as RGBD and
+ * direction PNGs, and writes `<scene>.lightmaps/` (stale atlas files go). Then every light probe volume with `refresh: "baked"` is traced from its
  * probes (§4) and written as `.lpv`, the World reads the new bake (`_reloadLightmaps`) and reflection probes capture
  * again so their cubes hold the baked light (§7).
  *
@@ -21,7 +22,7 @@ import type { MeshRenderer } from "../../../engine/render/components";
 import { encodeDirections } from "../../../engine/render/lightmaps/directional";
 import { directionTextureName, formatLightmaps, LIGHTMAPS_FILE, lightTextureName, parseLightmaps, type LightmapAtlasEntry, type LightmapEntry, type LightmapPlacement, type LightmapsFile } from "../../../engine/render/lightmaps/format";
 import { applyScaleOffset, packCharts, uvChartStats, type LightmapChart } from "../../../engine/render/lightmaps/packing";
-import { decodeRGBD, encodeRGBD } from "../../../engine/render/lightmaps/rgbd";
+import { decodeRGBD, encodeRGBD, rgbdScaleFor } from "../../../engine/render/lightmaps/rgbd";
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
 import { _reloadLightmaps } from "../../../engine/render/lightmaps/worldLightmaps";
 import { primeProbeVolumeFile, probeVolumeBakePath } from "../../../engine/render/probeVolume/files";
@@ -30,7 +31,9 @@ import type { LightProbeVolume } from "../../../engine/render/probeVolume/LightP
 import { encodeProbeVolume, type ProbeVolumeData } from "../../../engine/render/probeVolume/lpvFile";
 import { SH_FLOATS } from "../../../engine/render/probeVolume/sh";
 import { Assets, type AssetSource } from "../../../engine/scene/Assets";
-import { DEFAULT_SLOT, loadMeshes, materialSlots, type ModelMesh, type SurfaceInfo } from "../../../engine/scene/models";
+import { normalizeAssetPath } from "../../../engine/scene/assetPath";
+import { splitSpriteRef } from "../../../engine/scene/importSettings";
+import { BUILTIN_PREFIX, DEFAULT_SLOT, loadMeshes, materialSlots, storeLightmapUvs, type ModelMesh, type SurfaceInfo } from "../../../engine/scene/models";
 import { lightmapsFolderOf } from "../../../engine/scene/scenePath";
 import { loadBakeCore, MATERIAL_FLOATS, NOT_LIGHTMAPPED, PROBE_FLOATS, type BakeScene } from "./bakeCore";
 import { bakeEnvironment } from "./environmentMap";
@@ -54,9 +57,9 @@ export interface LightmapProject {
 
 /** How a bake is going. */
 export interface LightmapBakeProgress {
-  /** Tracing an atlas, or the light probe volumes. */
-  readonly stage: "atlas" | "probes";
-  /** Which atlas (or volume), from 0, of how many. */
+  /** Generating the baked models' lightmap UVs (ADR 0695), tracing an atlas, or the light probe volumes. */
+  readonly stage: "uvs" | "atlas" | "probes";
+  /** Which model, atlas or volume, from 0, of how many. */
   readonly item: number;
   readonly items: number;
   /** Tiles done of tiles in the current atlas or volume. */
@@ -257,6 +260,18 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   const inputs = sceneInputs(options.world, options.sceneNode, settings, options.meshVersion);
   const problems = [...inputs.problems];
   if (inputs.renderers.length === 0 && inputs.probeVolumes.length === 0) throw new Error("Nothing to bake: turn on Contribute GI for the static Mesh Renderers (or add a Light Probe Volume with Refresh set to baked).");
+  // ADR 0695 as amended: the models baked here are lightmapped, so their lightmap UVs are generated and stored first
+  // where missing or stale (each model then loads again with them).
+  const models = [...new Set(inputs.renderers.map((s) => splitSpriteRef(normalizeAssetPath(s.renderer.mesh)).path).filter((m) => m && !m.startsWith(BUILTIN_PREFIX)))].sort();
+  for (let i = 0; i < models.length; i++) {
+    if (signal?.aborted) throw abortError();
+    options.onProgress?.({ stage: "uvs", item: i, items: models.length, done: 0, total: 1, rays: 0, elapsedMs: performance.now() - started });
+    try {
+      await storeLightmapUvs(models[i]!);
+    } catch (err) {
+      problems.push(`${models[i]}: couldn't generate its lightmap UVs (${err instanceof Error ? err.message : String(err)}).`);
+    }
+  }
   const table = new MaterialTable();
   const { pieces, meshCounts } = await gatherPieces(inputs.renderers, table, problems);
   if (signal?.aborted) throw abortError();
@@ -290,9 +305,10 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
         { signal, onProgress: progress("atlas", a, packing.atlases.length) },
       );
       rays += r.rays;
-      images.push({ path: lightTextureName(a), image: { width, height, channels: 4, depth: 8, data: encodeRGBD(r.irradiance) } });
+      const scale = rgbdScaleFor(r.irradiance); // physical light units bake past RGBD's 255
+      images.push({ path: lightTextureName(a), image: { width, height, channels: 4, depth: 8, data: encodeRGBD(r.irradiance, undefined, scale) } });
       if (r.direction) images.push({ path: directionTextureName(a), image: { width, height, channels: 4, depth: 8, data: encodeDirections(r.direction, null) } });
-      atlases.push({ width, height, light: lightTextureName(a), ...(r.direction ? { direction: directionTextureName(a) } : {}) });
+      atlases.push({ width, height, light: lightTextureName(a), ...(r.direction ? { direction: directionTextureName(a) } : {}), ...(scale !== 1 ? { scale } : {}) });
     }
     // §4: light probe volumes from the same tracer.
     for (let i = 0; i < inputs.probeVolumes.length; i++) {

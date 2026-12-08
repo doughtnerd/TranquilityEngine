@@ -127,10 +127,13 @@ export function requireWebGPU(webgpu: boolean): void {
 /** How long Play may take to start: it type-checks the project's scripts first (ADR 0125), in a TypeScript worker that starts cold in each page. */
 export const PLAY_START = 20_000;
 
-/** Press Play and wait until the game runs (the Stop button shows). */
-export async function play(page: Page): Promise<void> {
+/**
+ * Press Play and wait until the game runs (the Stop button shows). `startTimeout`: how long Play may take to start (default
+ * `PLAY_START`), longer for a project with many scripts to type-check in a cold worker.
+ */
+export async function play(page: Page, o: { startTimeout?: number } = {}): Promise<void> {
   await page.getByRole("button", { name: "Play", exact: true, description: /^Play the open scene/ }).click();
-  await expect(page.getByRole("button", { name: /Stop/ })).toBeVisible({ timeout: PLAY_START });
+  await expect(page.getByRole("button", { name: "Stop", exact: true, description: /^Stop playing/ })).toBeVisible({ timeout: o.startTimeout ?? PLAY_START });
 }
 
 // --- The editor's window hooks, and opening the editor (ADR 0330) ---------------------------------------------------------
@@ -249,7 +252,7 @@ export const readAudioDebug = <T extends AudioDebug = AudioDebug>(page: Page): P
  */
 export async function playWithAudio(page: Page, o: { backend?: "core" | "babylon"; startTimeout?: number } = {}): Promise<void> {
   await page.getByRole("button", { name: "Play", exact: true }).click();
-  await expect(page.getByRole("button", { name: /Stop/ })).toBeVisible({ timeout: o.startTimeout ?? PLAY_START });
+  await expect(page.getByRole("button", { name: "Stop", exact: true, description: /^Stop playing/ })).toBeVisible({ timeout: o.startTimeout ?? PLAY_START });
   await page.mouse.click(480, 250);
   await expect.poll(async () => (await readAudioDebug(page))?.status, { timeout: 30_000 }).toBe("running");
   expect((await readAudioDebug(page))!.core.backend).toBe(o.backend ?? "core");

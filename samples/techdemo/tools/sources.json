@@ -120,6 +120,26 @@
     ],
     "settings": "LOD0 59997 triangles (from 69162), textures WebP ≤ 1024px"
   },
+  "dutch_ship_medium:hull": {
+    "kind": "model",
+    "title": "Dutch Ship Medium",
+    "url": "https://polyhaven.com/a/dutch_ship_medium",
+    "authors": [
+      "James Ray Cock",
+      "Rico Cilliers",
+      "Nicolò Zubbini"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "textures/models/dutch_ship_medium_hull_color.webp",
+      "textures/models/dutch_ship_medium_hull_normal.webp",
+      "textures/models/dutch_ship_medium_hull_mr.webp",
+      "textures/models/dutch_ship_medium_hull_height.webp",
+      "materials/ship_hull.material.json"
+    ],
+    "settings": "the Dutch ship's hull and deck planks: the model's own hull images copied out of its .glb, height derived from Poly Haven's hull_arm map, drawn with parallax occlusion"
+  },
   "Fabric085": {
     "kind": "texture",
     "title": "Fabric085",
@@ -277,6 +297,75 @@
     ],
     "settings": "LOD0 5999 triangles (from 10728), textures WebP ≤ 512px"
   },
+  "makehuman": {
+    "kind": "model",
+    "title": "MakeHuman base mesh hm08 and macro targets",
+    "url": "https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data",
+    "authors": [
+      "MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier)",
+      "originally Manuel Bastioni"
+    ],
+    "licence": "CC0 1.0",
+    "site": "MakeHuman",
+    "files": [
+      "models/makehuman_head.glb",
+      "models/makehuman_head.glb.meta.json"
+    ],
+    "notes": {
+      "models/makehuman_head.glb": "station 4's bust: hm08 with the young male macro targets, cropped to head, neck and shoulder tops (8980 of the body's 26756 triangles, no decimation needed), UVs repacked into the skin atlas",
+      "models/makehuman_head.glb.meta.json": "import settings"
+    }
+  },
+  "makehuman:system-assets": {
+    "kind": "model",
+    "title": "MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)",
+    "url": "http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+    "authors": [
+      "MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier)"
+    ],
+    "licence": "CC0 1.0",
+    "site": "MakeHuman",
+    "files": [
+      "models/makehuman_eyes.glb",
+      "models/makehuman_eyes.glb.meta.json",
+      "models/makehuman_eyebrows.glb",
+      "models/makehuman_eyebrows.glb.meta.json",
+      "models/makehuman_eyelashes.glb",
+      "models/makehuman_eyelashes.glb.meta.json",
+      "models/makehuman_hair.glb",
+      "models/makehuman_hair.glb.meta.json",
+      "textures/makehuman/skin_color.jpg",
+      "textures/makehuman/iris.png",
+      "textures/makehuman/sclera.png",
+      "textures/makehuman/eyebrows.webp",
+      "textures/makehuman/eyebrows_flow.png",
+      "textures/makehuman/eyelashes.webp",
+      "textures/makehuman/eyelashes_flow.png",
+      "textures/makehuman/hair.webp",
+      "textures/makehuman/hair_flow.png",
+      "textures/makehuman/hair_normal.webp"
+    ],
+    "notes": {
+      "models/makehuman_eyes.glb": "the eyes: the eye shader's eyeball mesh (pupil at UV 0.5, 0.5; iris edge 25.6° from it) fitted to the boxes of the high-poly eye proxy's cornea shells",
+      "models/makehuman_eyes.glb.meta.json": "import settings",
+      "models/makehuman_eyebrows.glb": "the eyebrow001 proxy fitted to the bust (192 triangles)",
+      "models/makehuman_eyebrows.glb.meta.json": "import settings",
+      "models/makehuman_eyelashes.glb": "the eyelashes02 proxy fitted to the bust (368 triangles)",
+      "models/makehuman_eyelashes.glb.meta.json": "import settings",
+      "models/makehuman_hair.glb": "the short02 hair cap proxy fitted to the bust (3344 triangles)",
+      "models/makehuman_hair.glb.meta.json": "import settings",
+      "textures/makehuman/skin_color.jpg": "young_caucasian_male skin: the bust's UV islands cut from the 2048² texture and repacked at full resolution into 1536² (JPG)",
+      "textures/makehuman/iris.png": "brown eye: the iris disc cut from brown_eye.png (centred on the measured pupil, edge at the limbus)",
+      "textures/makehuman/sclera.png": "brown eye: brown_eye.png's painted eyeball re-projected into the eyeball mesh's UVs (azimuthal about the pupil)",
+      "textures/makehuman/eyebrows.webp": "eyebrow001: colour and alpha, 512² WebP",
+      "textures/makehuman/eyebrows_flow.png": "eyebrow001: flow map (strand direction from the texture's structure tensor, RG)",
+      "textures/makehuman/eyelashes.webp": "eyelashes02: colour and alpha, 512² WebP",
+      "textures/makehuman/eyelashes_flow.png": "eyelashes02: flow map (strand direction from the texture's structure tensor, RG)",
+      "textures/makehuman/hair.webp": "short02 hair: colour and alpha, 1024² WebP",
+      "textures/makehuman/hair_flow.png": "short02 hair: flow map (strand direction from the texture's structure tensor, RG)",
+      "textures/makehuman/hair_normal.webp": "short02 hair: normal map, 1024² WebP"
+    }
+  },
   "marble_bust_01": {
     "kind": "model",
     "title": "Marble Bust 01",
@@ -316,6 +405,24 @@
       "models/modular_wooden_pier.glb.meta.json"
     ],
     "settings": "LOD0 49986 triangles (from 84780), textures WebP ≤ 1024px"
+  },
+  "modular_wooden_pier:planks": {
+    "kind": "model",
+    "title": "Modular Wooden Pier",
+    "url": "https://polyhaven.com/a/modular_wooden_pier",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "textures/models/modular_wooden_pier_planks_color.webp",
+      "textures/models/modular_wooden_pier_planks_normal.webp",
+      "textures/models/modular_wooden_pier_planks_mr.webp",
+      "textures/models/modular_wooden_pier_planks_height.webp",
+      "materials/pier_planks.material.json"
+    ],
+    "settings": "the pier's deck planks: the model's own planks images copied out of its .glb, height derived from Poly Haven's planks_ao map, drawn with parallax occlusion"
   },
   "ocean_buoy": {
     "kind": "model",

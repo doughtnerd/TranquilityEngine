@@ -71,10 +71,15 @@ class ProbeVolumeDefines extends MaterialDefines {
   MYCO_PV4 = false;
 }
 
+/**
+ * A lightmapped mesh (ADR 0690 §7) takes none of it, its samplers included: its lightmap holds the irradiance, and on
+ * WebGPU every declared sampler counts against the 16 a stage may have (a lightmapped, shadowed, area-lit material in a
+ * volume declared 17 and its pipeline failed).
+ */
 const declarations = (wgsl: boolean): string => {
   let out = "";
   for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) {
-    out += `#ifdef ${DEFINE(i)}\n`;
+    out += `#if defined(${DEFINE(i)}) && !defined(MYCO_LIGHTMAP)\n`;
     out += wgsl ? `var ${sampler(i)}Sampler: sampler;\nvar ${sampler(i)}: texture_3d<f32>;\n` : `uniform highp sampler3D ${sampler(i)};\n`;
     out += "#endif\n";
   }
@@ -134,7 +139,7 @@ function blend(wgsl: boolean): string {
     : `vec3 mycoProbeIrradiance(vec3 environment, vec3 p, vec3 n) {\n  vec3 sum = vec3(0.0);\n  float left = 1.0;\n  vec4 s;\n${body}  return sum + left * environment;\n}\n`;
 }
 
-const definitions = (wgsl: boolean): string => `${declarations(wgsl)}#ifdef MYCO_PV1\n${wgsl ? SAMPLE_WGSL : SAMPLE_GLSL}${blend(wgsl)}#endif\n`;
+const definitions = (wgsl: boolean): string => `${declarations(wgsl)}#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\n${wgsl ? SAMPLE_WGSL : SAMPLE_GLSL}${blend(wgsl)}#endif\n`;
 
 /** At the `irradiance` point: the volumes' irradiance in place of the environment's; not on lightmapped meshes, whose lightmap holds it (ADR 0690 §7). */
 const APPLY_WGSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif";
@@ -186,7 +191,7 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: definitions(wgsl),
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { irradiance: wgsl ? APPLY_WGSL : APPLY_GLSL }), // ADR 0222
+      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { irradiance: wgsl ? APPLY_WGSL : APPLY_GLSL }, { layer: 1 }), // ADR 0222; layer 1: the lightmap plugin is at layer 0 of the same point
     };
   }
 }

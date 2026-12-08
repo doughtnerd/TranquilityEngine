@@ -10,6 +10,7 @@ import { uiAnimationReady } from "../ui/animation/UIAnimator";
 import { parseFilter } from "../ui/document/filterValues";
 import { filterReach, filterStepsOf, filterText } from "../ui/filters";
 import { filterPixels } from "../render/filterPixels";
+import { filterShrink } from "../ui/draw/filterSteps";
 import { buildUI, byId, classList, loadUITestSupport } from "./uiMarkup";
 
 const DT = 1 / 64;
@@ -172,5 +173,15 @@ describe("backdrop-filter (ADR 0432)", () => {
     for (let i = 0; i < 33; i++) engine.step(DT);
     expect(r.backdropBlur).toBeCloseTo(4, 4);
     expect(r.backdropBrightness).toBeCloseTo(0.75, 4);
+  });
+});
+
+describe("how much smaller a filter chain is drawn (ADR 0700 §3)", () => {
+  it("shrinks by a power of two up to 4, keeping the shrunk blur at 2 pixels or more; not without a blur or with a drop shadow", () => {
+    const blur = (radius: number) => ({ kind: "blur" as const, radius });
+    expect([0, 3, 4, 7.9, 8, 15, 16, 40].map((r) => filterShrink([blur(r)]))).toEqual([1, 1, 2, 2, 4, 4, 4, 4]);
+    expect(filterShrink([{ kind: "saturate", amount: 1.3 }])).toBe(1);
+    expect(filterShrink([blur(2), { kind: "saturate", amount: 1.3 }, blur(20)])).toBe(4); // the strongest blur
+    expect(filterShrink([blur(20), { kind: "drop-shadow", x: 1, y: 1, blur: 0, color: Color.from("#000") }])).toBe(1);
   });
 });

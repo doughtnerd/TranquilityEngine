@@ -53,3 +53,23 @@ export function filterReach(steps: readonly UIFilterStep[]): number {
   }
   return Math.ceil(reach);
 }
+
+/** The most a blur is drawn shrunk by (`filterShrink`). */
+const MAX_SHRINK = 4;
+
+/**
+ * How much smaller a chain can be drawn, then scaled back up, without losing what it shows (ADR 0700 §3): a power of two
+ * up to 4, the largest at most half its strongest blur's radius, so the shrunk blur keeps a radius of 2 or more and
+ * smooths the scaling away. 1 for a chain without a blur, or with a drop shadow (which draws the unblurred image over
+ * it). As Unreal's Slate blur (`FSlatePostProcessor::BlurRect`) downsamples by its kernel's size before blurring.
+ */
+export function filterShrink(steps: readonly UIFilterStep[]): number {
+  let radius = 0;
+  for (const s of steps) {
+    if (s.kind === "drop-shadow") return 1;
+    if (s.kind === "blur") radius = Math.max(radius, s.radius);
+  }
+  let k = 1;
+  while (k < MAX_SHRINK && k * 2 <= radius / 2) k *= 2;
+  return k;
+}

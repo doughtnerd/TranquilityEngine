@@ -53,7 +53,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plinth_stone.material.json"
+            "material": "asset:materials/plinth_stone.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.15
           }
         }
       ]
@@ -89,7 +91,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/house_c_walls.material.json",
-            "occlusion": "occluder"
+            "occlusion": "occluder",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -124,7 +128,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/house_c_gable.material.json"
+            "material": "asset:materials/house_c_gable.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -159,7 +165,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/house_c_roof.material.json"
+            "material": "asset:materials/house_c_roof.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -194,7 +202,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/house_c_roof.material.json"
+            "material": "asset:materials/house_c_roof.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -229,7 +239,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_beam.material.json"
+            "material": "asset:materials/wood_beam.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -264,7 +276,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/chimney_brick.material.json"
+            "material": "asset:materials/chimney_brick.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -299,7 +313,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_door.material.json"
+            "material": "asset:materials/wood_door.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -334,7 +350,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -370,7 +388,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_dark.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -405,7 +425,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -440,7 +462,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -476,7 +500,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_lit.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -511,7 +537,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -546,7 +574,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -582,7 +612,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_lit.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -617,7 +649,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -652,7 +686,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -688,7 +724,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_dark.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -723,7 +761,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -758,7 +798,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -794,7 +836,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_lit.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -829,7 +873,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -864,7 +910,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -900,7 +948,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_lit.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -935,7 +985,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -970,7 +1022,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1006,7 +1060,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_dark.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1041,7 +1097,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1076,7 +1134,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1112,7 +1172,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_lit.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1147,7 +1209,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1182,7 +1246,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1218,7 +1284,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_lit.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1253,7 +1321,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1288,7 +1358,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1324,7 +1396,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_dark.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1359,7 +1433,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1394,7 +1470,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1430,7 +1508,9 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/window_lit.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1465,7 +1545,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1500,7 +1582,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
+            "material": "asset:materials/wood_frame.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]
@@ -1535,7 +1619,9 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/iron.material.json"
+            "material": "asset:materials/iron.material.json",
+            "contributeGI": true,
+            "lightmapScale": 0.25
           }
         }
       ]

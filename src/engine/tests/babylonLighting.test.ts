@@ -477,6 +477,48 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
     expect(dirty()).toBe(true);
   });
 
+  it("keeps an off shadow-casting light's shadow map, undrawn, so turning it on changes no material (ADR 0699)", () => {
+    Graphics.quality = "High";
+    light({ type: "directional", castShadows: true }, [0, 10, 0], [90, 0, 0]);
+    const lantern = light({ type: "point", castShadows: true }, [1, 2, 3]);
+    lantern.enabled = false;
+    sync();
+    const babylon = byName("light:light point")!;
+    expect(babylon.shadowEnabled).toBe(true);
+    expect(babylon.intensity).toBe(0);
+    expect(shadows.map((s) => [s.light, s.drawn])).toEqual([[byName("light:light directional"), true], [babylon, false]]);
+    // Lit: its map is drawn, and no lit mesh needs its shader defines rebuilt.
+    const dirty = litProbe(scene);
+    lantern.enabled = true;
+    sync();
+    expect(shadows.find((s) => s.light === babylon)?.drawn).toBe(true);
+    expect(babylon.intensity).toBeGreaterThan(0);
+    expect(dirty()).toBe(false);
+  });
+
+  it("parks a shadow-casting point light that went away with its map, undrawn, for the next one to take without a recompile (ADR 0700 §4)", () => {
+    Graphics.quality = "High";
+    light({ type: "directional", castShadows: true }, [0, 10, 0], [90, 0, 0]);
+    const brazier = light({ type: "point", castShadows: true }, [1, 2, 3]);
+    sync();
+    const babylon = byName("light:light point")!;
+    GameObject.destroy(brazier.node);
+    lighting.release(brazier);
+    sync();
+    // Parked: dark, still shadow-enabled, its map asked for and not drawn.
+    expect(babylon.intensity).toBe(0);
+    expect(babylon.shadowEnabled).toBe(true);
+    expect(shadows.find((s) => s.light === babylon)?.drawn).toBe(false);
+    // The next shadow-casting point light takes it: its map is drawn again, and no lit mesh needs new defines.
+    const dirty = litProbe(scene);
+    const next = light({ type: "point", castShadows: true, intensity: 4 }, [5, 6, 7]);
+    next.node.name = "second brazier";
+    sync();
+    expect(babylon.name).toBe("light:second brazier");
+    expect(shadows.find((s) => s.light === babylon)?.drawn).toBe(true);
+    expect(dirty()).toBe(false);
+  });
+
   describe("area lights, IES profiles and soft shadows (ADR 0688)", () => {
     type Edges = { _width: Vector3; _height: Vector3 };
     const areaLights = () => scene.lights.filter((l): l is RectAreaLight => l instanceof RectAreaLight);

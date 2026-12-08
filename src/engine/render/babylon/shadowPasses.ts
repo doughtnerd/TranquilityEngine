@@ -15,9 +15,14 @@ import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import "./cascadesGuard";
 import { cascadeCasterList, type CascadeExpander, type CustomRenderList } from "./shadowCulling";
 
-/** A light that casts shadows this frame. */
+/** A light that can cast shadows: its shadow map. */
 export interface ShadowRequest {
   light: IShadowLight;
+  /**
+   * Whether the map is drawn this frame: false for a Light that's off (ADR 0699). Its map stays, undrawn (the task's
+   * empty pass), so the materials it lights keep their shadow variant and turning it on recompiles nothing.
+   */
+  drawn: boolean;
   /** Cascades (directional only), following the first camera. */
   cascaded: boolean;
   mapSize: number;
@@ -56,9 +61,13 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
  * Each frame: every light's filter and bias, its cascades' reach, and each cascade's casters (only those that reach it,
  * compacted by `expander`'s casters that stand for many).
  */
-export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null): void {
+export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null, drawUndrawn = false): void {
   shadows.forEach((s, i) => {
     const task = tasks[i];
+    // ADR 0699: a Light that's off keeps its map, undrawn; drawn anyway while the warm-up draws (`drawUndrawn`), so the
+    // shadow-depth variants of every light type compile with the rest, as Unreal precaches them.
+    const drawn = s.drawn || drawUndrawn;
+    if (task && task.disabled === drawn) task.disabled = !drawn;
     if (task) shadowFilter(task, s); // ADR 0688
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
       task.shadowMaxZ = s.shadowMaxZ;

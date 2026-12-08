@@ -1,6 +1,7 @@
 // The Lightmaps plugin's editor half (ADR 0690 §8): the Lighting panel (the scene's Lightmapping settings, Bake,
 // Cancel, Clear, the out-of-date state and the atlas previews) and the `lightmaps` asset kind (a scene's
-// `<scene>.lightmaps/lightmaps.json`, which opens the Lighting panel). The bake itself is `bake.ts`.
+// `<scene>.lightmaps/lightmaps.json`, which opens the Lighting panel), and under a Mesh Renderer that contributes GI, its
+// model's lightmap UVs generated and stored (ADR 0695 as amended). The bake itself is `bake.ts`.
 import type { EditorPlugin } from "../../../editor/sdk";
 import { editor } from "../../../editor/sdk";
 import { lightmapsManifest } from "../manifest";
@@ -31,5 +32,6 @@ export const lightmapsEditorPlugin: EditorPlugin = {
       icon: LIGHTMAPS_ICON,
       open: () => editor.showPanel(LIGHTING_PANEL),
     });
+    context.registerInspectorSection("engine.MeshRenderer", () => import("./MeshRendererLightmapSection").then((m) => m.MeshRendererLightmapSection), { single: true });
   },
 };

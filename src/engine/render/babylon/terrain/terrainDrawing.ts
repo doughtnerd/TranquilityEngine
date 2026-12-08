@@ -30,6 +30,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { shadowRemappedVariables, shareShadowEffects } from "../graphMaterial";
 import { TERRAIN_SHADER_LAYERS, TerrainMaterialPlugin, type TerrainShaderState } from "./terrainMaterial";
+import { setThinInstanceMatrices } from "../thinInstanceMatrices";
 
 /** Texels a side of each layer's textures in the layer arrays. */
 export const LAYER_TEXTURE_SIZE = 1024;
@@ -273,7 +274,7 @@ export class BabylonTerrainDrawing {
       if (need * 16 > (buf?.length ?? 0)) {
         buf = new Float32Array(Math.max(16, need * 2) * 16);
         this.buffers[mask] = buf;
-        mesh.thinInstanceSetBuffer("matrix", buf, 16, false);
+        setThinInstanceMatrices(mesh, buf);
       }
     }
     const cellX = this.state.size[0] / cells, cellZ = this.state.size[1] / cells;

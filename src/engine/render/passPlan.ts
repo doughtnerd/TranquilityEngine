@@ -12,7 +12,7 @@ import { SSR_SETTINGS } from "./ssr";
 import type { FroxelGrid } from "./volumetricGrid";
 
 /** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "render" | "subsurface" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
+export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "hairPrepass" | "render" | "subsurface" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
 
 export interface CameraPassPlan {
   /**
@@ -62,6 +62,12 @@ export interface CameraPassPlan {
    * skin's diffuse light to a second target, the geometry pass adds albedo, and the camera isn't multisampled.
    */
   readonly subsurface: number;
+  /**
+   * ADR 0691 §3: whether the camera has hair's depth prepass (`hairPrepass`), which writes the depth of alpha-tested hair
+   * into the render pass's depth buffer just before it, so the render pass shades only the nearest hair layer. Built
+   * while the scene has hair on a tier that runs it; whether it draws in a frame (hair visible) is per-frame data.
+   */
+  readonly hairPrepass: boolean;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
 }
@@ -133,8 +139,11 @@ export interface VolumetricLayout {
  * pass blurs skin's diffuse light right after the render pass's opaque surfaces, before volumetric fog applies to them
  * and before the transparent surfaces draw over them (so neither is blurred into the skin); it reads the geometry pass's
  * depth and albedo.
+ *
+ * ADR 0691 §3: with `hairPrepass` hair's depth prepass runs right before the render pass, into its depth buffer (after
+ * the passes the render pass reads, so nothing between them touches that buffer).
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0, subsurface = 0): CameraPassPlan {
+export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0, subsurface = 0, hairPrepass = false): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
   const taa = effects?.antialias === "taa";
   const velocity = needsVelocity(effects);
@@ -151,6 +160,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   const lit = lights2D && lights2D.batches.length > 0 ? lights2D : null;
   if (lit) passes.push("lights2d");
   if (volumetric) passes.push("volumetric");
+  if (hairPrepass) passes.push("hairPrepass");
   passes.push("render");
   if (sss > 0) passes.push("subsurface");
   if (volumetric) passes.push("volumetricApply");
@@ -178,6 +188,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
     volumetric,
     contactShadows: contact,
     subsurface: sss,
+    hairPrepass,
   };
   return { ...plan, key: layoutKey(plan) };
 }

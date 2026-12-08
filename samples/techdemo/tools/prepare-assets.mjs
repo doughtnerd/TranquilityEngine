@@ -12,8 +12,18 @@
 // 3. Terrain layers: colour, normal and height maps from the ambientCG zips, resized to 1k JPG in textures/terrain/.
 //    Surface materials (village, M2): colour, OpenGL normal and a packed ARM map (red ambient occlusion, green
 //    roughness, blue metalness: glTF's layout, so one texture feeds a material's `occlusionMap` and `metalRoughMap`),
-//    1k JPG in textures/materials/. Decal sheets: colour with the zip's opacity as alpha, WebP in textures/decals/.
+//    1k JPG in textures/materials/. Sets with `height` (parallax occlusion, ADR 0691 §1, M9) also get the zip's
+//    displacement map as a greyscale 1k WebP (`<id>_height.webp`, white high). Decal sheets: colour with the zip's
+//    opacity as alpha, WebP in textures/decals/.
 //    Khronos glTF sample models (CC0 or CC-BY 4.0 only, checked in their metadata.json) are copied as they are.
+//    Model surfaces drawn with parallax (M9): Poly Haven publishes no displacement map for the pier or the Dutch ship,
+//    so their height is derived from the surface's ambient-occlusion map (dark gaps between planks are low); the
+//    surface's own colour, normal and metal/rough images are copied out of the committed .glb unchanged, a material
+//    asset draws them with that height, and the model's sidecar `materials` maps the surface to it (ADR 0089).
+//    Station 4's head (M9b, `--only makehuman`): MakeHuman's CC0 base mesh and two macro targets (from MakeHuman's
+//    repository at a pinned commit) and its system assets pack (eyes, eyebrows, eyelashes, a hair cap, a skin texture),
+//    each file's CC0 statement checked; makehuman.mjs crops the body to a head-and-shoulders bust, fits the proxies,
+//    repacks the skin's UV islands, re-cuts the eye texture for the eye shader and derives the strands' flow maps.
 // 4. Rewrites the generated part of LICENSES.md: every file written here with its source, author and licence.
 //
 // meshoptimizer and sharp are the repository's own dependencies; nothing is added to package.json.
@@ -23,6 +33,8 @@ import { join } from "node:path";
 import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import sharp from "sharp";
 import { SAMPLE, arg, download, fetchJson, sourceDir } from "./lib.mjs";
+import { bleedColour, buildBust, eyeTextures, packAtlas, strandFlow } from "./makehuman.mjs";
+import { glb, irisUv } from "./meshkit.mjs";
 
 sharp.concurrency(2);
 
@@ -33,6 +45,8 @@ sharp.concurrency(2);
  * `mask`: materials drawn alpha-tested instead of blended.
  */
 const LOD3 = { levels: [{ ratio: 0.5, error: 0.01 }, { ratio: 0.25, error: 0.02 }, { ratio: 0.1, error: 0.05 }], attributes: true, permissive: false, lockBorders: false, pixelError: 1 };
+/** Model surfaces drawn with parallax (M9, below): the model's sidecar maps each one to its material asset. */
+const surfaceMaterials = (model) => Object.fromEntries(MODEL_PARALLAX.filter((p) => p.model === model).map((p) => [`${model}_${p.surface}`, `asset:materials/${p.material}.material.json`]));
 const LOD2 = { levels: [{ ratio: 0.4, error: 0.015 }, { ratio: 0.15, error: 0.04 }], attributes: true, permissive: false, lockBorders: false, pixelError: 1 };
 export const MODELS = [
   // Bay and cliffs (M1): the heroes, at 1k.
@@ -73,13 +87,13 @@ export const TERRAIN_TEXTURES = [
 
 /** Surface materials (ambientCG, CC0) for the village's built-in-shape blockouts (M2): colour, normal, packed ARM. */
 export const MATERIAL_TEXTURES = [
-  { id: "Plaster001", use: "house walls (lime plaster)" },
-  { id: "PaintedPlaster017", use: "house walls (painted plaster)" },
-  { id: "Bricks105", use: "house walls, plinths and chimneys (bricks)" },
-  { id: "RoofingTiles013A", use: "roofs (clay tiles)" },
+  { id: "Plaster001", use: "house walls (lime plaster)", height: true },
+  { id: "PaintedPlaster017", use: "house walls (painted plaster)", height: true },
+  { id: "Bricks105", use: "house walls, plinths and chimneys (bricks)", height: true },
+  { id: "RoofingTiles013A", use: "roofs (clay tiles)", height: true },
   { id: "Wood098", use: "doors, shutters, beams, stall frames, shelves, crane" },
-  { id: "PavingStones151", use: "market square and cargo yard paving" },
-  { id: "Planks037A", use: "yard decking, gate and hatch planks" },
+  { id: "PavingStones151", use: "market square and cargo yard paving", height: true },
+  { id: "Planks037A", use: "yard decking, gate and hatch planks, boat decks", height: true },
   { id: "Fabric085", use: "stall awnings and the curio shop's cushion (sheen cloth)" },
   { id: "Metal049A", use: "the curio shop's brushed (anisotropic) metal" },
 ];
@@ -91,8 +105,42 @@ export const MATERIAL_TEXTURES = [
  */
 export const DECAL_TEXTURES = [{ id: "Leaking012A", use: "dirt and damp streaks under eaves and windows (DecalProjector)", alpha: { map: "Roughness", below: 34, range: 18 }, tint: [46, 38, 28] }];
 
+/**
+ * Model surfaces drawn with parallax occlusion (M9). `ao`: the Poly Haven map the height comes from (1k JPG) and its
+ * channel (an ARM map's red is occlusion); `blur`: its softening in pixels; `heightScale`: the material's.
+ */
+export const MODEL_PARALLAX = [
+  { key: "pier_planks", model: "modular_wooden_pier", surface: "planks", ao: "planks_ao", channel: 0, blur: 0.8, material: "pier_planks", heightScale: 0.015, use: "the pier's deck planks" },
+  { key: "ship_hull", model: "dutch_ship_medium", surface: "hull", ao: "hull_arm", channel: 0, blur: 1, material: "ship_hull", heightScale: 0.008, use: "the Dutch ship's hull and deck planks" },
+];
+
 /** Khronos glTF sample models: copied as they are (already small). `licence` is checked against the model's metadata.json. */
 export const KHRONOS_MODELS = [{ name: "RiggedFigure", licence: "CC-BY-4.0", use: "the cargo yard's ragdoll villager (a stand-in until M4's characters)" }];
+
+/**
+ * Station 4's head (M9b, plan §4.4 option B): MakeHuman's CC0 assets. The hm08 base mesh and two macro targets (a
+ * young, average, caucasian male: MakeHuman's own weights for gender 1, age 25, muscle and weight 0.5) come from
+ * MakeHuman's repository at a pinned commit; the eyes, eyebrows, eyelashes, hair cap and skin texture from MakeHuman's
+ * "system assets" pack (the assets MakeHuman ships, CC0 since September 2020). Each text file is checked for its CC0
+ * statement, and each image for the CC0 statement of the material file beside it. `keep(x, y)` (decimetres) crops
+ * the body to head, neck and the top of the shoulders, the cut rising over the shoulders like a sculpted bust.
+ */
+export const MAKEHUMAN = {
+  commit: "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+  base: "3dobjs/base.obj",
+  targets: [["targets/macrodetails/caucasian-male-young.target", 1], ["targets/macrodetails/universal-male-young-averagemuscle-averageweight.target", 1]],
+  pack: "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+  packPage: "http://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+  eyes: "eyes/high-poly/high-poly",
+  eyebrows: "eyebrows/eyebrow001/eyebrow001",
+  eyelashes: "eyelashes/eyelashes02/eyelashes02",
+  hair: "hair/short02/short02",
+  skin: ["skins/young_caucasian_male/young_lightskinned_male_diffuse.png", "skins/young_caucasian_male/young_caucasian_male.mhmat"],
+  eyeTexture: ["eyes/materials/brown_eye.png", "eyes/materials/brown.mhmat", [300, 724]],
+  keep: (x, y) => y > 6.0 + 0.55 * Math.max(0, Math.abs(x) - 1.15),
+};
+const MAKEHUMAN_RAW = `https://raw.githubusercontent.com/makehumancommunity/makehuman/${MAKEHUMAN.commit}/makehuman/data`;
+const MAKEHUMAN_AUTHORS = ["MakeHuman Team (Data Collection AB, Joel Palmius, Jonas Hauquier)"];
 
 const KHRONOS_RAW = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models";
 const POLYHAVEN_API = "https://api.polyhaven.com";
@@ -168,7 +216,7 @@ async function processTerrainTexture({ id }) {
 
 // --- Surface materials and decals ----------------------------------------------------------------------------------
 
-async function processMaterialTexture({ id }) {
+async function processMaterialTexture({ id, height }) {
   const dir = join(src, "textures", id);
   const files = readdirSync(dir);
   const pick = (suffix) => files.find((f) => f.endsWith(`_${suffix}.jpg`));
@@ -185,6 +233,84 @@ async function processMaterialTexture({ id }) {
   const arm = Buffer.alloc(size * size * 3);
   for (let i = 0; i < size * size; i++) (arm[i * 3] = ao[i]), (arm[i * 3 + 1] = rough[i]), (arm[i * 3 + 2] = metal[i]);
   await sharp(arm, { raw: { width: size, height: size, channels: 3 } }).jpeg({ quality: 85, mozjpeg: true }).toFile(join(out, `${id}_arm.jpg`));
+  if (height) {
+    // Parallax occlusion (ADR 0691 §1): height in red, white high, greyscale.
+    const disp = pick("Displacement");
+    if (!disp) throw new Error(`${id}: the zip has no displacement map`);
+    await fit(disp).greyscale().webp({ quality: 85, effort: 6 }).toFile(join(out, `${id}_height.webp`));
+  }
+}
+
+// --- Model surfaces with parallax (M9) -----------------------------------------------------------------------------
+
+/** One material's images in a committed .glb, by role, as their encoded bytes. */
+function glbSurfaceImages(path, materialName) {
+  const b = readFileSync(path);
+  const jsonLength = b.readUInt32LE(12);
+  const gltf = JSON.parse(b.subarray(20, 20 + jsonLength).toString("utf8"));
+  const binStart = 20 + jsonLength + 8;
+  const m = gltf.materials.find((x) => x.name === materialName);
+  if (!m) throw new Error(`${path}: no material ${materialName}`);
+  const image = (t) => {
+    if (!t) return null;
+    const tex = gltf.textures[t.index];
+    const img = gltf.images[tex.source ?? tex.extensions?.EXT_texture_webp?.source];
+    const view = gltf.bufferViews[img.bufferView];
+    const at = binStart + (view.byteOffset ?? 0);
+    return { bytes: b.subarray(at, at + view.byteLength), mime: img.mimeType };
+  };
+  return { color: image(m.pbrMetallicRoughness?.baseColorTexture), normal: image(m.normalTexture), metalRough: image(m.pbrMetallicRoughness?.metallicRoughnessTexture), doubleSided: !!m.doubleSided };
+}
+
+function fetchPolyHavenMap(model, map) {
+  const path = join(src, "models", model, "textures", `${model}_${map}_1k.jpg`);
+  if (existsSync(path) || skipDownload) return path;
+  const files = fetchJson(`${POLYHAVEN_API}/files/${model}`);
+  const f = files[map]?.["1k"]?.jpg;
+  if (!f) throw new Error(`${model}: Poly Haven has no 1k "${map}" map`);
+  return download(f.url, path);
+}
+
+async function processModelParallax(spec) {
+  const name = `${spec.model}_${spec.surface}`;
+  const images = glbSurfaceImages(join(SAMPLE, "models", `${spec.model}.glb`), name);
+  if (!images.color || !images.normal) throw new Error(`${name}: the model's material has no colour or normal image`);
+  mkdirSync(join(SAMPLE, "textures", "models"), { recursive: true });
+  const ext = (img) => (img.mime === "image/webp" ? "webp" : img.mime === "image/png" ? "png" : "jpg");
+  const rel = {};
+  for (const [role, suffix] of [["color", "color"], ["normal", "normal"], ["metalRough", "mr"]]) {
+    const img = images[role];
+    if (!img) continue;
+    rel[role] = `textures/models/${name}_${suffix}.${ext(img)}`;
+    writeFileSync(join(SAMPLE, rel[role]), img.bytes);
+  }
+  // Height from occlusion at half the colour's size: the channel, softened, stretched over its 2nd–98th percentile (gaps low).
+  // Both surfaces are atlases of small UV islands, so their scales stay small: a large shift would sample a neighbour.
+  const size = (await sharp(images.color.bytes).metadata()).width >> 1;
+  const ao = await sharp(fetchPolyHavenMap(spec.model, spec.ao)).resize(size, size, { fit: "fill" }).extractChannel(spec.channel).blur(spec.blur).raw().toBuffer();
+  const sorted = Uint8Array.from(ao).sort();
+  const lo = sorted[Math.floor(sorted.length * 0.02)], hi = sorted[Math.floor(sorted.length * 0.98)];
+  const h = Buffer.alloc(size * size);
+  for (let i = 0; i < h.length; i++) h[i] = Math.round(255 * Math.min(1, Math.max(0, (ao[i] - lo) / Math.max(1, hi - lo))) ** 0.8);
+  rel.height = `textures/models/${name}_height.webp`;
+  await sharp(h, { raw: { width: size, height: size, channels: 1 } }).webp({ quality: 85, effort: 6 }).toFile(join(SAMPLE, rel.height));
+  // The material: the model's own look plus the height (the tiling is the model's UVs).
+  const material = { format: "myco.material@1", shader: "lit", texture: `asset:${rel.color}`, normalMap: `asset:${rel.normal}` };
+  if (rel.metalRough) Object.assign(material, { metalRoughMap: `asset:${rel.metalRough}`, roughness: 1, metalness: 1 });
+  Object.assign(material, { heightMap: `asset:${rel.height}`, heightScale: spec.heightScale });
+  if (images.doubleSided) material.doubleSided = true;
+  const materialPath = `materials/${spec.material}.material.json`;
+  writeFileSync(join(SAMPLE, materialPath), JSON.stringify(material, null, 2) + "\n");
+  // The model's sidecar draws the surface with it (processModel writes the same `materials` from MODEL_PARALLAX).
+  const sidecarPath = join(SAMPLE, "models", `${spec.model}.glb.meta.json`);
+  const sidecar = JSON.parse(readFileSync(sidecarPath, "utf8"));
+  sidecar.materials = surfaceMaterials(spec.model);
+  writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2) + "\n");
+  sources[`${spec.model}:${spec.surface}`] = {
+    ...sources[spec.model],
+    files: [...Object.values(rel), materialPath],
+    settings: `${spec.use}: the model's own ${spec.surface} images copied out of its .glb, height derived from Poly Haven's ${spec.ao} map, drawn with parallax occlusion`,
+  };
 }
 
 async function processDecalTexture({ id, alpha: from, tint }) {
@@ -227,6 +353,108 @@ function processKhronosModel(spec) {
     files: [`models/${spec.name}.glb`, `models/${spec.name}.glb.meta.json`],
     settings: `copied unchanged: ${spec.use}`,
   };
+}
+
+// --- MakeHuman (M9b) -----------------------------------------------------------------------------------------------
+
+const CC0_STATEMENT = /released as CC0/;
+
+async function processMakeHuman() {
+  const dir = join(src, "makehuman");
+  const repoFile = (rel) => {
+    const path = join(dir, "repo", rel);
+    if (!skipDownload) download(`${MAKEHUMAN_RAW}/${rel}`, path);
+    return path;
+  };
+  const zip = join(dir, "makehuman_system_assets_cc0.zip");
+  if (!skipDownload) download(MAKEHUMAN.pack, zip);
+  const packDir = join(dir, "pack");
+  const names = [MAKEHUMAN.eyes, MAKEHUMAN.eyebrows, MAKEHUMAN.eyelashes, MAKEHUMAN.hair];
+  const packFiles = [...names.flatMap((n) => [`${n}.mhclo`, `${n}.obj`]), ...MAKEHUMAN.skin, ...MAKEHUMAN.eyeTexture.slice(0, 2), `${MAKEHUMAN.eyebrows}.png`, `${MAKEHUMAN.eyebrows}.mhmat`, `${MAKEHUMAN.eyelashes}.png`, `${MAKEHUMAN.eyelashes}.mhmat`, `${MAKEHUMAN.hair}_diffuse.png`, `${MAKEHUMAN.hair}_normal.png`, `${MAKEHUMAN.hair}.mhmat`];
+  if (!packFiles.every((f) => existsSync(join(packDir, f)))) {
+    mkdirSync(packDir, { recursive: true });
+    execFileSync("unzip", ["-oq", zip, ...packFiles, "-d", packDir], { stdio: "inherit" });
+  }
+  const text = (path) => {
+    const t = readFileSync(path, "utf8");
+    if (!CC0_STATEMENT.test(t)) throw new Error(`${path}: no CC0 statement in the file`);
+    return t;
+  };
+  const pack = (rel) => join(packDir, rel);
+  for (const f of packFiles.filter((f) => f.endsWith(".mhmat"))) text(pack(f)); // the images' licences
+  const proxy = (n) => ({ mhclo: text(pack(`${n}.mhclo`)), obj: text(pack(`${n}.obj`)) });
+
+  const [eyePng, , seed] = MAKEHUMAN.eyeTexture;
+  const eyeTex = await eyeTextures(pack(eyePng), { seed });
+  const skinPath = pack(MAKEHUMAN.skin[0]);
+  const skinSize = (await sharp(skinPath).metadata()).width;
+  const bust = buildBust({
+    base: text(repoFile(MAKEHUMAN.base)),
+    targets: MAKEHUMAN.targets.map(([rel, weight]) => [text(repoFile(rel)), weight]),
+    skinSize,
+    eyes: proxy(MAKEHUMAN.eyes),
+    eyebrows: proxy(MAKEHUMAN.eyebrows),
+    eyelashes: proxy(MAKEHUMAN.eyelashes),
+    hair: proxy(MAKEHUMAN.hair),
+    irisAngle: eyeTex.irisAngle,
+    keep: MAKEHUMAN.keep,
+  });
+
+  const written = { base: {}, pack: {} };
+  const out = (rel, data, from, note) => {
+    mkdirSync(join(SAMPLE, rel, ".."), { recursive: true });
+    writeFileSync(join(SAMPLE, rel), data);
+    written[from][rel] = note;
+  };
+  const copyright = "MakeHuman (makehumancommunity.org) assets, CC0 1.0";
+  const model = (name, m, from, note, extras) => {
+    out(`models/makehuman_${name}.glb`, glb(`makehuman_${name}`, m.positions, m.normals, m.uvs, m.indices, { copyright, extras }), from, note);
+    out(`models/makehuman_${name}.glb.meta.json`, JSON.stringify({ format: "myco.import@1", occluder: "none" }, null, 2) + "\n", from, "import settings");
+  };
+  const tris = (m) => m.indices.length / 3;
+  model("head", bust.head, "base", `station 4's bust: hm08 with the young male macro targets, cropped to head, neck and shoulder tops (${tris(bust.head)} of the body's ${bust.bodyTriangles} triangles, no decimation needed), UVs repacked into the skin atlas`);
+  model("eyes", bust.eyes, "pack", `the eyes: the eye shader's eyeball mesh (pupil at UV 0.5, 0.5; iris edge ${eyeTex.irisAngle.toFixed(1)}° from it) fitted to the boxes of the high-poly eye proxy's cornea shells`, { irisUv: irisUv(eyeTex.irisAngle) });
+  model("eyebrows", bust.eyebrows, "pack", `the eyebrow001 proxy fitted to the bust (${tris(bust.eyebrows)} triangles)`);
+  model("eyelashes", bust.eyelashes, "pack", `the eyelashes02 proxy fitted to the bust (${tris(bust.eyelashes)} triangles)`);
+  model("hair", bust.hair, "pack", `the short02 hair cap proxy fitted to the bust (${tris(bust.hair)} triangles)`);
+
+  const tex = "textures/makehuman";
+  out(`${tex}/skin_color.jpg`, await (await packAtlas(skinPath, bust.atlas)).jpeg({ quality: 88, mozjpeg: true }).toBuffer(), "pack", `young_caucasian_male skin: the bust's UV islands cut from the ${skinSize}² texture and repacked at full resolution into ${bust.atlas.side}² (JPG)`);
+  out(`${tex}/iris.png`, eyeTex.iris, "pack", "brown eye: the iris disc cut from brown_eye.png (centred on the measured pupil, edge at the limbus)");
+  out(`${tex}/sclera.png`, eyeTex.sclera, "pack", "brown eye: brown_eye.png's painted eyeball re-projected into the eyeball mesh's UVs (azimuthal about the pupil)");
+  // Strand textures: colour bled under the transparent texels, a flow map from the strands' structure tensor.
+  const strands = async (srcRel, name, size, sigma, note) => {
+    const { data, info } = await sharp(pack(srcRel)).ensureAlpha().resize(size, size, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+    const bled = await bleedColour(data, info.width, info.height);
+    out(`${tex}/${name}.webp`, await sharp(bled, { raw: { width: size, height: size, channels: 4 } }).webp({ quality: 88, alphaQuality: 100, effort: 6 }).toBuffer(), "pack", `${note}: colour and alpha, ${size}² WebP`);
+    out(`${tex}/${name}_flow.png`, await sharp(strandFlow(data, size, size, sigma), { raw: { width: size, height: size, channels: 3 } }).png({ compressionLevel: 9 }).toBuffer(), "pack", `${note}: flow map (strand direction from the texture's structure tensor, RG)`);
+  };
+  await strands(`${MAKEHUMAN.eyebrows}.png`, "eyebrows", 512, 3, "eyebrow001");
+  await strands(`${MAKEHUMAN.eyelashes}.png`, "eyelashes", 512, 2, "eyelashes02");
+  await strands(`${MAKEHUMAN.hair}_diffuse.png`, "hair", 1024, 10, "short02 hair");
+  out(`${tex}/hair_normal.webp`, await sharp(pack(`${MAKEHUMAN.hair}_normal.png`)).resize(1024, 1024).webp({ quality: 88, effort: 6 }).toBuffer(), "pack", "short02 hair: normal map, 1024² WebP");
+
+  sources["makehuman"] = {
+    kind: "model",
+    title: "MakeHuman base mesh hm08 and macro targets",
+    url: `https://github.com/makehumancommunity/makehuman/tree/${MAKEHUMAN.commit}/makehuman/data`,
+    authors: [...MAKEHUMAN_AUTHORS, "originally Manuel Bastioni"],
+    licence: CC0,
+    site: "MakeHuman",
+    files: Object.keys(written.base),
+    notes: written.base,
+  };
+  sources["makehuman:system-assets"] = {
+    kind: "model",
+    title: "MakeHuman system assets (eyes, eyebrows, eyelashes, hair, skin)",
+    url: MAKEHUMAN.packPage,
+    authors: MAKEHUMAN_AUTHORS,
+    licence: CC0,
+    site: "MakeHuman",
+    files: Object.keys(written.pack),
+    notes: written.pack,
+  };
+  console.log(`  head ${tris(bust.head)} triangles, atlas ${bust.atlas.side}², iris edge ${eyeTex.irisAngle.toFixed(1)}° (iris ${eyeTex.irisRadius.toFixed(0)} px, ball ${eyeTex.ballRadius.toFixed(0)} px)`);
 }
 
 // --- Models ---------------------------------------------------------------------------------------------------------
@@ -447,6 +675,8 @@ async function processModel(spec) {
   const sidecar = { format: "myco.import@1" };
   if (spec.lod) sidecar.lod = spec.lod;
   sidecar.occluder = spec.occluder;
+  const surfaces = surfaceMaterials(spec.name);
+  if (Object.keys(surfaces).length) sidecar.materials = surfaces;
   writeFileSync(join(out, `${spec.name}.glb.meta.json`), JSON.stringify(sidecar, null, 2) + "\n");
   const kb = (statSync(join(out, `${spec.name}.glb`)).size / 1024).toFixed(0);
   console.log(`  ${total} -> ${kept} triangles, ${kb} KB`);
@@ -486,11 +716,21 @@ function writeLicences() {
       const f = `textures/materials/${t.id}_${kind}.jpg`;
       if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${t.use}; ${kind === "arm" ? "AO/roughness/metalness packed" : kind}, 1k JPG |`);
     }
+    const height = `textures/materials/${t.id}_height.webp`;
+    if (t.height && existsSync(join(SAMPLE, height))) rows.push(`| \`${height}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${t.use}; displacement (parallax occlusion height), 1k WebP |`);
   }
   for (const t of DECAL_TEXTURES) {
     const s = sources[t.id];
     const f = `textures/decals/${t.id}.webp`;
     if (s && existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${t.use}; colour + opacity, WebP |`);
+  }
+  for (const p of MODEL_PARALLAX) {
+    const s = sources[`${p.model}:${p.surface}`];
+    for (const f of s?.files ?? []) if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${s.settings} |`);
+  }
+  for (const key of ["makehuman", "makehuman:system-assets"]) {
+    const s = sources[key];
+    for (const f of s?.files ?? []) if (existsSync(join(SAMPLE, f))) rows.push(`| \`${f}\` | [${s.title}](${s.url}) (${s.site}) | ${s.authors.join(", ")} | ${s.licence} | ${s.notes[f]} |`);
   }
   const table = [begin, "| File | Source | Author | Licence | Notes |", "|---|---|---|---|---|", ...rows, end].join("\n");
   const text = existsSync(path) ? readFileSync(path, "utf8") : `# Tech demo: asset licences\n\n${begin}\n${end}\n`;
@@ -531,6 +771,16 @@ for (const spec of KHRONOS_MODELS) {
   if (only.length && !only.includes(spec.name)) continue;
   console.log(spec.name);
   processKhronosModel(spec);
+}
+// After the models: these surfaces' images come out of the committed .glb files.
+for (const spec of MODEL_PARALLAX) {
+  if (only.length && !only.includes(spec.key)) continue;
+  console.log(spec.key);
+  await processModelParallax(spec);
+}
+if (!only.length || only.includes("makehuman")) {
+  console.log("makehuman");
+  await processMakeHuman();
 }
 saveSources();
 writeLicences();

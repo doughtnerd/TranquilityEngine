@@ -109,9 +109,29 @@ describe("pipeline warm-up of the crossfade variant (ADR 0080, 0542 §4)", () =>
     return { fades: sources.filter((m) => m.name.endsWith(":fade")), plain: sources.filter((m) => !m.name.endsWith(":fade")), casters };
   }
 
-  it("draws a mesh with levels as a fade batch too while the tier crossfades: the plugin's define, per-instance values, no shadow", () => {
+  /**
+   * Queue `items`, draw them as the scene draws them until a load would be done, then build the batch of their extra
+   * variants, where the fade variant is drawn (ADR 0698 §4): its warm source meshes and its casters.
+   */
+  async function variantBatch(...items: WarmMesh[]): Promise<{ fades: Mesh[]; plain: Mesh[]; casters: AbstractMesh[] }> {
+    void warmer.add(items);
+    scene.activeCamera = camera;
+    warmer.beforeRender(camera, []);
+    for (let i = 0; i < 300 && warmer.busy; i++) {
+      scene.render();
+      warmer.afterRender();
+      await new Promise((r) => setTimeout(r, 2)); // Babylon finishes a compile on a timer
+      if (warmer.busy) warmer.beforeRender(camera, []);
+    }
+    const casters: AbstractMesh[] = [];
+    warmer.beforeRender(camera, casters);
+    const sources = scene.meshes.filter((m): m is Mesh => m.name.startsWith(WARM_PREFIX) && !(m instanceof InstancedMesh));
+    return { fades: sources.filter((m) => m.name.endsWith(":fade")), plain: sources.filter((m) => !m.name.endsWith(":fade")), casters };
+  }
+
+  it("draws a mesh with levels as a fade batch too while the tier crossfades, with the load: the plugin's define, per-instance values, no shadow", () => {
     Graphics.quality = "High";
-    const { fades, plain, casters } = batch(warm(BALL));
+    const { fades, plain, casters } = batch(warm(BALL)); // what a load waits for (ADR 0700 §1), as Unity warms LOD_FADE_CROSSFADE
     expect(plain).toHaveLength(1);
     expect(fades).toHaveLength(1);
     const fade = fades[0];
@@ -142,15 +162,17 @@ describe("pipeline warm-up of the crossfade variant (ADR 0080, 0542 §4)", () =>
     expect(casters).toEqual([plain[0]]);
   });
 
-  it("draws no fade variant on a tier without crossfade, for a mesh without levels, or for meshes drawn on their own", () => {
+  it("draws no fade variant on a tier without crossfade, for a mesh without levels, or for meshes drawn on their own", async () => {
     Graphics.quality = "Low";
-    expect(batch(warm(BALL)).fades).toHaveLength(0);
+    expect((await variantBatch(warm(BALL))).fades).toHaveLength(0);
     warmer.dispose();
     Graphics.quality = "High";
     expect(batch(warm("builtin:cube")).fades).toHaveLength(0);
     warmer.dispose();
+    expect((await variantBatch(warm("builtin:cube"))).fades).toHaveLength(0);
+    warmer.dispose();
     mode = "off";
-    expect(batch(warm(BALL, false)).fades).toHaveLength(0);
+    expect((await variantBatch(warm(BALL, false))).fades).toHaveLength(0);
   });
 
   it("draws a lightmapped renderer as a lightmapped batch draws it, with the variant's placeholder atlas, still casting (ADR 0690 §7)", () => {
@@ -168,6 +190,11 @@ describe("pipeline warm-up of the crossfade variant (ADR 0080, 0542 §4)", () =>
       }
       warmer.dispose();
     }
+    // The atlas's scale is part of the shader: a scaled renderer draws with a placeholder atlas at that scale.
+    mode = "auto";
+    const scaled = batch({ ...warm("builtin:cube"), lightmapped: "directional", lightmapScale: 64 }).plain;
+    expect(lightmapAtlasOf(scaled[0])).toMatchObject({ ...WARM_LIGHTMAP_ATLASES.directional, scale: 64 });
+    warmer.dispose();
     // Another variant of the same renderer is another warm item.
     mode = "auto";
     const { plain } = batch(warm("builtin:cube"), { ...warm("builtin:cube"), lightmapped: "flat" });

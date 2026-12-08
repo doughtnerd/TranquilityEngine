@@ -101,7 +101,7 @@ for (const language of ["wgsl", "glsl"] as const) {
       expect(mix).toBeGreaterThan(Math.max(iris, sclera));
       expect(ring).toBeGreaterThan(mix);
       expect(ring).toBeLessThan(text.fragment.search(/reflectivityOut\s*=\s*reflectivityBlock\(/));
-      expect(text.fragment).toContain("eyeIrisC = toLinearSpace(eyeIrisC);");
+      expect(text.fragment).toContain(wgsl ? "eyeIrisC = toLinearSpaceVec3(eyeIrisC);" : "eyeIrisC = toLinearSpace(eyeIrisC);");
     });
 
     it("puts the caustic in every light of both loops after skin's code, each light still summed once", async () => {
@@ -160,9 +160,9 @@ describe("the eye's sclera in the scene's skin (ADR 0691 §4)", () => {
         if (tries > 200) throw new Error("never ready");
         await new Promise((r) => setTimeout(r, 5));
       }
-      expect(subsurfaceFrame(scene, "medium")).toBeNull();
+      expect(subsurfaceFrame(scene, "medium")?.drawn).toBe(false);
       scene.render();
-      expect(subsurfaceFrame(scene, "medium")?.samples).toBe(21);
+      expect(subsurfaceFrame(scene, "medium")).toMatchObject({ samples: 21, drawn: true });
     } finally {
       scene.dispose();
       engine.dispose();

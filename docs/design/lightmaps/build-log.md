@@ -32,3 +32,69 @@ Log of builds, measurements and findings. Newest last.
   value, probes, abort, input checks, the source hash).
 - **Not verified:** the Tauri commands are not compiled here (no GTK/WebKit development libraries in the container);
   `lb-core` with `threads` builds and passes natively, and `src-tauri/Cargo.lock` was resolved with `cargo metadata`.
+
+## 2026-12-07 — first real scene: the tech demo's tavern and market (M8)
+
+- **Headless bake:** `tools/bake-lightmaps.mjs <projectDir> [scene] [--status | --licences]` runs `editor/bake.ts`
+  in Node with the committed wasm core: the project read with `readProject`, the scene instantiated into an Editor
+  World (`instantiateDocument`, as `npm run nav:bake` does), lightmap UVs generated inline (xatlas, the export's host),
+  settings from the scene file, mesh versions as file sizes (the Lighting panel's), so the editor reads the result as
+  current. No engine change was needed to drive it.
+- **Throughput on a real scene** (673 renderers, 17 baked/mixed lights incl. 3 area lights, one 2048 × 1024 atlas with
+  about 2.0 M chart texels, 256 samples, 4 bounces; container load 2–8 from other agents): 3,653 M rays in 4,185 s,
+  0.87 M rays/s single-threaded wasm (the L1 room measured 1.5 M). 1024 samples would take about 4.6 h; wasm threads
+  or a Node path to the native `threads` build would be the fix (ADR 0690 §3 open question).
+- **RGBD range bug:** the scene is lit in physical units, and over half its lit texels clipped at RGBD's 255. Fixed with
+  an optional per-atlas `scale` (ADR 0690 §6 as-built note).
+- **Built-in cube UV2 wastes texels on slabs:** a cube's six faces get equal square cells whatever its scale, so a
+  13 × 0.1 × 11 m floor spends two thirds of its chart on its thin sides (the first tavern bake: 0.76 M of 1.6 M texels on
+  the floor). Packing sizes charts by total surface area, so the big faces end up at about 0.6 of the target density (a sixth of the chart for half the area).
+  Not fixed (an area-proportional cube unwrap, or packing by the largest face, would); the tech demo lowers the floor's
+  `lightmapScale` instead.
+
+## 2026-12-07 — stored lightmap UVs and the worker bake (ADR 0695)
+
+- **Stored UV2:** the editor's import writes `<model>.lightmapuv` beside each `auto` model (an entry per mesh by its
+  cache key; generated layouts as meshoptimizer vertex and index streams). Games read it and never unwrap; the export
+  and `tools/bake-lightmaps.mjs` unwrap only meshes without a current entry (the export warns once per model).
+- **Sizes for the tech demo's 26 models** (measured in Node with the inline host, the store capturing bytes; nothing
+  written into the sample): 19.33 MB as raw arrays, **7.28 MB coded** (38%), beside 15.6 MB of `.glb`. Largest:
+  `island_tree_01` 1.33 MB, `ship_pinnace` 0.88 MB, `coastal_cliff_02` 0.84 MB, `coastal_cliff_01` 0.82 MB. The three
+  lightmapped props: `Barrel_01` 21 KB, `wooden_crate_01` 53 KB, `wicker_basket_01` 87 KB. Unwrap times on this loaded
+  container (what an export without stored files spends): the scans 24–85 s each (`coast_rocks_01` 85 s,
+  `coastal_cliff_01` 84 s), everything else under 6 s. Committed, the sample would be about 52 MB, under its 60 MB tripwire.
+- **Bake hash:** unchanged (mesh version = model file size). `node tools/bake-lightmaps.mjs samples/techdemo --status`
+  still reads `current`, hash `78b4eedd7aa27051`; no re-bake.
+- **Worker bake:** the browser editor's `loadBakeCore()` now returns a core forwarding to one module Worker running the
+  wasm core (`bakeWorkerCore.ts`, `bakeWorker.ts`); progress per tile and cancel at the next tile as before; Tauri keeps
+  the native commands; Node keeps the inline wasm. Over a `MessageChannel` the worker path bakes bit-identical texels and
+  probes to the inline core (`bakeWorkerCore.test.ts`). Not run in a real browser here.
+- **Wasm threads:** not built (nightly `+atomics` std, `wasm-bindgen-rayon`, a cross-origin-isolated editor page);
+  several workers per atlas would need the core to merge tiles before its finish step. Both stay open (ADR 0695 §5).
+
+## 2026-12-07 — only lightmapped models get lightmap UVs (ADR 0695 §6, owner's amendment)
+
+- **Rule:** loading a model never generates its UVs. `storeLightmapUvs` does, called by the Inspector's MeshRenderer
+  section (`contributeGI` on, or the mesh changed), by the bake's new first phase (stage `uvs`, "Lightmap UVs: model i of
+  n") and by `node tools/bake-lightmaps.mjs <project> --uvs`. A stored file marks a model as lightmapped: the editor
+  regenerates it when stale, the export generates only for a stale file, and no file means the model isn't lightmapped.
+  Files aren't pruned when the last use goes away; `keep`/`off` remove them.
+- **Tech demo:** `--uvs` wrote the three lightmapped props' files, committed with their LICENSES.md rows:
+  `Barrel_01.glb.lightmapuv` 21 KB, `wicker_basket_01.glb.lightmapuv` 87 KB, `wooden_crate_01.glb.lightmapuv` 53 KB
+  (161 KB; the other 23 models get none, against 7.28 MB if every `auto` model had one). A second `--uvs` run finds them
+  current. `--status` still reads `current`, hash `78b4eedd7aa27051`; no re-bake.
+
+## 2026-12-07 — lightmaps on WebGPU: the atlas is bound at every draw; the warm-up warms the atlas's scale
+
+- **The atlas was never bound.** Babylon calls a material plugin's `hardBindForSubMesh` only on plugins that set
+  `registerForExtraEvents`; `MycoLightmapPlugin` didn't, so no lightmapped draw had its `mycoLightmap`/`mycoLightmapDir`
+  textures. WebGPU rejects the draw ("Texture "mycoLightmap" not found in the material context", 200 errors in the
+  tech demo's first seconds of Play); WebGL2 sampled whatever was on the unit. The plugin now asks for the event, and binds
+  what the *drawn* effect declares (its compiled defines), not the submesh's current defines: while a new variant
+  compiles Babylon draws with the previous effect (shader hot-swapping) though the defines already describe the new one.
+  `lightmapShader.test.ts` checks the binding through a rendered frame (it failed before the fix).
+- **The warm-up's scale gap (tech demo M8 gap 5) is closed.** A warm mesh carries `lightmapScale` (the atlas's RGBD
+  scale, `MYCO_LIGHTMAP_SCALE`): a scene's warm set adds a lightmapped renderer once per atlas scale in its bake, live
+  content and the variant report take it from the renderer's atlas (`worldLightmaps.warmFieldsOf`), and the warmer draws
+  with a placeholder atlas at that scale (`warmLightmapAtlas`). Tests: `tests/warmUp.test.ts`, `render/babylon/warmUp.test.ts`,
+  `lightmapRuntime.test.ts`.

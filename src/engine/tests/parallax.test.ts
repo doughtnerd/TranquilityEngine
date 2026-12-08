@@ -4,7 +4,7 @@
 // shader graph's Parallax Occlusion node.
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
-import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Graphics } from "../render/Graphics";
@@ -194,6 +194,29 @@ describe("parallax overrides and copies (ADR 0049, 0691 §1)", () => {
   });
 });
 
+describe("copies of a material with a composed map (ADR 0697)", () => {
+  it("share the composed normal-and-height map, which Babylon can't copy (it has no URL to load again), and leave it to its base", () => {
+    const engine = nullEngine("glsl");
+    const scene = new Scene(engine);
+    try {
+      const base = new PBRMaterial("base", scene);
+      applyBuiltinSettings(base, settings({ heightMap: "asset:h.png", heightScale: 0.04 }));
+      const composed = new Texture(null, scene, { internalTexture: bumpTexture(scene).getInternalTexture()! }); // as the composer makes it
+      base.bumpTexture = composed;
+      const copy = cloneMaterial(base, "copy")!;
+      const m = copy.material as PBRMaterial;
+      expect(m.bumpTexture).toBe(composed);
+      expect(m.bumpTexture!.isReady()).toBe(true);
+      copy.dispose();
+      expect(composed.getInternalTexture()).not.toBeNull(); // still the base's
+      expect(scene.textures).toContain(composed);
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
 describe("composed parallax maps (ADR 0691 §1)", () => {
   for (const language of ["wgsl", "glsl"] as const) {
     it(`composes a pair once, shares it with the tiling of each user, and frees it with the last (${language})`, async () => {
@@ -239,6 +262,27 @@ describe("composed parallax maps (ADR 0691 §1)", () => {
       }
     });
   }
+
+  it("composes between frames without going back to the canvas (ADR 0697 §7)", async () => {
+    // On WebGPU, going back to the canvas opens a render pass on its current texture, which the browser presents and
+    // destroys before the next frame submits it. A compose runs from a load, between frames: it only unbinds its target.
+    const engine = nullEngine("wgsl");
+    const scene = new Scene(engine);
+    const maps = new ParallaxMaps(scene);
+    const restores = vi.spyOn(engine, "restoreDefaultFramebuffer");
+    try {
+      const height = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+      const user = maps.acquire("", "h.png", async () => ({ normal: null, height }), [1, 1]);
+      expect(await user.texture).not.toBeNull();
+      expect(restores.mock.calls.length).toBeGreaterThan(0);
+      expect(restores.mock.calls.every((args) => (args as unknown[])[0] === true)).toBe(true);
+      user.release();
+    } finally {
+      maps.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
 
   it("makes a flat normal for a height map alone, keys it apart from a pair, and hands nothing to a user who left first", async () => {
     const engine = nullEngine("glsl");

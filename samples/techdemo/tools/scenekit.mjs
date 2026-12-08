@@ -11,6 +11,25 @@ export const D = Math.PI / 180;
 export const r3 = (v) => +v.toFixed(3);
 export const r6 = (v) => +v.toFixed(6);
 
+/**
+ * Parallax occlusion per ambientCG set (M9, ADR 0691 §1): the `heightScale` of every material drawing the set, in UV
+ * units of one tile. Small: a wall's plaster barely relief, the cobbles and roof tiles the most.
+ */
+export const PARALLAX_HEIGHTS = { PavingStones151: 0.05, RoofingTiles013A: 0.045, Bricks105: 0.04, Planks037A: 0.03, PaintedPlaster017: 0.025, Plaster001: 0.02 };
+
+/** A material's maps for an ambientCG set from prepare-assets: colour, normal, packed ARM, and height where the set has one. */
+export function pbrMaps(pbr) {
+  const base = `asset:textures/materials/${pbr}`;
+  if (!existsSync(join(SAMPLE, "textures", "materials", `${pbr}_color.jpg`))) throw new Error(`${pbr}: run prepare-assets.mjs first`);
+  const maps = { texture: `${base}_color.jpg`, normalMap: `${base}_normal.jpg`, metalRoughMap: `${base}_arm.jpg`, occlusionMap: `${base}_arm.jpg`, roughness: 1, metalness: 1 };
+  const height = PARALLAX_HEIGHTS[pbr];
+  if (height !== undefined) {
+    if (!existsSync(join(SAMPLE, "textures", "materials", `${pbr}_height.webp`))) throw new Error(`${pbr}: run prepare-assets.mjs first (no height map)`);
+    Object.assign(maps, { heightMap: `${base}_height.webp`, heightScale: height });
+  }
+  return maps;
+}
+
 /** One tool's output: the files it writes (for its LICENSES.md block), its materials and its scene nodes. */
 export class Tool {
   constructor(name, prefix) {
@@ -38,14 +57,10 @@ export class Tool {
     return this.write(`prefabs/${rel}.prefab.json`, { format: FORMAT, nodes }, note);
   }
 
-  /** A material asset; `pbr` names an ambientCG set from prepare-assets (colour, normal, packed ARM). */
+  /** A material asset; `pbr` names an ambientCG set from prepare-assets (colour, normal, packed ARM; height for parallax). */
   material(name, { pbr, ...settings }) {
     const m = { format: "myco.material@1", shader: "lit", ...settings };
-    if (pbr) {
-      const base = `asset:textures/materials/${pbr}`;
-      if (!existsSync(join(SAMPLE, "textures", "materials", `${pbr}_color.jpg`))) throw new Error(`${pbr}: run prepare-assets.mjs first`);
-      Object.assign(m, { texture: `${base}_color.jpg`, normalMap: `${base}_normal.jpg`, metalRoughMap: `${base}_arm.jpg`, occlusionMap: `${base}_arm.jpg`, roughness: 1, metalness: 1 }, settings);
-    }
+    if (pbr) Object.assign(m, pbrMaps(pbr), settings);
     if (this.materials.has(name) && JSON.stringify(this.materials.get(name)) !== JSON.stringify(m)) throw new Error(`material ${name} defined twice differently`);
     this.materials.set(name, m);
     return name;

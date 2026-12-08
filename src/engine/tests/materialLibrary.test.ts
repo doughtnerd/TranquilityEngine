@@ -24,6 +24,8 @@ import { defaultShaderGraph, defaultShaderSubGraph, formatShaderGraph } from "..
 const RED = "asset:materials/red.material.json";
 const GREEN = "asset:materials/green.material.json";
 const BLUE = "asset:materials/blue.material.json";
+/** A material asset's build is named by its project path, however the reference is written. */
+const built = (ref: string) => ref.replace(/^asset:/, "");
 const GLOW = "asset:materials/glow.material.json";
 const GRAPHED = "asset:materials/graphed.material.json";
 const RIM = "asset:materials/rim.material.json";
@@ -104,6 +106,8 @@ describe("the Babylon material library (ADR 0127)", () => {
       const a = lib.material(RED) as PBRMaterial;
       expect(lib.material(RED)).toBe(a);
       expect(a.roughness).toBeCloseTo(0.8);
+      // However the reference is written: the warm-up and a batch naming it differently draw the same build.
+      for (const ref of ["materials/red.material.json", "./materials/red.material.json", "asset:/materials/red.material.json"]) expect(lib.material(ref)).toBe(a);
       useProject({ "materials/red.material.json": { format: "myco.material@1", color: "#ff0000", roughness: 0.2 } });
       const b = lib.material(RED) as PBRMaterial;
       expect(b).not.toBe(a);
@@ -413,18 +417,18 @@ describe("the Babylon material library (ADR 0127)", () => {
       // No renderer materials: Stone its own, Metal from the import settings.
       let [stone, metal] = names(of());
       expect(stone).not.toMatch(/^material:/);
-      expect(metal).toBe(`material:${BLUE}`);
+      expect(metal).toBe(`material:${built(BLUE)}`);
       // A slot entry for Stone.
       (r as MeshRenderer & { materials: string[] }).materials = [RED];
       [stone, metal] = names(of());
-      expect([stone, metal]).toEqual([`material:${RED}`, `material:${BLUE}`]);
+      expect([stone, metal]).toEqual([`material:${built(RED)}`, `material:${built(BLUE)}`]);
       // The renderer-wide material beats the import settings.
       r.material = GREEN;
-      expect(names(of())).toEqual([`material:${RED}`, `material:${GREEN}`]);
+      expect(names(of())).toEqual([`material:${built(RED)}`, `material:${built(GREEN)}`]);
       // A slot entry that can't be drawn falls back to the renderer-wide material.
       (r as MeshRenderer & { materials: string[] }).materials = ["asset:materials/nope.material.json"];
       const m = of();
-      expect(names(m)).toEqual([`material:${GREEN}`]); // both slots the same: one material, no multi-material
+      expect(names(m)).toEqual([`material:${built(GREEN)}`]); // both slots the same: one material, no multi-material
       // Renderers with the same slot materials share the multi-material, so they batch (ADR 0108).
       (r as MeshRenderer & { materials: string[] }).materials = [RED];
       expect(of()).toBe(of());
@@ -449,7 +453,7 @@ describe("the Babylon material library (ADR 0127)", () => {
       const sources = await loadMeshes("asset:models/lamp.glb#Base");
       const drawnOf = lib.slotMaterials({ mesh: "asset:models/lamp.glb#Base", material: "", materials: [RED] }, sources);
       const m = drawnOf(sources[0], meshOf(scene, "warm", sources[0]));
-      expect(names(m)).toEqual([`material:${RED}`, `material:${BLUE}`]);
+      expect(names(m)).toEqual([`material:${built(RED)}`, `material:${built(BLUE)}`]);
     });
 
     it("gives a mesh with no material anywhere the default material", () => {
