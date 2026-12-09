@@ -7,6 +7,8 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 // Fixes for Babylon's own PBR shader bugs, on every PBR material (ADR 0222).
 import "./babylonShaderFixes";
+// Shadow maps within the device's fragment-texture limit, on every PBR material (ADR 0709).
+import "./shadowBudget";
 
 /**
  * A PBR material for engine geometry. Front faces are Babylon's left-handed default (ADR 0164): the

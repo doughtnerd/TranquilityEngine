@@ -131,6 +131,10 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
     defines.MYCO_CONTACT_SHADOWS = (states.get(scene)?.count ?? 0) > 0 && mesh.receiveShadows && !this._material.needAlphaBlendingForMesh(mesh);
   }
 
+  override fragmentTextures(defines: MaterialDefines): number {
+    return (defines as unknown as Record<string, unknown>).MYCO_CONTACT_SHADOWS ? 1 : 0;
+  }
+
   override getSamplers(samplers: string[]): void {
     samplers.push(MASK);
   }

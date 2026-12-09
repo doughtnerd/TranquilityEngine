@@ -12,6 +12,7 @@
  * Not public API (ADR 0010): Babylon never appears in the engine's public types.
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
+import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 
@@ -32,6 +33,17 @@ export abstract class MycoMaterialPlugin extends MaterialPluginBase {
   protected register(): void {
     this._pluginManager._addPlugin(this);
     this._enable(true);
+  }
+
+  /**
+   * ADR 0709 §2: the fragment samplers the plugin's code declares under these defines, which the shadow budget
+   * (`shadowBudget.ts`) counts against the device's limit. By default every sampler it names; a
+   * plugin whose samplers sit behind its defines counts only those that compile in.
+   */
+  fragmentTextures(_defines: MaterialDefines): number {
+    const samplers: string[] = [];
+    this.getSamplers(samplers);
+    return samplers.length;
   }
 
   /** The languages the plugin has code for: WGSL and GLSL. A plugin with code in fewer overrides this. */

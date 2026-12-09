@@ -64,6 +64,18 @@ interface LightEntry {
   shadow?: ShadowRequest;
 }
 
+/**
+ * ADR 0709 §4: a local light's shadow map is smaller than the tier's (a directional light's) size: a spot light's half
+ * of it, a point light's cube faces a quarter, never under 256. As Unity's URP gives local lights tiles of a shared atlas
+ * smaller than the main light's map, and Unreal caps local-light shadow resolution: at Ultra (4096) a full-size cube
+ * map is about 400 MB, and the tech demo's tavern went past what WebKit's WebGL allows and lost its context.
+ */
+function localShadowMapSize(type: string, mapSize: number): number {
+  if (type === "point") return Math.max(256, mapSize / 4);
+  if (type === "spot") return Math.max(256, mapSize / 2);
+  return mapSize;
+}
+
 /** ADR 0700 §4: whether a Light of this type keeps its shadow map parked (local lights: a directional one's cascades follow the camera). */
 const parksShadow = (type: string) => type === "point" || type === "spot";
 
@@ -325,7 +337,7 @@ export class BabylonLighting implements LightingContributions {
         light,
         drawn: on,
         cascaded,
-        mapSize,
+        mapSize: localShadowMapSize(l.type, mapSize),
         numCascades: tier.shadowCascades,
         shadowMaxZ: tier.shadowDistance,
         filter,
@@ -347,7 +359,7 @@ export class BabylonLighting implements LightingContributions {
         setShadowEnabled(e.light, false);
         continue;
       }
-      shadows.push({ ...e.shadow, drawn: false, mapSize });
+      shadows.push({ ...e.shadow, drawn: false, mapSize: localShadowMapSize(e.type, mapSize) });
     }
     this.selectContactShadows(world, camera, sun, tier.contactShadows);
     this.reservePointLights();

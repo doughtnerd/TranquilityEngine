@@ -1,6 +1,6 @@
 # 0709. Lights reach only the meshes in their range, and a draw's shadow maps fit the GPU's texture budget
 
-- **Status:** Proposed
+- **Status:** Accepted (part 1, range culling, not built: see Building it)
 - **Date:** 2026-12-08
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
@@ -49,6 +49,35 @@ through Babylon's failing fallbacks.
 
 **3. Warm-up (ADR 0080) warms what is drawn.** A static mesh's light set is fixed before warm-up draws it, so warm-up
 draws the real mesh's variant. The variant report names a light-set miss like any other.
+
+## Building it (2026-12-09)
+
+Building part 1 showed it was wrong for this engine, so only parts 2 and 3 are built:
+
+- **Babylon instances share one light set.** Most of the tech demo's meshes are `InstancedMesh`es of a hidden source
+  (ADR 0108), and a source's `lightSources` serve every instance: a source's reach is the union of its instances,
+  which for shared props (planks, barrels) is most of the island.
+- **"Static" can't be told from a frozen world matrix.** Line, trail, quad, skinned and terrain meshes freeze theirs
+  with a new matrix every frame.
+- **Light sets per placement are variants warm-up can't predict.** Warm-up (ADR 0080) draws each model once, scaled
+  to nothing in front of the camera, not at each placement; the culled light sets would compile during play.
+- **Unreal and Unity don't cull lights per mesh in their forward paths:** they cull per pixel (Unreal's light grid,
+  URP's Forward+), without a variant per light set. The engine already does that for unshadowed point and spot
+  lights (ADR 0079's clustered container). Range culling measured no frame-time gain (Context).
+
+Part 2 is `shadowBudget.ts` (the plugin, last of every PBR material's plugins) and `shadowFit.ts` (counting a draw's
+declared samplers from its defines, and dropping shadows). Each engine plugin reports the samplers it declares under
+the draw's defines (`MycoMaterialPlugin.fragmentTextures`: every sampler it names by default, the define-gated ones
+in the lightmap, probe-volume, probe-blend, contact-shadow and height-fog plugins). For a source of instances,
+"farthest" is measured from the middle of its instances. Part 3 holds without work: with lights reaching every mesh,
+a draw's defines don't depend on where it stands, except a budget-limited draw's choice of dropped shadows (only on
+devices whose limit is reached), which warm-up can then miss.
+
+**4. Local lights' shadow maps are smaller than the tier's size (added while building).** A spot light's map is half the
+tier's size and a point light's cube faces a quarter, never under 256 (`localShadowMapSize`, `lighting.ts`); the tier's
+size is the directional light's. At Ultra (4096) one full-size cube map was about 400 MB; the tavern's two cube maps,
+four spot maps and the sun's cascades went past what WebKit's WebGL allows, and it lost its context. Unity's URP gives
+local lights tiles of one shared atlas, smaller than the main light's map; Unreal caps local-light shadow resolution.
 
 ## Alternatives considered
 

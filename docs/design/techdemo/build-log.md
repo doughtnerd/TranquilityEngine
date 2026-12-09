@@ -2,6 +2,24 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## WebGL2: shadow maps within the texture budget (ADR 0709) (2026-12-09)
+
+- **Built:** ADR 0709's texture budget (`shadowBudget.ts`, `shadowFit.ts`): a PBR draw counts its declared fragment
+  samplers and, past `maxTexturesImageUnits`, lights the farthest shadowed lights unshadowed. Edge without WebGPU: **0
+  shader errors** at the tech demo (680 before), and the tavern draws. Range culling per mesh (§1) wasn't built: Babylon
+  instances share their source's light set, and placement-dependent variants defeat warm-up (the record's Building it).
+- **Local shadow maps (§4):** spot maps at half the tier's size, cube faces at a quarter. WebKit lost its WebGL context
+  during the Ultra load with full-size maps; it keeps it now at load.
+- **Context loss:** the frame graph now rebuilds after a restored context, but recovery is incomplete: after a restore
+  the shadow passes never become ready and the view draws only the fog colour.
+- **Still failing:** the WebKit tech demo specs. Playwright's Windows WebKit runs the tech demo's web default (Ultra) at
+  about 5 s a frame and loses its context about 80 s in, which the engine can't recover from yet.
+- **WebGL on Windows is compile-bound:** in Edge without WebGPU, 82% of the main thread at Ultra is
+  `getUniformBlockIndex`, where ANGLE's D3D11 backend waits for its shader compile; 407 programs linked in the first
+  150 s (about 0.4 s each). The editor can be unresponsive for over 30 s while they compile.
+- **Fire Light's cube map draws every frame** (192 draws × 6 faces at Low): its flicker counts as a change for ADR 0702's
+  cached shadow maps. Not changed yet.
+
 ## Black surfaces, glowing fog, shadow cost (ADRs 0701-0708) (2026-12-08)
 
 The user reported: abysmal frame rates at every tier, fog too thick or glowing, all terrain and buildings black at Low,

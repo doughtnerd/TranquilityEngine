@@ -125,6 +125,10 @@ export class MycoProbeBlendPlugin extends MycoMaterialPlugin {
     defines.MYCO_PROBE_BLEND = !!this.state.texture && this.state.weight < 1;
   }
 
+  override fragmentTextures(defines: MaterialDefines): number {
+    return (defines as unknown as Record<string, unknown>).MYCO_PROBE_BLEND ? 1 : 0;
+  }
+
   override getSamplers(samplers: string[]): void {
     samplers.push("mycoBlendSampler");
   }

@@ -227,6 +227,11 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     if (MycoLightmapPlugin.lit(mesh)) attributes.push(LIGHTMAP_ST_ATTRIBUTE);
   }
 
+  override fragmentTextures(defines: MaterialDefines): number {
+    const d = defines as unknown as Record<string, unknown>;
+    return d.MYCO_LIGHTMAP ? (d.MYCO_LIGHTMAP_DIR ? 2 : 1) : 0;
+  }
+
   override getSamplers(samplers: string[]): void {
     samplers.push(LIGHT_SAMPLER, DIR_SAMPLER);
   }
