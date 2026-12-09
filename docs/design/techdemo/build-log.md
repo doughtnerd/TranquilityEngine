@@ -2,6 +2,101 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## WebGL2: shadow maps within the texture budget (ADR 0709) (2026-12-09)
+
+- **Built:** ADR 0709's texture budget (`shadowBudget.ts`, `shadowFit.ts`): a PBR draw counts its declared fragment
+  samplers and, past `maxTexturesImageUnits`, lights the farthest shadowed lights unshadowed. Edge without WebGPU: **0
+  shader errors** at the tech demo (680 before), and the tavern draws. Range culling per mesh (§1) wasn't built: Babylon
+  instances share their source's light set, and placement-dependent variants defeat warm-up (the record's Building it).
+- **Local shadow maps (§4):** spot maps at half the tier's size, cube faces at a quarter. WebKit lost its WebGL context
+  during the Ultra load with full-size maps; it keeps it now at load.
+- **Context loss:** the frame graph now rebuilds after a restored context, but recovery is incomplete: after a restore
+  the shadow passes never become ready and the view draws only the fog colour.
+- **Still failing:** the WebKit tech demo specs. Playwright's Windows WebKit runs the tech demo's web default (Ultra) at
+  about 5 s a frame and loses its context about 80 s in, which the engine can't recover from yet.
+- **WebGL on Windows is compile-bound:** in Edge without WebGPU, 82% of the main thread at Ultra is
+  `getUniformBlockIndex`, where ANGLE's D3D11 backend waits for its shader compile; 407 programs linked in the first
+  150 s (about 0.4 s each). The editor can be unresponsive for over 30 s while they compile.
+- **Fire Light's cube map draws every frame** (192 draws × 6 faces at Low): its flicker counts as a change for ADR 0702's
+  cached shadow maps. Not changed yet.
+
+## Black surfaces, glowing fog, shadow cost (ADRs 0701-0708) (2026-12-08)
+
+The user reported: abysmal frame rates at every tier, fog too thick or glowing, all terrain and buildings black at Low,
+and black squares (probably a particle effect) near the pirate ship.
+
+- **Black surfaces, the root cause (0704):** Babylon clamps every texel at 4,096 when it turns a cube into the
+  spherical polynomial behind diffuse ambient light. A physical sky is tens of thousands of nits, so the ambient terms read
+  exactly 4,096 against about 15,000 unclamped. Sky bakes (which leave the sun disc out) are now read unclamped.
+- **Fog (0701):** a constant 0–1 fog colour is thousands of times darker than a physically lit scene, so analytic fog
+  painted it black wherever volumetric fog didn't cover (all of Low). `Fog.colorMode: "lit"` multiplies the colour by the
+  light reaching the fog. The demo's height fog went from 0.012 to 0.0025 per metre (an 80 m mean free path hid the bay).
+  A first version also tinted the sky's fade, which the physical sky already scales: the horizon went to billions of nits
+  and the sky bake saturated. Taken out.
+- **Shadows (0702):** point and spot maps draw only casters in reach (range, then cone), and only when the key changes.
+  The display light and the bar spot now draw once; the tavern fire redraws while the walking figure is in reach.
+- **Cloud shadows (0703):** the trace stops at 15 km, so a 6° sun isn't put out by tens of kilometres of layer.
+- **Warm-up:** `VariantReport` counted effects by key and missed new effects created under an existing key. It now tracks
+  effects by identity.
+- **Measured (headless Edge, WebGPU, after the fixes):** Low 7–13 fps, High 4–10 fps depending on station. The frame is
+  CPU-bound (about 80–120 ms of script per frame): about 800 draws and 1,700 buffer writes, Babylon's per-pass mesh
+  evaluation, PBR `_prepareDefines` every frame, and instanced-mesh buffer uploads. The overlay's draw-call figure adds
+  up across frames (a separate bug). The bigger fixes (frozen materials, static merging, cached instance buffers) need a
+  record of their own.
+- **Black squares (0706):** the effects' 3D particles were unlit, about 1 nit in a scene of thousands, so smoke, mist,
+  spray and feathers drew as dark quads. Outputs without a material now take `lighting: "lit"` (tinted by the light
+  reaching fog, as 0701) and an `intensity`; the demo's smoke and spray are lit, and the brazier's flames and sparks are
+  emissive at 6,000 and 15,000 nits.
+- **Ground half of the sky (0705):** the bake's lower half was the fog colour times the physical scale (about 13,000
+  nits), so ambient light came as strongly from below as from above. The ground is now lit as a level surface by the sun
+  and the sky (about 225 nits), and bakes leave it unfogged.
+- **Flat surfaces, the last cause (0707):** Babylon's PBR clamps its output at 30, so every surface brighter than 30 nits
+  drew the same flat colour, which the exposure then darkened: the flat grey at every tier and the black at Low. Found
+  with environment intensity 0.001 (detail came back) and an exposure scan. The clamp is now 65,000, the top of
+  half-float range: with no clamp at all, sun glints on the water became +Inf (see the TAA entry).
+- **White fog (0708):** Babylon takes the scene's fog colour as sRGB and turns it linear again for PBR, and raises the
+  fog factor to the power 2.2. With the lit fog colour in nits, the second conversion went past half-float range, and
+  any distance fog turned the frame white. Babylon now gets the sRGB form of the linear colour and a density ÷ √2.2.
+  Low at station 1 now shows the bay, boats and village in sunlight.
+- **Black frame at High (subsurface, 0691):** whenever a skin draw was on screen, the subsurface pass overwrote the
+  whole opaque image with 0 off skin, so High and Ultra showed only what draws after it (fog, particles). The pass asks
+  the full-screen draw to add (one, one), but Babylon's `EffectWrapper.bind()` then sets the wrapper's own alpha mode,
+  which was the default (off). The wrapper now carries the additive mode. Found by moving Low's tier toward High one
+  setting at a time (`subsurface` turned it black).
+- **Black patches on the water at High (TAA, 0685):** with the clamp gone, sun glints on the water pass half-float
+  range and are stored as +Inf. TAA's tonemap `c / (1 + max(c))` turned them into NaN, and the 3×3 neighbourhood and
+  the history spread it. The resolve now holds every colour read and each history tap to [0, 65000] (HDRP and Unreal
+  sanitise TAA's input the same way); taps one by one, because the Catmull-Rom filter's negative lobes make Inf − Inf.
+- **Haze and dark water at High (TAA in nits, 0707):** TAA's resolve tonemaps `c / (1 + max(c))` to weigh its blend,
+  which assumes values about 1. In nits every colour sat at 0.999, the neighbourhood box collapsed and the untonemap
+  capped everything near 10⁴: the sky's clouds flattened into haze and the water darkened in large patches. Found by
+  elimination: SMAA was clean, and so was TAA with its history bypassed. The resolve now works on pre-exposed colour
+  (the finish pass's exposure, last frame's adapted EV), as Unreal and HDRP do.
+- **Contact shadows on blended surfaces (0688):** the mask is marched from the opaque depth, so a blended surface took
+  the shadow of what is behind it. Blended materials now compile without it, as Unreal's contact shadows skip
+  translucency.
+- **Overlay draw calls:** Babylon's draw counter only rolls over each frame with instrumentation on; the renderer now
+  rolls it itself, so the overlay shows one frame's draws.
+- **Frame time, measured (Edge, WebGPU, 1600×900, in the editor; source-mapped CPU and allocation profiles):** the main
+  thread is busy 98% of the frame and the GPU about 30%, so the cost is script. Found and fixed:
+  - Every line and trail renderer built a new Babylon mesh every frame (a fresh index array never matched the last
+    one), so its shader defines were prepared again in every pass. Dynamic meshes now compare indices by content and
+    keep grow-only buffers (degenerate triangles past the geometry), as Unity's trail renderer does.
+  - The editor's live Hierarchy rebuilt and diffed all ~1,700 rows every 300 ms (2–3% of the frame and most of its
+    garbage). It now redraws when the World's structure, the selection or a collapse changes, and every 2 s otherwise.
+  - Mesh sync checked each renderer's material asset (path, file stamp, dependencies) once per renderer per frame; it
+    now checks each asset once per sync.
+  - Ruled out by measurement: range-culling lights per mesh (every mesh had all 12 lights, 7 shadowed; culling them
+    changed nothing, the GPU isn't the limit), emptying the shadow casters, and frozen materials (+10%, but Babylon's
+    freeze ignores later colour and light changes, so not taken).
+  - fps before → after, by station: Low 22 → 30 (1), 20 → 28 (6); High 12.5 → 15–18 (1), 16 → 22.5 (6). Now: Low
+    28–31, Medium 17–28, High 15–23, Ultra 14–16. Garbage collection went from 25% of the frame to 7%. With nothing
+    drawn the frame still costs about 20 ms (renderer sync 5, native WebGPU calls 5, frame-graph passes 3, scripts 2);
+    the rest is Babylon's per-draw cost (about 30 µs a draw, 550–600 draws a frame).
+- **WebGL2 is broken (found by the WebKit spec, predates today; record 0709 proposed):** every mesh gets all 12 lights,
+  7 shadowed, and the PBR shader needs more than the 16 textures WebGL2 allows. Babylon's fallbacks drop one shadow per
+  try. 680 programs failed in Edge without WebGPU, and the tavern's walls and roof don't draw at all.
+
 ## LOD fades, WebGL2, backdrop blur, parked shadow maps (ADR 0700) (2026-12-08)
 
 - **LOD fade at load:** the tour's last miss (`coast_land_rocks_02`, `MYCO_LOD_FADE`) was a fade variant the background

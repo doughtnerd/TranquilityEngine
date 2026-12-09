@@ -49,8 +49,6 @@ import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGr
 import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
 import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
-import type { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
-import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
 import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
@@ -79,6 +77,7 @@ import {
   type FroxelGrid,
   type SphereBins,
 } from "../volumetricGrid";
+import { ambientRadiance } from "./fogLight";
 import { FROXEL_ATLAS } from "./froxelLookup";
 import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, mediaPass, type PassShader } from "./froxelPasses";
 import type { FogMedia } from "./fogMedia";
@@ -447,27 +446,6 @@ export class BabylonVolumetricView {
     this.tileTexture.dispose();
     this.placeholder.dispose();
     setVolumetricView(this.scene, this.camera, null);
-  }
-}
-
-/** Light the environment and ambient Lights give every direction (linear radiance), the share fog scatters before `ambient`. */
-function ambientRadiance(scene: Scene, out: Float32Array): void {
-  out.fill(0);
-  for (const light of scene.lights) {
-    if (light.getTypeID() !== LightConstants.LIGHTTYPEID_HEMISPHERICLIGHT || !light.isEnabled() || !(light.intensity > 0)) continue;
-    const h = light as HemisphericLight;
-    const i = light.intensity * 0.5;
-    out[0]! += (h.diffuse.r + h.groundColor.r) * i;
-    out[1]! += (h.diffuse.g + h.groundColor.g) * i;
-    out[2]! += (h.diffuse.b + h.groundColor.b) * i;
-  }
-  // The environment's irradiance polynomial averaged over every direction (its x², y², z² terms; the rest average to 0).
-  const sp = scene.environmentTexture?.sphericalPolynomial;
-  if (sp) {
-    const k = scene.environmentIntensity / 3;
-    out[0]! += (sp.xx.x + sp.yy.x + sp.zz.x) * k;
-    out[1]! += (sp.xx.y + sp.yy.y + sp.zz.y) * k;
-    out[2]! += (sp.xx.z + sp.yy.z + sp.zz.z) * k;
   }
 }
 

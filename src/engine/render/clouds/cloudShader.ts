@@ -267,13 +267,15 @@ FN(KV4, cloudResolveKernel, KV2 uv) {
 
 const SHADOW_KERNEL = /* KSL */ `
 UNIFORM(KV4, cvShadow);
-// cvShadow: metres a side of the map (centred on the camera), -, -, -.
+// cvShadow: metres a side of the map (centred on the camera), metres along the sun's ray traced at most, -, -.
 FN(KF, cvShadowDepth, KV2 ground, KV4 shell, KV4 shape, KV4 wind) {
   if (shape.w < 0.5) { return 0.0; }
   VAR(KV3, sun) = UNI(cvSun).xyz;
   VAR(KF, sy) = max(sun.y, 0.1);
   VAR(KF, t0) = shell.x / sy;
-  VAR(KF, ds) = (shell.y - shell.x) / sy / 8.0;
+  VAR(KF, t1) = min(shell.y / sy, UNI(cvShadow).y);
+  if (t1 <= t0) { return 0.0; }
+  VAR(KF, ds) = (t1 - t0) / 8.0;
   VAR(KF, od) = 0.0;
   for (VAR(KI, k) = 0; k < 8; k++) {
     VAR(KF, t) = t0 + ds * (KF(k) + 0.5);

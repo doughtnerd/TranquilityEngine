@@ -420,6 +420,17 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
     expect(sun.position.y).toBeCloseTo(40); // moved back along the light by twice the half-area
   });
 
+  it("asks for smaller maps for local lights: a spot light's half the tier's size, a point light's cube faces a quarter (ADR 0709 §4)", () => {
+    Graphics.quality = "Ultra";
+    const size = SHADOW_MAP_SIZE[Graphics.tier.shadows];
+    light({ type: "spot", castShadows: true }, [0, 5, 0]);
+    light({ type: "point", castShadows: true }, [4, 5, 0]);
+    sync();
+    const bySize = Object.fromEntries(shadows.map((s) => [s.light.name, s.mapSize]));
+    expect(bySize["light:light spot"]).toBe(size / 2);
+    expect(bySize["light:light point"]).toBe(size / 4);
+  });
+
   it("gives cascades to as many directional lights as the tier's cascadedLights (ADR 0110)", () => {
     Graphics.quality = "High"; // 3 cascades, 2 cascaded lights
     const caps = babylon.getCaps();

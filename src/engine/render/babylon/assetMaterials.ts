@@ -55,6 +55,9 @@ interface AssetEntry {
   uses: Set<string>;
   /** A shared Material's texture value was taken back: rebuild next time (ADR 0107). */
   rebuild?: boolean;
+  /** The sync it was last found current in (`beginSync`), and at which shader level. */
+  checked?: number;
+  checkedLevel?: string;
 }
 
 /** @internal */
@@ -65,8 +68,27 @@ export class AssetMaterials {
   /** Normal maps with a height map in their alpha (ADR 0691 §1), shared by the builds that draw the same pair. */
   private readonly parallaxMaps: ParallaxMaps;
 
+  /** The sync under way (`beginSync`), or -1 between syncs. */
+  private sync = -1;
+  private syncs = 0;
+  /** References as written, to the paths they name: one renderer each asks every frame. */
+  private readonly paths = new Map<string, string>();
+
   constructor(private readonly deps: AssetMaterialsDeps) {
     this.parallaxMaps = new ParallaxMaps(deps.scene);
+  }
+
+  /**
+   * A World's renderers are being synced: each asset is checked for changes once until `endSync`, not once per renderer
+   * drawing it (reading its file and its dependencies again for each of hundreds of renderers, every frame).
+   */
+  beginSync(): void {
+    this.sync = ++this.syncs;
+  }
+
+  /** The sync is over: every `get` checks again. */
+  endSync(): void {
+    this.sync = -1;
   }
 
   /**
@@ -76,10 +98,18 @@ export class AssetMaterials {
    */
   get(ref: string): BabylonMaterial | null {
     if (!ref) return null;
-    const path = normalizeAssetPath(ref);
+    let path = this.paths.get(ref);
+    if (path === undefined) this.paths.set(ref, (path = normalizeAssetPath(ref)));
     const level = Graphics.tier.shaderLevel;
     const cached = this.assets.get(path);
-    if (cached && !cached.rebuild && isStampCurrent(cached.resolved.stamp, path, level, this.deps.read)) return cached.material;
+    if (cached && !cached.rebuild) {
+      if (this.sync >= 0 && cached.checked === this.sync && cached.checkedLevel === level) return cached.material;
+      if (isStampCurrent(cached.resolved.stamp, path, level, this.deps.read)) {
+        cached.checked = this.sync;
+        cached.checkedLevel = level;
+        return cached.material;
+      }
+    }
     if (cached) this.disposeEntry(cached);
     const resolved = this.resolve(path, level);
     const entry: AssetEntry = { resolved, material: null, owned: [], uses: new Set() };

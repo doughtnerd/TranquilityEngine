@@ -28,6 +28,24 @@ describe("Babylon PBR shader fixes", () => {
     });
   }
 
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`${language}: the lit colour is clamped at half-float range, not 30 (ADR 0707)`, async () => {
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        scene.imageProcessingConfiguration.applyByPostProcess = true; // the frame graph's post passes do it: PBR only clamps
+        const m = pbr("plain", scene);
+        const text = noSpace((await shaderText(m)).fragment);
+        const clamp = language === "glsl" ? "clamp(finalColor.rgb,0.," : "clamp(finalColor.rgb,vec3f(0.),vec3f(";
+        expect(text).toContain(`${clamp}65000.0`);
+        expect(text).not.toContain(`${clamp}30.0`);
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+  }
+
   it("wgsl: preLightingInfo's iridescence member ends with a comma, so the area light's members after it parse", async () => {
     const engine = nullEngine("wgsl");
     const scene = new Scene(engine);

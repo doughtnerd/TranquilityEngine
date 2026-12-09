@@ -285,6 +285,24 @@ describe("particle graph parsing and writing", () => {
     expect(bad.graph.systems[0].output.settings.cameraFade).toBeUndefined();
   });
 
+  it("reads ADR 0706's lighting and intensity, writing no defaults, warning about an unknown lighting", () => {
+    const json = JSON.parse(formatParticleGraph(defaultParticleGraph()));
+    for (const key of ["lighting", "intensity"]) expect(key in json.systems[0].output.settings).toBe(false);
+    Object.assign(json.systems[0].output.settings, { lighting: "lit", intensity: 6000 });
+    const r = parseParticleGraph(json, "x");
+    expect(r.problems).toEqual([]);
+    expect(r.graph.systems[0].output.settings).toMatchObject({ lighting: "lit", intensity: 6000 });
+    expect(parseParticleGraph(JSON.parse(formatParticleGraph(r.graph)), "x").graph).toEqual(r.graph);
+    Object.assign(json.systems[0].output.settings, { lighting: "unlit", intensity: 1 });
+    const d = parseParticleGraph(json, "x");
+    for (const key of ["lighting", "intensity"]) expect(key in d.graph.systems[0].output.settings).toBe(false);
+    Object.assign(json.systems[0].output.settings, { lighting: "glowing", intensity: -2 });
+    const bad = parseParticleGraph(json, "x");
+    expect(bad.problems.map((p) => p.at)).toEqual(["s1.output.settings.lighting"]);
+    expect("lighting" in bad.graph.systems[0].output.settings).toBe(false);
+    expect(bad.graph.systems[0].output.settings.intensity).toBe(0); // clamped, as other settings are
+  });
+
   it("reads ADR 0673's output resolution, writing no default and warning about a bad value", () => {
     const g = defaultParticleGraph();
     const json = JSON.parse(formatParticleGraph(g));

@@ -29,7 +29,7 @@ export const SKY_UNIFORMS = [
   "moonDisc", // cos(angular radius), glow, intensity (0 = off), 1 if textured
   "moonTint", // rgb, w earthshine
   "atmos", // Rayleigh scale, Mie scale, Mie anisotropy g, viewer height (m)
-  "groundCol", // rgb lit ground (atmosphere mode), w -
+  "groundCol", // rgb ground lit by the sky's driven light (atmosphere mode), w -
   "zenithCol", // rgb, w gradient sharpness
   "horizonCol", // rgb, w -
   "groundGrad", // rgb gradient ground, w -
@@ -56,6 +56,7 @@ export const SKY_UNIFORMS = [
   "cloudVP2",
   "cloudVP3",
   "cloudVol", // 1 if volumetric clouds draw (from `cloudTex`, or marched inline in the bake), -, -, -
+  "groundAlb", // rgb the ground's albedo (atmosphere mode: lit by the sky from above, ADR 0705), w -
 ] as const;
 
 export type SkyUniform = (typeof SKY_UNIFORMS)[number];
@@ -208,7 +209,7 @@ FN(KV3, skyColor, KV3 dir) {
   if (UNI(sunDir).w < 0.5) {
     VAR(KV3, h) = normalize(KV3(dir.x, max(up, 0.002), dir.z));
     col = atmosphere(h, sun);
-    if (up < 0.0) { col = mix(col, UNI(groundCol).rgb, smoothstep(0.0, -0.03, up)); }
+    if (up < 0.0) { col = mix(col, UNI(groundCol).rgb + UNI(groundAlb).rgb * atmosphere(KV3(0.0, 1.0, 0.0), sun), smoothstep(0.0, -0.03, up)); }
   } else {
     VAR(KF, t) = pow(clamp(abs(up), 0.0, 1.0), 1.0 / max(UNI(zenithCol).w, 0.1));
     col = select(mix(UNI(horizonCol).rgb, UNI(groundGrad).rgb, t), mix(UNI(horizonCol).rgb, UNI(zenithCol).rgb, t), up >= 0.0);
@@ -289,8 +290,11 @@ FN(KV3, skyColor, KV3 dir) {
   // Horizon blend towards the fog colour, then the World's fog over the whole sky (ADR 0071).
   col *= UNI(skyOut).x;
   VAR(KF, hb) = UNI(fogCol).w * (1.0 - smoothstep(0.0, max(UNI(fogShape).x, 1e-3), max(up, 0.0)));
-  col = mix(col, UNI(fogCol).rgb, clamp(hb, 0.0, 1.0));
-  col = mix(col, UNI(fogCol).rgb, UNI(fogShape).y);
+  // A bake keeps the ground below the horizon unfogged (ADR 0705): it lights surfaces from below, as the ground near
+  // them does (Unreal's sky light keeps its lower hemisphere apart too).
+  VAR(KF, fogged) = select(1.0, smoothstep(-0.03, 0.0, up), UNI(moonDir).w > 0.5);
+  col = mix(col, UNI(fogCol).rgb, clamp(hb, 0.0, 1.0) * fogged);
+  col = mix(col, UNI(fogCol).rgb, UNI(fogShape).y * fogged);
   return max(col, KV3(0.0));
 }
 `);

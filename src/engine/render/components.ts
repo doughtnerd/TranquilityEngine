@@ -422,6 +422,9 @@ export class Environment extends Component {
   @field(Number) rotation = 0;
 }
 
+/** How analytic fog's colour is used (ADR 0701; `Fog.colorMode`). */
+export type FogColorMode = "constant" | "lit";
+
 /** How volumetric fog reads each depth slice (ADR 0677; `Fog.volumetricSampling`). */
 export type VolumetricSampling = "stable" | "jittered" | "jitteredSupersampled";
 
@@ -434,6 +437,13 @@ export class Fog extends Component {
   /** Distance fog's curve, or `none` for height fog alone (ADR 0110). */
   @field(String, { choices: ["linear", "exponential", "none"] }) mode: FogMode = "linear";
   @field(Color) color = new Color(0.7, 0.75, 0.8, 1);
+  /**
+   * How `color` is used where fog is analytic (distance and height fog, fog volumes, the sky's fade; ADR 0701):
+   * `constant`, the colour as given; `lit`, a tint of the light reaching the fog (the sun and the sky's ambient light,
+   * as volumetric fog is lit). Use `lit` in a scene lit in physical units, where a constant colour is all but black.
+   */
+  @field(String, { choices: ["constant", "lit"], description: "Constant: fog has the colour as given. Lit: the colour tints the light reaching the fog (the sun and the sky), as volumetric fog is lit; use it in scenes lit in physical units (lux), where a constant colour is all but black." })
+  colorMode: FogColorMode = "constant";
   /** Distance where linear fog starts, in metres. */
   @field(Number) near = 10;
   /** Distance where linear fog is total, in metres. */

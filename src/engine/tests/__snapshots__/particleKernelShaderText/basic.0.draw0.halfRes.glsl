@@ -316,6 +316,7 @@ varying vec3 vWorld;
 varying vec3 vEye;
 uniform sampler2D ktex;
 uniform vec4 kdraw2;
+uniform vec4 klight;
 uniform sampler2D kdepthTex;
 uniform vec4 ksoft;
 
@@ -323,6 +324,7 @@ void main() {
   vec4 t = texture2D(ktex, vUV);
   if (kdraw2.x > 0.5) { t = mix(t, texture2D(ktex, vUV2), vBlend); }
   vec4 col = t * vColor;
+  col.rgb *= klight.rgb; // ADR 0706: the light reaching a lit output, times its intensity
   vec2 suv = gl_FragCoord.xy / ksoft.xy;
   float scene = abs(texture2D(kdepthTex, suv).r);
   if (scene == 0.0) { scene = 1e9; }

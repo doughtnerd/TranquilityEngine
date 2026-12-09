@@ -526,6 +526,8 @@ export class BabylonRenderer {
     this.graphShared.time = world.time.time;
     this.graphShared.resolution = [this.engine.getRenderWidth(), this.engine.getRenderHeight()];
     const engine = this.engine;
+    // Babylon resets its draw-call counter only while scene instrumentation is on: start each frame's count here.
+    engine._drawCalls?.fetchNewFrame();
     engine.beginFrame();
     this.draws.beginFrame();
     // ADR 0129: the frame plan decides the views; this only maps them to Babylon cameras and passes.
@@ -717,7 +719,7 @@ export class BabylonRenderer {
       post: { composed: !!post?.composed && this.frame.ready, loaded: this.frame.ready, toneMapping: post?.toneMapping ?? "none", effects: post?.effects ?? null, composedCameras: this.frame.ready ? (post?.composedCameras ?? 0) : 0 },
       probes: this.probes.state(this.reflecting),
       renderTextures: this.renderTextures.state(),
-      // Babylon counts the draw calls of the frame being drawn and resets at the next frame's start, so between frames this is the last frame's (0 on NullEngine).
+      // The draw calls of the frame drawn last (`render` resets Babylon's counter as each frame starts; 0 on NullEngine).
       // Programs: the shader effects the engine has compiled and holds (on WebGPU, each makes its pipelines).
       stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: this.draws.triangles, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine) },
       cameras,

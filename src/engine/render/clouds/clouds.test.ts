@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { defaultCloudLayer, defaultSky, type SkySettings } from "../../sky/skyFormat";
 import { CLOUD_KERNELS, CLOUD_VOLUME } from "./cloudShader";
 import {
-  CLOUD_BAKE_STEPS, CLOUD_NOISE, CLOUD_UNIFORMS, CloudShadowFilter, CloudView, cloudAtlasSize, cloudJitter, cloudTargetSize, matrixRows,
+  CLOUD_BAKE_STEPS, CLOUD_NOISE, CLOUD_SHADOW_TRACE, CLOUD_UNIFORMS, CloudShadowFilter, CloudView, cloudAtlasSize, cloudJitter, cloudTargetSize, matrixRows,
   packCloudUniforms, volumetricLayers,
 } from "./cloudFrame";
 import type { KslValue } from "../shaderSource/shaderSource";
@@ -151,13 +151,23 @@ describe("the cloud march (KSL)", () => {
     expect(volumetricLayers(volumetricSky(), "off")).toEqual([]);
   });
 
+  /** The light let through at the camera, with the sun at `elevation` degrees (manual placement) or the sky's noon. */
+  const shadow = (sky: SkySettings, elevation?: number) => {
+    if (elevation !== undefined) sky.sun = { ...sky.sun, placement: "manual", elevation, azimuth: 270 };
+    const packed = packCloudUniforms({ settings: sky, time: 12, seconds: 0, rotation: 0, camera: [0, 2, 0], quality: "medium" });
+    return vec(CLOUD_KERNELS.shadow.source.js({ uniforms: uniformsOf(packed, { cvShadow: [16000, CLOUD_SHADOW_TRACE, 0, 0] }), textures: flatNoise([1, 1, 1, 1]) }).fn("cloudShadowKernel")([0.5, 0.5]))[0]!;
+  };
+
   it("shadows the ground under a covered shell and not under a clear one", () => {
-    const shadow = (sky: SkySettings) => {
-      const packed = packCloudUniforms({ settings: sky, time: 12, seconds: 0, rotation: 0, camera: [0, 2, 0], quality: "medium" });
-      return vec(CLOUD_KERNELS.shadow.source.js({ uniforms: uniformsOf(packed, { cvShadow: [16000, 0, 0, 0] }), textures: flatNoise([1, 1, 1, 1]) }).fn("cloudShadowKernel")([0.5, 0.5]))[0]!;
-    };
     expect(shadow(volumetricSky({ coverage: 0 }))).toBe(1);
     expect(shadow(volumetricSky({ coverage: 1, density: 1 }))).toBeLessThan(0.01);
+  });
+
+  it("traces a low sun's shadow ray only so far (Unreal's shadow tracing distance): a shell it reaches past that casts none", () => {
+    // A 6° sun reaches a shell 1,500 m up after 14.4 km of ray: only its first 650 m are traced, so it shadows in part.
+    expect(shadow(volumetricSky({ coverage: 1, density: 1, bottom: 1500, top: 4000 }), 6)).toBeLessThan(0.9);
+    // At 4° the shell starts 21.5 km along the ray, past the trace: the ground is lit.
+    expect(shadow(volumetricSky({ coverage: 1, density: 1, bottom: 1500, top: 4000 }), 4)).toBe(1);
   });
 });
 

@@ -46,6 +46,12 @@ export const CLOUD_WIND_SCALE = 10;
 export const CLOUD_SHADOW_SIZE = 512;
 export const CLOUD_SHADOW_EXTENT = 16000;
 export const CLOUD_SHADOW_INTERVAL = 8;
+/**
+ * Metres along the sun's ray from the ground that a cloud shadow is traced, at most (Unreal's VolumetricCloud
+ * `ShadowTracingDistance`, 15 km). A low sun's ray otherwise crosses tens of kilometres of the layer (24 km at 6°
+ * through a 2.5 km shell), and the ground was always in shadow.
+ */
+export const CLOUD_SHADOW_TRACE = 15000;
 /** How much of each new march the temporal resolve keeps (the rest is the reprojected history). */
 export const CLOUD_HISTORY_BLEND = 0.12;
 

@@ -316,12 +316,14 @@ varying vec3 vWorld;
 varying vec3 vEye;
 uniform sampler2D ktex;
 uniform vec4 kdraw2;
+uniform vec4 klight;
 
 
 void main() {
   vec4 t = texture2D(ktex, vUV);
   if (kdraw2.x > 0.5) { t = mix(t, texture2D(ktex, vUV2), vBlend); }
   vec4 col = t * vColor;
+  col.rgb *= klight.rgb; // ADR 0706: the light reaching a lit output, times its intensity
   
   
   if (kdraw2.z > 0.5) { col.rgb *= col.a; }

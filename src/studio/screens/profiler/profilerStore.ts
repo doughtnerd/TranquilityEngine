@@ -111,7 +111,15 @@ export class ProfilerStore {
   async refreshLive(): Promise<void> {
     if (!this.src?.live || !this.reader) return;
     const run = this.run;
-    const data = await this.reader.refresh();
+    let data: ProfilerData;
+    try {
+      data = await this.reader.refresh();
+    } catch (e) {
+      // The follower closed the live source while this read was in flight (the panel's Stop, the build's link ending):
+      // the view keeps what it last read, as `moved` does.
+      if (e instanceof CaptureError && e.code === "cancelled") return;
+      throw e;
+    }
     if (run !== this.run) return;
     this.apply(data);
     if (this.model.mode === "live") await this.moved();

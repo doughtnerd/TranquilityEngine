@@ -312,6 +312,7 @@ varying vEye : vec3<f32>;
 var ktex : texture_2d<f32>;
 var ktexSampler : sampler;
 uniform kdraw2 : vec4<f32>;
+uniform klight : vec4<f32>;
 
 
 @fragment
@@ -320,6 +321,7 @@ fn main(input : FragmentInputs) -> FragmentOutputs {
   let t2 = textureSample(ktex, ktexSampler, fragmentInputs.vUV2);
   if (uniforms.kdraw2.x > 0.5) { t = mix(t, t2, fragmentInputs.vBlend); }
   var col = t * fragmentInputs.vColor;
+  col = vec4f(col.rgb * uniforms.klight.rgb, col.a); // ADR 0706: the light reaching a lit output, times its intensity
   
   
   if (uniforms.kdraw2.z > 0.5) { col = vec4f(col.rgb * col.a, col.a); }

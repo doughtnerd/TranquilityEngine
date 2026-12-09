@@ -33,6 +33,8 @@ import {
   setOutputFogFalloff,
   setOutputMaxScreenSize,
   setOutputResolution,
+  setOutputLighting,
+  setOutputIntensity,
   setOutputSoftness,
   setSystemBounds,
   setOutputSort,
@@ -443,6 +445,14 @@ describe("simulation, seed, softness and several outputs", () => {
     for (const key of ["cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize"]) expect(key in g.systems[0].output.settings).toBe(false);
     expect("bounds" in g.systems[0].settings).toBe(false);
     expect(setSystemBounds(g, "s1", { center: [0, 0, 0], size: [-1, 1, 1] })).toBe(g); // a negative size is auto, as it was
+  });
+
+  it("sets the output's lighting and intensity (ADR 0706): unlit and 1 aren't written, a negative intensity clamps to 0", () => {
+    let g = setOutputIntensity(setOutputLighting(sample(), "s1", "lit"), "s1", 6000);
+    expect(g.systems[0].output.settings).toMatchObject({ lighting: "lit", intensity: 6000 });
+    g = setOutputIntensity(setOutputLighting(g, "s1", "unlit"), "s1", 1);
+    for (const key of ["lighting", "intensity"]) expect(key in g.systems[0].output.settings).toBe(false);
+    expect(setOutputIntensity(g, "s1", -3).systems[0].output.settings.intensity).toBe(0);
   });
 
   it("sets the output's resolution (ADR 0673): half is written, full is not", () => {

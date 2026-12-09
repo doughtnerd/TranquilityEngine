@@ -208,6 +208,7 @@ FixedJoint: value
 FixedStepSimulationSystemGroup: value
 FixedStringType: type
 Fog: value
+FogColorMode: type
 FogMode: type
 FogVolume: value
 ForceMode: type

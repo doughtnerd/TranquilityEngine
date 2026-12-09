@@ -48,6 +48,7 @@ import { LIGHTMAP_ST_ATTRIBUTE, markLightmapSource, setLightmapST } from "./ligh
 import { meshOf, modelSubMeshes } from "./modelVertices";
 import { aabbInPlanes, type CascadeExpander } from "./shadowCulling";
 import { setMeshLayer } from "./layerMasks";
+import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 
 /** What a drawable is drawn with: the batch it joins. */
@@ -472,6 +473,7 @@ export class MeshBatches implements CascadeExpander {
       b.source.thinInstanceCount = n;
       if (n === 0) continue;
       b.source.thinInstanceBufferUpdated("matrix");
+      markThinInstancesChanged(b.source); // ADR 0702: point and spot shadow maps that draw it draw again
       if (b.sts) b.source.thinInstanceBufferUpdated(LIGHTMAP_ST_ATTRIBUTE);
       b.source.thinInstanceRefreshBoundingInfo(false);
     }
@@ -610,6 +612,7 @@ export class MeshBatches implements CascadeExpander {
       if (sts) p.source.thinInstanceSetBuffer(LIGHTMAP_ST_ATTRIBUTE, sts, 4, false);
     }
     p.source.thinInstanceCount = n;
+    markThinInstancesChanged(p.source); // ADR 0702
     if (!grown) {
       p.source.thinInstanceBufferUpdated("matrix");
       if (fades) p.source.thinInstanceBufferUpdated(LOD_FADE_ATTRIBUTE);

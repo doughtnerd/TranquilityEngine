@@ -82,9 +82,9 @@ const volumeStates = new WeakMap<Scene, VolumesState>();
 /**
  * @internal Set a scene's fog volumes (the fog feature, each frame; at most `FOG_VOLUME_MAX`, already
  * chosen). Going from none to some, or back, marks the scene's materials dirty so they compile the
- * volumes in or out; otherwise only uniforms change.
+ * volumes in or out; otherwise only uniforms change. `light` (ADR 0701, the Fog's `lit` colour mode) tints their colours.
  */
-export function setFogVolumes(scene: Scene, volumes: readonly FogVolumeState[]): void {
+export function setFogVolumes(scene: Scene, volumes: readonly FogVolumeState[], light: ArrayLike<number> | null = null): void {
   let s = volumeStates.get(scene);
   if (!s) volumeStates.set(scene, (s = { count: 0, data: new Float32Array(FOG_VOLUME_MAX * FOG_VOLUME_VEC4S * 4) }));
   const was = fogVolumesCompiled(scene);
@@ -94,9 +94,9 @@ export function setFogVolumes(scene: Scene, volumes: readonly FogVolumeState[]):
   for (let i = 0; i < n; i++) {
     const v = volumes[i]!, o = i * FOG_VOLUME_VEC4S * 4;
     for (let k = 0; k < 12; k++) d[o + k] = v.rows[k]!;
-    d[o + 12] = v.color[0];
-    d[o + 13] = v.color[1];
-    d[o + 14] = v.color[2];
+    d[o + 12] = v.color[0] * (light ? light[0]! : 1);
+    d[o + 13] = v.color[1] * (light ? light[1]! : 1);
+    d[o + 14] = v.color[2] * (light ? light[2]! : 1);
     d[o + 15] = Math.max(0, v.density);
     d[o + 16] = Math.min(1, Math.max(0, v.falloff));
   }
@@ -354,6 +354,10 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     defines.MYCO_HEIGHT_FOG = !skip && !!states.get(scene)?.on && fogged;
     defines.MYCO_FOG_VOLUMES = !skip && fogVolumesCompiled(scene) && fogged;
     defines.MYCO_VOLUMETRIC_FOG = volumetric && !skip;
+  }
+
+  override fragmentTextures(defines: MaterialDefines): number {
+    return (defines as unknown as Record<string, unknown>).MYCO_VOLUMETRIC_FOG ? 1 : 0;
   }
 
   override getSamplers(samplers: string[]): void {

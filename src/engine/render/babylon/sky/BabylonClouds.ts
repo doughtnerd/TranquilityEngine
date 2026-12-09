@@ -26,7 +26,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import "@babylonjs/core/Shaders/postprocess.vertex.js";
 import "@babylonjs/core/ShadersWGSL/postprocess.vertex.js";
 import {
-  CLOUD_HISTORY_BLEND, CLOUD_NOISE, CLOUD_SHADOW_EXTENT, CLOUD_SHADOW_INTERVAL, CLOUD_SHADOW_SIZE, CLOUD_UNIFORMS, CloudShadowFilter, CloudView,
+  CLOUD_HISTORY_BLEND, CLOUD_NOISE, CLOUD_SHADOW_EXTENT, CLOUD_SHADOW_INTERVAL, CLOUD_SHADOW_TRACE, CLOUD_SHADOW_SIZE, CLOUD_UNIFORMS, CloudShadowFilter, CloudView,
   cloudAtlasSize, cloudJitter, cloudTargetSize, matrixRows, packCloudUniforms, type CloudFrameInput,
 } from "../../clouds/cloudFrame";
 import { CLOUD_KERNELS, type CloudKernel } from "../../clouds/cloudShader";
@@ -203,7 +203,7 @@ export class BabylonClouds {
     const m = this.matrices;
     if (kernel === "noiseBase" || kernel === "noiseDetail") return;
     if (kernel === "shadow") {
-      effect.setFloat4("cvShadow", CLOUD_SHADOW_EXTENT, 0, 0, 0);
+      effect.setFloat4("cvShadow", CLOUD_SHADOW_EXTENT, CLOUD_SHADOW_TRACE, 0, 0);
       return;
     }
     effect.setFloat4("cvInv0", m[0]!, m[1]!, m[2]!, m[3]!);

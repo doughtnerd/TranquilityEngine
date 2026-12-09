@@ -97,6 +97,41 @@ export class BabylonDynamicMeshes implements DynamicMeshHost {
   }
 }
 
+/**
+ * Room for at least `n` (a power of two, 16 at least). A line or trail renderer builds its geometry afresh each frame, and
+ * a trail's point count changes as it grows and fades: buffers sized exactly were made again (a new mesh, its shader
+ * defines prepared again in every pass, its garbage) each time. Like Unity's trail renderer, the buffers only grow, and
+ * the room past the geometry is filled with degenerate triangles at its first vertex (no area, no change to the bounds).
+ */
+function capacity(n: number): number {
+  return Math.max(16, 2 ** Math.ceil(Math.log2(Math.max(1, n))));
+}
+
+/** `data` (`size` floats a vertex, `vertices` of them) padded to `room` vertices with copies of its first vertex. */
+function padded(data: Float32Array, size: number, vertices: number, room: number): Float32Array {
+  if (vertices === room) return data;
+  const out = new Float32Array(room * size);
+  out.set(data.subarray(0, vertices * size));
+  for (let v = vertices; v < room; v++) for (let k = 0; k < size; k++) out[v * size + k] = data[k] ?? 0;
+  return out;
+}
+
+/** `indices` padded to `room` with zeros (degenerate triangles at the first vertex). */
+function paddedIndices(indices: Uint32Array, room: number): Uint32Array {
+  if (indices.length === room) return indices;
+  const out = new Uint32Array(room);
+  out.set(indices);
+  return out;
+}
+
+/** Whether two index arrays hold the same indices. */
+function sameIndices(a: Uint32Array, b: Uint32Array): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 class BabylonDynamicMesh implements DynamicMesh {
   mesh: Mesh | null = null;
   private material = "";
@@ -104,8 +139,10 @@ class BabylonDynamicMesh implements DynamicMesh {
   private lookKey: string | null = null;
   private look: SharedLook | null = null;
   private ribbon = false;
-  /** What the buffers were made for: vertex count, index array, and which kinds of data. */
-  private shape: { vertices: number; indices: Uint32Array; colors: boolean; ribbon: boolean } | null = null;
+  /** What the buffers were made for: room for vertices and indices (`capacity`), and which kinds of data. */
+  private shape: { vertices: number; indices: number; colors: boolean; ribbon: boolean } | null = null;
+  /** The indices last drawn, unpadded. */
+  private indices: Uint32Array = new Uint32Array(0);
   private readonly matrix = Matrix.Identity();
   private castShadows = false;
   private receiveShadows = true;
@@ -123,15 +160,26 @@ class BabylonDynamicMesh implements DynamicMesh {
     const ribbon = !!g.ribbon;
     const colors = !!g.colors;
     const s = this.shape;
-    if (this.mesh && s && s.vertices === vertices && s.indices === g.indices && s.colors === colors && s.ribbon === ribbon) {
+    const data = (room: number) => ({
+      positions: padded(g.positions, 3, vertices, room),
+      uvs: padded(g.uvs, 2, vertices, room),
+      normals: padded(g.normals ?? flatNormals(vertices), 3, vertices, room),
+      colors: g.colors ? padded(linearRgba(g.colors), 4, vertices, room) : null,
+      tangents: g.ribbon ? padded(g.ribbon.tangents, 4, vertices, room) : null,
+      extents: g.ribbon ? padded(g.ribbon.extents, 2, vertices, room) : null,
+    });
+    if (this.mesh && s && vertices <= s.vertices && g.indices.length <= s.indices && s.colors === colors && s.ribbon === ribbon && g.indices.length >= 3) {
       const mesh = this.mesh;
-      mesh.updateVerticesData(VertexBuffer.PositionKind, g.positions);
-      mesh.updateVerticesData(VertexBuffer.UVKind, g.uvs);
-      mesh.updateVerticesData(VertexBuffer.NormalKind, g.normals ?? flatNormals(vertices));
-      if (g.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, linearRgba(g.colors));
-      if (g.ribbon) {
-        mesh.updateVerticesData(RIBBON_TANGENT, g.ribbon.tangents);
-        mesh.updateVerticesData(RIBBON_EXTENT, g.ribbon.extents);
+      const d = data(s.vertices);
+      mesh.updateVerticesData(VertexBuffer.PositionKind, d.positions);
+      mesh.updateVerticesData(VertexBuffer.UVKind, d.uvs);
+      mesh.updateVerticesData(VertexBuffer.NormalKind, d.normals);
+      if (d.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, d.colors);
+      if (d.tangents) mesh.updateVerticesData(RIBBON_TANGENT, d.tangents);
+      if (d.extents) mesh.updateVerticesData(RIBBON_EXTENT, d.extents);
+      if (!sameIndices(this.indices, g.indices)) {
+        mesh.updateIndices(paddedIndices(g.indices, s.indices));
+        this.indices = g.indices;
       }
       this.refreshBounds(g);
       return;
@@ -140,24 +188,28 @@ class BabylonDynamicMesh implements DynamicMesh {
     this.mesh = null;
     this.shape = null;
     if (g.indices.length < 3) return;
+    const room = capacity(vertices);
+    const indexRoom = capacity(g.indices.length);
+    const d = data(room);
     const mesh = new Mesh(this.name, this.owner.scene);
-    mesh.setVerticesData(VertexBuffer.PositionKind, g.positions, true, 3);
-    mesh.setVerticesData(VertexBuffer.UVKind, g.uvs, true, 2);
-    mesh.setVerticesData(VertexBuffer.NormalKind, g.normals ?? flatNormals(vertices), true, 3);
-    if (g.colors) {
-      mesh.setVerticesData(VertexBuffer.ColorKind, linearRgba(g.colors), true, 4);
+    mesh.setVerticesData(VertexBuffer.PositionKind, d.positions, true, 3);
+    mesh.setVerticesData(VertexBuffer.UVKind, d.uvs, true, 2);
+    mesh.setVerticesData(VertexBuffer.NormalKind, d.normals, true, 3);
+    if (d.colors) {
+      mesh.setVerticesData(VertexBuffer.ColorKind, d.colors, true, 4);
       mesh.hasVertexAlpha = true;
     }
-    if (g.ribbon) {
-      mesh.setVerticesData(RIBBON_TANGENT, g.ribbon.tangents, true, 4);
-      mesh.setVerticesData(RIBBON_EXTENT, g.ribbon.extents, true, 2);
+    if (d.tangents && d.extents) {
+      mesh.setVerticesData(RIBBON_TANGENT, d.tangents, true, 4);
+      mesh.setVerticesData(RIBBON_EXTENT, d.extents, true, 2);
     }
-    mesh.setIndices(g.indices, null, true);
+    mesh.setIndices(paddedIndices(g.indices, indexRoom), null, true);
     mesh.freezeWorldMatrix(this.matrix);
     mesh.receiveShadows = this.receiveShadows;
     mesh.setEnabled(this.visible);
     this.mesh = mesh;
-    this.shape = { vertices, indices: g.indices, colors, ribbon };
+    this.shape = { vertices: room, indices: indexRoom, colors, ribbon };
+    this.indices = g.indices;
     this.refreshBounds(g);
     if (ribbon !== this.ribbon) {
       this.ribbon = ribbon;

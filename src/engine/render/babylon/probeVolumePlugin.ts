@@ -171,6 +171,14 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
     defines.MYCO_PV4 = n >= 4;
   }
 
+  override fragmentTextures(defines: MaterialDefines): number {
+    const d = defines as unknown as Record<string, unknown>;
+    if (d.MYCO_LIGHTMAP) return 0; // a lightmapped draw declares no volume (`declarations`)
+    let n = 0;
+    for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) if (d[DEFINE(i)]) n++;
+    return n;
+  }
+
   override getSamplers(samplers: string[]): void {
     for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) samplers.push(sampler(i));
   }

@@ -50,6 +50,8 @@
  * (`canvasLayerTasks.ts`). What render code asks of the frame by scene is in `sceneDepthRegistry.ts`; a camera's input,
  * `CameraView`, in `cameraView.ts`.
  */
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import type { Observer } from "@babylonjs/core/Misc/observable.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
@@ -202,7 +204,15 @@ export class BabylonFrame implements SceneFrame {
     this.casterList.particleSystems = [];
     registerSceneFrame(scene, this);
     this.luts = new BabylonLuts(scene);
+    // A lost WebGL context (a GPU reset, the browser reclaiming memory): Babylon remakes textures, buffers and effects
+    // when it comes back, but not a frame graph's resources, so the graph is built again (as Unreal recreates its
+    // render targets after a device loss).
+    this.onRestored = scene.getEngine().onContextRestoredObservable.add(() => {
+      this.key = "";
+    });
   }
+
+  private readonly onRestored: Observer<AbstractEngine> | null;
 
   /** Whether a graph is ready to draw. */
   get ready(): boolean {
@@ -482,6 +492,8 @@ export class BabylonFrame implements SceneFrame {
 
     const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, prepass: drawn.prepass, source });
     const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, source: screen.output, luts: this.luts, exposures: this.exposures });
+    // TAA resolves pre-exposed colour (ADR 0707): automatic exposure's adapted EV, metered after it (last frame's).
+    if (screen.taa) screen.taa.exposureEv = post.exposure?.adaptedEv() ?? null;
     return { camera, clear, geometry: passes, lights2D, contact, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null };
   }
 
@@ -507,6 +519,7 @@ export class BabylonFrame implements SceneFrame {
 
   dispose(): void {
     this.disposed = true;
+    this.scene.getEngine().onContextRestoredObservable.remove(this.onRestored);
     this.luts.dispose();
     this.scene.frameGraph = null;
     if (this.graph) disposeGraph(this.graph);

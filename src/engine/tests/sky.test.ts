@@ -278,6 +278,31 @@ describe("sky uniforms and cubemaps", async () => {
   const at = (u: Float32Array, name: string) => Array.from(u.slice(SKY_UNIFORMS.indexOf(name as never) * 4, SKY_UNIFORMS.indexOf(name as never) * 4 + 4));
   const frame = (over = {}) => ({ settings: defaultSky(), time: 12, seconds: 0, rotation: 0, intensity: 1, fog: null, baking: false, moonTexture: false, milkyWayTexture: false, ...over });
 
+  it("lights the ground below the horizon like a level surface: its albedo times the sky's light (ADR 0705)", () => {
+    const s = defaultSky();
+    s.mode = "atmosphere";
+    s.physicalUnits = true;
+    s.exposure = 1;
+    const albedo = hexToLinear(s.atmosphere.groundColor);
+    const ground = (time: number) => at(packSkyUniforms(frame({ settings: s, time, baking: true })), "groundCol").slice(0, 3);
+    expect(at(packSkyUniforms(frame({ settings: s })), "groundAlb").slice(0, 3).map((v) => +v.toFixed(5))).toEqual(albedo.map((v) => +v.toFixed(5)));
+    // At noon: the driven light on a level surface, over π, in the atmosphere's units (no physical scale, no exposure).
+    const light = skyLight(s, 12);
+    const noon = ground(12);
+    for (let i = 0; i < 3; i++) expect(noon[i]).toBeCloseTo((albedo[i]! * light.color[i]! * (light.intensity / 33333.333) * light.direction[1]!) / Math.PI / 2, 4);
+    // A low sun lights it far less; the physical sky's scale doesn't reach it (a 100,000 lux sun isn't 100,000 times brighter ground).
+    expect(ground(18.5)[0]!).toBeLessThan(noon[0]! / 3);
+    expect(noon[0]!).toBeLessThan(1);
+  });
+
+  it("takes a lit Fog's colour as nits, and scales a constant one by the physical sky's scale (ADR 0701, 0686)", () => {
+    const s = defaultSky();
+    s.physicalUnits = true;
+    const fogCol = (lit: boolean) => at(packSkyUniforms(frame({ settings: s, fog: { color: [0.5, 0.4, 0.3], amount: 0.3, lit } })), "fogCol").slice(0, 3);
+    expect(fogCol(true).map((v) => +v.toFixed(4))).toEqual([0.5, 0.4, 0.3]);
+    expect(fogCol(false)[0]).toBeCloseTo(0.5 * (100000 / 3), 0);
+  });
+
   it("packs the sun, mode, exposure, fog and bake flags", () => {
     const u = packSkyUniforms(frame());
     expect(u).toHaveLength(SKY_UNIFORMS.length * 4);

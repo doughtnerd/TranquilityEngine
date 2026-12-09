@@ -33,6 +33,12 @@ import { EXPOSURE_HISTOGRAM_BINS } from "../exposure";
 import { EXPOSURE_ADAPT_WGSL, EXPOSURE_HISTOGRAM_WGSL, EXPOSURE_KERNELS, EXPOSURE_LUMINANCE_SIZE, EXPOSURE_PARAMS, EXPOSURE_UNIFORMS } from "../exposureShaders";
 import type { AutoExposure } from "../postEffects";
 
+/** Where a pass reads the adapted EV100 (x): a plain texture (WebGPU) or the graph's history texture (WebGL2). */
+export interface AdaptedEv {
+  readonly texture?: BaseTexture;
+  readonly handle?: FrameGraphTextureHandle;
+}
+
 /** The finish pass's sampler for the adapted EV (`finishShader.ts`). */
 const FINISH_EXPOSURE_SAMPLER = "exposureSampler";
 
@@ -185,6 +191,12 @@ export class BabylonAutoExposure {
       p.updateFloat4("percent", this.percent[0], this.percent[1], 0, 0);
       p.update();
     }
+  }
+
+  /** Where the adapted EV is read (TAA reads it before this frame's adaptation runs: last frame's, ADR 0707). */
+  adaptedEv(): AdaptedEv | null {
+    if (this.result) return { texture: this.result };
+    return this.history !== null ? { handle: this.history } : null;
   }
 
   /** Has the finish pass sample the adapted EV (`exposureSampler`). */

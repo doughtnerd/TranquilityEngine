@@ -50,7 +50,8 @@ import { Graphics } from "../../Graphics";
 import type { BabylonFeature, FeatureSyncContext } from "../feature";
 import type { LightingContributions } from "../lighting";
 import { packSkyUniforms, SKY_QUALITY, type SkyFrame } from "./skyUniforms";
-import "../prefilterGuard";
+import { unclampedDiffuse } from "../prefilterGuard";
+import { fogLight } from "../fogLight";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { EVERY_LAYER } from "../layerMasks";
 
@@ -279,6 +280,7 @@ class SkyBaker {
     texture.name = "myco.skyBake";
     texture.coordinatesMode = Texture.CUBIC_MODE;
     texture.gammaSpace = false;
+    unclampedDiffuse(texture); // no sun disc in a bake: its ambient light needs no clamp (ADR 0704)
     const pending: PendingBake = { texture, frames: 0, filtered: false };
     const features = (engine as unknown as { _features: { allowTexturePrefiltering: boolean } })._features;
     if (!features.allowTexturePrefiltering) {
@@ -388,7 +390,15 @@ export class BabylonSky implements BabylonFeature {
     this.settings = settings;
     this.time = time;
     const fog = world._componentsOfType(Fog).find((f) => f.isActiveAndEnabled) ?? null;
-    const fogFrame = fog ? { color: [srgbToLinear(fog.color.r), srgbToLinear(fog.color.g), srgbToLinear(fog.color.b)] as [number, number, number], amount: fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0 } : null;
+    // ADR 0701: a lit Fog hands the sky its colour already lit (nits), so the horizon meets the fogged geometry there.
+    const lit = fog?.colorMode === "lit" ? fogLight(this.scene, this.fogLightScratch) : null;
+    const fogFrame = fog
+      ? {
+          color: [srgbToLinear(fog.color.r) * (lit?.[0] ?? 1), srgbToLinear(fog.color.g) * (lit?.[1] ?? 1), srgbToLinear(fog.color.b) * (lit?.[2] ?? 1)] as [number, number, number],
+          amount: fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0,
+          lit: !!lit,
+        }
+      : null;
 
     this.drawable ??= new SkyDrawable(this.scene);
     this.drawable.mesh.setEnabled(env.skybox);
@@ -432,6 +442,7 @@ export class BabylonSky implements BabylonFeature {
   /** The bake's face size: the asset's, capped by the quality tier. */
   private bakeSize = 128;
   private fogFrame: SkyFrame["fog"] = null;
+  private readonly fogLightScratch = new Float32Array(3);
   /** This frame's drawn sky, put back after a bake packs its own uniforms. */
   private drawnFrame: Omit<SkyFrame, "moonTexture" | "milkyWayTexture"> | null = null;
 

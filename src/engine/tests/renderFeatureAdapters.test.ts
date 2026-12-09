@@ -1,6 +1,9 @@
 // ADR 0130: the Babylon render feature adapters (render/babylon/features.ts, fog.ts), headless on NullEngine.
 import { readFileSync } from "node:fs";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
+import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
+import { Vector3 as BVector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../core/World";
@@ -59,7 +62,9 @@ describe("render feature adapters (ADR 0130)", () => {
     engine.step(1 / 60);
     fog.sync(World.require());
     expect(scene.fogMode).toBe(Scene.FOGMODE_EXP2);
-    expect(scene.fogDensity).toBeCloseTo(0.1);
+    // ADR 0708: PBR raises Babylon's fog factor to 2.2; the density undoes it, so PBR surfaces fog by exp(-(d × 0.1)²).
+    const pbrFactor = (d: number) => Math.exp(-((d * scene.fogDensity) ** 2)) ** 2.2;
+    expect(pbrFactor(10)).toBeCloseTo(Math.exp(-1), 6);
     expect(fog.skyFog()!.amount).toBe(0.5);
     expect(contributed).toEqual([{ skyFog: 0.5 }]);
 
@@ -70,6 +75,31 @@ describe("render feature adapters (ADR 0130)", () => {
     expect(scene.fogMode).toBe(Scene.FOGMODE_NONE);
     expect(fog.skyFog()).toBeNull();
     expect(contributed).toEqual([]);
+    fog.dispose();
+  });
+
+  it("a lit Fog's colour tints the light reaching the fog: the sun through an isotropic phase plus the ambient light (ADR 0701)", () => {
+    const fog = new FogFeature({ scene, lighting: { contribute: () => {} } });
+    const sun = new DirectionalLight("sun", new BVector3(0, -1, 0), scene);
+    sun.intensity = 4 * Math.PI * 1000; // scatters 1000 toward the eye
+    const sky = new HemisphericLight("sky", new BVector3(0, 1, 0), scene);
+    sky.diffuse.set(1, 1, 1);
+    sky.groundColor.set(1, 1, 1);
+    sky.intensity = 500; // 500 from every direction
+    const node = GameObject.create("fog");
+    const f = node.addBehavior(Fog, { mode: "exponential", density: 0.01, color: new Color(1, 1, 1, 1) });
+    engine.step(1 / 60);
+    fog.sync(World.require());
+    // What PBR surfaces fog towards: Babylon turns the scene's fog colour linear for them (ADR 0708).
+    const pbrColor = () => scene.fogColor.toLinearSpace(scene.getEngine().useExactSrgbConversions);
+    expect(pbrColor().r).toBeCloseTo(1); // constant: as given
+    f.colorMode = "lit";
+    fog.sync(World.require());
+    expect(pbrColor().r).toBeCloseTo(1500, 0);
+    expect(pbrColor().g).toBeCloseTo(1500, 0);
+    sun.setEnabled(false);
+    fog.sync(World.require());
+    expect(pbrColor().b).toBeCloseTo(500, 0);
     fog.dispose();
   });
 

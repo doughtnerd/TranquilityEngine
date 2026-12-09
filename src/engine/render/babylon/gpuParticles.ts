@@ -27,6 +27,7 @@ import { DRAW_MODE, glslDraw, wgslDraw } from "../particles/gpu/kernelShader";
 import { STATE_WIDTH, WebGl2Run, supportsTextureKernels } from "../particles/gpu/webgl2Run";
 import { WebGl2Sorter, WebGpuSorter, depthRow, sortLayout, sortPairsJs } from "../particles/gpu/sort";
 import { outputSorts } from "../../scene/particleGraph";
+import { fogLight } from "./fogLight";
 import { heightFogShader, useHeightFog } from "./heightFog";
 import { overdrawShader, useOverdraw } from "./overdrawView";
 import type { KernelTextures } from "./kernelMaterial";
@@ -767,6 +768,11 @@ export class KernelDraw implements Draw {
   private readonly limitsVec = new Vector4(0, 0, 0, 1);
   /** Drawn in each camera's half-res pass (ADR 0673). */
   readonly halfRes: boolean;
+  /** ADR 0706: the output's colour multiplier, and whether the light reaching it multiplies it too. */
+  private readonly intensity: number;
+  private readonly lit: boolean;
+  private readonly light = new Float32Array(3);
+  private readonly lightVec = new Vector4(1, 1, 1, 1);
 
   constructor(
     private readonly scene: Scene,
@@ -831,7 +837,7 @@ export class KernelDraw implements Draw {
     const depthRead = !!this.soft || this.halfRes;
     const shaderOpts = { soft: !!this.soft, sorted: this.sorted, fog: fog.source.text(webgpu ? "wgsl" : "glsl"), overdraw: overdraw.source.text(webgpu ? "wgsl" : "glsl"), halfRes: this.halfRes };
     const shaders = webgpu ? wgslDraw(kernel, output, shaderOpts) : glslDraw(kernel, output, shaderOpts);
-    const uniforms = ["viewProjection", "view", "kcam", "kdraw", "kdraw2", "kdraw3", "kdraw4", ...(this.trail ? ["ktrail"] : []), ...fog.uniforms, ...overdraw.uniforms, ...(depthRead ? ["ksoft"] : []), ...(webgpu ? [] : ["ku", "kw", ...(this.sorted ? ["kidxW"] : [])])];
+    const uniforms = ["viewProjection", "view", "kcam", "kdraw", "kdraw2", "kdraw3", "kdraw4", "klight", ...(this.trail ? ["ktrail"] : []), ...fog.uniforms, ...overdraw.uniforms, ...(depthRead ? ["ksoft"] : []), ...(webgpu ? [] : ["ku", "kw", ...(this.sorted ? ["kidxW"] : [])])];
     this.material = new ShaderMaterial(
       `${name} material`,
       scene,
@@ -862,6 +868,9 @@ export class KernelDraw implements Draw {
     useOverdraw(m, scene, "transparent");
     m.setVector4("kdraw3", new Vector4(out.tiles[1], 0, 0, 0));
     m.setVector4("kdraw4", new Vector4(this.limits[0], this.limits[1], this.limits[2], 1));
+    this.intensity = out.settings.intensity ?? 1;
+    this.lit = out.settings.lighting === "lit";
+    m.setVector4("klight", new Vector4(this.intensity, this.intensity, this.intensity, 1));
     m.onBindObservable.add(() => {
       const cam = scene.activeCamera;
       const effect = m.getEffect();
@@ -935,6 +944,11 @@ export class KernelDraw implements Draw {
       this.material.setVector4("ktrail", new Vector4(src.lastUniforms[1 * 4 + 3] ?? 0, this.kernel.trail!, 0, out.trail!.widthRow));
     }
     if (cam) this.material.setVector3("kcam", cam.globalPosition ?? Vector3.Zero());
+    if (this.lit) {
+      fogLight(this.scene, this.light); // ADR 0706: as a lit Fog is lit (ADR 0701)
+      const k = this.intensity;
+      this.material.setVector4("klight", this.lightVec.set(this.light[0]! * k, this.light[1]! * k, this.light[2]! * k, 1));
+    }
     if (this.halfRes) this.material.setTexture("kdepthTex", this.halfDepth(cam)); // bound per camera while drawing, too
     else if (this.soft) {
       // Bound per camera while drawing (onBind); set here too so the material has a texture to compile with.
