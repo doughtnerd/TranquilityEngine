@@ -570,6 +570,58 @@ describe("skin's subsurface pass (ADR 0691 §2)", () => {
   });
 });
 
+describe("the subsurface pass's draw (ADR 0691 §2)", () => {
+  it("adds to the opaque image (blend one, one) instead of overwriting it", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { Constants } = await import("@babylonjs/core/Engines/constants.js");
+    const { FrameGraphRenderContext } = await import("@babylonjs/core/FrameGraph/frameGraphRenderContext.js");
+    const { addSubsurfacePass } = await import("../render/babylon/subsurfacePasses");
+    const { SubsurfaceProfileTable } = await import("../render/subsurface");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const graph = new FrameGraph(scene);
+    const size = { width: 4, height: 4 };
+    const tex = (name: string) => graph.textureManager.createRenderTargetTexture(name, { size, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [name] } });
+    let execute: ((context: InstanceType<typeof FrameGraphRenderContext>) => void) | undefined;
+    const original = FrameGraph.prototype.addRenderPass;
+    const addPass = vi.spyOn(FrameGraph.prototype, "addRenderPass").mockImplementation(function (this: FrameGraph, ...args: Parameters<FrameGraph["addRenderPass"]>) {
+      const pass = original.apply(this, args);
+      const set = pass.setExecuteFunc.bind(pass);
+      pass.setExecuteFunc = (fn) => { execute = fn as unknown as typeof execute; set(fn); };
+      return pass;
+    });
+    try {
+      const task = addSubsurfacePass(graph, { index: 0, camera, samples: 21, color: tex("color"), diffuse: tex("diffuse"), depth: tex("depth"), albedo: tex("albedo") });
+      await graph.buildAsync(false).catch(() => {}); // records the task; allocating GPU textures may fail on NullEngine
+      expect(execute).toBeDefined();
+      task.prepare(new SubsurfaceProfileTable(() => {}));
+      await vi.waitFor(() => expect(task.isReady()).toBe(true));
+      const context = new FrameGraphRenderContext(engine, graph.textureManager, scene);
+      vi.spyOn(context, "bindTextureHandle").mockImplementation(() => {});
+      // The blend in force at the draw: the last alpha mode set before it.
+      let mode = -1;
+      const modes: number[] = [];
+      const setAlpha = engine.setAlphaMode.bind(engine);
+      vi.spyOn(engine, "setAlphaMode").mockImplementation((m: number, ...rest: unknown[]) => { mode = m; (setAlpha as (...a: unknown[]) => void)(m, ...rest); });
+      const draw = vi.spyOn(engine, "drawArraysType").mockImplementation(() => void modes.push(mode));
+      const drawElements = vi.spyOn(engine, "drawElementsType").mockImplementation(() => void modes.push(mode));
+      execute!(context);
+      expect(draw.mock.calls.length + drawElements.mock.calls.length).toBe(1);
+      expect(modes).toEqual([Constants.ALPHA_ONEONE]);
+    } finally {
+      addPass.mockRestore();
+      graph.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
 describe("hair's depth prepass (ADR 0691 §3)", () => {
   it("is built while the scene has hair, just before the render pass, which draws into its outputs; skipped per frame without a rebuild", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");

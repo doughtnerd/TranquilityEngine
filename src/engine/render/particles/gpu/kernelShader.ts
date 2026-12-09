@@ -310,12 +310,14 @@ varying vec3 vWorld;
 varying vec3 vEye;
 uniform sampler2D ktex;
 uniform vec4 kdraw2;
+uniform vec4 klight;
 ${drawReadsDepth(opts) ? "uniform sampler2D kdepthTex;\nuniform vec4 ksoft;" : ""}
 ${opts.fog ?? ""}${opts.overdraw ? `\n${opts.overdraw}` : ""}
 void main() {
   vec4 t = texture2D(ktex, vUV);
   if (kdraw2.x > 0.5) { t = mix(t, texture2D(ktex, vUV2), vBlend); }
   vec4 col = t * vColor;
+  col.rgb *= klight.rgb; // ADR 0706: the light reaching a lit output, times its intensity
   ${depthCode(opts, ["vec2 suv = gl_FragCoord.xy / ksoft.xy;", "float scene = abs(texture2D(kdepthTex, suv).r);", "if (scene == 0.0) { scene = 1e9; }"], "if (vDepth > scene) { discard; }", "col.a *= clamp((scene - vDepth) / max(kdraw2.y, 0.0001), 0.0, 1.0);")}
   ${opts.fog ? FOG_GLSL : ""}
   ${opts.halfRes ? "col.rgb *= col.a; // half-res: premultiplied into its target (ADR 0673)" : "if (kdraw2.z > 0.5) { col.rgb *= col.a; }"}${opts.overdraw ? OVERDRAW_CALL : ""}
@@ -480,6 +482,7 @@ varying vEye : vec3<f32>;
 var ktex : texture_2d<f32>;
 var ktexSampler : sampler;
 uniform kdraw2 : vec4<f32>;
+uniform klight : vec4<f32>;
 ${drawReadsDepth(opts) ? "var kdepthTex : texture_2d<f32>;\nuniform ksoft : vec4<f32>;" : ""}
 ${opts.fog ?? ""}${opts.overdraw ? `\n${opts.overdraw}` : ""}
 @fragment
@@ -488,6 +491,7 @@ fn main(input : FragmentInputs) -> FragmentOutputs {
   let t2 = textureSample(ktex, ktexSampler, fragmentInputs.vUV2);
   if (uniforms.kdraw2.x > 0.5) { t = mix(t, t2, fragmentInputs.vBlend); }
   var col = t * fragmentInputs.vColor;
+  col = vec4f(col.rgb * uniforms.klight.rgb, col.a); // ADR 0706: the light reaching a lit output, times its intensity
   ${depthCode(
     opts,
     ["let dims = vec2f(textureDimensions(kdepthTex));", "let pc = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), dims - 1.0));", "var scene = abs(textureLoad(kdepthTex, pc, 0).r);", "if (scene == 0.0) { scene = 1e9; }"],

@@ -23,6 +23,7 @@ import type {
   GraphPropertyType,
   OutputContext,
   OutputCutout,
+  OutputLighting,
   OutputResolution,
   OutputSettings,
   OutputSort,
@@ -377,6 +378,25 @@ export const setOutputResolution = (graph: ParticleGraph, id: string, resolution
     if (!o) return;
     if (resolution === "half") o.settings.resolution = "half";
     else delete o.settings.resolution;
+  });
+
+/** Set whether a material-less output is lit by the scene (ADR 0706): "unlit" (the default) is not written. */
+export const setOutputLighting = (graph: ParticleGraph, id: string, lighting: OutputLighting, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o) return;
+    if (lighting === "lit") o.settings.lighting = "lit";
+    else delete o.settings.lighting;
+  });
+
+/** Set a material-less output's colour multiplier (ADR 0706), 0 or more (the default 1 is not written). */
+export const setOutputIntensity = (graph: ParticleGraph, id: string, intensity: number, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o || !Number.isFinite(intensity)) return;
+    const v = Math.max(0, intensity);
+    if (v !== 1) o.settings.intensity = v;
+    else delete o.settings.intensity;
   });
 
 /** Set a Volumetric Fog output's density (ADR 0675), extinction per metre at a particle's centre, 0 or more (the default 1 is not written). */

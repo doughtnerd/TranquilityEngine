@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
+import type { JSX } from "preact";
 import type { GameObject } from "../../engine";
 import type { World } from "../../engine/core/World";
 import { engineWorld, listNodes } from "../../engine/editor";
@@ -16,13 +17,19 @@ import "./playdebug.css";
 import { EmptyState } from "../widgets/EmptyState";
 import { DragGhost } from "./AssetDragOverlay";
 
-/** The live tree refreshes this often (not every frame). */
+/** The live tree looks for changes this often (not every frame). */
 const REFRESH_MS = 300;
+/**
+ * Between structure changes the tree is drawn again this often anyway, for what moves without one: a script renaming a
+ * node, a ghost's badge. Rebuilding every row each look cost 2-3% of a frame and most of its garbage in a scene of
+ * 1,700 nodes, with nothing changed.
+ */
+const SLOW_REFRESH_MS = 2000;
 
 /**
  * Collapsed live nodes: the nodes themselves (an entity number is handed out again after a destroy, and every World
  * and play session numbers its own), held weakly so a finished play session's Worlds aren't kept. `collapsedVersion`
- * redraws the tree when the set changes.
+ * redraws the tree when the set changes, or a row is renamed here.
  */
 const collapsed = new WeakSet<GameObject>();
 const collapsedVersion = signal(0);
@@ -39,6 +46,18 @@ interface LiveDrag {
   readonly problem: string | null;
 }
 const liveDrag = signal<LiveDrag | null>(null);
+
+/** The live tree as last drawn, with what it showed. */
+interface DrawnTree {
+  readonly world: World;
+  readonly structure: number;
+  readonly collapsed: number;
+  readonly selected: GameObject | null;
+  readonly drag: LiveDrag | null;
+  readonly epoch: number;
+  readonly empty: boolean;
+  readonly tree: JSX.Element;
+}
 
 /** Re-render every `ms` while mounted and `on`. */
 function useTick(ms: number, on = true): number {
@@ -171,6 +190,7 @@ export function WorldPicker() {
 export function RuntimeHierarchy() {
   useTick(REFRESH_MS);
   const owner = useRef({}).current; // this panel's menus (`hierarchyMenu`)
+  const drawn = useRef<DrawnTree | null>(null);
   const session = playing.value;
   const name = inspectedWorld.value;
   const world = session && name ? engineWorld(session.engine, name) : null;
@@ -219,23 +239,34 @@ export function RuntimeHierarchy() {
         value: r.name,
         label: "Node name",
         commit: (value) => {
-          if (node.isValid && value !== node.name) renameLive(node, value);
+          if (node.isValid && value !== node.name) {
+            renameLive(node, value);
+            collapsedVersion.value++; // a rename moves no structure version: draw the new name now
+          }
         },
       },
       remove: () => deleteNode(session, name, node),
       drag: whyNotMoveLive(node, null) ? undefined : (e) => startLiveDrag(e, session, world, node),
     };
   };
-  // `liveRows` lists the showing nodes parents first with their depth; the tree view takes them nested.
-  const top: TreeRow[] = [];
-  const stack: { depth: number; children: TreeRow[] }[] = [{ depth: -1, children: top }];
-  collapsedVersion.value; // redraw when a node is collapsed or expanded
-  for (const r of liveRows(world, collapsed)) {
-    while (stack[stack.length - 1]!.depth >= r.depth) stack.pop();
-    const children: TreeRow[] = [];
-    stack[stack.length - 1]!.children.push(liveRow(r, children));
-    stack.push({ depth: r.depth, children });
+  // The rows and the tree drawn from them are kept while nothing they show changed: the same tree element is not diffed again.
+  const version = collapsedVersion.value; // redraw when a node is collapsed or expanded
+  const kept = drawn.current;
+  const epoch = Math.floor(performance.now() / SLOW_REFRESH_MS);
+  if (!kept || kept.world !== world || kept.structure !== world.structureVersion || kept.collapsed !== version || kept.selected !== selected || kept.drag !== drag || kept.epoch !== epoch) {
+    // `liveRows` lists the showing nodes parents first with their depth; the tree view takes them nested.
+    const top: TreeRow[] = [];
+    const stack: { depth: number; children: TreeRow[] }[] = [{ depth: -1, children: top }];
+    for (const r of liveRows(world, collapsed)) {
+      while (stack[stack.length - 1]!.depth >= r.depth) stack.pop();
+      const children: TreeRow[] = [];
+      stack[stack.length - 1]!.children.push(liveRow(r, children));
+      stack.push({ depth: r.depth, children });
+    }
+    const tree = <TreeView tree={LIVE_TREE} label="Live nodes" class="tree live-tree" rows={top} owner={owner} />;
+    drawn.current = { world, structure: world.structureVersion, collapsed: version, selected, drag, epoch, empty: top.length === 0, tree };
   }
+  const { empty, tree } = drawn.current!;
   return (
     <div
       class="runtime-hierarchy"
@@ -275,8 +306,8 @@ export function RuntimeHierarchy() {
           +
         </button>
       </div>
-      {top.length === 0 && <EmptyState compact title="This World has no nodes." />}
-      <TreeView tree={LIVE_TREE} label="Live nodes" class="tree live-tree" rows={top} owner={owner} />
+      {empty && <EmptyState compact title="This World has no nodes." />}
+      {tree}
       {drag && (
         <DragGhost x={drag.x} y={drag.y} invalid={!!drag.problem}>
           {drag.problem ? `${drag.node.name}: ${drag.problem}` : `Move ${drag.node.name} ${drag.on === -1 ? "to the top level" : `into ${nodeOfEntity(world, drag.on!)?.name ?? "it"}`}`}

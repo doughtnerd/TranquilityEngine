@@ -197,7 +197,8 @@
           "speedScale": 0.06,
           "lengthScale": 1,
           "trailLength": 20,
-          "softness": 0.3
+          "softness": 0.3,
+          "lighting": "lit"
         },
         "blocks": []
       }

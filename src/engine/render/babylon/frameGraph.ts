@@ -482,6 +482,8 @@ export class BabylonFrame implements SceneFrame {
 
     const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, prepass: drawn.prepass, source });
     const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, source: screen.output, luts: this.luts, exposures: this.exposures });
+    // TAA resolves pre-exposed colour (ADR 0707): automatic exposure's adapted EV, metered after it (last frame's).
+    if (screen.taa) screen.taa.exposureEv = post.exposure?.adaptedEv() ?? null;
     return { camera, clear, geometry: passes, lights2D, contact, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null };
   }
 

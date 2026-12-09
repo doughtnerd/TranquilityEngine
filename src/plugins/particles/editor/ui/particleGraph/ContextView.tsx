@@ -3,7 +3,7 @@
 // material or texture and blending), then its stack of blocks and a "+" to add one.
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { ContextKind, OutputContext, OutputCutout, OutputResolution, OutputSettings, OutputSort, ParticleGraphSystem, SimulationChoice } from "../../../../../engine/scene/particleGraph";
+import type { ContextKind, OutputContext, OutputCutout, OutputLighting, OutputResolution, OutputSettings, OutputSort, ParticleGraphSystem, SimulationChoice } from "../../../../../engine/scene/particleGraph";
 import { DEFAULT_CUTOUT_THRESHOLD, DEFAULT_CUTOUT_VERTICES, DEFAULT_FOG_DENSITY, DEFAULT_FOG_FALLOFF, OUTPUT_TYPES, outputDraws } from "../../../../../engine/scene/particleGraph";
 import {
   contextOf,
@@ -17,6 +17,8 @@ import {
   setOutputFogFalloff,
   setOutputMaxScreenSize,
   setOutputResolution,
+  setOutputLighting,
+  setOutputIntensity,
   setOutputSettings,
   setOutputSoftness,
   setOutputSort,
@@ -43,6 +45,8 @@ const CUTOUTS: OutputCutout[] = ["auto", "off"];
 const CUTOUT_LABELS: Record<string, string> = { auto: "Auto", off: "Off" };
 const RESOLUTIONS: OutputResolution[] = ["full", "half"];
 const RESOLUTION_LABELS: Record<string, string> = { full: "Full", half: "Half" };
+const LIGHTINGS: OutputLighting[] = ["unlit", "lit"];
+const LIGHTING_LABELS: Record<string, string> = { unlit: "Unlit", lit: "Lit" };
 const BOUNDS_LABELS: Record<string, string> = { auto: "Auto", fixed: "Fixed" };
 /** What a newly fixed box, and a newly switched-on camera fade, start at. */
 const NEW_BOUNDS = { center: [0, 0, 0] as [number, number, number], size: [10, 10, 10] as [number, number, number] };
@@ -251,6 +255,16 @@ function OutputSettingsView(props: { system: ParticleGraphSystem; output: number
         <Setting label="Resolution" title="Half draws these particles at half the screen's resolution (a quarter of the pixels), for large soft smoke and fog; they show over other transparent objects. Quality tiers without half-res particles draw them full.">
           <ChoiceValue label="Resolution" value={s.resolution ?? "full"} choices={RESOLUTIONS} labels={RESOLUTION_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputResolution(graph, id, v as OutputResolution, o))} />
         </Setting>
+      )}
+      {!s.material && out.type !== "volumetricFog" && (
+        <>
+          <Setting label="Lighting" title="Lit multiplies the colour by the light reaching the particles (the sky and the sun), for smoke, spray and mist; unlit draws the colour as given, for flames and sparks.">
+            <ChoiceValue label="Lighting" value={s.lighting ?? "unlit"} choices={LIGHTINGS} labels={LIGHTING_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputLighting(graph, id, v as OutputLighting, o))} />
+          </Setting>
+          <Setting label="Intensity" title="Multiplies the colour: an unlit flame's brightness (in nits in a scene lit in lux).">
+            <NumField label="Intensity" value={s.intensity ?? 1} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputIntensity(graph, id, n, o))} />
+          </Setting>
+        </>
       )}
       <Setting label="Render order" title="Higher draws later">
         <NumField label="Render order" value={s.renderOrder} integer disabled={readOnly} onCommit={(n) => set({ renderOrder: n })} />

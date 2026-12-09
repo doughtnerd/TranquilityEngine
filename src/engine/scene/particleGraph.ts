@@ -107,6 +107,15 @@ export interface OutputSettings {
    */
   resolution?: OutputResolution;
   /**
+   * Lighting (ADR 0706): "lit" multiplies a material-less output's colour by the light reaching it (the sky's ambient
+   * light and each directional light, as a lit Fog's colour, ADR 0701), like Unreal's translucent particle lighting; for
+   * smoke, spray and mist in scenes lit in physical units, where an unlit colour of 1 is all but black. "unlit" (the
+   * default) is not written.
+   */
+  lighting?: OutputLighting;
+  /** Multiplies a material-less output's colour (ADR 0706), lit or not: an emissive flame's brightness, in nits when unlit in a physically lit scene (default 1, not written). */
+  intensity?: number;
+  /**
    * Volumetric Fog outputs (ADR 0675): extinction per metre at a particle's centre, multiplied by its colour's alpha
    * (default 1, not written).
    */
@@ -126,6 +135,8 @@ export type OutputCutout = "auto" | "off";
 
 /** An output's drawing resolution (ADR 0673). */
 export type OutputResolution = "full" | "half";
+/** Whether a material-less output is lit by the scene (ADR 0706). */
+export type OutputLighting = "unlit" | "lit";
 
 /**
  * Whether a kernel output draws at half resolution when the tier allows it (ADR 0673): set to "half", a quad or

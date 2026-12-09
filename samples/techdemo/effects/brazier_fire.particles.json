@@ -212,7 +212,8 @@
           "speedScale": 0,
           "lengthScale": 1,
           "trailLength": 20,
-          "softness": 0.3
+          "softness": 0.3,
+          "intensity": 6000
         },
         "blocks": []
       }
@@ -419,7 +420,8 @@
           "mesh": "builtin:cube",
           "speedScale": 0.035,
           "lengthScale": 1,
-          "trailLength": 20
+          "trailLength": 20,
+          "intensity": 15000
         },
         "blocks": []
       },
@@ -434,7 +436,8 @@
             "mesh": "builtin:cube",
             "speedScale": 0,
             "lengthScale": 1,
-            "trailLength": 10
+            "trailLength": 10,
+            "intensity": 15000
           },
           "blocks": [
             {
@@ -649,7 +652,8 @@
           "speedScale": 0,
           "lengthScale": 1,
           "trailLength": 20,
-          "softness": 1
+          "softness": 1,
+          "lighting": "lit"
         },
         "blocks": []
       }

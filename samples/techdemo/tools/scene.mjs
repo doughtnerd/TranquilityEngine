@@ -229,12 +229,13 @@ const fog = {
       type: "engine.Fog",
       data: {
         mode: "exponential",
+        colorMode: "lit", // ADR 0701: the fog is lit by the sun and sky (the scene is lit in lux)
         color: [0.86, 0.68, 0.52, 1],
         density: 0.0006,
         affectsSkybox: true,
         skyboxFog: 0.3,
         heightFog: true,
-        heightFogDensity: 0.012,
+        heightFogDensity: 0.0025, // a 400 m mean free path at sea level (0.012 was 80 m: the bay drowned in it)
         heightFogBase: 0,
         heightFogFalloff: 0.07,
         volumetric: true,

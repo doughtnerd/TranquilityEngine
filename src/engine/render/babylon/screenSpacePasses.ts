@@ -99,6 +99,8 @@ export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, eng
     const pos = c.globalPosition;
     const cut = p.cut.step(pos.x, pos.y, pos.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE);
     p.taa?.prepare(cut);
+    // ADR 0707: the exposure the finish pass applies (the compensation with automatic exposure).
+    p.taa?.setExposure(v.exposure, !!e?.autoExposure);
     // ADR 0687: the SSGI accumulation starts again on a cut too.
     if (p.ssgi && e?.ssgi) p.ssgi.prepare(e.ssgi, cut);
   }

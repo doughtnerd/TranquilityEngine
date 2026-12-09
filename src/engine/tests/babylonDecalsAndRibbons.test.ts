@@ -189,7 +189,7 @@ describe("dynamic meshes on Babylon (ADR 0396)", () => {
     ribbon: ribbon ? { tangents: new Float32Array(n * 4).fill(1), extents: new Float32Array(n * 2).fill(0.5) } : null,
   });
 
-  it("updates its buffers in place for the same shape, and rebuilds for another", () => {
+  it("updates its buffers in place while the geometry fits them, and rebuilds when it outgrows them", () => {
     const scene = sceneOf();
     const host = new BabylonDynamicMeshes({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });
     const mesh = host.createMesh("line");
@@ -198,12 +198,22 @@ describe("dynamic meshes on Babylon (ADR 0396)", () => {
     mesh.setLook("", "");
     mesh.setVisible(true);
     const first = host.meshOf(mesh)!;
-    expect(first.getVerticesData("mycoRibbonT")!.length).toBe(16);
+    expect(first.getVerticesData("mycoRibbonT")!.length).toBe(16 * 4); // room for 16 vertices (`capacity`)
     expect(first.isEnabled()).toBe(true);
     mesh.setGeometry({ ...g, positions: new Float32Array(12).fill(7) });
     expect(host.meshOf(mesh)).toBe(first);
     expect(first.getVerticesData(VertexBuffer.PositionKind)![0]).toBe(7);
-    mesh.setGeometry({ ...geometry(4, true), indices: new Uint32Array([0, 1, 2]) });
+    // A line renderer builds new arrays each frame: the same indices in a new array are the same shape.
+    mesh.setGeometry({ ...geometry(4, true), positions: new Float32Array(12).fill(8) });
+    expect(host.meshOf(mesh)).toBe(first);
+    expect(first.getVerticesData(VertexBuffer.PositionKind)![0]).toBe(8);
+    // A trail's point count changes as it grows and fades: fewer vertices and indices fit, the rest degenerate triangles.
+    mesh.setGeometry({ ...geometry(3, true), indices: new Uint32Array([0, 1, 2]) });
+    expect(host.meshOf(mesh)).toBe(first);
+    expect([...first.getIndices()!.slice(0, 6)]).toEqual([0, 1, 2, 0, 0, 0]);
+    expect(first.getBoundingInfo().boundingBox.minimumWorld.y).toBeCloseTo(1 - 0.75); // padding repeats the first vertex (y 1), never the origin; 0.75 the ribbon half width grown
+    // More than the buffers hold: made again, bigger.
+    mesh.setGeometry({ ...geometry(40, true), indices: new Uint32Array(60).map((_, i) => i % 40) });
     expect(host.meshOf(mesh)).not.toBe(first);
     host.dispose();
   });

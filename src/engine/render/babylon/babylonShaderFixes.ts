@@ -13,6 +13,12 @@
  *   members follow it) any material with iridescence failed to parse ("expected '}' for struct declaration") and drew
  *   nothing. WGSL takes a trailing comma, so the member always gets one.
  *
+ * - **The output clamp (ADR 0707, Babylon 9.32, GLSL and WGSL).** `pbrBlockImageProcessing` clamps the lit colour at 30
+ *   (relative HDR). In a scene lit in physical units (ADR 0686) that flattened every surface brighter than 30 nits to
+ *   one colour. The clamp is raised to `HDR_OUTPUT_MAX`, the top of half-float range (the scene colour's format), as
+ *   Unreal and HDRP keep scene colour finite: a sun glint on calm water reaches about 10⁷ nits, which a half-float
+ *   target stores as +Inf, and every later `c / (1 + c)` (TAA, the tonemap) turns into NaN, drawn black.
+ *
  * Not public API (ADR 0010).
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
@@ -29,6 +35,13 @@ const CLUSTERED_SHEEN_FIXED = "computeSheenLighting(preInfo,N,sheenOut.sheenColo
 const IRIDESCENCE_MEMBER = "!iridescenceIntensity: f32(?=\\s*#endif)";
 const IRIDESCENCE_MEMBER_FIXED = "iridescenceIntensity: f32,";
 
+/** The largest value a PBR surface writes per channel (ADR 0707): just under half-float's 65,504. */
+const HDR_OUTPUT_MAX = 65000;
+/** The output clamp's upper bound as Babylon 9.32 ships it (GLSL `clamp(finalColor.rgb,0.,30.0)`, WGSL with `vec3f(…)`). */
+// A lookbehind, not a group: Babylon reads `$1` followed by digits as one group number.
+const OUTPUT_CLAMP = "!(?<=clamp\\(finalColor\\.rgb,(?:vec3f\\()?0\\.\\)?,(?:vec3f\\()?)30\\.0";
+const OUTPUT_CLAMP_FIXED = `${HDR_OUTPUT_MAX}.0`;
+
 /** @internal The fixes, on every PBR material. No defines, uniforms or samplers: only code replacements. */
 export class MycoBabylonShaderFixes extends MycoMaterialPlugin {
   constructor(material: PBRMaterial) {
@@ -41,7 +54,7 @@ export class MycoBabylonShaderFixes extends MycoMaterialPlugin {
   }
 
   override getCustomCode(shaderType: string): { [point: string]: string } | null {
-    return shaderType === "fragment" ? { [CLUSTERED_SHEEN]: CLUSTERED_SHEEN_FIXED, [IRIDESCENCE_MEMBER]: IRIDESCENCE_MEMBER_FIXED } : null;
+    return shaderType === "fragment" ? { [CLUSTERED_SHEEN]: CLUSTERED_SHEEN_FIXED, [IRIDESCENCE_MEMBER]: IRIDESCENCE_MEMBER_FIXED, [OUTPUT_CLAMP]: OUTPUT_CLAMP_FIXED } : null;
   }
 }
 

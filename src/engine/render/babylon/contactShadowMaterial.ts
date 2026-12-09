@@ -12,6 +12,9 @@
  *   differs per mesh, so the channel → light-index table (`mycoContactLights`, -1 for none) is written for every draw in
  *   `hardBindForSubMesh` (Babylon skips `bindForSubMesh` between draws of one material). Lights in the clustered
  *   container have no index of their own, so a Light with contact shadows stays out of it (`lighting.ts`).
+ * - **Opaque draws only:** the mask is marched from the opaque depth, so a blended draw (water) would take the shadow of
+ *   the surface behind it; blended materials compile without it, as Unreal's screen-space contact shadows skip
+ *   translucency.
  * - **The mask:** the camera's `contactShadowMask` (`sceneDepthRegistry.ts`), fetched at each draw, read at the fragment's
  *   pixel. A draw into a target of another size (a probe, a half-res pass) or a camera without the pass gets a white
  *   texture and no channels.
@@ -123,7 +126,9 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
   }
 
   override prepareDefines(defines: ContactShadowDefines, scene: Scene, mesh: AbstractMesh): void {
-    defines.MYCO_CONTACT_SHADOWS = (states.get(scene)?.count ?? 0) > 0 && mesh.receiveShadows;
+    // Opaque draws only, as Unreal's screen-space contact shadows: the mask is marched from the opaque depth, so a
+    // blended surface in front of it (water over the seabed) took the shadow of what lies behind it.
+    defines.MYCO_CONTACT_SHADOWS = (states.get(scene)?.count ?? 0) > 0 && mesh.receiveShadows && !this._material.needAlphaBlendingForMesh(mesh);
   }
 
   override getSamplers(samplers: string[]): void {

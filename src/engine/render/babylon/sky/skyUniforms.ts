@@ -4,7 +4,7 @@
  */
 import type { ShaderLevel, VolumetricCloudQuality } from "../../../core/graphics";
 import { hexToLinear, skyUnitScale, type SkySettings } from "../../../sky/skyFormat";
-import { bodyDirections, cloudLight, moonPhase, smoothstep, starRotation, sunElevation, sunTint } from "../../../sky/skyMath";
+import { bodyDirections, cloudLight, moonPhase, skyLight, smoothstep, starRotation, sunElevation, sunTint } from "../../../sky/skyMath";
 import { SKY_UNIFORMS, type SkyUniform } from "./skyShader";
 
 /**
@@ -31,8 +31,11 @@ export interface SkyFrame {
   rotation: number;
   /** Multiplies the drawn sky (the Environment's `skyboxIntensity`); 1 when baking. */
   intensity: number;
-  /** The World's fog: its linear colour and how much it covers the whole sky (ADR 0071); null without one. */
-  fog: { color: readonly number[]; amount: number } | null;
+  /**
+   * The World's fog: its linear colour and how much it covers the whole sky (ADR 0071); null without one. `lit`: the
+   * colour is already lit, in nits (a lit Fog, ADR 0701), so a physical sky doesn't scale it again.
+   */
+  fog: { color: readonly number[]; amount: number; lit?: boolean } | null;
   /** Baking a cube face: no discs or stars. */
   baking: boolean;
   moonTexture: boolean;
@@ -79,9 +82,14 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   set3("moonTint", hexToLinear(s.moon.color), 0.03);
   set("atmos", s.atmosphere.rayleigh, s.atmosphere.mie, s.atmosphere.mieAnisotropy, 1000);
 
+  // ADR 0705: the ground below the horizon is a Lambertian surface of the ground colour (its albedo), lit like the
+  // scene: the sky's driven light on a level surface (in the atmosphere's units, before `skyOut`) plus the sky's light
+  // from above, which the shader adds (the atmosphere's zenith × the albedo in `groundAlb`).
   const ground = hexToLinear(s.atmosphere.groundColor);
-  const groundLight = day * (0.15 + 0.6 * Math.max(sun[1], 0)) + 0.01;
-  set3("groundCol", ground.map((c) => c * groundLight));
+  const light = skyLight(sky, f.time);
+  const onGround = (light.intensity / skyUnitScale(s) / 2 ** s.exposure) * Math.max(light.direction[1]!, 0) / Math.PI;
+  set3("groundCol", ground.map((c, i) => c * light.color[i]! * onGround));
+  set3("groundAlb", ground);
   set3("zenithCol", hexToLinear(s.gradient.zenith), s.gradient.sharpness);
   set3("horizonCol", hexToLinear(s.gradient.horizon));
   set3("groundGrad", hexToLinear(s.gradient.ground));
@@ -124,7 +132,8 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   const fogColor = f.fog ? f.fog.color : hexToLinear(s.horizon.color).map((c) => c * Math.max(day, 0.03));
   // ADR 0686: with physical units the horizon blends to the fog colour at the sky's scale (a colour lit like the sky).
   const units = skyUnitScale(s);
-  set("fogCol", fogColor[0]! * units, fogColor[1]! * units, fogColor[2]! * units, s.horizon.fogBlend);
+  const fogScale = f.fog?.lit ? 1 : units;
+  set("fogCol", fogColor[0]! * fogScale, fogColor[1]! * fogScale, fogColor[2]! * fogScale, s.horizon.fogBlend);
   set("fogShape", Math.sin((Math.max(0.5, s.horizon.height) * Math.PI) / 180), f.fog ? Math.min(1, Math.max(0, f.fog.amount)) : 0);
 
   const moonLit = s.moon.enabled ? 0.5 * (1 - Math.cos(2 * Math.PI * moonPhase(s))) : 0;

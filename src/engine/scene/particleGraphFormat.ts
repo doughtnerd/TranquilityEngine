@@ -549,7 +549,7 @@ function parseOutput(raw: unknown, systemId: string, ctx: Ctx): OutputContext {
     speedScale: numberSetting(s, "speedScale", d.speedScale, `${at}.settings`, ctx),
     lengthScale: numberSetting(s, "lengthScale", d.lengthScale, `${at}.settings`, ctx),
     trailLength: numberSetting(s, "trailLength", d.trailLength, `${at}.settings`, ctx, 1),
-    ...extraSettings(s, [...known, "softness", "sort", "cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize", "resolution", "density", "falloff"], `${at}.settings`, ctx),
+    ...extraSettings(s, [...known, "softness", "sort", "cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize", "resolution", "lighting", "intensity", "density", "falloff"], `${at}.settings`, ctx),
   };
   // Soft particles (ADR 0096): optional, 0 (off) isn't written.
   const softness = numberSetting(s, "softness", 0, `${at}.settings`, ctx, 0);
@@ -575,6 +575,10 @@ function parseOutput(raw: unknown, systemId: string, ctx: Ctx): OutputContext {
   if (maxScreen > 0) settings.maxScreenSize = maxScreen;
   // ADR 0673: half resolution; "full" isn't written.
   if (choiceSetting(s, "resolution", ["full", "half"] as const, "full", `${at}.settings`, ctx) === "half") settings.resolution = "half";
+  // ADR 0706: lighting and intensity; "unlit" and 1 aren't written.
+  if (choiceSetting(s, "lighting", ["unlit", "lit"] as const, "unlit", `${at}.settings`, ctx) === "lit") settings.lighting = "lit";
+  const intensity = numberSetting(s, "intensity", 1, `${at}.settings`, ctx, 0);
+  if (intensity !== 1) settings.intensity = intensity;
   // ADR 0675: a Volumetric Fog output's density and falloff (kept on any type, as the others; only that one reads them).
   const density = numberSetting(s, "density", DEFAULT_FOG_DENSITY, `${at}.settings`, ctx, 0);
   if (density !== DEFAULT_FOG_DENSITY) settings.density = density;

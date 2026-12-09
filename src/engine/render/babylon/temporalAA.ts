@@ -16,6 +16,7 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { Vector2 } from "@babylonjs/core/Maths/math.vector.js";
 import type { ObjectRenderer } from "@babylonjs/core/Rendering/objectRenderer.js";
 import { sceneJitter } from "./taaJitter";
+import type { AdaptedEv } from "./autoExposure";
 import { TAA_RESOLVE } from "./taaShaders";
 
 /** The jitter sequence's length. */
@@ -51,11 +52,19 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
    * whose depth the render pass tests against), or undefined.
    */
   prepass: ObjectRenderer | undefined;
+  /**
+   * Automatic exposure's adapted EV (`BabylonAutoExposure.adaptedEv`), or null without it: the resolve works on
+   * pre-exposed colour (`taaShaders.ts`). Set before the graph records.
+   */
+  exposureEv: AdaptedEv | null = null;
   readonly outputTexture: FrameGraphTextureHandle;
 
   private readonly resolve: EffectWrapper;
   private readonly jitter: Vector2;
   private frame = 0;
+  /** This frame's exposure (the compensation with automatic exposure) and whether automatic exposure meters it. */
+  private exposure = 1;
+  private autoExposure = false;
   private reset = 1;
   /** This frame's offset in clip space. */
   private jitterX = 0;
@@ -96,6 +105,15 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
     return this.resolve.isReady();
   }
 
+  /**
+   * This frame's exposure, as the finish pass applies it: `exposure` alone, or with `auto` the compensation on top of
+   * the adapted EV (used only with `exposureEv`). Allocates nothing.
+   */
+  setExposure(exposure: number, auto: boolean): void {
+    this.exposure = exposure > 0 && Number.isFinite(exposure) ? exposure : 1;
+    this.autoExposure = auto;
+  }
+
   /** This frame's jitter, and whether the camera cut (the history starts again). Allocates nothing. */
   prepare(cut: boolean): void {
     if (cut) this.reset = 1;
@@ -130,6 +148,8 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
     const pass = this._frameGraph.addRenderPass(this.name);
     pass.setRenderTarget(this.outputTexture);
     pass.addDependencies([source, velocity]);
+    const ev = this.exposureEv;
+    if (ev?.handle !== undefined) pass.addDependencies(ev.handle);
     pass.setExecuteFunc((context) => {
       const effect = this.resolve.drawWrapper.effect;
       if (!effect) return;
@@ -138,6 +158,11 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
       context.setTextureSamplingMode(history, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
       context.applyFullScreenEffect(this.resolve.drawWrapper, () => {
         effect.setFloat4("taaInfo", 1 / this.width, 1 / this.height, BASE_SHARE, this.reset);
+        const auto = this.autoExposure && !!ev;
+        effect.setFloat4("taaExposure", this.exposure, auto ? 1 : 0, 0, 0);
+        // The adapted EV, or any texture while `taaExposure.y` is 0 (unread).
+        if (ev?.texture) effect.setTexture("taaExposureSampler", ev.texture);
+        else context.bindTextureHandle(effect, "taaExposureSampler", ev?.handle ?? source);
         context.bindTextureHandle(effect, "taaColor", source);
         // The history's own handle (the output is a dangling handle resolved to it, which the texture manager doesn't know
         // as a history): drawing into it, its read side is last frame's.

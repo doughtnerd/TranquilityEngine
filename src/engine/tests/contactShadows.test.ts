@@ -61,6 +61,11 @@ describe("contact shadows in lit materials (ADR 0688)", () => {
         expect(f).toContain(language === "wgsl" ? "textureLoad(mycoContactMask" : "texelFetch(mycoContactMask");
         // The mask is read once, before the lights.
         expect(f.indexOf("mycoContact =")).toBeLessThan(f.indexOf("mycoContactFactor(" + cast + "(0)"));
+        // A blended material (water) compiles without them: the mask is the opaque surface behind it.
+        const blended = new PBRMaterial("blended", scene);
+        blended.alpha = 0.8;
+        blended.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        expect((await shaderText(blended, box)).defines).not.toContain("MYCO_CONTACT_SHADOWS");
         setContactShadowLights(scene, [], 0);
       } finally {
         scene.dispose();

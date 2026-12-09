@@ -601,13 +601,17 @@ export class VariantReport {
     /** Where misses are recorded, asked each time (null: nowhere; ADR 0616 §3). */
     private readonly recorder: () => WarmRecordSink | null = () => null,
   ) {
+    // Babylon's materials ask for their effect on every prepare and get the cached one back: only an effect not seen
+    // before is news. (Counting the engine's compiled effects on each call cost 2 ms a frame with 400 of them.)
     const effects = (engine as unknown as { _compiledEffects: Record<string, Effect> })._compiledEffects;
-    const count = () => Object.keys(effects).length;
+    const seen = new WeakSet<Effect>(Object.values(effects));
     const create = engine.createEffect;
     engine.createEffect = ((...args: Parameters<AbstractEngine["createEffect"]>) => {
-      const before = count();
       const effect = create.apply(engine, args);
-      if (count() > before) this.grew = true;
+      if (!seen.has(effect)) {
+        seen.add(effect);
+        this.grew = true;
+      }
       return effect;
     }) as AbstractEngine["createEffect"];
     this.restore = () => {

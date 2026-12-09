@@ -13,6 +13,7 @@ import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cas
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import "./cascadesGuard";
+import { localShadowFrame } from "./localShadows";
 import { cascadeCasterList, type CascadeExpander, type CustomRenderList } from "./shadowCulling";
 
 /** A light that can cast shadows: its shadow map. */
@@ -59,14 +60,20 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
 
 /**
  * Each frame: every light's filter and bias, its cascades' reach, and each cascade's casters (only those that reach it,
- * compacted by `expander`'s casters that stand for many).
+ * compacted by `expander`'s casters that stand for many); a point or spot light's map is drawn only when it changed
+ * (`localShadows.ts`).
  */
 export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null, drawUndrawn = false): void {
   shadows.forEach((s, i) => {
     const task = tasks[i];
     // ADR 0699: a Light that's off keeps its map, undrawn; drawn anyway while the warm-up draws (`drawUndrawn`), so the
     // shadow-depth variants of every light type compile with the rest, as Unreal precaches them.
-    const drawn = s.drawn || drawUndrawn;
+    let drawn = s.drawn || drawUndrawn;
+    // ADR 0702: a point or spot light's map draws its casters within reach, and only when one of them or the light changed.
+    if (drawn && task && !(task instanceof FrameGraphCascadedShadowGeneratorTask) && task.shadowGenerator && task.objectList?.meshes) {
+      const changed = localShadowFrame(task.shadowGenerator as ShadowGenerator, s.light, task.objectList.meshes);
+      drawn = changed || drawUndrawn;
+    }
     if (task && task.disabled === drawn) task.disabled = !drawn;
     if (task) shadowFilter(task, s); // ADR 0688
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {

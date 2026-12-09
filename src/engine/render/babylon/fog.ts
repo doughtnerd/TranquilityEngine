@@ -21,6 +21,7 @@ import { froxelGrid } from "../volumetricGrid";
 import { FOG_VOLUME_MAX, fogVolumeLimit, fogVolumeShape, selectFogVolumes, type FogVolumeBounds } from "../fogVolumes";
 import type { RenderFeatureSpec } from "../renderFeatures";
 import type { BabylonFeature, FeatureSyncContext } from "./feature";
+import { fogLight } from "./fogLight";
 import { setFogVolumes, setHeightFog, type FogVolumeState } from "./heightFog";
 import type { LightingContributions } from "./lighting";
 import { hasSceneFrame } from "./sceneDepthRegistry";
@@ -28,6 +29,8 @@ import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } 
 import { FogMediaBuilder } from "./fogMedia";
 import { emptyFogGraphValues, setVolumetricFog, type VolumetricFogSettings } from "./volumetricFog";
 
+/** √2.2: Babylon's PBR raises the fog factor to 2.2, which for exponential-squared fog is the density × √2.2 (ADR 0708). */
+const PBR_FOG_POWER_SQRT = Math.sqrt(2.2);
 const HEIGHT_FOG_OFF = { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number] };
 const HEIGHT_FOG_SCRATCH = { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number] };
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -64,6 +67,10 @@ interface FogLight {
 /** @internal The World's first enabled Fog, mirrored into the scene's distance and height fog, and its FogVolumes. */
 export class FogFeature implements BabylonFeature {
   private skyFogState: { amount: number; color: Color4 } | null = null;
+  /** The light reaching the fog this frame (`fogLight`), for the `lit` colour mode. */
+  private readonly light = new Float32Array(3);
+  /** The fog's linear colour this frame (lit when `lit`): height fog's, and what PBR surfaces fog towards. */
+  private readonly linear = new Color3();
   /** Reused each frame: the gathered volumes (one per slot, grown as needed), this frame's candidates, the chosen. */
   private readonly gathered: Gathered[] = [];
   private readonly candidates: Gathered[] = [];
@@ -100,9 +107,11 @@ export class FogFeature implements BabylonFeature {
    * FogVolumes (ADR 0672) are chosen for the main view's camera (the scene's active camera without one).
    */
   sync(world: World, ctx?: FeatureSyncContext): void {
-    this.syncVolumes(world, ctx?.viewCamera ?? (this.host.scene.activeCamera as TargetCamera | null));
     const fog = world._componentsOfType(Fog).find((f) => f.isActiveAndEnabled) ?? null;
     const s = this.host.scene;
+    // ADR 0701: in the `lit` colour mode, analytic fog's colours tint the light reaching the fog.
+    const light = fog?.colorMode === "lit" ? (fogLight(s, this.light), this.light) : null;
+    this.syncVolumes(world, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null), light);
     if (!fog) {
       s.fogMode = BabylonScene.FOGMODE_NONE;
       this.skyFogState = null;
@@ -112,8 +121,13 @@ export class FogFeature implements BabylonFeature {
     }
     const exp = fog.mode === "exponential";
     s.fogMode = fog.mode === "none" ? BabylonScene.FOGMODE_NONE : exp ? BabylonScene.FOGMODE_EXP2 : BabylonScene.FOGMODE_LINEAR;
-    s.fogColor.set(fog.color.r, fog.color.g, fog.color.b).toLinearSpaceToRef(s.fogColor); // in place: no colour per frame
-    s.fogDensity = Math.max(0, fog.density);
+    const linear = this.linear.set(fog.color.r, fog.color.g, fog.color.b).toLinearSpaceToRef(this.linear); // in place: no colour per frame
+    if (light) linear.set(linear.r * light[0]!, linear.g * light[1]!, linear.b * light[2]!);
+    // ADR 0708: Babylon takes the scene's fog colour as sRGB and turns it linear again for PBR, and raises PBR's fog
+    // factor to the power 2.2 (gamma-era). Hand it the sRGB form of the linear colour, and an exponential-squared
+    // density that undoes the power, so PBR surfaces fog to exactly the colour and amount the Fog asks for.
+    linear.toGammaSpaceToRef(s.fogColor, s.getEngine().useExactSrgbConversions);
+    s.fogDensity = Math.max(0, fog.density) / (exp ? PBR_FOG_POWER_SQRT : 1);
     s.fogStart = Math.max(0, fog.near);
     s.fogEnd = Math.max(s.fogStart + 1e-3, fog.far);
     const amount = fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0;
@@ -130,9 +144,9 @@ export class FogFeature implements BabylonFeature {
     hf.density = Math.max(0, fog.heightFogDensity);
     hf.base = fog.heightFogBase;
     hf.falloff = Math.max(1e-4, fog.heightFogFalloff);
-    hf.color[0] = s.fogColor.r;
-    hf.color[1] = s.fogColor.g;
-    hf.color[2] = s.fogColor.b;
+    hf.color[0] = linear.r;
+    hf.color[1] = linear.g;
+    hf.color[2] = linear.b;
     setHeightFog(s, hf);
     this.syncVolumetric(world, fog, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null));
   }
@@ -277,9 +291,10 @@ export class FogFeature implements BabylonFeature {
   /**
    * The World's enabled FogVolumes with some density and size (ADR 0672): each one's shape from its node,
    * then the nearest whose bounds are in `camera`'s view (without a camera: the nearest the origin), up to
-   * the particle quality's limit, set on the scene. Colours are linear, like the Fog's.
+   * the particle quality's limit, set on the scene. Colours are linear, like the Fog's; `light` (the Fog's `lit` mode)
+   * tints the analytic copies, not the volumetric media, which light themselves.
    */
-  private syncVolumes(world: World, camera: TargetCamera | null): void {
+  private syncVolumes(world: World, camera: TargetCamera | null, light: ArrayLike<number> | null): void {
     const candidates = this.candidates;
     candidates.length = 0;
     for (const v of world._componentsOfType(FogVolume)) {
@@ -325,7 +340,7 @@ export class FogFeature implements BabylonFeature {
       });
     }
     const limit = Math.min(FOG_VOLUME_MAX, fogVolumeLimit(Graphics.tier.particles));
-    setFogVolumes(this.host.scene, selectFogVolumes(candidates, eye, planes, limit, this.chosen));
+    setFogVolumes(this.host.scene, selectFogVolumes(candidates, eye, planes, limit, this.chosen), light);
   }
 
   /** Nothing to free: it only sets scene fields, and the scene's disposal ends them. */

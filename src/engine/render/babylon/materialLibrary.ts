@@ -169,12 +169,14 @@ export class BabylonMaterialLibrary {
 
   /** Start a sync of a World's renderers: script instances not drawn by its end are freed ({@link endSync}). */
   beginSync(): void {
+    this.assets.beginSync();
     this.scripts.beginSync();
     this.probes.beginSync();
   }
 
   /** Free the script Material instances and blended probe copies no renderer drew since {@link beginSync}. */
   endSync(): void {
+    this.assets.endSync();
     this.scripts.endSync();
     this.probes.endSync();
   }

@@ -105,7 +105,7 @@ const wind = tool.write("effects/lighthouse_wind.particles.json", {
           block("update.colorOverLife", { color: grad([[0, "#ffffff"], [1, "#ffffff"]], [[0, 0], [0.15, 0.7], [0.8, 0.5], [1, 0]]) }),
         ],
       },
-      output: out("stretched", { texture: "asset:textures/generated/spark.png", speedScale: 0.06, lengthScale: 1, softness: 0.3 }),
+      output: out("stretched", { texture: "asset:textures/generated/spark.png", speedScale: 0.06, lengthScale: 1, softness: 0.3, lighting: "lit" }), // ADR 0706: lit by the sun and sky
     },
   ],
 }, "lighthouse spindrift: ambient effect type, stretched streaks blown east");

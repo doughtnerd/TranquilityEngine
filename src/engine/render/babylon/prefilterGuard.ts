@@ -24,6 +24,36 @@ if (!(original as { guarded?: boolean }).guarded) {
   HDRFiltering.prototype.prefilter = guarded;
 }
 
+/** Cubes whose diffuse light is read without Babylon's clamp (`unclampedDiffuse`). */
+const unclamped = new WeakSet<BaseTexture>();
+
+/**
+ * Read `texture`'s diffuse light (its spherical polynomial) without Babylon's clamp of every texel at
+ * `MAX_HDRI_VALUE` (4096). The clamp keeps a photographed sun from swamping an HDRI's few coefficients, in the
+ * HDRI's relative units; the engine's sky bakes leave the sun disc out (the sun is a Light), and a sky in physical
+ * units (ADR 0686) is tens of thousands of nits, so the clamp cut its ambient light three- to fourfold and lit surfaces
+ * drew black under a bright sky (ADR 0704). Unreal's sky light and HDRP's ambient probe don't clamp either.
+ */
+export function unclampedDiffuse(texture: BaseTexture): void {
+  unclamped.add(texture);
+}
+
+/** The tools as `this` for an unclamped read: the polynomial worked out with the clamp lifted, just for that call. */
+const unclampedTools = Object.create(CubeMapToSphericalPolynomialTools, {
+  ConvertCubeMapToSphericalPolynomial: {
+    value: (info: Parameters<typeof CubeMapToSphericalPolynomialTools.ConvertCubeMapToSphericalPolynomial>[0]) => {
+      const tools = CubeMapToSphericalPolynomialTools as unknown as { MAX_HDRI_VALUE: number };
+      const max = tools.MAX_HDRI_VALUE;
+      tools.MAX_HDRI_VALUE = Number.MAX_VALUE;
+      try {
+        return CubeMapToSphericalPolynomialTools.ConvertCubeMapToSphericalPolynomial(info);
+      } finally {
+        tools.MAX_HDRI_VALUE = max;
+      }
+    },
+  },
+}) as typeof CubeMapToSphericalPolynomialTools;
+
 /**
  * A cube's diffuse light is the same story: Babylon reads the faces back and stores the result on
  * `texture._texture` from a floating promise, which throws ("setting '_sphericalPolynomial'") when the cube was
@@ -33,7 +63,7 @@ if (!(original as { guarded?: boolean }).guarded) {
 const convert = CubeMapToSphericalPolynomialTools.ConvertCubeMapTextureToSphericalPolynomial;
 if (!(convert as { guarded?: boolean }).guarded) {
   const guarded = function (texture: BaseTexture): ReturnType<typeof convert> {
-    const read = convert.call(CubeMapToSphericalPolynomialTools, texture);
+    const read = convert.call(unclamped.has(texture) ? unclampedTools : CubeMapToSphericalPolynomialTools, texture);
     return (
       read &&
       new Promise((resolve, reject) => {

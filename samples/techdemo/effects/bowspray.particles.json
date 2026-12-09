@@ -197,7 +197,8 @@
           "mesh": "builtin:cube",
           "speedScale": 0,
           "lengthScale": 1,
-          "trailLength": 20
+          "trailLength": 20,
+          "lighting": "lit"
         },
         "blocks": []
       }

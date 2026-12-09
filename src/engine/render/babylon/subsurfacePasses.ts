@@ -85,6 +85,9 @@ export class FrameGraphSubsurfaceTask extends FrameGraphTask {
       uniforms: [...SUBSURFACE_UNIFORMS],
       samplers: [...SUBSURFACE_SAMPLERS],
     });
+    // Added to the image. `bind()` sets the wrapper's own alpha mode, after the one the full-screen draw asks for, so
+    // the wrapper has to carry it: left at its default (no blending) the pass overwrote the whole image with 0 off skin.
+    this.blur.alphaMode = Constants.ALPHA_ONEONE;
     subsurfaceDiskSamples(pass.samples, this.samples);
   }
 

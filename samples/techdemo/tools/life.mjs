@@ -99,7 +99,7 @@ const chimneySmoke = effect("chimney_smoke", [
       block("update.sizeOverLife", { size: { curve: [[0, 0.6], [0.3, 1.6], [1, 4.2]] } }),
       block("update.colorOverLife", { color: grad([[0, "#ffffff"], [1, "#ffffff"]], [[0, 0], [0.12, 0.55], [0.6, 0.3], [1, 0]]) }),
     ],
-    output: out("quad", { texture: "asset:textures/generated/smoke.png", softness: 1.2, resolution: "half", cameraFade: [0.5, 2] }),
+    output: out("quad", { texture: "asset:textures/generated/smoke.png", softness: 1.2, resolution: "half", cameraFade: [0.5, 2], lighting: "lit" }), // ADR 0706: lit by the sun and sky
     // ADR 0675: the same particles thicken the volumetric fog, so the column catches the low sun.
     extra: [out("volumetricFog", { density: 0.12 })],
   }),
@@ -126,7 +126,7 @@ const iceMist = effect("ice_mist", [
       block("update.sizeOverLife", { size: { curve: [[0, 0.8], [1, 2.4]] } }),
       block("update.colorOverLife", { color: grad([[0, "#ffffff"], [1, "#ffffff"]], [[0, 0], [0.25, 0.32], [0.7, 0.18], [1, 0]]) }),
     ],
-    output: out("quad", { texture: "asset:textures/generated/smoke.png", softness: 0.6 }),
+    output: out("quad", { texture: "asset:textures/generated/smoke.png", softness: 0.6, lighting: "lit" }),
   }),
 ], "", "the fish stall's ice mist: sinking, soft");
 
@@ -148,7 +148,7 @@ const brazierFire = effect("brazier_fire", [
       block("update.sizeOverLife", { size: { curve: [[0, 1], [0.5, 0.8], [1, 0.2]] } }),
       block("update.colorOverLife", { color: grad([[0, "#ffd27a"], [0.45, "#ff7a26"], [1, "#a8250c"]], [[0, 0], [0.15, 0.95], [0.7, 0.6], [1, 0]]) }),
     ],
-    output: out("quad", { texture: "asset:textures/generated/flame.png", blending: "additive", softness: 0.3 }),
+    output: out("quad", { texture: "asset:textures/generated/flame.png", blending: "additive", softness: 0.3, intensity: 6000 }), // ADR 0706: emissive, in nits
   }),
   system("s2", "Sparks", {
     // ADR 0096: sparks bounce off the World's colliders (the square's paving), on the CPU; ADR 0126: and leave trails.
@@ -167,8 +167,8 @@ const brazierFire = effect("brazier_fire", [
       block("update.collisionColliders", { bounce: 0.35, friction: 0.25, kill: false, radius: 0.01 }),
       block("update.colorOverLife", { color: grad([[0, "#fff3c0"], [0.5, "#ff9a3a"], [1, "#7a1e08"]], [[0, 1], [0.8, 0.9], [1, 0]]) }),
     ],
-    output: out("stretched", { texture: "asset:textures/generated/spark.png", blending: "additive", speedScale: 0.035, lengthScale: 1 }),
-    extra: [out("trail", { texture: "asset:textures/generated/spark.png", blending: "additive", trailLength: 10 }, [block("output.widthOverLength", { width: { curve: [[0, 1], [1, 0]] } })])],
+    output: out("stretched", { texture: "asset:textures/generated/spark.png", blending: "additive", speedScale: 0.035, lengthScale: 1, intensity: 15000 }),
+    extra: [out("trail", { texture: "asset:textures/generated/spark.png", blending: "additive", trailLength: 10, intensity: 15000 }, [block("output.widthOverLength", { width: { curve: [[0, 1], [1, 0]] } })])],
   }),
   system("s3", "Smoke", {
     capacity: 40, duration: 3, prewarm: true,
@@ -186,7 +186,7 @@ const brazierFire = effect("brazier_fire", [
       block("update.sizeOverLife", { size: { curve: [[0, 0.7], [1, 3]] } }),
       block("update.colorOverLife", { color: grad([[0, "#ffffff"], [1, "#ffffff"]], [[0, 0], [0.2, 0.4], [1, 0]]) }),
     ],
-    output: out("quad", { texture: "asset:textures/generated/smoke.png", softness: 1 }),
+    output: out("quad", { texture: "asset:textures/generated/smoke.png", softness: 1, lighting: "lit" }),
   }),
 ], "", "the brazier: additive flames, sparks colliding with colliders and leaving trails, smoke");
 
@@ -212,7 +212,7 @@ const feathers = effect("gull_feathers", [
       block("update.collisionColliders", { bounce: 0, friction: 1, kill: false, radius: 0.01 }),
       block("update.colorOverLife", { color: grad([[0, "#ffffff"], [1, "#ffffff"]], [[0, 0], [0.05, 1], [0.85, 1], [1, 0]]) }),
     ],
-    output: out("quad", { texture: "asset:textures/generated/feather.png" }),
+    output: out("quad", { texture: "asset:textures/generated/feather.png", lighting: "lit" }),
   }),
 ], "builtin:effecttype/burst", "gull feathers: bursts that tumble down and settle on the paving's collider");
 
