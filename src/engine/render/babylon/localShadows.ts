@@ -12,16 +12,27 @@
  *
  * ADR 0711: a point light's six cube faces are decided one by one. Each face gets only the casters its frustum reaches
  * (Babylon draws a cube map's whole render list into every face), and a face whose casters didn't change keeps what it
- * drew: it gets no casters and isn't cleared. A skinned villager walking past a fire redraws the face it is in, not six
- * faces of every caster in reach.
+ * drew: it gets no casters and isn't cleared.
+ *
+ * ADR 0711 §2, as Unreal caches movable lights' static casters: a caster that is animated, or moved within the last
+ * `SETTLE_FRAMES` frames, is a mover; the rest are static. Each face's static casters are drawn into the map only when
+ * they change, then copied into a cache cube (`cubeFaceCopy.ts`); a face with movers is restored from the cache each
+ * frame and only its movers are drawn over it, blended by the minimum (the map holds distances: the nearer wins, so no
+ * depth buffer needs restoring). A villager walking past a fire costs one copy and the villager's own draws per face it
+ * is in. Only maps that hold blendable distances split this way (point lights' Poisson or unfiltered maps in half
+ * float); others draw a face's movers with its static casters, as above.
  */
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
 import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
-import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
-import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
+import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
+import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { EventState } from "@babylonjs/core/Misc/observable.js";
+import { CubeFaceCopy } from "./cubeFaceCopy";
 
 /** Each mesh's thin-instance version: bumped whenever its instance buffers are rewritten. */
 const thinVersions = new WeakMap<AbstractMesh, number>();
@@ -34,42 +45,204 @@ export function markThinInstancesChanged(mesh: AbstractMesh): void {
 /** A face's list when it keeps what it drew last: nothing is drawn into it, and it isn't cleared. */
 const KEEP: AbstractMesh[] = [];
 
+/** How many frames a caster stays a mover after it last moved (half a second at 60 fps). */
+export const SETTLE_FRAMES = 30;
+
+/** What the map's render is drawing: everything (no split), a split map's static casters, or its movers. */
+const enum Mode {
+  All,
+  Static,
+  Movers,
+}
+
+/** When a caster last moved, for one map: its matrix flag and instance version, and the map's frame it last changed. */
+interface Motion {
+  flag: number;
+  thin: number;
+  frame: number;
+}
+
+/** Each engine's cube face copier, made on first use. */
+const copiers = new WeakMap<AbstractEngine, CubeFaceCopy>();
+
+function copierFor(engine: AbstractEngine): CubeFaceCopy {
+  let copier = copiers.get(engine);
+  if (!copier) {
+    copiers.set(engine, (copier = new CubeFaceCopy(engine)));
+    engine.onDisposeObservable.addOnce(() => copier!.dispose());
+  }
+  return copier;
+}
+
 /**
  * One map's cache: per face (a point light's cube has six, a spot light's map one) what it last drew, its casters this
- * frame, and whether it draws this frame. The map's `getCustomRenderList` and first clear observer read them.
+ * frame, and whether it draws this frame. The map's `getCustomRenderList`, first clear observer and `render` read them.
  */
 class MapState {
-  /** Per face: the light's numbers, then per caster in the face its id, matrix flag and instance version. */
+  /** Per face: the light's numbers, then per static caster in the face its id, matrix flag and instance version. */
   keys: number[][] = [];
   /** Per face, the same numbers this frame (swapped with `keys`, so no arrays are made per frame). */
   next: number[][] = [];
-  readonly casters: AbstractMesh[][] = [];
-  dirty: boolean[] = [];
+  /** Per face, its static casters (every caster when the map doesn't split) and its movers. */
+  readonly statics: AbstractMesh[][] = [];
+  readonly movers: AbstractMesh[][] = [];
+  /** Per face: its static casters are drawn this frame; its movers are (the face restored from the cache first). */
+  readonly drawStatic: boolean[] = [];
+  readonly drawMovers: boolean[] = [];
+  /** Per face: it had movers last frame (drawn again once more, so their shadows go when they leave). */
+  readonly hadMovers: boolean[] = [];
   /** Per face of a cube: the axis it looks along (0 x, 1 y, 2 z) and its sign, from the light's own face directions. */
   axis: number[] = [];
   sign: number[] = [];
+  /** Per face, the view-projection it was last drawn with, for copying it into the cache. */
+  readonly viewProj: Matrix[] = [];
+  readonly inverse = new Matrix();
+  readonly motion = new WeakMap<AbstractMesh, Motion>();
+  /** This map's frame count (one call of `localShadowFrame` a frame). */
+  frame = 0;
+  /** Whether the map splits movers from static casters this frame, and whether the cache holds every face's statics. */
+  split = false;
+  /** A mover has been within reach: the map splits from the next frame on. */
+  sawMovers = false;
+  cacheValid = false;
+  cache: RenderTargetTexture | null = null;
+  mode = Mode.All;
+  anyStatic = false;
+  anyMovers = false;
   /** The face Babylon is about to draw (its render list is asked for just before the face is cleared). */
   face = 0;
   /** The map the hooks are on: a generator makes a new one when its size or filter changes. */
   map: RenderTargetTexture | null = null;
-  /** The map's `getCustomRenderList`: a face's casters when it draws, else nothing. */
+  generator: ShadowGenerator | null = null;
+
+  /** The map's `getCustomRenderList`: what the face draws in this render, else nothing. */
   readonly list = (face: number): AbstractMesh[] => {
     this.face = face;
-    return this.dirty[face] ? this.casters[face]! : KEEP;
+    if (this.mode === Mode.Movers) return this.drawMovers[face] ? this.movers[face]! : KEEP;
+    return this.drawStatic[face] ? this.statics[face]! : KEEP;
   };
-  /** First of the map's clear observers: a face that keeps what it drew isn't cleared (the generator's clear is skipped). */
+
+  /**
+   * First of the map's clear observers. A face that keeps what it drew isn't cleared (the generator's clear is
+   * skipped). A face drawing its movers is restored from the cache instead, and its movers then blend by the minimum.
+   */
   readonly clear = (_engine: unknown, event: EventState): void => {
-    if (!this.dirty[this.face]) event.skipNextObservers = true;
+    const f = this.face;
+    if (this.mode !== Mode.Movers) {
+      if (!this.drawStatic[f]) event.skipNextObservers = true;
+      return;
+    }
+    event.skipNextObservers = true;
+    if (!this.drawMovers[f] || !this.map || !this.cache) return;
+    const scene = this.map.getScene()!;
+    const engine = scene.getEngine();
+    engine.clear(null, false, true, false);
+    scene.getTransformMatrix().invertToRef(this.inverse); // the face's own view-projection, just set by the generator
+    copierFor(engine).draw(this.cache, this.inverse);
+    engine.setDepthBuffer(true);
+    engine.setDepthWrite(true);
+    engine.setAlphaMode(Constants.ALPHA_MIN, true);
+    scene.resetCachedMaterial();
+  };
+
+  /** After the generator's own: the face's view-projection, which the cache copy reads. */
+  readonly beforeFace = (face: number): void => {
+    if (this.split && this.map) this.viewProj[face]!.copyFrom(this.map.getScene()!.getTransformMatrix());
+  };
+
+  /** After a face: blending off again. */
+  readonly afterFace = (): void => {
+    if (this.mode === Mode.Movers && this.map) this.map.getScene()!.getEngine().setAlphaMode(Constants.ALPHA_DISABLE, true);
   };
 
   constructor(faces: number) {
     for (let f = 0; f < faces; f++) {
       this.keys.push([]);
       this.next.push([]);
-      this.casters.push([]);
-      this.dirty.push(true);
+      this.statics.push([]);
+      this.movers.push([]);
+      this.drawStatic.push(true);
+      this.drawMovers.push(false);
+      this.hadMovers.push(false);
+      this.viewProj.push(new Matrix());
     }
   }
+
+  /** Put the hooks on a new map, and its render: a split map draws its static casters, fills the cache, then its movers. */
+  hook(map: RenderTargetTexture): void {
+    this.disposeCache();
+    this.map = map;
+    map.getCustomRenderList = this.list as typeof map.getCustomRenderList;
+    map.onClearObservable.add(this.clear, undefined, true); // first: it can skip the generator's clear
+    map.onBeforeRenderObservable.add(this.beforeFace);
+    map.onAfterRenderObservable.add(this.afterFace);
+    map.onDisposeObservable.addOnce(() => this.disposeCache());
+    const render = map.render.bind(map);
+    map.render = (...args: Parameters<typeof render>): void => {
+      if (!this.split) {
+        this.mode = Mode.All;
+        render(...args);
+        return;
+      }
+      const scene = map.getScene()!;
+      if (this.anyStatic) {
+        this.mode = Mode.Static;
+        render(...args);
+        this.fillCache();
+        scene.incrementRenderId();
+        scene.resetCachedMaterial();
+      }
+      if (this.anyMovers) {
+        this.mode = Mode.Movers;
+        render(...args);
+      }
+      this.mode = Mode.All;
+    };
+  }
+
+  /** Copy the faces whose static casters were just drawn into the cache. */
+  private fillCache(): void {
+    const map = this.map!;
+    const scene = map.getScene()!;
+    const engine = scene.getEngine();
+    const size = map.getRenderSize();
+    if (!this.cache || this.cache.getRenderSize() !== size) {
+      this.disposeCache();
+      const texture = map.getInternalTexture()!;
+      this.cache = new RenderTargetTexture(`${map.name}_static`, size, scene, false, true, texture.type, true, Constants.TEXTURE_NEAREST_SAMPLINGMODE, false, false, false, texture.format);
+    }
+    const target = this.cache.renderTarget!;
+    const copier = copierFor(engine);
+    for (let f = 0; f < 6; f++) {
+      if (!this.drawStatic[f]) continue;
+      engine.bindFramebuffer(target, f);
+      this.viewProj[f]!.invertToRef(this.inverse);
+      copier.draw(map, this.inverse);
+      engine.unBindFramebuffer(target, true);
+    }
+    engine.setDepthBuffer(true);
+    engine.setDepthWrite(true);
+    this.cacheValid = true;
+  }
+
+  disposeCache(): void {
+    this.cache?.dispose();
+    this.cache = null;
+    this.cacheValid = false;
+  }
+}
+
+/**
+ * Whether a map can keep its static casters in a cache: a point light's cube that holds distances (Poisson or
+ * unfiltered; exponential maps don't blend by the minimum) in half float (blendable everywhere; 32-bit float blending
+ * is an extension), once the copy's shader is ready.
+ */
+function canSplit(generator: ShadowGenerator, map: RenderTargetTexture | null, cube: boolean): boolean {
+  if (!cube || !map) return false;
+  const filter = generator.filter;
+  if (filter !== ShadowGenerator.FILTER_POISSONSAMPLING && filter !== ShadowGenerator.FILTER_NONE) return false;
+  if (map.getInternalTexture()?.type !== Constants.TEXTURETYPE_HALF_FLOAT) return false;
+  return copierFor(map.getScene()!.getEngine()).isReady();
 }
 
 const states = new WeakMap<ShadowGenerator, MapState>();
@@ -87,8 +260,9 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   const faces = cube ? 6 : 1;
   let state = states.get(generator);
   let fresh = false;
-  if (!state || state.casters.length !== faces) {
+  if (!state || state.statics.length !== faces) {
     states.set(generator, (state = new MapState(faces)));
+    state.generator = generator;
     fresh = true;
     if (cube) {
       for (let f = 0; f < 6; f++) {
@@ -101,14 +275,21 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   }
   const map = generator.getShadowMap();
   if (map && state.map !== map) {
-    state.map = map;
+    state.hook(map);
     fresh = true;
-    map.getCustomRenderList = state.list as typeof map.getCustomRenderList;
-    map.onClearObservable.add(state.clear, undefined, true); // first: it can skip the generator's clear
   }
+  state.frame++;
+  // A map splits once a mover has been in reach (a light with only static casters in reach keeps no cache).
+  const splittable = canSplit(generator, map, cube);
+  const split = splittable && state.sawMovers;
+  if (split !== state.split) state.cacheValid = false;
+  state.split = split;
 
   const p = light.getAbsolutePosition();
   const range = light.range;
+  // The distances the map's values are scaled by (a camera's near and far when the light sets none).
+  const camera = map?.getScene()?.activeCamera ?? null;
+  const minZ = light.getDepthMinZ(camera as never), maxZ = light.getDepthMaxZ(camera as never);
   // A spot light's cone: its axis (unit) and the sine and cosine of its half angle.
   let ax = 0, ay = 0, az = 0, sinHalf = 0, cosHalf = -1, angle = 0;
   if (light instanceof SpotLight) {
@@ -123,14 +304,16 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   const faceHalf = Math.min(Math.PI / 2, (light instanceof PointLight ? light.shadowAngle : Math.PI / 2) / 2);
   const faceSin = Math.sin(faceHalf), faceCos = Math.cos(faceHalf);
 
+  const refill = fresh || drawAll || (split && !state.cacheValid);
   const next = state.next;
   for (let f = 0; f < faces; f++) {
     const key = next[f]!;
     key.length = 0;
-    key.push(p.x, p.y, p.z, range);
+    key.push(p.x, p.y, p.z, range, minZ, maxZ);
     if (cosHalf > -1) key.push(ax, ay, az, angle);
-    state.casters[f]!.length = 0;
-    state.dirty[f] = fresh || drawAll;
+    state.statics[f]!.length = 0;
+    state.movers[f]!.length = 0;
+    state.drawStatic[f] = refill;
   }
 
   for (const mesh of casters) {
@@ -146,24 +329,47 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
     if (cosHalf > -1 && !sphereInCone(dx, dy, dz, Math.sqrt(d2), r, ax, ay, az, sinHalf, cosHalf)) continue;
     const animated = !!(mesh.skeleton || mesh.morphTargetManager);
     const id = mesh.uniqueId, flag = mesh.getWorldMatrix().updateFlag, thin = thinVersions.get(mesh) ?? 0;
+    let mover = false;
+    if (splittable) {
+      let motion = state.motion.get(mesh);
+      if (!motion) state.motion.set(mesh, (motion = { flag, thin, frame: -Infinity }));
+      else if (motion.flag !== flag || motion.thin !== thin) {
+        motion.flag = flag;
+        motion.thin = thin;
+        motion.frame = state.frame;
+      }
+      const moving = animated || state.frame - motion.frame < SETTLE_FRAMES;
+      if (moving) state.sawMovers = true;
+      mover = split && moving;
+    }
     for (let f = 0; f < faces; f++) {
       if (cube && !sphereInFace(dx, dy, dz, r, state.axis[f]!, state.sign[f]!, faceSin, faceCos)) continue;
-      state.casters[f]!.push(mesh);
+      if (mover) {
+        state.movers[f]!.push(mesh);
+        continue;
+      }
+      state.statics[f]!.push(mesh);
       next[f]!.push(id, flag, thin);
-      if (animated) state.dirty[f] = true;
+      if (animated) state.drawStatic[f] = true; // no split: an animated caster redraws its faces every frame
     }
   }
 
-  let any = false;
+  let anyStatic = false, anyMovers = false;
   for (let f = 0; f < faces; f++) {
-    if (!state.dirty[f] && !sameNumbers(next[f]!, state.keys[f]!)) state.dirty[f] = true;
-    any ||= state.dirty[f]!;
+    if (!state.drawStatic[f] && !sameNumbers(next[f]!, state.keys[f]!)) state.drawStatic[f] = true;
+    const has = state.movers[f]!.length > 0;
+    state.drawMovers[f] = has || state.hadMovers[f]!;
+    state.hadMovers[f] = has;
+    anyStatic ||= state.drawStatic[f]!;
+    anyMovers ||= state.drawMovers[f]!;
   }
   // Blurred exponential maps blur the whole cube after it draws, so a face kept as it was would be blurred again.
-  if (any && (generator.useBlurExponentialShadowMap || generator.useBlurCloseExponentialShadowMap)) state.dirty.fill(true);
+  if (anyStatic && (generator.useBlurExponentialShadowMap || generator.useBlurCloseExponentialShadowMap)) state.drawStatic.fill(true);
+  state.anyStatic = anyStatic;
+  state.anyMovers = anyMovers;
   state.next = state.keys;
   state.keys = next;
-  return any;
+  return anyStatic || anyMovers;
 }
 
 /**

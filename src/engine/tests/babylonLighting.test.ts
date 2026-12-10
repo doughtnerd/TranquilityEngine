@@ -195,6 +195,12 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
       expect(s.innerAngle).toBeCloseTo(s.angle * (1 - i / 10));
     }
     expect(scene.lights.length).toBe(lights); // set in place: no new Babylon lights
+    // ADR 0711: point and spot shadow maps store distances over the light's own range, not a camera's near and far.
+    expect([p.shadowMinZ, p.shadowMaxZ]).toEqual([0.05, p.range]);
+    expect([s.shadowMinZ, s.shadowMaxZ]).toEqual([0.05, s.range]);
+    point.range = 0; // no range: the camera's again
+    sync();
+    expect([p.shadowMinZ, p.shadowMaxZ]).toEqual([undefined, undefined]);
   });
 
   it("fades point and spot lights to nothing at their range, with the spot's edge from spotSoftness (glTF falloff)", () => {

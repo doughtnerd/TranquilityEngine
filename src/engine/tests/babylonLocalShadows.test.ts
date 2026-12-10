@@ -1,5 +1,6 @@
 // ADR 0702: a point or spot light's shadow map draws only its casters within reach, and only when one of them or the
 // light changed (Unreal's cached shadow maps for movable lights; Unity HDRP's on-demand shadows).
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
@@ -203,5 +204,20 @@ describe("point and spot shadow maps drawn on change", () => {
       expect(frame(generator, light, casters)).toBe(true);
       expect(faces(generator).cleared).toEqual([true, true, true, true, true, true]);
     });
+  });
+
+  it("draws again when the distances the map stores change (a cut to a camera with another far plane)", () => {
+    const { light, generator } = point();
+    const casters = [box("east", 4)];
+    const camera = new FreeCamera("view", Vector3.Zero(), scene);
+    camera.maxZ = 100;
+    frame(generator, light, casters);
+    expect(frame(generator, light, casters)).toBe(false);
+    camera.maxZ = 500; // the light sets no shadowMaxZ: its map stores distances over the camera's range
+    expect(frame(generator, light, casters)).toBe(true);
+    light.shadowMaxZ = 10;
+    expect(frame(generator, light, casters)).toBe(true);
+    camera.maxZ = 100;
+    expect(frame(generator, light, casters)).toBe(false);
   });
 });
