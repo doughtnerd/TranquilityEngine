@@ -2,6 +2,26 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Frame rate: what the frame costs, and the first fixes (ADR 0710) (2026-12-09)
+
+- **Exported games drew nothing on WebGPU:** every frame threw "Invalid call to enableEffect: the materialContext
+  property is empty!" in the sun's shadow pass (Babylon clears a submesh's material context when its material changes
+  during a shadow pass, and the shadow generator reuses that wrapper). Fixed by `drawWrapperGuard.ts`. The export's
+  "50 fps" before the fix was frames that threw early.
+- **Where the time goes** (headless Edge, WebGPU, Ryzen AI Max+ 395 / Radeon 8060S): the page's main thread runs
+  JavaScript 2.9 s in 3 s while the GPU process is busy 1.3 s, so frames are bound by the CPU cost of drawing: about
+  25 µs of JavaScript per draw in Babylon (material readiness, binding, instance buffers) plus the browser's WebGPU
+  encoding ("(program)", a quarter of the profile). The title view draws 777 times a frame at Ultra (prepass 242, main
+  222, far cascade 175); the exported game is no faster than the editor's play mode at the same view (14.6 vs 17 fps).
+  Turning Ultra's effects off one at a time at the title view moved it from 18 to about 22 fps: the cost is the draws,
+  not the effects.
+- **Small casters cast no sun shadow (0710):** Low's sun map drew 192 of 397 draws; with Unreal's radius threshold it
+  draws 10 at the title view, and the pier went from 31 to 46 fps at Low. Ultra's far cascade halved (175 to 86).
+- **Shadow budget:** fitted only dirty defines (it ran on every draw every frame, about 1 ms).
+- **Next:** per-draw cost (the geometry prepass draws everything a second time at High and up; far cascades could
+  update every few frames; distant static props could merge), then the per-frame sync (8 ms at Ultra: mesh material
+  resolution, particles, lines).
+
 ## WebGL2: shadow maps within the texture budget (ADR 0709) (2026-12-09)
 
 - **Built:** ADR 0709's texture budget (`shadowBudget.ts`, `shadowFit.ts`): a PBR draw counts its declared fragment
