@@ -2,6 +2,20 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Point-light cube faces (ADR 0711) (2026-12-10)
+
+- **The brazier's cube map, the real cause:** not the flicker (0702's key has no intensity) but the townsfolk walking within
+  its 11 m: a skinned caster in reach redraws the map every frame, and Babylon draws a cube's whole render list into all
+  six faces (about 192 casters × 6 at Low).
+- **Built (0711):** each face gets only the casters its frustum reaches, and a face whose casters didn't change keeps what
+  it drew (no draws, no clear). Then, as Unreal does for movable lights, static casters are cached: a face with a walking
+  figure is restored from a cache cube and only the figure is drawn over it (blend `min` on the stored distances). A
+  SwiftShader WebGL page (one light, six boxes and a moving one) matched a full redraw exactly, 12 draws a frame against
+  56. Not measured in the demo yet: this session had no GPU, and WebGPU is unchecked.
+- **Point and spot maps used the camera's near and far** to scale their stored distances (Babylon's default when a light
+  sets none): kept maps were wrong after a cut to a camera with another far plane, and short lights' precision was spread
+  over 6 km. They now use 5 cm to the light's range.
+
 ## Frame rate: what the frame costs, and the first fixes (ADR 0710) (2026-12-09)
 
 - **Exported games drew nothing on WebGPU:** every frame threw "Invalid call to enableEffect: the materialContext

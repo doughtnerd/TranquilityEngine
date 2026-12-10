@@ -93,6 +93,23 @@ const MIN_STAGE_VARIABLES = 16;
  * clustered container bounds at its `maxRange`, 16 km). Materials use glTF falloff (`useEngineLightFalloff`),
  * so a point or spot light fades with the square of distance and reaches nothing past its range.
  */
+/** The near distance of point and spot shadow maps (ADR 0711): casters closer to the light than this don't shadow. */
+const LOCAL_SHADOW_NEAR = 0.05;
+
+/**
+ * ADR 0711: a point or spot light's shadow map stores distances between its own near and its range, not a camera's near
+ * and far (Babylon's default when a light sets none). A map kept from an earlier frame (ADR 0702) then still means the
+ * same after a cut to a camera with another far plane, and an 11 m light's distances aren't spread over 6 km of half
+ * float. A light with no range keeps the camera's.
+ */
+function shadowDepthRange(light: PointLight | SpotLight, range: number): void {
+  const near = range > 0 ? LOCAL_SHADOW_NEAR : undefined;
+  const far = range > 0 ? range : undefined;
+  const l = light as unknown as { shadowMinZ: number | undefined; shadowMaxZ: number | undefined };
+  if (l.shadowMinZ !== near) l.shadowMinZ = near;
+  if (l.shadowMaxZ !== far) l.shadowMaxZ = far;
+}
+
 function lightRange(range: number): number {
   return range > 0 ? range : Number.MAX_VALUE;
 }
@@ -683,6 +700,7 @@ export class BabylonLighting implements LightingContributions {
       const x = m[o + 8], y = m[o + 9], z = m[o + 10], len = Math.hypot(x, y, z);
       if (len > 1e-12 && Number.isFinite(len)) light.direction = light.direction.set(x / len, y / len, z / len);
     }
+    if (light instanceof SpotLight || light instanceof PointLight) shadowDepthRange(light, l.range);
     if (light instanceof SpotLight) {
       light.range = lightRange(l.range);
       const angle = (Math.min(Math.max(l.spotAngle, 1), 179) * Math.PI) / 180;
