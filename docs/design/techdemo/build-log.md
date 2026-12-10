@@ -2,6 +2,14 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Point-light cube faces (ADR 0711) (2026-12-10)
+
+- **The brazier's cube map, the real cause:** not the flicker (0702's key has no intensity) but the townsfolk walking within
+  its 11 m: a skinned caster in reach redraws the map every frame, and Babylon draws a cube's whole render list into all
+  six faces (about 192 casters × 6 at Low).
+- **Built (0711):** each face gets only the casters its frustum reaches, and a face whose casters didn't change keeps what
+  it drew (no draws, no clear). Not measured yet: this session had no GPU.
+
 ## Frame rate: what the frame costs, and the first fixes (ADR 0710) (2026-12-09)
 
 - **Exported games drew nothing on WebGPU:** every frame threw "Invalid call to enableEffect: the materialContext

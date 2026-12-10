@@ -75,8 +75,7 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
     let drawn = s.drawn || drawUndrawn;
     // ADR 0702: a point or spot light's map draws its casters within reach, and only when one of them or the light changed.
     if (drawn && task && !(task instanceof FrameGraphCascadedShadowGeneratorTask) && task.shadowGenerator && task.objectList?.meshes) {
-      const changed = localShadowFrame(task.shadowGenerator as ShadowGenerator, s.light, task.objectList.meshes);
-      drawn = changed || drawUndrawn;
+      drawn = localShadowFrame(task.shadowGenerator as ShadowGenerator, s.light, task.objectList.meshes, drawUndrawn) || drawUndrawn;
     }
     if (task && task.disabled === drawn) task.disabled = !drawn;
     if (task) shadowFilter(task, s); // ADR 0688

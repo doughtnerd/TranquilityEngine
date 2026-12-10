@@ -9,7 +9,7 @@ import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localShadowFrame, markThinInstancesChanged } from "../render/babylon/localShadows";
 
 describe("point and spot shadow maps drawn on change", () => {
@@ -124,5 +124,84 @@ describe("point and spot shadow maps drawn on change", () => {
     light.angle = Math.PI / 8;
     expect(frame(generator, light, casters)).toBe(true);
     expect(frame(new ShadowGenerator(64, light), light, casters)).toBe(true);
+  });
+
+  // ADR 0711: a point light's cube faces, one by one.
+  describe("cube faces", () => {
+    /** Each face's list as Babylon asks for it before drawing the face, and whether the face was then cleared. */
+    function faces(generator: ShadowGenerator) {
+      const map = generator.getShadowMap()!;
+      const cleared: boolean[] = [];
+      const lists: string[][] = [];
+      for (let f = 0; f < 6; f++) {
+        lists.push(map.getCustomRenderList!(f, [], 0)!.map((m) => m.name));
+        let did = false;
+        const clear = vi.spyOn(engine, "clear").mockImplementation(() => void (did = true));
+        map.onClearObservable.notifyObservers(engine);
+        clear.mockRestore();
+        cleared.push(did);
+      }
+      return { lists, cleared };
+    }
+    /** Babylon's face for a direction (its ±Y faces are swapped against the usual cube order). */
+    const faceOf = (light: PointLight, x: number, y: number, z: number) => [0, 1, 2, 3, 4, 5].find((f) => light.getShadowDirection(f).equals(new Vector3(x, y, z)))!;
+
+    it("hands each face only the casters its frustum reaches", () => {
+      const { light, generator } = point();
+      // "around" holds the light inside its bounds: every face sees it.
+      const casters = [box("east", 4), box("up", 0, 4), box("corner", 3, 0, 3), box("around", 0.2)];
+      frame(generator, light, casters);
+      const { lists } = faces(generator);
+      expect(lists[faceOf(light, 1, 0, 0)]).toEqual(["east", "corner", "around"]);
+      expect(lists[faceOf(light, 0, 1, 0)]).toEqual(["up", "around"]);
+      expect(lists[faceOf(light, 0, -1, 0)]).toEqual(["around"]);
+      expect(lists[faceOf(light, 0, 0, 1)]).toEqual(["corner", "around"]);
+      expect(lists[faceOf(light, -1, 0, 0)]).toEqual(["around"]);
+    });
+
+    it("redraws and clears only the faces whose casters changed; the others keep what they drew", () => {
+      const { light, generator } = point();
+      const east = box("east", 4), west = box("west", -4);
+      const casters = [east, west];
+      frame(generator, light, casters);
+      expect(faces(generator).cleared).toEqual([true, true, true, true, true, true]);
+      expect(frame(generator, light, casters)).toBe(false);
+      east.position.x = 5;
+      expect(frame(generator, light, casters)).toBe(true);
+      const { lists, cleared } = faces(generator);
+      const e = faceOf(light, 1, 0, 0);
+      expect(cleared.map((c, f) => (c ? f : -1)).filter((f) => f >= 0)).toEqual([e]);
+      expect(lists[e]).toEqual(["east"]);
+      expect(lists[faceOf(light, -1, 0, 0)]).toEqual([]);
+    });
+
+    it("redraws every frame only the faces an animated caster is in", () => {
+      const { light, generator } = point();
+      const figure = box("figure", 0, 0, 4);
+      (figure as unknown as { morphTargetManager: object }).morphTargetManager = {};
+      const casters = [figure, box("crate", -4)];
+      frame(generator, light, casters);
+      expect(frame(generator, light, casters)).toBe(true);
+      const { cleared } = faces(generator);
+      expect(cleared.map((c, f) => (c ? f : -1)).filter((f) => f >= 0)).toEqual([faceOf(light, 0, 0, 1)]);
+    });
+
+    it("draws every face when asked to (the warm-up)", () => {
+      const { light, generator } = point();
+      const casters = [box("east", 4)];
+      frame(generator, light, casters);
+      expect(frame(generator, light, casters, true)).toBe(true);
+      expect(faces(generator).cleared).toEqual([true, true, true, true, true, true]);
+    });
+
+    it("draws every face of a new map the generator made", () => {
+      const { light, generator } = point();
+      const casters = [box("east", 4)];
+      frame(generator, light, casters);
+      expect(frame(generator, light, casters)).toBe(false);
+      generator.recreateShadowMap();
+      expect(frame(generator, light, casters)).toBe(true);
+      expect(faces(generator).cleared).toEqual([true, true, true, true, true, true]);
+    });
   });
 });
