@@ -212,7 +212,7 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     };
     const cascade = (layer: number, half: number) => {
       const out: AbstractMesh[] = [];
-      expect(batches.expand(casters[0], 1, layer, planesOf(half), out)).toBe(true);
+      expect(batches.expand(casters[0], 1, layer, planesOf(half), out, null)).toBe(true);
       return out as Mesh[];
     };
     const xs = (m: Mesh) => m.thinInstanceGetWorldMatrices().slice(0, m.thinInstanceCount).map((w) => w.m[12]);
@@ -226,9 +226,9 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     const empty: AbstractMesh[] = [];
     const away = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
     Frustum.GetPlanesToRef(view.multiply(Matrix.OrthoOffCenterLH(200, 210, 200, 210, 10, 80)), away);
-    expect(batches.expand(casters[0], 1, 2, away, empty)).toBe(true);
+    expect(batches.expand(casters[0], 1, 2, away, empty, null)).toBe(true);
     expect(empty).toHaveLength(0);
-    expect(batches.expand(near.source, 1, 0, planesOf(10), [])).toBe(false);
+    expect(batches.expand(near.source, 1, 0, planesOf(10), [], null)).toBe(false);
   });
 
   describe("fade batches (ADR 0542 §4)", () => {

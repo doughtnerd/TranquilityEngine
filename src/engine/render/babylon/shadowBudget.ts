@@ -85,6 +85,10 @@ export class MycoShadowBudgetPlugin extends MycoMaterialPlugin {
   }
 
   override prepareDefines(defines: MaterialDefines, scene: Scene, mesh: AbstractMesh): void {
+    // Babylon prepares a draw's defines every frame but builds an effect only from dirty ones (`_prepareEffect`), and
+    // sets the shadow defines again only when the lights are dirty: unchanged defines keep the shadows dropped last
+    // time, so fit only dirty ones (fitting every draw every frame cost a millisecond a frame in the tech demo).
+    if (!defines.isDirty) return;
     const d = defines as unknown as Defines;
     if (!d.SHADOWS) return;
     const budget = scene.getEngine().getCaps().maxTexturesImageUnits;

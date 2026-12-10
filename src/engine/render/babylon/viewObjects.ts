@@ -7,7 +7,7 @@
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import type { ViewDrawing } from "./feature";
-import type { CascadeExpander } from "./shadowCulling";
+import type { CascadeExpander, CasterSize } from "./shadowCulling";
 
 /** @internal The object lists of a frame's views, rebuilt each frame into arrays it keeps. */
 export class ViewObjectLists {
@@ -46,5 +46,5 @@ export class ViewObjectLists {
 export function cascadesOf(drawings: readonly ViewDrawing[]): CascadeExpander | null {
   const all = drawings.map((d) => d.cascades).filter((c): c is CascadeExpander => c !== null);
   if (all.length <= 1) return all[0] ?? null;
-  return { expand: (mesh: AbstractMesh, list: number, layer: number, planes: readonly Plane[], out: AbstractMesh[]) => all.some((c) => c.expand(mesh, list, layer, planes, out)) };
+  return { expand: (mesh: AbstractMesh, list: number, layer: number, planes: readonly Plane[], out: AbstractMesh[], size: CasterSize | null) => all.some((c) => c.expand(mesh, list, layer, planes, out, size)) };
 }

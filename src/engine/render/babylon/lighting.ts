@@ -26,7 +26,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { SHADOW_MAP_SIZE } from "../../core/graphics";
+import { SHADOW_MAP_SIZE, type ShadowQuality } from "../../core/graphics";
 import type { World } from "../../core/World";
 import { Light } from "../components";
 import { worldSun } from "../sunLight";
@@ -70,6 +70,12 @@ interface LightEntry {
  * smaller than the main light's map, and Unreal caps local-light shadow resolution: at Ultra (4096) a full-size cube
  * map is about 400 MB, and the tech demo's tavern went past what WebKit's WebGL allows and lost its context.
  */
+/**
+ * ADR 0710: the smallest radius over distance from the camera a caster needs to cast a sun shadow, per shadow quality:
+ * Unreal's `r.Shadow.RadiusThreshold` at each of its shadow scalability levels (Low 0.06 to Epic 0.01).
+ */
+const SMALL_CASTER: Record<ShadowQuality, number> = { off: 0, low: 0.06, medium: 0.04, high: 0.02, ultra: 0.01 };
+
 function localShadowMapSize(type: string, mapSize: number): number {
   if (type === "point") return Math.max(256, mapSize / 4);
   if (type === "spot") return Math.max(256, mapSize / 2);
@@ -345,6 +351,7 @@ export class BabylonLighting implements LightingContributions {
         bias: l.shadowBias,
         normalBias: l.shadowNormalBias,
         lightSizeUV: filter === "pcss" ? pcssLightSizeUV(l) : 0,
+        casterThreshold: l.type === "directional" ? SMALL_CASTER[tier.shadows] : 0,
       };
       shadows.push(request);
       if (parksShadow(l.type)) entry.shadow = request;

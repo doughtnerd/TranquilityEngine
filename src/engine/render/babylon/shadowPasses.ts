@@ -8,13 +8,15 @@ import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
 import { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/csmShadowGeneratorTask.js";
 import { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
+import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
+import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import "./cascadesGuard";
 import { localShadowFrame } from "./localShadows";
-import { cascadeCasterList, type CascadeExpander, type CustomRenderList } from "./shadowCulling";
+import { cascadeCasterList, type CascadeExpander, type CasterSize, type CustomRenderList } from "./shadowCulling";
 
 /** A light that can cast shadows: its shadow map. */
 export interface ShadowRequest {
@@ -37,6 +39,8 @@ export interface ShadowRequest {
   normalBias: number;
   /** PCSS: the light's size as a share of the shadow map (`pcssLightSizeUV`); 0 with PCF. */
   lightSizeUV: number;
+  /** ADR 0710: a directional light's casters need a radius over distance from the camera of at least this (0: any). */
+  casterThreshold: number;
 }
 
 /** Adds light `i`'s shadow map task to `graph`, drawing `casters`; cascades follow `camera`. */
@@ -78,10 +82,27 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
     if (task) shadowFilter(task, s); // ADR 0688
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
       task.shadowMaxZ = s.shadowMaxZ;
-      cullCascades(task, expander);
+      cullCascades(task, expander, sizeFor(task, s));
+    } else if (task?.shadowGenerator && s.light.getTypeID() === LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT) {
+      cullDirectional(task.shadowGenerator as ShadowGenerator, expander, sizeFor(task, s));
     }
   });
 }
+
+/** ADR 0710: the camera's place and the light's caster threshold, or null when every caster casts. */
+function sizeFor(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): CasterSize | null {
+  const camera = task.camera;
+  if (!(s.casterThreshold > 0) || !camera) return null;
+  const sizes = (casterSizes.get(task) ?? casterSizes.set(task, { x: 0, y: 0, z: 0, threshold: 0 }).get(task))!;
+  const p = camera.globalPosition;
+  sizes.x = p.x;
+  sizes.y = p.y;
+  sizes.z = p.z;
+  sizes.threshold = s.casterThreshold;
+  return sizes;
+}
+
+const casterSizes = new WeakMap<FrameGraphShadowGeneratorTask, CasterSize>();
 
 /**
  * A light's shadow filter and bias (ADR 0688), at build and each frame: the task hands each value to its generator
@@ -99,18 +120,32 @@ function shadowFilter(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): vo
   if (task instanceof FrameGraphCascadedShadowGeneratorTask && task.shadowGenerator) biasCascadesByTexel(task.shadowGenerator as unknown as CascadedGenerator, s.normalBias, pcss ? "medium" : s.kernel, s.mapSize);
 }
 
-/** Each cascaded shadow generator's per-cascade caster list (see `shadowCulling.ts`). */
-const cascadeLists = new WeakMap<CascadedShadowGenerator, CustomRenderList>();
+/** Each directional shadow generator's caster list, per cascade (see `shadowCulling.ts`), and the size it culls by. */
+const cascadeLists = new WeakMap<ShadowGenerator, { list: CustomRenderList; size: CasterSize | null }>();
 
 /**
  * Draw into each cascade only the casters that reach it. The task makes its generator when built and
  * may make a new one when its settings change, so this checks every frame (a map lookup).
  */
-function cullCascades(task: FrameGraphCascadedShadowGeneratorTask, expander: () => CascadeExpander | null): void {
+function cullCascades(task: FrameGraphCascadedShadowGeneratorTask, expander: () => CascadeExpander | null, size: CasterSize | null): void {
   const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
-  const map = generator?.getShadowMap();
-  if (!generator || !map) return;
-  let list = cascadeLists.get(generator);
-  if (!list) cascadeLists.set(generator, (list = cascadeCasterList((layer) => generator.getCascadeTransformMatrix(layer), expander)));
-  if (map.getCustomRenderList !== list) map.getCustomRenderList = list as typeof map.getCustomRenderList;
+  if (generator) useCasterList(generator, (layer) => generator.getCascadeTransformMatrix(layer), expander, size);
+}
+
+/** A directional light's single map (no cascades): the casters in its box, big enough to see (ADR 0710). */
+function cullDirectional(generator: ShadowGenerator, expander: () => CascadeExpander | null, size: CasterSize | null): void {
+  useCasterList(generator, () => generator.getTransformMatrix(), expander, size);
+}
+
+function useCasterList(generator: ShadowGenerator, transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null, size: CasterSize | null): void {
+  const map = generator.getShadowMap();
+  if (!map) return;
+  let entry = cascadeLists.get(generator);
+  if (!entry) {
+    const made: { list: CustomRenderList; size: CasterSize | null } = { list: null as unknown as CustomRenderList, size };
+    made.list = cascadeCasterList(transformOf, expander, () => made.size);
+    cascadeLists.set(generator, (entry = made));
+  }
+  entry.size = size;
+  if (map.getCustomRenderList !== entry.list) map.getCustomRenderList = entry.list as typeof map.getCustomRenderList;
 }

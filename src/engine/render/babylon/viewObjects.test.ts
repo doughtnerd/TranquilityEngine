@@ -57,8 +57,8 @@ describe("per-view object lists (ADR 0542 §3)", () => {
     expect(cascadesOf([drawing([], [], one)])).toBe(one);
     const both = cascadesOf([drawing([], [], claim(a)), drawing([], [], claim(b))])!;
     const got: AbstractMesh[] = [];
-    expect(both.expand(b, 1, 0, [], got)).toBe(true);
-    expect(both.expand(out, 1, 0, [], got)).toBe(false);
+    expect(both.expand(b, 1, 0, [], got, null)).toBe(true);
+    expect(both.expand(out, 1, 0, [], got, null)).toBe(false);
     expect(got).toEqual([out]);
   });
 

@@ -714,7 +714,7 @@ describe("the shadow map of a Light that's off (ADR 0699)", () => {
     const frame = new BabylonFrame(scene);
     const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
     const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
-    const request = (drawn: boolean) => ({ light, drawn, cascaded: false, mapSize: 256, numCascades: 1, shadowMaxZ: 100, filter: "pcf" as const, kernel: "low" as const, bias: 0, normalBias: 0, lightSizeUV: 0 });
+    const request = (drawn: boolean) => ({ light, drawn, cascaded: false, mapSize: 256, numCascades: 1, shadowMaxZ: 100, filter: "pcf" as const, kernel: "low" as const, bias: 0, normalBias: 0, lightSizeUV: 0, casterThreshold: 0 });
     const added = vi.spyOn(FrameGraph.prototype, "addTask");
     const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.resolve());
     const run = vi.spyOn(scene, "render").mockImplementation(() => {});
