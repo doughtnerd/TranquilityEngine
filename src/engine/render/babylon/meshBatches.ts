@@ -46,7 +46,7 @@ import { addLodFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { LIGHTMAP_ST_ATTRIBUTE, markLightmapSource, setLightmapST } from "./lightmapPlugin";
 import { meshOf, modelSubMeshes } from "./modelVertices";
-import { aabbInPlanes, type CascadeExpander } from "./shadowCulling";
+import { aabbInPlanes, bigEnough, type CascadeExpander, type CasterSize } from "./shadowCulling";
 import { setMeshLayer } from "./layerMasks";
 import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
@@ -533,15 +533,16 @@ export class MeshBatches implements CascadeExpander {
 
   /**
    * `CascadeExpander`: a thin batch's casters source becomes the source of cascade `layer` of caster list `list`,
-   * holding only the casters whose world AABB reaches the cascade (`planes`); nothing when none does.
+   * holding only the casters whose world AABB reaches the cascade (`planes`) and is big enough for `size` (ADR 0710);
+   * nothing when none does.
    */
-  expand(mesh: AbstractMesh, list: number, layer: number, planes: readonly Plane[], out: AbstractMesh[]): boolean {
+  expand(mesh: AbstractMesh, list: number, layer: number, planes: readonly Plane[], out: AbstractMesh[], size: CasterSize | null): boolean {
     const b = this.casterOwner.get(mesh);
     if (!b) return false;
     const casters = b.passes.get(CASTERS_PASS)?.list ?? [];
     const p = this.pass(b, `cascade:${list}:${layer}`, true);
     p.list.length = 0;
-    for (const d of casters) if (aabbInPlanes(d.box, planes)) p.list.push(d);
+    for (const d of casters) if (aabbInPlanes(d.box, planes) && (!size || bigEnough(d.box, size))) p.list.push(d);
     this.upload(p, p.list);
     p.used = this.now;
     if (p.count > 0) out.push(p.source);

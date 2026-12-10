@@ -9,6 +9,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import "./babylonShaderFixes";
 // Shadow maps within the device's fragment-texture limit, on every PBR material (ADR 0709).
 import "./shadowBudget";
+import "./drawWrapperGuard"; // a draw wrapper given an effect always has a material context (WebGPU)
 
 /**
  * A PBR material for engine geometry. Front faces are Babylon's left-handed default (ADR 0164): the

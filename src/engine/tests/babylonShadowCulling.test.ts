@@ -65,4 +65,16 @@ describe("Babylon cascade caster culling", () => {
     const b = box("b", 1, 20, 0);
     expect(cascadeCasterList(() => cascade())(0, [a, b], 1)?.map((m) => m.name)).toEqual(["a"]);
   });
+
+  // ADR 0710: a caster too small to see from the camera casts no sun shadow (Unreal's r.Shadow.RadiusThreshold).
+  it("drops casters whose radius over distance from the camera is under the threshold", () => {
+    const near = box("near", 2, 20, 0); // a 1 m box (radius 0.87) 2 m from the eye
+    const far = box("far", 8, 20, 0); // the same box 8 m away
+    const eye = { x: 0, y: 20, z: 0, threshold: 0.2 };
+    let size: typeof eye | null = eye;
+    const list = cascadeCasterList(() => cascade(), () => null, () => size);
+    expect(list(0, [near, far], 2)?.map((m) => m.name)).toEqual(["near"]);
+    size = null; // no threshold: every caster in the box
+    expect(list(0, [near, far], 2)?.map((m) => m.name)).toEqual(["near", "far"]);
+  });
 });
