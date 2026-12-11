@@ -157,6 +157,11 @@ export function endAllPlays(rt: AnimatorRuntime, reason: AnimationPlayEndReason)
   for (const p of playsOf(rt.world).values()) if (p.rt === rt) end(p, reason);
 }
 
+// The command values `flushQueue` fills (`CommandWriter.put` copies them at once), so sending a play makes no object.
+const playValues: RecordFields<typeof PLAY> = { instance: 0, clip: 0, playId: 0, layer: 0, fade: 0, speed: 0, start: 0, flags: 0 };
+const layerValues: RecordFields<typeof SET_LAYER> = { instance: 0, layer: 0, mask: 0, mode: 0 };
+const stopValues: RecordFields<typeof STOP> = { instance: 0, layer: 0, fade: 0, flags: 0 };
+
 /**
  * @internal Gather: turns `rt`'s queue into `PLAY` and `STOP` commands on the World's command writer, in order, up to the
  * first play whose clip is still loading.
@@ -183,26 +188,39 @@ export function flushQueue(frame: AnimationFrame, rt: AnimatorRuntime): void {
       play.id = nextPlayId;
       nextPlayId = nextPlayId >= 0xffffffff ? 1 : nextPlayId + 1;
       plays.set(play.id, play);
-      frame.core.commands.put(PLAY, {
-        instance,
-        clip: play.clip.handle,
-        playId: play.id,
-        layer: play.layer,
-        fade: play.fade,
-        speed: play.speed,
-        start: Math.min(duration, Math.max(0, Math.min(1, Math.max(0, play.startNormalized)) * duration + play.startShift)),
-        flags,
-      });
+      const put = playValues;
+      put.instance = instance;
+      put.clip = play.clip.handle;
+      put.playId = play.id;
+      put.layer = play.layer;
+      put.fade = play.fade;
+      put.speed = play.speed;
+      put.start = Math.min(duration, Math.max(0, Math.min(1, Math.max(0, play.startNormalized)) * duration + play.startShift));
+      put.flags = flags;
+      frame.core.commands.put(PLAY, put);
       rt.layers[play.layer] = play;
     } else if (cmd.kind === "mask") {
       const mask = maskEntry(rt, cmd.path);
       if (mask && mask.handle === undefined) return; // still loading: later commands wait behind it
       rt.queue.shift();
-      if (mask?.handle) frame.core.commands.put(SET_LAYER, { instance, layer: cmd.layer, mask: mask.handle, mode: 0 });
+      if (mask?.handle) {
+        const put = layerValues;
+        put.instance = instance;
+        put.layer = cmd.layer;
+        put.mask = mask.handle;
+        put.mode = 0;
+        frame.core.commands.put(SET_LAYER, put);
+      }
     } else {
       rt.queue.shift();
-      for (const layer of cmd.layers) {
-        frame.core.commands.put(STOP, { instance, layer, fade: cmd.fade, flags: 0 });
+      const put = stopValues;
+      for (let i = 0; i < cmd.layers.length; i++) {
+        const layer = cmd.layers[i]!;
+        put.instance = instance;
+        put.layer = layer;
+        put.fade = cmd.fade;
+        put.flags = 0;
+        frame.core.commands.put(STOP, put);
         const showing = rt.layers[layer];
         if (showing) {
           showing.stopping = true;
@@ -240,7 +258,11 @@ export function resolveStateChanges(frame: AnimationFrame): void {
 
 /** @internal Apply: advances the clocks `state()` reads by the Animator's step (`dt`, its mode's). */
 export function advancePlays(rt: AnimatorRuntime, dt: number): void {
-  for (const p of rt.layers) if (p && p.id) p.elapsed += dt;
+  const layers = rt.layers;
+  for (let l = 0; l < layers.length; l++) {
+    const p = layers[l];
+    if (p && p.id) p.elapsed += dt;
+  }
 }
 
 const EMPTY_STATE: AnimatorStateInfo = Object.freeze({ name: "", time: 0, normalizedTime: 0, weight: 0, transitioningTo: null });

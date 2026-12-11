@@ -9,9 +9,10 @@
 // (the enabled camera with the lowest depth): distance from its position, or the share of its view's height the sphere
 // covers. Without a camera, LOD is off.
 //
-// Each camera's frame and frustum numbers are read once per gather sub-step (`cameraViews`), and each skeleton's world
-// matrix straight from the World's storage, so the per-Animator test allocates nothing (it used to make a
-// `LocalToWorld` per Animator and per camera, and four vectors per camera test).
+// Each camera's frame and frustum numbers are read once per gather sub-step (`cameraViews`), and each skeleton's and
+// camera's world matrix straight from the World's storage, so the per-Animator test allocates nothing (it used to make a
+// `LocalToWorld` per Animator and per camera, and four vectors per camera test). The views themselves are the World's
+// own, refilled in place by each `cameraViews` call: a frame with the same cameras allocates nothing for them either.
 import type { World } from "../../../../../engine/core/World";
 import { Camera, LODGroup } from "../../../../../engine/render/components";
 import { visibilityService } from "../../../../../engine/render/visibility/service";
@@ -88,26 +89,63 @@ function boundsOf(rt: AnimatorRuntime): Sphere | null {
   return sphere;
 }
 
-function viewOf(camera: Camera): CameraView {
-  const l = camera.node.transform?.localToWorld;
+/** A camera's numbers, mutable here so each World reuses one object per camera slot frame after frame. */
+type MutableCameraView = { -readonly [K in keyof CameraView]: CameraView[K] };
+
+function newView(camera: Camera): MutableCameraView {
+  return {
+    camera, placed: false, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0, fx: 0, fy: 0, fz: 0,
+    near: 0, far: 0, aspect: 1, orthographic: false, orthographicSize: 0, ty: 0, tx: 0, hy: 0, hx: 0,
+  };
+}
+
+/** The length of `m`'s axis at `o` (`LocalToWorld.right/up/forward` divide by it, unless it is 0). */
+function axisLength(m: ArrayLike<number>, o: number): number {
+  return Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!);
+}
+
+function fillView(v: MutableCameraView, camera: Camera): void {
   const aspect = camera.aspect > 0 ? camera.aspect : 1;
   const ty = Math.tan((camera.fieldOfView * Math.PI) / 360);
   const tx = ty * aspect;
-  const base = {
-    camera,
-    near: camera.near,
-    far: camera.far,
-    aspect,
-    orthographic: camera.projection === "orthographic",
-    orthographicSize: camera.orthographicSize,
-    ty,
-    tx,
-    hy: Math.hypot(1, ty),
-    hx: Math.hypot(1, tx),
-  };
-  if (!l) return { ...base, placed: false, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0, fx: 0, fy: 0, fz: 0 };
-  const p = l.position, right = l.right, up = l.up, fwd = l.forward;
-  return { ...base, placed: true, px: p.x, py: p.y, pz: p.z, rx: right.x, ry: right.y, rz: right.z, ux: up.x, uy: up.y, uz: up.z, fx: fwd.x, fy: fwd.y, fz: fwd.z };
+  v.camera = camera;
+  v.near = camera.near;
+  v.far = camera.far;
+  v.aspect = aspect;
+  v.orthographic = camera.projection === "orthographic";
+  v.orthographicSize = camera.orthographicSize;
+  v.ty = ty;
+  v.tx = tx;
+  v.hy = Math.hypot(1, ty);
+  v.hx = Math.hypot(1, tx);
+  const node = camera.node;
+  if (!node.transform) {
+    v.placed = false;
+    v.px = v.py = v.pz = v.rx = v.ry = v.rz = v.ux = v.uy = v.uz = v.fx = v.fy = v.fz = 0;
+    return;
+  }
+  // Straight from the World's matrix storage (what `transform.localToWorld` copies), so no snapshot or vectors.
+  const e = node.entity;
+  const m = node.world.worldMatrix(e), o = e * 16;
+  v.placed = true;
+  v.px = m[o + 12]!;
+  v.py = m[o + 13]!;
+  v.pz = m[o + 14]!;
+  let l = axisLength(m, o);
+  let k = l > 0 ? 1 / l : 1;
+  v.rx = m[o]! * k;
+  v.ry = m[o + 1]! * k;
+  v.rz = m[o + 2]! * k;
+  l = axisLength(m, o + 4);
+  k = l > 0 ? 1 / l : 1;
+  v.ux = m[o + 4]! * k;
+  v.uy = m[o + 5]! * k;
+  v.uz = m[o + 6]! * k;
+  l = axisLength(m, o + 8);
+  k = l > 0 ? 1 / l : 1;
+  v.fx = m[o + 8]! * k;
+  v.fy = m[o + 9]! * k;
+  v.fz = m[o + 10]! * k;
 }
 
 /** Whether `b` is inside (or touches) the view of `v`. */
@@ -126,21 +164,53 @@ function inView(v: CameraView, b: Sphere): boolean {
   return Math.abs(y) - v.ty * z <= b.r * v.hy && Math.abs(x) - v.tx * z <= b.r * v.hx;
 }
 
-const NONE: CameraViews = { all: [], main: null, groupLevel: () => 0 };
-
-/** The group-level lookup of one gather sub-step over `world` (lazy: a World with no `"lodGroup"` Animator pays nothing). */
-function groupLevels(world: World): (rt: AnimatorRuntime) => number {
-  let ready = false;
-  let service: ReturnType<typeof visibilityService> = null;
+/**
+ * One World's camera views, reused by every gather sub-step and frame: each `cameraViews` call refills it in place, so a
+ * caller must not hold it across another call (the gather sub-steps run one after another and drop it at their end).
+ */
+class WorldCameraViews implements CameraViews {
+  readonly all: MutableCameraView[] = [];
+  main: CameraView | null = null;
+  private readonly pool: MutableCameraView[] = [];
+  private ready = false;
+  private service: ReturnType<typeof visibilityService> = null;
   // Owner entity → its LODGroup, or null for a disabled one (which stops the search, as the stage's member search does).
-  const owners = new Map<number, LODGroup | null>();
-  return (rt) => {
-    if (!ready) {
-      ready = true;
-      service = visibilityService(world);
+  private readonly owners = new Map<number, LODGroup | null>();
+
+  constructor(private readonly world: World) {}
+
+  /** Read `world`'s enabled cameras again; the group levels are looked up lazily (a World with no `"lodGroup"` Animator pays nothing). */
+  refresh(): void {
+    const all = this.all, pool = this.pool;
+    all.length = 0;
+    this.main = null;
+    this.ready = false;
+    this.service = null;
+    this.owners.clear();
+    const cams = this.world._componentsOfType(Camera);
+    for (let i = 0; i < cams.length; i++) {
+      const c = cams[i]!;
+      if (!c.isActiveAndEnabled) continue;
+      const n = all.length;
+      const v = pool[n] ?? (pool[n] = newView(c));
+      fillView(v, c);
+      all.push(v);
+      if (!this.main || c.depth < this.main.camera.depth) this.main = v;
+    }
+  }
+
+  groupLevel(rt: AnimatorRuntime): number {
+    if (!this.all.length) return 0; // no camera: no LOD selection to read
+    const world = this.world;
+    if (!this.ready) {
+      this.ready = true;
+      const service = (this.service = visibilityService(world));
       if (service) {
         service.update();
-        for (const g of world._componentsOfType(LODGroup)) {
+        const owners = this.owners;
+        const groups = world._componentsOfType(LODGroup);
+        for (let i = 0; i < groups.length; i++) {
+          const g = groups[i]!;
           if (g._destroyed) continue;
           const e = g.owner.entity;
           if (g.isActiveAndEnabled && !owners.get(e)) owners.set(e, g);
@@ -148,23 +218,28 @@ function groupLevels(world: World): (rt: AnimatorRuntime) => number {
         }
       }
     }
+    const service = this.service;
     if (!service) return 0;
     for (let e = rt.animator.gameObject.entity; e !== -1; e = world.parentOf[e]!) {
-      if (!owners.has(e)) continue;
-      const g = owners.get(e);
+      const g = this.owners.get(e);
+      if (g === undefined) continue;
       return g ? service.levelOf(g) : 0;
     }
     return 0;
-  };
+  }
 }
 
-/** @internal The enabled Cameras of `world` with their numbers (read once per gather sub-step). */
+const viewsByWorld = new WeakMap<World, WorldCameraViews>();
+
+/**
+ * @internal The enabled Cameras of `world` with their numbers (read once per gather sub-step). The returned object is
+ * the World's own, refilled by the next call: read it within the sub-step, don't keep it.
+ */
 export function cameraViews(world: World): CameraViews {
-  const cams = world._componentsOfType(Camera).filter((c) => c.isActiveAndEnabled);
-  if (!cams.length) return NONE;
-  const all = cams.map(viewOf);
-  const main = all.reduce((best, c) => (c.camera.depth < best.camera.depth ? c : best));
-  return { all, main, groupLevel: groupLevels(world) };
+  let views = viewsByWorld.get(world);
+  if (!views) viewsByWorld.set(world, (views = new WorldCameraViews(world)));
+  views.refresh();
+  return views;
 }
 
 /**
@@ -172,14 +247,14 @@ export function cameraViews(world: World): CameraViews {
  * `lodMetric: "lodGroup"`, an enclosing group culled by LOD counts as not seen (ADR 0542 §6).
  */
 export function isVisible(views: CameraViews, rt: AnimatorRuntime): boolean {
-  if (!views.all.length) return true;
+  const all = views.all;
+  if (!all.length) return true;
   if (rt.animator.lodMetric === "lodGroup" && views.groupLevel(rt) === -1) return false;
   const b = boundsOf(rt);
   if (!b) return true;
-  for (const v of views.all) if (inView(v, b)) return true;
+  for (let i = 0; i < all.length; i++) if (inView(all[i]!, b)) return true;
   return false;
 }
-
 /** @internal The update-rate LOD step (1, 2 or 4) for `rt` this frame, measured against the main camera of `views`. */
 export function lodStep(views: CameraViews, rt: AnimatorRuntime): number {
   const a = rt.animator;

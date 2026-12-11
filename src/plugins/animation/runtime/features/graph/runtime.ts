@@ -47,7 +47,7 @@ import { animatorRuntime, animatorsOf, clipEntry, skeletonProfileOf, type Animat
 import { readDebugReport, type DebugReport } from "../debug/report";
 import { acquireGraph, releaseGraph, type GraphMeta, type LoadedGraph } from "./asset";
 import { layerWeightIndex, machineFor } from "./graphNames";
-import { MachineClocks } from "./machineClocks";
+import { emptyInto, MachineClocks, type AnimatorStateOut } from "./machineClocks";
 import { ParameterBlock } from "./parameterBlock";
 import { sectionRangeOf, sectionToPlay, type SlotSection } from "./slotSections";
 import { warnOnce } from "./warnOnce";
@@ -273,7 +273,7 @@ export function setParameter(animator: Animator, name: string | number, value: A
     return;
   }
   const ag = animatorGraph(animator);
-  if (ag.runtime) ag.runtime.params.write(name, value, String(name));
+  if (ag.runtime) ag.runtime.params.write(name, value); // its label (for a warning) is made only when one is needed
   else if (typeof name === "string") ag.named.set(name, value);
   else warnOnce(`early:${animator.node.name}`, `[myco] ${animator.node.name}: Animator's graph hasn't loaded yet, so parameters can't be set by index; set by name instead.`);
 }
@@ -560,19 +560,34 @@ function flushIntent(frame: AnimationFrame, g: GraphRuntime, intent: Intent): bo
   }
 }
 
-function runComputes(ag: AnimatorGraph, g: GraphRuntime): void {
-  for (const [name, fn] of ag.computes) {
-    let value: AnimatorParameterValue;
-    try {
-      value = fn();
-    } catch (err) {
-      if (!ag.computeErrors.has(name)) {
-        ag.computeErrors.add(name);
-        console.error(`[myco] ${g.rt.animator.node.name}: the computed parameter "${name}" threw (logged once):`, err);
-      }
-      continue;
+// The Animator `runComputes` is running, for `runCompute` (hoisted, so the per-frame `forEach` makes no closure and no
+// entry arrays; a compute can't start another gather, so one pair is enough).
+let computeAg: AnimatorGraph | null = null;
+let computeG: GraphRuntime | null = null;
+
+function runCompute(fn: () => AnimatorParameterValue, name: string): void {
+  const ag = computeAg!, g = computeG!;
+  let value: AnimatorParameterValue;
+  try {
+    value = fn();
+  } catch (err) {
+    if (!ag.computeErrors.has(name)) {
+      ag.computeErrors.add(name);
+      console.error(`[myco] ${g.rt.animator.node.name}: the computed parameter "${name}" threw (logged once):`, err);
     }
-    g.params.write(name, value, name);
+    return;
+  }
+  g.params.write(name, value, name);
+}
+
+function runComputes(ag: AnimatorGraph, g: GraphRuntime): void {
+  if (!ag.computes.size) return;
+  computeAg = ag;
+  computeG = g;
+  try {
+    ag.computes.forEach(runCompute);
+  } finally {
+    computeAg = computeG = null;
   }
 }
 
@@ -595,7 +610,7 @@ export function gatherGraphs(frame: AnimationFrame): void {
       g.debugSent = true;
       frame.core.commands.put(DEBUG, { instance: g.instance, flags: DEBUG_ON });
     }
-    flushIntents(frame, g, ag);
+    if (ag.queue.length) flushIntents(frame, g, ag);
   }
 }
 
@@ -721,10 +736,15 @@ export function graphInstanceOf(animator: Animator): { readonly instance: number
 
 const EMPTY_STATE: AnimatorStateInfo = Object.freeze({ name: "", time: 0, normalizedTime: 0, weight: 0, transitioningTo: null });
 
-/** @internal `Animator.state(layer)` on a graph Animator, as of the last evaluation. */
-export function graphState(animator: Animator, layer: AnimatorLayer): AnimatorStateInfo {
+/**
+ * @internal `Animator.state(layer)` on a graph Animator, as of the last evaluation. With `out` (a host stage reading it
+ * every frame), the state is written into `out` and `out` returned, so nothing is allocated; without it, a new object
+ * (or the frozen empty state), as `state()` gives scripts.
+ */
+export function graphState(animator: Animator, layer: AnimatorLayer, out?: AnimatorStateOut): AnimatorStateInfo {
   const g = animatorGraphs.get(animator)?.runtime;
-  if (!g) return EMPTY_STATE;
+  if (!g) return out ? emptyInto(out) : EMPTY_STATE;
   const m = machineFor(g.graph.meta, layer);
-  return g.machines.current(m) < 0 ? EMPTY_STATE : g.machines.stateInfo(m, debugView(g));
+  if (g.machines.current(m) < 0) return out ? emptyInto(out) : EMPTY_STATE;
+  return g.machines.stateInfo(m, debugView(g), out);
 }

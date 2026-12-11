@@ -20,6 +20,23 @@ export type StateEntered = (layer: string, from: string | null, to: string) => v
 
 const EMPTY_STATE: AnimatorStateInfo = Object.freeze({ name: "", time: 0, normalizedTime: 0, weight: 0, transitioningTo: null });
 
+/** @internal A state info a host stage owns and has filled in place each frame (`stateInfo`'s `out`). */
+export type AnimatorStateOut = { -readonly [K in keyof AnimatorStateInfo]: AnimatorStateInfo[K] };
+
+function fill(out: AnimatorStateOut, name: string, time: number, normalizedTime: number, weight: number, transitioningTo: string | null): AnimatorStateOut {
+  out.name = name;
+  out.time = time;
+  out.normalizedTime = normalizedTime;
+  out.weight = weight;
+  out.transitioningTo = transitioningTo;
+  return out;
+}
+
+/** @internal `out` set to the empty state (no state on the layer), and returned. */
+export function emptyInto(out: AnimatorStateOut): AnimatorStateOut {
+  return fill(out, "", 0, 0, 0, null);
+}
+
 export class MachineClocks {
   private readonly clocks: MachineClock[];
   /** Machines started at their entry state whose first entry hasn't been reported yet. */
@@ -67,27 +84,38 @@ export class MachineClocks {
 
   /** Running machines' clocks move on by `dt` seconds. */
   advance(dt: number): void {
-    for (const c of this.clocks) if (c.current >= 0) c.time += dt;
+    const clocks = this.clocks;
+    for (let i = 0; i < clocks.length; i++) {
+      const c = clocks[i]!;
+      if (c.current >= 0) c.time += dt;
+    }
   }
 
-  /** `Animator.state()` of machine `m`, from the clocks and this frame's debug report (`report`, null when none could be read). */
-  stateInfo(m: number, report: DebugReport | null): AnimatorStateInfo {
+  /**
+   * `Animator.state()` of machine `m`, from the clocks and this frame's debug report (`report`, null when none could be
+   * read): a new object, or with `out`, written into `out` (returned) so a stage reading it every frame allocates nothing.
+   */
+  stateInfo(m: number, report: DebugReport | null, out?: AnimatorStateOut): AnimatorStateInfo {
     const clock = this.clocks[m];
     const mm = this.machines[m];
-    if (!clock || !mm || clock.current < 0) return EMPTY_STATE;
+    if (!clock || !mm || clock.current < 0) return out ? emptyInto(out) : EMPTY_STATE;
     const rec = report ? reportMachine(report, m) : undefined;
     const blending = rec !== undefined && rec.active !== DEBUG_NONE && rec.duration > 0 && rec.elapsed < rec.duration && clock.previous >= 0;
     if (blending) {
       const root = mm.roots[clock.previous] ?? -1;
-      return {
-        name: mm.states[clock.previous] ?? "",
-        time: clock.previousTime + rec.elapsed,
-        normalizedTime: reportNode(report!, root)?.normalized ?? 0,
-        weight: 1 - rec.elapsed / rec.duration,
-        transitioningTo: mm.states[clock.current] ?? null,
-      };
+      const name = mm.states[clock.previous] ?? "";
+      const time = clock.previousTime + rec.elapsed;
+      const normalizedTime = reportNode(report!, root)?.normalized ?? 0;
+      const weight = 1 - rec.elapsed / rec.duration;
+      const to = mm.states[clock.current] ?? null;
+      if (out) return fill(out, name, time, normalizedTime, weight, to);
+      return { name, time, normalizedTime, weight, transitioningTo: to };
     }
-    return { name: mm.states[clock.current] ?? "", time: rec ? rec.stateTime : clock.time, normalizedTime: rec ? rec.normalized : 0, weight: 1, transitioningTo: null };
+    const name = mm.states[clock.current] ?? "";
+    const time = rec ? rec.stateTime : clock.time;
+    const normalizedTime = rec ? rec.normalized : 0;
+    if (out) return fill(out, name, time, normalizedTime, 1, null);
+    return { name, time, normalizedTime, weight: 1, transitioningTo: null };
   }
 
   private push(machine: number, from: number, state: number): void {
@@ -97,26 +125,30 @@ export class MachineClocks {
 
   /** Machines nested in `machine`'s `state` restart at their entry (re-initialised on entry, D50). */
   private restartNested(machine: number, state: number): void {
-    this.machines.forEach((m, i) => {
-      if (m.parent?.machine !== machine || m.parent.state !== state) return;
+    const machines = this.machines;
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i]!;
+      if (m.parent?.machine !== machine || m.parent.state !== state) continue;
       const clock = this.clocks[i]!;
       clock.previous = -1;
       clock.current = m.entry;
       clock.time = 0;
       this.push(i, -1, m.entry);
       this.restartNested(i, m.entry);
-    });
+    }
   }
 
   /** Machines nested in `machine`'s `state`, which was left, stop running (no state until it's entered again). */
   private stopNested(machine: number, state: number): void {
-    this.machines.forEach((m, i) => {
-      if (m.parent?.machine !== machine || m.parent.state !== state) return;
+    const machines = this.machines;
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i]!;
+      if (m.parent?.machine !== machine || m.parent.state !== state) continue;
       const clock = this.clocks[i]!;
       const was = clock.current;
       clock.current = clock.previous = -1;
       clock.time = clock.previousTime = 0;
       if (was >= 0) this.stopNested(i, was);
-    });
+    }
   }
 }
