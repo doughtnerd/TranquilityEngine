@@ -95,7 +95,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0068](decisions/0068-lobbies-and-matchmaking.md) | Lobbies and matchmaking: a lobby server World hands players to match Worlds it creates | Accepted, amended by [0281](decisions/0281-worlds-reach-their-owner-through-one-typed-world-owner-seam.md) |
 | [0069](decisions/0069-ui-components-on-uikit.md) | Game UI components on pmndrs uikit: canvases, panels, text, images, buttons, inputs, UI-first pointer routing | Accepted; partly superseded by 0076 (uikit), extended by 0077, amended by 0385 (what blocks the pointer); partly superseded by 0421 (made only by UI documents) |
 | [0070](decisions/0070-runtime-navigation-cost-volumes.md) | Runtime navigation cost volumes change path costs inside a box without rebaking | Accepted |
-| [0071](decisions/0071-fog.md) | A Fog component sets a World's distance fog, honoured by every engine material | Accepted |
+| [0071](decisions/0071-fog.md) | A Fog component sets a World's distance fog, honoured by every engine material | Accepted (its whole-sky fog amount under height fog superseded by 0729) |
 | [0072](decisions/0072-water-surfaces-and-buoyancy.md) | Water surfaces with Gerstner waves, sampled the same on the CPU for buoyancy | Accepted |
 | [0073](decisions/0073-camera-rays-and-screen-points.md) | Cameras convert between screen points and world rays; `Ray` and `Plane` are public maths types | Accepted |
 | [0074](decisions/0074-spatial-audio-with-howler.md) | Spatial audio through Howler's spatial API, with an AudioListener component | Accepted, amended by 0157 |
