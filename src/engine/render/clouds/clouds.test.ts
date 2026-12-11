@@ -163,11 +163,27 @@ describe("the cloud march (KSL)", () => {
     expect(shadow(volumetricSky({ coverage: 1, density: 1 }))).toBeLessThan(0.01);
   });
 
-  it("traces a low sun's shadow ray only so far (Unreal's shadow tracing distance): a shell it reaches past that casts none", () => {
-    // A 6° sun reaches a shell 1,500 m up after 14.4 km of ray: only its first 650 m are traced, so it shadows in part.
-    expect(shadow(volumetricSky({ coverage: 1, density: 1, bottom: 1500, top: 4000 }), 6)).toBeLessThan(0.9);
-    // At 4° the shell starts 21.5 km along the ray, past the trace: the ground is lit.
-    expect(shadow(volumetricSky({ coverage: 1, density: 1, bottom: 1500, top: 4000 }), 4)).toBe(1);
+  it("dims a sinking sun smoothly: the trace starts where the ray enters the shell, so a far shell still shadows", () => {
+    const sky = () => volumetricSky({ coverage: 0.5, density: 0.02, bottom: 1500, top: 4000 });
+    const at = [30, 15, 11, 8, 6, 4, 2].map((e) => shadow(sky(), e));
+    // No cliff between neighbouring elevations (the 15 km trace reaches less of the shell's denser middle once it is
+    // capped, so the light may rise a little, as in Unreal), and a low sun is dimmer than a high one.
+    for (let i = 1; i < at.length; i++) expect(Math.abs(at[i - 1]! - at[i]!)).toBeLessThan(0.35);
+    expect(at[at.length - 1]).toBeLessThan(at[0]!);
+    expect(at[at.length - 1]).toBeLessThan(1);
+    // A solid overcast hides even a sun near the horizon, whose ray reaches the shell 40 km away.
+    expect(shadow(volumetricSky({ coverage: 1, density: 1, bottom: 1500, top: 4000 }), 2)).toBeLessThan(0.01);
+  });
+
+  it("lets forward-scattered sunlight through a thin cloud: more than Beer–Lambert alone", () => {
+    const thin = volumetricSky({ coverage: 0.5, density: 0.02, bottom: 1500, top: 4000 });
+    const t = shadow(thin);
+    const od = -Math.log(Math.max(t, 1e-9)); // the depth Beer–Lambert would need for the same light
+    expect(t).toBeGreaterThan(0.05);
+    expect(t).toBeLessThan(1);
+    const sunT = num(CLOUD_VOLUME.js({ uniforms: uniformsOf(new Float32Array(CLOUD_UNIFORMS.length * 4)), textures: flatNoise([0, 0, 0, 0]) }).fn("cvSunTransmittance")(4));
+    expect(sunT).toBeGreaterThan(Math.exp(-4) * 10);
+    expect(od).toBeGreaterThan(0);
   });
 });
 

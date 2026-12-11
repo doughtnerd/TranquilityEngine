@@ -103,11 +103,19 @@ FN(KF, cvPhase, KF mu) {
   return mix(cvHG(mu, -0.3), cvHG(mu, 0.8), 0.7);
 }
 
-// Beer-Powder: light left after optical depth od, with a long tail for light scattered many times, darkened where
-// the cloud is thin and little light has scattered towards the viewer yet (the powder term).
+// Sunlight left after optical depth od of cloud, counting the light scattered forwards. Cloud droplets absorb almost
+// nothing and scatter mostly forwards (g about 0.85), so light taken out of the beam largely keeps going near the sun's
+// direction: the long tail is the delta-Eddington scaling of the extinction, sigma (1 - g^2), about a quarter
+// (Wrenninge's multiple-scattering octaves, as Frostbite and Unreal light their clouds). The ground under a cloud and
+// the cloud's own interior use the same curve, so the sun a cloud lets through matches how lit its base looks.
+FN(KF, cvSunTransmittance, KF od) {
+  return max(exp(-od), 0.7 * exp(-0.25 * od));
+}
+
+// Beer-Powder: the sunlight left after optical depth od, darkened where the cloud is thin and little light has
+// scattered towards the viewer yet (the powder term).
 FN(KF, cvBeerPowder, KF od) {
-  VAR(KF, beer) = max(exp(-od), 0.7 * exp(-0.25 * od));
-  return beer * (1.0 - 0.5 * exp(-2.0 * od));
+  return cvSunTransmittance(od) * (1.0 - 0.5 * exp(-2.0 * od));
 }
 
 // How much cloud the height h (0 at the shell's bottom, 1 at its top) holds for a cloud type (0 stratus, 0.5
@@ -267,19 +275,23 @@ FN(KV4, cloudResolveKernel, KV2 uv) {
 
 const SHADOW_KERNEL = /* KSL */ `
 UNIFORM(KV4, cvShadow);
-// cvShadow: metres a side of the map (centred on the camera), metres along the sun's ray traced at most, -, -.
+// cvShadow: metres a side of the map (centred on the camera), metres of the shell traced along the sun's ray at most, -, -.
+// The trace starts where the sun's ray enters the (curved) shell, as Unreal's ShadowTracingDistance does, so a sun
+// sinking towards the horizon dims smoothly instead of jumping back to full light once the shell is far away.
 FN(KF, cvShadowDepth, KV2 ground, KV4 shell, KV4 shape, KV4 wind) {
   if (shape.w < 0.5) { return 0.0; }
   VAR(KV3, sun) = UNI(cvSun).xyz;
-  VAR(KF, sy) = max(sun.y, 0.1);
-  VAR(KF, t0) = shell.x / sy;
-  VAR(KF, t1) = min(shell.y / sy, UNI(cvShadow).y);
-  if (t1 <= t0) { return 0.0; }
+  VAR(KF, mu) = max(sun.y, 0.0);
+  VAR(KV2, span) = cvShellSpan(0.0, mu, shell.x, shell.y);
+  if (span.x > span.y) { return 0.0; }
+  VAR(KF, t0) = span.x;
+  VAR(KF, t1) = min(span.y, t0 + UNI(cvShadow).y);
   VAR(KF, ds) = (t1 - t0) / 8.0;
   VAR(KF, od) = 0.0;
   for (VAR(KI, k) = 0; k < 8; k++) {
     VAR(KF, t) = t0 + ds * (KF(k) + 0.5);
-    VAR(KV3, p) = KV3(wind.x + ground.x + sun.x * t, sy * t, wind.y + ground.y + sun.z * t);
+    VAR(KF, y) = t * mu + t * t * (1.0 - mu * mu) / (2.0 * CV_RE);
+    VAR(KV3, p) = KV3(wind.x + ground.x + sun.x * t, y, wind.y + ground.y + sun.z * t);
     od += cvDensity(p, shell, shape, false) * ds;
   }
   return od;
@@ -287,7 +299,7 @@ FN(KF, cvShadowDepth, KV2 ground, KV4 shell, KV4 shape, KV4 wind) {
 FN(KV4, cloudShadowKernel, KV2 uv) {
   VAR(KV2, g) = (uv - 0.5) * UNI(cvShadow).x;
   VAR(KF, od) = cvShadowDepth(g, UNI(cvShellA), UNI(cvShapeA), UNI(cvWindA)) + cvShadowDepth(g, UNI(cvShellB), UNI(cvShapeB), UNI(cvWindB));
-  VAR(KF, t) = exp(-od);
+  VAR(KF, t) = cvSunTransmittance(od);
   return KV4(t, t, t, 1.0);
 }
 `;
