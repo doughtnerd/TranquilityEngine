@@ -1,15 +1,15 @@
 /**
  * A camera's effects after TAA and its finish (part of the frame graph, ADR 0693; ADR 0051, filtered by the quality
  * tier): automatic exposure's metering (ADR 0686), ambient occlusion, depth of field, object motion blur (ADR 0685),
- * bloom, chromatic aberration, then the finish pass (`finishShader.ts`: grade, colour lookup table, vignette, tone map,
- * sRGB encode) into the camera's rectangle of the canvas or its render texture, and FXAA on tiers that ask for it.
+ * bloom's mip chain (ADR 0722, `bloomPass.ts`), chromatic aberration, then the finish pass (`finishShader.ts`: bloom
+ * composite, exposure, grade, colour lookup table, vignette, tone map, sRGB encode) into the camera's rectangle of the
+ * canvas or its render texture, and FXAA on tiers that ask for it.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { backbufferColorTextureHandle, type FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
-import { FrameGraphBloomTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/bloomTask.js";
 import { FrameGraphChromaticAberrationTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/chromaticAberrationTask.js";
 import type { FrameGraphCustomPostProcessTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/customPostProcessTask.js";
 import { FrameGraphDepthOfFieldTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/depthOfFieldTask.js";
@@ -20,10 +20,13 @@ import type { Effect } from "@babylonjs/core/Materials/effect.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { ThinDepthOfFieldEffectBlurLevel } from "@babylonjs/core/PostProcesses/thinDepthOfFieldEffect.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { bloomWeight } from "../bloomShaders";
+import { whiteBalanceCoefficients } from "../colorGrading";
 import { AO_SETTINGS } from "../postEffects";
 import type { CameraPassPlan } from "../passPlan";
 import type { FrameGraphAmbientOcclusionTask } from "./ambientOcclusionPass";
 import { BabylonAutoExposure, FrameGraphExposedPostProcessTask } from "./autoExposure";
+import { BabylonBloom } from "./bloomPass";
 import { viewSize, type CameraView } from "./cameraView";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
 import type { BabylonLuts } from "./lutTextures";
@@ -36,7 +39,8 @@ export interface PostChain {
   ao: FrameGraphAmbientOcclusionTask | null;
   dof: FrameGraphDepthOfFieldTask | null;
   motionBlur: FrameGraphMotionBlurTask | null;
-  bloom: FrameGraphBloomTask | null;
+  /** ADR 0722: bloom's mip chain, which the finish pass composites, or null without it. */
+  bloom: BabylonBloom | null;
   ca: FrameGraphChromaticAberrationTask | null;
   finish: FrameGraphCustomPostProcessTask;
   fxaa: FrameGraphFXAATask | null;
@@ -73,7 +77,7 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
   // ADR 0686: automatic exposure meters the anti-aliased image; the finish pass reads the adapted EV it leaves on the GPU.
   let exposure: BabylonAutoExposure | null = null;
   if (has("exposure")) {
-    exposure = new BabylonAutoExposure(graph, scene, i, source);
+    exposure = new BabylonAutoExposure(graph, scene, i, source, size);
     o.exposures.push(exposure);
   }
 
@@ -97,14 +101,10 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
     graph.addTask(motionBlur);
     source = motionBlur.outputTexture;
   }
-  let bloom: FrameGraphBloomTask | null = null;
-  if (has("bloom")) {
-    // Its weight, threshold and kernel are set each frame (`updatePostChain`), before the graph first runs.
-    bloom = new FrameGraphBloomTask(`bloom${i}`, graph, 0.3, 64, 0.9, true, 0.5);
-    bloom.sourceTexture = source;
-    graph.addTask(bloom);
-    source = bloom.outputTexture;
-  }
+  // ADR 0722: bloom reads this image; the finish pass adds its result. Its threshold, scatter and exposure are set each
+  // frame (`updatePostChain`), before the graph first runs.
+  let bloom: BabylonBloom | null = null;
+  if (has("bloom")) bloom = new BabylonBloom(graph, scene, { index: i, source, size, exposure, placeholder: () => o.luts.identity() });
   let ca: FrameGraphChromaticAberrationTask | null = null;
   if (has("ca")) {
     ca = new FrameGraphChromaticAberrationTask(`ca${i}`, graph);
@@ -122,7 +122,7 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
     uniforms: [...FINISH_UNIFORMS], // a copy: Babylon adds the vertex stage's "scale" to the list it's given
     samplers: [...FINISH_SAMPLERS],
   });
-  const finishValues: Record<string, [number, number, number, number]> = {};
+  const finishValues: Record<string, [number, number, number, number]> = { balance: [1, 1, 1, 0] };
   const luts = o.luts;
   const chain: PostChain = { exposure, ao, dof, motionBlur, bloom, ca, finish, fxaa: null, finishValues, lutPath: null };
   finish.onApplyObservable.add((effect: Effect) => {
@@ -131,6 +131,7 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
     const lut = path ? luts.get(path) : null;
     effect.setTexture(FINISH_SAMPLERS[0], lut?.texture ?? luts.identity());
     if (!exposure) effect.setTexture(FINISH_SAMPLERS[1], luts.identity()); // unread while autoExposure.x is 0 (ADR 0686)
+    if (!bloom) effect.setTexture(FINISH_SAMPLERS[2], luts.identity()); // unread while bloomMix.z is 0 (ADR 0722)
     const l = finishValues.lut ?? [0, 2, 0, 0];
     effect.setFloat4("lut", lut ? l[0] : 0, lut?.size ?? 2, 0, 0);
     for (const u of FINISH_UNIFORMS) {
@@ -141,6 +142,8 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
   });
   finish.sourceTexture = source;
   exposure?.bindTo(finish);
+  // The bloom is half the camera's size: sampled bilinearly.
+  if (bloom) finish.handles.push({ name: FINISH_SAMPLERS[2]!, handle: bloom.output, sampling: Constants.TEXTURE_BILINEAR_SAMPLINGMODE });
   // A render texture asset (ADR 0109) is the whole target; otherwise the camera's rectangle of the canvas.
   const output = v.target ? tm.importTexture(`target${i}`, v.target.texture) : backbufferColorTextureHandle;
   const viewport = { x: v.viewport.x, y: v.viewport.y, width: v.viewport.width, height: v.viewport.height };
@@ -185,17 +188,16 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
     d.focalLength = 50;
     d.fStop = Math.max(0.5, e.depthOfField.focusRange / Math.max(0.1, e.depthOfField.bokehScale));
   }
-  if (t.bloom && e?.bloom) {
-    t.bloom.bloom.weight = e.bloom.intensity * 0.3;
-    t.bloom.bloom.threshold = e.bloom.threshold;
-    t.bloom.bloom.kernel = Math.max(8, Math.round(64 * e.bloom.radius));
-  }
   if (t.ca && e?.chromaticAberration) {
     t.ca.postProcess.aberrationAmount = e.chromaticAberration.amount * viewSize(v, engine).width;
   }
   const f = t.finishValues;
   const g = e?.colorGrading;
-  f.grade = [g?.brightness ?? 0, Math.min(0.99, g?.contrast ?? 0), g?.saturation ?? 0, ((g?.hue ?? 0) * Math.PI) / 180];
+  // ADR 0722: graded after exposure; brightness in stops, contrast a slope in log2 around mid grey (-1 to 1).
+  const finite = (n: number | undefined) => (n !== undefined && Number.isFinite(n) ? n : 0);
+  f.grade = [finite(g?.brightness), Math.min(1, Math.max(-1, finite(g?.contrast))), finite(g?.saturation), (finite(g?.hue) * Math.PI) / 180];
+  const wb = g && (g.temperature || g.tint) ? whiteBalanceCoefficients(g.temperature, g.tint) : null;
+  f.balance = wb ? [wb[0], wb[1], wb[2], 0] : [1, 1, 1, 0];
   // An HDR render texture (ADR 0109) keeps linear colour: no tone mapping, clamp or sRGB encode.
   f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, v.overdraw ? 1 : 0];
   f.vignetteShape = [e?.vignette?.darkness ?? 0, e?.vignette?.offset ?? 0, 0, 0];
@@ -204,7 +206,11 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
     const pos = v.camera.globalPosition;
     t.exposure.prepare(e.autoExposure, engine.getDeltaTime() / 1000, pos.x, pos.y, pos.z);
   }
-  f.autoExposure = [t.exposure && e?.autoExposure ? 1 : 0, 0, 0, 0];
+  const auto = !!(t.exposure && e?.autoExposure);
+  f.autoExposure = [auto ? 1 : 0, 0, 0, 0];
+  // ADR 0722: bloom's threshold is on the exposed image, so its prefilter applies the exposure the finish pass does.
+  if (t.bloom && e?.bloom) t.bloom.update(e.bloom.threshold, e.bloom.radius, v.exposure, auto);
+  f.bloomMix = t.bloom && e?.bloom ? [bloomWeight(e.bloom.intensity), Math.max(0, Number.isFinite(e.bloom.threshold) ? e.bloom.threshold : 0.9), 1, 0] : [0, 0, 0, 0];
   t.lutPath = e?.lut?.path ?? null;
   f.lut = [e?.lut?.intensity ?? 0, 2, 0, 0];
   const b = v.backdrop;

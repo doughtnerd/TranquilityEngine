@@ -139,10 +139,17 @@ describe("resolvePostEffects colour grading", () => {
     expect(withComposer.composer!.colorGrading).toBeNull();
   });
 
-  it.each(["brightness", "contrast", "saturation", "hue"] as const)("is present when %s is non-zero", (key) => {
+  it.each(["brightness", "contrast", "saturation", "hue", "temperature", "tint"] as const)("is present when %s is non-zero", (key) => {
     const r = resolvePostEffects(settings({ [key]: 0.25 }), high);
     expect(r.composer).not.toBeNull();
-    expect(r.composer!.colorGrading).toEqual({ brightness: key === "brightness" ? 0.25 : 0, contrast: key === "contrast" ? 0.25 : 0, saturation: key === "saturation" ? 0.25 : 0, hue: key === "hue" ? 0.25 : 0 });
+    const at = (k: string) => (k === key ? 0.25 : 0);
+    expect(r.composer!.colorGrading).toEqual({ brightness: at("brightness"), contrast: at("contrast"), saturation: at("saturation"), hue: at("hue"), temperature: at("temperature"), tint: at("tint") });
+  });
+
+  it("reads a white balance missing from older settings, or not finite, as neutral (ADR 0722)", () => {
+    const r = resolvePostEffects(settings({ contrast: 0.1, temperature: undefined, tint: NaN }), high);
+    expect(r.composer!.colorGrading).toMatchObject({ temperature: 0, tint: 0 });
+    expect(resolvePostEffects(settings({ tint: NaN }), highMsaa).composer).toBeNull();
   });
 });
 
@@ -277,7 +284,7 @@ describe("exposure modes (ADR 0686)", () => {
   it("asks for automatic exposure on every tier (the composer runs for it), its exposure the compensation alone", () => {
     for (const tier of [lowTier!, highTier!]) {
       const r = resolvePostEffects(settings({ exposureMode: "automatic", exposureCompensation: -1 }), tier);
-      expect(r.composer?.autoExposure).toEqual({ minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1 });
+      expect(r.composer?.autoExposure).toEqual({ minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" });
       expect(r.exposure).toBe(0.5);
       expect(r.composer?.exposure).toBe(0.5);
     }
@@ -288,7 +295,14 @@ describe("exposure modes (ADR 0686)", () => {
       settings({ exposureMode: "automatic", autoExposureMin: 5, autoExposureMax: 5, autoExposureLowPercent: 120, autoExposureHighPercent: -3, adaptationSpeedUp: -2, adaptationSpeedDown: NaN }),
       highTier!,
     ).composer!.autoExposure!;
-    expect(a).toEqual({ minEv: 5, maxEv: 6, lowPercent: 0, highPercent: 100, speedUp: 0, speedDown: 1 });
+    expect(a).toEqual({ minEv: 5, maxEv: 6, lowPercent: 0, highPercent: 100, speedUp: 0, speedDown: 1, metering: "centerWeighted" });
+  });
+
+  it("meters centre-weighted by default, as HDRP, or every pixel the same with average (ADR 0722)", () => {
+    const metering = (m?: "average" | "centerWeighted") => resolvePostEffects(settings({ exposureMode: "automatic", autoExposureMetering: m }), highTier!).composer!.autoExposure!.metering;
+    expect(metering()).toBe("centerWeighted");
+    expect(metering("centerWeighted")).toBe("centerWeighted");
+    expect(metering("average")).toBe("average");
   });
 
   it("reads exposure 1 and no automatic exposure while the component is off", () => {

@@ -1,6 +1,6 @@
 /**
- * The last pass of every camera on the Babylon backend (ADR 0051, 0075): colour grading
- * (brightness, contrast, saturation, hue), the vignette, tone mapping with exposure, and the sRGB
+ * The last pass of every camera on the Babylon backend (ADR 0051, 0075): the bloom composite, exposure, colour grading
+ * (ADR 0722: after exposure, `render/colorGrading.ts`), the vignette, tone mapping, and the sRGB
  * encode. Babylon's image processing has no AgX (the PostProcessing default), so the pass is ours,
  * with the AgX, ACES Filmic and Khronos PBR Neutral curves three.js uses (the look scenes were made
  * with before ADR 0081). The maths is written once in KSL (ADR 0250) and compiled to WGSL for WebGPU and
@@ -10,10 +10,16 @@
  * (`exposureSampler`, written on the GPU by `autoExposure.ts`) and multiplied by `tone.x` (the compensation); otherwise
  * `tone.x` is the exposure.
  *
+ * ADR 0722: bloom (`bloomPass.ts`, on with `bloomMix.z`) is composited first, on the scene-referred colour, energy
+ * conserving (`BLOOM_COMPOSITE`); then the exposure; then the grade (brightness in stops, white balance, contrast in log2
+ * around mid grey, hue, saturation), which so sees 0.18 as mid grey whatever the scene's light level.
+ *
  * In the scene view's overdraw view (ADR 0674, `tone.w` 1) it shows the overdraw count through the ramp
  * instead (`render/overdraw.ts`), replacing grading and tone mapping.
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
+import { BLOOM_COMPOSITE } from "../bloomShaders";
+import { COLOR_GRADE } from "../colorGrading";
 import { OVERDRAW_FINISH } from "../overdraw";
 import { shaderSource } from "../shaderSource/shaderSource";
 
@@ -21,22 +27,23 @@ import { shaderSource } from "../shaderSource/shaderSource";
 export const FINISH_SHADER = "mycoFinish";
 
 /** The finish pass's uniforms (vec4s; see the shaders for their components). */
-export const FINISH_UNIFORMS: readonly string[] = Object.freeze(["grade", "tone", "vignetteShape", "lut", "backdrop", "autoExposure"]);
+export const FINISH_UNIFORMS: readonly string[] = Object.freeze(["grade", "tone", "vignetteShape", "lut", "backdrop", "autoExposure", "balance", "bloomMix"]);
 
 /**
- * The finish pass's extra textures: the colour lookup table strip (ADR 0111, `lutTextures.ts`), and automatic exposure's
- * adapted EV100 (ADR 0686; any texture while `autoExposure.x` is 0).
+ * The finish pass's extra textures: the colour lookup table strip (ADR 0111, `lutTextures.ts`), automatic exposure's
+ * adapted EV100 (ADR 0686; any texture while `autoExposure.x` is 0), and the bloom (ADR 0722; any texture while
+ * `bloomMix.z` is 0).
  */
-export const FINISH_SAMPLERS: readonly string[] = Object.freeze(["lutSampler", "exposureSampler"]);
+export const FINISH_SAMPLERS: readonly string[] = Object.freeze(["lutSampler", "exposureSampler", "bloomSampler"]);
 
 /** `toneMapping` uniform values. */
 export const TONE_MAPPING_CODE = { none: 0, aces: 1, agx: 2, neutral: 3 } as const;
 
 /** The pass's uniforms, textures and colour maths. */
-const FINISH = shaderSource(/* KSL */ `
+const FINISH = shaderSource(COLOR_GRADE, BLOOM_COMPOSITE, /* KSL */ `
 TEXTURE2D(textureSampler);
-// Six vec4s keep the parameters few and aligned.
-// grade: brightness, contrast, saturation, hue (radians)
+// Eight vec4s keep the parameters few and aligned.
+// grade: brightness (stops), contrast, saturation, hue (radians); applied after exposure (ADR 0722)
 UNIFORM(KV4, grade);
 // tone: exposure, tone mapping (TONE_MAPPING_CODE, -1 linear out), vignette on (0/1), overdraw view (0/1, ADR 0674)
 UNIFORM(KV4, tone);
@@ -48,8 +55,13 @@ UNIFORM(KV4, lut);
 UNIFORM(KV4, backdrop);
 // autoExposure: read the exposure from exposureSampler (1, ADR 0686) or not (0), -, -, -
 UNIFORM(KV4, autoExposure);
+// balance: the white balance's L, M, S scale (whiteBalanceCoefficients; 1, 1, 1 neutral), - (ADR 0722)
+UNIFORM(KV4, balance);
+// bloomMix: weight (the share scattered), threshold (exposed), on (0/1), - (ADR 0722)
+UNIFORM(KV4, bloomMix);
 TEXTURE2D(lutSampler);
 TEXTURE2D(exposureSampler);
+TEXTURE2D(bloomSampler);
 
 // The exposure: tone.x, times, with automatic exposure, 1 / (1.2 * 2^EV100) of the adapted EV in exposureSampler.
 FN(KF, exposureScale) {
@@ -122,21 +134,20 @@ FN(KV3, srgb, KV3 c) {
   return KV3(srgb1(c.x), srgb1(c.y), srgb1(c.z));
 }
 
-// The grade, the vignette and the exposure: linear colour, before tone mapping.
+// The bloom, the exposure, the grade and the vignette (ADR 0722): linear colour, before tone mapping.
 FN(KV3, gradeColor, KV3 source, KV2 uv) {
-  VAR(KV3, c) = source + UNI(grade).x;
-  if (UNI(grade).y > 0.0) { c = (c - 0.5) / (1.0 - UNI(grade).y) + 0.5; } else { c = (c - 0.5) * (1.0 + UNI(grade).y) + 0.5; }
-  VAR(KV3, k) = KV3(0.57735);
-  VAR(KF, ca) = cos(UNI(grade).w);
-  c = c * ca + cross(k, c) * sin(UNI(grade).w) + k * dot(k, c) * (1.0 - ca);
-  VAR(KF, luma) = dot(c, KV3(0.2126, 0.7152, 0.0722));
-  c = max(mix(KV3(luma), c, 1.0 + UNI(grade).z), KV3(0.0));
+  VAR(KF, exposure) = exposureScale();
+  VAR(KV3, c) = max(source, KV3(0.0));
+  if (UNI(bloomMix).z > 0.5) {
+    c = bloomComposite(c, KTEX(bloomSampler, uv).xyz, exposure, UNI(bloomMix).y, UNI(bloomMix).x);
+  }
+  c = colorGrade(c * exposure, UNI(grade), UNI(balance).xyz);
   if (UNI(tone).z > 0.5) {
     // The postprocessing library's default vignette (ADR 0051).
     VAR(KF, d) = distance(uv, KV2(0.5));
     c = c * smoothstep(0.8, UNI(vignetteShape).y * 0.799, d * (UNI(vignetteShape).x + UNI(vignetteShape).y));
   }
-  return c * exposureScale();
+  return c;
 }
 
 // Tone mapping, the sRGB encode, then a .cube table grades the display-referred image.

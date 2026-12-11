@@ -837,7 +837,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       expect(names.indexOf("render0")).toBeLessThan(names.indexOf("volumetricOpaque0"));
       expect(names.indexOf("volumetricOpaque0")).toBeLessThan(names.indexOf("volumetricApply0"));
       expect(names.indexOf("volumetricApply0")).toBeLessThan(names.indexOf("renderTransparent0"));
-      expect(names.indexOf("renderTransparent0")).toBeLessThan(names.indexOf("bloom0"));
+      expect(names.indexOf("renderTransparent0")).toBeLessThan(names.indexOf("bloomPrefilter0"));
       const task = (name: string) => list.find((t) => t.name === name)!;
       const render = task("render0"), transparent = task("renderTransparent0");
       expect(render.reads!.length).toBe(readsBefore + 2); // the geometry pass's depth (which the fog brings) and the atlas
@@ -849,7 +849,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       expect(task("volumetricOpaque0").sourceTexture).toBe(render.outputTexture);
       expect(transparent.targetTexture).toBe(render.outputTexture);
       expect(transparent.depthTexture).toBe(render.outputDepthTexture);
-      expect(task("bloom0").sourceTexture).toBe(transparent.outputTexture);
+      expect(task("bloomPrefilter0").sourceTexture).toBe(transparent.outputTexture);
 
       // Off again: the passes go. The fogged graph's tasks were disposed with it (here when its build failed; Babylon's
       // FrameGraph.dispose only resets them): the froxel task takes the camera's grid back, so no material binds its

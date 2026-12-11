@@ -3,11 +3,12 @@
  * render pass and TAA (`frameGraph.ts`). The shaders and maths are renderer-neutral (`render/exposureShaders.ts`,
  * `render/exposure.ts`); this module only runs them.
  *
- * 1. A post-process writes the camera's colour as EV100 into a 256×256 texture.
+ * 1. A post-process writes the camera's colour as EV100 into a 256×256 texture, with each texel's metering weight
+ *    (ADR 0722: centre-weighted by default).
  * 2. WebGPU (with compute): a compute shader counts it into a 64-bin histogram (a storage buffer); a second one averages
  *    the bins between the two percentiles, adapts the EV kept in a storage buffer, and writes it into a 1×1 storage
  *    texture the finish pass samples the same frame.
- *    WebGL2: four post-processes average it down to 1×1 (the mean EV, no percentiles), and a fifth adapts last frame's
+ *    WebGL2: four post-processes average it down to 1×1 (the weighted mean EV, no percentiles), and a fifth adapts last frame's
  *    EV (a 1×1 history texture) toward it; the finish pass samples the history texture, one frame behind.
  *
  * Nothing is read back to the CPU. The finish pass binds the result through `FrameGraphExposedPostProcessTask`.
@@ -29,7 +30,7 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
-import { EXPOSURE_HISTOGRAM_BINS } from "../exposure";
+import { EXPOSURE_HISTOGRAM_BINS, METERING_MODE_CODE } from "../exposure";
 import { EXPOSURE_ADAPT_WGSL, EXPOSURE_HISTOGRAM_WGSL, EXPOSURE_KERNELS, EXPOSURE_LUMINANCE_SIZE, EXPOSURE_PARAMS, EXPOSURE_UNIFORMS } from "../exposureShaders";
 import type { AutoExposure } from "../postEffects";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
@@ -58,10 +59,11 @@ function registerKernels(): void {
 
 /**
  * A custom post-process that also samples other frame-graph textures (`handles`, declared as reads so the graph keeps
- * them until it runs) and plain textures (`textures`), bound before its own `onApplyObservable`.
+ * them until it runs; with `sampling`, sampled with that filter) and plain textures (`textures`), bound before its own
+ * `onApplyObservable`.
  */
 export class FrameGraphExposedPostProcessTask extends FrameGraphCustomPostProcessTask {
-  readonly handles: { name: string; handle: FrameGraphTextureHandle }[] = [];
+  readonly handles: { name: string; handle: FrameGraphTextureHandle; sampling?: number }[] = [];
   readonly textures: { name: string; texture: BaseTexture }[] = [];
 
   override getClassName(): string {
@@ -71,7 +73,10 @@ export class FrameGraphExposedPostProcessTask extends FrameGraphCustomPostProces
   override record(skipCreationOfDisabledPasses?: boolean, additionalExecute?: (context: FrameGraphRenderContext) => void): FrameGraphRenderPass {
     const pass = super.record(skipCreationOfDisabledPasses, additionalExecute, (context) => {
       const effect = this._postProcessDrawWrapper.effect!;
-      for (const h of this.handles) context.bindTextureHandle(effect, h.name, h.handle);
+      for (const h of this.handles) {
+        if (h.sampling !== undefined) context.setTextureSamplingMode(h.handle, h.sampling);
+        context.bindTextureHandle(effect, h.name, h.handle);
+      }
       for (const t of this.textures) effect.setTexture(t.name, t.texture);
     });
     for (const h of this.handles) pass.addDependencies(h.handle);
@@ -85,7 +90,8 @@ const NO_MATRIX: readonly number[] = new Array<number>(16).fill(0);
 /** One camera's automatic exposure passes. */
 export class BabylonAutoExposure {
   /** The fragment kernels' uniform values (`EXPOSURE_UNIFORMS`), refreshed by `prepare`. */
-  private readonly range: [number, number, number, number] = [-4, 16, 0, 0];
+  /** min EV, max EV, metering mode (ADR 0722), the metered image's aspect. */
+  private readonly range: [number, number, number, number] = [-4, 16, METERING_MODE_CODE.centerWeighted, 1];
   private readonly adapt: [number, number, number, number] = [3, 1, 0, 1];
   private readonly percent: [number, number, number, number] = [50, 95, 0, 0];
   /** The next frame jumps straight to the metered EV (the first after a build). */
@@ -107,10 +113,12 @@ export class BabylonAutoExposure {
   private metered: number | null = null;
   private reading = false;
 
-  constructor(graph: FrameGraph, scene: Scene, index: number, source: FrameGraphTextureHandle) {
+  /** `metered`: the metered image's size in pixels (its aspect shapes centre-weighted metering, ADR 0722). */
+  constructor(graph: FrameGraph, scene: Scene, index: number, source: FrameGraphTextureHandle, metered: { width: number; height: number }) {
     registerKernels();
     const engine = scene.getEngine();
     const tm = graph.textureManager;
+    this.range[3] = metered.height > 0 && metered.width > 0 ? metered.width / metered.height : 1;
     const target = (name: string, size: number, format: number, history = false) =>
       tm.createRenderTargetTexture(`${name}${index}`, {
         size: { width: size, height: size },
@@ -130,7 +138,7 @@ export class BabylonAutoExposure {
       task.sourceTexture = src;
       task.targetTexture = out;
       task.onApplyObservable.add((effect: Effect) => {
-        effect.setFloat4("exposureRange", this.range[0], this.range[1], 0, 0);
+        effect.setFloat4("exposureRange", this.range[0], this.range[1], this.range[2], this.range[3]);
         effect.setFloat4("exposureStep", texel, texel, 0, 0);
         effect.setFloat4("exposureAdapt", this.adapt[0], this.adapt[1], this.adapt[2], this.adapt[3]);
       });
@@ -139,7 +147,8 @@ export class BabylonAutoExposure {
     };
 
     const size = EXPOSURE_LUMINANCE_SIZE;
-    const ev = pass("luminance", `exposureLuminance${index}`, source, target("exposureEv", size, Constants.TEXTUREFORMAT_R), 1 / size).outputTexture;
+    // ADR 0722: red the EV times the metering weight, green the weight.
+    const ev = pass("luminance", `exposureLuminance${index}`, source, target("exposureEv", size, Constants.TEXTUREFORMAT_RG), 1 / size).outputTexture;
 
     if (engine.isWebGPU && engine.getCaps().supportComputeShaders) {
       this.bins = new StorageBuffer(engine as WebGPUEngine, EXPOSURE_HISTOGRAM_BINS * 4, Constants.BUFFER_CREATIONFLAG_READWRITE, `exposureBins${index}`);
@@ -178,7 +187,7 @@ export class BabylonAutoExposure {
     let s = size;
     for (let k = 0; s > 1; k++) {
       const next = Math.max(1, s / 4);
-      src = pass("reduce", `exposureReduce${index}_${k}`, src, target(`exposureReduce${k}_`, next, Constants.TEXTUREFORMAT_R), 1 / s).outputTexture;
+      src = pass("reduce", `exposureReduce${index}_${k}`, src, target(`exposureReduce${k}_`, next, Constants.TEXTUREFORMAT_RG), 1 / s).outputTexture;
       s = next;
     }
     const history = (this.history = target("exposureHistory", 1, Constants.TEXTUREFORMAT_RGBA, true));
@@ -191,6 +200,7 @@ export class BabylonAutoExposure {
     if (this.cuts.step(x, y, z, NO_MATRIX, NO_MATRIX, TAA_RESET_DISTANCE)) this.fresh = true;
     this.range[0] = a.minEv;
     this.range[1] = a.maxEv;
+    this.range[2] = METERING_MODE_CODE[a.metering];
     this.adapt[0] = a.speedUp;
     this.adapt[1] = a.speedDown;
     this.adapt[2] = Math.min(Math.max(dt, 0), 0.5); // a long stall (a breakpoint, a hidden tab) adapts at most half a second
@@ -201,7 +211,7 @@ export class BabylonAutoExposure {
     this.readBack();
     const p = this.params;
     if (p) {
-      p.updateFloat4("range", this.range[0], this.range[1], 0, 0);
+      p.updateFloat4("range", this.range[0], this.range[1], this.range[2], this.range[3]);
       p.updateFloat4("adapt", this.adapt[0], this.adapt[1], this.adapt[2], this.adapt[3]);
       p.updateFloat4("percent", this.percent[0], this.percent[1], 0, 0);
       p.update();
@@ -238,10 +248,10 @@ export class BabylonAutoExposure {
     return this.history !== null ? { handle: this.history } : null;
   }
 
-  /** Has the finish pass sample the adapted EV (`exposureSampler`). */
-  bindTo(finish: FrameGraphExposedPostProcessTask): void {
-    if (this.result) finish.textures.push({ name: FINISH_EXPOSURE_SAMPLER, texture: this.result });
-    else if (this.history !== null) finish.handles.push({ name: FINISH_EXPOSURE_SAMPLER, handle: this.history });
+  /** Has a pass (the finish pass, bloom's prefilter: ADR 0722) sample the adapted EV as `sampler` (`exposureSampler`). */
+  bindTo(task: FrameGraphExposedPostProcessTask, sampler = FINISH_EXPOSURE_SAMPLER): void {
+    if (this.result) task.textures.push({ name: sampler, texture: this.result });
+    else if (this.history !== null) task.handles.push({ name: sampler, handle: this.history });
   }
 
   /** Frees what the frame graph doesn't own (its tasks and textures go with the graph). */
