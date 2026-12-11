@@ -53,8 +53,20 @@ import { onceWarner } from "../../../../engine/core/onceWarnings";
 /** Physics rows the page's core keeps (ragdolls attached at once over every World). */
 const PHYSICS_ROWS = 64;
 
-/** Cores whose rows are sized. */
-const configured = new WeakSet<AnimationCore>();
+/** Where a core's physics rows are (`physicsViews`). */
+type PhysicsLayout = ReturnType<AnimationCore["physicsViews"]>;
+
+/**
+ * Cores whose rows are sized, with where the rows are: read once, after `physics_configure` (the rows are made once
+ * per core and don't move), so the per-step calls don't ask the core for a fresh object each time.
+ */
+const configured = new WeakMap<AnimationCore, PhysicsLayout>();
+
+/** A writable `RagdollControl` (the one an attached row keeps). */
+type Controls = { -readonly [K in keyof RagdollControl]: RagdollControl[K] };
+
+/** A writable `RagdollDriveTarget` (the reused ones `drives` answers with). */
+type DriveTarget = { -readonly [K in keyof RagdollDriveTarget]: RagdollDriveTarget[K] };
 
 /** An attached Animator's row. */
 interface Attached {
@@ -64,10 +76,29 @@ interface Attached {
   /** The ragdoll asset (a reference this World holds). */
   readonly ragdoll: number;
   readonly bones: number;
-  control: RagdollControl;
+  readonly control: Controls;
+  /** What `drives` answers with: one object per row, rewritten by each call (`PhysicalAnimationSource.drives`). */
+  readonly drives: { bones: DriveTarget[]; facing: RagdollDrives["facing"]; getup: string | null };
+  /** One angular velocity per bone, set on its drive target when the core gave one. */
+  readonly velocities: Vector3[];
 }
 
 const attached = new Map<Animator, Attached>();
+/** `attached`'s rows as a list (the fixed step walks it without an iterator). */
+const attachedRows: Attached[] = [];
+
+function addAttached(animator: Animator, a: Attached): void {
+  attached.set(animator, a);
+  attachedRows.push(a);
+}
+
+function removeAttached(animator: Animator): void {
+  const a = attached.get(animator);
+  if (!a) return;
+  attached.delete(animator);
+  const i = attachedRows.indexOf(a);
+  if (i >= 0) attachedRows.splice(i, 1);
+}
 
 const warnOnce = onceWarner();
 
@@ -87,17 +118,24 @@ function baseStateName(animator: Animator, index: number): string | null {
   return m === undefined ? null : (meta!.machines[m]?.states[index] ?? null);
 }
 
+/** Where a configured core keeps its physics rows (read once, when it was configured). */
+function layoutOf(core: AnimationCore): PhysicsLayout {
+  return configured.get(core) ?? core.physicsViews();
+}
+
+/** The `ROW_CONTROL` record's values (reused: written at once). */
+const controlValues = { strength: 1, pin: 1, getupFromBack: 0, getupFromFront: 0 };
+
 /** Writes `a`'s controls into its input row. */
 function writeControl(a: Attached, animator: Animator): void {
   const core = a.ns.core;
-  const v = core.physicsViews();
+  const v = layoutOf(core);
   const c = a.control;
-  putRecord(core.views().data, v.input + a.row * v.inRowBytes, ROW_CONTROL, {
-    strength: c.strength ?? 1,
-    pin: c.pin ?? 1,
-    getupFromBack: baseState(animator, c.getupFromBack),
-    getupFromFront: baseState(animator, c.getupFromFront),
-  });
+  controlValues.strength = c.strength ?? 1;
+  controlValues.pin = c.pin ?? 1;
+  controlValues.getupFromBack = baseState(animator, c.getupFromBack);
+  controlValues.getupFromFront = baseState(animator, c.getupFromFront);
+  putRecord(core.views().data, v.input + a.row * v.inRowBytes, ROW_CONTROL, controlValues);
 }
 
 /**
@@ -109,7 +147,7 @@ function current(animator: Animator): Attached | null {
   if (!a) return null;
   const rt = animatorRuntime(animator);
   if (!a.ns.open || !rt || rt.ns !== a.ns) {
-    attached.delete(animator);
+    removeAttached(animator);
     return null;
   }
   if (rt.instance === a.instance) return a;
@@ -128,13 +166,36 @@ function current(animator: Animator): Attached | null {
 
 const rowOut = {} as RecordFields<typeof ROW_OUT>;
 const driveOut = {} as RecordFields<typeof DRIVE_OUT>;
+/** The `BODY_IN` record's values for a body (reused: written at once), and for a missing one. */
+const bodyValues = { flags: 0, posX: 0, posY: 0, posZ: 0, rotX: 0, rotY: 0, rotZ: 0, rotW: 1, multiplier: 1 };
+const NO_BODY = Object.freeze({ rotW: 1, multiplier: 1 });
+
+/** The rig `rig` answered for a Skeleton, kept while it is the same skeleton on the same node. */
+const rigs = new WeakMap<object, RagdollRig>();
+
+/** A row's reused `drives` answer: one drive target per bone, each with its own vectors. */
+function drivesFor(bones: number): Pick<Attached, "drives" | "velocities"> {
+  const targets: DriveTarget[] = [];
+  const velocities: Vector3[] = [];
+  for (let b = 0; b < bones; b++) {
+    velocities.push(new Vector3());
+    targets.push({ body: false, root: false, parentBody: -1, targetRotation: new Quaternion(), angularVelocity: null, stiffness: 0, damping: 0, maxForce: 0, pin: 0, animatedPosition: new Vector3(), animatedRotation: new Quaternion() });
+  }
+  return { drives: { bones: targets, facing: "unknown", getup: null }, velocities };
+}
 
 const source: PhysicalAnimationSource = {
   rig(animator: Animator): RagdollRig | null {
     const rt = animatorRuntime(animator);
     const s = rt?.instance ? rt.skeleton : null;
     if (!s?.info || !s.handle) return null;
-    return { node: s.component.node, names: s.info.names, parents: s.info.parents, restModel: s.info.restModel };
+    // The ragdoll asks every fixed step: the same skeleton on the same node answers the same object.
+    const node = s.component.node, info = s.info;
+    let rig = rigs.get(s);
+    if (!rig || rig.node !== node || rig.names !== info.names || rig.parents !== info.parents || rig.restModel !== info.restModel) {
+      rigs.set(s, (rig = { node, names: info.names, parents: info.parents, restModel: info.restModel }));
+    }
+    return rig;
   },
 
   async defaultDescription(animator: Animator): Promise<RagdollDescription | null> {
@@ -165,7 +226,7 @@ const source: PhysicalAnimationSource = {
     const core = ns.core;
     if (!configured.has(core)) {
       if (core.physicsConfigure(PHYSICS_ROWS) !== STATUS_OK) return false;
-      configured.add(core);
+      configured.set(core, core.physicsViews());
     }
     const bytes = encodeRagdollDescription(ragdoll);
     const handle = ns.acquire(`ragdoll\u0000${s.path}\u0000${bytes.length}:${fnv1aHex(bytes)}`, "ragdoll", () => ({ kind: "ragdoll", skeleton: s.handle, bytes }));
@@ -179,8 +240,8 @@ const source: PhysicalAnimationSource = {
       ns.release(handle);
       return false;
     }
-    const a: Attached = { ns, instance: rt.instance, row, ragdoll: handle, bones: ragdoll.bones.length, control: {} };
-    attached.set(animator, a);
+    const a: Attached = { ns, instance: rt.instance, row, ragdoll: handle, bones: ragdoll.bones.length, control: {}, ...drivesFor(ragdoll.bones.length) };
+    addAttached(animator, a);
     writeControl(a, animator);
     return true;
   },
@@ -188,7 +249,7 @@ const source: PhysicalAnimationSource = {
   detach(animator: Animator): void {
     const a = attached.get(animator);
     if (!a) return;
-    attached.delete(animator);
+    removeAttached(animator);
     if (!a.ns.open) return;
     if (a.instance) a.ns.core.physicsDetach(a.instance);
     a.ns.release(a.ragdoll);
@@ -197,7 +258,12 @@ const source: PhysicalAnimationSource = {
   control(animator: Animator, control: RagdollControl): void {
     const a = current(animator);
     if (!a) return;
-    a.control = { ...a.control, ...control };
+    // The ragdoll sets its controls every fixed step: merged into the row's own object (what the spread of the two did).
+    const c = a.control;
+    if ("strength" in control) c.strength = control.strength;
+    if ("pin" in control) c.pin = control.pin;
+    if ("getupFromBack" in control) c.getupFromBack = control.getupFromBack;
+    if ("getupFromFront" in control) c.getupFromFront = control.getupFromFront;
     writeControl(a, animator);
   },
 
@@ -205,58 +271,58 @@ const source: PhysicalAnimationSource = {
     const a = current(animator);
     if (!a) return null;
     const core = a.ns.core;
-    const v = core.physicsViews();
+    const v = layoutOf(core);
     const data = core.views().data;
     const at = v.output + a.row * v.outRowBytes;
     getRecord(data, at, ROW_OUT, rowOut);
     if (rowOut.instance !== a.instance || !(rowOut.flags & ROW_DRIVES)) return null;
-    const bones: RagdollDriveTarget[] = [];
+    // Every bone's target rewritten in the row's own objects (see `PhysicalAnimationSource.drives`).
+    const out = a.drives, bones = out.bones;
     for (let b = 0; b < a.bones; b++) {
       getRecord(data, at + ROW_OUT.stride + b * DRIVE_OUT.stride, DRIVE_OUT, driveOut);
-      const d = driveOut;
-      bones.push({
-        body: (d.flags & DRIVE_BODY) !== 0,
-        root: (d.flags & DRIVE_ROOT) !== 0,
-        parentBody: d.parentBody === NONE ? -1 : d.parentBody,
-        targetRotation: new Quaternion(d.targetX, d.targetY, d.targetZ, d.targetW),
-        angularVelocity: d.flags & DRIVE_VELOCITY ? new Vector3(d.velX, d.velY, d.velZ) : null,
-        stiffness: d.stiffness,
-        damping: d.damping,
-        maxForce: d.maxForce,
-        pin: d.pin,
-        animatedPosition: new Vector3(d.posX, d.posY, d.posZ),
-        animatedRotation: new Quaternion(d.rotX, d.rotY, d.rotZ, d.rotW),
-      });
+      const d = driveOut, t = bones[b]!;
+      t.body = (d.flags & DRIVE_BODY) !== 0;
+      t.root = (d.flags & DRIVE_ROOT) !== 0;
+      t.parentBody = d.parentBody === NONE ? -1 : d.parentBody;
+      t.targetRotation.set(d.targetX, d.targetY, d.targetZ, d.targetW);
+      t.angularVelocity = d.flags & DRIVE_VELOCITY ? a.velocities[b]!.set(d.velX, d.velY, d.velZ) : null;
+      t.stiffness = d.stiffness;
+      t.damping = d.damping;
+      t.maxForce = d.maxForce;
+      t.pin = d.pin;
+      t.animatedPosition.set(d.posX, d.posY, d.posZ);
+      t.animatedRotation.set(d.rotX, d.rotY, d.rotZ, d.rotW);
     }
-    const facing = rowOut.flags & ROW_FACING ? (rowOut.facing === FACING_UP ? "up" : rowOut.facing === FACING_DOWN ? "down" : "unknown") : "unknown";
-    return { bones, facing, getup: rowOut.flags & ROW_FACING ? baseStateName(animator, rowOut.getup) : null };
+    out.facing = rowOut.flags & ROW_FACING ? (rowOut.facing === FACING_UP ? "up" : rowOut.facing === FACING_DOWN ? "down" : "unknown") : "unknown";
+    out.getup = rowOut.flags & ROW_FACING ? baseStateName(animator, rowOut.getup) : null;
+    return out;
   },
 
   setPhysicalPose(animator: Animator, bodies: readonly RagdollBodyPose[]): void {
     const a = current(animator);
     if (!a) return;
     const core = a.ns.core;
-    const v = core.physicsViews();
+    const v = layoutOf(core);
     const data = core.views().data;
     const base = v.input + a.row * v.inRowBytes + ROW_CONTROL.stride;
     for (let b = 0; b < a.bones; b++) {
       const p = bodies[b];
       const at = base + b * BODY_IN.stride;
       if (!p) {
-        putRecord(data, at, BODY_IN, { rotW: 1, multiplier: 1 });
+        putRecord(data, at, BODY_IN, NO_BODY);
         continue;
       }
-      putRecord(data, at, BODY_IN, {
-        flags: p.simulated ? BODY_SIMULATED : 0,
-        posX: p.position.x,
-        posY: p.position.y,
-        posZ: p.position.z,
-        rotX: p.rotation.x,
-        rotY: p.rotation.y,
-        rotZ: p.rotation.z,
-        rotW: p.rotation.w,
-        multiplier: p.multiplier ?? 1,
-      });
+      const values = bodyValues;
+      values.flags = p.simulated ? BODY_SIMULATED : 0;
+      values.posX = p.position.x;
+      values.posY = p.position.y;
+      values.posZ = p.position.z;
+      values.rotX = p.rotation.x;
+      values.rotY = p.rotation.y;
+      values.rotZ = p.rotation.z;
+      values.rotW = p.rotation.w;
+      values.multiplier = p.multiplier ?? 1;
+      putRecord(data, at, BODY_IN, values);
     }
     core.physicsRead(a.ns.id);
   },
@@ -277,8 +343,8 @@ const source: PhysicalAnimationSource = {
 /** @internal Writes this fixed step's drive targets for `ns`'s attached rows (`apply/physical.ts`). */
 export function writeDrives(ns: AnimationWorldCore): void {
   if (!configured.has(ns.core)) return;
-  for (const a of attached.values()) {
-    if (a.ns === ns) {
+  for (let i = 0; i < attachedRows.length; i++) {
+    if (attachedRows[i]!.ns === ns) {
       ns.core.physicsDrive(ns.id);
       return;
     }

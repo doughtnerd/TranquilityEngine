@@ -60,7 +60,7 @@ import { animatorsOf, type AnimatorRuntime } from "../instances";
 import { cameraViews, type CameraViews } from "../playback/view";
 import { CharacterFrame } from "./frame";
 import { rigPhysics } from "./physics";
-import { RAY_FLOATS, rigState, type GoalTarget, type RigState } from "./state";
+import { RAY_FLOATS, rigState, type GoalTarget, type IKGoal, type RigState } from "./state";
 import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
 /** A jump farther than this in one gather is a teleport (metres)… */
@@ -139,34 +139,47 @@ function clearSlot(view: DataView, at: number): void {
 /** Which target slots `writeTargets` filled (reused: cleared on each call). */
 const filled = new Uint8Array(RIG_MAX_TARGETS);
 
+/** `writeTargets`' Animator and row for `writeGoal` (a hoisted `Map.forEach` callback: no closure or entry arrays per character). */
+const targets = { view: null as unknown as DataView, base: 0, rt: null as unknown as AnimatorRuntime, s: null as unknown as RigState, names: [] as readonly string[] };
+
+/** Writes one goal set from code into its slot (and its hint into the pole slot); see the file header. */
+function writeGoal(goal: IKGoal, name: string): void {
+  const { view, base, rt, s, names } = targets;
+  const a = rt.animator;
+  const slot = names.indexOf(name);
+  if (slot < 0 || slot >= RIG_MAX_TARGETS) {
+    warnOnce(`ik:${a.graph}:${name}`, `[myco] ${a.node.name}: the graph "${a.graph}" has no IK target "${name}"; Animator.ik("${name}") does nothing.`);
+    return;
+  }
+  const p = goal.target ? worldPoint(goal.target) : null;
+  if (!p) return;
+  let q: { x: number; y: number; z: number; w: number } | null = goal.rotation;
+  if (!q && goal.rotationWeight > 0 && goal.target && isNode(goal.target)) q = nodeRotation(goal.target);
+  writeSlot(view, base + slot * TARGET_STRIDE, p, q, goal.weight, goal.rotationWeight);
+  filled[slot] = 1;
+  if (goal.hint) {
+    const pole = names.indexOf(goal.pole);
+    const h = worldPoint(goal.hint);
+    if (pole < 0 || pole >= RIG_MAX_TARGETS) warnOnce(`ikhint:${a.graph}:${name}`, `[myco] ${a.node.name}: the graph "${a.graph}" has no pole slot "${name}Pole"; the hint of Animator.ik("${name}") is ignored.`);
+    else if (h && !s.goals.has(goal.pole)) {
+      writeSlot(view, base + pole * TARGET_STRIDE, h, null, 1, 0);
+      filled[pole] = 1;
+    }
+  }
+}
+
 /** Writes the IK target slots of `rt`'s graph (see the file header). */
 function writeTargets(view: DataView, row: number, rt: AnimatorRuntime, s: RigState, names: readonly string[]): void {
   const a = rt.animator;
   filled.fill(0);
   // Slot `k` is at `row + RIG_TARGETS + k * TARGET_STRIDE` (no closures made: this runs per character per frame).
   const base = row + RIG_TARGETS;
-  for (const [name, goal] of s.goals) {
-    const slot = names.indexOf(name);
-    if (slot < 0 || slot >= RIG_MAX_TARGETS) {
-      warnOnce(`ik:${a.graph}:${name}`, `[myco] ${a.node.name}: the graph "${a.graph}" has no IK target "${name}"; Animator.ik("${name}") does nothing.`);
-      continue;
-    }
-    const p = goal.target ? worldPoint(goal.target) : null;
-    if (!p) continue;
-    let q: { x: number; y: number; z: number; w: number } | null = goal.rotation;
-    if (!q && goal.rotationWeight > 0 && goal.target && isNode(goal.target)) q = nodeRotation(goal.target);
-    writeSlot(view, base + slot * TARGET_STRIDE, p, q, goal.weight, goal.rotationWeight);
-    filled[slot] = 1;
-    if (goal.hint) {
-      const pole = names.indexOf(`${name}Pole`);
-      const h = worldPoint(goal.hint);
-      if (pole < 0 || pole >= RIG_MAX_TARGETS) warnOnce(`ikhint:${a.graph}:${name}`, `[myco] ${a.node.name}: the graph "${a.graph}" has no pole slot "${name}Pole"; the hint of Animator.ik("${name}") is ignored.`);
-      else if (h && !s.goals.has(`${name}Pole`)) {
-        writeSlot(view, base + pole * TARGET_STRIDE, h, null, 1, 0);
-        filled[pole] = 1;
-      }
-    }
-  }
+  targets.view = view;
+  targets.base = base;
+  targets.rt = rt;
+  targets.s = s;
+  targets.names = names;
+  s.goals.forEach(writeGoal);
   const bound = a.ikTargets;
   for (let i = 0; i < bound.length; i++) {
     const slot = names.indexOf(bound[i]!);
@@ -228,6 +241,9 @@ function writeHits(view: DataView, row: number, frame: AnimationFrame, s: RigSta
   }
 }
 
+/** The `RIG_RESET` command's values (reused: the writer copies them at once). */
+const reset = { instance: 0, node: NODE_ALL };
+
 /** @internal `animation.Gather`'s ik sub-step (see the file header). */
 export function gatherRig(frame: AnimationFrame): void {
   let cams: CameraViews | null = null;
@@ -241,7 +257,8 @@ export function gatherRig(frame: AnimationFrame): void {
     if (s.instance === instance) {
       const moved = Math.hypot(scratch.position[0]! - s.frame.position[0]!, scratch.position[1]! - s.frame.position[1]!, scratch.position[2]! - s.frame.position[2]!);
       if (moved > Math.max(TELEPORT_METRES, TELEPORT_SPEED * frame.dt)) {
-        frame.core.commands.put(RIG_RESET, { instance, node: NODE_ALL });
+        reset.instance = instance;
+        frame.core.commands.put(RIG_RESET, reset);
         s.rayInstance = 0;
       }
     }
