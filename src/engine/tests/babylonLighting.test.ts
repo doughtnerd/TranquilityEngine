@@ -426,6 +426,25 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
     expect(sun.position.y).toBeCloseTo(40); // moved back along the light by twice the half-area
   });
 
+  it("fits a sun's single map to the camera's view out to the tier's shadow distance, at least 1024 texels (ADR 0719)", () => {
+    Graphics.quality = "Low"; // one cascade, 512 maps, 30 m
+    const camera = new TargetCamera("view", new Vector3(100, 2, 0), scene);
+    camera.computeWorldMatrix();
+    light({ type: "directional", castShadows: true, shadowArea: 250 }, [0, 10, 0], [90, 0, 0]);
+    engine.step(1 / 60);
+    lighting.sync(World.require(), camera, 1000);
+    const [request] = lighting.shadows();
+    const sun = byName("light:light directional") as DirectionalLight;
+    expect(request.cascaded).toBe(false);
+    expect(request.mapSize).toBe(1024);
+    // About the view's 30 m, not the 250 m area, and around the camera (here straight below it: the light points down).
+    expect(sun.orthoRight).toBeGreaterThan(15);
+    expect(sun.orthoRight).toBeLessThan(40);
+    expect(sun.position.x).toBeCloseTo(100, 0);
+    // Its normal bias grows with its texel.
+    expect(request.normalBias).toBeGreaterThan(0.02); // the default
+  });
+
   it("asks for smaller maps for local lights: a spot light's half the tier's size, a point light's cube faces a quarter (ADR 0709 §4)", () => {
     Graphics.quality = "Ultra";
     const size = SHADOW_MAP_SIZE[Graphics.tier.shadows];
