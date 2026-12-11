@@ -380,7 +380,7 @@ describe("rebuilding the frame graph (ADR 0274)", () => {
       expect(await builds(fx({ bloom }))).toBe(false);
       expect(await builds(fx({ bloom, vignette: { darkness: 0.6, offset: 0.4 } }))).toBe(false);
       expect(await builds(fx({ bloom, toneMapping: "aces", exposure: 2 }))).toBe(false);
-      expect(await builds(fx({ bloom, colorGrading: { brightness: 0.1, contrast: 0, saturation: 0, hue: 0 }, lut: { path: "a.cube", intensity: 1 } }))).toBe(false);
+      expect(await builds(fx({ bloom, colorGrading: { brightness: 0.1, contrast: 0, saturation: 0, hue: 0, temperature: 0, tint: 0 }, lut: { path: "a.cube", intensity: 1 } }))).toBe(false);
       expect(await builds(fx({ bloom, antialias: "smaa" }))).toBe(true);
       expect(await builds(fx({ bloom, antialias: "fxaa" }))).toBe(false); // SMAA and FXAA are the same pass
       expect(await builds(fx({ antialias: "fxaa" }))).toBe(true); // bloom off
@@ -894,7 +894,7 @@ describe("automatic exposure (ADR 0686)", () => {
     }
   });
 
-  const build = async (autoExposure: PostEffects["autoExposure"]) => {
+  const build = async (autoExposure: PostEffects["autoExposure"], over: Partial<PostEffects> = {}) => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");
     const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
@@ -906,7 +906,7 @@ describe("automatic exposure (ADR 0686)", () => {
     const scene = new Scene(engine);
     const camera = new TargetCamera("c", Vector3.Zero(), scene);
     const frame = new BabylonFrame(scene);
-    const effects: PostEffects = { toneMapping: "agx", exposure: 1, autoExposure, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
+    const effects: PostEffects = { toneMapping: "agx", exposure: 1, autoExposure, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null, ...over };
     const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
     const added = vi.spyOn(FrameGraph.prototype, "addTask");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {}); // the GPU build itself fails on NullEngine
@@ -926,7 +926,7 @@ describe("automatic exposure (ADR 0686)", () => {
     const manual = (await build(null)).map((t) => t.name);
     expect(manual.filter((n) => n.startsWith("exposure"))).toEqual([]);
 
-    const tasks = await build({ minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1 });
+    const tasks = await build({ minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" });
     const names = tasks.map((t) => t.name);
     // WebGL2 (NullEngine): the EV texture, four reductions to 1×1, then the adaptation step.
     expect(names.filter((n) => n.startsWith("exposure"))).toEqual(["exposureLuminance0", "exposureReduce0_0", "exposureReduce0_1", "exposureReduce0_2", "exposureReduce0_3", "exposureAdapt0"]);
@@ -940,5 +940,35 @@ describe("automatic exposure (ADR 0686)", () => {
     expect(finish.sourceTexture).toBe(taa.outputTexture);
     const adapt = tasks[at("exposureAdapt0")] as unknown as { targetTexture: unknown };
     expect(finish.handles).toEqual([{ name: "exposureSampler", handle: adapt.targetTexture }]);
+  });
+
+  // ADR 0722: bloom's threshold is on the exposed image, so its prefilter reads the same adapted EV as the finish pass.
+  it("has bloom's mip chain read the adapted EV, the finish pass compositing its result over the unchanged image", async () => {
+    const auto = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" as const };
+    const tasks = await build(auto, { bloom: { intensity: 1, threshold: 0.9, radius: 0.85 } });
+    type Pass = { name: string; sourceTexture: unknown; targetTexture: unknown; outputTexture: unknown; handles: { name: string; handle: unknown }[]; textures: unknown[] };
+    const names = tasks.map((t) => t.name);
+    const task = (name: string) => tasks[names.indexOf(name)] as unknown as Pass;
+    expect(names.some((n) => n === "bloom0")).toBe(false); // not Babylon's bloom, whose threshold read raw nits
+    const downs = names.filter((n) => n.startsWith("bloomDown0_"));
+    const ups = names.filter((n) => n.startsWith("bloomUp0_"));
+    expect(downs.length).toBeGreaterThan(0);
+    expect(ups).toHaveLength(downs.length);
+    expect(names.indexOf("exposureAdapt0")).toBeLessThan(names.indexOf("bloomPrefilter0"));
+    expect(names.indexOf(ups.at(-1)!)).toBeLessThan(names.indexOf("finish0"));
+    const taa = tasks[names.indexOf("taa0")] as FrameGraphMycoTAATask;
+    const prefilter = task("bloomPrefilter0");
+    expect(prefilter.sourceTexture).toBe(taa.outputTexture);
+    expect(prefilter.handles).toEqual([{ name: "exposureSampler", handle: task("exposureAdapt0").targetTexture }]);
+    // Each upsample mixes the level below with this level's downsample; the last is at half size, the first downsample's.
+    expect(task("bloomUp0_0").handles).toEqual([{ name: "bloomHigh", handle: prefilter.outputTexture }]);
+    const finish = task("finish0");
+    expect(finish.sourceTexture).toBe(taa.outputTexture);
+    expect(finish.handles.map((h) => [h.name, h.handle])).toContainEqual(["bloomSampler", task("bloomUp0_0").outputTexture]);
+    // Without automatic exposure the prefilter applies the manual exposure alone: no adapted EV to read.
+    const manual = await build(null, { bloom: { intensity: 1, threshold: 0.9, radius: 0.85 } });
+    const manualPrefilter = manual.find((t) => t.name === "bloomPrefilter0") as unknown as Pass;
+    expect(manualPrefilter.handles).toEqual([]);
+    expect(manualPrefilter.textures).toEqual([]);
   });
 });

@@ -10,6 +10,8 @@ import {
   histogramBin,
   histogramBinEv,
   lightIntensityScale,
+  METERING_MODE_CODE,
+  meteringWeight,
   mixesLightUnits,
   percentileAverageEv,
 } from "./exposure";
@@ -101,6 +103,43 @@ describe("the percentile average", () => {
   });
 });
 
+describe("metering weights (ADR 0722)", () => {
+  it("are 1 everywhere when averaging", () => {
+    for (const [u, v] of [[0.5, 0.5], [0, 0], [1, 0.3]]) expect(meteringWeight(u!, v!, 16 / 9, "average")).toBe(1);
+  });
+
+  it("fall off from 1 at the centre to about 0.28 in a 16:9 screen's corners when centre-weighted, as HDRP's", () => {
+    const a = 16 / 9;
+    expect(meteringWeight(0.5, 0.5, a, "centerWeighted")).toBe(1);
+    const corner = meteringWeight(0, 0, a, "centerWeighted");
+    expect(corner).toBeCloseTo(1 - Math.hypot(16, 9) / 25, 6);
+    expect(corner).toBeGreaterThan(0.25);
+    expect(corner).toBeLessThan(0.3);
+    expect(meteringWeight(1, 1, a, "centerWeighted")).toBeCloseTo(corner, 9);
+    expect(meteringWeight(0.5, 0.1, a, "centerWeighted")).toBeGreaterThan(meteringWeight(0.5, 0, a, "centerWeighted"));
+  });
+
+  it("measure distance in pixels: the same pixel distance weighs the same across and down", () => {
+    const a = 2; // 2:1, so 0.25 across is as many pixels as 0.5 down
+    expect(meteringWeight(0.75, 0.5, a, "centerWeighted")).toBeCloseTo(meteringWeight(0.5, 1, a, "centerWeighted"), 9);
+  });
+
+  it("let a bright sky across the top of the frame sway the exposure less than averaging does", () => {
+    // A 16:9 frame: the top third sky (EV 14), the rest a sunlit street (EV 10).
+    const meter = (mode: "average" | "centerWeighted") => {
+      const h = new Float64Array(EXPOSURE_HISTOGRAM_BINS);
+      const n = 64;
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const u = (x + 0.5) / n, v = (y + 0.5) / n;
+        h[histogramBin(v > 2 / 3 ? 14 : 10, -4, 16)] += meteringWeight(u, v, 16 / 9, mode);
+      }
+      return percentileAverageEv(h, -4, 16, 40, 95, 0);
+    };
+    expect(meter("centerWeighted")).toBeLessThan(meter("average") - 0.1); // HDRP's weighting is gentle: about 0.12 EV here
+    expect(meter("centerWeighted")).toBeGreaterThan(10);
+  });
+});
+
 describe("eye adaptation", () => {
   it("moves at most speedUp EV/s toward a brighter scene and speedDown toward a darker one", () => {
     expect(adaptEv(0, 10, 0.5, 3, 1)).toBeCloseTo(1.5);
@@ -120,7 +159,7 @@ describe("eye adaptation", () => {
   it("is the same step in the adapt kernel the GPU runs, which also clamps to the range and resets", () => {
     const run = (current: number, target: number, adapt: number[], range = [-4, 16]) =>
       (EXPOSURE_KERNELS.adapt.source
-        .js({ uniforms: { exposureRange: [range[0], range[1], 0, 0], exposureStep: [1, 1, 0, 0], exposureAdapt: adapt }, textures: { textureSampler: () => [target, 0, 0, 1], exposurePrevious: () => [current, 0, 0, 1] } })
+        .js({ uniforms: { exposureRange: [range[0], range[1], 0, 0], exposureStep: [1, 1, 0, 0], exposureAdapt: adapt }, textures: { textureSampler: () => [target, 1, 0, 1], exposurePrevious: () => [current, 0, 0, 1] } })
         .fn("exposureAdaptKernel")([0.5, 0.5]) as number[])[0];
     expect(run(0, 10, [3, 1, 0.5, 0])).toBeCloseTo(adaptEv(0, 10, 0.5, 3, 1));
     expect(run(10, 0, [3, 1, 0.5, 0])).toBeCloseTo(adaptEv(10, 0, 0.5, 3, 1));
@@ -141,6 +180,30 @@ describe("the automatic exposure kernels (ADR 0686)", () => {
     expect(meter([1e9, 1e9, 1e9])).toBe(16);
   });
 
+  it("write each texel's metering weight beside its EV (red the EV times the weight, green the weight; ADR 0722)", () => {
+    const aspect = 16 / 9;
+    const meter = (uv: number[], mode: "average" | "centerWeighted") =>
+      EXPOSURE_KERNELS.luminance.source
+        .js({ uniforms: { exposureRange: [-4, 16, METERING_MODE_CODE[mode], aspect], exposureStep: [1 / 256, 1 / 256, 0, 0], exposureAdapt: [0, 0, 0, 0] }, textures: { textureSampler: () => [8, 8, 8, 1] } })
+        .fn("exposureLuminanceKernel")(uv) as number[];
+    for (const uv of [[0.5, 0.5], [0.1, 0.9], [0, 0], [0.8, 0.4]]) {
+      const w = meteringWeight(uv[0]!, uv[1]!, aspect, "centerWeighted");
+      const [r, g] = meter(uv, "centerWeighted");
+      expect(g).toBeCloseTo(w, 5);
+      expect(r).toBeCloseTo(6 * w, 3);
+      expect(meter(uv, "average")[1]).toBe(1);
+    }
+  });
+
+  it("adapt toward the weighted average (red over green), and hold where nothing was weighted", () => {
+    const run = (sample: number[], current: number) =>
+      (EXPOSURE_KERNELS.adapt.source
+        .js({ uniforms: { exposureRange: [-4, 16, 1, 1], exposureStep: [1, 1, 0, 0], exposureAdapt: [0, 0, 0, 1] }, textures: { textureSampler: () => sample, exposurePrevious: () => [current, 0, 0, 1] } })
+        .fn("exposureAdaptKernel")([0.5, 0.5]) as number[])[0];
+    expect(run([3, 0.25, 0, 1], 0)).toBeCloseTo(12);
+    expect(run([0, 0, 0, 1], 7)).toBeCloseTo(7);
+  });
+
   it("average a 4×4 block in four bilinear taps when reducing", () => {
     const seen: number[][] = [];
     const out = EXPOSURE_KERNELS.reduce.source
@@ -148,6 +211,7 @@ describe("the automatic exposure kernels (ADR 0686)", () => {
       .fn("exposureReduceKernel")([0.5, 0.5]) as number[];
     expect(seen).toHaveLength(4);
     expect(out[0]).toBeCloseTo(2); // the taps at x = 0.25 and 0.75 average to the centre
+    expect(out[1]).toBeCloseTo(0); // the weights are averaged too (none here)
   });
 
   it("come as WebGPU compute shaders: a 64-bin histogram and a percentile average adapted into a 1×1 texture", () => {

@@ -4,7 +4,7 @@
  */
 import type { QualityTier } from "../core/graphics";
 import type { PostProcessing } from "./components";
-import { ev100FromCamera, exposureFromEv100 } from "./exposure";
+import { ev100FromCamera, exposureFromEv100, type MeteringMode } from "./exposure";
 import type { SSGIQuality } from "./ssgi";
 import type { SSRQuality } from "./ssr";
 
@@ -23,9 +23,17 @@ export interface PostEffects {
   /** Automatic exposure (ADR 0686); null or absent in `manual` and `physical` modes. Every tier allows it. */
   autoExposure?: AutoExposure | null;
   antialias: "off" | "msaa" | "smaa" | "fxaa" | "taa";
+  /**
+   * Bloom (ADR 0722): `intensity` scales the share of the light above `threshold` that is scattered (1: 30%), the
+   * threshold compared with the exposed image (0: threshold-less), `radius` the scatter across the mip chain (0 to 1).
+   */
   bloom: { intensity: number; threshold: number; radius: number } | null;
   ambientOcclusion: { intensity: number; radius: number; quality: AOQuality } | null;
-  colorGrading: { brightness: number; contrast: number; saturation: number; hue: number } | null; // hue in degrees
+  /**
+   * Colour grading after exposure (ADR 0722): brightness in stops, contrast around mid grey, saturation, hue (degrees),
+   * white balance temperature and tint (-100 to 100). All 0 is no grading (null).
+   */
+  colorGrading: { brightness: number; contrast: number; saturation: number; hue: number; temperature: number; tint: number } | null;
   /** A colour lookup table asset (`.cube`) and how much of it to apply (ADR 0111). */
   lut: { path: string; intensity: number } | null;
   vignette: { darkness: number; offset: number } | null;
@@ -39,7 +47,10 @@ export interface PostEffects {
   ssgi: { intensity: number; radius: number; quality: SSGIQuality } | null;
 }
 
-/** Automatic exposure's settings (ADR 0686), already made valid: EV100 range (`minEv` < `maxEv`), percentiles 0–100, speeds in EV per second. */
+/**
+ * Automatic exposure's settings (ADR 0686), already made valid: EV100 range (`minEv` < `maxEv`), percentiles 0–100, speeds
+ * in EV per second, and how pixels are weighted (ADR 0722).
+ */
 export interface AutoExposure {
   minEv: number;
   maxEv: number;
@@ -47,6 +58,7 @@ export interface AutoExposure {
   highPercent: number;
   speedUp: number;
   speedDown: number;
+  metering: MeteringMode;
 }
 
 /** The exposure fields of ADR 0686, optional: a settings object without them reads as `manual` mode. */
@@ -62,6 +74,7 @@ type ExposureSettings = Partial<
     | "autoExposureMax"
     | "autoExposureLowPercent"
     | "autoExposureHighPercent"
+    | "autoExposureMetering"
     | "adaptationSpeedUp"
     | "adaptationSpeedDown"
   >
@@ -110,7 +123,8 @@ export type PostSettings = Pick<
   | "ssgiIntensity"
   | "ssgiRadius"
 > &
-  ExposureSettings;
+  ExposureSettings &
+  Partial<Pick<PostProcessing, "temperature" | "tint">>; // ADR 0722's white balance, optional as ADR 0686's fields
 
 export interface ResolvedPost {
   /** The composer's effects, or null to render directly (no composer). Automatic exposure always has them (ADR 0686). */
@@ -134,7 +148,8 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
   const autoExposure = mode === "automatic" ? autoExposureOf(s!) : null;
   const exposure = on ? exposureOf(s!, mode) : 1;
   const post = on && tier.postProcessing;
-  const grading = post && (s!.brightness !== 0 || s!.contrast !== 0 || s!.saturation !== 0 || s!.hue !== 0);
+  const temperature = finiteOr(s?.temperature, 0), tint = finiteOr(s?.tint, 0);
+  const grading = post && (s!.brightness !== 0 || s!.contrast !== 0 || s!.saturation !== 0 || s!.hue !== 0 || temperature !== 0 || tint !== 0);
   const effects: PostEffects = {
     toneMapping,
     exposure,
@@ -142,7 +157,7 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
     antialias: orthographic && tier.antialias === "taa" ? "smaa" : tier.antialias,
     bloom: post && tier.bloom && s!.bloom ? { intensity: s!.bloomIntensity, threshold: s!.bloomThreshold, radius: s!.bloomRadius } : null,
     ambientOcclusion: post && tier.ambientOcclusion !== "off" && s!.ambientOcclusion ? { intensity: s!.aoIntensity, radius: s!.aoRadius, quality: tier.ambientOcclusion } : null,
-    colorGrading: grading ? { brightness: s!.brightness, contrast: s!.contrast, saturation: s!.saturation, hue: s!.hue } : null,
+    colorGrading: grading ? { brightness: s!.brightness, contrast: s!.contrast, saturation: s!.saturation, hue: s!.hue, temperature, tint } : null,
     lut: post && s!.lut && s!.lutIntensity > 0 ? { path: s!.lut, intensity: Math.min(1, s!.lutIntensity) } : null,
     vignette: post && s!.vignette ? { darkness: s!.vignetteDarkness, offset: s!.vignetteOffset } : null,
     depthOfField: post && tier.depthOfField && s!.depthOfField ? { focusDistance: s!.focusDistance, focusRange: s!.focusRange, bokehScale: s!.bokehScale } : null,
@@ -183,7 +198,13 @@ function autoExposureOf(s: PostSettings): AutoExposure {
     highPercent: Math.max(lo, hi),
     speedUp: Math.max(0, num(s.adaptationSpeedUp, 3)),
     speedDown: Math.max(0, num(s.adaptationSpeedDown, 1)),
+    metering: s.autoExposureMetering === "average" ? "average" : "centerWeighted",
   };
+}
+
+/** A finite number, else `fallback` (a settings object from before a field existed has it undefined). */
+function finiteOr(n: number | undefined, fallback: number): number {
+  return n !== undefined && Number.isFinite(n) ? n : fallback;
 }
 
 /** Motion blur's sample count (ADR 0685): a whole number from 2 to 64 (non-finite: the default 16). Each count is a shader variant. */

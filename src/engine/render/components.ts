@@ -10,7 +10,7 @@ import { AssetRef, PlainObject, component, field } from "../core/registry";
 import { World } from "../core/World";
 import { EVERYTHING } from "../core/layers";
 import { sampleLights2D } from "./lights2D/sample";
-import type { LightUnit } from "./exposure";
+import type { LightUnit, MeteringMode } from "./exposure";
 
 export type { LightUnit } from "./exposure";
 
@@ -320,6 +320,12 @@ export class PostProcessing extends Component {
   @field(Number, { description: "Pixels darker than this percentile are left out of the average (0 to 100).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureLowPercent = 50;
   /** Automatic: pixels brighter than this percentile (a sky, a lamp; 0 to 100) are left out of the average. */
   @field(Number, { description: "Pixels brighter than this percentile (a sky, a lamp) are left out of the average (0 to 100).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureHighPercent = 95;
+  /**
+   * Automatic (ADR 0722): how pixels are weighted when metering. `centerWeighted` (the default, as HDRP's) counts a pixel
+   * less the farther it is from the centre of the screen; `average` counts every pixel the same.
+   */
+  @field(String, { choices: ["centerWeighted", "average"], description: "Center Weighted counts what is near the middle of the screen more (a bright sky at the top sways it less); Average counts every pixel the same.", shownWhen: (t) => t.exposureMode === "automatic" })
+  autoExposureMetering: MeteringMode = "centerWeighted";
   /** Automatic: how fast it adapts to a brighter scene, in stops per second. */
   @field(Number, { description: "How fast it adapts to a brighter scene, in stops per second.", shownWhen: (t) => t.exposureMode === "automatic" }) adaptationSpeedUp = 3;
   /** Automatic: how fast it adapts to a darker scene, in stops per second. */
@@ -327,12 +333,15 @@ export class PostProcessing extends Component {
 
   /** Bloom glow around bright areas. */
   @field(Boolean) bloom = false;
-  /** Strength of the bloom glow (1 = default). */
-  @field(Number) bloomIntensity = 1;
-  /** Brightness above which pixels bloom, 0 to 1 (luminance). */
-  @field(Number) bloomThreshold = 0.9;
-  /** Spread of the bloom glow, 0 to 1. */
-  @field(Number) bloomRadius = 0.85;
+  /** Strength of the bloom glow (1 = default: 30% of the light above the threshold is scattered; ADR 0722). */
+  @field(Number, { description: "How much of the light above the threshold is scattered into the glow (1 = 30%)." }) bloomIntensity = 1;
+  /**
+   * Exposed brightness above which pixels bloom, with a soft knee (ADR 0722): compared after exposure, so 1 is a
+   * surface the exposure shows as white; 0 blooms everything (threshold-less, as HDRP and Unreal).
+   */
+  @field(Number, { description: "Brightness, after exposure, above which pixels glow (1 = white). 0 lets the whole image glow a little, as HDRP and Unreal do." }) bloomThreshold = 0.9;
+  /** Spread of the bloom glow, 0 to 1 (its scatter across the mip chain; ADR 0722). */
+  @field(Number, { description: "How far the glow spreads, 0 to 1." }) bloomRadius = 0.85;
 
   /** Ambient occlusion: darkens creases and contact points. */
   @field(Boolean) ambientOcclusion = false;
@@ -341,14 +350,18 @@ export class PostProcessing extends Component {
   /** Radius of the occlusion search, in metres. */
   @field(Number) aoRadius = 1;
 
-  /** Brightness offset, -1 to 1 (0 = unchanged). */
-  @field(Number) brightness = 0;
-  /** Contrast, -1 to 1 (0 = unchanged). */
-  @field(Number) contrast = 0;
+  /** Brightness after exposure, in stops, -1 to 1 (0 = unchanged; +1 doubles; ADR 0722). */
+  @field(Number, { description: "Brightness after exposure, in stops: +1 is twice as bright, -1 half (0 = unchanged)." }) brightness = 0;
+  /** Contrast around mid grey (0.18, after exposure), -1 to 1 (0 = unchanged; ADR 0722). */
+  @field(Number, { description: "Contrast around mid grey, -1 to 1 (0 = unchanged)." }) contrast = 0;
   /** Saturation, -1 (greyscale) to 1 (0 = unchanged). */
   @field(Number) saturation = 0;
   /** Hue rotation in degrees (0 = unchanged). */
   @field(Number) hue = 0;
+  /** White balance temperature, -100 (cooler, bluer) to 100 (warmer, yellower); 0 = unchanged (ADR 0722, HDRP's). */
+  @field(Number, { description: "White balance: negative is cooler (bluer), positive warmer (yellower), -100 to 100 (0 = unchanged)." }) temperature = 0;
+  /** White balance tint, -100 (greener) to 100 (magenta); 0 = unchanged (ADR 0722, HDRP's). */
+  @field(Number, { description: "White balance tint: negative is greener, positive more magenta, -100 to 100 (0 = unchanged)." }) tint = 0;
   /**
    * A colour lookup table (`.cube`, ADR 0111) applied to the final, tone-mapped image, as exported by
    * grading tools (DaVinci Resolve, Photoshop). Empty: none.

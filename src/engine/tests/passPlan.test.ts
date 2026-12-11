@@ -29,7 +29,7 @@ describe("a camera's passes", () => {
   it("are clear, render and finish without effects", () => {
     expect(planCameraPasses(null).passes).toEqual(["clear", "render", "finish"]);
     // Grading, the vignette, the LUT and tone mapping happen in the finish pass.
-    const finishOnly = effects({ colorGrading: { brightness: 0.1, contrast: 0, saturation: 0, hue: 0 }, vignette: { darkness: 0.5, offset: 0.5 }, lut: { path: "a.cube", intensity: 1 } });
+    const finishOnly = effects({ colorGrading: { brightness: 0.1, contrast: 0, saturation: 0, hue: 0, temperature: 0, tint: 0 }, vignette: { darkness: 0.5, offset: 0.5 }, lut: { path: "a.cube", intensity: 1 } });
     expect(planCameraPasses(finishOnly).passes).toEqual(["clear", "render", "finish"]);
   });
 
@@ -93,7 +93,7 @@ describe("the layout key", () => {
   it("stays when only uniforms change: tone mapping, exposure, grading, vignette, LUT", () => {
     const base = key(effects());
     expect(key(effects({ toneMapping: "none", exposure: 2 }))).toBe(base);
-    expect(key(effects({ colorGrading: { brightness: 0.2, contrast: 0.1, saturation: 0, hue: 30 } }))).toBe(base);
+    expect(key(effects({ colorGrading: { brightness: 0.2, contrast: 0.1, saturation: 0, hue: 30, temperature: 0, tint: 0 } }))).toBe(base);
     expect(key(effects({ vignette: { darkness: 0.5, offset: 0.5 } }))).toBe(base);
     expect(key(effects({ lut: { path: "grades/warm.cube", intensity: 0.5 } }))).toBe(base);
     // A camera with no composer draws the same passes as one with only finish-pass effects.
@@ -223,7 +223,7 @@ describe("screen-space reflections and GI (ADR 0687)", () => {
 });
 
 describe("automatic exposure's pass (ADR 0686)", () => {
-  const auto = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1 };
+  const auto = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" as const };
 
   it("follows TAA, before the effects, only with automatic exposure", () => {
     expect(planCameraPasses(effects()).passes).not.toContain("exposure");

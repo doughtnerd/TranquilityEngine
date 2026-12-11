@@ -1,6 +1,6 @@
 # 0686. Exposure can follow the scene's luminance or a physical camera, and lights can be set in physical units
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0722 (centre-weighted metering)
 - **Date:** 2026-12-06
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

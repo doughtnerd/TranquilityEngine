@@ -51,7 +51,7 @@ export function histogramBinEv(bin: number, minEv: number, maxEv: number, bins =
 }
 
 /**
- * The scene's EV100 from a luminance histogram (`histogram[i]` pixels in bin i over `minEv`..`maxEv`): the average of
+ * The scene's EV100 from a luminance histogram (`histogram[i]` pixels, or their metering weights, in bin i over `minEv`..`maxEv`): the average of
  * the bins between the `lowPercent` and `highPercent` percentiles (0 to 100), a bin cut by a percentile counting only
  * its share inside. A bright sky or a lamp above the high percentile, or deep shadow below the low one, leaves it alone.
  * An empty histogram (or an empty band) returns `fallback`.
@@ -75,6 +75,28 @@ export function percentileAverageEv(histogram: ArrayLike<number>, minEv: number,
     }
   }
   return weight > 0 ? sum / weight : fallback;
+}
+
+/**
+ * How automatic exposure weights the pixels it meters (ADR 0722): `average` counts every pixel the same;
+ * `centerWeighted` (the default, as HDRP's) counts a pixel less the farther it is from the centre of the screen, so a
+ * bright sky at the top or a dark frame edge sways the exposure less than what the camera looks at.
+ */
+export type MeteringMode = "average" | "centerWeighted";
+
+/** The `exposureRange.z` / shader code of a metering mode. */
+export const METERING_MODE_CODE: Readonly<Record<MeteringMode, number>> = Object.freeze({ average: 0, centerWeighted: 1 });
+
+/**
+ * A pixel's weight in the metering (ADR 0722), at screen position `u`, `v` (0 to 1) on a screen `aspect` (width /
+ * height) wide. `average`: 1 everywhere. `centerWeighted` (HDRP's): 1 at the centre, falling off linearly with the
+ * distance in pixels over half the screen's width plus height, to about 0.28 in a 16:9 screen's corners.
+ */
+export function meteringWeight(u: number, v: number, aspect: number, mode: MeteringMode): number {
+  if (mode !== "centerWeighted") return 1;
+  const a = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
+  const d = Math.hypot((u - 0.5) * a, v - 0.5) / (0.5 * (a + 1));
+  return 1 - Math.min(1, Math.max(0, d));
 }
 
 /**
