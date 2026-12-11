@@ -102,4 +102,29 @@ describe("Camera fields on the Babylon backend (ADR 0371, T24)", () => {
       expect(cam.orthoRight! / cam.orthoTop!).toBeCloseTo(3); // the texture's 300 x 100
     }
   });
+
+  it("draws the canvas through one Babylon camera across a switch of camera, with the drawn camera's view (ADR 0717)", () => {
+    const a = GameObject.create("shotA").addBehavior(Camera, { projection: "perspective", fieldOfView: 60, far: 500 });
+    a.node.transform!.position.set(1, 2, 3);
+    renderer.sync(World.require());
+    const view = babylonCamera("view0");
+    expect(view.fov).toBeCloseTo(Math.PI / 3);
+    expect(view.position.asArray()).toEqual([1, 2, 3]);
+
+    const b = GameObject.create("shotB").addBehavior(Camera, { projection: "perspective", fieldOfView: 30, far: 80 });
+    b.node.transform!.position.set(-4, 5, 6);
+    a.enabled = false; // the cut
+    renderer.sync(World.require());
+    expect(babylonCamera("view0")).toBe(view); // the same camera draws the canvas: the frame graph keeps its passes
+    expect(view.fov).toBeCloseTo(Math.PI / 6);
+    expect(view.maxZ).toBeCloseTo(80);
+    expect(view.position.asArray()).toEqual([-4, 5, 6]);
+
+    b.enabled = false; // back to the first
+    a.enabled = true;
+    renderer.sync(World.require());
+    expect(babylonCamera("view0")).toBe(view);
+    expect(view.position.asArray()).toEqual([1, 2, 3]);
+    expect(view.fov).toBeCloseTo(Math.PI / 3);
+  });
 });

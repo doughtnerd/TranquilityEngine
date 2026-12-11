@@ -9,7 +9,9 @@ What was built per milestone of [plan.md](plan.md), what was found, and the reas
 - **Cause:** Babylon's render pass ids only grew (about 70 per rebuild), and every light change walks per-pass arrays as
   long as the highest id for every sub-mesh. Fixed by reusing released ids: 131 ids after a tour instead of 2,028, and
   rebuilds stay at about 100 ms (headless Edge, Low) instead of rising from 92 to 750 ms.
-- **Still open:** the tour rebuilds the graph at every camera cut (the layout key holds the camera), about 100 ms each.
+- **Camera cuts keep the graph (ADR 0717):** canvas views draw through stable view cameras, so the tour's cuts no longer
+  rebuild it. Over 200 s of the tour at Low, 5 rebuilds remain: the first quality switch and the arcade cabinet's
+  screen camera waking or sleeping (150–540 ms hitches each). Median frame 20 ms at Low (headless Edge).
 - **Firefox only:** each `GPUQueue.writeBuffer` makes and unmaps a shared-memory section there (about 7 % of the main
   thread, mostly per-draw uniform updates). The desktop builds run on WebView2 (Chromium), where it doesn't happen.
 

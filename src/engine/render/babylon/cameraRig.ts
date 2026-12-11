@@ -2,6 +2,12 @@
  * The Babylon side of the World's cameras (ADR 0075, 0129, 0533): one Babylon `TargetCamera` per engine `Camera`,
  * its pose and projection copied each sync, and the frame plan's cameras and views read from them. The renderer
  * owns the frame; this owns the cameras the frame draws with.
+ *
+ * **View cameras (ADR 0717).** The cameras drawn on the canvas draw through one Babylon camera per canvas view, in
+ * view order, which takes the state of whichever camera is in that view this frame. The frame graph's passes hold
+ * the Babylon camera they draw with, so a camera of their own per engine camera made every switch of the main camera
+ * (a cutscene's cut, a tour's next shot) rebuild the graph and its shadow generators; Unity and Unreal keep their
+ * render setup across a camera change too. A camera drawing into a render texture keeps its own Babylon camera.
  */
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
@@ -87,6 +93,29 @@ function rgbOf(c: Color): Rgb {
   return [q(c.r), q(c.g), q(c.b)];
 }
 
+function newBabylonCamera(name: string, scene: Scene): TargetCamera {
+  const camera = new TargetCamera(name, Vector3.Zero(), scene, false);
+  camera.rotationQuaternion = new Quaternion();
+  camera.viewport = new Viewport(0, 0, 1, 1);
+  return camera;
+}
+
+/** Everything `sync` and `view` set on a camera, from `from` to `to` (ADR 0717). */
+function copyCamera(from: TargetCamera, to: TargetCamera): void {
+  to.mode = from.mode;
+  to.fov = from.fov;
+  to.fovMode = from.fovMode;
+  to.orthoLeft = from.orthoLeft;
+  to.orthoRight = from.orthoRight;
+  to.orthoTop = from.orthoTop;
+  to.orthoBottom = from.orthoBottom;
+  to.minZ = from.minZ;
+  to.maxZ = from.maxZ;
+  to.layerMask = from.layerMask;
+  to.position.copyFrom(from.position);
+  to.rotationQuaternion!.copyFrom(from.rotationQuaternion!);
+}
+
 /** What the cameras read from the renderer. */
 export interface CameraRigDeps {
   readonly scene: Scene;
@@ -100,6 +129,10 @@ export interface CameraRigDeps {
 /** @internal The World's cameras as Babylon cameras (ADR 0533). */
 export class BabylonCameras {
   private readonly cameras = new Map<Camera, CameraEntry>();
+  /** The Babylon camera each canvas view draws through, by view order (ADR 0717), made on first use. */
+  private readonly viewSlots: TargetCamera[] = [];
+  /** The camera each view slot draws this frame. */
+  private readonly slotOf = new Map<Camera, TargetCamera>();
 
   constructor(private readonly deps: CameraRigDeps) {}
 
@@ -108,20 +141,29 @@ export class BabylonCameras {
     return this.cameras.has(c);
   }
 
-  /** `c`'s Babylon camera, or null before its first sync. */
+  /** The Babylon camera `c` draws with: its canvas view's (ADR 0717), else its own; null before its first sync. */
   babylon(c: Camera): TargetCamera | null {
-    return this.cameras.get(c)?.camera ?? null;
+    return this.slotOf.get(c) ?? this.cameras.get(c)?.camera ?? null;
   }
 
-  /** Copy every camera of `world` to its Babylon camera (made on first sight). */
+  /** Copy every camera of `world` to its Babylon camera (made on first sight), then the canvas cameras to their views'. */
   syncAll(world: World): void {
     for (const c of world._componentsOfType(Camera)) this.sync(world, c);
+    this.slotOf.clear();
+    const canvas = this.viewCameras(world);
+    for (let i = 0; i < canvas.length; i++) {
+      const own = this.cameras.get(canvas[i])!.camera;
+      const slot = (this.viewSlots[i] ??= newBabylonCamera(`camera:view${i}`, this.deps.scene));
+      copyCamera(own, slot);
+      this.slotOf.set(canvas[i], slot);
+    }
   }
 
   /** A destroyed camera's Babylon camera goes. */
   release(c: Camera): void {
     this.cameras.get(c)?.camera.dispose();
     this.cameras.delete(c);
+    this.slotOf.delete(c);
   }
 
   /**
@@ -155,9 +197,8 @@ export class BabylonCameras {
 
   /** A planned view as a frame-graph camera view (ADR 0129), or null when its camera isn't synced or its render texture isn't ready. */
   view(v: PlannedView): CameraView | null {
-    const entry = this.cameras.get(v.camera);
-    if (!entry) return null;
-    const camera = entry.camera;
+    const camera = this.babylon(v.camera);
+    if (!camera) return null;
     // ADR 0696: the camera's culling mask; the scene view adds the editor-only meshes' bit (the grid) and hides the
     // layers its Layers menu hides.
     camera.layerMask = cameraLayerMask(v.camera.cullingMask, v.editorContent, this.deps.sceneLayers());
@@ -196,8 +237,7 @@ export class BabylonCameras {
   private sync(world: World, c: Camera): void {
     let entry = this.cameras.get(c);
     if (!entry) {
-      const camera = new TargetCamera(`camera:${c.node.name}`, Vector3.Zero(), this.deps.scene, false);
-      camera.rotationQuaternion = new Quaternion();
+      const camera = newBabylonCamera(`camera:${c.node.name}`, this.deps.scene);
       entry = { camera, rect: { x: 0, y: 0, width: 1, height: 1 } };
       this.cameras.set(c, entry);
     }
