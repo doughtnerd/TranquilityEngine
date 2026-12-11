@@ -5,7 +5,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import "@babylonjs/core/Materials/standardMaterial.js"; // the default material a capture draws a box with
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../core/World";
 import { Assets, Engine, GameObject, Graphics, ReflectionProbe, SceneManager, Vector3 } from "../../index";
 import { PROBE_RESOLUTION } from "../probeBoxes";
@@ -68,6 +68,23 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
     probes.sync(World.require(), sceneWide, true);
     probes.capture(null, () => null);
     expect(drawn()).toEqual(["everything"]);
+  });
+  it("captures nothing on a tier with probes off, a baked probe whose map is missing included", () => {
+    Graphics.quality = "Low";
+    expect(Graphics.tier.reflectionProbes).toBe("off");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const refresh of ["onLoad", "baked"] as const) {
+        const n = GameObject.create(`probe-${refresh}`);
+        n.addBehavior(ReflectionProbe, { size: new Vector3(4, 4, 4), refresh, bakedMap: refresh === "baked" ? "probes/missing.env" : "" });
+      }
+      engine.step(1 / 60);
+      probes.sync(World.require(), [box("everything")], true);
+      expect(probes.captures()).toEqual([]);
+      expect(probes.textures()).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
   it("captures again where an onLoad probe is now when it was moved while disabled", () => {
     const n = GameObject.create("probe");

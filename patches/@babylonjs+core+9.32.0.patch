@@ -140,6 +140,54 @@ index 6a04f91..ee79df6 100644
      }
      else {
          callback(returnValue);
+diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
+index 14056db..4bf7165 100644
+--- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
++++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
+@@ -26,6 +26,35 @@ const gpuTextureViewDimensionByWebGPUTextureFunction = {
+     texture_storage_3d: "3d" /* WebGPUConstants.TextureViewDimension.E3d */,
+     texture_external: null,
+ };
++/**
++ * Myco patch (ADR 0713): every shadowed light declared its own shadow sampler (and a PCSS light a depth sampler too), so
++ * a material lit by eight shadowed lights declared up to sixteen samplers for its shadows alone, and with its own maps
++ * went past the 16 a WebGPU stage may have: its pipeline failed and the mesh didn't draw. Every shadow generator's map
++ * is sampled the same way (one comparison function, clamped, filtered as its type says), so the lights' samplers of one
++ * family and type are one: the first declared stays, bound from its own texture; the others are dropped and their uses
++ * read it. Unreal and Unity sample every shadow through one sampler too (their shadow atlases).
++ */
++function MycoShareShadowSamplers(code) {
++    const declaration = /var\s+((shadowTexture|depthTexture)\d+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/g;
++    const first = {};
++    const renamed = {};
++    let match;
++    while ((match = declaration.exec(code)) !== null) {
++        const family = match[2] + ":" + match[3];
++        if (first[family] === undefined) {
++            first[family] = match[1];
++        }
++        else {
++            renamed[match[1]] = first[family];
++        }
++    }
++    const names = Object.keys(renamed);
++    if (names.length === 0) {
++        return code;
++    }
++    code = code.replace(declaration, (all, name) => (renamed[name] ? "" : all));
++    return code.replace(new RegExp("\\b(" + names.join("|") + ")\\b", "g"), (name) => renamed[name]);
++}
+ /** @internal */
+ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+     constructor() {
+@@ -507,6 +536,7 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         return ubo;
+     }
+     _processSamplers(code, isVertex) {
++        code = MycoShareShadowSamplers(code);
+         const samplerRegexp = /var\s+(\w+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/gm;
+         // eslint-disable-next-line no-constant-condition
+         while (true) {
 diff --git a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js b/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
 index 4e54dfc..54c66d4 100644
 --- a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
@@ -377,6 +425,48 @@ index 81218c3..6150006 100644
      }
      if (defines.INSTANCESCOLOR) {
          attribs.push(`instanceColor`);
+diff --git a/node_modules/@babylonjs/core/Meshes/geometry.js b/node_modules/@babylonjs/core/Meshes/geometry.js
+index 89ded61..4c803fe 100644
+--- a/node_modules/@babylonjs/core/Meshes/geometry.js
++++ b/node_modules/@babylonjs/core/Meshes/geometry.js
+@@ -256,7 +256,7 @@ export class Geometry {
+             return;
+         }
+         vertexBuffer.updateDirectly(data, offset, useBytes);
+-        this._notifyUpdate(kind);
++        this._notifyDataUpdate(kind);
+     }
+     /**
+      * Update a specific vertex buffer
+@@ -274,7 +274,7 @@ export class Geometry {
+         if (kind === VertexBuffer.PositionKind) {
+             this._updateBoundingInfo(updateExtends, data);
+         }
+-        this._notifyUpdate(kind);
++        this._notifyDataUpdate(kind);
+     }
+     _updateBoundingInfo(updateExtends, data) {
+         if (updateExtends) {
+@@ -649,6 +649,19 @@ export class Geometry {
+         // instances
+         mesh.synchronizeInstances();
+     }
++    /**
++     * Myco patch (ADR 0713): new values in a vertex buffer that is already there. The buffer's kind and layout are
++     * unchanged, so the meshes' attribute defines are too: `_notifyUpdate` marked every submesh's defines dirty, and a
++     * line, trail or ribbon rewritten each frame had its shader defines prepared again in every pass, every frame.
++     */
++    _notifyDataUpdate(kind) {
++        if (this.onGeometryUpdated) {
++            this.onGeometryUpdated(this, kind);
++        }
++        if (this._vertexArrayObjects) {
++            this._disposeVertexArrayObjects();
++        }
++    }
+     _notifyUpdate(kind) {
+         if (this.onGeometryUpdated) {
+             this.onGeometryUpdated(this, kind);
 diff --git a/node_modules/@babylonjs/core/Misc/observable.pure.js b/node_modules/@babylonjs/core/Misc/observable.pure.js
 index f0566a2..188b6b5 100644
 --- a/node_modules/@babylonjs/core/Misc/observable.pure.js

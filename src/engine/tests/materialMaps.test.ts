@@ -156,3 +156,30 @@ describe("physical shader graph layer inputs (ADR 0118)", () => {
     expect(compileShaderGraph(graph({ clearcoat: 1 })).fragment.physical).not.toHaveProperty("clearcoatNormal");
   });
 });
+
+describe("a built-in material's alpha from its texture", () => {
+  it("tells Babylon the base texture has alpha when the material is masked or hair, so the alpha test cuts", () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    try {
+      const cases: [Partial<MaterialSettings> & { shader?: string }, boolean][] = [
+        [{ alphaMode: "mask" }, true],
+        [{ shader: "hair" }, true],
+        [{ alphaMode: "opaque" }, false],
+        [{}, false],
+      ];
+      for (const [patch, alpha] of cases) {
+        const m = new PBRMaterial("m", scene);
+        const s = { ...defaultMaterialSettings(patch.shader ?? "lit"), ...patch, texture: "textures/cards.webp" } as MaterialSettings;
+        applyBuiltinSettings(m, s);
+        const tex = new Texture(null, scene);
+        builtinTextureSlots(m, s).find((slot) => slot.image === "textures/cards.webp")!.apply(tex);
+        expect(m.albedoTexture).toBe(tex);
+        expect(tex.hasAlpha).toBe(alpha);
+      }
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});

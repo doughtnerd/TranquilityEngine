@@ -149,7 +149,12 @@ export function builtinTextureSlots(m: PBRMaterial, settings: MaterialSettings):
     const image = normalizeAssetPath(ref);
     if (image) out.push({ image, srgb, apply });
   };
-  add(settings.texture, true, (tex) => (m.albedoTexture = tex));
+  add(settings.texture, true, (tex) => {
+    // Babylon reads a texture's alpha only when told it has one (`hasAlpha`; it can't tell from a WebP or a JPEG):
+    // without it a masked or hair material's alpha test never cut anything and its cards drew whole.
+    if (m.useAlphaFromAlbedoTexture) tex.hasAlpha = true;
+    m.albedoTexture = tex;
+  });
   if (isUnlitShader(settings.shader)) return out;
   // With parallax, the normal map arrives composed with the height map instead (`builtinParallaxMap`).
   if (parallaxMode(settings) === "off") {

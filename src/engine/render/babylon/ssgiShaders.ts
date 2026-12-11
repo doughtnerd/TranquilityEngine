@@ -13,6 +13,8 @@
  * 3. **Blur** (`mycoSsgiBlur`, run twice: across, then down): seven taps weighted by distance, depth and normal.
  * 4. **Composite** (`mycoSsgiComposite`, full resolution): `colour + gi × albedo × intensity`.
  *
+ * Every colour a pass reads or writes is held finite, in half-float range (`mycoSsgiFinite`).
+ *
  * The functions are plain KSL, so tests run them as JavaScript (`shaderSource(...).js`).
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
@@ -71,6 +73,12 @@ FN(KF, mycoSsgiEdgeFade, KV2 uv) {
   return clamp(e / SSGI_EDGE, 0.0, 1.0);
 }
 
+// Into [0, 65000]: NaN to 0, +Inf and anything past half-float range to its edge (as TAA holds its reads,
+// \`taaShaders.ts\`). The trace gathers last frame's colour, so one non-finite texel there (a half-float target
+// stores a sun glint past its range as +Inf) would, unheld, spread through the blur and the history and come back
+// each frame through the composite: the tech demo's sea and the sky over it turned red, one tile at a time.
+FN(KV3, mycoSsgiFinite, KV3 c) { return min(max(c, KV3(0.0)), KV3(65000.0)); }
+
 // How much a neighbour at view depth \`b\` belongs with a pixel at depth \`a\`: 1 when equal, 0 beyond a tenth of \`a\`.
 FN(KF, mycoSsgiDepthWeight, KF a, KF b) {
   return clamp(1.0 - abs(a - b) / (0.1 * max(a, 0.0001)), 0.0, 1.0);
@@ -115,7 +123,7 @@ FN(KV3, mycoSsgiMarch, KV3 origin, KV3 dir, KF jitter) {
     VAR(KF, behind) = q.z - abs(KTEX(ssgiDepth, uv).x);
     if (behind > 0.0 && behind < UNI(ssgiInfo).w) {
       VAR(KV2, prev) = uv + KTEX(ssgiVelocity, uv).xy;
-      return KTEX(ssgiLit, prev).xyz * (mycoSsgiEdgeFade(uv) * mycoSsgiEdgeFade(prev));
+      return mycoSsgiFinite(KTEX(ssgiLit, prev).xyz) * (mycoSsgiEdgeFade(uv) * mycoSsgiEdgeFade(prev));
     }
   }
   return KV3(0.0);
@@ -152,7 +160,7 @@ FN(KV4, mycoSsgiAccumulate, KV2 uv) {
   VAR(KF, w) = UNI(ssgiTemporal).x;
   if (prev.x < 0.0 || prev.x > 1.0 || prev.y < 0.0 || prev.y > 1.0) { w = 0.0; }
   if (abs(hist.w - cur.w) > UNI(ssgiTemporal).y * max(cur.w, 0.0001)) { w = 0.0; }
-  return KV4(mix(cur.xyz, hist.xyz, w), cur.w);
+  return KV4(mycoSsgiFinite(mix(mycoSsgiFinite(cur.xyz), mycoSsgiFinite(hist.xyz), w)), cur.w);
 }
 `,
 );
@@ -184,7 +192,9 @@ FN(KV4, mycoSsgiBlur, KV2 uv) {
 `,
 );
 
-const COMPOSITE = shaderSource(/* KSL */ `
+const COMPOSITE = shaderSource(
+  SSGI_COMMON,
+  /* KSL */ `
 // ssgiComposite: intensity, -, -, -
 UNIFORM(KV4, ssgiComposite);
 TEXTURE2D(ssgiColor);
@@ -193,9 +203,10 @@ TEXTURE2D(ssgiAlbedo);
 
 FN(KV4, mycoSsgiComposite, KV2 uv) {
   VAR(KV4, c) = KTEX(ssgiColor, uv);
-  return KV4(c.xyz + KTEX(ssgiResult, uv).xyz * KTEX(ssgiAlbedo, uv).xyz * UNI(ssgiComposite).x, c.w);
+  return KV4(mycoSsgiFinite(c.xyz + mycoSsgiFinite(KTEX(ssgiResult, uv).xyz) * KTEX(ssgiAlbedo, uv).xyz * UNI(ssgiComposite).x), c.w);
 }
-`);
+`,
+);
 
 /** The SSGI passes' shaders, registered in both languages when this module loads. */
 export const SSGI_PASSES = {

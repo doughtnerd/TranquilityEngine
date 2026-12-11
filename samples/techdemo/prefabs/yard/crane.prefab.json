@@ -307,6 +307,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.05,
+            "material": "asset:materials/rope_line.material.json",
             "texture": "asset:textures/generated/rope.png",
             "textureMode": "tile",
             "textureScale": [
@@ -441,6 +442,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.04,
+            "material": "asset:materials/rope_line.material.json",
             "texture": "asset:textures/generated/rope.png",
             "textureMode": "tile",
             "textureScale": [

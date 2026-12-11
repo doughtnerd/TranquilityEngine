@@ -2,6 +2,62 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Red artifacts, foggy tavern, black lamps and ropes, head at Low, frame cost (ADR 0712, 0713) (2026-12-10)
+
+The user reported, after 0710 and 0711: red and yellow artifacts in the ship and head shots above Low, the tavern far too
+bright at Low, no fog, a distorted head at Low, black boxes on the street lamps, odd lines with shadows between them,
+and 25–50 fps at Low, about 20 elsewhere. Checked in headless Edge (WebGPU) on the dev server.
+
+- **Red tiles over the sea and sky (High, Ultra):** screen-space GI. Read back, its trace and history held NaN in green
+  and blue with red finite; TAA's sanitising turned the NaN to 0, so whole quarter-resolution tiles drew red (yellow
+  where only blue was lost). The trace gathers last frame's colour and the composite adds to colour already near
+  half-float's top, so a non-finite value fed itself back each frame. Every colour SSGI reads, keeps and writes is now
+  held in [0, 65000] (`mycoSsgiFinite`, as TAA holds its reads). Read back after the fix: no NaN in any SSGI texture.
+- **The yellow lines on the water in the head shot** were the pier's rope rails, now lit (below): the shot stands on the
+  pier between them. Their tint is neutral now (the texture is already tan; tinted again they read as yellow).
+- **Tavern at Low:** the room haze and window-shaft fog volumes, made for volumetric fog, were drawn analytically with
+  the outdoor light (analytic fog isn't shadowed), a bright murk. They are volumetric-only now (ADR 0712). The
+  scene's own distance and height fog filled the room the same way; a new `techdemo.IndoorFog` behaviour on the room
+  haze node thins every Fog to 5 % while the main camera is inside the room's box, as an HDRP local volume overrides
+  fog indoors (checked: the tavern at Low draws clear, the walls and tables in their own light). The baked
+  reflection probes were also off at Low (the tier's `reflectionProbes: off` turned off baked ones too); a baked probe
+  costs no capture, so it now lights on every tier, as Unity keeps baked probes.
+- **The lightmap bake went stale** (the emission and material edits are bake inputs): re-baked with
+  `node tools/bake-lightmaps.mjs samples/techdemo`.
+- **Untextured ropes:** a line renderer's material asset was copied before its textures loaded, and the copy never got
+  them (`SharedLooks` marked an asset copy ready at once). It is now copied again once loading is done (ADR 0713).
+- **No fog:** ADR 0708 took away Babylon's 2.2 power on the fog factor, which the demo's densities were tuned under, and
+  0701 had cut the height fog to 0.0025. Distance fog 0.0006 → 0.0009 (× √2.2), height fog 0.0025 → 0.005 (a 200 m
+  mean free path at sea level): a visible warm haze on the far water and the stacks.
+- **Street lamps:** `street_lamp_01` has no emission, so its glass box and bulb drew black against the golden-hour
+  exposure. The prefab overrides its glass and bulb slots with emissive materials (3,000 and 40,000 nits).
+- **The "wires":** the pier's rope rails, the mooring lines and the market's bunting are line renderers with the
+  built-in line material, which is unlit at about 1 nit: black lines. They have lit materials now (`rope_line`,
+  `bunting_line`). Several emissive materials (windows, lanterns, candles, the lighthouse lamp, arcade lights) were a
+  few nits, black at this exposure; their emission is now in nits (2,500 for a lit window, 20,000 for a lantern).
+- **White flash at camera cuts:** automatic exposure jumped to the metered value only on the first frame after a graph
+  build, so a cut from the quay into the tavern stayed white for seconds. It now jumps on a camera cut too (a move
+  further than TAA's reset distance), as HDRP and Unreal reset exposure on a cut.
+- **Failed pipelines retried every frame:** an async pipeline compile the device rejects was started again on every
+  draw (`asyncPipelines.ts`); it now stays skipped and is warned about once per message. (In this worktree that showed as
+  about 120 failing compiles a second, but those came from a half-applied Babylon patch in its own `node_modules`; with
+  the patch applied there were none.)
+- **Head at Low ("eyeballs outside the model"):** the skin wasn't drawn. Lit by several shadowed lights, its PBR shader
+  needed 17–21 samplers, over WebGPU's 16, and the pipeline was rejected; the pier, ship, crates, cliffs, water and buoys
+  failed the same way. Shadow-map samplers are now shared in the Babylon patch (ADR 0713): no sampler warnings left,
+  and everything draws at Low.
+- **Low too bright, orange hair:** the sun is dimmed by the clouds' shadow, computed by the volumetric clouds, which Low
+  doesn't draw: the sun was 30,067 at Low against 8,421 at High. The clouds' shadow kernels now run on tiers without
+  volumetric clouds (every few frames); the sun is 8,421 on both. The hair's transmission lobe now fades where the hair
+  faces the light (Unreal's Backlit), and masked and hair textures say they have alpha, so they cut out (they never
+  did). Left: on Medium and High a pale fringe of sparse strands shows against the sky.
+- **Frame rate (built editor, headless Edge, tour at Low):** the tavern 12–15 → 17–22 fps, the quay 25–33 → 28–36.
+  Fixed: lines and ribbons rewritten each frame re-prepared every submesh's defines in every pass (~235 a frame;
+  Babylon patch); sprite batches were never culled, so the arcade's sprites were drawn by every camera; the arcade woke
+  by the free-roam camera's distance, which can sit next to it all tour (now `Camera.main`). High is 8–18 fps headless.
+  What's left is CPU spread across draws, sync, scripts, particles and physics, with no single cause; more needs
+  render bundles or fewer draws.
+
 ## Point-light cube faces (ADR 0711) (2026-12-10)
 
 - **The brazier's cube map, the real cause:** not the flicker (0702's key has no intensity) but the townsfolk walking within

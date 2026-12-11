@@ -6,6 +6,7 @@ import { HAIR_F0, HAIR_SHADING, HAIR_TRT_AZIMUTHAL } from "../render/hairShading
 const program = HAIR_SHADING.js();
 type V3 = [number, number, number];
 const specular = program.fn("mycoHairSpecular") as unknown as (T: V3, V: V3, L: V3, albedo: V3, shifts: number[], roughness: number[], transmission: number, rim: V3) => V3;
+const backlit = program.fn("mycoHairBacklit") as unknown as (N: V3, L: V3) => number;
 const diffuse = program.fn("mycoHairDiffuse") as (T: V3, V: V3, L: V3) => number;
 const lobeNormal = program.fn("mycoHairLobeNormal") as unknown as (T: V3, V: V3, shift: number) => V3;
 const iblR = program.fn("mycoHairIblR") as (T: V3, V: V3) => number;
@@ -120,6 +121,16 @@ describe("hair lobes (ADR 0691 §3)", () => {
     expect(full[0] - none[0]).toBeCloseTo(2 * (half[0] - none[0]), 6);
     const tinted = specular(T, Vb, Lb, BROWN, [-0.1, 0.1], [0.3, 0.5], 1, [1, 0, 0]);
     expect(tinted[1] - none[1]).toBeCloseTo(0, 8);
+  });
+
+  it("keeps TT for a light grazing or facing the hair surface and drops it for one well behind it (ADR 0713)", () => {
+    const N: V3 = [0, 0, 1];
+    expect(backlit(N, [0, 0, 1])).toBe(1);
+    expect(backlit(N, [1, 0, 0])).toBe(1); // grazing: the rim glow stays
+    expect(backlit(N, norm([1, 0, -0.3]))).toBeGreaterThan(0.2);
+    expect(backlit(N, norm([1, 0, -0.3]))).toBeLessThan(1);
+    expect(backlit(N, norm([1, 0, -1]))).toBe(0); // through the head
+    expect(backlit(N, [0, 0, -1])).toBe(0);
   });
 
   it("has a soft wrap diffuse: brightest facing the light, never negative, Kajiya's 1 − |T·L| a third of it", () => {

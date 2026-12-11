@@ -155,7 +155,7 @@ for (const [file, note] of writeCredits()) tool.list(file, note);
 const M = {
   brass: tool.material("plaque_brass", { pbr: "Metal049A", color: "#c9973f" }),
   post: tool.material("plaque_post", { pbr: "Wood098", color: "#4a3324", tiling: [1, 3] }),
-  glow: tool.material("dusk_lantern_glow", { color: "#ffe2b0", roughness: 1, emission: "#ffb060", emissionIntensity: 10 }),
+  glow: tool.material("dusk_lantern_glow", { color: "#ffe2b0", roughness: 1, emission: "#ffb060", emissionIntensity: 20000 }),
   iron: tool.material("dusk_lantern_iron", { color: "#2c2622", roughness: 0.6, metalness: 0.8 }),
 };
 

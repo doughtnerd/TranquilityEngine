@@ -135,8 +135,12 @@ export class BabylonClouds {
     f.quality = input.quality;
   }
 
-  private ready(): boolean {
-    for (const w of this.wrappers.values()) if (!w.effect.isReady()) return false;
+  /** Whether the kernels are compiled: every one, or (`"shadow"`) the noise and shadow kernels alone. */
+  private ready(only?: "shadow"): boolean {
+    for (const [kernel, w] of this.wrappers) {
+      if (only && kernel !== "shadow" && kernel !== "noiseBase" && kernel !== "noiseDetail") continue;
+      if (!w.effect.isReady()) return false;
+    }
     return true;
   }
 
@@ -186,6 +190,44 @@ export class BabylonClouds {
       this.renderer.restoreStates();
       engine.restoreDefaultFramebuffer(true);
     }
+    if (this.sampled) this.shadowFilter.step(dt);
+    return true;
+  }
+
+  /**
+   * Only the cloud shadow at the camera (the tier's `volumetricClouds: "off"`, where the sky draws the layers flat): the
+   * shadow map every few frames and its read-back into `sunShadow`, so the sun the lighting gets is the one the marched
+   * clouds would let through, and a tier without the march isn't lit by a sun several times brighter. `input.quality`
+   * names the layers' quality to pack (any but `off`); nothing is marched, and the march's history is dropped. As Unreal
+   * keeps a sky's cloud shadow on its sun at every scalability level. False while the kernels compile.
+   */
+  renderShadow(camera: TargetCamera, input: CloudInput): boolean {
+    if (this.disposed || !this.ready("shadow")) return false;
+    const now = performance.now() / 1000;
+    const dt = this.lastTime ? Math.min(1, now - this.lastTime) : 0;
+    this.lastTime = now;
+    if (this.marched) {
+      this.marched = false;
+      this.view.reset();
+    }
+    if (this.frame % CLOUD_SHADOW_INTERVAL === 0 || !this.noiseTextures) {
+      this.renderer.saveStates();
+      try {
+        if (!this.noiseTextures) this.makeNoise();
+        const p = camera.globalPosition;
+        this.cameraPosition[0] = p.x;
+        this.cameraPosition[1] = p.y;
+        this.cameraPosition[2] = p.z;
+        this.take(input);
+        packCloudUniforms(this.input, this.packed);
+        this.draw("shadow", this.shadow!, this.noiseBinding);
+        this.readShadow();
+      } finally {
+        this.renderer.restoreStates();
+        this.engine.restoreDefaultFramebuffer(true);
+      }
+    }
+    this.frame++;
     if (this.sampled) this.shadowFilter.step(dt);
     return true;
   }

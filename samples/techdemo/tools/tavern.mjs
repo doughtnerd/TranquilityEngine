@@ -56,9 +56,9 @@ const M = {
   bottle: tool.material("tavern_bottle", { shader: "physical", color: "#3f6b45", roughness: 0.08, metalness: 0, transmission: 0.6, ior: 1.5, thickness: 0.05 }),
   bottleAmber: tool.material("tavern_bottle_amber", { shader: "physical", color: "#9a5a1c", roughness: 0.08, metalness: 0, transmission: 0.6, ior: 1.5, thickness: 0.05 }),
   wax: tool.material("candle_wax", { color: "#efe6d0", roughness: 0.6 }),
-  flame: tool.material("candle_flame", { color: "#ffe2b0", roughness: 1, emission: "#ffb060", emissionIntensity: 14 }),
+  flame: tool.material("candle_flame", { color: "#ffe2b0", roughness: 1, emission: "#ffb060", emissionIntensity: 12000 }),
   iron: tool.material("lantern_iron", { pbr: "Metal049A", color: "#3a332d", tiling: [1, 1] }),
-  glow: tool.material("lantern_glow", { color: "#ffe2b0", roughness: 0.4, emission: "#ffc070", emissionIntensity: 8 }),
+  glow: tool.material("lantern_glow", { color: "#ffe2b0", roughness: 0.4, emission: "#ffc070", emissionIntensity: 20000 }),
   barrel: tool.material("tavern_barrel", { pbr: "Wood098", color: "#7a5234", tiling: [2, 1] }),
   coals: "coals", // life.mjs's
 };
@@ -119,6 +119,8 @@ for (let i = 0; i < edges.length; i += 2) {
   const z0 = edges[i], z1 = edges[i + 1];
   part(`wall-west-pier-${i / 2}`, `West Wall Pier ${i / 2 + 1}`, "shell", [WX, (SILL + LINTEL) / 2, (z0 + z1) / 2], [WT, LINTEL - SILL, z1 - z0], [box(M.plaster), ...wall("concrete")]);
 }
+// The shafts and the room's haze only read right lit and shadowed: volumetric-only (ADR 0712), or on tiers without
+// volumetric fog the analytic copies filled the room with the sky's light.
 WINDOWS.forEach((z, i) => {
   const id = `window-${i}`;
   add(id, `Window ${i + 1}`, "shell", [T([WX, (SILL + LINTEL) / 2, z])]);
@@ -205,10 +207,10 @@ WINDOWS.forEach((z, i) => {
   ]);
   add(`shaft-${i}`, `Light Shaft ${i + 1}`, "tavern", [
     T([-IN_X + 2.6, (SILL + LINTEL) / 2 - 0.25, z], qAxis([0, 0, 1], -SUN_DIP), [2.6, 0.75, 0.6]),
-    C("engine.FogVolume", { density: 0.35, color: [1, 0.86, 0.68, 1], falloff: 1.5, radius: 1, noise: 0.6, noiseScale: 0.8, wind: [0.05, 0.02, 0] }),
+    C("engine.FogVolume", { density: 0.35, color: [1, 0.86, 0.68, 1], falloff: 1.5, radius: 1, noise: 0.6, noiseScale: 0.8, wind: [0.05, 0.02, 0], volumetricOnly: true }),
   ]);
 });
-add("haze", "Room Haze", "tavern", [T([0, H / 2, 0], ID, [IN_X, H / 2, IN_Z]), C("engine.FogVolume", { density: 0.05, color: [1, 0.9, 0.78, 1], falloff: 0.5, radius: 1, noise: 0.4, noiseScale: 2, wind: [0.02, 0.01, 0.01] })]);
+add("haze", "Room Haze", "tavern", [T([0, H / 2, 0], ID, [IN_X, H / 2, IN_Z]), C("engine.FogVolume", { density: 0.05, color: [1, 0.9, 0.78, 1], falloff: 0.5, radius: 1, noise: 0.4, noiseScale: 2, wind: [0.02, 0.01, 0.01], volumetricOnly: true }), C("techdemo.IndoorFog", { size: [2 * IN_X, H, 2 * IN_Z], factor: 0.05, fadeSeconds: 0 })]);
 
 // The IES-profiled spot over the bar, pointing down (the node's +Z turned to -Y).
 add("bar-spot", "Bar Spot (IES)", "tavern", [

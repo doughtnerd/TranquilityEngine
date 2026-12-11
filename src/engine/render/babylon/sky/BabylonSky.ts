@@ -15,7 +15,7 @@
  * - Volumetric clouds (ADR 0689): `BabylonClouds` marches them for the main view's camera before the frame graph; the
  *   sky composites the result by direction, and the bake marches them inline at reduced steps. The read-back cloud
  *   shadow at the camera dims the sun the sky contributes. Off on the tier's `volumetricClouds: "off"`: volumetric
- *   layers draw flat.
+ *   layers draw flat, and only their shadow map is drawn, so their shadow still dims the sun (ADR 0713).
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -345,6 +345,8 @@ export class BabylonSky implements BabylonFeature {
   private clouds: BabylonClouds | null = null;
   /** This frame's cloud input when volumetric clouds march, else null. */
   private cloudInput: CloudInput | null = null;
+  /** This frame's cloud input when the tier doesn't march the volumetric layers: only their shadow on the sun is drawn. */
+  private cloudShadowInput: CloudInput | null = null;
   private cloudsMarched = false;
   /** The main view's camera (the clouds march for it), else the last camera the box was fitted to. */
   private viewCamera: TargetCamera | null = null;
@@ -378,6 +380,7 @@ export class BabylonSky implements BabylonFeature {
     this.ageTextures();
     if (!this.path) {
       this.cloudInput = null;
+      this.cloudShadowInput = null;
       this.drawable?.mesh.setEnabled(false);
       if (this.current || this.pending) this.dropBakes();
       return;
@@ -406,7 +409,9 @@ export class BabylonSky implements BabylonFeature {
     const cloudQuality = Graphics.tier.volumetricClouds;
     const seconds = world.time.realtimeSinceStartup;
     this.cloudInput = env.skybox && volumetricLayers(settings, cloudQuality).length ? { settings, time, seconds, rotation: env.rotation, quality: cloudQuality } : null;
-    if (!this.cloudInput && this.cloudsMarched) {
+    // The tier draws the volumetric layers flat: their shadow at the camera still dims the sun, as marched.
+    this.cloudShadowInput = !this.cloudInput && env.skybox && cloudQuality === "off" && volumetricLayers(settings, "low").length ? { settings, time, seconds, rotation: env.rotation, quality: "low" } : null;
+    if (!this.cloudInput && !this.cloudShadowInput && this.cloudsMarched) {
       this.clouds?.reset();
       this.cloudsMarched = false;
     }
@@ -416,7 +421,7 @@ export class BabylonSky implements BabylonFeature {
 
     if (settings.lighting.driveSunLight) {
       // ADR 0689: marched clouds dim the sun by their shadow at the camera, read back from their shadow map.
-      const shadow = this.cloudInput ? this.clouds?.sunShadow : undefined;
+      const shadow = this.cloudInput || this.cloudShadowInput ? this.clouds?.sunShadow : undefined;
       this.lighting.contribute({ sun: skyLight(skyInWorld(world, settings), time, shadow) });
     }
 
@@ -456,6 +461,11 @@ export class BabylonSky implements BabylonFeature {
   private marchClouds(): void {
     const input = this.cloudInput;
     const camera = this.viewCamera ?? this.fitted;
+    if (!input && this.cloudShadowInput && camera) {
+      this.clouds ??= new BabylonClouds(this.scene);
+      if (this.clouds.renderShadow(camera, this.cloudShadowInput)) this.cloudsMarched = true;
+      return;
+    }
     if (!input || !camera || !this.drawable) return;
     this.clouds ??= new BabylonClouds(this.scene);
     const was = this.clouds.drawn;
@@ -539,7 +549,7 @@ export class BabylonSky implements BabylonFeature {
   /** `RenderDiagnostics.features.sky` (ADR 0154). */
   diagnostics(): SkyState {
     const clouds = !!this.cloudInput && !!this.clouds?.drawn;
-    return { active: this.active, drawn: !!this.drawable?.mesh.isEnabled(), bakes: this.bakes, baked: !!this.current, time: this.time, lastBakeMs: this.lastBakeMs, volumetricClouds: clouds, cloudShadow: clouds ? (this.clouds!.sunShadow ?? 1) : 1 };
+    return { active: this.active, drawn: !!this.drawable?.mesh.isEnabled(), bakes: this.bakes, baked: !!this.current, time: this.time, lastBakeMs: this.lastBakeMs, volumetricClouds: clouds, cloudShadow: clouds || this.cloudShadowInput ? (this.clouds?.sunShadow ?? 1) : 1 };
   }
 
   dispose(): void {

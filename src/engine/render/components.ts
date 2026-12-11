@@ -546,6 +546,13 @@ export class FogVolume extends Component {
   /** How the noise drifts, in metres per second. */
   @field(Vector3, { description: "How the volume's patches drift in volumetric fog, in metres per second." })
   wind = new Vector3(1, 0, 0.4);
+  /**
+   * Only in volumetric fog (ADR 0712), as HDRP's Local Volumetric Fog: left out where fog is analytic (tiers without
+   * volumetric fog, a Fog without `volumetric`). For fog that only reads right lit and shadowed, such as light shafts
+   * or a room's haze: analytic fog isn't shadowed, so indoors it filled the room with the sky's light.
+   */
+  @field(Boolean, { description: "Only in volumetric fog: left out on tiers without it. For light shafts and indoor haze, which unshadowed analytic fog fills with the sky's light." })
+  volumetricOnly = false;
 }
 
 export type ProbeRefresh = "onLoad" | "everyFrame" | "baked";

@@ -159,6 +159,17 @@ describe("screen-space GI's passes (ADR 0687 §3)", () => {
     close(composite([0.3, 0.3]) as V, [1.1, 0.7, 0.8, 0.5]);
   });
 
+  it("holds what it gathers, keeps and writes in half-float range: a +Inf glint in last frame's colour doesn't spread", () => {
+    const depth = (uv: V) => [Math.abs(uv[0]! - 0.5) < 1e-6 && Math.abs(uv[1]! - 0.5) < 1e-6 ? 10 : 5, 0, 0, 1];
+    const glint = () => [Infinity, 2, 1, 1];
+    const trace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: glint } }).fn("mycoSsgiTrace");
+    close(trace([0.5, 0.5]) as V, [65000, 2, 1, 10], 2);
+    const accumulate = SSGI_PASSES.accumulate.source.js({ uniforms: { ssgiTemporal: [0.9, 0.1, 0, 0] }, textures: { ssgiCurrent: () => [1, 1, 1, 10], ssgiHistory: () => [Infinity, 0, 0, 10], ssgiVelocity: still } }).fn("mycoSsgiAccumulate");
+    close(accumulate([0.5, 0.5]) as V, [58500.1, 0.1, 0.1, 10], 1);
+    const composite = SSGI_PASSES.composite.source.js({ uniforms: { ssgiComposite: [1, 0, 0, 0] }, textures: { ssgiColor: () => [64000, 0.2, 0.3, 1], ssgiResult: () => [Infinity, 0.5, 0.25, 7], ssgiAlbedo: () => [0.5, 0.5, 1, 1] } }).fn("mycoSsgiComposite");
+    close(composite([0.3, 0.3]) as V, [65000, 0.45, 0.55, 1]);
+  });
+
   it("registers every pass in WGSL and GLSL, declaring its uniforms and textures", () => {
     for (const pass of Object.values(SSGI_PASSES)) {
       const wgsl = ShaderStore.ShadersStoreWGSL[`${pass.name}PixelShader`]!;

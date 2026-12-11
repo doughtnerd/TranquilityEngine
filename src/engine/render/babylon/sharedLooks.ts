@@ -4,7 +4,8 @@
  * the material library (ADR 0127), never the asset itself, or a built-in PBR material carrying a colour texture.
  *
  * While the asset is still loading the look has no material and a later `refresh` tries again; once nothing is loading
- * and the asset still isn't there it warns once. The built-in material is ready when it has no texture or once its
+ * and the asset still isn't there it warns once. A copy made while textures were loading is made again once they have
+ * loaded (a clone holds the textures its asset had then). The built-in material is ready when it has no texture or once its
  * texture is on it (the library's callback, or a later `refresh` that finds the texture loaded).
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
@@ -92,12 +93,21 @@ export class SharedLooks<K extends string = string> {
   private build(e: Entry): void {
     const { look, recipe } = e;
     if (look.material) {
-      // The built-in material waiting for its texture: take it if it has loaded since.
-      if (!look.ready) {
+      if (!look.ready && recipe.asset) {
+        // An asset's copy made while textures were loading holds the asset's textures as they were then (a clone takes
+        // them at the time): copied again once loading is done, so it draws them.
+        if (this.deps.materials.loading()) return;
+        e.dispose?.();
+        e.dispose = null;
+        look.material = null;
+      } else {
+        // The built-in material waiting for its texture: take it if it has loaded since.
+        if (!look.ready) {
         const t = this.deps.materials.loadedTexture(recipe.texture);
-        if (t) applyTexture(look, look.material as PBRMaterial, t);
+          if (t) applyTexture(look, look.material as PBRMaterial, t);
+        }
+        return;
       }
-      return;
     }
     if (recipe.asset) {
       const copy = this.deps.materials.copy(recipe.asset, recipe.name);
@@ -107,7 +117,7 @@ export class SharedLooks<K extends string = string> {
       }
       recipe.adapt(copy.material);
       look.material = copy.material;
-      look.ready = true;
+      look.ready = !this.deps.materials.loading();
       e.dispose = () => copy.dispose();
       return;
     }

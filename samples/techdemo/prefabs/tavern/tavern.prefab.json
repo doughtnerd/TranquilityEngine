@@ -5504,7 +5504,8 @@
               0.05,
               0.02,
               0
-            ]
+            ],
+            "volumetricOnly": true
           }
         }
       ]
@@ -5594,7 +5595,8 @@
               0.05,
               0.02,
               0
-            ]
+            ],
+            "volumetricOnly": true
           }
         }
       ]
@@ -5684,7 +5686,8 @@
               0.05,
               0.02,
               0
-            ]
+            ],
+            "volumetricOnly": true
           }
         }
       ]
@@ -5733,7 +5736,20 @@
               0.02,
               0.01,
               0.01
-            ]
+            ],
+            "volumetricOnly": true
+          }
+        },
+        {
+          "type": "techdemo.IndoorFog",
+          "data": {
+            "size": [
+              13.2,
+              3.6,
+              11.2
+            ],
+            "factor": 0.05,
+            "fadeSeconds": 0
           }
         }
       ]

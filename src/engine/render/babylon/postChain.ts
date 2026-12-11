@@ -206,7 +206,10 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
   f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, v.overdraw ? 1 : 0];
   f.vignetteShape = [e?.vignette?.darkness ?? 0, e?.vignette?.offset ?? 0, 0, 0];
   // ADR 0686: with automatic exposure, `tone.x` is its compensation on top of the adapted EV.
-  if (t.exposure && e?.autoExposure) t.exposure.prepare(e.autoExposure, engine.getDeltaTime() / 1000);
+  if (t.exposure && e?.autoExposure) {
+    const pos = v.camera.globalPosition;
+    t.exposure.prepare(e.autoExposure, engine.getDeltaTime() / 1000, pos.x, pos.y, pos.z);
+  }
   f.autoExposure = [t.exposure && e?.autoExposure ? 1 : 0, 0, 0, 0];
   t.lutPath = e?.lut?.path ?? null;
   f.lut = [e?.lut?.intensity ?? 0, 2, 0, 0];

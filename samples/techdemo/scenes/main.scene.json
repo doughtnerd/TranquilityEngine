@@ -195,11 +195,11 @@
               0.52,
               1
             ],
-            "density": 0.0006,
+            "density": 0.0009,
             "affectsSkybox": true,
             "skyboxFog": 0.3,
             "heightFog": true,
-            "heightFogDensity": 0.0025,
+            "heightFogDensity": 0.005,
             "heightFogBase": 0,
             "heightFogFalloff": 0.07,
             "volumetric": true,
@@ -4233,6 +4233,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.045,
+            "material": "asset:materials/rope_line.material.json",
             "texture": "asset:textures/generated/rope.png",
             "textureMode": "tile",
             "textureScale": [
@@ -4477,6 +4478,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.045,
+            "material": "asset:materials/rope_line.material.json",
             "texture": "asset:textures/generated/rope.png",
             "textureMode": "tile",
             "textureScale": [
@@ -9995,6 +9997,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.32,
+            "material": "asset:materials/bunting_line.material.json",
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
@@ -10139,6 +10142,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.32,
+            "material": "asset:materials/bunting_line.material.json",
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
@@ -10283,6 +10287,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.32,
+            "material": "asset:materials/bunting_line.material.json",
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
@@ -10427,6 +10432,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.32,
+            "material": "asset:materials/bunting_line.material.json",
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
@@ -11136,6 +11142,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.06,
+            "material": "asset:materials/rope_line.material.json",
             "texture": "asset:textures/generated/rope.png",
             "textureMode": "tile",
             "textureScale": [
@@ -11239,6 +11246,7 @@
             ],
             "useWorldSpace": true,
             "width": 0.06,
+            "material": "asset:materials/rope_line.material.json",
             "texture": "asset:textures/generated/rope.png",
             "textureMode": "tile",
             "textureScale": [

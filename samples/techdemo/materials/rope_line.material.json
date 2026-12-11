@@ -1,6 +1,8 @@
 {
   "format": "myco.material@1",
   "shader": "lit",
-  "color": "#c2a97c",
-  "roughness": 0.95
+  "color": "#c8c0b4",
+  "roughness": 0.95,
+  "texture": "asset:textures/generated/rope.png",
+  "doubleSided": true
 }

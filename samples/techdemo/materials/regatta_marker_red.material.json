@@ -4,6 +4,6 @@
   "color": "#b0352b",
   "roughness": 1,
   "emission": "#b0352b",
-  "emissionIntensity": 20,
+  "emissionIntensity": 3000,
   "fog": false
 }

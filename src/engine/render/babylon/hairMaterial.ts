@@ -6,7 +6,7 @@
  *
  * Where the code goes (`pbrInjection.ts`, ADR 0222, and Babylon's named points):
  * - `CUSTOM_FRAGMENT_DEFINITIONS`: the KSL lobes in the material's language, the per-pixel globals the lighting reads
- *   (strand tangent, shifts, roughness, transmission, rim tint, alpha cutoff) and the flow map;
+ *   (strand tangent, surface normal, shifts, roughness, transmission, rim tint, alpha cutoff) and the flow map;
  * - `CUSTOM_FRAGMENT_MAIN_BEGIN`: the alpha test's threshold (hashed from the world position and its screen
  *   derivative, salted per frame, or the cutoff), read where Babylon tests alpha (`alphaTestCutoff`);
  * - `CUSTOM_FRAGMENT_BEFORE_LIGHTS`: the strand tangent (the flow map's direction in tangent space, or the mesh
@@ -75,6 +75,7 @@ const hashedAlpha = (): boolean => Graphics.tier.antialias === "taa";
 /** The per-pixel values the lighting code reads: a private global each (the clustered loop has none of `main`'s locals). */
 const GLOBALS = shaderSource(/* KSL */ `
 GLOBAL(KV3, mycoHairT);
+GLOBAL(KV3, mycoHairN);
 GLOBAL(KV2, mycoHairShifts);
 GLOBAL(KV2, mycoHairRough);
 GLOBAL(KF, mycoHairTT);
@@ -150,6 +151,7 @@ const beforeLights = (language: PbrLanguage): string => {
     "#endif",
     "hairT = hairT - normalW * dot(normalW, hairT);",
     `mycoHairT = hairT * ${wgsl ? "inverseSqrt" : "inversesqrt"}(max(dot(hairT, hairT), 0.00000001));`,
+    "mycoHairN = normalW;", // the clustered loop's function has no normalW of its own
     `mycoHairShifts = ${g.uniform("mycoHairLobes")}.xy;`,
     `mycoHairRough = ${g.uniform("mycoHairLobes")}.zw;`,
     `mycoHairTT = ${g.uniform("mycoHairParams")}.x;`,
@@ -161,7 +163,7 @@ const beforeLights = (language: PbrLanguage): string => {
 
 /** Each light's diffuse and specular: the same text in both languages and both loops. */
 const DIRECT_DIFFUSE = "#ifdef MYCO_HAIR\ninfo.diffuse = lightColor * (preInfo.attenuation * mycoHairDiffuse(mycoHairT, V, preInfo.L));\n#endif";
-const DIRECT_SPECULAR = "#ifdef MYCO_HAIR\ninfo.specular = lightColor * preInfo.attenuation * mycoHairSpecular(mycoHairT, V, preInfo.L, surfaceAlbedo, mycoHairShifts, mycoHairRough, mycoHairTT, mycoHairRimTint);\n#endif";
+const DIRECT_SPECULAR = "#ifdef MYCO_HAIR\ninfo.specular = lightColor * preInfo.attenuation * mycoHairSpecular(mycoHairT, V, preInfo.L, surfaceAlbedo, mycoHairShifts, mycoHairRough, mycoHairTT * mycoHairBacklit(mycoHairN, preInfo.L), mycoHairRimTint);\n#endif";
 
 /**
  * The environment's specular for both lobes, through Babylon's own `createReflectionCoords` (the lobe's tilted normal

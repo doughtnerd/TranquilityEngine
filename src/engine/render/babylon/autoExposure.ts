@@ -32,6 +32,7 @@ import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
 import { EXPOSURE_HISTOGRAM_BINS } from "../exposure";
 import { EXPOSURE_ADAPT_WGSL, EXPOSURE_HISTOGRAM_WGSL, EXPOSURE_KERNELS, EXPOSURE_LUMINANCE_SIZE, EXPOSURE_PARAMS, EXPOSURE_UNIFORMS } from "../exposureShaders";
 import type { AutoExposure } from "../postEffects";
+import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 
 /** Where a pass reads the adapted EV100 (x): a plain texture (WebGPU) or the graph's history texture (WebGL2). */
 export interface AdaptedEv {
@@ -78,6 +79,9 @@ export class FrameGraphExposedPostProcessTask extends FrameGraphCustomPostProces
   }
 }
 
+/** The cut detector's view and projection: unchanging, so only the camera's position decides a cut. */
+const NO_MATRIX: readonly number[] = new Array<number>(16).fill(0);
+
 /** One camera's automatic exposure passes. */
 export class BabylonAutoExposure {
   /** The fragment kernels' uniform values (`EXPOSURE_UNIFORMS`), refreshed by `prepare`. */
@@ -86,6 +90,12 @@ export class BabylonAutoExposure {
   private readonly percent: [number, number, number, number] = [50, 95, 0, 0];
   /** The next frame jumps straight to the metered EV (the first after a build). */
   private fresh = true;
+  /**
+   * Camera cuts, which jump to the metered EV as the first frame does, as HDRP resets its exposure history and Unreal
+   * its eye adaptation on a cut: a tour that cut from the sunlit quay into a dim room showed it white for seconds
+   * while the exposure caught up. Only a jump counts (further than TAA's reset distance), not a zoom or a turn.
+   */
+  private readonly cuts = new CameraCutDetector();
   /** WebGL2: the adapted EV's history texture. */
   private history: FrameGraphTextureHandle | null = null;
   /** WebGPU: the histogram and state buffers, the parameters and the 1×1 result. */
@@ -173,8 +183,9 @@ export class BabylonAutoExposure {
     adapt.handles.push({ name: EXPOSURE_KERNELS.adapt.samplers[0]!, handle: history });
   }
 
-  /** This frame's settings and time step (seconds). No allocation. */
-  prepare(a: AutoExposure, dt: number): void {
+  /** This frame's settings, time step (seconds) and camera position (a jump is a cut). No allocation. */
+  prepare(a: AutoExposure, dt: number, x: number, y: number, z: number): void {
+    if (this.cuts.step(x, y, z, NO_MATRIX, NO_MATRIX, TAA_RESET_DISTANCE)) this.fresh = true;
     this.range[0] = a.minEv;
     this.range[1] = a.maxEv;
     this.adapt[0] = a.speedUp;

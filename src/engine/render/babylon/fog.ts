@@ -111,7 +111,9 @@ export class FogFeature implements BabylonFeature {
     const s = this.host.scene;
     // ADR 0701: in the `lit` colour mode, analytic fog's colours tint the light reaching the fog.
     const light = fog?.colorMode === "lit" ? (fogLight(s, this.light), this.light) : null;
-    this.syncVolumes(world, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null), light);
+    // ADR 0712: volumes marked volumetric-only are left out unless volumetric fog runs this frame (as syncVolumetric decides).
+    const volumetric = !!fog?.volumetric && !!froxelGrid(Graphics.tier.volumetricFog ?? "off") && hasSceneFrame(s);
+    this.syncVolumes(world, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null), light, volumetric);
     if (!fog) {
       s.fogMode = BabylonScene.FOGMODE_NONE;
       this.skyFogState = null;
@@ -291,14 +293,14 @@ export class FogFeature implements BabylonFeature {
   /**
    * The World's enabled FogVolumes with some density and size (ADR 0672): each one's shape from its node,
    * then the nearest whose bounds are in `camera`'s view (without a camera: the nearest the origin), up to
-   * the particle quality's limit, set on the scene. Colours are linear, like the Fog's; `light` (the Fog's `lit` mode)
+   * the particle quality's limit, set on the scene; volumetric-only ones (ADR 0712) only while volumetric fog runs. Colours are linear, like the Fog's; `light` (the Fog's `lit` mode)
    * tints the analytic copies, not the volumetric media, which light themselves.
    */
-  private syncVolumes(world: World, camera: TargetCamera | null, light: ArrayLike<number> | null): void {
+  private syncVolumes(world: World, camera: TargetCamera | null, light: ArrayLike<number> | null, volumetric: boolean): void {
     const candidates = this.candidates;
     candidates.length = 0;
     for (const v of world._componentsOfType(FogVolume)) {
-      if (!v.isActiveAndEnabled || !(v.density > 0)) continue;
+      if (!v.isActiveAndEnabled || !(v.density > 0) || (v.volumetricOnly && !volumetric)) continue;
       const g = (this.gathered[candidates.length] ??= { center: ORIGIN, radius: 0, rows: new Float32Array(12), density: 0, falloff: 0, color: [1, 1, 1], material: "", noise: 0, noiseScale: 1, wind: [0, 0, 0] });
       const node = v.node, e = node.entity;
       const bounds = node.transform ? fogVolumeShape(world.worldMatrix(e), e * 16, v.radius, g.rows, 0) : fogVolumeShape(IDENTITY, 0, v.radius, g.rows, 0);

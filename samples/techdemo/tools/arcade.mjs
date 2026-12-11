@@ -908,11 +908,11 @@ const M = {
   trim: tool.material("arcade_trim", { color: "#ffcf6a", roughness: 0.3, metalness: 0.8 }),
   bezel: tool.material("arcade_bezel", { color: "#0c0a12", roughness: 0.6 }),
   panel: tool.material("arcade_panel", { color: "#2b1d4a", roughness: 0.5 }),
-  stick: tool.material("arcade_stick", { color: "#d8404a", roughness: 0.25, emission: "#d8404a", emissionIntensity: 0.3 }),
-  buttonA: tool.material("arcade_button_a", { color: "#ffd24a", roughness: 0.3, emission: "#ffb030", emissionIntensity: 2 }),
-  buttonB: tool.material("arcade_button_b", { color: "#3fb5c8", roughness: 0.3, emission: "#3fb5c8", emissionIntensity: 2 }),
-  coin: tool.material("arcade_coin", { color: "#d8404a", roughness: 0.4, emission: "#ff4040", emissionIntensity: 3 }),
-  marquee: tool.material("arcade_marquee", { color: "#ffffff", texture: `asset:${TEX}/marquee.png`, emission: "#ffffff", emissionMap: `asset:${TEX}/marquee.png`, emissionIntensity: 4, roughness: 0.4 }),
+  stick: tool.material("arcade_stick", { color: "#d8404a", roughness: 0.25, emission: "#d8404a", emissionIntensity: 200 }),
+  buttonA: tool.material("arcade_button_a", { color: "#ffd24a", roughness: 0.3, emission: "#ffb030", emissionIntensity: 1500 }),
+  buttonB: tool.material("arcade_button_b", { color: "#3fb5c8", roughness: 0.3, emission: "#3fb5c8", emissionIntensity: 1500 }),
+  coin: tool.material("arcade_coin", { color: "#d8404a", roughness: 0.4, emission: "#ff4040", emissionIntensity: 1500 }),
+  marquee: tool.material("arcade_marquee", { color: "#ffffff", texture: `asset:${TEX}/marquee.png`, emission: "#ffffff", emissionMap: `asset:${TEX}/marquee.png`, emissionIntensity: 3000, roughness: 0.4 }),
 };
 tool.writeMaterials();
 

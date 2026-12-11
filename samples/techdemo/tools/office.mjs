@@ -65,10 +65,10 @@ const M = {
   stone: tool.material("office_stone", { pbr: "Bricks105", color: "#b8afa2", tiling: [4, 1] }),
   roof: tool.material("office_roof", { pbr: "RoofingTiles013A", color: "#6f4a3c", tiling: [3, 3] }),
   wood: tool.material("office_wood", { pbr: "Wood098", color: "#55392a", tiling: [1, 2] }),
-  window: tool.material("office_window", { color: "#2a2622", roughness: 0.2, emission: "#ffc27a", emissionIntensity: 2.5 }),
+  window: tool.material("office_window", { color: "#2a2622", roughness: 0.2, emission: "#ffc27a", emissionIntensity: 2500 }),
   sign: tool.material("office_sign", { texture: `asset:${sign}`, roughness: 0.6 }),
   iron: tool.material("office_iron", { pbr: "Metal049A", color: "#33322f", tiling: [1, 1] }),
-  glow: tool.material("office_lamp_glow", { color: "#ffe2b0", roughness: 0.4, emission: "#ffc070", emissionIntensity: 8 }),
+  glow: tool.material("office_lamp_glow", { color: "#ffe2b0", roughness: 0.4, emission: "#ffc070", emissionIntensity: 20000 }),
   flagRed: tool.material("office_flag_red", { pbr: "Fabric085", shader: "physical", color: "#b8352a", sheen: 0.6, sheenColor: "#ffffff", tiling: [1, 1], doubleSided: true }),
   flagYellow: tool.material("office_flag_yellow", { pbr: "Fabric085", shader: "physical", color: "#e2b43a", sheen: 0.6, sheenColor: "#ffffff", tiling: [1, 1], doubleSided: true }),
   flagBlue: tool.material("office_flag_blue", { pbr: "Fabric085", shader: "physical", color: "#2c4f8c", sheen: 0.6, sheenColor: "#ffffff", tiling: [1, 1], doubleSided: true }),
@@ -76,11 +76,11 @@ const M = {
   deck: tool.material("regatta_deck", { pbr: "Planks037A", color: "#a7784e", tiling: [1, 3] }),
   spar: tool.material("regatta_spar", { pbr: "Wood098", color: "#8a6142", tiling: [1, 4] }),
   markOrange: tool.material("regatta_mark", { shader: "physical", color: "#e8742a", roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.15 }),
-  markLamp: tool.material("regatta_mark_lamp", { color: "#fff0c0", roughness: 1, emission: "#ffd070", emissionIntensity: 30, fog: false }),
+  markLamp: tool.material("regatta_mark_lamp", { color: "#fff0c0", roughness: 1, emission: "#ffd070", emissionIntensity: 30000, fog: false }),
 };
 for (const b of BOATS) {
   b.hull = tool.material(`regatta_hull_${b.name.toLowerCase()}`, { shader: "physical", color: b.colour, roughness: 0.3, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06 });
-  b.glow = tool.material(`regatta_marker_${b.name.toLowerCase()}`, { color: b.colour, roughness: 1, emission: b.colour, emissionIntensity: 20, fog: false });
+  b.glow = tool.material(`regatta_marker_${b.name.toLowerCase()}`, { color: b.colour, roughness: 1, emission: b.colour, emissionIntensity: 3000, fog: false });
 }
 tool.writeMaterials();
 

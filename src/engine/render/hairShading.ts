@@ -11,6 +11,11 @@
  *   out, absorbed through the fibre by the colour, times `transmission` and `rimTint`.
  * - **TRT** (in, off the back, out): shifted by the secondary shift (the other way from R), as wide as the secondary
  *   roughness, tinted by the colour twice over.
+ * - **Backlit** (`mycoHairBacklit`, ADR 0713): how much of TT a light behind the hair keeps, by the surface normal: all of
+ *   it while the light grazes or faces the surface, none once it is half behind. Hair grows on a head, so light from
+ *   well behind the hair surface has come through the head; the shadow map says so where it resolves the head, but a
+ *   coarse one (the Low tier's single 30 m cascade) lost it and the whole cap glowed. Unreal's hair has a `Backlit`
+ *   input for the same reason.
  * - **Diffuse:** a wrap term around the cylinder's normal facing the eye, blended a third of the way to Kajiya's
  *   `1 − |T·L|`.
  *
@@ -40,7 +45,7 @@ export const HAIR_F0 = ((1 - HAIR_IOR) / (1 + HAIR_IOR)) ** 2;
  */
 export const HAIR_TRT_AZIMUTHAL = 0.7633;
 
-/** The hair lobes in KSL: `mycoHairSpecular`, `mycoHairDiffuse`, the image-based light's helpers and the hashed alpha threshold. */
+/** The hair lobes in KSL: `mycoHairSpecular`, `mycoHairBacklit`, `mycoHairDiffuse`, the image-based light's helpers and the hashed alpha threshold. */
 export const HAIR_SHADING: ShaderSource = shaderSource(/* KSL */ `
 CONST(KF, MYCO_HAIR_F0) = ${HAIR_F0.toFixed(7)};
 CONST(KF, MYCO_HAIR_INV_IOR) = ${(1 / HAIR_IOR).toFixed(7)};
@@ -95,6 +100,10 @@ FN(KV3, mycoHairSpecular, KV3 T, KV3 V, KV3 L, KV3 albedo, KV2 shifts, KV2 rough
   VAR(KV3, tpTRT) = pow(tint, KV3(0.8 / cosThetaD));
   s = s + tpTRT * (mTRT * nTRT * (1.0 - fTRT) * (1.0 - fTRT) * fTRT);
   return s;
+}
+
+FN(KF, mycoHairBacklit, KV3 N, KV3 L) {
+  return smoothstep(-0.5, 0.0, dot(N, L));
 }
 
 FN(KF, mycoHairDiffuse, KV3 T, KV3 V, KV3 L) {

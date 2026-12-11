@@ -168,13 +168,20 @@ export class BabylonProbes {
       entry.box.center = c;
       entry.box.size = { x: Math.abs(p.size.x), y: Math.abs(p.size.y), z: Math.abs(p.size.z) };
       entry.box.blendDistance = Math.max(0, p.blendDistance);
-      entry.live = p.isActiveAndEnabled && !!resolution;
+      // A baked probe costs no capture, only its map: it lights on every tier, as Unity keeps baked probes when its
+      // quality setting turns realtime ones off. Without it, indoor rooms at the lowest tier took the sky's light.
+      const baked = p.refresh === "baked" && !entry.baking;
+      entry.live = p.isActiveAndEnabled && (!!resolution || baked);
       // Moved: capture where it is now. Checked before a disabled probe is skipped, whose move would be lost.
       if (moved && entry.captured && p.refresh === "onLoad") entry.captured = false;
       if (!entry.live) continue;
       if (!entry.baking && this.syncBaked(p, entry)) {
         live.push([p, entry]);
         continue; // a baked capture: nothing to render
+      }
+      if (!resolution) {
+        entry.live = false; // its baked map is loading or missing, and this tier captures nothing
+        continue;
       }
       if (entry.probe && entry.probe.resolution !== resolution) {
         this.retire(entry.probe);

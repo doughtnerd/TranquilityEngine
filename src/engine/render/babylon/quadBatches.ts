@@ -222,7 +222,7 @@ class BabylonQuadBatch implements QuadBatch {
   /** Move an updatable mesh's vertices (and their UVs and colours) in place. */
   private update(positions: Float32Array, uvs: Float32Array, colors: Float32Array | null, deforming: boolean): void {
     const mesh = this.mesh!;
-    mesh.updateVerticesData(VertexBuffer.PositionKind, positions);
+    mesh.updateVerticesData(VertexBuffer.PositionKind, positions, true); // and its bounds, which culling reads (ADR 0713)
     mesh.updateVerticesData(VertexBuffer.UVKind, uvs); // a 2D ribbon's texture moves along it (ADR 0396); a tile's frame changes (ADR 0437)
     this.positions = positions;
     this.uvs = uvs;
@@ -253,7 +253,10 @@ class BabylonQuadBatch implements QuadBatch {
       data.normals = new Float32Array(positions.length).map((_, i) => (i % 3 === 2 ? 1 : 0));
       data.applyToMesh(mesh, updatable);
       this.applyColors(mesh, colors);
-      mesh.alwaysSelectAsActiveMesh = true;
+      // ADR 0713: culled by its bounds like any mesh, so a camera that can't see it doesn't sort and draw it (the
+      // arcade's 100-odd sprites far above the bay were drawn by every camera). A matrix held for one camera
+      // (ADR 0444) isn't the one culling saw, so that mesh is always drawn.
+      mesh.alwaysSelectAsActiveMesh = this.cameraHeld;
       placeInLayer(mesh, this._place);
       setMeshLayer(mesh, this.layer);
       mesh.freezeWorldMatrix(this.cameraHeld ? this.cameraMatrix : this.matrix);
@@ -303,20 +306,29 @@ class BabylonQuadBatch implements QuadBatch {
       this.cameraMatrix.copyFrom(tmp);
       this.cameraHeld = true;
       this.owner.holdsCameraMatrix(this);
-      this.mesh?.freezeWorldMatrix(this.cameraMatrix);
+      if (this.mesh) {
+        this.mesh.alwaysSelectAsActiveMesh = true;
+        this.mesh.freezeWorldMatrix(this.cameraMatrix);
+      }
       return;
     }
     if (tmp.equals(this.matrix) && !this.cameraHeld) return;
     this.matrix.copyFrom(tmp);
     this.cameraHeld = false;
-    this.mesh?.freezeWorldMatrix(this.matrix);
+    if (this.mesh) {
+      this.mesh.alwaysSelectAsActiveMesh = false;
+      this.mesh.freezeWorldMatrix(this.matrix);
+    }
   }
 
   /** @internal After the frame: back to its own matrix (ADR 0444). */
   restoreMatrix(): void {
     if (!this.cameraHeld) return;
     this.cameraHeld = false;
-    this.mesh?.freezeWorldMatrix(this.matrix);
+    if (this.mesh) {
+      this.mesh.alwaysSelectAsActiveMesh = false;
+      this.mesh.freezeWorldMatrix(this.matrix);
+    }
   }
 
   get place(): number {

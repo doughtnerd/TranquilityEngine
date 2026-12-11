@@ -102,10 +102,14 @@ material("wood_door", { pbr: "Wood098", color: "#7a5236", tiling: [1, 2] });
 material("wood_frame", { pbr: "Wood098", color: "#efe6d6", tiling: [1, 1] });
 material("wood_beam", { pbr: "Wood098", color: "#5c3d28", tiling: [4, 0.5] });
 material("wood_shelf", { pbr: "Wood098", color: "#8a5f3f", tiling: [3, 1] });
-material("window_lit", { color: "#3a2a18", roughness: 0.15, emission: "#ffb35c", emissionIntensity: 3.5 });
+material("window_lit", { color: "#3a2a18", roughness: 0.15, emission: "#ffb35c", emissionIntensity: 2500 });
 material("window_dark", { shader: "physical", color: "#1d2630", roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02 });
 material("chimney_brick", { pbr: "Bricks105", tiling: [0.8, 2] });
 material("lamp_post", { color: "#2d2a26", roughness: 0.55, metalness: 0.8 });
+// Lines take lit materials: the built-in line material is unlit, about one nit, which draws black in this physically lit scene.
+material("rope_line", { color: "#c8c0b4", roughness: 0.95, texture: "asset:textures/generated/rope.png", doubleSided: true });
+material("bunting_line", { roughness: 0.8, texture: "asset:textures/generated/bunting.png", alphaMode: "mask", alphaCutoff: 0.5, doubleSided: true });
+const ROPE_LINE = "asset:materials/rope_line.material.json";
 material("gull_body", { color: "#f4f1ea", roughness: 0.7 });
 material("gull_wing", { color: "#9aa0a6", roughness: 0.7 });
 material("rope", { color: "#b49b72", roughness: 0.95 });
@@ -401,8 +405,12 @@ const curioPrefab = (() => {
 
 // --- Street furniture and props ----------------------------------------------------------------------------------------
 
+// street_lamp_01 ships no emission, so its glass box and bulb draw black against the golden-hour exposure.
+// Its slots are body, glass, bulb; the glass and bulb get glowing materials (emission in nits).
+material("street_lamp_glass", { color: "#fff1d866", roughness: 0.05, emission: "#ffb868", emissionIntensity: 3000, doubleSided: true });
+material("street_lamp_bulb", { color: "#fff4e0", roughness: 0.3, emission: "#ffc878", emissionIntensity: 40000 });
 const streetLampPrefab = prefab("village/street_lamp", [
-  n("lamp", "Street Lamp", null, [T(), mesh("asset:models/street_lamp_01.glb")]),
+  n("lamp", "Street Lamp", null, [T(), mesh("asset:models/street_lamp_01.glb", null, { materials: ["", "asset:materials/street_lamp_glass.material.json", "asset:materials/street_lamp_bulb.material.json"] })]),
   n("light", "Lamp Light", "lamp", [T([0, 3.42, 0]), C("engine.Light", { type: "point", unit: "lumen", intensity: 900, color: [1, 0.74, 0.46, 1], range: 14, castShadows: false, volumetricIntensity: 1 })]),
 ], "street_lamp_01 with its clustered point light");
 
@@ -553,7 +561,7 @@ const cranePrefab = prefab("yard/crane", [
     C("engine.RigidBody", { mass: 8, drag: 0.1 }),
     C("engine.SphereCollider", { radius: 0.18 }),
     C("engine.RopeJoint", { connectedBody: ref("jib"), anchor: [0, 0, 0], autoConfigureConnectedAnchor: false, connectedAnchor: [JIB / 2 - 0.2, 0, 0], autoConfigureDistance: false, maxDistance: 2.8 }),
-    C("engine.LineRenderer", { positions: [[0, 0, 0], [0, 2.6, 0]], useWorldSpace: true, width: 0.05, texture: "asset:textures/generated/rope.png", textureMode: "tile", textureScale: [6, 1] }),
+    C("engine.LineRenderer", { positions: [[0, 0, 0], [0, 2.6, 0]], useWorldSpace: true, width: 0.05, material: ROPE_LINE, texture: "asset:textures/generated/rope.png", textureMode: "tile", textureScale: [6, 1] }),
     C("techdemo.RopeLine", { from: ref("jib"), fromOffset: [JIB / 2 - 0.2, 0, 0] }),
   ]),
   n("hook-mesh", "Hook", "hook", [T([0, 0, 0], ID, 0.36), mesh("builtin:sphere", "iron")]),
@@ -562,7 +570,7 @@ const cranePrefab = prefab("yard/crane", [
     C("engine.RigidBody", { mass: 40, angularDrag: 0.3 }),
     C("engine.BoxCollider", { size: crateSize }),
     C("engine.RopeJoint", { connectedBody: ref("hook"), anchor: [0, crateSize[1] / 2, 0], autoConfigureConnectedAnchor: false, connectedAnchor: [0, 0, 0], autoConfigureDistance: false, maxDistance: 1 }),
-    C("engine.LineRenderer", { positions: [[0, 0, 0], [0, 1, 0]], useWorldSpace: true, width: 0.04, texture: "asset:textures/generated/rope.png", textureMode: "tile", textureScale: [3, 1] }),
+    C("engine.LineRenderer", { positions: [[0, 0, 0], [0, 1, 0]], useWorldSpace: true, width: 0.04, material: ROPE_LINE, texture: "asset:textures/generated/rope.png", textureMode: "tile", textureScale: [3, 1] }),
     C("techdemo.RopeLine", { from: ref("hook"), toOffset: [0, crateSize[1] / 2, 0] }),
     shake(0.3, 3),
   ]),
@@ -710,7 +718,6 @@ for (let i = 1, k = 0; i < PIER_N; i += 3, k++) {
   inst(`v-pier-lantern-${k}`, `Pier Lantern ${k + 1}`, pierLanternPrefab, "v-pier", [pierX(i), PIER_DECK, PIER_Z + side * 1.15], yawQ(side > 0 ? 0 : 180));
 }
 // Rope rails along both sides, sagging between the lantern posts' line.
-material("rope_line", { color: "#c2a97c", roughness: 0.95 });
 for (const side of [-1, 1]) {
   const pts = [];
   for (let i = 0; i <= 40; i++) {
@@ -718,7 +725,7 @@ for (const side of [-1, 1]) {
     const t = (i % 4) / 4;
     pts.push([r3(x), r3(PIER_DECK + 0.95 - 0.12 * Math.sin(Math.PI * t)), r3(PIER_Z + side * 1.18)]);
   }
-  add(n(`v-pier-rail-${side > 0 ? "n" : "s"}`, `Rope Rail (${side > 0 ? "north" : "south"})`, "v-pier", [T(), C("engine.LineRenderer", { positions: pts, useWorldSpace: true, width: 0.045, texture: "asset:textures/generated/rope.png", textureMode: "tile", textureScale: [120, 1], cornerVertices: 1 })]));
+  add(n(`v-pier-rail-${side > 0 ? "n" : "s"}`, `Rope Rail (${side > 0 ? "north" : "south"})`, "v-pier", [T(), C("engine.LineRenderer", { positions: pts, useWorldSpace: true, width: 0.045, material: ROPE_LINE, texture: "asset:textures/generated/rope.png", textureMode: "tile", textureScale: [120, 1], cornerVertices: 1 })]));
 }
 // Tar stains and wet planks on the deck (decals projecting down).
 for (let k = 0; k < 9; k++) {
@@ -832,7 +839,7 @@ const BUNTING = [
   [[54, sqTop + 5.2, 32.5], [72, sqTop + 5.2, 32.5], 0.9],
 ];
 BUNTING.forEach(([a, b, d], i) =>
-  add(n(`v-bunting-${i}`, `Bunting ${i + 1}`, "v-market", [T(), C("engine.LineRenderer", { positions: sag(a, b, d, 20), useWorldSpace: true, width: 0.32, texture: "asset:textures/generated/bunting.png", textureMode: "tile", textureScale: [Math.hypot(b[0] - a[0], b[2] - a[2]) / 1.6, 1], alignment: "view" })])),
+  add(n(`v-bunting-${i}`, `Bunting ${i + 1}`, "v-market", [T(), C("engine.LineRenderer", { positions: sag(a, b, d, 20), useWorldSpace: true, width: 0.32, material: "asset:materials/bunting_line.material.json", texture: "asset:textures/generated/bunting.png", textureMode: "tile", textureScale: [Math.hypot(b[0] - a[0], b[2] - a[2]) / 1.6, 1], alignment: "view" })])),
 );
 // Puddles on the paving (multiply decals) and posters on the houses facing the square.
 for (let k = 0; k < 7; k++) {
@@ -874,7 +881,7 @@ inst("v-pinnace", "Pinnace (sailing)", pinnacePrefab, "v-harbour", [-200, 0, 0],
 for (const [k, dx] of [[0, -10], [1, 9]]) {
   const shipEnd = [SHIP.x + dx, 3.2, SHIP.z + 0.6];
   const pile = [SHIP.x + dx * 1.25, PIER_DECK + 0.25, PIER_Z - 1.2];
-  add(n(`v-mooring-${k}`, k ? "Mooring Line (stern)" : "Mooring Line (bow)", "v-harbour", [T(), C("engine.LineRenderer", { positions: sag(shipEnd, pile, 0.6, 12), useWorldSpace: true, width: 0.06, texture: "asset:textures/generated/rope.png", textureMode: "tile", textureScale: [24, 1] })]));
+  add(n(`v-mooring-${k}`, k ? "Mooring Line (stern)" : "Mooring Line (bow)", "v-harbour", [T(), C("engine.LineRenderer", { positions: sag(shipEnd, pile, 0.6, 12), useWorldSpace: true, width: 0.06, material: ROPE_LINE, texture: "asset:textures/generated/rope.png", textureMode: "tile", textureScale: [24, 1] })]));
 }
 const BUOYS = [
   ["lateral_sea_marker", -112, 28], ["lateral_sea_marker", -112, -26], ["lateral_sea_marker", -170, 64],

@@ -5,6 +5,6 @@
   "texture": "asset:textures/arcade/marquee.png",
   "emission": "#ffffff",
   "emissionMap": "asset:textures/arcade/marquee.png",
-  "emissionIntensity": 4,
+  "emissionIntensity": 3000,
   "roughness": 0.4
 }

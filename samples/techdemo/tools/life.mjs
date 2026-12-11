@@ -51,7 +51,7 @@ tool.material("stall_wood", { pbr: "Wood098", color: "#8a6142", tiling: [3, 1] }
 tool.material("stall_board", { pbr: "Wood098", color: "#efe6d6", tiling: [2, 1] });
 tool.material("awning_stripe", { pbr: "Fabric085", shader: "physical", color: "#e9e4d8", sheen: 0.8, sheenColor: "#ffffff", sheenRoughness: 0.4, tiling: [2, 1.5], doubleSided: true });
 tool.material("brazier_iron", { pbr: "Metal049A", color: "#4a4038", tiling: [2, 1] });
-tool.material("coals", { color: "#2a1a12", roughness: 0.9, emission: "#ff6a1c", emissionIntensity: 6 });
+tool.material("coals", { color: "#2a1a12", roughness: 0.9, emission: "#ff6a1c", emissionIntensity: 5000 });
 tool.material("gull_perched_body", { color: "#f4f1ea", roughness: 0.7 });
 tool.material("gull_perched_wing", { color: "#9aa0a6", roughness: 0.7 });
 tool.material("gull_beak", { color: "#e2a93b", roughness: 0.5 });

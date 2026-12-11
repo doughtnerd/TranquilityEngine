@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Assets, Camera, CameraShake, Engine, GameObject, Input, Light, SceneManager, UIText, UIView } from "../../myco";
+import { Assets, Camera, CameraShake, Engine, Fog, GameObject, Input, Light, SceneManager, UIText, UIView } from "../../myco";
 import { serveSampleUI } from "./sampleUI";
 import { TourGame } from "../../../samples/techdemo/scripts/behaviors/TourGame";
 import { readProject } from "../../node/projectFolder";
@@ -24,6 +24,7 @@ import { HarbourBoard, REGATTA_LINKS } from "../../../samples/techdemo/scripts/b
 import { LighthouseLens } from "../../../samples/techdemo/scripts/behaviors/LighthouseLens";
 import { RegattaView } from "../../../samples/techdemo/scripts/behaviors/RegattaView";
 import { WindZone } from "../../../samples/techdemo/scripts/behaviors/WindZone";
+import { IndoorFog } from "../../../samples/techdemo/scripts/behaviors/IndoorFog";
 // The rest of the scene's behaviors, so it loads as in a build.
 import "../../../samples/techdemo/scripts/behaviors/FreeFlyCamera";
 import "../../../samples/techdemo/scripts/behaviors/PathSailer";
@@ -239,5 +240,17 @@ describe("tech demo stations 9 and 12 (M7b)", () => {
     camera.node.transform!.position.set(zone.x + 200, zone.y, zone.z);
     await step(engine, 120);
     expect(shake.noise).toBe("none");
+
+    // The tavern keeps the outdoor fog out while the camera is inside it, and gives it back outside.
+    const fog = GameObject.findObjectOfType(Fog)!;
+    const outdoor = [fog.density, fog.heightFogDensity];
+    const room = GameObject.findObjectOfType(IndoorFog)!.transform.worldPosition;
+    camera.node.transform!.position.set(room.x, room.y, room.z);
+    await step(engine, 2);
+    expect(fog.density).toBeCloseTo(outdoor[0]! * 0.05, 6);
+    expect(fog.heightFogDensity).toBeCloseTo(outdoor[1]! * 0.05, 6);
+    camera.node.transform!.position.set(room.x + 40, room.y, room.z);
+    await step(engine, 2);
+    expect([fog.density, fog.heightFogDensity]).toEqual(outdoor);
   }, 120_000);
 });

@@ -33,6 +33,7 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `materials/awning_blue.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/awning_ochre.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/awning_red.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/bunting_line.material.json` | `tools/village.mjs` | material |
 | `materials/chimney_brick.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/crane_wood.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/fender.material.json` | `tools/village.mjs` | material |
@@ -75,6 +76,8 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `materials/sack_net.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/shop_window.material.json` | `tools/village.mjs` | material |
 | `materials/sign_board.material.json` | `tools/village.mjs` | material |
+| `materials/street_lamp_bulb.material.json` | `tools/village.mjs` | material |
+| `materials/street_lamp_glass.material.json` | `tools/village.mjs` | material |
 | `materials/window_dark.material.json` | `tools/village.mjs` | material |
 | `materials/window_lit.material.json` | `tools/village.mjs` | material |
 | `materials/wood_beam.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |

@@ -1,4 +1,4 @@
-import { DEG2RAD, GameBehavior, GameObject, InputPlayers, type PlayerInput, Quaternion, Vector3, behavior, field } from "myco";
+import { Camera, DEG2RAD, GameBehavior, GameObject, InputPlayers, type PlayerInput, Quaternion, Vector3, behavior, field } from "myco";
 import { FreeFlyCamera } from "./FreeFlyCamera";
 import { HarbourRunner } from "./HarbourRunner";
 
@@ -49,11 +49,16 @@ export class ArcadeCabinet extends GameBehavior {
     const p = viewer.position;
     const dx = p.x - this.at.x, dy = p.y - (this.at.y + 1.4), dz = p.z - this.at.z;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    // The camera that draws: during the tour that's the director's, and the free-roam camera waits wherever it was
+    // left (beside the cabinet, say), which kept the mini-game and its camera running all tour long.
+    const eye = Camera.main?.node.transform?.worldPosition ?? p;
+    const ex = eye.x - this.at.x, ey = eye.y - (this.at.y + 1.4), ez = eye.z - this.at.z;
+    const seen = Math.sqrt(ex * ex + ey * ey + ez * ez);
 
     // Wake and sleep with a little hysteresis, so standing on the edge doesn't toggle it every frame.
     const awake = this.game.active;
-    if (!awake && d < this.wakeRadius) this.game.setActive(true);
-    else if (awake && d > this.wakeRadius + 3 && !this.isPlaying) this.game.setActive(false);
+    if (!awake && seen < this.wakeRadius) this.game.setActive(true);
+    else if (awake && seen > this.wakeRadius + 3 && !this.isPlaying) this.game.setActive(false);
 
     const near = this.isPlaying || d < this.playRadius;
     if (this.controls && this.controls.active !== near) this.controls.setActive(near);

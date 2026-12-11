@@ -231,11 +231,11 @@ const fog = {
         mode: "exponential",
         colorMode: "lit", // ADR 0701: the fog is lit by the sun and sky (the scene is lit in lux)
         color: [0.86, 0.68, 0.52, 1],
-        density: 0.0006,
+        density: 0.0009, // 0.0006 × √2.2: ADR 0708 took away Babylon's 2.2 power on the fog factor, which this was tuned under
         affectsSkybox: true,
         skyboxFog: 0.3,
         heightFog: true,
-        heightFogDensity: 0.0025, // a 400 m mean free path at sea level (0.012 was 80 m: the bay drowned in it)
+        heightFogDensity: 0.005, // a 200 m mean free path at sea level: haze on the far water (0.012, 80 m, drowned the bay; 0.0025 showed none)
         heightFogBase: 0,
         heightFogFalloff: 0.07,
         volumetric: true,

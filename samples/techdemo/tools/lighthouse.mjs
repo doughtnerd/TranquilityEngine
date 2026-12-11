@@ -57,8 +57,8 @@ const M = {
     iridescence: 1, iridescenceIOR: 1.45, iridescenceThicknessMin: 250, iridescenceThicknessMax: 700,
   }),
   brass: tool.material("lh_brass", { shader: "physical", color: "#c39a4a", metalness: 1, roughness: 0.28, clearcoat: 0.4, clearcoatRoughness: 0.1 }),
-  lamp: tool.material("lh_lamp", { color: "#fff1d0", roughness: 1, emission: "#ffe6b0", emissionIntensity: 40, fog: false }),
-  window: tool.material("lh_window", { color: "#2a2420", roughness: 0.3, emission: "#ffb760", emissionIntensity: 3 }),
+  lamp: tool.material("lh_lamp", { color: "#fff1d0", roughness: 1, emission: "#ffe6b0", emissionIntensity: 80000, fog: false }),
+  window: tool.material("lh_window", { color: "#2a2420", roughness: 0.3, emission: "#ffb760", emissionIntensity: 2500 }),
   wood: tool.material("lh_wood", { pbr: "Wood098", color: "#4a3324", tiling: [1, 2] }),
   roof: tool.material("lh_roof", { pbr: "RoofingTiles013A", color: "#7c4636", tiling: [3, 2] }),
 };

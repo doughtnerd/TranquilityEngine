@@ -59,6 +59,14 @@ interface WebGPUInternals {
 export class AsyncPipelines {
   /** Compiles started and not finished, by cache token (one per distinct state). */
   private readonly pending = new Map<unknown, Promise<void>>();
+  /**
+   * States whose compile failed (an invalid pipeline: the device rejected the shader, its layout or its vertex state).
+   * Their draws stay skipped, as an invalid pipeline would have failed the whole pass, and never compile again: retried
+   * every frame, the tech demo started over a hundred failing compiles a second.
+   */
+  private readonly failed = new Set<unknown>();
+  /** Failure messages already warned about (one warning per distinct failure, not per state). */
+  private readonly warned = new Set<string>();
   private readonly restore: () => void;
   /** Draws skipped while their pipeline compiled that weren't the warmer's own (`shown()`): content a held first frame (`FirstFrames`) would have shown. */
   skippedShown = 0;
@@ -97,7 +105,7 @@ export class AsyncPipelines {
       const cached = cache._lookupRenderPipeline(fillMode, effect, samples, textureState);
       if (cached) return cached;
       const token = cache._parameter.token;
-      if (!this.pending.has(token)) {
+      if (!this.pending.has(token) && !this.failed.has(token)) {
         // Built now, while the cache holds this draw's state.
         const descriptor = cache._buildRenderPipelineDescriptor(effect, cache.constructor._GetTopology(fillMode), samples);
         const param = { token, pipeline: null as GPURenderPipeline | null };
@@ -108,7 +116,13 @@ export class AsyncPipelines {
             param.pipeline = pipeline;
             cache._setRenderPipeline(param);
           })
-          .catch((err: Error) => console.warn(`[myco] a warm-up pipeline didn't compile: ${err.message}`))
+          .catch((err: Error) => {
+            this.failed.add(token);
+            const message = String(err?.message ?? err).split("\n")[0]!;
+            if (this.warned.has(message)) return;
+            this.warned.add(message);
+            console.warn(`[myco] a render pipeline didn't compile, so its draws are skipped: ${message}`);
+          })
           .finally(() => {
             this.pending.delete(token);
             this.finished++;
