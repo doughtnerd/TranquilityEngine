@@ -39,6 +39,8 @@ export interface AssetMaterialsDeps {
   readonly copies: MaterialCopies;
   /** A colour texture for a built-in material's slot. */
   loadTexture(image: string): Promise<Texture>;
+  /** The texture `loadTexture` would give, if it has loaded already, else null. */
+  loadedTexture(image: string): Texture | null;
   readonly loadGraphTexture: LoadGraphTexture;
   warn(w: MaterialWarning): void;
 }
@@ -199,13 +201,23 @@ export class AssetMaterials {
       const image = normalizeAssetPath(slot.image);
       if (!image) continue;
       entry.uses.add(image);
+      const put = (shared: Texture): void => {
+        const { texture, owned } = tiledTexture(shared, settings.tiling);
+        if (owned) entry.owned.push(texture);
+        slot.apply(texture);
+      };
+      // A texture loaded already (for another material, a line's texture) goes on now, not in a promise callback: a
+      // copy made right after this (a line's or decal's look, ADR 0492) would otherwise miss it and never draw it.
+      const loaded = this.deps.loadedTexture(image);
+      if (loaded) {
+        put(loaded);
+        continue;
+      }
       this.deps
         .loadTexture(image)
         .then((shared) => {
           if (this.assets.get(path) !== entry) return; // replaced meanwhile
-          const { texture, owned } = tiledTexture(shared, settings.tiling);
-          if (owned) entry.owned.push(texture);
-          slot.apply(texture);
+          put(shared);
         })
         .catch((err) => console.error(`[myco] failed to load texture "${image}" for ${path}:`, err));
     }

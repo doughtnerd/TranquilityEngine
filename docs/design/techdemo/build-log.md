@@ -2,6 +2,20 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Market fixes: bunting, wet patches, navigation drawing (2026-12-11)
+
+- **Bunting drew as grey bands:** three faults. A material asset whose texture had loaded already (for another use) got
+  it in a promise callback, after the line's look had copied the material, so the copy had no texture
+  (`assetMaterials.ts` now puts a loaded texture on at once). The bunting and rope textures clamped (the import default)
+  though their lines tile them: they get sidecars with `wrap: "repeat"`, as Unity needs Repeat for a Tile line. And the
+  bunting's `textureScale` was its total repeat count, while Tile repeats per metre: 23 strips a metre mipmapped to mud.
+  Now one five-flag strip every 1.6 m.
+- **White splotches:** the wet-patch decals multiply, and height fog's in-scattered light was added to their factor.
+  Multiply and additive decals are no longer fogged; alpha ones still are.
+- **Cyan lines:** the editor's navigation debug drawing (agents' paths) drew in the play view by default. The play
+  view's Gizmos menu now has Navigation off by default (Unity's Game view draws no debug until asked); it can be ticked
+  on there. Navigation code itself is untouched (frozen).
+
 ## Station plaques readable (ADR 0718) (2026-12-11)
 
 - **Blank white plaques:** the world-space UI drew with Babylon GUI's StandardMaterial, whose colour is clamped to 1

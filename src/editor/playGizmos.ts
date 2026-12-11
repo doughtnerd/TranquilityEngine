@@ -26,7 +26,9 @@ export interface PlayGizmoSettings {
   other: boolean;
 }
 
-const DEFAULT_PLAY_GIZMOS: PlayGizmoSettings = { enabled: true, navigation: true, outline: true, other: true };
+// Navigation's drawing is off by default (Unity's Game view shows no navigation debug drawing until asked): the Nav
+// popover's paths and seams are on for the scene view, and drew over every game with agents (the techdemo's market).
+const DEFAULT_PLAY_GIZMOS: PlayGizmoSettings = { enabled: true, navigation: false, outline: true, other: true };
 
 /** The kinds the Gizmos menu lists, in order. */
 export const PLAY_GIZMO_KINDS: readonly { key: Exclude<keyof PlayGizmoSettings, "enabled">; label: string; title: string }[] = [

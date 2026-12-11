@@ -10,7 +10,7 @@ import { cleanPlayGizmos, installPlayGizmos, outlineShown, playGizmos, updatePla
 import type { PlaySession } from "./playMode";
 
 /** The Gizmos settings a fresh editor starts with. */
-const DEFAULT_PLAY_GIZMOS = { enabled: true, navigation: true, outline: true, other: true };
+const DEFAULT_PLAY_GIZMOS = { enabled: true, navigation: false, outline: true, other: true };
 
 describe("play stats: the frame window", () => {
   it("reports current, min and average fps over the window", () => {
@@ -80,6 +80,8 @@ describe("play view gizmos settings", () => {
       return [...ran];
     };
     const stop = installPlayGizmos(signal<PlaySession | null>({ engine } as unknown as PlaySession));
+    expect(drawn()).toEqual(["colliders", "other"]); // navigation's debug drawing only when asked for
+    updatePlayGizmos({ navigation: true });
     expect(drawn()).toEqual(["navigation", "colliders", "other"]);
     updatePlayGizmos({ navigation: false });
     expect(drawn()).toEqual(["colliders", "other"]);

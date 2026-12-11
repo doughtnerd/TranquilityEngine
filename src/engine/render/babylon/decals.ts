@@ -356,6 +356,10 @@ class BabylonDecalBatch implements DecalBatch {
       const mesh = CreateBox(`decals:${this.name}`, { size: 1 }, this.owner.scene);
       mesh.isPickable = false;
       mesh.receiveShadows = false;
+      // A multiply decal's colour is a factor and an additive one's is light added over the fogged surface: height fog
+      // added to either (its in-scattered light, in nits) turned the market's wet patches into white splotches. Only an
+      // alpha decal, which replaces the surface's colour, is fogged.
+      mesh.applyFog = this.look.blend === "alpha";
       mesh.alwaysSelectAsActiveMesh = true; // thin instances anywhere: no box culling
       placeDecal(mesh, this.order);
       mesh.setEnabled(this.visible);

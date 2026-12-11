@@ -839,7 +839,7 @@ const BUNTING = [
   [[54, sqTop + 5.2, 32.5], [72, sqTop + 5.2, 32.5], 0.9],
 ];
 BUNTING.forEach(([a, b, d], i) =>
-  add(n(`v-bunting-${i}`, `Bunting ${i + 1}`, "v-market", [T(), C("engine.LineRenderer", { positions: sag(a, b, d, 20), useWorldSpace: true, width: 0.32, material: "asset:materials/bunting_line.material.json", texture: "asset:textures/generated/bunting.png", textureMode: "tile", textureScale: [Math.hypot(b[0] - a[0], b[2] - a[2]) / 1.6, 1], alignment: "view" })])),
+  add(n(`v-bunting-${i}`, `Bunting ${i + 1}`, "v-market", [T(), C("engine.LineRenderer", { positions: sag(a, b, d, 20), useWorldSpace: true, width: 0.32, material: "asset:materials/bunting_line.material.json", texture: "asset:textures/generated/bunting.png", textureMode: "tile", textureScale: [1 / 1.6, 1], alignment: "view" })])),
 );
 // Puddles on the paving (multiply decals) and posters on the houses facing the square.
 for (let k = 0; k < 7; k++) {
@@ -1013,6 +1013,8 @@ write("graphs/villager.animgraph.json", {
 for (const p of POSTERS) await svgToPng(`textures/generated/poster_${p.id}.png`, posterSvg(p), "poster decal (SVG drawn by tools/village.mjs)", { width: 256, height: 362 });
 await svgToPng("textures/generated/bunting.png", buntingSvg(), "bunting flags for the LineRenderers (SVG)", { width: 320, height: 64 });
 await svgToPng("textures/generated/rope.png", ropeSvg(), "rope texture for LineRenderers (SVG)");
+// Tiled along the lines (textureMode "tile"): they repeat, as Unity's line renderers need their textures' wrap mode Repeat.
+for (const t of ["bunting", "rope"]) write(`textures/generated/${t}.png.meta.json`, { format: "myco.import@1", wrap: "repeat" }, "import settings: repeats along a tiled line");
 await svgToPng("textures/generated/sign_curiosities.png", signSvg(), "the curio shop's sign (SVG)", { width: 512, height: 128 });
 await blob("textures/generated/wet_patch.png", 256, 7, [255, 255, 255], { edge: 0.45, noise: 0.55, scale: 5 }, "wet patch decal: noise blob");
 await blob("textures/generated/tar_stain.png", 256, 13, [24, 20, 16], { edge: 0.18, noise: 0.7, scale: 7 }, "tar stain decal: noise blob");

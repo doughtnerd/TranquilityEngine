@@ -218,6 +218,19 @@ describe("the Babylon material library (ADR 0127)", () => {
       expect(lib.loading() || lib.loadedTexture("images/a.png") instanceof Texture).toBe(true);
     });
 
+    it("puts a texture that has loaded already on a material asset at once, so a copy made then has it (the techdemo's bunting)", async () => {
+      useProject({
+        "images/flags.png": "data:image/png;base64,iVBORw0KGgo=",
+        "materials/flags.material.json": { format: "myco.material@1", texture: "asset:images/flags.png", alphaMode: "mask" },
+      });
+      const loaded = await lib.loadTexture("images/flags.png").catch(() => null);
+      if (!loaded) return; // this engine couldn't decode it: nothing to test
+      const copy = lib.copy("materials/flags.material.json", "line:flags")!;
+      expect(lib.loading()).toBe(false); // what a line's or decal's look takes as "the copy is complete"
+      expect((copy.material as PBRMaterial).albedoTexture?.name).toBe(loaded.name); // a clone copies its textures
+      copy.dispose();
+    });
+
     it("rejects a texture that isn't in the project without counting it as loading, so settled() resolves", async () => {
       await expect(lib.loadTexture("images/missing.png")).rejects.toThrow();
       expect(lib.loading()).toBe(false);

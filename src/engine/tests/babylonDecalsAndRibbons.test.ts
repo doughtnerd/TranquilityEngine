@@ -144,6 +144,9 @@ describe("decal volumes on Babylon (ADR 0395)", () => {
     expect(ma).toBe(mb);
     expect(ma).not.toBe(mc);
     expect(ma!.name).toBe("decal:plain:multiply");
+    // A multiply decal's colour is a factor: height fog's light added to it whitened it. Only alpha decals are fogged.
+    expect(scene.meshes.find((x) => x.name === "decals:a")!.applyFog).toBe(false);
+    expect(scene.meshes.find((x) => x.name === "decals:c")!.applyFog).toBe(true);
     a.dispose();
     expect(scene.materials).toContain(mb);
     b.dispose();

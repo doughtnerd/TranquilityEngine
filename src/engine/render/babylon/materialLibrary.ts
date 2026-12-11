@@ -97,7 +97,7 @@ export class BabylonMaterialLibrary {
     this.textures = new MaterialTextures(scene, { renderTexture: opts.renderTexture, warn, renderTextureGone: (image) => this.renderTextureGone(image) });
     this.copies = new MaterialCopies(scene, opts.shared ?? { time: 0, resolution: [1, 1] }, this.textures.graphLoader);
     this.copyTextures = new CopyTextures(scene, (image) => this.textures.load(image));
-    this.assets = new AssetMaterials({ scene, read: opts.read ?? readAsset, copies: this.copies, loadTexture: (image) => this.textures.load(image), loadGraphTexture: this.textures.graphLoader, warn });
+    this.assets = new AssetMaterials({ scene, read: opts.read ?? readAsset, copies: this.copies, loadTexture: (image) => this.textures.load(image), loadedTexture: (image) => this.textures.loaded(image), loadGraphTexture: this.textures.graphLoader, warn });
     this.scripts = new ScriptMaterials({
       copies: this.copies,
       textures: this.copyTextures,

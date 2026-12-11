@@ -107,7 +107,7 @@ test("Gizmos off hides every gizmo and debug drawing in the play view; the menu 
   await page.getByRole("button", { name: "Gizmo kinds" }).click();
   const menu = page.getByRole("dialog", { name: "Gizmo kinds" });
   await expect(menu.getByRole("checkbox")).toHaveCount(3);
-  await expect(menu.getByRole("checkbox", { name: "Navigation" })).toBeChecked();
+  await expect(menu.getByRole("checkbox", { name: "Navigation" })).not.toBeChecked(); // navigation's drawing only when asked for
   await menu.getByRole("checkbox", { name: "Selection outline" }).uncheck();
   await page.keyboard.press("Escape");
   await gizmos.click();

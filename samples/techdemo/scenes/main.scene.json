@@ -10001,9 +10001,7 @@
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
-              23.881216468178497,
-              1
-            ],
+              0.625, 1],
             "alignment": "view"
           }
         }
@@ -10146,9 +10144,7 @@
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
-              23.881216468178497,
-              1
-            ],
+              0.625, 1],
             "alignment": "view"
           }
         }
@@ -10291,9 +10287,7 @@
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
-              17.724563640609038,
-              1
-            ],
+              0.625, 1],
             "alignment": "view"
           }
         }
@@ -10436,9 +10430,7 @@
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
-              11.25,
-              1
-            ],
+              0.625, 1],
             "alignment": "view"
           }
         }
