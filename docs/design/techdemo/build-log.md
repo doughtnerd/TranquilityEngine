@@ -21,6 +21,12 @@ What was built per milestone of [plan.md](plan.md), what was found, and the reas
 - **What hiding the static meshes saves, by profile difference:** their opaque draws (~12 % of the main thread),
   shadow draws (~5 %) and instance refills inside those draws. Spread over Babylon's per-draw path; every single
   lever tried (draw caching, batching, refill skipping) moved the frame by 1 % or less.
+- **Static mesh merging (Unity's static batching), as a runtime spike:** static opaque props merged per material, first
+  per 24 m cell (1,150 meshes into 186), then across the whole map (1,276 into 128, 2.2 M vertices). Neither changed
+  the frame (44.7–47.5 ms merged, 45.2–46.4 ms original, alternating). Babylon already draws a source's visible
+  instances in one call, so the colour pass had about as many draws before as after; the draw count's floor is the
+  number of materials. Not built.
+- **Not GPU-bound:** a quarter of the resolution took the frame from about 45 to 41–42 ms.
 
 ## Red artifacts, foggy tavern, black lamps and ropes, head at Low, frame cost (ADR 0712, 0713) (2026-12-10)
 
