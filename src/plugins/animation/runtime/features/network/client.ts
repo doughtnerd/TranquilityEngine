@@ -31,7 +31,7 @@ import type { GraphMeta } from "../graph/asset";
 import { graphMeta, graphState, queueJump, queueLink, queueSlotPlay, queueSlotStop, setParameter } from "../graph/runtime";
 import { animatorsOf, clipEntry, type AnimatorRuntime } from "../instances";
 import { roleOf, sessionOf } from "./ghosts";
-import { netAnimator, queueReplicatedPlay, slotKey, trackEnd, type NetAnimator, type SlotTrack } from "./state";
+import { netAnimator, queueReplicatedPlay, trackEnd, type NetAnimator, type SlotTrack } from "./state";
 import { decodeLinks, decodeParameters, decodeSlots, decodeStates, type NetParameterValue, type NetSlot } from "./wire";
 
 /** How long a client's state machine may differ from the server's before it jumps (interpolated ghosts). */
@@ -122,15 +122,14 @@ function startRemote(rt: AnimatorRuntime, e: NetSlot, elapsed: number): SlotTrac
 /** Interpolated ghosts: replicated plays start (and stop) at their ticks. */
 function applySlots(na: NetAnimator, rt: AnimatorRuntime, now: number, dt: number): void {
   for (const e of na.remoteSlots) {
-    const key = slotKey(e.slot, e.clip, e.tick);
     const handled = na.handled.get(e.slot);
     if (handled && e.tick < handled.tick) continue; // older than a play already handled in the slot
-    if (handled?.key !== key) {
+    if (!handled || handled.clip !== e.clip || handled.tick !== e.tick) {
       if (e.tick > now) continue;
       // A clip seen for the first time starts loading; the play starts once it has, that much further in.
       if (clipEntry(rt, e.clip).handle === undefined) continue;
       const stoppedBefore = e.stopTick >= 0 && e.stopTick <= now;
-      na.handled.set(e.slot, { key, tick: e.tick, stopped: stoppedBefore });
+      na.handled.set(e.slot, { clip: e.clip, tick: e.tick, stopped: stoppedBefore });
       if (stoppedBefore) continue; // stopped before it showed here
       const track = startRemote(rt, e, (now - e.tick) * dt);
       if (track) na.slots.set(e.slot, track);
@@ -144,17 +143,36 @@ function applySlots(na: NetAnimator, rt: AnimatorRuntime, now: number, dt: numbe
   }
 }
 
+/** Whether the server shows the play `t` (same slot, clip and start tick). */
+function serverShows(na: NetAnimator, t: SlotTrack): boolean {
+  const remote = na.remoteSlots;
+  for (let i = 0; i < remote.length; i++) {
+    const e = remote[i]!;
+    if (e.slot === t.slot && e.clip === t.clip && e.tick === t.tick) return true;
+  }
+  return false;
+}
+
+/** The predicted plays the first pass of `reconcileSlots` looks at (a reused copy: it deletes from the map as it goes). */
+const predictedScratch: SlotTrack[] = [];
+const collectTrack = (t: SlotTrack): void => void predictedScratch.push(t);
+
 /** The owner's predicted ghost: reconciles its predicted slot plays (and their start ticks) with the server's. */
 function reconcileSlots(na: NetAnimator, rt: AnimatorRuntime, session: NetSession, dt: number): void {
   const newest = clientReplication(rt.world)?.newestTick ?? -1;
   const present = session.time.serverTick;
-  for (const t of [...na.slots.values()]) {
+  const tracks = predictedScratch;
+  const from = tracks.length; // nested use (none today) appends past the caller's entries
+  na.slots.forEach(collectTrack);
+  for (let i = from; i < tracks.length; i++) {
+    const t = tracks[i]!;
     if (t.remote || newest < t.tick + RECONCILE_MARGIN_TICKS) continue;
-    if (na.remoteSlots.some((e) => e.slot === t.slot && e.clip === t.clip && e.tick === t.tick)) continue;
+    if (serverShows(na, t)) continue;
     // The server has simulated past it and didn't play it: a misprediction.
     na.slots.delete(t.slot);
     if (t.play && !t.play.done) queueSlotStop(rt.animator, t.slot, t.fade);
   }
+  tracks.length = from;
   for (const e of na.remoteSlots) {
     const local = na.slots.get(e.slot);
     if (local && local.clip === e.clip && local.tick === e.tick) {
@@ -173,32 +191,54 @@ function reconcileSlots(na: NetAnimator, rt: AnimatorRuntime, session: NetSessio
   }
 }
 
+/** The pass `applyOne` applies for (module slots, so the per-Animator callback is made once, not per frame). */
+let passFrame: AnimationFrame | null = null;
+let passSession: NetSession | null = null;
+let passNow = 0;
+let passDt = 0;
+let passGrace = 0;
+
+function applyOne(rt: AnimatorRuntime): void {
+  const frame = passFrame!, session = passSession!, now = passNow, dt = passDt, grace = passGrace;
+  const a = rt.animator;
+  if ((a.updateMode === "fixed") !== frame.fixed || !rt.instance) return;
+  const role = roleOf(rt, session);
+  if (role !== "interpolated" && role !== "predicted") return;
+  const meta = graphMeta(a);
+  if (!meta) return;
+  const na = netAnimator(rt);
+  read(na, a);
+  if (role === "interpolated") {
+    applyParameters(na, a, meta, now, false);
+    applyLinks(na, a, now);
+    applyStates(na, a, meta, now, grace, 1 / session.tickRate);
+    applySlots(na, rt, now, dt);
+  } else {
+    applyParameters(na, a, meta, null, true);
+    applyLinks(na, a, null);
+    reconcileSlots(na, rt, session, dt);
+  }
+}
+
 /** @internal Clients: apply the replicated state of `frame`'s ghost Animators. */
 export function applyReplicated(frame: AnimationFrame): void {
   const session = sessionOf(frame.world);
   if (!session?.isClient) return;
   const time = session.time;
-  const now = time.interpolationTick + time.interpolationFraction;
-  const dt = frame.world.time.fixedDeltaTime;
-  const grace = GRACE_SECONDS * session.tickRate;
-  for (const rt of animatorsOf(frame.world)) {
-    const a = rt.animator;
-    if ((a.updateMode === "fixed") !== frame.fixed || !rt.instance) continue;
-    const role = roleOf(rt, session);
-    if (role !== "interpolated" && role !== "predicted") continue;
-    const meta = graphMeta(a);
-    if (!meta) continue;
-    const na = netAnimator(rt);
-    read(na, a);
-    if (role === "interpolated") {
-      applyParameters(na, a, meta, now, false);
-      applyLinks(na, a, now);
-      applyStates(na, a, meta, now, grace, 1 / session.tickRate);
-      applySlots(na, rt, now, dt);
-    } else {
-      applyParameters(na, a, meta, null, true);
-      applyLinks(na, a, null);
-      reconcileSlots(na, rt, session, dt);
-    }
+  // Saved and restored around the pass, so one reached from inside it (another World's frame) leaves this one's alone.
+  const outerFrame = passFrame, outerSession = passSession, outerNow = passNow, outerDt = passDt, outerGrace = passGrace;
+  passFrame = frame;
+  passSession = session;
+  passNow = time.interpolationTick + time.interpolationFraction;
+  passDt = frame.world.time.fixedDeltaTime;
+  passGrace = GRACE_SECONDS * session.tickRate;
+  try {
+    animatorsOf(frame.world).forEach(applyOne); // `forEach` with a hoisted callback: no iterator per frame
+  } finally {
+    passFrame = outerFrame;
+    passSession = outerSession;
+    passNow = outerNow;
+    passDt = outerDt;
+    passGrace = outerGrace;
   }
 }
