@@ -65,7 +65,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 ### 1.5 Sky, fog, weather
 | Feature | What to author | Status |
 |---|---|---|
-| Procedural sky, sun and moon, stars (0112, 0114, 0493, 0539) | `golden-hour.sky.json` (sun elevation about 6°, west), `Sky` | partial |
+| Procedural sky, sun and moon, stars (0112, 0114, 0493, 0539) | `golden-hour.sky.json` (sun elevation about 11°, west), `Sky` | partial |
 | Volumetric clouds (0689 §1) | sky cloud layers with `type: "volumetric"`, `bottom/top`, `cloudType`; tier `volumetricClouds` | GPU? (no per-pixel cloud shadow in PBR yet) |
 | Height fog, fog volumes (0071, 0110, 0672) | `Fog` (exponential height), `FogVolume` (sea mist banks, tavern haze) | done |
 | Volumetric fog (froxels), fog shader graphs, sampling (0675–0677) | `Fog` volumetric settings + a `fog` graph target (drifting noise); tier `volumetricFog` | partly done |

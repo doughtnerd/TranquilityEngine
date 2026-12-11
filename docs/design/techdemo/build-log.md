@@ -2,6 +2,19 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Golden hour retuned for shadows (2026-12-11)
+
+- **Why the ground showed no shadows:** a 6° sun through mie 2.2 haze gave 8.4 klx, and flat ground takes a tenth of
+  that; the sky's light swamped it. The sun (the Sun node, which places the sky's sun) is now 11° up and the haze mie
+  1.2. The lightmaps are rebaked for the new sun.
+- **Clouds took the gain back:** the volumetric layer's shadow at the camera dims the sun (ADR 0689). At 6° the sun's
+  path met the cloud layer outside the cloud shadow map, so it was never dimmed; from about 8° up it crosses the map,
+  and the old layer (coverage 0.42, 1400–3600 m) let nothing through. The layer is now sparser and thinner (coverage
+  0.2, density 0.3, 1400–2000 m): about 11 klx reaches the ground at the market, against 54 klx above the clouds. The
+  step at 8° is an engine issue, not fixed here.
+- **AO:** `aoIntensity` 1.4 → 4 and `aoRadius` 1.5 → 2.5 on every PostProcessing, now that AO only darkens sky light.
+- **Shadow reach:** the demo's High tier 80 → 120 m, Ultra 120 → 200 m, as the engine's defaults.
+
 ## Shadows on the ground and ambient occlusion (2026-12-11)
 
 - **AO drew over everything:** it was a post effect after TAA, so it darkened sunlit faces and the plaques as much as
