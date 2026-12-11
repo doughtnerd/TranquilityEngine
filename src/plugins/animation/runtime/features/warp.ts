@@ -12,20 +12,20 @@ import { Quaternion, Vector3 } from "../../../../engine/core/math";
 import { GameObject } from "../../../../engine/core/GameObject";
 import type { Animator } from "../components/Animator";
 import type { AnimatorWarpTarget } from "../types";
-import { warpState } from "./warp/state";
+import { warpRequest, warpState } from "./warp/state";
 
 /** @internal `Animator.warp`. */
 export function warp(animator: Animator, window: string, target: AnimatorWarpTarget | null): void {
   const s = warpState(animator);
   if (target === null) {
-    s.set(window, { target: null, sent: null });
+    s.set(window, warpRequest(null));
     return;
   }
   if (target instanceof GameObject) {
-    s.set(window, { target, sent: null });
+    s.set(window, warpRequest(target));
     return;
   }
   const position = target.position instanceof Vector3 ? target.position.clone() : null;
   const rotation = target.rotation instanceof Quaternion ? target.rotation.clone() : null;
-  s.set(window, { target: { position, rotation }, sent: null });
+  s.set(window, warpRequest({ position, rotation }));
 }

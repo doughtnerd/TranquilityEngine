@@ -12,13 +12,14 @@
 // activation order; an attachment that follows a bone of a skeleton carried by another attachment reads that one's
 // pose of this frame only if it was activated after it.
 import type { World } from "../../../../../engine/core/World";
-import { Mat4, Quaternion } from "../../../../../engine/core/math";
+import { Mat4 } from "../../../../../engine/core/math";
 import type { GameObject } from "../../../../../engine/core/GameObject";
 import { multiply34, toMat4 } from "../../affine";
 import type { BoneAttachment } from "../../components/BoneAttachment";
 import { HANDLE_INDEX_MASK, MATRIX_FLOATS } from "../../wasm/wire/core";
 import { applyBoneOverrides, posedMatrices } from "../bones";
 import { skeletonOnNode, type SkeletonRuntime } from "../instances";
+import { setWorldPosition, setWorldRotation } from "../ik/worldPose";
 
 interface FollowList {
   readonly attachments: BoneAttachment[];
@@ -95,6 +96,8 @@ const pos = [0, 0, 0];
 const rot = [0, 0, 0, 1];
 const scl = [1, 1, 1];
 const one = [1, 1, 1];
+/** The followed rotation, normalised (what `worldRotation` is set to). */
+const followed = { x: 0, y: 0, z: 0, w: 1 };
 
 /** Writes the bone's model-space 3×4 (row-major) into `out`; false when the bone isn't known. */
 function boneModelMatrix(s: SkeletonRuntime, bone: number, out: Float32Array): boolean {
@@ -113,7 +116,8 @@ function boneModelMatrix(s: SkeletonRuntime, bone: number, out: Float32Array): b
     multiply34(out, 0, core.views().matrices, at, info.bind, bone * 12);
     return true;
   }
-  out.set(info.restModel.subarray(bone * 12, bone * 12 + 12));
+  const rest = info.restModel;
+  for (let k = 0, at = bone * 12; k < 12; k++) out[k] = rest[at + k]!;
   return true;
 }
 
@@ -123,7 +127,9 @@ function follow(world: World): void {
   const list = lists.get(world);
   if (!list) return;
   applyBoneOverrides(world); // overrides written this frame first, whichever hook was registered first (T32)
-  for (const a of list.attachments) {
+  const attachments = list.attachments;
+  for (let i = 0; i < attachments.length; i++) {
+    const a = attachments[i]!;
     const t = a.node.transform;
     const s = skeletonFor(world, a);
     const skelTransform = s?.component.node.transform;
@@ -153,7 +159,16 @@ function follow(world: World): void {
     Mat4.compose(offsetMat, 0, pos, 0, rot, 0, one, 0);
     Mat4.multiplyAffine(worldMat, 0, tmp, 0, offsetMat, 0);
     Mat4.decompose(worldMat, 0, pos, 0, rot, 0, scl, 0);
-    if (a.follow !== "rotation") t.worldPosition = [pos[0]!, pos[1]!, pos[2]!];
-    if (a.follow !== "position") t.worldRotation = new Quaternion(rot[0]!, rot[1]!, rot[2]!, rot[3]!).normalize();
+    // `worldPosition` and `worldRotation` set as their setters do, without their objects (per attachment per frame).
+    if (a.follow !== "rotation") setWorldPosition(a.node, pos[0]!, pos[1]!, pos[2]!);
+    if (a.follow !== "position") {
+      // `Quaternion.normalize`'s arithmetic.
+      const l = Math.hypot(rot[0]!, rot[1]!, rot[2]!, rot[3]!) || 1;
+      followed.x = rot[0]! / l;
+      followed.y = rot[1]! / l;
+      followed.z = rot[2]! / l;
+      followed.w = rot[3]! / l;
+      setWorldRotation(a.node, followed);
+    }
   }
 }

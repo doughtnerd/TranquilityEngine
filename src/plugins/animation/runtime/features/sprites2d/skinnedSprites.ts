@@ -15,7 +15,7 @@
 //   world matrix; the sprite node's own transform, `size`, `pixelsPerUnit`, `flipX` and `flipY` don't apply.
 // - **Executor:** the kernel's JavaScript executor (`JsSkinRuns`): 2D meshes are small and the quad batch takes vertex
 //   arrays, so the CPU output goes straight into the batch. A pose that didn't change skins nothing.
-import { affineFromRows, affineInvert, affineMultiply, affineToRows, AFFINE_IDENTITY, type Affine2 } from "../../../../../engine/animation/sprites/affine2d";
+import { affineInvert, affineMultiply, AFFINE_IDENTITY, type Affine2 } from "../../../../../engine/animation/sprites/affine2d";
 import { autoWeights } from "../../../../../engine/animation/sprites/autoWeights";
 import { boneBinds, skeleton2D, toUnits } from "../../../../../engine/animation/sprites/skeleton2d";
 import { rectMesh } from "../../../../../engine/animation/sprites/spriteMesh";
@@ -39,17 +39,28 @@ export interface Skin2DMatrixSource {
 /** @internal The skeleton instances' matrices (`skeletonInstances.ts`). */
 export const SKELETON_2D_MATRICES: Skin2DMatrixSource = { matrices: skinningMatrices, version: skinningVersion };
 
+/** `findSkinned`'s answer (reused: read at once). */
+const found: { skeleton: Skeleton2D | null; skin: SliceSkinSource | null } = { skeleton: null, skin: null };
+
+/** Whether `r` draws skinned, with its Skeleton2D and skin in `found` (asked per sprite per frame: no object made). */
+function findSkinned(r: SpriteRenderer): boolean {
+  if (!r.sprite) return false;
+  const skeleton = r.node.getComponentInParent(Skeleton2D);
+  if (!skeleton) return false;
+  const skin = sliceSkin(r.sprite, r.node.world.settings.render.pixelsPerUnit);
+  if (!skin) return false;
+  found.skeleton = skeleton;
+  found.skin = skin;
+  return true;
+}
+
 /** @internal The Skeleton2D deforming `r` (on its node or the nearest above it) and its slice's skin, or null when `r` draws as a plain sprite. */
 export function skinnedSpriteOf(r: SpriteRenderer): { skeleton: Skeleton2D; skin: SliceSkinSource } | null {
-  if (!r.sprite) return null;
-  const skeleton = r.node.getComponentInParent(Skeleton2D);
-  if (!skeleton) return null;
-  const skin = sliceSkin(r.sprite, r.node.world.settings.render.pixelsPerUnit);
-  return skin ? { skeleton, skin } : null;
+  return findSkinned(r) ? { skeleton: found.skeleton!, skin: found.skin! } : null;
 }
 
 /** @internal The sprite claim (`render/spriteClaims.ts`): a skinned slice under a Skeleton2D. */
-export const claimsSkinnedSprite = (r: SpriteRenderer): boolean => skinnedSpriteOf(r) !== null;
+export const claimsSkinnedSprite = (r: SpriteRenderer): boolean => findSkinned(r);
 
 interface Entry {
   /** What the geometry was built from: the sprite, the skeleton's slice and node, both skins and the texture size. */
@@ -68,6 +79,20 @@ interface Entry {
   skinned: number | null;
   /** The texture's size was asked for and hasn't loaded: rebuild once it has. */
   waiting: boolean;
+  /** Clears `key` when the texture's size loads (made once with the entry, handed to every size query). */
+  readonly onSize: () => void;
+  /**
+   * What `key` was last made from, compared by identity each frame so the key (two JSON texts) is rebuilt only when one
+   * of them changed: the sprite, the skeleton's slice and node, both skins (`sliceSkin` answers one object per sidecar)
+   * and the texture size.
+   */
+  keyOf: { sprite: string; bones: string; entity: number; skin: SliceSkinSource | null; skelSkin: SliceSkinSource | null; w: number; h: number };
+  /** The palette `skin` fills (one per entry, sized with its bones). */
+  paletteData: Float32Array;
+  /** The tint last given and its hex text (rebuilt when the colour changes). */
+  tint: { r: number; g: number; b: number; hex: string };
+  /** The sync that last saw it (`SkinnedSprites.stamp`). */
+  seen: number;
   visible: boolean;
   /**
    * ADR 0415: the slice outline tied to the mesh, per point its nearest rest vertex and its offset from it (units), so the
@@ -78,10 +103,21 @@ interface Entry {
 
 const scratchPalette = (bones: number) => new Float32Array(Math.max(1, bones) * PALETTE_FLOATS);
 
+/** `setOrder`'s sort point (reused: the batch reads it at once). */
+const sortPoint = { y: 0 };
+
 /** @internal Draws a World's skinned sprites on quad batches. */
 export class SkinnedSprites {
   private readonly entries = new Map<SpriteRenderer, Entry>();
   private readonly warned = new Set<string>();
+  /** Counts syncs: an entry a sync didn't stamp went (or stopped being skinned). */
+  private stamp = 0;
+  /** `sync`'s World and the entries it found gone (reused by its hoisted `sweep`). */
+  private sweepWorld: World | null = null;
+  private readonly gone: SpriteRenderer[] = [];
+  private readonly sweep = (e: Entry, r: SpriteRenderer): void => {
+    if (e.seen !== this.stamp && r.node.world === this.sweepWorld) this.gone.push(r);
+  };
 
   constructor(
     private readonly host: QuadBatchHost,
@@ -91,14 +127,19 @@ export class SkinnedSprites {
 
   /** Once a frame, before the renderer draws. */
   sync(world: World): void {
-    const seen = new Set<SpriteRenderer>();
-    for (const r of world._componentsOfType(SpriteRenderer)) {
-      const found = skinnedSpriteOf(r);
-      if (!found) continue;
-      seen.add(r);
-      this.syncOne(world, r, found.skeleton, found.skin);
+    const stamp = ++this.stamp;
+    const renderers = world._componentsOfType(SpriteRenderer);
+    for (let i = 0; i < renderers.length; i++) {
+      const r = renderers[i]!;
+      if (!findSkinned(r)) continue;
+      this.syncOne(world, r, found.skeleton!, found.skin!).seen = stamp;
     }
-    for (const r of [...this.entries.keys()]) if (!seen.has(r) && r.node.world === world) this.release(r);
+    this.sweepWorld = world;
+    this.entries.forEach(this.sweep);
+    this.sweepWorld = null;
+    const gone = this.gone;
+    for (let i = 0; i < gone.length; i++) this.release(gone[i]!);
+    gone.length = 0;
   }
 
   /** A SpriteRenderer went (or stopped being skinned): its batch goes. */
@@ -146,31 +187,71 @@ export class SkinnedSprites {
 
   // --- steps -----------------------------------------------------------------------------------------------
 
-  private syncOne(world: World, r: SpriteRenderer, skeleton: Skeleton2D, skin: SliceSkinSource): void {
+  /** Syncs `r`'s entry (made on first sight); returns it. */
+  private syncOne(world: World, r: SpriteRenderer, skeleton: Skeleton2D, skin: SliceSkinSource): Entry {
     let e = this.entries.get(r);
     if (!e) {
-      e = { key: "", batch: this.host.createBatch(`skinned-sprite:${r.node.name}`), run: null, palette: null, skeletonNode: null, texture: "", rebind: [], positions: new Float32Array(0), uvs: new Float32Array(0), indices: new Uint32Array(0), skinned: null, waiting: false, visible: false, outline: null };
+      const onSize = () => {
+        const entry = this.entries.get(r);
+        if (entry) entry.key = ""; // rebuild with the size next sync
+      };
+      e = {
+        key: "",
+        batch: this.host.createBatch(`skinned-sprite:${r.node.name}`),
+        run: null,
+        palette: null,
+        skeletonNode: null,
+        texture: "",
+        rebind: [],
+        positions: new Float32Array(0),
+        uvs: new Float32Array(0),
+        indices: new Uint32Array(0),
+        skinned: null,
+        waiting: false,
+        visible: false,
+        outline: null,
+        onSize,
+        keyOf: { sprite: "", bones: "", entity: -1, skin: null, skelSkin: null, w: -1, h: -1 },
+        paletteData: scratchPalette(0),
+        tint: { r: Number.NaN, g: 0, b: 0, hex: "" },
+        seen: 0,
+      };
       this.entries.set(r, e);
     }
     const skelSkin = sliceSkin(skeleton.bones, world.settings.render.pixelsPerUnit);
-    const size = this.host.textureSize(skin.imagePath, () => {
-      const entry = this.entries.get(r);
-      if (entry) entry.key = ""; // rebuild with the size next sync
-    });
-    const key = `${r.sprite}|${skeleton.bones}|${skeleton.node.entity}|${JSON.stringify(skin.slice)}|${skin.frame.pixelsPerUnit}|${skelSkin ? JSON.stringify(skelSkin.skin.bones) : ""}|${size?.join("x") ?? ""}`;
-    if (key !== e.key) {
-      e.key = key;
-      this.build(e, r, skeleton, skin, skelSkin, size);
+    const size = this.host.textureSize(skin.imagePath, e.onSize);
+    const k = e.keyOf, w = size ? size[0] : -1, h = size ? size[1] : -1;
+    // The key (two JSON texts) is made again only when what it is made from changed (`Entry.keyOf`), or a size loaded.
+    if (e.key === "" || k.sprite !== r.sprite || k.bones !== skeleton.bones || k.entity !== skeleton.node.entity || k.skin !== skin || k.skelSkin !== skelSkin || k.w !== w || k.h !== h) {
+      k.sprite = r.sprite;
+      k.bones = skeleton.bones;
+      k.entity = skeleton.node.entity;
+      k.skin = skin;
+      k.skelSkin = skelSkin;
+      k.w = w;
+      k.h = h;
+      const key = `${r.sprite}|${skeleton.bones}|${skeleton.node.entity}|${JSON.stringify(skin.slice)}|${skin.frame.pixelsPerUnit}|${skelSkin ? JSON.stringify(skelSkin.skin.bones) : ""}|${size?.join("x") ?? ""}`;
+      if (key !== e.key) {
+        e.key = key;
+        this.build(e, r, skeleton, skin, skelSkin, size);
+      }
     }
     // In a y-sorted layer (ADR 0440) its sort point is the sprite node's world position, as a plain sprite's.
-    const y = world.worldMatrix(r.node.entity)[r.node.entity * 16 + 13]!;
-    e.batch.setOrder(r.sortingLayer, r.orderInLayer, { y });
-    e.batch.setTint(r.color.toHex(), r.color.a);
+    sortPoint.y = world.worldMatrix(r.node.entity)[r.node.entity * 16 + 13]!;
+    e.batch.setOrder(r.sortingLayer, r.orderInLayer, sortPoint);
+    const color = r.color, tint = e.tint;
+    if (tint.r !== color.r || tint.g !== color.g || tint.b !== color.b) {
+      tint.r = color.r;
+      tint.g = color.g;
+      tint.b = color.b;
+      tint.hex = color.toHex();
+    }
+    e.batch.setTint(tint.hex, color.a);
     e.batch.setMaterial(r.material); // ADR 0399: a normal map then follows the bones (the host's tangents)
     e.batch.setLayer(r.node.layer); // ADR 0696
     e.visible = r.isActiveAndEnabled && !!e.run;
     e.batch.setVisible(e.visible);
-    if (!e.run || !e.visible) return;
+    if (!e.run || !e.visible) return e;
     const node = e.skeletonNode!;
     const version = this.matrices.version(world, node);
     if (e.skinned !== version) {
@@ -178,6 +259,7 @@ export class SkinnedSprites {
       e.skinned = version;
     }
     e.batch.setMatrix(world.worldMatrix(node.entity), node.entity * 16);
+    return e;
   }
 
   /** The slice's geometry, run and rebind matrices (none until the texture's size is known). */
@@ -238,6 +320,7 @@ export class SkinnedSprites {
     e.positions = new Float32Array(n * 3);
     e.uvs = uvs;
     e.indices = Uint32Array.from(mesh.triangles);
+    e.paletteData = scratchPalette(e.rebind.length);
     e.run = this.runs.run(geometry);
     e.palette = this.runs.palette(`skinned sprite ${r.node.name}`);
     e.run.setPalette(e.palette);
@@ -246,11 +329,34 @@ export class SkinnedSprites {
 
   /** Skins the slice with `matrices` (the skeleton's this frame, or null: the bind pose) and hands the batch the result. */
   private skin(e: Entry, matrices: Float32Array | null): void {
-    const palette = scratchPalette(e.rebind.length);
-    e.rebind.forEach(({ bone, m }, j) => {
-      const s = matrices && bone >= 0 && (bone + 1) * PALETTE_FLOATS <= matrices.length ? affineFromRows(matrices, bone * PALETTE_FLOATS) : AFFINE_IDENTITY;
-      affineToRows(affineMultiply(s, m), palette, j * PALETTE_FLOATS);
-    });
+    const palette = e.paletteData;
+    // Entry `j` is `S[k] × rebind[j]` as rows: `affineFromRows`, `affineMultiply` and `affineToRows`' arithmetic, in place.
+    for (let j = 0; j < e.rebind.length; j++) {
+      const { bone, m: n } = e.rebind[j]!;
+      let s0 = 1, s1 = 0, s2 = 0, s3 = 1, s4 = 0, s5 = 0;
+      if (matrices && bone >= 0 && (bone + 1) * PALETTE_FLOATS <= matrices.length) {
+        const at = bone * PALETTE_FLOATS;
+        s0 = matrices[at]!;
+        s1 = matrices[at + 4]!;
+        s2 = matrices[at + 1]!;
+        s3 = matrices[at + 5]!;
+        s4 = matrices[at + 3]!;
+        s5 = matrices[at + 7]!;
+      }
+      const o = j * PALETTE_FLOATS;
+      palette[o] = s0 * n[0] + s2 * n[1];
+      palette[o + 1] = s0 * n[2] + s2 * n[3];
+      palette[o + 2] = 0;
+      palette[o + 3] = s0 * n[4] + s2 * n[5] + s4;
+      palette[o + 4] = s1 * n[0] + s3 * n[1];
+      palette[o + 5] = s1 * n[2] + s3 * n[3];
+      palette[o + 6] = 0;
+      palette[o + 7] = s1 * n[4] + s3 * n[5] + s5;
+      palette[o + 8] = 0;
+      palette[o + 9] = 0;
+      palette[o + 10] = 1;
+      palette[o + 11] = 0;
+    }
     e.palette!.upload(palette);
     e.run!.dispatch();
     const out = e.run!.output;

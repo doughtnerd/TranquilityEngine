@@ -17,6 +17,8 @@ export interface IKGoal {
   rotation: Quaternion | null;
   rotationWeight: number;
   hint: GoalTarget | null;
+  /** The pole slot's name the hint goes to (`<name>Pole`), made once when the goal is set. */
+  readonly pole: string;
 }
 
 /** Floats per world ray: origin xyz, unit direction xyz, length. */

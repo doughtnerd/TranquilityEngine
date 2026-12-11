@@ -46,6 +46,7 @@ class IKHandle implements AnimatorIKTarget {
       rotation,
       rotationWeight: unit(options.rotationWeight, rotation ? 1 : 0),
       hint: point(options.hint),
+      pole: `${this.name}Pole`,
     });
     return this;
   }

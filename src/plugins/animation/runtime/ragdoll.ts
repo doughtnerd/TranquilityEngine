@@ -115,7 +115,7 @@ export interface RagdollRig {
 
 /** @internal What the animation plugin offers a connected ragdoll plugin. Methods take the Animator that owns the instance. */
 export interface PhysicalAnimationSource {
-  /** The skeleton the Animator's instance is bound to, once it is (null before, or without a Skeleton). */
+  /** The skeleton the Animator's instance is bound to, once it is (null before, or without a Skeleton); the same object while the skeleton is. */
   rig(animator: Animator): RagdollRig | null;
   /** The default description for the Animator's skeleton (the core's builder: joint ranges, else profile roles), or null. */
   defaultDescription(animator: Animator): Promise<RagdollDescription | null>;
@@ -125,7 +125,11 @@ export interface PhysicalAnimationSource {
   detach(animator: Animator): void;
   /** Change an instance's controls. */
   control(animator: Animator, control: RagdollControl): void;
-  /** The drive targets `animation.FixedEvaluate` computed this fixed step, or null when it wrote none. */
+  /**
+   * The drive targets `animation.FixedEvaluate` computed this fixed step, or null when it wrote none. The answer (its
+   * `bones` array, every target and their vectors) is the Animator's own, rewritten by the next call for it: read it
+   * in the step, and copy what must outlive the call (asked every fixed step, so it allocates nothing).
+   */
   drives(animator: Animator): RagdollDrives | null;
   /** After the physics step: the simulated bodies, one per bone, into the graph's physical-pose input. */
   setPhysicalPose(animator: Animator, bodies: readonly RagdollBodyPose[]): void;
