@@ -32,6 +32,8 @@ class CoreTweenBackend implements TweenBackend {
   private readonly held = new LiveHandles();
   private readonly tweenChange = {} as TweenChange;
   private readonly seqChange = {} as SequenceChange;
+  /** Whether a sequence handle is still live (hoisted: `update` passes it per change record). */
+  private readonly isLive = (h: number): boolean => !!this.core.timelineInfo(h);
 
   constructor(private readonly core: AnimationCore) {
     this.world = core.openWorld();
@@ -83,7 +85,7 @@ class CoreTweenBackend implements TweenBackend {
     this.core.evaluate(this.world, pass, dtScaled, dtUnscaled);
     // What ended is forgotten, so `held` keeps only what `dispose` must end.
     for (let i = 0, n = this.core.tweenChangeCount(); i < n; i++) this.held.tweenChanged(this.core.tweenChange(i, this.tweenChange));
-    for (let i = 0, n = this.core.timelineChangeCount(); i < n; i++) this.held.sequenceChanged(this.core.timelineChange(i, this.seqChange), (h) => !!this.core.timelineInfo(h));
+    for (let i = 0, n = this.core.timelineChangeCount(); i < n; i++) this.held.sequenceChanged(this.core.timelineChange(i, this.seqChange), this.isLive);
   }
 
   rows(): TweenRows {

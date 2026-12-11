@@ -54,8 +54,17 @@ export interface SequenceOutputs {
 export function sequenceOutputViews(buffer: ArrayBuffer, values: number, weights: number): SequenceOutputs {
   // Unsigned shifts: a wasm32 memory can be up to 4 GiB, past which a signed `>> 2` turns the length negative.
   const words = (buffer.byteLength - values) >>> 2;
-  return { f32: new Float32Array(buffer, values, words), u32: new Uint32Array(buffer, values, words), weights: new Float32Array(buffer, weights, (buffer.byteLength - weights) >>> 2) };
+  const weightWords = (buffer.byteLength - weights) >>> 2;
+  // The same views while nothing moved: the tweens' update reads them every frame (one memory per module, so one entry each).
+  const cached = outputViews.get(buffer);
+  if (cached && cached.f32.byteOffset === values && cached.f32.length === words && cached.weights.byteOffset === weights && cached.weights.length === weightWords) return cached;
+  const made: SequenceOutputs = { f32: new Float32Array(buffer, values, words), u32: new Uint32Array(buffer, values, words), weights: new Float32Array(buffer, weights, weightWords) };
+  outputViews.set(buffer, made);
+  return made;
 }
+
+/** `sequenceOutputViews`' last answer per memory buffer (a moved memory is a new buffer: its old entry goes with it). */
+const outputViews = new WeakMap<ArrayBuffer, SequenceOutputs>();
 
 /** @internal A tween table and its sequences, in whichever module holds them. */
 export interface TweenBackend {

@@ -40,9 +40,20 @@ export function morphReach(g: SkinGeometry): Float32Array {
   return out;
 }
 
-/** The rest box grown by the morph targets at `weights` (`reach` from `morphReach`). */
-export function morphedBox(rest: Box6, reach: Float32Array, weights: ArrayLike<number>): Box6 {
-  const b: Box6 = [...rest];
+/** A box `out` when given (it may be the input box), else a new one. */
+function boxOut(out: Box6 | undefined): Box6 {
+  return out ?? [0, 0, 0, 0, 0, 0];
+}
+
+/** `box` copied into `out` (when it isn't `out` already). */
+function copyBox(box: Readonly<Box6>, out: Box6): Box6 {
+  if (box !== out) for (let k = 0; k < 6; k++) out[k] = box[k];
+  return out;
+}
+
+/** The rest box grown by the morph targets at `weights` (`reach` from `morphReach`), into `out` when given (else a new box). */
+export function morphedBox(rest: Box6, reach: Float32Array, weights: ArrayLike<number>, out?: Box6): Box6 {
+  const b = copyBox(rest, boxOut(out));
   const targets = reach.length / 3;
   for (let m = 0; m < targets && m < weights.length; m++) {
     const w = Math.abs(Number(weights[m]) || 0);
@@ -57,13 +68,15 @@ export function morphedBox(rest: Box6, reach: Float32Array, weights: ArrayLike<n
 
 /**
  * The bounds of the skinned mesh: `box` (the morphed rest box) through each of `joints`' palette
- * matrices (row-major 3×4, D10), united. No joints (no skin): `box` itself.
+ * matrices (row-major 3×4, D10), united. No joints (no skin): `box` itself. Into `into` when given (not `box`), else a new box.
  */
-export function skinnedBox(box: Box6, palette: Float32Array, joints: readonly number[]): Box6 {
-  if (!joints.length) return [...box];
-  const out: Box6 = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  for (const j of joints) {
-    const o = j * PALETTE_FLOATS;
+export function skinnedBox(box: Box6, palette: Float32Array, joints: readonly number[], into?: Box6): Box6 {
+  const out = boxOut(into === box ? undefined : into);
+  if (!joints.length) return copyBox(box, out);
+  out[0] = out[1] = out[2] = Infinity;
+  out[3] = out[4] = out[5] = -Infinity;
+  for (let i = 0; i < joints.length; i++) {
+    const o = joints[i]! * PALETTE_FLOATS;
     if (o + PALETTE_FLOATS > palette.length) continue;
     for (let row = 0; row < 3; row++) {
       // Per row, the extremes of a·p + t over the box are found per axis (the box's projection).
@@ -80,12 +93,15 @@ export function skinnedBox(box: Box6, palette: Float32Array, joints: readonly nu
       if (hi > out[row + 3]) out[row + 3] = hi;
     }
   }
-  return out[0] === Infinity ? [...box] : out;
+  return out[0] === Infinity ? copyBox(box, out) : out;
 }
 
-/** `box` through a column-major affine 4×4 matrix (the engine's world matrices) at `offset`: the transformed box's bounds. */
-export function transformBox(box: Box6, m: ArrayLike<number>, offset = 0): Box6 {
-  const out: Box6 = [0, 0, 0, 0, 0, 0];
+/**
+ * `box` through a column-major affine 4×4 matrix (the engine's world matrices) at `offset`: the transformed box's bounds,
+ * into `into` when given (not `box`), else a new box.
+ */
+export function transformBox(box: Box6, m: ArrayLike<number>, offset = 0, into?: Box6): Box6 {
+  const out = boxOut(into === box ? undefined : into);
   for (let row = 0; row < 3; row++) {
     let lo = m[offset + 12 + row];
     let hi = lo;

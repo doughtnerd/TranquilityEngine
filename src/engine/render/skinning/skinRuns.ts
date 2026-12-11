@@ -38,7 +38,7 @@ export type SkinExecutor = "webgpu" | "webgl2" | "js";
 
 /** One skeleton's bone palette on the GPU (or CPU), read by each of its meshes' runs. */
 export interface SkinPalette {
-  /** Upload a palette (12 floats a joint, D10); it takes more room when it has more joints than before. */
+  /** Upload a palette (12 floats a joint, D10), read during the call; it takes more room when it has more joints than before. */
   upload(palette: Float32Array): void;
   dispose(): void;
 }
@@ -438,7 +438,9 @@ class JsPalette implements SkinPalette {
   data = new Float32Array(PALETTE_FLOATS);
 
   upload(palette: Float32Array): void {
-    this.data = palette.slice();
+    // A copy (the caller's array may be a view of memory that changes); the same one while the size holds.
+    if (this.data.length === palette.length) this.data.set(palette);
+    else this.data = palette.slice();
   }
 
   dispose(): void {}

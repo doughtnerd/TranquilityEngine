@@ -21,7 +21,7 @@ import { HANDLE_INDEX_MASK } from "../../wasm/wire/core";
 import { BLACKBOARD_DIRTY, BLACKBOARD_PARAMS, BLACKBOARD_STRIDE, BLACKBOARD_VALUES, SET_PARAM } from "../../wasm/wire/graph";
 import { graphMeta } from "../graph/runtime";
 import { encodeParameter, PARAM_TYPE_IDS } from "../graph/parameters";
-import { animatorsOf, type AnimatorRuntime } from "../instances";
+import { animatorListOf, type AnimatorRuntime } from "../instances";
 import { cameraViews, lodStep, type CameraViews } from "../playback/view";
 import type { HostParameter } from "./inputs";
 
@@ -46,6 +46,9 @@ function controllerOf(rt: AnimatorRuntime): ControllerLike | null {
   return type ? (rt.animator.node.getComponent(type as unknown as abstract new () => Component) as ControllerLike | null) : null;
 }
 
+/** The `SET_PARAM` command's values (reused: the writer copies them at once). */
+const setParam = { instance: 0, param: 0, paramType: 0, w0: 0, w1: 0, w2: 0, w3: 0 };
+
 function write(frame: AnimationFrame, instance: number, p: HostParameter, value: number | number[]): void {
   const v = typeof value === "number" ? (p.type === "int" ? Math.round(value) : value) : value;
   if (!encodeParameter(p.type as GraphParamType, v, words, 0)) return;
@@ -57,7 +60,14 @@ function write(frame: AnimationFrame, instance: number, p: HostParameter, value:
     const dirty = row + BLACKBOARD_DIRTY + (p.index < 32 ? 0 : 4);
     bb.setUint32(dirty, (bb.getUint32(dirty, true) | (1 << (p.index & 31))) >>> 0, true);
   } else {
-    frame.core.commands.put(SET_PARAM, { instance, param: p.index, paramType: PARAM_TYPE_IDS[p.type], w0: words[0]!, w1: words[1]!, w2: words[2]!, w3: words[3]! });
+    setParam.instance = instance;
+    setParam.param = p.index;
+    setParam.paramType = PARAM_TYPE_IDS[p.type];
+    setParam.w0 = words[0]!;
+    setParam.w1 = words[1]!;
+    setParam.w2 = words[2]!;
+    setParam.w3 = words[3]!;
+    frame.core.commands.put(SET_PARAM, setParam);
   }
 }
 
@@ -82,7 +92,10 @@ const decomposed = { p: new Float32Array(3), q: new Float32Array(4), s: new Floa
 /** @internal `animation.Gather`'s matching sub-step (see the file header). */
 export function gatherMatchingInputs(frame: AnimationFrame): void {
   let cams: CameraViews | null = null;
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if (rt.instance === 0 || rt.ns !== frame.core || (rt.animator.updateMode === "fixed") !== frame.fixed) continue;
     const inputs = graphMeta(rt.animator)?.matching;
     if (!inputs) continue;

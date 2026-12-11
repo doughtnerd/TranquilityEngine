@@ -33,19 +33,35 @@ function tableFor(frame: AnimationFrame, rt: AnimatorRuntime, clip: number, data
   return t;
 }
 
+/** The frame `scatterOne` writes for (a module slot, so the per-Animator callback is made once, not per frame). */
+let scattering: AnimationFrame | null = null;
+
+function scatterOne(rt: AnimatorRuntime): void {
+  const frame = scattering!;
+  if (!inPass(frame, rt) || rt.frozen) return;
+  const core = frame.core.core;
+  const row = trackRow(rt.instance);
+  const clip = columnClip(trackWords(core), row);
+  if (!clip) return;
+  const data = clipData(core, clip);
+  if (data.columns.length === 0) return; // no property tracks: nothing to bind or write (most skeletal clips)
+  const table = tableFor(frame, rt, clip, data);
+  const { f32, u32 } = trackWords(core); // binding may read the core (asset bytes): views again
+  const at = (row + TRACK_COLUMNS) / 4;
+  const entries = table.entries;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!;
+    e.write(f32, u32, at + e.offset);
+  }
+}
+
 /** @internal Writes each Animator's bound property columns (see the file header). */
 export function scatterProperties(frame: AnimationFrame): void {
-  const core = frame.core.core;
-  for (const rt of animatorsOf(frame.world)) {
-    if (!inPass(frame, rt) || rt.frozen) continue;
-    const row = trackRow(rt.instance);
-    const clip = columnClip(trackWords(core), row);
-    if (!clip) continue;
-    const data = clipData(core, clip);
-    if (data.columns.length === 0) continue; // no property tracks: nothing to bind or write (most skeletal clips)
-    const table = tableFor(frame, rt, clip, data);
-    const { f32, u32 } = trackWords(core); // binding may read the core (asset bytes): views again
-    const at = (row + TRACK_COLUMNS) / 4;
-    for (const e of table.entries) e.write(f32, u32, at + e.offset);
+  const outer = scattering; // a write's setter could reach another World's apply
+  scattering = frame;
+  try {
+    animatorsOf(frame.world).forEach(scatterOne); // `forEach` with a hoisted callback: no iterator per frame
+  } finally {
+    scattering = outer;
   }
 }

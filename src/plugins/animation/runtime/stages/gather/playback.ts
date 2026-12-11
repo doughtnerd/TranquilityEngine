@@ -18,7 +18,7 @@ import {
   INPUT_TIME_SCALE,
   MAX_LAYERS,
 } from "../../wasm/wire/core";
-import { animatorsOf, releaseEarlierClips, type AnimatorRuntime } from "../../features/instances";
+import { animatorListOf, releaseEarlierClips, type AnimatorRuntime } from "../../features/instances";
 import { gameplayOnly } from "../../features/network/ghosts";
 import { syncServerBones } from "../../features/network/serverBones";
 import { flushQueue } from "../../features/playback/plays";
@@ -60,7 +60,10 @@ function writeRow(frame: AnimationFrame, rt: AnimatorRuntime, cams: CameraViews)
 /** @internal */
 export function gatherPlayback(frame: AnimationFrame): void {
   let cams: CameraViews | null = null;
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if (!inPass(frame, rt)) continue;
     cams ??= cameraViews(frame.world);
     writeRow(frame, rt, cams);

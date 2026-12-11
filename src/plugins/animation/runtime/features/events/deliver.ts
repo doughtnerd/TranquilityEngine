@@ -117,20 +117,46 @@ function decode(frame: AnimationFrame, rt: AnimatorRuntime, out: Pending[]): voi
   }
 }
 
+/** The decoded records awaiting delivery (reused each frame; a delivery that reaches `deliverEvents` again gets its own). */
+const queued: Pending[] = [];
+let delivering = false;
+/** The frame and list `decodeOne` fills (module slots, so its callback is made once, not per frame). */
+let decodeFrame: AnimationFrame | null = null;
+let decodeOut: Pending[] = queued;
+
+function decodeOne(rt: AnimatorRuntime): void {
+  if (!inPass(decodeFrame!, rt) || inEditMode(rt)) return;
+  decode(decodeFrame!, rt, decodeOut);
+}
+
 /** @internal Decodes every Animator's records of the pass, then delivers them (see the file header). */
 export function deliverEvents(frame: AnimationFrame): void {
-  let pending: Pending[] | null = null;
-  for (const rt of animatorsOf(frame.world)) {
-    if (!inPass(frame, rt) || inEditMode(rt)) continue;
-    decode(frame, rt, (pending ??= []));
+  // A behaviour's method that runs another World's frame would reach here mid-delivery: it gets a list of its own.
+  const nested = delivering;
+  const pending: Pending[] = nested ? [] : queued;
+  pending.length = 0;
+  decodeFrame = frame;
+  decodeOut = pending;
+  try {
+    animatorsOf(frame.world).forEach(decodeOne); // `forEach` with a hoisted callback: no iterator per frame
+  } finally {
+    decodeFrame = null;
+    decodeOut = queued;
   }
-  if (!pending?.length) return;
-  for (const p of pending) {
-    if (p.kind === "event") {
-      if (!p.event.node.isValid) continue;
-      if (p.message) frame.world._sendMessage([p.event.node], p.message, p.event);
-      AnimationEvents.push(p.event);
-    } else if (p.kind === "audio") playAudioKey(p.asset, p.params, p.weight, p.node);
-    else dispatchControl(p.control);
+  if (pending.length === 0) return;
+  delivering = true;
+  try {
+    for (let i = 0; i < pending.length; i++) {
+      const p = pending[i]!;
+      if (p.kind === "event") {
+        if (!p.event.node.isValid) continue;
+        if (p.message) frame.world._sendMessage([p.event.node], p.message, p.event);
+        AnimationEvents.push(p.event);
+      } else if (p.kind === "audio") playAudioKey(p.asset, p.params, p.weight, p.node);
+      else dispatchControl(p.control);
+    }
+  } finally {
+    delivering = nested;
+    if (!nested) pending.length = 0; // let the delivered events go
   }
 }

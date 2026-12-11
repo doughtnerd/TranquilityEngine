@@ -239,11 +239,25 @@ export function identityPalette(joints: number): Float32Array {
 /**
  * The palette to upload: `matrices` (12 floats a joint) when it covers `joints` entries, else a copy
  * padded with identities (a skeleton with fewer bones than a mesh names; no pose yet: all identities).
+ * The copy is written into `out` when it has exactly the palette's length (pass the last answer back to
+ * pad without allocating), else into a new array.
  */
-export function paletteFor(matrices: Float32Array | null, joints: number): Float32Array {
-  const need = Math.max(1, joints) * PALETTE_FLOATS;
+export function paletteFor(matrices: Float32Array | null, joints: number, out?: Float32Array | null): Float32Array {
+  const count = Math.max(1, joints);
+  const need = count * PALETTE_FLOATS;
   if (matrices && matrices.length >= need) return matrices;
-  const out = identityPalette(Math.max(1, joints));
-  if (matrices) out.set(matrices.subarray(0, Math.min(matrices.length, need)));
-  return out;
+  if (!out || out.length !== need || out === matrices) return padded(identityPalette(count), matrices);
+  out.fill(0);
+  for (let j = 0; j < count; j++) {
+    out[j * PALETTE_FLOATS] = 1;
+    out[j * PALETTE_FLOATS + 5] = 1;
+    out[j * PALETTE_FLOATS + 10] = 1;
+  }
+  return padded(out, matrices);
+}
+
+/** `palette` with `matrices`' floats (fewer than it holds) copied over its start. */
+function padded(palette: Float32Array, matrices: Float32Array | null): Float32Array {
+  if (matrices) for (let i = 0; i < matrices.length; i++) palette[i] = matrices[i]!;
+  return palette;
 }

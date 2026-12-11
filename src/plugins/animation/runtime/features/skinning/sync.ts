@@ -39,16 +39,33 @@ export const SKELETON_MATRICES: SkinningMatrixSource = { matrices: skinningMatri
 
 const sources = new WeakMap<ModelMesh, SkinnedMeshSource>();
 
-/** @internal A renderer's model meshes (`meshesIfLoaded`) with the skin fields their importer filled. */
+/** The model meshes a renderer's sources were last made from, and those sources (asked once a frame per renderer). */
+const resolved = new WeakMap<SkinnedMeshRenderer, { meshes: readonly ModelMesh[]; sources: readonly SkinnedMeshSource[] }>();
+
+/**
+ * @internal A renderer's model meshes (`meshesIfLoaded`) with the skin fields their importer filled. The same array
+ * while the renderer resolves to the same model meshes (render sync asks every frame).
+ */
 export const modelSkinnedMeshes: SkinnedMeshResolver = (r) => {
   const meshes = meshesIfLoaded(r.mesh);
   if (!meshes) return null;
-  return meshes.map((m) => {
+  const last = resolved.get(r);
+  if (last && sameMeshes(last.meshes, meshes)) return last.sources;
+  const made = meshes.map((m) => {
     let s = sources.get(m);
     if (!s) sources.set(m, (s = skinnedSourceOf(m)));
     return s;
   });
+  resolved.set(r, { meshes, sources: made });
+  return made;
 };
+
+function sameMeshes(a: readonly ModelMesh[], b: readonly ModelMesh[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 interface PaletteUse {
   readonly palette: SkinPalette;
@@ -61,6 +78,8 @@ interface PaletteUse {
   joints: number;
   /** The palette last uploaded (bounds read it). */
   data: Float32Array | null;
+  /** The identity-padded copy `paletteFor` last wrote (reused while the joints hold). */
+  padded: Float32Array | null;
   uploadedAt: number;
   /** Joints this frame's visible draws read; reset each frame. */
   want: number;
@@ -99,32 +118,68 @@ interface DrawState<M> {
   readonly needed: number;
   readonly rest: Box6;
   readonly reach: Float32Array;
+  /** The bounds it last set (rewritten in place) and the morphed rest box they're made from. */
+  readonly bounds: Box6;
+  readonly morphed: Box6;
   /** Dispatch at the next visible sync whatever changed (new, or its palette was swapped). */
   dirty: boolean;
   /** The palette upload (its frame) it last skinned with: a draw hidden through an upload catches up when shown. */
   skinnedWith: number;
 }
 
-interface Entry<M> {
+/** @internal One renderer as {@link SkinningSync.list} gives it (read-only; current as of the latest sync). */
+export interface SkinnedRendererState<M> {
+  readonly renderer: SkinnedMeshRenderer;
+  /** Its draws' level-0 meshes (empty until its model has loaded). */
+  readonly meshes: readonly M[];
+  /** Its model meshes with their levels (empty until its model has loaded). */
+  readonly levels: readonly LevelDraw<M>[];
+  /** Whether it shows now: active and enabled, with draws. */
+  readonly shows: boolean;
+}
+
+interface Entry<M> extends SkinnedRendererState<M> {
   sources: readonly SkinnedMeshSource[] | null;
   draws: DrawState<M>[];
+  meshes: M[];
+  levels: LevelDraw<M>[];
+  shows: boolean;
   palette: PaletteUse | null;
   weights: number[];
   placed: Float32Array | null;
   visible: boolean;
+  /** `fixed` bounds, rewritten in place each frame. */
+  readonly fixed: Box6;
 }
 
-const sameSources = (a: readonly SkinnedMeshSource[] | null, b: readonly SkinnedMeshSource[] | null): boolean =>
-  a === b || (!!a && !!b && a.length === b.length && a.every((s, i) => s.model === b[i].model));
+function sameSources(a: readonly SkinnedMeshSource[] | null, b: readonly SkinnedMeshSource[] | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i]!.model !== b[i]!.model) return false;
+  return true;
+}
 
-const sameWeights = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((w, i) => w === b[i]);
+function sameWeights(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 const scratch = new Float32Array(48);
+
+/** The materials request handed to each draw (`setMaterials` copies what it keeps), rewritten per renderer. */
+const request: { mesh: string; material: string; materials: readonly string[] | undefined } = { mesh: "", material: "", materials: undefined };
+
+const NO_LEVELS: readonly LevelDraw<never>[] = [];
 
 /** @internal Mirrors SkinnedMeshRenderers into `draws` (a renderer's skinned-mesh backend). */
 export class SkinningSync<M> {
   private readonly entries = new Map<SkinnedMeshRenderer, Entry<M>>();
+  /** The entries in the order they were made (what the per-frame walks index). */
+  private readonly entryList: Entry<M>[] = [];
   private readonly palettes = new Map<object, PaletteUse>();
+  /** The palettes in the order they were made. */
+  private readonly paletteList: PaletteUse[] = [];
   private frame = 0;
   /** The meshes of every draw (level 0, and levels made since): what a per-view drawing owns. */
   private readonly owned = new Set<M>();
@@ -138,12 +193,14 @@ export class SkinningSync<M> {
   /** Once a frame, before the renderer draws: every SkinnedMeshRenderer of `world`. */
   sync(world: World): void {
     const frame = ++this.frame;
-    for (const p of this.palettes.values()) p.want = 0;
+    const palettes = this.paletteList;
+    for (let i = 0; i < palettes.length; i++) palettes[i]!.want = 0;
     const renderers = world._componentsOfType(SkinnedMeshRenderer);
-    for (const r of renderers) this.prepare(r, frame);
-    for (const p of this.palettes.values()) if (p.seenAt === frame) this.upload(world, p, frame);
+    for (let i = 0; i < renderers.length; i++) this.prepare(renderers[i]!, frame);
+    for (let i = 0; i < palettes.length; i++) if (palettes[i]!.seenAt === frame) this.upload(world, palettes[i]!, frame);
     let dispatched = false;
-    for (const r of renderers) {
+    for (let i = 0; i < renderers.length; i++) {
+      const r = renderers[i]!;
       const e = this.entries.get(r);
       if (e?.visible && this.update(world, r, e)) dispatched = true;
     }
@@ -157,16 +214,25 @@ export class SkinningSync<M> {
     this.disposeDraws(e);
     this.releasePalette(e);
     this.entries.delete(r);
+    this.entryList.splice(this.entryList.indexOf(e), 1);
   }
 
   /** Each renderer with its meshes, and whether it shows now. */
   *renderers(): Iterable<{ renderer: SkinnedMeshRenderer; meshes: M[]; visible: boolean }> {
-    for (const [renderer, e] of this.entries) yield { renderer, meshes: e.draws.map((d) => d.draw.mesh), visible: e.visible && e.draws.length > 0 };
+    for (const e of this.entryList) yield { renderer: e.renderer, meshes: e.meshes.slice(), visible: e.shows };
+  }
+
+  /**
+   * Every renderer, in the order `renderers` gives them, without making anything: what the render feature walks each
+   * frame. The array and its states are the sync's own, current until the next `sync` or `release`.
+   */
+  list(): readonly SkinnedRendererState<M>[] {
+    return this.entryList;
   }
 
   /** A renderer's model meshes with their levels (empty until its model has loaded). */
   levelDraws(r: SkinnedMeshRenderer): readonly LevelDraw<M>[] {
-    return this.entries.get(r)?.draws.map((d) => d.level) ?? [];
+    return this.entries.get(r)?.levels ?? NO_LEVELS;
   }
 
   /** The renderer drawing `mesh` at any level, or null. */
@@ -190,6 +256,7 @@ export class SkinningSync<M> {
     for (const r of [...this.entries.keys()]) this.release(r);
     for (const p of this.palettes.values()) p.palette.dispose();
     this.palettes.clear();
+    this.paletteList.length = 0;
     this.draws.dispose();
   }
 
@@ -198,8 +265,12 @@ export class SkinningSync<M> {
   /** Draws, palette, visibility, shadows and materials of one renderer. */
   private prepare(r: SkinnedMeshRenderer, frame: number): void {
     let e = this.entries.get(r);
-    if (!e) this.entries.set(r, (e = { sources: null, draws: [], palette: null, weights: [], placed: null, visible: false }));
-    if (e.draws.some((d) => d.draw.lost)) {
+    if (!e) {
+      e = { renderer: r, sources: null, draws: [], meshes: [], levels: [], shows: false, palette: null, weights: [], placed: null, visible: false, fixed: [0, 0, 0, 0, 0, 0] };
+      this.entries.set(r, e);
+      this.entryList.push(e);
+    }
+    if (anyLost(e.draws)) {
       this.disposeDraws(e);
       e.sources = null;
     }
@@ -209,6 +280,8 @@ export class SkinningSync<M> {
       e.sources = sources;
       e.weights = [];
       e.draws = (sources ?? []).map((s) => this.createDraw(s, `${r.node.name}:${s.model.name}`));
+      e.meshes = e.draws.map((d) => d.draw.mesh);
+      e.levels = e.draws.map((d) => d.level);
     }
     const skeleton = this.skeletonOf(r);
     const key = skeleton ?? r;
@@ -218,16 +291,22 @@ export class SkinningSync<M> {
     }
     const p = e.palette;
     e.visible = r.isActiveAndEnabled;
-    for (const d of e.draws) {
-      d.draw.setPalette(p.palette);
-      d.draw.setEnabled(e.visible);
-      d.draw.setShadows(r.castShadows, r.receiveShadows);
-      d.draw.setLayer(r.node.layer);
-      d.draw.setMaterials({ mesh: r.mesh, material: r.material, materials: r.materials });
+    e.shows = e.visible && e.draws.length > 0;
+    request.mesh = r.mesh;
+    request.material = r.material;
+    request.materials = r.materials;
+    const draws = e.draws;
+    for (let i = 0; i < draws.length; i++) {
+      const d = draws[i]!.draw;
+      d.setPalette(p.palette);
+      d.setEnabled(e.visible);
+      d.setShadows(r.castShadows, r.receiveShadows);
+      d.setLayer(r.node.layer);
+      d.setMaterials(request);
     }
-    if (!e.visible || !e.draws.length) return;
+    if (!e.shows) return;
     p.seenAt = frame;
-    for (const d of e.draws) p.want = Math.max(p.want, d.needed);
+    for (let i = 0; i < draws.length; i++) p.want = Math.max(p.want, draws[i]!.needed);
   }
 
   /** Upload a palette when its skeleton's matrices changed, or its draws read more joints than it holds. */
@@ -236,7 +315,8 @@ export class SkinningSync<M> {
     if (p.version === version && p.want <= p.joints) return;
     const m = p.skeleton ? this.matrices.matrices(world, p.skeleton) : null;
     const joints = Math.max(p.want, m ? Math.floor(m.length / 12) : 0, 1);
-    const data = paletteFor(m, joints);
+    const data = paletteFor(m, joints, p.padded);
+    if (data !== m) p.padded = data;
     p.palette.upload(data);
     p.version = version;
     p.joints = joints;
@@ -249,16 +329,23 @@ export class SkinningSync<M> {
     const p = e.palette!;
     const weights = r.morphWeights;
     const weightsChanged = !sameWeights(e.weights, weights);
-    if (weightsChanged) e.weights = [...weights];
+    if (weightsChanged) {
+      // The entry's own copy, rewritten in place (the draws copy what they keep).
+      const own = e.weights;
+      own.length = weights.length;
+      for (let i = 0; i < weights.length; i++) own[i] = weights[i]!;
+    }
     let dispatched = false;
-    for (const d of e.draws) {
+    const draws = e.draws;
+    for (let i = 0; i < draws.length; i++) {
+      const d = draws[i]!;
       if (weightsChanged) d.draw.setMorphWeights(e.weights);
       if (!(d.skinnedWith !== p.uploadedAt || weightsChanged || d.dirty)) continue;
       d.draw.dispatch();
       d.dirty = false;
       d.skinnedWith = p.uploadedAt;
       dispatched = true;
-      if (r.boundsMode !== "fixed") d.draw.setBounds(skinnedBox(morphedBox(d.rest, d.reach, e.weights), p.data!, d.joints));
+      if (r.boundsMode !== "fixed") d.draw.setBounds(skinnedBox(morphedBox(d.rest, d.reach, e.weights, d.morphed), p.data!, d.joints, d.bounds));
     }
     // Placement: the skeleton node's world matrix (else the renderer's own).
     const placeNode = p.skeleton ?? r.node;
@@ -267,30 +354,37 @@ export class SkinningSync<M> {
     let moved = !e.placed;
     if (e.placed) for (let k = 0; k < 16 && !moved; k++) moved = e.placed[k] !== wm[o + k];
     if (moved) {
-      e.placed ??= new Float32Array(16);
-      e.placed.set(wm.subarray(o, o + 16));
-      for (const d of e.draws) d.draw.setWorldMatrix(e.placed, 0);
+      const placed = (e.placed ??= new Float32Array(16));
+      for (let k = 0; k < 16; k++) placed[k] = wm[o + k]!;
+      for (let i = 0; i < draws.length; i++) draws[i]!.draw.setWorldMatrix(placed, 0);
     }
     if (r.boundsMode === "fixed") {
-      const box = this.fixedBox(world, r, p.skeleton);
-      for (const d of e.draws) d.draw.setBounds(box);
+      const box = this.fixedBox(world, r, p.skeleton, e.fixed);
+      for (let i = 0; i < draws.length; i++) draws[i]!.draw.setBounds(box);
     }
     return dispatched;
   }
 
-  /** `boundsCenter`/`boundsSize` around the renderer's node, in the skeleton's model space. */
-  private fixedBox(world: World, r: SkinnedMeshRenderer, skeleton: GameObject | null): Box6 {
+  /** `boundsCenter`/`boundsSize` around the renderer's node, in the skeleton's model space, into `out`. */
+  private fixedBox(world: World, r: SkinnedMeshRenderer, skeleton: GameObject | null, out: Box6): Box6 {
     const c = r.boundsCenter;
     const s = r.boundsSize;
-    const local: Box6 = [c.x - s.x / 2, c.y - s.y / 2, c.z - s.z / 2, c.x + s.x / 2, c.y + s.y / 2, c.z + s.z / 2];
-    if (!skeleton || skeleton === r.node) return local;
+    const local = fixedLocal;
+    local[0] = c.x - s.x / 2;
+    local[1] = c.y - s.y / 2;
+    local[2] = c.z - s.z / 2;
+    local[3] = c.x + s.x / 2;
+    local[4] = c.y + s.y / 2;
+    local[5] = c.z + s.z / 2;
+    if (!skeleton || skeleton === r.node) return copyInto(local, out);
     // scratch[0..16) = skeleton⁻¹, [16..32) = renderer world, [32..48) = skeleton⁻¹ × renderer.
     const wm = world.worldMatrix(skeleton.entity);
-    if (!Mat4.invert(scratch, 0, wm, skeleton.entity * 16)) return local;
+    if (!Mat4.invert(scratch, 0, wm, skeleton.entity * 16)) return copyInto(local, out);
     const rm = world.worldMatrix(r.node.entity);
-    scratch.set(rm.subarray(r.node.entity * 16, r.node.entity * 16 + 16), 16);
+    const ro = r.node.entity * 16;
+    for (let k = 0; k < 16; k++) scratch[16 + k] = rm[ro + k]!;
     Mat4.multiply(scratch, 32, scratch, 0, scratch, 16);
-    return transformBox(local, scratch, 32);
+    return transformBox(local, scratch, 32, out);
   }
 
   // --- helpers ---------------------------------------------------------------------------------------------
@@ -313,7 +407,8 @@ export class SkinningSync<M> {
       },
       show: (mask) => draw.showLevels?.(mask),
     };
-    return { draw, level, all, joints: usedJoints(g), needed: jointsNeeded(g), rest: restBox(g), reach: morphReach(g), dirty: true, skinnedWith: -1 };
+    const rest = restBox(g);
+    return { draw, level, all, joints: usedJoints(g), needed: jointsNeeded(g), rest, reach: morphReach(g), bounds: [...rest], morphed: [...rest], dirty: true, skinnedWith: -1 };
   }
 
   private disposeDraws(e: Entry<M>): void {
@@ -321,7 +416,12 @@ export class SkinningSync<M> {
       for (const m of d.all) this.owned.delete(m);
       d.draw.dispose();
     }
-    e.draws = [];
+    if (e.draws.length) {
+      e.draws = [];
+      e.meshes = [];
+      e.levels = [];
+    }
+    e.shows = false;
     e.placed = null;
   }
 
@@ -333,8 +433,9 @@ export class SkinningSync<M> {
   private acquirePalette(key: object, skeleton: GameObject | null): PaletteUse {
     let p = this.palettes.get(key);
     if (!p) {
-      p = { palette: this.draws.palette(skeleton ? `skeleton ${skeleton.name}` : "bind pose"), key, skeleton, users: 0, version: null, joints: 0, data: null, uploadedAt: -1, want: 0, seenAt: -1 };
+      p = { palette: this.draws.palette(skeleton ? `skeleton ${skeleton.name}` : "bind pose"), key, skeleton, users: 0, version: null, joints: 0, data: null, padded: null, uploadedAt: -1, want: 0, seenAt: -1 };
       this.palettes.set(key, p);
+      this.paletteList.push(p);
     }
     p.users++;
     return p;
@@ -348,5 +449,20 @@ export class SkinningSync<M> {
     if (--p.users > 0) return;
     p.palette.dispose();
     this.palettes.delete(p.key);
+    this.paletteList.splice(this.paletteList.indexOf(p), 1);
   }
+}
+
+/** Whether any of `draws` lost its device. */
+function anyLost<M>(draws: readonly DrawState<M>[]): boolean {
+  for (let i = 0; i < draws.length; i++) if (draws[i]!.draw.lost) return true;
+  return false;
+}
+
+/** The fixed bounds in the renderer's own space (rewritten per call). */
+const fixedLocal: Box6 = [0, 0, 0, 0, 0, 0];
+
+function copyInto(box: Box6, out: Box6): Box6 {
+  for (let k = 0; k < 6; k++) out[k] = box[k];
+  return out;
 }

@@ -5,7 +5,8 @@
 //   (`World._afterPropagation`, D100), so writes from `lateUpdate()` (which runs after frame animation, D92), from
 //   `update()` and from systems all land this frame. BoneAttachments follow in the same hook list: their follow pass
 //   applies pending overrides first (`attachments/follow.ts` calls `applyBoneOverrides`), whichever hook was registered
-//   first, so attachments see the overridden pose.
+//   first, so attachments see the overridden pose. The hook stays registered while code keeps writing and goes after a
+//   frame with nothing written, so an override kept every frame costs no hook, and no objects, per frame.
 // - **Where:** on the host, not in the core. The core's matrix row is its output and may be reused as-is next frame
 //   (T82r skips rewriting an unchanged pose), so an override written there would outlive its frame. Instead the host
 //   recomputes the overridden bones and their descendants (each keeping its evaluated local transform) from the row
@@ -21,32 +22,42 @@ import type { Animator } from "../components/Animator";
 import type { AnimationFrame } from "../stages/frame";
 import type { AnimatorBone } from "../types";
 import { MATRIX_FLOATS } from "../wasm/wire/core";
-import { animatorRuntime, animatorsOf, matricesChanged, type AnimatorRuntime } from "./instances";
+import { animatorRuntime, animatorListOf, matricesChanged, type AnimatorRuntime } from "./instances";
 import { onceWarner } from "../../../../engine/core/onceWarnings";
 
-/** One bone's override: the parts written this frame. */
+/** Which parts of an `Override` were written this frame (0: none: not pending). */
+const P = 1, R = 2, S = 4;
+
+/**
+ * One bone's override slot: the parts written this frame (`mask`) and their numbers (`v`: position xyz, rotation xyzw,
+ * scale xyz). Made the first time code writes the bone and reused every frame after: a script that keeps an override
+ * writes it each frame.
+ */
 interface Override {
-  p?: [number, number, number];
-  r?: [number, number, number, number];
-  s?: [number, number, number];
+  mask: number;
+  readonly v: Float64Array;
 }
 
 interface BoneState {
-  /** Overrides waiting for this frame's post-propagation hook, by bone index. */
-  readonly pending: Map<number, Override>;
+  /** Override slots by bone index; the ones with a `mask` wait for this frame's post-propagation hook. */
+  readonly overrides: Map<number, Override>;
+  /** How many slots have a `mask`. */
+  pending: number;
   /** The overridden skinning matrices for the rest of the frame (bones × 12), or null. */
   posed: Float32Array | null;
+  /** The buffer `posed` points at while set (kept between frames). */
+  posedBuffer: Float32Array | null;
 }
 
 const states = new WeakMap<AnimatorRuntime, BoneState>();
-/** Per World: the Animators with pending overrides, and the hook applying them. */
-const pendingWorlds = new WeakMap<World, { readonly animators: Set<AnimatorRuntime>; remove: (() => void) | null }>();
+/** Per World: the Animators with pending overrides, and the hook applying them (kept while overrides keep coming). */
+const pendingWorlds = new WeakMap<World, { readonly animators: AnimatorRuntime[]; remove: (() => void) | null; applied: boolean }>();
 
 const warnOnce = onceWarner();
 
 function stateOf(rt: AnimatorRuntime): BoneState {
   let s = states.get(rt);
-  if (!s) states.set(rt, (s = { pending: new Map(), posed: null }));
+  if (!s) states.set(rt, (s = { overrides: new Map(), pending: 0, posed: null, posedBuffer: null }));
   return s;
 }
 
@@ -106,7 +117,13 @@ function readLocal(rt: AnimatorRuntime, b: number): void {
 
 // ------------------------------------------------------------------------------------------------ handles
 
-const IDENTITY_POS = Object.freeze([0, 0, 0] as const);
+/** `BoneHandle.target`'s answer (reused: read at once). */
+let targetRt: AnimatorRuntime | null = null;
+let targetBone = -1;
+/** `BoneHandle.read`'s answer: position xyz, rotation xyzw, scale xyz (reused: read at once). */
+const parts = new Float64Array(10);
+/** A written vector or quaternion as numbers (`readVec`). */
+const written = new Float64Array(4);
 
 class BoneHandle implements AnimatorBone {
   constructor(
@@ -114,75 +131,97 @@ class BoneHandle implements AnimatorBone {
     readonly name: string,
   ) {}
 
-  /** The runtime and bone index, or null (one warning) when there is no such bone. */
-  private target(): [AnimatorRuntime, number] | null {
+  /** Sets `targetRt` and `targetBone`; false (one warning) when there is no such bone. */
+  private target(): boolean {
     const rt = animatorRuntime(this.animator);
     const info = rt?.skeleton?.info;
     if (!rt || !info) {
       if (rt?.instance) warnOnce(`noskel:${this.animator.node.name}`, `[myco] ${this.animator.node.name}: Animator.bone("${this.name}"): the Animator animates no Skeleton, so it has no bones.`);
-      return null;
+      return false;
     }
     const b = info.indexOf(this.name);
     if (b < 0) {
       warnOnce(`bone:${rt.skeleton!.path}:${this.name}`, `[myco] ${this.animator.node.name}: Animator.bone(): the skeleton "${rt.skeleton!.path}" has no bone "${this.name}".`);
-      return null;
+      return false;
     }
-    return [rt, b];
+    targetRt = rt;
+    targetBone = b;
+    return true;
   }
 
-  private read(): Override | null {
-    const t = this.target();
-    if (!t) return null;
-    const [rt, b] = t;
+  /** This frame's local pose, with the writes waiting, into `parts`; false when there is no such bone. */
+  private read(): boolean {
+    if (!this.target()) return false;
+    const rt = targetRt!, b = targetBone;
     readLocal(rt, b);
-    const o = states.get(rt)?.pending.get(b);
-    return { p: o?.p ?? [tp[0]!, tp[1]!, tp[2]!], r: o?.r ?? [tq[0]!, tq[1]!, tq[2]!, tq[3]!], s: o?.s ?? [ts[0]!, ts[1]!, ts[2]!] };
+    const o = states.get(rt)?.overrides.get(b);
+    const m = o ? o.mask : 0;
+    for (let k = 0; k < 3; k++) parts[k] = m & P ? o!.v[k]! : tp[k]!;
+    for (let k = 0; k < 4; k++) parts[3 + k] = m & R ? o!.v[3 + k]! : tq[k]!;
+    for (let k = 0; k < 3; k++) parts[7 + k] = m & S ? o!.v[7 + k]! : ts[k]!;
+    return true;
   }
 
-  private write(part: keyof Override, v: readonly number[]): void {
-    const t = this.target();
-    if (!t) return;
-    const [rt, b] = t;
-    if (!v.every((x) => Number.isFinite(x))) return;
+  /** Writes part `bit` (`P`, `R` or `S`) from `written`; ignored unless every number is finite. */
+  private write(bit: number): void {
+    if (!this.target()) return;
+    const rt = targetRt!, b = targetBone;
+    const n = bit === R ? 4 : 3, at = bit === P ? 0 : bit === R ? 3 : 7;
+    for (let k = 0; k < n; k++) if (!Number.isFinite(written[k]!)) return;
     const s = stateOf(rt);
-    let o = s.pending.get(b);
-    if (!o) s.pending.set(b, (o = {}));
-    if (part === "r") o.r = [v[0]!, v[1]!, v[2]!, v[3]!];
-    else o[part] = [v[0]!, v[1]!, v[2]!];
+    let o = s.overrides.get(b);
+    if (!o) s.overrides.set(b, (o = { mask: 0, v: new Float64Array(10) }));
+    if (!o.mask) s.pending++;
+    o.mask |= bit;
+    for (let k = 0; k < n; k++) o.v[at + k] = written[k]!;
     schedule(rt);
   }
 
   get localPosition(): Vector3 {
-    const p = this.read()?.p ?? IDENTITY_POS;
-    return new Vector3(p[0], p[1], p[2]);
+    return this.read() ? new Vector3(parts[0]!, parts[1]!, parts[2]!) : new Vector3(0, 0, 0);
   }
   set localPosition(v: Vector3) {
-    this.write("p", vec(v, 3));
+    readVec(v, 3);
+    this.write(P);
   }
   get localRotation(): Quaternion {
-    const r = this.read()?.r ?? [0, 0, 0, 1];
-    return new Quaternion(r[0]!, r[1]!, r[2]!, r[3]!);
+    return this.read() ? new Quaternion(parts[3]!, parts[4]!, parts[5]!, parts[6]!) : new Quaternion(0, 0, 0, 1);
   }
   set localRotation(v: Quaternion) {
-    const q = vec(v, 4);
-    const len = Math.hypot(q[0]!, q[1]!, q[2]!, q[3]!);
-    if (len > 0) this.write("r", q.map((x) => x / len));
+    readVec(v, 4);
+    const len = Math.hypot(written[0]!, written[1]!, written[2]!, written[3]!);
+    if (!(len > 0)) return;
+    for (let k = 0; k < 4; k++) written[k] = written[k]! / len;
+    this.write(R);
   }
   get localScale(): Vector3 {
-    const s = this.read()?.s ?? [1, 1, 1];
-    return new Vector3(s[0]!, s[1]!, s[2]!);
+    return this.read() ? new Vector3(parts[7]!, parts[8]!, parts[9]!) : new Vector3(1, 1, 1);
   }
   set localScale(v: Vector3) {
-    this.write("s", vec(v, 3));
+    readVec(v, 3);
+    this.write(S);
   }
 }
 
-/** A vector or quaternion (or a number array) as `n` numbers. */
-function vec(v: unknown, n: 3 | 4): number[] {
-  if (Array.isArray(v)) return (v as unknown[]).slice(0, n).map(Number);
+/**
+ * A vector or quaternion (or a number array) as `n` numbers into `written` (no arrays made: a script that keeps an
+ * override writes it every frame). What isn't a number reads NaN, so the write is ignored: a non-object, or an array
+ * shorter than `n`.
+ */
+function readVec(v: unknown, n: 3 | 4): void {
+  if (Array.isArray(v)) {
+    for (let k = 0; k < n; k++) written[k] = k < v.length ? Number(v[k]) : Number.NaN;
+    return;
+  }
   const o = v as { x?: unknown; y?: unknown; z?: unknown; w?: unknown } | null;
-  if (!o || typeof o !== "object") return [Number.NaN];
-  return (n === 3 ? [o.x, o.y, o.z] : [o.x, o.y, o.z, o.w]).map(Number);
+  if (!o || typeof o !== "object") {
+    written.fill(Number.NaN);
+    return;
+  }
+  written[0] = Number(o.x);
+  written[1] = Number(o.y);
+  written[2] = Number(o.z);
+  if (n === 4) written[3] = Number(o.w);
 }
 
 const handles = new WeakMap<Animator, Map<string, BoneHandle>>();
@@ -198,46 +237,80 @@ export function bone(animator: Animator, name: string): AnimatorBone {
 
 // ------------------------------------------------------------------------------------------------ applying
 
-/** Registers the World's post-propagation hook for `rt`'s pending overrides. */
+/**
+ * Registers the World's post-propagation hook for `rt`'s pending overrides. The hook stays while code keeps writing
+ * (each frame, to keep an override) and goes after the first frame with nothing to apply (`boneHook`), so a kept
+ * override doesn't register (and allocate) a hook every frame.
+ */
 function schedule(rt: AnimatorRuntime): void {
   let w = pendingWorlds.get(rt.world);
-  if (!w) pendingWorlds.set(rt.world, (w = { animators: new Set(), remove: null }));
-  w.animators.add(rt);
-  w.remove ??= rt.world._afterPropagation(applyBoneOverrides);
+  if (!w) pendingWorlds.set(rt.world, (w = { animators: [], remove: null, applied: false }));
+  if (!w.animators.includes(rt)) w.animators.push(rt);
+  w.remove ??= rt.world._afterPropagation(boneHook);
+}
+
+/** The World's hook: applies what's pending; with nothing applied this frame (by it or the attachments' pass), it goes. */
+function boneHook(world: World): void {
+  const w = pendingWorlds.get(world);
+  if (!w) return;
+  if (w.animators.length || w.applied) {
+    applyBoneOverrides(world);
+    w.applied = false;
+    return;
+  }
+  w.remove?.();
+  w.remove = null;
 }
 
 const oldModel: { a: Float64Array } = { a: new Float64Array(0) };
 const newModel: { a: Float64Array } = { a: new Float64Array(0) };
+/** Which bones `applyTo` recomputed (grown with the largest skeleton). */
+const changedBones: { a: Uint8Array } = { a: new Uint8Array(0) };
 const local34 = new Float64Array(12);
 const trs = new Float64Array(10);
 
+const clearMask = (o: Override): void => {
+  o.mask = 0;
+};
+
+function clearPending(s: BoneState): void {
+  if (!s.pending) return;
+  s.overrides.forEach(clearMask);
+  s.pending = 0;
+}
+
 function applyTo(rt: AnimatorRuntime, s: BoneState): void {
   const info = rt.skeleton?.info;
-  if (!info || !s.pending.size) {
-    s.pending.clear();
+  if (!info || !s.pending) {
+    clearPending(s);
     return;
   }
   const n = info.bones;
   if (oldModel.a.length < n * 12) {
     oldModel.a = new Float64Array(n * 12);
     newModel.a = new Float64Array(n * 12);
+    changedBones.a = new Uint8Array(n);
   }
   const before = oldModel.a, after = newModel.a;
   for (let b = 0; b < n; b++) modelOf(rt, b, before, b * 12);
-  const posed = s.posed && s.posed.length === n * 12 ? s.posed : new Float32Array(n * 12);
-  const changed = new Uint8Array(n);
+  const posed = s.posedBuffer && s.posedBuffer.length === n * 12 ? s.posedBuffer : (s.posedBuffer = new Float32Array(n * 12));
+  const changed = changedBones.a;
+  changed.fill(0, 0, n);
   for (let b = 0; b < n; b++) {
     const p = info.parents[b]!;
-    const o = s.pending.get(b);
-    if (!o && (p < 0 || !changed[p])) {
+    const o = s.overrides.get(b);
+    const m = o ? o.mask : 0;
+    if (!m && (p < 0 || !changed[p])) {
       for (let k = 0; k < 12; k++) after[b * 12 + k] = before[b * 12 + k]!;
     } else {
       localFrom(info.parents, before, b, local34);
-      if (o) {
+      if (m) {
         toMat4(m4, 0, local34, 0);
         Mat4.decompose(m4, 0, tp, 0, tq, 0, ts, 0);
-        const pp = o.p ?? tp, rr = o.r ?? tq, ss = o.s ?? ts;
-        trs.set([pp[0]!, pp[1]!, pp[2]!, rr[0]!, rr[1]!, rr[2]!, rr[3]!, ss[0]!, ss[1]!, ss[2]!]);
+        const v = o!.v;
+        for (let k = 0; k < 3; k++) trs[k] = m & P ? v[k]! : tp[k]!;
+        for (let k = 0; k < 4; k++) trs[3 + k] = m & R ? v[3 + k]! : tq[k]!;
+        for (let k = 0; k < 3; k++) trs[7 + k] = m & S ? v[7 + k]! : ts[k]!;
         compose34(local34, 0, trs, 0, 3, 7);
       }
       if (p < 0) for (let k = 0; k < 12; k++) after[b * 12 + k] = local34[k]!;
@@ -247,7 +320,7 @@ function applyTo(rt: AnimatorRuntime, s: BoneState): void {
     multiply34(posed, b * 12, after, b * 12, info.inverseBind, b * 12);
   }
   s.posed = posed;
-  s.pending.clear();
+  clearPending(s);
   matricesChanged(rt);
 }
 
@@ -257,19 +330,22 @@ function applyTo(rt: AnimatorRuntime, s: BoneState): void {
  */
 export function applyBoneOverrides(world: World): void {
   const w = pendingWorlds.get(world);
-  if (!w) return;
-  for (const rt of w.animators) {
+  if (!w || !w.animators.length) return;
+  const list = w.animators;
+  for (let i = 0; i < list.length; i++) {
+    const rt = list[i]!;
     const s = states.get(rt);
     if (s && !rt.detached) applyTo(rt, s);
   }
-  w.animators.clear();
-  w.remove?.();
-  w.remove = null;
+  list.length = 0;
+  w.applied = true;
 }
-
 /** @internal `animation.Apply`: last frame's overrides end; the core's fresh pose shows until code overrides again. */
 export function clearBoneOverrides(frame: AnimationFrame): void {
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if ((rt.animator.updateMode === "fixed") !== frame.fixed) continue;
     const s = states.get(rt);
     if (s?.posed) {

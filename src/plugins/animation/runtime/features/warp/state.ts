@@ -10,8 +10,14 @@ export type WarpGoal = GameObject | { readonly position: Vector3 | null; readonl
 /** @internal One window's request. */
 export interface WarpRequest {
   readonly target: WarpGoal;
-  /** The instance and the words last sent for it ("instance:px,py,…"), or null when nothing was sent yet. */
-  sent: string | null;
+  /** The instance last sent for (0: nothing sent yet), and the numbers sent, as f32: position xyz, rotation xyzw. */
+  sentInstance: number;
+  readonly sent: Float32Array;
+}
+
+/** @internal A request for `target`, nothing sent yet. */
+export function warpRequest(target: WarpGoal): WarpRequest {
+  return { target, sentInstance: 0, sent: new Float32Array(7) };
 }
 
 const states = new WeakMap<Animator, Map<string, WarpRequest>>();

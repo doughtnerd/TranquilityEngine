@@ -4,7 +4,7 @@
 // An editor preview in a scene being edited (ADR 0026, D135) poses the character in place: no root motion.
 import { Quaternion, Vector3 } from "../../../../../engine/core/math";
 import { RootMotion } from "../../buffers";
-import { animatorsOf, inEditMode } from "../../features/instances";
+import { animatorListOf, inEditMode } from "../../features/instances";
 import { applyRootDelta } from "../../features/playback/rootMotion";
 import { HANDLE_INDEX_MASK, ROOT_STRIDE } from "../../wasm/wire/core";
 import type { AnimationFrame } from "../frame";
@@ -14,7 +14,10 @@ const FLOATS = ROOT_STRIDE / 4;
 
 /** @internal */
 export function applyRootMotion(frame: AnimationFrame): void {
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if (!inPass(frame, rt) || inEditMode(rt)) continue;
     const roots = frame.core.core.views().roots;
     const at = (rt.instance & HANDLE_INDEX_MASK) * FLOATS;

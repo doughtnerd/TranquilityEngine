@@ -43,11 +43,11 @@ import {
   STATUS_UNREACHABLE,
   TRAVEL,
 } from "../../wasm/wire/graph";
-import { animatorRuntime, animatorsOf, clipEntry, skeletonProfileOf, type AnimatorRuntime, type ClipEntry, type SkeletonRuntime } from "../instances";
-import { readDebugReport, type DebugReport } from "../debug/report";
+import { animatorRuntime, animatorListOf, clipEntry, skeletonProfileOf, type AnimatorRuntime, type ClipEntry, type SkeletonRuntime } from "../instances";
+import { newDebugReport, readDebugReport, readDebugReportInto, type DebugReport, type MutableDebugReport } from "../debug/report";
 import { acquireGraph, releaseGraph, type GraphMeta, type LoadedGraph } from "./asset";
 import { layerWeightIndex, machineFor } from "./graphNames";
-import { MachineClocks } from "./machineClocks";
+import { emptyInto, MachineClocks, type AnimatorStateOut } from "./machineClocks";
 import { ParameterBlock } from "./parameterBlock";
 import { sectionRangeOf, sectionToPlay, type SlotSection } from "./slotSections";
 import { warnOnce } from "./warnOnce";
@@ -126,6 +126,8 @@ interface GraphRuntime {
   readonly links: Map<number, LoadedGraph>;
   /** This frame's debug report, once read. */
   debug: DebugReport | null;
+  /** The report `debug` is read into, reused every frame (allocated once, on the first read). */
+  debugScratch: MutableDebugReport | null;
 }
 
 /** Per Animator, across its instances: what waits for an instance, computed parameters, the latest slot play. */
@@ -196,6 +198,7 @@ export async function createGraphInstance(rt: AnimatorRuntime, ns: AnimationWorl
     travels: [],
     links: new Map(),
     debug: null,
+    debugScratch: null,
   };
   let map = byInstance.get(ns);
   if (!map) byInstance.set(ns, (map = new Map()));
@@ -273,7 +276,7 @@ export function setParameter(animator: Animator, name: string | number, value: A
     return;
   }
   const ag = animatorGraph(animator);
-  if (ag.runtime) ag.runtime.params.write(name, value, String(name));
+  if (ag.runtime) ag.runtime.params.write(name, value); // its label (for a warning) is made only when one is needed
   else if (typeof name === "string") ag.named.set(name, value);
   else warnOnce(`early:${animator.node.name}`, `[myco] ${animator.node.name}: Animator's graph hasn't loaded yet, so parameters can't be set by index; set by name instead.`);
 }
@@ -290,6 +293,14 @@ export function parameterIndex(animator: Animator, name: string): number {
  */
 export function writtenParameters(animator: Animator, include: (index: number) => boolean): [number, number | boolean | number[]][] {
   return animatorGraphs.get(animator)?.runtime?.params.written(include) ?? [];
+}
+
+/**
+ * @internal {@link writtenParameters} without allocating: `visit` gets each written parameter `include` accepts, in index
+ * order; a vector value is a shared array valid only during its call. Nothing without a graph instance.
+ */
+export function visitWrittenParameters(animator: Animator, include: (index: number) => boolean, visit: (index: number, value: number | boolean | readonly number[]) => void): void {
+  animatorGraphs.get(animator)?.runtime?.params.visitWritten(include, visit);
 }
 
 // ------------------------------------------------------------------------------------------------ API intents
@@ -560,19 +571,34 @@ function flushIntent(frame: AnimationFrame, g: GraphRuntime, intent: Intent): bo
   }
 }
 
-function runComputes(ag: AnimatorGraph, g: GraphRuntime): void {
-  for (const [name, fn] of ag.computes) {
-    let value: AnimatorParameterValue;
-    try {
-      value = fn();
-    } catch (err) {
-      if (!ag.computeErrors.has(name)) {
-        ag.computeErrors.add(name);
-        console.error(`[myco] ${g.rt.animator.node.name}: the computed parameter "${name}" threw (logged once):`, err);
-      }
-      continue;
+// The Animator `runComputes` is running, for `runCompute` (hoisted, so the per-frame `forEach` makes no closure and no
+// entry arrays; a compute can't start another gather, so one pair is enough).
+let computeAg: AnimatorGraph | null = null;
+let computeG: GraphRuntime | null = null;
+
+function runCompute(fn: () => AnimatorParameterValue, name: string): void {
+  const ag = computeAg!, g = computeG!;
+  let value: AnimatorParameterValue;
+  try {
+    value = fn();
+  } catch (err) {
+    if (!ag.computeErrors.has(name)) {
+      ag.computeErrors.add(name);
+      console.error(`[myco] ${g.rt.animator.node.name}: the computed parameter "${name}" threw (logged once):`, err);
     }
-    g.params.write(name, value, name);
+    return;
+  }
+  g.params.write(name, value, name);
+}
+
+function runComputes(ag: AnimatorGraph, g: GraphRuntime): void {
+  if (!ag.computes.size) return;
+  computeAg = ag;
+  computeG = g;
+  try {
+    ag.computes.forEach(runCompute);
+  } finally {
+    computeAg = computeG = null;
   }
 }
 
@@ -585,7 +611,10 @@ function graphInPass(frame: AnimationFrame, rt: AnimatorRuntime): GraphRuntime |
 
 /** @internal `animation.Gather`'s graph step: computed parameters, parameter rows, then queued commands in call order. */
 export function gatherGraphs(frame: AnimationFrame): void {
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     const g = graphInPass(frame, rt);
     if (!g) continue;
     const ag = animatorGraph(rt.animator);
@@ -595,7 +624,7 @@ export function gatherGraphs(frame: AnimationFrame): void {
       g.debugSent = true;
       frame.core.commands.put(DEBUG, { instance: g.instance, flags: DEBUG_ON });
     }
-    flushIntents(frame, g, ag);
+    if (ag.queue.length) flushIntents(frame, g, ag);
   }
 }
 
@@ -647,7 +676,10 @@ export function applyGraphs(frame: AnimationFrame): void {
       if (g) refusal(g, refused);
     }
   }
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     const g = graphInPass(frame, rt);
     if (!g) continue;
     g.debug = null;
@@ -700,17 +732,18 @@ function debugView(g: GraphRuntime): DebugReport | null {
   if (g.debug) return g.debug;
   const core = g.ns.core;
   if (!g.ns.open || core.debugWrite(g.instance) === 0) return null;
-  g.debug = readDebugReport(core.views().data, core.debugPtr());
+  g.debug = readDebugReportInto(core.views().data, core.debugPtr(), (g.debugScratch ??= newDebugReport()));
   return g.debug;
 }
 
 /**
- * @internal The debug report of `animator`'s graph instance as of its last evaluate (read once per frame and shared
- * with `state()`), or null: no graph instance, still loading, or the core not open.
+ * @internal The debug report of `animator`'s graph instance as of its last evaluate, as a new report the caller may keep
+ * (the debugger), or null: no graph instance, still loading, or the core not open.
  */
 export function graphDebugReport(animator: Animator): DebugReport | null {
   const g = animatorGraphs.get(animator)?.runtime;
-  return g ? debugView(g) : null;
+  if (!g || !g.ns.open || g.ns.core.debugWrite(g.instance) === 0) return null;
+  return readDebugReport(g.ns.core.views().data, g.ns.core.debugPtr());
 }
 
 /** @internal `animator`'s live graph instance: its handle, the loaded graph's handle and tables; null without one. */
@@ -721,10 +754,15 @@ export function graphInstanceOf(animator: Animator): { readonly instance: number
 
 const EMPTY_STATE: AnimatorStateInfo = Object.freeze({ name: "", time: 0, normalizedTime: 0, weight: 0, transitioningTo: null });
 
-/** @internal `Animator.state(layer)` on a graph Animator, as of the last evaluation. */
-export function graphState(animator: Animator, layer: AnimatorLayer): AnimatorStateInfo {
+/**
+ * @internal `Animator.state(layer)` on a graph Animator, as of the last evaluation. With `out` (a host stage reading it
+ * every frame), the state is written into `out` and `out` returned, so nothing is allocated; without it, a new object
+ * (or the frozen empty state), as `state()` gives scripts.
+ */
+export function graphState(animator: Animator, layer: AnimatorLayer, out?: AnimatorStateOut): AnimatorStateInfo {
   const g = animatorGraphs.get(animator)?.runtime;
-  if (!g) return EMPTY_STATE;
+  if (!g) return out ? emptyInto(out) : EMPTY_STATE;
   const m = machineFor(g.graph.meta, layer);
-  return g.machines.current(m) < 0 ? EMPTY_STATE : g.machines.stateInfo(m, debugView(g));
+  if (g.machines.current(m) < 0) return out ? emptyInto(out) : EMPTY_STATE;
+  return g.machines.stateInfo(m, debugView(g), out);
 }

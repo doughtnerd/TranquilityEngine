@@ -66,6 +66,36 @@ export function decodeParameter(type: GraphParamType, words: Uint32Array, at: nu
   }
 }
 
+const VEC2: number[] = [0, 0];
+const VEC3: number[] = [0, 0, 0];
+const QUAT: number[] = [0, 0, 0, 0];
+
+/**
+ * @internal {@link decodeParameter} without allocating: a vector parameter comes back in one shared array per width,
+ * rewritten by the next call, so read it before decoding another.
+ */
+export function decodeParameterShared(type: GraphParamType, words: Uint32Array, at: number): number | boolean | readonly number[] | null {
+  switch (type) {
+    case "vec2":
+      VEC2[0] = fromBits(words[at]!);
+      VEC2[1] = fromBits(words[at + 1]!);
+      return VEC2;
+    case "vec3":
+      VEC3[0] = fromBits(words[at]!);
+      VEC3[1] = fromBits(words[at + 1]!);
+      VEC3[2] = fromBits(words[at + 2]!);
+      return VEC3;
+    case "quat":
+      QUAT[0] = fromBits(words[at]!);
+      QUAT[1] = fromBits(words[at + 1]!);
+      QUAT[2] = fromBits(words[at + 2]!);
+      QUAT[3] = fromBits(words[at + 3]!);
+      return QUAT;
+    default:
+      return decodeParameter(type, words, at) as number | boolean | null;
+  }
+}
+
 /** @internal Writes `value` as a `type` parameter's four words at `out[at]`; false (nothing written) when it doesn't fit. */
 export function encodeParameter(type: GraphParamType, value: unknown, out: Uint32Array, at: number): boolean {
   // No arrays made here: the host writes parameters every frame (motion matching's inputs, gameplay's `set`).
