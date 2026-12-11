@@ -9,7 +9,7 @@ const ON = ["MYCO_HEIGHT_FOG"];
 
 /** The hook's code as JavaScript, with the fog's uniforms. */
 function hook(defines = ON, color = [1, 1, 1, 1]) {
-  return heightFogShader().source.js({ defines, uniforms: { mycoHeightFog: [fog.density, fog.base, fog.falloff, 1], mycoHeightFogColor: color } });
+  return heightFogShader().source.js({ defines, uniforms: { mycoHeightFog: [fog.density, fog.base, fog.falloff, 1], mycoHeightFogColor: color, mycoHeightFogSun: [0, 0, 0, 0], mycoHeightFogSunDir: [0, 1, 0, 0] } });
 }
 
 /** The fog amount from an eye at height `eyeY` to a point `distance` metres away at height `pointY`. */
@@ -20,6 +20,22 @@ function amount(eyeY: number, pointY: number, distance: number, defines = ON): n
 }
 
 describe("height fog (ADR 0110)", () => {
+  it("glows towards the sun: its sun share through the Fog's anisotropy lobe, averaging the isotropic share (ADR 0726)", () => {
+    const lit = heightFogShader().source.js({ defines: ON, uniforms: { mycoHeightFog: [fog.density, fog.base, fog.falloff, 1], mycoHeightFogColor: [0.1, 0.1, 0.1, 1], mycoHeightFogSun: [1, 0.8, 0.6, 0.6], mycoHeightFogSunDir: [1, 0, 0, 0] } }).fn("mycoHeightFogLit");
+    const toward = lit([100, 0, 0], [0, 0, 0]) as number[];
+    const away = lit([-100, 0, 0], [0, 0, 0]) as number[];
+    expect(toward[0]).toBeGreaterThan(away[0]! * 20);
+    expect(away[0]).toBeGreaterThan(0.1); // the ambient part everywhere
+    // Averaged over every direction the lobe is the isotropic share.
+    let sum = 0;
+    const n = 2000;
+    for (let i = 0; i < n; i++) {
+      const z = 1 - (2 * (i + 0.5)) / n, r = Math.sqrt(1 - z * z), phi = i * 2.399963;
+      sum += (lit([r * Math.cos(phi), z, r * Math.sin(phi)], [0, 0, 0]) as number[])[0]! - 0.1;
+    }
+    expect(sum / n).toBeCloseTo(1, 1);
+  });
+
   it("is thicker low down than high up, and grows with distance", () => {
     expect(amount(0, 0, 20)).toBeGreaterThan(amount(10, 10, 20));
     expect(amount(0, 0, 40)).toBeGreaterThan(amount(0, 0, 20));
@@ -56,7 +72,7 @@ describe("height fog (ADR 0110)", () => {
     expect(source.text("glsl")).toContain("uniform vec4 mycoHeightFogColor;");
     expect(source.text("glsl")).toContain("vec3 mycoApplyHeightFog(vec3 c, vec3 p, vec3 eye) {");
     // With the fog volumes (ADR 0672) and volumetric fog's lookup (ADR 0675).
-    expect(uniforms).toEqual(["mycoHeightFog", "mycoHeightFogColor", "mycoFogVolumeInfo", "mycoFogVolumes", "mycoVolInfo", "mycoVolGrid", "mycoVolView", "mycoVolProj", "mycoVolProj2"]);
+    expect(uniforms).toEqual(["mycoHeightFog", "mycoHeightFogColor", "mycoHeightFogSun", "mycoHeightFogSunDir", "mycoFogVolumeInfo", "mycoFogVolumes", "mycoVolInfo", "mycoVolGrid", "mycoVolView", "mycoVolProj", "mycoVolProj2"]);
   });
 
   it("compiles in only where the scene has it and the mesh takes fog", async () => {

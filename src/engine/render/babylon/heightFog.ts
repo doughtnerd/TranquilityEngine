@@ -54,7 +54,16 @@ export interface HeightFogState {
   density: number;
   base: number;
   falloff: number;
+  /** The fog's colour lit by everything but the sun's lobe (linear). */
   color: [number, number, number];
+  /**
+   * ADR 0726: the sun's share of a lit fog's colour as an isotropic medium would scatter it (linear; 0 without one), the
+   * direction towards the sun, and the Fog's anisotropy: the fog scatters it through a Henyey–Greenstein lobe, as
+   * Unreal's height fog's directional inscattering, so it glows towards the sun.
+   */
+  sun?: [number, number, number];
+  sunDirection?: [number, number, number];
+  anisotropy?: number;
 }
 
 const states = new WeakMap<Scene, HeightFogState>();
@@ -128,7 +137,7 @@ function fogVolumesCompiled(scene: Scene): boolean {
  */
 export function setHeightFog(scene: Scene, next: HeightFogState): void {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { on: false, density: 0, base: 0, falloff: 0, color: [1, 1, 1] }));
+  if (!s) states.set(scene, (s = { on: false, density: 0, base: 0, falloff: 0, color: [1, 1, 1], sun: [0, 0, 0], sunDirection: [0, 1, 0], anisotropy: 0 }));
   const toggled = s.on !== next.on;
   s.on = next.on;
   s.density = next.density;
@@ -137,6 +146,11 @@ export function setHeightFog(scene: Scene, next: HeightFogState): void {
   s.color[0] = next.color[0];
   s.color[1] = next.color[1];
   s.color[2] = next.color[2];
+  for (let i = 0; i < 3; i++) {
+    s.sun![i] = next.sun?.[i] ?? 0;
+    s.sunDirection![i] = next.sunDirection?.[i] ?? (i === 1 ? 1 : 0);
+  }
+  s.anisotropy = Math.min(0.9, Math.max(-0.9, next.anisotropy ?? 0));
   if (toggled) {
     scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
     for (const m of shaderUsers.get(scene) ?? []) syncDefines(m, scene);
@@ -157,7 +171,20 @@ export function heightFogOn(scene: Scene): boolean {
 const AMOUNT = shaderSource(/* KSL */ `
 UNIFORM(KV4, mycoHeightFog);
 UNIFORM(KV4, mycoHeightFogColor);
+UNIFORM(KV4, mycoHeightFogSun);
+UNIFORM(KV4, mycoHeightFogSunDir);
 #ifdef MYCO_HEIGHT_FOG
+// ADR 0726: the fog's colour seen along eye -> p: its ambient-lit colour plus the sun's share through a Henyey-Greenstein
+// lobe (mycoHeightFogSun: the share as isotropic, w the anisotropy), so it glows towards the sun.
+FN(KV3, mycoHeightFogLit, KV3 p, KV3 eye) {
+  VAR(KV3, v) = p - eye;
+  VAR(KF, len) = max(length(v), 1e-4);
+  VAR(KF, mu) = dot(v / len, UNI(mycoHeightFogSunDir).xyz);
+  VAR(KF, g) = UNI(mycoHeightFogSun).w;
+  VAR(KF, g2) = g * g;
+  VAR(KF, lobe) = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5);
+  return UNI(mycoHeightFogColor).xyz + UNI(mycoHeightFogSun).xyz * lobe;
+}
 FN(KF, mycoHeightFogDensity, KV3 p) {
   return max(0.0, UNI(mycoHeightFog).x) * exp(-max(1e-4, UNI(mycoHeightFog).z) * max(0.0, p.y - UNI(mycoHeightFog).y));
 }
@@ -269,7 +296,8 @@ FN(KV4, mycoAnalyticFog, KV3 p, KV3 eye) {
   VAR(KV4, r) = KV4(0.0, 0.0, 0.0, 1.0);
 #ifdef MYCO_HEIGHT_FOG
   VAR(KF, h) = mycoHeightFogAmount(p, eye);
-  r = KV4(UNI(mycoHeightFogColor).x * h, UNI(mycoHeightFogColor).y * h, UNI(mycoHeightFogColor).z * h, 1.0 - h);
+  VAR(KV3, hc) = mycoHeightFogLit(p, eye);
+  r = KV4(hc.x * h, hc.y * h, hc.z * h, 1.0 - h);
 #endif
 #ifdef MYCO_FOG_VOLUMES
   VAR(KV4, v) = mycoFogVolumesAt(p, eye);
@@ -369,6 +397,8 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
       ubo: [
         { name: "mycoHeightFog", size: 4, type: "vec4" },
         { name: "mycoHeightFogColor", size: 4, type: "vec4" },
+        { name: "mycoHeightFogSun", size: 4, type: "vec4" },
+        { name: "mycoHeightFogSunDir", size: 4, type: "vec4" },
         { name: "mycoFogVolumeInfo", size: 4, type: "vec4" },
         { name: "mycoFogVolumes", size: 4, type: "vec4", arraySize: FOG_VOLUME_MAX * FOG_VOLUME_VEC4S },
         ...VOLUMETRIC_UBO,
@@ -382,6 +412,8 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     if (s?.on) {
       ubo.updateFloat4("mycoHeightFog", s.density, s.base, s.falloff, 1);
       ubo.updateFloat4("mycoHeightFogColor", s.color[0], s.color[1], s.color[2], 1);
+      ubo.updateFloat4("mycoHeightFogSun", s.sun![0], s.sun![1], s.sun![2], s.anisotropy!);
+      ubo.updateFloat4("mycoHeightFogSunDir", s.sunDirection![0], s.sunDirection![1], s.sunDirection![2], 0);
     }
     const v = volumeStates.get(scene);
     // The count every time, 0 too: the define stays on with no volumes (`fogVolumesCompiled`), and a stale count drew the last ones.
@@ -507,13 +539,15 @@ export function bindFogMedia(effect: Effect, scene: Scene): void {
   if (s?.on) effect.setFloat4("mycoHeightFog", s.density, s.base, s.falloff, 1);
   else effect.setFloat4("mycoHeightFog", 0, 0, 1, 1);
   effect.setFloat4("mycoHeightFogColor", s?.color[0] ?? 1, s?.color[1] ?? 1, s?.color[2] ?? 1, 1);
+  effect.setFloat4("mycoHeightFogSun", s?.sun?.[0] ?? 0, s?.sun?.[1] ?? 0, s?.sun?.[2] ?? 0, s?.anisotropy ?? 0);
+  effect.setFloat4("mycoHeightFogSunDir", s?.sunDirection?.[0] ?? 0, s?.sunDirection?.[1] ?? 1, s?.sunDirection?.[2] ?? 0, 0);
   const v = volumeStates.get(scene);
   effect.setFloat4("mycoFogVolumeInfo", v?.count ?? 0, 0, 0, 0);
   if (v && v.count > 0) effect.setFloatArray4("mycoFogVolumes", v.data);
 }
 
 /** The analytic fog's uniforms, which a froxel pass binds with `bindFogMedia`. */
-export const FOG_MEDIA_UNIFORMS: readonly string[] = Object.freeze(["mycoHeightFog", "mycoHeightFogColor", "mycoFogVolumeInfo", "mycoFogVolumes"]);
+export const FOG_MEDIA_UNIFORMS: readonly string[] = Object.freeze(["mycoHeightFog", "mycoHeightFogColor", "mycoHeightFogSun", "mycoHeightFogSunDir", "mycoFogVolumeInfo", "mycoFogVolumes"]);
 
 /**
  * @internal The fog code as a shader source (ADR 0250), for the froxel passes (ADR 0675): the density functions
@@ -594,6 +628,8 @@ export function useHeightFog(material: ShaderMaterial, scene: Scene): () => void
     if (s?.on) {
       effect.setFloat4("mycoHeightFog", s.density, s.base, s.falloff, 1);
       effect.setFloat4("mycoHeightFogColor", s.color[0], s.color[1], s.color[2], 1);
+      effect.setFloat4("mycoHeightFogSun", s.sun![0], s.sun![1], s.sun![2], s.anisotropy!);
+      effect.setFloat4("mycoHeightFogSunDir", s.sunDirection![0], s.sunDirection![1], s.sunDirection![2], 0);
     }
     const v = volumeStates.get(scene);
     effect.setFloat4("mycoFogVolumeInfo", v?.count ?? 0, 0, 0, 0); // 0 too (see bindForSubMesh)

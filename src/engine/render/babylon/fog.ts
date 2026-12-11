@@ -21,7 +21,7 @@ import { froxelGrid } from "../volumetricGrid";
 import { FOG_VOLUME_MAX, fogVolumeLimit, fogVolumeShape, selectFogVolumes, type FogVolumeBounds } from "../fogVolumes";
 import type { RenderFeatureSpec } from "../renderFeatures";
 import type { BabylonFeature, FeatureSyncContext } from "./feature";
-import { fogLight } from "./fogLight";
+import { fogLight, fogSunShare } from "./fogLight";
 import { setFogVolumes, setHeightFog, type FogVolumeState } from "./heightFog";
 import type { LightingContributions } from "./lighting";
 import { hasSceneFrame } from "./sceneDepthRegistry";
@@ -32,7 +32,10 @@ import { emptyFogGraphValues, setVolumetricFog, type VolumetricFogSettings } fro
 /** √2.2: Babylon's PBR raises the fog factor to 2.2, which for exponential-squared fog is the density × √2.2 (ADR 0708). */
 const PBR_FOG_POWER_SQRT = Math.sqrt(2.2);
 const HEIGHT_FOG_OFF = { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number] };
-const HEIGHT_FOG_SCRATCH = { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number] };
+const HEIGHT_FOG_SCRATCH = {
+  on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number],
+  sun: [0, 0, 0] as [number, number, number], sunDirection: [0, 1, 0] as [number, number, number], anisotropy: 0,
+};
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const ORIGIN = [0, 0, 0];
 const colorScratch = new Color3();
@@ -69,8 +72,11 @@ export class FogFeature implements BabylonFeature {
   private skyFogState: { amount: number; color: Color4 } | null = null;
   /** The light reaching the fog this frame (`fogLight`), for the `lit` colour mode. */
   private readonly light = new Float32Array(3);
+  private readonly sunShare = new Float32Array(3);
+  private readonly sunToward = new Float32Array(3);
   /** The fog's linear colour this frame (lit when `lit`): height fog's, and what PBR surfaces fog towards. */
   private readonly linear = new Color3();
+  private readonly albedo = new Color3();
   /** Reused each frame: the gathered volumes (one per slot, grown as needed), this frame's candidates, the chosen. */
   private readonly gathered: Gathered[] = [];
   private readonly candidates: Gathered[] = [];
@@ -149,6 +155,18 @@ export class FogFeature implements BabylonFeature {
     hf.color[0] = linear.r;
     hf.color[1] = linear.g;
     hf.color[2] = linear.b;
+    hf.sun[0] = hf.sun[1] = hf.sun[2] = 0;
+    if (light) {
+      // ADR 0726: a lit fog scatters the sun's share through its anisotropy's lobe, as Unreal's directional inscattering.
+      fogSunShare(s, this.sunShare, this.sunToward);
+      const albedo = this.albedo.set(fog.color.r, fog.color.g, fog.color.b).toLinearSpaceToRef(this.albedo);
+      for (let i = 0; i < 3; i++) {
+        hf.sun[i] = (i === 0 ? albedo.r : i === 1 ? albedo.g : albedo.b) * this.sunShare[i]!;
+        hf.color[i] = Math.max(0, hf.color[i]! - hf.sun[i]!);
+        hf.sunDirection[i] = this.sunToward[i]!;
+      }
+      hf.anisotropy = fog.anisotropy;
+    }
     setHeightFog(s, hf);
     this.syncVolumetric(world, fog, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null));
   }

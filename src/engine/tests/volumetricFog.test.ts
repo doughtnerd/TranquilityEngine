@@ -584,7 +584,7 @@ describe("the apply-to-opaque pass (ADR 0675)", () => {
       uniforms: {
         ...cam.uniforms,
         mycoHeightFog: heightFog,
-        mycoHeightFogColor: [1, 1, 1, 1],
+        mycoHeightFogColor: [1, 1, 1, 1], mycoHeightFogSun: [0, 0, 0, 0], mycoHeightFogSunDir: [0, 1, 0, 0],
         mycoFogVolumeInfo: [0, 0, 0, 0],
         mycoFogVolumes: Array.from({ length: FOG_VOLUME_MAX * FOG_VOLUME_VEC4S }, ZERO),
         mycoVolApply: [sky, 0, 0, 0],
@@ -622,10 +622,10 @@ describe("transparent surfaces under volumetric fog (ADR 0675)", () => {
   const hook = (on: number) =>
     heightFogShader().source.js({
       defines: ["MYCO_HEIGHT_FOG", "MYCO_VOLUMETRIC_FOG"],
-      uniforms: { ...cam.uniforms, mycoVolInfo: [on, ...cam.uniforms.mycoVolInfo.slice(1)], mycoHeightFog: [0.05, 0, 0.2, 1], mycoHeightFogColor: [1, 1, 1, 1], mycoFogVolumeInfo: [0, 0, 0, 0], mycoFogVolumes: Array.from({ length: FOG_VOLUME_MAX * FOG_VOLUME_VEC4S }, ZERO) },
+      uniforms: { ...cam.uniforms, mycoVolInfo: [on, ...cam.uniforms.mycoVolInfo.slice(1)], mycoHeightFog: [0.05, 0, 0.2, 1], mycoHeightFogColor: [1, 1, 1, 1], mycoHeightFogSun: [0, 0, 0, 0], mycoHeightFogSunDir: [0, 1, 0, 0], mycoFogVolumeInfo: [0, 0, 0, 0], mycoFogVolumes: Array.from({ length: FOG_VOLUME_MAX * FOG_VOLUME_VEC4S }, ZERO) },
       textures: { mycoVolumetricFog: integratedAtlas().sample },
     });
-  const analytic = heightFogShader().source.js({ defines: ["MYCO_HEIGHT_FOG"], uniforms: { mycoHeightFog: [0.05, 0, 0.2, 1], mycoHeightFogColor: [1, 1, 1, 1] } });
+  const analytic = heightFogShader().source.js({ defines: ["MYCO_HEIGHT_FOG"], uniforms: { mycoHeightFog: [0.05, 0, 0.2, 1], mycoHeightFogColor: [1, 1, 1, 1], mycoHeightFogSun: [0, 0, 0, 0], mycoHeightFogSunDir: [0, 1, 0, 0] } });
 
   it("read the camera's integrated atlas at the fragment through the same hook", () => {
     const depth = sliceDepth(3, Z, cam.start, cam.end);

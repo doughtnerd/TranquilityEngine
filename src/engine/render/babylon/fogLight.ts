@@ -34,6 +34,32 @@ export function ambientRadiance(scene: Scene, out: Float32Array | number[]): voi
 }
 
 /**
+ * ADR 0726: the share of `fogLight` that comes from directional lights (`out` rgb), and the way towards the brightest of
+ * them (`toward`, unit; straight up without one): what analytic height fog scatters through its sun lobe.
+ */
+export function fogSunShare(scene: Scene, out: Float32Array | number[], toward: Float32Array | number[]): void {
+  out[0] = out[1] = out[2] = 0;
+  toward[0] = 0;
+  toward[1] = 1;
+  toward[2] = 0;
+  let best = 0;
+  for (const light of scene.lights) {
+    if (light.getTypeID() !== LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT || !light.isEnabled() || !(light.intensity > 0)) continue;
+    const l = light as DirectionalLight, k = light.intensity * ISOTROPIC * cloudShadowAtCamera(scene, light);
+    out[0]! += l.diffuse.r * k;
+    out[1]! += l.diffuse.g * k;
+    out[2]! += l.diffuse.b * k;
+    if (k > best) {
+      best = k;
+      const d = l.direction, n = Math.hypot(d.x, d.y, d.z) || 1;
+      toward[0] = -d.x / n;
+      toward[1] = -d.y / n;
+      toward[2] = -d.z / n;
+    }
+  }
+}
+
+/**
  * The radiance a white, thick fog sends toward the eye: the ambient radiance plus each lit directional light's
  * illuminance through an isotropic phase. Analytic fog has no view direction to aim a phase lobe with, nor shadows,
  * so this is the volumetric fog's lighting without its sunbeams.

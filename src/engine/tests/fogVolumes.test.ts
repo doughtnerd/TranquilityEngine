@@ -34,7 +34,7 @@ function hook(vols: Vol[], defines = ["MYCO_FOG_VOLUMES"], heightFog = [0, 0, 1,
   });
   return heightFogShader().source.js({
     defines,
-    uniforms: { mycoFogVolumeInfo: [vols.length, 0, 0, 0], mycoFogVolumes: data, mycoHeightFog: heightFog, mycoHeightFogColor: [1, 1, 1, 1] },
+    uniforms: { mycoFogVolumeInfo: [vols.length, 0, 0, 0], mycoFogVolumes: data, mycoHeightFog: heightFog, mycoHeightFogColor: [1, 1, 1, 1], mycoHeightFogSun: [0, 0, 0, 0], mycoHeightFogSunDir: [0, 1, 0, 0] },
   });
 }
 
@@ -114,7 +114,7 @@ describe("fog volume optical depth (ADR 0672)", () => {
     expect(-Math.log(1 - both[3]!)).toBeCloseTo(4, 9);
     const one = heightFogShader().source.js({
       defines: ["MYCO_FOG_VOLUMES"],
-      uniforms: { mycoFogVolumeInfo: [0, 0, 0, 0], mycoFogVolumes: Array.from({ length: 40 }, () => [1, 1, 1, 1]), mycoHeightFog: [0, 0, 1, 1], mycoHeightFogColor: [1, 1, 1, 1] },
+      uniforms: { mycoFogVolumeInfo: [0, 0, 0, 0], mycoFogVolumes: Array.from({ length: 40 }, () => [1, 1, 1, 1]), mycoHeightFog: [0, 0, 1, 1], mycoHeightFogColor: [1, 1, 1, 1], mycoHeightFogSun: [0, 0, 0, 0], mycoHeightFogSunDir: [0, 1, 0, 0] },
     });
     expect(one.fn("mycoFogVolumesAt")([5, 0, 0], [-5, 0, 0])).toEqual([0, 0, 0, 0]);
   });
