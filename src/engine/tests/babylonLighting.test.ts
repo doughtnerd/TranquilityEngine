@@ -10,6 +10,7 @@ import { RectAreaLight } from "@babylonjs/core/Lights/rectAreaLight.js";
 import { readFileSync } from "node:fs";
 import { RGBE_ReadHeader, RGBE_ReadPixels } from "@babylonjs/core/Misc/HighDynamicRange/hdr.js";
 import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultGraphics, SHADOW_MAP_SIZE } from "../core/graphics";
@@ -298,6 +299,17 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
       } finally {
         warn.mockRestore();
       }
+    });
+
+    it("gives Main Light nodes the sun shadowed by the clouds at the camera, and volumetric fog the sun unshadowed (ADR 0723, 0728)", () => {
+      light({ type: "directional", intensity: 1, sun: true }, [0, 5, 0], [90, 0, 0]);
+      const texture = RawTexture.CreateRGBATexture(new Uint8Array([255, 255, 255, 255]), 1, 1, scene);
+      lighting.contribute({ sun: { ...sunOver, cloudShadow: { texture, x: 0, z: 0, extent: 1000, atCamera: 0.25 } } });
+      sync();
+      const fog = lighting.volumetricSun!.color;
+      expect(fog[0]).toBeGreaterThan(0);
+      for (let c = 0; c < 3; c++) expect(lighting.mainLight.color[c]).toBeCloseTo(fog[c]! * 0.25, 5);
+      texture.dispose();
     });
 
     it("ranks brightness by colour too: a dim-coloured light at a higher intensity can lose", () => {

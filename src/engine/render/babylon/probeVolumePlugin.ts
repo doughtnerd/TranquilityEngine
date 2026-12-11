@@ -59,6 +59,14 @@ export function setProbeVolumes(scene: Scene, count: number, data: Float32Array,
   }
 }
 
+/**
+ * @internal The scene's volumes this frame as `setProbeVolumes` left them (null: never set): how many, their vec4s and
+ * textures. Volumetric fog's media pass (ADR 0728) lights its froxels' ambient from the same volumes.
+ */
+export function sceneProbeVolumes(scene: Scene): Readonly<{ count: number; data: Float32Array; textures: readonly (BaseTexture | null)[] }> | null {
+  return states.get(scene) ?? null;
+}
+
 /** How many volumes the scene's materials sample now. */
 export function probeVolumeCount(scene: Scene): number {
   return states.get(scene)?.count ?? 0;

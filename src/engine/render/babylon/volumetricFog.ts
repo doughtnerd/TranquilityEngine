@@ -5,8 +5,10 @@
  * Each camera whose pass plan has the `volumetric` pass (`render/passPlan.ts`) gets, before its render pass:
  * 1. **Media + lighting**: each froxel's extinction from height fog (ADR 0110's density), fog volumes (ADR 0672's),
  *    and fog particle spheres (the `VolumetricMediaSource` port, below), and the light it scatters toward the camera:
- *    albedo × extinction × (sun × Henyey-Greenstein phase × cascaded shadow + up to 8 point and spot lights × phase ×
- *    attenuation + ambient). Output: scattering (rgb) and extinction (a), the mean of four points through the slice.
+ *    albedo × extinction × (sun × Henyey-Greenstein phase × cascaded shadow × the clouds' shadow map + up to 8 point
+ *    and spot lights × phase × attenuation + ambient, from the light probe volumes holding the froxel or the scene's
+ *    ambient outside them, ADR 0728). Output: scattering (rgb) and extinction (a), the mean of four points through the
+ *    slice.
  * 2. **Temporal blend** (the Fog's `temporal`): each froxel reprojected into the previous frame's grid, `0.9 × history +
  *    0.1 × current`, history outside it rejected; the history is a frame-graph history texture (ping-pong).
  * 3. **Integration** as a parallel prefix scan along the slices: ⌈log₂ Z⌉ passes, the first forming each froxel's
@@ -55,6 +57,8 @@ import type { Effect } from "@babylonjs/core/Materials/effect.js";
 import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D.js";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { Scene } from "@babylonjs/core/scene.js";
@@ -77,9 +81,12 @@ import {
   type FroxelGrid,
   type SphereBins,
 } from "../volumetricGrid";
+import { cloudShadowOf } from "./cloudShadowMaterial";
 import { ambientRadiance } from "./fogLight";
+import { sceneProbeVolumes } from "./probeVolumePlugin";
+import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
 import { FROXEL_ATLAS } from "./froxelLookup";
-import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, mediaPass, type PassShader } from "./froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_PROBE_SAMPLERS, mediaPass, type PassShader } from "./froxelPasses";
 import type { FogMedia } from "./fogMedia";
 import type { VolumetricSampling } from "../components";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
@@ -171,7 +178,10 @@ export function addVolumetricMediaSource(scene: Scene, source: VolumetricMediaSo
   return () => void sourcesByScene.get(scene)?.delete(source);
 }
 
-/** @internal The lighting rig's sun as volumetric fog reads it: toward the sun (unit), linear colour × intensity, its Babylon light. */
+/**
+ * @internal The lighting rig's sun as volumetric fog reads it: toward the sun (unit), linear colour × intensity (without
+ * the clouds' shadow: the media pass reads their shadow map per froxel, ADR 0728), its Babylon light.
+ */
 export interface VolumetricSun {
   readonly direction: readonly number[];
   readonly color: readonly number[];
@@ -209,7 +219,7 @@ function passEffect(scene: Scene, pass: PassShader, defines = ""): EffectWrapper
     shaderLanguage: engine.isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
     uniforms: [...pass.uniforms],
     samplers: [...pass.samplers, ...(defines.includes("VOL_SUN_") ? ["volShadow"] : [])],
-    defines,
+    defines: defines + (pass.defines ?? ""),
   });
 }
 
@@ -224,7 +234,16 @@ interface FrameValues {
   prevValid: boolean;
   inverse: Float32Array;
   albedo: Float32Array;
+  /** The scene's ambient radiance × the Fog's `ambient` (rgb) and that share (w). */
   ambient: Float32Array;
+  /** The light probe volumes the ambient reads (ADR 0728): how many (x), their vec4s, their textures. */
+  probeInfo: Float32Array;
+  probes: Float32Array;
+  probeTextures: (BaseTexture | null)[];
+  /** The clouds' shadow map on the sun (ADR 0728): centre x, z, 1 / extent, at the camera; sun.x / sun.y, sun.z / sun.y, on. */
+  cloudMap: Float32Array;
+  cloudSun: Float32Array;
+  cloudTexture: BaseTexture | null;
   sun: Float32Array;
   sunDir: Float32Array;
   cascades: Float32Array;
@@ -254,6 +273,8 @@ export class BabylonVolumetricView {
   private readonly sphereTexture: RawTexture;
   private readonly tileTexture: RawTexture;
   private readonly placeholder: RawTexture;
+  /** What an empty probe volume slot binds: the pass declares every slot's 3D texture always (made at the first draw). */
+  private placeholder3D: RawTexture3D | null = null;
   private readonly gpuSystems: VolumetricGpuSystem[] = [];
   private uploadedSpheres = -1;
   private wrapped: ThinTexture | null = null;
@@ -279,6 +300,12 @@ export class BabylonVolumetricView {
       inverse: new Float32Array(12),
       albedo: new Float32Array(4),
       ambient: new Float32Array(4),
+      probeInfo: new Float32Array(4),
+      probes: new Float32Array(PROBE_VOLUMES_PER_VIEW * PROBE_VOLUME_VEC4S * 4),
+      probeTextures: Array.from({ length: PROBE_VOLUMES_PER_VIEW }, () => null),
+      cloudMap: new Float32Array(4),
+      cloudSun: new Float32Array(4),
+      cloudTexture: null,
       sun: new Float32Array(4),
       sunDir: new Float32Array(4),
       cascades: new Float32Array(64),
@@ -331,6 +358,15 @@ export class BabylonVolumetricView {
   /** The textures pass 1 reads for particles. */
   get particleTextures(): { spheres: RawTexture; tiles: RawTexture; none: RawTexture } {
     return { spheres: this.sphereTexture, tiles: this.tileTexture, none: this.placeholder };
+  }
+
+  /** What an empty probe volume slot binds (ADR 0728), made when a pass first draws. */
+  get noProbeVolume(): RawTexture3D {
+    if (!this.placeholder3D) {
+      this.placeholder3D = new RawTexture3D(new Uint8Array(4), 1, 1, 1, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_UNSIGNED_BYTE);
+      this.placeholder3D.name = `myco.volumetricNoProbes${this.index}`;
+    }
+    return this.placeholder3D;
   }
 
   /**
@@ -389,11 +425,14 @@ export class BabylonVolumetricView {
     v.ambient[0]! *= k;
     v.ambient[1]! *= k;
     v.ambient[2]! *= k;
+    v.ambient[3] = k;
+    this.prepareProbes();
     const scale = Math.max(0, settings.sunScale);
     if (sun && scale > 0) {
       v.sun.set([sun.color[0]! * scale, sun.color[1]! * scale, sun.color[2]! * scale, 0]);
       v.sunDir.set([sun.direction[0]!, sun.direction[1]!, sun.direction[2]!, 0]);
     } else v.sun.fill(0);
+    this.prepareCloudShadow(sun);
     v.lights.set(settings.lights.subarray(0, v.lights.length));
     v.lightInfo[0] = Math.min(VOLUMETRIC_LIGHT_MAX, settings.lightCount);
     this.gatherParticles();
@@ -407,6 +446,38 @@ export class BabylonVolumetricView {
     if (internal && this.wrapped) setVolumetricView(this.scene, cam, { texture: this.wrapped, data: L });
     else setVolumetricView(this.scene, cam, null);
     this.frames++;
+  }
+
+  /**
+   * The scene's light probe volumes, as its PBR materials sample them this frame (ADR 0728): the leading ones whose
+   * textures are ready (an unready texture binds nothing, so the count stops before it).
+   */
+  private prepareProbes(): void {
+    const v = this.values;
+    const pv = sceneProbeVolumes(this.scene);
+    let n = 0;
+    if (pv) {
+      while (n < pv.count && pv.textures[n]?.isReady()) n++;
+      v.probes.set(pv.data.subarray(0, v.probes.length));
+    }
+    for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) v.probeTextures[i] = i < n ? pv!.textures[i]! : null;
+    v.probeInfo[0] = n;
+  }
+
+  /** The clouds' shadow map on the sun, read per froxel (ADR 0728): none when the fog's sun isn't the cloud-shadowed one. */
+  private prepareCloudShadow(sun: VolumetricSun | null): void {
+    const v = this.values;
+    const cloud = sun ? cloudShadowOf(this.scene, sun.light) : null;
+    if (!cloud) {
+      v.cloudSun.fill(0);
+      v.cloudTexture = null;
+      return;
+    }
+    const { map, sun: toward } = cloud;
+    const sy = Math.max(toward[1]!, 0.02); // as the materials' plugin
+    v.cloudMap.set([map.x, map.z, 1 / map.extent, map.atCamera]);
+    v.cloudSun.set([toward[0]! / sy, toward[2]! / sy, 1, 0]);
+    v.cloudTexture = map.texture;
   }
 
   /** Ask the particle sources for this frame's spheres and GPU systems; bin and upload the spheres when they changed. */
@@ -445,6 +516,7 @@ export class BabylonVolumetricView {
     this.sphereTexture.dispose();
     this.tileTexture.dispose();
     this.placeholder.dispose();
+    this.placeholder3D?.dispose();
     setVolumetricView(this.scene, this.camera, null);
   }
 }
@@ -538,7 +610,11 @@ class VolumetricFogTask extends FrameGraphTask {
       }
       effect.setFloat4("mycoVolSampling", v.sampling[0]!, v.sampling[1]!, v.sampling[2]!, v.sampling[3]!);
       effect.setFloat4("mycoVolAlbedo", v.albedo[0]!, v.albedo[1]!, v.albedo[2]!, v.albedo[3]!);
-      effect.setFloat4("mycoVolAmbient", v.ambient[0]!, v.ambient[1]!, v.ambient[2]!, 0);
+      effect.setFloat4("mycoVolAmbient", v.ambient[0]!, v.ambient[1]!, v.ambient[2]!, v.ambient[3]!);
+      effect.setFloat4("mycoVolProbeInfo", v.probeInfo[0]!, 0, 0, 0);
+      effect.setFloatArray4("mycoVolProbes", v.probes);
+      effect.setFloat4("mycoVolCloudMap", v.cloudMap[0]!, v.cloudMap[1]!, v.cloudMap[2]!, v.cloudMap[3]!);
+      effect.setFloat4("mycoVolCloudSun", v.cloudSun[0]!, v.cloudSun[1]!, v.cloudSun[2]!, 0);
       const shadowed = this.bindShadow(effect);
       effect.setFloat4("mycoVolSun", v.sun[0]!, v.sun[1]!, v.sun[2]!, 0);
       effect.setFloat4("mycoVolSunDir", v.sunDir[0]!, v.sunDir[1]!, v.sunDir[2]!, shadowed);
@@ -551,6 +627,8 @@ class VolumetricFogTask extends FrameGraphTask {
       effect.setTexture("mycoVolSpheres", t.spheres);
       effect.setTexture("mycoVolTiles", t.tiles);
       for (let k = 0; k < VOLUMETRIC_GPU_SYSTEMS; k++) effect.setTexture(`mycoVolGpu${k}`, v.gpu[k] ?? t.none);
+      VOLUMETRIC_PROBE_SAMPLERS.forEach((name, i) => effect.setTexture(name, v.probeTextures[i] ?? view.noProbeVolume));
+      effect.setTexture("mycoVolCloud", v.cloudTexture ?? t.none);
     });
     // Pass 2: the temporal blend, drawn straight into the history texture. Babylon binds a history texture's read side
     // (last frame's) only to a pass rendering into it; any other pass gets this frame's write side. Blending into a

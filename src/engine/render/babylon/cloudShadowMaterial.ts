@@ -12,7 +12,8 @@
  * - **Where it multiplies:** at the `lightShadow` point (`pbrInjection.ts`) of the sun's light index only, so it darkens
  *   exactly what the sun's shadow map would. The contact-shadow plugin owns that point and appends this plugin's
  *   statement (`cloudShadowPerLight`).
- * - **Fog** has no surface to read the map at: `cloudShadowAtCamera` gives it the shadow at the camera (`fogLight.ts`).
+ * - **Fog:** volumetric fog reads the map at each froxel along the same projection (`cloudShadowOf`, ADR 0728); analytic
+ *   fog has no point to read it at, and `cloudShadowAtCamera` gives it the shadow at the camera (`fogLight.ts`).
  *
  * Not public API (ADR 0010).
  */
@@ -73,6 +74,15 @@ export function setCloudShadow(scene: Scene, light: unknown, map: CloudShadowMap
     s.sun[2] = towardSun![2]!;
   }
   if (was !== on) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal The clouds' shadow map on `light` this frame and the direction towards the sun, or null when `light` isn't
+ * the cloud-shadowed sun. Volumetric fog reads the map per froxel (ADR 0728).
+ */
+export function cloudShadowOf(scene: Scene, light: unknown): { readonly map: CloudShadowMap; readonly sun: readonly number[] } | null {
+  const s = states.get(scene);
+  return s?.map && light && s.light === light ? { map: s.map, sun: s.sun } : null;
 }
 
 /** @internal How much of `light` the clouds let through at the camera: 1 unless it is the cloud-shadowed sun. */
