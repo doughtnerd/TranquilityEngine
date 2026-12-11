@@ -13,6 +13,14 @@ What was built per milestone of [plan.md](plan.md), what was found, and the reas
   is never idle. The rest is per-object work over 1,866 scene meshes (1,409 `InstancedMesh` props) in sync, culling
   and lighting loops, each item 1–4 %. Earlier profiles (93 ms) were taken while the High tier's shaders were still
   warming up, and under the profiler, which inflated per-draw costs.
+- **Thin-instance batches in play mode:** the editor's play view draws every prop as its own `InstancedMesh`
+  (`drawPolicy: "perObject"`, for picking). Switched to batched at runtime (no `InstancedMesh` left, 1,906 → 1,275
+  scene meshes) the frame didn't change (45.6/46.2 ms per-object, 47.9/46.8 ms batched). Not changed.
+- **Skipping unchanged instance-buffer refills** (a Babylon patch keeping each pass's last instance list): within
+  noise (45.2–46.6 ms either way paused, 29–32.6 ms playing). Not kept.
+- **What hiding the static meshes saves, by profile difference:** their opaque draws (~12 % of the main thread),
+  shadow draws (~5 %) and instance refills inside those draws. Spread over Babylon's per-draw path; every single
+  lever tried (draw caching, batching, refill skipping) moved the frame by 1 % or less.
 
 ## Red artifacts, foggy tavern, black lamps and ropes, head at Low, frame cost (ADR 0712, 0713) (2026-12-10)
 
