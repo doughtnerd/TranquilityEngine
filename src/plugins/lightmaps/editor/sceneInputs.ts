@@ -17,6 +17,8 @@ import { lightmapNodeKey } from "../../../engine/render/lightmaps/worldLightmaps
 import { LightProbeVolume } from "../../../engine/render/probeVolume/LightProbeVolume";
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
 import { parseMaterial, type MaterialSettings } from "../../../engine/scene/material";
+import { isSkyPath, parseSky } from "../../../engine/sky/skyFormat";
+import { skyPlacedBySun } from "../../../engine/render/sunLight";
 import { LIGHT_FLOATS, LightType } from "./bakeCore";
 
 /** A renderer the bake lightmaps. */
@@ -138,17 +140,37 @@ export function lightRecord(l: Light, m: ArrayLike<number>, o: number): Float32A
   return f;
 }
 
-/** The environment's part of the hash: its map (and a JSON map's contents, a sky asset's settings), intensity and turn. */
-function environmentInput(env: Environment | null): HashedInput {
+/**
+ * Which version of the bake's sky a sky asset is drawn with (`environmentMap.ts`), so bakes made by an earlier one read
+ * as out of date. 2 (ADR 0727): the sky shader itself, run on the CPU, with multiple scattering and ozone.
+ */
+const SKY_ENVIRONMENT_VERSION = "sky-environment-2";
+
+/**
+ * The environment's part of the hash: its map (and a JSON map's contents, a sky asset's settings), intensity and turn;
+ * for a sky asset, where the World's flagged sun Light puts its sun (`skyPlacedBySun`) and the sky's version.
+ */
+function environmentInput(env: Environment | null, world: World): HashedInput {
   if (!env?.map) return { key: "environment", strings: ["studio"] };
   const p = normalizeAssetPath(env.map);
   let contents = "";
+  const numbers = [env.intensity, env.rotation];
+  const strings = [p];
   try {
-    if (/\.json$/i.test(p) && Assets.has(p)) contents = JSON.stringify(Assets.json(p));
+    if (/\.json$/i.test(p) && Assets.has(p)) {
+      const json = Assets.json(p);
+      contents = JSON.stringify(json);
+      if (isSkyPath(p)) {
+        const sun = skyPlacedBySun(world, parseSky(json, p).settings, false).sun;
+        numbers.push(sun.elevation, sun.azimuth);
+        strings.push(SKY_ENVIRONMENT_VERSION, sun.placement);
+      }
+    }
   } catch {
     // an unreadable map is hashed by its path alone
   }
-  return { key: "environment", numbers: [env.intensity, env.rotation], strings: [p, contents] };
+  strings.push(contents);
+  return { key: "environment", numbers, strings };
 }
 
 /**
@@ -184,7 +206,7 @@ export function sceneInputs(world: World, sceneNode: GameObject, settings: Light
   const inputHash = hashBakeInputs({
     renderers: renderers.map((s) => rendererInput(s.key, s.matrix, s.renderer.mesh, meshVersion(s.renderer.mesh), s.renderer.lightmapScale, hashedMaterials(s.renderer))),
     lights: lights.map((l) => lightInput(l.key, l.light.bakeMode, l.light.type, l.values)),
-    environment: environmentInput(environment),
+    environment: environmentInput(environment, world),
     settings,
   });
   return { renderers, lights, probeVolumes, environment, reflectionProbes, problems, inputHash };

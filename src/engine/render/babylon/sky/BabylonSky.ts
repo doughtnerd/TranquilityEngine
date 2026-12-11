@@ -30,6 +30,7 @@ import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { RenderTargetWrapper } from "@babylonjs/core/Engines/renderTargetWrapper.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector.js";
+import { ToHalfFloat } from "@babylonjs/core/Misc/halfFloat.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
@@ -41,15 +42,17 @@ import { worldEnvironment, worldSkyPath } from "../../worldSky";
 import { skyInWorld, skyPlacedBySun } from "../../sunLight";
 import { skyUnitScale, type SkySettings } from "../../../sky/skyFormat";
 import { SkyBakeScheduler, skyLight } from "../../../sky/skyMath";
+import { skyMultipleScattering, type MultipleScatteringTable } from "../../../sky/atmosphereLut";
 import { Fog } from "../../components";
 import { overdrawShader, useOverdraw } from "../overdrawView";
-import { SKY_BAKE_DEFINE, SKY_BAKE_SAMPLERS, SKY_BAKE_SHADER, SKY_BAKE_UNIFORMS, SKY_SAMPLERS, SKY_SHADER, SKY_UNIFORMS } from "./skyShader";
+import { SKY_BAKE_SHADER, SKY_SHADER } from "./skyShader";
+import { SKY_BAKE_DEFINE, SKY_BAKE_SAMPLERS, SKY_BAKE_UNIFORMS, SKY_SAMPLERS, SKY_UNIFORMS } from "../../sky/skySource";
 import { CLOUD_UNIFORMS, volumetricLayers } from "../../clouds/cloudFrame";
 import { BabylonClouds, type CloudInput } from "./BabylonClouds";
 import { Graphics } from "../../Graphics";
 import type { BabylonFeature, FeatureSyncContext } from "../feature";
 import type { LightingContributions } from "../lighting";
-import { packSkyUniforms, SKY_QUALITY, type SkyFrame } from "./skyUniforms";
+import { packSkyUniforms, SKY_QUALITY, type SkyFrame } from "../../sky/skyUniforms";
 import { unclampedDiffuse } from "../prefilterGuard";
 import { fogLight } from "../fogLight";
 import { normalizeAssetPath } from "../../../scene/assetPath";
@@ -85,6 +88,11 @@ class SkyDrawable {
   private moonTex: BaseTexture | null = null;
   private milkyTex: BaseTexture | null = null;
   private cloudNoise: { base: BaseTexture; detail: BaseTexture } | null = null;
+  /** ADR 0727: the atmosphere's multiple scattering table as a texture (half floats, bilinear, clamped), and the table it holds. */
+  private msTexture: RawTexture | null = null;
+  private msTable: MultipleScatteringTable | null = null;
+  /** What the last `update` bound as `msLut`. */
+  private msBound: BaseTexture | null = null;
   private readonly cloudRows = [0, 1, 2, 3].map((r) => SKY_UNIFORMS.indexOf(`cloudVP${r}` as (typeof SKY_UNIFORMS)[number]));
 
   constructor(private readonly scene: Scene) {
@@ -107,6 +115,7 @@ class SkyDrawable {
     this.material.setTexture("moonTex", this.placeholder);
     this.material.setTexture("milkyTex", this.placeholder);
     this.material.setTexture("cloudTex", this.placeholder);
+    this.material.setTexture("msLut", this.placeholder);
     this.mesh.material = this.material;
     useOverdraw(this.material, scene, "opaque"); // ADR 0674: grey in the scene view's overdraw view
   }
@@ -144,10 +153,29 @@ class SkyDrawable {
     this.milkyTex = milky;
     this.material.setTexture("moonTex", moon ?? this.placeholder);
     this.material.setTexture("milkyTex", milky ?? this.placeholder);
+    this.msBound = this.multipleScattering(frame.settings);
+    this.material.setTexture("msLut", this.msBound);
     const full: SkyFrame = { ...frame, moonTexture: !!moon, milkyWayTexture: !!milky };
     packSkyUniforms(full, this.packed);
     for (let i = 0; i < this.vectors.length; i++) this.vectors[i].set(this.packed[i * 4], this.packed[i * 4 + 1], this.packed[i * 4 + 2], this.packed[i * 4 + 3]);
     return full;
+  }
+
+  /** ADR 0727: the texture of the sky's multiple scattering table, uploaded when the table changes; the placeholder without one. */
+  private multipleScattering(settings: SkySettings): BaseTexture {
+    const table = skyMultipleScattering(settings);
+    if (!table) return this.placeholder;
+    if (table !== this.msTable) {
+      const half = new Uint16Array(table.data.length);
+      for (let i = 0; i < half.length; i++) half[i] = ToHalfFloat(table.data[i]!);
+      if (!this.msTexture) {
+        this.msTexture = new RawTexture(half, table.size, table.size, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);
+        this.msTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
+        this.msTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
+      } else this.msTexture.update(half);
+      this.msTable = table;
+    }
+    return this.msTexture!;
   }
 
   /**
@@ -175,6 +203,7 @@ class SkyDrawable {
     set("moonTex", this.moonTex ?? this.placeholder);
     set("milkyTex", this.milkyTex ?? this.placeholder);
     set("cloudTex", this.placeholder);
+    set("msLut", this.msBound ?? this.placeholder);
     set("cloudBase", this.cloudNoise?.base ?? this.placeholder);
     set("cloudDetail", this.cloudNoise?.detail ?? this.placeholder);
   }
@@ -193,6 +222,7 @@ class SkyDrawable {
     this.mesh.dispose();
     this.material.dispose();
     this.placeholder.dispose();
+    this.msTexture?.dispose();
     for (const t of this.textures.values()) t?.dispose();
     this.textures.clear();
   }

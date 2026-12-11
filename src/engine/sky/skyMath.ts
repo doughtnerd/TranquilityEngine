@@ -108,14 +108,43 @@ export const ATMOSPHERE = {
   rayleighHeight: 8e3,
   mie: 21e-6,
   mieHeight: 1.2e3,
+  /** Mie extinction over its scattering (aerosols absorb a little). */
+  mieExtinction: 1.1,
+  /** ADR 0727: ozone's absorption (no scattering) at the peak of its layer, as Bruneton's and Unreal's. */
+  ozone: [0.65e-6, 1.881e-6, 0.085e-6] as Vec3,
+  /** The ozone layer's tent profile: densest at 25 km, falling to nothing 15 km above and below. */
+  ozoneCenter: 25e3,
+  ozoneHalfWidth: 15e3,
 } as const;
+
+/** The ozone layer's density (0–1) at `height` metres above the ground: a tent centred on 25 km, 30 km wide. */
+export const ozoneDensity = (height: number): number => Math.max(0, 1 - Math.abs(height - ATMOSPHERE.ozoneCenter) / ATMOSPHERE.ozoneHalfWidth);
+
+/**
+ * The air a sky's atmosphere integral uses (ADR 0727): its Rayleigh and Mie scales, the ozone layer's scale and
+ * whether multiple scattering is added (both 1 with physical units only, so artistic skies keep their look), and the
+ * ground's albedo (linear), which bounces light into the multiple scattering.
+ */
+export interface AtmosphereMedium {
+  rayleigh: number;
+  mie: number;
+  ozone: number;
+  multipleScattering: number;
+  groundAlbedo: Vec3;
+}
+
+export function atmosphereMedium(sky: SkySettings): AtmosphereMedium {
+  const physical = sky.physicalUnits ? 1 : 0;
+  const g = hexToLinear(sky.atmosphere.groundColor);
+  return { rayleigh: sky.atmosphere.rayleigh, mie: sky.atmosphere.mie, ozone: physical, multipleScattering: physical, groundAlbedo: [g[0]!, g[1]!, g[2]!] };
+}
 
 /**
  * How much sunlight gets through the atmosphere along a ray `elevation` degrees up from the viewer,
  * per channel (1 = all). Below the horizon the ray is held just above it (the light fades out
- * separately, see `skyLight`).
+ * separately, see `skyLight`). `ozoneScale` (ADR 0727) scales the ozone layer's absorption (0: none).
  */
-export function transmittance(elevation: number, rayleighScale = 1, mieScale = 1): Vec3 {
+export function transmittance(elevation: number, rayleighScale = 1, mieScale = 1, ozoneScale = 0): Vec3 {
   const A = ATMOSPHERE;
   const el = Math.max(elevation, 0.5) * RAD;
   const dy = Math.sin(el);
@@ -129,6 +158,7 @@ export function transmittance(elevation: number, rayleighScale = 1, mieScale = 1
   const ds = t / steps;
   let odR = 0;
   let odM = 0;
+  let odO = 0;
   for (let i = 0; i < steps; i++) {
     const s = (i + 0.5) * ds;
     const y = oy + dy * s;
@@ -136,9 +166,10 @@ export function transmittance(elevation: number, rayleighScale = 1, mieScale = 1
     const h = Math.hypot(y, z) - A.earthRadius;
     odR += Math.exp(-h / A.rayleighHeight) * ds;
     odM += Math.exp(-h / A.mieHeight) * ds;
+    odO += ozoneDensity(h) * ds;
   }
   const out: Vec3 = [0, 0, 0];
-  for (let i = 0; i < 3; i++) out[i] = Math.exp(-(A.rayleigh[i] * rayleighScale * odR + A.mie * 1.1 * mieScale * odM));
+  for (let i = 0; i < 3; i++) out[i] = Math.exp(-(A.rayleigh[i] * rayleighScale * odR + A.mie * A.mieExtinction * mieScale * odM + A.ozone[i] * ozoneScale * odO));
   return out;
 }
 
@@ -162,8 +193,9 @@ export const sunElevation = (dir: readonly number[]): number => Math.asin(clamp(
  */
 function sunThrough(sky: SkySettings, elevation: number): { tint: Vec3; scale: number } {
   if (sky.mode === "atmosphere") {
-    const t = transmittance(elevation, sky.atmosphere.rayleigh, sky.atmosphere.mie);
-    const t0 = transmittance(90, sky.atmosphere.rayleigh, sky.atmosphere.mie);
+    const air = atmosphereMedium(sky);
+    const t = transmittance(elevation, air.rayleigh, air.mie, air.ozone);
+    const t0 = transmittance(90, air.rayleigh, air.mie, air.ozone);
     return { tint: [t[0] / t0[0], t[1] / t0[1], t[2] / t0[2]], scale: (t[0] + t[1] + t[2]) / (t0[0] + t0[1] + t0[2]) };
   }
   const warm = 1 - smoothstep(0, 20, elevation);
@@ -180,11 +212,13 @@ const ARTISTIC_SUN_RADIANCE = 30;
  * The sunlight the sky's atmosphere integral scatters (its `sunTint` w), in the sky's units. With physical units
  * (ADR 0721) it is the sun above the atmosphere that, through the noon zenith's transmittance, gives the scene light's
  * `sunIntensity`: one solar illuminance lights both the sky and the scene, as in HDRP and Unreal, so the sky's light
- * on the ground stands in the measured proportion to the sun's. Without physical units, the artistic constant.
+ * on the ground stands in the measured proportion to the sun's; the transmittance counts the ozone layer (ADR 0727).
+ * Without physical units, the artistic constant.
  */
 export function sunRadiance(sky: SkySettings): number {
   if (!sky.physicalUnits) return ARTISTIC_SUN_RADIANCE;
-  const t0 = transmittance(90, sky.atmosphere.rayleigh, sky.atmosphere.mie);
+  const air = atmosphereMedium(sky);
+  const t0 = transmittance(90, air.rayleigh, air.mie, air.ozone);
   return sky.lighting.sunIntensity / Math.max((t0[0] + t0[1] + t0[2]) / 3, 1e-3);
 }
 

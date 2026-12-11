@@ -285,7 +285,7 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   }
   const packing = charts.length ? packCharts(charts, { texelsPerUnit: settings.texelsPerUnit, maxAtlasSize: settings.maxAtlasSize }) : { atlases: [], placements: [], problems: [] };
   problems.push(...packing.problems);
-  const { environment, problems: envProblems } = bakeEnvironment(inputs.environment);
+  const { environment, problems: envProblems } = bakeEnvironment(inputs.environment, options.world);
   problems.push(...envProblems);
   const scene = buildScene(pieces, packing.placements, table.values.length ? table.values : new Array<number>(MATERIAL_FLOATS).fill(0), concat(inputs.lights.map((l) => l.values)), environment);
 

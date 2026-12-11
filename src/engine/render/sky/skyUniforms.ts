@@ -1,11 +1,11 @@
 /**
  * Packs a sky's settings, time and the World's fog into the sky shader's vec4 uniforms (ADR 0112;
- * `SKY_UNIFORMS` in `skyShader.ts` lists each one). No Babylon types, so it's tested headless.
+ * `SKY_UNIFORMS` in `skySource.ts` lists each one). No Babylon types, so it's tested headless.
  */
-import type { ShaderLevel, VolumetricCloudQuality } from "../../../core/graphics";
-import { hexToLinear, skyUnitScale, type SkySettings } from "../../../sky/skyFormat";
-import { bodyDirections, cloudLight, moonPhase, skyLight, smoothstep, starRotation, sunElevation, sunRadiance, sunTint } from "../../../sky/skyMath";
-import { SKY_UNIFORMS, type SkyUniform } from "./skyShader";
+import type { ShaderLevel, VolumetricCloudQuality } from "../../core/graphics";
+import { hexToLinear, skyUnitScale, type SkySettings } from "../../sky/skyFormat";
+import { atmosphereMedium, bodyDirections, cloudLight, moonPhase, skyLight, smoothstep, starRotation, sunElevation, sunRadiance, sunTint } from "../../sky/skyMath";
+import { SKY_UNIFORMS, type SkyUniform } from "./skySource";
 
 /**
  * Per shader level (the quality tier's `shaderLevel`, ADR 0050): steps along each view ray and each
@@ -81,6 +81,9 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   set("moonDisc", rad(s.moon.size), s.moon.glow, s.moon.enabled ? s.moon.intensity : 0, f.moonTexture ? 1 : 0);
   set3("moonTint", hexToLinear(s.moon.color), 0.03);
   set("atmos", s.atmosphere.rayleigh, s.atmosphere.mie, s.atmosphere.mieAnisotropy, 1000);
+  // ADR 0727: multiple scattering (from the table `sky/atmosphereLut.ts` makes) and the ozone layer, physical units only.
+  const air = atmosphereMedium(s);
+  set("atmosPhys", atmosphere ? air.multipleScattering : 0, atmosphere ? air.ozone : 0);
 
   // ADR 0705: the ground below the horizon is a Lambertian surface of the ground colour (its albedo), lit like the
   // scene: the sky's driven light on a level surface (in the atmosphere's units, before `skyOut`) plus the sky's light

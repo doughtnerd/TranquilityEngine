@@ -271,8 +271,8 @@ describe("Sky component", () => {
 
 
 describe("sky uniforms and cubemaps", async () => {
-  const { packSkyUniforms } = await import("../render/babylon/sky/skyUniforms");
-  const { SKY_UNIFORMS } = await import("../render/babylon/sky/skyShader");
+  const { packSkyUniforms } = await import("../render/sky/skyUniforms");
+  const { SKY_UNIFORMS } = await import("../render/sky/skySource");
   const { parseCubemap, formatCubemap } = await import("../sky/cubemapFormat");
   const { environmentKind } = await import("../render/babylon/environmentRig");
   const at = (u: Float32Array, name: string) => Array.from(u.slice(SKY_UNIFORMS.indexOf(name as never) * 4, SKY_UNIFORMS.indexOf(name as never) * 4 + 4));
@@ -351,7 +351,7 @@ describe("sky uniforms and cubemaps", async () => {
     s.mode = "atmosphere";
     s.physicalUnits = true;
     s.sunDisc.color = "#ff8000"; // the disc's colour tints only the drawn disc
-    const t0 = transmittance(90, s.atmosphere.rayleigh, s.atmosphere.mie);
+    const t0 = transmittance(90, s.atmosphere.rayleigh, s.atmosphere.mie, 1); // with the ozone layer (ADR 0727)
     const top = s.lighting.sunIntensity / ((t0[0] + t0[1] + t0[2]) / 3);
     expect(at(packSkyUniforms(frame({ settings: s })), "sunTint")[3]).toBeCloseTo(top, 4);
     expect(top).toBeGreaterThan(s.lighting.sunIntensity);
@@ -388,7 +388,7 @@ describe("sky uniforms and cubemaps", async () => {
   });
 
   it("takes fewer steps on lower quality tiers, but always bakes at full quality", async () => {
-    const { SKY_QUALITY } = await import("../render/babylon/sky/skyUniforms");
+    const { SKY_QUALITY } = await import("../render/sky/skyUniforms");
     expect(at(packSkyUniforms(frame()), "quality").slice(0, 3)).toEqual([12, 6, 5]);
     expect(at(packSkyUniforms(frame({ level: "low" })), "quality").slice(0, 3)).toEqual([6, 3, 3]);
     expect(at(packSkyUniforms(frame({ level: "low", baking: true })), "quality").slice(0, 3)).toEqual([12, 6, 5]);
@@ -414,7 +414,8 @@ describe("sky uniforms and cubemaps", async () => {
 
   it("declares the clouds' composite in the drawn sky and their inline march in the bake only (ADR 0689)", async () => {
     const { ShaderStore } = await import("@babylonjs/core/Engines/shaderStore.js");
-    const { SKY_BAKE_SAMPLERS, SKY_BAKE_UNIFORMS, SKY_BAKE_DEFINE } = await import("../render/babylon/sky/skyShader");
+    await import("../render/babylon/sky/skyShader"); // registers the programs
+    const { SKY_BAKE_SAMPLERS, SKY_BAKE_UNIFORMS, SKY_BAKE_DEFINE } = await import("../render/sky/skySource");
     const glsl = ShaderStore.ShadersStore.mycoSkyFragmentShader!;
     const wgsl = ShaderStore.ShadersStoreWGSL.mycoSkyFragmentShader!;
     const bakeGlsl = ShaderStore.ShadersStore.mycoSkyBakeFragmentShader!;
@@ -507,8 +508,8 @@ describe("a Light flagged sun places the sky's sun (ADR 0539)", () => {
 });
 
 describe("a sky in physical units (ADR 0686)", async () => {
-  const { packSkyUniforms } = await import("../render/babylon/sky/skyUniforms");
-  const { SKY_UNIFORMS } = await import("../render/babylon/sky/skyShader");
+  const { packSkyUniforms } = await import("../render/sky/skyUniforms");
+  const { SKY_UNIFORMS } = await import("../render/sky/skySource");
   const { SKY_PHYSICAL_SCALE } = await import("../sky/skyFormat");
   const at = (u: Float32Array, name: string) => Array.from(u.slice(SKY_UNIFORMS.indexOf(name as never) * 4, SKY_UNIFORMS.indexOf(name as never) * 4 + 4));
   const frame = (settings = defaultSky()) => ({ settings, time: 12, seconds: 0, rotation: 0, intensity: 1, fog: { color: [0.5, 0.5, 0.5], amount: 0 }, baking: false, moonTexture: false, milkyWayTexture: false });
@@ -530,6 +531,7 @@ describe("a sky in physical units (ADR 0686)", async () => {
     near(at(nits, "fogCol")[0] / at(plain, "fogCol")[0], SKY_PHYSICAL_SCALE, SKY_PHYSICAL_SCALE * 1e-5);
     expect(at(nits, "fogCol")[3]).toBe(at(plain, "fogCol")[3]);
     expect(defaultSky().lighting.sunIntensity * SKY_PHYSICAL_SCALE).toBeCloseTo(100000);
-    near(skyLight(physical(), 12).intensity / skyLight(defaultSky(), 12).intensity, SKY_PHYSICAL_SCALE, 1e-6 * SKY_PHYSICAL_SCALE);
+    // Within the ozone layer's small change to the noon sun's colour (ADR 0727: physical skies only).
+    near(skyLight(physical(), 12).intensity / skyLight(defaultSky(), 12).intensity, SKY_PHYSICAL_SCALE, 3e-3 * SKY_PHYSICAL_SCALE);
   });
 });

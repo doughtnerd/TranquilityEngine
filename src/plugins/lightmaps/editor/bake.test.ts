@@ -26,7 +26,8 @@ const SCENE = "scenes/room.scene.json";
 const FOLDER = "scenes/room.lightmaps";
 const DOWN = [Math.SQRT1_2, 0, 0, Math.SQRT1_2]; // +Z turned to −Y
 const node = (id: string, components: object[], transform: object = {}) => ({ id, name: id, components: [{ type: "engine.Transform", data: transform }, ...components] });
-const BLACK_SKY = { ...defaultSky(), mode: "gradient" as const, gradient: { zenith: "#000000", horizon: "#000000", ground: "#000000", sharpness: 2 } };
+// Black everywhere as the sky shader draws it (ADR 0727): no clouds, no sun or moon glow.
+const BLACK_SKY = { ...defaultSky(), mode: "gradient" as const, gradient: { zenith: "#000000", horizon: "#000000", ground: "#000000", sharpness: 2 }, clouds: [], sunDisc: { ...defaultSky().sunDisc, enabled: false }, moon: { ...defaultSky().moon, enabled: false } };
 
 function room(lightMode: "baked" | "mixed", extra: object[] = []) {
   return {
