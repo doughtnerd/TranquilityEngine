@@ -236,12 +236,28 @@ export function skyLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay, volume
 
 /**
  * The light on clouds (flat and volumetric, ADR 0112, 0689): `lit`, the direct light, follows the sky's light (the
- * sun's colour and strength by day, a faint moonlight at night); `ambient`, the sky's light from all around, a blue
- * that fades towards night. Linear RGB, about 0–1.
+ * sun's colour and strength by day, a faint moonlight at night); `ambient`, the sky's light from all around. Linear
+ * RGB in the sky's units (before its physical scale).
+ *
+ * With physical units (ADR 0725) they are the sky's own: `lit` is the sun's illuminance through the atmosphere over
+ * 4π (the march multiplies by the phase function × 4π, so a cloud's radiance is E · phase · transmittance), and
+ * `ambient` the radiance of the sky's upper hemisphere, `skyAmbient`, read from the sky's bake as Unreal lights
+ * clouds from its sky light; before the first bake, the artistic blue at the sky's scale. Without physical units, the
+ * artistic values: about 0–1, a blue ambient that fades towards night.
  */
-export function cloudLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay): { lit: Vec3; ambient: Vec3 } {
+export function cloudLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay, skyAmbient?: readonly number[] | null): { lit: Vec3; ambient: Vec3 } {
   const { sun } = bodyDirections(sky, timeOfDay);
   const day = smoothstep(-6, 10, sunElevation(sun));
+  if (sky.physicalUnits) {
+    // The clouds' own light: no cloud cover dims it (`skyLight` dims by every layer's coverage).
+    const light = skyLight({ ...sky, clouds: [] }, timeOfDay);
+    const k = light.intensity / skyUnitScale(sky) / (4 * Math.PI);
+    const art = sunRadiance(sky) / ARTISTIC_SUN_RADIANCE;
+    return {
+      lit: [light.color[0]! * k, light.color[1]! * k, light.color[2]! * k],
+      ambient: skyAmbient ? [skyAmbient[0]!, skyAmbient[1]!, skyAmbient[2]!] : [(0.02 + 0.33 * day) * art, (0.025 + 0.39 * day) * art, (0.035 + 0.47 * day) * art],
+    };
+  }
   const light = skyLight(sky, timeOfDay);
   const sunScale = sky.lighting.sunIntensity > 0 ? light.intensity / (sky.lighting.sunIntensity * skyUnitScale(sky)) : day;
   const k = light.body === "sun" ? 0.9 * Math.min(1.5, sunScale) : 0.05;

@@ -20,7 +20,17 @@ export function pbr(name: string, scene: Scene): PBRMaterial {
   useEngineTangentFrame(m);
   m.maxSimultaneousLights = 8; // Babylon's default is 4
   useEngineLightFalloff(m);
+  useSpecularAntiAliasing(m);
   return m;
+}
+
+/**
+ * ADR 0724: geometric specular anti-aliasing, as HDRP's (Kaplanyan): roughness widens where the normal changes across a
+ * pixel, so distant normal-mapped, wet and metal surfaces don't sparkle. Babylon's own (`SPECULARAA`), from the
+ * normal's screen derivatives.
+ */
+export function useSpecularAntiAliasing(m: PBRMaterial): void {
+  m.enableSpecularAntiAliasing = true;
 }
 
 /**

@@ -369,6 +369,24 @@ describe("sky uniforms and cubemaps", async () => {
     expect(at(packSkyUniforms(frame({ settings: s })), "sunTint")[3]).toBe(30);
   });
 
+  it("lights a physical sky's clouds in its own units: the sun over 4π and the bake's sky light (ADR 0725)", async () => {
+    const { cloudLight } = await import("../sky/skyMath");
+    const s = defaultSky();
+    s.mode = "atmosphere";
+    s.physicalUnits = true;
+    const light = skyLight({ ...s, clouds: [] }, 12);
+    const { lit, ambient } = cloudLight(s, 12, [0.02, 0.03, 0.05]);
+    for (let i = 0; i < 3; i++) near(lit[i]!, (light.intensity / 33333.333) * light.color[i]! / (4 * Math.PI));
+    expect(ambient).toEqual([0.02, 0.03, 0.05]);
+    // Before the first bake: the artistic blue at the sky's scale (its sun over the artistic one).
+    const early = cloudLight(s, 12).ambient;
+    expect(early[2]).toBeGreaterThan(early[0]!);
+    expect(early[2]).toBeLessThan(0.5 * 0.2);
+    // An artistic sky keeps its values, whatever the bake says.
+    s.physicalUnits = false;
+    expect(cloudLight(s, 12, [9, 9, 9]).ambient[0]).toBeLessThan(1);
+  });
+
   it("takes fewer steps on lower quality tiers, but always bakes at full quality", async () => {
     const { SKY_QUALITY } = await import("../render/babylon/sky/skyUniforms");
     expect(at(packSkyUniforms(frame()), "quality").slice(0, 3)).toEqual([12, 6, 5]);

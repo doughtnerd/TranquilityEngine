@@ -93,6 +93,8 @@ export interface CloudFrameInput {
   quality: VolumetricCloudQuality;
   /** The sky bake's reduced march (`CLOUD_BAKE_STEPS`) rather than the tier's. */
   bake?: boolean;
+  /** ADR 0725: the radiance of the sky's upper hemisphere from its last bake, in the sky's units; null before one. */
+  skyAmbient?: readonly number[] | null;
 }
 
 const wrap = (v: number, period: number) => v - period * Math.floor(v / period);
@@ -131,7 +133,7 @@ export function packCloudUniforms(f: CloudFrameInput, out = new Float32Array(CLO
   }
   const light = skyLight(sky, f.time);
   set("cvSun", light.direction[0]!, light.direction[1]!, light.direction[2]!);
-  const { lit, ambient } = cloudLight(sky, f.time);
+  const { lit, ambient } = cloudLight(sky, f.time, f.skyAmbient);
   set("cvSunCol", lit[0], lit[1], lit[2]);
   set("cvAmb", ambient[0], ambient[1], ambient[2]);
   set("cvMarch", f.bake ? CLOUD_BAKE_STEPS : VOLUMETRIC_CLOUD_STEPS[f.quality], f.bake ? CLOUD_BAKE_LIGHT_STEPS : CLOUD_LIGHT_STEPS, CLOUD_MAX_DISTANCE);

@@ -37,6 +37,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { CONTACT_SHADOW_CHANNELS } from "../lights/lightRules";
 import { contactShadowMask } from "./sceneDepthRegistry";
+import { cloudShadowPerLight } from "./cloudShadowMaterial";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 
@@ -171,7 +172,9 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? WGSL_BEFORE_LIGHTS : GLSL_BEFORE_LIGHTS,
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { lightShadow: wgsl ? WGSL_SHADOW : GLSL_SHADOW }),
+      // The one plugin at the `lightShadow` point: Babylon would join a second plugin's code for the same pattern into a
+      // duplicated light loop, so the cloud shadows' statement rides here (ADR 0723).
+      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { lightShadow: `${wgsl ? WGSL_SHADOW : GLSL_SHADOW}\n${cloudShadowPerLight(wgsl ? "wgsl" : "glsl")}` }),
     };
   }
 }

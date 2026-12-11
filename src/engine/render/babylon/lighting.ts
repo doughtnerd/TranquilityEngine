@@ -40,6 +40,7 @@ import { fitDirectionalShadow } from "../lights/shadowFit";
 import { cascadeNormalBias, contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "../lights/lightRules";
 import { CONTACT_LIGHT_FLOATS, contactShadowLights, type ContactShadowLights } from "../lights/contactShadowMarch";
 import { setContactShadowLights } from "./contactShadowMaterial";
+import { cloudShadowAtCamera, setCloudShadow, type CloudShadowMap } from "./cloudShadowMaterial";
 import { effectiveLightUnit, lightIntensityScale } from "../exposure";
 
 import { onceWarner } from "../../core/onceWarnings";
@@ -174,9 +175,12 @@ function disposeLight(light: BabylonLight | undefined): void {
 
 /** @internal A sun the sky drives the main directional light with (ADR 0114): a unit direction toward it, linear colour, intensity. */
 export interface SunContribution {
+  /** Towards the sun. */
   readonly direction: readonly number[];
   readonly color: readonly number[];
   readonly intensity: number;
+  /** ADR 0723: the clouds' shadow map, which shadows the sun per surface (`cloudShadowMaterial.ts`). */
+  readonly cloudShadow?: CloudShadowMap | null;
 }
 
 /**
@@ -409,6 +413,9 @@ export class BabylonLighting implements LightingContributions {
       setShadowEnabled(d, false);
     }
     this.syncDefaultSun();
+    // ADR 0723: the light the sky drives takes the clouds' shadow map.
+    const sunOver = this.resolved.sun;
+    setCloudShadow(this.scene, sunOver ? (main ?? (any ? null : this.defaults[1])) : null, sunOver?.cloudShadow ?? null, sunOver?.direction ?? null);
     this.syncMainLight(main ?? (any ? null : this.defaults[1]));
     return shadows;
   }
@@ -540,9 +547,11 @@ export class BabylonLighting implements LightingContributions {
       direction[1] = -d.y / len;
       direction[2] = -d.z / len;
       const c = light.diffuse; // already linear (`syncLight`)
-      color[0] = c.r * light.intensity;
-      color[1] = c.g * light.intensity;
-      color[2] = c.b * light.intensity;
+      // ADR 0723: volumetric fog and graph materials' Main Light read no cloud shadow map: the sun as at the camera.
+      const k = light.intensity * cloudShadowAtCamera(this.scene, light);
+      color[0] = c.r * k;
+      color[1] = c.g * k;
+      color[2] = c.b * k;
     } else {
       [direction[0], direction[1], direction[2]] = DEFAULT_SUN_TOWARD;
       color[0] = color[1] = color[2] = 1;
@@ -846,5 +855,6 @@ export class BabylonLighting implements LightingContributions {
     this.ies.dispose();
     this.requests = [];
     this.pending.sun = this.pending.skyEnvironment = this.resolved.sun = this.resolved.skyEnvironment = null;
+    setCloudShadow(this.scene, null, null, null);
   }
 }

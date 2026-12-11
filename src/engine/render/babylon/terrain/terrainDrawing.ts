@@ -17,6 +17,7 @@
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { useSpecularAntiAliasing } from "../enginePbr";
 import { ShadowDepthWrapper } from "@babylonjs/core/Materials/shadowDepthWrapper.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray.js";
@@ -120,6 +121,7 @@ export class BabylonTerrainDrawing {
     const m = new PBRMaterial(`terrain:${name}`, scene);
     m.metallic = 0;
     m.roughness = 0.9;
+    useSpecularAntiAliasing(m); // ADR 0724
     m.albedoColor = new Color3(1, 1, 1);
     m.doNotSerialize = true;
     new TerrainMaterialPlugin(m, this.state);

@@ -57,7 +57,7 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { propertyOverride, type GraphValue } from "../../scene/shaderGraph";
-import { useEngineLightFalloff } from "./enginePbr";
+import { useEngineLightFalloff, useSpecularAntiAliasing } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { setHair } from "./hairMaterial";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "./skinMaterial";
@@ -546,6 +546,7 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   const material = new PBRMaterial(name, scene);
   material.maxSimultaneousLights = 8;
   useEngineLightFalloff(material);
+  useSpecularAntiAliasing(material);
   material.albedoColor.set(1, 1, 1);
   material.metallic = 0;
   material.roughness = 1;

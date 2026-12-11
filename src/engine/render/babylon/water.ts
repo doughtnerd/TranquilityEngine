@@ -73,7 +73,7 @@ import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { BabylonWakeField, canRunWakeFieldOnGpu } from "./wakeFieldGpu";
 import { waterLimits } from "../water/waterQuality";
 import { keepOutOfSceneDepth, requestSceneDepth, sceneDepthBehind } from "./sceneDepthRegistry";
-import { useEngineLightFalloff } from "./enginePbr";
+import { useEngineLightFalloff, useSpecularAntiAliasing } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 
@@ -612,6 +612,7 @@ export class BabylonWater {
       const material = new PBRMaterial("myco-water", this.scene);
           material.maxSimultaneousLights = 8;
       useEngineLightFalloff(material);
+      useSpecularAntiAliasing(material);
       material.albedoColor.set(1, 1, 1);
       material.metallic = 0;
       material.roughness = 0.08;

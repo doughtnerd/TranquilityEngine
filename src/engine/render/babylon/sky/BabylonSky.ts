@@ -39,7 +39,7 @@ import { Assets } from "../../../scene/Assets";
 import { readSkyAsset, type LiveSky } from "../../../sky/skyAsset";
 import { worldEnvironment, worldSkyPath } from "../../worldSky";
 import { skyInWorld, skyPlacedBySun } from "../../sunLight";
-import type { SkySettings } from "../../../sky/skyFormat";
+import { skyUnitScale, type SkySettings } from "../../../sky/skyFormat";
 import { SkyBakeScheduler, skyLight } from "../../../sky/skyMath";
 import { Fog } from "../../components";
 import { overdrawShader, useOverdraw } from "../overdrawView";
@@ -408,21 +408,27 @@ export class BabylonSky implements BabylonFeature {
     const level = Graphics.tier.shaderLevel;
     const cloudQuality = Graphics.tier.volumetricClouds;
     const seconds = world.time.realtimeSinceStartup;
-    this.cloudInput = env.skybox && volumetricLayers(settings, cloudQuality).length ? { settings, time, seconds, rotation: env.rotation, quality: cloudQuality } : null;
+    const skyAmbient = this.skyAmbient(settings);
+    this.cloudInput = env.skybox && volumetricLayers(settings, cloudQuality).length ? { settings, time, seconds, rotation: env.rotation, quality: cloudQuality, skyAmbient } : null;
     // The tier draws the volumetric layers flat: their shadow at the camera still dims the sun, as marched.
-    this.cloudShadowInput = !this.cloudInput && env.skybox && cloudQuality === "off" && volumetricLayers(settings, "low").length ? { settings, time, seconds, rotation: env.rotation, quality: "low" } : null;
+    this.cloudShadowInput = !this.cloudInput && env.skybox && cloudQuality === "off" && volumetricLayers(settings, "low").length ? { settings, time, seconds, rotation: env.rotation, quality: "low", skyAmbient } : null;
     if (!this.cloudInput && !this.cloudShadowInput && this.cloudsMarched) {
       this.clouds?.reset();
       this.cloudsMarched = false;
     }
     const drawn = this.cloudInput && this.clouds?.drawn ? { rows: this.clouds.rows } : null;
-    this.drawnFrame = { settings, time, seconds, rotation: env.rotation, intensity: Math.max(0, env.skyboxIntensity), fog: fogFrame, baking: false, level, cloudQuality, clouds: drawn };
+    this.drawnFrame = { settings, time, seconds, rotation: env.rotation, intensity: Math.max(0, env.skyboxIntensity), fog: fogFrame, baking: false, level, cloudQuality, clouds: drawn, skyAmbient };
     this.drawable.update(this.drawnFrame);
 
     if (settings.lighting.driveSunLight) {
-      // ADR 0689: marched clouds dim the sun by their shadow at the camera, read back from their shadow map.
-      const shadow = this.cloudInput || this.cloudShadowInput ? this.clouds?.sunShadow : undefined;
-      this.lighting.contribute({ sun: skyLight(skyInWorld(world, settings), time, shadow) });
+      // ADR 0723: marched clouds shadow the sun per surface through their shadow map, as Unreal's cloud shadow on
+      // surfaces; the light itself is left undimmed and the shadow at the camera goes with the map (for fog). Until the
+      // map is first read back, the sun is dimmed by the shadow at the camera, as before (ADR 0689).
+      const marched = !!(this.cloudInput || this.cloudShadowInput);
+      const shadow = marched ? this.clouds?.sunShadow : undefined;
+      const map = marched ? this.clouds?.shadowMap : undefined;
+      const sun = skyLight(skyInWorld(world, settings), time, map ? 1 : shadow);
+      this.lighting.contribute({ sun: map && shadow !== undefined ? { ...sun, cloudShadow: { ...map, atCamera: shadow } } : sun });
     }
 
     if (!settings.lighting.bake) {
@@ -441,6 +447,25 @@ export class BabylonSky implements BabylonFeature {
     if (this.scheduler.update(performance.now() / 1000, settings, time)) this.wantBake = true;
     this.promote();
     this.lighting.contribute({ skyEnvironment: this.current });
+  }
+
+  private readonly ambientScratch = [0, 0, 0];
+
+  /**
+   * ADR 0725: the radiance of the sky's upper hemisphere, from the last bake's irradiance polynomial (what lights a
+   * level surface facing up, over π), in the sky's units: what lights the clouds, as Unreal lights them from its sky
+   * light. Null for an artistic sky, or until the bake's polynomial is ready.
+   */
+  private skyAmbient(settings: SkySettings): readonly number[] | null {
+    if (!settings.physicalUnits) return null;
+    const sp = this.current?.sphericalPolynomial;
+    if (!sp) return null;
+    const k = 1 / (skyUnitScale(settings) * 2 ** settings.exposure);
+    const a = this.ambientScratch;
+    a[0] = Math.max(0, (sp.y.x + sp.yy.x) * k);
+    a[1] = Math.max(0, (sp.y.y + sp.yy.y) * k);
+    a[2] = Math.max(0, (sp.y.z + sp.yy.z) * k);
+    return a;
   }
 
   private envRotation = 0;

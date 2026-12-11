@@ -47,6 +47,8 @@ export interface SkyFrame {
    * march target was drawn with (four row vec4s; unused by the bake, which marches inline).
    */
   clouds?: { rows: ArrayLike<number> | null } | null;
+  /** ADR 0725: the radiance of the sky's upper hemisphere from its last bake, in the sky's units; null before one. */
+  skyAmbient?: readonly number[] | null;
 }
 
 /** The uniforms in `SKY_UNIFORMS` order, four floats each. Reuses `out` when given. */
@@ -93,7 +95,7 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   set3("groundGrad", hexToLinear(s.gradient.ground));
 
   // Clouds: the light on them follows the sky's light; at night they take a faint blue ambient.
-  const { lit, ambient } = cloudLight(sky, f.time);
+  const { lit, ambient } = cloudLight(sky, f.time, f.skyAmbient);
   set3("cloudLit", lit);
   set3("cloudAmb", ambient);
   const marching = (f.cloudQuality ?? "off") !== "off";

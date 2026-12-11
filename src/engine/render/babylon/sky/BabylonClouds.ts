@@ -60,8 +60,16 @@ export class BabylonClouds {
   private readonly packed = new Float32Array(CLOUD_UNIFORMS.length * 4);
   private readonly bakePacked = new Float32Array(CLOUD_UNIFORMS.length * 4);
   private readonly matrices = new Float32Array(32);
-  private readonly readBuffer = new Uint8Array(READ * READ * 4);
+  /**
+   * The read-back's buffer, a whole WebGPU copy row (256 bytes) per row read: Babylon copies the padded rows into a
+   * buffer it is given and only then packs them, so one of the packed size (READ² × 4) kept the first row and padding,
+   * and the shadow read back a quarter of what the map held (ADR 0723).
+   */
+  private readonly readBuffer = new Uint8Array(Math.max(256, READ * 4) * READ);
   private readonly cameraPosition = [0, 0, 0];
+  /** The world x, z the shadow map was last drawn around. */
+  private readonly shadowCenter = [0, 0];
+  private readonly mapView = { texture: null as unknown as BaseTexture, x: 0, z: 0, extent: CLOUD_SHADOW_EXTENT };
   /** This frame's input with the camera's position (reused). */
   private readonly input: CloudFrameInput = { settings: null!, time: 0, seconds: 0, rotation: 0, camera: this.cameraPosition, quality: "off" };
   private readonly noiseBinding: Record<string, RenderTargetWrapper> = {};
@@ -121,6 +129,18 @@ export class BabylonClouds {
     return this.sampled ? this.shadowFilter.value : undefined;
   }
 
+  /**
+   * ADR 0723: the shadow map for surfaces to read, once it has been drawn and read back: its texture, the world x and
+   * z of its centre (the camera when it was drawn) and its size in metres. Undefined before then.
+   */
+  get shadowMap(): { readonly texture: BaseTexture; readonly x: number; readonly z: number; readonly extent: number } | undefined {
+    if (!this.sampled || !this.shadowTexture) return undefined;
+    this.mapView.texture = this.shadowTexture;
+    this.mapView.x = this.shadowCenter[0]!;
+    this.mapView.z = this.shadowCenter[1]!;
+    return this.mapView;
+  }
+
   /** The sky bake's cloud uniforms (`CLOUD_UNIFORMS`, the bake's reduced march) for `input` at the last camera position. */
   bakeUniforms(input: CloudInput): Float32Array {
     return packCloudUniforms({ ...input, camera: this.cameraPosition, bake: true }, this.bakePacked);
@@ -133,6 +153,7 @@ export class BabylonClouds {
     f.seconds = input.seconds;
     f.rotation = input.rotation;
     f.quality = input.quality;
+    f.skyAmbient = input.skyAmbient;
   }
 
   /** Whether the kernels are compiled: every one, or (`"shadow"`) the noise and shadow kernels alone. */
@@ -182,6 +203,8 @@ export class BabylonClouds {
       matrixRows(this.view.viewProjection, this.rows, 0);
 
       if (this.frame % CLOUD_SHADOW_INTERVAL === 0) {
+        this.shadowCenter[0] = this.cameraPosition[0]!;
+        this.shadowCenter[1] = this.cameraPosition[2]!;
         this.draw("shadow", this.shadow!, this.noiseBinding);
         this.readShadow();
       }
@@ -220,6 +243,8 @@ export class BabylonClouds {
         this.cameraPosition[2] = p.z;
         this.take(input);
         packCloudUniforms(this.input, this.packed);
+        this.shadowCenter[0] = this.cameraPosition[0]!;
+        this.shadowCenter[1] = this.cameraPosition[2]!;
         this.draw("shadow", this.shadow!, this.noiseBinding);
         this.readShadow();
       } finally {

@@ -7,6 +7,7 @@ import type { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.j
 import type { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
 import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { cloudShadowAtCamera } from "./cloudShadowMaterial";
 
 /** An isotropic phase function: the share of a light's illuminance scattered toward any one direction, per steradian. */
 const ISOTROPIC = 1 / (4 * Math.PI);
@@ -41,7 +42,8 @@ export function fogLight(scene: Scene, out: Float32Array | number[]): void {
   ambientRadiance(scene, out);
   for (const light of scene.lights) {
     if (light.getTypeID() !== LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT || !light.isEnabled() || !(light.intensity > 0)) continue;
-    const d = (light as DirectionalLight).diffuse, k = light.intensity * ISOTROPIC;
+    // ADR 0723: fog has no surface to read the clouds' shadow map at; the cloud-shadowed sun lights it as at the camera.
+    const d = (light as DirectionalLight).diffuse, k = light.intensity * ISOTROPIC * cloudShadowAtCamera(scene, light);
     out[0]! += d.r * k;
     out[1]! += d.g * k;
     out[2]! += d.b * k;
