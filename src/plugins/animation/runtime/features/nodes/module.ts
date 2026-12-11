@@ -36,6 +36,24 @@ const BONE_BYTES = 40;
 const align16 = (n: number) => Math.ceil(n / 16) * 16;
 const F = PLUGIN_CALL.fields;
 
+/**
+ * Copies `n` bytes from `src` in one buffer to `dst` in another (each given as byte and word views over it), by words
+ * when both are 4-aligned: `to.set(from.subarray(src, src + n), dst)` without the view (a destination past the end
+ * throws a `RangeError`, as `set` does).
+ */
+function copyBytes(from8: Uint8Array, from32: Uint32Array, src: number, to8: Uint8Array, to32: Uint32Array, dst: number, n: number): void {
+  n = Math.min(n, from8.length - src); // a source range past the end is cut short, as `subarray` cuts it
+  if (n <= 0) return;
+  if (dst + n > to8.length) throw new RangeError("offset is out of bounds");
+  let i = 0;
+  if (((src | dst) & 3) === 0) {
+    const s = src >>> 2, d = dst >>> 2, words = n >>> 2;
+    for (let w = 0; w < words; w++) to32[d + w] = from32[s + w]!;
+    i = words << 2;
+  }
+  for (; i < n; i++) to8[dst + i] = from8[src + i]!;
+}
+
 /** @internal Whether `module`'s exports say it was metered (`anim-meter` adds `myco_fuel_set` and its marker). */
 export function isMeteredModule(module: WebAssembly.Module): boolean {
   return WebAssembly.Module.customSections(module, "myco.metered").length > 0 || WebAssembly.Module.exports(module).some((e) => e.name === "myco_fuel_set");
@@ -121,50 +139,92 @@ export class NodeModule {
     return at;
   }
 
+  /** Views over the core's memory, rebuilt only when it moves (it grows by replacing its buffer). */
+  private core: ArrayBuffer | null = null;
+  private coreView: DataView | null = null;
+  private core8 = new Uint8Array(0);
+  private core32 = new Uint32Array(0);
+  /** Views over this instance's memory, rebuilt when it grows or the instance is replaced. */
+  private own: ArrayBuffer | null = null;
+  private own8 = new Uint8Array(0);
+  private own32 = new Uint32Array(0);
+  /** The fuel of the last call's (budget, count), so a steady call reuses its bigint. */
+  private fuelBudget = -1;
+  private fuelCount = -1;
+  private fuel = 0n;
+  private fuelNumber = 0;
+
+  private coreViews(core: ArrayBuffer): DataView {
+    if (this.core !== core || !this.coreView) {
+      this.core = core;
+      this.coreView = new DataView(core);
+      this.core8 = new Uint8Array(core);
+      this.core32 = new Uint32Array(core, 0, core.byteLength >>> 2);
+    }
+    return this.coreView;
+  }
+
+  private ownViews(): void {
+    const buffer = this.exports.memory.buffer;
+    if (this.own === buffer) return;
+    this.own = buffer;
+    this.own8 = new Uint8Array(buffer);
+    this.own32 = new Uint32Array(buffer, 0, buffer.byteLength >>> 2);
+  }
+
   /**
    * Answers the core's host call: the `PLUGIN_CALL` record at byte `record` of the core's memory `core`. Returns 0, the
-   * module's non-zero status, or a `FAULT_*`.
+   * module's non-zero status, or a `FAULT_*`. Allocates nothing in steady state: the views are cached per buffer and
+   * the copies run over them.
    */
   call(core: ArrayBuffer, record: number): number {
-    const view = new DataView(core);
-    const u = (f: keyof typeof F) => view.getUint32(record + F[f].offset, true);
-    const kind = u("kind"), count = u("count"), bones = u("bones"), inputs = u("inputs");
-    const paramWords = u("paramWords"), stateBytes = u("stateBytes"), parents = u("parents");
-    const dt = view.getFloat32(record + F.dt.offset, true);    const pose = bones * BONE_BYTES;
-    const sizes = { input: count * inputs * pose, output: count * pose, params: count * paramWords * 4, state: count * align16(stateBytes), parents: parents ? bones * 2 : 0 };
-    const total = align16(sizes.input) + align16(sizes.output) + align16(sizes.params) + sizes.state + align16(sizes.parents);
+    const view = this.coreViews(core);
+    const kind = view.getUint32(record + F.kind.offset, true), count = view.getUint32(record + F.count.offset, true);
+    const bones = view.getUint32(record + F.bones.offset, true), inputs = view.getUint32(record + F.inputs.offset, true);
+    const paramWords = view.getUint32(record + F.paramWords.offset, true), stateBytes = view.getUint32(record + F.stateBytes.offset, true);
+    const parents = view.getUint32(record + F.parents.offset, true);
+    const dt = view.getFloat32(record + F.dt.offset, true);
+    const pose = bones * BONE_BYTES;
+    const inputSize = count * inputs * pose, outputSize = count * pose, paramsSize = count * paramWords * 4;
+    const stateSize = count * align16(stateBytes), parentsSize = parents ? bones * 2 : 0;
+    const total = align16(inputSize) + align16(outputSize) + align16(paramsSize) + stateSize + align16(parentsSize);
     try {
       const base = this.room(total);
       if (base === 0) return this.fault(FAULT_NO_ROOM, false, `it couldn't allocate ${total} bytes for the call`);
-      let at = base;
-      const place = (n: number) => {
-        const p = at;
-        at += align16(n);
-        return p;
-      };
-      const p = { input: place(sizes.input), output: place(sizes.output), params: place(sizes.params), state: place(sizes.state), parents: place(sizes.parents) };
-      const from = new Uint8Array(core);
-      const to = new Uint8Array(this.exports.memory.buffer);
-      const copyIn = (src: number, dst: number, n: number) => void (n > 0 && to.set(from.subarray(src, src + n), dst));
-      copyIn(u("input"), p.input, sizes.input);
-      copyIn(u("params"), p.params, sizes.params);
-      copyIn(u("state"), p.state, sizes.state);
-      copyIn(parents, p.parents, sizes.parents);
-      const fuel = callFuel(this.budget, count);
+      // The buffers in a row, each 16-aligned.
+      const pInput = base;
+      const pOutput = pInput + align16(inputSize);
+      const pParams = pOutput + align16(outputSize);
+      const pState = pParams + align16(paramsSize);
+      const pParents = pState + align16(stateSize);
+      this.ownViews();
+      const from8 = this.core8, from32 = this.core32, to8 = this.own8, to32 = this.own32;
+      copyBytes(from8, from32, view.getUint32(record + F.input.offset, true), to8, to32, pInput, inputSize);
+      copyBytes(from8, from32, view.getUint32(record + F.params.offset, true), to8, to32, pParams, paramsSize);
+      copyBytes(from8, from32, view.getUint32(record + F.state.offset, true), to8, to32, pState, stateSize);
+      copyBytes(from8, from32, parents, to8, to32, pParents, parentsSize);
+      if (this.fuelBudget !== this.budget || this.fuelCount !== count) {
+        this.fuelBudget = this.budget;
+        this.fuelCount = count;
+        this.fuel = callFuel(this.budget, count);
+        this.fuelNumber = Number(this.fuel);
+      }
+      const fuel = this.fuel;
       this.exports.myco_fuel_set(fuel);
       let status: number;
       try {
-        status = this.exports.myco_node_evaluate(kind, count, bones, parents ? p.parents : 0, sizes.input ? p.input : 0, p.output, sizes.params ? p.params : 0, sizes.state ? p.state : 0, dt) >>> 0;
+        status = this.exports.myco_node_evaluate(kind, count, bones, parents ? pParents : 0, inputSize ? pInput : 0, pOutput, paramsSize ? pParams : 0, stateSize ? pState : 0, dt) >>> 0;
       } catch (err) {
         const outOfFuel = this.exports.myco_fuel_get() < 0n;
         this.reinstantiate();
         return this.fault(FAULT_TRAP, outOfFuel, outOfFuel ? `it ran out of its instruction budget (${fuel} for ${count} instance${count === 1 ? "" : "s"})` : `it trapped (${err instanceof Error ? err.message : String(err)})`);
       }
-      recordNodeFuel(Number(fuel - this.exports.myco_fuel_get()));
+      recordNodeFuel(this.fuelNumber - Number(this.exports.myco_fuel_get()));
       if (status !== 0) return this.fault(status, false, `it returned status ${status}`);
-      const back = new Uint8Array(this.exports.memory.buffer);
-      from.set(back.subarray(p.output, p.output + sizes.output), u("output"));
-      if (sizes.state > 0) from.set(back.subarray(p.state, p.state + sizes.state), u("state"));
+      this.ownViews(); // the evaluate may have grown the module's memory
+      const back8 = this.own8, back32 = this.own32;
+      copyBytes(back8, back32, pOutput, from8, from32, view.getUint32(record + F.output.offset, true), outputSize);
+      if (stateSize > 0) copyBytes(back8, back32, pState, from8, from32, view.getUint32(record + F.state.offset, true), stateSize);
       this.lastTrap = null;
       return 0;
     } catch (err) {

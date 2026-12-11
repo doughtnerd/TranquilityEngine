@@ -16,7 +16,8 @@
 // that don't fit (for slots, the oldest plays go first) and says how many it left out, so a string is never cut
 // mid-JSON. The normalised time of a state is its time since `enteredTick` (so the string changes only when the state does).
 // Slot section times are written exactly, so a client sampling a play's root curve gets the server's numbers. Decoding
-// is lenient: anything malformed decodes as empty, never throws. A pure library.
+// is lenient: anything malformed decodes as empty, never throws. A pure library. Encoding and decoding allocate (JSON
+// text and the decoded entries): callers run them only when a field's inputs or string change.
 import { MAX_STR_BYTES } from "../../../../../engine/net/messages";
 
 /** @internal A layer's state machine in its state, since a tick. */
@@ -62,16 +63,40 @@ export interface Encoded {
   readonly dropped: number;
 }
 
-const bytes = new TextEncoder();
+/** The UTF-8 length of `s` in bytes, as `TextEncoder` encodes it (a lone surrogate as U+FFFD), without encoding it. */
+function utf8Bytes(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
 
-/** `wrap(entries)` with as many of `entries` (from the front) as fit in `MAX_STR_BYTES`; "" for none. */
-function fit<T>(entries: readonly T[], wrap: (entries: readonly T[]) => string): Encoded {
+/** `wrap(entries, n)` (the first `n` entries) with as many of `entries` as fit in `MAX_STR_BYTES`; "" for none. */
+function fit<T>(entries: readonly T[], wrap: (entries: readonly T[], n: number) => string): Encoded {
   for (let n = entries.length; n > 0; n--) {
-    const raw = wrap(entries.slice(0, n));
-    if (raw.length <= MAX_STR_BYTES && bytes.encode(raw).byteLength <= MAX_STR_BYTES) return { raw, dropped: entries.length - n };
+    const raw = wrap(entries, n);
+    if (raw.length <= MAX_STR_BYTES && utf8Bytes(raw) <= MAX_STR_BYTES) return { raw, dropped: entries.length - n };
   }
   return { raw: "", dropped: entries.length };
 }
+
+/** The first `n` of `list`, each through `row`, as a JSON array. */
+function rows<T>(list: readonly T[], n: number, row: (e: T) => unknown): string {
+  const out: unknown[] = [];
+  for (let i = 0; i < n; i++) out.push(row(list[i]!));
+  return JSON.stringify(out);
+}
+
+const stateRow = (s: NetState): unknown => [s.machine, s.state, s.tick];
+const slotRow = (s: NetSlot): unknown => [s.slot, s.clip, s.tick, s.start, s.end, s.speed, s.loop ? 1 : 0, s.fade, s.stopTick, s.stopFade];
+const linkRow = (l: NetLink): unknown => [l.node, l.graph, l.tick];
 
 /** Parameter numbers replicate in steps of 1/1024 (exact in binary, finer than any blend shows). */
 export const PARAMETER_STEP = 1 / 1024;
@@ -93,7 +118,7 @@ function parse(raw: string): unknown[] {
 
 /** @internal `netStates`. */
 export function encodeStates(states: readonly NetState[]): Encoded {
-  return fit(states, (list) => JSON.stringify(list.map((s) => [s.machine, s.state, s.tick])));
+  return fit(states, (list, n) => rows(list, n, stateRow));
 }
 
 /** @internal `netStates`, leniently. */
@@ -112,7 +137,7 @@ export function quantizeParameter(v: NetParameterValue): NetParameterValue {
 
 /** @internal `netParameters` (values already quantised). */
 export function encodeParameters(p: NetParameters): Encoded {
-  return fit(p.values, (list) => JSON.stringify([p.tick, list]));
+  return fit(p.values, (list, n) => JSON.stringify([p.tick, n === list.length ? list : list.slice(0, n)]));
 }
 
 /** @internal `netParameters`, leniently. */
@@ -132,7 +157,7 @@ export function decodeParameters(raw: string): NetParameters | null {
 /** @internal `netSlots`: the newest plays first, so the oldest are left out when they don't all fit. */
 export function encodeSlots(slots: readonly NetSlot[]): Encoded {
   const newest = [...slots].sort((a, b) => b.tick - a.tick);
-  return fit(newest, (list) => JSON.stringify(list.map((s) => [s.slot, s.clip, s.tick, s.start, s.end, s.speed, s.loop ? 1 : 0, s.fade, s.stopTick, s.stopFade])));
+  return fit(newest, (list, n) => rows(list, n, slotRow));
 }
 
 /** @internal `netSlots`, leniently. */
@@ -140,7 +165,7 @@ export function decodeSlots(raw: string): NetSlot[] {
   const out: NetSlot[] = [];
   for (const e of parse(raw)) {
     if (!Array.isArray(e) || !str(e[0]) || !str(e[1]) || !e[1] || !int(e[2])) continue;
-    const [start, end, speed, loop, fade, stopTick, stopFade] = e.slice(3);
+    const start: unknown = e[3], end: unknown = e[4], speed: unknown = e[5], loop: unknown = e[6], fade: unknown = e[7], stopTick: unknown = e[8], stopFade: unknown = e[9];
     if (!num(start) || !num(end) || !num(speed) || !num(fade) || !int(stopTick) || !num(stopFade)) continue;
     out.push({ slot: e[0], clip: e[1], tick: e[2], start, end, speed, loop: loop === 1, fade, stopTick, stopFade });
   }
@@ -149,7 +174,7 @@ export function decodeSlots(raw: string): NetSlot[] {
 
 /** @internal `netLinks`. */
 export function encodeLinks(links: readonly NetLink[]): Encoded {
-  return fit(links, (list) => JSON.stringify(list.map((l) => [l.node, l.graph, l.tick])));
+  return fit(links, (list, n) => rows(list, n, linkRow));
 }
 
 /** @internal `netLinks`, leniently. */

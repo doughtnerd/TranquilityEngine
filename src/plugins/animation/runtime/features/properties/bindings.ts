@@ -227,6 +227,22 @@ export function transformFieldWrite(node: GameObject, field: string, kind: numbe
 const mismatch = (kind: number, what: string) => `a ${KIND_NAMES[kind] ?? `kind ${kind}`} track can't drive ${what}`;
 const assetPath = (strings: ClipTracks, id: number): string => (id === NONE ? "" : normalizeAssetPath((strings.string(id) ?? "")));
 
+/**
+ * `assetPath` for one write, remembering the last string id it read: a held key reads its path again each frame, and
+ * normalising it would make a new string every time.
+ */
+function assetPaths(strings: ClipTracks): (id: number) => string {
+  let lastId = -1;
+  let last = "";
+  return (id) => {
+    if (id !== lastId) {
+      last = assetPath(strings, id);
+      lastId = id;
+    }
+    return last;
+  };
+}
+
 /** A declared field of a component class (no sub-path). */
 function fieldWrite(world: World, c: Component, info: FieldInfo, kind: number, width: number, subtype: number, strings: ClipTracks): Write | string {
   const o = c as unknown as Record<string, unknown>;
@@ -250,10 +266,13 @@ function fieldWrite(world: World, c: Component, info: FieldInfo, kind: number, w
       const v = u[at]!;
       if (o[k] !== v) o[k] = v;
     };
-    if ((t === AssetRef || t === String) && subtype === ASSET) return (_f, u, at) => {
-      const v = assetPath(strings, u[at]!);
-      if (o[k] !== v) o[k] = v;
-    };
+    if ((t === AssetRef || t === String) && subtype === ASSET) {
+      const path = assetPaths(strings);
+      return (_f, u, at) => {
+        const v = path(u[at]!);
+        if (o[k] !== v) o[k] = v;
+      };
+    }
     return mismatch(kind, `this field`);
   }
   if (t === Number && kind === FLOAT) return (f, _u, at) => {
@@ -357,7 +376,11 @@ function subPathWrite(c: Component, head: string, path: readonly string[], kind:
     case COLOR:
       return objectWrite(["r", "g", "b", "a"]);
     case DISCRETE:
-      return scalarWrite(subtype === BOOL ? (_f, u, at) => u[at] !== 0 : subtype === ASSET ? (_f, u, at) => assetPath(strings, u[at]!) : (_f, u, at) => u[at]);
+      if (subtype === ASSET) {
+        const path = assetPaths(strings);
+        return scalarWrite((_f, u, at) => path(u[at]!));
+      }
+      return scalarWrite(subtype === BOOL ? (_f, u, at) => u[at] !== 0 : (_f, u, at) => u[at]);
     default:
       return mismatch(kind, "a plain-object field");
   }
@@ -454,22 +477,38 @@ function materialWrite(c: MeshRenderer, name: string, kind: number, subtype: num
     case VEC3:
     case VEC4: {
       const n = kind - VEC2 + 2;
+      // Scratch values: `setMaterialProperty` keeps a copy, so one per write is reused for every change.
+      const v2 = new Vector2(), v3 = new Vector3(), v4 = [0, 0, 0, 0];
       return (f, _u, at) => {
-        const cur = get();
-        const parts = cur instanceof Vector2 ? [cur.x, cur.y] : cur instanceof Vector3 ? [cur.x, cur.y, cur.z] : Array.isArray(cur) ? cur : null;
-        if (parts && parts.length === n && parts.every((p, i) => p === f[at + i])) return;
-        set(n === 2 ? new Vector2(f[at], f[at + 1]) : n === 3 ? new Vector3(f[at], f[at + 1], f[at + 2]) : [f[at]!, f[at + 1]!, f[at + 2]!, f[at + 3]!]);
+        if (sameVector(get(), n, f, at)) return;
+        if (n === 2) set(v2.set(f[at]!, f[at + 1]!));
+        else if (n === 3) set(v3.set(f[at]!, f[at + 1]!, f[at + 2]!));
+        else {
+          for (let i = 0; i < 4; i++) v4[i] = f[at + i]!;
+          set(v4);
+        }
       };
     }
-    case DISCRETE:
+    case DISCRETE: {
       if (subtype !== ASSET) return mismatch(kind, "a material property without an asset");
+      const path = assetPaths(strings);
       return (_f, u, at) => {
-        const v = assetPath(strings, u[at]!);
+        const v = path(u[at]!);
         if (get() !== v) set(v);
       };
+    }
     default:
       return mismatch(kind, "a material property");
   }
+}
+
+/** Whether the material property value `cur` is the `n`-component vector at `f[at…]` (a Vector2, Vector3 or number list). */
+function sameVector(cur: MaterialPropertyValue | undefined, n: number, f: Float32Array, at: number): boolean {
+  if (cur instanceof Vector2) return n === 2 && cur.x === f[at] && cur.y === f[at + 1];
+  if (cur instanceof Vector3) return n === 3 && cur.x === f[at] && cur.y === f[at + 1] && cur.z === f[at + 2];
+  if (!Array.isArray(cur) || cur.length !== n) return false;
+  for (let i = 0; i < n; i++) if (cur[i] !== f[at + i]) return false;
+  return true;
 }
 
 /**

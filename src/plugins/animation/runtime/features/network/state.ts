@@ -63,7 +63,7 @@ export interface NetAnimator {
   readonly links: Map<string, NetLink>;
   /** Each layer machine's state and the tick it was entered on, by machine index. */
   readonly states: Map<number, { state: number; tick: number }>;
-  paramKey: string;
+  /** The server tick the replicated parameter values last changed on. */
   paramTick: number;
   // ---- client
   /** The replicated strings last decoded. */
@@ -80,11 +80,11 @@ export interface NetAnimator {
   /** Per layer machine: the interpolation tick a difference from the server's state was first seen at. */
   readonly mismatch: Map<number, number>;
   /**
-   * Per slot, the replicated play (`slotKey`) last handled: started, or skipped as already over or stopped; and whether
-   * its stop was applied. One per slot, since the server replicates each slot's latest play: a newer play replaces the
-   * record, so the bookkeeping doesn't grow with every play an instance ever saw.
+   * Per slot, the replicated play (its clip and start tick) last handled: started, or skipped as already over or
+   * stopped; and whether its stop was applied. One per slot, since the server replicates each slot's latest play: a newer
+   * play replaces the record, so the bookkeeping doesn't grow with every play an instance ever saw.
    */
-  readonly handled: Map<string, { readonly key: string; readonly tick: number; stopped: boolean }>;
+  readonly handled: Map<string, { readonly clip: string; readonly tick: number; stopped: boolean }>;
 }
 
 const animators = new WeakMap<AnimatorRuntime, NetAnimator>();
@@ -94,7 +94,6 @@ function forgetInstance(na: NetAnimator): void {
   na.slots.clear();
   na.links.clear();
   na.states.clear();
-  na.paramKey = "";
   na.paramTick = 0;
   na.seen.states = na.seen.params = na.seen.slots = na.seen.links = "";
   na.remoteStates = [];
@@ -127,7 +126,6 @@ export function netAnimator(rt: AnimatorRuntime): NetAnimator {
       slots: new Map(),
       links: new Map(),
       states: new Map(),
-      paramKey: "",
       paramTick: 0,
       seen: { states: "", params: "", slots: "", links: "" },
       remoteStates: [],
@@ -148,9 +146,6 @@ export function netAnimator(rt: AnimatorRuntime): NetAnimator {
 export function existingNetAnimator(rt: AnimatorRuntime): NetAnimator | null {
   return current(rt) ?? null;
 }
-
-/** @internal A replicated slot play's identity. */
-export const slotKey = (slot: string, clip: string, tick: number): string => `${slot}\u0000${clip}\u0000${tick}`;
 
 /**
  * @internal Resolves `track`'s section to clip seconds once its clip has loaded (a track made from a replicated play

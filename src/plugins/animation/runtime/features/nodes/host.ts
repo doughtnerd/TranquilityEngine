@@ -17,12 +17,19 @@ const bound = new Map<number, { readonly module: NodeModule; readonly path: stri
 /** Cores whose freed handles unbind their modules. */
 const watched = new WeakSet<NodeHostCore>();
 let memory: (() => ArrayBuffer) | null = null;
+/** A view over the core's memory, made again only when the memory moves (each call would allocate one otherwise). */
+let viewed: ArrayBuffer | null = null;
+let view: DataView | null = null;
 
 const host = {
   call(record: number): number {
     const buffer = memory?.();
     if (!buffer) return FAULT_NO_MODULE;
-    const handle = new DataView(buffer).getUint32(record + PLUGIN_CALL.fields.module.offset, true);
+    if (viewed !== buffer || !view) {
+      viewed = buffer;
+      view = new DataView(buffer);
+    }
+    const handle = view.getUint32(record + PLUGIN_CALL.fields.module.offset, true);
     const entry = bound.get(handle);
     return entry ? entry.module.call(buffer, record) : FAULT_NO_MODULE;
   },
