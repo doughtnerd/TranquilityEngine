@@ -42,13 +42,13 @@ import { TRACK_KINDS, CONTROL_ACTIONS } from "../../../../engine/animation/track
 import type { Component } from "../../../../engine/core/Component";
 import { getComponentClass } from "../../../../engine/core/registry";
 import type { World } from "../../../../engine/core/World";
-import { Quaternion } from "../../../../engine/core/math";
 import { Assets, normalizeAssetPath } from "../../../../engine/scene/Assets";
 import { clipRefKind } from "../../../../engine/animation/compile/keys";
 import type { GameObject } from "../../../../engine/core/GameObject";
 import type { TimelineDirector } from "../components/TimelineDirector";
 import type { AnimationWorldCore } from "../core/AnimationWorldCore";
 import { readTrackRecords } from "../core/trackRecords";
+import type { RecordFields } from "../core/records";
 import { startAnimationCore } from "../core/service";
 import type { LifecycleHooks } from "../lifecycle";
 import type { AnimationFrame } from "../stages/frame";
@@ -64,6 +64,7 @@ import {
   OP_PLAY,
   OP_SEEK,
   OP_STOP,
+  TIMELINE_CHANGE,
   WRAP_HOLD,
   WRAP_LOOP,
 } from "../wasm/wire/timeline";
@@ -196,6 +197,8 @@ interface SubEntry {
   readonly binding: TweenBinding | null;
   readonly activation: GameObject | null;
   base: number[] | null;
+  /** The blended value written while the block weighs under 1 (reused every frame). */
+  readonly mix: number[];
 }
 
 interface Block {
@@ -233,10 +236,18 @@ interface DirectorRuntime {
   waiting: ((r: AnimationPlayResult) => void) | null;
   /** An editor preview wants an instance although the director is in edit mode (`previewTimeline`). */
   previewing: boolean;
+  /** The apply stage's frame stamp when the core last listed the instance as evaluated (`applyTimelines`). */
+  activeStamp: number;
+}
+
+/** One World's directors (in attach order) and its live instances by core handle. */
+interface WorldTimelines {
+  readonly list: DirectorRuntime[];
+  readonly byInstance: Map<number, DirectorRuntime>;
 }
 
 const runtimes = new WeakMap<TimelineDirector, DirectorRuntime>();
-const byWorld = new WeakMap<World, Set<DirectorRuntime>>();
+const byWorld = new WeakMap<World, WorldTimelines>();
 let nextHostId = 0x40000000; // apart from tween ids
 
 function runtimeOf(director: TimelineDirector): DirectorRuntime {
@@ -265,11 +276,12 @@ function runtimeOf(director: TimelineDirector): DirectorRuntime {
       written: 0,
       waiting: null,
       previewing: false,
+      activeStamp: 0,
     };
     runtimes.set(director, rt);
-    let set = byWorld.get(world);
-    if (!set) byWorld.set(world, (set = new Set()));
-    set.add(rt);
+    let wt = byWorld.get(world);
+    if (!wt) byWorld.set(world, (wt = { list: [], byInstance: new Map() }));
+    wt.list.push(rt);
   }
   return rt;
 }
@@ -290,6 +302,8 @@ function destroyInstance(rt: DirectorRuntime): void {
     rt.ns.core.timelineControl(rt.instance, OP_KILL);
     rt.ns.forgetTimeline(rt.instance);
   }
+  const wt = byWorld.get(rt.world);
+  if (rt.instance && wt?.byInstance.get(rt.instance) === rt) wt.byInstance.delete(rt.instance);
   rt.instance = 0;
   rt.blocks = [];
   rt.tables = null;
@@ -348,6 +362,7 @@ function createInstance(rt: DirectorRuntime, ns: AnimationWorldCore): void {
   for (const b of loaded.binds) ns.core.timelineBind(h, b.owner, b.stringId, b.asset);
   const info = ns.core.timelineInfo(h);
   rt.instance = h;
+  byWorld.get(rt.world)?.byInstance.set(h, rt);
   rt.duration = info?.duration ?? 0;
   rt.valueOffset = info?.valueOffset ?? 0;
   rt.weightOffset = info?.weightOffset ?? 0;
@@ -383,7 +398,9 @@ export const timelineHooks: LifecycleHooks<TimelineDirector> = {
     if (!rt) return;
     deactivate(rt);
     release(rt);
-    byWorld.get(rt.world)?.delete(rt);
+    const list = byWorld.get(rt.world)?.list;
+    const at = list ? list.indexOf(rt) : -1;
+    if (at >= 0) list!.splice(at, 1);
     runtimes.delete(d);
   },
 };
@@ -469,9 +486,10 @@ export function stopTimeline(director: TimelineDirector): void {
 /** @internal `animation.Timeline`: script seeks, then each playing director's playhead advances as the core's will. */
 export function runTimeline(frame: AnimationFrame): void {
   if (frame.fixed) return;
-  const set = byWorld.get(frame.world);
-  if (!set) return;
-  for (const rt of set) {
+  const list = byWorld.get(frame.world)?.list;
+  if (!list) return;
+  for (let i = 0; i < list.length; i++) {
+    const rt = list[i]!;
     if (!rt.instance || !rt.ns) continue;
     const d = rt.director;
     if (d.playhead !== rt.written) {
@@ -561,7 +579,7 @@ function subEntries(frame: AnimationFrame, rt: DirectorRuntime, block: Block): S
       continue;
     }
     if (col.kind === ACTIVATION) {
-      entries.push({ offset: col.offset, width: 1, binding: null, activation: node, base: null });
+      entries.push({ offset: col.offset, width: 1, binding: null, activation: node, base: null, mix: [] });
       continue;
     }
     if (col.u32) {
@@ -581,7 +599,7 @@ function subEntries(frame: AnimationFrame, rt: DirectorRuntime, block: Block): S
     const binding = resolveTweenTarget(target, track.field, 0);
     if (typeof binding === "string") miss(binding);
     else if (binding.width !== col.width) miss(`takes ${binding.width} numbers, not ${col.width}`);
-    else entries.push({ offset: col.offset, width: col.width, binding, activation: null, base: null });
+    else entries.push({ offset: col.offset, width: col.width, binding, activation: null, base: null, mix: new Array<number>(col.width).fill(0) });
   }
   return entries;
 }
@@ -593,33 +611,64 @@ function writeSub(entry: SubEntry, f32: Float32Array, u32: Uint32Array, at: numb
     return;
   }
   const b = entry.binding!;
-  const v = Array.from(f32.subarray(at, at + entry.width));
   if (w >= 1) {
     entry.base = null;
-    b.write(v);
+    b.write(f32, at);
     return;
   }
-  entry.base ??= b.read() ?? v;
+  // The field's value when the block started to weigh (read once per blend; the block's own value when unreadable).
+  entry.base ??= b.read() ?? copyOf(f32, at, entry.width);
   const base = entry.base;
+  const mix = entry.mix;
   if (b.quat) {
-    const q = Quaternion.nlerp({ x: base[0]!, y: base[1]!, z: base[2]!, w: base[3]! }, { x: v[0]!, y: v[1]!, z: v[2]!, w: v[3]! }, w);
-    b.write([q.x, q.y, q.z, q.w]);
-  } else b.write(v.map((x, i) => base[i]! + (x - base[i]!) * w));
+    // Quaternion.nlerp's arithmetic, without its objects: the shorter arc, lerped, normalised.
+    const bx = base[0]!, by = base[1]!, bz = base[2]!, bw = base[3]!;
+    let vx = f32[at]!, vy = f32[at + 1]!, vz = f32[at + 2]!, vw = f32[at + 3]!;
+    if (bx * vx + by * vy + bz * vz + bw * vw < 0) {
+      vx = -vx;
+      vy = -vy;
+      vz = -vz;
+      vw = -vw;
+    }
+    const x = bx + (vx - bx) * w, y = by + (vy - by) * w, z = bz + (vz - bz) * w, qw = bw + (vw - bw) * w;
+    const len = Math.hypot(x, y, z, qw) || 1;
+    mix[0] = x / len;
+    mix[1] = y / len;
+    mix[2] = z / len;
+    mix[3] = qw / len;
+  } else for (let i = 0; i < entry.width; i++) mix[i] = base[i]! + (f32[at + i]! - base[i]!) * w;
+  b.write(mix);
+}
+
+/** `width` numbers of `f32` from `at`, as an array. */
+function copyOf(f32: Float32Array, at: number, width: number): number[] {
+  const out = new Array<number>(width);
+  for (let i = 0; i < width; i++) out[i] = f32[at + i]!;
+  return out;
 }
 
 type Pending = { readonly kind: "audio"; readonly asset: string; readonly params: unknown; readonly weight: number; readonly node: GameObject } | { readonly kind: "control"; readonly control: AnimationControl };
 
+/** What `decodeRecords` returns on a frame without records (never written). */
+const NO_RECORDS: readonly Pending[] = [];
+
+/** The World's director with core instance `instance` in this frame's core, or undefined. */
+function liveRuntime(frame: AnimationFrame, wt: WorldTimelines, instance: number): DirectorRuntime | undefined {
+  const rt = wt.byInstance.get(instance);
+  return rt && rt.instance === instance && rt.ns === frame.core ? rt : undefined;
+}
+
 /** The timeline records of this frame for the World's directors. */
-function decodeRecords(frame: AnimationFrame, byInstance: Map<number, DirectorRuntime>): Pending[] {
+function decodeRecords(frame: AnimationFrame, wt: WorldTimelines): readonly Pending[] {
   const core = frame.core.core;
   const { at: start, bytes } = core.timelineRecords();
+  if (!bytes) return NO_RECORDS;
   const out: Pending[] = [];
-  if (!bytes) return out;
   // Resolving a record reads its clip's tables, which can call into the core and move its memory: copy them all first.
   const records = readTrackRecords(core.views().data, start, bytes, []);
   const nodeOf = (rt: DirectorRuntime, data: ClipData, track: number): GameObject => trackNode(rt, data.tracks?.tracks[track]?.nodePath ?? null) ?? rt.director.node;
   for (const rec of records) {
-    const rt = byInstance.get(rec.fields.instance);
+    const rt = liveRuntime(frame, wt, rec.fields.instance);
     if (!rt || editing(rt)) continue;
     if (rec.kind === "audio") {
       const r = rec.fields;
@@ -642,22 +691,64 @@ function decodeRecords(frame: AnimationFrame, byInstance: Map<number, DirectorRu
   return out;
 }
 
+/** `applyTimelines`' frame stamp: a director is evaluated this frame when its `activeStamp` equals it. */
+let applyStamp = 0;
+/** This frame's finished-state changes (`applyTimelines`, reused): director `changeRts[i]`, kind `changeKinds[i]`. */
+const changeRts: (DirectorRuntime | null)[] = [];
+const changeKinds: number[] = [];
+const timelineChangeOut = {} as RecordFields<typeof TIMELINE_CHANGE>;
+
+/** Whether every table still binds what it was made for. */
+function tablesValid(world: World, tables: readonly BindingTable[]): boolean {
+  for (let i = 0; i < tables.length; i++) if (!bindingsValid(world, tables[i]!)) return false;
+  return true;
+}
+
+/** Whether every entry's target is still there. */
+function entriesAlive(entries: readonly SubEntry[]): boolean {
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!;
+    if ((e.binding && !e.binding.alive()) || (e.activation && !e.activation.isValid)) return false;
+  }
+  return true;
+}
+
 /** @internal The apply stage's timeline part: values, records, then state changes (play promises, wrap `none`). */
 export function applyTimelines(frame: AnimationFrame): void {
   if (frame.fixed) return;
-  const set = byWorld.get(frame.world);
-  if (!set?.size) return;
+  const wt = byWorld.get(frame.world);
+  if (!wt?.list.length) return;
+  const list = wt.list;
   const core = frame.core.core;
-  const byInstance = new Map<number, DirectorRuntime>();
-  for (const rt of set) if (rt.instance && rt.ns === frame.core) byInstance.set(rt.instance, rt);
-  if (!byInstance.size) return;
-  const active = new Set(core.timelineActive());
-  for (const rt of byInstance.values()) {
-    if (!active.has(rt.instance) || !rt.loaded) continue;
-    const root = rt.blocks.find((b) => b.kind === BLOCK_ROOT);
+  let any = false;
+  for (let i = 0; i < list.length; i++) {
+    const rt = list[i]!;
+    if (rt.instance && rt.ns === frame.core) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return;
+  // Which instances the core evaluated, marked on their directors (read before any write: a setter can move the memory).
+  const stamp = (applyStamp = (applyStamp + 1) | 0);
+  const active = core.timelineActiveView();
+  for (let i = 0; i < active.length; i++) {
+    const rt = liveRuntime(frame, wt, active[i]!);
+    if (rt) rt.activeStamp = stamp;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const rt = list[i]!;
+    if (!rt.instance || rt.ns !== frame.core || rt.activeStamp !== stamp || !rt.loaded) continue;
+    let root: Block | null = null;
+    for (const b of rt.blocks) {
+      if (b.kind === BLOCK_ROOT) {
+        root = b;
+        break;
+      }
+    }
     if (root) {
       const data = clipData(core, rt.loaded.root.handle);
-      if (!rt.tables || overridesChanged(rt) || !rt.tables.every((t) => bindingsValid(frame.world, t))) rt.tables = rootTables(frame.world, rt, data);
+      if (!rt.tables || overridesChanged(rt) || !tablesValid(frame.world, rt.tables)) rt.tables = rootTables(frame.world, rt, data);
       const out = core.timelineOutputs(); // binding may read the core: views after
       if (out.weights[rt.weightOffset + root.index]! > 0) {
         const at = rt.valueOffset + root.offset;
@@ -666,7 +757,7 @@ export function applyTimelines(frame: AnimationFrame): void {
     }
     for (const b of rt.blocks) {
       if (b.kind !== BLOCK_SUBCLIP) continue;
-      if (!b.entries || b.entries.some((e) => (e.binding && !e.binding.alive()) || (e.activation && !e.activation.isValid))) b.entries = subEntries(frame, rt, b);
+      if (!b.entries || !entriesAlive(b.entries)) b.entries = subEntries(frame, rt, b);
       const out = core.timelineOutputs();
       const w = out.weights[rt.weightOffset + b.index]!;
       if (!(w > 0)) {
@@ -677,19 +768,25 @@ export function applyTimelines(frame: AnimationFrame): void {
       for (const e of b.entries) writeSub(e, out.f32, out.u32, at + e.offset, Math.min(1, w));
     }
   }
-  const pending = decodeRecords(frame, byInstance);
+  const pending = decodeRecords(frame, wt);
   const n = core.timelineChangeCount();
-  const changes: { rt: DirectorRuntime; kind: number }[] = [];
+  let changes = 0;
   for (let i = 0; i < n; i++) {
-    const c = core.timelineChange(i);
-    const rt = byInstance.get(c.instance);
-    if (rt && c.hostId === rt.hostId) changes.push({ rt, kind: c.kind });
+    const c = core.timelineChange(i, timelineChangeOut);
+    const rt = liveRuntime(frame, wt, c.instance);
+    if (rt && c.hostId === rt.hostId) {
+      changeRts[changes] = rt;
+      changeKinds[changes++] = c.kind;
+    }
   }
   for (const p of pending) {
     if (p.kind === "audio") playAudioKey(p.asset, p.params, p.weight, p.node);
     else dispatchControl(p.control);
   }
-  for (const { rt, kind } of changes) {
+  for (let i = 0; i < changes; i++) {
+    const rt = changeRts[i]!;
+    const kind = changeKinds[i]!;
+    changeRts[i] = null;
     if (kind !== CHANGE_FINISHED || !rt.instance || !rt.ns) continue;
     rt.playing = false;
     if (rt.wrap === "none") {
