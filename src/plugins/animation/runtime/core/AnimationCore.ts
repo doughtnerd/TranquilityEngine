@@ -207,6 +207,11 @@ export class AnimationCore {
   private changeCount = 0;
   /** `tweenRows`' views, reused while the rows haven't moved. */
   private tweenViews: { readonly count: number; readonly columns: Uint32Array; readonly values: Float32Array } | null = null;
+  /** `timelineActiveView`'s and `timelineOutputs`' views, rebuilt when the memory or the regions moved. */
+  private activeView: Uint32Array | null = null;
+  private outputViews: SequenceOutputs | null = null;
+  /** `timelineRecords`' result, rewritten by each call. */
+  private readonly recordRange = { at: 0, bytes: 0, count: 0 };
   /** `evaluateCounts`' answer, reused. */
   private readonly counts = { instances: 0, culled: 0, lodSkipped: 0, evaluated: 0, bones: 0, skinned: 0 };
 
@@ -522,7 +527,7 @@ export class AnimationCore {
   /** This frame's tween rows: row `i` is column `columns[i]` and the four floats at `values[4i]` (valid until the next call). */
   tweenRows(): { readonly count: number; readonly columns: Uint32Array; readonly values: Float32Array } {
     const n = this.wasm.tween_values_count();
-    const buffer = this.memory();
+    const buffer = this.views().buffer; // cached: `Memory.buffer` is a slow API getter
     const columns = this.wasm.tween_columns_ptr(), values = this.wasm.tween_values_ptr();
     // The same views while nothing moved (a steady frame of tweens makes none).
     const c = this.tweenViews;
@@ -580,17 +585,37 @@ export class AnimationCore {
 
   /** The handles of the timeline instances evaluated since the last `writeInputs` (a copy). */
   timelineActive(): Uint32Array {
-    return new Uint32Array(this.memory(), this.wasm.timeline_active_ptr(), this.wasm.timeline_active_count()).slice();
+    return this.timelineActiveView().slice();
   }
 
-  /** Word views from the timeline value region's start, and the block weights (valid until the next call). */
+  /**
+   * The handles of the timeline instances evaluated since the last `writeInputs`, as a view over the core's memory
+   * (valid until the next call; the same view while nothing moved, so a steady frame of timelines makes none).
+   */
+  timelineActiveView(): Uint32Array {
+    const buffer = this.views().buffer;
+    const at = this.wasm.timeline_active_ptr(), n = this.wasm.timeline_active_count();
+    const c = this.activeView;
+    if (c && c.buffer === buffer && c.byteOffset === at && c.length === n) return c;
+    return (this.activeView = new Uint32Array(buffer, at, n));
+  }
+
+  /** Word views from the timeline value region's start, and the block weights (valid until the next call; the same views while nothing moved). */
   timelineOutputs(): SequenceOutputs {
-    return sequenceOutputViews(this.memory(), this.wasm.timeline_values_ptr(), this.wasm.timeline_weights_ptr());
+    const buffer = this.views().buffer;
+    const values = this.wasm.timeline_values_ptr(), weights = this.wasm.timeline_weights_ptr();
+    const c = this.outputViews;
+    if (c && c.f32.buffer === buffer && c.f32.byteOffset === values && c.weights.byteOffset === weights) return c;
+    return (this.outputViews = sequenceOutputViews(buffer, values, weights));
   }
 
-  /** The `tracks` family records the timelines wrote since the last `writeInputs`: a byte range of `views().data`. */
+  /** The `tracks` family records the timelines wrote since the last `writeInputs`: a byte range of `views().data` (one object, rewritten by each call). */
   timelineRecords(): { readonly at: number; readonly bytes: number; readonly count: number } {
-    return { at: this.wasm.timeline_records_ptr(), bytes: this.wasm.timeline_records_len(), count: this.wasm.timeline_records_count() };
+    const r = this.recordRange;
+    r.at = this.wasm.timeline_records_ptr();
+    r.bytes = this.wasm.timeline_records_len();
+    r.count = this.wasm.timeline_records_count();
+    return r;
   }
 
   /** Timeline state-change records waiting since the last `writeInputs`. */

@@ -100,6 +100,10 @@ class StandaloneTweenBackend implements TweenBackend {
   private views: { buffer: ArrayBuffer; data: DataView } | null = null;
   private readonly tweenChange = {} as TweenChange;
   private readonly seqChange = {} as SequenceChange;
+  /** `rows()`'s views, rebuilt when the memory, the count or the regions moved. */
+  private rowViews: TweenRows | null = null;
+  /** Whether the module still holds a sequence (`update`'s finished check; one function, not one per update). */
+  private readonly sequenceLive = (handle: number): boolean => !!this.sequenceInfo(handle);
 
   constructor(private readonly module: TweenModule) {
     this.world = module.openWorld();
@@ -167,17 +171,17 @@ class StandaloneTweenBackend implements TweenBackend {
     this.calls.update(this.world, pass, dtScaled, dtUnscaled);
     // What ended is forgotten, so `held` keeps only what `dispose` must end.
     for (let i = 0, n = this.calls.tween_changes_count(); i < n; i++) this.held.tweenChanged(this.change(i, this.tweenChange));
-    for (let i = 0, n = this.calls.timeline_changes_count(); i < n; i++) this.held.sequenceChanged(this.sequenceChange(i, this.seqChange), (h) => !!this.sequenceInfo(h));
+    for (let i = 0, n = this.calls.timeline_changes_count(); i < n; i++) this.held.sequenceChanged(this.sequenceChange(i, this.seqChange), this.sequenceLive);
   }
 
   rows(): TweenRows {
     const n = this.calls.tween_values_count();
     const buffer = this.module.buffer();
-    return {
-      count: n,
-      columns: new Uint32Array(buffer, this.calls.tween_columns_ptr(), n),
-      values: new Float32Array(buffer, this.calls.tween_values_ptr(), n * 4),
-    };
+    const columns = this.calls.tween_columns_ptr(), values = this.calls.tween_values_ptr();
+    // The same views while nothing moved (a steady update of tweens makes none).
+    const c = this.rowViews;
+    if (c && c.count === n && c.columns.buffer === buffer && c.columns.byteOffset === columns && c.values.byteOffset === values) return c;
+    return (this.rowViews = { count: n, columns: new Uint32Array(buffer, columns, n), values: new Float32Array(buffer, values, n * 4) });
   }
 
   changeCount(): number {

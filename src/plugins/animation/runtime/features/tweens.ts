@@ -36,7 +36,7 @@ import type { RecordFields } from "../core/records";
 import { animationCoreOf, startAnimationCore } from "../core/service";
 import { encodeSequence } from "../../../../engine/tween/backend";
 import type { AnimationFrame } from "../stages/frame";
-import { CHANGE_FINISHED, CHANGE_MEMBER_DONE, FLAG_PLAY, OP_KILL as TL_KILL, OP_PAUSE as TL_PAUSE, OP_PLAY as TL_PLAY, WRAP_ONCE } from "../wasm/wire/timeline";
+import { CHANGE_FINISHED, CHANGE_MEMBER_DONE, FLAG_PLAY, OP_KILL as TL_KILL, OP_PAUSE as TL_PAUSE, OP_PLAY as TL_PLAY, TIMELINE_CHANGE, WRAP_ONCE } from "../wasm/wire/timeline";
 import {
   CHANGE_COMPLETED,
   EASE_LINEAR,
@@ -96,6 +96,8 @@ interface Run {
   readonly weightOffset: number;
   /** Block `i`: its first word (relative to `valueOffset`), words and leaf. */
   readonly blocks: readonly { readonly index: number; readonly offset: number; readonly words: number; readonly leaf: Leaf }[];
+  /** `applyTweens`' frame stamp when the core last listed the program as evaluated. */
+  activeStamp: number;
 }
 
 /** One World's tweens. */
@@ -108,12 +110,14 @@ interface Store {
   readonly byHost: Map<number, Leaf>;
   /** Running group programs by their host id. */
   readonly runs: Map<number, Run>;
+  /** The same programs by core timeline handle (the core's active list names handles). */
+  readonly runsByHandle: Map<number, Run>;
 }
 
 const stores = new WeakMap<World, Store>();
 function storeOf(world: World): Store {
   let s = stores.get(world);
-  if (!s) stores.set(world, (s = { pending: [], running: new Set(), byHost: new Map(), runs: new Map() }));
+  if (!s) stores.set(world, (s = { pending: [], running: new Set(), byHost: new Map(), runs: new Map(), runsByHandle: new Map() }));
   return s;
 }
 
@@ -319,7 +323,10 @@ class Leaf extends Item {
   /** Writes one core row (`width` floats from `v[at]` on); a destroyed target writes nothing (`binding.write` checks). */
   writeRow(v: ArrayLike<number>, at = 0): void {
     const b = this.binding!;
-    if (b.bool) b.write([Math.abs(v[at]! - this.to[0]!) < 1e-6 ? this.to[0]! : this.from[0]!]);
+    if (b.bool) {
+      boolValue[0] = Math.abs(v[at]! - this.to[0]!) < 1e-6 ? this.to[0]! : this.from[0]!;
+      b.write(boolValue);
+    }
     else b.write(v, at);
   }
 
@@ -410,7 +417,7 @@ class Group extends Item {
     }
     const run = this.run;
     if (run && run.root === this) {
-      if (store) store.runs.delete(run.hostId);
+      if (store) forgetRun(store, run);
       run.ns.core.timelineControl(run.handle, TL_KILL);
       run.ns.forgetTimeline(run.handle);
     }
@@ -610,8 +617,9 @@ function startGroup(store: Store, ns: AnimationWorldCore, g: Group): void {
     .timelineBlocks(handle)
     .map((b) => ({ index: b.index, offset: b.offset, words: b.words, leaf: byHost.get(b.hostId)! }))
     .filter((b) => b.leaf);
-  const run: Run = { root: g, ns, hostId: id, handle, valueOffset: info.valueOffset, weightOffset: info.weightOffset, blocks };
+  const run: Run = { root: g, ns, hostId: id, handle, valueOffset: info.valueOffset, weightOffset: info.weightOffset, blocks, activeStamp: 0 };
   store.runs.set(id, run);
+  store.runsByHandle.set(handle, run);
   markRunning(g, run);
   for (const m of compiled) {
     m.leaf.ns = ns;
@@ -624,6 +632,12 @@ function startGroup(store: Store, ns: AnimationWorldCore, g: Group): void {
 
 /** Running leaves whose target is gone, found by `gatherTweens` (reused). */
 const deadLeaves: (Leaf | null)[] = [];
+
+/** Drops a group program from the store's maps. */
+function forgetRun(store: Store, run: Run): void {
+  store.runs.delete(run.hostId);
+  if (store.runsByHandle.get(run.handle) === run) store.runsByHandle.delete(run.handle);
+}
 
 /** @internal `animation.Gather`'s tween step: start what was created since the last update; destroyed targets end. */
 export function gatherTweens(frame: AnimationFrame): void {
@@ -658,6 +672,15 @@ const rowLeaves: (Leaf | null)[] = [];
 /** Leaves whose completion record came this frame (ended after the writes), reused likewise. */
 const completedLeaves: (Leaf | null)[] = [];
 const tweenChangeOut = {} as RecordFields<typeof TWEEN_CHANGE>;
+/** A boolean tween's written value (`Leaf.writeRow`, reused). */
+const boolValue = [0];
+/** `applyTweens`' frame stamp: a program is evaluated this frame when its `activeStamp` equals it. */
+let applyStamp = 0;
+/** This frame's group program changes (`applyTweens`, reused): host id, kind and member of change `i`. */
+const runChangeHosts: number[] = [];
+const runChangeKinds: number[] = [];
+const runChangeMembers: number[] = [];
+const timelineChangeOut = {} as RecordFields<typeof TIMELINE_CHANGE>;
 
 /** `rowValues` with room for `n` rows (grown by doubling, never shrunk). */
 function rowRoom(n: number): Float32Array {
@@ -717,9 +740,15 @@ export function applyTweens(frame: AnimationFrame): void {
     }
   }
   if (store.runs.size) {
-    const active = new Set(core.timelineActive());
+    // Which programs the core evaluated, marked on them (read before any write: a setter can move the memory).
+    const stamp = (applyStamp = (applyStamp + 1) | 0);
+    const active = core.timelineActiveView();
+    for (let i = 0; i < active.length; i++) {
+      const run = store.runsByHandle.get(active[i]!);
+      if (run) run.activeStamp = stamp;
+    }
     for (const run of store.runs.values()) {
-      if (!active.has(run.handle)) continue;
+      if (run.activeStamp !== stamp) continue;
       const out = core.timelineOutputs();
       let n = 0;
       for (const b of run.blocks) {
@@ -734,17 +763,27 @@ export function applyTweens(frame: AnimationFrame): void {
       writeRows(n);
     }
     const n = core.timelineChangeCount();
-    const changes: { hostId: number; kind: number; member: number }[] = [];
+    let changes = 0;
     for (let i = 0; i < n; i++) {
-      const c = core.timelineChange(i);
-      if (store.runs.has(c.hostId)) changes.push({ hostId: c.hostId, kind: c.kind, member: c.member });
+      const c = core.timelineChange(i, timelineChangeOut);
+      if (!store.runs.has(c.hostId)) continue;
+      runChangeHosts[changes] = c.hostId;
+      runChangeKinds[changes] = c.kind;
+      runChangeMembers[changes++] = c.member;
     }
-    for (const c of changes) {
-      const run = store.runs.get(c.hostId);
+    for (let i = 0; i < changes; i++) {
+      const hostId = runChangeHosts[i]!, kind = runChangeKinds[i]!, member = runChangeMembers[i]!;
+      const run = store.runs.get(hostId);
       if (!run) continue;
-      if (c.kind === CHANGE_MEMBER_DONE) run.blocks.find((b) => b.leaf.hostId === c.member)?.leaf.end("finished");
-      else if (c.kind === CHANGE_FINISHED) {
-        store.runs.delete(c.hostId);
+      if (kind === CHANGE_MEMBER_DONE) {
+        for (const b of run.blocks) {
+          if (b.leaf.hostId === member) {
+            b.leaf.end("finished");
+            break;
+          }
+        }
+      } else if (kind === CHANGE_FINISHED) {
+        forgetRun(store, run);
         run.ns.forgetTimeline(run.handle);
         for (const b of run.blocks) b.leaf.end("finished");
         run.root.end("finished");
