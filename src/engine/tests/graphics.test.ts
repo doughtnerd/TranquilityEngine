@@ -8,7 +8,7 @@ import { MemoryStorage, Storage } from "../platform/Storage";
 // Graphics class that switches the active tier.
 
 const DEFAULT_NAMES = ["Low", "Medium", "High", "Ultra"];
-const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high" };
+const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high" };
 
 afterEach(() => {
   Graphics._configure(defaultGraphics());
@@ -53,7 +53,7 @@ describe("parseGraphics", () => {
 
   it("has the default shadow cascade settings per tier", () => {
     const tiers = defaultGraphics().tiers;
-    expect(tiers.map((t) => [t.shadowCascades, t.shadowDistance])).toEqual([[1, 30], [2, 50], [3, 80], [4, 120]]);
+    expect(tiers.map((t) => [t.shadowCascades, t.shadowDistance])).toEqual([[1, 30], [2, 50], [3, 120], [4, 200]]);
   });
 
   it("keeps valid cascade values and reports bad ones", () => {

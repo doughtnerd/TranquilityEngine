@@ -42,6 +42,15 @@ export interface SceneMask {
   height: number;
 }
 
+/**
+ * @internal ADR 0719: a camera's screen-space ambient occlusion this frame (1 open … 0 occluded in red), at a fraction
+ * of the camera's drawing size, `target`: lit materials read it only while drawing into a target of that size.
+ */
+export interface AmbientOcclusionMask {
+  texture: ThinTexture;
+  target: { width: number; height: number };
+}
+
 /** How a consumer reads the scene depth (ADR 0663). */
 export interface SceneDepthRequest {
   /**
@@ -59,6 +68,7 @@ export interface SceneFrame {
   lights2DTextures(camera: Camera): Lights2DTextures | null;
   lowResDepth(camera: TargetCamera): BaseTexture | null;
   contactShadowMask(camera: TargetCamera): SceneMask | null;
+  ambientOcclusionMask(camera: TargetCamera): AmbientOcclusionMask | null;
 }
 
 /** Each scene's frame graph. */
@@ -167,6 +177,14 @@ export function lowResDepth(scene: Scene, camera: TargetCamera): BaseTexture | n
  */
 export function contactShadowMask(scene: Scene, camera: TargetCamera): SceneMask | null {
   return frames.get(scene)?.contactShadowMask(camera) ?? null;
+}
+
+/**
+ * @internal ADR 0719: `camera`'s ambient occlusion this frame, or null when it has no ambient occlusion pass (or the graph
+ * is rebuilding). Fetch it at each draw, as `sceneDepth`; don't keep it across frames.
+ */
+export function ambientOcclusionMask(scene: Scene, camera: TargetCamera): AmbientOcclusionMask | null {
+  return frames.get(scene)?.ambientOcclusionMask(camera) ?? null;
 }
 
 /** @internal Whether `scene` is drawn by a frame graph (a World's renderer), so `sceneDepth` can serve it; previews and tools draw their own scenes. */

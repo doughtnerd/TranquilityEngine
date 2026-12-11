@@ -179,7 +179,9 @@ describe("the geometry pass's depth (ADR 0075)", () => {
       expect(names.indexOf("geometry0")).toBeLessThan(names.indexOf("depthBehind0"));
       expect(names.indexOf("depthBehind0")).toBeLessThan(names.indexOf("depthWriteBack0"));
       expect(names.indexOf("depthWriteBack0")).toBeLessThan(names.indexOf("render0"));
-      expect(names.indexOf("render0")).toBeLessThan(names.indexOf("ao0"));
+      // ADR 0719: ambient occlusion is a lighting input, made from the finished depth before the render pass reads it.
+      expect(names.indexOf("depthWriteBack0")).toBeLessThan(names.indexOf("ao0"));
+      expect(names.indexOf("ao0")).toBeLessThan(names.indexOf("render0"));
       const geometry = named<FrameGraphGeometryRendererTask>(list, "geometry0")!;
       // The copy the water reads is of the geometry pass's view depth, made before the write-back.
       const behind = named<FrameGraphCopyToTextureTask>(list, "depthBehind0")!;

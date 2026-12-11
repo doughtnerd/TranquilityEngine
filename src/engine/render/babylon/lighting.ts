@@ -36,7 +36,8 @@ import { addDefaultLights, DEFAULT_RIG, DEFAULT_SUN, DEFAULT_SUN_TOWARD } from "
 import { BabylonEnvironment } from "./environmentRig";
 import { provideAreaLightTables } from "./areaLightTables";
 import { BabylonIesProfiles } from "./iesTextures";
-import { contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "../lights/lightRules";
+import { fitDirectionalShadow } from "../lights/shadowFit";
+import { cascadeNormalBias, contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "../lights/lightRules";
 import { CONTACT_LIGHT_FLOATS, contactShadowLights, type ContactShadowLights } from "../lights/contactShadowMarch";
 import { setContactShadowLights } from "./contactShadowMaterial";
 import { effectiveLightUnit, lightIntensityScale } from "../exposure";
@@ -48,6 +49,7 @@ import { setLightLayers } from "./layerMasks";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpBack = new Vector3();
+const tmpForward = new Vector3();
 
 /** A RectAreaLight's edge vectors (Babylon keeps them private; `width`/`height` set only one component each). */
 type RectEdges = { _width: Vector3; _height: Vector3 };
@@ -76,11 +78,18 @@ interface LightEntry {
  */
 const SMALL_CASTER: Record<ShadowQuality, number> = { off: 0, low: 0.06, medium: 0.04, high: 0.02, ultra: 0.01 };
 
+/**
+ * A light's shadow map size on a tier whose size is `mapSize`: point lights a quarter (six faces), spot lights half, and
+ * directional lights at least 1024 (ADR 0719), as Unity sizes its main light's map apart from the others: the sun
+ * shades everything in view from one map, and 512 texels across a whole view left lit ground shadowing itself.
+ */
 function localShadowMapSize(type: string, mapSize: number): number {
   if (type === "point") return Math.max(256, mapSize / 4);
   if (type === "spot") return Math.max(256, mapSize / 2);
-  return mapSize;
+  return Math.max(DIRECTIONAL_MIN_MAP, mapSize);
 }
+
+const DIRECTIONAL_MIN_MAP = 1024;
 
 /** ADR 0700 §4: whether a Light of this type keeps its shadow map parked (local lights: a directional one's cascades follow the camera). */
 const parksShadow = (type: string) => type === "point" || type === "spot";
@@ -354,19 +363,26 @@ export class BabylonLighting implements LightingContributions {
         this.cascading = true;
         this.cascadedCount++;
       }
-      else if (light instanceof DirectionalLight) this.fitShadowArea(light, l.shadowArea);
+      const size = localShadowMapSize(l.type, mapSize);
+      const kernel = shadowKernel(l.shadowSoftness);
+      let normalBias = l.shadowNormalBias;
+      if (!cascaded && light instanceof DirectionalLight) {
+        // ADR 0719: the plain map's normal bias grows with its texel, as each cascade's does (`cascadeBias.ts`).
+        const half = this.fitShadowArea(light, l.shadowArea, camera, tier.shadowDistance, size);
+        normalBias = cascadeNormalBias(l.shadowNormalBias, 1 / half, size, kernel);
+      }
       const filter = shadowFilterFor(l.shadowQuality, l.type, tier.softShadows);
       const request: ShadowRequest = {
         light,
         drawn: on,
         cascaded,
-        mapSize: localShadowMapSize(l.type, mapSize),
+        mapSize: size,
         numCascades: tier.shadowCascades,
         shadowMaxZ: tier.shadowDistance,
         filter,
-        kernel: shadowKernel(l.shadowSoftness),
+        kernel,
         bias: l.shadowBias,
-        normalBias: l.shadowNormalBias,
+        normalBias,
         lightSizeUV: filter === "pcss" ? pcssLightSizeUV(l) : 0,
         casterThreshold: l.type === "directional" ? SMALL_CASTER[tier.shadows] : 0,
       };
@@ -732,17 +748,45 @@ export class BabylonLighting implements LightingContributions {
     edges._height.set(m[o + 4] * h, m[o + 5] * h, m[o + 6] * h);
   }
 
-  /** Shadows inside a box `shadowArea` metres wide around a directional light's node, in front of and behind it. */
-  private fitShadowArea(light: DirectionalLight, shadowArea: number): void {
-    const half = Math.max(1, shadowArea) / 2;
+  /**
+   * A directional light's plain shadow map: without a perspective camera, a box `shadowArea` metres wide around the
+   * light's node. With one (ADR 0719), as Unity fits its single cascade: around the camera's view out to the tier's
+   * `shadowDistance`, at most `shadowArea` wide, snapped to whole texels (`fitDirectionalShadow`). Either way the box
+   * reaches `shadowArea` / 2 (at least its own width) toward the light and away from it, so casters outside the view
+   * still shadow it. Returns half the box's width.
+   */
+  private fitShadowArea(light: DirectionalLight, shadowArea: number, camera: BabylonCamera | null, distance: number, mapSize: number): number {
+    const area = Math.max(1, shadowArea);
+    let half = area / 2;
+    const center = light.position;
+    if (camera && camera.mode === 0) {
+      // Camera.PERSPECTIVE_CAMERA
+      const eye = camera.globalPosition;
+      camera.getDirectionToRef(Vector3.Forward(this.scene.useRightHandedSystem), tmpForward);
+      const forward = tmpForward;
+      const fit = fitDirectionalShadow({
+        eye: [eye.x, eye.y, eye.z],
+        forward: [forward.x, forward.y, forward.z],
+        fovY: camera.fovMode === 1 ? 2 * Math.atan(Math.tan(camera.fov / 2) / this.scene.getEngine().getAspectRatio(camera)) : camera.fov, // FOVMODE_HORIZONTAL_FIXED
+        aspect: this.scene.getEngine().getAspectRatio(camera),
+        distance,
+        maxWidth: area,
+        direction: [light.direction.x, light.direction.y, light.direction.z],
+        mapSize,
+      });
+      half = fit.half;
+      center.set(fit.center[0], fit.center[1], fit.center[2]);
+    }
     light.autoUpdateExtends = false;
     light.orthoLeft = light.orthoBottom = -half;
     light.orthoRight = light.orthoTop = half;
-    // The shadow camera's box starts behind the node (casters behind it still shadow); Babylon wants the
+    // The shadow camera's box starts behind the centre (casters behind it still shadow); Babylon wants the
     // near plane in front, so the light moves back along its direction by that distance instead.
-    light.position = light.position.subtractInPlace(light.direction.scaleToRef(half * 2, tmpBack));
+    const reach = Math.max(half * 2, area / 2);
+    light.position = center.subtractInPlace(light.direction.scaleToRef(reach, tmpBack));
     light.shadowMinZ = 0;
-    light.shadowMaxZ = half * 4;
+    light.shadowMaxZ = reach * 2;
+    return half;
   }
 
   /** Centre and size the skybox for the camera about to draw: its corners stay inside the far plane. */

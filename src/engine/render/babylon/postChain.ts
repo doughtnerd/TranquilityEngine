@@ -15,7 +15,6 @@ import type { FrameGraphCustomPostProcessTask } from "@babylonjs/core/FrameGraph
 import { FrameGraphDepthOfFieldTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/depthOfFieldTask.js";
 import { FrameGraphFXAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/fxaaTask.js";
 import { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
-import { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
 import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
@@ -23,6 +22,7 @@ import { ThinDepthOfFieldEffectBlurLevel } from "@babylonjs/core/PostProcesses/t
 import type { Scene } from "@babylonjs/core/scene.js";
 import { AO_SETTINGS } from "../postEffects";
 import type { CameraPassPlan } from "../passPlan";
+import type { FrameGraphAmbientOcclusionTask } from "./ambientOcclusionPass";
 import { BabylonAutoExposure, FrameGraphExposedPostProcessTask } from "./autoExposure";
 import { viewSize, type CameraView } from "./cameraView";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
@@ -32,7 +32,8 @@ import type { BabylonLuts } from "./lutTextures";
 export interface PostChain {
   /** Automatic exposure's passes (ADR 0686), or null without them. */
   exposure: BabylonAutoExposure | null;
-  ao: FrameGraphSSAO2RenderingPipelineTask | null;
+  /** ADR 0719: the camera's ambient occlusion, a lighting input drawn before the render pass; its settings are set here. */
+  ao: FrameGraphAmbientOcclusionTask | null;
   dof: FrameGraphDepthOfFieldTask | null;
   motionBlur: FrameGraphMotionBlurTask | null;
   bloom: FrameGraphBloomTask | null;
@@ -51,6 +52,8 @@ export interface PostChainOptions {
   plan: CameraPassPlan;
   size: { width: number; height: number };
   geometry: FrameGraphGeometryRendererTask | null;
+  /** ADR 0719: the camera's ambient occlusion pass (before the render pass), whose settings the chain keeps up to date. */
+  ao: FrameGraphAmbientOcclusionTask | null;
   /** The image the chain starts from (after TAA). */
   source: FrameGraphTextureHandle;
   /** Colour lookup tables for the finish pass (ADR 0111). */
@@ -74,16 +77,7 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
     o.exposures.push(exposure);
   }
 
-  let ao: FrameGraphSSAO2RenderingPipelineTask | null = null;
-  if (plan.aoRatio !== null && geometry) {
-    ao = new FrameGraphSSAO2RenderingPipelineTask(`ao${i}`, graph, plan.aoRatio, 1, Constants.TEXTURETYPE_HALF_FLOAT);
-    ao.sourceTexture = source;
-    ao.depthTexture = geometry.geometryViewDepthTexture;
-    ao.normalTexture = geometry.geometryViewNormalTexture;
-    ao.camera = camera;
-    graph.addTask(ao);
-    source = ao.outputTexture;
-  }
+  const ao = o.ao;
   let dof: FrameGraphDepthOfFieldTask | null = null;
   if (has("dof") && geometry) {
     dof = new FrameGraphDepthOfFieldTask(`dof${i}`, graph, ThinDepthOfFieldEffectBlurLevel.Medium, true);

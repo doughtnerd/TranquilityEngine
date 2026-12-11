@@ -2,6 +2,18 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Shadows on the ground and ambient occlusion (2026-12-11)
+
+- **AO drew over everything:** it was a post effect after TAA, so it darkened sunlit faces and the plaques as much as
+  the shade, and at the strength it ran at it barely showed. It now runs before the render pass and lit materials
+  darken only their ambient and sky light with it, as HDRP and Unreal do (ADR 0719). Ground under the stalls, barrels
+  and plaque posts now darkens; the plaques' faces don't.
+- **Low's sun shadows banded:** one 512 map over the sun's 250 m box, half a metre a texel. The sun's single map now
+  follows the camera out to the tier's 30 m, at least 1024 texels, snapped to texels, with a normal bias that grows
+  with the texel: about 6 cm texels and no bands.
+- **High's cascades stopped at 80 m** while tour shots stand 50–70 m off: the engine's High default is now 120 m and
+  Ultra's 200 m (the demo's own tiers are retuned with the sky, below).
+
 ## Market fixes: bunting, wet patches, navigation drawing (2026-12-11)
 
 - **Bunting drew as grey bands:** three faults. A material asset whose texture had loaded already (for another use) got

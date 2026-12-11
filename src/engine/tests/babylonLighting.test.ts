@@ -594,7 +594,8 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
       sync();
       expect(shadows.map((s) => s.filter)).toEqual(["pcss", "pcf"]); // point lights' cube maps have no PCSS
       expect(shadows[0].bias).toBe(0.001);
-      expect(shadows[0].normalBias).toBe(0.05);
+      // ADR 0719: a plain directional map's normal bias grows with its texel (its 20 m box over 2048 texels, medium kernel).
+      expect(shadows[0].normalBias).toBeCloseTo(0.05 + (1.5 * 20) / 2048, 9);
       expect(shadows[0].lightSizeUV).toBeCloseTo(4 * Math.tan(Math.PI / 180));
       expect(shadows[1].kernel).toBe("high");
       expect([shadows[1].bias, shadows[1].normalBias]).toEqual([0.0005, 0.02]); // the defaults the shadow task had fixed

@@ -110,7 +110,7 @@ describe("a camera's half-res passes (ADR 0673)", () => {
       drawAtHalfResolution(smoke, true);
       list = await tasks(fx({ bloom: { intensity: 1, threshold: 0.9, radius: 0.85 }, ambientOcclusion: { intensity: 1, radius: 1, quality: "high" } }));
       const names = list.map((t) => t.name);
-      const order = ["geometry0", "render0", "lowresDepth0", "lowresClear0", "lowresDraw0", "lowresComposite0", "ao0", "bloom0", "finish0"].map((n) => names.indexOf(n));
+      const order = ["geometry0", "ao0", "render0", "lowresDepth0", "lowresClear0", "lowresDraw0", "lowresComposite0", "bloom0", "finish0"].map((n) => names.indexOf(n));
       expect(order.every((at) => at >= 0)).toBe(true);
       expect([...order].sort((a, b) => a - b)).toEqual(order);
 
@@ -119,12 +119,12 @@ describe("a camera's half-res passes (ADR 0673)", () => {
       const down = named<FrameGraphPostProcessTask>(list, "lowresDepth0");
       const draw = named<FrameGraphObjectRendererTask>(list, "lowresDraw0");
       const composite = named<FrameGraphPostProcessTask>(list, "lowresComposite0");
-      const ao = named<{ sourceTexture: unknown }>(list, "ao0");
+      const bloom = named<{ sourceTexture: unknown }>(list, "bloom0");
       // The downsample reads the geometry pass's view depth; the composite the camera's colour after its render pass,
       // and the effects what the composite wrote.
       expect(down.sourceTexture).toBe(geometry.geometryViewDepthTexture);
       expect(composite.sourceTexture).toBe(render.outputTexture);
-      expect(ao.sourceTexture).toBe(composite.outputTexture);
+      expect(bloom.sourceTexture).toBe(composite.outputTexture);
       // The half-res draw renders the camera's culled objects, for the same camera, with the render pass's shadow maps.
       expect(draw.camera).toBe(camera);
       expect(draw.objectList).toBe(render.objectList);

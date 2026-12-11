@@ -76,6 +76,8 @@ import type { BabylonAutoExposure } from "./autoExposure";
 import { viewSize, type CameraView } from "./cameraView";
 import { FrameGraphDrawTask, FrameGraphOverlayTask } from "./canvasLayerTasks";
 import { addContactShadowPass, type ContactShadowPass } from "./contactShadowPass";
+import { FrameGraphAmbientOcclusionTask } from "./ambientOcclusionPass";
+import { setScreenAmbientOcclusion } from "./ambientOcclusionMaterial";
 import { addGeometryPasses, addViewTargets, wrapSceneDepth, type GeometryPasses, type ViewTargets } from "./geometryPasses";
 import type { HairPrepass } from "./hairMaterial";
 import { addHairPrepass } from "./hairPrepass";
@@ -86,7 +88,7 @@ import { BabylonLuts } from "./lutTextures";
 import { addPostChain, updatePostChain, type PostChain } from "./postChain";
 import { addScenePasses, type ScenePasses } from "./scenePasses";
 import { addScreenSpacePasses, updateScreenSpacePasses, type ScreenSpacePasses } from "./screenSpacePasses";
-import { hasWriteBacks, registerSceneFrame, type SceneDepth, type SceneDepthRequest, type SceneFrame, type SceneMask } from "./sceneDepthRegistry";
+import { hasWriteBacks, registerSceneFrame, type AmbientOcclusionMask, type SceneDepth, type SceneDepthRequest, type SceneFrame, type SceneMask } from "./sceneDepthRegistry";
 import type { ScreenLayersHook } from "./screenLayers";
 import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
 import { addSubsurfacePass, addSubsurfaceTarget, type FrameGraphSubsurfaceTask } from "./subsurfacePasses";
@@ -105,6 +107,8 @@ interface ViewTasks {
   lights2D: ViewLights2D | null;
   /** ADR 0688: the camera's contact-shadow pass and its mask once wrapped, or null without the pass. */
   contact: { pass: ContactShadowPass; mask: SceneMask | null } | null;
+  /** ADR 0719: the camera's ambient occlusion pass and its texture once wrapped, or null without the pass. */
+  ao: { task: FrameGraphAmbientOcclusionTask; size: { width: number; height: number }; mask: AmbientOcclusionMask | null } | null;
   /** The camera's volumetric fog (ADR 0675), or null without the pass. */
   volumetric: BabylonVolumetricView | null;
   scene: ScenePasses;
@@ -256,6 +260,22 @@ export class BabylonFrame implements SceneFrame {
     return (t.depthBehind = wrapSceneDepth(this.graph, behind.outputTexture, camera, t.depthBehind));
   }
 
+  /** @internal ADR 0719: a camera's ambient occlusion this frame (see `ambientOcclusionMask`), or null. */
+  ambientOcclusionMask(camera: TargetCamera): AmbientOcclusionMask | null {
+    if (!this.graph || this.building) return null;
+    const views = this.views;
+    let t: ViewTasks | undefined;
+    for (let k = 0; k < views.length; k++) if (views[k].camera === camera) t = views[k];
+    const a = t?.ao;
+    if (!a) return null;
+    if (!a.mask) {
+      const internal = this.graph.textureManager.getTextureFromHandle(a.task.outputTexture);
+      if (!internal) return null;
+      a.mask = { texture: new ThinTexture(internal), target: a.size };
+    }
+    return a.mask;
+  }
+
   /** @internal ADR 0688: a camera's contact-shadow mask this frame (see `contactShadowMask`), or null. */
   contactShadowMask(camera: TargetCamera): SceneMask | null {
     if (!this.graph || this.building) return null;
@@ -339,6 +359,8 @@ export class BabylonFrame implements SceneFrame {
     this.disposeExposures();
     this.shadowTasks = [];
     this.overlayTask = null;
+    // ADR 0719: lit materials compile the ambient occlusion lookup in while some camera has the pass.
+    setScreenAmbientOcclusion(this.scene, plans.some((p) => p.aoRatio !== null && !!p.geometry));
     if (!views.length) return;
     const graph = new FrameGraph(this.scene, false);
     try {
@@ -445,6 +467,18 @@ export class BabylonFrame implements SceneFrame {
       contact = { pass, mask: null };
     }
 
+    // ADR 0719: ambient occlusion from the finished scene depth and normals, before the render pass, whose lit materials
+    // darken their ambient and environment light with it (behind the graph's back, so the render pass names it as a read).
+    let ao: ViewTasks["ao"] = null;
+    if (plan.aoRatio !== null && geometry) {
+      const task = new FrameGraphAmbientOcclusionTask(`ao${i}`, graph, size, plan.aoRatio);
+      task.depthTexture = geometry.geometryViewDepthTexture;
+      task.normalTexture = geometry.geometryViewNormalTexture;
+      task.camera = camera;
+      graph.addTask(task);
+      ao = { task, size, mask: null };
+    }
+
     // Volumetric fog (ADR 0675): the froxel grid lit and integrated before the render pass, whose transparent materials
     // read it (behind the graph's back, so the render pass names it as a read).
     let volumetric: BabylonVolumetricView | null = null;
@@ -473,6 +507,7 @@ export class BabylonFrame implements SceneFrame {
     if (behind) reads.push(behind.outputTexture);
     if (volumetric) reads.push(volumetric.integrated);
     if (contact) reads.push(contact.pass.mask);
+    if (ao) reads.push(ao.task.outputTexture);
     const drawn = addScenePasses(graph, scene, {
       index: i,
       camera,
@@ -505,10 +540,10 @@ export class BabylonFrame implements SceneFrame {
     }
 
     const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, prepass: drawn.prepass, source });
-    const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, source: screen.output, luts: this.luts, exposures: this.exposures });
+    const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, ao: ao?.task ?? null, source: screen.output, luts: this.luts, exposures: this.exposures });
     // TAA resolves pre-exposed colour (ADR 0707): automatic exposure's adapted EV, metered after it (last frame's).
     if (screen.taa) screen.taa.exposureEv = post.exposure?.adaptedEv() ?? null;
-    return { camera, clear, geometry: passes, lights2D, contact, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null };
+    return { camera, clear, geometry: passes, lights2D, contact, ao, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null };
   }
 
   /** Values that change without changing the graph's layout. */
