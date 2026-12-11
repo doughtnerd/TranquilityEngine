@@ -2,6 +2,17 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Frame graph rebuilds stop growing (ADR 0716) (2026-12-11)
+
+- **The owner's profile** (Zen, a Firefox build, Ryzen AI Max+ 395, tour): main thread 91 % busy, frames 55–85 ms under
+  the profiler; about 35 frame graph rebuilds in four minutes, 0.1–1.5 s each and longer as the session went on.
+- **Cause:** Babylon's render pass ids only grew (about 70 per rebuild), and every light change walks per-pass arrays as
+  long as the highest id for every sub-mesh. Fixed by reusing released ids: 131 ids after a tour instead of 2,028, and
+  rebuilds stay at about 100 ms (headless Edge, Low) instead of rising from 92 to 750 ms.
+- **Still open:** the tour rebuilds the graph at every camera cut (the layout key holds the camera), about 100 ms each.
+- **Firefox only:** each `GPUQueue.writeBuffer` makes and unmaps a shared-memory section there (about 7 % of the main
+  thread, mostly per-draw uniform updates). The desktop builds run on WebView2 (Chromium), where it doesn't happen.
+
 ## Draw caching tried and dropped (ADR 0714, 0715) (2026-12-10)
 
 - **Render bundles for static shadow casters (0714 phase 1), as a spike:** about 140 of 170 sun-shadow draws a frame

@@ -1,3 +1,31 @@
+diff --git a/node_modules/@babylonjs/core/Engines/AbstractEngine/abstractEngine.renderPass.pure.js b/node_modules/@babylonjs/core/Engines/AbstractEngine/abstractEngine.renderPass.pure.js
+index 9c8d1e2..dc4aa30 100644
+--- a/node_modules/@babylonjs/core/Engines/AbstractEngine/abstractEngine.renderPass.pure.js
++++ b/node_modules/@babylonjs/core/Engines/AbstractEngine/abstractEngine.renderPass.pure.js
+@@ -18,7 +18,11 @@ export function RegisterAbstractEngineRenderPass() {
+     };
+     AbstractEngine.prototype.createRenderPassId = function (name) {
+         // Note: render pass id == 0 is always for the main render pass
+-        const id = ++AbstractEngine._RenderPassIdCounter;
++        // Myco patch (ADR 0716): reuse a released id. Every sub-mesh keeps its per-pass state in an array indexed by
++        // pass id, and every light change walks those arrays, so ids that only ever grew (each frame graph rebuild
++        // makes dozens of passes) made every rebuild slower than the last.
++        const free = AbstractEngine._MycoFreeRenderPassIds;
++        const id = free.length ? free.pop() : ++AbstractEngine._RenderPassIdCounter;
+         this._renderPassNames[id] = name ?? "NONAME";
+         return id;
+     };
+@@ -38,6 +42,9 @@ export function RegisterAbstractEngineRenderPass() {
+             }
+         }
+         this._onReleaseRenderPassObservable?.notifyObservers(id);
++        if (id > 0 && !AbstractEngine._MycoFreeRenderPassIds.includes(id)) {
++            AbstractEngine._MycoFreeRenderPassIds.push(id);
++        }
+     };
+ }
+ //# sourceMappingURL=abstractEngine.renderPass.pure.js.map
+\ No newline at end of file
 diff --git a/node_modules/@babylonjs/core/Engines/Processors/shaderProcessor.js b/node_modules/@babylonjs/core/Engines/Processors/shaderProcessor.js
 index 6a04f91..ee79df6 100644
 --- a/node_modules/@babylonjs/core/Engines/Processors/shaderProcessor.js
@@ -188,6 +216,19 @@ index 14056db..4bf7165 100644
          const samplerRegexp = /var\s+(\w+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/gm;
          // eslint-disable-next-line no-constant-condition
          while (true) {
+diff --git a/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js b/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js
+index ec0fd88..7910a7d 100644
+--- a/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js
++++ b/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js
+@@ -1628,6 +1628,8 @@ export class AbstractEngine {
+ // eslint-disable-next-line @typescript-eslint/naming-convention
+ /** @internal */
+ AbstractEngine._RenderPassIdCounter = 0;
++/** Myco patch (ADR 0716): released render pass ids, reused before new ones are made. @internal */
++AbstractEngine._MycoFreeRenderPassIds = [];
+ /**
+  * Method called to create the default rescale post process on each engine.
+  */
 diff --git a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js b/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
 index 4e54dfc..54c66d4 100644
 --- a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
