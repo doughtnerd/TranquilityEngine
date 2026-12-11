@@ -12,7 +12,7 @@
   },
   "atmosphere": {
     "rayleigh": 1.15,
-    "mie": 1.2,
+    "mie": 5,
     "mieAnisotropy": 0.8,
     "groundColor": "#4a4038"
   },
