@@ -2,6 +2,18 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Draw caching tried and dropped (ADR 0714, 0715) (2026-12-10)
+
+- **Render bundles for static shadow casters (0714 phase 1), as a spike:** about 140 of 170 sun-shadow draws a frame
+  replayed Babylon's per-draw bundles, and the cascades read back texel-identical to uncached ones. The sun's cascades
+  went from 2.07 to 1.63 ms, and the frame didn't change (45 ms median at High, tavern, built editor, headless Edge).
+  Not merged (0715).
+- **Babylon's WebGPU non-compatibility mode** (its own per-draw bundles) measured no gain either.
+- **Where the frame goes, warm-up finished:** all frame-graph passes together are about 12 ms of 45; the main thread
+  is never idle. The rest is per-object work over 1,866 scene meshes (1,409 `InstancedMesh` props) in sync, culling
+  and lighting loops, each item 1–4 %. Earlier profiles (93 ms) were taken while the High tier's shaders were still
+  warming up, and under the profiler, which inflated per-draw costs.
+
 ## Red artifacts, foggy tavern, black lamps and ropes, head at Low, frame cost (ADR 0712, 0713) (2026-12-10)
 
 The user reported, after 0710 and 0711: red and yellow artifacts in the ship and head shots above Low, the tavern far too

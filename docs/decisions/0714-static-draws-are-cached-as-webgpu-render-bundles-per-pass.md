@@ -1,6 +1,6 @@
 # 0714. Static draws are cached as WebGPU render bundles per pass
 
-- **Status:** Accepted (2026-12-10; revised on acceptance after a feasibility check, see "Findings before building")
+- **Status:** Superseded by [0715](0715-draw-caching-dropped-the-frame-cost-is-per-object-work.md) (accepted 2026-12-10, revised on acceptance; phase 1 measured under 1 % of the frame)
 - **Date:** 2026-12-10
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
