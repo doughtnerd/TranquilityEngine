@@ -173,6 +173,21 @@ function sunThrough(sky: SkySettings, elevation: number): { tint: Vec3; scale: n
 /** The sun's tint at `elevation` degrees, each channel relative to the noon sun (see {@link sunThrough}). */
 export const sunTint = (sky: SkySettings, elevation: number): Vec3 => sunThrough(sky, elevation).tint;
 
+/** The sky shader's sunlight in a sky without physical units: a clear noon zenith comes out near 0.4 (linear). */
+const ARTISTIC_SUN_RADIANCE = 30;
+
+/**
+ * The sunlight the sky's atmosphere integral scatters (its `sunTint` w), in the sky's units. With physical units
+ * (ADR 0721) it is the sun above the atmosphere that, through the noon zenith's transmittance, gives the scene light's
+ * `sunIntensity`: one solar illuminance lights both the sky and the scene, as in HDRP and Unreal, so the sky's light
+ * on the ground stands in the measured proportion to the sun's. Without physical units, the artistic constant.
+ */
+export function sunRadiance(sky: SkySettings): number {
+  if (!sky.physicalUnits) return ARTISTIC_SUN_RADIANCE;
+  const t0 = transmittance(90, sky.atmosphere.rayleigh, sky.atmosphere.mie);
+  return sky.lighting.sunIntensity / Math.max((t0[0] + t0[1] + t0[2]) / 3, 1e-3);
+}
+
 /**
  * The light the sky casts on the scene: the sun through the atmosphere, dimmed by cloud cover and
  * fading out at the horizon; the moon when it's brighter (at night). Gradient skies take the sun disc's
@@ -189,12 +204,22 @@ export function skyLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay, volume
   const marched = volumetricShadow !== undefined;
   const cover = sky.clouds.reduce((m, c) => (c.enabled && !(marched && c.type === "volumetric") ? Math.max(m, c.coverage * (0.4 + 0.6 * c.density)) : m), 0);
   const cloudDim = (1 - 0.75 * cover) * (marched ? Math.min(1, Math.max(0, volumetricShadow)) : 1);
-  const disc = hexToLinear(sky.sunDisc.color);
   const through = sunThrough(sky, sunEl);
-  let sunColor = through.tint;
-  const sunScale = through.scale;
-  const m = Math.max(sunColor[0], sunColor[1], sunColor[2], 1e-6);
-  sunColor = [(sunColor[0] / m) * (0.5 + 0.5 * disc[0]), (sunColor[1] / m) * (0.5 + 0.5 * disc[1]), (sunColor[2] / m) * (0.5 + 0.5 * disc[2])];
+  const t = through.tint;
+  const m = Math.max(t[0], t[1], t[2], 1e-6);
+  // ADR 0721: an atmosphere's sun is its transmittance alone, per channel (intensity × colour = sunIntensity × t), as
+  // HDRP and Unreal take it; the disc's colour only tints the drawn disc. A gradient sky has no transmittance: its sun
+  // takes the disc's colour, brightened by its `scale`.
+  let sunColor: Vec3;
+  let sunScale: number;
+  if (sky.mode === "atmosphere") {
+    sunColor = [t[0] / m, t[1] / m, t[2] / m];
+    sunScale = m;
+  } else {
+    const disc = hexToLinear(sky.sunDisc.color);
+    sunColor = [(t[0] / m) * (0.5 + 0.5 * disc[0]), (t[1] / m) * (0.5 + 0.5 * disc[1]), (t[2] / m) * (0.5 + 0.5 * disc[2])];
+    sunScale = through.scale;
+  }
   const sunIntensity = sky.lighting.sunIntensity * sunScale * smoothstep(-2, 3, sunEl) * cloudDim;
 
   const p = moonPhase(sky);

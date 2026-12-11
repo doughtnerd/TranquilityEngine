@@ -4,7 +4,7 @@
  */
 import type { ShaderLevel, VolumetricCloudQuality } from "../../../core/graphics";
 import { hexToLinear, skyUnitScale, type SkySettings } from "../../../sky/skyFormat";
-import { bodyDirections, cloudLight, moonPhase, skyLight, smoothstep, starRotation, sunElevation, sunTint } from "../../../sky/skyMath";
+import { bodyDirections, cloudLight, moonPhase, skyLight, smoothstep, starRotation, sunElevation, sunRadiance, sunTint } from "../../../sky/skyMath";
 import { SKY_UNIFORMS, type SkyUniform } from "./skyShader";
 
 /**
@@ -18,8 +18,6 @@ export const SKY_QUALITY: Record<ShaderLevel, { viewSteps: number; lightSteps: n
   high: { viewSteps: 12, lightSteps: 6, cloudOctaves: 5, maxBakeSize: 512 },
 };
 
-/** Sunlight's radiance in the atmosphere integral: a clear noon zenith comes out near 0.4 (linear). */
-export const SUN_RADIANCE = 30;
 
 export interface SkyFrame {
   settings: SkySettings;
@@ -77,7 +75,7 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   const tint = disc.map((c, i) => c * through[i]!);
   const rad = (deg: number) => Math.cos((Math.max(deg, 0.01) * Math.PI) / 360);
   set("sunDisc", rad(s.sunDisc.size), s.sunDisc.glow, s.sunDisc.enabled ? s.sunDisc.intensity : 0);
-  set3("sunTint", tint, SUN_RADIANCE);
+  set3("sunTint", tint, sunRadiance(s));
   set("moonDisc", rad(s.moon.size), s.moon.glow, s.moon.enabled ? s.moon.intensity : 0, f.moonTexture ? 1 : 0);
   set3("moonTint", hexToLinear(s.moon.color), 0.03);
   set("atmos", s.atmosphere.rayleigh, s.atmosphere.mie, s.atmosphere.mieAnisotropy, 1000);

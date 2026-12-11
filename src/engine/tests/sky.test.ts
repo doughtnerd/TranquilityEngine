@@ -346,6 +346,29 @@ describe("sky uniforms and cubemaps", async () => {
     expect(sunTint(g, 0)).toEqual([1, 0.7, 0.4]);
   });
 
+  it("lights the sky and the scene with one sun when physical: the sky's sun is the light's through the zenith (ADR 0721)", () => {
+    const s = defaultSky();
+    s.mode = "atmosphere";
+    s.physicalUnits = true;
+    s.sunDisc.color = "#ff8000"; // the disc's colour tints only the drawn disc
+    const t0 = transmittance(90, s.atmosphere.rayleigh, s.atmosphere.mie);
+    const top = s.lighting.sunIntensity / ((t0[0] + t0[1] + t0[2]) / 3);
+    expect(at(packSkyUniforms(frame({ settings: s })), "sunTint")[3]).toBeCloseTo(top, 4);
+    expect(top).toBeGreaterThan(s.lighting.sunIntensity);
+    expect(top).toBeLessThan(s.lighting.sunIntensity * 1.6); // a clear sky lets most of the sun through
+    // The scene light is the transmittance alone, per channel: intensity × colour = sunIntensity × the tint.
+    s.clouds = [];
+    for (const time of [8, 12, 18.5]) {
+      const light = skyLight(s, time);
+      const tint = sunTint(s, sunElevation(light.direction));
+      expect(sunElevation(light.direction)).toBeGreaterThan(3); // past the horizon fade
+      for (let i = 0; i < 3; i++) near((light.intensity / 33333.333) * light.color[i]!, s.lighting.sunIntensity * tint[i]!);
+    }
+    // An artistic sky keeps its constant.
+    s.physicalUnits = false;
+    expect(at(packSkyUniforms(frame({ settings: s })), "sunTint")[3]).toBe(30);
+  });
+
   it("takes fewer steps on lower quality tiers, but always bakes at full quality", async () => {
     const { SKY_QUALITY } = await import("../render/babylon/sky/skyUniforms");
     expect(at(packSkyUniforms(frame()), "quality").slice(0, 3)).toEqual([12, 6, 5]);
