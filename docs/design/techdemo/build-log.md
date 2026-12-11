@@ -2,6 +2,25 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Lighting closer to HDRP and Unreal (2026-12-11)
+
+An audit against HDRP and Unreal found the sky about ten times too bright, bloom on every pixel, and clouds that only
+dimmed the whole sun. Fixed in the engine (ADRs 0720–0729):
+
+- **Clouds:** the sun's cloud shadow counts forward-scattered light and starts at the cloud layer (0720), falls on surfaces
+  as a projected map rather than one value for the whole view (0723; a WebGPU read-back bug had pinned it at 0.2), and
+  the clouds are lit by the sky's own sun and sky light (0725).
+- **One solar illuminance:** the sky scatters the same sun that lights the scene (0721); it was about 8× too bright and
+  tinted the sun twice. A physical sky now scatters more than once and has ozone (0727).
+- **Post:** bloom and grading work on the exposed image, bloom is an energy-conserving mip chain, metering is
+  centre-weighted (0722). Geometric specular anti-aliasing on lit materials (0724).
+- **Fog:** height fog glows towards the sun (0726) and fogs the sky by its optical depth, so the zenith stays blue (0729);
+  volumetric fog takes its ambient from the light probe volumes (the tavern no longer glows) and the sun through the
+  cloud map per froxel (0728).
+- **Demo:** golden-hour Mie 1.2 → 5: with the real sky, clear air left the sky light at a third of the CIE clear-sky
+  values; at 5 it is close. The lightmaps and probes are rebaked: the bake now sees the drawn sky (0727), and its old
+  stand-in was 5–10× brighter, which flattened the meadow and the house fronts.
+
 ## Golden hour retuned for shadows (2026-12-11)
 
 - **Why the ground showed no shadows:** a 6° sun through mie 2.2 haze gave 8.4 klx, and flat ground takes a tenth of
