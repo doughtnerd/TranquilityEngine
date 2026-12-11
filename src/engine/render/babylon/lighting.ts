@@ -251,9 +251,11 @@ export class BabylonLighting implements LightingContributions {
   readonly mainLight = { direction: [...DEFAULT_SUN_TOWARD], color: [1, 1, 1] };
   /**
    * The sun volumetric fog scatters (ADR 0675): `mainLight` while it is a directional light (with that Babylon light,
-   * whose shadow map the froxel grid reads), else null (no sun lights the fog). Updated by `sync`.
+   * whose shadow map the froxel grid reads), else null (no sun lights the fog). Updated by `sync`. Its colour is the
+   * light's without the clouds' shadow at the camera: the froxel grid reads the cloud shadow map per froxel (ADR 0728).
    */
   volumetricSun: { readonly direction: readonly number[]; readonly color: readonly number[]; readonly light: unknown } | null = null;
+  private readonly volumetricColor = [1, 1, 1];
   /** This frame's contributions so far (`contribute`), resolved and cleared by `sync`. */
   private readonly pending: Required<LightingContribution> = { sun: null, skyEnvironment: null, skyFog: 0 };
   /** The contributions the last `sync` resolved with. */
@@ -539,7 +541,8 @@ export class BabylonLighting implements LightingContributions {
 
   private syncMainLight(light: BabylonLight | null): void {
     const { direction, color } = this.mainLight;
-    this.volumetricSun = light instanceof DirectionalLight && light.isEnabled() ? { direction, color, light } : null;
+    const unshadowed = this.volumetricColor;
+    this.volumetricSun = light instanceof DirectionalLight && light.isEnabled() ? { direction, color: unshadowed, light } : null;
     if (light instanceof DirectionalLight) {
       const d = light.direction;
       const len = Math.hypot(d.x, d.y, d.z) || 1;
@@ -547,14 +550,19 @@ export class BabylonLighting implements LightingContributions {
       direction[1] = -d.y / len;
       direction[2] = -d.z / len;
       const c = light.diffuse; // already linear (`syncLight`)
-      // ADR 0723: volumetric fog and graph materials' Main Light read no cloud shadow map: the sun as at the camera.
+      // ADR 0723: graph materials' Main Light reads no cloud shadow map: the sun as at the camera. Volumetric fog reads the
+      // map per froxel (ADR 0728), so it takes the sun unshadowed.
       const k = light.intensity * cloudShadowAtCamera(this.scene, light);
       color[0] = c.r * k;
       color[1] = c.g * k;
       color[2] = c.b * k;
+      unshadowed[0] = c.r * light.intensity;
+      unshadowed[1] = c.g * light.intensity;
+      unshadowed[2] = c.b * light.intensity;
     } else {
       [direction[0], direction[1], direction[2]] = DEFAULT_SUN_TOWARD;
       color[0] = color[1] = color[2] = 1;
+      unshadowed[0] = unshadowed[1] = unshadowed[2] = 1;
     }
   }
 

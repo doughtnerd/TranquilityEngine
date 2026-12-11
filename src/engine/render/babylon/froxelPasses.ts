@@ -14,6 +14,7 @@ import { SPHERE_TEXTURE, SPHERES_PER_ROW, TILE_FROXELS, TILE_SPHERES, TILE_TEXEL
 import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { FROXEL_ATLAS, FROXEL_CAMERA, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS, FROXEL_MATH } from "./froxelLookup";
 import { FOG_MEDIA_UNIFORMS, fogMediaShader } from "./heightFog";
+import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
 
 /** The most point and spot lights that light the fog (the nearest the camera). */
 export const VOLUMETRIC_LIGHT_MAX = 8;
@@ -189,17 +190,86 @@ FN(KV4, mycoVolGpuParticles${k}, KV3 p) {
   return s;
 }
 
+/** The media pass's samplers for light probe volumes (ADR 0728), one per volume slot (3D textures, declared by the glue). */
+export const VOLUMETRIC_PROBE_SAMPLERS: readonly string[] = Array.from({ length: PROBE_VOLUMES_PER_VIEW }, (_, i) => `mycoVolPV${i}`);
+
+/**
+ * The media pass's ambient (ADR 0728): as the PBR materials' irradiance (`probeVolumePlugin.ts`, ADR 0687), light probe
+ * volumes replace the uniform ambient where a point lies inside them, the first that holds it winning and fading to the
+ * next across its `blendDistance`, then to `mycoVolAmbient.xyz` (the scene's ambient radiance × the Fog's `ambient`).
+ * Fog has no normal, so a volume gives its SH averaged over directions: the L0 term × the volume's scale `c.w` (the
+ * materials' irradiance is `dot(texel, (1, n))`), × the Fog's `ambient` (`mycoVolAmbient.w`). `mycoVolProbeTap(i, uvw)`
+ * samples slot i's 3D texture and is the language glue's (KSL has no 3D textures); here it reads nothing.
+ */
+const PROBE_AMBIENT = shaderSource(/* KSL */ `
+UNIFORM(KV4, mycoVolAmbient);
+UNIFORM(KV4, mycoVolProbeInfo);
+UNIFORM(KV4[${PROBE_VOLUMES_PER_VIEW * PROBE_VOLUME_VEC4S}], mycoVolProbes);
+#ifndef VOL_PROBE_TAP
+FN(KV4, mycoVolProbeTap, KI i, KV3 uvw) {
+  return KV4(0.0, 0.0, 0.0, 0.0);
+}
+#endif
+FN(KV3, mycoVolAmbientAt, KV3 p) {
+  VAR(KV4, amb) = UNI(mycoVolAmbient);
+  VAR(KI, n) = KI(UNI(mycoVolProbeInfo).x + 0.5);
+  VAR(KV3, sum) = KV3(0.0, 0.0, 0.0);
+  VAR(KF, left) = 1.0;
+  for (VAR(KI, i) = 0; i < ${PROBE_VOLUMES_PER_VIEW}; i++) {
+    if (i >= n) { break; }
+    VAR(KV4, a) = UNI(mycoVolProbes)[i * ${PROBE_VOLUME_VEC4S}];
+    VAR(KV4, b) = UNI(mycoVolProbes)[i * ${PROBE_VOLUME_VEC4S} + 1];
+    VAR(KV4, c) = UNI(mycoVolProbes)[i * ${PROBE_VOLUME_VEC4S} + 2];
+    VAR(KV3, d) = min(p - a.xyz, a.xyz + b.xyz - p);
+    VAR(KF, edge) = min(min(d.x, d.y), d.z);
+    VAR(KF, w) = 0.0;
+    if (edge >= 0.0) { w = 1.0; }
+    if (a.w > 0.0) { w = clamp(edge / max(a.w, 1e-4), 0.0, 1.0); }
+    if (w > 0.0) {
+      VAR(KV3, g) = clamp((p - a.xyz) / b.xyz, KV3(0.0, 0.0, 0.0), KV3(1.0, 1.0, 1.0)) * (c.xyz - KV3(1.0, 1.0, 1.0));
+      VAR(KV3, uvw) = (g + KV3(0.5, 0.5, 0.5)) / KV3(3.0 * c.x, c.y, c.z);
+      VAR(KF, third) = 1.0 / 3.0;
+      VAR(KV3, e) = KV3(mycoVolProbeTap(i, uvw).x, mycoVolProbeTap(i, uvw + KV3(third, 0.0, 0.0)).x, mycoVolProbeTap(i, uvw + KV3(2.0 * third, 0.0, 0.0)).x);
+      sum = sum + max(e, KV3(0.0, 0.0, 0.0)) * (c.w * amb.w * left * w);
+      left = left * (1.0 - w);
+    }
+  }
+  return sum + amb.xyz * left;
+}
+`);
+
+/**
+ * The sun through the clouds' shadow map at a froxel (ADR 0728), as the PBR materials read it (`cloudShadowMaterial.ts`,
+ * ADR 0723): the point is on the sun's ray from the ground point `p.xz − sun.xz / sun.y · max(p.y, 0)`. `mycoVolCloudMap`:
+ * the map's centre x, z, 1 / extent, the light let through at the camera (outside the map); `mycoVolCloudSun`:
+ * sun.x / sun.y, sun.z / sun.y, whether there is a map (none: 1).
+ */
+const CLOUD_SHADOW = shaderSource(/* KSL */ `
+UNIFORM(KV4, mycoVolCloudMap);
+UNIFORM(KV4, mycoVolCloudSun);
+TEXTURE2D(mycoVolCloud);
+FN(KF, mycoVolCloudShadow, KV3 p) {
+  VAR(KV4, s) = UNI(mycoVolCloudSun);
+  if (s.z < 0.5) { return 1.0; }
+  VAR(KV4, m) = UNI(mycoVolCloudMap);
+  VAR(KF, u) = (p.x - s.x * max(p.y, 0.0) - m.x) * m.z + 0.5;
+  VAR(KF, v) = (p.z - s.y * max(p.y, 0.0) - m.y) * m.z + 0.5;
+  if (u <= 0.0 || u >= 1.0 || v <= 0.0 || v >= 1.0) { return m.w; }
+  return KTEX(mycoVolCloud, KV2(u, v)).x;
+}
+`);
+
 /** The most points a froxel's media is read at through its slice (pass 1; `mycoVolSampling.x` says how many, ADR 0677). */
 const MEDIA_SAMPLES = 4;
 
 /**
  * Pass 1: media and lighting. With the sun's shadow read (`VOL_SUN_CSM`, `VOL_SUN_MAP`), `mycoVolShadowTap(uvz, layer)` is
- * the language glue's (a depth-array or depth texture compared); without, it's lit.
+ * the language glue's (a depth-array or depth texture compared); without, it's lit. The ambient is `PROBE_AMBIENT`'s and
+ * the sun passes the clouds' shadow map (`CLOUD_SHADOW`), both per froxel (ADR 0728).
  */
 const MEDIA = shaderSource(/* KSL */ `
 UNIFORM(KV4, mycoVolSampling);
 UNIFORM(KV4, mycoVolAlbedo);
-UNIFORM(KV4, mycoVolAmbient);
 UNIFORM(KV4, mycoVolSun);
 UNIFORM(KV4, mycoVolSunDir);
 UNIFORM(KV4[16], mycoVolCascades);
@@ -335,10 +405,10 @@ ${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5
   if (sigma <= 1e-7 && dot(mycoVolEmit, mycoVolEmit) <= 0.0) { return KV4(0.0, 0.0, 0.0, 0.0); }
   VAR(KV3, vdir) = mycoFroxelViewDir(p);
   VAR(KF, aniso) = UNI(mycoVolAlbedo).w;
-  VAR(KV3, light) = UNI(mycoVolAmbient).xyz + mycoVolLocalLights(p, vdir, aniso);
+  VAR(KV3, light) = mycoVolAmbientAt(p) + mycoVolLocalLights(p, vdir, aniso);
   VAR(KV4, sun) = UNI(mycoVolSun);
   if (sun.x + sun.y + sun.z > 0.0) {
-    light = light + sun.xyz * (mycoHGPhase(dot(vdir, UNI(mycoVolSunDir).xyz), aniso) * mycoVolSunShadow(p));
+    light = light + sun.xyz * (mycoHGPhase(dot(vdir, UNI(mycoVolSunDir).xyz), aniso) * mycoVolSunShadow(p) * mycoVolCloudShadow(p));
   }
   VAR(KV3, scat) = KV3(g.x, g.y, g.z) + KV3(m.x, m.y, m.z) * UNI(mycoVolAlbedo).xyz;
   VAR(KV3, ls) = scat * light + mycoVolEmit;
@@ -467,6 +537,26 @@ fn mycoVolShadowTap(uvz: vec3f, layer: f32) -> f32 { return textureSampleCompare
 #endif
 `;
 
+/** Slot i's probe volume texel at `uvw` (ADR 0728): a texture is named, not indexed, so one branch per slot. */
+const probeTapBody = (tap: (i: number) => string): string =>
+  VOLUMETRIC_PROBE_SAMPLERS.map((_, i) => `  if (i == ${i}) { return ${tap(i)}; }\n`).join("");
+
+const PROBE_GLSL = `
+#ifdef VOL_PROBE_TAP
+${VOLUMETRIC_PROBE_SAMPLERS.map((s) => `uniform highp sampler3D ${s};\n`).join("")}vec4 mycoVolProbeTap(int i, vec3 uvw) {
+${probeTapBody((i) => `textureLod(${VOLUMETRIC_PROBE_SAMPLERS[i]}, uvw, 0.0)`)}  return vec4(0.0);
+}
+#endif
+`;
+
+const PROBE_WGSL = `
+#ifdef VOL_PROBE_TAP
+${VOLUMETRIC_PROBE_SAMPLERS.map((s) => `var ${s}Sampler: sampler;\nvar ${s}: texture_3d<f32>;\n`).join("")}fn mycoVolProbeTap(i: i32, uvw: vec3f) -> vec4f {
+${probeTapBody((i) => `textureSampleLevel(${VOLUMETRIC_PROBE_SAMPLERS[i]}, ${VOLUMETRIC_PROBE_SAMPLERS[i]}Sampler, uvw, 0.0)`)}  return vec4f(0.0);
+}
+#endif
+`;
+
 /** One froxel pass's shader: its name, KSL source, entry function, glue, uniforms and samplers. */
 export interface PassShader {
   name: string;
@@ -476,6 +566,8 @@ export interface PassShader {
   wgsl?: string;
   uniforms: readonly string[];
   samplers: readonly string[];
+  /** Defines the pass always compiles with (its glue's switches). */
+  defines?: string;
 }
 
 const CAMERA_UNIFORMS = [...FROXEL_LOOKUP_UNIFORMS, "mycoVolInvView"];
@@ -516,11 +608,14 @@ export function mediaPass(code: FogMediaCode): PassShader {
   if (code.volumes.length === 0) throw new Error("mediaPass: a set of fog graphs needs at least one fog-volume graph");
   return {
     name: `mycoVolMedia_${code.key}`,
-    source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, code.code, graphMediaKsl(code), MEDIA),
+    source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, code.code, graphMediaKsl(code), PROBE_AMBIENT, CLOUD_SHADOW, MEDIA),
     entry: "mycoVolMediaAt",
-    glsl: SHADOW_GLSL,
-    wgsl: SHADOW_WGSL,
-    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
-    samplers: ["mycoVolSpheres", "mycoVolTiles", ...Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `mycoVolGpu${k}`)],
+    glsl: SHADOW_GLSL + PROBE_GLSL,
+    wgsl: SHADOW_WGSL + PROBE_WGSL,
+    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
+    // At most 12 textures with the sun's shadow map (WebGPU allows 16 a stage): spheres, tiles, 4 GPU systems, 4 probe
+    // volumes, the cloud shadow map, the shadow map.
+    samplers: ["mycoVolSpheres", "mycoVolTiles", ...Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `mycoVolGpu${k}`), ...VOLUMETRIC_PROBE_SAMPLERS, "mycoVolCloud"],
+    defines: "#define VOL_PROBE_TAP\n",
   };
 }

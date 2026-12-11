@@ -140,6 +140,10 @@ interface MediaScene {
   code?: FogMediaCode | FogMedia;
   /** The Fog's s0…s3 in place of the ones made from `albedo` and `heightFog`. */
   fog?: V[];
+  /** Light probe volumes (ADR 0728): each its three vec4s as `writeVolumeUniforms` packs them. */
+  probes?: V[][];
+  /** The clouds' shadow map (ADR 0728): `mycoVolCloudMap`, `mycoVolCloudSun` and the map's texels. */
+  cloud?: { map: V; sun: V; texture: (uv: V) => V };
 }
 
 /**
@@ -195,6 +199,9 @@ function media(cam: Camera, s: MediaScene = {}) {
   }
   const volumes = Array.from({ length: FOG_VOLUME_MAX * FOG_GRAPH_VOLUME_VEC4S }, ZERO);
   (s.volumes ?? []).forEach((rows, n) => rows.forEach((v, r) => (volumes[n * FOG_GRAPH_VOLUME_VEC4S + r] = v)));
+  const probes = Array.from({ length: 12 }, ZERO);
+  (s.probes ?? []).forEach((rows, n) => rows.forEach((v, r) => (probes[n * 3 + r] = v)));
+  textures.mycoVolCloud = s.cloud?.texture ?? ZERO;
   const program = mediaPass(s.code ?? TEST_FOG).source.js({
     uniforms: {
       ...cam.uniforms,
@@ -206,6 +213,10 @@ function media(cam: Camera, s: MediaScene = {}) {
       mycoVolSampling: s.sampling ?? [4, 0.5, 0, 0],
       mycoVolAlbedo: s.albedo ?? [1, 1, 1, 0],
       mycoVolAmbient: s.ambient ?? [0, 0, 0, 0],
+      mycoVolProbeInfo: [s.probes?.length ?? 0, 0, 0, 0],
+      mycoVolProbes: probes,
+      mycoVolCloudMap: s.cloud?.map ?? [0, 0, 0, 1],
+      mycoVolCloudSun: s.cloud?.sun ?? [0, 0, 0, 0],
       mycoVolSun: s.sun ?? [0, 0, 0, 0],
       mycoVolSunDir: s.sunDir ?? [0, 1, 0, 0],
       mycoVolCascades: Array.from({ length: 16 }, ZERO),
@@ -313,6 +324,51 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const toward = media(cam, { heightFog: fog, sun: [3, 3, 3, 0], sunDir: [0, 0, 1, 0], albedo: [1, 1, 1, 0.6] }).at(2, 1, 4)[0]!;
     const behind = media(cam, { heightFog: fog, sun: [3, 3, 3, 0], sunDir: [0, 0, -1, 0], albedo: [1, 1, 1, 0.6] }).at(2, 1, 4)[0]!;
     expect(toward).toBeGreaterThan(behind * 10);
+  });
+
+  it("lights the ambient from light probe volumes holding the froxel, faded across their blend distance (ADR 0728)", () => {
+    const cam = camera();
+    const fog = uniformFog(0.05, cam);
+    const p = froxelWorld(cam, 2, 1, 4.5);
+    const amb: V = [2, 3, 4, 0.5]; // the scene's ambient × the Fog's share, and the share
+    const box = (half: number, blend: number, scale = 1): V[] => [[p[0]! - half, p[1]! - half, p[2]! - half, blend], [2 * half, 2 * half, 2 * half, 0.1], [4, 4, 4, scale]];
+    const at = (probes?: V[][]) => media(cam, { heightFog: fog, ambient: amb, probes }).at(2, 1, 4);
+    // No volumes: the uniform ambient.
+    close(at(), [0.05 * 2, 0.05 * 3, 0.05 * 4, 0.05], 4);
+    // Deep inside a volume (no blend): the volume's light in place of the ambient (this glue-less KSL samples no SH: 0).
+    close(at([box(5, 0)]), [0, 0, 0, 0.05], 4);
+    // Within the blend distance of a face: (1 − w) of the ambient, w the distance in over the blend distance.
+    const edge = 5, blend = 20;
+    const w = edge / blend;
+    close(at([box(edge, blend)]), [0.05 * 2 * (1 - w), 0.05 * 3 * (1 - w), 0.05 * 4 * (1 - w), 0.05], 4);
+    // Fading to the next volume first: the second takes what the first leaves (here all of it), then the ambient.
+    close(at([box(edge, blend), box(10, 0)]), [0, 0, 0, 0.05], 4);
+    // Outside every volume: the ambient.
+    const away: V[] = [[p[0]! + 50, p[1]!, p[2]!, 0], [1, 1, 1, 0.1], [2, 2, 2, 1]];
+    close(at([away]), [0.05 * 2, 0.05 * 3, 0.05 * 4, 0.05], 4);
+  });
+
+  it("shadows the sun with the clouds' shadow map at the froxel, along the sun's ray to the ground (ADR 0728)", () => {
+    const cam = camera();
+    const fog = uniformFog(0.02, cam);
+    const p = froxelWorld(cam, 1, 1, 4.5);
+    const sunDir = [0.6, 0.8, 0]; // toward the sun: x / y = 0.75
+    const iso = (0.02 * 3) / (4 * Math.PI);
+    const ground = [p[0]! - 0.75 * Math.max(p[1]!, 0), p[2]!];
+    // A map 100 m a side centred so the ground point is at uv (0.3, 0.6): dark where it is, lit everywhere else.
+    const centre = [ground[0]! - (0.3 - 0.5) * 100, ground[1]! - (0.6 - 0.5) * 100];
+    const texture = (uv: V): V => (Math.abs(uv[0]! - 0.3) < 0.01 && Math.abs(uv[1]! - 0.6) < 0.01 ? [0.25, 0, 0, 1] : [1, 1, 1, 1]);
+    const at = (cloud?: { map: V; sun: V; texture: (uv: V) => V }) =>
+      media(cam, { heightFog: fog, sun: [3, 3, 3, 0], sunDir: [...sunDir, 0], albedo: [1, 1, 1, 0], cloud }).at(1, 1, 4)[0]!;
+    // No map: unshadowed.
+    expect(at()).toBeCloseTo(iso, 5);
+    // The map at the froxel's ground point.
+    expect(at({ map: [centre[0]!, centre[1]!, 1 / 100, 0.9], sun: [0.75, 0, 1, 0], texture })).toBeCloseTo(iso * 0.25, 5);
+    // Outside the map: the light let through at the camera.
+    expect(at({ map: [centre[0]! + 1000, centre[1]!, 1 / 100, 0.9], sun: [0.75, 0, 1, 0], texture })).toBeCloseTo(iso * 0.9, 5);
+    // The ambient isn't cloud-shadowed.
+    const ambientOnly = media(cam, { heightFog: fog, ambient: [1, 1, 1, 1], cloud: { map: [centre[0]!, centre[1]!, 1 / 100, 0.9], sun: [0.75, 0, 1, 0], texture } }).at(1, 1, 4)[0]!;
+    expect(ambientOnly).toBeCloseTo(0.02, 5);
   });
 
   it("scatters point lights with inverse-square falloff, their range's window and a spot's cone", () => {
@@ -672,6 +728,27 @@ describe("the froxel passes' shaders (ADR 0675)", () => {
     expect(wgsl).toContain("fn tFogV1(");
     expect(media.wgsl).toContain("#ifdef VOL_SUN_CSM\nvar volShadowSampler: sampler_comparison;\nvar volShadow: texture_depth_2d_array;");
     expect(media.glsl).toContain("uniform highp sampler2DArrayShadow volShadow;");
+    // ADR 0728: the probe volumes' 3D textures, declared and sampled by the glue under the define the pass always has,
+    // the KSL's stand-in only without it; the cloud shadow map a KSL texture.
+    expect(media.defines).toContain("#define VOL_PROBE_TAP");
+    for (let i = 0; i < 4; i++) {
+      expect(media.samplers).toContain(`mycoVolPV${i}`);
+      expect(media.wgsl).toContain(`var mycoVolPV${i}Sampler: sampler;\nvar mycoVolPV${i}: texture_3d<f32>;`);
+      expect(media.wgsl).toContain(`if (i == ${i}) { return textureSampleLevel(mycoVolPV${i}, mycoVolPV${i}Sampler, uvw, 0.0); }`);
+      expect(media.glsl).toContain(`uniform highp sampler3D mycoVolPV${i};`);
+      expect(media.glsl).toContain(`if (i == ${i}) { return textureLod(mycoVolPV${i}, uvw, 0.0); }`);
+    }
+    expect(media.wgsl).toContain("#ifdef VOL_PROBE_TAP");
+    expect(media.wgsl).toContain("fn mycoVolProbeTap(i: i32, uvw: vec3f) -> vec4f");
+    expect(media.glsl).toContain("vec4 mycoVolProbeTap(int i, vec3 uvw)");
+    expect(wgsl).toMatch(/#ifndef VOL_PROBE_TAP\s*\nfn mycoVolProbeTap\(/);
+    expect(wgsl).toContain("mycoVolProbeTap(i, uvw)");
+    expect(media.samplers).toContain("mycoVolCloud");
+    expect(wgsl).toContain("var mycoVolCloud: texture_2d<f32>;");
+    expect(glsl).toContain("uniform sampler2D mycoVolCloud;");
+    for (const u of ["mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun"]) expect(media.uniforms).toContain(u);
+    // At most 16 textures a stage on WebGPU: the pass's own plus the sun's shadow map.
+    expect(media.samplers.length + 1).toBeLessThanOrEqual(16);
     expect(() => mediaPass({ ...TEST_FOG, volumes: [] })).toThrow();
   });
 });
@@ -717,6 +794,56 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     fog: new Float32Array(16),
     volumes: new Float32Array(FOG_VOLUME_MAX * FOG_GRAPH_VOLUME_VEC4S * 4),
     volumeCount: 0,
+  });
+
+  it("hands the media pass the scene's ready probe volumes, the Fog's ambient share and the cloud shadow map on its sun (ADR 0728)", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { RawTexture } = await import("@babylonjs/core/Materials/Textures/rawTexture.js");
+    const { BabylonVolumetricView, setVolumetricFog } = await import("../render/babylon/volumetricFog");
+    const { setProbeVolumes } = await import("../render/babylon/probeVolumePlugin");
+    const { setCloudShadow } = await import("../render/babylon/cloudShadowMaterial");
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    try {
+      const camera = new TargetCamera("c", Vector3.Zero(), scene);
+      setVolumetricFog(scene, { ...settings(false), ambient: 0.4 });
+      const view = new BabylonVolumetricView(new FrameGraph(scene), scene, camera, 0, { grid: [96, 54, 32], temporal: false, shadow: "none", media: "test" }, null);
+      const sunLight = {};
+      const sun = { direction: [0.6, 0.8, 0], color: [2, 3, 4], light: sunLight };
+      // Two volumes, the second's texture still loading: the pass reads the first only.
+      const data = new Float32Array(48).map((_, i) => i);
+      const ready = { isReady: () => true }, loading = { isReady: () => false };
+      setProbeVolumes(scene, 2, data, [ready, loading] as never);
+      const texture = RawTexture.CreateRGBATexture(new Uint8Array([255, 255, 255, 255]), 1, 1, scene);
+      setCloudShadow(scene, sunLight, { texture, x: 10, z: -20, extent: 500, atCamera: 0.3 }, sun.direction);
+      view.prepare(sun);
+      let v = view.frame;
+      expect(v.probeInfo[0]).toBe(1);
+      expect(v.probeTextures).toEqual([ready, null, null, null]);
+      expect(Array.from(v.probes)).toEqual(Array.from(data));
+      expect(v.ambient[3]).toBeCloseTo(0.4, 6);
+      expect(Array.from(v.sun.subarray(0, 3))).toEqual([2, 3, 4]); // the sun as the rig gives it, unshadowed: the map shadows it per froxel
+      close(Array.from(v.cloudMap), [10, -20, 1 / 500, 0.3]);
+      close(Array.from(v.cloudSun), [0.75, 0, 1, 0]);
+      expect(v.cloudTexture).toBe(texture);
+      // Another light, or no map: no cloud term; no volumes: none read.
+      view.prepare({ ...sun, light: {} });
+      expect(view.frame.cloudSun[2]).toBe(0);
+      setCloudShadow(scene, null, null, null);
+      setProbeVolumes(scene, 0, data, []);
+      view.prepare(sun);
+      v = view.frame;
+      expect(v.cloudSun[2]).toBe(0);
+      expect(v.cloudTexture).toBeNull();
+      expect(v.probeInfo[0]).toBe(0);
+      view.dispose();
+    } finally {
+      setVolumetricFog(scene, null);
+      scene.dispose();
+      engine.dispose();
+    }
   });
 
   it("reads the sun's shadow from its shadow request: its cascades, a plain map, or none", async () => {
