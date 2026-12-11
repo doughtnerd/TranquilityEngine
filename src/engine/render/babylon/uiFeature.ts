@@ -42,6 +42,8 @@ export interface BabylonUIHost<D extends Driver = Driver> {
   previewRect(): { x: number; top: number; width: number; height: number } | null;
   /** The drawing canvas's size in CSS pixels and its device pixel ratio. */
   canvasSize(): { cssW: number; cssH: number; pixelRatio: number };
+  /** ADR 0718: the main view's exposure (scene-linear to pre-tonemap), or null while unknown; world canvases divide by it. */
+  exposure(): number | null;
   /** Set (or clear with null) the frame graph's screen UI layer hook (`BabylonFrame.ui`). */
   setFrameUI(draw: ScreenLayersHook | null): void;
   /** Set (or clear) the frame graph's camera preview UI layer hook (`BabylonFrame.previewUI`). */
@@ -72,7 +74,7 @@ export class BabylonUIFeature<D extends Driver = Driver> implements BabylonFeatu
   }
 
   private constructor(private readonly host: BabylonUIHost<D>) {
-    this.draw = new BabylonUI(host.scene, { texture: (ref) => host.texture(ref), fonts: host.ui });
+    this.draw = new BabylonUI(host.scene, { texture: (ref) => host.texture(ref), fonts: host.ui, exposure: () => host.exposure() });
     this.mainCore = host.ui.createCore({
       interactive: host.interactive(),
       host: { viewCamera: () => host.viewCamera(), measureText, measureRunWidth },

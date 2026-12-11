@@ -279,6 +279,12 @@ export interface BabylonFeatureHost {
   /** Depth-tested meshes a feature rewrites, camera-facing ribbons included (ADR 0396): what the Lines plugin draws 3D lines and trails with. */
   readonly dynamicMeshes: DynamicMeshHost;
   warnOnce(key: string, message: string): void;
+  /**
+   * ADR 0718: what the main view multiplies scene-linear colour by before tone mapping (its exposure), or null before
+   * it's known (no view drawn yet, the adapted EV not read back yet). What has to look the same at any exposure
+   * (world-space UI) divides by it.
+   */
+  exposure(): number | null;
 }
 
 /** @internal A plugin render feature's factory, as `RenderFeatureRegistration.load` gives it for this backend. */

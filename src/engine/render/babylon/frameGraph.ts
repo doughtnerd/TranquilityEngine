@@ -272,6 +272,20 @@ export class BabylonFrame implements SceneFrame {
     return c.mask;
   }
 
+  /**
+   * @internal ADR 0718: what a camera's finish pass multiplies scene-linear colour by before tone mapping (its fixed
+   * exposure, or the compensation over its adapted EV), or null when it isn't drawn or its adapted EV isn't known yet.
+   */
+  exposureScale(camera: Camera): number | null {
+    const post = this.viewOf(camera)?.post;
+    if (!post) return null;
+    const x = post.finishValues.tone?.[0];
+    if (x === undefined) return null;
+    if (!post.finishValues.autoExposure?.[0]) return x;
+    const ev = post.exposure?.meteredEv() ?? null;
+    return ev === null ? null : x / (1.2 * 2 ** ev); // as finishShader.ts's exposureScale
+  }
+
   /** @internal ADR 0673: a camera's half-size scene depth this frame (see `lowResDepth`), or null. */
   lowResDepth(camera: TargetCamera): BaseTexture | null {
     return this.viewOf(camera)?.lowres?.depth(this.graph!, this.scene) ?? null;

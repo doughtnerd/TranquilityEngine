@@ -103,6 +103,9 @@ export class BabylonAutoExposure {
   private state: StorageBuffer | null = null;
   private params: UniformBuffer | null = null;
   private result: RawTexture | null = null;
+  /** ADR 0718: the adapted EV100 as last read back from `result` (a frame or two late), null before the first read. */
+  private metered: number | null = null;
+  private reading = false;
 
   constructor(graph: FrameGraph, scene: Scene, index: number, source: FrameGraphTextureHandle) {
     registerKernels();
@@ -195,6 +198,7 @@ export class BabylonAutoExposure {
     this.fresh = false;
     this.percent[0] = a.lowPercent;
     this.percent[1] = a.highPercent;
+    this.readBack();
     const p = this.params;
     if (p) {
       p.updateFloat4("range", this.range[0], this.range[1], 0, 0);
@@ -202,6 +206,30 @@ export class BabylonAutoExposure {
       p.updateFloat4("percent", this.percent[0], this.percent[1], 0, 0);
       p.update();
     }
+  }
+
+  /**
+   * ADR 0718: the adapted EV100 on the CPU, read back a frame or two late, for what has to match the exposure without
+   * sampling it (world-space UI). Null before the first read, and where adaptation runs without compute (WebGL2).
+   */
+  meteredEv(): number | null {
+    return this.metered;
+  }
+
+  /** Starts reading the 1×1 result back, one read at a time. */
+  private readBack(): void {
+    const result = this.result;
+    if (!result || this.reading) return;
+    const pending = result.readPixels();
+    if (!pending) return;
+    this.reading = true;
+    pending
+      .then((data) => {
+        const ev = (data as Float32Array)[0];
+        if (this.result === result && Number.isFinite(ev)) this.metered = ev!;
+      })
+      .catch(() => {}) // a texture freed while it was read: the next read starts again
+      .finally(() => (this.reading = false));
   }
 
   /** Where the adapted EV is read (TAA reads it before this frame's adaptation runs: last frame's, ADR 0707). */

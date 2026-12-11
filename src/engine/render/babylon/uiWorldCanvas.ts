@@ -3,13 +3,36 @@
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder.js";
-import type { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
-import "@babylonjs/core/Materials/standardMaterial.js"; // the GUI's mesh material
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture.js";
 import type { WarmContent } from "../../scene/warmUp";
 import { WARM_PREFIX, type WarmItem } from "./warmUp";
 import { quiet } from "./uiControls";
+
+/**
+ * ADR 0718: what a world canvas's white is after exposure, before tone mapping: the texture's colours land where a
+ * surface of that colour would after the view's exposure, so the canvas reads as authored at any exposure (HDRP's
+ * emissive exposure weight of 0, Unreal's widget components with their exposure compensated).
+ */
+const PAPER_WHITE = 1;
+
+/**
+ * ADR 0718: a world canvas's material. Unlit PBR, its colour the GUI texture (alpha included) times a brightness
+ * `setWorldCanvasExposure` keeps at the view's inverse exposure. Not Babylon GUI's own StandardMaterial: that clamps
+ * its colour to 1 before the scene's linear conversion, so in a scene lit in physical units (ADR 0686) a canvas was
+ * black under the exposure, or, with the height fog added before the conversion, blown out to white.
+ */
+function canvasMaterial(mesh: AbstractMesh, uniqueId: string, texture: AdvancedDynamicTexture): void {
+  const material = new PBRMaterial(`AdvancedDynamicTextureMaterial for ${mesh.name} [${uniqueId}]`, mesh.getScene());
+  material.unlit = true;
+  material.albedoTexture = texture;
+  material.useAlphaFromAlbedoTexture = true;
+  material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  material.backFaceCulling = false;
+  mesh.material = material;
+}
 
 /**
  * A world canvas's plane (`width` x `height` metres) and its GUI texture (`w` x `h` pixels).
@@ -20,14 +43,17 @@ export function worldCanvasPlane(scene: Scene, name: string, width: number, heig
   const mesh = CreatePlane(name, { width: Math.max(1e-6, width), height: Math.max(1e-6, height) }, scene);
   mesh.isPickable = false;
   mesh.doNotSyncBoundingInfo = false;
-  const adt = AdvancedDynamicTexture.CreateForMesh(mesh, Math.max(1, w), Math.max(1, h), false);
+  const adt = AdvancedDynamicTexture.CreateForMesh(mesh, Math.max(1, w), Math.max(1, h), false, false, undefined, (m, id, t) => canvasMaterial(m, id, t));
   quiet(adt);
-  const material = mesh.material as StandardMaterial | null;
-  if (material) {
-    material.disableLighting = true;
-    material.backFaceCulling = false;
-  }
   return { mesh, adt };
+}
+
+/** ADR 0718: draws a world canvas so its colours read as authored under a view exposure of `exposure` (> 0). */
+export function setWorldCanvasExposure(mesh: AbstractMesh, exposure: number): void {
+  const material = mesh.material as PBRMaterial | null;
+  if (!material || !(exposure > 0)) return;
+  const k = PAPER_WHITE / exposure;
+  if (material.albedoColor.r !== k) material.albedoColor.set(k, k, k);
 }
 
 /** @internal A UI canvas's GUI container (and a world canvas's plane) is named this, then its node's name. */
@@ -44,7 +70,7 @@ export function worldCanvasWarm(scene: Scene, content: WarmContent): WarmItem[] 
 
 /**
  * ADR 0080: a world canvas's plane for the warm-up, made as `createWorldCanvas` makes one
- * (the GUI's material: emissive and opacity from its texture, unlit, not culled) and placed at `at`,
+ * (unlit PBR, colour and alpha from its texture, not culled) and placed at `at`,
  * so drawing it once makes the pipelines world-space UI draws with.
  */
 function warmWorldCanvas(scene: Scene, name: string, at: Matrix): { meshes: Mesh[]; ready(): boolean; dispose(): void } {

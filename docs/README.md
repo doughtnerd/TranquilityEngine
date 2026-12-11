@@ -679,6 +679,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0715](decisions/0715-draw-caching-dropped-the-frame-cost-is-per-object-work.md) | Draw caching dropped: the shadow-pass spike saved under 1 % (passes are ~12 of 45 ms); frame-rate work targets per-object, per-frame loops and object count | Accepted |
 | [0716](decisions/0716-render-pass-ids-are-reused.md) | Render pass ids are reused (a Babylon patch): ids that only grew made every frame graph rebuild slower (92 → 750 ms over a tour); now about 100 ms each time | Accepted |
 | [0717](decisions/0717-canvas-views-draw-through-stable-view-cameras.md) | Canvas views draw through stable view cameras (one Babylon camera per canvas view, the drawn camera copied in), so a camera switch keeps the frame graph and its shadow generators | Accepted |
+| [0718](decisions/0718-world-space-ui-is-drawn-at-the-inverse-of-the-view-exposure.md) | World-space UI is drawn unlit (PBR) at the inverse of the main view's exposure, read back from automatic exposure, so it reads as authored at any exposure | Accepted |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

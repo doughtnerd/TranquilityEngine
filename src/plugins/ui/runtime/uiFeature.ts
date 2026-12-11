@@ -16,6 +16,7 @@ function uiHost(host: BabylonFeatureHost): BabylonUIHost {
     viewCamera: () => host.viewCamera(),
     interactive: () => !host.policy().sceneView, // the editor's scene view: clicks select, they don't press buttons
     previewRect: () => host.previewRect(),
+    exposure: () => host.exposure(),
     canvasSize: () => {
       const grid = host.pixelGrid();
       return { cssW: grid.width, cssH: grid.height, pixelRatio: grid.pixelRatio };

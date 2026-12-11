@@ -2,6 +2,13 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Station plaques readable (ADR 0718) (2026-12-11)
+
+- **Blank white plaques:** the world-space UI drew with Babylon GUI's StandardMaterial, whose colour is clamped to 1
+  (black under an EV100 of 14.7) and fogged before its gamma conversion (the fog's nits raised to the power 2.2: white).
+  Canvases now draw unlit PBR at the inverse of the view's exposure; the plaques read as brass with dark text at High
+  and Low, and the dock office's board shows too.
+
 ## Frame graph rebuilds stop growing (ADR 0716) (2026-12-11)
 
 - **The owner's profile** (Zen, a Firefox build, Ryzen AI Max+ 395, tour): main thread 91 % busy, frames 55–85 ms under

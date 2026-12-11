@@ -1,5 +1,6 @@
 // ADR 0130: the game UI render feature, on Babylon's NullEngine with a fake host. The GUI needs a 2D
 // canvas, so `createCanvas` returns a stub context (as babylonUI.test.ts does). Nothing here needs a GPU.
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
@@ -33,7 +34,7 @@ let engine: Engine;
 let babylon: NullEngine;
 let scene: Scene;
 let feature: BabylonUIFeature<UICore> | null = null;
-const state = { interactive: true, rect: null as null | { x: number; top: number; width: number; height: number } };
+const state = { interactive: true, rect: null as null | { x: number; top: number; width: number; height: number }, exposure: 1 as number | null };
 let frameUI: ScreenLayersHook | null;
 let framePreview: ScreenLayersHook | null;
 
@@ -46,6 +47,7 @@ function host(): BabylonUIHost<UICore> {
     interactive: () => state.interactive,
     previewRect: () => state.rect,
     canvasSize: () => ({ cssW: 1280, cssH: 720, pixelRatio: 1 }),
+    exposure: () => state.exposure,
     setFrameUI: (fn) => void (frameUI = fn),
     setFramePreviewUI: (fn) => void (framePreview = fn),
   };
@@ -119,6 +121,29 @@ describe("BabylonUIFeature", () => {
     world.enabled = false;
     f.sync(World.require());
     expect([...f.drawn()]).toEqual([]);
+  });
+
+  it("draws a world canvas unlit at the view's inverse exposure, so it reads as authored at any exposure (ADR 0718)", async () => {
+    const f = await make();
+    byId(buildUI(`<Canvas id="Sign" mode="world"/>`), "Sign", UICanvas);
+    const brightness = () => {
+      const drawn = [...f.drawn()][0]!;
+      const mesh = drawn.shape?.kind === "meshes" ? drawn.shape.meshes[0]! : null;
+      const material = mesh?.material as PBRMaterial;
+      expect(material).toBeInstanceOf(PBRMaterial);
+      expect(material.unlit).toBe(true);
+      return material.albedoColor.r;
+    };
+    state.exposure = 1;
+    f.sync(World.require());
+    expect(brightness()).toBeCloseTo(1);
+    state.exposure = 1 / (1.2 * 2 ** 14); // a sunlit exterior's adapted EV100 of 14
+    f.sync(World.require());
+    expect(brightness()).toBeCloseTo(1.2 * 2 ** 14);
+    state.exposure = null; // not known this frame: the last brightness stays
+    f.sync(World.require());
+    expect(brightness()).toBeCloseTo(1.2 * 2 ** 14);
+    state.exposure = 1;
   });
 
   it("syncs and lays out a UICanvas with a button", async () => {

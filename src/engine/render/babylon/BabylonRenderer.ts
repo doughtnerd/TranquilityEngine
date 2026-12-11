@@ -511,6 +511,11 @@ export class BabylonRenderer {
       world: () => this.owner,
       viewCamera: () => (this.owner ? (this.cameras.viewCameras(this.owner)[0] ?? null) : null),
       previewRect: () => this.previewRect(),
+      exposure: () => {
+        const view = this.owner ? (this.cameras.viewCameras(this.owner)[0] ?? null) : null;
+        const camera = view ? this.cameras.babylon(view) : null;
+        return camera ? this.frame.exposureScale(camera) : null;
+      },
       pixelGrid: () => this.pixelGrid(),
       setScreenLayer: (draw) => (this.frame.ui = draw),
       setPreviewLayer: (draw) => (this.frame.previewUI = draw),

@@ -812,7 +812,7 @@ describe("world canvases on Babylon GUI (ADR 0076)", () => {
     expect([mesh.getWorldMatrix().m[12], mesh.getWorldMatrix().m[13], mesh.getWorldMatrix().m[14]]).toEqual([3, 2, -5]);
     expect(mesh.isWorldMatrixFrozen).toBe(true);
     expect(mesh.isPickable).toBe(false);
-    const texture = (mesh.material as unknown as { emissiveTexture: { getSize(): { width: number; height: number }; rootContainer: Container } }).emissiveTexture;
+    const texture = (mesh.material as unknown as { albedoTexture: { getSize(): { width: number; height: number }; rootContainer: Container } }).albedoTexture;
     // NullEngine rounds texture sizes up to a power of two (and caps them at 512); a real GPU keeps them.
     expect(texture.getSize().width).toBeGreaterThanOrEqual(200 * 2);
     expect(texture.getSize().height).toBeGreaterThanOrEqual(100 * 2);

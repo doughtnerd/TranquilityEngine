@@ -274,12 +274,13 @@ describe("warming world-space UI (ADR 0080)", () => {
     const at = Matrix.Translation(4, 5, 6);
     const parts = worldCanvasPlane(scene, at);
     const mesh = parts.meshes[0]!;
-    const m = mesh.material as StandardMaterial;
-    expect(m).toBeInstanceOf(StandardMaterial);
-    expect(m.disableLighting).toBe(true);
+    const m = mesh.material as PBRMaterial;
+    expect(m).toBeInstanceOf(PBRMaterial); // ADR 0718: unlit PBR, as the canvases it warms for
+    expect(m.unlit).toBe(true);
     expect(m.backFaceCulling).toBe(false);
-    expect(m.emissiveTexture).toBeTruthy();
-    expect(m.opacityTexture).toBe(m.emissiveTexture); // the GUI's texture, blended by its alpha
+    expect(m.albedoTexture).toBeTruthy();
+    expect(m.useAlphaFromAlbedoTexture).toBe(true); // the GUI's texture, blended by its alpha
+    expect(m.needAlphaBlending()).toBe(true);
     expect(mesh.getWorldMatrix().getTranslation().asArray()).toEqual([4, 5, 6]);
     parts.dispose();
     expect(scene.meshes).toHaveLength(0);

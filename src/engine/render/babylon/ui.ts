@@ -58,7 +58,7 @@ import { DrawnRectangle, applyFilter, applyBackdrop } from "./uiDrawnControl";
 import type { ScreenLayer } from "./screenLayers";
 import { readableCanvas, uploadRedrawnPart } from "./uiTextureUpload";
 import { BabylonUIPainter, type DrawnElement, type UIDrawExtra } from "./uiPainter";
-import { CANVAS_PREFIX, worldCanvasPlane } from "./uiWorldCanvas";
+import { CANVAS_PREFIX, setWorldCanvasExposure, worldCanvasPlane } from "./uiWorldCanvas";
 
 /** The core's laid-out canvases and elements, their components opaque here (keys, and names for controls). */
 type LaidOutCanvas = UILaidOutCanvas<Component>;
@@ -77,6 +77,11 @@ export interface BabylonUIOptions {
    * layer already puts in the scene). The editor's camera preview inset draws its UI with one.
    */
   screenOnly?: boolean;
+  /**
+   * ADR 0718: the view's exposure (what it multiplies scene-linear colour by before tone mapping), or null while
+   * unknown. World canvases are drawn at its inverse, so they look as authored at any exposure. Absent: 1.
+   */
+  exposure?(): number | null;
 }
 
 export type { UIDrawExtra } from "./uiPainter";
@@ -250,11 +255,13 @@ export class BabylonUI {
     for (const [c, layer] of this.layers) {
       if (layer.stamp !== stamp) this.removeLayer(c, layer);
     }
+    const exposure = this.options.exposure ? this.options.exposure() : 1;
     for (const [c, e] of this.canvases) {
       if (e.stamp !== stamp) this.removeCanvas(c, e);
+      else if (e.mesh && exposure !== null) setWorldCanvasExposure(e.mesh, exposure);
       // A mesh's GUI texture otherwise redraws only as a camera renders, but the frame graph won't render
       // until every material is ready, and the texture isn't ready until it has drawn once: draw it here.
-      else if (e.mesh) e.adt._checkUpdate(null);
+      if (e.stamp === stamp && e.mesh) e.adt._checkUpdate(null);
     }
   }
 
