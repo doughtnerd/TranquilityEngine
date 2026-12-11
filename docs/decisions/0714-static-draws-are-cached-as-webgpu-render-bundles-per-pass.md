@@ -1,6 +1,6 @@
 # 0714. Static draws are cached as WebGPU render bundles per pass
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-10; revised on acceptance after a feasibility check, see "Findings before building")
 - **Date:** 2026-12-10
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
@@ -33,6 +33,34 @@ Babylon has whole-frame snapshot rendering (`engine.snapshotRendering`), which r
 replays the lot. It requires the same passes and draws every frame. The engine's frame changes all the time: culling
 per camera, kept shadow faces that skip their pass (0711), cuts between tour cameras, the arcade waking. A snapshot
 would be invalidated constantly.
+
+## Findings before building
+
+Checked on the built editor, tour paused in the tavern at High (headless Edge):
+
+- **The ceiling is real.** Hiding every static opaque mesh (1,426) took the frame from 44 ms to 26 ms (22 → 36 fps).
+  Caching can't reach all of that (culling still runs, the first frame records), but most of it is per-draw work.
+- **Babylon already bundles per draw, and it doesn't help.** Its WebGPU "non-compatibility" mode keeps one render
+  bundle per draw and replays it when nothing changed. Switching it on measured no gain (within noise): it still runs
+  readiness and binding for every draw, and those, not the encoding, are the cost.
+- **Binding can't be skipped yet.** A static mesh's draw still gets new uniform values every frame, written into
+  buffers that belong to that mesh and material: the height fog's density and colour, the volumetric fog's view
+  matrices, the probe blend weights, soft-particle depth size (engine material plugins), and each light's colour and
+  shadow matrices (Babylon's light binding, done by the first mesh drawn with that light). A replayed bundle would
+  draw them with last frame's values. Unity's SRP Batcher has the same rule for the same reason: per-material data
+  stays constant, per-view data lives in one shared buffer.
+- **Shadow passes are the exception.** Babylon's WGSL shadow-depth shader already reads the light's view-projection
+  from the pass's scene buffer; its other inputs (world matrix, bias, depth range) are per mesh and per light and stay
+  put while nothing moves.
+
+So the build goes in two phases:
+
+1. **Shadow passes** (sun cascades, spot maps, point-light faces): cached static casters replayed as one bundle per
+   pass, as below.
+2. **Per-view data in shared buffers, then colour and depth/normal passes.** The engine plugins' per-view and
+   per-frame uniforms move out of the material buffer into one buffer per pass; lights' uniforms are written once
+   per frame for every light, not by whichever mesh binds first. Then the colour and depth/normal passes cache like
+   the shadow passes. Phase 2 gets its own plan (`docs/plans/`).
 
 ## Decision
 
