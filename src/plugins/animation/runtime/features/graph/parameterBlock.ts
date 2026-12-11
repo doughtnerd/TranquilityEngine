@@ -2,6 +2,7 @@
 // parameter, `parameters.ts`), which are dirty, which were ever written (the rest hold the graph's defaults in the
 // core), and the flush into the core: the instance's blackboard row for parameters 0–63, `SET_PARAM` commands after.
 import type { CommandWriter } from "../../core/commands";
+import type { RecordFields } from "../../core/records";
 import type { AnimatorParameterValue } from "../../types";
 import { HANDLE_INDEX_MASK } from "../../wasm/wire/core";
 import { BLACKBOARD_DIRTY, BLACKBOARD_PARAMS, BLACKBOARD_STRIDE, BLACKBOARD_VALUES, SET_PARAM } from "../../wasm/wire/graph";
@@ -15,6 +16,9 @@ function describe(v: unknown): string {
   if (typeof v === "object") return `a ${(v as object).constructor?.name ?? "object"}`;
   return `${typeof v} ${String(v)}`;
 }
+
+/** The `SET_PARAM` values `flush` fills for each parameter past the blackboard (`put` copies them at once). */
+const setParamValues: RecordFields<typeof SET_PARAM> = { instance: 0, param: 0, paramType: 0, w0: 0, w1: 0, w2: 0, w3: 0 };
 
 export class ParameterBlock {
   /** Parameter words waiting for the blackboard (4 per parameter) and which are dirty. */
@@ -36,11 +40,16 @@ export class ParameterBlock {
     this.everWritten = new Uint8Array(n);
   }
 
-  /** Writes parameter `name` (or index), landing at the next flush; false (warned once, by `label`) when there's no such parameter or the value doesn't fit its type. */
-  write(name: string | number, value: AnimatorParameterValue | readonly number[], label: string): boolean {
+  /**
+   * Writes parameter `name` (or index), landing at the next flush; false (warned once, by `label`, default `name` as a
+   * string) when there's no such parameter or the value doesn't fit its type. Allocates nothing when it lands (scripts
+   * and computed parameters write every frame).
+   */
+  write(name: string | number, value: AnimatorParameterValue | readonly number[], label?: string): boolean {
     const meta = this.meta;
     const index = typeof name === "number" ? (Number.isInteger(name) && name >= 0 && name < meta.paramTypes.length ? name : -1) : (meta.params.get(name) ?? -1);
     if (index < 0) {
+      label ??= String(name);
       warnOnce(`param:${this.path}:${label}`, `[myco] ${this.who()}: the graph "${this.path}" has no parameter ${JSON.stringify(label)}; set ignored.`);
       return false;
     }
@@ -89,7 +98,15 @@ export class ParameterBlock {
         if (i < 32) lo |= 1 << i;
         else hi |= 1 << (i - 32);
       } else {
-        commands.put(SET_PARAM, { instance, param: i, paramType: PARAM_TYPE_IDS[types[i]!], w0: values[w]!, w1: values[w + 1]!, w2: values[w + 2]!, w3: values[w + 3]! });
+        const put = setParamValues;
+        put.instance = instance;
+        put.param = i;
+        put.paramType = PARAM_TYPE_IDS[types[i]!];
+        put.w0 = values[w]!;
+        put.w1 = values[w + 1]!;
+        put.w2 = values[w + 2]!;
+        put.w3 = values[w + 3]!;
+        commands.put(SET_PARAM, put);
       }
     }
     bb.setUint32(row + BLACKBOARD_DIRTY, lo >>> 0, true);

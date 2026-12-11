@@ -36,6 +36,9 @@ import type {
   AnimatorWarpTarget,
 } from "../types";
 
+/** The options of a call made without any (every field optional), shared so a call per frame makes no object. */
+const NO_OPTIONS = Object.freeze({});
+
 @component("engine.Animator")
 export class Animator extends Component {
   // ------------------------------------------------------------------------------------------------ graph
@@ -133,7 +136,7 @@ export class Animator extends Component {
    * Ask for a transition that reads `name` (no triggers, ADR 0372): the request stays open for `within` seconds (default
    * 0.25), is consumed by the first transition that reads it, and otherwise expires, so it never fires late.
    */
-  request(name: string, options: AnimatorRequestOptions = {}): void {
+  request(name: string, options: AnimatorRequestOptions = NO_OPTIONS): void {
     graph.request(this, name, options);
   }
 
@@ -142,12 +145,12 @@ export class Animator extends Component {
    * blend. The promise resolves when the machine gets there (`arrived`), when no path leads there (`unreachable`, with a
    * warning), or when another travel or jump comes first (`interrupted`).
    */
-  travel(state: string, options: AnimatorTravelOptions = {}): Promise<AnimatorTravelResult> {
+  travel(state: string, options: AnimatorTravelOptions = NO_OPTIONS): Promise<AnimatorTravelResult> {
     return graph.travel(this, state, options);
   }
 
   /** Cut straight to `state`, with no path and no blend (inertialized). */
-  jump(state: string, options: AnimatorJumpOptions = {}): void {
+  jump(state: string, options: AnimatorJumpOptions = NO_OPTIONS): void {
     graph.jump(this, state, options);
   }
 
@@ -157,17 +160,17 @@ export class Animator extends Component {
    * or a clip named in the graph. The promise resolves when the play ends, with `finished`, `interrupted` (another play
    * took over) or `stopped`.
    */
-  play(clip: string, options: AnimatorPlayOptions = {}): Promise<AnimationPlayResult> {
+  play(clip: string, options: AnimatorPlayOptions = NO_OPTIONS): Promise<AnimationPlayResult> {
     return playback.play(this, clip, options);
   }
 
   /** Fade from what is playing to `clip` over `duration` seconds (`play` with a fade, plus an avatar mask). */
-  crossfade(clip: string, duration: number, options: AnimatorCrossfadeOptions = {}): Promise<AnimationPlayResult> {
+  crossfade(clip: string, duration: number, options: AnimatorCrossfadeOptions = NO_OPTIONS): Promise<AnimationPlayResult> {
     return playback.crossfade(this, clip, duration, options);
   }
 
   /** Stop plays: on one layer, in one slot, or (with neither) all of them; their promises resolve with `stopped`. */
-  stop(options: AnimatorStopOptions = {}): void {
+  stop(options: AnimatorStopOptions = NO_OPTIONS): void {
     playback.stop(this, options);
   }
 
