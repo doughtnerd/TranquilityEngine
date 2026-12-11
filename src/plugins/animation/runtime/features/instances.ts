@@ -97,6 +97,8 @@ export interface AnimatorRuntime {
   evaluated: boolean;
   /** A new number each time the instance's matrices may have changed (`skinningVersion`; set by `matricesChanged`). */
   version: number;
+  /** The last view `skinningMatrices` answered (`skeletonInstances.ts`), reused while it covers the same floats of the same memory. */
+  skinView: Float32Array | null;
   /** An editor preview wants an instance although the Animator is in edit mode (`setAnimatorPreview`). */
   previewing: boolean;
   /** This frame's visibility and whether the culling mode froze the pose (gather). */
@@ -120,6 +122,12 @@ export interface AnimatorRuntime {
 /** One World's animation components. */
 interface WorldAnimation {
   readonly animators: Set<AnimatorRuntime>;
+  /**
+   * The same Animators as an array, in the same order, replaced (never changed in place) when one attaches or detaches:
+   * what `animatorListOf` hands out, so a stage walks it by index without an iterator, and an Animator attaching or
+   * detaching under the walk doesn't move the others.
+   */
+  list: readonly AnimatorRuntime[];
   /** Skeletons by node entity. */
   readonly skeletons: Map<number, SkeletonRuntime>;
   /** Plays sent to the core, by play id. */
@@ -132,13 +140,23 @@ const skeletons = new WeakMap<Component, SkeletonRuntime>();
 
 function worldState(world: World): WorldAnimation {
   let w = worlds.get(world);
-  if (!w) worlds.set(world, (w = { animators: new Set(), skeletons: new Map(), plays: new Map() }));
+  if (!w) worlds.set(world, (w = { animators: new Set(), list: [], skeletons: new Map(), plays: new Map() }));
   return w;
 }
 
 /** @internal The Animators of `world` that have runtime state (attached, not detached). */
 export function animatorsOf(world: World): ReadonlySet<AnimatorRuntime> {
   return worldState(world).animators;
+}
+
+/**
+ * @internal The Animators of `world` that have runtime state, as an array in the order of `animatorsOf`: what the stages
+ * walk each frame by index (no iterator object). It is a snapshot: an Animator that attaches or detaches gives the World
+ * a new array, so one already handed out keeps listing what it listed (a detached Animator has `detached` set). Never
+ * changed by the caller.
+ */
+export function animatorListOf(world: World): readonly AnimatorRuntime[] {
+  return worldState(world).list;
 }
 
 /** @internal Plays sent to `world`'s core instances, by play id. */
@@ -543,6 +561,7 @@ export const animatorHooks: LifecycleHooks<Animator> = {
       instance: 0,
       evaluated: false,
       version: ++lastVersion,
+      skinView: null,
       previewing: false,
       visible: true,
       frozen: false,
@@ -555,7 +574,9 @@ export const animatorHooks: LifecycleHooks<Animator> = {
       detached: false,
     };
     animators.set(animator, rt);
-    worldState(world).animators.add(rt);
+    const w = worldState(world);
+    w.animators.add(rt);
+    w.list = [...w.list, rt];
   },
   activate(animator) {
     const rt = animators.get(animator);
@@ -581,7 +602,8 @@ export const animatorHooks: LifecycleHooks<Animator> = {
     rt.detached = true;
     releaseClips(rt);
     animators.delete(animator);
-    worldState(rt.world).animators.delete(rt);
+    const w = worldState(rt.world);
+    if (w.animators.delete(rt)) w.list = w.list.filter((x) => x !== rt);
   },
 };
 

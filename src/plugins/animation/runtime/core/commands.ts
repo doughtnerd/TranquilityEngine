@@ -26,8 +26,12 @@ export class CommandWriter {
   private bytes = new Uint8Array(1024);
   private view = new DataView(this.bytes.buffer);
   private length = 0;
-  /** Each queued record's end offset, in order. */
-  private readonly ends: number[] = [];
+  /** Each queued record's end offset, in order: the first `records` entries (a typed array that only grows, so a steady
+   * frame of commands allocates nothing). */
+  private ends = new Uint32Array(64);
+  private records = 0;
+  /** A byte view of the core's memory for `flush`, made again only when the memory moved. */
+  private target: Uint8Array | null = null;
 
   /** Queued bytes. */
   get pending(): number {
@@ -47,13 +51,18 @@ export class CommandWriter {
     }
     putRecord(this.view, this.length, layout, values);
     this.length = end;
-    this.ends.push(end);
+    if (this.records === this.ends.length) {
+      const grown = new Uint32Array(this.ends.length * 2);
+      grown.set(this.ends);
+      this.ends = grown;
+    }
+    this.ends[this.records++] = end;
   }
 
   /** Drops every queued command (the World's namespace closed). */
   clear(): void {
     this.length = 0;
-    this.ends.length = 0;
+    this.records = 0;
   }
 
   /**
@@ -64,11 +73,19 @@ export class CommandWriter {
   flush(sink: CommandSink): number {
     let fit = 0;
     let records = 0;
-    while (records < this.ends.length && this.ends[records]! <= COMMAND_BYTES) fit = this.ends[records++]!;
-    if (fit > 0) new Uint8Array(sink.memory(), sink.commandsPtr(), fit).set(this.bytes.subarray(0, fit));
+    const queued = this.records;
+    while (records < queued && this.ends[records]! <= COMMAND_BYTES) fit = this.ends[records++]!;
+    if (fit > 0) {
+      const memory = sink.memory();
+      let target = this.target;
+      if (!target || target.buffer !== memory) this.target = target = new Uint8Array(memory);
+      const at = sink.commandsPtr();
+      const bytes = this.bytes;
+      for (let i = 0; i < fit; i++) target[at + i] = bytes[i]!;
+    }
     // The copied commands leave the queue before they are applied: a `write_inputs` that throws (a trap part-way
     // through) must not have them applied again next frame, nor keep the queue growing behind them.
-    if (records === this.ends.length) this.clear();
+    if (records === queued) this.clear();
     else {
       if (!warnedOverflow) {
         warnedOverflow = true;
@@ -76,8 +93,9 @@ export class CommandWriter {
       }
       this.bytes.copyWithin(0, fit, this.length);
       this.length -= fit;
-      this.ends.splice(0, records);
-      for (let i = 0; i < this.ends.length; i++) this.ends[i]! -= fit;
+      this.ends.copyWithin(0, records, queued);
+      this.records = queued - records;
+      for (let i = 0; i < this.records; i++) this.ends[i]! -= fit;
     }
     return sink.writeInputs(fit);
   }

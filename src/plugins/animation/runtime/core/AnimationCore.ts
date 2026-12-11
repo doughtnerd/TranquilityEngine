@@ -209,6 +209,8 @@ export class AnimationCore {
   private tweenViews: { readonly count: number; readonly columns: Uint32Array; readonly values: Float32Array } | null = null;
   /** `evaluateCounts`' answer, reused. */
   private readonly counts = { instances: 0, culled: 0, lodSkipped: 0, evaluated: 0, bones: 0, skinned: 0 };
+  /** `physicsViews`' answer, reused. */
+  private readonly physics = { input: 0, output: 0, inRowBytes: 0, outRowBytes: 0 };
 
   private constructor(
     private readonly wasm: AnimationWasm,
@@ -640,10 +642,18 @@ export class AnimationCore {
     return this.wasm.physics_capture(instance, physicalNode, snapshotNode);
   }
 
-  /** Where the physics views sit now (byte offsets in `views().data`, bytes per row): re-read after any call. */
+  /**
+   * Where the physics views sit now (byte offsets in `views().data`, bytes per row): re-read after any call. One object,
+   * rewritten by each call (the fixed step reads it per ragdoll): read its numbers before the next call.
+   */
   physicsViews(): { readonly input: number; readonly output: number; readonly inRowBytes: number; readonly outRowBytes: number } {
     const w = this.wasm;
-    return { input: w.physics_in_ptr(), output: w.physics_out_ptr(), inRowBytes: w.physics_in_row_bytes(), outRowBytes: w.physics_out_row_bytes() };
+    const v = this.physics;
+    v.input = w.physics_in_ptr();
+    v.output = w.physics_out_ptr();
+    v.inRowBytes = w.physics_in_row_bytes();
+    v.outRowBytes = w.physics_out_row_bytes();
+    return v;
   }
 
   // --- The frame --------------------------------------------------------------------------------------------------

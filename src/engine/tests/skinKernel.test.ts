@@ -232,6 +232,12 @@ describe("skin tables", () => {
     expect(Array.from(padded.subarray(0, 24))).toEqual(Array.from(m));
     expect(Array.from(padded.subarray(24))).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
     expect(Array.from(paletteFor(null, 1))).toEqual(Array.from(identityPalette(1)));
+    // Padding again into the last answer: the same array, rewritten.
+    padded.fill(9);
+    expect(paletteFor(m, 3, padded)).toBe(padded);
+    expect(Array.from(padded.subarray(0, 24))).toEqual(Array.from(m));
+    expect(Array.from(padded.subarray(24))).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+    expect(paletteFor(m, 4, padded)).not.toBe(padded); // another size: a new array
   });
 
   it("finds the joints a skin uses", () => {

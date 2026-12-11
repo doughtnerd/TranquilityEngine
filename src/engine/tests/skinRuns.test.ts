@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { BUFFER, type GpuDevice } from "../render/gpuKernels/webgpu";
 import { FeedbackSkinRuns, JsSkinRuns, WebGpuSkinRuns } from "../render/skinning/skinRuns";
 import { identityPalette, SKIN_STRIDE } from "../render/skinning/skinKernel";
-import { morphedBox, morphReach, restBox, skinnedBox, transformBox } from "../render/skinning/skinBounds";
+import { morphedBox, morphReach, restBox, skinnedBox, transformBox, type Box6 } from "../render/skinning/skinBounds";
 import type { SkinGeometry } from "../render/skinning/skinData";
 import { BabylonSkinnedMeshes, skinExecutorFor } from "../render/babylon/skinnedMeshes";
 import type { ModelMesh } from "../scene/models";
@@ -271,6 +271,21 @@ describe("skinned bounds", () => {
     expect(skinnedBox(rest, PALETTE, [0, 1])).toEqual([0, 0, 0, 11, 1, 0]);
     expect(skinnedBox(rest, PALETTE, [1])).toEqual([10, 0, 0, 11, 1, 0]); // only the joints the mesh uses
     expect(skinnedBox(rest, PALETTE, [])).toEqual(rest); // no skin: the rest box
+  });
+
+  it("writes the boxes into the given ones", () => {
+    const rest = restBox(GEOMETRY);
+    const reach = morphReach(GEOMETRY);
+    const morphed: Box6 = [0, 0, 0, 0, 0, 0];
+    const bounds: Box6 = [0, 0, 0, 0, 0, 0];
+    expect(morphedBox(rest, reach, [0.5], morphed)).toBe(morphed);
+    expect(morphed).toEqual([0, -1, 0, 1, 2, 0]);
+    expect(skinnedBox(morphed, PALETTE, [1], bounds)).toBe(bounds);
+    expect(bounds).toEqual([10, -1, 0, 11, 2, 0]);
+    expect(skinnedBox(rest, PALETTE, [], bounds)).toEqual(rest);
+    expect(transformBox([0, 0, 0, 1, 2, 3], [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1], 0, bounds)).toBe(bounds);
+    expect(bounds).toEqual([3, 0, 0, 5, 1, 3]);
+    expect(rest).toEqual([0, 0, 0, 1, 1, 0]); // inputs untouched
   });
 
   it("transforms a box by a column-major world matrix", () => {

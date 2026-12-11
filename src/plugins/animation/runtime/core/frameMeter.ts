@@ -51,7 +51,7 @@ export type FrameStage = "gather" | "evaluate" | "apply";
 export class FrameMeter {
   private frames = 0;
   private readonly ms = { gather: 0, evaluate: 0, apply: 0 };
-  private counts = { instances: 0, culled: 0, lodSkipped: 0, evaluated: 0, bones: 0, skinned: 0 };
+  private readonly counts = { instances: 0, culled: 0, lodSkipped: 0, evaluated: 0, bones: 0, skinned: 0 };
   private fuel = 0;
   private faults = 0;
 
@@ -106,7 +106,8 @@ export class FrameMeter {
           };
     this.frames = 0;
     this.ms.gather = this.ms.evaluate = this.ms.apply = 0;
-    this.counts = { instances: 0, culled: 0, lodSkipped: 0, evaluated: 0, bones: 0, skinned: 0 };
+    const c = this.counts;
+    c.instances = c.culled = c.lodSkipped = c.evaluated = c.bones = c.skinned = 0;
     this.fuel = 0;
     this.faults = 0;
     return out;

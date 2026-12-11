@@ -19,17 +19,30 @@ export function instanceForSkeleton(world: World, skeleton: GameObject): number 
   return animating(world, skeleton)?.instance ?? 0;
 }
 
-/** @internal This frame's model-space skinning matrices for `skeleton` (row-major 3×4, 12 floats per bone, model × inverse bind, D10), with this frame's bone overrides, a view valid until the next core call; null when not animated. */
+/**
+ * @internal This frame's model-space skinning matrices for `skeleton` (row-major 3×4, 12 floats per bone, model × inverse
+ * bind, D10), with this frame's bone overrides, a view valid until the next core call; null when not animated. Read-only.
+ * Render sync calls it per skeleton per frame, so the view is the same object from frame to frame while it covers the
+ * same floats of the same memory (it is made again only when the memory moved, the instance changed or the overrides
+ * came or went).
+ */
 export function skinningMatrices(world: World, skeleton: GameObject): Float32Array | null {
   const rt = animating(world, skeleton);
   const bones = rt?.skeleton?.info?.bones ?? 0;
   if (!rt || !bones) return null;
+  const floats = bones * MATRIX_FLOATS;
   const posed = posedMatrices(rt); // this frame's bone overrides (`Animator.bone`, T32)
-  if (posed) return posed.subarray(0, bones * MATRIX_FLOATS);
+  if (posed) return posed.length === floats ? posed : viewOf(rt, posed, 0, floats);
   if (!rt.evaluated) return null;
   const core = rt.ns!.core;
-  const at = core.matrixOffset(rt.instance);
-  return core.views().matrices.subarray(at, at + bones * MATRIX_FLOATS);
+  return viewOf(rt, core.views().matrices, core.matrixOffset(rt.instance), floats);
+}
+
+/** `floats` floats of `base` from float `at`: `rt`'s last view when it is exactly that, else a new one (kept for next time). */
+function viewOf(rt: AnimatorRuntime, base: Float32Array, at: number, floats: number): Float32Array {
+  const v = rt.skinView;
+  if (v && v.length === floats && v.buffer === base.buffer && v.byteOffset === base.byteOffset + at * 4) return v;
+  return (rt.skinView = base.subarray(at, at + floats));
 }
 
 /** @internal Bumps each time `skeleton`'s matrices change (for render sync to skip unchanged ones). */
