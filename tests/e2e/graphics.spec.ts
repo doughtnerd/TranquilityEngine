@@ -49,8 +49,8 @@ test("the scene view's Quality menu previews a tier: resolution, shadows and tex
   // The tier switches at once; its render scale applies on the surface's next frame.
   await menu.selectOption("Low"); // render scale 0.75
   await expect.poll(() => pixelRatio(page)).toBeCloseTo(high * 0.75, 2);
-  await menu.selectOption("Ultra"); // render scale 1.25
-  await expect.poll(() => pixelRatio(page)).toBeCloseTo(high * 1.25, 2);
+  await menu.selectOption("Ultra"); // render scale 1, native like High
+  await expect.poll(() => pixelRatio(page)).toBeCloseTo(high, 2);
   expect(errors).toEqual([]);
 });
 

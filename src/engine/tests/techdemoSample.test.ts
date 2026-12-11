@@ -121,7 +121,7 @@ describe("tech demo sample", () => {
     expect(graphics.defaultTier).toBe("Ultra");
     expect(graphics.platformDefaults).toEqual({ desktop: "Cinematic", web: "Ultra", mobile: "High" });
     const cinematic = graphics.tiers.find((t) => t.name === "Cinematic")!;
-    expect([cinematic.renderScale, cinematic.shadowDistance, cinematic.ssgi, cinematic.ambientOcclusion]).toEqual([1.5, 250, "high", "ultra"]);
+    expect([cinematic.renderScale, cinematic.shadowDistance, cinematic.ssgi, cinematic.ambientOcclusion]).toEqual([1, 250, "high", "ultra"]);
     expect(project.plugins.disabled).toEqual([]);
   });
 

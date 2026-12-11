@@ -175,7 +175,7 @@
       },
       {
         "name": "Ultra",
-        "renderScale": 1.25,
+        "renderScale": 1,
         "antialias": "taa",
         "shadows": "ultra",
         "shadowCascades": 4,
@@ -213,7 +213,7 @@
       },
       {
         "name": "Cinematic",
-        "renderScale": 1.5,
+        "renderScale": 1,
         "antialias": "taa",
         "shadows": "ultra",
         "shadowCascades": 4,

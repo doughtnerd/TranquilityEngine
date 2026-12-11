@@ -262,7 +262,7 @@ The demo ships the four default tiers and adds a **Cinematic** tier above Ultra.
 
 | Field | Ultra (engine default) | Cinematic (demo) | Note |
 |---|---|---|---|
-| `renderScale` | 1.25 | 1.5 | supersampling (no temporal upscaling yet) |
+| `renderScale` | 1 | 1 | native, as in Unreal's Epic and Cinematic scalability; supersampling at 1.25 and 1.5 cost 1.6× and 2.25× the pixels and dropped a 3440×1440 screen to 6 fps (build log 2026-12-11) |
 | `antialias` | taa | taa | |
 | `shadows` / `shadowCascades` / `cascadedLights` / `shadowDistance` | ultra / 4 / 4 / 120 | ultra / 4 / 4 / 250 | sun and lighthouse cascaded |
 | `softShadows` / `contactShadows` | on / on | on / on | PCSS |
