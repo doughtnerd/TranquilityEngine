@@ -33,7 +33,17 @@ export interface SkyFrame {
    * The World's fog: its linear colour and how much it covers the whole sky (ADR 0071); null without one. `lit`: the
    * colour is already lit, in nits (a lit Fog, ADR 0701), so a physical sky doesn't scale it again.
    */
-  fog: { color: readonly number[]; amount: number; lit?: boolean } | null;
+  fog: {
+    color: readonly number[];
+    amount: number;
+    lit?: boolean;
+    /**
+     * ADR 0729: the Fog's height fog seen from the eye, when on: its density at the eye's height (per metre) and its
+     * falloff. The sky is then fogged by the height fog's optical depth along each direction (thick at the horizon,
+     * thin overhead, as Unreal's height fog fogs the sky), `amount` at most; without it `amount` covers the whole sky.
+     */
+    height?: { density: number; falloff: number } | null;
+  } | null;
   /** Baking a cube face: no discs or stars. */
   baking: boolean;
   moonTexture: boolean;
@@ -137,7 +147,8 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   const units = skyUnitScale(s);
   const fogScale = f.fog?.lit ? 1 : units;
   set("fogCol", fogColor[0]! * fogScale, fogColor[1]! * fogScale, fogColor[2]! * fogScale, s.horizon.fogBlend);
-  set("fogShape", Math.sin((Math.max(0.5, s.horizon.height) * Math.PI) / 180), f.fog ? Math.min(1, Math.max(0, f.fog.amount)) : 0);
+  const hf = f.fog?.height;
+  set("fogShape", Math.sin((Math.max(0.5, s.horizon.height) * Math.PI) / 180), f.fog ? Math.min(1, Math.max(0, f.fog.amount)) : 0, hf ? Math.max(0, hf.density) : 0, hf ? Math.max(1e-4, hf.falloff) : 1);
 
   const moonLit = s.moon.enabled ? 0.5 * (1 - Math.cos(2 * Math.PI * moonPhase(s))) : 0;
   const night = (1 - day) * (1 + 2 * moonLit);

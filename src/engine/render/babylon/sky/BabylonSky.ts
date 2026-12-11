@@ -430,6 +430,13 @@ export class BabylonSky implements BabylonFeature {
           color: [srgbToLinear(fog.color.r) * (lit?.[0] ?? 1), srgbToLinear(fog.color.g) * (lit?.[1] ?? 1), srgbToLinear(fog.color.b) * (lit?.[2] ?? 1)] as [number, number, number],
           amount: fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0,
           lit: !!lit,
+          // ADR 0729: height fog fogs the sky by its optical depth from the eye (the active camera's height).
+          height: fog.heightFog
+            ? {
+                density: Math.max(0, fog.heightFogDensity) * Math.exp(-Math.max(0, fog.heightFogFalloff) * ((this.scene.activeCamera?.globalPosition.y ?? fog.heightFogBase) - fog.heightFogBase)),
+                falloff: fog.heightFogFalloff,
+              }
+            : null,
         }
       : null;
 

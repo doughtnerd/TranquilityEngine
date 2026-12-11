@@ -36,7 +36,7 @@ export const SKY_UNIFORMS = [
   "starRot1",
   "starRot2",
   "fogCol", // rgb horizon/fog colour, w horizon blend 0–1
-  "fogShape", // sin(horizon height), whole-sky fog 0–1, -, -
+  "fogShape", // sin(horizon height), whole-sky fog 0–1, height fog density at the eye (0: none), its falloff (ADR 0729)
   "nightCol", // rgb night-sky glow
   "quality", // atmosphere view steps (≤ 12), light steps (≤ 6), cloud octaves (≤ 5), - (`SKY_QUALITY`)
   "skyOut", // multiplier (exposure × skybox intensity), -, -, -
@@ -66,6 +66,9 @@ export const SKY_BAKE_DEFINE = "MYCO_CLOUD_BAKE";
 // --- the sky (KSL) -----------------------------------------------------------------------------------
 
 /** The sky's uniforms, textures and `skyColor(dir)`. */
+/** How far height fog fogs the sky along a level view, metres (ADR 0729): where the sky's own aerial perspective takes over. */
+const SKY_FOG_DISTANCE = 20000;
+
 export const SKY = shaderSource(/* KSL */ `
 ${SKY_UNIFORMS.map((u) => `UNIFORM(KV4, ${u});`).join("\n")}
 TEXTURE2D(moonTex);
@@ -307,7 +310,14 @@ FN(KV3, skyColor, KV3 dir) {
   // them does (Unreal's sky light keeps its lower hemisphere apart too).
   VAR(KF, fogged) = select(1.0, smoothstep(-0.03, 0.0, up), UNI(moonDir).w > 0.5);
   col = mix(col, UNI(fogCol).rgb, clamp(hb, 0.0, 1.0) * fogged);
-  col = mix(col, UNI(fogCol).rgb, UNI(fogShape).y * fogged);
+  // ADR 0729: with height fog, its optical depth to the sky's distance along dir (thin overhead, thick at the horizon).
+  VAR(KF, skyFog) = UNI(fogShape).y;
+  if (UNI(fogShape).z > 0.0) {
+    VAR(KF, kf) = UNI(fogShape).w * max(dir.y, 0.0);
+    VAR(KF, tau) = UNI(fogShape).z * select(${SKY_FOG_DISTANCE}.0, (1.0 - exp(-kf * ${SKY_FOG_DISTANCE}.0)) / max(kf, 1e-9), kf > 1e-6);
+    skyFog = skyFog * (1.0 - exp(-tau));
+  }
+  col = mix(col, UNI(fogCol).rgb, skyFog * fogged);
   return max(col, KV3(0.0));
 }
 `);
