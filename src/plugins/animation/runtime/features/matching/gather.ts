@@ -21,7 +21,7 @@ import { HANDLE_INDEX_MASK } from "../../wasm/wire/core";
 import { BLACKBOARD_DIRTY, BLACKBOARD_PARAMS, BLACKBOARD_STRIDE, BLACKBOARD_VALUES, SET_PARAM } from "../../wasm/wire/graph";
 import { graphMeta } from "../graph/runtime";
 import { encodeParameter, PARAM_TYPE_IDS } from "../graph/parameters";
-import { animatorsOf, type AnimatorRuntime } from "../instances";
+import { animatorListOf, type AnimatorRuntime } from "../instances";
 import { cameraViews, lodStep, type CameraViews } from "../playback/view";
 import type { HostParameter } from "./inputs";
 
@@ -92,7 +92,10 @@ const decomposed = { p: new Float32Array(3), q: new Float32Array(4), s: new Floa
 /** @internal `animation.Gather`'s matching sub-step (see the file header). */
 export function gatherMatchingInputs(frame: AnimationFrame): void {
   let cams: CameraViews | null = null;
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if (rt.instance === 0 || rt.ns !== frame.core || (rt.animator.updateMode === "fixed") !== frame.fixed) continue;
     const inputs = graphMeta(rt.animator)?.matching;
     if (!inputs) continue;

@@ -29,10 +29,14 @@ import type { NetSession } from "../../../../../engine/net/session";
 import { clientReplication } from "../../../../../engine/net/replication/client";
 import type { GraphMeta } from "../graph/asset";
 import { graphMeta, graphState, queueJump, queueLink, queueSlotPlay, queueSlotStop, setParameter } from "../graph/runtime";
+import type { AnimatorStateOut } from "../graph/machineClocks";
 import { animatorsOf, clipEntry, type AnimatorRuntime } from "../instances";
 import { roleOf, sessionOf } from "./ghosts";
 import { netAnimator, queueReplicatedPlay, trackEnd, type NetAnimator, type SlotTrack } from "./state";
 import { decodeLinks, decodeParameters, decodeSlots, decodeStates, type NetParameterValue, type NetSlot } from "./wire";
+
+/** The state `graphState` fills in place for each machine read (one at a time). */
+const stateScratch: AnimatorStateOut = { name: "", time: 0, normalizedTime: 0, weight: 0, transitioningTo: null };
 
 /** How long a client's state machine may differ from the server's before it jumps (interpolated ghosts). */
 const GRACE_SECONDS = 0.1;
@@ -94,7 +98,7 @@ function applyStates(na: NetAnimator, a: Animator, meta: GraphMeta, now: number,
     const m = meta.machines[s.machine];
     const target = m?.states[s.state];
     if (!m || m.layer === null || target === undefined || now < s.tick) continue;
-    const info = graphState(a, m.layer);
+    const info = graphState(a, m.layer, stateScratch);
     if ((info.transitioningTo ?? info.name) === target || info.name === "") {
       na.mismatch.delete(s.machine);
       continue;

@@ -11,13 +11,17 @@
 import type { AnimationFrame } from "../../stages/frame";
 import type { Animator } from "../../components/Animator";
 import type { GraphMeta } from "../graph/asset";
-import { graphMeta, graphState, writtenParameters } from "../graph/runtime";
+import { graphMeta, graphState, visitWrittenParameters, writtenParameters } from "../graph/runtime";
+import type { AnimatorStateOut } from "../graph/machineClocks";
 import { warnOnce } from "../graph/warnOnce";
 import { animatorsOf, type AnimatorRuntime } from "../instances";
 import type { NetSession } from "../../../../../engine/net/session";
 import { roleOf, sessionOf } from "./ghosts";
 import { netAnimator, resolveTrack, toNetSlot, type NetAnimator, type SlotTrack } from "./state";
 import { encodeLinks, encodeParameters, encodeSlots, encodeStates, PARAMETER_STEP, quantizeParameter, type Encoded, type NetLink, type NetParameterValue, type NetSlot, type NetState } from "./wire";
+
+/** The state `graphState` fills in place for each machine read (one at a time). */
+const stateScratch: AnimatorStateOut = { name: "", time: 0, normalizedTime: 0, weight: 0, transitioningTo: null };
 
 type NetField = "netStates" | "netParameters" | "netSlots" | "netLinks";
 
@@ -122,7 +126,7 @@ function stateInputs(na: NetAnimator, a: Animator, meta: GraphMeta, tick: number
   for (let machine = 0; machine < machines.length; machine++) {
     const m = machines[machine];
     if (m === undefined || m.layer === null) continue;
-    const info = graphState(a, m.layer);
+    const info = graphState(a, m.layer, stateScratch);
     const state = m.states.indexOf(info.transitioningTo ?? info.name);
     if (state < 0) continue;
     let known = na.states.get(machine);
@@ -142,9 +146,12 @@ function encodeStateInputs(nums: readonly number[]): Encoded {
 /** The parameter set `writtenParameters` filters with (one callback, reading the Animator being written). */
 let includeMeta: GraphMeta | null = null;
 const includeReplicated = (i: number): boolean => includeMeta!.paramReplication[i]?.replicate === true;
+/** The signature `visitParameter` writes into (one callback made once, reading the Animator being written). */
+let paramSig: Signature | null = null;
+const visitParameter = (index: number, v: number | boolean | readonly number[]): void => parameterInput(paramSig!, index, v);
 
 /** A parameter value as it replicates (quantised), into `sig`: a kind tag, then its numbers; NaN for a non-finite number. */
-function parameterInput(sig: Signature, index: number, v: number | boolean | number[]): void {
+function parameterInput(sig: Signature, index: number, v: number | boolean | readonly number[]): void {
   sig.num(index);
   if (typeof v === "boolean") {
     sig.num(1);
@@ -201,16 +208,18 @@ function writeOne(rt: AnimatorRuntime, session: NetSession, tick: number, fixed:
   assign(a, "netStates", s.statesRaw);
 
   includeMeta = meta;
-  const written = writtenParameters(a, includeReplicated);
-  includeMeta = null;
   s.params.begin();
-  for (let i = 0; i < written.length; i++) parameterInput(s.params, written[i]![0], written[i]![1]);
+  paramSig = s.params;
+  visitWrittenParameters(a, includeReplicated, visitParameter);
+  paramSig = null;
   if (s.params.end()) {
+    const written = writtenParameters(a, includeReplicated); // only when a value changed: the encode keeps them
     na.paramTick = tick;
     const values: (readonly [number, NetParameterValue])[] = [];
     for (let i = 0; i < written.length; i++) values.push([written[i]![0], quantizeParameter(written[i]![1])]);
     warnDropped(a, "netParameters", (s.paramsRaw = encodeParameters({ tick: na.paramTick, values })));
   }
+  includeMeta = null;
   assign(a, "netParameters", s.paramsRaw);
 
   s.slots.begin();

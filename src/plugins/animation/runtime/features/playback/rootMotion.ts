@@ -15,10 +15,10 @@
 // Without the physics plugin, the last two warn once and do nothing beyond the buffer. They belong in fixed mode (the
 // move lands before the physics push); in normal mode they still apply, a frame's motion at a time.
 import { getComponentClass } from "../../../../../engine/core/registry";
-import { Quaternion, Vector3 } from "../../../../../engine/core/math";
+import { Quat, Quaternion, Vector3, type QuatLike, type Vec3Like } from "../../../../../engine/core/math";
+import { setWorldPosition, setWorldRotation, worldRotationInto } from "../ik/worldPose";
 import type { Component } from "../../../../../engine/core/Component";
 import type { GameObject } from "../../../../../engine/core/GameObject";
-import type { Transform } from "../../../../../engine/core/Transform";
 import type { AnimatorRuntime } from "../instances";
 import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
@@ -54,31 +54,44 @@ interface RigidBodyLike extends Component {
   angularVelocity: Vector3;
 }
 
+/** Scratch for one Animator at a time: its world rotation, the move in world space, the turned heading, velocities. */
+const heading = new Quaternion();
+const world = new Vector3();
+const velocity = new Vector3();
+const angular = new Vector3();
+
 /**
- * @internal A root translation in the character's frame (the node's own axes and units) turned into a world-space
- * move: scaled by the node's world scale, then turned by its world rotation (Unity scales root motion by the
- * character's scale too). The predicted root motion of networked characters (`../network/predicted.ts`) uses it as well.
+ * A root translation in the character's frame (the node's own axes and units) turned into a world-space move, into
+ * `world`: scaled by the node's world scale (`Transform.worldScale`'s column lengths), then turned by its world rotation
+ * (`heading`, read first; Unity scales root motion by the character's scale too). The predicted root motion of
+ * networked characters (`../network/predicted.ts`) does the same arithmetic.
  */
-export function rootDeltaToWorld(transform: Transform, x: number, y: number, z: number): Vector3 {
-  const s = transform.worldScale;
-  return Quaternion.rotate(transform.worldRotation, new Vector3(x * s.x, y * s.y, z * s.z));
+function rootDeltaToWorld(node: GameObject, x: number, y: number, z: number): void {
+  worldRotationInto(node, heading);
+  const m = node.world.worldMatrix(node.entity), o = node.entity * 16;
+  world.set(x * Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!), y * Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!), z * Math.hypot(m[o + 8]!, m[o + 9]!, m[o + 10]!));
+  Quat.rotate(heading, world);
+}
+
+/** `transform.worldPosition = transform.worldPosition + world`, without its objects. */
+function moveByWorld(node: GameObject): void {
+  const m = node.world.worldMatrix(node.entity), o = node.entity * 16;
+  setWorldPosition(node, m[o + 12]! + world.x, m[o + 13]! + world.y, m[o + 14]! + world.z);
 }
 
 /**
  * @internal Applies one step's root delta (`t` translation, `q` rotation, in the character's frame) to `rt`'s node by
- * its `rootMotion` mode. `dt` is the step's seconds (a dynamic body's velocity).
+ * its `rootMotion` mode. `dt` is the step's seconds (a dynamic body's velocity). Allocates nothing on the host side.
  */
-export function applyRootDelta(rt: AnimatorRuntime, t: Vector3, q: Quaternion, dt: number): void {
+export function applyRootDelta(rt: AnimatorRuntime, t: Vec3Like, q: QuatLike, dt: number): void {
   const mode = rt.animator.rootMotion;
   if (mode === "none" || rootMotionHooks.suppressed?.(rt)) return;
   const node = rt.animator.node;
-  const transform = node.transform;
-  if (!transform) return;
-  const heading = transform.worldRotation;
-  const world = rootDeltaToWorld(transform, t.x, t.y, t.z);
+  if (!node.transform) return;
+  rootDeltaToWorld(node, t.x, t.y, t.z);
   if (mode === "transform") {
-    transform.worldPosition = transform.worldPosition.add(world);
-    transform.worldRotation = heading.multiply(q).normalize();
+    moveByWorld(node);
+    setWorldRotation(node, heading.multiply(q).normalize());
     return;
   }
   if (mode === "characterController") {
@@ -88,7 +101,7 @@ export function applyRootDelta(rt: AnimatorRuntime, t: Vector3, q: Quaternion, d
       return;
     }
     cc.move(world);
-    transform.worldRotation = heading.multiply(q).normalize();
+    setWorldRotation(node, heading.multiply(q).normalize());
     return;
   }
   const rb = physicsComponent(node, "engine.RigidBody") as RigidBodyLike | null;
@@ -97,13 +110,12 @@ export function applyRootDelta(rt: AnimatorRuntime, t: Vector3, q: Quaternion, d
     return;
   }
   if (rb.bodyType === "kinematic") {
-    transform.worldPosition = transform.worldPosition.add(world);
-    transform.worldRotation = heading.multiply(q).normalize();
+    moveByWorld(node);
+    setWorldRotation(node, heading.multiply(q).normalize());
     return;
   }
   if (dt <= 0) return;
-  const v = rb.velocity;
-  rb.velocity = new Vector3(world.x / dt, v.y, world.z / dt);
+  rb.velocity = velocity.set(world.x / dt, rb.velocity.y, world.z / dt);
   const yaw = 2 * Math.atan2(q.y, q.w);
-  rb.angularVelocity = new Vector3(0, (yaw / dt) * (180 / Math.PI), 0);
+  rb.angularVelocity = angular.set(0, (yaw / dt) * (180 / Math.PI), 0);
 }

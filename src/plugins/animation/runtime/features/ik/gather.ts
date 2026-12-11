@@ -56,7 +56,7 @@ import {
   TARGET_WORLD,
 } from "../../wasm/wire/rig";
 import { graphMeta } from "../graph/runtime";
-import { animatorsOf, type AnimatorRuntime } from "../instances";
+import { animatorListOf, type AnimatorRuntime } from "../instances";
 import { cameraViews, type CameraViews } from "../playback/view";
 import { CharacterFrame } from "./frame";
 import { rigPhysics } from "./physics";
@@ -247,7 +247,10 @@ const reset = { instance: 0, node: NODE_ALL };
 /** @internal `animation.Gather`'s ik sub-step (see the file header). */
 export function gatherRig(frame: AnimationFrame): void {
   let cams: CameraViews | null = null;
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if (!inPass(frame, rt)) continue;
     const meta = graphMeta(rt.animator);
     if (!meta) continue; // the implicit graph has no rig nodes
@@ -280,7 +283,10 @@ export function gatherRig(frame: AnimationFrame): void {
 
 /** @internal `animation.Apply`'s ik sub-step: keeps the evaluate's grounder rays in world space for the next gather. */
 export function collectRigRays(frame: AnimationFrame): void {
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if (!inPass(frame, rt)) continue;
     const meta = graphMeta(rt.animator);
     if (!meta || meta.compiled.rays === 0) continue;

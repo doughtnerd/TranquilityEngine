@@ -80,7 +80,7 @@ export function bindingsValid(world: World, table: BindingTable): boolean {
   for (const w of table.watches) {
     if (!world.isAlive(w.e, w.generation) || world.parentOf[w.e] !== w.parent || world.names[w.e] !== w.name) return false;
     if (world._componentsOf(w.e).length !== w.components) return false;
-    if (w.kids >= 0 && world.childEntities(w.e).length !== w.kids) return false;
+    if (w.kids >= 0 && world.childCount(w.e) !== w.kids) return false;
   }
   for (const d of table.data) if (world._dataStore(d.def) !== d.store || d.store.present[d.e] !== d.present) return false;
   return true;

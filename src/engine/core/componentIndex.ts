@@ -6,6 +6,9 @@
 import { Component } from "./Component";
 import { removeItem } from "./removeItem";
 
+/** What `ofType` answers for a type with no components (shared: no array per call). */
+const NO_COMPONENTS: readonly Component[] = Object.freeze([]);
+
 export class ComponentIndex {
   private readonly byEntity: Component[][] = [];
   private readonly byType = new Map<Function, Component[]>();
@@ -18,7 +21,7 @@ export class ComponentIndex {
 
   /** Every live component of `type` (subclasses included), in creation sequence. */
   ofType<T extends Component>(type: abstract new () => T): readonly T[] {
-    return (this.byType.get(type) ?? []) as T[];
+    return (this.byType.get(type) ?? NO_COMPONENTS) as T[];
   }
 
   /** Every component, node by node (the replacement pass of a script reload reads it). */

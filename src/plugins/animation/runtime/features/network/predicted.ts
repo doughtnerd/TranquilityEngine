@@ -16,7 +16,7 @@ import { Quat, Quaternion, Vector3 } from "../../../../../engine/core/math";
 import type { Component } from "../../../../../engine/core/Component";
 import { getComponentClass } from "../../../../../engine/core/registry";
 import type { AnimationFrame } from "../../stages/frame";
-import { animatorsOf, clipEntry, type AnimatorRuntime } from "../instances";
+import { animatorListOf, clipEntry, type AnimatorRuntime } from "../instances";
 import { setWorldPosition, setWorldRotation, worldRotationInto } from "../ik/worldPose";
 import { movedByPredictedRootMotion, sessionOf } from "./ghosts";
 import { rootDelta, type RootDelta } from "./rootCurve";
@@ -79,7 +79,10 @@ export function runPredictedRootMotion(frame: AnimationFrame): void {
   if (session.isClient && session.replayTick === null && !session.predictedRun()?.run) return;
   const tick = session.simulatedTick;
   const dt = frame.world.time.fixedDeltaTime;
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     const na = existingNetAnimator(rt);
     if (!na || !na.slots.size || !movedByPredictedRootMotion(rt, session)) continue;
     step.tick = tick;

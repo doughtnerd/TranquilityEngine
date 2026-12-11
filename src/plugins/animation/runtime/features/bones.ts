@@ -22,7 +22,7 @@ import type { Animator } from "../components/Animator";
 import type { AnimationFrame } from "../stages/frame";
 import type { AnimatorBone } from "../types";
 import { MATRIX_FLOATS } from "../wasm/wire/core";
-import { animatorRuntime, animatorsOf, matricesChanged, type AnimatorRuntime } from "./instances";
+import { animatorRuntime, animatorListOf, matricesChanged, type AnimatorRuntime } from "./instances";
 import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 /** Which parts of an `Override` were written this frame (0: none: not pending). */
@@ -342,7 +342,10 @@ export function applyBoneOverrides(world: World): void {
 }
 /** @internal `animation.Apply`: last frame's overrides end; the core's fresh pose shows until code overrides again. */
 export function clearBoneOverrides(frame: AnimationFrame): void {
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if ((rt.animator.updateMode === "fixed") !== frame.fixed) continue;
     const s = states.get(rt);
     if (s?.posed) {

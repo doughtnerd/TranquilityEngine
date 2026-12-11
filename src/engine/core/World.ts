@@ -105,6 +105,9 @@ const FLAG_EDIT_MODE = 8;
 const NO_GROUPS: readonly (readonly DataStore[])[] = [];
 const NO_STORES: readonly DataStore[] = [];
 
+/** What `runAfterPropagation` clears its hook copy with (keeps the slots, drops the references). */
+const NO_HOOK = (): void => {};
+
 export class World {
   /** The world static facades (Time, Input, GameObject.instantiate…) act on. */
   static active: World | null = null;
@@ -205,6 +208,9 @@ export class World {
   private frameEndOps: (() => void)[] = [];
   /** Hooks run after transform propagation (`_afterPropagation`). */
   private afterPropagation: ((world: World) => void)[] = [];
+  /** `runAfterPropagation`'s copy of the hooks (reused each frame) and whether a run is in progress. */
+  private readonly hookSnapshot: ((world: World) => void)[] = [];
+  private runningHooks = false;
 
   // --- entity storage -------------------------------------------------------------------
   private capacity = 0;
@@ -335,6 +341,13 @@ export class World {
   /** @internal */ parentEntity(e: number): number { return this.parentOf[e]; }
 
   /** @internal */
+  /** @internal How many children entity `e` has (what `childEntities(e).length` gives, without the array). */
+  childCount(e: number): number {
+    let n = 0;
+    for (let c = this.firstChild[e]; c !== NONE; c = this.nextSibling[c]) n++;
+    return n;
+  }
+
   childEntities(e: number): number[] {
     const out: number[] = [];
     for (let c = this.firstChild[e]; c !== NONE; c = this.nextSibling[c]) out.push(c);
@@ -850,13 +863,27 @@ export class World {
 
   /** Step 7's tail: the `_afterPropagation` hooks, then propagation again for what they moved. */
   private runAfterPropagation(): void {
-    if (!this.afterPropagation.length) return;
-    for (const hook of [...this.afterPropagation]) {
-      try {
-        hook(this);
-      } catch (err) {
-        console.error("[myco] a post-propagation hook failed:", err);
+    const hooks = this.afterPropagation;
+    const n = hooks.length;
+    if (!n) return;
+    // The hooks as they were at the start (one may add or remove hooks), copied into a reused array: no per-frame
+    // allocation. A nested run (a hook that steps propagation again) takes its own copy.
+    const nested = this.runningHooks;
+    const snapshot = nested ? hooks.slice() : this.hookSnapshot;
+    for (let i = 0; i < n; i++) snapshot[i] = hooks[i]!;
+    this.runningHooks = true;
+    try {
+      for (let i = 0; i < n; i++) {
+        const hook = snapshot[i]!;
+        try {
+          hook(this);
+        } catch (err) {
+          console.error("[myco] a post-propagation hook failed:", err);
+        }
       }
+    } finally {
+      this.runningHooks = nested;
+      if (!nested) for (let i = 0; i < n; i++) snapshot[i] = NO_HOOK; // drop references, keep the array's size
     }
     this.propagateTransforms();
   }

@@ -37,34 +37,85 @@ const STRIDES = new Map<number, number>([
   [DEBUG_REQUEST.opcode, DEBUG_REQUEST.stride],
 ]);
 
+/** @internal A report that {@link readDebugReportInto} fills in place: its arrays and record objects are reused. */
+export interface MutableDebugReport extends DebugReport {
+  instance: number;
+  readonly nodes: DebugNodeRecord[];
+  readonly machines: DebugMachineRecord[];
+  readonly transitions: DebugTransitionRecord[];
+  readonly requests: DebugRequestRecord[];
+  dropped: number;
+}
+
+/** @internal An empty report to fill with {@link readDebugReportInto}. */
+export function newDebugReport(): MutableDebugReport {
+  return { instance: 0, nodes: [], machines: [], transitions: [], requests: [], dropped: 0 };
+}
+
+const header = {} as RecordFields<typeof DEBUG_HEADER>;
+
+/** Record `i` of `list` read from `at` into the object already there (a new one past the end). */
+function readAt<L extends typeof DEBUG_NODE | typeof DEBUG_MACHINE | typeof DEBUG_TRANSITION | typeof DEBUG_REQUEST>(list: RecordFields<L>[], i: number, data: DataView, at: number, layout: L): void {
+  if (i < list.length) getRecord(data, at, layout, list[i]);
+  else list.push(getRecord(data, at, layout));
+}
+
+/** Drops `list`'s entries past `n` (only when it has more: a steady report keeps its arrays as they are). */
+function trim(list: unknown[], n: number): void {
+  if (list.length > n) list.length = n;
+}
+
 /**
- * @internal Decodes the report at byte `base` of `data` (a header, then its records). An unknown record ends the read
+ * @internal Decodes the report at byte `base` of `data` (a header, then its records) into `out`, reusing its arrays and
+ * record objects, and returns it: allocation-free once `out` has held as many records. An unknown record ends the read
  * (what was read so far is kept); a header with another opcode gives an empty report.
  */
-export function readDebugReport(data: DataView, base: number): DebugReport {
-  const nodes: DebugNodeRecord[] = [];
-  const machines: DebugMachineRecord[] = [];
-  const transitions: DebugTransitionRecord[] = [];
-  const requests: DebugRequestRecord[] = [];
-  if (base + DEBUG_HEADER.stride > data.byteLength || recordOpcode(data, base) !== DEBUG_HEADER.opcode) return { instance: 0, nodes, machines, transitions, requests, dropped: 0 };
-  const header = getRecord(data, base, DEBUG_HEADER);
-  let at = base + DEBUG_HEADER.stride;
-  const end = Math.min(data.byteLength, at + header.recordBytes);
-  while (at < end) {
-    const op = recordOpcode(data, at);
-    const stride = STRIDES.get(op);
-    if (!stride || at + stride > end) break;
-    if (op === DEBUG_NODE.opcode) nodes.push(getRecord(data, at, DEBUG_NODE));
-    else if (op === DEBUG_MACHINE.opcode) machines.push(getRecord(data, at, DEBUG_MACHINE));
-    else if (op === DEBUG_TRANSITION.opcode) transitions.push(getRecord(data, at, DEBUG_TRANSITION));
-    else requests.push(getRecord(data, at, DEBUG_REQUEST));
-    at += stride;
+export function readDebugReportInto(data: DataView, base: number, out: MutableDebugReport): MutableDebugReport {
+  let nodes = 0, machines = 0, transitions = 0, requests = 0;
+  out.instance = 0;
+  out.dropped = 0;
+  if (base + DEBUG_HEADER.stride <= data.byteLength && recordOpcode(data, base) === DEBUG_HEADER.opcode) {
+    getRecord(data, base, DEBUG_HEADER, header);
+    let at = base + DEBUG_HEADER.stride;
+    const end = Math.min(data.byteLength, at + header.recordBytes);
+    while (at < end) {
+      const op = recordOpcode(data, at);
+      const stride = op === DEBUG_NODE.opcode ? DEBUG_NODE.stride : op === DEBUG_MACHINE.opcode ? DEBUG_MACHINE.stride : op === DEBUG_TRANSITION.opcode ? DEBUG_TRANSITION.stride : op === DEBUG_REQUEST.opcode ? DEBUG_REQUEST.stride : 0;
+      if (!stride || at + stride > end) break;
+      if (op === DEBUG_NODE.opcode) readAt(out.nodes, nodes++, data, at, DEBUG_NODE);
+      else if (op === DEBUG_MACHINE.opcode) readAt(out.machines, machines++, data, at, DEBUG_MACHINE);
+      else if (op === DEBUG_TRANSITION.opcode) readAt(out.transitions, transitions++, data, at, DEBUG_TRANSITION);
+      else readAt(out.requests, requests++, data, at, DEBUG_REQUEST);
+      at += stride;
+    }
+    out.instance = header.instance;
+    out.dropped = header.dropped;
   }
-  return { instance: header.instance, nodes, machines, transitions, requests, dropped: header.dropped };
+  trim(out.nodes, nodes);
+  trim(out.machines, machines);
+  trim(out.transitions, transitions);
+  trim(out.requests, requests);
+  return out;
+}
+
+/**
+ * @internal Decodes the report at byte `base` of `data` into a new report (for the debugger, which keeps it). An unknown
+ * record ends the read (what was read so far is kept); a header with another opcode gives an empty report.
+ */
+export function readDebugReport(data: DataView, base: number): DebugReport {
+  return readDebugReportInto(data, base, newDebugReport());
 }
 
 /** @internal Machine `machine`'s record in `report`, or undefined when the walk didn't reach it. */
-export const reportMachine = (report: DebugReport, machine: number): DebugMachineRecord | undefined => report.machines.find((m) => m.machine === machine);
+export function reportMachine(report: DebugReport, machine: number): DebugMachineRecord | undefined {
+  const list = report.machines;
+  for (let i = 0; i < list.length; i++) if (list[i]!.machine === machine) return list[i];
+  return undefined;
+}
 
 /** @internal Node `node`'s record in `report`, or undefined when inactive. */
-export const reportNode = (report: DebugReport, node: number): DebugNodeRecord | undefined => report.nodes.find((n) => n.node === node);
+export function reportNode(report: DebugReport, node: number): DebugNodeRecord | undefined {
+  const list = report.nodes;
+  for (let i = 0; i < list.length; i++) if (list[i]!.node === node) return list[i];
+  return undefined;
+}

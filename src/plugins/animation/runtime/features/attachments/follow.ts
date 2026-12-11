@@ -74,16 +74,32 @@ export function isFollowed(world: World, s: SkeletonRuntime): boolean {
 
 /** @internal The bones of `s` active BoneAttachments of `world` follow, ascending, each once (T70: what a server evaluates). */
 export function followedBones(world: World, s: SkeletonRuntime): number[] {
+  return followedBonesInto(world, s, []);
+}
+
+/** @internal {@link followedBones} into `out` (emptied first) and returned: allocation-free once `out` has held as many. */
+export function followedBonesInto(world: World, s: SkeletonRuntime, out: number[]): number[] {
+  let n = 0;
   const list = lists.get(world);
   const info = s.info;
-  if (!list || !info) return [];
-  const bones = new Set<number>();
-  for (const a of list.attachments) {
-    if (skeletonFor(world, a) !== s) continue;
-    const i = info.indexOf(a.bone);
-    if (i >= 0) bones.add(i);
+  if (list && info) {
+    const attachments = list.attachments;
+    for (let k = 0; k < attachments.length; k++) {
+      const a = attachments[k]!;
+      if (skeletonFor(world, a) !== s) continue;
+      const bone = info.indexOf(a.bone);
+      if (bone < 0) continue;
+      // Insert in ascending order, once (a few bones: a linear insertion beats a set).
+      let at = 0;
+      while (at < n && out[at]! < bone) at++;
+      if (at < n && out[at] === bone) continue;
+      for (let j = n; j > at; j--) out[j] = out[j - 1]!;
+      out[at] = bone;
+      n++;
+    }
   }
-  return [...bones].sort((x, y) => x - y);
+  if (out.length > n) out.length = n;
+  return out;
 }
 
 const bone34 = new Float32Array(12);

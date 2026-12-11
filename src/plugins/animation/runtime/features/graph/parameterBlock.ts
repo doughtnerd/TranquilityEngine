@@ -7,7 +7,7 @@ import type { AnimatorParameterValue } from "../../types";
 import { HANDLE_INDEX_MASK } from "../../wasm/wire/core";
 import { BLACKBOARD_DIRTY, BLACKBOARD_PARAMS, BLACKBOARD_STRIDE, BLACKBOARD_VALUES, SET_PARAM } from "../../wasm/wire/graph";
 import type { GraphMeta } from "./asset";
-import { decodeParameter, encodeParameter, PARAM_TYPE_IDS } from "./parameters";
+import { decodeParameter, decodeParameterShared, encodeParameter, PARAM_TYPE_IDS } from "./parameters";
 import { warnOnce } from "./warnOnce";
 
 function describe(v: unknown): string {
@@ -77,6 +77,19 @@ export class ParameterBlock {
       if (v !== null) out.push([i, v]);
     }
     return out;
+  }
+
+  /**
+   * Calls `visit` with each parameter ever written that `include` accepts, in index order, as `written` lists them but
+   * allocating nothing: a vector value is a shared array, valid only during its `visit` call.
+   */
+  visitWritten(include: (index: number) => boolean, visit: (index: number, value: number | boolean | readonly number[]) => void): void {
+    const types = this.meta.paramTypes;
+    for (let i = 0; i < types.length; i++) {
+      if (!this.everWritten[i] || !include(i)) continue;
+      const v = decodeParameterShared(types[i]!, this.values, i * 4);
+      if (v !== null) visit(i, v);
+    }
   }
 
   /** Copies dirty parameters into `instance`'s row of the core's `blackboard` (0–63) or `SET_PARAM` commands (64 and up). */

@@ -43,8 +43,8 @@ import {
   STATUS_UNREACHABLE,
   TRAVEL,
 } from "../../wasm/wire/graph";
-import { animatorRuntime, animatorsOf, clipEntry, skeletonProfileOf, type AnimatorRuntime, type ClipEntry, type SkeletonRuntime } from "../instances";
-import { readDebugReport, type DebugReport } from "../debug/report";
+import { animatorRuntime, animatorListOf, clipEntry, skeletonProfileOf, type AnimatorRuntime, type ClipEntry, type SkeletonRuntime } from "../instances";
+import { newDebugReport, readDebugReport, readDebugReportInto, type DebugReport, type MutableDebugReport } from "../debug/report";
 import { acquireGraph, releaseGraph, type GraphMeta, type LoadedGraph } from "./asset";
 import { layerWeightIndex, machineFor } from "./graphNames";
 import { emptyInto, MachineClocks, type AnimatorStateOut } from "./machineClocks";
@@ -126,6 +126,8 @@ interface GraphRuntime {
   readonly links: Map<number, LoadedGraph>;
   /** This frame's debug report, once read. */
   debug: DebugReport | null;
+  /** The report `debug` is read into, reused every frame (allocated once, on the first read). */
+  debugScratch: MutableDebugReport | null;
 }
 
 /** Per Animator, across its instances: what waits for an instance, computed parameters, the latest slot play. */
@@ -196,6 +198,7 @@ export async function createGraphInstance(rt: AnimatorRuntime, ns: AnimationWorl
     travels: [],
     links: new Map(),
     debug: null,
+    debugScratch: null,
   };
   let map = byInstance.get(ns);
   if (!map) byInstance.set(ns, (map = new Map()));
@@ -290,6 +293,14 @@ export function parameterIndex(animator: Animator, name: string): number {
  */
 export function writtenParameters(animator: Animator, include: (index: number) => boolean): [number, number | boolean | number[]][] {
   return animatorGraphs.get(animator)?.runtime?.params.written(include) ?? [];
+}
+
+/**
+ * @internal {@link writtenParameters} without allocating: `visit` gets each written parameter `include` accepts, in index
+ * order; a vector value is a shared array valid only during its call. Nothing without a graph instance.
+ */
+export function visitWrittenParameters(animator: Animator, include: (index: number) => boolean, visit: (index: number, value: number | boolean | readonly number[]) => void): void {
+  animatorGraphs.get(animator)?.runtime?.params.visitWritten(include, visit);
 }
 
 // ------------------------------------------------------------------------------------------------ API intents
@@ -600,7 +611,10 @@ function graphInPass(frame: AnimationFrame, rt: AnimatorRuntime): GraphRuntime |
 
 /** @internal `animation.Gather`'s graph step: computed parameters, parameter rows, then queued commands in call order. */
 export function gatherGraphs(frame: AnimationFrame): void {
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     const g = graphInPass(frame, rt);
     if (!g) continue;
     const ag = animatorGraph(rt.animator);
@@ -662,7 +676,10 @@ export function applyGraphs(frame: AnimationFrame): void {
       if (g) refusal(g, refused);
     }
   }
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     const g = graphInPass(frame, rt);
     if (!g) continue;
     g.debug = null;
@@ -715,17 +732,18 @@ function debugView(g: GraphRuntime): DebugReport | null {
   if (g.debug) return g.debug;
   const core = g.ns.core;
   if (!g.ns.open || core.debugWrite(g.instance) === 0) return null;
-  g.debug = readDebugReport(core.views().data, core.debugPtr());
+  g.debug = readDebugReportInto(core.views().data, core.debugPtr(), (g.debugScratch ??= newDebugReport()));
   return g.debug;
 }
 
 /**
- * @internal The debug report of `animator`'s graph instance as of its last evaluate (read once per frame and shared
- * with `state()`), or null: no graph instance, still loading, or the core not open.
+ * @internal The debug report of `animator`'s graph instance as of its last evaluate, as a new report the caller may keep
+ * (the debugger), or null: no graph instance, still loading, or the core not open.
  */
 export function graphDebugReport(animator: Animator): DebugReport | null {
   const g = animatorGraphs.get(animator)?.runtime;
-  return g ? debugView(g) : null;
+  if (!g || !g.ns.open || g.ns.core.debugWrite(g.instance) === 0) return null;
+  return readDebugReport(g.ns.core.views().data, g.ns.core.debugPtr());
 }
 
 /** @internal `animator`'s live graph instance: its handle, the loaded graph's handle and tables; null without one. */

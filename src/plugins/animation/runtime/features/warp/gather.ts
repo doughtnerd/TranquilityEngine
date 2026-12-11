@@ -6,7 +6,7 @@ import { Mat4 } from "../../../../../engine/core/math";
 import type { AnimationFrame } from "../../stages/frame";
 import { WARP_CLEAR, WARP_TARGET } from "../../wasm/wire/rig";
 import { graphMeta } from "../graph/runtime";
-import { animatorsOf, type AnimatorRuntime } from "../instances";
+import { animatorListOf, type AnimatorRuntime } from "../instances";
 import type { CharacterFrame } from "../ik/frame";
 import { rigState } from "../ik/state";
 import { existingWarpState, type WarpGoal, type WarpRequest } from "./state";
@@ -103,7 +103,10 @@ function sendRequest(req: WarpRequest, window: string): void {
 
 /** @internal */
 export function gatherWarps(frame: AnimationFrame): void {
-  for (const rt of animatorsOf(frame.world)) {
+  const animatorList = animatorListOf(frame.world);
+  for (let ai = 0; ai < animatorList.length; ai++) {
+    const rt = animatorList[ai]!;
+    if (rt.detached) continue;
     if (rt.instance === 0 || rt.ns !== frame.core || (rt.animator.updateMode === "fixed") !== frame.fixed) continue;
     const requests = existingWarpState(rt.animator);
     if (!requests?.size) continue;

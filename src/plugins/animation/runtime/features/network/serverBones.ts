@@ -8,7 +8,7 @@
 // The mask is a core mask asset (one weight per bone: 1 for a followed bone), acquired per (skeleton, bone set) and
 // re-set when the followed set or the instance changes.
 import { netSession } from "../../../../../engine/net/session";
-import { followedBones } from "../attachments/follow";
+import { followedBonesInto } from "../attachments/follow";
 import type { AnimatorRuntime } from "../instances";
 
 interface Applied {
@@ -23,6 +23,8 @@ interface Applied {
 
 const applied = new WeakMap<AnimatorRuntime, Applied>();
 const NO_BONES: readonly number[] = [];
+/** The followed bones read each frame (one Animator at a time; `applied` keeps a copy when they change). */
+const followedScratch: number[] = [];
 
 function sameBones(a: readonly number[], b: readonly number[]): boolean {
   if (a.length !== b.length) return false;
@@ -36,7 +38,7 @@ export function syncServerBones(rt: AnimatorRuntime): void {
   if (!ns?.open || !rt.instance) return;
   const s = rt.skeleton;
   const info = s?.info ?? null;
-  const bones = s && info && netSession(rt.world)?.isServer ? followedBones(rt.world, s) : NO_BONES;
+  const bones = s && info && netSession(rt.world)?.isServer ? followedBonesInto(rt.world, s, followedScratch) : NO_BONES;
   const masked = bones.length > 0 && info !== null;
   const was = applied.get(rt);
   // The same key as last time: the same skeleton path, bone count and followed bones (or none, either way).
