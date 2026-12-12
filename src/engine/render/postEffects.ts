@@ -219,11 +219,12 @@ function positive(n: number, fallback: number): number {
 
 /**
  * Ambient occlusion per quality (ADR 0111): sample count and the share of the camera's resolution it
- * runs at. Low and medium run at half resolution (a quarter of the pixels), then blur at full.
+ * runs at. Every quality runs and blurs at half resolution (a quarter of the pixels), as Unreal's and HDRP's AO do (ADR
+ * 0730): at full resolution, 32 and 48 samples took 7.6 ms of a 3-megapixel frame. Quality comes from the sample count.
  */
 export const AO_SETTINGS = {
   low: { samples: 8, ratio: 0.5 },
   medium: { samples: 16, ratio: 0.5 },
-  high: { samples: 32, ratio: 1 },
-  ultra: { samples: 48, ratio: 1 },
+  high: { samples: 32, ratio: 0.5 },
+  ultra: { samples: 48, ratio: 0.5 },
 } as const;

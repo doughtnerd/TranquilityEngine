@@ -2,6 +2,21 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Cinematic frame rate (2026-12-11)
+
+Cinematic ran at 6.5 fps (153 ms) on a 3440×1440 screen with a Radeon 8060S. Measured in Edge on the built editor
+with per-pass GPU timestamps and GPU-process traces (ADR 0730):
+
+- **Supersampling** was the largest cost: Cinematic drew at 1.5× and Ultra at 1.25×. Both now draw at 1, as Unreal's
+  top scalability levels do.
+- **Ambient occlusion** at full resolution took 7.6 ms of a 3-megapixel frame; every quality now runs at half.
+- **Volumetric fog** evaluated four media points per froxel (`jitteredSupersampled`); `jittered` saves about 9 ms.
+- The WebGPU device now gets every adapter feature (BC compression, float32 filtering, timestamp queries).
+
+Cinematic on the same screen now takes about 62 ms (16 fps). The rest is CPU-bound: the renderer's main thread and
+the GPU process's `Queue::Submit` are both nearly saturated, at about 730 draws (416 in the four sun cascades), 100
+render passes, 40 submits (33 from GPU particles) and 1,700 buffer writes a frame. That is the next step.
+
 ## Lighting closer to HDRP and Unreal (2026-12-11)
 
 An audit against HDRP and Unreal found the sky about ten times too bright, bloom on every pixel, and clouds that only

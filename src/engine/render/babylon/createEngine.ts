@@ -27,7 +27,7 @@ export async function createEngine(canvas: HTMLCanvasElement, options: EngineOpt
   if (await WebGPUEngine.IsSupportedAsync) {
     let gpu: WebGPUEngine | null = null;
     try {
-      gpu = new WebGPUEngine(canvas, { antialias, adaptToDeviceRatio: false, setMaximumLimits: true });
+      gpu = new WebGPUEngine(canvas, { antialias, adaptToDeviceRatio: false, setMaximumLimits: true, enableAllFeatures: true });
       await gpu.initAsync();
       return gpu;
     } catch (err) {

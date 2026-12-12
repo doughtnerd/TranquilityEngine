@@ -213,7 +213,7 @@
             "anisotropy": 0.6,
             "ambient": 0.8,
             "temporal": true,
-            "volumetricSampling": "jitteredSupersampled",
+            "volumetricSampling": "jittered",
             "noise": 0.35,
             "noiseScale": 30,
             "wind": [

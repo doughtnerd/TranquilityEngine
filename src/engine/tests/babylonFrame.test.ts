@@ -39,7 +39,7 @@ describe("the finish pass (ADR 0075)", () => {
   });
 
   it("runs ambient occlusion at half resolution on low and medium, full on high and ultra (ADR 0111)", () => {
-    expect([AO_SETTINGS.low.ratio, AO_SETTINGS.medium.ratio, AO_SETTINGS.high.ratio, AO_SETTINGS.ultra.ratio]).toEqual([0.5, 0.5, 1, 1]);
+    expect([AO_SETTINGS.low.ratio, AO_SETTINGS.medium.ratio, AO_SETTINGS.high.ratio, AO_SETTINGS.ultra.ratio]).toEqual([0.5, 0.5, 0.5, 0.5]);
     expect(AO_SETTINGS.ultra.samples).toBeGreaterThan(AO_SETTINGS.high.samples); // ultra used to fall back to 16
   });
 
