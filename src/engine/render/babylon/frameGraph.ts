@@ -200,6 +200,8 @@ export class BabylonFrame implements SceneFrame {
    * shadow-depth variants compile with the rest.
    */
   drawUndrawnShadows = false;
+  /** ADR 0733: something besides the cameras reads the shadow maps (set by the renderer while a probe captures). */
+  shadowsReadElsewhere = false;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
 
@@ -549,7 +551,7 @@ export class BabylonFrame implements SceneFrame {
   /** Values that change without changing the graph's layout. */
   private update(views: CameraView[], shadows: ShadowRequest[]): void {
     this.current = views;
-    updateShadowTasks(this.shadowTasks, shadows, this.expander, this.drawUndrawnShadows);
+    updateShadowTasks(this.shadowTasks, shadows, this.expander, this.drawUndrawnShadows, views.length === 1 && !this.shadowsReadElsewhere);
     const engine = this.scene.getEngine();
     views.forEach((v, i) => {
       const t = this.views[i];

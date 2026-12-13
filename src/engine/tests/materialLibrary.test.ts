@@ -418,6 +418,20 @@ describe("the Babylon material library (ADR 0127)", () => {
     });
   });
 
+  it("gives renderers of one model and material the same material in a sync, and one with its own values its own (ADR 0733)", () => {
+    const renderer = (material: string) => GameObject.create("r").addBehavior(MeshRenderer, { mesh: "builtin:cube", material });
+    const a = renderer(RED), changed = renderer(RED), b = renderer(RED), other = renderer(BLUE);
+    changed.setMaterialProperty("roughness", 0.3);
+    const [one, own, two, blue] = sync(a, changed, b, other);
+    expect(two).toBe(one);
+    expect(own).not.toBe(one);
+    expect(blue).not.toBe(one);
+    changed.clearMaterialProperties();
+    expect(sync(a, changed)).toEqual([one, one]);
+    a.setMaterialProperty("roughness", 0.6);
+    expect(sync(a, b)[0]).not.toBe(sync(a, b)[1]);
+  });
+
   describe("material slots (ADR 0089)", () => {
     const names = (m: BabylonMaterial) => (m instanceof MultiMaterial ? m.subMaterials.map((s) => s!.name) : [m.name]);
 

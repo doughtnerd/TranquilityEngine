@@ -168,6 +168,13 @@ export class MeshRenderer extends Component implements LodMember {
     return path ? (Material._sharedIfAny(path) ?? null) : null;
   }
 
+  /** @internal Whether `mesh` and `material` alone say what it draws: no slot materials, assigned Materials or property overrides. */
+  get _plainMaterials(): boolean {
+    if (this.assigned.size || this._materialProperties.size || this._slotMaterialProperties.size) return false;
+    for (const m of this.materials) if (m) return false;
+    return true;
+  }
+
   /** A slot's assigned Material, dropped once the slot's path was changed since. */
   private currentAssigned(slot: number): { material: Material; owned: boolean } | null {
     const a = this.assigned.get(slot);

@@ -24,6 +24,23 @@ import type { BodyState, ColliderState, JointState } from "./state";
 import { onceWarner } from "../../../../engine/core/onceWarnings";
 import { ContactPairs } from "./contacts";
 
+const sameAxes = (a: readonly boolean[], b: readonly boolean[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** Whether two bodies' settings are the same, value for value (asked for each body each step). */
+function sameSettings(a: BodySettings, b: BodySettings): boolean {
+  return (
+    a.type === b.type &&
+    Object.is(a.mass, b.mass) &&
+    Object.is(a.inertia, b.inertia) &&
+    Object.is(a.gravityScale, b.gravityScale) &&
+    Object.is(a.linearDamping, b.linearDamping) &&
+    Object.is(a.angularDamping, b.angularDamping) &&
+    a.ccd === b.ccd &&
+    sameAxes(a.lockTranslation, b.lockTranslation) &&
+    sameAxes(a.lockRotation, b.lockRotation)
+  );
+}
+
 /** @internal The RigidBody fields the core reads, in either dimension. */
 export interface BodyComponent<D extends DimensionTypes> extends Component {
   bodyType: BodyType;
@@ -276,10 +293,9 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
     if (!active) return;
     const body = st.body;
     const settings = this.bodySettings(rb);
-    const sig = JSON.stringify(settings);
-    if (sig !== st.signature) {
+    if (!sameSettings(settings, st.settings)) {
       this.configureBody(body, settings);
-      st.signature = sig;
+      st.settings = settings;
     }
     const e = rb.node.entity;
     const version = this.world.tVersion[e];
@@ -312,7 +328,7 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
     const settings = this.bodySettings(rb);
     const body = this.backend.createBody(rb.bodyType, pose, null);
     this.configureBody(body, settings);
-    return { body, signature: JSON.stringify(settings), syncedVersion: this.world.tVersion[rb.node.entity], active: true, prev: null, curr: null, interpolated: false, lastForce: [0, 0, 0], lastTorque: [0, 0, 0] };
+    return { body, settings, syncedVersion: this.world.tVersion[rb.node.entity], active: true, prev: null, curr: null, interpolated: false, lastForce: [0, 0, 0], lastTorque: [0, 0, 0] };
   }
 
   // --- colliders -----------------------------------------------------------------------------------

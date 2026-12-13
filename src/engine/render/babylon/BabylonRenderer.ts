@@ -576,6 +576,7 @@ export class BabylonRenderer {
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
     const probeList = this.visibility.apply(world, planned, views);
+    this.frame.shadowsReadElsewhere = this.probes.capturing;
     if (views.length) this.probes.capture(views[0].camera, probeList); // before the frame graph runs
     const readiness = this.readiness;
     readiness?.beforeFrame(views[0]?.camera ?? null, this.casters);

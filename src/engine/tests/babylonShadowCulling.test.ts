@@ -1,6 +1,7 @@
 // ADR 0075: per-cascade shadow caster culling. Babylon's cascaded shadow maps drew every caster into
 // every cascade; each cascade now gets the casters inside its sides and nearer the light than its far
 // side, keeping those between the light and the box (depth clamping still draws them).
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
@@ -76,5 +77,30 @@ describe("Babylon cascade caster culling", () => {
     expect(list(0, [near, far], 2)?.map((m) => m.name)).toEqual(["near"]);
     size = null; // no threshold: every caster in the box
     expect(list(0, [near, far], 2)?.map((m) => m.name)).toEqual(["near", "far"]);
+  });
+
+  // ADR 0733: a caster whose shadow can't reach what the camera sees is left out.
+  it("drops casters whose shadow falls outside the camera's view, and keeps those that shadow into it", () => {
+    const camera = new FreeCamera("eye", new Vector3(0, 20, 0), scene);
+    camera.setTarget(new Vector3(10, 20, 0));
+    camera.getProjectionMatrix(); // as drawing its view leaves it
+    const seen = box("seen", 5, 20, 0);
+    const overhead = box("overhead", 5, 45, 0); // above the view: its shadow falls through it
+    const behind = box("behind", -8, 20, 0);
+    const below = box("below", 5, 11, 0); // under the view, and its shadow is lower still
+    const all = [seen, overhead, behind, below];
+    let view: { camera: FreeCamera; direction: Vector3 } | null = { camera, direction: new Vector3(0, -1, 0) };
+    const list = cascadeCasterList(() => cascade(), () => null, () => null, () => view);
+    expect(list(0, all, 4)?.map((m) => m.name)).toEqual(["seen", "overhead"]);
+    view = { camera, direction: new Vector3(1, 0, 0) }; // light from behind: the view widens ahead, so every shadow enters it
+    expect(list(0, all, 4)?.map((m) => m.name)).toEqual(["seen", "overhead", "behind", "below"]);
+    view = { camera, direction: new Vector3(-1, 0, 0) }; // light from ahead: what's outside the view only shadows further out
+    expect(list(0, all, 4)?.map((m) => m.name)).toEqual(["seen"]);
+    const projected = camera.getTransformationMatrix().clone();
+    engine.bindFramebuffer(engine.createRenderTargetTexture({ width: 64, height: 64 }, false)); // a square map, not the view's shape
+    list(0, all, 4);
+    expect(camera.getTransformationMatrix().asArray()).toEqual(projected.asArray()); // the view keeps its own
+    view = null; // something else reads the map too: every caster in the box
+    expect(list(0, all, 4)?.map((m) => m.name)).toEqual(["seen", "overhead", "behind", "below"]);
   });
 });

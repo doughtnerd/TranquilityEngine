@@ -248,12 +248,49 @@ function canSplit(generator: ShadowGenerator, map: RenderTargetTexture | null, c
 const states = new WeakMap<ShadowGenerator, MapState>();
 
 /**
+ * The shadow casters as every point and spot light's map reads them: each shown mesh's world bounding sphere and what
+ * tells its changes, read from Babylon once a frame rather than once a light (ADR 0733).
+ */
+export class LocalCasters {
+  readonly meshes: AbstractMesh[] = [];
+  /** Per mesh: its sphere's centre and radius, its id, matrix flag and instance version, and whether it is animated. */
+  numbers = new Float64Array(CASTER_NUMBERS * 64);
+
+  /** Read this frame's `casters`, dropping hidden ones. */
+  read(casters: readonly AbstractMesh[]): this {
+    const meshes = this.meshes;
+    meshes.length = 0;
+    if (this.numbers.length < casters.length * CASTER_NUMBERS) this.numbers = new Float64Array(casters.length * CASTER_NUMBERS * 2);
+    const n = this.numbers;
+    let o = 0;
+    for (const mesh of casters) {
+      if (!mesh.isEnabled() || !mesh.isVisible) continue;
+      mesh.computeWorldMatrix(); // cached unless it moved
+      const sphere = mesh.getBoundingInfo().boundingSphere;
+      const c = sphere.centerWorld;
+      n[o] = c.x;
+      n[o + 1] = c.y;
+      n[o + 2] = c.z;
+      n[o + 3] = sphere.radiusWorld;
+      n[o + 4] = mesh.uniqueId;
+      n[o + 5] = mesh.getWorldMatrix().updateFlag;
+      n[o + 6] = thinVersions.get(mesh) ?? 0;
+      n[o + 7] = mesh.skeleton || mesh.morphTargetManager ? 1 : 0;
+      o += CASTER_NUMBERS;
+      meshes.push(mesh);
+    }
+    return this;
+  }
+}
+const CASTER_NUMBERS = 8;
+
+/**
  * This frame's casters for a point or spot light's map, and whether it must be drawn: false when every face would draw
  * what it drew last. The map's `getCustomRenderList` hands Babylon, per face, only the casters within reach that the
  * face can see, and nothing for a face that keeps what it drew (ADR 0711), which isn't cleared either. `drawAll` draws
  * every face (the warm-up compiles the shadow-depth variants of every caster).
  */
-export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight, casters: readonly AbstractMesh[], drawAll = false): boolean {
+export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight, casters: LocalCasters, drawAll = false): boolean {
   // A directional light's map follows the camera: it's drawn every frame, its casters as Babylon chooses.
   if (!(light instanceof PointLight || light instanceof SpotLight)) return true;
   const cube = light.needCube();
@@ -316,19 +353,16 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
     state.drawStatic[f] = refill;
   }
 
-  for (const mesh of casters) {
-    if (!mesh.isEnabled() || !mesh.isVisible) continue;
-    mesh.computeWorldMatrix(); // cached unless it moved
-    const sphere = mesh.getBoundingInfo().boundingSphere;
-    const c = sphere.centerWorld;
-    const r = sphere.radiusWorld;
+  const numbers = casters.numbers;
+  for (let i = 0, o = 0; i < casters.meshes.length; i++, o += CASTER_NUMBERS) {
+    const r = numbers[o + 3]!;
     const reach = range + r;
-    const dx = c.x - p.x, dy = c.y - p.y, dz = c.z - p.z;
+    const dx = numbers[o]! - p.x, dy = numbers[o + 1]! - p.y, dz = numbers[o + 2]! - p.z;
     const d2 = dx * dx + dy * dy + dz * dz;
     if (d2 > reach * reach) continue;
     if (cosHalf > -1 && !sphereInCone(dx, dy, dz, Math.sqrt(d2), r, ax, ay, az, sinHalf, cosHalf)) continue;
-    const animated = !!(mesh.skeleton || mesh.morphTargetManager);
-    const id = mesh.uniqueId, flag = mesh.getWorldMatrix().updateFlag, thin = thinVersions.get(mesh) ?? 0;
+    const mesh = casters.meshes[i]!;
+    const id = numbers[o + 4]!, flag = numbers[o + 5]!, thin = numbers[o + 6]!, animated = numbers[o + 7] === 1;
     let mover = false;
     if (splittable) {
       let motion = state.motion.get(mesh);

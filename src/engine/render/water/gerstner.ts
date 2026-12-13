@@ -375,10 +375,14 @@ const tmp = createGerstnerResult();
 export function sampleWaves(packed: PackedWaves, x: number, z: number, iterations = 6, depthAt?: (px: number, pz: number) => number): LocalWaterSample {
   let px = x, pz = z;
   let depth = depthAt ? depthAt(px, pz) : Infinity;
+  let settled = false;
   for (let i = 0; i < iterations; i++) {
     gerstner(packed, px, pz, tmp, depth);
     const rx = px + tmp.dx - x, rz = pz + tmp.dz - z;
-    if (Math.abs(rx) < 1e-7 && Math.abs(rz) < 1e-7) break;
+    if (Math.abs(rx) < 1e-7 && Math.abs(rz) < 1e-7) {
+      settled = true; // `tmp` is the surface there already
+      break;
+    }
     // ∂(P + D)/∂px = (tx, tz), ∂(P + D)/∂pz = (bx, bz).
     const det = tmp.tx * tmp.bz - tmp.bx * tmp.tz;
     if (det > 0.05) {
@@ -390,7 +394,7 @@ export function sampleWaves(packed: PackedWaves, x: number, z: number, iteration
     }
     if (depthAt) depth = depthAt(px, pz);
   }
-  gerstner(packed, px, pz, tmp, depth);
+  if (!settled) gerstner(packed, px, pz, tmp, depth);
   // normal = binormal × tangent
   let nx = tmp.by * tmp.tz - tmp.bz * tmp.ty;
   let ny = tmp.bz * tmp.tx - tmp.bx * tmp.tz;

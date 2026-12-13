@@ -4,14 +4,16 @@ import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
+import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js";
 import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { localShadowFrame, markThinInstancesChanged } from "../render/babylon/localShadows";
+import { LocalCasters, localShadowFrame, markThinInstancesChanged } from "../render/babylon/localShadows";
 
 describe("point and spot shadow maps drawn on change", () => {
   let engine: NullEngine;
@@ -23,9 +25,9 @@ describe("point and spot shadow maps drawn on change", () => {
   afterEach(() => engine.dispose());
 
   /** One frame's decision (each frame has its own render id, as Babylon's frames do: world matrices refresh per frame). */
-  const frame = (...args: Parameters<typeof localShadowFrame>): boolean => {
+  const frame = (generator: ShadowGenerator, light: IShadowLight, casters: readonly AbstractMesh[], drawAll?: boolean): boolean => {
     scene.incrementRenderId();
-    return localShadowFrame(...args);
+    return localShadowFrame(generator, light, new LocalCasters().read(casters), drawAll);
   };
 
   function box(name: string, x: number, y = 0, z = 0) {

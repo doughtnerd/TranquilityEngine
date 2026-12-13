@@ -69,6 +69,7 @@ export class JsKernel {
   /** Kill every particle. */
   clear(): void {
     this.state.fill(0);
+    this.sizes.length = 0;
     this.aliveAfter = 0;
     this.high = 0;
     const free = this.free;
@@ -106,14 +107,22 @@ export class JsKernel {
 
   /** The drawn size of output `k`'s largest live particle (what the draw shader computes), 0 when none lives. */
   largestSize(k: number): number {
+    const known = this.sizes[k];
+    if (known !== undefined) return known;
     let size = 0;
-    const out: OutputValues = { color: [0, 0, 0, 0], size: 0, tile: 0 };
-    for (let i = 0; i < this.high; i++) if (this.alive(i)) size = Math.max(size, this.output(i, k, out).size);
-    return size;
+    for (let i = 0; i < this.high; i++) {
+      if (!this.alive(i)) continue;
+      this.shade(i, k);
+      size = Math.max(size, this.f.loc.oSize[0]);
+    }
+    return (this.sizes[k] = size);
   }
+  /** Each output's `largestSize` since the last step: culling and drawing both ask. */
+  private readonly sizes: (number | undefined)[] = [];
 
   /** Measuring restarts with a step. */
   private resetMeasure(): void {
+    this.sizes.length = 0;
     this.high = 0;
     this.fastest = 0;
     this.box.set([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
@@ -263,6 +272,16 @@ export class JsKernel {
 
   /** The drawn values of particle `idx` through output `k` (what the draw shader computes). */
   output(idx: number, k: number, out: OutputValues = { color: [0, 0, 0, 0], size: 0, tile: 0 }): OutputValues {
+    this.shade(idx, k);
+    const loc = this.f.loc;
+    out.color = Array.from(loc.oColor);
+    out.size = Math.max(0, loc.oSize[0]);
+    out.tile = loc.oTile[0];
+    return out;
+  }
+
+  /** Run output `k`'s statements for particle `idx`: its values are in the frame's `oColor`, `oSize` and `oTile`. */
+  private shade(idx: number, k: number): void {
     const { f, state: s } = this;
     const o = idx * KERNEL_FLOATS;
     f.o = o;
@@ -271,14 +290,10 @@ export class JsKernel {
     const life = s[o + 7];
     f.loc.t[0] = life > 0 ? Math.min(1, s[o + 3] / life) : 1;
     f.loc.speedMod[0] = 1;
-    f.loc.oColor.set([s[o + 8], s[o + 9], s[o + 10], s[o + 11]]);
+    for (let c = 0; c < 4; c++) f.loc.oColor[c] = s[o + 8 + c];
     f.loc.oSize[0] = s[o + 12];
     f.loc.oTile[0] = s[o + 14];
     for (const run of this.outputs[k] ?? []) run();
-    out.color = Array.from(f.loc.oColor);
-    out.size = Math.max(0, f.loc.oSize[0]);
-    out.tile = f.loc.oTile[0];
-    return out;
   }
 
   /** Alive (not dead, not dying). */

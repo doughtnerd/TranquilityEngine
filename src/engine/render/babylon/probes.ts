@@ -312,6 +312,11 @@ export class BabylonProbes {
     }
   }
 
+  /** Whether this frame renders captures (after `sync`). */
+  get capturing(): boolean {
+    return this.toRender.length > 0;
+  }
+
   /** The captures this frame renders (after `sync`), for their selections (ADR 0542 §3). */
   captures(): ProbeCaptureView[] {
     const out: ProbeCaptureView[] = [];

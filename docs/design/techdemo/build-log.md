@@ -2,6 +2,30 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Culling sun shadows by the view (2026-12-13)
+
+CPU and allocation profiles in Cinematic at the harbour view, at street level in the town and with the camera circling.
+In the town the sun's cascades, not the lit passes, were the largest pass (12 ms, 436 draws). Casters whose shadow can't
+reach the view are now left out (ADR 0733), and repeated work in the sync, shadow checks, particles, water and physics
+is gone. Three runs of each build, in balanced order, frame limit off:
+
+| | Before | After |
+| --- | --- | --- |
+| Harbour frame | 63.2 ms (60–66) | 61.9 ms (61–63) |
+| Town frame | 59.2 ms (57–62) | 53.8 ms (52–55) |
+| Town sun cascades | 436 draws, 11–14 ms | 343 draws, 8.5–9 ms |
+| Garbage, sampled over 6 s | about 600 MB | about 460 MB |
+
+The harbour view sees most casters, so it gains next to nothing.
+
+**Measuring:** one build's town frame varied from 44 to 57 ms between runs. Compare builds only over several runs in
+balanced order, and look at the picture each time: an earlier version of this change ran faster because it lost meshes
+at the edges of the view.
+
+**Next:** Babylon's non-compatibility mode, which keeps a render bundle per draw. A trial took 27–39 ms a frame but drew a broken
+picture: kept bundles used instance buffers that had been replaced, so the GPU refused the frames. Its time means little
+until that is fixed.
+
 ## Less JavaScript per frame (2026-12-13)
 
 The geometry pass draws without lighting, and draws that are the same as last frame skip Babylon's repeated work

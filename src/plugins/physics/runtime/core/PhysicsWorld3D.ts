@@ -61,6 +61,15 @@ function unitQuat(q: Q): Q {
   return len > 1e-9 && Number.isFinite(len) ? { x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len } : { x: 0, y: 0, z: 0, w: 1 };
 }
 
+/** A collider's world scale at a Transform version, and its text in the collider's signature. */
+interface WorldScale {
+  version: number;
+  readonly scale: readonly number[];
+  readonly text: string;
+}
+const scaleText = (scale: readonly number[]): string => scale.map((v) => v.toFixed(4)).join("|");
+const UNSCALED: WorldScale = { version: 0, scale: [1, 1, 1], text: scaleText([1, 1, 1]) };
+
 /** @internal One World's 3D physics: the shared core over a 3D backend. */
 export class PhysicsWorld3D extends PhysicsCore<Dim3, Types3D> {
   protected readonly Body = RigidBody;
@@ -181,17 +190,27 @@ export class PhysicsWorld3D extends PhysicsCore<Dim3, Types3D> {
   // --- colliders -----------------------------------------------------------------------------------
 
   /** Each collider's world scale and the transform version it was read at, so it's read only when the node moved. */
-  private readonly scales = new WeakMap<Collider, { version: number; scale: [number, number, number] }>();
+  private readonly scales = new WeakMap<Collider, WorldScale>();
 
   private worldScale(c: Collider): readonly number[] {
-    if (!c.node.transform) return [1, 1, 1];
+    return this.scaleOf(c).scale;
+  }
+
+  /** The collider's world scale, and how its signature writes it: written again only when the scale itself changed, not each step a body moves. */
+  private scaleOf(c: Collider): WorldScale {
+    if (!c.node.transform) return UNSCALED;
     const e = c.node.entity;
     const version = this.world.tVersion[e];
     const cached = this.scales.get(c);
-    if (cached && cached.version === version) return cached.scale;
+    if (cached && cached.version === version) return cached;
     const scale = this.worldPose(e).s;
-    this.scales.set(c, { version, scale });
-    return scale;
+    if (cached && scale.every((v, i) => v === cached.scale[i])) {
+      cached.version = version;
+      return cached;
+    }
+    const made = { version, scale, text: scaleText(scale) };
+    this.scales.set(c, made);
+    return made;
   }
 
   /** The meshes a mesh collider takes its shape from: its own mesh, else its node's MeshRenderer's. Null while loading. */
@@ -205,9 +224,9 @@ export class PhysicsWorld3D extends PhysicsCore<Dim3, Types3D> {
   }
 
   protected colliderSource(c: Collider, active: boolean) {
-    const ws = this.worldScale(c);
+    const { scale: ws, text } = this.scaleOf(c);
     const fields = c._shapeFields();
-    const signature = [shapeSignature(fields), c.isTrigger, c.layer, c.material?.friction, c.material?.bounciness, ...ws.map((v) => v.toFixed(4)), c.center.x, c.center.y, c.center.z].join("|");
+    const signature = [shapeSignature(fields), c.isTrigger, c.layer, c.material?.friction, c.material?.bounciness, text, c.center.x, c.center.y, c.center.z].join("|");
     if (fields.kind === "heightfield") {
       const src = findHeightfieldSource3D(c.node);
       const field = src?.heightfield() ?? null;

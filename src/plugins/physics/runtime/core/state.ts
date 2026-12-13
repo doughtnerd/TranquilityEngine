@@ -3,12 +3,13 @@
  * the Components import them without loading the core, which arrives with the backend.
  */
 import type { CollisionShapes2D } from "../../../../engine/physics/shapeSource2D";
-import type { BackendBody, BackendCollider, BackendJoint, DimensionTypes, Pose } from "../backend";
+import type { BackendBody, BackendCollider, BackendJoint, BodySettings, DimensionTypes, Pose } from "../backend";
 
 /** @internal */
 export interface BodyState<D extends DimensionTypes> {
   body: BackendBody<D>;
-  signature: string;
+  /** What the body was last configured with. */
+  settings: BodySettings;
   syncedVersion: number;
   active: boolean;
   /** Interpolation (ADR 0093): the body's pose before and after the last step. */

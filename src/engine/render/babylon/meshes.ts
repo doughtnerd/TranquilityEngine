@@ -56,7 +56,7 @@ import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { matrixChanged } from "../changeDetection";
 import { CASTERS_PASS, MeshBatches, sameDraw, type DrawKey, type Drawable } from "./meshBatches";
 import type { ProbeHit } from "./probes";
-import { worldLightmaps, type LightmapSlot } from "../lightmaps/worldLightmaps";
+import { worldLightmaps, type LightmapSlot, type WorldLightmaps } from "../lightmaps/worldLightmaps";
 import { canLightmap, releaseLightmapTextures } from "./lightmapPlugin";
 import { lightmapDebugLook, worldSurfaceArea, type LightmapDebugSettings } from "../lightmaps/debugView";
 import { uvChartStats } from "../lightmaps/packing";
@@ -149,6 +149,8 @@ function uvAreaOf(src: ModelMesh): number {
 }
 
 const tmpMatrix = new Matrix();
+/** A renderer mesh's fade and tint drawables when it has none (most, always). */
+const NO_FADES: LevelDrawable[] = [];
 /** The batch a renderer mesh wants this frame, refilled per mesh (ADR 0108). */
 const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null, layer: 0 };
 
@@ -248,7 +250,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.host.materials.beginSync();
     beginMeshLookups();
     try {
-      for (const m of world._componentsOfType(MeshRenderer)) this.syncMesh(world, m);
+      for (const m of world._componentsOfType(MeshRenderer)) this.syncMesh(world, m, lightmaps);
     } finally {
       endMeshLookups();
     }
@@ -686,7 +688,7 @@ export class BabylonMeshes implements BabylonFeature {
     return ld;
   }
 
-  private syncMesh(world: World, r: MeshRenderer): void {
+  private syncMesh(world: World, r: MeshRenderer, lightmaps: WorldLightmaps): void {
     const { materials, probes } = this.host;
     let entry = this.meshRenderers.get(r);
     if (!entry) {
@@ -717,7 +719,7 @@ export class BabylonMeshes implements BabylonFeature {
     const debug = this.lightmapDebug;
     const mode = this.instancingFor(r);
     // Its baked lightmap (ADR 0690 §7): null when it has none, or moved since it got one.
-    const lightmap = sources?.length ? worldLightmaps(world).slotsOf(r) : null;
+    const lightmap = sources?.length ? lightmaps.slotsOf(r) : null;
     let changed = !same;
     (sources ?? []).forEach((src, i) => {
       // One material, or a multi-material shared by every renderer with the same slot materials, so they batch (ADR 0108).
@@ -751,7 +753,7 @@ export class BabylonMeshes implements BabylonFeature {
         changed = true;
       }
       const part = entry!.levels[i]!;
-      const fades: LevelDrawable[] = [];
+      const fades: LevelDrawable[] = entry!.fades.size || entry!.tints.size ? [] : NO_FADES;
       for (const perView of entry!.fades.values()) for (const ld of perView[i] ?? []) if (ld) fades.push(ld);
       // Tint drawables move and switch off with the rest (keyed "i:…").
       if (entry!.tints.size) for (const [id, ld] of entry!.tints) if (id.startsWith(`${i}:`)) fades.push(ld);

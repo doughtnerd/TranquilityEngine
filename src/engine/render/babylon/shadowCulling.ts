@@ -10,10 +10,15 @@
  * ADR 0710: a caster too small to see from the camera casts no sun shadow (Unreal's `r.Shadow.RadiusThreshold`): its
  * bounding sphere's radius over its distance from the camera under the tier's threshold. A bottle's shadow goes past
  * a few metres, a house's never.
+ *
+ * ADR 0733: a caster whose shadow can't fall in the camera's view is left out too, as Unreal culls whole-scene shadow
+ * casters by the view frustum drawn out towards the light. A cascade's box holds a ball around its part of the view, so most
+ * of it is beside or behind the camera.
  */
+import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
 import { Plane } from "@babylonjs/core/Maths/math.plane.js";
-import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
+import type { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 
 /** A shadow map's `getCustomRenderList`: each layer's casters, from that layer's view-projection matrix. */
@@ -60,24 +65,59 @@ export function aabbInPlanes(box: ArrayLike<number>, planes: readonly Plane[], o
   return true;
 }
 
+/** The one camera that reads a cascaded map this frame, and the way its light shines (unit). */
+export interface ShadowedView {
+  camera: Camera;
+  direction: Vector3;
+}
+
+/** How far outside the view (metres) a shadow still counts: soft shadows, normal bias and blurs read past a surface. */
+const VIEW_MARGIN = 2;
+
+/**
+ * Add to `out` the sides of the camera's view (moved out by `VIEW_MARGIN`) that the light doesn't shine in through: a
+ * box outside one of them only gets further out along the light, so its shadow never enters the view.
+ */
+function shadowedSides(view: ShadowedView, sides: readonly Plane[], out: Plane[]): void {
+  // This frame's pose, with the projection the cascades were fitted to. Asking for the projection here would work it out
+  // again for the bound shadow map's square shape and leave the camera with it, so the view itself would lose its edges.
+  view.camera.getViewMatrix();
+  Frustum.GetPlanesToRef(view.camera.getTransformationMatrix(), sides as Plane[]);
+  const L = view.direction;
+  // Left, right, top and bottom: near and far depend on the depth range, and the cascade's own box ends it anyway.
+  for (let i = 2; i < 6; i++) {
+    const plane = sides[i]!, n = plane.normal;
+    const len = Math.hypot(n.x, n.y, n.z);
+    if (!(len > 0) || n.x * L.x + n.y * L.y + n.z * L.z > 0) continue;
+    plane.d += VIEW_MARGIN * len;
+    out.push(plane);
+  }
+}
+
 let lists = 0;
 
 /**
  * `getCustomRenderList` for a directional shadow map whose layer (cascade) `layer` projects with `transformOf(layer)`.
  * Casters the expander (when given, read each call) claims are replaced by its per-cascade meshes; casters too small
- * for `size` (read each call; null: none are) are left out.
+ * for `size` (read each call; null: none are) are left out, and those that can't shadow what `view` sees (read each
+ * call; null: more than one camera reads the map).
  */
-export function cascadeCasterList(transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null = () => null, size: () => CasterSize | null = () => null): CustomRenderList {
+export function cascadeCasterList(transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null = () => null, size: () => CasterSize | null = () => null, view: () => ShadowedView | null = () => null): CustomRenderList {
   const id = ++lists;
   const planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
   // The near plane replaced by one every point is in front of (0·p + 1 ≥ 0).
   const tested = [new Plane(0, 0, 0, 1), planes[1], planes[2], planes[3], planes[4], planes[5]];
+  const own = tested.length;
+  const sides = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
   const out: AbstractMesh[][] = [];
   const box = [0, 0, 0, 0, 0, 0];
   return (layer, list, length) => {
     const transform = transformOf(layer);
     if (!transform) return null; // Babylon then draws the whole list
     Frustum.GetPlanesToRef(transform, planes);
+    tested.length = own;
+    const seen = view();
+    if (seen) shadowedSides(seen, sides, tested);
     const casters = (out[layer] ??= []);
     casters.length = 0;
     const many = expander();

@@ -88,6 +88,8 @@ export class BabylonMaterialLibrary {
   private readonly probes: ProbeCopies;
   private readonly modelMaterials = new WeakMap<object, BabylonMaterial>();
   private readonly slotMultis = new WeakMap<object, Map<string, MultiMaterial>>();
+  /** In a sync: what renderers with nothing of their own draw, by material, then model (ADR 0733). Null between syncs. */
+  private plain: Map<string, Map<string, MeshMaterials>> | null = null;
 
   constructor(
     readonly scene: Scene,
@@ -143,6 +145,30 @@ export class BabylonMaterialLibrary {
    * overrides), then the model's import settings, then the model's own material.
    */
   meshMaterials(r: MeshRenderer, slots: readonly MaterialSlot[], variant?: string): MeshMaterials {
+    // Renderers of one model and material, with nothing of their own, draw the same: worked out once a sync.
+    if (!this.plain || variant || !r._plainMaterials) return this.ownMaterials(r, slots, variant);
+    let byModel = this.plain.get(r.material);
+    if (!byModel) this.plain.set(r.material, (byModel = new Map()));
+    const known = byModel.get(r.mesh);
+    if (known) {
+      this.owners.release(r); // copies of overrides it had before
+      return known;
+    }
+    const made = this.ownMaterials(r, slots);
+    const drawn = new Map<ModelMesh, BabylonMaterial>();
+    const shared: MeshMaterials = {
+      material: made.material,
+      of: (src) => {
+        let m = drawn.get(src);
+        if (!m) drawn.set(src, (m = made.of(src)));
+        return m;
+      },
+    };
+    byModel.set(r.mesh, shared);
+    return shared;
+  }
+
+  private ownMaterials(r: MeshRenderer, slots: readonly MaterialSlot[], variant?: string): MeshMaterials {
     const slot0 = r.materials[0] ? null : r._drawMaterial(0);
     const material = this.owners.material(r, slot0?.isInstance ? this.scripts.instance(slot0) : this.material(r.material));
     const pick = this.slotPicker(r, slots, (slot) => this.slotMaterial(r, slot), material);
@@ -169,6 +195,7 @@ export class BabylonMaterialLibrary {
 
   /** Start a sync of a World's renderers: script instances not drawn by its end are freed ({@link endSync}). */
   beginSync(): void {
+    this.plain = new Map();
     this.assets.beginSync();
     this.scripts.beginSync();
     this.probes.beginSync();
@@ -176,6 +203,7 @@ export class BabylonMaterialLibrary {
 
   /** Free the script Material instances and blended probe copies no renderer drew since {@link beginSync}. */
   endSync(): void {
+    this.plain = null;
     this.assets.endSync();
     this.scripts.endSync();
     this.probes.endSync();

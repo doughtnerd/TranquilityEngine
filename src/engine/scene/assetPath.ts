@@ -10,18 +10,24 @@
  * Pure: no imports, so any module (the asset store, import settings, the animation compiler) can use it.
  */
 
-const PREFIX = /^(?:asset:)?(?:\.?\/)?/;
 const SCHEME = "asset:";
 
+/** How long a reference's prefix is: `asset:`, then `./` or `/`, each optional. Asked many times a frame, so no pattern. */
+function prefixLength(ref: string): number {
+  const at = ref.startsWith(SCHEME) ? SCHEME.length : 0;
+  if (ref.startsWith("/", at)) return at + 1;
+  return ref.startsWith("./", at) ? at + 2 : at;
+}
+
 /** The prefix a reference was written with: `asset:`, `./`, `/`, `asset:./`, `asset:/` or "" (`asset:./a.png` → `asset:./`). */
-export const assetRefPrefix = (ref: string): string => PREFIX.exec(ref)![0];
+export const assetRefPrefix = (ref: string): string => ref.slice(0, prefixLength(ref));
 
 /**
  * The project path a reference names, its `#sub-asset` kept: without `asset:` or a leading `./` or `/`
  * (`asset:./images/a.png#walk` → `images/a.png#walk`).
  */
 export function normalizeAssetPath(ref: string): string {
-  return ref.slice(assetRefPrefix(ref).length);
+  return ref.slice(prefixLength(ref));
 }
 
 /**

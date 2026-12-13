@@ -50,6 +50,8 @@ const SIZE: Record<CompiledUniform["type"], 1 | 2 | 3 | 4> = { float: 1, vec2: 2
 
 /** Builds and caches the World's sets of fog graphs (one per fog feature). */
 export class FogMediaBuilder {
+  /** Each fog material's graph and properties, by its JSON: resolved every frame, read once. */
+  private readonly materials = new WeakMap<object, { graph: string; properties: Record<string, GraphValue> }>();
   private readonly parsed = new WeakMap<object, { graph: ShaderGraph | null; hash: string }>();
   private readonly compiled = new Map<string, CompiledFogGraph>();
   private set: { key: string; media: FogMedia; slots: CompiledFogGraph[] } | null = null;
@@ -140,14 +142,19 @@ export class FogMediaBuilder {
     let graphPath = path;
     let properties: Record<string, GraphValue> = {};
     if (!isShaderGraphPath(path)) {
-      const g = materialGraphOfJson(raw);
-      if (!g) return warn("isn't a shader graph material");
-      graphPath = g;
-      try {
-        properties = parseMaterial(raw).settings.properties;
-      } catch {
-        return warn("couldn't be read");
+      let known = typeof raw === "object" && raw !== null ? this.materials.get(raw) : undefined;
+      if (!known) {
+        const graph = materialGraphOfJson(raw);
+        if (!graph) return warn("isn't a shader graph material");
+        try {
+          known = { graph, properties: parseMaterial(raw).settings.properties };
+        } catch {
+          return warn("couldn't be read");
+        }
+        this.materials.set(raw as object, known);
       }
+      graphPath = known.graph;
+      properties = known.properties;
     }
     const graphRaw = isShaderGraphPath(path) ? raw : this.read(graphPath);
     if (typeof graphRaw !== "object" || graphRaw === null) return warn(`names the shader graph "${normalizeAssetPath(graphPath)}", which isn't in the project`);
