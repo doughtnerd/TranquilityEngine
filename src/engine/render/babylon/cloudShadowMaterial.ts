@@ -29,6 +29,7 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 
 /** @internal The clouds' shadow map for the sun this frame (ADR 0723). */
@@ -149,7 +150,7 @@ export class MycoCloudShadowPlugin extends MycoMaterialPlugin {
   }
 
   override prepareDefines(defines: CloudShadowDefines, scene: Scene, mesh: AbstractMesh): void {
-    defines.MYCO_CLOUD_SHADOW = !!states.get(scene)?.map && mesh.receiveShadows;
+    defines.MYCO_CLOUD_SHADOW = !drawsGeometryOnly(scene) && !!states.get(scene)?.map && mesh.receiveShadows;
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

@@ -38,6 +38,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { CONTACT_SHADOW_CHANNELS } from "../lights/lightRules";
 import { contactShadowMask } from "./sceneDepthRegistry";
 import { cloudShadowPerLight } from "./cloudShadowMaterial";
+import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 
@@ -129,7 +130,7 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
   override prepareDefines(defines: ContactShadowDefines, scene: Scene, mesh: AbstractMesh): void {
     // Opaque draws only, as Unreal's screen-space contact shadows: the mask is marched from the opaque depth, so a
     // blended surface in front of it (water over the seabed) took the shadow of what lies behind it.
-    defines.MYCO_CONTACT_SHADOWS = (states.get(scene)?.count ?? 0) > 0 && mesh.receiveShadows && !this._material.needAlphaBlendingForMesh(mesh);
+    defines.MYCO_CONTACT_SHADOWS = !drawsGeometryOnly(scene) && (states.get(scene)?.count ?? 0) > 0 && mesh.receiveShadows && !this._material.needAlphaBlendingForMesh(mesh);
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

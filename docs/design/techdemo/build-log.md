@@ -2,6 +2,22 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Less JavaScript per frame (2026-12-13)
+
+The geometry pass draws without lighting, and draws that are the same as last frame skip Babylon's repeated work
+(ADR 0732). Old and new builds were alternated in the harbour view, Cinematic, with the browser's frame limit off:
+
+| | Before | After |
+| --- | --- | --- |
+| Geometry pass | 19 ms | 12 ms |
+| Transparent pass | 3.3 ms | 2.4 ms |
+| All passes | 43 ms | 35 ms |
+| Frame | 65–69 ms | 58–63 ms |
+
+With the frame limit on, an earlier build without the transparent-pass change gained less: 61–62.5 ms against
+62–65.5. Shadow cascades, named as the next limit in the entry below, take only 4.4 ms. What is left is spread out:
+about 50 µs a draw, 10 ms of world sync and 6 ms of simulation.
+
 ## GPU particles in the frame's submit (2026-12-13)
 
 Particle steps, sorts and copies are recorded into Babylon's own frame (ADR 0731). Cinematic went from 42–48 submits a

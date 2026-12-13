@@ -27,6 +27,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
+import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 
@@ -172,7 +173,7 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
   }
 
   override prepareDefines(defines: ProbeVolumeDefines, scene: Scene): void {
-    const n = states.get(scene)?.count ?? 0;
+    const n = drawsGeometryOnly(scene) ? 0 : (states.get(scene)?.count ?? 0);
     defines.MYCO_PV1 = n >= 1;
     defines.MYCO_PV2 = n >= 2;
     defines.MYCO_PV3 = n >= 3;
@@ -197,7 +198,7 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
 
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
     const s = states.get(scene);
-    if (!s || s.count === 0) return;
+    if (!s || s.count === 0 || drawsGeometryOnly(scene)) return;
     ubo.updateFloatArray("mycoProbeVolumes", s.data);
     for (let i = 0; i < s.count; i++) if (s.textures[i]) ubo.setTexture(sampler(i), s.textures[i]);
   }

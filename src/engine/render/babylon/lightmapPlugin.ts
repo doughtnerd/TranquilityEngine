@@ -42,6 +42,7 @@ import "./instancedBufferGuard"; // its per-pass WebGPU buffers follow the array
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstanceSetBuffer
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
+import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { compiledWith } from "./effectDefines";
 import { pbrInjections } from "./pbrInjection";
@@ -205,10 +206,10 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     return "MycoLightmapPlugin";
   }
 
-  /** Whether `mesh` draws with a lightmap: a lightmapped source with UV2. */
+  /** Whether `mesh` draws with a lightmap: a lightmapped source with UV2, in a pass that is lit. */
   private static lit(mesh: AbstractMesh): LightmapAtlas | null {
     const atlas = sources.get(mesh);
-    return atlas && mesh.isVerticesDataPresent("uv2") ? atlas : null;
+    return atlas && !drawsGeometryOnly(mesh.getScene()) && mesh.isVerticesDataPresent("uv2") ? atlas : null;
   }
 
   override prepareDefinesBeforeAttributes(defines: LightmapDefines, _scene: Scene, mesh: AbstractMesh): void {

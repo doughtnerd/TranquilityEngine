@@ -31,6 +31,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { ambientOcclusionMask } from "./sceneDepthRegistry";
+import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 
@@ -121,7 +122,7 @@ export class MycoAmbientOcclusionPlugin extends MycoMaterialPlugin {
   }
 
   override prepareDefines(defines: AODefines, scene: Scene, mesh: AbstractMesh): void {
-    defines.MYCO_SSAO = !!states.get(scene)?.on && !this._material.needAlphaBlendingForMesh(mesh);
+    defines.MYCO_SSAO = !drawsGeometryOnly(scene) && !!states.get(scene)?.on && !this._material.needAlphaBlendingForMesh(mesh);
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

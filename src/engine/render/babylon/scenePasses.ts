@@ -23,6 +23,8 @@ import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/R
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { reclusterForNextCamera } from "./lighting";
 import { unmarked } from "./materialDirty";
@@ -156,7 +158,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   transparent.targetTexture = render.outputTexture;
   if (clear.depthTexture) transparent.depthTexture = render.outputDepthTexture;
   transparent.camera = camera;
-  transparent.objectList = o.objects;
+  transparent.objectList = blendedOf(o.objects);
   transparent.shadowGenerators = o.shadowGenerators;
   transparent.forceLayerMaskCheck = true;
   unmarked(scene, () => (transparent.disableImageProcessing = true));
@@ -167,6 +169,31 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   releaseUndrawn(transparent);
   graph.addTask(transparent);
   return { render, transparent, output: transparent.outputTexture, prepass: before };
+}
+
+/**
+ * ADR 0732: `objects` with only the meshes that blend, read when the transparent pass runs. Babylon readies and sorts
+ * every mesh of a pass's list before it skips the opaque ones: in the tech demo over a thousand, for fifty draws.
+ */
+function blendedOf(objects: FrameGraphObjectList): FrameGraphObjectList {
+  return {
+    get meshes() {
+      return objects.meshes?.filter(blends) ?? null;
+    },
+    get particleSystems() {
+      return objects.particleSystems;
+    },
+    get spriteManagers() {
+      return objects.spriteManagers;
+    },
+  } as FrameGraphObjectList;
+}
+
+/** Whether Babylon would sort one of the mesh's submeshes as transparent (an instance: its source's, which it draws with). */
+function blends(mesh: AbstractMesh): boolean {
+  const drawn = mesh.isAnInstance ? (mesh as InstancedMesh).sourceMesh : mesh;
+  for (const s of drawn.subMeshes ?? []) if (s.getMaterial()?.needAlphaBlendingForMesh(drawn)) return true;
+  return false;
 }
 
 /**

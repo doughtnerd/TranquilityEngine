@@ -115,7 +115,7 @@ describe("render feature adapters (ADR 0130)", () => {
     // What the material plugin compiles and binds: its defines, and the uniforms it writes.
     const plugin = new PBRMaterial("m", scene).pluginManager!.getPlugin("MycoHeightFog") as unknown as {
       prepareDefines(d: Record<string, boolean>, s: unknown, mesh: unknown): void;
-      bindForSubMesh(ubo: unknown, s: unknown): void;
+      bindForSubMesh(ubo: unknown, s: unknown, engine: unknown, subMesh: unknown): void;
     };
     const mesh = new Mesh("a", scene);
     const compiled = () => {
@@ -123,10 +123,11 @@ describe("render feature adapters (ADR 0130)", () => {
       plugin.prepareDefines(d, scene, mesh);
       return d.MYCO_FOG_VOLUMES;
     };
+    const drawn = { effect: { defines: "#define MYCO_FOG_VOLUMES" } }; // it binds what the drawn effect compiled in (ADR 0732)
     const bound = () => {
       let count = 0;
       let data: Float32Array | null = null;
-      plugin.bindForSubMesh({ updateFloat4: (n: string, x: number) => n === "mycoFogVolumeInfo" && (count = x), updateFloatArray: (_n: string, a: Float32Array) => (data = a.slice()) }, scene);
+      plugin.bindForSubMesh({ updateFloat4: (n: string, x: number) => n === "mycoFogVolumeInfo" && (count = x), updateFloatArray: (_n: string, a: Float32Array) => (data = a.slice()) }, scene, scene.getEngine(), drawn);
       return { count, data: data as Float32Array | null };
     };
 

@@ -46,6 +46,7 @@ import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { FROXEL_ATLAS, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS } from "./froxelLookup";
 import { compiledWith } from "./effectDefines";
+import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 
 /** A scene's height fog: off, or its values (colour linear). */
@@ -376,7 +377,7 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
    * them once, from the scene depth) and transparent ones read the froxel atlas; otherwise the analytic fog.
    */
   override prepareDefines(defines: HeightFogDefines, scene: Scene, mesh: AbstractMesh): void {
-    const fogged = mesh.applyFog;
+    const fogged = mesh.applyFog && !drawsGeometryOnly(scene);
     const volumetric = fogged && volumetricFogOn(scene);
     const skip = volumetric && !this._material.needAlphaBlendingForMesh(mesh);
     defines.MYCO_HEIGHT_FOG = !skip && !!states.get(scene)?.on && fogged;
@@ -408,20 +409,21 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
   }
 
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
+    const effect = subMesh?.effect;
     const s = states.get(scene);
-    if (s?.on) {
+    if (s?.on && compiledWith(effect, "MYCO_HEIGHT_FOG")) {
       ubo.updateFloat4("mycoHeightFog", s.density, s.base, s.falloff, 1);
       ubo.updateFloat4("mycoHeightFogColor", s.color[0], s.color[1], s.color[2], 1);
       ubo.updateFloat4("mycoHeightFogSun", s.sun![0], s.sun![1], s.sun![2], s.anisotropy!);
       ubo.updateFloat4("mycoHeightFogSunDir", s.sunDirection![0], s.sunDirection![1], s.sunDirection![2], 0);
     }
-    const v = volumeStates.get(scene);
+    const v = compiledWith(effect, "MYCO_FOG_VOLUMES") ? volumeStates.get(scene) : null;
     // The count every time, 0 too: the define stays on with no volumes (`fogVolumesCompiled`), and a stale count drew the last ones.
     ubo.updateFloat4("mycoFogVolumeInfo", v?.count ?? 0, 0, 0, 0);
     if (v && v.count > 0) ubo.updateFloatArray("mycoFogVolumes", v.data);
     // What the drawn effect was compiled with, not the current defines (`effectDefines.ts`): after volumetric fog turns
     // on or off (a tier switch) the previous effect draws until the new one compiles.
-    if (compiledWith(subMesh?.effect, "MYCO_VOLUMETRIC_FOG")) {
+    if (compiledWith(effect, "MYCO_VOLUMETRIC_FOG")) {
       const d = volumetricView(scene, scene.activeCamera)?.data ?? VOLUMETRIC_OFF;
       ubo.updateFloat4("mycoVolInfo", d[0]!, d[1]!, d[2]!, d[3]!);
       ubo.updateFloat4("mycoVolGrid", d[4]!, d[5]!, d[6]!, d[7]!);

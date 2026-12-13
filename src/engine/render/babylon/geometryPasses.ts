@@ -18,6 +18,7 @@ import { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Te
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { CameraPassPlan } from "../passPlan";
+import { drawGeometryOnly } from "./geometryOnly";
 import { keptOutOfSceneDepth, writtenBack, type SceneDepth } from "./sceneDepthRegistry";
 
 type Size = { width: number; height: number };
@@ -132,6 +133,7 @@ export function addGeometryPasses(
     // ADR 0663: meshes kept out of the scene depth are skipped as Babylon skips materials that don't write depth
     // (ready while pre-warming, so they don't hold the pass back).
     const renderer = geometry.objectRenderer;
+    drawGeometryOnly(renderer, scene); // ADR 0732: no lighting for a colour nothing keeps
     const ready = renderer.customIsReadyFunction;
     renderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (keptOutOfSceneDepth(mesh) ? !!preWarm : ready ? ready(mesh, refreshRate, preWarm) : mesh.isReady(!!preWarm || refreshRate === 0));
     graph.addTask(geometry);
@@ -184,6 +186,7 @@ class FrameGraphDepthWriteBackTask extends FrameGraphGeometryRendererTask {
     this.depthTexture = geometry.outputDepthTexture;
     this.textureDescriptions = geometry.textureDescriptions.map((d) => ({ ...d }));
     this.shadowGenerators = geometry.shadowGenerators; // so it doesn't switch the lights' shadows either
+    drawGeometryOnly(this.objectRenderer, scene);
     this.objectRenderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (writtenBack(mesh) ? mesh.isReady(!!preWarm || refreshRate === 0) : !!preWarm);
   }
 
