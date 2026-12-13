@@ -83,6 +83,7 @@ function recordingDevice(lost?: Promise<unknown>): { device: GpuDevice; rec: Rec
           end: () => {},
         }),
         copyBufferToBuffer: () => {},
+        clearBuffer: () => {},
         finish: () => ({}),
       };
     },

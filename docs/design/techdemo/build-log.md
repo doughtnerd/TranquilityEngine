@@ -2,6 +2,12 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## GPU particles in the frame's submit (2026-12-13)
+
+Particle steps, sorts and copies are recorded into Babylon's own frame (ADR 0731). Cinematic went from 42–48 submits a
+frame to about 7.5, and from 27 ms in `Queue::Submit` to about 5.5. The frame time stayed at about 62 ms: the main
+thread's JavaScript takes about 60 ms of it. That is the limit to work on next (shadow cascades, instance uploads).
+
 ## Cinematic frame rate (2026-12-11)
 
 Cinematic ran at 6.5 fps (153 ms) on a 3440×1440 screen with a Radeon 8060S. Measured in Edge on the built editor

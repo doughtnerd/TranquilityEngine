@@ -15,6 +15,7 @@
  * Device loss: once `device.lost` settles, `dispatch` does nothing and `lost` is true. The owner
  * rebuilds on a new device (a lost device's objects never come back).
  */
+import type { GpuEncoder } from "./commands";
 import { dispatchGroups } from "./layout";
 
 // The few WebGPU types used (the DOM lib in this TypeScript has none).
@@ -223,15 +224,21 @@ export class GpuKernel {
     this.groups.clear();
   }
 
-  /**
-   * Run `dispatches` in order in one compute pass with `group` bound (a later dispatch sees an earlier
-   * one's writes), then `after` records more on the encoder (copies for a readback), and submit.
-   * Dispatches over no items are skipped.
-   */
-  dispatch(group: unknown, dispatches: readonly GpuDispatch[], after?: (encoder: { copyBufferToBuffer(...a: unknown[]): void }) => void): void {
+  /** Run `dispatches` in one compute pass with `group` bound (see `encode`) and submit. */
+  dispatch(group: unknown, dispatches: readonly GpuDispatch[]): void {
     if (this.isLost) return;
     const enc = this.device.createCommandEncoder();
-    const pass = enc.beginComputePass();
+    this.encode(enc, group, dispatches);
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  /**
+   * Record `dispatches` in order in one compute pass on `encoder` with `group` bound (a later dispatch
+   * sees an earlier one's writes). Dispatches over no items are skipped.
+   */
+  encode(encoder: Pick<GpuEncoder, "beginComputePass">, group: unknown, dispatches: readonly GpuDispatch[]): void {
+    if (this.isLost) return;
+    const pass = encoder.beginComputePass();
     for (const d of dispatches) {
       const [x, y] = dispatchGroups(d.items, this.spec.workgroup);
       if (x === 0) continue;
@@ -240,8 +247,6 @@ export class GpuKernel {
       pass.dispatchWorkgroups(x, y);
     }
     pass.end();
-    after?.(enc);
-    this.device.queue.submit([enc.finish()]);
   }
 
   /** Record `dispatches` with `group` bound into `batch` (one pass for many kernels; `batch.submit()` submits). */
@@ -281,7 +286,10 @@ export class GpuReadback {
   /** Copy `source` into a free staging buffer on `encoder`; the slot to `resolve`, or -1 when none is free. */
   record(encoder: { copyBufferToBuffer(...a: unknown[]): void }, source: GpuBuffer): number {
     const slot = this.busy.indexOf(false);
-    if (slot >= 0) encoder.copyBufferToBuffer(source, 0, this.staging[slot], 0, this.bytes);
+    if (slot >= 0) {
+      encoder.copyBufferToBuffer(source, 0, this.staging[slot], 0, this.bytes);
+      this.busy[slot] = true; // from here, not from `resolve`: a second read may be recorded before the submit
+    }
     return slot;
   }
 
@@ -289,7 +297,6 @@ export class GpuReadback {
   resolve(slot: number, done: (data: ArrayBuffer) => void): void {
     const staging = this.staging[slot];
     if (!staging?.mapAsync) return;
-    this.busy[slot] = true;
     staging.mapAsync(1).then(
       () => {
         if (!this.disposed) done(staging.getMappedRange!().slice(0, this.bytes));

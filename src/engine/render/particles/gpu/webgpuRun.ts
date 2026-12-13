@@ -1,9 +1,10 @@
 // Internal (ADR 0094, 0370): particles on the GPU kernel executor's WebGPU backend (`render/gpuKernels`).
 // Runs a kernel's WGSL (`wgslSimulation`) on a raw GPUDevice (the Babylon engine's, or any): state in
 // two storage buffers swapped each frame, uniforms and the look-up table in two more, one dispatch per
-// frame (two with a dead list). Renderer-neutral: the Babylon backend passes a buffer factory so its
-// draws can bind the same buffers.
+// frame (two with a dead list), recorded where `GpuCommands` says (the renderer's frame, ADR 0731).
+// Renderer-neutral: the Babylon backend passes a buffer factory so its draws can bind the same buffers.
 import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelSystem } from "../../../scene/particleKernelProgram";
+import { ImmediateCommands, type GpuCommands } from "../../gpuKernels/commands";
 import { PingPong } from "../../gpuKernels/layout";
 import { BUFFER, GpuKernel, GpuReadback, readBuffer, storageBufferFactory, type BufferFactory, type GpuBinding, type GpuBuffer, type GpuDevice, type GpuDispatch, type GpuResource } from "../../gpuKernels/webgpu";
 import type { KernelRun } from "./kernelEffect";
@@ -37,7 +38,7 @@ export class WebGpuRun implements KernelRun {
   readonly lut: GpuBuffer;
   private readonly state: PingPong<GpuBuffer>;
   private readonly gpu: GpuKernel;
-  private readonly zeros: Float32Array;
+  private readonly commands: GpuCommands;
   private lastDepth: unknown = null;
   /** Dead list (ADR 0126): free slots and counters [free, alive], when the system keeps one. */
   private readonly dead: { list: GpuBuffer; count: GpuBuffer; read: GpuReadback } | null = null;
@@ -53,14 +54,14 @@ export class WebGpuRun implements KernelRun {
     readonly kernel: KernelSystem,
     factory: BufferFactory = storageBufferFactory(device),
     private readonly depth: DepthViewSource | null = null,
-    opts: { deadList?: boolean } = {},
+    opts: { deadList?: boolean; commands?: GpuCommands } = {},
   ) {
+    this.commands = opts.commands ?? new ImmediateCommands(device);
     const deadList = !!opts.deadList && !kernel.event;
     const bytes = kernel.capacity * KERNEL_FLOATS * 4;
     this.state = new PingPong([factory(bytes, `particles ${kernel.name} state 0`), factory(bytes, `particles ${kernel.name} state 1`)]);
     this.uniforms = factory(kernel.uniformVec4 * 16, `particles ${kernel.name} uniforms`);
     this.lut = factory(Math.max(1, kernel.luts.length) * LUT_SAMPLES * 16, `particles ${kernel.name} lut`);
-    this.zeros = new Float32Array(kernel.capacity * KERNEL_FLOATS);
     // An explicit layout: "auto" would drop bindings a kernel doesn't read (a system without curves never reads kl).
     this.gpu = new GpuKernel(device, {
       label: `particles ${kernel.name}`,
@@ -88,9 +89,9 @@ export class WebGpuRun implements KernelRun {
   }
 
   step(uniforms: Float32Array, lut: Float32Array | null, parent: KernelRun | null): void {
-    const d = this.device;
-    d.queue.writeBuffer(this.uniforms, 0, uniforms.buffer, uniforms.byteOffset, this.kernel.uniformVec4 * 16);
-    if (lut) d.queue.writeBuffer(this.lut, 0, lut.buffer, lut.byteOffset, Math.max(1, this.kernel.luts.length) * LUT_SAMPLES * 16);
+    const c = this.commands;
+    c.write(this.uniforms, 0, uniforms.subarray(0, this.kernel.uniformVec4 * 4));
+    if (lut) c.write(this.lut, 0, lut.subarray(0, Math.max(1, this.kernel.luts.length) * LUT_SAMPLES * 4));
     const p = parent instanceof WebGpuRun ? parent : null;
     const depthView = this.kernel.depth ? (this.depth?.view() ?? null) : null;
     if (this.kernel.depth && depthView !== this.lastDepth) {
@@ -112,15 +113,20 @@ export class WebGpuRun implements KernelRun {
       return r;
     });
     const dead = this.dead;
-    if (dead) d.queue.writeBuffer(dead.count, 4, ZERO_I32.buffer, 0, 4); // the alive count restarts each frame
+    if (dead) c.write(dead.count, 4, ZERO_I32); // the alive count restarts each frame
     const dispatches: GpuDispatch[] = [{ entry: "main", items: this.kernel.capacity }];
     // A second dispatch (its own usage scope, so it sees the update's writes): pop free slots.
     if (dead) dispatches.push({ entry: "spawn", items: Math.min(this.kernel.capacity, Math.max(0, Math.floor(uniforms[U.spawn * 4 + 1]))) });
     let slot = -1;
-    this.gpu.dispatch(group, dispatches, dead ? (enc) => (slot = dead.read.record(enc, dead.count)) : undefined);
+    if (!this.gpu.lost) {
+      c.record((enc) => {
+        this.gpu.encode(enc, group, dispatches);
+        if (dead) slot = dead.read.record(enc, dead.count);
+      });
+    }
     this.state.swap();
     // Read the alive count without waiting: it lands a frame or two later.
-    if (dead && slot >= 0) dead.read.resolve(slot, (data) => (this.alive = new Int32Array(data.slice(0, 8))[1]));
+    if (dead && slot >= 0) c.submitted(() => dead.read.resolve(slot, (data) => (this.alive = new Int32Array(data.slice(0, 8))[1])));
   }
 
   private dummyView: unknown = null;
@@ -135,15 +141,18 @@ export class WebGpuRun implements KernelRun {
   }
 
   clear(): void {
-    for (const b of this.state.both) this.device.queue.writeBuffer(b, 0, this.zeros.buffer, 0, this.zeros.byteLength);
+    const c = this.commands;
+    c.record((enc) => {
+      for (const b of this.state.both) enc.clearBuffer(b);
+    });
     const dead = this.dead;
     if (dead) {
       // Every slot free, popped from the top so slots fill from 0 up.
       const cap = this.kernel.capacity;
       const list = new Int32Array(cap);
       for (let i = 0; i < cap; i++) list[i] = cap - 1 - i;
-      this.device.queue.writeBuffer(dead.list, 0, list.buffer, 0, list.byteLength);
-      this.device.queue.writeBuffer(dead.count, 0, new Int32Array([cap, 0, 0, 0]).buffer, 0, 16);
+      c.write(dead.list, 0, list);
+      c.write(dead.count, 0, new Int32Array([cap, 0, 0, 0]));
       this.alive = 0;
     }
   }
@@ -165,15 +174,17 @@ export class WebGpuRun implements KernelRun {
   }
 
   dispose(): void {
-    if (this.dead) {
-      this.dead.list.destroy();
-      this.dead.count.destroy();
-      this.dead.read.dispose();
-    }
-    for (const b of this.state.both) b.destroy();
-    this.history?.destroy();
-    this.uniforms.destroy();
-    this.lut.destroy();
+    this.commands.submitted(() => {
+      if (this.dead) {
+        this.dead.list.destroy();
+        this.dead.count.destroy();
+        this.dead.read.dispose();
+      }
+      for (const b of this.state.both) b.destroy();
+      this.history?.destroy();
+      this.uniforms.destroy();
+      this.lut.destroy();
+    });
     this.gpu.dispose();
   }
 }

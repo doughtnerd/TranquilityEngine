@@ -263,8 +263,8 @@ describe("the surface's diagnostics (ADR 0154, 0050)", () => {
 
     Graphics.quality = "Ultra";
     surface.sync(world);
-    expect(surface.diagnostics().quality).toEqual({ tier: "Ultra", pixelRatio: 1.25, shadows: true, shadowMapSize: 4096, msaa: false });
-    expect(resize).toHaveBeenLastCalledWith(1.25);
+    expect(surface.diagnostics().quality).toEqual({ tier: "Ultra", pixelRatio: 1, shadows: true, shadowMapSize: 4096, msaa: false });
+    expect(resize).toHaveBeenLastCalledWith(1);
     surface.dispose();
   });
 });

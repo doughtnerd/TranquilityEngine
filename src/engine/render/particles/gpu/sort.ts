@@ -4,6 +4,7 @@
 // The same network runs as WebGPU compute dispatches, WebGL2 full-screen passes, or a JavaScript sort.
 // Renderer-neutral: raw GPUDevice / WebGL2 contexts, like the executors.
 import { KERNEL_FLOATS, U } from "../../../scene/particleKernelProgram";
+import { ImmediateCommands, type GpuCommands } from "../../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../../gpuKernels/webgpu";
 import { BUFFER } from "../../gpuKernels/webgpu";
 import { acquireProgram, type SharedProgram } from "../../gpuKernels/webgl2";
@@ -172,6 +173,7 @@ export class WebGpuSorter {
     private readonly capacity: number,
     /** Makes the pairs buffer (the Babylon backend wraps it so draws can bind it). */
     factory: (size: number, label: string) => GpuBuffer = (size, label) => device.createBuffer({ size, usage: BUFFER.STORAGE | BUFFER.COPY_DST | BUFFER.COPY_SRC, label }),
+    private readonly commands: GpuCommands = new ImmediateCommands(device),
   ) {
     const d = device;
     this.layout = sortLayout(capacity);
@@ -195,7 +197,7 @@ export class WebGpuSorter {
   sort(state: GpuBuffer, row: readonly number[]): void {
     const d = this.device;
     this.keyData.set([row[0], row[1], row[2], row[3], this.capacity, this.layout.n, 0, 0]);
-    d.queue.writeBuffer(this.keyParams, 0, this.keyData.buffer, 0, 32);
+    this.commands.write(this.keyParams, 0, this.keyData);
     let g0 = this.groups0.get(state);
     if (!g0) {
       g0 = d.createBindGroup({
@@ -211,24 +213,26 @@ export class WebGpuSorter {
     const groups = Math.ceil(this.layout.n / WG);
     const x = Math.min(groups, 65535);
     const y = Math.ceil(groups / x);
-    const enc = d.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    pass.setBindGroup(0, g0);
-    pass.setBindGroup(1, this.stepGroups[0]);
-    pass.setPipeline(this.keysPipeline);
-    pass.dispatchWorkgroups(x, y);
-    pass.setPipeline(this.stepPipeline);
-    for (let s = 0; s < this.stages.length; s++) {
-      pass.setBindGroup(1, this.stepGroups[s]);
+    this.commands.record((enc) => {
+      const pass = enc.beginComputePass();
+      pass.setBindGroup(0, g0);
+      pass.setBindGroup(1, this.stepGroups[0]);
+      pass.setPipeline(this.keysPipeline);
       pass.dispatchWorkgroups(x, y);
-    }
-    pass.end();
-    d.queue.submit([enc.finish()]);
+      pass.setPipeline(this.stepPipeline);
+      for (let s = 0; s < this.stages.length; s++) {
+        pass.setBindGroup(1, this.stepGroups[s]);
+        pass.dispatchWorkgroups(x, y);
+      }
+      pass.end();
+    });
   }
 
   dispose(): void {
-    this.keyParams.destroy();
-    this.stepParams.destroy();
+    this.commands.submitted(() => {
+      this.keyParams.destroy();
+      this.stepParams.destroy();
+    });
     this.groups0.clear();
   }
 }

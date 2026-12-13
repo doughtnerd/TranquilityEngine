@@ -77,9 +77,9 @@ describe("a camera's textures", () => {
     expect(planCameraPasses(null).multisample).toBe(true);
   });
 
-  it("run ambient occlusion at its quality's share of the resolution", () => {
+  it("run ambient occlusion at half the resolution", () => {
     expect(planCameraPasses(effects({ ambientOcclusion: ao("low") })).aoRatio).toBe(0.5);
-    expect(planCameraPasses(effects({ ambientOcclusion: ao("ultra") })).aoRatio).toBe(1);
+    expect(planCameraPasses(effects({ ambientOcclusion: ao("ultra") })).aoRatio).toBe(0.5);
     expect(planCameraPasses(null).aoRatio).toBeNull();
   });
 
@@ -103,8 +103,8 @@ describe("the layout key", () => {
   it("stays when an effect's strength changes", () => {
     expect(key(effects({ bloom: { intensity: 3, threshold: 0.5, radius: 0.2 } }))).toBe(key(effects({ bloom })));
     expect(key(effects({ ambientOcclusion: ao("high", 5, 9) }))).toBe(key(effects({ ambientOcclusion: ao("high", 1, 1) })));
-    // Sample counts are a property; only the resolution share is built in.
-    expect(key(effects({ ambientOcclusion: ao("low") }))).toBe(key(effects({ ambientOcclusion: ao("medium") })));
+    // Sample counts are a property; every quality runs at half resolution (ADR 0730).
+    expect(key(effects({ ambientOcclusion: ao("low") }))).toBe(key(effects({ ambientOcclusion: ao("ultra") })));
   });
 
   it("is the same for SMAA and FXAA (the same pass), and for off and MSAA (the frame's sample count)", () => {
@@ -119,7 +119,7 @@ describe("the layout key", () => {
     expect(key(effects({ bloom, chromaticAberration: { amount: 0.002 } }))).not.toBe(base);
     expect(key(effects({ bloom, antialias: "smaa" }))).not.toBe(base);
     expect(key(effects({ bloom }), true)).not.toBe(base);
-    expect(key(effects({ ambientOcclusion: ao("low") }))).not.toBe(key(effects({ ambientOcclusion: ao("ultra") })));
+    expect(key(effects({ ambientOcclusion: ao("low") }))).not.toBe(key(effects()));
     // Depth of field and the scene depth both want depth only; ambient occlusion adds normals and drops MSAA.
     expect(key(effects({ depthOfField: dof }))).not.toBe(key(effects({ ambientOcclusion: ao(), depthOfField: dof })));
   });
@@ -176,7 +176,7 @@ describe("motion vectors, temporal anti-aliasing and motion blur (ADR 0685)", ()
 
   it("key the motion targets and passes, but not motion blur's strength or samples", () => {
     expect(key(effects({ antialias: "taa" }))).toBe("clear geometry(depth,velocity) render taa finish");
-    expect(key(effects({ antialias: "taa", motionBlur: blur, ambientOcclusion: ao("high") }))).toBe("clear geometry(depth,normals,velocity,blurVelocity) render taa ao@1 motionBlur finish");
+    expect(key(effects({ antialias: "taa", motionBlur: blur, ambientOcclusion: ao("high") }))).toBe("clear geometry(depth,normals,velocity,blurVelocity) render taa ao@0.5 motionBlur finish");
     expect(key(effects({ motionBlur: { intensity: 1, samples: 64 } }))).toBe(key(effects({ motionBlur: blur })));
     expect(key(effects({ antialias: "taa" }))).not.toBe(key(effects({ antialias: "off" })));
     // The scene depth alone wants depth only: TAA's velocity target is another texture.

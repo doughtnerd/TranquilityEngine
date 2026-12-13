@@ -32,6 +32,7 @@ import { heightFogShader, useHeightFog } from "./heightFog";
 import { overdrawShader, useOverdraw } from "./overdrawView";
 import type { KernelTextures } from "./kernelMaterial";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
+import { FrameCommands, type GpuCommands, type GpuEncoder } from "../gpuKernels/commands";
 import { WebGpuRun } from "../particles/gpu/webgpuRun";
 import { hasSceneFrame, lowResDepth, requestSceneDepth, sceneDepth } from "./sceneDepthRegistry";
 import { drawAtHalfResolution, emptyLowResDepth, halfResAlphaMode } from "./lowResTransparency";
@@ -122,6 +123,25 @@ const glOf = (engine: AbstractEngine): WebGL2RenderingContext | null => {
   const gl = (engine as unknown as { _gl?: WebGL2RenderingContext })._gl;
   return !engine.isWebGPU && gl && typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext ? gl : null;
 };
+
+const commandsOf = new WeakMap<AbstractEngine, FrameCommands>();
+
+/**
+ * Particle work recorded into Babylon's own frame (ADR 0731): its upload encoder, submitted before the
+ * draws of the same flush, so every draw sees the step, sort and copies recorded before it. Babylon
+ * destroys the buffers and textures it releases after the frame's last submit, as `submitted` does here.
+ */
+function frameCommands(engine: AbstractEngine, device: GpuDevice): FrameCommands {
+  let c = commandsOf.get(engine);
+  if (!c) {
+    c = new FrameCommands(device, {
+      encoder: () => (engine as unknown as { _uploadEncoder: GpuEncoder })._uploadEncoder,
+      afterFrame: (done) => void engine.onEndFrameObservable.addOnce(done),
+    });
+    commandsOf.set(engine, c);
+  }
+  return c;
+}
 
 /** Kernel executors the engine can run, best first (ADR 0094's fallback order). */
 export function kernelExecutors(engine: AbstractEngine): KernelExecutor[] {
@@ -236,6 +256,7 @@ class WebGpuBabylonRun implements BabylonRun {
   private readonly wrappers = new Map<GpuBuffer, StorageBuffer>();
   lastUniforms: Float32Array<ArrayBufferLike> = new Float32Array(0);
   private sorter: WebGpuSorter | null = null;
+  private readonly commands: GpuCommands;
   private readonly engine: AbstractEngine;
   private readonly cpu: CpuTextures;
   /** Material-asset draws: the state copied into one texture (four texels a particle), and the sorted pairs. */
@@ -250,6 +271,7 @@ class WebGpuBabylonRun implements BabylonRun {
     depth: SceneDepth,
   ) {
     this.engine = scene.getEngine();
+    this.commands = frameCommands(this.engine, device);
     this.cpu = new CpuTextures(scene, kernel);
     const engine = this.engine;
     this.run = new WebGpuRun(
@@ -267,7 +289,7 @@ class WebGpuBabylonRun implements BabylonRun {
           return (t?._hardwareTexture as { view?: unknown } | null | undefined)?.view ?? null;
         },
       },
-      { deadList: true },
+      { deadList: true, commands: this.commands },
     );
   }
   get alive(): number | null {
@@ -286,39 +308,38 @@ class WebGpuBabylonRun implements BabylonRun {
     this.stateTexture ??= RawTexture.CreateRGBATexture(new Float32Array(w * 4 * rows * 4), w * 4, rows, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
     const target = gpuTexture(this.stateTexture);
     if (!target) return null;
-    const enc = this.device.createCommandEncoder();
-    // Full rows in one copy (rows of 1024 particles × 64 bytes, a multiple of 256), the last part-row in another.
-    const full = Math.floor(cap / w);
-    if (full > 0) enc.copyBufferToTexture({ buffer: this.run.current(), offset: 0, bytesPerRow: w * 64, rowsPerImage: full }, { texture: target }, [w * 4, full, 1]);
-    const rest = cap - full * w;
-    if (rest > 0) enc.copyBufferToTexture({ buffer: this.run.current(), offset: full * w * 64, bytesPerRow: Math.ceil((rest * 64) / 256) * 256, rowsPerImage: 1 }, { texture: target, origin: [0, full, 0] }, [rest * 4, 1, 1]);
     let pairs: RawTexture | null = null;
     let pairsWidth = 1;
     if (sorted && this.sorter) {
       const l = this.sorter.layout;
-      this.pairsTexture ??= new RawTexture(new Float32Array(l.n * 2), l.width, l.height, Constants.TEXTUREFORMAT_RG, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
-      const pt = gpuTexture(this.pairsTexture);
-      if (pt) enc.copyBufferToTexture({ buffer: this.sorter.pairs, offset: 0, bytesPerRow: l.width * 8, rowsPerImage: l.height }, { texture: pt }, [l.width, l.height, 1]);
-      pairs = this.pairsTexture;
+      pairs = this.pairsTexture ??= new RawTexture(new Float32Array(l.n * 2), l.width, l.height, Constants.TEXTUREFORMAT_RG, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
       pairsWidth = l.width;
     }
-    let history: RawTexture | null = null;
     const hist = trail && points ? this.run.history : null;
-    if (hist) {
-      // Block b (b × capacity points in the buffer) into rows b × rows.. of the state layout, a row at a time.
-      this.historyTexture ??= RawTexture.CreateRGBATexture(new Float32Array(w * rows * points * 4), w, rows * points, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
-      const ht = gpuTexture(this.historyTexture);
-      if (ht) {
+    if (hist) this.historyTexture ??= RawTexture.CreateRGBATexture(new Float32Array(w * rows * points * 4), w, rows * points, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+    const historyTarget = hist && this.historyTexture ? gpuTexture(this.historyTexture) : null;
+    this.commands.record((enc) => {
+      // Full rows in one copy (rows of 1024 particles × 64 bytes, a multiple of 256), the last part-row in another.
+      const full = Math.floor(cap / w);
+      if (full > 0) enc.copyBufferToTexture({ buffer: this.run.current(), offset: 0, bytesPerRow: w * 64, rowsPerImage: full }, { texture: target }, [w * 4, full, 1]);
+      const rest = cap - full * w;
+      if (rest > 0) enc.copyBufferToTexture({ buffer: this.run.current(), offset: full * w * 64, bytesPerRow: Math.ceil((rest * 64) / 256) * 256, rowsPerImage: 1 }, { texture: target, origin: [0, full, 0] }, [rest * 4, 1, 1]);
+      const pt = pairs && gpuTexture(pairs);
+      if (pt && this.sorter) {
+        const l = this.sorter.layout;
+        enc.copyBufferToTexture({ buffer: this.sorter.pairs, offset: 0, bytesPerRow: l.width * 8, rowsPerImage: l.height }, { texture: pt }, [l.width, l.height, 1]);
+      }
+      if (historyTarget) {
+        // Block b (b × capacity points in the buffer) into rows b × rows.. of the state layout, a row at a time.
         for (let b = 0; b < points; b++) {
           for (let r = 0; r < rows; r++) {
             const n = Math.min(w, cap - r * w);
-            enc.copyBufferToTexture({ buffer: hist, offset: (b * cap + r * w) * 16, bytesPerRow: Math.ceil((n * 16) / 256) * 256, rowsPerImage: 1 }, { texture: ht, origin: [0, b * rows + r, 0] }, [n, 1, 1]);
+            enc.copyBufferToTexture({ buffer: hist, offset: (b * cap + r * w) * 16, bytesPerRow: Math.ceil((n * 16) / 256) * 256, rowsPerImage: 1 }, { texture: historyTarget, origin: [0, b * rows + r, 0] }, [n, 1, 1]);
           }
         }
-        history = this.historyTexture;
       }
-    }
-    this.device.queue.submit([enc.finish()]);
+    });
+    const history = historyTarget ? this.historyTexture : null;
     const c = this.cpu.textures(this.lastUniforms);
     return { interleaved: true, state: [this.stateTexture], width: w, uniforms: c.uniforms, lut: c.lut, pairs, pairsWidth, history, frame: this.lastUniforms[U.spawn * 4 + 3] ?? 0 };
   }
@@ -333,7 +354,7 @@ class WebGpuBabylonRun implements BabylonRun {
       const gpu = (sb.getBuffer().underlyingResource ?? null) as GpuBuffer;
       this.wrappers.set(gpu, sb);
       return gpu;
-    });
+    }, this.commands);
     this.sorter.sort(this.run.current(), row);
   }
   bindSort(mat: ShaderMaterial): void {
