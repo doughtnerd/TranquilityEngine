@@ -2,6 +2,23 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Kept render bundles (2026-12-13)
+
+Each WebGPU draw now keeps its recorded commands and plays them back while nothing it recorded changes (ADR 0734). The
+trial below broke because Babylon doesn't notice replaced vertex buffers or changed pipeline state; those are now
+compared before each draw. Three runs of each build, in balanced order, frame limit off, Cinematic:
+
+| | Before | After |
+| --- | --- | --- |
+| Harbour frame | 61.1 ms (59–62) | 60.5 ms (59–62) |
+| Town frame | 54.6 ms (53–56) | 52.9 ms (51–58) |
+| Draws played back, still camera | none | about 95% |
+
+No GPU errors, also with the camera circling and in Low, High and Ultra. The trial's 27–39 ms came from frames the GPU
+refused. The gain is small because encoding a draw was only about 4 ms of the frame.
+
+**Next:** binding materials, about 11 ms of the harbour frame, which is repeated for draws whose material hasn't changed.
+
 ## Culling sun shadows by the view (2026-12-13)
 
 CPU and allocation profiles in Cinematic at the harbour view, at street level in the town and with the camera circling.

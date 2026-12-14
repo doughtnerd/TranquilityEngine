@@ -695,6 +695,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0731](decisions/0731-gpu-particle-work-is-recorded-into-the-renderers-frame.md) | GPU particle steps, sorts and copies are recorded into the renderer's own frame, with no submits of their own; contents they read are written in order | Accepted |
 | [0732](decisions/0732-steady-draws-skip-repeated-work-and-the-geometry-pass-draws-without-lighting.md) | The geometry pass draws without lighting; draws that are the same as last frame skip readiness checks and instance uploads; the transparent pass gets only meshes that blend | Accepted |
 | [0733](decisions/0733-sun-shadow-casters-are-culled-by-the-view.md) | A sun shadow caster whose shadow can't reach the view isn't drawn; local lights read their casters once a frame; plain renderers share their materials in a sync | Proposed (built) |
+| [0734](decisions/0734-steady-draws-play-back-kept-render-bundles.md) | A steady draw plays back its kept WebGPU render bundle, dropped when its buffers or pipeline state change | Proposed (built) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

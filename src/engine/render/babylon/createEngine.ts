@@ -9,6 +9,7 @@
  */
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { keepDrawBundles } from "./drawBundles";
 
 /** @internal How an engine draws. */
 export interface EngineOptions {
@@ -29,6 +30,7 @@ export async function createEngine(canvas: HTMLCanvasElement, options: EngineOpt
     try {
       gpu = new WebGPUEngine(canvas, { antialias, adaptToDeviceRatio: false, setMaximumLimits: true, enableAllFeatures: true });
       await gpu.initAsync();
+      keepDrawBundles(gpu);
       return gpu;
     } catch (err) {
       console.warn("[myco] WebGPU couldn't start; using WebGL2:", err);

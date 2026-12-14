@@ -1,0 +1,186 @@
+/**
+ * A draw that is the same as last frame's plays back its recorded commands (ADR 0734): Babylon 9.32's WebGPU
+ * non-compatibility mode, which keeps one render bundle per draw context, made safe for what the engine does.
+ *
+ * Babylon drops a kept bundle when the draw's uniform buffers, textures or samplers change. It expects the application
+ * to keep everything else the bundle recorded fixed, and the engine doesn't: instance buffers are replaced when they
+ * outgrow their size, a mesh's geometry and level of detail change, and one draw context can draw with another
+ * pipeline state. So before each draw this compares what the draw would record now (vertex and index buffers,
+ * pipeline state, pass formats, range and instance count) with what its bundle recorded, and drops the bundle on any
+ * difference. That costs far less than finding the pipeline and setting every buffer and bind group again.
+ *
+ * Babylon also draws every instanced mesh indirectly in this mode, so that a bundle outlives a change of instance
+ * count. Each indirect draw has to be validated on the GPU, so only draws that ask for one are indirect here; a new
+ * instance count records again.
+ *
+ * Relies on Babylon internals (`WebGPUEngine._draw`, `WebGPUDrawContext.fastBundle`, `WebGPUCacheRenderPipeline`'s
+ * state fields): re-check on each Babylon upgrade. Not public API (ADR 0010).
+ */
+import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
+
+interface BoundVertexBuffer {
+  effectiveBuffer?: { underlyingResource: unknown } | null;
+}
+type VertexBuffers = Record<string, BoundVertexBuffer | null | undefined>;
+
+interface DrawContext {
+  fastBundle?: object;
+  indirectDrawBuffer?: object;
+  /** True only where the caller asked for indirect draws itself (a GPU particle system). */
+  _enableIndirectDrawInCompatMode: boolean;
+}
+
+/** The state a pipeline is looked up by. */
+interface PipelineState {
+  indexBuffer: { underlyingResource: unknown } | null;
+  _vertexBuffers: VertexBuffers | null;
+  _overrideVertexBuffers: VertexBuffers | null;
+  _frontFace: number;
+  _cullEnabled: boolean;
+  _cullFace: number;
+  _clampDepth: boolean;
+  _alphaToCoverageEnabled: boolean;
+  _depthBias: number;
+  _depthBiasSlopeScale: number;
+  _depthTestEnabled: boolean;
+  _depthWriteEnabled: boolean;
+  _depthCompare: number;
+  _depthStencilFormat: number;
+  _writeMask: number;
+  _colorFormat: number;
+  _mrtAttachments: number;
+  _mrtEnabledMask: number;
+  _alphaBlendEnabled: boolean[];
+  _alphaBlendFuncParams: (number | null)[];
+  _alphaBlendEqParams: (number | null)[];
+  _stencilEnabled: boolean;
+  _stencilFrontCompare: number;
+  _stencilFrontDepthFailOp: number;
+  _stencilFrontPassOp: number;
+  _stencilFrontFailOp: number;
+  _stencilBackCompare: number;
+  _stencilBackDepthFailOp: number;
+  _stencilBackPassOp: number;
+  _stencilBackFailOp: number;
+  _stencilReadMask: number;
+  _stencilWriteMask: number;
+}
+
+interface Internals {
+  _draw(drawType: number, fillMode: number, start: number, count: number, instancesCount: number): void;
+  applyStates(): void;
+  _currentDrawContext: DrawContext;
+  _currentMaterialContext: { uniqueId: number };
+  _currentEffect: { uniqueId: number; _pipelineContext: { shaderProcessingContext: { attributeNamesFromEffect: string[] } } };
+  _cacheRenderPipeline: PipelineState;
+  currentSampleCount: number;
+}
+
+/** What a draw context's bundle was recorded with. */
+interface Recorded {
+  numbers: number[];
+  buffers: unknown[];
+}
+
+const MAX_TARGETS = 8;
+
+/** Write `value` at `at`; returns whether it differs from what was there. */
+function put<T>(into: T[], at: number, value: T): boolean {
+  if (into[at] === value) return false;
+  into[at] = value;
+  return true;
+}
+
+/** Note in `was` what the draw about to run would record; returns whether any of it changed. */
+function changed(engine: Internals, was: Recorded, drawType: number, fillMode: number, start: number, count: number, instances: number): boolean {
+  const s = engine._cacheRenderPipeline;
+  const n = was.numbers;
+  let i = 0;
+  let diff = false;
+  const number = (value: number): void => {
+    if (put(n, i++, value)) diff = true;
+  };
+  number(engine._currentEffect.uniqueId);
+  number(engine._currentMaterialContext.uniqueId);
+  number(start);
+  number(count);
+  number(instances);
+  number(
+    drawType |
+      (s._cullEnabled ? s._cullFace << 1 : 0) |
+      (s._frontFace << 3) |
+      (s._clampDepth ? 32 : 0) |
+      (s._alphaToCoverageEnabled ? 64 : 0) |
+      (s._depthTestEnabled ? 128 | (s._depthCompare << 8) : 0) |
+      (s._depthWriteEnabled ? 2048 : 0) |
+      (s._writeMask ? 4096 : 0) |
+      (fillMode << 13) |
+      (engine.currentSampleCount << 18),
+  );
+  number(s._depthBias);
+  number(s._depthBiasSlopeScale);
+  number(s._depthStencilFormat);
+  number(s._colorFormat);
+  number(s._mrtAttachments);
+  number(s._mrtEnabledMask);
+  if (s._stencilEnabled) {
+    number(1 + s._stencilFrontCompare + (s._stencilFrontDepthFailOp << 3) + (s._stencilFrontPassOp << 6) + (s._stencilFrontFailOp << 9) + (s._stencilBackCompare << 12) + (s._stencilBackDepthFailOp << 15) + (s._stencilBackPassOp << 18) + (s._stencilBackFailOp << 21));
+    number(s._stencilReadMask);
+    number(s._stencilWriteMask);
+  } else number(0);
+  for (let t = 0; t < MAX_TARGETS; t++) {
+    if (!s._alphaBlendEnabled[t]) continue;
+    number(t);
+    for (let k = t * 4; k < t * 4 + 4; k++) number(s._alphaBlendFuncParams[k] ?? -1);
+    for (let k = t * 2; k < t * 2 + 2; k++) number(s._alphaBlendEqParams[k] ?? -1);
+  }
+  if (n.length !== i) {
+    n.length = i;
+    diff = true;
+  }
+
+  const b = was.buffers;
+  const names = engine._currentEffect._pipelineContext.shaderProcessingContext.attributeNamesFromEffect;
+  const own = s._vertexBuffers;
+  const override = s._overrideVertexBuffers;
+  if (put(b, 0, s.indexBuffer?.underlyingResource)) diff = true;
+  let at = 1;
+  for (let a = 0; a < names.length; a++) {
+    const name = names[a]!;
+    const buffer = override?.[name] ?? own?.[name];
+    // The object stands for its offset, stride and format, which never change; its GPU buffer can be replaced.
+    if (put(b, at++, buffer)) diff = true;
+    if (put(b, at++, buffer?.effectiveBuffer?.underlyingResource)) diff = true;
+  }
+  if (b.length !== at) {
+    b.length = at;
+    diff = true;
+  }
+  return diff;
+}
+
+/** @internal Have `gpu` keep each draw's commands and play them back while the draw stays the same. */
+export function keepDrawBundles(gpu: WebGPUEngine): void {
+  const engine = gpu as unknown as Internals;
+  const recorded = new WeakMap<DrawContext, Recorded>();
+  const draw = engine._draw;
+  gpu.compatibilityMode = false;
+  engine._draw = function (drawType, fillMode, start, count, instancesCount) {
+    const context = engine._currentDrawContext;
+    engine.applyStates(); // the state as the draw will have it: Babylon copies stencil and blending over only now
+    let was = recorded.get(context);
+    if (!was) recorded.set(context, (was = { numbers: [], buffers: [] }));
+    if (changed(engine, was, drawType, fillMode, start, count, instancesCount)) context.fastBundle = undefined;
+    const indirect = context._enableIndirectDrawInCompatMode ? undefined : context.indirectDrawBuffer;
+    if (!indirect) {
+      draw.call(engine, drawType, fillMode, start, count, instancesCount);
+      return;
+    }
+    context.indirectDrawBuffer = undefined;
+    try {
+      draw.call(engine, drawType, fillMode, start, count, instancesCount);
+    } finally {
+      context.indirectDrawBuffer = indirect;
+    }
+  };
+}
