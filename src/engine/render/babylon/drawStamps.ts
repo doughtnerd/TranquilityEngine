@@ -1,0 +1,358 @@
+/**
+ * What a PBR draw depends on besides its view (ADR 0735, 0737), as version numbers: a material's values and textures, a
+ * mesh's, and the scene's. Each is read once a frame however many passes draw it (the scene's once a pass: a geometry pass
+ * draws without its environment), and its version grows when anything in it changed. So a draw is known to be last frame's
+ * by comparing a few numbers.
+ *
+ * Reads Babylon's private fields, as `PBRBaseMaterial.bindForSubMesh` does: re-check on each Babylon upgrade. Not public
+ * API (ADR 0010).
+ */
+import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
+import type { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import type { Color3 } from "@babylonjs/core/Maths/math.color.js";
+import type { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
+import type { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+
+/** Babylon's own plugins, whose values a stamp covers or are the view's. The engine's say so with `keptValues`. */
+const BABYLON_PLUGINS = new Set(["PBRBRDF", "PBRClearCoat", "PBRIridescence", "PBRAnisotropic", "Sheen", "PBRSubSurface", "DetailMap", "TAAJitter"]);
+
+interface Textures {
+  _albedoTexture: BaseTexture | null;
+  _baseWeightTexture: BaseTexture | null;
+  _baseDiffuseRoughnessTexture: BaseTexture | null;
+  _ambientTexture: BaseTexture | null;
+  _opacityTexture: BaseTexture | null;
+  _emissiveTexture: BaseTexture | null;
+  _lightmapTexture: BaseTexture | null;
+  _metallicTexture: BaseTexture | null;
+  _reflectivityTexture: BaseTexture | null;
+  _metallicReflectanceTexture: BaseTexture | null;
+  _reflectanceTexture: BaseTexture | null;
+  _microSurfaceTexture: BaseTexture | null;
+  _bumpTexture: BaseTexture | null;
+  _reflectionTexture: BaseTexture | null;
+  _environmentBRDFTexture: BaseTexture | null;
+}
+interface MaterialFields extends Textures {
+  _metallic: number | null;
+  _roughness: number | null;
+  _baseWeight: number;
+  _baseDiffuseRoughness: number | null;
+  _directIntensity: number;
+  _emissiveIntensity: number;
+  _environmentIntensity: number;
+  _specularIntensity: number;
+  _ambientTextureStrength: number;
+  _ambientTextureImpactOnAnalyticalLights: number;
+  _parallaxScaleBias: number;
+  _microSurface: number;
+  _metallicF0Factor: number;
+  _invertNormalMapX: boolean;
+  _invertNormalMapY: boolean;
+  _disableBumpMap: boolean;
+  _disableLighting: boolean;
+  _twoSidedLighting: boolean;
+  _albedoColor: Color3;
+  _emissiveColor: Color3;
+  _ambientColor: Color3;
+  _reflectivityColor: Color3;
+  _reflectionColor: Color3;
+  _metallicReflectanceColor: Color3;
+  _onBindObservable?: unknown;
+  _vertexPullingMetadata?: unknown;
+}
+/** The fields of Babylon's optional layers that a bind reads. */
+interface Layer {
+  _texture: BaseTexture | null;
+  _textureRoughness: BaseTexture | null;
+  _bumpTexture: BaseTexture | null;
+  _tintTexture: BaseTexture | null;
+  _thicknessTexture: BaseTexture | null;
+  _isTintEnabled: boolean;
+  _roughness: number | null;
+}
+
+type Plugin = Pick<MycoMaterialPlugin, "name" | "keptValues" | "bindKept">;
+/** The plugins a material draws with. */
+export const activePlugins = (material: PBRBaseMaterial): readonly Plugin[] | undefined => (material.pluginManager as unknown as { _activePlugins: Plugin[] } | undefined)?._activePlugins;
+
+// --- stamps ---------------------------------------------------------------------------------------------------------
+
+/** Something's values when last read, and how many times they were found changed. */
+interface Stamp {
+  values: unknown[];
+  count: number;
+  version: number;
+  /** When it was last read. */
+  frame: number;
+  turn: number;
+  /** Whether a bind reads only what stamps and the view cover, and changes no engine state. */
+  plain: boolean;
+}
+const stamp = (): Stamp => ({ values: [], count: 0, version: 0, frame: -1, turn: -1, plain: true });
+
+/** The values of the stamp being taken. */
+let values: unknown[] = [];
+let at = 0;
+let same = true;
+const put = (v: unknown): void => {
+  if (values[at] !== v) {
+    values[at] = v;
+    same = false;
+  }
+  at++;
+};
+/** Start reading `s`; false when it was read already at this `frame` and `turn`. */
+function begin(s: Stamp, frame: number, turn: number): boolean {
+  if (s.frame === frame && s.turn === turn) return false;
+  s.frame = frame;
+  s.turn = turn;
+  values = s.values;
+  at = 0;
+  same = true;
+  return true;
+}
+function end(s: Stamp, plain: boolean): void {
+  if (!same || s.count !== at || s.plain !== plain) s.version++;
+  s.count = at;
+  s.plain = plain;
+}
+
+const color = (c: Color3): void => {
+  put(c.r);
+  put(c.g);
+  put(c.b);
+};
+const vector = (v: Vector3 | null | undefined): void => {
+  put(v?.x);
+  put(v?.y);
+  put(v?.z);
+};
+const texture = (t: BaseTexture | null): void => {
+  put(t);
+  if (!t) return;
+  put(t._texture);
+  put(t.isReady());
+  put(t.level);
+  put(t.coordinatesIndex);
+  put(t.getTextureMatrix().updateFlag);
+  put(t.wrapU);
+  put(t.wrapV);
+  put(t.anisotropicFilteringLevel);
+  put(t._texture?.samplingMode);
+};
+const reflection = (r: BaseTexture | null): void => {
+  texture(r);
+  if (!r) return;
+  const box = r as unknown as { boundingBoxPosition?: Vector3; boundingBoxSize?: Vector3 };
+  put(r.getReflectionTextureMatrix().updateFlag);
+  put(r.lodGenerationScale);
+  put(r.lodGenerationOffset);
+  vector(box.boundingBoxPosition);
+  vector(box.boundingBoxSize);
+  const p = r.sphericalPolynomial;
+  if (p) for (const v of [p.x, p.y, p.z, p.xx, p.yy, p.zz, p.xy, p.yz, p.zx]) vector(v);
+};
+
+// --- materials ------------------------------------------------------------------------------------------------------
+
+function plainMaterial(material: PBRBaseMaterial): boolean {
+  const m = material as unknown as MaterialFields;
+  if (m._onBindObservable || m._vertexPullingMetadata || material.disableDepthWrite || material.disableColorWrite || material.depthFunction !== 0 || material.realTimeFiltering) return false;
+  if (material.detailMap.isEnabled) return false;
+  const s = material.subSurface;
+  if (s.isRefractionEnabled || s.isTranslucencyEnabled || s.isScatteringEnabled) return false;
+  const plugins = activePlugins(material);
+  if (plugins) for (const p of plugins) if (!p.keptValues && !BABYLON_PLUGINS.has(p.name)) return false;
+  return true;
+}
+
+function materialValues(material: PBRBaseMaterial): void {
+  const m = material as unknown as MaterialFields;
+  put(material.alpha);
+  put(m._metallic);
+  put(m._roughness);
+  put(m._baseWeight);
+  put(m._baseDiffuseRoughness);
+  put(m._directIntensity);
+  put(m._emissiveIntensity);
+  put(m._environmentIntensity);
+  put(m._specularIntensity);
+  put(m._ambientTextureStrength);
+  put(m._ambientTextureImpactOnAnalyticalLights);
+  put(m._parallaxScaleBias);
+  put(m._microSurface);
+  put(m._metallicF0Factor);
+  put(m._invertNormalMapX);
+  put(m._invertNormalMapY);
+  put(m._disableBumpMap);
+  put(m._disableLighting);
+  put(material.pointSize);
+  put(material.debugLimit);
+  put(material.debugFactor);
+  put(material.subSurface._indexOfRefraction);
+  for (const v of material.textureRepetitionHexTilingParams) put(v);
+  color(m._albedoColor);
+  color(m._emissiveColor);
+  color(m._ambientColor);
+  color(m._reflectivityColor);
+  color(m._reflectionColor);
+  color(m._metallicReflectanceColor);
+  texture(m._albedoTexture);
+  texture(m._baseWeightTexture);
+  texture(m._baseDiffuseRoughnessTexture);
+  texture(m._ambientTexture);
+  texture(m._opacityTexture);
+  texture(m._emissiveTexture);
+  texture(m._lightmapTexture);
+  texture(m._metallicTexture);
+  texture(m._reflectivityTexture);
+  texture(m._metallicReflectanceTexture);
+  texture(m._reflectanceTexture);
+  texture(m._microSurfaceTexture);
+  texture(m._bumpTexture);
+  texture(m._environmentBRDFTexture);
+  reflection(m._reflectionTexture);
+  const { clearCoat, sheen, iridescence, anisotropy } = material;
+  if (clearCoat.isEnabled) {
+    const l = clearCoat as unknown as Layer;
+    put(clearCoat.intensity);
+    put(clearCoat.roughness);
+    put(clearCoat.indexOfRefraction);
+    put(l._isTintEnabled);
+    color(clearCoat.tintColor);
+    put(clearCoat.tintThickness);
+    put(clearCoat.tintColorAtDistance);
+    texture(l._texture);
+    texture(l._textureRoughness);
+    texture(l._bumpTexture);
+    texture(l._tintTexture);
+  }
+  if (sheen.isEnabled) {
+    const l = sheen as unknown as Layer;
+    put(sheen.intensity);
+    color(sheen.color);
+    put(l._roughness);
+    texture(l._texture);
+    texture(l._textureRoughness);
+  }
+  if (iridescence.isEnabled) {
+    const l = iridescence as unknown as Layer;
+    put(iridescence.intensity);
+    put(iridescence.indexOfRefraction);
+    put(iridescence.minimumThickness);
+    put(iridescence.maximumThickness);
+    texture(l._texture);
+    texture(l._thicknessTexture);
+  }
+  if (anisotropy.isEnabled) {
+    put(anisotropy.intensity);
+    put(anisotropy.direction.x);
+    put(anisotropy.direction.y);
+    texture((anisotropy as unknown as Layer)._texture);
+  }
+  // The pipeline state it draws with, and the clip planes Babylon checks without a dirty mark.
+  put(material.backFaceCulling);
+  put(material.cullBackFaces);
+  put(material.separateCullingPass);
+  put(material.sideOrientation);
+  put(m._twoSidedLighting);
+  put(material.fillMode);
+  put(material.zOffset);
+  put(material.zOffsetUnits);
+  put(material.alphaMode);
+  put(material.forceDepthWrite);
+  put(material.stencil.enabled);
+  put(material.clipPlane);
+  put(material.clipPlane2);
+  put(material.clipPlane3);
+  put(material.clipPlane4);
+  put(material.clipPlane5);
+  put(material.clipPlane6);
+}
+
+// --- meshes ---------------------------------------------------------------------------------------------------------
+
+function meshValues(subMesh: SubMesh, mesh: Mesh, material: PBRBaseMaterial): void {
+  put(mesh.getWorldMatrix().updateFlag);
+  put(mesh.visibility);
+  put(mesh.geometry);
+  put(subMesh.indexStart);
+  put(subMesh.indexCount);
+  put(subMesh.verticesStart);
+  put(subMesh.verticesCount);
+  const plugins = activePlugins(material);
+  if (plugins) for (const plugin of plugins) plugin.keptValues?.(put, subMesh);
+}
+
+// --- scenes ---------------------------------------------------------------------------------------------------------
+
+function sceneValues(scene: Scene): void {
+  color(scene.ambientColor);
+  put(scene.environmentIntensity);
+  put(scene.iblIntensity);
+  put(scene.texturesEnabled);
+  put(scene.lightsEnabled);
+  put(scene._mirroredCameraPosition);
+  reflection(scene.environmentTexture);
+}
+
+function plainScene(scene: Scene, pass: number): boolean {
+  if (scene.useOrderIndependentTransparency || scene.prePassRenderer?.enabled) return false;
+  return !(MaterialHelperGeometryRendering as unknown as { _Configurations: Record<number, { reverseCulling: boolean } | undefined> })._Configurations[pass]?.reverseCulling;
+}
+
+// --- a draw's -------------------------------------------------------------------------------------------------------
+
+/** The versions of what a draw depends on. */
+export interface DrawStamp {
+  material: number;
+  mesh: number;
+  scene: number;
+}
+
+const materials = new WeakMap<PBRBaseMaterial, Stamp>();
+const meshes = new WeakMap<SubMesh, Stamp>();
+const scenes = new WeakMap<Scene, Map<number, Stamp>>();
+
+/**
+ * Read what drawing `subMesh` with `material` in the current pass depends on into `out`; false when a bind of it reads or
+ * changes something stamps don't cover (a skeleton, refraction, a plugin that doesn't state its values…).
+ */
+export function stampDraw(out: DrawStamp, material: PBRBaseMaterial, mesh: Mesh, subMesh: SubMesh, engine: { frameId: number; currentRenderPassId: number }): boolean {
+  if (mesh.skeleton || mesh.morphTargetManager || mesh.bakedVertexAnimationManager) return false;
+  const scene = material.getScene();
+  const frame = engine.frameId;
+  const turn = scene.getFrameId();
+  let m = materials.get(material);
+  if (!m) materials.set(material, (m = stamp()));
+  if (begin(m, frame, turn)) {
+    materialValues(material);
+    end(m, plainMaterial(material));
+  }
+  if (!m.plain) return false;
+  const pass = engine.currentRenderPassId;
+  let passes = scenes.get(scene);
+  if (!passes) scenes.set(scene, (passes = new Map()));
+  let s = passes.get(pass);
+  if (!s) passes.set(pass, (s = stamp()));
+  if (begin(s, frame, scene.getRenderId())) {
+    sceneValues(scene);
+    end(s, plainScene(scene, pass));
+  }
+  if (!s.plain) return false;
+  let d = meshes.get(subMesh);
+  if (!d) meshes.set(subMesh, (d = stamp()));
+  if (begin(d, frame, turn)) {
+    meshValues(subMesh, mesh, material);
+    end(d, true);
+  }
+  out.material = m.version;
+  out.mesh = d.version;
+  out.scene = s.version;
+  return true;
+}

@@ -11,6 +11,8 @@
  *   hold (a matrix takes a new `updateFlag` each time it changes), it draws from them as they are. The frame after a
  *   change still uploads, so the previous matrices catch up and motion stops.
  *
+ * Draws played back without Babylon (`replayedDraws.ts`) ask the same questions here: `stillReady`, `feedInstances`, `thinVersion`.
+ *
  * Imported for its effect by `enginePbr.ts`.
  *
  * Not public API (ADR 0010).
@@ -25,6 +27,7 @@ import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.prototype._processInstancedBuffers
+import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 
@@ -60,6 +63,15 @@ function conditions(material: PBRBaseMaterial, scene: Scene, engine: AbstractEng
 /** The Babylon 9.32 internals of a material the readiness check uses. */
 interface MaterialInternals {
   _callbackPluginEventIsReadyForSubMesh(info: { isReadyForSubMesh: boolean; defines: MaterialDefines; subMesh: SubMesh }): void;
+}
+
+/** Whether `material` would draw `subMesh` with the effect it was last ready with (its textures aside). */
+export function stillReady(material: PBRBaseMaterial, subMesh: SubMesh, instanced: boolean): boolean {
+  const scene = material.getScene();
+  const wrapper = subMesh._drawWrapper;
+  const was = ready.get(wrapper);
+  const defines = subMesh.materialDefines;
+  return !!was && !!defines && !defines.isDirty && was.material === material && was.effect === wrapper.effect && was.conditions === conditions(material, scene, scene.getEngine(), subMesh, instanced);
 }
 
 type IsReady = (this: PBRBaseMaterial, mesh: AbstractMesh, subMesh: SubMesh, useInstances?: boolean) => boolean;
@@ -99,6 +111,7 @@ interface InstanceBuffers {
   instancesBuffer: object | null;
   instancesPreviousBuffer: object | null;
   instancesBufferSize: number;
+  visibleInstances?: Record<number, readonly AbstractMesh[] | undefined> | null;
 }
 interface InstanceBatch {
   parent: InstanceBuffers;
@@ -107,7 +120,18 @@ interface InstanceBatch {
 }
 interface InstancedInternals {
   _instanceDataStorage: { isFrozen: boolean; manualUpdate: boolean; forceMatrixUpdates?: boolean };
+  _getInstanceDataStorage(): InstanceBuffers;
+  _getInstancesRenderList(subMeshId: number): InstanceBatch & { mustReturn: boolean };
+  instancedBuffers?: InstanceValues;
+  _userInstancedBuffersStorage?: { strides: Record<string, number>; renderPasses?: Record<number, Record<string, object | null> | undefined> };
 }
+/** What each instance carries besides its matrix (`AbstractMesh.instancedBuffers`): a number or a vector a kind. */
+type InstanceValues = Record<string, number | { toArray(into: Float32Array, at: number): unknown } | null | undefined>;
+/** Frozen and hand-fed batches, sorted ones and a moving origin are Babylon's to handle. */
+const byHand = (mesh: Mesh, scene: Scene): boolean => {
+  const storage = (mesh as unknown as InstancedInternals)._instanceDataStorage;
+  return storage.isFrozen || storage.manualUpdate || !!storage.forceMatrixUpdates || Mesh.INSTANCEDMESH_SORT_TRANSPARENT || scene.floatingOriginMode;
+};
 
 /** The matrices a pass's buffers hold: each one's `updateFlag`, in order. */
 interface Held {
@@ -147,6 +171,87 @@ function steady(mesh: Mesh, subMesh: SubMesh, batch: InstanceBatch, lastSize: nu
   return false;
 }
 
+/** The values of one kind a pass's buffer holds, an instance after another. */
+interface HeldValues {
+  buffer: object;
+  count: number;
+  values: Float32Array;
+}
+/** By a mesh's buffers for a pass, then by kind. */
+const heldValues = new WeakMap<object, Map<string, HeldValues>>();
+const value = new Float32Array(16);
+
+/** Whether the pass's buffers hold the values `instances` (and `self`, first) carry now; `note` makes that so. */
+function sameValues(mesh: Mesh, pass: number, instances: readonly AbstractMesh[] | null | undefined, self: boolean, note: boolean): boolean {
+  const internals = mesh as unknown as InstancedInternals;
+  const storage = internals._userInstancedBuffersStorage;
+  const own = internals.instancedBuffers;
+  if (!storage || !own) return true;
+  const buffers = storage.renderPasses?.[pass];
+  let kinds = buffers && heldValues.get(buffers);
+  if (buffers && !kinds && note) heldValues.set(buffers, (kinds = new Map()));
+  let same = true;
+  const first = self ? 1 : 0;
+  const count = first + (instances ? instances.length : 0);
+  for (const kind in own) {
+    const buffer = buffers?.[kind];
+    const stride = storage.strides[kind]!;
+    if (!buffer || !kinds || stride > value.length) return false;
+    let h = kinds.get(kind);
+    if (!h || h.buffer !== buffer || h.count !== count) {
+      if (!note) return false;
+      same = false;
+      if (!h) kinds.set(kind, (h = { buffer, count, values: new Float32Array(count * stride) }));
+      h.buffer = buffer;
+      h.count = count;
+      if (h.values.length < count * stride) h.values = new Float32Array(count * stride * 2);
+    }
+    const values = h.values;
+    for (let i = 0; i < count; i++) {
+      const v = (i < first ? own : (instances![i - first] as unknown as InstancedInternals).instancedBuffers!)[kind] ?? 0;
+      if (typeof v === "number") value[0] = v;
+      else if (v.toArray) v.toArray(value, 0);
+      else return false;
+      for (let j = typeof v === "number" ? 1 : stride, at = i * stride; j-- > 0; )
+        if (values[at + j] !== value[j]) {
+          if (!note) return false;
+          values[at + j] = value[j]!;
+          same = false;
+        }
+    }
+  }
+  return same;
+}
+
+/** Whether a pass's buffers hold the matrices of `instances`, last frame's included. */
+function sameMatrices(h: Held, instances: readonly AbstractMesh[]): boolean {
+  if (!h.settled) return false;
+  for (let i = 0; i < instances.length; i++) if (h.flags[i] !== instances[i]!.getWorldMatrix().updateFlag) return false;
+  return true;
+}
+
+/**
+ * Bring the buffers of the current pass up to date with the instances `mesh` draws in it, without drawing. False when a
+ * draw recorded from those buffers would no longer do: another number of instances, or buffers made anew. Only for a
+ * source that doesn't draw itself.
+ */
+export function feedInstances(mesh: Mesh, subMesh: SubMesh): boolean {
+  const scene = mesh.getScene();
+  const internals = mesh as unknown as InstancedInternals;
+  if (mesh.isVisible || byHand(mesh, scene)) return false;
+  const buffers = internals._getInstanceDataStorage();
+  const h = held.get(buffers);
+  const instances = buffers.visibleInstances?.[scene.getRenderId()];
+  if (!h || !instances || instances.length !== h.count || !h.buffer || h.buffer !== buffers.instancesBuffer || h.previous !== buffers.instancesPreviousBuffer) return false;
+  const engine = scene.getEngine();
+  if (scene.needsPreviousWorldMatrices && !h.previous) return false;
+  if (sameMatrices(h, instances) && sameValues(mesh, engine.currentRenderPassId, instances, false, false)) return true;
+  const batch = internals._getInstancesRenderList(subMesh._id);
+  if (batch.mustReturn || batch.visibleInstances[subMesh._id] !== instances || batch.renderSelf[subMesh._id]) return false;
+  meshes._updateInstancedBuffers.call(mesh, subMesh, batch, buffers.instancesBufferSize, engine);
+  return h.buffer === buffers.instancesBuffer && h.previous === buffers.instancesPreviousBuffer;
+}
+
 type Update = (this: Mesh, subMesh: SubMesh, batch: InstanceBatch, lastSize: number, ...rest: unknown[]) => void;
 const meshes = Mesh.prototype as unknown as { _updateInstancedBuffers: Update & { steady?: boolean } };
 const upload = meshes._updateInstancedBuffers;
@@ -154,8 +259,7 @@ if (!upload.steady) {
   const update: Update & { steady?: boolean } = function (this: Mesh, subMesh, batch, lastSize, ...rest) {
     const scene = this.getScene();
     const storage = (this as unknown as InstancedInternals)._instanceDataStorage;
-    // Frozen and hand-fed batches, sorted ones and a moving origin are Babylon's to handle.
-    if (storage.isFrozen || storage.manualUpdate || storage.forceMatrixUpdates || Mesh.INSTANCEDMESH_SORT_TRANSPARENT || scene.floatingOriginMode) {
+    if (byHand(this, scene)) {
       upload.call(this, subMesh, batch, lastSize, ...rest);
       return;
     }
@@ -174,4 +278,46 @@ if (!upload.steady) {
   };
   update.steady = true;
   meshes._updateInstancedBuffers = update;
+}
+
+type Process = (this: Mesh, instances: readonly AbstractMesh[] | null | undefined, self: boolean) => void;
+const valued = Mesh.prototype as unknown as { _processInstancedBuffers: Process & { steady?: boolean } };
+const uploadValues = valued._processInstancedBuffers;
+if (!uploadValues.steady) {
+  const process: Process & { steady?: boolean } = function (this: Mesh, instances, self) {
+    const engine = this.getScene().getEngine();
+    // Only WebGPU has buffers for each pass; elsewhere another pass may have written them since.
+    if (!engine.isWebGPU) uploadValues.call(this, instances, self);
+    else if (!sameValues(this, engine.currentRenderPassId, instances, self, false)) {
+      uploadValues.call(this, instances, self);
+      sameValues(this, engine.currentRenderPassId, instances, self, true);
+    }
+  };
+  process.steady = true;
+  valued._processInstancedBuffers = process;
+}
+
+// --- thin instances -------------------------------------------------------------------------------------------------
+
+const thin = new WeakMap<object, number>();
+
+/**
+ * Grows each time a draw of `mesh`'s thin instances does more than read their buffers: with motion vectors on, Babylon
+ * copies the matrices over the previous ones after the draw, unless it was given the previous ones.
+ */
+export function thinVersion(mesh: Mesh): number {
+  if (!mesh.getScene().needsPreviousWorldMatrices || (mesh as unknown as { _thinInstanceDataStorage: { previousMatrixData?: unknown } })._thinInstanceDataStorage.previousMatrixData) return 0;
+  return thin.get(mesh) ?? 0;
+}
+
+const thinMeshes = Mesh.prototype as unknown as Record<string, ((this: object, ...args: unknown[]) => unknown) & { counted?: boolean }>;
+for (const name of ["thinInstanceSetBuffer", "thinInstanceBufferUpdated", "thinInstancePartialBufferUpdate"]) {
+  const change = thinMeshes[name]!;
+  if (change.counted) continue;
+  const counted: typeof change = function (this: object, ...args: unknown[]) {
+    thin.set(this, (thin.get(this) ?? 0) + 1);
+    return change.apply(this, args);
+  };
+  counted.counted = true;
+  thinMeshes[name] = counted;
 }

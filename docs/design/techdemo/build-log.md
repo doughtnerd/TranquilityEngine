@@ -2,6 +2,24 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Played-back draws (2026-12-14)
+
+Opaque draws that haven't changed since the last frame no longer run Babylon's drawing code, and the editor's game view
+draws in batches as the exported game does (ADR 0737). Paired in one run with the previous build, frame limit off,
+Cinematic:
+
+| | Before | After |
+| --- | --- | --- |
+| Harbour frame | 48.8 ms | 38.5 ms |
+| Town frame | 40.8 ms | 35.2 ms |
+
+No GPU errors. **A lighting bug went with it:** one-mesh-per-object instances shared a single lightmap placement, so the
+town's house fronts were almost black in the editor's game view but not in an exported game.
+
+**Measuring:** the benchmark now stops the background shader warm-up first. It runs for minutes after a load and adds
+about 10 ms a frame, and every earlier figure in this log was taken during it. A paired run of two views takes about
+three minutes.
+
 ## Instances as one group (2026-12-14)
 
 The harbour view's 1,458 meshes include 1,393 instances of 204 meshes, and Babylon checked each one again for every

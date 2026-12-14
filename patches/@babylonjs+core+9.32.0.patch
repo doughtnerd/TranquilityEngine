@@ -168,11 +168,387 @@ index 6a04f91..ee79df6 100644
      }
      else {
          callback(returnValue);
+diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuPipelineContext.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuPipelineContext.js
+index 1adb595..3fd9d75 100644
+--- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuPipelineContext.js
++++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuPipelineContext.js
+@@ -65,6 +65,7 @@ export class WebGPUPipelineContext {
+      * Build the uniform buffer used in the material.
+      */
+     buildUniformLayout() {
++        this._buildViewLayout(); // Myco patch (ADR 0737)
+         if (!this.shaderProcessingContext.leftOverUniforms.length) {
+             return;
+         }
+@@ -81,6 +82,52 @@ export class WebGPUPipelineContext {
+     setEngine(engine) {
+         this.engine = engine;
+     }
++    /**
++     * Myco patch (ADR 0737): the block of the view's values, one for every pipeline of the engine that declares the same
++     * ones, so what one draw of a pass writes is there for the others.
++     */
++    _buildViewLayout() {
++        const uniforms = this.shaderProcessingContext.viewUniforms;
++        this._releaseViewBlock();
++        if (!uniforms?.length) {
++            return;
++        }
++        const key = uniforms.map((u) => `${u.name}:${u.type}:${u.length}`).join();
++        const blocks = (this.engine._mycoViewBlocks ?? (this.engine._mycoViewBlocks = new Map()));
++        let block = blocks.get(key);
++        if (!block) {
++            const buffer = new UniformBuffer(this.engine, undefined, undefined, "viewValues");
++            for (const u of uniforms) {
++                buffer.addUniform(u.name, WebGPUShaderProcessor.UniformSizes[u.type.replace(/^(.*?)(<.*>)?$/, "$1")], u.length);
++            }
++            buffer.create();
++            block = { key, buffer, users: 0 };
++            blocks.set(key, block);
++        }
++        block.users++;
++        this._viewBlock = block;
++        this._viewNames = new Set();
++        for (const u of uniforms) {
++            this._viewNames.add(u.name);
++            this._leftOverUniformsByName[u.name] = u.type;
++        }
++    }
++    _releaseViewBlock() {
++        const block = this._viewBlock;
++        this._viewBlock = undefined;
++        this._viewNames = undefined;
++        if (block && --block.users === 0) {
++            this.engine._mycoViewBlocks.delete(block.key);
++            block.buffer.dispose();
++        }
++    }
++    /** Myco patch (ADR 0737): the view's values this pipeline reads, or undefined. */
++    get viewBuffer() {
++        return this._viewBlock?.buffer;
++    }
++    _blockOf(name) {
++        return this._viewNames?.has(name) ? this._viewBlock.buffer : this.uniformBuffer;
++    }
+     /**
+      * Release all associated resources.
+      **/
+@@ -88,6 +135,7 @@ export class WebGPUPipelineContext {
+         if (this.uniformBuffer) {
+             this.uniformBuffer.dispose();
+         }
++        this._releaseViewBlock();
+     }
+     /**
+      * Sets an integer value on a uniform variable.
+@@ -95,10 +143,10 @@ export class WebGPUPipelineContext {
+      * @param value Value to be set.
+      */
+     setInt(uniformName, value) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateInt(uniformName, value);
++        this._blockOf(uniformName).updateInt(uniformName, value);
+     }
+     /**
+      * Sets an int2 value on a uniform variable.
+@@ -107,10 +155,10 @@ export class WebGPUPipelineContext {
+      * @param y Second int in int2.
+      */
+     setInt2(uniformName, x, y) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateInt2(uniformName, x, y);
++        this._blockOf(uniformName).updateInt2(uniformName, x, y);
+     }
+     /**
+      * Sets an int3 value on a uniform variable.
+@@ -120,10 +168,10 @@ export class WebGPUPipelineContext {
+      * @param z Third int in int3.
+      */
+     setInt3(uniformName, x, y, z) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateInt3(uniformName, x, y, z);
++        this._blockOf(uniformName).updateInt3(uniformName, x, y, z);
+     }
+     /**
+      * Sets an int4 value on a uniform variable.
+@@ -134,10 +182,10 @@ export class WebGPUPipelineContext {
+      * @param w Fourth int in int4.
+      */
+     setInt4(uniformName, x, y, z, w) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateInt4(uniformName, x, y, z, w);
++        this._blockOf(uniformName).updateInt4(uniformName, x, y, z, w);
+     }
+     /**
+      * Sets an int array on a uniform variable.
+@@ -145,10 +193,10 @@ export class WebGPUPipelineContext {
+      * @param array array to be set.
+      */
+     setIntArray(uniformName, array) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateIntArray(uniformName, array);
++        this._blockOf(uniformName).updateIntArray(uniformName, array);
+     }
+     /**
+      * Sets an int array 2 on a uniform variable. (Array is specified as single array eg. [1,2,3,4] will result in [[1,2],[3,4]] in the shader)
+@@ -180,10 +228,10 @@ export class WebGPUPipelineContext {
+      * @param value Value to be set.
+      */
+     setUInt(uniformName, value) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateUInt(uniformName, value);
++        this._blockOf(uniformName).updateUInt(uniformName, value);
+     }
+     /**
+      * Sets an unsigned int2 value on a uniform variable.
+@@ -192,10 +240,10 @@ export class WebGPUPipelineContext {
+      * @param y Second unsigned int in uint2.
+      */
+     setUInt2(uniformName, x, y) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateUInt2(uniformName, x, y);
++        this._blockOf(uniformName).updateUInt2(uniformName, x, y);
+     }
+     /**
+      * Sets an unsigned int3 value on a uniform variable.
+@@ -205,10 +253,10 @@ export class WebGPUPipelineContext {
+      * @param z Third unsigned int in uint3.
+      */
+     setUInt3(uniformName, x, y, z) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateUInt3(uniformName, x, y, z);
++        this._blockOf(uniformName).updateUInt3(uniformName, x, y, z);
+     }
+     /**
+      * Sets an unsigned int4 value on a uniform variable.
+@@ -219,10 +267,10 @@ export class WebGPUPipelineContext {
+      * @param w Fourth unsigned int in uint4.
+      */
+     setUInt4(uniformName, x, y, z, w) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateUInt4(uniformName, x, y, z, w);
++        this._blockOf(uniformName).updateUInt4(uniformName, x, y, z, w);
+     }
+     /**
+      * Sets an unsigned int array on a uniform variable.
+@@ -230,10 +278,10 @@ export class WebGPUPipelineContext {
+      * @param array array to be set.
+      */
+     setUIntArray(uniformName, array) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateUIntArray(uniformName, array);
++        this._blockOf(uniformName).updateUIntArray(uniformName, array);
+     }
+     /**
+      * Sets an unsigned int array 2 on a uniform variable. (Array is specified as single array eg. [1,2,3,4] will result in [[1,2],[3,4]] in the shader)
+@@ -265,10 +313,10 @@ export class WebGPUPipelineContext {
+      * @param array array to be set.
+      */
+     setArray(uniformName, array) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateArray(uniformName, array);
++        this._blockOf(uniformName).updateArray(uniformName, array);
+     }
+     /**
+      * Sets an array 2 on a uniform variable. (Array is specified as single array eg. [1,2,3,4] will result in [[1,2],[3,4]] in the shader)
+@@ -300,10 +348,10 @@ export class WebGPUPipelineContext {
+      * @param matrices matrices to be set.
+      */
+     setMatrices(uniformName, matrices) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateMatrices(uniformName, matrices);
++        this._blockOf(uniformName).updateMatrices(uniformName, matrices);
+     }
+     /**
+      * Sets matrix on a uniform variable.
+@@ -311,10 +359,10 @@ export class WebGPUPipelineContext {
+      * @param matrix matrix to be set.
+      */
+     setMatrix(uniformName, matrix) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateMatrix(uniformName, matrix);
++        this._blockOf(uniformName).updateMatrix(uniformName, matrix);
+     }
+     /**
+      * Sets a 3x3 matrix on a uniform variable. (Specified as [1,2,3,4,5,6,7,8,9] will result in [1,2,3][4,5,6][7,8,9] matrix)
+@@ -322,10 +370,10 @@ export class WebGPUPipelineContext {
+      * @param matrix matrix to be set.
+      */
+     setMatrix3x3(uniformName, matrix) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateMatrix3x3(uniformName, matrix);
++        this._blockOf(uniformName).updateMatrix3x3(uniformName, matrix);
+     }
+     /**
+      * Sets a 2x2 matrix on a uniform variable. (Specified as [1,2,3,4] will result in [1,2][3,4] matrix)
+@@ -333,10 +381,10 @@ export class WebGPUPipelineContext {
+      * @param matrix matrix to be set.
+      */
+     setMatrix2x2(uniformName, matrix) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateMatrix2x2(uniformName, matrix);
++        this._blockOf(uniformName).updateMatrix2x2(uniformName, matrix);
+     }
+     /**
+      * Sets a float on a uniform variable.
+@@ -344,10 +392,10 @@ export class WebGPUPipelineContext {
+      * @param value value to be set.
+      */
+     setFloat(uniformName, value) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateFloat(uniformName, value);
++        this._blockOf(uniformName).updateFloat(uniformName, value);
+     }
+     /**
+      * Sets a Vector2 on a uniform variable.
+@@ -364,10 +412,10 @@ export class WebGPUPipelineContext {
+      * @param y Second float in float2.
+      */
+     setFloat2(uniformName, x, y) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateFloat2(uniformName, x, y);
++        this._blockOf(uniformName).updateFloat2(uniformName, x, y);
+     }
+     /**
+      * Sets a Vector3 on a uniform variable.
+@@ -385,10 +433,10 @@ export class WebGPUPipelineContext {
+      * @param z Third float in float3.
+      */
+     setFloat3(uniformName, x, y, z) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateFloat3(uniformName, x, y, z);
++        this._blockOf(uniformName).updateFloat3(uniformName, x, y, z);
+     }
+     /**
+      * Sets a Vector4 on a uniform variable.
+@@ -415,10 +463,10 @@ export class WebGPUPipelineContext {
+      * @param w Fourth float in float4.
+      */
+     setFloat4(uniformName, x, y, z, w) {
+-        if (!this.uniformBuffer || !this._leftOverUniformsByName[uniformName]) {
++        if (!this._leftOverUniformsByName[uniformName]) {
+             return;
+         }
+-        this.uniformBuffer.updateFloat4(uniformName, x, y, z, w);
++        this._blockOf(uniformName).updateFloat4(uniformName, x, y, z, w);
+     }
+     /**
+      * Sets a Color3 on a uniform variable.
+diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessingContext.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessingContext.js
+index f9e955e..7ba375a 100644
+--- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessingContext.js
++++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessingContext.js
+@@ -38,6 +38,7 @@ export class WebGPUShaderProcessingContext {
+         this.textureNames = [];
+         this.samplerNames = [];
+         this.leftOverUniforms = [];
++        this.viewUniforms = []; // Myco patch (ADR 0737)
+         if (!pureMode) {
+             this._findStartingGroupBinding();
+         }
+diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessor.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessor.js
+index cc6717c..45aa57c 100644
+--- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessor.js
++++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessor.js
+@@ -17,6 +17,21 @@ export class WebGPUShaderProcessor {
+             length,
+         });
+     }
++    /**
++     * Myco patch (ADR 0737): the uniforms `MycoIsViewValue` names (the camera's and the lights', the same for every draw of a
++     * pass) go in a block of their own, so draws with different materials share one copy and a camera move writes it once.
++     * Sorted by name, so shaders that declare the same ones lay them out alike. A shader already near the device's limit of
++     * uniform blocks keeps them with the rest.
++     */
++    _splitViewUniforms() {
++        const context = this._webgpuProcessingContext;
++        const isView = WebGPUShaderProcessor.MycoIsViewValue;
++        if (!isView) {
++            return;
++        }
++        context.viewUniforms = context.leftOverUniforms.filter((u) => isView(u.name)).sort((a, b) => (a.name < b.name ? -1 : 1));
++        context.leftOverUniforms = context.leftOverUniforms.filter((u) => !isView(u.name));
++    }
+     _buildLeftOverUBO() {
+         if (!this._webgpuProcessingContext.leftOverUniforms.length) {
+             return "";
+@@ -188,6 +203,9 @@ export class WebGPUShaderProcessor {
+ }
+ WebGPUShaderProcessor.LeftOvertUBOName = "LeftOver";
+ WebGPUShaderProcessor.InternalsUBOName = "Internals";
++// Myco patch (ADR 0737)
++WebGPUShaderProcessor.ViewUBOName = "ViewValues";
++WebGPUShaderProcessor.MycoIsViewValue = null;
+ WebGPUShaderProcessor.UniformSizes = {
+     // GLSL types
+     bool: 1,
 diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
-index 14056db..4bf7165 100644
+index 14056db..2be72e4 100644
 --- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
-@@ -26,6 +26,35 @@ const gpuTextureViewDimensionByWebGPUTextureFunction = {
+@@ -6,6 +6,7 @@ import { RemoveComments, InjectStartingAndEndingCode } from "../../Misc/codeStri
+ 
+ const builtInName_frag_depth = "fragmentOutputs.fragDepth";
+ const leftOverVarName = "uniforms";
++const viewVarName = "viewUniforms"; // Myco patch (ADR 0737)
+ const internalsVarName = "internals";
+ const gpuTextureViewDimensionByWebGPUTextureFunction = {
+     texture_1d: "1d" /* WebGPUConstants.TextureViewDimension.E1d */,
+@@ -26,6 +27,35 @@ const gpuTextureViewDimensionByWebGPUTextureFunction = {
      texture_storage_3d: "3d" /* WebGPUConstants.TextureViewDimension.E3d */,
      texture_external: null,
  };
@@ -208,7 +584,62 @@ index 14056db..4bf7165 100644
  /** @internal */
  export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
      constructor() {
-@@ -507,6 +536,7 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -298,7 +328,18 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         vertexCode = this._processCustomBuffers(vertexCode, true);
+         fragmentCode = this._processCustomBuffers(fragmentCode, false);
+         // Builds the leftover UBOs.
++        if (!this.pureMode) {
++            this._splitViewUniforms(); // Myco patch (ADR 0737)
++        }
+         const leftOverUBO = this._buildLeftOverUBO();
++        const viewUniforms = this._webgpuProcessingContext.viewUniforms;
++        if (viewUniforms.length) {
++            // Myco patch (ADR 0737): the view's values, in their own block.
++            const viewUBO = this._buildViewUBO();
++            const uses = new RegExp(`\\b${leftOverVarName}\\s*\\.\\s*(${viewUniforms.map((u) => u.name).join("|")})\\b`, "g");
++            vertexCode = viewUBO + vertexCode.replace(uses, `${viewVarName}.$1`);
++            fragmentCode = viewUBO + fragmentCode.replace(uses, `${viewVarName}.$1`);
++        }
+         vertexCode = leftOverUBO + vertexCode;
+         fragmentCode = leftOverUBO + fragmentCode;
+         // Vertex code
+@@ -477,10 +518,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         this._webgpuProcessingContext.vertexBufferKindToNumberOfComponents = {};
+         return { vertexCode, fragmentCode };
+     }
+-    _generateLeftOverUBOCode(name, uniformBufferDescription) {
++    /** Myco patch (ADR 0737): declares the block of the view's values. */
++    _buildViewUBO() {
++        const name = WebGPUShaderProcessor.ViewUBOName;
++        const context = this._webgpuProcessingContext;
++        // A lit material has used up the uniform buffers WebGPU allows a stage (12: the scene's, the mesh's, eight lights'...):
++        // its view's values are read as storage, laid out alike.
++        const full = context.bindGroupLayoutEntries.reduce((n, group) => n + group.filter((e) => e.buffer?.type === "uniform").length, 0) >= 12;
++        let availableUBO = context.availableBuffers[name];
++        if (!availableUBO) {
++            availableUBO = { binding: context.getNextFreeUBOBinding() };
++            context.availableBuffers[name] = availableUBO;
++            const type = full ? "read-only-storage" /* WebGPUConstants.BufferBindingType.ReadOnlyStorage */ : "uniform" /* WebGPUConstants.BufferBindingType.Uniform */;
++            this._addBufferBindingDescription(name, availableUBO, type, true);
++            this._addBufferBindingDescription(name, availableUBO, type, false);
++        }
++        const code = this._generateLeftOverUBOCode(name, availableUBO, context.viewUniforms, viewVarName);
++        return full ? code.replace("var<uniform>", "var<storage, read>") : code;
++    }
++    _generateLeftOverUBOCode(name, uniformBufferDescription, uniforms = this._webgpuProcessingContext.leftOverUniforms, varName = leftOverVarName) {
+         let stridedArrays = "";
+         let ubo = `struct ${name} {\n`;
+-        for (const leftOverUniform of this._webgpuProcessingContext.leftOverUniforms) {
++        for (const leftOverUniform of uniforms) {
+             const type = leftOverUniform.type.replace(/^(.*?)(<.*>)?$/, "$1");
+             const size = WebGPUShaderProcessor.UniformSizes[type];
+             if (leftOverUniform.length > 0) {
+@@ -503,10 +562,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         }
+         ubo += "};\n";
+         ubo = `${stridedArrays}\n${ubo}`;
+-        ubo += `@group(${uniformBufferDescription.binding.groupIndex}) @binding(${uniformBufferDescription.binding.bindingIndex}) var<uniform> ${leftOverVarName} : ${name};\n`;
++        ubo += `@group(${uniformBufferDescription.binding.groupIndex}) @binding(${uniformBufferDescription.binding.bindingIndex}) var<uniform> ${varName} : ${name};\n`;
          return ubo;
      }
      _processSamplers(code, isVertex) {
@@ -229,6 +660,44 @@ index ec0fd88..7910a7d 100644
  /**
   * Method called to create the default rescale post process on each engine.
   */
+diff --git a/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js b/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
+index 8a06451..6de7e52 100644
+--- a/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
++++ b/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
+@@ -1425,7 +1425,9 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+         else {
+             view = elements;
+         }
+-        const dataBuffer = this._bufferManager.createBuffer(view, WebGPUConstants.BufferUsage.Uniform | WebGPUConstants.BufferUsage.CopyDst, label);
++        // Myco patch (ADR 0737): a shader with no uniform buffer to spare reads the view's values as storage.
++        const storage = label?.startsWith("viewValues") ? WebGPUConstants.BufferUsage.Storage : 0;
++        const dataBuffer = this._bufferManager.createBuffer(view, WebGPUConstants.BufferUsage.Uniform | WebGPUConstants.BufferUsage.CopyDst | storage, label);
+         return dataBuffer;
+     }
+     /**
+@@ -2890,6 +2892,22 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+             }
+             this.bindUniformBufferBase(webgpuPipelineContext.uniformBuffer.getBuffer(), 0, WebGPUShaderProcessor.LeftOvertUBOName);
+         }
++        const viewBuffer = webgpuPipelineContext.viewBuffer;
++        if (viewBuffer) {
++            // Myco patch (ADR 0737): the view's values. `_mycoView` says whose copy the draw being bound reads: one every draw of its
++            // view shares (`owner`), already filled when another draw wrote it (`kept`). Any other draw has its own.
++            const view = this._mycoView;
++            const shared = view && view.context === this._currentDrawContext && view.effect === this._currentEffect ? view : null;
++            if (!shared?.kept) {
++                if (this._useOwnerKeyedUniformBufferSlots) {
++                    viewBuffer._updateOwnerKeyed(shared ? shared.owner : this._currentDrawContext);
++                }
++                else {
++                    viewBuffer.update();
++                }
++                this.bindUniformBufferBase(viewBuffer.getBuffer(), 0, WebGPUShaderProcessor.ViewUBOName);
++            }
++        }
+         if (this._snapshotRendering.play) {
+             this._reportDrawCall();
+             return;
 diff --git a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js b/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
 index 4e54dfc..54c66d4 100644
 --- a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js

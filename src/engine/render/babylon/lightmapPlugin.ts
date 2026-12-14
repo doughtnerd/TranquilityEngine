@@ -206,8 +206,16 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     return "MycoLightmapPlugin";
   }
 
-  /** ADR 0735: the mesh's atlas is all it binds. Meshes share materials across atlases, so the textures are bound anyway. */
-  override keptValues(): void {}
+  /** ADR 0735: the mesh's atlas is all it binds. Meshes share materials across atlases, so a kept draw binds it too. */
+  override keptValues(put: (value: unknown) => void, subMesh: SubMesh): void {
+    const mesh = subMesh.getRenderingMesh();
+    const atlas = sources.get(mesh);
+    put(atlas);
+    if (!atlas) return;
+    const t = lightmapTextures(mesh.getScene(), atlas);
+    put(t.light._texture);
+    put(t.direction?._texture);
+  }
 
   override bindKept(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
     this.hardBindForSubMesh(ubo, scene, engine, subMesh);
@@ -308,11 +316,9 @@ export function markLightmapSource(mesh: Mesh, atlas: LightmapAtlas, thin?: Floa
   }
 }
 
-/** Set an instance's (or a lone mesh's) `[sx, sy, ox, oy]` in its instanced buffer. */
+/** Set an instance's (or a lone mesh's) `[sx, sy, ox, oy]` in its instanced buffer: a vector of its own, as Babylon starts an instance with its source's. */
 export function setLightmapST(mesh: AbstractMesh, st: ArrayLike<number>): void {
-  const v = mesh.instancedBuffers?.[LIGHTMAP_ST_ATTRIBUTE] as Vector4 | null | undefined;
-  if (v instanceof Vector4) v.set(st[0]!, st[1]!, st[2]!, st[3]!);
-  else if (mesh.instancedBuffers) mesh.instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] = new Vector4(st[0]!, st[1]!, st[2]!, st[3]!);
+  if (mesh.instancedBuffers) mesh.instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] = new Vector4(st[0]!, st[1]!, st[2]!, st[3]!);
 }
 
 /** The atlas a batch source samples, or null. */

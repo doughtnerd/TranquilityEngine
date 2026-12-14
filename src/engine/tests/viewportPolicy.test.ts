@@ -103,6 +103,17 @@ describe("viewport handle render policy (ADR 0129)", () => {
     expect(port.policy).toMatchObject({ sceneView: false, drawPolicy: "perObject" });
   });
 
+  it("a game World stays batched until something needs a mesh per object (ADR 0737)", () => {
+    const { port, handle } = setup(false);
+    handle.grid();
+    handle.setSelection([]);
+    handle.setColors({ background: 1, grid: 2, gridCenter: 3, outline: 4, cameraGizmo: 5 });
+    expect(port.policy.drawPolicy).toBe("batched");
+    handle.setSelection([GameObject.create("a")]);
+    handle.setSelectionShown(true);
+    expect(port.policy.drawPolicy).toBe("perObject");
+  });
+
   it("an eager handle does not set perObject a second time on first use", () => {
     const { port, handle } = setup(true);
     handle.pick(0, 0);

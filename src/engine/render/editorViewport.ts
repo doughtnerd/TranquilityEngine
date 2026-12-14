@@ -294,14 +294,18 @@ export class ViewportHandle implements EditorViewport {
     if (this.wanted && !this.adapter) this.live();
   }
 
-  /** The adapter, connecting (and replaying the state kept so far, once) if it has just arrived. */
-  private live(): ViewportAdapter | null {
-    if (this.adapter) return this.adapter;
-    this.wanted = true;
-    if (!this.perObjectSet) {
+  /**
+   * The adapter, connecting (and replaying the state kept so far, once) if it has just arrived. `objects`: for what only
+   * a mesh per object answers (picking, outlines, drawn bounds), so a game World asked for anything else keeps drawing in
+   * batches, as the exported game does (ADR 0737).
+   */
+  private live(objects = this.selection.length > 0): ViewportAdapter | null {
+    if (objects && !this.perObjectSet) {
       this.perObjectSet = true;
       this.policy.setPolicy({ drawPolicy: "perObject" });
     }
+    if (this.adapter) return this.adapter;
+    this.wanted = true;
     const a = this.connect();
     if (!a) return null;
     this.adapter = a;
@@ -354,7 +358,7 @@ export class ViewportHandle implements EditorViewport {
 
   setGizmo(nodes: readonly GameObject[], options: GizmoOptions, handlers: GizmoHandlers | null): void {
     this.gizmo = { nodes: [...nodes], options, handlers };
-    this.live()?.setGizmo(this.gizmo.nodes, options, handlers);
+    this.live(nodes.length > 0)?.setGizmo(this.gizmo.nodes, options, handlers);
   }
 
   setCameraPreview(camera: Camera | null, frame: HTMLElement | null): void {
@@ -440,7 +444,7 @@ export class ViewportHandle implements EditorViewport {
   }
 
   pick(x: number, y: number): GameObject[] {
-    return this.live()?.pick(x, y) ?? [];
+    return this.live(true)?.pick(x, y) ?? [];
   }
 
   rayAt(x: number, y: number): ViewRay | null {
@@ -467,16 +471,16 @@ export class ViewportHandle implements EditorViewport {
   }
 
   screenBounds(root: GameObject): { node: GameObject; rect: ScreenRect }[] {
-    return this.live()?.screenBounds(root) ?? [];
+    return this.live(true)?.screenBounds(root) ?? [];
   }
 
   drawnBounds(node: GameObject): WorldBox | null {
-    return this.live()?.drawnBounds(node) ?? null;
+    return this.live(true)?.drawnBounds(node) ?? null;
   }
 
   spriteSize(node: GameObject): [number, number] | null {
     const s = node.getBehavior(SpriteRenderer);
-    const a = s ? this.live() : null;
+    const a = s ? this.live(true) : null;
     if (!s || !a) return null; // headless, or not loaded yet: like every query, nothing
     return s.size ? [s.size.x, s.size.y] : a.spriteSize(s);
   }
@@ -541,6 +545,6 @@ export class ViewportHandle implements EditorViewport {
   }
 
   castRaysDown(grid: DownRayGrid, components: ReadonlySet<Component>): DownRayHits | null {
-    return this.live()?.castRaysDown(grid, components) ?? null;
+    return this.live(true)?.castRaysDown(grid, components) ?? null;
   }
 }

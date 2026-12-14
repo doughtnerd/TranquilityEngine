@@ -1,6 +1,6 @@
 // ADR 0735: a material that hasn't changed is not bound again (`render/babylon/steadyMaterials.ts`). No WebGPU in
 // Node, so the null engine stands in for Babylon's WebGPU engine with the members a bind reads. Materials, meshes and
-// the uniform block with its buffer per draw are Babylon's own; `gpu` is what each draw's buffer holds when it draws.
+// the uniform blocks with their buffer per draw are Babylon's own; `gpu` is what each draw's buffers hold when it draws.
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
@@ -26,6 +26,12 @@ interface Block extends Pick<UniformBuffer, "addUniform" | "create" | "getBuffer
   _uniformLocations: Record<string, number>;
   _updateOwnerKeyed(owner: object): void;
 }
+/** The engine's word on whose view values the draw being bound reads (`WebGPUEngine._mycoView`). */
+interface ReadsView {
+  context: object | null;
+  owner: object | null;
+  kept: boolean;
+}
 interface Draw {
   buffers: Record<string, unknown>;
   setBuffer(name: string, buffer: unknown): void;
@@ -36,15 +42,22 @@ let scene: Scene;
 let binds: number;
 let uploaded: Map<unknown, Float32Array>;
 let frame: number;
+let viewBlock: Block;
 
-/** A compiled shader whose block holds `values`, written by name as WebGPU's pipeline context does. */
-function shader(values: Record<string, number>, defines = "#define FOG") {
-  const block = new UniformBuffer(engine, undefined, undefined, "LeftOver", false, true) as unknown as Block;
+function blockOf(label: string, values: Record<string, number>): Block {
+  const block = new UniformBuffer(engine, undefined, undefined, label, false, true) as unknown as Block;
   for (const [name, size] of Object.entries(values)) block.addUniform(name, size);
   block.create();
-  const pipeline = { uniformBuffer: block, shaderProcessingContext: { textureNames: [] } };
+  return block;
+}
+
+/** A compiled shader whose own block holds `values`, and which reads the fog's colour of the view, written by name as WebGPU's pipeline context does. */
+function shader(values: Record<string, number>, defines = "#define FOG") {
+  const block = blockOf("LeftOver", values);
+  const pipeline = { uniformBuffer: block, viewBuffer: viewBlock, shaderProcessingContext: { textureNames: [] } };
   const write = (name: string, v: number[]) => {
     if (name in values) block.updateUniform(name, v, values[name]!);
+    else if (name in VIEW) viewBlock.updateUniform(name, v, VIEW[name]!);
   };
   const own: Record<string, unknown> = {
     defines,
@@ -61,7 +74,8 @@ function shader(values: Record<string, number>, defines = "#define FOG") {
 }
 type Shader = ReturnType<typeof shader>;
 
-const VALUES = { vAlbedoColor: 4, vFogColor: 3 };
+const VALUES = { vAlbedoColor: 4 };
+const VIEW: Record<string, number> = { vFogColor: 3 };
 
 /** A box with its own material, and how it is drawn. */
 function thing(s: Shader, name = "thing") {
@@ -95,11 +109,15 @@ function pass(...things: Thing[]) {
     Object.assign(engine, { _currentDrawContext: t.draw, _currentMaterialContext: t.own });
     t.material.bindForSubMesh(t.mesh.computeWorldMatrix(), t.mesh, t.mesh.subMeshes[0]!);
     t.shader.block._updateOwnerKeyed(t.draw);
-    return t.shader.block.getBuffer();
+    const reads = (engine as unknown as { _mycoView?: ReadsView })._mycoView;
+    const told = reads?.context === t.draw ? reads : null;
+    if (!told?.kept) viewBlock._updateOwnerKeyed(told?.owner ?? t.draw);
+    return { own: t.shader.block.getBuffer() as unknown, view: told?.kept ? t.draw.buffers["ViewValues"] : viewBlock.getBuffer() };
   });
   const read = (i: number, name: string, size = 3) => {
-    const at = things[i]!.shader.block._uniformLocations[name]!;
-    return Array.from(uploaded.get(gpu[i])!.subarray(at, at + size), (v) => +v.toFixed(3));
+    const block = name in VIEW ? viewBlock : things[i]!.shader.block;
+    const at = block._uniformLocations[name]!;
+    return Array.from(uploaded.get(name in VIEW ? gpu[i]!.view : gpu[i]!.own)!.subarray(at, at + size), (v) => +v.toFixed(3));
   };
   return { binds, read };
 }
@@ -121,6 +139,7 @@ beforeEach(() => {
   scene.activeCamera = new FreeCamera("camera", Vector3.Zero(), scene);
   scene.fogMode = Scene.FOGMODE_LINEAR;
   scene.fogColor = new Color3(0.5, 0.5, 0.5);
+  viewBlock = blockOf("viewValues", VIEW);
 });
 afterEach(() => engine.dispose());
 
@@ -156,8 +175,8 @@ describe("kept materials (ADR 0735)", () => {
     expect(p.read(1, "vFogColor")).toEqual(linear(scene.fogColor));
   });
 
-  it("takes them from another shader's draw, wherever its block has them", () => {
-    const a = thing(shader(VALUES)), b = thing(shader({ vFogColor: 3, vEmissiveColor: 3, vAlbedoColor: 4 }, "#define FOG\n#define BUMP"));
+  it("takes them from another shader's draw", () => {
+    const a = thing(shader(VALUES)), b = thing(shader({ vEmissiveColor: 3, vAlbedoColor: 4 }, "#define FOG\n#define BUMP"));
     settle(a, b);
     scene.fogColor = new Color3(0.1, 0.2, 0.3);
     const p = pass(a, b);

@@ -138,6 +138,10 @@ interface InstanceBatch {
 interface ThinPass {
   readonly source: Mesh;
   buffer: Float32Array;
+  /** Last frame's matrices, once something draws motion vectors (`scene.needsPreviousWorldMatrices`); else null. */
+  previous: Float32Array | null;
+  /** What `buffer` and the rest hold, an instance each: `ThinDrawable.contents` when it was written. */
+  held: Float64Array;
   /** Its fade values, one per instance, in a fade batch (ADR 0542 §4); else null. */
   fades: Float32Array | null;
   /** Its lightmap scale-offsets, four per instance, in a lightmapped batch (ADR 0690 §7); else null. */
@@ -171,10 +175,19 @@ interface ThinBatch {
   passes: Map<PassKey, ThinPass>;
 }
 
+/** Numbers the contents of thin drawables: no two drawables, nor one before and after a change, share one. */
+let contentsMade = 0;
+
 class ThinDrawable implements Drawable {
   readonly mode = "thin" as const;
   readonly mesh = null;
   index = -1;
+  /** Names its matrix, fade and lightmap scale-offset: a new number each time one changes. */
+  contents = ++contentsMade;
+  /** Its matrix before it last moved, and the frame that was (`MeshBatches.frame`): motion vectors read them. */
+  readonly before = new Float32Array(16);
+  movedAt = -1;
+  private placed = false;
   readonly matrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   /** Its world AABB, for per-cascade compaction. */
   readonly box = new Float32Array(6);
@@ -186,6 +199,7 @@ class ThinDrawable implements Drawable {
     readonly key: string,
     readonly draw: DrawKey,
     readonly batch: ThinBatch,
+    private readonly clock: { readonly frame: number },
   ) {
     transformAabb(meshBounds(draw.src), this.matrix, 0, this.box);
   }
@@ -196,10 +210,13 @@ class ThinDrawable implements Drawable {
     return this.index >= 0;
   }
   setFade(value: number): void {
+    if (value === this.fade) return;
     this.fade = value;
+    this.contents = ++contentsMade;
   }
   setLightmapST(st: ArrayLike<number>): void {
     for (let i = 0; i < 4; i++) this.st[i] = st[i]!;
+    this.contents = ++contentsMade;
     const b = this.batch;
     if (this.index >= 0 && b.sts) {
       b.sts.set(this.st, this.index * 4);
@@ -207,6 +224,13 @@ class ThinDrawable implements Drawable {
     }
   }
   setMatrix(m: Matrix): void {
+    // Where it starts isn't a move; nor does a second one in a frame change where it was last frame.
+    if (this.placed && this.movedAt !== this.clock.frame) {
+      this.before.set(this.matrix);
+      this.movedAt = this.clock.frame;
+    }
+    this.placed = true;
+    this.contents = ++contentsMade;
     m.copyToArray(this.matrix);
     transformAabb(meshBounds(this.draw.src), this.matrix, 0, this.box);
     if (this.index >= 0) {
@@ -295,14 +319,17 @@ export class MeshBatches implements CascadeExpander {
   private readonly passOwner = new WeakMap<AbstractMesh, ThinBatch>();
   private readonly casterOwner = new WeakMap<AbstractMesh, ThinBatch>();
   private now = 0;
+  /** Frames so far (`setTime` starts one). */
+  frame = 0;
   /** `flush` calls so far: what free instances' ages count in. */
   private frames = 0;
   private passMode = false;
 
   constructor(private readonly scene: Scene) {}
 
-  /** The time in seconds (the feature's frame clock): retention is measured against it. */
+  /** A frame starts, at `now` seconds (the feature's frame clock): retention is measured against it. */
   setTime(now: number): void {
+    this.frame++;
     this.now = now;
   }
 
@@ -351,7 +378,7 @@ export class MeshBatches implements CascadeExpander {
     batch.members++;
     batch.emptySince = -1;
     if (batch.kind === "thin") {
-      const d = new ThinDrawable(key, { ...k }, batch);
+      const d = new ThinDrawable(key, { ...k }, batch, this);
       if (matrix) d.setMatrix(matrix);
       d.setEnabled(true);
       return d;
@@ -575,14 +602,14 @@ export class MeshBatches implements CascadeExpander {
     if (sts) markLightmapSource(source, b.draw.lightmap!, sts);
     source.thinInstanceCount = 0;
     source.setEnabled(false);
-    p = { source, buffer, fades, sts, list: [], count: 0, used: this.now, deferred };
+    p = { source, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred };
     b.passes.set(key, p);
     this.passOwner.set(source, b);
     if (key === CASTERS_PASS) this.casterOwner.set(source, b);
     return p;
   }
 
-  /** Write `list`'s matrices into a pass's buffer and upload them. */
+  /** Have a pass's buffers hold `list`: what they hold already stays, so nothing is uploaded for a pass that draws the same. */
   private upload(p: ThinPass, list: readonly ThinDrawable[]): void {
     const n = list.length;
     if (n === 0) {
@@ -593,29 +620,49 @@ export class MeshBatches implements CascadeExpander {
       }
       return;
     }
-    let grown = false;
-    if (n * 16 > p.buffer.length) {
+    const velocity = this.scene.needsPreviousWorldMatrices;
+    const regrown = n * 16 > p.buffer.length;
+    if (regrown) {
       let size = p.buffer.length;
       while (size < n * 16) size *= 2;
       p.buffer = new Float32Array(size);
+      p.held = new Float64Array(size / 16);
       if (p.fades) p.fades = new Float32Array(size / 16);
       if (p.sts) p.sts = new Float32Array(size / 4);
-      grown = true;
     }
-    for (let i = 0; i < n; i++) p.buffer.set(list[i].matrix, i * 16);
-    const fades = p.fades;
-    if (fades) for (let i = 0; i < n; i++) fades[i] = list[i].fade;
-    const sts = p.sts;
-    if (sts) for (let i = 0; i < n; i++) sts.set(list[i].st, i * 4);
-    if (grown) {
-      setThinInstanceMatrices(p.source, p.buffer);
+    const newPrevious = velocity !== !!p.previous || (velocity && regrown);
+    if (newPrevious) {
+      p.previous = velocity ? new Float32Array(p.buffer.length) : null;
+      p.held.fill(0);
+    }
+    const { buffer, previous, held, fades, sts } = p;
+    let changed = p.count !== n;
+    for (let i = 0; i < n; i++) {
+      const d = list[i]!;
+      const moving = previous !== null && d.movedAt === this.frame;
+      // The frame after a move writes it again: last frame's matrix is this one's then.
+      const contents = moving ? -d.contents : d.contents;
+      if (held[i] === contents) continue;
+      held[i] = contents;
+      changed = true;
+      buffer.set(d.matrix, i * 16);
+      previous?.set(moving ? d.before : d.matrix, i * 16);
+      if (fades) fades[i] = d.fade;
+      sts?.set(d.st, i * 4);
+    }
+    if (!changed) return;
+    if (regrown) {
+      setThinInstanceMatrices(p.source, buffer);
       if (fades) p.source.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, fades, 1, false);
       if (sts) p.source.thinInstanceSetBuffer(LIGHTMAP_ST_ATTRIBUTE, sts, 4, false);
     }
+    // Given the previous matrices, Babylon doesn't copy this frame's over them before the GPU has drawn with them.
+    if (newPrevious || regrown) p.source.thinInstanceSetBuffer("previousMatrix", previous, 16, false);
     p.source.thinInstanceCount = n;
     markThinInstancesChanged(p.source); // ADR 0702
-    if (!grown) {
+    if (!regrown) {
       p.source.thinInstanceBufferUpdated("matrix");
+      if (previous && !newPrevious) p.source.thinInstanceBufferUpdated("previousMatrix");
       if (fades) p.source.thinInstanceBufferUpdated(LOD_FADE_ATTRIBUTE);
       if (sts) p.source.thinInstanceBufferUpdated(LIGHTMAP_ST_ATTRIBUTE);
     }

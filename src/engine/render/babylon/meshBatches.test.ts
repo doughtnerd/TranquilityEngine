@@ -6,10 +6,10 @@ import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
 import { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { meshesIfLoaded, type ModelMesh } from "../../scene/models";
 import { attachLods } from "../../models/lod/meshLods";
 import { meshOf } from "./modelVertices";
@@ -170,6 +170,37 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect(ds[0].source.isEnabled()).toBe(true);
   });
 
+  it("writes a pass's buffers only when what it draws changed, and gives the matrices before a move (ADR 0737)", () => {
+    const d = batches.acquire(key(sphereWithLevel(), "thin"), "d");
+    at(d, 1);
+    scene.needsPreviousWorldMatrices = true;
+    batches.setPassMode(true);
+    const given = vi.spyOn(Mesh.prototype, "thinInstanceSetBuffer");
+    const written = vi.spyOn(Mesh.prototype, "thinInstanceBufferUpdated");
+    let time = 0;
+    const frame = (move?: number) => {
+      batches.setTime(++time);
+      if (move !== undefined) at(d, move);
+      written.mockClear();
+      batches.beginPasses();
+      batches.add(d, "view", []);
+      batches.endPasses();
+      return written.mock.calls.map(([kind]) => kind);
+    };
+    frame();
+    frame();
+    expect(frame()).toEqual([]);
+    const held = (kind: string) => (given.mock.calls.filter(([k]) => k === kind).at(-1)![1] as Float32Array)[12];
+    expect(frame(7)).toEqual(["matrix", "previousMatrix"]);
+    expect([held("matrix"), held("previousMatrix")]).toEqual([7, 1]);
+    // The frame after: where it stands is where it was.
+    frame();
+    expect([held("matrix"), held("previousMatrix")]).toEqual([7, 7]);
+    expect(frame()).toEqual([]);
+    given.mockRestore();
+    written.mockRestore();
+  });
+
   it("disposes a pass's source once it has drawn nothing for a few seconds", () => {
     const d = batches.acquire(key(sphereWithLevel(), "thin"), "d");
     batches.setPassMode(true);
@@ -306,6 +337,9 @@ describe("mesh batches (ADR 0108, 0542)", () => {
       expect(lightmapAtlasOf(plain.source)).toBeNull();
       expect([...((auto.mesh as InstancedMesh).instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] as { asArray(): number[] }).asArray()]).toEqual([1, 1, 0, 0]);
       auto.setLightmapST([0.25, 0.5, 0.125, 0.75]);
+      expect([...((auto.mesh as InstancedMesh).instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] as { asArray(): number[] }).asArray()]).toEqual([0.25, 0.5, 0.125, 0.75]);
+      const other = batches.acquire(lit(a0), "b");
+      other.setLightmapST([0.5, 0.5, 0, 0]); // its own, not the batch's
       expect([...((auto.mesh as InstancedMesh).instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] as { asArray(): number[] }).asArray()]).toEqual([0.25, 0.5, 0.125, 0.75]);
       // off: the mesh of its own.
       const off = batches.acquire(lit(a1, "off"), "o");
