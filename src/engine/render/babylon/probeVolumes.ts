@@ -103,7 +103,7 @@ export class BabylonProbeVolumes implements BabylonFeature {
   private readonly copier: CubeCopier;
   private capture: ProbeCapture | null = null;
   private ready = false;
-  private meshes: readonly AbstractMesh[] = [];
+  private meshes: () => AbstractMesh[] = () => [];
   private camera: TargetCamera | null = null;
   // Per-frame scratch (no allocation in sync).
   private readonly live: Entry[] = [];
@@ -242,7 +242,7 @@ export class BabylonProbeVolumes implements BabylonFeature {
     if (!job || !this.ready || job.next >= job.grid.count || !this.copier.ready()) return;
     this.capture ??= new ProbeCapture("myco.lightProbes", PROBE_VOLUME_FACE, this.scene);
     const capture = this.capture;
-    capture.renderList = this.meshes as AbstractMesh[];
+    capture.renderList = this.meshes;
     const previous = this.scene.activeCamera;
     const cam = this.camera ?? previous ?? this.scene.cameras[0] ?? null;
     if (cam) this.scene.activeCamera = cam; // render targets read the scene's camera for culling, LOD and the probe's clip planes
@@ -277,7 +277,7 @@ export class BabylonProbeVolumes implements BabylonFeature {
         continue;
       }
       const grid = e.grid;
-      const meshes = new Set(this.meshes);
+      const meshes = new Set(this.meshes());
       this.job = {
         entry: e,
         grid,

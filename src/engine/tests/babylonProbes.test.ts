@@ -47,7 +47,7 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
   };
   const sync = (ready = true) => {
     engine.step(1 / 60);
-    probes.sync(World.require(), [], ready);
+    probes.sync(World.require(), () => [], ready);
   };
 
   it("captures once the scene is ready, and then reflects into the smallest box holding a point", () => {
@@ -170,7 +170,7 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
       new FreeCamera("camera", BabylonVector3.Zero(), scene);
       probe([0, 0, 0], [10, 10, 10]);
       engine.step(1 / 60);
-      probes.sync(World.require(), [mesh], true);
+      probes.sync(World.require(), () => [mesh], true);
       const sampled = probes.lookup(0, 0, 0)!.texture.getInternalTexture();
       cubes = [];
       probes.capture(null);
@@ -193,7 +193,7 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
       probe([0, 0, 0], [10, 10, 10]);
       probe([30, 0, 0], [10, 10, 10]);
       engine.step(1 / 60);
-      probes.sync(World.require(), [mesh], true);
+      probes.sync(World.require(), () => [mesh], true);
       const sampled = [probes.lookup(0, 0, 0)!, probes.lookup(30, 0, 0)!].map((h) => (h.texture as RenderTargetTexture).renderTarget);
       bound.length = 0;
       probes.capture(null);
@@ -218,7 +218,7 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
       new FreeCamera("camera", BabylonVector3.Zero(), scene);
       probe([0, 0, 0], [50, 50, 50]);
       engine.step(1 / 60);
-      probes.sync(World.require(), [near.m, speck.m, around.m], true);
+      probes.sync(World.require(), () => [near.m, speck.m, around.m], true);
       for (let frame = 0; frame < 3; frame++) {
         await copierCompiled(); // and the boxes' material, which the first capture starts compiling
         probes.capture(null);
@@ -235,7 +235,7 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
       new FreeCamera("camera", BabylonVector3.Zero(), scene);
       probe([0, 0, 0], [10, 10, 10]);
       engine.step(1 / 60);
-      probes.sync(World.require(), [mesh], true);
+      probes.sync(World.require(), () => [mesh], true);
       await copierCompiled();
       // What marks every material using the scene's image processing dirty.
       const dirty = vi.spyOn(scene.imageProcessingConfiguration.onUpdateParameters, "notifyObservers");
@@ -292,7 +292,7 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
       };
       const step = () => {
         engine.step(1 / 60);
-        probes.sync(World.require(), [mesh], true);
+        probes.sync(World.require(), () => [mesh], true);
         probes.capture(null);
       };
       await copierCompiled();

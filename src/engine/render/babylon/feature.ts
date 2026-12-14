@@ -71,8 +71,8 @@ export interface FeatureSyncContext {
   viewCamera: TargetCamera | null;
   /** Whether the World's materials and models have all loaded. Set from `capture` on. */
   ready: boolean;
-  /** What reflection probes capture: the scene's meshes minus editor-only ones. Set from `capture` on. */
-  probeMeshes: readonly AbstractMesh[];
+  /** What probes capture now: the scene's meshes minus editor-only ones. Walks the whole scene: ask only to capture. */
+  probeMeshes(): AbstractMesh[];
 }
 
 /** The core diagnostics a built-in feature fills (the lighting rig's, the probes'), merged into `RenderSurface.diagnostics()`. */

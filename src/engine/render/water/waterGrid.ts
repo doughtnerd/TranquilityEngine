@@ -55,7 +55,8 @@ export class WaterGrid {
         let step = 1;
         if (view) {
           const x0 = i * span - half, z0 = j * span - half;
-          const distance = view.orthographic ? 1 : Math.hypot(outside(view.x, x0, Math.min(x0 + span, half)), view.y, outside(view.z, z0, Math.min(z0 + span, half)));
+          const dx = outside(view.x, x0, Math.min(x0 + span, half)), dz = outside(view.z, z0, Math.min(z0 + span, half));
+          const distance = view.orthographic ? 1 : Math.sqrt(dx * dx + view.y * view.y + dz * dz);
           const was = steps[b]!;
           // Step s needs (s / 2)² times the distance step 2 does.
           while (step < BLOCK_CELLS && distance >= near * step * step * (step * 2 <= was ? 1 - KEEP : 1 + KEEP)) step *= 2;

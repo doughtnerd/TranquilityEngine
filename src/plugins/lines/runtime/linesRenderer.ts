@@ -14,7 +14,7 @@ import { PICK_ORDER, type BabylonFeature, type BabylonFeatureFactory, type Drawn
 import type { DynamicMesh, DynamicMeshHost } from "../../../engine/render/dynamicMeshes";
 import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatches";
 import { LineRenderer } from "./LineRenderer";
-import { buildRibbon, type RibbonMesh } from "./ribbon";
+import { buildRibbon, type RibbonInput, type RibbonMesh } from "./ribbon";
 import type { RibbonRenderer } from "./RibbonRenderer";
 import { TrailRenderer } from "./TrailRenderer";
 
@@ -38,11 +38,25 @@ interface DrawnRibbon {
 interface Entry {
   mesh: DynamicMesh | null;
   batch: QuadBatch | null;
+  /** The last ribbon built and what from: one that stands still isn't built and uploaded again (ADR 0746). */
+  built: { from: RibbonInput; ribbon: RibbonMesh | null } | null;
+  /** The ribbon `mesh` holds. */
+  held: RibbonMesh | null;
   drawn: DrawnRibbon | null;
 }
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const WHITE: Gradient = { colors: [[0, "#ffffff"]], alphas: [[0, 1]] };
+
+const sameList = (a: ArrayLike<number> | null | undefined, b: ArrayLike<number> | null | undefined): boolean => {
+  if (!a || !b) return !a && !b;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+const sameInput = (a: RibbonInput, b: RibbonInput): boolean =>
+  a.closed === b.closed && a.cornerVertices === b.cornerVertices && a.capVertices === b.capVertices && a.textureMode === b.textureMode &&
+  sameList(a.points, b.points) && sameList(a.halfWidths, b.halfWidths) && sameList(a.colors, b.colors) && sameList(a.textureScale, b.textureScale) && sameList(a.normal, b.normal);
 
 /** A curve field as scenes and scripts hold it, or a flat 1 when it isn't one. */
 const curveOf = (v: unknown): Curve => (Array.isArray(v) && v.length > 0 ? (v as Curve) : [[0, 1]]);
@@ -107,7 +121,7 @@ export class LinesRenderer implements BabylonFeature {
 
   private syncOne(world: World, c: RibbonRenderer): void {
     let e = this.entries.get(c);
-    if (!e) this.entries.set(c, (e = { mesh: null, batch: null, drawn: null }));
+    if (!e) this.entries.set(c, (e = { mesh: null, batch: null, built: null, held: null, drawn: null }));
     const hide = (): void => {
       e.mesh?.setVisible(false);
       e.batch?.setVisible(false);
@@ -149,7 +163,7 @@ export class LinesRenderer implements BabylonFeature {
         normal = [node[at + 8]! / l, node[at + 9]! / l, node[at + 10]! / l];
       }
     }
-    const mesh = buildRibbon({
+    const from: RibbonInput = {
       points,
       closed,
       halfWidths,
@@ -159,13 +173,15 @@ export class LinesRenderer implements BabylonFeature {
       textureMode: c.textureMode,
       textureScale: [c.textureScale.x, c.textureScale.y],
       normal,
-    });
+    };
+    if (!e.built || !sameInput(e.built.from, from)) e.built = { from, ribbon: buildRibbon(from) };
+    const mesh = e.built.ribbon;
     if (!mesh) return hide();
 
     let order: number | null = null;
     if (twoD) {
       e.mesh?.dispose();
-      e.mesh = null;
+      e.mesh = e.held = null;
       // In a y-sorted layer its sort point is its node's world position (ADR 0440).
       const y = node[at + 13]!;
       order = this.draw2D(e, c, mesh, matrix, y);
@@ -181,7 +197,8 @@ export class LinesRenderer implements BabylonFeature {
 
   private draw3D(e: Entry, c: RibbonRenderer, mesh: RibbonMesh, matrix: ArrayLike<number>): void {
     if (!e.mesh) e.mesh = this.host.dynamicMeshes.createMesh(`${c instanceof TrailRenderer ? "trail" : "line"}:${c.node.name}`);
-    e.mesh.setGeometry({ positions: mesh.positions, uvs: mesh.uvs, colors: mesh.colors, indices: mesh.indices, normals: mesh.normals, ribbon: mesh.ribbon });
+    if (e.held !== mesh) e.mesh.setGeometry({ positions: mesh.positions, uvs: mesh.uvs, colors: mesh.colors, indices: mesh.indices, normals: mesh.normals, ribbon: mesh.ribbon });
+    e.held = mesh;
     e.mesh.setLook(c.material, c.texture);
     e.mesh.setShadows(c.castShadows, c.receiveShadows);
     e.mesh.setMatrix(matrix);

@@ -79,6 +79,25 @@ describe("line and trail drawing (ADR 0396)", () => {
     expect(ribbon(drawn[0]!).halfWidth).toBeCloseTo(0.1);
   });
 
+  it("builds and uploads a line again only when its shape changes (ADR 0746)", async () => {
+    const engine = await headless();
+    const { host, meshes } = fakeHosts();
+    const lines = new LinesRenderer(host);
+    const line = GameObject.create("rope").addBehavior(LineRenderer, { positions: [new Vector3(0, 0, 0), new Vector3(0, 0, 4)] });
+    const given = () => {
+      lines.sync(engine.world);
+      return meshes[0]!.geometry;
+    };
+    const first = given();
+    expect(given()).toBe(first);
+    line.positions[1]!.z = 5; // the same points, moved in place
+    const moved = given();
+    expect(moved).not.toBe(first);
+    expect(moved!.positions[8]).toBe(5);
+    line.width = 2;
+    expect(given()).not.toBe(moved);
+  });
+
   it("puts a node-space line under its node's matrix and reports its points in world space", async () => {
     const engine = await headless();
     const { host, meshes } = fakeHosts();

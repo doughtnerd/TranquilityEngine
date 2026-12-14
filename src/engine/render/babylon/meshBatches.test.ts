@@ -9,7 +9,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
+import { CASCADE_REFRESH_FRAMES, CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import type { Casters } from "./shadowCulling";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { meshesIfLoaded, type ModelMesh } from "../../scene/models";
@@ -221,6 +221,39 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     batches.beginPasses();
     batches.endPasses();
     expect(a.isDisposed()).toBe(true);
+  });
+
+  it("keeps a cascade's source between the redraws of its still casters, and makes none a caster doesn't reach (ADR 0746)", () => {
+    const d = batches.acquire(key(sphereWithLevel(), "thin"), "d");
+    at(d, 0, 0, 0);
+    batches.setPassMode(true);
+    const frame = (time: number) => {
+      batches.setTime(time);
+      batches.beginPasses();
+      batches.add(d, CASTERS_PASS, []);
+      batches.endPasses();
+    };
+    frame(0);
+    const casters: AbstractMesh[] = [];
+    batches.passMeshes(CASTERS_PASS, casters);
+    const draw = (layer: number, x: number) => {
+      const planes = [new Plane(1, 0, 0, 10 - x), new Plane(-1, 0, 0, 10 + x)];
+      const out: AbstractMesh[] = [];
+      batches.begin(1, layer, "all", planes, null, null);
+      batches.expand(casters[0], out);
+      return out;
+    };
+    const meshes = scene.meshes.length;
+    expect(draw(1, 500)).toHaveLength(0);
+    expect(scene.meshes).toHaveLength(meshes);
+    const [source] = draw(0, 0);
+    // Ten frames a second: the still casters are drawn again after that many frames whatever happens.
+    const later = CASCADE_REFRESH_FRAMES / 10;
+    for (let t = 1; t <= later; t++) frame(t);
+    expect(source.isDisposed()).toBe(false);
+    expect(draw(0, 0)[0]).toBe(source);
+    for (let t = 1; t <= later * 2; t++) frame(later + t);
+    expect(source.isDisposed()).toBe(true);
   });
 
   it("compacts a thin batch's casters per cascade: each cascade's source holds the casters reaching its box", () => {

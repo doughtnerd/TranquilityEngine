@@ -186,7 +186,7 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   let nx = c0x * s.nx + c1x * s.ny + c2x * s.nz;
   let ny = c0y * s.nx + c1y * s.ny + c2y * s.nz;
   let nz = c0z * s.nx + c1z * s.ny + c2z * s.nz;
-  const len = Math.hypot(nx, ny, nz) || 1;
+  const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
   const sign = ny < 0 ? -1 : 1; // a mirrored node still faces up
   nx = (nx / len) * sign; ny = (ny / len) * sign; nz = (nz / len) * sign;
   // Velocities are directions: the matrix's linear part.

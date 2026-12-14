@@ -707,6 +707,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0743](decisions/0743-the-render-pass-draws-into-the-geometry-passs-depth.md) | The render pass draws into the geometry pass's depth, so hidden surfaces aren't lit; TAA jitters both | Proposed (built) |
 | [0744](decisions/0744-lights-that-dont-reach-a-pixel-arent-worked-out-for-it.md) | Lights that don't reach a pixel aren't worked out for it | Proposed (built) |
 | [0745](decisions/0745-levels-are-chosen-by-what-most-of-the-surface-strays.md) | Automatic LOD heights use the error 99 % of a level's surface stays within | Proposed (built) |
+| [0746](decisions/0746-a-cascades-sources-outlive-the-time-between-its-redraws.md) | A cascade's source meshes outlive the time between its redraws, which ended a hitch a second; lines, probe lists and water heights aren't worked out again for nothing | Proposed (built) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

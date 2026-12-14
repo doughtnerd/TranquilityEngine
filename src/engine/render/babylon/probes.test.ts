@@ -49,7 +49,7 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
     n.addBehavior(ReflectionProbe, { size: new Vector3(4, 4, 4) });
     const sceneWide = [box("everything")];
     engine.step(1 / 60);
-    probes.sync(World.require(), sceneWide, true);
+    probes.sync(World.require(), () => sceneWide, true);
     const [capture, ...more] = probes.captures();
     expect(more).toEqual([]);
     expect(capture.position).toEqual([1, 2, 3]);
@@ -65,7 +65,7 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
     expect(drawn()).toEqual(["level2"]); // less what a face can't show (ADR 0697): nothing here
     // Without a list of its own, it captures what `sync` gave it.
     engine.step(1 / 60);
-    probes.sync(World.require(), sceneWide, true);
+    probes.sync(World.require(), () => sceneWide, true);
     probes.capture(null, () => null);
     expect(drawn()).toEqual(["everything"]);
   });
@@ -79,7 +79,7 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
         n.addBehavior(ReflectionProbe, { size: new Vector3(4, 4, 4), refresh, bakedMap: refresh === "baked" ? "probes/missing.env" : "" });
       }
       engine.step(1 / 60);
-      probes.sync(World.require(), [box("everything")], true);
+      probes.sync(World.require(), () => [box("everything")], true);
       expect(probes.captures()).toEqual([]);
       expect(probes.textures()).toEqual([]);
     } finally {
@@ -93,7 +93,7 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
     const list = [new Mesh("m", scene)];
     const frame = () => {
       engine.step(1 / 60);
-      probes.sync(World.require(), list, true);
+      probes.sync(World.require(), () => list, true);
       const views = probes.captures();
       probes.capture(null);
       return views;

@@ -39,7 +39,7 @@ describe("the skinning render feature on Babylon", () => {
     const feature = factory({ scene, materials: { slotMaterials: () => () => null } } as unknown as BabylonFeatureHost);
     const r = GameObject.create("Crate").addComponent(SkinnedMeshRenderer);
     r.mesh = "builtin:cube"; // no skin: its rest pose, skinned by the kernel all the same
-    feature.sync(w, { view: null, viewCamera: null, ready: true, probeMeshes: [] });
+    feature.sync(w, { view: null, viewCamera: null, ready: true, probeMeshes: () => [] });
     const casters: AbstractMesh[] = [];
     feature.casters!(casters);
     expect(casters).toHaveLength(1);
@@ -137,7 +137,7 @@ describe("skinned LOD levels per view (ADR 0542 §6)", () => {
     makeView({ key, kind: "camera", position: [0, 0, z], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
   const frame = () => {
     engine.step(1 / 60);
-    feature.sync(world, { view: null, viewCamera: null, ready: true, probeMeshes: [] });
+    feature.sync(world, { view: null, viewCamera: null, ready: true, probeMeshes: () => [] });
   };
   const listOf = (drawing: ReturnType<NonNullable<BabylonFeature["prepareViews"]>>, i: number) => {
     const out: AbstractMesh[] = [];

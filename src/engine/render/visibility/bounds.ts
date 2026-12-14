@@ -42,9 +42,12 @@ export function meshBounds(mesh: ModelMesh): Readonly<ArrayLike<number>> {
   return mesh.lods?.bounds ?? meshDataBounds(mesh.data);
 }
 
+/** A vector's length: `Math.hypot` allocates, and this runs for everything that moves. */
+const length = (x: number, y: number, z: number): number => Math.sqrt(x * x + y * y + z * z);
+
 /** The largest axis scale of the matrix at `m[o]`. */
 export function maxScale(m: ArrayLike<number>, o: number): number {
-  return Math.max(Math.hypot(m[o], m[o + 1], m[o + 2]), Math.hypot(m[o + 4], m[o + 5], m[o + 6]), Math.hypot(m[o + 8], m[o + 9], m[o + 10]));
+  return Math.max(length(m[o], m[o + 1], m[o + 2]), length(m[o + 4], m[o + 5], m[o + 6]), length(m[o + 8], m[o + 9], m[o + 10]));
 }
 
 /**
@@ -102,7 +105,7 @@ export class RendererBounds {
     s[0] = c[0];
     s[1] = c[1];
     s[2] = c[2];
-    s[3] = (Math.hypot(l[3] - l[0], l[4] - l[1], l[5] - l[2]) / 2) * maxScale(w, 0);
+    s[3] = (length(l[3] - l[0], l[4] - l[1], l[5] - l[2]) / 2) * maxScale(w, 0);
     return true;
   }
 
@@ -186,6 +189,6 @@ export function computeGroupBounds(members: readonly RendererBounds[], g: ArrayL
   s[0] = (w[0] + w[3]) / 2;
   s[1] = (w[1] + w[4]) / 2;
   s[2] = (w[2] + w[5]) / 2;
-  s[3] = Math.hypot(w[3] - w[0], w[4] - w[1], w[5] - w[2]) / 2;
-  out.size = invertible ? Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) * maxScale(g, go) : 2 * s[3];
+  s[3] = length(w[3] - w[0], w[4] - w[1], w[5] - w[2]) / 2;
+  out.size = invertible ? length(box[3] - box[0], box[4] - box[1], box[5] - box[2]) * maxScale(g, go) : 2 * s[3];
 }

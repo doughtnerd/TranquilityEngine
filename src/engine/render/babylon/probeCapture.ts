@@ -199,7 +199,7 @@ const MIN_CAPTURE_PX = 4;
  * The meshes a capture at `at` draws: a 90° face of `resolution` pixels shows a sphere of radius r at distance d about
  * `resolution · r / d` pixels across. A mesh whose sphere holds the probe is always drawn.
  */
-function visibleFrom(at: Vector3, resolution: number, meshes: AbstractMesh[]): AbstractMesh[] {
+function visibleFrom(at: Vector3, resolution: number, meshes: readonly AbstractMesh[]): AbstractMesh[] {
   return meshes.filter((m) => {
     const sphere = m.getBoundingInfo().boundingSphere;
     const d = Vector3.Distance(at, sphere.centerWorld);
@@ -214,7 +214,7 @@ export class ProbeCapture {
   private readonly drawer: Drawer;
   private readonly scene: Scene;
   private readonly at = new Vector3();
-  private meshes: AbstractMesh[] = [];
+  private meshes: () => readonly AbstractMesh[] = () => [];
 
   constructor(
     name: string,
@@ -237,7 +237,8 @@ export class ProbeCapture {
     this.at.copyFrom(p);
   }
 
-  set renderList(meshes: AbstractMesh[]) {
+  /** What it may draw: asked for when it captures. */
+  set renderList(meshes: () => readonly AbstractMesh[]) {
     this.meshes = meshes;
   }
 
@@ -245,7 +246,7 @@ export class ProbeCapture {
   private drawing(): BabylonReflectionProbe {
     const probe = this.drawer.probe;
     probe.position.copyFrom(this.at);
-    probe.renderList = visibleFrom(this.at, this.resolution, this.meshes);
+    probe.renderList = visibleFrom(this.at, this.resolution, this.meshes());
     return probe;
   }
 

@@ -24,7 +24,7 @@ const PARTICLES_SPEC = registeredSpec("particles");
 const WATER_SPEC = registeredSpec("water");
 const TILEMAPS_SPEC = registeredSpec("tilemaps");
 
-const ctx: FeatureSyncContext = { view: null, viewCamera: null, ready: true, probeMeshes: [] };
+const ctx: FeatureSyncContext = { view: null, viewCamera: null, ready: true, probeMeshes: () => [] };
 
 describe("render feature adapters (ADR 0130)", () => {
   let engine: Engine;

@@ -368,6 +368,11 @@ export interface LocalWaterSample {
 }
 
 const tmp = createGerstnerResult();
+/**
+ * How near (metres) the found point has to land to the one asked for. The rest of the way is taken along the surface's
+ * slope there, which is as exact as another step of the search and doesn't cost a whole wave sum (ADR 0746).
+ */
+const NEAR_ENOUGH = 5e-6;
 
 /**
  * The surface at local (x, z): finds the rest position P whose displaced point lands on (x, z)
@@ -382,19 +387,21 @@ const tmp = createGerstnerResult();
 export function sampleWaves(packed: PackedWaves, x: number, z: number, iterations = 6, depthAt?: (px: number, pz: number) => number): LocalWaterSample {
   let px = x, pz = z;
   let depth = depthAt ? depthAt(px, pz) : Infinity;
-  let settled = false;
+  let settled = false, rise = 0;
   for (let i = 0; i < iterations; i++) {
     gerstner(packed, px, pz, tmp, depth);
     const rx = px + tmp.dx - x, rz = pz + tmp.dz - z;
-    if (Math.abs(rx) < 1e-7 && Math.abs(rz) < 1e-7) {
-      settled = true; // `tmp` is the surface there already
-      break;
-    }
     // ∂(P + D)/∂px = (tx, tz), ∂(P + D)/∂pz = (bx, bz).
     const det = tmp.tx * tmp.bz - tmp.bx * tmp.tz;
     if (det > 0.05) {
-      px -= (tmp.bz * rx - tmp.bx * rz) / det;
-      pz -= (-tmp.tz * rx + tmp.tx * rz) / det;
+      const ax = (tmp.bz * rx - tmp.bx * rz) / det, az = (-tmp.tz * rx + tmp.tx * rz) / det;
+      px -= ax;
+      pz -= az;
+      if (Math.abs(rx) < NEAR_ENOUGH && Math.abs(rz) < NEAR_ENOUGH) {
+        settled = true;
+        rise = -(tmp.ty * ax + tmp.by * az);
+        break;
+      }
     } else {
       px = x - tmp.dx;
       pz = z - tmp.dz;
@@ -406,9 +413,9 @@ export function sampleWaves(packed: PackedWaves, x: number, z: number, iteration
   let nx = tmp.by * tmp.tz - tmp.bz * tmp.ty;
   let ny = tmp.bz * tmp.tx - tmp.bx * tmp.tz;
   let nz = tmp.bx * tmp.ty - tmp.by * tmp.tx;
-  const len = Math.hypot(nx, ny, nz) || 1;
+  const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
   nx /= len; ny /= len; nz /= len;
-  return { height: tmp.dy, nx, ny, nz, px, pz, vx: tmp.vx, vy: tmp.vy, vz: tmp.vz, waveHeight: 2 * tmp.amplitude, breaking: tmp.breaking, depth };
+  return { height: tmp.dy + rise, nx, ny, nz, px, pz, vx: tmp.vx, vy: tmp.vy, vz: tmp.vz, waveHeight: 2 * tmp.amplitude, breaking: tmp.breaking, depth };
 }
 
 /** The four-wave preset the editor's Create > Water uses (and a new WaterSurface starts with); mirrored in z with scenes (ADR 0164). */

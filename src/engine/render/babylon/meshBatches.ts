@@ -110,6 +110,11 @@ export const BATCH_RETAIN_SECONDS = 3;
 export const FREE_FRAMES = 30;
 /** Seconds a pass's source is kept after it last drew. */
 const PASS_RETAIN_SECONDS = 3;
+/**
+ * The same for a shadow cascade's: its still casters are drawn again only every `CASCADE_REFRESH_FRAMES` (ADR 0741), so
+ * their sources and their query draw nothing in between, and are kept well past that even at a low frame rate (ADR 0746).
+ */
+const CASCADE_RETAIN_SECONDS = 30;
 /** Seconds between looks for pass sources to dispose. */
 const SWEEP_SECONDS = 0.5;
 
@@ -772,13 +777,13 @@ export class MeshBatches implements CascadeExpander {
       if (b.kind !== "thin") continue;
       for (const [key, p] of b.passes) {
         // A cascade's source is filled while its shadow map draws (`expand`), which marks it used.
-        if ((!p.deferred && p.count > 0) || this.now - p.used <= PASS_RETAIN_SECONDS) continue;
+        if ((!p.deferred && p.count > 0) || this.now - p.used <= (p.deferred ? CASCADE_RETAIN_SECONDS : PASS_RETAIN_SECONDS)) continue;
         this.disposePass(p);
         b.passes.delete(key);
       }
     }
     for (const [key, q] of this.queries) {
-      if (this.now - q.used <= PASS_RETAIN_SECONDS) continue;
+      if (this.now - q.used <= CASCADE_RETAIN_SECONDS) continue;
       if (q.view) this.gpu?.culling.removeView(q.view.index);
       this.queries.delete(key);
     }
@@ -891,6 +896,7 @@ export class MeshBatches implements CascadeExpander {
     if (!b || !this.cascade) return false;
     const { pass, which, answer } = this.cascade;
     if (which === "moving" && b.movers === 0) return true;
+    if (!answer.counts[b.owner] && !b.passes.has(pass)) return true; // nothing to draw: no source made for it
     const wanted = (d: ThinDrawable): boolean => which === "all" || d.casting === which;
     const p = this.pass(b, pass, true);
     if (p.draw) {
@@ -935,6 +941,8 @@ export class MeshBatches implements CascadeExpander {
     source.freezeWorldMatrix(IDENTITY.clone());
     // Its instances are chosen for the pass already (frustum, level, cascade): no culling of the whole.
     source.alwaysSelectAsActiveMesh = true;
+    // Only the cascade's own list has it, so nothing reads its bounds: Babylon needn't read every vertex back for them (ADR 0746).
+    source.doNotSyncBoundingInfo = deferred;
     source.isPickable = false;
     let buffer = new Float32Array(16 * 16);
     setThinInstanceMatrices(source, buffer);

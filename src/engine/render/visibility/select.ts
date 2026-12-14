@@ -215,7 +215,8 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
     }
     out.hidden[g] = outside;
     out.fade[g] = 0;
-    const d = Math.hypot(x - px, y - py, z - pz);
+    const dx = x - px, dy = y - py, dz = z - pz;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     const h = perspective ? (size[g] * k) / Math.max(d, 1e-9) : size[g] * k;
     const start = heightStart[g], n = heightCount[g];
     let index: number;

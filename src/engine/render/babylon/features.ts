@@ -32,7 +32,7 @@ export class ProbesFeature implements BabylonFeature {
   ) {}
 
   sync(world: World, ctx: FeatureSyncContext): void {
-    this.probes.sync(world, ctx.probeMeshes as AbstractMesh[], ctx.ready);
+    this.probes.sync(world, ctx.probeMeshes, ctx.ready);
   }
 
   /** A ReflectionProbe was destroyed: free its capture now, instead of at the next sync. */

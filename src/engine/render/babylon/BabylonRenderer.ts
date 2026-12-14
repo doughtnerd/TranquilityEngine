@@ -137,7 +137,7 @@ export class BabylonRenderer {
    */
   private readonly features: RenderFeatureSet;
   /** What the renderer worked out for the features this sync. */
-  private readonly syncCtx: FeatureSyncContext = { view: null, viewCamera: null, ready: false, probeMeshes: [] };
+  private readonly syncCtx: FeatureSyncContext = { view: null, viewCamera: null, ready: false, probeMeshes: () => this.probeMeshes() };
   /** Meshes drawn with a probe's map last frame (the probes' diagnostics). */
   private reflecting = 0;
   /** The pixel ratio the drawing buffer follows (`resize`), and the surface's device-pixel grid once it gives one. */
@@ -164,8 +164,8 @@ export class BabylonRenderer {
   private overlayLayer: UtilityLayerRenderer | null = null;
   /** Editor: whether the last frame drew the camera preview. */
   private cameraPreviewDrawn = false;
-  /** What reflection probes capture: the scene's meshes minus editor-only ones, refilled each frame. */
-  private readonly probeMeshes: AbstractMesh[] = [];
+  /** The meshes already seen to have a layer (`onDefaultLayer`). */
+  private readonly layered = new WeakSet<AbstractMesh>();
 
   /** Creates the engine (the engine factory: WebGPU, else, or when it can't start, WebGL2; ADR 0244) and the scene. */
   static async create(canvas: HTMLCanvasElement, settings: ProjectSettings): Promise<BabylonRenderer> {
@@ -453,6 +453,11 @@ export class BabylonRenderer {
     this.tools?.sync(world);
   }
 
+  /** What reflection probes capture: the scene's meshes minus editor-only ones. */
+  private probeMeshes(): AbstractMesh[] {
+    return this.scene.meshes.filter((m) => (m.layerMask & EDITOR_LAYER_MASK) === 0);
+  }
+
   /** The renderer's own steps between feature phases (ADR 0130 `SYNC_PHASES`). */
   private afterPhase(phase: SyncPhase, world: World, ctx: FeatureSyncContext): void {
     if (phase === "content") {
@@ -465,12 +470,12 @@ export class BabylonRenderer {
       this.dynamicMeshes.casters(this.casters); // lines and trails with castShadows (ADR 0396): the host owns their meshes
     } else if (phase === "effects") {
       ctx.ready = this.contentLoaded = !this.materials.loading() && this.features.loaded();
-      this.probeMeshes.length = 0;
+      // ADR 0696: a mesh no feature put on its node's layer is on Default. A mesh's mask is looked at once, when it's new.
       for (const m of this.scene.meshes) {
-        onDefaultLayer(m); // ADR 0696: a mesh no feature put on its node's layer is on Default
-        if ((m.layerMask & EDITOR_LAYER_MASK) === 0) this.probeMeshes.push(m);
+        if (this.layered.has(m)) continue;
+        this.layered.add(m);
+        onDefaultLayer(m);
       }
-      ctx.probeMeshes = this.probeMeshes;
     } else if (phase === "lighting") {
       this.lighting.sync(world, ctx.viewCamera, ctx.view?.far ?? 1000); // ADR 0252: what the phase contributed, resolved at once
       // Probes capture next: not before the sky or environment map that lights what they capture has loaded.

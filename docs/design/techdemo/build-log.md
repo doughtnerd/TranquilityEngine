@@ -2,6 +2,27 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## JavaScript time (2026-12-14)
+
+About once a second a frame took 130 to 290 ms: a sun cascade rebuilt about 190 meshes that had been thrown away between two
+of its redraws. They are now kept, and a few things worked out every frame for nothing aren't (ADR 0746). Cinematic, against
+the previous build, camera still, two runs each of 32 seconds:
+
+| Slowest 1 % of frames | Before | After |
+| --- | --- | --- |
+| Harbour | 171 and 136 ms | 42 and 44 ms |
+| Town | 170 and 294 ms | 45 and 51 ms |
+
+Paired, frame limit off: mean frame 36.7 → 33.4 ms in the harbour (−3.4 ± 1.8) and 38.2 → 34.1 ms in the town (−2.7 ± 2.5).
+The median frame's JavaScript fell by only about 1 ms, to 30.4 and 28.9 ms.
+
+**JavaScript is now what limits the frame.** The GPU needs about 24 ms in the harbour. A town frame's JavaScript, with the
+profiler on: drawing 13.5 ms (opaque 3.1, shadow maps 2.6, transparent 2.0), bringing the scene up to date 7.8 (particles
+2.8, meshes 1.5), simulation 5.5, visibility 1.9. No single function takes more than 1 ms.
+
+**GPU time after tier switches:** 23.9 ms before, then 24.5, 25.2 and 25.3 ms after three visits to Low. The 2.5-fold
+slowdown seen before the leak fix is gone.
+
 ## Quality tier switches leave nothing behind (2026-12-14)
 
 Each switch of quality tier left textures and buffers alive for the engine's life. What held on, and where it's fixed:

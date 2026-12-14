@@ -874,12 +874,18 @@ export class BabylonMeshes implements BabylonFeature {
   }
 
   private syncMesh(world: World, r: MeshRenderer, lightmaps: WorldLightmaps): void {
+    const entry = this.meshRenderers.get(r);
+    if (!entry || !this.unchanged(world, r, entry, lightmaps)) this.resync(world, r, entry, lightmaps);
+  }
+
+  /** Work out what `r` draws anew. Apart from `syncMesh`, whose every call would pay for this one's closures. */
+  private resync(world: World, r: MeshRenderer, known: MeshEntry | undefined, lightmaps: WorldLightmaps): void {
     const { materials, probes } = this.host;
-    let entry = this.meshRenderers.get(r);
+    let entry = known;
     if (!entry) {
       entry = { synced: null, chosen: null, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: [], levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null };
       this.meshRenderers.set(r, entry);
-    } else if (this.unchanged(world, r, entry, lightmaps)) return;
+    }
     entry.synced = null;
     entry.reflecting.length = 0;
     const sources = meshesIfLoaded(r.mesh); // null while the model loads

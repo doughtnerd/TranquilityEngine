@@ -149,10 +149,10 @@ export class BabylonProbes {
   }
 
   /**
-   * Step 8: mirror the World's ReflectionProbes. `renderList` is what probes capture; `ready` says the
+   * Step 8: mirror the World's ReflectionProbes. `captured` gives what probes capture; `ready` says the
    * scene has finished loading (models and textures), so a capture now is worth keeping.
    */
-  sync(world: World, renderList: AbstractMesh[], ready: boolean): void {
+  sync(world: World, captured: () => AbstractMesh[], ready: boolean): void {
     const resolution = PROBE_RESOLUTION[Graphics.tier.reflectionProbes];
     this.retiring = this.retiring.filter((r) => r.syncs-- > 0 || void r.map.dispose());
     const seen = new Set<ReflectionProbe>();
@@ -196,7 +196,7 @@ export class BabylonProbes {
         this.copier.ready(); // compiling while the scene loads
       }
       entry.probe.position = new Vector3(c.x, c.y, c.z);
-      entry.probe.renderList = renderList;
+      entry.probe.renderList = captured;
       if (this.followEnvironment && p.refresh === "onLoad" && entry.environment !== this.scene.environmentTexture) entry.captured = false;
       live.push([p, entry]);
     }
@@ -345,7 +345,7 @@ export class BabylonProbes {
     for (const e of this.toRender) {
       if (!e.probe) continue;
       const own = lists?.(`probe:${e.box.id}`);
-      if (own) e.probe.renderList = own;
+      if (own) e.probe.renderList = () => own;
       e.probe.capture(this.copier);
     }
     this.scene.activeCamera = previous;

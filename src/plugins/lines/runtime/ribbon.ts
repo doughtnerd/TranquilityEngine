@@ -86,8 +86,11 @@ function stripIndices(rings: number): Uint32Array {
   return idx;
 }
 
+/** A vector's length: `Math.hypot` allocates, and this runs for every point of every line that moves. */
+const length = (x: number, y: number, z: number): number => Math.sqrt(x * x + y * y + z * z);
+
 function normalize(x: number, y: number, z: number): [number, number, number] {
-  const l = Math.hypot(x, y, z);
+  const l = length(x, y, z);
   return l > 1e-12 ? [x / l, y / l, z / l] : [0, 0, 0];
 }
 
@@ -108,13 +111,13 @@ export function buildRibbon(input: RibbonInput): RibbonMesh | null {
   const keep: number[] = [];
   for (let i = 0; i * 3 + 2 < src.length; i++) {
     const last = keep[keep.length - 1];
-    if (last !== undefined && Math.hypot(src[i * 3]! - src[last * 3]!, src[i * 3 + 1]! - src[last * 3 + 1]!, src[i * 3 + 2]! - src[last * 3 + 2]!) < 1e-6) continue;
+    if (last !== undefined && length(src[i * 3]! - src[last * 3]!, src[i * 3 + 1]! - src[last * 3 + 1]!, src[i * 3 + 2]! - src[last * 3 + 2]!) < 1e-6) continue;
     keep.push(i);
   }
   let closed = !!input.closed;
   if (closed && keep.length > 2) {
     const a = keep[0]!, b = keep[keep.length - 1]!;
-    if (Math.hypot(src[a * 3]! - src[b * 3]!, src[a * 3 + 1]! - src[b * 3 + 1]!, src[a * 3 + 2]! - src[b * 3 + 2]!) < 1e-6) keep.pop();
+    if (length(src[a * 3]! - src[b * 3]!, src[a * 3 + 1]! - src[b * 3 + 1]!, src[a * 3 + 2]! - src[b * 3 + 2]!) < 1e-6) keep.pop();
   }
   const n = keep.length;
   if (n < 2) return null;
@@ -129,7 +132,7 @@ export function buildRibbon(input: RibbonInput): RibbonMesh | null {
     const a = s, b = (s + 1) % n;
     const dx = px(b, 0) - px(a, 0), dy = px(b, 1) - px(a, 1), dz = px(b, 2) - px(a, 2);
     dirs.push(normalize(dx, dy, dz));
-    dist[s + 1] = dist[s]! + Math.hypot(dx, dy, dz);
+    dist[s + 1] = dist[s]! + length(dx, dy, dz);
   }
   const total = dist[segments]!;
 
@@ -223,7 +226,10 @@ export function buildRibbon(input: RibbonInput): RibbonMesh | null {
         positions[v * 3] = cx;
         positions[v * 3 + 1] = cy;
         positions[v * 3 + 2] = cz;
-        tangents!.set([g.tx, g.ty, g.tz, side], v * 4);
+        tangents![v * 4] = g.tx;
+        tangents![v * 4 + 1] = g.ty;
+        tangents![v * 4 + 2] = g.tz;
+        tangents![v * 4 + 3] = side;
         extents![v * 2] = hw;
         extents![v * 2 + 1] = g.along;
       }
