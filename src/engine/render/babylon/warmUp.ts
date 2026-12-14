@@ -45,9 +45,9 @@ import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFa
 import { cloneMaterial } from "./materialClone";
 import { canLightmap, markLightmapSource, setLightmapST, warmLightmapAtlas } from "./lightmapPlugin";
 import { meshOf } from "./modelVertices";
+import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import type { MaterialInstancing } from "../../scene/material";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
-import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import { normalizeAssetPath } from "../../scene/assetPath";
 import { onceWarner } from "../../core/onceWarnings";
 
@@ -486,7 +486,7 @@ export class PipelineWarmer {
           else if (w.castShadows) b.casters.push(instance);
         } else if (mode === "thin") {
           mesh.freezeWorldMatrix(Matrix.Identity());
-          mesh.thinInstanceSetBuffer("matrix", this.matrix.toArray() as Float32Array, 16, true);
+          setThinInstanceMatrices(mesh, this.matrix.toArray() as Float32Array, true);
           if (lightmap) markLightmapSource(mesh, lightmap, new Float32Array([1, 1, 0, 0]));
           if (fade) markFadeSource(mesh, new Float32Array(1));
           else if (w.castShadows) b.casters.push(mesh);

@@ -2,6 +2,21 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Heap growth over tier switches (2026-12-14)
+
+Switching between Low and Cinematic made the JavaScript heap grow each time. Babylon kept a `Vector3` for each vertex of
+each batch and warm-up mesh, and every WebGPU bind group it ever made. Neither is kept now (ADR 0747). Heap after a forced
+collection, at Low:
+
+| | Before | After |
+| --- | --- | --- |
+| First visit (unminified build) | 640 MB | 440 MB |
+| Third visit | 919 MB | 483 MB |
+| Later visits | 1126 MB at the eighth, still growing | 510 to 525 MB over four more, level |
+
+The minified build after the change: 413, 450, 473, 487, 496 and 492 MB over six visits. What the first visits still add is
+shader variants compiled for the first time. Median frame 25.6 ms and 99th percentile 40 ms over 150 seconds in the harbour.
+
 ## JavaScript time (2026-12-14)
 
 About once a second a frame took 130 to 290 ms: a sun cascade rebuilt about 190 meshes that had been thrown away between two

@@ -225,7 +225,7 @@ class BabylonDynamicMesh implements DynamicMesh {
     const mesh = this.mesh!;
     let grow = 0;
     if (g.ribbon) for (let i = 0; i < g.ribbon.extents.length; i += 2) grow = Math.max(grow, Math.abs(g.ribbon.extents[i]!) * (1 + Math.abs(g.ribbon.extents[i + 1]!)));
-    mesh.refreshBoundingInfo();
+    mesh.refreshBoundingInfo({ updatePositionsArray: false });
     if (grow > 0) {
       const box = mesh.getBoundingInfo().boundingBox;
       const min = box.minimum.clone().subtractFromFloats(grow, grow, grow);
