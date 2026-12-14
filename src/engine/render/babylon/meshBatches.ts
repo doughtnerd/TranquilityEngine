@@ -100,6 +100,8 @@ export const BATCH_RETAIN_SECONDS = 3;
 export const FREE_FRAMES = 30;
 /** Seconds a pass's source is kept after it last drew. */
 const PASS_RETAIN_SECONDS = 3;
+/** Seconds between looks for pass sources to dispose. */
+const SWEEP_SECONDS = 0.5;
 
 const ids = new WeakMap<object, number>();
 let nextId = 1;
@@ -146,7 +148,7 @@ interface ThinPass {
   fades: Float32Array | null;
   /** Its lightmap scale-offsets, four per instance, in a lightmapped batch (ADR 0690 §7); else null. */
   sts: Float32Array | null;
-  /** What it draws this frame. */
+  /** What it draws, by `ThinDrawable.id`: kept from frame to frame, changed by `add` and `leave`. */
   readonly list: ThinDrawable[];
   /** Instances uploaded. */
   count: number;
@@ -177,10 +179,26 @@ interface ThinBatch {
 
 /** Numbers the contents of thin drawables: no two drawables, nor one before and after a change, share one. */
 let contentsMade = 0;
+let drawablesMade = 0;
+
+/** Where `id` is, or would go, in a pass's list. */
+function placeOf(list: readonly ThinDrawable[], id: number): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]!.id < id) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 
 class ThinDrawable implements Drawable {
   readonly mode = "thin" as const;
   readonly mesh = null;
+  /** Passes list drawables in this order, so blended instances don't swap places as others come and go. */
+  readonly id = ++drawablesMade;
+  /** The passes that list it. */
+  readonly passes: ThinPass[] = [];
   index = -1;
   /** Names its matrix, fade and lightmap scale-offset: a new number each time one changes. */
   contents = ++contentsMade;
@@ -199,7 +217,7 @@ class ThinDrawable implements Drawable {
     readonly key: string,
     readonly draw: DrawKey,
     readonly batch: ThinBatch,
-    private readonly clock: { readonly frame: number },
+    private readonly clock: { readonly frame: number; readonly touched: Set<ThinPass> },
   ) {
     transformAabb(meshBounds(draw.src), this.matrix, 0, this.box);
   }
@@ -212,11 +230,11 @@ class ThinDrawable implements Drawable {
   setFade(value: number): void {
     if (value === this.fade) return;
     this.fade = value;
-    this.contents = ++contentsMade;
+    this.changed();
   }
   setLightmapST(st: ArrayLike<number>): void {
     for (let i = 0; i < 4; i++) this.st[i] = st[i]!;
-    this.contents = ++contentsMade;
+    this.changed();
     const b = this.batch;
     if (this.index >= 0 && b.sts) {
       b.sts.set(this.st, this.index * 4);
@@ -230,7 +248,7 @@ class ThinDrawable implements Drawable {
       this.movedAt = this.clock.frame;
     }
     this.placed = true;
-    this.contents = ++contentsMade;
+    this.changed();
     m.copyToArray(this.matrix);
     transformAabb(meshBounds(this.draw.src), this.matrix, 0, this.box);
     if (this.index >= 0) {
@@ -238,8 +256,21 @@ class ThinDrawable implements Drawable {
       this.batch.dirty = true;
     }
   }
+  private changed(): void {
+    this.contents = ++contentsMade;
+    for (const p of this.passes) this.clock.touched.add(p);
+  }
+  /** Out of every pass that lists it. */
+  leave(): void {
+    for (const p of this.passes) {
+      p.list.splice(placeOf(p.list, this.id), 1);
+      this.clock.touched.add(p);
+    }
+    this.passes.length = 0;
+  }
   setEnabled(on: boolean): void {
     const b = this.batch;
+    if (!on) this.leave();
     if (on === this.index >= 0) return;
     if (on) {
       if ((b.slots.length + 1) * 16 > b.buffer.length) {
@@ -323,7 +354,16 @@ export class MeshBatches implements CascadeExpander {
   frame = 0;
   /** `flush` calls so far: what free instances' ages count in. */
   private frames = 0;
+  private sweptAt = -Infinity;
   private passMode = false;
+  /** Passes whose list, or something in it, changed since they were last uploaded. */
+  readonly touched = new Set<ThinPass>();
+  /** Passes that drew something moving: the frame after, last frame's matrices catch up. */
+  private readonly moving = new Set<ThinPass>();
+  /** Whether passes carry last frame's matrices. */
+  private velocity = false;
+  /** The sources that draw something, by pass; null: to be found again. */
+  private drawing: Map<PassKey, AbstractMesh[]> | null = null;
 
   constructor(private readonly scene: Scene) {}
 
@@ -498,7 +538,7 @@ export class MeshBatches implements CascadeExpander {
       // A fade batch draws only through its pass sources, which carry the fade values.
       b.source.setEnabled(n > 0 && !this.passMode && !b.draw.fade);
       b.source.thinInstanceCount = n;
-      if (n === 0) continue;
+      if (n === 0 || this.passMode) continue; // `setPassMode` has it uploaded when it draws again
       b.source.thinInstanceBufferUpdated("matrix");
       markThinInstancesChanged(b.source); // ADR 0702: point and spot shadow maps that draw it draw again
       if (b.sts) b.source.thinInstanceBufferUpdated(LIGHTMAP_ST_ATTRIBUTE);
@@ -513,9 +553,17 @@ export class MeshBatches implements CascadeExpander {
 
   // --- Per-pass thin sources (ADR 0542 §3) ----------------------------------------------------------------------
 
-  /** Start a frame's passes: every pass draws nothing until `add` puts drawables in it. */
+  /** Empty every pass: each draws nothing until `add` puts drawables in it. A pass not emptied draws on what it lists. */
   beginPasses(): void {
-    for (const b of this.batches.values()) if (b.kind === "thin") for (const p of b.passes.values()) p.list.length = 0;
+    for (const b of this.batches.values()) {
+      if (b.kind !== "thin") continue;
+      for (const p of b.passes.values()) {
+        if (p.deferred) continue;
+        for (const d of p.list) d.passes.length = 0;
+        p.list.length = 0;
+        this.touched.add(p);
+      }
+    }
   }
 
   /**
@@ -528,34 +576,65 @@ export class MeshBatches implements CascadeExpander {
       return;
     }
     if (pass === CASTERS_PASS && !d.batch.castShadows) return;
-    this.pass(d.batch, pass, false).list.push(d);
+    const p = this.pass(d.batch, pass, false);
+    if (d.passes.includes(p)) return;
+    p.list.splice(placeOf(p.list, d.id), 0, d);
+    d.passes.push(p);
+    this.touched.add(p);
   }
 
-  /** Upload every pass's instances; sources of passes that drew nothing for a while are disposed. */
+  /** Take `d` out of every pass. */
+  leave(d: Drawable): void {
+    if (d instanceof ThinDrawable) d.leave();
+  }
+
+  /** Upload the instances of every pass that changed; sources of passes that drew nothing for a while are disposed. */
   endPasses(): void {
+    const { touched, moving } = this;
+    const velocity = this.scene.needsPreviousWorldMatrices;
+    if (velocity !== this.velocity) {
+      this.velocity = velocity;
+      for (const b of this.batches.values()) if (b.kind === "thin") for (const p of b.passes.values()) if (!p.deferred) touched.add(p);
+    }
+    for (const p of moving) touched.add(p);
+    moving.clear();
+    for (const p of touched) {
+      const drew = p.count > 0;
+      if (this.upload(p, p.list)) moving.add(p);
+      if (drew !== p.count > 0) {
+        this.drawing = null;
+        p.used = this.now;
+      }
+    }
+    touched.clear();
+    if (this.now - this.sweptAt < SWEEP_SECONDS) return;
+    this.sweptAt = this.now;
     for (const b of this.batches.values()) {
       if (b.kind !== "thin") continue;
       for (const [key, p] of b.passes) {
         // A cascade's source is filled while its shadow map draws (`expand`), which marks it used.
-        if (!p.deferred) {
-          this.upload(p, p.list);
-          if (p.count > 0) p.used = this.now;
-        }
-        if (this.now - p.used > PASS_RETAIN_SECONDS) {
-          this.disposePass(p);
-          b.passes.delete(key);
-        }
+        if ((!p.deferred && p.count > 0) || this.now - p.used <= PASS_RETAIN_SECONDS) continue;
+        this.disposePass(p);
+        b.passes.delete(key);
       }
     }
   }
 
   /** Append the source meshes that draw something in `pass` (after `endPasses`). */
   passMeshes(pass: PassKey, out: AbstractMesh[]): void {
-    for (const b of this.batches.values()) {
-      if (b.kind !== "thin") continue;
-      const p = b.passes.get(pass);
-      if (p && p.count > 0) out.push(p.source);
+    if (!this.drawing) {
+      this.drawing = new Map();
+      for (const b of this.batches.values()) {
+        if (b.kind !== "thin") continue;
+        for (const [key, p] of b.passes) {
+          if (p.deferred || p.count === 0) continue;
+          const list = this.drawing.get(key);
+          if (list) list.push(p.source);
+          else this.drawing.set(key, [p.source]);
+        }
+      }
     }
+    for (const m of this.drawing.get(pass) ?? []) out.push(m);
   }
 
   /**
@@ -609,8 +688,11 @@ export class MeshBatches implements CascadeExpander {
     return p;
   }
 
-  /** Have a pass's buffers hold `list`: what they hold already stays, so nothing is uploaded for a pass that draws the same. */
-  private upload(p: ThinPass, list: readonly ThinDrawable[]): void {
+  /**
+   * Have a pass's buffers hold `list`: what they hold already stays, so nothing is uploaded for a pass that draws the
+   * same. Returns whether something in it moved this frame.
+   */
+  private upload(p: ThinPass, list: readonly ThinDrawable[]): boolean {
     const n = list.length;
     if (n === 0) {
       if (p.count !== 0) {
@@ -618,7 +700,7 @@ export class MeshBatches implements CascadeExpander {
         p.source.thinInstanceCount = 0;
         p.source.setEnabled(false);
       }
-      return;
+      return false;
     }
     const velocity = this.scene.needsPreviousWorldMatrices;
     const regrown = n * 16 > p.buffer.length;
@@ -636,10 +718,11 @@ export class MeshBatches implements CascadeExpander {
       p.held.fill(0);
     }
     const { buffer, previous, held, fades, sts } = p;
-    let changed = p.count !== n;
+    let changed = p.count !== n, moved = false;
     for (let i = 0; i < n; i++) {
       const d = list[i]!;
       const moving = previous !== null && d.movedAt === this.frame;
+      if (moving) moved = true;
       // The frame after a move writes it again: last frame's matrix is this one's then.
       const contents = moving ? -d.contents : d.contents;
       if (held[i] === contents) continue;
@@ -650,7 +733,7 @@ export class MeshBatches implements CascadeExpander {
       if (fades) fades[i] = d.fade;
       sts?.set(d.st, i * 4);
     }
-    if (!changed) return;
+    if (!changed) return moved;
     if (regrown) {
       setThinInstanceMatrices(p.source, buffer);
       if (fades) p.source.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, fades, 1, false);
@@ -668,9 +751,14 @@ export class MeshBatches implements CascadeExpander {
     }
     if (p.count === 0) p.source.setEnabled(true);
     p.count = n;
+    return moved;
   }
 
   private disposePass(p: ThinPass): void {
+    if (!p.deferred) for (const d of p.list) d.passes.splice(d.passes.indexOf(p), 1);
+    this.touched.delete(p);
+    this.moving.delete(p);
+    this.drawing = null;
     p.source.dispose();
   }
 

@@ -54,7 +54,7 @@ describe("recording what the warm-up missed (ADR 0616 §3)", () => {
     camera.setTarget(BVector3.Zero());
     scene.activeCamera = camera;
     lib = new BabylonMaterialLibrary(scene, { editorPicking: () => true });
-    meshes = new BabylonMeshes({ scene, materials: lib, probes: { any: false, lookup: () => null } });
+    meshes = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null } });
   });
   afterEach(() => {
     vi.restoreAllMocks();

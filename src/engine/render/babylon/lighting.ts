@@ -411,7 +411,7 @@ export class BabylonLighting implements LightingContributions {
     this.reservePointLights();
     // A World with no Light of its own gets the default ones, so meshes never draw black.
     for (const d of this.defaults) {
-      d.setEnabled(!any);
+      if (d.isEnabled(false) === any) d.setEnabled(!any); // setting it again has every mesh look its lights up again
       setShadowEnabled(d, false);
     }
     this.syncDefaultSun();

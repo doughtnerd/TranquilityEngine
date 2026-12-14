@@ -26,7 +26,7 @@ describe("GPU instancing in the Babylon mesh feature (ADR 0108)", () => {
   const make = (perObject: boolean) => {
     const sc = new BabylonScene(nullEngine);
     const lib = new BabylonMaterialLibrary(sc, { editorPicking: () => perObject });
-    return { sc, lib, meshes: new BabylonMeshes({ scene: sc, materials: lib, probes: { any: false, lookup: () => null } }) };
+    return { sc, lib, meshes: new BabylonMeshes({ scene: sc, materials: lib, probes: { any: false, version: 0, lookup: () => null } }) };
   };
 
   beforeEach(async () => {

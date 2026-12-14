@@ -5,10 +5,10 @@
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _startWorldService } from "../../core/worldServices";
 import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
 import { loadMeshes, type ModelMesh } from "../../scene/models";
@@ -90,7 +90,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     picking = false;
     lib = new BabylonMaterialLibrary(scene, { editorPicking: () => picking });
     tools = SCENE_VISIBILITY_OFF;
-    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, lookup: () => null }, sceneVisibility: () => tools });
+    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null }, sceneVisibility: () => tools });
   });
   afterEach(() => {
     Material._resetShared();
@@ -178,6 +178,44 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     feature.casters(casters);
     expect(drawnTriangles(casters)).toEqual([tris(2)]);
     expect(feature.diagnostics()).toEqual({ lod: { groups: 1, perLevel: [0, 0, 1], culled: 0, fading: 0 } });
+  });
+
+  it("keeps each view's lists while nothing changes, and follows every change (ADR 0738)", async () => {
+    const camera = eye();
+    const [a, b] = [group("a", 3), group("b", 3)];
+    const s = await service();
+    const given = vi.spyOn(Mesh.prototype, "thinInstanceSetBuffer");
+    /** What the main view draws after a frame: each batch's material and its instances' z; and how many cast. */
+    const drawn = () => {
+      frame();
+      const drawing = feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+      const casters: AbstractMesh[] = [];
+      feature.casters(casters);
+      const z = (m: AbstractMesh) => (m instanceof InstancedMesh ? [] : Array.from({ length: (m as Mesh).thinInstanceCount }, (_, i) => (given.mock.calls.filter(([kind], c) => kind === "matrix" && given.mock.contexts[c] === m).at(-1)![1] as Float32Array)[i * 16 + 14]!));
+      return { view: Object.fromEntries(listOf(drawing, 0).map((m) => [m.material!.name, z(m)])), casters: casters.flatMap(z).length };
+    };
+    drawn(); // levels apply from the next frame
+    const plain = Object.keys(drawn().view)[0]!;
+    for (let i = 0; i < 8; i++) expect(drawn()).toEqual({ view: { [plain]: [3, 3] }, casters: 2 });
+    a.group.node.transform!.position.z = 3.2;
+    expect(drawn()).toEqual({ view: { [plain]: [expect.closeTo(3.2), 3] }, casters: 2 });
+    b.renderer.castShadows = false;
+    expect(drawn().casters).toBe(1);
+    b.renderer.castShadows = true;
+    b.renderer.material = "materials/thin.material.json";
+    const two = drawn();
+    expect(Object.values(two.view).map((list) => list.length)).toEqual([1, 1]);
+    expect(two.casters).toBe(2);
+    a.renderer.enabled = false;
+    expect(Object.values(drawn().view)).toEqual([[3]]);
+    a.renderer.enabled = true;
+    b.renderer.material = "";
+    for (let i = 0; i < 8; i++) expect(drawn()).toEqual({ view: { [plain]: [expect.closeTo(3.2), 3] }, casters: 2 });
+    a.group.node.transform!.position.z = -5; // behind the camera: its shadow still falls
+    expect(drawn()).toEqual({ view: { [plain]: [3] }, casters: 2 });
+    GameObject.destroy(b.group.node);
+    expect(drawn()).toEqual({ view: {}, casters: 1 });
+    given.mockRestore();
   });
 
   it("casts a LOD-culled group's shadow at its coarsest level within the shadow distance, and none without castShadows", async () => {
@@ -486,7 +524,7 @@ describe("the scene view's debug tints and occlusion diagnostics in the mesh fea
     scene = new BabylonScene(nullEngine);
     lib = new BabylonMaterialLibrary(scene, { editorPicking: () => true });
     tools = SCENE_VISIBILITY_OFF;
-    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, lookup: () => null }, sceneVisibility: () => tools });
+    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null }, sceneVisibility: () => tools });
     Graphics.quality = "High"; // a 256×128 occlusion buffer, one occlusion view
   });
   afterEach(() => {

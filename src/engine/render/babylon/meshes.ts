@@ -19,6 +19,11 @@
  * A renderer whose material can't fade (or that draws `off`) shows whichever level shows more instead. Renderers in a
  * crossfading group reserve their fade batches ahead of the first fade, so it doesn't make Babylon meshes.
  *
+ * **Only what changed (ADR 0738).** Each renderer keeps what it was last synced from (`Synced`): the same components,
+ * node version, model, materials and probes mean the same drawables, so a sync compares those and goes on. Each view's
+ * lists stay in the batches from frame to frame, and `prepareViews` lists a renderer again only when one of its views
+ * chose differently for it (`Chosen`). Renderers with a Babylon mesh of their own, fading or tinted are listed every frame.
+ *
  * **The scene view's debug tints (ADR 0542 §7, 0543 §6).** In a view of kind `"sceneView"`, the render policy's
  * `sceneVisibility` can draw each renderer in a flat tint batch instead of its own: by its LOD level ("LOD levels"), or,
  * with the validator, what occlusion hid, depth-tested in the validator's colour, so a false occlusion shows. Tint
@@ -42,6 +47,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { Component } from "../../core/Component";
 import type { World } from "../../core/World";
+import { Graphics } from "../Graphics";
 import type { MaterialInstancing } from "../../scene/material";
 import { beginMeshLookups, drawnVariant, endMeshLookups, materialSlots, meshesIfLoaded, type MaterialSlot, type ModelMesh } from "../../scene/models";
 import { MeshRenderer } from "../components";
@@ -72,7 +78,7 @@ export interface BabylonMeshHost {
    */
   readonly materials: Pick<BabylonMaterialLibrary, "beginSync" | "endSync" | "release" | "meshMaterials" | "probeCopy" | "isGraph" | "fogless" | "instancing">;
   /** Reflection probes (ADR 0054): whether any exist, and the one a world position lies in. */
-  readonly probes: { readonly any: boolean; lookup(x: number, y: number, z: number): ProbeHit | null };
+  readonly probes: { readonly any: boolean; /** Grows when `lookup` may answer differently. */ readonly version: number; lookup(x: number, y: number, z: number): ProbeHit | null };
   /** A mesh drew with a probe's reflection this frame (the renderer counts them for diagnostics). Optional. */
   reflected?(): void;
   /** The scene view's visibility tools from the render policy (ADR 0543 §6); absent: none. */
@@ -110,7 +116,59 @@ interface LevelDrawable {
   frame: number;
 }
 
+/** What renderers of one model and material, with nothing of their own, draw: worked out once a sync. */
+interface Look {
+  /** The sync it was last worked out in. */
+  sync: number;
+  /** Grows when something in it changed. */
+  version: number;
+  sources: readonly ModelMesh[] | null;
+  slots: MaterialSlot[];
+  material: BabylonMaterial | null;
+  drawn: BabylonMaterial[];
+  fogless: boolean[];
+  mode: MaterialInstancing;
+}
+
+/** What a renderer was last synced from: while it holds, its drawables do. */
+interface Synced {
+  look: Look;
+  version: number;
+  /** `BabylonMeshes.epoch` then. */
+  epoch: number;
+  mesh: string;
+  material: string;
+  entity: number;
+  /** The node's `tVersion`. */
+  moved: number;
+  layer: number;
+  active: boolean;
+  castShadows: boolean;
+  receiveShadows: boolean;
+  contributeGI: boolean;
+  lightmapped: boolean;
+}
+
+/** What its views chose for a renderer when it was last listed. */
+interface Chosen {
+  slot: number;
+  /** The service's `membership` the slot is from. */
+  membership: number;
+  /** A view after another: its hidden bit and level; then the casters' level. */
+  values: number[];
+}
+
 interface MeshEntry {
+  synced: Synced | null;
+  /** Null: to be listed again. */
+  chosen: Chosen | null;
+  /** The `prepareViews` frame (or, without levels per view, the sync) its drawables were last gone through: those drawn then still are. */
+  at: number;
+  /** Whether it was drawn, and cast shadows, when last synced. */
+  active: boolean;
+  casts: boolean;
+  /** The probe copies it draws, with what each is a copy of. */
+  reflecting: { copy: PBRMaterial; base: PBRMaterial; hit: ProbeHit }[];
   /**
    * The renderer's own Babylon meshes drawn now (instances, or whole meshes with instancing off; none in a thin
    * batch): LOD0's, or with levels per view those the first view draws.
@@ -159,6 +217,35 @@ function drawnMaterial(m: BabylonMaterial): DrawnMaterial {
   if (m instanceof PBRMaterial) return { unlit: m.unlit, clearcoat: m.clearCoat.isEnabled ? m.clearCoat.intensity : 0, transmission: m.subSurface.isRefractionEnabled ? m.subSurface.refractionIntensity : 0 };
   const lit = m as { unlit?: boolean; disableLighting?: boolean };
   return { unlit: !!(lit.unlit ?? lit.disableLighting), clearcoat: 0, transmission: 0 };
+}
+
+function sameList(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** `Chosen.slot` of a renderer that draws in no view, whatever they choose. */
+const NOWHERE = -2;
+
+function choice(slot: number, membership: number, views: readonly FeatureView[], casters: VisibilityResult | null): Chosen {
+  const values: number[] = [];
+  for (const { result: v } of views) values.push(v?.hidden[slot] ?? 0, v?.levels[slot] ?? 0, v?.fade[slot] ?? 0);
+  values.push(casters?.casterLevels[slot] ?? 0);
+  return { slot, membership, values };
+}
+
+/** Whether the views choose for a renderer what they did. */
+function sameChoice(c: Chosen, views: readonly FeatureView[], casters: VisibilityResult | null): boolean {
+  const slot = c.slot;
+  if (slot < 0) return slot === NOWHERE;
+  const values = c.values;
+  let i = 0;
+  for (let k = 0; k < views.length; k++) {
+    const v = views[k]!.result;
+    if ((v?.hidden[slot] ?? 0) !== values[i++] || (v?.levels[slot] ?? 0) !== values[i++] || (v?.fade[slot] ?? 0) !== values[i++]) return false;
+  }
+  return (casters?.casterLevels[slot] ?? 0) === values[i];
 }
 
 /** The level a model mesh draws for a group level: min(level, its last), 0 without levels (ADR 0542 §2). */
@@ -215,6 +302,15 @@ export class BabylonMeshes implements BabylonFeature {
   /** This sync's lightmap debug view (ADR 0690 §8), or null, and its materials (made the first time one is on). */
   private lightmapDebug: LightmapDebugSettings | null = null;
   private debugMaterials: LightmapDebugMaterials | null = null;
+  /** Looks by material, then model. */
+  private readonly looks = new Map<string, Map<string, Look>>();
+  /** Grows when something every renderer's sync reads changed; `shared` is what it was. */
+  private epoch = 0;
+  private shared: unknown[] = [];
+  /** The sync each probe copy last followed its base in. */
+  private readonly followed = new WeakMap<BabylonMaterial, number>();
+  /** What the views' lists were made for, as values to compare. */
+  private listedFor: unknown[] = [];
 
   constructor(private readonly host: BabylonMeshHost) {
     this.batches = new MeshBatches(host.scene);
@@ -247,6 +343,9 @@ export class BabylonMeshes implements BabylonFeature {
       this.lightmapGeneration = lightmaps.generation;
       releaseLightmapTextures(this.host.scene, lightmaps.generation);
     }
+    const shared = [world, this.perView, this.lightmapDebug, lightmaps.generation, this.host.probes.any, this.host.probes.version];
+    if (!sameList(shared, this.shared)) this.epoch++;
+    this.shared = shared;
     this.host.materials.beginSync();
     beginMeshLookups();
     try {
@@ -270,7 +369,6 @@ export class BabylonMeshes implements BabylonFeature {
     this.preparedAt = frame;
     this.perView = true;
     this.batches.setPassMode(true);
-    this.batches.beginPasses();
     const lists = this.viewLists;
     lists.length = views.length;
     for (let k = 0; k < views.length; k++) (lists[k] ??= []).length = 0;
@@ -289,11 +387,29 @@ export class BabylonMeshes implements BabylonFeature {
     const tinting = tools && (tools.debug !== "none" || tools.validator) ? views.map((v) => v.visibility.kind === "sceneView") : null;
     // The occlusion debug view tints the renderers whose triangles went into the buffer it shows.
     const occluding = tools?.debug === "occlusion" ? new Set(service.occlusionDebug()?.occluders ?? []) : null;
+    // Lists made for other views, or tinted, start empty.
+    const listedFor: unknown[] = [this.epoch, Graphics.tier, ...views.map((v) => v.visibility.key)];
+    const kept = !tinting && sameList(listedFor, this.listedFor);
+    this.listedFor = tinting ? [] : listedFor;
+    if (!kept) this.batches.beginPasses();
+    const membership = service.membership;
     for (const [r, e] of this.meshRenderers) {
+      const was = e.chosen;
+      if (kept && was) {
+        if (was.slot !== NOWHERE && was.membership !== membership) {
+          was.slot = service.slotOf(r);
+          was.membership = membership;
+        }
+        if (sameChoice(was, views, casters)) continue;
+      }
+      e.chosen = null;
+      e.at = frame;
+      for (const ld of allDrawables(e)) this.batches.leave(ld.d);
       e.shown.length = 0;
       const n = e.sources?.length ?? 0;
       if (!n || !r.isActiveAndEnabled) {
         this.sweep(r, e, frame);
+        e.chosen = { slot: NOWHERE, membership, values: [] };
         continue;
       }
       const slot = service.slotOf(r);
@@ -376,6 +492,7 @@ export class BabylonMeshes implements BabylonFeature {
       if (casters && slot >= 0 && slot < casters.casterLevels.length) casterLevel = casters.casterLevels[slot];
       if (casterLevel !== LOD_CULLED) for (let i = 0; i < n; i++) this.batches.add(use(r, e, i, casterLevel), CASTERS_PASS, casterMeshes);
       this.sweep(r, e, frame);
+      if (!tinting && slot >= 0 && e.keys.every((k) => k.mode === "thin")) e.chosen = choice(slot, membership, views, casters);
     }
     this.batches.endPasses();
     views.forEach((v, k) => this.batches.passMeshes(v.visibility.key, lists[k]));
@@ -570,7 +687,7 @@ export class BabylonMeshes implements BabylonFeature {
         // Without levels per view every sync draws (and so keeps) it.
         for (let level = 0; level < part.length; level++) {
           const ld = part[level];
-          if (!ld || !this.expired(ld)) continue;
+          if (!ld || !this.expired(e, ld)) continue;
           this.batches.release(ld.d, true);
           part[level] = undefined;
         }
@@ -582,7 +699,7 @@ export class BabylonMeshes implements BabylonFeature {
           for (let level = 0; level < (part?.length ?? 0); level++) {
             const ld = part![level];
             if (!ld) continue;
-            if (!this.expired(ld)) {
+            if (!this.expired(e, ld)) {
               any = true;
               continue;
             }
@@ -594,7 +711,7 @@ export class BabylonMeshes implements BabylonFeature {
       }
       // Tint drawables (the scene view's debug tints) too.
       for (const [id, ld] of e.tints) {
-        if (!this.expired(ld)) continue;
+        if (!this.expired(e, ld)) continue;
         this.batches.release(ld.d, true);
         e.tints.delete(id);
       }
@@ -602,8 +719,66 @@ export class BabylonMeshes implements BabylonFeature {
   }
 
   /** Whether a pooled drawable has gone undrawn for `POOL_FRAMES` frames. */
-  private expired(ld: LevelDrawable): boolean {
-    return this.syncs - ld.frame > POOL_FRAMES;
+  private expired(e: MeshEntry, ld: LevelDrawable): boolean {
+    return ld.frame !== e.at && this.syncs - ld.frame > POOL_FRAMES;
+  }
+
+  /** What renderers drawing `r`'s model and material, with nothing of their own, draw. */
+  private lookOf(r: MeshRenderer): Look {
+    let byModel = this.looks.get(r.material);
+    if (!byModel) this.looks.set(r.material, (byModel = new Map()));
+    let look = byModel.get(r.mesh);
+    if (!look) byModel.set(r.mesh, (look = { sync: -1, version: 0, sources: null, slots: [], material: null, drawn: [], fogless: [], mode: "auto" }));
+    if (look.sync === this.syncs) return look;
+    look.sync = this.syncs;
+    const { materials } = this.host;
+    const sources = meshesIfLoaded(r.mesh);
+    const list = sources ?? [];
+    let same = sources === look.sources || (!!sources && !!look.sources && sameList(sources, look.sources));
+    if (!same) look.slots = materialSlots(list);
+    const drawnBy = materials.meshMaterials(r, look.slots);
+    const mode = this.instancingFor(r);
+    same &&= drawnBy.material === look.material && mode === look.mode;
+    look.sources = sources;
+    look.material = drawnBy.material;
+    look.mode = mode;
+    look.drawn.length = look.fogless.length = list.length;
+    list.forEach((src, i) => {
+      const m = drawnBy.of(src);
+      const fogless = materials.fogless(m);
+      if (look.drawn[i] !== m || look.fogless[i] !== fogless) same = false;
+      look.drawn[i] = m;
+      look.fogless[i] = fogless;
+    });
+    if (!same) look.version++;
+    return look;
+  }
+
+  /** Whether `r` still is what `entry` was synced from; one that only moved takes its new place. */
+  private unchanged(world: World, r: MeshRenderer, e: MeshEntry, lightmaps: WorldLightmaps): boolean {
+    const s = e.synced;
+    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.contributeGI !== s.contributeGI || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainMaterials) return false;
+    const look = this.lookOf(r);
+    if (look !== s.look || look.version !== s.version) return false;
+    const version = world.tVersion[s.entity];
+    if (version !== s.moved) {
+      if (s.lightmapped || this.host.probes.any) return false;
+      s.moved = version;
+      if (s.active && matrixChanged(e, world.worldMatrix(s.entity), s.entity * 16)) {
+        e.areas = null;
+        Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
+        for (const ld of allDrawables(e)) ld.d.setMatrix(tmpMatrix);
+      }
+    }
+    if (s.lightmapped) lightmaps.keep();
+    for (const { copy, base, hit } of e.reflecting) {
+      this.host.reflected?.();
+      // A copy follows its base's values, once a sync for all that draw it.
+      if (this.followed.get(copy) === this.syncs) continue;
+      this.followed.set(copy, this.syncs);
+      if (this.host.materials.probeCopy(base, hit) !== copy) return false;
+    }
+    return true;
   }
 
   /** Reserve a renderer's fade batches while its group crossfades (and its levels can fade), and give them back after. */
@@ -692,9 +867,11 @@ export class BabylonMeshes implements BabylonFeature {
     const { materials, probes } = this.host;
     let entry = this.meshRenderers.get(r);
     if (!entry) {
-      entry = { meshes: [], shown: [], levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null };
+      entry = { synced: null, chosen: null, at: -1, active: false, casts: false, reflecting: [], meshes: [], shown: [], levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null };
       this.meshRenderers.set(r, entry);
-    }
+    } else if (this.unchanged(world, r, entry, lightmaps)) return;
+    entry.synced = null;
+    entry.reflecting.length = 0;
     const sources = meshesIfLoaded(r.mesh); // null while the model loads
     const same = entry.sources !== null && sources !== null && entry.sources.length === sources.length && entry.sources.every((m, i) => m === sources[i]);
     const slots = same ? entry.slotList : sources ? materialSlots(sources) : [];
@@ -727,7 +904,10 @@ export class BabylonMeshes implements BabylonFeature {
       // A reflection probe (ADR 0054) for built-in materials; graph materials keep the scene's environment.
       const probe = !debug && visible && probes.any && base instanceof PBRMaterial && !materials.isGraph(base) ? probes.lookup(world16[e * 16 + 12], world16[e * 16 + 13], world16[e * 16 + 14]) : null;
       const drawn = probe ? materials.probeCopy(base as PBRMaterial, probe) : base;
-      if (probe) this.host.reflected?.();
+      if (probe) {
+        entry!.reflecting.push({ copy: drawn as PBRMaterial, base: base as PBRMaterial, hit: probe });
+        this.host.reflected?.();
+      }
       // The batch it draws in (ADR 0108): same geometry, material and shadow settings draw instanced.
       const key = wantedKey;
       key.src = src;
@@ -783,6 +963,13 @@ export class BabylonMeshes implements BabylonFeature {
       entry.shown = entry.levels.map((part) => part[0]!.d);
       entry.meshes = entry.shown.flatMap((d) => (d.mesh ? [d.mesh] : []));
     }
+    if (!this.perView) entry.at = this.syncs;
+    if (changed || entry.active !== visible || entry.casts !== r.castShadows) entry.chosen = null;
+    entry.active = visible;
+    entry.casts = r.castShadows;
+    if (!sources || debug || variant || r.variant || !r._plainMaterials) return;
+    const look = this.lookOf(r);
+    entry.synced = { look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, contributeGI: r.contributeGI, lightmapped: !!lightmap };
   }
 
   /**

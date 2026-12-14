@@ -53,7 +53,7 @@ describe("the lightmap debug views in the mesh feature (ADR 0690 §8)", () => {
     scene = new BabylonScene(nullEngine);
     lib = new BabylonMaterialLibrary(scene, { editorPicking: () => true }); // a Babylon instance per renderer
     debug = null;
-    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, lookup: () => null }, lightmapDebug: () => debug });
+    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null }, lightmapDebug: () => debug });
   });
   afterEach(() => {
     Material._resetShared();

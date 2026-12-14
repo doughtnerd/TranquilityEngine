@@ -52,7 +52,7 @@ describe("baked lightmaps at runtime (ADR 0690)", () => {
     nullEngine = new NullEngine();
     scene = new BabylonScene(nullEngine);
     lib = new BabylonMaterialLibrary(scene, { editorPicking: () => true }); // a Babylon instance per renderer
-    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, lookup: () => null } });
+    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null } });
     lighting = new BabylonLighting(scene, { studio: null });
   });
   afterEach(() => {

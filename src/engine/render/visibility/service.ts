@@ -158,6 +158,11 @@ export class VisibilityService {
     return this.scene.memberOf(member)?.slot ?? -1;
   }
 
+  /** Grows when members join, leave or change group: until then each keeps its slot. */
+  get membership(): number {
+    return this.scene.rebuilds;
+  }
+
   /** How many slots results hold (the highest slot + 1). */
   get slots(): number {
     return this.scene.slots;

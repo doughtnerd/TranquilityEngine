@@ -128,6 +128,9 @@ export class BabylonProbes {
   private round = 0;
   /** The probes that have captured, for `lookup`. */
   private boxes: { box: BlendBox; texture: BaseTexture; intensity: number; projected: boolean }[] = [];
+  /** Grows when `lookup` may answer differently: another probe, map, box or intensity. */
+  version = 0;
+  private seen: number[] = [];
   /** Probes to render this frame (see `capture`). */
   private toRender: ProbeEntry[] = [];
   /** Maps on their way out (`retire`). */
@@ -228,6 +231,9 @@ export class BabylonProbes {
       setBoxProjection(texture, p.boxProjection ? e.box : null);
       this.boxes.push({ box: e.box, texture, intensity: Math.max(0, p.intensity), projected: p.boxProjection });
     }
+    const now = this.boxes.flatMap(({ box, texture, intensity, projected }) => [box.id, box.center.x, box.center.y, box.center.z, box.size.x, box.size.y, box.size.z, box.blendDistance, texture.uniqueId, intensity, projected ? 1 : 0]);
+    if (now.length !== this.seen.length || now.some((v, i) => v !== this.seen[i])) this.version++;
+    this.seen = now;
   }
 
   /**

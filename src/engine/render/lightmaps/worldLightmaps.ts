@@ -192,6 +192,11 @@ export class WorldLightmaps {
     return s.slots;
   }
 
+  /** A renderer that got slots before hasn't moved or changed: it draws with them this frame too. */
+  keep(): void {
+    this.current++;
+  }
+
   /**
    * The lightmapped variant `r` draws with, as a warm item's fields (`WarmMesh.lightmapped`, `lightmapScale`), or none
    * when it isn't lightmapped; unlike `slotsOf` it neither counts it as drawn nor checks that it stayed put (the live

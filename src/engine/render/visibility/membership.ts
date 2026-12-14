@@ -81,6 +81,8 @@ export class VisibilityMembership {
   private groupList: GroupEntry[] = [];
   /** The World's `structureVersion` membership was last rebuilt at (-1: never). */
   private structureSeen = -1;
+  /** How often membership was rebuilt. */
+  rebuilds = 0;
   private frame = 0;
   private data: MembershipInput = {
     count: 0,
@@ -110,6 +112,7 @@ export class VisibilityMembership {
     try {
       if (this.world.structureVersion !== this.structureSeen) {
         this.structureSeen = this.world.structureVersion;
+        this.rebuilds++;
         this.rebuild(frame);
       }
       this.fillInput();

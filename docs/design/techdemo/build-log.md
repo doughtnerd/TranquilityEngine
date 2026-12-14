@@ -2,6 +2,19 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Kept render scene (2026-12-14)
+
+The mesh feature now syncs a renderer, and lists it for a view, only when something it's drawn from changed (ADR 0738).
+Paired in one run with the previous build, frame limit off, Cinematic:
+
+| | Before | After |
+| --- | --- | --- |
+| Harbour frame | 35.6 ms | 33.5 ms |
+| Town frame | 34.5 ms | 31.7 ms |
+
+The harbour's difference is within its noise (± 3.4 ms). No GPU errors. Also fixed: the two default lights were switched
+off again every frame, and each time every mesh looked its lights up again (0.5 ms).
+
 ## Played-back draws (2026-12-14)
 
 Opaque draws that haven't changed since the last frame no longer run Babylon's drawing code, and the editor's game view

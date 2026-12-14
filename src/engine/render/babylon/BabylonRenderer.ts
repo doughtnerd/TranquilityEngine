@@ -503,6 +503,9 @@ export class BabylonRenderer {
         get any() {
           return probes.any;
         },
+        get version() {
+          return probes.version;
+        },
         lookup: (x, y, z) => probes.lookup(x, y, z),
         reflected: () => void this.reflecting++,
       },

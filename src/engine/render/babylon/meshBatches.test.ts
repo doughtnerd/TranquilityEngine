@@ -215,7 +215,7 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     batches.beginPasses();
     batches.endPasses();
     expect(a.isDisposed()).toBe(false);
-    batches.setTime(3.5);
+    batches.setTime(5.5); // it stopped drawing at 2
     batches.beginPasses();
     batches.endPasses();
     expect(a.isDisposed()).toBe(true);
@@ -363,7 +363,7 @@ describe("mesh batches (ADR 0108, 0542)", () => {
       batches.passMeshes("A", out);
       const pass = out.find((m) => lightmapAtlasOf(m) === a0 && (m as Mesh).thinInstanceCount === 2) as Mesh;
       expect(pass).toBeTruthy();
-      expect([...(pass.getVertexBuffer(LIGHTMAP_ST_ATTRIBUTE)!.getData() as Float32Array).slice(0, 8)]).toEqual([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0, 0]);
+      expect([...(pass.getVertexBuffer(LIGHTMAP_ST_ATTRIBUTE)!.getData() as Float32Array).slice(0, 8)]).toEqual([0.5, 0.5, 0, 0, 0.5, 0.5, 0.5, 0.5]);
     });
 
     it("keeps a reserved batch, empty, until it's unreserved and its retention runs out", () => {
