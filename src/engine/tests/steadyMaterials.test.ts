@@ -3,15 +3,17 @@
 // the uniform blocks with their buffer per draw are Babylon's own; `gpu` is what each draw's buffers hold when it draws.
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { type Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
+import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
 import { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pbr } from "../render/babylon/enginePbr";
 import { MycoMaterialPlugin } from "../render/babylon/mycoMaterialPlugin";
 
@@ -67,6 +69,7 @@ function shader(values: Record<string, number>, defines = "#define FOG") {
     setColor4: (n: string, c: Color3, a: number) => write(n, [c.r, c.g, c.b, a]),
     setFloat4: (n: string, ...v: number[]) => write(n, v),
     setFloat: (n: string, v: number) => write(n, [v]),
+    setMatrix: (n: string, m: Matrix) => write(n, [...m.asArray()]),
   };
   // Babylon sets many values a small shader doesn't have.
   const effect = new Proxy(own, { get: (o, k) => (k in o ? o[k as string] : () => undefined) }) as unknown as Effect;
@@ -221,7 +224,6 @@ describe("kept materials (ADR 0735)", () => {
     ["its roughness", (t) => (t.material.roughness = 0.3)],
     ["its clear coat", (t) => Object.assign(t.material.clearCoat, { isEnabled: true, intensity: 0.4 })],
     ["its visibility", (t) => (t.mesh.visibility = 0.5)],
-    ["its place", (t) => (t.mesh.position.x = 3)],
     ["whether it receives shadows", (t) => (t.mesh.receiveShadows = !t.mesh.receiveShadows)],
     ["its texture bindings (reset)", (t) => (t.own.textures = {})],
     ["the scene's environment intensity", () => (scene.environmentIntensity = 2)],
@@ -234,12 +236,63 @@ describe("kept materials (ADR 0735)", () => {
     expect(pass(a, b).binds).toBe(2);
   });
 
-  it("binds a moved mesh until last frame's place is this frame's too", () => {
+  it("moves a mesh without binding it, last frame's place a frame behind", () => {
+    const pass0 = engine.currentRenderPassId;
+    MaterialHelperGeometryRendering.CreateConfiguration(pass0).defines["PREPASS_VELOCITY_INDEX"] = 1;
+    try {
+      const s = shader({ ...VALUES, previousWorld: 16 });
+      const a = thing(s), b = thing(s);
+      settle(a, b);
+      const bind = vi.spyOn(b.material, "bindViewProjection");
+      const places = [3, 5, 5, 5].map((x) => {
+        b.mesh.position.x = x;
+        const p = pass(a, b);
+        return [uploaded.get(b.mesh.getMeshUniformBuffer().getBuffer())![b.mesh.getMeshUniformBuffer()["_uniformLocations"]["world"]! + 12], p.read(1, "previousWorld", 16)[12], p.read(0, "previousWorld", 16)[12]];
+      });
+      expect(places).toEqual([[3, 0, 0], [5, 3, 0], [5, 5, 0], [5, 5, 0]]);
+      expect(bind).not.toHaveBeenCalled();
+    } finally {
+      MaterialHelperGeometryRendering.DeleteConfiguration(pass0);
+    }
+  });
+
+  it("uploads values that are those the pass's first draw has", () => {
     const s = shader(VALUES);
     const a = thing(s), b = thing(s);
+    a.material.albedoColor = new Color3(1, 0, 0);
+    b.material.albedoColor = new Color3(0, 1, 0);
     settle(a, b);
-    b.mesh.position.x = 3;
-    expect([pass(a, b).binds, pass(a, b).binds, pass(a, b).binds]).toEqual([2, 2, 1]);
+    b.material.albedoColor = new Color3(1, 0, 0);
+    expect(pass(a, b).read(1, "vAlbedoColor")).toEqual([1, 0, 0]);
+  });
+
+  it.each<[string, (t: Thing) => void, (t: Thing) => void]>([
+    ["refracts", (t) => (t.material.subSurface.isRefractionEnabled = true), (t) => (t.material.subSurface.tintColor.r = 0.3)],
+    ["tests depth its own way", (t) => (t.material.depthFunction = Constants.ALWAYS), (t) => (t.material.depthFunction = Constants.LESS)],
+    ["writes no depth", (t) => (t.material.disableDepthWrite = true), (t) => (t.material.disableDepthWrite = false)],
+  ])("keeps a material that %s until that changes", (_what, set, change) => {
+    const s = shader(VALUES);
+    const a = thing(s), b = thing(s);
+    set(b);
+    settle(a, b);
+    expect(pass(a, b).binds).toBe(1);
+    change(b);
+    expect(pass(a, b).binds).toBe(2);
+  });
+
+  it("sets a kept draw's depth state, for its unbind to put back", () => {
+    const s = shader(VALUES);
+    const a = thing(s), b = thing(s);
+    b.material.depthFunction = Constants.ALWAYS;
+    b.material.disableDepthWrite = true;
+    for (let i = 0; i < 4; i++) {
+      engine.setDepthWrite(true);
+      engine.setDepthFunction(Constants.LEQUAL);
+      pass(a, b);
+      expect([engine.getDepthWrite(), engine.getDepthFunction()]).toEqual([false, Constants.ALWAYS]);
+      b.material.unbind();
+      expect([engine.getDepthWrite(), engine.getDepthFunction()]).toEqual([true, Constants.LEQUAL]);
+    }
   });
 
   it("always binds a shader with a value it doesn't know", () => {

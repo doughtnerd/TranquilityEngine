@@ -42,6 +42,21 @@ interface Ready {
 
 const ready = new WeakMap<DrawWrapper, Ready>();
 
+/** What of the scene and its camera Babylon's `_prepareDefines` reads without a dirty mark (`conditions`), as bits. */
+export function readyWith(scene: Scene): number {
+  const camera: Camera | null = scene.activeCamera;
+  const views = camera?.outputRenderTarget;
+  let bits = scene.useOrderIndependentTransparency ? 1 : 0;
+  if (views && views.getViewCount() > 1) bits |= 2;
+  if (scene.clipPlane) bits |= 4;
+  if (scene.clipPlane2) bits |= 8;
+  if (scene.clipPlane3) bits |= 16;
+  if (scene.clipPlane4) bits |= 32;
+  if (scene.clipPlane5) bits |= 64;
+  if (scene.clipPlane6) bits |= 128;
+  return bits | ((camera ? camera.mode + 1 : 0) << 8);
+}
+
 /** What Babylon's `_prepareDefines` reads without a dirty mark, as bits. */
 function conditions(material: PBRBaseMaterial, scene: Scene, engine: AbstractEngine, subMesh: SubMesh, instanced: boolean): number {
   const camera: Camera | null = scene.activeCamera;

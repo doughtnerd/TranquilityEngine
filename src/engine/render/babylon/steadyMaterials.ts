@@ -8,15 +8,16 @@
  * - The first draw of a view in a pass binds as Babylon does, which works out everything that belongs to the view: shadows,
  *   fog, probes, occlusion, jitter (`viewValues.ts`).
  * - A later draw whose own values (`drawStamps.ts`) are those its buffer holds takes the view's from that first draw, and
- *   uploads nothing.
+ *   uploads nothing. When only the mesh's place changed, its matrix is uploaded, and last frame's where the pass draws motion.
  *
  * Draws this can't vouch for bind as before: a shader with a uniform or texture whose owner isn't known, a material with a
- * plugin that doesn't state its values (water, skin, graphs), moving or deformed meshes, and other lights than the lead's.
+ * plugin that doesn't state its values (water, skin, graphs), deformed meshes, and other lights than the lead's.
  *
  * Relies on Babylon internals (`PBRBaseMaterial.bindForSubMesh`, `UniformBuffer`'s slots, the WebGPU contexts): re-check
  * on each Babylon upgrade. Imported for its effect by `enginePbr.ts`. Not public API (ADR 0010).
  */
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
 import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
@@ -33,8 +34,10 @@ export interface Kept {
   /** Its textures: a reset or replaced material context has lost them. */
   textures: object;
   stamp: DrawStamp;
-  /** Bound twice running with the same values, so last frame's world matrix is this one's. */
-  settled: boolean;
+  /** Whether the place it was last drawn at (`stamp.world`) was new then, so last frame's has yet to become this one's. */
+  moved: boolean;
+  /** The frame it was last drawn at a place in. */
+  frame: number;
   /** The view it took its values from when last bound, or null when it was bound in full. */
   view: View | null;
   /** The block its own values are in, and its slot there. */
@@ -46,13 +49,13 @@ const kept = new WeakMap<object, Kept>();
 /** What the draw with draw context `context` was last bound with, when its values are known. */
 export const keptDraw = (context: object): Kept | undefined => kept.get(context);
 
-const now: DrawStamp = { material: 0, mesh: 0, scene: 0 };
+const now: DrawStamp = { material: 0, mesh: 0, scene: 0, world: 0 };
 
-/** The draw's record when its values are those it was last bound with, twice running; brings the record up to date. */
+/** The draw's record when its values are those it was last bound with, its place aside; brings the record up to date. */
 function unchanged(material: PBRBaseMaterial, mesh: Mesh, effect: Effect, draw: DrawContext, own: MaterialContext): Kept | null {
   const was = kept.get(draw);
   if (!was) {
-    kept.set(draw, { effect, material, mesh, textures: own.textures, stamp: { ...now }, settled: false, view: null, uniforms: undefined, slot: -1 });
+    kept.set(draw, { effect, material, mesh, textures: own.textures, stamp: { ...now }, moved: true, frame: -1, view: null, uniforms: undefined, slot: -1 });
     return null;
   }
   const s = was.stamp;
@@ -65,9 +68,47 @@ function unchanged(material: PBRBaseMaterial, mesh: Mesh, effect: Effect, draw: 
   s.mesh = now.mesh;
   s.scene = now.scene;
   was.view = null;
-  const settled = was.settled;
-  was.settled = same;
-  return same && settled ? was : null;
+  return same ? was : null;
+}
+
+/** Note that a draw is at `world` in this `frame`; returns whether its matrices differ from those it last drew with. */
+function place(k: Kept, world: number, frame: number): boolean {
+  const moved = k.stamp.world !== world;
+  const changed = moved || k.moved;
+  k.moved = moved || (k.moved && k.frame === frame);
+  k.stamp.world = world;
+  k.frame = frame;
+  return changed;
+}
+
+/** Stands in for a draw's effect where only last frame's matrix is wanted of what Babylon binds. */
+const motion = {
+  last: null as Matrix | null,
+  setMatrix(name: string, matrix: Matrix): void {
+    if (name === "previousWorld") this.last = matrix;
+  },
+  setFloat(): void {},
+  setInt(): void {},
+};
+
+/**
+ * Bring the matrices of a draw that keeps its values to where its mesh is now. The draw's context must be the current
+ * one: the mesh's buffer is bound again, and may be another.
+ */
+export function follow(k: Kept, world: number, gpu: Gpu): void {
+  if (!place(k, world, gpu.frameId)) return;
+  const { mesh, uniforms } = k;
+  mesh.getMeshUniformBuffer().bindToEffect(k.effect, "Mesh");
+  mesh.transferToEffect(mesh.getWorldMatrix());
+  const at = uniforms?._uniformLocations["previousWorld"];
+  if (!uniforms || at === undefined) return;
+  motion.last = null;
+  MaterialHelperGeometryRendering.Bind(gpu.currentRenderPassId, motion as unknown as Effect, mesh, mesh.getWorldMatrix(), k.material);
+  const last = motion.last as Matrix | null;
+  const [buffer, values] = uniforms._buffers[k.slot]!;
+  if (!last || !values) return;
+  values.set(last.asArray(), at);
+  gpu.updateUniformBuffer(buffer, values);
 }
 
 /** Mark slot `slot` of a draw's own values as drawn this frame; false when it was already: the GPU hasn't read those values yet, so Babylon gives the draw another buffer. */
@@ -97,10 +138,22 @@ function keep(was: Kept, material: PBRBaseMaterial, mesh: Mesh, subMesh: SubMesh
         ubo.bindToEffect(effect, "Material");
         plugin.bindKept(ubo, scene, scene.getEngine(), subMesh);
       }
-  (material as unknown as { _activeEffect: Effect })._activeEffect = effect;
+  // What `Material._afterBind` sets and `unbind` puts back.
+  const m = material as unknown as { _activeEffect: Effect; _cachedDepthWriteState: boolean; _cachedDepthFunctionState: number };
+  m._activeEffect = effect;
+  const engine = scene.getEngine();
+  if (material.disableDepthWrite) {
+    m._cachedDepthWriteState = engine.getDepthWrite();
+    engine.setDepthWrite(false);
+  }
+  if (material.depthFunction !== 0) {
+    m._cachedDepthFunctionState = engine.getDepthFunction() || 0;
+    engine.setDepthFunction(material.depthFunction);
+  }
   was.view = view;
   was.uniforms = uniforms;
   was.slot = slot;
+  follow(was, now.world, gpu);
   return true;
 }
 
@@ -123,6 +176,10 @@ if (!bindInFull.steady) {
     else {
       const was = unchanged(this, mesh, effect, draw, own);
       if (was && keep(was, this, mesh, subMesh, effect, gpu, draw, own)) return;
+      const k = kept.get(draw)!;
+      place(k, now.world, gpu.frameId);
+      // Kept values needn't be those of the shared block it was marked as having.
+      if (k.uniforms) k.uniforms._slotGeneration[k.slot] = -1;
     }
     bindInFull.call(this, world, mesh, subMesh);
     ownView(gpu);

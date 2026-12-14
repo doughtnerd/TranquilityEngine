@@ -13,7 +13,7 @@ import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { asDecalMaterial, BabylonDecals } from "../render/babylon/decals";
 import { BabylonDynamicMeshes } from "../render/babylon/dynamicMeshes";
 import { placeInLayer } from "../render/babylon/layeredQuads";
@@ -130,6 +130,23 @@ describe("decal volumes on Babylon (ADR 0395)", () => {
     expect(second.slice(12, 16)).toEqual([2, 3, 0.25, 0.5]);
     expect(second[16]).toBeCloseTo(0.9, 6);
     expect(second[17]).toBeCloseTo(0.1, 6);
+  });
+
+  it("writes decals to the GPU only when they changed", () => {
+    const scene = sceneOf();
+    const decals = new BabylonDecals({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });
+    const batch = decals.createBatch("b", { material: "", texture: "", blend: "alpha" });
+    const write = vi.spyOn(scene.getEngine(), "updateDynamicVertexBuffer");
+    const give = (x: number, count = 2) => {
+      const m = new Float32Array(count * 16);
+      for (let i = 0; i < count; i++) m.set(IDENTITY, i * 16);
+      m[12] = x;
+      write.mockClear();
+      batch.setInstances(count, m, new Float32Array(count * 4).fill(1), new Float32Array(count * 4).fill(1), new Float32Array(count * 2).fill(0.5));
+      return write.mock.calls.length > 0;
+    };
+    expect([give(1), give(1), give(2), give(2), give(2, 1), give(2, 1), give(2, 0), give(2)]).toEqual([true, false, true, false, true, false, false, true]);
+    decals.dispose();
   });
 
   it("shares one material per look between batches and frees it with the last one (ADR 0492)", () => {

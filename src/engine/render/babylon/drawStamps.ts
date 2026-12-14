@@ -76,6 +76,21 @@ interface Layer {
   _roughness: number | null;
 }
 
+interface SubSurface extends Layer {
+  _invertRefractionY: boolean;
+  _refractionIntensityTexture: BaseTexture | null;
+  _translucencyIntensityTexture: BaseTexture | null;
+  _translucencyColorTexture: BaseTexture | null;
+  _getRefractionTexture(scene: Scene): BaseTexture | null;
+}
+interface Geometry {
+  _vertexBuffers: Record<string, { effectiveBuffer?: { underlyingResource: unknown } | null } | null | undefined>;
+  getIndexBuffer(): { underlyingResource: unknown } | null;
+}
+
+/** Whether light passes through `material`. */
+const beneath = (material: PBRBaseMaterial): boolean => material.subSurface.isRefractionEnabled || material.subSurface.isTranslucencyEnabled;
+
 type Plugin = Pick<MycoMaterialPlugin, "name" | "keptValues" | "bindKept">;
 /** The plugins a material draws with. */
 export const activePlugins = (material: PBRBaseMaterial): readonly Plugin[] | undefined => (material.pluginManager as unknown as { _activePlugins: Plugin[] } | undefined)?._activePlugins;
@@ -162,10 +177,9 @@ const reflection = (r: BaseTexture | null): void => {
 
 function plainMaterial(material: PBRBaseMaterial): boolean {
   const m = material as unknown as MaterialFields;
-  if (m._onBindObservable || m._vertexPullingMetadata || material.disableDepthWrite || material.disableColorWrite || material.depthFunction !== 0 || material.realTimeFiltering) return false;
+  if (m._onBindObservable || m._vertexPullingMetadata || material.disableColorWrite || material.realTimeFiltering) return false;
   if (material.detailMap.isEnabled) return false;
-  const s = material.subSurface;
-  if (s.isRefractionEnabled || s.isTranslucencyEnabled || s.isScatteringEnabled) return false;
+  if (material.subSurface.isScatteringEnabled) return false;
   const plugins = activePlugins(material);
   if (plugins) for (const p of plugins) if (!p.keptValues && !BABYLON_PLUGINS.has(p.name)) return false;
   return true;
@@ -255,6 +269,26 @@ function materialValues(material: PBRBaseMaterial): void {
     put(anisotropy.direction.y);
     texture((anisotropy as unknown as Layer)._texture);
   }
+  if (beneath(material)) {
+    const s = material.subSurface;
+    const l = s as unknown as SubSurface;
+    put(s.refractionIntensity);
+    put(s.translucencyIntensity);
+    put(s.volumeIndexOfRefraction);
+    put(l._invertRefractionY);
+    put(s.minimumThickness);
+    put(s.maximumThickness);
+    put(s.tintColorAtDistance);
+    put(s.dispersion);
+    color(s.tintColor);
+    color(s.translucencyColor ?? s.tintColor);
+    color(s.diffusionDistance);
+    texture(l._thicknessTexture);
+    texture(l._refractionIntensityTexture);
+    texture(l._translucencyIntensityTexture);
+    texture(l._translucencyColorTexture);
+    reflection(l._getRefractionTexture(material.getScene()));
+  }
   // The pipeline state it draws with, and the clip planes Babylon checks without a dirty mark.
   put(material.backFaceCulling);
   put(material.cullBackFaces);
@@ -264,7 +298,9 @@ function materialValues(material: PBRBaseMaterial): void {
   put(material.fillMode);
   put(material.zOffset);
   put(material.zOffsetUnits);
-  put(material.alphaMode);
+  for (const mode of material.alphaModes) put(mode);
+  put(material.disableDepthWrite);
+  put(material.depthFunction);
   put(material.forceDepthWrite);
   put(material.stencil.enabled);
   put(material.clipPlane);
@@ -278,13 +314,22 @@ function materialValues(material: PBRBaseMaterial): void {
 // --- meshes ---------------------------------------------------------------------------------------------------------
 
 function meshValues(subMesh: SubMesh, mesh: Mesh, material: PBRBaseMaterial): void {
-  put(mesh.getWorldMatrix().updateFlag);
   put(mesh.visibility);
   put(mesh.geometry);
   put(subMesh.indexStart);
   put(subMesh.indexCount);
   put(subMesh.verticesStart);
   put(subMesh.verticesCount);
+  const geometry = mesh.geometry as unknown as Geometry | null;
+  if (geometry) {
+    put(geometry.getIndexBuffer()?.underlyingResource);
+    for (const kind in geometry._vertexBuffers) {
+      const buffer = geometry._vertexBuffers[kind];
+      put(buffer); // it stands for its offset, stride and format, which never change
+      put(buffer?.effectiveBuffer?.underlyingResource);
+    }
+  }
+  if (beneath(material)) put(mesh.getWorldMatrix().updateFlag); // its scale thickens it
   const plugins = activePlugins(material);
   if (plugins) for (const plugin of plugins) plugin.keptValues?.(put, subMesh);
 }
@@ -313,6 +358,8 @@ export interface DrawStamp {
   material: number;
   mesh: number;
   scene: number;
+  /** Which matrix places the mesh (`updateFlag`). A draw whose place alone changed is moved, not bound again. */
+  world: number;
 }
 
 const materials = new WeakMap<PBRBaseMaterial, Stamp>();
@@ -354,5 +401,6 @@ export function stampDraw(out: DrawStamp, material: PBRBaseMaterial, mesh: Mesh,
   out.material = m.version;
   out.mesh = d.version;
   out.scene = s.version;
+  out.world = mesh.getWorldMatrix().updateFlag;
   return true;
 }

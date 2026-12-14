@@ -1,5 +1,5 @@
 /**
- * Opaque draws that are last frame's are played back without running Babylon (ADR 0737), as Unreal caches its mesh draw
+ * Draws that are last frame's are played back without running Babylon (ADR 0737), as Unreal caches its mesh draw
  * commands and Unity's BatchRendererGroup its draws.
  *
  * A steady draw already keeps its commands (a render bundle, ADR 0734), its values (ADR 0735) and its instances (ADR 0732),
@@ -11,8 +11,8 @@
  * - its view (`viewValues.ts`): the view's first draw of a pass still runs in full, which brings the view up to date;
  * - its instances, vertex buffers, effect, and the engine state the pass draws with.
  *
- * While they are the same, the pass gets the draw's bundle and nothing else runs: instances that moved are written to the
- * buffers the bundle reads. Any difference, and any draw Babylon
+ * While they are the same, the pass gets the draw's bundle and nothing else runs: the matrices of a mesh or instances that
+ * moved are written to the buffers the bundle reads. Any difference, and any draw Babylon
  * runs more than a plain draw for (observers, outlines, occlusion queries, two culling passes), goes through Babylon.
  *
  * Relies on Babylon internals (`RenderingGroup._RenderSorted`, `Mesh.render`, the WebGPU contexts): re-check on each
@@ -22,13 +22,14 @@ import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { DrawWrapper } from "@babylonjs/core/Materials/drawWrapper.js";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
 import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RenderingGroup } from "@babylonjs/core/Rendering/renderingGroup.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { type DrawStamp, stampDraw } from "./drawStamps";
-import { type Kept, keptDraw, useOwnValues } from "./steadyMaterials";
-import { feedInstances, stillReady, thinVersion } from "./steadyDraws";
+import { follow, type Kept, keptDraw, useOwnValues } from "./steadyMaterials";
+import { feedInstances, readyWith, stillReady, thinVersion } from "./steadyDraws";
 import { type DrawContext, type Gpu, type MaterialContext, viewHolds, type View } from "./viewValues";
 
 // --- Babylon's internals --------------------------------------------------------------------------------------------
@@ -59,6 +60,8 @@ interface Engine extends Gpu {
   _drawCalls?: { current: number };
   currentSampleCount: number;
   getColorWrite(): boolean;
+  setColorWrite(enable: boolean): void;
+  setAlphaMode(mode: number): void;
   cullBackFaces: boolean | null;
   _reportDrawCall(): void;
 }
@@ -70,26 +73,46 @@ interface MeshInternals {
   _internalMeshDataInfo: Record<"_onBeforeRenderObservable" | "_onBeforeBindObservable" | "_onAfterRenderObservable" | "_onBeforeDrawObservable" | "_onBetweenPassObservable", Observers | null | undefined>;
   _internalAbstractMeshDataInfo: { _isActiveIntermediate: boolean; _isActive: boolean; _actAsRegularMesh: boolean };
   _occlusionDataStorage?: { occlusionType: number } | null;
-  _geometry: { _vertexBuffers: Buffers; getIndexBuffer(): { underlyingResource: unknown } | null } | null;
+  _geometry: { _vertexBuffers: Buffers } | null;
   renderOutline?: boolean;
   renderOverlay?: boolean;
 }
 
 // --- the pass -------------------------------------------------------------------------------------------------------
 
-/** The engine state a list of draws starts from, as values to compare. */
-const pass: unknown[] = [];
+/** The engine and scene state a list of draws starts from, as values to compare. */
+type Pass = readonly unknown[];
+let pass: Pass = [];
+let reading: unknown[] = [];
+
+/** The last states each target was drawn from: draws from the same one share the object. */
+const passes = new WeakMap<object, Pass[]>();
+const KEEP_PASSES = 8;
+const SCREEN = {};
 
 function readPass(scene: Scene, engine: Engine): void {
   const d = engine._depthCullingState;
-  pass[0] = engine._currentRenderTarget;
-  pass[1] = engine.currentSampleCount;
-  pass[2] = (d.depthTest ? 1 : 0) | (d.depthMask ? 2 : 0) | (engine.getColorWrite() ? 4 : 0) | (engine._stencilStateComposer.enabled ? 8 : 0) | (engine._alphaState.alphaBlend ? 16 : 0);
-  pass[3] = d.depthFunc;
-  pass[4] = engine.cullBackFaces;
-  pass[5] = scene.forceWireframe;
-  pass[6] = scene.forcePointsCloud;
-  pass[7] = scene.needsPreviousWorldMatrices;
+  const p = reading;
+  p[0] = engine.currentSampleCount;
+  p[1] = (d.depthTest ? 1 : 0) | (d.depthMask ? 2 : 0) | (engine.getColorWrite() ? 4 : 0) | (engine._stencilStateComposer.enabled ? 8 : 0) | (engine._alphaState.alphaBlend ? 16 : 0);
+  p[2] = d.depthFunc;
+  p[3] = engine.cullBackFaces;
+  p[4] = scene.forceWireframe;
+  p[5] = scene.forcePointsCloud;
+  p[6] = scene.needsPreviousWorldMatrices;
+  p[7] = readyWith(scene);
+  const target = engine._currentRenderTarget ?? SCREEN;
+  let known = passes.get(target);
+  if (!known) passes.set(target, (known = []));
+  const same = known.find((k) => k.every((v, i) => v === p[i]));
+  if (same) {
+    pass = same;
+    return;
+  }
+  pass = p;
+  reading = [];
+  known.push(pass);
+  if (known.length > KEEP_PASSES) known.shift();
 }
 
 // --- recorded draws -------------------------------------------------------------------------------------------------
@@ -104,20 +127,21 @@ interface Recorded {
   stamp: DrawStamp;
   view: View;
   viewVersion: number;
-  pass: unknown[];
+  pass: Pass;
   thin: number;
   count: number;
-  /** Each vertex buffer it reads of the mesh's geometry, and the GPU buffer it was. */
-  names: string[];
-  buffers: (VertexBuffer | null | undefined)[];
+  /** Whether its mesh was mirrored, which turns its faces. */
+  mirrored: boolean;
+  instanced: boolean;
+  /** Each vertex buffer it reads that isn't its geometry's (a stamp covers those), and the GPU buffer it was. */
+  buffers: VertexBuffer[];
   gpu: unknown[];
-  index: unknown;
 }
 const recorded = new WeakMap<object, Recorded>();
 /** Each thin draw's `thinVersion` when last drawn: the frame after a change still writes last frame's matrices. */
 const thinDrawn = new WeakMap<object, number>();
 
-const now: DrawStamp = { material: 0, mesh: 0, scene: 0 };
+const now: DrawStamp = { material: 0, mesh: 0, scene: 0, world: 0 };
 
 /** Whether Babylon would do no more for `mesh` than draw it. */
 function simple(mesh: Mesh, subMesh: SubMesh): boolean {
@@ -137,6 +161,8 @@ function simple(mesh: Mesh, subMesh: SubMesh): boolean {
   );
 }
 
+const mirrored = (mesh: Mesh): boolean => mesh._getWorldMatrixDeterminant() < 0;
+
 /** How `mesh` draws: alone, thin instances, or instances. */
 const instanced = (mesh: Mesh): boolean => mesh.hasThinInstances || mesh.hasInstances;
 
@@ -145,27 +171,28 @@ function replay(subMesh: SubMesh, scene: Scene, engine: Engine): boolean {
   const wrapper = subMesh._drawWrapper;
   const context = wrapper.drawContext as unknown as Context | undefined;
   const r = context && recorded.get(context);
-  if (!r || context.fastBundle !== r.bundle || r.wrapper !== wrapper || r.effect !== wrapper.effect) return false;
+  if (!r || r.pass !== pass || context.fastBundle !== r.bundle || r.wrapper !== wrapper || r.effect !== wrapper.effect) return false;
   const textures = wrapper.materialContext as unknown as Textures | undefined;
   if (!textures || textures.isDirty || textures.forceBindGroupCreation || context.isDirty(textures.updateId)) return false;
   const mesh = subMesh.getRenderingMesh();
   if (subMesh.getMaterial() !== r.material || !viewHolds(r.view, scene, mesh, engine) || r.view.version !== r.viewVersion) return false;
-  for (let i = 0; i < r.pass.length; i++) if (r.pass[i] !== pass[i]) return false;
   if (!stampDraw(now, r.material, mesh, subMesh, engine) || now.material !== r.stamp.material || now.mesh !== r.stamp.mesh || now.scene !== r.stamp.scene) return false;
   if (!simple(mesh, subMesh)) return false;
   if (mesh.hasThinInstances && (mesh.thinInstanceCount !== r.count || thinVersion(mesh) !== r.thin)) return false;
-  if (!stillReady(r.material, subMesh, instanced(mesh))) return false;
-  const geometry = (mesh as unknown as MeshInternals)._geometry;
-  if (!geometry || geometry.getIndexBuffer()?.underlyingResource !== r.index) return false;
-  for (let i = 0; i < r.names.length; i++) {
-    const b = r.buffers[i];
-    if (b?.effectiveBuffer?.underlyingResource !== r.gpu[i]) return false;
-    const named = geometry._vertexBuffers[r.names[i]!];
-    if (named && named !== b) return false;
-  }
+  if (instanced(mesh) !== r.instanced || (wrapper.defines as { isDirty?: boolean } | null)?.isDirty !== false) return false;
+  for (let i = 0; i < r.buffers.length; i++) if (r.buffers[i]!.effectiveBuffer?.underlyingResource !== r.gpu[i]) return false;
   if (mesh.hasInstances && !mesh.hasThinInstances && !feedInstances(mesh, subMesh)) return false;
   const k = r.kept;
+  const moved = k.stamp.world !== now.world;
+  if (moved && mirrored(mesh) !== r.mirrored) return false;
   if (k.uniforms && !useOwnValues(k.uniforms, k.slot)) return false;
+  if (moved || k.moved) {
+    const current = engine._currentDrawContext;
+    engine._currentDrawContext = context;
+    follow(k, now.world, engine);
+    engine._currentDrawContext = current;
+    if (context.isDirty(textures.updateId)) return false; // the mesh's values are in another buffer
+  }
 
   const flags = (subMesh.getMesh() as unknown as MeshInternals)._internalAbstractMeshDataInfo;
   if (flags._isActiveIntermediate) flags._isActiveIntermediate = false;
@@ -191,10 +218,15 @@ function record(subMesh: SubMesh, engine: Engine, calls: number): void {
   if (!kept?.view || !thinSettled || !context.fastBundle || !(material instanceof PBRBaseMaterial) || kept.material !== material || kept.effect !== wrapper.effect) return;
   if ((engine._drawCalls?.current ?? 0) - calls !== 1 || engine._currentDrawContext !== context || engine._stencilStateComposer.enabled || !simple(mesh, subMesh)) return;
   if (mesh.hasInstances && !mesh.hasThinInstances && mesh.isVisible) return; // it draws itself too
+  if (!stillReady(material, subMesh, instanced(mesh))) return;
   const state = engine._cacheRenderPipeline;
   const names = engine._currentEffect._pipelineContext.shaderProcessingContext.attributeNamesFromEffect;
-  const buffers = names.map((name) => state._overrideVertexBuffers?.[name] ?? state._vertexBuffers?.[name]);
   const geometry = (mesh as unknown as MeshInternals)._geometry;
+  const buffers: VertexBuffer[] = [];
+  for (const name of names) {
+    const buffer = state._overrideVertexBuffers?.[name] ?? state._vertexBuffers?.[name];
+    if (buffer && buffer !== geometry?._vertexBuffers[name]) buffers.push(buffer);
+  }
   recorded.set(context, {
     bundle: context.fastBundle,
     wrapper,
@@ -204,13 +236,13 @@ function record(subMesh: SubMesh, engine: Engine, calls: number): void {
     stamp: { ...kept.stamp },
     view: kept.view,
     viewVersion: kept.view.version,
-    pass: [...pass],
+    pass,
     thin,
     count: mesh.hasThinInstances ? mesh.thinInstanceCount : 0,
-    names,
+    mirrored: mirrored(mesh),
+    instanced: instanced(mesh),
     buffers,
-    gpu: buffers.map((b) => b?.effectiveBuffer?.underlyingResource),
-    index: geometry?.getIndexBuffer()?.underlyingResource,
+    gpu: buffers.map((b) => b.effectiveBuffer?.underlyingResource),
   });
 }
 
@@ -227,17 +259,32 @@ if (!renderEach.replays) {
   const render: RenderSorted & { replays?: boolean } = (subMeshes, compare, camera, transparent, disableDepthPrePass) => {
     const scene = subMeshes.data[0]?.getMesh().getScene();
     const engine = scene?.getEngine() as unknown as Engine | undefined;
-    if (transparent || !scene || !engine?.isWebGPU || engine.compatibilityMode || engine.snapshotRendering || scene._activeMeshesFrozen) {
+    if (!scene || !engine?.isWebGPU || engine.compatibilityMode || engine.snapshotRendering || scene._activeMeshesFrozen) {
       renderEach(subMeshes, compare, camera, transparent, disableDepthPrePass);
       return;
     }
     const list = subMeshes.length === subMeshes.data.length ? subMeshes.data : subMeshes.data.slice(0, subMeshes.length);
+    if (transparent) {
+      const eye = camera ? camera.globalPosition : Vector3.ZeroReadOnly;
+      for (const subMesh of list) {
+        subMesh._alphaIndex = subMesh.getMesh().alphaIndex;
+        subMesh._distanceToCamera = Vector3.Distance(subMesh.getBoundingInfo().boundingSphere.centerWorld, eye);
+      }
+    }
     if (compare) list.sort(compare);
     readPass(scene, engine);
     for (const subMesh of list) {
+      if (transparent && !disableDepthPrePass && subMesh.getMaterial()?.needDepthPrePass) {
+        engine.setColorWrite(false);
+        engine.setAlphaMode(0);
+        subMesh.render(false);
+        engine.setColorWrite(true);
+        subMesh.render(true);
+        continue;
+      }
       if (replay(subMesh, scene, engine)) continue;
       const calls = engine._drawCalls?.current ?? 0;
-      subMesh.render(false);
+      subMesh.render(transparent);
       record(subMesh, engine, calls);
     }
   };

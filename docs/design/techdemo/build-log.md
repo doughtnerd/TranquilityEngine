@@ -2,6 +2,26 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Drawing JavaScript (2026-12-14)
+
+Lit draws that still went through Babylon each frame: 95 → 22 in the harbour, 39 → 10 in the town. See-through, refracting and
+moving draws are now played back (ADR 0749), and decals are no longer written to the GPU again every frame.
+
+Paired, 60 seconds a view, Cinematic, frame limit off:
+
+| | Before | After | Difference |
+| --- | --- | --- | --- |
+| Harbour, frame | 33.7 ms | 30.4 ms | −2.9 ± 0.6 |
+| Harbour, JavaScript | 31.9 ms | 28.4 ms | |
+| Town, frame | 32.2 ms | 31.9 ms | 0.0 ± 0.5 |
+| Town, JavaScript | 28.4 ms | 26.9 ms | |
+
+Other work was running on the machine, so both sides are slower than in the entry below. The town's frame didn't follow its
+JavaScript down: something else, probably the GPU, limits it there now.
+
+What's left in the town's drawing: shadow maps 2.7 ms, about 25 particle draws, full-screen passes 1.3. The eleven chimney
+smokes and the splashes are drawn and simulated even out of view, because a GPU effect in world space has no bounds to cull by.
+
 ## Particle JavaScript (2026-12-14)
 
 Particles took 3.3 ms of JavaScript a frame in the town and 3.4 in the harbour. Now they take 1.8 and 1.9 (ADR 0748; unminified

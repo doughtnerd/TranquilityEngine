@@ -25,7 +25,7 @@ const VIEW_VALUES = /^(cameraInfo|vFog(Infos|Color)|previousViewProjection|taa_j
 const VIEW_TEXTURES = /^(shadowTexture\d+|depthTexture\d+|areaLights\w+|lightDataTexture\d*|tileMaskTexture\d*|iesLightTexture\d*|projectionLightTexture\d*|myco(Vol|Cloud|Contact|SSAO|Froxel|PV\d|Decal)\w*)$/;
 /** Values and textures of the material and the mesh (`drawStamps.ts` covers them), and those of layers a steady material has off. */
 const OWN_VALUES = /^(v(Albedo|BaseWeight|BaseDiffuseRoughness|Ambient|Opacity|Emissive|Lightmap|Reflectivity|MicroSurface|Bump|Metallic|Reflectance|Reflection|Spherical|TangentSpace|Lighting|Debug|ClearCoat|Iridescence|Anisotropy|Sheen|Refraction|Thickness|Tint|Translucency|SubSurface|Diffusion|Detail|TextureRepetition)\w*|(albedo|baseWeight|baseDiffuseRoughness|ambient|opacity|emissive|lightmap|reflectivity|microSurfaceSampler|metallicReflectance|reflectance|bump|reflection|clearCoat\w*|iridescence\w*|anisotropy|sheen\w*|refraction\w*|thickness|translucency\w*|detail)Matrix|baseWeight|baseDiffuseRoughness|pointSize|clearCoatColorAtDistance|scatteringDiffusionProfile|dispersion|previousWorld|mycoTerrain[AB]|mycoLayer\d+)$/;
-const OWN_TEXTURES = /^(albedo|baseWeight|baseDiffuseRoughness|ambient|opacity|emissive|lightmap|reflectivity|metallicReflectance|reflectance|microSurface|bump|reflection|reflectionLow|reflectionHigh|environmentBrdf|irradiance|clearCoat\w*|sheen\w*|iridescence\w*|anisotropy)?Sampler(Low|High)?$|^myco(Lightmap(Dir)?|Height|Splat\d|Albedo|Normal)$/;
+const OWN_TEXTURES = /^(albedo|baseWeight|baseDiffuseRoughness|ambient|opacity|emissive|lightmap|reflectivity|metallicReflectance|reflectance|microSurface|bump|reflection|reflectionLow|reflectionHigh|environmentBrdf|irradiance|clearCoat\w*|sheen\w*|iridescence\w*|anisotropy|refraction\w*|thickness|translucency\w*)?Sampler(Low|High)?$|^myco(Lightmap(Dir)?|Height|Splat\d|Albedo|Normal)$/;
 
 /** The view's block in a shader, and in a draw's buffers. */
 const VIEW_BLOCK = "ViewValues";
@@ -71,6 +71,7 @@ export interface Gpu {
   _currentDrawContext: DrawContext | undefined;
   _currentMaterialContext: MaterialContext | undefined;
   _setInternalTexture(name: string, texture: InternalTexture | null): void;
+  updateUniformBuffer(buffer: GpuBuffer, values: Float32Array): void;
   /** Whose view values the draw being bound reads (our patch): `owner`'s, filled already when `kept`. */
   _mycoView?: { context: DrawContext | null; effect: Effect | null; owner: object | null; kept: boolean };
 }

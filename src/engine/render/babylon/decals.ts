@@ -329,12 +329,17 @@ export class BabylonDecals implements DecalHost {
   }
 }
 
+const same = (a: Float32Array, b: Float32Array | undefined): boolean => a.length === b?.length && a.every((v, i) => v === b[i]);
+
 class BabylonDecalBatch implements DecalBatch {
   private mesh: Mesh | null = null;
   private readonly key: string;
   private readonly shared: SharedLook;
   private capacity = 0;
   count = 0;
+  /** What its buffers hold, as it was given: decals are handed over every frame, and seldom change. */
+  private given: Float32Array[] = [];
+  private filled = 0;
   private buffers: { matrix: Float32Array; color: Float32Array; extra: Float32Array } | null = null;
   /** The GPU buffer of `buffers.extra` (the five attributes interleaved, `EXTRA`). */
   private extra: Buffer | null = null;
@@ -370,45 +375,55 @@ class BabylonDecalBatch implements DecalBatch {
     }
     const mesh = this.mesh;
     if (mesh) {
-      if (count > this.capacity) {
-        this.capacity = Math.max(8, count * 2);
-        const n = this.capacity;
-        this.buffers = { matrix: new Float32Array(n * 16), color: new Float32Array(n * 4), extra: new Float32Array(n * EXTRA_STRIDE) };
-        const b = this.buffers;
-        setThinInstanceMatrices(mesh, b.matrix);
-        mesh.thinInstanceSetBuffer("instanceColor", b.color, 4, false);
-        const old = this.extra;
-        this.extra = new Buffer(this.owner.scene.getEngine(), b.extra, true, EXTRA_STRIDE, false, true);
-        EXTRA.forEach((kind, i) => mesh.setVerticesBuffer(this.extra!.createVertexBuffer(kind, i * 4, 4, EXTRA_STRIDE, true)));
-        old?.dispose();
-      }
-      const b = this.buffers!;
-      // In place, no arrays per decal (a decal plugin hands every decal again each frame).
-      b.matrix.set(count * 16 < matrices.length ? matrices.subarray(0, count * 16) : matrices);
-      linearRgba(colors, b.color, count);
-      const x = b.extra;
-      for (let i = 0; i < count; i++) {
-        Matrix.FromArrayToRef(matrices as unknown as number[], i * 16, tmp);
-        tmp.invertToRef(inv);
-        // Babylon's matrices are row-vector (p' = p · M), so the column-vector rows of the inverse are its columns.
-        const m = inv.m, o = i * EXTRA_STRIDE;
-        x[o] = m[0]!, x[o + 1] = m[4]!, x[o + 2] = m[8]!, x[o + 3] = m[12]!;
-        x[o + 4] = m[1]!, x[o + 5] = m[5]!, x[o + 6] = m[9]!, x[o + 7] = m[13]!;
-        x[o + 8] = m[2]!, x[o + 9] = m[6]!, x[o + 10] = m[10]!, x[o + 11] = m[14]!;
-        x[o + 12] = uvs[i * 4]!, x[o + 13] = uvs[i * 4 + 1]!, x[o + 14] = uvs[i * 4 + 2]!, x[o + 15] = uvs[i * 4 + 3]!;
-        const start = angles[i * 2]!;
-        x[o + 16] = start;
-        x[o + 17] = Math.min(angles[i * 2 + 1]!, start - 1e-4);
-      }
+      this.fill(mesh, count, [matrices, colors, uvs, angles]);
       mesh.thinInstanceCount = count;
-      mesh.thinInstanceBufferUpdated("matrix");
-      mesh.thinInstanceBufferUpdated("instanceColor");
-      if (count > 0) this.extra!.updateDirectly(b.extra, 0, count);
       this.owner.refresh(this.key);
       if (this.shared.material && mesh.material !== this.shared.material) mesh.material = this.shared.material;
       mesh.setEnabled(this.visible && count > 0 && !!this.shared.material);
     }
     this.owner.updateDepth();
+  }
+
+  /** Writes the decals to the GPU, unless it has them. */
+  private fill(mesh: Mesh, count: number, given: [matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array]): void {
+    if (count === 0 || (count <= this.filled && given.every((values, i) => same(values, this.given[i])))) return;
+    this.filled = count;
+    this.given = given.map((values) => values.slice());
+    const [matrices, colors, uvs, angles] = given;
+    if (count > this.capacity) {
+      this.capacity = Math.max(8, count * 2);
+      const n = this.capacity;
+      this.buffers = { matrix: new Float32Array(n * 16), color: new Float32Array(n * 4), extra: new Float32Array(n * EXTRA_STRIDE) };
+      const b = this.buffers;
+      setThinInstanceMatrices(mesh, b.matrix);
+      mesh.thinInstanceSetBuffer("instanceColor", b.color, 4, false);
+      const old = this.extra;
+      this.extra = new Buffer(this.owner.scene.getEngine(), b.extra, true, EXTRA_STRIDE, false, true);
+      EXTRA.forEach((kind, i) => mesh.setVerticesBuffer(this.extra!.createVertexBuffer(kind, i * 4, 4, EXTRA_STRIDE, true)));
+      old?.dispose();
+    }
+    const b = this.buffers!;
+    // In place, no arrays per decal.
+    b.matrix.set(count * 16 < matrices.length ? matrices.subarray(0, count * 16) : matrices);
+    linearRgba(colors, b.color, count);
+    const x = b.extra;
+    for (let i = 0; i < count; i++) {
+      Matrix.FromArrayToRef(matrices as unknown as number[], i * 16, tmp);
+      tmp.invertToRef(inv);
+      // Babylon's matrices are row-vector (p' = p · M), so the column-vector rows of the inverse are its columns.
+      const m = inv.m, o = i * EXTRA_STRIDE;
+      x[o] = m[0]!, x[o + 1] = m[4]!, x[o + 2] = m[8]!, x[o + 3] = m[12]!;
+      x[o + 4] = m[1]!, x[o + 5] = m[5]!, x[o + 6] = m[9]!, x[o + 7] = m[13]!;
+      x[o + 8] = m[2]!, x[o + 9] = m[6]!, x[o + 10] = m[10]!, x[o + 11] = m[14]!;
+      x[o + 12] = uvs[i * 4]!, x[o + 13] = uvs[i * 4 + 1]!, x[o + 14] = uvs[i * 4 + 2]!, x[o + 15] = uvs[i * 4 + 3]!;
+      const start = angles[i * 2]!;
+      x[o + 16] = start;
+      x[o + 17] = Math.min(angles[i * 2 + 1]!, start - 1e-4);
+    }
+    mesh.thinInstanceCount = count;
+    mesh.thinInstanceBufferUpdated("matrix");
+    mesh.thinInstanceBufferUpdated("instanceColor");
+    this.extra!.updateDirectly(b.extra, 0, count);
   }
 
   setOrder(order: number): void {
