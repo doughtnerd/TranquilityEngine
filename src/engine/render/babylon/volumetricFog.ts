@@ -86,7 +86,7 @@ import { ambientRadiance } from "./fogLight";
 import { sceneProbeVolumes } from "./probeVolumePlugin";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
 import { FROXEL_ATLAS } from "./froxelLookup";
-import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_PROBE_SAMPLERS, mediaPass, type PassShader } from "./froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_GPU_SAMPLERS, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_PROBE_SAMPLERS, gpuCellsSize, mediaPass, type PassShader } from "./froxelPasses";
 import type { FogMedia } from "./fogMedia";
 import type { VolumetricSampling } from "../components";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
@@ -337,12 +337,17 @@ export class BabylonVolumetricView {
         isHistoryTexture: history,
         options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`${name}${index}`] },
       });
+    const cells = tm.createRenderTargetTexture(`volumetricCells${index}`, {
+      size: gpuCellsSize(layout.grid),
+      sizeIsPercentage: false,
+      options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_UNSIGNED_BYTE], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`volumetricCells${index}`] },
+    });
     const lit = atlas("volumetricLit");
     const temporal = layout.temporal ? atlas("volumetricHistory", true) : null;
     const scan = [atlas("volumetricScanA"), atlas("volumetricScanB")];
     const passes = scanPasses(layout.grid[2]);
     this.integrated = scan[(passes - 1) % 2]!;
-    this.task = new VolumetricFogTask(`volumetric${index}`, graph, this, { lit, temporal, scan, passes });
+    this.task = new VolumetricFogTask(`volumetric${index}`, graph, this, { cells, lit, temporal, scan, passes });
   }
 
   /** The values passes read this frame (the tasks bind them). */
@@ -532,14 +537,14 @@ function bindCamera(effect: Effect, v: Readonly<FrameValues>): void {
   effect.setFloatArray4("mycoVolInvView", v.inverse);
 }
 
-/** Draw a full-screen pass into `target`, reading `inputs`, binding with `bind`. */
-function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void): void {
+/** Draw a full-screen pass into `target`, reading `inputs`, binding with `bind`, in the frames `wanted` says. */
+function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void, wanted: () => boolean = () => true): void {
   const pass = graph.addRenderPass(name);
   pass.setRenderTarget(target);
   if (inputs.length) pass.addDependencies(inputs);
   pass.setExecuteFunc((context) => {
     const effect = wrapper.drawWrapper.effect;
-    if (!effect) return;
+    if (!effect || !wanted()) return;
     context.applyFullScreenEffect(wrapper.drawWrapper, () => {
       bind(context, effect);
       wrapper.bind();
@@ -549,6 +554,7 @@ function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextu
 
 /** Passes 1–3 of one camera (ADR 0675): media and lighting, the temporal blend, the prefix scan. */
 class VolumetricFogTask extends FrameGraphTask {
+  private readonly cells: EffectWrapper;
   private readonly media: EffectWrapper;
   /** The fog graphs the media pass was built for (their property values change in place each frame). */
   private readonly mediaValues: FogMedia;
@@ -560,7 +566,7 @@ class VolumetricFogTask extends FrameGraphTask {
     graph: FrameGraph,
     private readonly view: BabylonVolumetricView,
     /** `temporal`: the history texture the temporal blend draws into (its read side holds last frame's blend). */
-    private readonly textures: { lit: FrameGraphTextureHandle; temporal: FrameGraphTextureHandle | null; scan: FrameGraphTextureHandle[]; passes: number },
+    private readonly textures: { cells: FrameGraphTextureHandle; lit: FrameGraphTextureHandle; temporal: FrameGraphTextureHandle | null; scan: FrameGraphTextureHandle[]; passes: number },
   ) {
     super(name, graph);
     const scene = graph.scene;
@@ -571,6 +577,7 @@ class VolumetricFogTask extends FrameGraphTask {
     const pass = mediaPass(media);
     registerPass(pass);
     this.mediaValues = media;
+    this.cells = passEffect(scene, VOLUMETRIC_PASSES.cells);
     this.media = passEffect(scene, pass, MEDIA_DEFINES + shadow);
     this.temporal = textures.temporal ? passEffect(scene, VOLUMETRIC_PASSES.temporal) : null;
     this.scan = passEffect(scene, VOLUMETRIC_PASSES.scan);
@@ -581,16 +588,26 @@ class VolumetricFogTask extends FrameGraphTask {
   }
 
   override isReady(): boolean {
-    return this.media.isReady() && (this.temporal?.isReady() ?? true) && this.scan.isReady();
+    return this.cells.isReady() && this.media.isReady() && (this.temporal?.isReady() ?? true) && this.scan.isReady();
   }
 
   record(): void {
     const g = this._frameGraph;
-    const { lit, temporal, scan, passes } = this.textures;
+    const { cells, lit, temporal, scan, passes } = this.textures;
     const view = this.view;
     const shadowTask = view.sunShadow;
+    const bindSystems = (effect: Effect): void => {
+      const { gpu, gpuInfo } = view.frame;
+      effect.setFloatArray4("mycoVolGpuInfo", gpuInfo);
+      VOLUMETRIC_GPU_SAMPLERS.forEach((name, k) => effect.setTexture(name, gpu[k] ?? view.particleTextures.none));
+    };
+    // Which GPU particles reach each cell of the grid (ADR 0750); pass 1 reads it only while there are some.
+    fullScreenPass(g, `${this.name}_cells`, cells, [], this.cells, (_context, effect) => {
+      bindCamera(effect, view.frame);
+      bindSystems(effect);
+    }, () => view.frame.gpu.length > 0);
     // Pass 1: media and lighting.
-    fullScreenPass(g, `${this.name}_media`, lit, shadowTask ? [shadowTask.outputTexture] : [], this.media, (_context, effect) => {
+    fullScreenPass(g, `${this.name}_media`, lit, shadowTask ? [cells, shadowTask.outputTexture] : [cells], this.media, (context, effect) => {
       const v = view.frame;
       bindCamera(effect, v);
       // The fog graphs' inputs (ADR 0676): time, the Fog's values, the volumes, the graphs' properties.
@@ -622,11 +639,11 @@ class VolumetricFogTask extends FrameGraphTask {
       effect.setFloat4("mycoVolShadowInfo", v.shadowInfo[0]!, v.shadowInfo[1]!, v.shadowInfo[2]!, v.shadowInfo[3]!);
       effect.setFloat4("mycoVolLightInfo", v.lightInfo[0]!, v.lightInfo[1]!, v.lightInfo[2]!, v.lightInfo[3]!);
       effect.setFloatArray4("mycoVolLights", v.lights);
-      effect.setFloatArray4("mycoVolGpuInfo", v.gpuInfo);
+      bindSystems(effect);
+      context.bindTextureHandle(effect, "mycoVolGpuCells", cells);
       const t = view.particleTextures;
       effect.setTexture("mycoVolSpheres", t.spheres);
       effect.setTexture("mycoVolTiles", t.tiles);
-      for (let k = 0; k < VOLUMETRIC_GPU_SYSTEMS; k++) effect.setTexture(`mycoVolGpu${k}`, v.gpu[k] ?? t.none);
       VOLUMETRIC_PROBE_SAMPLERS.forEach((name, i) => effect.setTexture(name, v.probeTextures[i] ?? view.noProbeVolume));
       effect.setTexture("mycoVolCloud", v.cloudTexture ?? t.none);
     });
@@ -693,6 +710,7 @@ class VolumetricFogTask extends FrameGraphTask {
   }
 
   override dispose(): void {
+    this.cells.dispose();
     this.media.dispose();
     this.temporal?.dispose();
     this.scan.dispose();

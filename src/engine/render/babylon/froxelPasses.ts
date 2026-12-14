@@ -10,7 +10,7 @@
  * one set of them; equal keys are the same shader.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
-import { SPHERE_TEXTURE, SPHERES_PER_ROW, TILE_FROXELS, TILE_SPHERES, TILE_TEXELS } from "../volumetricGrid";
+import { CELL_SLICES, CELL_TEXEL_SLOTS, SPHERE_TEXTURE, SPHERES_PER_ROW, TILE_FROXELS, TILE_SPHERES, TILE_TEXELS, tileCounts, type FroxelGrid } from "../volumetricGrid";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { FROXEL_ATLAS, FROXEL_CAMERA, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS, FROXEL_MATH } from "./froxelLookup";
 import { FOG_MEDIA_UNIFORMS, fogMediaShader } from "./heightFog";
@@ -24,6 +24,15 @@ export const VOLUMETRIC_LIGHT_VEC4S = 3;
 export const VOLUMETRIC_GPU_SYSTEMS = 4;
 /** The most slots of one GPU-executor system pass 1 reads. */
 export const VOLUMETRIC_GPU_SLOTS = 256;
+/** Texels of the cell texture per system and cell: a bit for each of its slots. */
+const CELL_TEXELS = Math.ceil(VOLUMETRIC_GPU_SLOTS / CELL_TEXEL_SLOTS);
+
+/** The size of the texture the `cells` pass writes for a grid: a screen tile's texels across; a system's depth cells down, system by system. */
+export function gpuCellsSize(grid: FroxelGrid): { width: number; height: number } {
+  const [tilesX, tilesY] = tileCounts(grid);
+  return { width: tilesX * tilesY * CELL_TEXELS, height: Math.ceil(grid[2] / CELL_SLICES) * VOLUMETRIC_GPU_SYSTEMS };
+}
+
 /** The most distinct fog-volume graphs one media pass runs (ADR 0676); volumes beyond them take the first. */
 export const FOG_GRAPH_MAX = 4;
 /**
@@ -163,24 +172,110 @@ FN(KV3, mycoFroxelViewDir, KV3 p) {
 }
 `);
 
+const each = (line: (k: number) => string): string => Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => line(k)).join("\n");
+
+/** What the cells pass writes and the media pass reads: the systems, and how a grid's cells lie in the texture. */
+const GPU_CELLS = shaderSource(/* KSL */ `
+UNIFORM(KV4[${VOLUMETRIC_GPU_SYSTEMS * 2}], mycoVolGpuInfo);
+FN(KV4, mycoVolCellCounts) {
+  VAR(KF, tx) = ceil(UNI(mycoVolGrid).x / ${TILE_FROXELS}.0);
+  return KV4(tx, tx * ceil(UNI(mycoVolGrid).y / ${TILE_FROXELS}.0) * ${CELL_TEXELS}.0, ceil(UNI(mycoVolInfo).y / ${CELL_SLICES}.0), 0.0);
+}
+`);
+
+/**
+ * Before pass 1 (ADR 0750): which of the GPU systems' spheres reach each cell of the grid (8 × 8 columns by
+ * `CELL_SLICES` slices), as a bit per slot, so a froxel reads only those near it. A cell is tested by the box
+ * around its piece of the view. The systems seldom have bounds: without this every froxel read every particle.
+ */
+const CELLS = shaderSource(/* KSL */ `
+${each((k) => `TEXTURE2D(mycoVolGpu${k});`)}
+FN(KV4, mycoVolCellSphere, KF system, KF slot) {
+  VAR(KV4, info) = UNI(mycoVolGpuInfo)[KI(system + 0.5) * 2 + 1];
+  if (slot >= info.x) { return KV4(0.0, 0.0, 0.0, 0.0); }
+  VAR(KV2, at) = KV2((slot + 0.5) / info.y, 0.5 / 3.0);
+${each((k) => `  if (system < ${k}.5) { return KTEX(mycoVolGpu${k}, at); }`)}
+  return KV4(0.0, 0.0, 0.0, 0.0);
+}
+FN(KV2, mycoVolCellViewAt, KV2 uv, KF z) {
+  VAR(KV4, p) = UNI(mycoVolProj);
+  VAR(KV4, q) = UNI(mycoVolProj2);
+  VAR(KF, w) = q.z * z + q.w;
+  return KV2(((uv.x * 2.0 - 1.0) * w - p.z * z - q.x) / p.x, ((uv.y * 2.0 - 1.0) * w - p.w * z - q.y) / p.y);
+}
+FN(KV4, mycoVolCellsAt, KV2 uv) {
+  VAR(KV4, n) = mycoVolCellCounts();
+  VAR(KF, px) = floor(uv.x * n.y);
+  VAR(KF, py) = floor(uv.y * n.z * ${VOLUMETRIC_GPU_SYSTEMS}.0);
+  VAR(KF, tile) = floor(px / ${CELL_TEXELS}.0);
+  VAR(KF, system) = floor(py / n.z);
+  VAR(KF, cell) = py - system * n.z;
+  VAR(KV2, t) = KV2(tile - floor(tile / n.x) * n.x, floor(tile / n.x));
+  VAR(KV2, uv0) = t * ${TILE_FROXELS}.0 / UNI(mycoVolGrid).xy;
+  VAR(KV2, uv1) = (t + KV2(1.0, 1.0)) * ${TILE_FROXELS}.0 / UNI(mycoVolGrid).xy;
+  VAR(KF, z0) = mycoFroxelDepth(cell * ${CELL_SLICES}.0, UNI(mycoVolInfo));
+  VAR(KF, z1) = mycoFroxelDepth((cell + 1.0) * ${CELL_SLICES}.0, UNI(mycoVolInfo));
+  VAR(KV2, a) = mycoVolCellViewAt(uv0, z0);
+  VAR(KV2, b) = mycoVolCellViewAt(uv1, z0);
+  VAR(KV2, c) = mycoVolCellViewAt(uv0, z1);
+  VAR(KV2, d) = mycoVolCellViewAt(uv1, z1);
+  VAR(KV3, lo) = KV3(min(min(a, b), min(c, d)), z0);
+  VAR(KV3, hi) = KV3(max(max(a, b), max(c, d)), z1);
+  VAR(KF, first) = (px - tile * ${CELL_TEXELS}.0) * ${CELL_TEXEL_SLOTS}.0;
+  VAR(KV4, bits) = KV4(0.0, 0.0, 0.0, 0.0);
+  VAR(KF, bit) = 1.0;
+  for (VAR(KI, i) = 0; i < 8; i++) {
+    VAR(KV4, hit) = KV4(0.0, 0.0, 0.0, 0.0);
+    for (VAR(KI, k) = 0; k < 4; k++) {
+      VAR(KV4, s) = mycoVolCellSphere(system, first + KF(k * 8 + i));
+      if (s.w > 0.0) {
+        VAR(KV3, v) = mycoFroxelToView(s.xyz, UNI(mycoVolView)[0], UNI(mycoVolView)[1], UNI(mycoVolView)[2]);
+        VAR(KV3, o) = max(max(lo - v, v - hi), KV3(0.0, 0.0, 0.0));
+        if (dot(o, o) <= s.w * s.w * 1.001) {
+          if (k == 0) { hit.x = bit; }
+          if (k == 1) { hit.y = bit; }
+          if (k == 2) { hit.z = bit; }
+          if (k == 3) { hit.w = bit; }
+        }
+      }
+    }
+    bits = bits + hit;
+    bit = bit * 2.0;
+  }
+  return bits / 255.0;
+}
+`);
+
 /** GPU-executor systems' sphere reads, one function per texture (a texture is named, not indexed). */
 function gpuSystemsKsl(): string {
-  let s = "";
+  let s = "\nTEXTURE2D(mycoVolGpuCells);";
   for (let k = 0; k < VOLUMETRIC_GPU_SYSTEMS; k++) {
     s += `
 TEXTURE2D(mycoVolGpu${k});
-FN(KV4, mycoVolGpuParticles${k}, KV3 p) {
+FN(KV4, mycoVolGpuParticles${k}, KV3 p, KV4 f) {
   VAR(KV4, acc) = KV4(0.0, 0.0, 0.0, 0.0);
   VAR(KV4, bounds) = UNI(mycoVolGpuInfo)[${k * 2}];
   if (distance(p, bounds.xyz) > bounds.w) { return acc; }
   VAR(KV4, info) = UNI(mycoVolGpuInfo)[${k * 2 + 1}];
-  VAR(KI, n) = KI(info.x + 0.5);
-  for (VAR(KI, s) = 0; s < ${VOLUMETRIC_GPU_SLOTS}; s++) {
-    if (s >= n) { break; }
-    VAR(KF, u) = (KF(s) + 0.5) / info.y;
-    VAR(KV4, a) = KTEX(mycoVolGpu${k}, KV2(u, 0.5 / 3.0));
-    if (a.w > 0.0) {
-      acc = acc + mycoVolSphereAt(p, a, KTEX(mycoVolGpu${k}, KV2(u, 1.5 / 3.0)), KTEX(mycoVolGpu${k}, KV2(u, 2.5 / 3.0)).x);
+  VAR(KV4, n) = mycoVolCellCounts();
+  VAR(KF, first) = (floor(f.x / ${TILE_FROXELS}.0) + floor(f.y / ${TILE_FROXELS}.0) * n.x) * ${CELL_TEXELS}.0;
+  VAR(KF, row) = (${k}.0 * n.z + floor(f.z / ${CELL_SLICES}.0) + 0.5) / (n.z * ${VOLUMETRIC_GPU_SYSTEMS}.0);
+  for (VAR(KI, t) = 0; t < ${CELL_TEXELS}; t++) {
+    if (KF(t * ${CELL_TEXEL_SLOTS}) >= info.x) { break; }
+    VAR(KV4, texel) = floor(KTEX(mycoVolGpuCells, KV2((first + KF(t) + 0.5) / n.y, row)) * 255.0 + 0.5);
+    if (texel.x + texel.y + texel.z + texel.w > 0.0) {
+      for (VAR(KI, c) = 0; c < 4; c++) {
+        VAR(KF, bits) = mycoVolPick(texel, c);
+        for (VAR(KI, b) = 0; b < 8; b++) {
+          if (bits < 0.5) { break; }
+          VAR(KF, rest) = floor(bits * 0.5);
+          if (bits - rest * 2.0 > 0.5) {
+            VAR(KF, u) = (KF(t * ${CELL_TEXEL_SLOTS} + c * 8 + b) + 0.5) / info.y;
+            acc = acc + mycoVolSphereAt(p, KTEX(mycoVolGpu${k}, KV2(u, 0.5 / 3.0)), KTEX(mycoVolGpu${k}, KV2(u, 1.5 / 3.0)), KTEX(mycoVolGpu${k}, KV2(u, 2.5 / 3.0)).x);
+          }
+          bits = rest;
+        }
+      }
     }
   }
   return acc;
@@ -276,7 +371,6 @@ UNIFORM(KV4[16], mycoVolCascades);
 UNIFORM(KV4, mycoVolShadowInfo);
 UNIFORM(KV4, mycoVolLightInfo);
 UNIFORM(KV4[${VOLUMETRIC_LIGHT_MAX * VOLUMETRIC_LIGHT_VEC4S}], mycoVolLights);
-UNIFORM(KV4[${VOLUMETRIC_GPU_SYSTEMS * 2}], mycoVolGpuInfo);
 TEXTURE2D(mycoVolSpheres);
 TEXTURE2D(mycoVolTiles);
 FN(KV4, mycoVolSphereAt, KV3 p, KV4 a, KV4 b, KF falloff) {
@@ -396,7 +490,7 @@ FN(KV4, mycoVolMediaAt, KV2 uv) {
     VAR(KV3, ps) = mycoFroxelWorld(suv, mycoFroxelDepth(f.z + (KF(i) + j) / n, UNI(mycoVolInfo)));
     g = g + mycoVolGlobalMedia(ps) + mycoVolVolumeMedia(ps);
     m = m + mycoVolCpuParticles(ps, f);
-${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5) { m = m + mycoVolGpuParticles${k}(ps); }`).join("\n")}
+${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5) { m = m + mycoVolGpuParticles${k}(ps, f); }`).join("\n")}
   }
   g = g / n;
   m = m / n;
@@ -557,6 +651,9 @@ ${probeTapBody((i) => `textureSampleLevel(${VOLUMETRIC_PROBE_SAMPLERS[i]}, ${VOL
 #endif
 `;
 
+/** The GPU systems' sphere textures, by slot. */
+export const VOLUMETRIC_GPU_SAMPLERS: readonly string[] = Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `mycoVolGpu${k}`);
+
 /** One froxel pass's shader: its name, KSL source, entry function, glue, uniforms and samplers. */
 export interface PassShader {
   name: string;
@@ -572,8 +669,15 @@ export interface PassShader {
 
 const CAMERA_UNIFORMS = [...FROXEL_LOOKUP_UNIFORMS, "mycoVolInvView"];
 
-/** The froxel passes' shaders after the media pass (which `mediaPass` builds for a set of fog graphs). */
-export const VOLUMETRIC_PASSES: Readonly<Record<"temporal" | "scan" | "apply", PassShader>> = {
+/** The froxel passes' shaders around the media pass (which `mediaPass` builds for a set of fog graphs). */
+export const VOLUMETRIC_PASSES: Readonly<Record<"cells" | "temporal" | "scan" | "apply", PassShader>> = {
+  cells: {
+    name: "mycoVolCells",
+    source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, GPU_CELLS, CELLS),
+    entry: "mycoVolCellsAt",
+    uniforms: [...FROXEL_LOOKUP_UNIFORMS, "mycoVolGpuInfo"],
+    samplers: VOLUMETRIC_GPU_SAMPLERS,
+  },
   temporal: {
     name: "mycoVolTemporal",
     source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, TEMPORAL),
@@ -608,14 +712,14 @@ export function mediaPass(code: FogMediaCode): PassShader {
   if (code.volumes.length === 0) throw new Error("mediaPass: a set of fog graphs needs at least one fog-volume graph");
   return {
     name: `mycoVolMedia_${code.key}`,
-    source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, code.code, graphMediaKsl(code), PROBE_AMBIENT, CLOUD_SHADOW, MEDIA),
+    source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, GPU_CELLS, code.code, graphMediaKsl(code), PROBE_AMBIENT, CLOUD_SHADOW, MEDIA),
     entry: "mycoVolMediaAt",
     glsl: SHADOW_GLSL + PROBE_GLSL,
     wgsl: SHADOW_WGSL + PROBE_WGSL,
     uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
-    // At most 12 textures with the sun's shadow map (WebGPU allows 16 a stage): spheres, tiles, 4 GPU systems, 4 probe
+    // At most 13 textures with the sun's shadow map (WebGPU allows 16 a stage): spheres, tiles, 4 GPU systems and their cells, 4 probe
     // volumes, the cloud shadow map, the shadow map.
-    samplers: ["mycoVolSpheres", "mycoVolTiles", ...Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `mycoVolGpu${k}`), ...VOLUMETRIC_PROBE_SAMPLERS, "mycoVolCloud"],
+    samplers: ["mycoVolSpheres", "mycoVolTiles", ...VOLUMETRIC_GPU_SAMPLERS, "mycoVolGpuCells", ...VOLUMETRIC_PROBE_SAMPLERS, "mycoVolCloud"],
     defines: "#define VOL_PROBE_TAP\n",
   };
 }

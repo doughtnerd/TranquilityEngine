@@ -9,7 +9,7 @@ import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { describe, expect, it, vi } from "vitest";
-import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, mediaPass, type FogMediaCode } from "../render/babylon/froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, gpuCellsSize, mediaPass, type FogMediaCode } from "../render/babylon/froxelPasses";
 import { FROXEL_LOOKUP } from "../render/babylon/froxelLookup";
 import { FogMediaBuilder, type FogMedia } from "../render/babylon/fogMedia";
 import { FOG_VOLUME_MAX, } from "../render/fogVolumes";
@@ -197,6 +197,12 @@ function media(cam: Camera, s: MediaScene = {}) {
       gpuInfo[k * 2 + 1] = [sys.slots, sys.texture.width, 0, 0];
     }
   }
+  // The cells pass, drawn into an 8-bit texture (ADR 0750).
+  const cellsSize = gpuCellsSize(GRID);
+  const cells = new Texels(cellsSize.width, cellsSize.height);
+  const cellsAt = VOLUMETRIC_PASSES.cells.source.js({ uniforms: { ...cam.uniforms, mycoVolGpuInfo: gpuInfo }, textures }).fn("mycoVolCellsAt");
+  for (let y = 0; y < cells.height; y++) for (let x = 0; x < cells.width; x++) cells.set(x, y, (cellsAt([(x + 0.5) / cells.width, (y + 0.5) / cells.height]) as V).map((v) => Math.round(v * 255) / 255));
+  textures.mycoVolGpuCells = cells.sample;
   const volumes = Array.from({ length: FOG_VOLUME_MAX * FOG_GRAPH_VOLUME_VEC4S }, ZERO);
   (s.volumes ?? []).forEach((rows, n) => rows.forEach((v, r) => (volumes[n * FOG_GRAPH_VOLUME_VEC4S + r] = v)));
   const probes = Array.from({ length: 12 }, ZERO);
@@ -466,6 +472,50 @@ describe("the media and lighting pass (ADR 0675)", () => {
     // Bounds that miss the froxel skip the system; a system past the count isn't read.
     expect(media(cam, { gpu: [{ ...sys, center: [500, 0, 0] }], ambient: [1, 1, 1, 0] }).at(3, 1, 6)).toEqual([0, 0, 0, 0]);
     expect(media(cam, { gpu: [{ ...sys, slots: 1 }], ambient: [1, 1, 1, 0] }).at(3, 1, 6)).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe("the GPU systems' cells (ADR 0750)", () => {
+  it("list every sphere that reaches a froxel of the cell, and few that don't", () => {
+    const grid: FroxelGrid = [24, 16, 32];
+    const cam = camera([1, 2, 3], [0.6, -0.2, 0.7]);
+    const slots = 70;
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const texture = new Texels(slots, 3);
+    const inverse = cam.view.clone().invert(), m = cam.proj.m;
+    const inView = (u: number, v: number, z: number): V => Vector3.TransformCoordinates(new Vector3((u * z) / m[0]!, (v * z) / m[5]!, z), inverse).asArray();
+    const spheres = Array.from({ length: slots }, () => ({ at: inView(random() * 2.4 - 1.2, random() * 2.4 - 1.2, random() * 45), radius: 0.2 + random() * 2 }));
+    spheres.forEach((s, n) => texture.set(n, 0, [...s.at, n === 5 ? 0 : s.radius])); // slot 5 is dead
+    const gpuInfo = Array.from({ length: VOLUMETRIC_GPU_SYSTEMS * 2 }, ZERO);
+    gpuInfo[2] = [0, 0, 0, 1e9]; // the second system
+    gpuInfo[3] = [slots, slots, 0, 0];
+    const size = gpuCellsSize(grid);
+    const uniforms = { ...cam.uniforms, mycoVolInfo: [1, grid[2], cam.start, cam.end], mycoVolGrid: [grid[0], grid[1], 8, 4], mycoVolGpuInfo: gpuInfo };
+    const at = VOLUMETRIC_PASSES.cells.source.js({ uniforms, textures: { mycoVolGpu0: ZERO, mycoVolGpu1: texture.sample, mycoVolGpu2: ZERO, mycoVolGpu3: ZERO } }).fn("mycoVolCellsAt");
+    const [tilesX, tilesY] = tileCounts(grid);
+    const across = size.width / (tilesX * tilesY), down = size.height / VOLUMETRIC_GPU_SYSTEMS;
+    /** Whether the cell lists the slot of the system. */
+    const listed = (tx: number, ty: number, cell: number, slot: number, system = 1): boolean => {
+      const texel = at([((ty * tilesX + tx) * across + Math.floor(slot / 32) + 0.5) / size.width, (system * down + cell + 0.5) / size.height]) as V;
+      return (Math.round(texel[Math.floor((slot % 32) / 8)]! * 255) >> (slot % 8)) % 2 === 1;
+    };
+    let held = 0, lists = 0;
+    for (let ty = 0; ty < tilesY; ty++) for (let tx = 0; tx < tilesX; tx++) for (let cell = 0; cell < down; cell++) {
+      const reach = new Set<number>();
+      for (let n = 0; n < 400; n++) {
+        const z = sliceDepth((cell + random()) * (grid[2] / down), grid[2], cam.start, cam.end);
+        const [x, y, w] = inView(((tx + random()) / tilesX) * 2 - 1, ((ty + random()) / tilesY) * 2 - 1, z);
+        spheres.forEach((s, k) => k !== 5 && Math.hypot(x! - s.at[0]!, y! - s.at[1]!, w! - s.at[2]!) < s.radius && reach.add(k));
+      }
+      for (const k of reach) expect(listed(tx, ty, cell, k)).toBe(true);
+      held += reach.size;
+      for (let k = 0; k < slots; k++) lists += +listed(tx, ty, cell, k);
+      expect(listed(tx, ty, cell, 5)).toBe(false);
+      expect(listed(tx, ty, cell, 0, 0)).toBe(false); // no such system
+    }
+    expect(held).toBeGreaterThan(20);
+    expect(lists).toBeLessThan(slots * tilesX * tilesY * down * 0.2); // reading them all is what it saves
   });
 });
 

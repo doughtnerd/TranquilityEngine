@@ -9,6 +9,7 @@
  *   the tier's `parallaxSteps` is above 0 (offset parallax at 0), and the step count: Babylon's `parallaxOcclusion`
  *   hard-codes 15 (`maxSamples`, `iMaxSamples`), which the plugin replaces with the tier's (at least 4, Babylon's
  *   `minSamples`, the count head-on) at the `parallaxMaxSamples` / `parallaxIterations` points (`pbrInjection.ts`).
+ *   Its march is replaced too (ADR 0751, `MARCH`): Babylon's reads the height at every step even past the hit.
  *   `MYCO_PARALLAX_STEPS` carries the count in the defines, so each count is its own program; a tier change marks the
  *   material dirty.
  * - **Composed maps** (`ParallaxMaps`): RGB from the normal map (flat, `(0.5, 0.5, 1)`, without one) and alpha from
@@ -43,6 +44,57 @@ const PARALLAX_PLUGIN = "MycoParallax";
 
 /** Babylon's `minSamples`: the steps parallax occlusion takes head-on, and so the fewest a tier's count can mean. */
 const MIN_STEPS = 4;
+
+/**
+ * Parallax occlusion's march in place of Babylon's (ADR 0751). It ends at the hit, where Babylon's reads every step for
+ * every pixel (WGSL allows its implicit-mip read nowhere else). As HDRP's, it reads the height at one mip worked out
+ * before it starts, without anisotropic filtering: the mean of the two the pixel's footprint asks for. It never takes
+ * more than two steps per texel of that mip that the ray crosses, so a surface far off or seen head-on takes few.
+ */
+const MARCH = {
+  wgsl: `let mycoSize=vec2f(textureDimensions(bumpSampler,0));
+let mycoDx=dpdx(texCoord)*mycoSize;let mycoDy=dpdy(texCoord)*mycoSize;
+let mycoLod=max(0.25*log2(max(dot(mycoDx,mycoDx)*dot(mycoDy,mycoDy),1e-12)),0.0);
+let numSamples=clamp(2.0*length(vMaxOffset*mycoSize)*exp2(-mycoLod),minSamples,mix(maxSamples,minSamples,dot(vViewDirCoT,vNormalCoT)));
+let stepSize=1.0/numSamples;
+#ifdef PARALLAX_RHS
+let mycoStep=-stepSize*vMaxOffset;
+#else
+let mycoStep=stepSize*vMaxOffset;
+#endif
+var mycoRay=1.0;var mycoLast=1.0;var mycoAt=vec2f(0.0);
+for (var i: i32=0; i<iMaxSamples; i++) {
+let height=textureSampleLevel(bumpSampler,bumpSamplerSampler,texCoord+mycoAt,mycoLod).w;
+if (height>mycoRay) {
+let below=height-mycoRay;
+return mycoAt-mycoStep*below/(below+mycoRay+stepSize-mycoLast);
+}
+mycoRay-=stepSize;mycoAt+=mycoStep;mycoLast=height;
+}
+return mycoAt;}`,
+  glsl: `vec2 mycoSize=vec2(textureSize(bumpSampler,0));
+vec2 mycoDx=dFdx(texCoord)*mycoSize;vec2 mycoDy=dFdy(texCoord)*mycoSize;
+float mycoLod=max(0.25*log2(max(dot(mycoDx,mycoDx)*dot(mycoDy,mycoDy),1e-12)),0.0);
+float numSamples=clamp(2.0*length(vMaxOffset*mycoSize)*exp2(-mycoLod),minSamples,mix(maxSamples,minSamples,dot(vViewDirCoT,vNormalCoT)));
+float stepSize=1.0/numSamples;
+#ifdef PARALLAX_RHS
+vec2 mycoStep=-stepSize*vMaxOffset;
+#else
+vec2 mycoStep=stepSize*vMaxOffset;
+#endif
+float mycoRay=1.0;float mycoLast=1.0;vec2 mycoAt=vec2(0.0);
+for (int i=0; i<iMaxSamples; i++) {
+float height=textureLod(bumpSampler,texCoord+mycoAt,mycoLod).w;
+if (height>mycoRay) {
+float below=height-mycoRay;
+return mycoAt-mycoStep*below/(below+mycoRay+stepSize-mycoLast);
+}
+mycoRay-=stepSize;mycoAt+=mycoStep;mycoLast=height;
+}
+return mycoAt;}`,
+} as const;
+/** Babylon 9.32's march, in both languages. */
+const BABYLON_MARCH = "!(?:var numSamples: f32|float numSamples)=maxSamples[\\s\\S]*?return vCurrOffset;\\s*\\}";
 
 class ParallaxDefines extends MaterialDefines {
   MYCO_PARALLAX = false;
@@ -112,7 +164,8 @@ export class MycoParallaxPlugin extends MycoMaterialPlugin {
     if (shaderType !== "fragment") return null;
     // The same points always (Babylon collects their names once); the count is the one the defines carry.
     const steps = Math.max(MIN_STEPS, this.compiledSteps ?? 0);
-    return pbrInjections(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl", "fragment", { parallaxMaxSamples: `${steps}.0`, parallaxIterations: `${steps}` });
+    const language = shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl";
+    return { ...pbrInjections(language, "fragment", { parallaxMaxSamples: `${steps}.0`, parallaxIterations: `${steps}` }), [BABYLON_MARCH]: MARCH[language] };
   }
 
   /** A clone's plugin (Babylon's `_clonePlugins`) draws the same way. */

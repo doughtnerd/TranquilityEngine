@@ -711,6 +711,9 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0747](decisions/0747-no-vertex-positions-and-no-old-bind-groups-are-kept.md) | Meshes' bounds are worked out without keeping each vertex's position, and Babylon's memory of WebGPU bind groups is bounded, so the heap no longer grows with each quality tier switch | Proposed (built) |
 | [0748](decisions/0748-particles-record-less-work-each-frame.md) | Only the smokes nearest the camera are copied for the volumetric fog, as compute; the particle sorts take one dispatch up to 256 particles, or no comparison function in JavaScript | Proposed (built) |
 | [0749](decisions/0749-see-through-and-moving-draws-are-played-back.md) | See-through, refracting and moving draws are played back without Babylon too; decals are written to the GPU only when they changed | Proposed (built) |
+| [0750](decisions/0750-fog-reads-only-the-gpu-particles-near-a-froxel.md) | Volumetric fog sorts GPU particles into cells of its grid, so a froxel reads only those near it | Proposed (built) |
+| [0751](decisions/0751-parallax-occlusion-stops-at-the-hit.md) | Parallax occlusion's march ends at the hit and takes no more steps than it can show | Proposed (built) |
+| [0752](decisions/0752-rough-surfaces-take-no-screen-space-reflections.md) | Screen-space reflections leave out rough surfaces, as Unreal's, and ones too faint to see | Proposed (built) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

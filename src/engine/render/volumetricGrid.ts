@@ -219,6 +219,11 @@ export const SPHERE_TEXTURE = { width: SPHERES_PER_ROW * 3, height: FRAME_SPHERE
 /** Texels per tile row of the tile texture: the count, then the indices four to a texel. */
 export const TILE_TEXELS = 1 + TILE_SPHERES / 4;
 
+/** Depth slices per cell of a screen tile that GPU systems' spheres are binned into. */
+export const CELL_SLICES = 8;
+/** GPU sphere slots one texel of the cell texture covers: a bit each, eight to a channel. */
+export const CELL_TEXEL_SLOTS = 32;
+
 /** A grid's screen tiles across and down. */
 export function tileCounts(grid: FroxelGrid): [number, number] {
   return [Math.ceil(grid[0] / TILE_FROXELS), Math.ceil(grid[1] / TILE_FROXELS)];

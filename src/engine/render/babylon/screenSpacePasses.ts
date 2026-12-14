@@ -13,6 +13,7 @@ import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { CameraPassPlan } from "../passPlan";
 import { SSR_SETTINGS, ssrStepPixels } from "../ssr";
+import "./ssrShaders";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import type { CameraView } from "./cameraView";
 import { FrameGraphSSGITask } from "./ssgiPasses";

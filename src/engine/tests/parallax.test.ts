@@ -128,6 +128,9 @@ for (const language of ["wgsl", "glsl"] as const) {
         const constants = language === "wgsl" ? [`const maxSamples: f32 = ${steps}.0;`, `const iMaxSamples: i32 = ${steps};`] : [`const float maxSamples = ${steps}.0;`, `const int iMaxSamples = ${steps};`];
         for (const c of constants) expect(t.fragment).toContain(c);
         expect(t.fragment).not.toMatch(/maxSamples\s*(:\s*f32\s*)?=\s*15\./);
+        // ADR 0751: the march ends at the hit, in place of Babylon's, which reads every step.
+        expect(t.fragment).toContain("if (height>mycoRay)");
+        expect(t.fragment).not.toContain("keepWorking");
       }
     });
 

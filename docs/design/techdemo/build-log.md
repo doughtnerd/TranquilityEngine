@@ -2,6 +2,35 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## The town's GPU time (2026-12-14)
+
+Every pass was timed with GPU timestamps, then parts of the dearest ones were switched off in the running page. Three were doing
+work that nobody saw. Sum of all passes, Cinematic: town 29.7 → 19.8 ms, harbour 23.0 → 17.6 ms.
+
+| GPU ms | Town before | Town now | Harbour before | Harbour now |
+| --- | --- | --- | --- | --- |
+| Main lit pass | 8.1 | 6.4 | 8.1 | 8.0 |
+| Geometry pass | 4.3 | 0.9 | 1.7 | 1.5 |
+| Volumetric fog, media (ADR 0750) | 4.3 | 0.6 | 4.1 | 0.6 |
+| Screen-space reflections (ADR 0752) | 4.0 | 2.8 | 2.7 | 0.9 |
+
+The geometry and main passes gained from parallax occlusion that stops at the hit (ADR 0751).
+
+Paired whole frames, 60 seconds a view, frame limit off:
+
+| | Before | After | Difference |
+| --- | --- | --- | --- |
+| Harbour | 32.8 ms | 27.8 ms | −4.8 ± 0.7 |
+| Town | 32.3 ms | 28.6 ms | −4.0 ± 0.7 |
+
+**JavaScript limits both views again,** at 26 to 27 ms a frame. No GPU errors. With WebGPU switched off, every shader compiled
+and the demo ran on Cinematic.
+
+**The look changed:** the paving no longer shines as if wet, and the bunting keeps its colours in front of the houses.
+
+What's left on the GPU in the town: the main pass 6.4 ms, reflections 2.8, ambient occlusion 1.9, contact shadows 1.1 (half of
+it for an area light 119 m away), clouds 1.0.
+
 ## Drawing JavaScript (2026-12-14)
 
 Lit draws that still went through Babylon each frame: 95 → 22 in the harbour, 39 → 10 in the town. See-through, refracting and
