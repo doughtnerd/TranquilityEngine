@@ -231,6 +231,13 @@ describe("LOD generation (ADR 0542 §1)", () => {
     expect(errors[2]).toBeGreaterThan(errors[1]);
     expect(errors[3]).toBeGreaterThan(errors[2]);
     expect(errors[3]).toBeLessThan(0.04);
+    // What 99 % of the surface stays within (ADR 0745): under the furthest point, and growing like it.
+    const drawn = lods.levels.map((l) => l.drawError);
+    expect(drawn[0]).toBe(0);
+    for (let l = 1; l < drawn.length; l++) {
+      expect(drawn[l]).toBeGreaterThan(drawn[l - 1]);
+      expect(drawn[l]).toBeLessThan(errors[l] * 0.8);
+    }
     // Bounds of LOD0, every index in range of the shared streams.
     const p = source.streams.positions;
     for (let k = 0; k < 3; k++) {

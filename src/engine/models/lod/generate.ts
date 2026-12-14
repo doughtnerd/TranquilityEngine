@@ -19,7 +19,7 @@
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 import { MeshoptSimplifier, type SimplifierFlags } from "meshoptimizer/simplifier";
 import type { Bounds6, LodSettings, OccluderSetting, OccluderStandIn } from "../../scene/lod/types";
-import { hausdorffDistance, TriangleBvh } from "./hausdorff";
+import { meshDistance, TriangleBvh } from "./hausdorff";
 import { loadStandInTrimmer, type StandInTrimmer } from "./standInTrim";
 import { remapIndices, remapStreams, UNUSED, vertexCount, weldRemap, type VertexStreams } from "./streams";
 
@@ -44,6 +44,8 @@ export interface GeneratedLevel {
   readonly groups: readonly LodGroup[];
   /** Measured two-way sampled Hausdorff error against LOD0, as a fraction of LOD0's diagonal (0 for LOD0). */
   readonly error: number;
+  /** The measured error 99 % of the surface stays within, as the same fraction: what it looks like (ADR 0745). */
+  readonly drawError: number;
   readonly triangles: number;
 }
 
@@ -222,9 +224,9 @@ export async function generateLods(source: LodSource, settings: LodSettings, occ
   const original = { positions, indices: levelsIndexed[0].indices, bvh: new TriangleBvh(positions, levelsIndexed[0].indices) };
   const keepGroups = source.groups.length > 0;
   const levels: GeneratedLevel[] = levelsIndexed.map((lv, l) => {
-    const measured = l === 0 || diagonal === 0 ? 0 : hausdorffDistance(original, { positions, indices: lv.indices }) / diagonal;
-    const error = Number.isFinite(measured) ? measured : 1; // a level with no triangles left: as far off as the whole mesh
-    return { indices: lv.indices, groups: keepGroups ? lv.groups : [], error, triangles: lv.indices.length / 3 };
+    const measured = l === 0 || diagonal === 0 ? { max: 0, most: 0 } : meshDistance(original, { positions, indices: lv.indices });
+    const fraction = (d: number): number => (d === 0 ? 0 : Number.isFinite(d) ? d / diagonal : 1); // a level with no triangles left: as far off as the whole mesh
+    return { indices: lv.indices, groups: keepGroups ? lv.groups : [], error: fraction(measured.max), drawError: fraction(measured.most), triangles: lv.indices.length / 3 };
   });
 
   // 4. The occluder stand-in: the coarsest generated level, hole-trimmed against LOD0.

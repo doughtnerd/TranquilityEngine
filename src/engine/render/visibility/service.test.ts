@@ -354,7 +354,7 @@ const err = (h: number) => 1 / (1080 * h);
 const data = { positions: new Float32Array([-0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), normals: null, uvs: null, indices: new Uint32Array(0), groups: [] };
 const WITHOUT = [{ name: "rock", materials: [], surfaces: [], data } as ModelMesh];
 const WITH_LEVELS = [
-  { ...WITHOUT[0], lods: { levels: [0, err(0.3), err(0.1)].map((error) => ({ mesh: WITHOUT[0], error, triangles: 1 })), occluder: null, bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], pixelError: 1 } } as ModelMesh,
+  { ...WITHOUT[0], lods: { levels: [0, err(0.3), err(0.1)].map((error) => ({ mesh: WITHOUT[0], error, drawError: error, triangles: 1 })), occluder: null, bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], pixelError: 1 } } as ModelMesh,
 ];
 registerLodMemberType(LevelsProbe);
 

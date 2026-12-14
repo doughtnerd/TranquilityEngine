@@ -121,6 +121,13 @@
           "data": {
             "mesh": "asset:models/lateral_sea_marker.glb"
           }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.4
+          }
         }
       ]
     }

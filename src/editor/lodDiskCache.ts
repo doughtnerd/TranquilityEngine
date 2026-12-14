@@ -72,7 +72,7 @@ function decodeBlob<M extends ArrayTable>(bytes: Uint8Array, magic: number, vers
 // --- LOD levels ---------------------------------------------------------------------------------------------------
 
 const LOD_MAGIC = 0x444f4c4d; // "MLOD" read little-endian
-const LOD_VERSION = 2; // 2: the occluder's per-triangle errors and neighbours (ADR 0543 §3)
+const LOD_VERSION = 3; // 3: `drawError` (ADR 0745); 2: the occluder's per-triangle errors and neighbours (ADR 0543 §3)
 
 /** What `encodeLods` writes ahead of the array bytes: the structure, with each array a reference into `arrays`. */
 interface LodMeta extends ArrayTable {
@@ -80,7 +80,7 @@ interface LodMeta extends ArrayTable {
     influences: number;
     morphs: Record<keyof MorphStreams, number | null>[];
   };
-  levels: { indices: number; groups: readonly LodGroup[]; error: number; triangles: number }[];
+  levels: { indices: number; groups: readonly LodGroup[]; error: number; drawError: number; triangles: number }[];
   occluder: { indices: number; error: number; triangleErrors: number; neighbors: number } | null;
   bounds: Bounds6;
 }
@@ -98,7 +98,7 @@ export function encodeLods(lods: GeneratedLods): Uint8Array {
       tangents: ref(s.tangents), joints: ref(s.joints), weights: ref(s.weights), influences: s.influences,
       morphs: s.morphs.map((m) => ({ positions: ref(m.positions), normals: ref(m.normals), tangents: ref(m.tangents) })),
     },
-    levels: lods.levels.map((l) => ({ indices: ref(l.indices)!, groups: l.groups, error: l.error, triangles: l.triangles })),
+    levels: lods.levels.map((l) => ({ indices: ref(l.indices)!, groups: l.groups, error: l.error, drawError: l.drawError, triangles: l.triangles })),
     occluder: lods.occluder ? { indices: ref(lods.occluder.indices)!, error: lods.occluder.error, triangleErrors: ref(lods.occluder.triangleErrors)!, neighbors: ref(lods.occluder.neighbors)! } : null,
     bounds: lods.bounds,
   };
@@ -117,7 +117,7 @@ export function decodeLods(bytes: Uint8Array): GeneratedLods | null {
       tangents: array(m.tangents), joints: array(m.joints), weights: array(m.weights), influences: m.influences,
       morphs: m.morphs.map((x) => ({ positions: array(x.positions), normals: array(x.normals), tangents: array(x.tangents) })),
     };
-    const levels: GeneratedLevel[] = meta.levels.map((l) => ({ indices: need<Uint32Array>(l.indices), groups: l.groups, error: l.error, triangles: l.triangles }));
+    const levels: GeneratedLevel[] = meta.levels.map((l) => ({ indices: need<Uint32Array>(l.indices), groups: l.groups, error: l.error, drawError: l.drawError, triangles: l.triangles }));
     if (levels.length === 0) return null;
     const o = meta.occluder;
     const occluder = o ? { indices: need<Uint32Array>(o.indices), error: o.error, triangleErrors: need<Float32Array>(o.triangleErrors), neighbors: need<Uint32Array>(o.neighbors) } : null;

@@ -2,6 +2,21 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Levels of detail (2026-12-14)
+
+The dense scanned models already had generated levels, but chose them by the furthest any one point strays, so most drew
+at full detail far away. They now go by what 99 % of the surface stays within, and the pier, lamps, barrels and buoys got
+the `LODGroup` they lacked (ADR 0745). On Cinematic the harbour's levelled models draw 1.52 instead of 2.62 million
+triangles. Screenshots of the trees, cliffs and ship show no difference.
+
+**The gain is about 1 ms, and too small to see in the frame time here.** Switching old and new levels in one page, eight
+times, with another benchmark running at times: main pass 10.7 → 9.3 ms and geometry pass 2.6 → 2.2 ms (medians). The
+new levels were faster in the first five rounds and slower in the last three. Two paired frame benchmarks, both disturbed,
+gave −0.9 ± 2.0 and +0.7 ± 2.8 ms in the harbour. The town sees almost none of these models.
+
+Trees are 1 of the 1.5 million triangles left. Simplifying one drops leaves, and a lower `lodBias` made the far canopies
+visibly thinner, so Cinematic keeps its 2.
+
 ## The main pass's GPU cost (2026-12-14)
 
 Three changes: the sea is drawn coarser with distance (ADR 0742), surfaces hidden behind others are no longer lit (ADR

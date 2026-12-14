@@ -6,6 +6,9 @@
  * Each direction samples area-weighted points on one surface plus (a capped subset of) its vertices, and finds each
  * one's nearest point on the other surface through a BVH. The samples come from a seeded generator, so the result is
  * deterministic.
+ *
+ * The surface points also give the distance most of the surface stays within (ADR 0745): the maximum is one point's, and
+ * says little about how a level looks.
  */
 
 /** Samples per direction: surface points and (at most) vertices. 15k + 15k agreed with 100k samples to 3 % (`spikes/occlusion-safety/`). */
@@ -174,13 +177,24 @@ export class TriangleBvh {
   }
 }
 
+/** The share of the surface `MeshDistance.most` covers. */
+const MOST = 0.99;
+
+/** How far one surface strays from another, in model units. */
+export interface MeshDistance {
+  /** The largest distance found (Hausdorff). */
+  readonly max: number;
+  /** The distance 99 % of the surface, by area, stays within. */
+  readonly most: number;
+}
+
 /**
- * The largest distance from samples on mesh A (area-weighted surface points from a seeded generator, then at most
- * `vertices` of its vertices, evenly strided) to mesh B, in model units.
+ * The distances from samples on mesh A (area-weighted surface points from a seeded generator, then at most `vertices` of
+ * its vertices, evenly strided, which count towards the maximum only) to mesh B.
  */
-export function oneSidedMax(positionsA: Float32Array, indicesA: Uint32Array, toB: TriangleBvh, samples: { surface: number; vertices: number } = DEFAULT_SAMPLES, seed = 99): number {
+function oneSided(positionsA: Float32Array, indicesA: Uint32Array, toB: TriangleBvh, samples: { surface: number; vertices: number }, seed = 99): MeshDistance {
   const nt = Math.floor(indicesA.length / 3);
-  if (!nt) return 0;
+  if (!nt) return { max: 0, most: 0 };
   const P = positionsA, I = indicesA;
   const cumulative = new Float64Array(nt);
   let area = 0;
@@ -193,6 +207,7 @@ export function oneSidedMax(positionsA: Float32Array, indicesA: Uint32Array, toB
   }
   let max = 0;
   const r = random(seed);
+  const points = new Float64Array(area > 0 ? samples.surface : 0);
   if (area > 0) {
     for (let i = 0; i < samples.surface; i++) {
       const x = r() * area;
@@ -207,6 +222,7 @@ export function oneSidedMax(positionsA: Float32Array, indicesA: Uint32Array, toB
       const w = 1 - u - v;
       const a = I[lo * 3] * 3, b = I[lo * 3 + 1] * 3, c = I[lo * 3 + 2] * 3;
       const d = toB.distanceSq(P[a] * w + P[b] * u + P[c] * v, P[a + 1] * w + P[b + 1] * u + P[c + 1] * v, P[a + 2] * w + P[b + 2] * u + P[c + 2] * v);
+      points[i] = d;
       if (d > max) max = d;
     }
   }
@@ -225,22 +241,23 @@ export function oneSidedMax(positionsA: Float32Array, indicesA: Uint32Array, toB
     const d = toB.distanceSq(P[v], P[v + 1], P[v + 2]);
     if (d > max) max = d;
   }
-  return Math.sqrt(max);
+  points.sort();
+  return { max: Math.sqrt(max), most: points.length ? Math.sqrt(points[Math.min(points.length - 1, Math.floor(points.length * MOST))]) : 0 };
 }
 
 /**
- * The sampled two-way Hausdorff distance between an original mesh and a simplified one, in model units. `original` may
+ * The sampled two-way distance between an original mesh and a simplified one (the larger way's). `original` may
  * be passed in prebuilt, since every level of a mesh measures against the same LOD0. A simplified mesh with no
  * triangles is infinitely far.
  */
-export function hausdorffDistance(
+export function meshDistance(
   original: { positions: Float32Array; indices: Uint32Array; bvh?: TriangleBvh },
   simplified: { positions: Float32Array; indices: Uint32Array },
   samples: { surface: number; vertices: number } = DEFAULT_SAMPLES,
-): number {
-  if (simplified.indices.length < 3) return Infinity;
+): MeshDistance {
+  if (simplified.indices.length < 3) return { max: Infinity, most: Infinity };
   const originalBvh = original.bvh ?? new TriangleBvh(original.positions, original.indices);
-  const forward = oneSidedMax(simplified.positions, simplified.indices, originalBvh, samples);
-  const reverse = oneSidedMax(original.positions, original.indices, new TriangleBvh(simplified.positions, simplified.indices), samples);
-  return Math.max(forward, reverse);
+  const forward = oneSided(simplified.positions, simplified.indices, originalBvh, samples);
+  const reverse = oneSided(original.positions, original.indices, new TriangleBvh(simplified.positions, simplified.indices), samples);
+  return { max: Math.max(forward.max, reverse.max), most: Math.max(forward.most, reverse.most) };
 }

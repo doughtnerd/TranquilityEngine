@@ -50,6 +50,13 @@
             "mesh": "asset:models/modular_wooden_pier.glb#modular_wooden_pier_section_03",
             "occlusion": "occludee"
           }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.4
+          }
         }
       ]
     }

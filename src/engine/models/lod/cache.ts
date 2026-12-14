@@ -53,7 +53,7 @@ export function memoryLodCache(): LodCache {
  * an older generator (memory or `.myco/lod/` files) are never hit. 2: hole-trimmed stand-ins with per-triangle errors
  * and neighbours (ADR 0543 §3).
  */
-const GENERATOR_VERSION = 4; // 2: trimmed stand-ins; 3: lighter normals under Permissive; 4: the second UV set weighted (ADR 0690 §2)
+const GENERATOR_VERSION = 5; // 5: `drawError` (ADR 0745); 2: trimmed stand-ins; 3: lighter normals under Permissive; 4: the second UV set weighted (ADR 0690 §2)
 
 /** The cache key of `source` generated with `settings` and `occluder`. */
 export function lodCacheKey(source: LodSource, settings: LodSettings, occluder: OccluderSetting): string {

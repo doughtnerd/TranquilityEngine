@@ -180,7 +180,7 @@ describe("models with generated levels", () => {
     const want = loaded.lods!, got = mesh.lods!;
     expect(got.bounds).toEqual(want.bounds);
     expect(got.pixelError).toBe(want.pixelError);
-    expect(got.levels.map((l) => [l.error, l.triangles, Array.from(l.mesh.data.indices), l.mesh.data.groups])).toEqual(want.levels.map((l) => [l.error, l.triangles, Array.from(l.mesh.data.indices), l.mesh.data.groups]));
+    expect(got.levels.map((l) => [l.error, l.drawError, l.triangles, Array.from(l.mesh.data.indices), l.mesh.data.groups])).toEqual(want.levels.map((l) => [l.error, l.drawError, l.triangles, Array.from(l.mesh.data.indices), l.mesh.data.groups]));
     expect(got.occluder!.error).toBe(want.occluder!.error);
     expect(got.occluder!.indices).toBeInstanceOf(Uint32Array);
     expect(Array.from(got.occluder!.indices)).toEqual(Array.from(want.occluder!.indices));

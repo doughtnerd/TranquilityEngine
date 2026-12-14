@@ -301,17 +301,17 @@ const NO_ERROR_HEIGHT = 1e6;
 
 /** One mesh's generated levels, as automatic heights read them (`ModelLods`). */
 export interface MeshLevelErrors {
-  /** Level 0's error is 0. */
-  readonly levels: readonly { readonly error: number }[];
+  /** Level 0's is 0. */
+  readonly levels: readonly { readonly drawError: number }[];
   readonly pixelError: number;
 }
 
 /**
  * Transition heights derived from members' measured errors (ADR 0542 §2), for a group whose `levels` is empty. A level
- * is good enough while its error covers under `pixelError` pixels at 1080p: the group leaves level i for i + 1 once
- * h < pixelError / (1080 × error of i + 1). Every member must be good enough, so each height is the smallest over the
- * members (one past its last level, a member draws its last). The last value is 0.01. With no member levels: `[0]`,
- * LOD0 and never culled.
+ * is good enough while 99 % of its surface strays under `pixelError` pixels at 1080p (ADR 0745): the group leaves level i
+ * for i + 1 once h < pixelError / (1080 × drawError of i + 1). Every member must be good enough, so each height is the
+ * smallest over the members (one past its last level, a member draws its last). The last value is 0.01. With no member
+ * levels: `[0]`, LOD0 and never culled.
  */
 export function automaticHeights(meshes: readonly MeshLevelErrors[]): number[] {
   let n = 0;
@@ -323,7 +323,7 @@ export function automaticHeights(meshes: readonly MeshLevelErrors[]): number[] {
     for (const m of meshes) {
       const last = m.levels.length - 1;
       if (last < 1) continue;
-      const error = m.levels[Math.min(i + 1, last)].error;
+      const error = m.levels[Math.min(i + 1, last)].drawError;
       if (error > 0) hgt = Math.min(hgt, m.pixelError / (REFERENCE_HEIGHT_PX * error));
     }
     out.push(i > 0 ? Math.min(hgt, out[i - 1]) : hgt);

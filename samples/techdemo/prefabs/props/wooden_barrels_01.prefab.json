@@ -26,6 +26,13 @@
           "data": {
             "mesh": "asset:models/wooden_barrels_01.glb"
           }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.4
+          }
         }
       ]
     }

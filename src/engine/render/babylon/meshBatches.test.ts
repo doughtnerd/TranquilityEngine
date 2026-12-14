@@ -25,7 +25,7 @@ import { BATCH_RETAIN_SECONDS, CASTERS_PASS, MeshBatches, drawKey, sameDraw, typ
 function sphereWithLevel(): ModelMesh {
   const base = meshesIfLoaded("builtin:sphere")![0];
   const half = base.data.indices.slice(0, Math.floor(base.data.indices.length / 6) * 3);
-  return attachLods(base, { levels: [{ indices: half, groups: [], error: 0.01, triangles: half.length / 3 }], occluder: null, bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], pixelError: 1 });
+  return attachLods(base, { levels: [{ indices: half, groups: [], error: 0.01, drawError: 0.01, triangles: half.length / 3 }], occluder: null, bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], pixelError: 1 });
 }
 
 describe("mesh batches (ADR 0108, 0542)", () => {

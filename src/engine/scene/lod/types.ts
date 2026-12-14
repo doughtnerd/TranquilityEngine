@@ -20,6 +20,11 @@ export interface ModelLodLevel {
   readonly mesh: ModelMesh;
   /** Measured two-way sampled Hausdorff error against LOD0, as a fraction of LOD0's bounding-box diagonal. */
   readonly error: number;
+  /**
+   * The measured error 99 % of the level's surface stays within, as the same fraction: it derives the automatic heights
+   * (ADR 0745). `error` is the furthest point's, which the occluder rules need.
+   */
+  readonly drawError: number;
   /** Triangles in the level. */
   readonly triangles: number;
 }

@@ -34,7 +34,7 @@ export function lodSourceOf(mesh: ModelMesh): LodSource {
 /** The levels a mesh keeps beyond its streams: what a baked file stores per mesh. */
 export interface StoredLods {
   /** Levels 1… (LOD0 is the mesh's own `data`). */
-  readonly levels: readonly { readonly indices: Uint32Array; readonly groups: readonly LodGroup[]; readonly error: number; readonly triangles: number }[];
+  readonly levels: readonly { readonly indices: Uint32Array; readonly groups: readonly LodGroup[]; readonly error: number; readonly drawError: number; readonly triangles: number }[];
   /** The hole-trimmed stand-in with its per-triangle errors and neighbours (ADR 0543 §3). */
   readonly occluder: OccluderStandIn | null;
   readonly bounds: Bounds6;
@@ -49,7 +49,7 @@ export function attachLods(mesh: ModelMesh, stored: StoredLods): ModelMesh {
     const data: MeshData = { ...lod0.data, indices, groups };
     return { ...rest, data };
   };
-  const levels: ModelLodLevel[] = [{ mesh: lod0, error: 0, triangles: lod0.data.indices.length / 3 }, ...stored.levels.map((l) => ({ mesh: derived(l.indices, l.groups), error: l.error, triangles: l.triangles }))];
+  const levels: ModelLodLevel[] = [{ mesh: lod0, error: 0, drawError: 0, triangles: lod0.data.indices.length / 3 }, ...stored.levels.map((l) => ({ mesh: derived(l.indices, l.groups), error: l.error, drawError: l.drawError, triangles: l.triangles }))];
   const lods: ModelLods = { levels, occluder: stored.occluder, bounds: stored.bounds, pixelError: stored.pixelError };
   lod0.lods = lods;
   return lod0;

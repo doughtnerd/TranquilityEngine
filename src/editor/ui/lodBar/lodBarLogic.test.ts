@@ -90,7 +90,7 @@ describe("dragDivider", () => {
 });
 
 describe("heightsToEdit", () => {
-  const automatic = automaticHeights([{ pixelError: 1, levels: [{ error: 0 }, { error: 0.01 }, { error: 0.02 }] }]);
+  const automatic = automaticHeights([{ pixelError: 1, levels: [{ drawError: 0 }, { drawError: 0.01 }, { drawError: 0.02 }] }]);
 
   it("takes the group's own levels when it has them", () => {
     expect(heightsToEdit([0.6, 0.2, 0.05], automatic)).toEqual([0.6, 0.2, 0.05]);

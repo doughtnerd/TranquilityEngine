@@ -352,25 +352,25 @@ describe("automaticHeights", () => {
   const err = (h: number, pixelError = 1) => pixelError / (1080 * h);
 
   it("derives h = pixelError / (1080 × error) per transition, ending with 0.01 (the rock example)", () => {
-    const rock = { levels: [{ error: 0 }, { error: err(0.149) }, { error: err(0.093) }, { error: err(0.056) }], pixelError: 1 };
+    const rock = { levels: [{ drawError: 0 }, { drawError: err(0.149) }, { drawError: err(0.093) }, { drawError: err(0.056) }], pixelError: 1 };
     const h = automaticHeights([rock]);
     expect(h).toHaveLength(4);
     [0.149, 0.093, 0.056, AUTOMATIC_CULL_HEIGHT].forEach((v, i) => expect(h[i]).toBeCloseTo(v, 6));
   });
 
   it("scales with pixelError", () => {
-    const h = automaticHeights([{ levels: [{ error: 0 }, { error: err(0.1) }], pixelError: 2 }]);
+    const h = automaticHeights([{ levels: [{ drawError: 0 }, { drawError: err(0.1) }], pixelError: 2 }]);
     expect(h[0]).toBeCloseTo(0.2, 6);
   });
 
   it("draws LOD0 and never culls when no member has levels", () => {
     expect(automaticHeights([])).toEqual([0]);
-    expect(automaticHeights([{ levels: [{ error: 0 }], pixelError: 1 }])).toEqual([0]);
+    expect(automaticHeights([{ levels: [{ drawError: 0 }], pixelError: 1 }])).toEqual([0]);
   });
 
   it("takes the smallest height over members, a member past its last level counting with its last error", () => {
-    const a = { levels: [{ error: 0 }, { error: err(0.3) }, { error: err(0.1) }, { error: err(0.05) }], pixelError: 1 };
-    const b = { levels: [{ error: 0 }, { error: err(0.2) }], pixelError: 1 };
+    const a = { levels: [{ drawError: 0 }, { drawError: err(0.3) }, { drawError: err(0.1) }, { drawError: err(0.05) }], pixelError: 1 };
+    const b = { levels: [{ drawError: 0 }, { drawError: err(0.2) }], pixelError: 1 };
     const h = automaticHeights([a, b]);
     expect(h).toHaveLength(4);
     expect(h[0]).toBeCloseTo(0.2, 6); // b's level 1 is the stricter
@@ -380,7 +380,7 @@ describe("automaticHeights", () => {
   });
 
   it("keeps the heights descending", () => {
-    const h = automaticHeights([{ levels: [{ error: 0 }, { error: err(0.05) }, { error: err(0.2) }, { error: err(0.001) }], pixelError: 1 }]);
+    const h = automaticHeights([{ levels: [{ drawError: 0 }, { drawError: err(0.05) }, { drawError: err(0.2) }, { drawError: err(0.001) }], pixelError: 1 }]);
     expect(h[0]).toBeCloseTo(0.05, 6);
     expect(h[1]).toBeCloseTo(0.05, 6);
     expect(h[2]).toBeCloseTo(0.001, 6);

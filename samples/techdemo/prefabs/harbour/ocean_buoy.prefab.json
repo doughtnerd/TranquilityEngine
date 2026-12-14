@@ -117,6 +117,13 @@
           "data": {
             "mesh": "asset:models/ocean_buoy.glb"
           }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "fade": "crossfade",
+            "fadeDuration": 0.4
+          }
         }
       ]
     }
