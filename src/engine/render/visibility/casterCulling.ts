@@ -24,6 +24,8 @@ export interface CasterAnswer {
   readonly inside: Uint8Array;
   /** By owner: a number that changes when one of its casters comes or goes. */
   readonly versions: Uint32Array;
+  /** By owner: how many of its casters are inside. */
+  readonly counts: Uint32Array;
 }
 
 /** The arrays and the test. The arrays may be new ones after any call: ask for them each time. */
@@ -47,7 +49,7 @@ export class ScriptCasterCore implements CasterCore {
   private ownerRoom = 0;
   private box = new Float32Array(0);
   private owner = new Uint32Array(0);
-  private readonly answers: { inside: Uint8Array; versions: Uint32Array }[] = [];
+  private readonly answers: { inside: Uint8Array; versions: Uint32Array; counts: Uint32Array }[] = [];
 
   reserve(casters: number, owners: number): void {
     this.room = casters;
@@ -58,6 +60,7 @@ export class ScriptCasterCore implements CasterCore {
       const { inside, versions } = a;
       (a.inside = new Uint8Array(casters)).set(inside.subarray(0, casters));
       (a.versions = new Uint32Array(owners)).set(versions.subarray(0, owners));
+      a.counts = new Uint32Array(owners);
     }
   }
 
@@ -71,8 +74,9 @@ export class ScriptCasterCore implements CasterCore {
 
   cull(query: number, n: number, planes: ArrayLike<number>, size: CasterSize | null): CasterAnswer {
     const { box, owner, room } = this;
-    while (this.answers.length <= query) this.answers.push({ inside: new Uint8Array(room), versions: new Uint32Array(this.ownerRoom) });
-    const answer = this.answers[query]!, { inside, versions } = answer;
+    while (this.answers.length <= query) this.answers.push({ inside: new Uint8Array(room), versions: new Uint32Array(this.ownerRoom), counts: new Uint32Array(this.ownerRoom) });
+    const answer = this.answers[query]!, { inside, versions, counts } = answer;
+    counts.fill(0);
     const t = size ? size.threshold * size.threshold : 0;
     for (let i = 0; i < n; i++) {
       let now = 1;
@@ -90,6 +94,7 @@ export class ScriptCasterCore implements CasterCore {
         const dx = x + ex - size.x, dy = y + ey - size.y, dz = z + ez - size.z;
         if (ex * ex + ey * ey + ez * ez < t * (dx * dx + dy * dy + dz * dz)) now = 0;
       }
+      counts[owner[i]!]! += now;
       if (now === inside[i]) continue;
       inside[i] = now;
       versions[owner[i]!]!++;
@@ -132,6 +137,7 @@ export class WasmCasterCore implements CasterCore {
     return {
       inside: new Uint8Array(memory.buffer, wasm.casters_inside_ptr(set, query), this.room),
       versions: new Uint32Array(memory.buffer, wasm.casters_versions_ptr(set, query), this.ownerRoom),
+      counts: new Uint32Array(memory.buffer, wasm.casters_counts_ptr(set, query), this.ownerRoom),
     };
   }
 

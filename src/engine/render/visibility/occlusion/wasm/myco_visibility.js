@@ -29,6 +29,17 @@ export function casters_boxes_ptr(set) {
 }
 
 /**
+ * A query's counts' address: one u32 an owner, how many of its casters are inside.
+ * @param {number} set
+ * @param {number} query
+ * @returns {number}
+ */
+export function casters_counts_ptr(set, query) {
+    const ret = wasm.casters_counts_ptr(set, query);
+    return ret >>> 0;
+}
+
+/**
  * Tests the first `n` casters against the first `planes` planes, and against a smallest size seen from an eye when
  * `threshold` is over 0, as query `query`.
  * @param {number} set

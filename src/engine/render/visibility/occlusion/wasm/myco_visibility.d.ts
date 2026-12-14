@@ -17,6 +17,11 @@ export function buffer_size(): number;
 export function casters_boxes_ptr(set: number): number;
 
 /**
+ * A query's counts' address: one u32 an owner, how many of its casters are inside.
+ */
+export function casters_counts_ptr(set: number, query: number): number;
+
+/**
  * Tests the first `n` casters against the first `planes` planes, and against a smallest size seen from an eye when
  * `threshold` is over 0, as query `query`.
  */
@@ -131,6 +136,7 @@ export interface InitOutput {
     readonly boxes_ptr: () => number;
     readonly buffer_size: () => number;
     readonly casters_boxes_ptr: (a: number) => number;
+    readonly casters_counts_ptr: (a: number, b: number) => number;
     readonly casters_cull: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly casters_free: (a: number) => void;
     readonly casters_inside_ptr: (a: number, b: number) => number;

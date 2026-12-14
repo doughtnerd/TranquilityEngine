@@ -55,7 +55,7 @@ import type { DrawnMaterial } from "../RenderSurface";
 import type { SceneVisibilityTools } from "../renderPolicy";
 import { visibilityService } from "../visibility/service";
 import { outgoingOf } from "../visibility/select";
-import { LOD_CULLED, type VisibilityResult, type VisibilityStats } from "../visibility/types";
+import { LOD_CULLED, type OcclusionRole, type VisibilityResult, type VisibilityStats } from "../visibility/types";
 import { canFade } from "./lodFade";
 import { PICK_ORDER, type BabylonFeature, type DrawnDescription, type DrawnNode, type FeatureSyncContext, type FeatureView, type ViewDrawing } from "./feature";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
@@ -154,6 +154,7 @@ interface Chosen {
   slot: number;
   /** The service's `membership` the slot is from. */
   membership: number;
+  occlusion: OcclusionRole;
   /** A view after another: its hidden bit and level; then the casters' level. */
   values: number[];
 }
@@ -164,6 +165,8 @@ interface MeshEntry {
   chosen: Chosen | null;
   /** The `prepareViews` frame (or, without levels per view, the sync) its drawables were last gone through: those drawn then still are. */
   at: number;
+  /** Whether what's in front of it may hide it, when last listed. */
+  occludable: boolean;
   /** Whether it was drawn, and cast shadows, when last synced. */
   active: boolean;
   casts: boolean;
@@ -228,11 +231,11 @@ function sameList(a: readonly unknown[], b: readonly unknown[]): boolean {
 /** `Chosen.slot` of a renderer that draws in no view, whatever they choose. */
 const NOWHERE = -2;
 
-function choice(slot: number, membership: number, views: readonly FeatureView[], casters: VisibilityResult | null): Chosen {
+function choice(slot: number, views: readonly FeatureView[], casters: VisibilityResult | null): number[] {
   const values: number[] = [];
   for (const { result: v } of views) values.push(v?.hidden[slot] ?? 0, v?.levels[slot] ?? 0, v?.fade[slot] ?? 0);
   values.push(casters?.casterLevels[slot] ?? 0);
-  return { slot, membership, values };
+  return values;
 }
 
 /** Whether the views choose for a renderer what they did. */
@@ -388,7 +391,8 @@ export class BabylonMeshes implements BabylonFeature {
     // The occlusion debug view tints the renderers whose triangles went into the buffer it shows.
     const occluding = tools?.debug === "occlusion" ? new Set(service.occlusionDebug()?.occluders ?? []) : null;
     // Lists made for other views, or tinted, start empty.
-    const listedFor: unknown[] = [this.epoch, Graphics.tier, ...views.map((v) => v.visibility.key)];
+    service.setDepthTested(this.batches.setViews(views));
+    const listedFor: unknown[] = [this.epoch, Graphics.tier, this.batches.generation, ...views.map((v) => v.visibility.key)];
     const kept = !tinting && sameList(listedFor, this.listedFor);
     this.listedFor = tinting ? [] : listedFor;
     if (!kept) this.batches.beginPasses();
@@ -400,16 +404,20 @@ export class BabylonMeshes implements BabylonFeature {
           was.slot = service.slotOf(r);
           was.membership = membership;
         }
-        if (sameChoice(was, views, casters)) continue;
+        if (was.occlusion === r.occlusion && sameChoice(was, views, casters)) continue;
       }
       e.chosen = null;
       e.at = frame;
-      for (const ld of allDrawables(e)) this.batches.leave(ld.d);
+      e.occludable = r.occlusion !== "none";
+      for (const ld of allDrawables(e)) {
+        this.batches.leave(ld.d);
+        ld.d.setOccludable(e.occludable);
+      }
       e.shown.length = 0;
       const n = e.sources?.length ?? 0;
       if (!n || !r.isActiveAndEnabled) {
         this.sweep(r, e, frame);
-        e.chosen = { slot: NOWHERE, membership, values: [] };
+        e.chosen = { slot: NOWHERE, membership, occlusion: r.occlusion, values: [] };
         continue;
       }
       const slot = service.slotOf(r);
@@ -431,7 +439,7 @@ export class BabylonMeshes implements BabylonFeature {
             const kept = result.levels[slot];
             if (kept !== LOD_CULLED) for (let i = 0; i < n; i++) {
               const ld = e.levels[i]?.[meshLevel(e.sources![i], kept)];
-              if (ld) touch(ld);
+              if (ld) this.batches.add(touch(ld), pass, lists[k], false);
             }
             continue;
           }
@@ -492,7 +500,7 @@ export class BabylonMeshes implements BabylonFeature {
       if (casters && slot >= 0 && slot < casters.casterLevels.length) casterLevel = casters.casterLevels[slot];
       if (casterLevel !== LOD_CULLED) for (let i = 0; i < n; i++) this.batches.add(use(r, e, i, casterLevel), CASTERS_PASS, casterMeshes);
       this.sweep(r, e, frame);
-      if (!tinting && slot >= 0 && e.keys.every((k) => k.mode === "thin")) e.chosen = choice(slot, membership, views, casters);
+      if (!tinting && slot >= 0 && e.keys.every((k) => k.mode === "thin")) e.chosen = { slot, membership, occlusion: r.occlusion, values: choice(slot, views, casters) };
     }
     this.batches.endPasses();
     views.forEach((v, k) => this.batches.passMeshes(v.visibility.key, lists[k]));
@@ -841,6 +849,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (level > 0) key.src = src.lods!.levels[level].mesh;
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, level > 0 ? `${r.node.name}:${src.name}:lod${level}` : `${r.node.name}:${src.name}`, e.matrix ? tmpMatrix : undefined);
+    d.setOccludable(e.occludable);
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset); // LOD levels share LOD0's UV2 (ADR 0690 §2)
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
@@ -858,6 +867,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (level > 0) key.src = src.lods!.levels[level].mesh;
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:fade`, e.matrix ? tmpMatrix : undefined);
+    d.setOccludable(e.occludable);
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset);
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
@@ -867,7 +877,7 @@ export class BabylonMeshes implements BabylonFeature {
     const { materials, probes } = this.host;
     let entry = this.meshRenderers.get(r);
     if (!entry) {
-      entry = { synced: null, chosen: null, at: -1, active: false, casts: false, reflecting: [], meshes: [], shown: [], levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null };
+      entry = { synced: null, chosen: null, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: [], levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null };
       this.meshRenderers.set(r, entry);
     } else if (this.unchanged(world, r, entry, lightmaps)) return;
     entry.synced = null;

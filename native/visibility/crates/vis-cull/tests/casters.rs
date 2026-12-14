@@ -60,4 +60,5 @@ fn numbers_only_the_owners_whose_casters_came_or_went() {
     c.cull(1, 3, &[1.0, 0.0, 0.0, -10.0], None);
     assert_eq!(c.inside(1), [0, 1, 0]);
     assert_eq!(c.inside(0), [1, 0, 1]);
+    assert_eq!((c.counts(0), c.counts(1)), (&[1, 0, 1][..], &[0, 1, 0][..]));
 }

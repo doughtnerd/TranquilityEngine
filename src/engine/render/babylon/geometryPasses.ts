@@ -19,6 +19,7 @@ import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { CameraPassPlan } from "../passPlan";
 import { drawGeometryOnly } from "./geometryOnly";
+import { viewDepthDrawn } from "./gpuDraws";
 import { keptOutOfSceneDepth, writtenBack, type SceneDepth } from "./sceneDepthRegistry";
 
 type Size = { width: number; height: number };
@@ -137,6 +138,8 @@ export function addGeometryPasses(
     const ready = renderer.customIsReadyFunction;
     renderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (keptOutOfSceneDepth(mesh) ? !!preWarm : ready ? ready(mesh, refreshRate, preWarm) : mesh.isReady(!!preWarm || refreshRate === 0));
     graph.addTask(geometry);
+    const drawn = geometry.geometryViewDepthTexture;
+    geometry.onAfterTaskExecute.add(() => viewDepthDrawn(camera, () => graph.textureManager.getTextureFromHandle(drawn))); // ADR 0740
   }
 
   // ADR 0663: opaque meshes kept out of the geometry pass are written back into it before anything reads it, once its

@@ -17,6 +17,8 @@ struct Query {
     inside: Vec<u8>,
     /// A number an owner, growing when one of its casters came or went.
     versions: Vec<u32>,
+    /// How many of each owner's casters are inside.
+    counts: Vec<u32>,
 }
 
 /// The casters' boxes, and each query's last answer.
@@ -43,6 +45,7 @@ impl Casters {
         for q in &mut self.queries {
             q.inside.resize(n, 0);
             q.versions.resize(owners, 0);
+            q.counts.resize(owners, 0);
         }
     }
 
@@ -54,6 +57,7 @@ impl Casters {
             self.queries.push(Query {
                 inside: vec![0; cap],
                 versions: vec![0; self.owner_capacity],
+                counts: vec![0; self.owner_capacity],
             });
         }
         let column = |i: usize| &self.boxes[i * cap..i * cap + n];
@@ -88,7 +92,13 @@ impl Casters {
             }
         }
         let q = &mut self.queries[query];
+        q.counts.fill(0);
         for i in 0..n {
+            if now[i] != 0 {
+                if let Some(c) = q.counts.get_mut(self.owners[i] as usize) {
+                    *c += 1;
+                }
+            }
             if now[i] != q.inside[i] {
                 q.inside[i] = now[i];
                 if let Some(v) = q.versions.get_mut(self.owners[i] as usize) {
@@ -106,5 +116,10 @@ impl Casters {
     /// A query's number an owner: the same while the same casters of it are inside.
     pub fn versions(&self, query: usize) -> &[u32] {
         &self.queries[query].versions
+    }
+
+    /// How many of each owner's casters a query found inside.
+    pub fn counts(&self, query: usize) -> &[u32] {
+        &self.queries[query].counts
     }
 }

@@ -10,13 +10,21 @@
  * difference. That costs far less than finding the pipeline and setting every buffer and bind group again.
  *
  * Babylon also draws every instanced mesh indirectly in this mode, so that a bundle outlives a change of instance
- * count. Each indirect draw has to be validated on the GPU, so only draws that ask for one are indirect here; a new
- * instance count records again.
+ * count. Each indirect draw has to be validated on the GPU, so only draws that ask for one, and those whose instances the
+ * GPU culls (`indirectDraws`, ADR 0740), are indirect here; a new instance count records again.
  *
  * Relies on Babylon internals (`WebGPUEngine._draw`, `WebGPUDrawContext.fastBundle`, `WebGPUCacheRenderPipeline`'s
  * state fields): re-check on each Babylon upgrade. Not public API (ADR 0010).
  */
 import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
+
+/** Draws whose instance count the GPU finds (ADR 0740): the arguments to draw with, by the buffer a mesh's `world0` comes from. */
+export interface IndirectDraw {
+  args(): object;
+  /** Where the arguments of a range of indices are, in bytes; -1 while it has none: it isn't drawn. */
+  offset(start: number, count: number): number;
+}
+export const indirectDraws = new WeakMap<object, IndirectDraw>();
 
 interface BoundVertexBuffer {
   effectiveBuffer?: { underlyingResource: unknown } | null;
@@ -26,6 +34,9 @@ type VertexBuffers = Record<string, BoundVertexBuffer | null | undefined>;
 interface DrawContext {
   fastBundle?: object;
   indirectDrawBuffer?: object;
+  /** Our patch: where in it the arguments are, in bytes. */
+  indirectDrawOffset?: number;
+  _indirectDrawData?: Uint32Array;
   /** True only where the caller asked for indirect draws itself (a GPU particle system). */
   _enableIndirectDrawInCompatMode: boolean;
 }
@@ -92,7 +103,7 @@ function put<T>(into: T[], at: number, value: T): boolean {
 }
 
 /** Note in `was` what the draw about to run would record; returns whether any of it changed. */
-function changed(engine: Internals, was: Recorded, drawType: number, fillMode: number, start: number, count: number, instances: number): boolean {
+function changed(engine: Internals, was: Recorded, drawType: number, fillMode: number, start: number, count: number, instances: number, args: object | undefined, offset: number): boolean {
   const s = engine._cacheRenderPipeline;
   const n = was.numbers;
   let i = 0;
@@ -105,6 +116,7 @@ function changed(engine: Internals, was: Recorded, drawType: number, fillMode: n
   number(start);
   number(count);
   number(instances);
+  number(offset);
   number(
     drawType |
       (s._cullEnabled ? s._cullFace << 1 : 0) |
@@ -144,7 +156,8 @@ function changed(engine: Internals, was: Recorded, drawType: number, fillMode: n
   const own = s._vertexBuffers;
   const override = s._overrideVertexBuffers;
   if (put(b, 0, s.indexBuffer?.underlyingResource)) diff = true;
-  let at = 1;
+  if (put(b, 1, args)) diff = true;
+  let at = 2;
   for (let a = 0; a < names.length; a++) {
     const name = names[a]!;
     const buffer = override?.[name] ?? own?.[name];
@@ -170,17 +183,27 @@ export function keepDrawBundles(gpu: WebGPUEngine): void {
     engine.applyStates(); // the state as the draw will have it: Babylon copies stencil and blending over only now
     let was = recorded.get(context);
     if (!was) recorded.set(context, (was = { numbers: [], buffers: [] }));
-    if (changed(engine, was, drawType, fillMode, start, count, instancesCount)) context.fastBundle = undefined;
-    const indirect = context._enableIndirectDrawInCompatMode ? undefined : context.indirectDrawBuffer;
-    if (!indirect) {
+    const buffers = engine._cacheRenderPipeline;
+    const world = buffers._overrideVertexBuffers?.world0 ?? buffers._vertexBuffers?.world0;
+    const culled = world ? indirectDraws.get(world) : undefined;
+    const offset = culled ? culled.offset(start, count) : 0;
+    if (offset < 0) return;
+    const args = culled?.args();
+    if (changed(engine, was, drawType, fillMode, start, count, instancesCount, args, offset)) context.fastBundle = undefined;
+    if (context._enableIndirectDrawInCompatMode || (!args && !context.indirectDrawBuffer)) {
       draw.call(engine, drawType, fillMode, start, count, instancesCount);
       return;
     }
-    context.indirectDrawBuffer = undefined;
+    const own = context.indirectDrawBuffer, data = context._indirectDrawData;
+    context.indirectDrawBuffer = args;
+    context._indirectDrawData = undefined; // Babylon writes the count it knows with it
+    context.indirectDrawOffset = offset;
     try {
       draw.call(engine, drawType, fillMode, start, count, instancesCount);
     } finally {
-      context.indirectDrawBuffer = indirect;
+      context.indirectDrawBuffer = own;
+      context._indirectDrawData = data;
+      context.indirectDrawOffset = 0;
     }
   };
 }

@@ -701,6 +701,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0737](decisions/0737-draws-that-are-last-frames-are-played-back.md) | Opaque draws that haven't changed are played back without running Babylon; view values have a block of their own; the game view draws in batches | Proposed (built) |
 | [0738](decisions/0738-the-render-scene-is-kept-from-frame-to-frame.md) | Renderers are synced, and listed for views, only when something they're drawn from changed | Proposed (built) |
 | [0739](decisions/0739-shadow-casters-are-culled-in-webassembly.md) | Shadow casters are culled in WebAssembly; a cascade that draws the same isn't filled again | Proposed (built) |
+| [0740](decisions/0740-batches-are-culled-on-the-gpu-and-drawn-indirectly-on-webgpu.md) | Batches are culled on the GPU and drawn indirectly on WebGPU | Proposed (built) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

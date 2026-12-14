@@ -18,7 +18,7 @@
 //! Shadow caster culling (ADR 0739) shares the module but not the core: `casters_new` makes a set of casters (one per
 //! renderer), `casters_reserve` sizes it, and the JavaScript side writes boxes and owners through views over
 //! `casters_boxes_ptr` and `casters_owners_ptr`, planes through `casters_planes_ptr`, calls `casters_cull` and reads the
-//! query's answer at `casters_inside_ptr` and `casters_versions_ptr`. Reserving may move every region, and may grow the
+//! query's answer at `casters_inside_ptr`, `casters_versions_ptr` and `casters_counts_ptr`. Reserving may move every region, and may grow the
 //! memory.
 use std::cell::RefCell;
 use vis_cull::{Casters, Size};
@@ -399,4 +399,10 @@ pub fn casters_inside_ptr(set: u32, query: u32) -> u32 {
 #[wasm_bindgen]
 pub fn casters_versions_ptr(set: u32, query: u32) -> u32 {
     with_casters(set, |c, _| addr(c.versions(query as usize).as_ptr())).unwrap_or(0)
+}
+
+/// A query's counts' address: one u32 an owner, how many of its casters are inside.
+#[wasm_bindgen]
+pub fn casters_counts_ptr(set: u32, query: u32) -> u32 {
+    with_casters(set, |c, _| addr(c.counts(query as usize).as_ptr())).unwrap_or(0)
 }

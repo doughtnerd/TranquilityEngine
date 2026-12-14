@@ -60,6 +60,9 @@ interface ViewEntry extends OcclusionBackoff {
   generation: number;
 }
 
+/** Occluder triangles for a view the renderer tests against depth as well: the Medium tier's. */
+const COARSE_OCCLUDERS = 10000;
+
 /** @internal One World's visibility stage. */
 export class VisibilityService {
   private readonly state = new SelectionState();
@@ -81,6 +84,9 @@ export class VisibilityService {
   private lodPreview: { group: LODGroup; level: number } | null = null;
   /** The scene view's tools (`setSceneViewTools`). */
   private tools: SceneViewTools = { freeze: false, capture: false };
+
+  /** The view whose instances the renderer tests against depth itself (`setDepthTested`). */
+  private depthTested: ViewKey | null = null;
 
   constructor(
     private readonly world: World,
@@ -226,6 +232,15 @@ export class VisibilityService {
   }
 
   /**
+   * The view whose instances the renderer tests against last frame's depth on the GPU (ADR 0740), or null. Occlusion here
+   * then finds only what large occluders hide, at the Medium tier's cost: what isn't an instance and what
+   * `LODGroup.visibility` says still come from it.
+   */
+  setDepthTested(view: ViewKey | null): void {
+    this.depthTested = view;
+  }
+
+  /**
    * The last occlusion run of the view the debug view shows (ADR 0543 §6): the scene view's when it ran occlusion,
    * else the main camera's, else any view's; null when none ran or capturing is off.
    */
@@ -327,7 +342,8 @@ export class VisibilityService {
     const out = v.groupOut;
     const preview = view.kind === "sceneView" && this.lodPreview ? this.previewOf(this.lodPreview) : null;
     selectLevels(view, scene.input, tier, this.state, out, this.now, preview);
-    const occlusion = this.occlusion.run(view, this.occlusionScene, out, v, tier, this.generation);
+    const occluding: Readonly<QualityTier> = view.key === this.depthTested && tier.occlusionBuffer === "high" ? { ...tier, occlusionBuffer: "low", occluderBudget: Math.min(tier.occluderBudget, COARSE_OCCLUDERS) } : tier;
+    const occlusion = this.occlusion.run(view, this.occlusionScene, out, v, occluding, this.generation);
     const r = v.result;
     const levels = r.levels as Uint8Array, casters = r.casterLevels as Uint8Array, hidden = r.hidden as Uint8Array, fade = r.fade as Float32Array;
     const fadeLevels = v.fadeLevels, fadeFrom = out.fadeFrom!;

@@ -2,6 +2,23 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Batches culled on the GPU (2026-12-14)
+
+On WebGPU a compute pass now finds which instances each camera and cascade draws, and the draws read their count from it
+(ADR 0740). The main camera's instances are also tested against last frame's depth. Paired, frame limit off, Cinematic:
+
+| | Before | After |
+| --- | --- | --- |
+| Harbour, camera still | 38.3 ms | 38.0 ms (−0.9 ± 1.4) |
+| Town, camera still | 35.0 ms | 36.7 ms (+1.5 ± 1.7) |
+| Town, camera moving | 45.2 ms | 42.2 ms (−5.1 ± 3.8) |
+
+The machine was slower during this run than during earlier ones; compare only within a row. No GPU errors. The gain with the
+camera moving comes from the software occlusion buffer, which took 6.9 ms and can be coarse now.
+
+**Found on the way:** of some 500 draws a frame that still run Babylon's code in the town, 345 are the sun's four cascades.
+They are drawn again each frame with the camera still.
+
 ## Shadow casters culled in WebAssembly (2026-12-14)
 
 The boxes of all shadow casters are tested against a cascade in one WebAssembly call, and a cascade whose casters are the

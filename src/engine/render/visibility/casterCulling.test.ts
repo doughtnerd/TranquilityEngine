@@ -29,6 +29,20 @@ describe.each(cores)("shadow caster culling in %s", (_name, core) => {
     expect(slots.map((i) => inside[i])).toEqual([0, 1, 1, 1, 0]);
   });
 
+  it("counts each owner's casters inside, however they got there", async () => {
+    const s = await scene(), here = s.addOwner(), away = s.addOwner();
+    const casters = [0, 1, 20].map((x) => s.add(here, cube(x, 0, 0)));
+    s.add(away, cube(30, 0, 0));
+    const counts = () => {
+      const c = s.cull(0, SLAB, null).counts;
+      return [c[here], c[away]];
+    };
+    expect(counts()).toEqual([2, 0]);
+    expect(counts()).toEqual([2, 0]);
+    s.setBox(casters[0]!, cube(40, 0, 0));
+    expect(counts()).toEqual([1, 0]);
+  });
+
   it("leaves out casters too small to see from the camera", async () => {
     const s = await scene(), owner = s.addOwner();
     const bottle = s.add(owner, cube(0, 0, 100, 0.1)), house = s.add(owner, cube(0, 0, 100, 10));

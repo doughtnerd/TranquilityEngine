@@ -4,6 +4,7 @@ export const memory: WebAssembly.Memory;
 export const boxes_ptr: () => number;
 export const buffer_size: () => number;
 export const casters_boxes_ptr: (a: number) => number;
+export const casters_counts_ptr: (a: number, b: number) => number;
 export const casters_cull: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
 export const casters_free: (a: number) => void;
 export const casters_inside_ptr: (a: number, b: number) => number;

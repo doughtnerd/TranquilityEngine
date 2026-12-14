@@ -661,7 +661,7 @@ index ec0fd88..7910a7d 100644
   * Method called to create the default rescale post process on each engine.
   */
 diff --git a/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js b/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
-index 8a06451..6de7e52 100644
+index 8a06451..da830fd 100644
 --- a/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
 @@ -1425,7 +1425,9 @@ export class WebGPUEngine extends ThinWebGPUEngine {
@@ -698,6 +698,29 @@ index 8a06451..6de7e52 100644
          if (this._snapshotRendering.play) {
              this._reportDrawCall();
              return;
+@@ -2952,7 +2970,8 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+             const vertexBuffer = vertexBuffers[index];
+             const buffer = vertexBuffer.effectiveBuffer;
+             if (buffer) {
+-                renderPass2.setVertexBuffer(index, buffer.underlyingResource, vertexBuffer._validOffsetRange ? 0 : vertexBuffer.byteOffset);
++                // Myco patch (ADR 0740): `_mycoBase`, where a mesh's instances start in a buffer many share.
++                renderPass2.setVertexBuffer(index, buffer.underlyingResource, (vertexBuffer._mycoBase ?? 0) + (vertexBuffer._validOffsetRange ? 0 : vertexBuffer.byteOffset));
+             }
+         }
+         // bind bind groups
+@@ -2964,10 +2983,10 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+         if ((nonCompatMode || this._currentDrawContext._enableIndirectDrawInCompatMode) && this._currentDrawContext.indirectDrawBuffer) {
+             this._currentDrawContext.setIndirectData(count, instancesCount || 1, start);
+             if (drawType === 0) {
+-                renderPass2.drawIndexedIndirect(this._currentDrawContext.indirectDrawBuffer, 0);
++                renderPass2.drawIndexedIndirect(this._currentDrawContext.indirectDrawBuffer, this._currentDrawContext.indirectDrawOffset ?? 0); // Myco patch (ADR 0740): the offset
+             }
+             else {
+-                renderPass2.drawIndirect(this._currentDrawContext.indirectDrawBuffer, 0);
++                renderPass2.drawIndirect(this._currentDrawContext.indirectDrawBuffer, this._currentDrawContext.indirectDrawOffset ?? 0);
+             }
+         }
+         else if (drawType === 0) {
 diff --git a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js b/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
 index 4e54dfc..54c66d4 100644
 --- a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js

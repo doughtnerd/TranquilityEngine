@@ -568,6 +568,21 @@ describe("occlusion in the visibility service (ADR 0543)", () => {
     expect(service.occlusionDebug()).toBeNull();
   });
 
+  it("uses the coarse buffer for a view the renderer tests against depth itself (ADR 0740)", async () => {
+    const { engine, service, group } = await setup();
+    Graphics.quality = "Ultra";
+    place(group, 0, 0, 8);
+    wall(4);
+    await stepLoaded(engine);
+    service.setSceneViewTools({ freeze: false, capture: true });
+    engine.step(1 / 60);
+    expect(service.occlusionDebug()!.depth).toMatchObject({ width: 320, height: 180 });
+    service.setDepthTested(service.main!.view.key);
+    engine.step(1 / 60);
+    expect(service.occlusionDebug()!.depth).toMatchObject({ width: 256, height: 128 });
+    expect(service.visibilityOf(group)).toBe("occluded");
+  });
+
   it("says each renderer's effective role, with the width test of the last view occlusion ran for", async () => {
     Graphics.quality = "High";
     const { engine, service, group, renderer } = await setup();

@@ -30,6 +30,7 @@
  * the atlas (`setLightmapST`), as an instanced buffer (auto, and a mesh of its own for `off`, which Babylon then draws
  * as one instance) or a thin-instance buffer beside each pass's matrices (thin).
  */
+import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
@@ -39,6 +40,7 @@ import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { Graphics } from "../Graphics";
 import type { MaterialInstancing } from "../../scene/material";
 import type { ModelMesh } from "../../scene/models";
 import { meshBounds, transformAabb } from "../visibility/bounds";
@@ -47,6 +49,9 @@ import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { LIGHTMAP_ST_ATTRIBUTE, markLightmapSource, setLightmapST } from "./lightmapPlugin";
 import { meshOf, modelSubMeshes } from "./modelVertices";
 import { CasterScene, type CasterAnswer, type CasterSize } from "../visibility/casterCulling";
+import type { CulledDraw, SeenDepth } from "../visibility/gpuCulling";
+import type { VisibilityView } from "../visibility/types";
+import { GpuDraws } from "./gpuDraws";
 import type { CascadeExpander } from "./shadowCulling";
 import { setMeshLayer } from "./layerMasks";
 import { markThinInstancesChanged } from "./localShadows";
@@ -87,6 +92,8 @@ export interface Drawable {
   setFade(value: number): void;
   /** In a lightmapped batch: its `[sx, sy, ox, oy]` into the atlas (ADR 0690 §7); ignored elsewhere. */
   setLightmapST(st: ArrayLike<number>): void;
+  /** Whether what's in front of it may keep it from being drawn (`MeshRenderer.occlusion`, ADR 0543 §3), where the GPU tests that. */
+  setOccludable(on: boolean): void;
 }
 
 /** A pass a thin batch draws in (ADR 0542 §3): a view's key, `CASTERS_PASS`, a probe capture's key. */
@@ -160,6 +167,10 @@ interface ThinPass {
   /** A cascade's: what it was filled from, `ThinBatch.casters` and its version in the cascade's answer. */
   filled: number;
   answered: number;
+  /** Culled on the GPU (ADR 0740): it draws what reaches the pass of `list`, and nothing while `seen` is 0. */
+  readonly draw: CulledDraw | null;
+  /** How many of `list` the pass's view saw when they were listed. */
+  seen: number;
 }
 
 interface ThinBatch {
@@ -180,6 +191,8 @@ interface ThinBatch {
   /** Its number among the casters' owners, or -1; and a number that grows when its casters, or anything in one, change. */
   owner: number;
   casters: number;
+  /** A number that grows when a caster comes or goes. */
+  listed: number;
   /** Its per-pass sources (ADR 0542 §3). */
   passes: Map<PassKey, ThinPass>;
 }
@@ -206,6 +219,10 @@ class ThinDrawable implements Drawable {
   readonly id = ++drawablesMade;
   /** The passes that list it. */
   readonly passes: ThinPass[] = [];
+  /** For each of `passes`, whether its view saw it. */
+  readonly seen: boolean[] = [];
+  /** Its number among the GPU's instances once a pass culled there lists it, else -1. */
+  instance = -1;
   index = -1;
   /** Its number among the shadow casters (ADR 0739) while `CASTERS_PASS` lists it, else -1. */
   caster = -1;
@@ -222,11 +239,12 @@ class ThinDrawable implements Drawable {
   fade = 0;
   /** Its lightmap scale-offset in a lightmapped batch. */
   readonly st = new Float32Array([1, 1, 0, 0]);
+  occludable = true;
   constructor(
     readonly key: string,
     readonly draw: DrawKey,
     readonly batch: ThinBatch,
-    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly casters: CasterScene },
+    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly rewritten: Set<ThinDrawable>; readonly casters: CasterScene },
   ) {
     transformAabb(meshBounds(draw.src), this.matrix, 0, this.box);
   }
@@ -240,6 +258,11 @@ class ThinDrawable implements Drawable {
     if (value === this.fade) return;
     this.fade = value;
     this.changed();
+  }
+  setOccludable(on: boolean): void {
+    if (on === this.occludable) return;
+    this.occludable = on;
+    if (this.instance >= 0) this.owner.rewritten.add(this);
   }
   setLightmapST(st: ArrayLike<number>): void {
     for (let i = 0; i < 4; i++) this.st[i] = st[i]!;
@@ -268,12 +291,15 @@ class ThinDrawable implements Drawable {
   }
   private changed(): void {
     this.contents = ++contentsMade;
-    for (const p of this.passes) this.owner.touched.add(p);
+    // On the GPU an instance is written once, whatever draws it.
+    if (this.instance >= 0) this.owner.rewritten.add(this);
+    for (const p of this.passes) if (!p.draw) this.owner.touched.add(p);
   }
   /** Into the shadow casters, or out of them. */
   cast(on: boolean): void {
     if (on === this.caster >= 0) return;
     const { casters } = this.owner, b = this.batch;
+    b.listed++;
     if (on) {
       if (b.owner < 0) b.owner = casters.addOwner();
       this.caster = casters.add(b.owner, this.box);
@@ -285,11 +311,13 @@ class ThinDrawable implements Drawable {
   /** Out of every pass that lists it. */
   leave(): void {
     this.cast(false);
-    for (const p of this.passes) {
+    for (let i = 0; i < this.passes.length; i++) {
+      const p = this.passes[i]!;
       p.list.splice(placeOf(p.list, this.id), 1);
+      if (this.seen[i]) p.seen--;
       this.owner.touched.add(p);
     }
-    this.passes.length = 0;
+    this.passes.length = this.seen.length = 0;
   }
   setEnabled(on: boolean): void {
     const b = this.batch;
@@ -346,6 +374,7 @@ class MeshDrawable implements Drawable {
   setFade(value: number): void {
     if (this.draw.fade && this.mode === "auto") this.mesh.instancedBuffers[LOD_FADE_ATTRIBUTE] = value;
   }
+  setOccludable(): void {} // the visibility service leaves out what is hidden
   setLightmapST(st: ArrayLike<number>): void {
     if (this.draw.lightmap) setLightmapST(this.mesh, st);
   }
@@ -359,6 +388,21 @@ class MeshDrawable implements Drawable {
     this.on = on;
     this.mesh.setEnabled(on);
   }
+}
+
+/** A view the GPU culls for: its number there, what it was last set to, and when it was last drawn. */
+interface CullView {
+  readonly index: number;
+  planes: number[];
+  used: number;
+  /** Whether it's tested against depth, which changes each frame. */
+  depth?: boolean;
+}
+
+function sameNumbers(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 const IDENTITY = Matrix.Identity();
@@ -381,10 +425,21 @@ export class MeshBatches implements CascadeExpander {
   readonly casters = new CasterScene(() => {
     for (const b of this.batches.values()) if (b.kind === "thin") b.casters++;
   });
-  /** Each cascade's number among the casters' queries, by its pass, and when it last drew. */
-  private readonly queries = new Map<PassKey, { readonly query: number; used: number }>();
+  /** Each cascade's number among the casters' queries, by its pass, when it last drew, and its view on the GPU. */
+  private readonly queries = new Map<PassKey, { readonly query: number; used: number; view: CullView | null }>();
+  /** Culling on the GPU (ADR 0740): asked for with the first pass; `culls` once it's ready. */
+  private gpu: GpuDraws | null | undefined;
+  private culls = false;
+  /** The camera views culled there, by pass. */
+  private readonly cullViews = new Map<PassKey, CullView>();
+  /** Instances whose values changed since they were written to the GPU, and those that moved last frame. */
+  readonly rewritten = new Set<ThinDrawable>();
+  private settling: ThinDrawable[] = [];
+  /** Grows when every pass was dropped: what they listed is to be listed again. */
+  generation = 0;
   /** What `expand` fills now (`begin`). */
   private readonly planes: number[] = [];
+  private readonly items: number[] = [];
   private cascade: { readonly pass: PassKey; readonly answer: CasterAnswer } | null = null;
   private sweptAt = -Infinity;
   private passMode = false;
@@ -417,6 +472,39 @@ export class MeshBatches implements CascadeExpander {
       b.dirty = true;
       if (!on) this.disposePasses(b);
     }
+    if (on && this.gpu === undefined) {
+      this.gpu = GpuDraws.create(this.scene, () => {
+        this.culls = true;
+        for (const b of this.batches.values()) if (b.kind === "thin") this.disposePasses(b);
+        this.generation++;
+      });
+    }
+  }
+
+  /**
+   * The views the passes of this frame draw (before they are listed): the GPU culls what cameras draw (ADR 0740), except
+   * a scene view, whose tools choose what it shows. Returns the one whose instances are tested against depth there.
+   */
+  setViews(views: readonly { readonly camera: Camera | null; readonly visibility: VisibilityView }[]): PassKey | null {
+    const { gpu } = this;
+    if (!gpu || !this.culls) return null;
+    let tested: PassKey | null = null;
+    for (const { camera, visibility: v } of views) {
+      if (!camera || v.kind === "sceneView") continue; // no camera: a probe's capture, drawn once
+      let view = this.cullViews.get(v.key);
+      if (!view) this.cullViews.set(v.key, (view = { index: gpu.culling.addView(), planes: [], used: 0 }));
+      view.used = this.now;
+      let seen: SeenDepth | null = null;
+      if (tested === null && v.occlusion && v.projection === "perspective" && Graphics.tier.occlusionBuffer !== "off") {
+        tested = v.key;
+        seen = gpu.see(camera, v);
+      }
+      if (!seen && !view.depth && sameNumbers(view.planes, v.planes)) continue;
+      view.depth = !!seen;
+      view.planes = [...v.planes];
+      gpu.culling.setView(view.index, v.planes, null, seen);
+    }
+    return tested;
   }
 
   /** Whether a Babylon mesh is one made here (drawables, batch and pass sources). */
@@ -505,7 +593,7 @@ export class MeshBatches implements CascadeExpander {
         if (sts) markLightmapSource(source, k.lightmap!, sts);
         source.thinInstanceCount = 0;
         source.setEnabled(false);
-        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, passes: new Map() };
+        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, listed: 0, passes: new Map() };
       } else {
         source.isVisible = false; // only its instances draw
         source.isPickable = false;
@@ -528,8 +616,12 @@ export class MeshBatches implements CascadeExpander {
       return;
     }
     const batch = this.batches.get(d.key);
-    if (d instanceof ThinDrawable) d.setEnabled(false);
-    else if (d.mesh) {
+    if (d instanceof ThinDrawable) {
+      d.setEnabled(false);
+      if (d.instance >= 0) this.gpu?.culling.removeInstance(d.instance);
+      d.instance = -1;
+      this.rewritten.delete(d);
+    } else if (d.mesh) {
       if (retain && batch?.kind === "auto" && !d.mesh.isDisposed()) {
         // Kept for the batch's next drawable (a level switch elsewhere), disabled meanwhile.
         d.setEnabled(false);
@@ -592,9 +684,10 @@ export class MeshBatches implements CascadeExpander {
       for (const p of b.passes.values()) {
         if (p.deferred) continue;
         for (const d of p.list) {
-          d.passes.length = 0;
+          d.passes.length = d.seen.length = 0;
           d.cast(false);
         }
+        p.seen = 0;
         p.list.length = 0;
         this.touched.add(p);
       }
@@ -603,9 +696,11 @@ export class MeshBatches implements CascadeExpander {
 
   /**
    * Draw `d` in pass `pass`: a thin drawable goes into its batch's source for the pass, a mesh drawable's own mesh
-   * into `meshes` (what the caller lists for the pass).
+   * into `meshes` (what the caller lists for the pass). With `seen` false the view doesn't see it now: a pass the GPU
+   * culls lists it all the same, so that nothing is uploaded when the camera turns to it.
    */
-  add(d: Drawable, pass: PassKey, meshes: AbstractMesh[]): void {
+  add(d: Drawable, pass: PassKey, meshes: AbstractMesh[], seen = true): void {
+    if (!seen && !(d instanceof ThinDrawable && d.batch.passes.get(pass)?.draw)) return;
     if (!(d instanceof ThinDrawable)) {
       if (d.mesh) meshes.push(d.mesh);
       return;
@@ -615,6 +710,9 @@ export class MeshBatches implements CascadeExpander {
     if (d.passes.includes(p)) return;
     p.list.splice(placeOf(p.list, d.id), 0, d);
     d.passes.push(p);
+    d.seen.push(seen);
+    if (seen) p.seen++;
+    if (p.draw) this.onGpu(d);
     if (pass === CASTERS_PASS) d.cast(true);
     this.touched.add(p);
   }
@@ -634,6 +732,7 @@ export class MeshBatches implements CascadeExpander {
     }
     for (const p of moving) touched.add(p);
     moving.clear();
+    this.writeInstances();
     for (const p of touched) {
       const drew = p.count > 0;
       if (this.upload(p, p.list)) moving.add(p);
@@ -656,7 +755,16 @@ export class MeshBatches implements CascadeExpander {
         b.passes.delete(key);
       }
     }
-    for (const [key, q] of this.queries) if (this.now - q.used > PASS_RETAIN_SECONDS) this.queries.delete(key);
+    for (const [key, q] of this.queries) {
+      if (this.now - q.used <= PASS_RETAIN_SECONDS) continue;
+      if (q.view) this.gpu?.culling.removeView(q.view.index);
+      this.queries.delete(key);
+    }
+    for (const [key, v] of this.cullViews) {
+      if (this.now - v.used <= PASS_RETAIN_SECONDS || [...this.batches.values()].some((b) => b.kind === "thin" && b.passes.has(key))) continue;
+      this.gpu?.culling.removeView(v.index);
+      this.cullViews.delete(key);
+    }
   }
 
   /** Append the source meshes that draw something in `pass` (after `endPasses`). */
@@ -687,12 +795,18 @@ export class MeshBatches implements CascadeExpander {
       const taken = new Set([...this.queries.values()].map((o) => o.query));
       let query = 0;
       while (taken.has(query)) query++;
-      this.queries.set(pass, (q = { query, used: 0 }));
+      this.queries.set(pass, (q = { query, used: 0, view: null }));
     }
     q.used = this.now;
     this.planes.length = 0;
     for (const p of planes) this.planes.push(p.normal.x, p.normal.y, p.normal.z, p.d);
     this.cascade = { pass, answer: this.casters.cull(q.query, this.planes, size) };
+    if (!this.gpu || !this.culls) return;
+    const seenBy = size ? [...this.planes, size.x, size.y, size.z, size.threshold] : this.planes;
+    if (!q.view) q.view = { index: this.gpu.culling.addView(), planes: [], used: 0 };
+    else if (sameNumbers(q.view.planes, seenBy)) return;
+    q.view.planes = [...seenBy];
+    this.gpu.culling.setView(q.view.index, this.planes, size, null);
   }
 
   /**
@@ -704,6 +818,18 @@ export class MeshBatches implements CascadeExpander {
     if (!b || !this.cascade) return false;
     const { pass, answer } = this.cascade;
     const p = this.pass(b, pass, true);
+    if (p.draw) {
+      if (p.filled !== b.listed) {
+        p.filled = b.listed;
+        const casters = b.passes.get(CASTERS_PASS)?.list ?? [];
+        for (const d of casters) this.onGpu(d);
+        this.writeInstances();
+        this.setItems(p, casters);
+      }
+      p.used = this.now;
+      if (answer.counts[b.owner]) out.push(p.source);
+      return true;
+    }
     const answered = answer.versions[b.owner] ?? 0;
     if (p.filled !== b.casters || p.answered !== answered) {
       p.filled = b.casters;
@@ -724,6 +850,7 @@ export class MeshBatches implements CascadeExpander {
     }
     this.batches.clear();
     this.casters.dispose();
+    this.gpu?.dispose();
   }
 
   private pass(b: ThinBatch, key: PassKey, deferred: boolean): ThinPass {
@@ -734,7 +861,7 @@ export class MeshBatches implements CascadeExpander {
     // Its instances are chosen for the pass already (frustum, level, cascade): no culling of the whole.
     source.alwaysSelectAsActiveMesh = true;
     source.isPickable = false;
-    const buffer = new Float32Array(16 * 16);
+    let buffer = new Float32Array(16 * 16);
     setThinInstanceMatrices(source, buffer);
     // A fade batch's pass sources draw the crossfade variant, each instance's value beside its matrix.
     const fades = b.draw.fade ? new Float32Array(16) : null;
@@ -744,7 +871,19 @@ export class MeshBatches implements CascadeExpander {
     if (sts) markLightmapSource(source, b.draw.lightmap!, sts);
     source.thinInstanceCount = 0;
     source.setEnabled(false);
-    p = { source, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1 };
+    const view = this.culls && !b.draw.material.needAlphaBlending() ? (deferred ? this.queries.get(key)?.view : this.cullViews.get(key)) : undefined;
+    let draw: CulledDraw | null = null;
+    if (view) {
+      // Babylon draws it as one instance, whose values are then the GPU's.
+      buffer = new Float32Array(16);
+      setThinInstanceMatrices(source, buffer);
+      source.thinInstanceSetBuffer("previousMatrix", new Float32Array(16), 16, false);
+      source.thinInstanceCount = 1;
+      draw = this.gpu!.culling.addDraw(view.index, source.subMeshes.map((s) => ({ start: s.indexStart, count: s.indexCount })));
+      this.gpu!.bind(source, draw);
+      source.setEnabled(deferred);
+    }
+    p = { source, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0 };
     b.passes.set(key, p);
     this.passOwner.set(source, b);
     if (key === CASTERS_PASS) this.casterOwner.set(source, b);
@@ -756,6 +895,12 @@ export class MeshBatches implements CascadeExpander {
    * same. Returns whether something in it moved this frame.
    */
   private upload(p: ThinPass, list: readonly ThinDrawable[]): boolean {
+    if (p.draw) {
+      this.setItems(p, list);
+      if (p.count > 0 !== p.seen > 0) p.source.setEnabled(p.seen > 0);
+      p.count = p.seen;
+      return false;
+    }
     const n = list.length;
     if (n === 0) {
       if (p.count !== 0) {
@@ -817,17 +962,48 @@ export class MeshBatches implements CascadeExpander {
     return moved;
   }
 
+  /** Has `d` among the GPU's instances. */
+  private onGpu(d: ThinDrawable): void {
+    if (d.instance >= 0) return;
+    d.instance = this.gpu!.culling.addInstance();
+    this.rewritten.add(d);
+  }
+
+  /** Write the instances that changed to the GPU, and those that moved last frame, which stand still if they didn't again. */
+  private writeInstances(): void {
+    const { rewritten, settling } = this;
+    if (!rewritten.size && !settling.length) return;
+    for (const d of settling) if (d.movedAt !== this.frame && d.instance >= 0) rewritten.add(d);
+    if (settling.length) this.settling = [];
+    for (const d of rewritten) {
+      const moving = d.movedAt === this.frame;
+      if (moving) this.settling.push(d);
+      this.gpu!.culling.setInstance(d.instance, d.matrix, moving ? d.before : d.matrix, d.st, d.fade, d.box, d.occludable);
+    }
+    rewritten.clear();
+  }
+
+  private setItems(p: ThinPass, list: readonly ThinDrawable[]): void {
+    const { items } = this;
+    items.length = 0;
+    for (const d of list) items.push(d.instance);
+    if (this.gpu!.culling.setItems(p.draw!, items)) this.gpu!.bind(p.source, p.draw!);
+  }
+
   private disposePass(p: ThinPass): void {
     const casters = this.casterOwner.has(p.source);
     if (!p.deferred) {
       for (const d of p.list) {
-        d.passes.splice(d.passes.indexOf(p), 1);
+        const i = d.passes.indexOf(p);
+        d.passes.splice(i, 1);
+        d.seen.splice(i, 1);
         if (casters) d.cast(false);
       }
     }
     this.touched.delete(p);
     this.moving.delete(p);
     this.drawing = null;
+    if (p.draw) this.gpu?.release(p.source);
     p.source.dispose();
   }
 
