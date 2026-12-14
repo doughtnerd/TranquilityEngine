@@ -46,9 +46,13 @@ export function cascadesOf(drawings: readonly ViewDrawing[]): CascadeExpander | 
   const all = drawings.map((d) => d.cascades).filter((c): c is CascadeExpander => c !== null);
   if (all.length <= 1) return all[0] ?? null;
   return {
-    begin: (list, layer, planes, size) => {
-      for (const c of all) c.begin(list, layer, planes, size);
+    begin: (...args) => {
+      for (const c of all) c.begin(...args);
     },
     expand: (mesh, out) => all.some((c) => c.expand(mesh, out)),
+    claims: (mesh) => all.some((c) => c.claims(mesh)),
+    changes: (out) => {
+      for (const c of all) c.changes(out);
+    },
   };
 }

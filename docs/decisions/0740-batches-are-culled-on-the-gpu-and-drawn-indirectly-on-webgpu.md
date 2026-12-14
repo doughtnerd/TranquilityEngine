@@ -52,4 +52,3 @@ Nothing.
 ## References
 
 - Build log, "Batches culled on the GPU" (2026-12-14).
-- [Unreal: visibility and occlusion culling](https://dev.epicgames.com/documentation/en-us/unreal-engine/visibility-and-occlusion-culling-in-unreal-engine)

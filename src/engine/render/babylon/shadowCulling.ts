@@ -27,15 +27,23 @@ export type { CasterSize } from "../visibility/casterCulling";
 /** A shadow map's `getCustomRenderList`: each layer's casters, from that layer's view-projection matrix. */
 export type CustomRenderList = (layer: number, list: readonly AbstractMesh[], length: number) => AbstractMesh[] | null;
 
+/** Which casters a list is for (ADR 0741): all, those that stand still, or those that moved lately or always do. */
+export type Casters = "all" | "still" | "moving";
+
 /**
  * Casters that stand for many (ADR 0542 §3). `begin` says which cascade `layer` of which caster list `list` is drawn next,
- * and what reaches it: the inside of `planes`, big enough for `size`. `expand` then gets each of the shadow map's
+ * which casters it wants, and what reaches it: the inside of `planes`, big enough for `size`; the boxes of the moving ones
+ * that do (min x, y, z, max x, y, z) are added to `boxes`. `expand` then gets each of the shadow map's
  * casters: when it's one of its own it appends what the cascade draws instead (nothing when no instance reaches it) and
  * returns true; false leaves the caster to the box test.
  */
 export interface CascadeExpander {
-  begin(list: number, layer: number, planes: readonly Plane[], size: CasterSize | null): void;
+  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null): void;
   expand(mesh: AbstractMesh, out: AbstractMesh[]): boolean;
+  /** Whether `expand` would take `mesh`. */
+  claims(mesh: AbstractMesh): boolean;
+  /** Add to `out` the boxes where still casters came, went or changed since the last call. */
+  changes(out: number[]): void;
 }
 
 /**
@@ -91,15 +99,23 @@ function shadowedSides(view: ShadowedView, sides: readonly Plane[], out: Plane[]
   }
 }
 
+/** How a map that keeps its still casters asks for its lists (ADR 0741). */
+export interface CasterSplit {
+  wanted(): Casters;
+  moves(mesh: AbstractMesh): boolean;
+  standing(): number[] | null;
+}
+
 let lists = 0;
 
 /**
  * `getCustomRenderList` for a directional shadow map whose layer (cascade) `layer` projects with `transformOf(layer)`.
  * Casters the expander (when given, read each call) claims are replaced by its per-cascade meshes; casters too small
  * for `size` (read each call; null: none are) are left out, and those that can't shadow what `view` sees (read each
- * call; null: more than one camera reads the map).
+ * call; null: more than one camera reads the map). `split` (ADR 0741) says which casters the list is for, which meshes
+ * move, and where the boxes of the moving ones it lists go.
  */
-export function cascadeCasterList(transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null = () => null, size: () => CasterSize | null = () => null, view: () => ShadowedView | null = () => null): CustomRenderList {
+export function cascadeCasterList(transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null = () => null, size: () => CasterSize | null = () => null, view: () => ShadowedView | null = () => null, split: CasterSplit | null = null): CustomRenderList {
   const id = ++lists;
   const planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
   // The near plane replaced by one every point is in front of (0·p + 1 ≥ 0).
@@ -113,21 +129,27 @@ export function cascadeCasterList(transformOf: (layer: number) => Matrix | null,
     if (!transform) return null; // Babylon then draws the whole list
     Frustum.GetPlanesToRef(transform, planes);
     tested.length = own;
-    const seen = view();
+    const which = split?.wanted() ?? "all";
+    const boxes = split?.standing() ?? null;
+    // Still casters are kept while the camera turns: all are drawn, wherever it looks.
+    const seen = which === "still" ? null : view();
     if (seen) shadowedSides(seen, sides, tested);
     const casters = (out[layer] ??= []);
     casters.length = 0;
     const many = expander();
     const small = size();
-    many?.begin(id, layer, tested, small);
+    many?.begin(id, layer, which, tested, small, boxes);
     for (let i = 0; i < length; i++) {
       const mesh = list[i];
       if (!mesh) continue;
       if (many?.expand(mesh, casters)) continue;
+      if (which !== "all" && split!.moves(mesh) !== (which === "moving")) continue;
       const b = mesh.getBoundingInfo().boundingBox;
       const lo = b.minimumWorld, hi = b.maximumWorld;
       box[0] = lo.x; box[1] = lo.y; box[2] = lo.z; box[3] = hi.x; box[4] = hi.y; box[5] = hi.z;
-      if (aabbInPlanes(box, tested) && (!small || bigEnough(box, small))) casters.push(mesh);
+      if (!aabbInPlanes(box, tested) || (small && !bigEnough(box, small))) continue;
+      casters.push(mesh);
+      boxes?.push(...box);
     }
     return casters;
   };

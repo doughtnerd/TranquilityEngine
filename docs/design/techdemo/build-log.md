@@ -2,6 +2,44 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Cached sun shadows (2026-12-14)
+
+On WebGPU the sun's cascades keep what their still casters drew, and only what moves is drawn over it (ADR 0741). Paired,
+frame limit off, Cinematic, against the previous build:
+
+| | Before | After |
+| --- | --- | --- |
+| Harbour, camera still | 42.4 ms | 42.4 ms (−0.2 ± 0.7) |
+| Town, camera still | 43.4 ms | 40.7 ms (−2.7 ± 0.4) |
+| Town, camera circling at 8 m/s | 49.3 ms | 51.9 ms (+1.0 ± 2.5) |
+
+With the world stopped, all four cascades were read back and compared with the same ones drawn whole: no texel differed.
+
+**The earlier timings measured the wrong thing.** The benchmark timed how often JavaScript started a frame. With the frame
+limit off the GPU fell up to 1.6 s behind, which that doesn't show. It now waits for the GPU after each block. By that
+measure, everything since ADR 0736 (0737 to 0741) together gave:
+
+| | ADR 0736 | Now | JavaScript |
+| --- | --- | --- | --- |
+| Harbour, camera still | 57.7 ms | 43.8 ms (−14.3 ± 1.4) | 54.9 → 33.1 ms |
+| Town, camera still | 50.3 ms | 41.8 ms (−8.5 ± 1.0) | 46.9 → 29.1 ms |
+| Town, camera circling | 61.2 ms | 51.7 ms (−6.7 ± 5.0) | 56.7 → 35.4 ms |
+
+**The frame now waits for the GPU, not for JavaScript.** At 2359 × 1327 the GPU needs about 40 ms. At 400 × 225 the town
+runs at 23 ms. The largest passes, in ms:
+
+| | Town | Harbour |
+| --- | --- | --- |
+| Main lit pass | 14.5 | 19.7 |
+| Volumetric fog, media | 4.0 | 4.1 |
+| Geometry pass | 4.0 | 2.1 |
+| Reflections (SSR), trace | 2.8 | 1.8 |
+| Depth write-back | 2.1 | 2.5 |
+| Ambient occlusion | 1.5 | 0.8 |
+| Contact shadows | 1.1 | 1.1 |
+
+**Found on the way:** each change of quality tier leaves some 90 materials and 230 textures behind.
+
 ## Batches culled on the GPU (2026-12-14)
 
 On WebGPU a compute pass now finds which instances each camera and cascade draws, and the draws read their count from it

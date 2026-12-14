@@ -51,7 +51,7 @@ describe("per-view object lists (ADR 0542 §3)", () => {
 
   it("combines cascade expanders: the first that claims a caster expands it", () => {
     const a = new Mesh("a", scene), b = new Mesh("b", scene), out = new Mesh("out", scene);
-    const claim = (mine: AbstractMesh): CascadeExpander => ({ begin: () => {}, expand: (m, o) => (m === mine ? (o.push(out), true) : false) });
+    const claim = (mine: AbstractMesh): CascadeExpander => ({ begin: () => {}, expand: (m, o) => (m === mine ? (o.push(out), true) : false), claims: (m) => m === mine, changes: (o) => o.push(1) });
     expect(cascadesOf([drawing([], [])])).toBeNull();
     const one = claim(a);
     expect(cascadesOf([drawing([], [], one)])).toBe(one);
@@ -60,6 +60,10 @@ describe("per-view object lists (ADR 0542 §3)", () => {
     expect(both.expand(b, got)).toBe(true);
     expect(both.expand(out, got)).toBe(false);
     expect(got).toEqual([out]);
+    expect([both.claims(b), both.claims(out)]).toEqual([true, false]);
+    const changed: number[] = [];
+    both.changes(changed);
+    expect(changed).toEqual([1, 1]);
   });
 
   it("tests a world AABB against planes by its corner furthest along each normal", () => {

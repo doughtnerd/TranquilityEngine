@@ -14,6 +14,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { DynamicGeometry, DynamicMesh, DynamicMeshHost } from "../dynamicMeshes";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
+import { markThinInstancesChanged } from "./localShadows";
 import { MycoRibbonPlugin, RIBBON_EXTENT, RIBBON_TANGENT } from "./ribbonPlugin";
 import { linearRgba } from "./linearColor";
 import { SharedLooks, type SharedLook } from "./sharedLooks";
@@ -182,6 +183,7 @@ class BabylonDynamicMesh implements DynamicMesh {
         this.indices = g.indices;
       }
       this.refreshBounds(g);
+      markThinInstancesChanged(mesh); // shadow maps that keep what they drew draw it again
       return;
     }
     this.mesh?.dispose(false, false);

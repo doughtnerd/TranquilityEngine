@@ -16,6 +16,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
+import { CascadeCache, CasterWatch } from "./cascadeCache";
 import "./cascadesGuard";
 import { LocalCasters, localShadowFrame } from "./localShadows";
 import { cascadeCasterList, type CascadeExpander, type CasterSize, type CustomRenderList, type ShadowedView } from "./shadowCulling";
@@ -72,6 +73,7 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
  */
 export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null, drawUndrawn = false, oneView = false): void {
   let read: readonly AbstractMesh[] | null = null; // the list `localCasters` holds
+  let changed: number[] | null = null; // where still casters changed (ADR 0741), read once
   shadows.forEach((s, i) => {
     const task = tasks[i];
     // ADR 0699: a Light that's off keeps its map, undrawn; drawn anyway while the warm-up draws (`drawUndrawn`), so the
@@ -86,7 +88,20 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
     if (task) shadowFilter(task, s); // ADR 0688
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
       task.shadowMaxZ = s.shadowMaxZ;
-      cullCascades(task, expander, sizeFor(task, s), oneView && !drawUndrawn ? task.camera : null);
+      const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
+      const casters = task.objectList?.meshes;
+      if (!generator || !casters) return;
+      const cache = cacheOf(generator);
+      if (cache) {
+        if (!changed) {
+          changed = [];
+          expander()?.changes(changed);
+          watchOf(casters).read(casters, expander(), changed);
+        }
+        cache.whole = drawUndrawn;
+        cache.update(changed, `${s.bias}|${s.normalBias}|${s.kernel}|${s.casterThreshold}`);
+      }
+      cullCascades(generator, casters, cache, expander, sizeFor(task, s), oneView && !drawUndrawn ? task.camera : null);
     } else if (task?.shadowGenerator && s.light.getTypeID() === LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT) {
       cullDirectional(task.shadowGenerator as ShadowGenerator, expander, sizeFor(task, s));
     }
@@ -94,6 +109,24 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
 }
 
 const localCasters = new LocalCasters();
+
+/** Each cascaded generator's cache (ADR 0741), and what follows each renderer's casters. */
+const caches = new WeakMap<CascadedShadowGenerator, CascadeCache>();
+const watches = new WeakMap<readonly AbstractMesh[], CasterWatch>();
+
+function cacheOf(generator: CascadedShadowGenerator): CascadeCache | null {
+  let cache = caches.get(generator);
+  if (cache) return cache;
+  if (!CascadeCache.supported(generator.getLight().getScene().getEngine())) return null;
+  caches.set(generator, (cache = new CascadeCache(generator)));
+  return cache;
+}
+
+function watchOf(casters: readonly AbstractMesh[]): CasterWatch {
+  let watch = watches.get(casters);
+  if (!watch) watches.set(casters, (watch = new CasterWatch()));
+  return watch;
+}
 
 /** ADR 0710: the camera's place and the light's caster threshold, or null when every caster casts. */
 function sizeFor(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): CasterSize | null {
@@ -133,9 +166,13 @@ const cascadeLists = new WeakMap<ShadowGenerator, { list: CustomRenderList; size
  * Draw into each cascade only the casters that reach it. The task makes its generator when built and
  * may make a new one when its settings change, so this checks every frame (a map lookup).
  */
-function cullCascades(task: FrameGraphCascadedShadowGeneratorTask, expander: () => CascadeExpander | null, size: CasterSize | null, camera: Camera | null): void {
-  const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
-  if (generator) useCasterList(generator, (layer) => generator.getCascadeTransformMatrix(layer), expander, size, camera && { camera, direction: generator.getLight().getShadowDirection() });
+function cullCascades(generator: CascadedShadowGenerator, casters: readonly AbstractMesh[], cache: CascadeCache | null, expander: () => CascadeExpander | null, size: CasterSize | null, camera: Camera | null): void {
+  const split = cache && { wanted: cache.wanted, standing: cache.standing, moves: (mesh: AbstractMesh) => watchOf(casters).moves(mesh) };
+  const make: ListMaker = (...args) => {
+    const list = cascadeCasterList(...args, split);
+    return cache?.wrap(list) ?? list;
+  };
+  useCasterList(generator, (layer) => generator.getCascadeTransformMatrix(layer), expander, size, camera && { camera, direction: generator.getLight().getShadowDirection() }, make);
 }
 
 /** A directional light's single map (no cascades): the casters in its box, big enough to see (ADR 0710). */
@@ -143,13 +180,16 @@ function cullDirectional(generator: ShadowGenerator, expander: () => CascadeExpa
   useCasterList(generator, () => generator.getTransformMatrix(), expander, size);
 }
 
-function useCasterList(generator: ShadowGenerator, transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null, size: CasterSize | null, view: ShadowedView | null = null): void {
+/** Makes a map's caster list on first use (`cascadeCasterList`'s arguments). */
+type ListMaker = (transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null, size: () => CasterSize | null, view: () => ShadowedView | null) => CustomRenderList;
+
+function useCasterList(generator: ShadowGenerator, transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null, size: CasterSize | null, view: ShadowedView | null = null, make: ListMaker = cascadeCasterList): void {
   const map = generator.getShadowMap();
   if (!map) return;
   let entry = cascadeLists.get(generator);
   if (!entry) {
     const made: { list: CustomRenderList; size: CasterSize | null; view: ShadowedView | null } = { list: null as unknown as CustomRenderList, size, view };
-    made.list = cascadeCasterList(transformOf, expander, () => made.size, () => made.view);
+    made.list = make(transformOf, expander, () => made.size, () => made.view);
     cascadeLists.set(generator, (entry = made));
   }
   entry.size = size;

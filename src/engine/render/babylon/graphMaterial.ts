@@ -60,6 +60,7 @@ import { propertyOverride, type GraphValue } from "../../scene/shaderGraph";
 import { useEngineLightFalloff, useSpecularAntiAliasing } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { setHair } from "./hairMaterial";
+import { markShadowMoves } from "./movingShadows";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "./skinMaterial";
 import { DEFAULT_EYE_PARAMS, eyeResolveCode, setEye } from "./eyeMaterial";
 import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
@@ -668,6 +669,7 @@ function graphShadowDepth(scene: Scene, name: string, c: CompiledShaderGraph, sh
   const wrapper = new ShadowDepthWrapper(depth, scene, { standalone: true, remappedVariables: shadowRemappedVariables(scene) });
   shareShadowEffects(wrapper);
   material.shadowDepthWrapper = wrapper;
+  if (JSON.stringify([c.vertex, c.glsl?.vertex]).includes(SHARED_UNIFORMS.time)) markShadowMoves(material);
   return { depth, wrapper, plugin };
 }
 

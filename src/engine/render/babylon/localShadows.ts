@@ -42,6 +42,11 @@ export function markThinInstancesChanged(mesh: AbstractMesh): void {
   thinVersions.set(mesh, (thinVersions.get(mesh) ?? 0) + 1);
 }
 
+/** How many times `mesh`'s thin instances were marked as changed. */
+export function thinInstancesVersion(mesh: AbstractMesh): number {
+  return thinVersions.get(mesh) ?? 0;
+}
+
 /** A face's list when it keeps what it drew last: nothing is drawn into it, and it isn't cleared. */
 const KEEP: AbstractMesh[] = [];
 
@@ -274,7 +279,7 @@ export class LocalCasters {
       n[o + 3] = sphere.radiusWorld;
       n[o + 4] = mesh.uniqueId;
       n[o + 5] = mesh.getWorldMatrix().updateFlag;
-      n[o + 6] = thinVersions.get(mesh) ?? 0;
+      n[o + 6] = thinInstancesVersion(mesh);
       n[o + 7] = mesh.skeleton || mesh.morphTargetManager ? 1 : 0;
       o += CASTER_NUMBERS;
       meshes.push(mesh);

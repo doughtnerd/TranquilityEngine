@@ -9,6 +9,8 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene } from "@babylonjs/core/scene.js";
+import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
+import type { Casters } from "./shadowCulling";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { meshesIfLoaded, type ModelMesh } from "../../scene/models";
 import { attachLods } from "../../models/lod/meshLods";
@@ -241,9 +243,9 @@ describe("mesh batches (ADR 0108, 0542)", () => {
       Frustum.GetPlanesToRef(view.multiply(Matrix.OrthoOffCenterLH(-half, half, -half, half, 10, 80)), planes);
       return planes;
     };
-    const cascade = (layer: number, half: number) => {
+    const cascade = (layer: number, half: number, which: Casters = "all", boxes: number[] | null = null) => {
       const out: AbstractMesh[] = [];
-      batches.begin(1, layer, planesOf(half), null);
+      batches.begin(1, layer, which, planesOf(half), null, boxes);
       expect(batches.expand(casters[0], out)).toBe(true);
       return out as Mesh[];
     };
@@ -258,7 +260,7 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     const empty: AbstractMesh[] = [];
     const away = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
     Frustum.GetPlanesToRef(view.multiply(Matrix.OrthoOffCenterLH(200, 210, 200, 210, 10, 80)), away);
-    batches.begin(1, 2, away, null);
+    batches.begin(1, 2, "all", away, null, null);
     expect(batches.expand(casters[0], empty)).toBe(true);
     expect(empty).toHaveLength(0);
     expect(batches.expand(near.source, [])).toBe(false);
@@ -273,6 +275,38 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     batches.endPasses();
     expect(cascade(0, 10)[0].thinInstanceCount).toBe(1);
     given.mockRestore();
+    // ADR 0741: a caster that moved is listed apart until it has stood still a while, and says where it went from and to.
+    const changes = () => {
+      const out: number[] = [];
+      batches.changes(out);
+      return out.filter((_, i) => i % 6 === 0).map(Math.floor);
+    };
+    changes();
+    at(far, 7, 0, 0);
+    batches.setTime(0);
+    batches.endPasses();
+    expect(changes()).toEqual([]); // it already moved above
+    const boxes: number[] = [];
+    expect(cascade(0, 10, "moving", boxes)[0].thinInstanceCount).toBe(1);
+    expect(boxes).toHaveLength(6);
+    expect(cascade(0, 10, "still")).toHaveLength(0);
+    // It had settled once, so it is given twice as long.
+    for (let i = 0; i < 2 * CASCADE_SETTLE_FRAMES; i++) {
+      batches.setTime(0);
+      batches.endPasses();
+    }
+    expect(changes()).toEqual([6]);
+    expect(cascade(0, 10, "moving")).toHaveLength(0);
+    expect(xs(cascade(0, 10, "still")[0])).toEqual([7]);
+    // Listed again in the same place (its levels were looked at), it didn't change; moving on, it leaves where it stood.
+    batches.leave(far);
+    batches.add(far, CASTERS_PASS, []);
+    batches.endPasses();
+    expect(changes()).toEqual([]);
+    at(far, 9, 0, 0);
+    batches.endPasses();
+    expect(changes()).toEqual([6]);
+    expect(cascade(0, 10, "still")).toHaveLength(0);
   });
 
   describe("fade batches (ADR 0542 §4)", () => {

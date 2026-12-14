@@ -70,6 +70,8 @@ export class AsyncPipelines {
   private readonly restore: () => void;
   /** Draws skipped while their pipeline compiled that weren't the warmer's own (`shown()`): content a held first frame (`FirstFrames`) would have shown. */
   skippedShown = 0;
+  /** Every draw skipped. */
+  skipped = 0;
   /** Asynchronous compiles started and finished so far (ADR 0616's shaders phase counts a finished one as a unit). */
   started = 0;
   finished = 0;
@@ -129,6 +131,7 @@ export class AsyncPipelines {
           });
         this.pending.set(token, done);
       }
+      this.skipped++;
       if (shown()) this.skippedShown++;
       throw SKIP;
     };
@@ -189,6 +192,11 @@ export class AsyncPipelines {
     this.restore();
     if (installed.get(this.owner) === this) installed.delete(this.owner);
   }
+}
+
+/** How many draws of `engine` were skipped so far while their pipelines compiled. */
+export function skippedDraws(engine: AbstractEngine): number {
+  return installed.get(engine)?.skipped ?? 0;
 }
 
 /** How long, at most, a World's first frames are held while their pipelines compile. */
