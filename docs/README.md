@@ -697,6 +697,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0733](decisions/0733-sun-shadow-casters-are-culled-by-the-view.md) | A sun shadow caster whose shadow can't reach the view isn't drawn; local lights read their casters once a frame; plain renderers share their materials in a sync | Proposed (built) |
 | [0734](decisions/0734-steady-draws-play-back-kept-render-bundles.md) | A steady draw plays back its kept WebGPU render bundle, dropped when its buffers or pipeline state change | Proposed (built) |
 | [0735](decisions/0735-a-material-that-has-not-changed-is-not-bound-again.md) | A material that hasn't changed is not bound again: the draw keeps its values on the GPU and takes the view's from the pass's first draw | Proposed (built) |
+| [0736](decisions/0736-passes-take-a-meshs-instances-as-one-group.md) | Passes take a mesh's instances as one group: Babylon checks one and the others join it | Proposed (built) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

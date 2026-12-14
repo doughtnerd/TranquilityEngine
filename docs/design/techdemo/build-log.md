@@ -2,6 +2,22 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Instances as one group (2026-12-14)
+
+The harbour view's 1,458 meshes include 1,393 instances of 204 meshes, and Babylon checked each one again for every
+pass. Now one instance answers for its mesh and the others join it (ADR 0736). Switched on and off within one page, over
+four launches, frame limit off, Cinematic:
+
+| | Off | On |
+| --- | --- | --- |
+| Harbour frame | 51.0 ms | 49.4 ms |
+| Town frame | 42.4 ms | 42.3 ms |
+
+The town's difference is within the noise. The picture matches in both views, with no GPU errors.
+
+**Next:** repeated work now gives small gains; most of the frame is spread over individual draws. Measure what fewer
+draws would save, such as materials merged so that more objects draw together.
+
 ## Kept material values (2026-12-14)
 
 A draw whose material, mesh and lights haven't changed is no longer bound again. It keeps its values on the GPU and
