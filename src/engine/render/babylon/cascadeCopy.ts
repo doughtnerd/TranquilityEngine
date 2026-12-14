@@ -7,6 +7,7 @@
  * Babylon upgrade. Not public API (ADR 0010).
  */
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture.js";
 import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
@@ -34,6 +35,7 @@ interface Internals {
   _device: GpuDevice & { createRenderPipelineAsync(d: object): Promise<Pipeline> };
   _renderEncoder: { copyTextureToTexture(from: object, to: object, size: readonly number[]): void; beginRenderPass(d: object): Pass };
   _endCurrentRenderPass(): void;
+  readonly onEndFrameObservable: AbstractEngine["onEndFrameObservable"];
 }
 
 /** GPUTextureUsage flags. */
@@ -162,7 +164,8 @@ export class CascadeCopy {
     this.disposed = true;
     const layers = this.layers.filter(Boolean);
     this.layers.length = 0;
-    this.map.getScene()?.getEngine().onEndFrameObservable.addOnce(() => {
+    // The map may be disposed by now (its own dispose calls this), and then has no scene to ask for the engine.
+    this.engine.onEndFrameObservable.addOnce(() => {
       for (const l of layers) {
         l.depth.destroy();
         l.color?.destroy();

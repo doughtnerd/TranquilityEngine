@@ -84,6 +84,7 @@ import { addHairPrepass } from "./hairPrepass";
 import type { BabylonLights2D } from "./lights2D";
 import { addLights2DPass, wrapLights2D, type Lights2DTextures, type ViewLights2D } from "./lights2DPass";
 import { addLowResTasks, keepHalfResOut, wantsLowResPass, type LowResTasks } from "./lowResTransparency";
+import "./historyTextureGuard";
 import { BabylonLuts } from "./lutTextures";
 import { addPostChain, updatePostChain, type PostChain } from "./postChain";
 import { addScenePasses, type ScenePasses } from "./scenePasses";

@@ -312,6 +312,24 @@ describe("the Babylon warmer (ADR 0080)", () => {
     expect(blend.albedoTexture).toBe(shared.albedoTexture);
   });
 
+  it("leaves no textures behind, however often everything is warmed again", async () => {
+    const shared = scene.materials.find((m) => m.name === "material:materials/splash.material.json") as PBRMaterial;
+    shared.albedoTexture = new Texture("splash.png", scene);
+    const own = scene.textures.slice();
+    void warmer.add([{ mesh: "builtin:sphere", material: "asset:materials/splash.material.json", castShadows: false, receiveShadows: true, blended: true }]);
+    for (let tier = 0; tier < 3; tier++) {
+      await placeVariants(warmer, scene, camera);
+      for (let i = 0; i < 300 && warmMeshes().length; i++) {
+        scene.render();
+        warmer.afterRender();
+        await new Promise((r) => setTimeout(r, 2));
+      }
+      expect(warmMeshes()).toHaveLength(0);
+      expect(scene.textures).toEqual(own); // the blended copy's textures went with it, the material's stay
+      void warmer.rewarm();
+    }
+  });
+
   it("draws the renderer's probe copies of a built-in material too, and keeps them (ADR 0080, 0054)", async () => {
     const probeCopy = new PBRMaterial("material:materials/splash.material.json:probe", scene);
     (warmer as unknown as { deps: { probeVariants?: (b: PBRMaterial) => PBRMaterial[] } }).deps.probeVariants = () => [probeCopy];

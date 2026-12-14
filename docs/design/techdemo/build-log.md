@@ -2,6 +2,36 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Quality tier switches leave nothing behind (2026-12-14)
+
+Each switch of quality tier left textures and buffers alive for the engine's life. What held on, and where it's fixed:
+
+| Left behind | Fix |
+| --- | --- |
+| The sun cascades' copies (ADR 0741), up to 4 of 4096²: 67 megatexels, most of the memory | `cascadeCopy.ts` asked the shadow map for its engine after the map had let go of it |
+| A full-size texture per history (TAA, SSGI, fog), by chance of which of the pair was drawn last | Babylon miscounts their holders: `historyTextureGuard.ts` |
+| 156 texture objects of the warm-up's blended copies | `warmUp.ts` frees them with the copy |
+| 4 buffers per WebGPU particle run | `gpuParticles.ts` disposes the run |
+| Uniform and indirect buffers of shader-graph shadow draws | `graphMaterial.ts` frees the draws of a shadow generator that went |
+| The view values of passes that went (ADR 0737) | `viewValues.ts` sweeps every pass, not only the one drawn |
+
+Tech demo on WebGPU, headless, switching between the two tiers. Before: at the first, second and third visit. Now: over
+six visits to Low and five to Cinematic.
+
+| | Low before | Low now | Cinematic before | Cinematic now |
+| --- | --- | --- | --- | --- |
+| Babylon textures | 1433, 1589, 1745 | 1199 | 1541, 1627, 1783 | 1236 to 1237 |
+| GPU textures | 290, 298, 302 | 280 | 373, 379, 379 | 357 to 361 |
+| GPU megatexels | 189, 323, 390 | 153 | 524, 597, 597 | 360 to 427 |
+
+Cinematic's range isn't a drift: a cascade is copied only once something moves in it. The JavaScript heap at Low still rose
+by about 14 MB from visit to visit (1416 to 1476 MB over visits two to six; about 100 before), not traced.
+
+**Grows once and then stays, on purpose:** materials go from about 260 to 545 a minute or so into play without any switch:
+the warm-up makes the copies reflection probes draw with, and keeps them (ADR 0080). Compiled shaders are kept too, so
+their count rises until each tier has been seen (about 840). Uniform buffers are pooled, so their count settles after two
+or three switches.
+
 ## Levels of detail (2026-12-14)
 
 The dense scanned models already had generated levels, but chose them by the furthest any one point strays, so most drew

@@ -673,11 +673,29 @@ function graphShadowDepth(scene: Scene, name: string, c: CompiledShaderGraph, sh
   return { depth, wrapper, plugin };
 }
 
+/** How a submesh draws into one shadow generator's map: a draw wrapper per render pass, one of them `mainDrawWrapper`. */
+interface DepthEntry {
+  drawWrapper: (DrawWrapper | undefined)[];
+  mainDrawWrapper: DrawWrapper;
+  depthDefines: string;
+  token: string;
+}
+
+/**
+ * Give back what an entry's draws hold on the GPU: their uniform slots and indirect arguments. Babylon drops entries
+ * without it, so every new shadow generator (a quality tier switch, a resize) left a set behind. The effects
+ * stay, shared through the engine's cache.
+ */
+function freeDraws(e: DepthEntry): void {
+  for (const w of new Set([e.mainDrawWrapper, ...e.drawWrapper])) w?.drawContext?.dispose();
+}
+
 /** The parts of Babylon 9's `ShadowDepthWrapper` that `shareShadowEffects` works with. */
 interface WrapperInternals {
   _scene: Scene;
   _subMeshToEffect: Map<SubMesh, [Effect, number]>;
-  _subMeshToDepthWrapper: { mm: Map<SubMesh, Map<object, unknown>>; set(subMesh: SubMesh, generator: object, params: unknown): void };
+  _subMeshToDepthWrapper: { mm: Map<SubMesh, Map<object, DepthEntry>>; set(subMesh: SubMesh, generator: object, params: DepthEntry): void };
+  _deleteDepthWrapperEffect(subMesh: SubMesh): void;
   _makeEffect(subMesh: SubMesh, defines: string[], generator: object, passId: number): Effect | null;
 }
 
@@ -689,6 +707,7 @@ interface WrapperInternals {
  * the base material's effect and the generator's defines, so the token is the effect's id instead,
  * and the engine's effect cache hands every submesh the same program. Entries for disposed shadow
  * generators are dropped when a submesh meets a new one. Work only when a submesh meets a generator.
+ * Whatever drops an entry frees what its draws held (`freeDraws`).
  */
 export function shareShadowEffects(wrapper: ShadowDepthWrapper): void {
   const w = wrapper as unknown as WrapperInternals;
@@ -697,15 +716,30 @@ export function shareShadowEffects(wrapper: ShadowDepthWrapper): void {
     const orig = w._subMeshToEffect.get(subMesh);
     const byGenerator = w._subMeshToDepthWrapper.mm.get(subMesh);
     if (orig && orig[0].isReady() && !byGenerator?.has(generator)) {
-      if (byGenerator) for (const g of byGenerator.keys()) if (!(g as { getShadowMap?(): unknown }).getShadowMap?.()) byGenerator.delete(g);
+      for (const [g, entry] of byGenerator ?? []) {
+        if ((g as { getShadowMap?(): unknown }).getShadowMap?.()) continue;
+        freeDraws(entry);
+        byGenerator!.delete(g);
+      }
       // As Babylon makes the entry (`ShadowDepthWrapper._makeEffect`), with a token of our own.
       const main = new DrawWrapper(w._scene.getEngine());
       const defines0 = (subMesh as unknown as { _getDrawWrapper(id: number): DrawWrapper | undefined })._getDrawWrapper(orig[1])?.defines;
       main.defines = typeof defines0 === "string" ? null : (defines0 ?? null);
-      const drawWrapper: DrawWrapper[] = [];
+      const drawWrapper: DepthEntry["drawWrapper"] = [];
       drawWrapper[passId] = main;
       w._subMeshToDepthWrapper.set(subMesh, generator, { drawWrapper, mainDrawWrapper: main, depthDefines: "", token: `myco-graph-shadow-${orig[0].uniqueId}` });
     }
     return make.call(this, subMesh, defines, generator, passId);
+  };
+  const drop = w._deleteDepthWrapperEffect;
+  w._deleteDepthWrapperEffect = function (subMesh) {
+    w._subMeshToDepthWrapper.mm.get(subMesh)?.forEach(freeDraws);
+    drop.call(this, subMesh);
+  };
+  const dispose = wrapper.dispose;
+  wrapper.dispose = function () {
+    for (const entries of w._subMeshToDepthWrapper.mm.values()) entries.forEach(freeDraws);
+    w._subMeshToDepthWrapper.mm.clear();
+    dispose.call(this);
   };
 }

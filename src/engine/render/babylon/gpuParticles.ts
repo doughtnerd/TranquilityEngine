@@ -376,6 +376,9 @@ class WebGpuBabylonRun implements BabylonRun {
     this.historyTexture?.dispose();
     for (const sb of this.wrappers.values()) sb.dispose();
     this.wrappers.clear();
+    // What the run made itself (its dead list, counters and their read-backs). After the frame: its draws may be
+    // recorded already, and it also destroys the buffers they read, as Babylon does then for the wrappers.
+    this.engine.onEndFrameObservable.addOnce(() => this.run.dispose());
   }
 }
 

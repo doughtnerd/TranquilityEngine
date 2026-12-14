@@ -184,6 +184,20 @@ describe("kept materials (ADR 0735)", () => {
     expect(p.read(1, "vFogColor")).toEqual(linear(scene.fogColor));
   });
 
+  it("uses the buffers of passes that are gone again, though new passes have other ids", () => {
+    const s = shader(VALUES);
+    const a = thing(s), b = thing(s);
+    const buffers: number[] = [];
+    for (let rebuild = 0; rebuild < 5; rebuild++) {
+      engine.currentRenderPassId = engine.createRenderPassId("lit");
+      for (const t of [a, b]) t.mesh.subMeshes[0]!.setEffect(s.effect, { METALLICWORKFLOW: true } as unknown as MaterialDefines); // per pass
+      for (let i = 0; i < 400; i++) pass(a, b);
+      expect(pass(a, b).binds).toBe(1);
+      buffers.push(uploaded.size);
+    }
+    expect(buffers.slice(2)).toEqual([buffers[1], buffers[1], buffers[1]]);
+  });
+
   it("binds a shader compiled with other view defines itself", () => {
     const a = thing(shader(VALUES)), b = thing(shader(VALUES, "#define FOG\n#define SHADOWS"));
     settle(a, b);

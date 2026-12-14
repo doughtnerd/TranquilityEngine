@@ -42,7 +42,7 @@ import type { WarmMiss } from "../../scene/warmRecording";
 import { nextBatchSize } from "../batchSize";
 import { Graphics } from "../Graphics";
 import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
-import { unmarked } from "./materialDirty";
+import { cloneMaterial } from "./materialClone";
 import { canLightmap, markLightmapSource, setLightmapST, warmLightmapAtlas } from "./lightmapPlugin";
 import { meshOf } from "./modelVertices";
 import type { MaterialInstancing } from "../../scene/material";
@@ -212,8 +212,7 @@ interface Batch {
   meshes: Mesh[];
   /** Custom items' parts (particle draws, world canvases). */
   parts: WarmParts[];
-  clones: BabylonMaterial[];
-  /** Keyword-variant copies (ADR 0106), disposed with the batch. */
+  /** Blended and keyword-variant copies (ADR 0106), disposed with the batch. */
   disposers: (() => void)[];
   /** Blend copies and their bases: a base's textures arrive after it's made, and the copy must follow. */
   blends: [PBRMaterial, PBRMaterial][];
@@ -389,7 +388,6 @@ export class PipelineWarmer {
 
   private drop(b: Batch): void {
     for (const m of b.meshes) m.dispose();
-    for (const c of b.clones) c.dispose();
     for (const d of b.disposers) d();
     for (const p of b.parts) p.dispose();
   }
@@ -412,7 +410,7 @@ export class PipelineWarmer {
 
   /** A batch from the queue, or (`background`) from the meshes waiting for their extra variants. */
   private build(camera: Camera, background: boolean): Batch {
-    const b: Batch = { meshes: [], parts: [], clones: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, background, effectStart: this.deps.effectMs?.() ?? 0, size: background ? Math.min(this.size, BACKGROUND_BATCH) : this.loadBatches ? LOAD_BATCH : this.size };
+    const b: Batch = { meshes: [], parts: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, background, effectStart: this.deps.effectMs?.() ?? 0, size: background ? Math.min(this.size, BACKGROUND_BATCH) : this.loadBatches ? LOAD_BATCH : this.size };
     const from: WarmItem[] = background ? this.background : this.queue;
     const forward = camera.getDirection(Vector3.Forward(this.deps.scene.useRightHandedSystem));
     const at = camera.globalPosition.add(forward.scale(Math.max(camera.minZ, 0.01) * 4));
@@ -507,10 +505,11 @@ export class PipelineWarmer {
         const builtin = m instanceof PBRMaterial && !mats.isGraph(m);
         if (w.blended && m === base && builtin) {
           // What a renderer fading its colour draws (`applyBuiltinOverrides`: alpha below 1 blends).
-          const blend = unmarked(this.deps.scene, () => m.clone(`${WARM_PREFIX}${m.name}:blend`));
+          // Freed with the textures Babylon's clone copies, or every warm-up left a set of them in the scene.
+          const { material: blend, dispose } = cloneMaterial(m, `${WARM_PREFIX}${m.name}:blend`)!; // a PBR material always clones
           blend.alpha = 0.5;
           blend.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-          b.clones.push(blend);
+          b.disposers.push(dispose);
           b.blends.push([blend, m]);
           out.push(blend);
         }

@@ -239,6 +239,49 @@ describe("shader graph materials on Babylon (ADR 0075 stage 4)", () => {
       expect(tokens.length).toBe(3);
     });
 
+    it("frees what its shadow draws held when their generator, mesh or material goes", async () => {
+      asWebGPU();
+      const live = new Set<object>();
+      vi.spyOn(engine, "createDrawContext").mockImplementation(() => {
+        const context = { reset: () => {}, dispose: () => live.delete(context) };
+        live.add(context);
+        return context as never;
+      });
+      const m = createGraphMaterial(scene, "g", compiled(), {}, shared, noTextures);
+      const wrapper = m.material.shadowDepthWrapper!;
+      const [a, b] = ["a", "b"].map((name) => CreatePlane(name, { size: 1 }, scene).subMeshes[0]);
+      for (const subMesh of [a, b]) {
+        for (let tries = 0; !wrapper.baseMaterial.isReadyForSubMesh(subMesh.getMesh(), subMesh); tries++) {
+          if (tries >= 200) throw new Error("the depth material never became ready");
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      }
+      const others = live.size;
+      /** A shadow generator both meshes are drawn into, in two render passes. */
+      const drawn = () => {
+        let map: object | null = {};
+        const generator = { getShadowMap: () => map, dispose: () => (map = null) };
+        for (const subMesh of [a, b]) {
+          wrapper.isReadyForSubMesh(subMesh, ["#define SM_FLOAT 1"], generator as never, false, 1);
+          wrapper.getEffect(subMesh, generator as never, 2);
+        }
+        return generator;
+      };
+      let generator = drawn();
+      expect(live.size - others).toBe(4);
+      for (let tier = 0; tier < 3; tier++) {
+        generator.dispose();
+        generator = drawn();
+        expect(live.size - others).toBe(4);
+      }
+      const ofA = [1, 2].map((pass) => wrapper.getEffect(a, generator as never, pass)!.drawContext as object);
+      a.getMesh().dispose();
+      for (const context of ofA) expect(live.has(context)).toBe(false);
+      const ofB = [1, 2].map((pass) => wrapper.getEffect(b, generator as never, pass)!.drawContext as object);
+      m.dispose();
+      for (const context of ofB) expect(live.has(context)).toBe(false);
+    });
+
     it("finds the spots Babylon's shadow-map code goes in the PBR vertex shader, after the graph's offset", async () => {
       const src = (await graphShaders(compiled())).shadow!.vertex;
       const at = src.indexOf("positionUpdated = positionUpdated + (vec3f(0.0, n1, 0.0));");

@@ -193,6 +193,22 @@ function note<T>(into: Map<string, T>, key: string, value: T): boolean {
   return true;
 }
 
+/**
+ * Give back the views nothing drew in lately, of every pass: a frame graph's passes go when it's rebuilt (a quality tier
+ * switch, a resize), and the next one's needn't have their ids.
+ */
+function dropUnused(passes: Map<number, Shared[]>, frame: number): void {
+  for (const [id, all] of passes) {
+    const kept = all.filter((x) => {
+      if (frame - x.frame < KEEP_FRAMES) return true;
+      x.block?._releaseOwnerSlot(x);
+      return false;
+    });
+    if (kept.length) passes.set(id, kept);
+    else passes.delete(id);
+  }
+}
+
 /** The draw just bound in full has its view's values: it leads the view, unless another draw of the pass does already. */
 export function leadView(scene: Scene, mesh: Mesh, effect: Effect, gpu: Gpu, draw: DrawContext, own: MaterialContext): void {
   const pipeline = effect.getPipelineContext() as unknown as Pipeline | null;
@@ -202,11 +218,7 @@ export function leadView(scene: Scene, mesh: Mesh, effect: Effect, gpu: Gpu, dra
   if (!v) {
     let passes = views.get(scene);
     if (!passes) views.set(scene, (passes = new Map()));
-    const all = (passes.get(gpu.currentRenderPassId) ?? []).filter((x) => {
-      if (gpu.frameId - x.frame < KEEP_FRAMES) return true;
-      x.block?._releaseOwnerSlot(x);
-      return false;
-    });
+    dropUnused(passes, gpu.frameId);
     v = {
       version: 0,
       key: plan.view,
@@ -221,8 +233,9 @@ export function leadView(scene: Scene, mesh: Mesh, effect: Effect, gpu: Gpu, dra
       buffers: new Map(),
       textures: new Map(),
     };
-    all.push(v);
-    passes.set(gpu.currentRenderPassId, all);
+    const all = passes.get(gpu.currentRenderPassId);
+    if (all) all.push(v);
+    else passes.set(gpu.currentRenderPassId, [v]);
   }
   reads(gpu, draw, effect, v);
   if (v.frame === gpu.frameId && v.render === scene.getRenderId()) return;
