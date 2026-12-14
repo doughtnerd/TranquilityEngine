@@ -2,6 +2,24 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Particle JavaScript (2026-12-14)
+
+Particles took 3.3 ms of JavaScript a frame in the town and 3.4 in the harbour. Now they take 1.8 and 1.9 (ADR 0748; unminified
+build, profiler on). Eleven chimney smokes were copied for a fog that reads four, each sort took 37 dispatches, and the
+JavaScript sort and bounds did more than they had to.
+
+Paired, 60 seconds a view, Cinematic, frame limit off:
+
+| | Before | After | Difference |
+| --- | --- | --- | --- |
+| Harbour, frame | 28.7 ms | 26.4 ms | −2.1 ± 0.2 |
+| Harbour, JavaScript | 26.9 ms | 24.5 ms | |
+| Town, frame | 32.2 ms | 31.0 ms | −1.3 ± 0.2 |
+| Town, JavaScript | 23.8 ms | 21.5 ms | |
+
+The machine was quieter than for the entries below, so compare only within the table. On a real GPU (Edge, D3D) every row of
+the particle parity check agrees, the sorts included. The mismatches its README lists are SwiftShader's.
+
 ## Heap growth over tier switches (2026-12-14)
 
 Switching between Low and Cinematic made the JavaScript heap grow each time. Babylon kept a `Vector3` for each vertex of

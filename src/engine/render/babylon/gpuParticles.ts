@@ -34,6 +34,7 @@ import type { KernelTextures } from "./kernelMaterial";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { FrameCommands, type GpuCommands, type GpuEncoder } from "../gpuKernels/commands";
 import { WebGpuRun } from "../particles/gpu/webgpuRun";
+import { WebGpuFogSpheres } from "../particles/gpu/fogSpheres";
 import { hasSceneFrame, lowResDepth, requestSceneDepth, sceneDepth } from "./sceneDepthRegistry";
 import { drawAtHalfResolution, emptyLowResDepth, halfResAlphaMode } from "./lowResTransparency";
 import type { Draw } from "./particleDraw";
@@ -53,6 +54,8 @@ interface DrawSource {
   readonly lastUniforms: Float32Array<ArrayBufferLike>;
   /** The state, uniforms, look-up table, sorted pairs and trail history as textures, for material-asset draws (ADR 0126). */
   textures(sorted: boolean, trail: boolean): KernelTextures | null;
+  /** WebGPU: a Volumetric Fog output's spheres now, as the fog reads them (ADR 0675), on the frame's own commands. */
+  fogSpheres?(output: number, slots: number): BaseTexture | null;
 }
 
 /** The GPUTexture behind a Babylon texture on WebGPU. */
@@ -263,6 +266,8 @@ class WebGpuBabylonRun implements BabylonRun {
   private stateTexture: RawTexture | null = null;
   private pairsTexture: RawTexture | null = null;
   private historyTexture: RawTexture | null = null;
+  /** Each Volumetric Fog output's spheres, made when the fog first reads it. */
+  private readonly fog = new Map<number, { spheres: WebGpuFogSpheres; texture: RawTexture }>();
 
   constructor(
     private readonly scene: Scene,
@@ -343,6 +348,18 @@ class WebGpuBabylonRun implements BabylonRun {
     const c = this.cpu.textures(this.lastUniforms);
     return { interleaved: true, state: [this.stateTexture], width: w, uniforms: c.uniforms, lut: c.lut, pairs, pairsWidth, history, frame: this.lastUniforms[U.spawn * 4 + 3] ?? 0 };
   }
+  fogSpheres(output: number, slots: number): BaseTexture | null {
+    let fog = this.fog.get(output);
+    if (!fog) {
+      const texture = RawTexture.CreateRGBATexture(new Float32Array(slots * 3 * 4), slots, 3, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+      this.fog.set(output, (fog = { spheres: new WebGpuFogSpheres(this.device, this.run, output, slots), texture }));
+    }
+    const { spheres, texture } = fog;
+    const target = gpuTexture(texture);
+    if (!target) return null;
+    this.commands.record((enc) => spheres.encode(enc, target));
+    return texture;
+  }
   bind(mat: ShaderMaterial): void {
     mat.setStorageBuffer("ks", this.wrappers.get(this.run.current())!);
     mat.setStorageBuffer("ku", this.wrappers.get(this.run.uniforms)!);
@@ -378,7 +395,13 @@ class WebGpuBabylonRun implements BabylonRun {
     this.wrappers.clear();
     // What the run made itself (its dead list, counters and their read-backs). After the frame: its draws may be
     // recorded already, and it also destroys the buffers they read, as Babylon does then for the wrappers.
-    this.engine.onEndFrameObservable.addOnce(() => this.run.dispose());
+    const fog = [...this.fog.values()];
+    this.fog.clear();
+    for (const f of fog) f.texture.dispose();
+    this.engine.onEndFrameObservable.addOnce(() => {
+      this.run.dispose();
+      for (const f of fog) f.spheres.dispose();
+    });
   }
 }
 

@@ -5,10 +5,11 @@
 // Renderer-neutral: raw GPUDevice / WebGL2 contexts, like the executors.
 import { KERNEL_FLOATS, U } from "../../../scene/particleKernelProgram";
 import { ImmediateCommands, type GpuCommands } from "../../gpuKernels/commands";
+import { dispatchGroups } from "../../gpuKernels/layout";
 import type { GpuBuffer, GpuDevice } from "../../gpuKernels/webgpu";
 import { BUFFER } from "../../gpuKernels/webgpu";
 import { acquireProgram, type SharedProgram } from "../../gpuKernels/webgl2";
-import { bitonicStages } from "./bitonic";
+import { bitonicPasses, bitonicStages, type BitonicPass } from "./bitonic";
 
 /** Sorted pairs a draw reads: the padded count, and its layout as a texture (width × height). */
 export interface SortLayout {
@@ -51,30 +52,50 @@ export function depthRow(viewZ: ArrayLike<number>, uniforms: Float32Array, right
 /** The JavaScript sort: (key, slot) pairs for `state`, sorted, into `out` (n × 2). */
 export function sortPairsJs(state: Float32Array, capacity: number, row: readonly number[], out: Float32Array, layout: SortLayout): void {
   const n = layout.n;
-  const keys = new Float32Array(n);
-  const order = new Uint32Array(n);
-  for (let i = 0; i < n; i++) {
-    order[i] = i;
-    if (i >= capacity) {
-      keys[i] = DEAD_KEY;
-      continue;
-    }
+  if (packed.length < n) packed = new Float64Array(n);
+  // The live slots, each its key's order and its slot in one number: a typed array of numbers sorts without a comparator.
+  let live = 0;
+  let dead = n;
+  for (let i = n - 1; i >= 0; i--) {
     const o = i * KERNEL_FLOATS;
-    const alive = state[o + 7] > 0 && state[o + 3] < state[o + 7];
-    keys[i] = alive ? -(row[0] * state[o] + row[1] * state[o + 1] + row[2] * state[o + 2] + row[3]) : DEAD_KEY;
+    if (i < capacity && state[o + 7] > 0 && state[o + 3] < state[o + 7]) {
+      keyFloat[0] = -(row[0] * state[o] + row[1] * state[o + 1] + row[2] * state[o + 2] + row[3]);
+      const bits = keyBits[0];
+      // A float's bits rise with it when positive and fall when negative: flipped, they rise throughout.
+      packed[live++] = (bits & SIGN ? ~bits >>> 0 : (bits | SIGN) >>> 0) * SLOTS + i;
+    } else {
+      dead--;
+      out[dead * 2] = DEAD_KEY;
+      out[dead * 2 + 1] = i;
+    }
   }
-  order.sort((a, b) => keys[a] - keys[b] || a - b);
-  for (let i = 0; i < n; i++) {
-    out[i * 2] = keys[order[i]];
-    out[i * 2 + 1] = order[i];
+  if (live > 1) packed.subarray(0, live).sort();
+  for (let i = 0; i < live; i++) {
+    const p = packed[i];
+    const order = Math.floor(p / SLOTS);
+    keyBits[0] = order >= SIGN ? order - SIGN : ~order >>> 0;
+    out[i * 2] = keyFloat[0];
+    out[i * 2 + 1] = p - order * SLOTS;
   }
 }
+
+const SIGN = 0x80000000;
+/** More than any layout's slots: 32 bits of key above them still fit a double exactly. */
+const SLOTS = 2 ** 21;
+const keyFloat = new Float32Array(1);
+const keyBits = new Uint32Array(keyFloat.buffer);
+let packed = new Float64Array(0);
 
 // --- WebGPU ---------------------------------------------------------------------------------------------
 
 const WG = 64;
+/** The pairs one workgroup sorts in its own memory (WebGPU's default limit on a workgroup's invocations). */
+const BLOCK = 256;
 
-/** The key pass (entry `sortKeys`) and one bitonic stage (entry `sortStep`) over `pairs`. */
+/**
+ * Over `pairs`: `sortBlocks` writes the keys and sorts each block of `BLOCK`, `sortMerge` runs a stage's last steps
+ * inside each block, `sortStep` one step across blocks (`bitonicPasses`).
+ */
 function wgslSort(): string {
   return `
 struct KeyParams { row: vec4f, sizes: vec4f };
@@ -84,18 +105,58 @@ struct StepParams { k: u32, j: u32, n: u32, pad: u32 };
 @group(0) @binding(2) var<uniform> kp: KeyParams;
 @group(1) @binding(0) var<uniform> sp: StepParams;
 
-@compute @workgroup_size(${WG})
-fn sortKeys(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
-  let i = gid.x + gid.y * groups.x * ${WG}u;
-  let n = u32(kp.sizes.y);
-  if (i >= n) { return; }
+var<workgroup> block: array<vec2f, ${BLOCK}>;
+
+fn pairOf(i: u32) -> vec2f {
   var key = ${DEAD_KEY.toExponential()};
   if (f32(i) < kp.sizes.x) {
     let a0 = state[i * 4u];
     let a1 = state[i * 4u + 1u];
     if (a1.w > 0.0 && a0.w < a1.w) { key = -(dot(kp.row.xyz, a0.xyz) + kp.row.w); }
   }
-  pairs[i] = vec2f(key, f32(i));
+  return vec2f(key, f32(i));
+}
+
+// One stage inside the block: l is the slot in the block, i the one in the system.
+fn inBlock(l: u32, i: u32, k: u32, j: u32) {
+  let m = l ^ j;
+  if (m <= l) { return; }
+  let a = block[l];
+  let b = block[m];
+  let up = (i & k) == 0u;
+  if ((up && a.x > b.x) || (!up && a.x < b.x)) {
+    block[l] = b;
+    block[m] = a;
+  }
+}
+
+@compute @workgroup_size(${BLOCK})
+fn sortBlocks(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) l: u32, @builtin(num_workgroups) groups: vec3u) {
+  let i = l + (wid.x + wid.y * groups.x) * ${BLOCK}u;
+  let last = sp.k;
+  block[l] = pairOf(i);
+  workgroupBarrier();
+  for (var k = 2u; k <= last; k = k * 2u) {
+    for (var j = k / 2u; j >= 1u; j = j / 2u) {
+      inBlock(l, i, k, j);
+      workgroupBarrier();
+    }
+  }
+  if (i < sp.n) { pairs[i] = block[l]; }
+}
+
+@compute @workgroup_size(${BLOCK})
+fn sortMerge(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) l: u32, @builtin(num_workgroups) groups: vec3u) {
+  let i = l + (wid.x + wid.y * groups.x) * ${BLOCK}u;
+  let first = sp.j;
+  let k = sp.k;
+  if (i < sp.n) { block[l] = pairs[i]; }
+  workgroupBarrier();
+  for (var j = first; j >= 1u; j = j / 2u) {
+    inBlock(l, i, k, j);
+    workgroupBarrier();
+  }
+  if (i < sp.n) { pairs[i] = block[l]; }
 }
 
 @compute @workgroup_size(${WG})
@@ -119,8 +180,7 @@ fn sortStep(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
 interface SortPipelines {
   readonly groupLayout0: unknown;
   readonly layout1: unknown;
-  readonly keysPipeline: unknown;
-  readonly stepPipeline: unknown;
+  readonly pipelines: Readonly<Record<BitonicPass["kind"], unknown>>;
 }
 
 const sortPipelineCache = new WeakMap<GpuDevice, SortPipelines>();
@@ -147,8 +207,11 @@ function sortPipelines(d: GpuDevice): SortPipelines {
   const made: SortPipelines = {
     groupLayout0,
     layout1,
-    keysPipeline: d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortKeys" }, label: "particles sort keys" }),
-    stepPipeline: d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortStep" }, label: "particles sort step" }),
+    pipelines: {
+      sort: d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortBlocks" }, label: "particles sort blocks" }),
+      merge: d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortMerge" }, label: "particles sort merge" }),
+      step: d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortStep" }, label: "particles sort step" }),
+    },
   };
   sortPipelineCache.set(d, made);
   return made;
@@ -160,12 +223,11 @@ export class WebGpuSorter {
   readonly pairs: GpuBuffer;
   private readonly keyParams: GpuBuffer;
   private readonly stepParams: GpuBuffer;
-  private readonly keysPipeline: unknown;
-  private readonly stepPipeline: unknown;
-  private readonly stepGroups: unknown[];
+  private readonly pipelines: SortPipelines["pipelines"];
+  private readonly passGroups: unknown[];
   private readonly groupLayout0: unknown;
   private readonly groups0 = new Map<GpuBuffer, unknown>();
-  private readonly stages: [number, number][];
+  private readonly passes: readonly BitonicPass[];
   private readonly keyData = new Float32Array(8);
 
   constructor(
@@ -177,20 +239,18 @@ export class WebGpuSorter {
   ) {
     const d = device;
     this.layout = sortLayout(capacity);
-    this.stages = bitonicStages(this.layout.n);
+    this.passes = bitonicPasses(this.layout.n, BLOCK);
     this.pairs = factory(this.layout.n * 8, "particles sort pairs");
     this.keyParams = d.createBuffer({ size: 32, usage: BUFFER.UNIFORM | BUFFER.COPY_DST, label: "particles sort keys" });
-    // One 256-byte slot per stage (the uniform offset alignment), written once.
-    this.stepParams = d.createBuffer({ size: Math.max(1, this.stages.length) * 256, usage: BUFFER.UNIFORM | BUFFER.COPY_DST, label: "particles sort stages" });
-    const data = new Uint32Array(Math.max(1, this.stages.length) * 64);
-    this.stages.forEach(([k, j], s) => data.set([k, j, this.layout.n, 0], s * 64));
+    // One 256-byte slot per pass (the uniform offset alignment), written once.
+    this.stepParams = d.createBuffer({ size: this.passes.length * 256, usage: BUFFER.UNIFORM | BUFFER.COPY_DST, label: "particles sort stages" });
+    const data = new Uint32Array(this.passes.length * 64);
+    this.passes.forEach(({ k, j }, s) => data.set([k, j, this.layout.n, 0], s * 64));
     d.queue.writeBuffer(this.stepParams, 0, data.buffer, 0, data.byteLength);
-    const { groupLayout0, layout1, keysPipeline, stepPipeline } = sortPipelines(d);
+    const { groupLayout0, layout1, pipelines } = sortPipelines(d);
     this.groupLayout0 = groupLayout0;
-    this.keysPipeline = keysPipeline;
-    this.stepPipeline = stepPipeline;
-    this.stepGroups = this.stages.map((_, s) => d.createBindGroup({ layout: layout1, entries: [{ binding: 0, resource: { buffer: this.stepParams, offset: s * 256, size: 16 } }] }));
-    if (!this.stepGroups.length) this.stepGroups.push(d.createBindGroup({ layout: layout1, entries: [{ binding: 0, resource: { buffer: this.stepParams, offset: 0, size: 16 } }] }));
+    this.pipelines = pipelines;
+    this.passGroups = this.passes.map((_, s) => d.createBindGroup({ layout: layout1, entries: [{ binding: 0, resource: { buffer: this.stepParams, offset: s * 256, size: 16 } }] }));
   }
 
   /** Sort the particles in `state` (the run's latest buffer) by `row` (see `depthRow`). */
@@ -210,20 +270,15 @@ export class WebGpuSorter {
       });
       this.groups0.set(state, g0);
     }
-    const groups = Math.ceil(this.layout.n / WG);
-    const x = Math.min(groups, 65535);
-    const y = Math.ceil(groups / x);
     this.commands.record((enc) => {
       const pass = enc.beginComputePass();
       pass.setBindGroup(0, g0);
-      pass.setBindGroup(1, this.stepGroups[0]);
-      pass.setPipeline(this.keysPipeline);
-      pass.dispatchWorkgroups(x, y);
-      pass.setPipeline(this.stepPipeline);
-      for (let s = 0; s < this.stages.length; s++) {
-        pass.setBindGroup(1, this.stepGroups[s]);
+      this.passes.forEach(({ kind }, s) => {
+        const [x, y] = dispatchGroups(this.layout.n, kind === "step" ? WG : BLOCK);
+        pass.setPipeline(this.pipelines[kind]);
+        pass.setBindGroup(1, this.passGroups[s]);
         pass.dispatchWorkgroups(x, y);
-      }
+      });
       pass.end();
     });
   }

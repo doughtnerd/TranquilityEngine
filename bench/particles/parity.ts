@@ -2,7 +2,7 @@
 // compares their particle state (ADR 0094). Opened by `npm run bench:particles` (run.mjs); results in
 // `window.__parity`.
 import { compileParticleGraph } from "../../src/engine/scene/particleCompile";
-import { KERNEL_FLOATS, type KernelSystem } from "../../src/engine/scene/particleKernel";
+import { KERNEL_FLOATS, type KernelSystem } from "../../src/engine/scene/particleKernelProgram";
 import { KernelEffect, JsRun, type KernelRun } from "../../src/engine/render/particles/gpu/kernelEffect";
 import { WebGpuRun } from "../../src/engine/render/particles/gpu/webgpuRun";
 import type { GpuDevice } from "../../src/engine/render/gpuKernels/webgpu";

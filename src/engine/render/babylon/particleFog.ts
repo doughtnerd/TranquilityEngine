@@ -12,9 +12,10 @@
 // - JavaScript-executor systems: `spheres` visits their live particles through `KernelRun.eachLive` (the output stage run
 //   on the CPU), placed in the world by the system's matrix when it simulates in local space.
 // - GPU-executor systems: a small copy pass each step (`GpuFogSpheres`) writes the first `VOLUMETRIC_GPU_SLOTS` slots'
-//   spheres from the run's state textures (`BabylonRun.textures`: WebGPU's buffer copied into a texture, WebGL2's state
-//   textures) into the port's sphere texture, through the output's own output stage (`fogSphereShader`), on both
-//   backends; larger systems warn once in development.
+//   spheres into the port's sphere texture, through the output's own output stage: on WebGPU a compute dispatch
+//   (`BabylonRun.fogSpheres`), on WebGL2 a full-screen pass over the run's state textures (`glslFogSpheres`); larger systems warn once in development. The fog reads `VOLUMETRIC_GPU_SYSTEMS` systems a frame, so only
+//   those nearest a camera are copied (ADR 0748): each camera's grid names them when it asks (`gpuSystems`), and the
+//   next step copies them.
 // While the scene has no volumetric fog (`volumetricFogSettings` null: no volumetric Fog, the tier's `volumetricFog`
 // off), nothing is copied, and in a scene a frame graph draws the development build says once per effect that its
 // Volumetric Fog output draws nothing. Babylon types stay in this folder (ADR 0010).
@@ -23,20 +24,19 @@ import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { RenderTargetWrapper } from "@babylonjs/core/Engines/renderTargetWrapper.js";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { EffectRenderer, EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import "@babylonjs/core/Shaders/postprocess.vertex.js";
-import "@babylonjs/core/ShadersWGSL/postprocess.vertex.js";
 import { fnv1a } from "../../core/hash";
 import type { WarnOnce } from "../../core/onceWarnings";
-import { DEFAULT_FOG_DENSITY, DEFAULT_FOG_FALLOFF } from "../../scene/particleGraph";
 import { U, type KernelSystem } from "../../scene/particleKernelProgram";
 import type { SystemRun } from "../particles/gpu/kernelEffect";
-import { fogSphereSamplers, fogSphereShader } from "../particles/gpu/kernelShader";
+import { fogSettings } from "../particles/gpu/fogSpheres";
+import { FOG_SPHERE_SAMPLERS, glslFogSpheres } from "../particles/gpu/kernelShader";
 import { FOG_RADIUS, outputBox } from "../particles/particleBounds";
 import type { SphereList } from "../volumetricGrid";
-import { VOLUMETRIC_GPU_SLOTS } from "./froxelPasses";
+import { nearest } from "../../core/nearest";
+import { VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS } from "./froxelPasses";
 import { hasSceneFrame } from "./sceneDepthRegistry";
 import type { BabylonRun } from "./gpuParticles";
 import { addVolumetricMediaSource, volumetricFogSettings, type VolumetricGpuSystem, type VolumetricMediaSource } from "./volumetricFog";
@@ -98,14 +98,15 @@ export class ParticleFogMedia implements VolumetricMediaSource {
     for (const g of this.groups) if (g.shown()) for (const o of g.outputs) o.spheres?.(out);
   }
 
-  gpuSystems(out: VolumetricGpuSystem[], _camera: TargetCamera): void {
-    for (const g of this.groups) {
-      if (!g.shown()) continue;
-      for (const o of g.outputs) {
-        const sys = o.gpu?.();
-        if (sys) out.push(sys);
-      }
-    }
+  gpuSystems(out: VolumetricGpuSystem[], camera: TargetCamera): void {
+    const shown: GpuFogSpheres[] = [];
+    for (const g of this.groups) if (g.shown()) for (const o of g.outputs) if (o instanceof GpuFogSpheres) shown.push(o);
+    const eye = camera.globalPosition;
+    const distance = (o: GpuFogSpheres) => o.distanceTo(eye.x, eye.y, eye.z);
+    for (const o of nearest(shown, VOLUMETRIC_GPU_SYSTEMS, distance)) o.want();
+    // One wanted for the first time has nothing to show until its next step: the last choice stays in meanwhile.
+    const ready = shown.filter((o) => o.fresh);
+    for (const o of nearest(ready, VOLUMETRIC_GPU_SYSTEMS, distance)) out.push(o.gpu()!);
   }
 
   dispose(): void {
@@ -153,15 +154,8 @@ export class ParticleFogGroup {
 /** One Volumetric Fog output of a system: CPU spheres, or a GPU system's sphere texture. */
 interface FogOutput {
   spheres?(out: SphereList): void;
-  gpu?(): VolumetricGpuSystem | null;
   update?(): void;
   dispose?(): void;
-}
-
-/** The output's density and falloff (ADR 0675's settings, defaults 1). */
-function fogSettings(kernel: KernelSystem, k: number): { density: number; falloff: number } {
-  const s = kernel.outputs[k].settings;
-  return { density: Math.max(0, s.density ?? DEFAULT_FOG_DENSITY), falloff: Math.max(0, s.falloff ?? DEFAULT_FOG_FALLOFF) };
 }
 
 /** A JavaScript-executor system's fog output: its live particles as spheres. */
@@ -174,7 +168,7 @@ class CpuFogSpheres implements FogOutput {
   spheres(out: SphereList): void {
     const s = this.system;
     if (!s.run.eachLive) return;
-    const { density, falloff } = fogSettings(s.kernel, this.output);
+    const { density, falloff } = fogSettings(s.kernel.outputs[this.output].settings);
     const m = s.kernel.space === "local" ? s.uniforms.subarray(U.matrix * 4, U.matrix * 4 + 16) : null;
     s.run.eachLive(this.output, (x, y, z, size, r, g, b, a) => {
       if (m) out.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14], size * FOG_RADIUS, r, g, b, density * a, falloff);
@@ -184,20 +178,21 @@ class CpuFogSpheres implements FogOutput {
 }
 
 /**
- * A GPU-executor system's fog output: each step while volumetric fog runs, a copy pass writes the first
- * `VOLUMETRIC_GPU_SLOTS` slots' spheres into a `slots × 3` RGBA float target (the port's sphere texture) from the run's
- * state textures. The target and the shader are made on the first copy (never where volumetric fog doesn't run).
+ * A GPU-executor system's fog output: each step a camera's fog wants it, the first `VOLUMETRIC_GPU_SLOTS` slots' spheres
+ * go into a `slots × 3` RGBA float texture (the port's sphere texture). What that takes is made on the first copy (never
+ * where volumetric fog doesn't run).
  */
 class GpuFogSpheres implements FogOutput {
   private readonly run: BabylonRun;
   private readonly slots: number;
-  private readonly interleaved: boolean;
   private target: RenderTargetWrapper | null = null;
   private wrapper: EffectWrapper | null = null;
   private system: VolumetricGpuSystem | null = null;
-  /** Copied at least once (the texture holds spheres). */
-  private copied = false;
+  /** The frames a camera's fog last wanted it in, and it was last copied in (-1: never). */
+  private wantedAt = -1;
+  private copiedAt = -1;
   private readonly center: [number, number, number] = [0, 0, 0];
+  private radius = UNBOUNDED;
 
   constructor(
     private readonly media: ParticleFogMedia,
@@ -208,13 +203,17 @@ class GpuFogSpheres implements FogOutput {
     const k = source.kernel;
     this.run = source.run as BabylonRun;
     this.slots = Math.min(VOLUMETRIC_GPU_SLOTS, k.capacity);
-    this.interleaved = this.run.kind === "webgpu";
     if (k.capacity > VOLUMETRIC_GPU_SLOTS && dev()) {
       media.warnOnce(`fogSlots|${name}|${k.id}`, `${name}: "${k.name}" holds ${k.capacity} particles on the GPU; its Volumetric Fog output feeds the fog from the first ${VOLUMETRIC_GPU_SLOTS} only.`);
     }
   }
 
-  /** The target, its texture and the copy's shader, made once. */
+  /** The fog reads `texture` from now on. */
+  private show(texture: ThinTexture): void {
+    this.system ??= { texture, width: this.slots, slots: this.slots, center: this.center, radius: UNBOUNDED };
+  }
+
+  /** WebGL2's target, its texture and the copy's shader, made once. */
   private make(): void {
     if (this.wrapper) return;
     const k = this.source.kernel;
@@ -227,17 +226,42 @@ class GpuFogSpheres implements FogOutput {
     if (target.texture) {
       const texture = new ThinTexture(target.texture);
       texture.wrapU = texture.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
-      this.system = { texture, width: this.slots, slots: this.slots, center: this.center, radius: UNBOUNDED };
+      this.show(texture);
     }
-    const shader = registerFogSphereShader(k, this.output, this.interleaved);
+    const shader = registerFogSphereShader(k, this.output);
     this.wrapper = new EffectWrapper({
       engine, name: shader, fragmentShader: shader, useShaderStore: true,
-      uniformNames: ["scale", "kfog"], samplerNames: fogSphereSamplers(this.interleaved),
-      shaderLanguage: engine.isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
+      uniformNames: ["scale", "kfog"], samplerNames: [...FOG_SPHERE_SAMPLERS],
     });
   }
 
+  /** A camera's fog reads it: copied by the steps of this frame and the next. */
+  want(): void {
+    this.wantedAt = this.media.scene.getFrameId();
+  }
+
+  /** Whether its texture holds this step's spheres, or the last one's. */
+  get fresh(): boolean {
+    return this.system !== null && this.copiedAt >= 0 && this.media.scene.getFrameId() - this.copiedAt <= 1;
+  }
+
+  /** How far its box (else its node) is from a point. */
+  distanceTo(x: number, y: number, z: number): number {
+    this.place();
+    const [cx, cy, cz] = this.center;
+    return Math.max(0, Math.sqrt((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2) - (this.source.kernel.bounds ? this.radius : 0));
+  }
+
   update(): void {
+    const frame = this.media.scene.getFrameId();
+    if (this.wantedAt < 0 || frame - this.wantedAt > 1) return;
+    if (this.run.fogSpheres) {
+      const texture = this.run.fogSpheres(this.output, this.slots);
+      if (!texture) return;
+      this.show(texture);
+      this.copiedAt = frame;
+      return;
+    }
     this.make();
     const wrapper = this.wrapper;
     const target = this.target;
@@ -246,18 +270,17 @@ class GpuFogSpheres implements FogOutput {
     if (!tex) return;
     const engine = this.media.scene.getEngine();
     const renderer = this.media.effectRenderer();
-    const { density, falloff } = fogSettings(this.source.kernel, this.output);
+    const { density, falloff } = fogSettings(this.source.kernel.outputs[this.output].settings);
     renderer.saveStates();
     try {
       engine.bindFramebuffer(target, 0, undefined, undefined, true);
       renderer.setViewport();
-      engine.setAlphaMode(Constants.ALPHA_DISABLE); // data, not colour: and a float32 target can't blend (WebGPU rejects the pipeline)
+      engine.setAlphaMode(Constants.ALPHA_DISABLE); // data, not colour, and a float32 target may not blend
       renderer.applyEffectWrapper(wrapper);
       const effect = wrapper.effect;
       effect.setFloat2("scale", 1, 1);
       effect.setFloat4("kfog", density, falloff, this.slots, tex.width);
-      if (this.interleaved) effect.setTexture("kpst", tex.state[0]!);
-      else tex.state.forEach((t, i) => effect.setTexture(`kps${i}`, t));
+      tex.state.forEach((t, i) => effect.setTexture(`kps${i}`, t));
       effect.setTexture("kpu", tex.uniforms);
       effect.setTexture("kpl", tex.lut);
       renderer.draw();
@@ -266,25 +289,31 @@ class GpuFogSpheres implements FogOutput {
       renderer.restoreStates();
       engine.restoreDefaultFramebuffer();
     }
-    this.copied = true;
+    this.copiedAt = frame;
   }
 
   gpu(): VolumetricGpuSystem | null {
     const sys = this.system;
-    if (!sys || !this.copied) return null;
+    if (!sys || !this.fresh) return null;
+    this.place();
+    sys.radius = this.radius;
+    return sys;
+  }
+
+  /** Its bounding sphere now, into `center` and `radius`. */
+  private place(): void {
     // Fixed bounds (ADR 0670 §3) bound the system; without them, nothing does.
     const s = this.source;
     const box = s.kernel.bounds ? outputBox(s.kernel, this.output, s.uniforms.subarray(U.matrix * 4, U.matrix * 4 + 16), undefined) : null;
     if (box) {
       for (let a = 0; a < 3; a++) this.center[a] = (box.min[a] + box.max[a]) / 2;
-      sys.radius = Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) / 2;
+      this.radius = Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) / 2;
     } else {
       this.center[0] = s.uniforms[U.matrix * 4 + 12] ?? 0;
       this.center[1] = s.uniforms[U.matrix * 4 + 13] ?? 0;
       this.center[2] = s.uniforms[U.matrix * 4 + 14] ?? 0;
-      sys.radius = UNBOUNDED;
+      this.radius = UNBOUNDED;
     }
-    return sys;
   }
 
   dispose(): void {
@@ -296,16 +325,10 @@ class GpuFogSpheres implements FogOutput {
   }
 }
 
-/**
- * Registers the fog sphere copy of `kernel`'s output `k` in Babylon's shader store (GLSL and WGSL, once per distinct
- * shader) and returns its name.
- */
-function registerFogSphereShader(kernel: KernelSystem, k: number, interleaved: boolean): string {
-  const glsl = fogSphereShader(kernel, k, "glsl", interleaved, FOG_RADIUS);
-  const wgsl = fogSphereShader(kernel, k, "wgsl", interleaved, FOG_RADIUS);
-  const name = `mycoFogSpheres${(fnv1a(glsl + wgsl) >>> 0).toString(36)}`;
-  const key = `${name}FragmentShader`;
-  if (!ShaderStore.ShadersStore[key]) ShaderStore.ShadersStore[key] = glsl;
-  if (!ShaderStore.ShadersStoreWGSL[key]) ShaderStore.ShadersStoreWGSL[key] = wgsl;
+/** Registers the WebGL2 fog sphere copy of `kernel`'s output `k` in Babylon's shader store (once per distinct shader) and returns its name. */
+function registerFogSphereShader(kernel: KernelSystem, k: number): string {
+  const glsl = glslFogSpheres(kernel, k, FOG_RADIUS);
+  const name = `mycoFogSpheres${(fnv1a(glsl) >>> 0).toString(36)}`;
+  ShaderStore.ShadersStore[`${name}FragmentShader`] ??= glsl;
   return name;
 }

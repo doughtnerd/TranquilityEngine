@@ -899,15 +899,12 @@ function stateFetch(dialect: ShaderDialect, interleaved: boolean, width: string)
 }`;
 }
 
-/** The fog sphere copy's uniforms and textures (beside the post-process vertex shader's `scale`). */
-export const FOG_SPHERE_UNIFORMS = ["kfog"] as const;
-export function fogSphereSamplers(interleaved: boolean): string[] {
-  return [...(interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl"];
-}
+/** The WebGL2 fog sphere copy's textures (beside the post-process vertex shader's `scale` and `kfog`). */
+export const FOG_SPHERE_SAMPLERS = ["kps0", "kps1", "kps2", "kps3", "kpu", "kpl"] as const;
 
 /**
  * The fog sphere copy (ADR 0675's Volumetric Fog output, GPU executors): slot `s`'s sphere from the run's state, through
- * output `out`'s output stage. Fragment `(s, row)` of a `slots × 3` target writes row 0 (x, y, z, radius) in world space,
+ * output `out`'s output stage. Texel `(s, row)` of a `slots × 3` texture holds row 0 (x, y, z, radius) in world space,
  * row 1 (r, g, b, density) linear, row 2 (falloff, 0, 0, 0); a dead slot is all 0. `kfog`: (density, falloff, slots,
  * state width). The radius is `radius` × the drawn size (`FOG_RADIUS`).
  */
@@ -926,44 +923,20 @@ FN(KV4, k_fogSphere, KI row, KV4 fog) {
 `;
 
 /**
- * The fog sphere copy's fragment shader for an `EffectWrapper` (Babylon's post-process vertex shader, `vUV` over the
- * target), reading the state textures a run hands out (`BabylonRun.textures`: `interleaved` on WebGPU), the uniforms
- * row (`kpu`) and look-up table (`kpl`). See `FOG_SPHERE`.
+ * The fog sphere copy on WebGL2: a fragment shader for an `EffectWrapper` (Babylon's post-process vertex shader, `vUV`
+ * over the target), reading the state textures a run hands out (`BabylonRun.textures`), the uniforms row (`kpu`) and
+ * look-up table (`kpl`). See `FOG_SPHERE`.
  */
-export function fogSphereShader(kernel: KernelSystem, k: number, dialect: ShaderDialect, interleaved: boolean, radius: number): string {
-  const out = kernel.outputs[k];
-  const wgsl = dialect === "wgsl";
-  const body = ksl(kernelOutputKsl(out) + FOG_SPHERE(radius), dialect).replace(/\bku\[([^\]]+)\]/g, "k_u($1)");
-  const textures = fogSphereSamplers(interleaved);
-  if (wgsl) {
-    return `varying vUV: vec2f;
-uniform kfog: vec4f;
-${textures.map((t) => `var ${t}: texture_2d<f32>;`).join("\n")}
-fn k_u(i: i32) -> vec4f { return textureLoad(kpu, vec2i(i, 0), 0); }
-fn k_lutAt(row: i32, i: i32) -> vec4f { return textureLoad(kpl, vec2i(i, row), 0); }
-${stateFetch(dialect, interleaved, "i32(uniforms.kfog.w)")}
-${body}
-@fragment
-fn main(input: FragmentInputs) -> FragmentOutputs {
-  let s = min(i32(fragmentInputs.vUV.x * uniforms.kfog.z), i32(uniforms.kfog.z) - 1);
-  let row = min(i32(fragmentInputs.vUV.y * 3.0), 2);
-  a0 = k_kpState(s, 0);
-  a1 = k_kpState(s, 1);
-  a2 = k_kpState(s, 2);
-  a3 = k_kpState(s, 3);
-  k_idx = f32(s);
-  fragmentOutputs.color = k_fogSphere(row, uniforms.kfog);
-}
-`;
-  }
+export function glslFogSpheres(kernel: KernelSystem, k: number, radius: number): string {
+  const body = ksl(kernelOutputKsl(kernel.outputs[k]) + FOG_SPHERE(radius), "glsl").replace(/\bku\[([^\]]+)\]/g, "k_u($1)");
   return `precision highp float;
 precision highp int;
 varying vec2 vUV;
 uniform vec4 kfog;
-${textures.map((t) => `uniform highp sampler2D ${t};`).join("\n")}
+${FOG_SPHERE_SAMPLERS.map((t) => `uniform highp sampler2D ${t};`).join("\n")}
 vec4 k_u(int i) { return texelFetch(kpu, ivec2(i, 0), 0); }
 vec4 k_lutAt(int row, int i) { return texelFetch(kpl, ivec2(i, row), 0); }
-${stateFetch(dialect, interleaved, "int(kfog.w)")}
+${stateFetch("glsl", false, "int(kfog.w)")}
 ${body}
 void main(void) {
   int s = min(int(vUV.x * kfog.z), int(kfog.z) - 1);
@@ -974,6 +947,33 @@ void main(void) {
   a3 = k_kpState(s, 3);
   k_idx = float(s);
   gl_FragColor = k_fogSphere(row, kfog);
+}
+`;
+}
+
+/**
+ * The fog sphere copy on WebGPU: a compute shader writing the first `slots` slots' rows into a buffer, `stride` texels
+ * apart. Bindings (group 0): ku (uniforms), ks (state), kspheres (written), kl (look-up table). See `FOG_SPHERE`.
+ */
+export function wgslFogSpheres(kernel: KernelSystem, k: number, opts: { radius: number; density: number; falloff: number; slots: number; stride: number }): string {
+  return `
+@group(0) @binding(0) var<storage, read> ku: array<vec4f>;
+@group(0) @binding(1) var<storage, read> ks: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> kspheres: array<vec4f>;
+@group(0) @binding(3) var<storage, read> kl: array<vec4f>;
+fn k_lutAt(row: i32, i: i32) -> vec4f { return kl[row * ${LUT_SAMPLES} + i]; }
+${ksl(kernelOutputKsl(kernel.outputs[k]) + FOG_SPHERE(opts.radius), "wgsl")}
+@compute @workgroup_size(${WORKGROUP})
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let s = gid.x;
+  if (s >= ${opts.slots}u) { return; }
+  let fog = vec4f(${fl(opts.density)}, ${fl(opts.falloff)}, 0.0, 0.0);
+  a0 = ks[s * 4u];
+  a1 = ks[s * 4u + 1u];
+  a2 = ks[s * 4u + 2u];
+  a3 = ks[s * 4u + 3u];
+  k_idx = f32(s);
+  for (var row = 0; row < 3; row++) { kspheres[u32(row) * ${opts.stride}u + s] = k_fogSphere(row, fog); }
 }
 `;
 }

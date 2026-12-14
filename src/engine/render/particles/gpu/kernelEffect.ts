@@ -214,6 +214,9 @@ export class KernelEffect {
   private readonly rnd: () => number;
   private time = 0;
   private lastOverrides: unknown = null;
+  /** The node's matrix last stepped at, and its inverse: most effects stay where they are. */
+  private readonly inverseOf = new Float64Array(16);
+  private inverse: number[] | null = null;
   /** Each system's own seed (by emitter), else the effect's. */
   private readonly seeds: readonly (number | null)[];
 
@@ -297,7 +300,11 @@ export class KernelEffect {
       }
     }
     this.time += dt;
-    const inv = invert(world);
+    if (!this.inverse || this.inverseOf.some((v, i) => v !== (world[i] ?? IDENTITY[i]))) {
+      for (let i = 0; i < 16; i++) this.inverseOf[i] = world[i] ?? IDENTITY[i];
+      this.inverse = invert(world);
+    }
+    const inv = this.inverse;
     const depthInfo = this.host.depth?.() ?? null;
     for (const s of this.systems) {
       if (playTime) ctx.playTime = playTime(s.kernel.emitter);

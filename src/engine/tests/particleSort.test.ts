@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { KERNEL_FLOATS, U } from "../scene/particleKernelProgram";
 import { outputSorts } from "../scene/particleGraph";
 import { parseParticleGraph } from "../scene/particleGraphFormat";
-import { bitonicStages, bitonicStep } from "../render/particles/gpu/bitonic";
+import { bitonicPasses, bitonicStages, bitonicStep } from "../render/particles/gpu/bitonic";
 import { WebGpuSorter, depthRow, sortLayout, sortPairsJs } from "../render/particles/gpu/sort";
 import type { GpuDevice } from "../render/gpuKernels/webgpu";
 
@@ -48,6 +48,31 @@ describe("particle sorting (ADR 0126)", () => {
     }
   });
 
+  it("runs every stage of the network, in order, in few passes over blocks (ADR 0748)", () => {
+    for (const n of [2, 128, 256, 512, 4096]) {
+      const block = 256;
+      const stages = bitonicPasses(n, block).flatMap(({ kind, k, j }): [number, number][] => {
+        if (kind === "step") return [[k, j]];
+        if (kind === "sort") return bitonicStages(k);
+        return bitonicStages(k).filter(([at, by]) => at === k && by <= j);
+      });
+      expect(stages).toEqual(bitonicStages(n));
+      for (const p of bitonicPasses(n, block)) if (p.kind !== "step") expect(p.j).toBeLessThan(block); // partners share a block
+    }
+    expect(bitonicPasses(256, 256)).toHaveLength(1);
+    expect(bitonicPasses(1024, 256).map((p) => p.kind)).toEqual(["sort", "step", "merge", "step", "step", "merge"]);
+  });
+
+  it("orders keys of either sign and any size, equal ones by slot, and reports each its own key", () => {
+    const zs = [3, -2, 0, 1e-7, -1e-7, 3, 1e9, -4.5, 0.1];
+    const layout = sortLayout(zs.length);
+    const out = new Float32Array(layout.n * 2);
+    sortPairsJs(stateAt(zs), zs.length, [0, 0, 1, 0], out, layout);
+    const expected = zs.map((_, i) => i).sort((a, b) => zs[b] - zs[a] || a - b);
+    expect(Array.from(zs, (_, i) => out[i * 2 + 1])).toEqual(expected);
+    expected.forEach((slot, i) => expect(Math.abs(out[i * 2] + Math.fround(zs[slot]))).toBe(0));
+  });
+
   it("orders particles farthest first, dead slots last", () => {
     const state = stateAt([2, NaN, 9, 5, NaN]);
     const layout = sortLayout(5);
@@ -78,7 +103,7 @@ describe("particle sorting (ADR 0126)", () => {
     expect(g.graph.systems[0].output.settings.sort).toBe("off");
   });
 
-  it("builds the WebGPU sort from the WGSL key pass and one pipeline per entry, a step per network stage", () => {
+  it("builds the WebGPU sort from one module and one pipeline per entry, a bind group per pass", () => {
     const shaders: string[] = [], entries: string[] = [];
     let stageGroups = 0;
     const device = new Proxy({} as Record<string, unknown>, {
@@ -93,15 +118,15 @@ describe("particle sorting (ADR 0126)", () => {
     const sorter = new WebGpuSorter(device, 100);
     expect(sorter.layout.n).toBe(128);
     expect(shaders).toHaveLength(1);
-    expect(shaders[0]).toContain("fn sortKeys(");
+    expect(shaders[0]).toContain("fn sortBlocks(");
     expect(shaders[0]).toContain("fn sortStep(");
     expect(shaders[0]).toContain("var key = 3e+38;"); // dead slots' key
-    expect(entries).toEqual(["sortKeys", "sortStep"]);
-    expect(stageGroups).toBe(bitonicStages(128).length);
+    expect(entries).toEqual(["sortBlocks", "sortMerge", "sortStep"]);
+    expect(stageGroups).toBe(1);
     // Another sorter on the device (another sorted effect spawned) compiles nothing: making a pipeline blocks the frame.
     const other = new WebGpuSorter(device, 4096);
     expect(other.layout.n).toBe(4096);
     expect(shaders).toHaveLength(1);
-    expect(entries).toHaveLength(2);
+    expect(entries).toHaveLength(3);
   });
 });

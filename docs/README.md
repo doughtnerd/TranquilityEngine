@@ -709,6 +709,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0745](decisions/0745-levels-are-chosen-by-what-most-of-the-surface-strays.md) | Automatic LOD heights use the error 99 % of a level's surface stays within | Proposed (built) |
 | [0746](decisions/0746-a-cascades-sources-outlive-the-time-between-its-redraws.md) | A cascade's source meshes outlive the time between its redraws, which ended a hitch a second; lines, probe lists and water heights aren't worked out again for nothing | Proposed (built) |
 | [0747](decisions/0747-no-vertex-positions-and-no-old-bind-groups-are-kept.md) | Meshes' bounds are worked out without keeping each vertex's position, and Babylon's memory of WebGPU bind groups is bounded, so the heap no longer grows with each quality tier switch | Proposed (built) |
+| [0748](decisions/0748-particles-record-less-work-each-frame.md) | Only the smokes nearest the camera are copied for the volumetric fog, as compute; the particle sorts take one dispatch up to 256 particles, or no comparison function in JavaScript | Proposed (built) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

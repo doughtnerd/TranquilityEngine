@@ -19,6 +19,35 @@ export interface OutputValues {
   tile: number;
 }
 
+/** Whether `e` reads the local `name`. */
+function reads(e: KExpr, name: KLocal): boolean {
+  switch (e.k) {
+    case "local":
+      return e.name === name;
+    case "lut":
+      return reads(e.t, name);
+    case "swz":
+      return reads(e.e, name);
+    case "op":
+      return e.args.some((a) => reads(a, name));
+    default:
+      return false;
+  }
+}
+
+/** Of an output's statements, those its drawn size needs: not the colour's and tile's, unless another reads them. */
+function sizeStatements(stmts: readonly KStmt[]): readonly KStmt[] {
+  const kept: KStmt[] = [];
+  const needs = new Set<KLocal>(["oSize"]);
+  for (const st of [...stmts].reverse()) {
+    if (st.s !== "set") return stmts; // a built-in step may set anything
+    if ("local" in st.target && (st.target.local === "oColor" || st.target.local === "oTile") && !needs.has(st.target.local)) continue;
+    for (const name of ["oColor", "oTile"] as const) if (reads(st.e, name)) needs.add(name);
+    kept.unshift(st);
+  }
+  return kept;
+}
+
 export class JsKernel {
   readonly state: Float32Array;
   readonly uniforms: Float32Array;
@@ -109,16 +138,20 @@ export class JsKernel {
   largestSize(k: number): number {
     const known = this.sizes[k];
     if (known !== undefined) return known;
+    const run = (this.sizing[k] ??= sizeStatements(this.kernel.outputs[k]?.stmts ?? []).map((s) => this.stmt(s)));
     let size = 0;
     for (let i = 0; i < this.high; i++) {
       if (!this.alive(i)) continue;
-      this.shade(i, k);
+      this.shade(i, run);
       size = Math.max(size, this.f.loc.oSize[0]);
     }
     return (this.sizes[k] = size);
   }
   /** Each output's `largestSize` since the last step: culling and drawing both ask. */
   private readonly sizes: (number | undefined)[] = [];
+
+  /** Each output's statements that decide its drawn size, compiled when first asked for. */
+  private readonly sizing: ((() => void)[] | undefined)[] = [];
 
   /** Measuring restarts with a step. */
   private resetMeasure(): void {
@@ -272,7 +305,7 @@ export class JsKernel {
 
   /** The drawn values of particle `idx` through output `k` (what the draw shader computes). */
   output(idx: number, k: number, out: OutputValues = { color: [0, 0, 0, 0], size: 0, tile: 0 }): OutputValues {
-    this.shade(idx, k);
+    this.shade(idx, this.outputs[k] ?? []);
     const loc = this.f.loc;
     out.color = Array.from(loc.oColor);
     out.size = Math.max(0, loc.oSize[0]);
@@ -280,8 +313,8 @@ export class JsKernel {
     return out;
   }
 
-  /** Run output `k`'s statements for particle `idx`: its values are in the frame's `oColor`, `oSize` and `oTile`. */
-  private shade(idx: number, k: number): void {
+  /** Run an output's `statements` for particle `idx`: its values are in the frame's `oColor`, `oSize` and `oTile`. */
+  private shade(idx: number, statements: readonly (() => void)[]): void {
     const { f, state: s } = this;
     const o = idx * KERNEL_FLOATS;
     f.o = o;
@@ -293,7 +326,7 @@ export class JsKernel {
     for (let c = 0; c < 4; c++) f.loc.oColor[c] = s[o + 8 + c];
     f.loc.oSize[0] = s[o + 12];
     f.loc.oTile[0] = s[o + 14];
-    for (const run of this.outputs[k] ?? []) run();
+    for (const run of statements) run();
   }
 
   /** Alive (not dead, not dying). */

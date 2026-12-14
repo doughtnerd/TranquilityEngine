@@ -14,7 +14,7 @@ import { BabylonParticles } from "../render/babylon/particles";
 import * as volumetricFog from "../render/babylon/volumetricFog";
 import { FogMediaBuilder } from "../render/babylon/fogMedia";
 import type { VolumetricGpuSystem, VolumetricMediaSource } from "../render/babylon/volumetricFog";
-import { fogSphereSamplers, fogSphereShader } from "../render/particles/gpu/kernelShader";
+import { FOG_SPHERE_SAMPLERS, glslFogSpheres, wgslFogSpheres } from "../render/particles/gpu/kernelShader";
 import { outputBox } from "../render/particles/particleBounds";
 import { ParticleSystem } from "../render/components";
 import { SphereList, SPHERE_STRIDE } from "../render/volumetricGrid";
@@ -298,25 +298,25 @@ describe("the GPU executors' fog sphere copy (ADR 0675)", () => {
     return compileParticleKernels(g).systems[0];
   };
 
-  it("writes the port's sphere texture rows from the run's state textures on both languages", () => {
-    for (const interleaved of [true, false]) {
-      for (const dialect of ["glsl", "wgsl"] as const) {
-        const text = fogSphereShader(kernel(), 0, dialect, interleaved, 0.5);
-        // Everything the copy binds is declared.
-        for (const t of fogSphereSamplers(interleaved)) expect(text).toMatch(dialect === "wgsl" ? new RegExp(`var ${t}: texture_2d<f32>;`) : new RegExp(`uniform highp sampler2D ${t};`));
-        expect(text).toMatch(dialect === "wgsl" ? /uniform kfog: vec4f;/ : /uniform vec4 kfog;/);
-        // The output stage runs per slot, uniforms read from the uniforms row, never the storage array.
-        expect(text).toContain("k_outputStage();");
-        expect(text).not.toMatch(/\bku\[/);
-        // A dead slot writes 0 (radius 0); the radius is half the drawn size; density × alpha; the falloff in row 2.
-        expect(text).toMatch(/a1\.w > 0\.0 && a0\.w < a1\.w/);
-        expect(text).toMatch(/max\(0\.0, k_oSize\) \* 0\.5/);
-        expect(text).toMatch(/fog\.x \* max\(0\.0, k_oColor\.w\)/);
-        expect(text).toMatch(/fog\.y, 0\.0, 0\.0, 0\.0/);
-        expect(text).toMatch(interleaved ? /kpst/ : /kps3/);
-      }
+  it("writes the port's sphere texture rows from the run's state on both backends", () => {
+    const glsl = glslFogSpheres(kernel(), 0, 0.5);
+    const wgsl = wgslFogSpheres(kernel(), 0, { radius: 0.5, density: 2, falloff: 3, slots: 250, stride: 256 });
+    for (const text of [glsl, wgsl]) {
+      // The output stage runs per slot. A dead slot writes 0 (radius 0); the radius is half the drawn size; density ×
+      // alpha; the falloff in row 2.
+      expect(text).toContain("k_outputStage();");
+      expect(text).toMatch(/a1\.w > 0\.0 && a0\.w < a1\.w/);
+      expect(text).toMatch(/max\(0\.0, k_oSize\) \* 0\.5/);
+      expect(text).toMatch(/fog\.x \* max\(0\.0, k_oColor\.w\)/);
+      expect(text).toMatch(/fog\.y, 0\.0, 0\.0, 0\.0/);
     }
-    expect(fogSphereSamplers(true)).toEqual(["kpst", "kpu", "kpl"]);
-    expect(fogSphereSamplers(false)).toEqual(["kps0", "kps1", "kps2", "kps3", "kpu", "kpl"]);
+    // Everything the WebGL2 pass binds is declared, and it reads uniforms from their row, never a storage array.
+    for (const t of FOG_SPHERE_SAMPLERS) expect(glsl).toContain(`uniform highp sampler2D ${t};`);
+    expect(glsl).toContain("uniform vec4 kfog;");
+    expect(glsl).not.toMatch(/\bku\[/);
+    // The dispatch: the output's settings, only the slots read, each row a stride on.
+    expect(wgsl).toContain("let fog = vec4f(2.0, 3.0, 0.0, 0.0);");
+    expect(wgsl).toContain("if (s >= 250u) { return; }");
+    expect(wgsl).toContain("kspheres[u32(row) * 256u + s]");
   });
 });
