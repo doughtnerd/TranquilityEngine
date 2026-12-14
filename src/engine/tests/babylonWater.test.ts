@@ -123,6 +123,27 @@ describe("water surfaces on Babylon (ADR 0075 stage 6)", () => {
     }
   });
 
+  it("draws the grid's blocks far from the camera with fewer triangles, all of it without one (ADR 0742)", () => {
+    const w = surface({ resolution: 257, size: 512 });
+    const camera = new TargetCamera("view", new Vector3(0, 4, 0), scene);
+    water.sync(world(), [w], camera);
+    const mesh = waterMeshes()[0]!;
+    const part = mesh.subMeshes[0]!;
+    const full = 256 * 256 * 6;
+    const near = part.indexCount;
+    expect(near).toBeGreaterThan(0);
+    expect(near).toBeLessThan(full);
+    expect(part.getBoundingInfo()).toBeTruthy();
+    camera.position.set(0, 3000, 0); // high above: every block is far
+    camera.computeWorldMatrix();
+    water.sync(world(), [w], camera);
+    expect(part.indexCount).toBeLessThan(near);
+    expect(waterMeshes()[0]).toBe(mesh); // the same mesh and vertices: only what it draws changed
+    expect(mesh.getTotalVertices()).toBe(257 * 257);
+    water.sync(world(), [w]);
+    expect(part.indexCount).toBe(full);
+  });
+
   it("rebuilds the grid when the size or resolution changes, and halves it on the low shader level", () => {
     const w = surface({ resolution: 16, size: 50 });
     water.sync(world(), [w]);

@@ -50,12 +50,13 @@ function setup() {
 
   const camera_ = (index: number, prepass: boolean): { render: ScenePasses; prepass: FrameGraphHairPrepassTask | null } => {
     const plan = planCameraPasses(null, false, null, false, null, 0, 0, prepass);
-    const { clear } = addViewTargets(graph, { index, size: { width: 4, height: 4 }, plan, samples: 1, depth: true });
+    const { clear } = addViewTargets(graph, { index, size: { width: 4, height: 4 }, plan, samples: 1, depth: true, overdraw: false });
     let task: FrameGraphHairPrepassTask | null = null;
     const render = addScenePasses(graph, scene, {
       index,
       camera,
       clear,
+      depth: clear.outputDepthTexture,
       objects,
       shadowGenerators: [],
       reads: [],

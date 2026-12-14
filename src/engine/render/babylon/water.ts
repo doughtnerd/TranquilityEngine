@@ -21,6 +21,9 @@
  * the ripples, the foam joins the crest foam, its height lightens crests as the waves' own does, and the
  * vertex rises by the field's height.
  *
+ * The grid (ADR 0742): blocks of it far from the view camera are drawn with fewer of its vertices (`waterGrid.ts`), by
+ * rewriting the mesh's index buffer when the choice changes. Every view draws the same blocks.
+ *
  * Shores (ADR 0663 §2): a surface's baked depth map (`depthMap.ts`, `surfaceDepthMap`) is uploaded as a two-channel
  * half-float texture (`mycoDepthMap`: depth, shore distance; filtered, which both backends allow for half floats), with
  * `mycoShoreMap` mapping the rest position to its uv; without a map a 1×1 stand-in of deep water far from shore is bound,
@@ -50,6 +53,7 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
+import { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
@@ -62,7 +66,8 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import { Graphics } from "../Graphics";
 import { shaderSource, type ShaderDialect } from "../shaderSource/shaderSource";
-import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, PHASE_UNIFORMS, WAVE_UNIFORMS, maxAmplitude, waveUniforms } from "../water/gerstner";
+import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, PHASE_UNIFORMS, WAVE_UNIFORMS, maxAmplitude, maxCurvature, waveUniforms } from "../water/gerstner";
+import { WaterGrid, type WaterGridView } from "../water/waterGrid";
 import { DEEP_WATER_DEPTH, FAR_FROM_SHORE, surfaceDepthMap, type WaterDepthMap } from "../water/depthMap";
 import { SHORE_SHADER, SHORE_TEXTURES } from "../water/shoreShader";
 import { waterTime, type WaterSurface } from "../water/WaterSurface";
@@ -348,8 +353,13 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
   }
 }
 
+/** Curvature (1 / m) allowed for what the waves don't have: wakes and splashes near the view. */
+const WAKE_CURVATURE = 0.05;
+
 interface WaterEntry {
   mesh: Mesh;
+  /** Which of the mesh's triangles are drawn (ADR 0742). */
+  grid: WaterGrid;
   material: PBRMaterial;
   state: WaterState;
   /** The size and vertex count the geometry was built for. */
@@ -473,6 +483,7 @@ export class BabylonWater {
       if (entry.built.size !== size || entry.built.resolution !== resolution) {
         entry.mesh.dispose(false, false);
         entry.mesh = this.makeMesh(entry.material, size, resolution);
+        entry.grid = new WaterGrid(resolution, size);
         entry.built = { size, resolution };
       }
       const mesh = entry.mesh;
@@ -482,6 +493,7 @@ export class BabylonWater {
       const e = w.node.entity;
       mesh.freezeWorldMatrix(w.node.transform ? Matrix.FromArray(world.worldMatrix(e) as unknown as number[], e * 16) : IDENTITY);
       this.applyState(w, entry, time);
+      this.chooseGrid(entry, maxCurvature(w._pack(time)), camera);
       this.applyWakes(entry, wakes, time);
       this.applyMaterial(w, entry);
       if (this.applyShore(w, entry)) contact = true;
@@ -617,7 +629,7 @@ export class BabylonWater {
       material.metallic = 0;
       material.roughness = 0.08;
       new MycoWaterPlugin(material, state);
-      entry = { mesh: this.makeMesh(material, 1, 2), material, state, built: { size: -1, resolution: -1 }, probe: null, shore: { map: null, texture: null } };
+      entry = { mesh: this.makeMesh(material, 1, 2), grid: new WaterGrid(2, 1), material, state, built: { size: -1, resolution: -1 }, probe: null, shore: { map: null, texture: null } };
       this.entries.set(w, entry);
     }
     return entry;
@@ -625,13 +637,45 @@ export class BabylonWater {
 
   private makeMesh(material: PBRMaterial, size: number, resolution: number): Mesh {
     const mesh = new Mesh("myco-water", this.scene);
-    waterGridData(size, resolution).applyToMesh(mesh);
+    waterGridData(size, resolution).applyToMesh(mesh, true); // updatable: `chooseGrid`
     mesh.material = material;
     // Displaced vertices leave the flat grid's bounds; the grid is usually on screen anyway.
     mesh.alwaysSelectAsActiveMesh = true;
     mesh.receiveShadows = true;
     mesh.isPickable = false;
     return mesh;
+  }
+
+  /** Draw each block of the grid as coarsely as `camera` can't tell (ADR 0742); without one, all of it. */
+  private chooseGrid(entry: WaterEntry, curvature: number, camera: TargetCamera | null): void {
+    const { mesh, grid } = entry;
+    let view: WaterGridView | null = null;
+    if (camera) {
+      const world = mesh.getWorldMatrix();
+      const eye = Vector3.TransformCoordinates(camera.globalPosition, world.clone().invert());
+      const engine = this.scene.getEngine();
+      const pixels = engine.getRenderHeight() * camera.viewport.height;
+      const orthographic = camera.mode === Camera.ORTHOGRAPHIC_CAMERA;
+      const scale = Math.hypot(world.m[4], world.m[5], world.m[6]); // the local up axis: what the waves' height is drawn at
+      view = {
+        x: eye.x,
+        y: eye.y,
+        z: eye.z,
+        // An error and its distance scale together in perspective.
+        pixelsPerUnit: orthographic ? (pixels / Math.max(Math.abs((camera.orthoTop ?? 1) - (camera.orthoBottom ?? -1)), 1e-6)) * scale : pixels / (2 * Math.tan(camera.fov / 2)),
+        orthographic,
+      };
+    }
+    if (!grid.select(view, curvature + WAKE_CURVATURE)) return;
+    const geometry = mesh.geometry!, buffer = geometry.getIndexBuffer();
+    if (!buffer) return;
+    // The mesh's own array has room for every triangle; its buffer keeps its size, and the submesh draws the part written.
+    const indices = mesh.getIndices() as Uint32Array;
+    const count = grid.write(indices);
+    this.scene.getEngine().updateDynamicIndexBuffer(buffer, indices.subarray(0, count));
+    const drawn = mesh.subMeshes[0]!;
+    drawn.indexCount = count;
+    if (!drawn.getBoundingInfo()) drawn.setBoundingInfo(mesh.getBoundingInfo()); // a part of a mesh is asked for its own
   }
 
   private applyState(w: WaterSurface, entry: WaterEntry, time: number): void {

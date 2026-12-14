@@ -3,6 +3,10 @@
  * colour and depth textures and their clear, frustum culling of its object list (ADR 0542 §3), the geometry pass (view
  * depth, normals, motion vectors, reflectivity, albedo: the scene depth of ADR 0109) and the write-back of meshes kept out
  * of it (ADR 0663).
+ *
+ * The render pass tests and writes the geometry pass's depth buffer where it can (ADR 0743), as Unreal's and HDRP's base
+ * passes do after their depth prepass: a surface behind another is rejected before it's lit. Every material computes the
+ * same position in both passes (`ForceVertexOutputInvariant`), and TAA jitters both alike (`temporalAA.ts`).
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
@@ -15,6 +19,7 @@ import { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
+import { Material } from "@babylonjs/core/Materials/material.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { CameraPassPlan } from "../passPlan";
@@ -22,11 +27,17 @@ import { drawGeometryOnly } from "./geometryOnly";
 import { viewDepthDrawn } from "./gpuDraws";
 import { keptOutOfSceneDepth, writtenBack, type SceneDepth } from "./sceneDepthRegistry";
 
+// ADR 0743: two shaders of one material (the geometry pass's and the render pass's) give a vertex the very same depth.
+Material.ForceVertexOutputInvariant = true;
+
 type Size = { width: number; height: number };
 
 /** A camera's clear task, and the geometry pass's depth buffer (cleared) when it has one. */
 export interface ViewTargets {
+  /** Clears the colour, and the render pass's own depth buffer unless it draws into the geometry pass's (`sharesDepth`). */
   clear: FrameGraphClearTextureTask;
+  /** The render pass tests against the depth the geometry pass drew (ADR 0743) and keeps none of its own. */
+  sharesDepth: boolean;
   geometryDepth: FrameGraphTextureHandle | null;
 }
 
@@ -35,15 +46,20 @@ export interface ViewTargets {
  * order with no depth test) and the task that clears them, plus, when its plan has a geometry pass, that pass's own
  * depth buffer and its clear. Without a depth buffer the geometry pass draws with no depth test: the last mesh drawn
  * wins, so ambient occlusion read the depth and normals of meshes behind nearer ones and drew their edges through them.
+ *
+ * ADR 0743: with a geometry pass the render pass draws into that pass's depth buffer, except multisampled (the geometry
+ * pass isn't) or in the overdraw view (which counts every layer). Hair's prepass then draws over depth that already holds
+ * its nearest layer: the geometry pass tests hair's alpha with the same hash, salt and jitter.
  */
-export function addViewTargets(graph: FrameGraph, o: { index: number; size: Size; plan: CameraPassPlan; samples: number; depth: boolean }): ViewTargets {
+export function addViewTargets(graph: FrameGraph, o: { index: number; size: Size; plan: CameraPassPlan; samples: number; depth: boolean; overdraw: boolean }): ViewTargets {
   const { index: i, size, plan, samples } = o;
   const tm = graph.textureManager;
   const texture = (name: string, type: number, format: number, s = samples): FrameGraphTextureHandle =>
     tm.createRenderTargetTexture(`${name}${i}`, { size, sizeIsPercentage: false, options: { createMipMaps: false, samples: s, types: [type], formats: [format], useSRGBBuffers: [false], labels: [`${name}${i}`] } });
   const msaa = plan.multisample ? samples : 1;
   const color = texture("color", Constants.TEXTURETYPE_HALF_FLOAT, Constants.TEXTUREFORMAT_RGBA, msaa);
-  const depth = o.depth ? texture("depth", Constants.TEXTURETYPE_FLOAT, Constants.TEXTUREFORMAT_DEPTH32_FLOAT, msaa) : undefined;
+  const sharesDepth = o.depth && !!plan.geometry && msaa === 1 && !o.overdraw;
+  const depth = o.depth && !sharesDepth ? texture("depth", Constants.TEXTURETYPE_FLOAT, Constants.TEXTUREFORMAT_DEPTH32_FLOAT, msaa) : undefined;
 
   const clear = new FrameGraphClearTextureTask(`clear${i}`, graph);
   clear.targetTexture = color;
@@ -64,7 +80,7 @@ export function addViewTargets(graph: FrameGraph, o: { index: number; size: Size
     graph.addTask(gclear);
     geometryDepth = gclear.outputDepthTexture;
   }
-  return { clear, geometryDepth };
+  return { clear, sharesDepth, geometryDepth };
 }
 
 /** A camera's culling and geometry passes. */
@@ -77,6 +93,8 @@ export interface GeometryPasses {
   geometry: FrameGraphGeometryRendererTask | null;
   /** ADR 0663: the copy of the geometry pass's view depth made before meshes are written back into it, or null without. */
   behind: FrameGraphCopyToTextureTask | null;
+  /** The tasks that draw the camera's meshes into the geometry pass's depth, in order: the geometry pass and the write-back. */
+  depthDrawn: FrameGraphGeometryRendererTask[];
 }
 
 /**
@@ -145,14 +163,17 @@ export function addGeometryPasses(
   // ADR 0663: opaque meshes kept out of the geometry pass are written back into it before anything reads it, once its
   // view depth is copied for them (they read what is behind them while the render pass draws them).
   let behind: FrameGraphCopyToTextureTask | null = null;
+  const depthDrawn = geometry ? [geometry] : [];
   if (o.writeBack && geometry) {
     behind = new FrameGraphCopyToTextureTask(`depthBehind${i}`, graph);
     behind.sourceTexture = geometry.geometryViewDepthTexture;
     behind.targetTexture = graph.textureManager.createRenderTargetTexture(`depthBehind${i}`, { size, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_R], useSRGBBuffers: [false], labels: [`depthBehind${i}`] } });
     graph.addTask(behind);
-    graph.addTask(new FrameGraphDepthWriteBackTask(`depthWriteBack${i}`, graph, scene, geometry));
+    const writeBack = new FrameGraphDepthWriteBackTask(`depthWriteBack${i}`, graph, scene, geometry);
+    graph.addTask(writeBack);
+    depthDrawn.push(writeBack);
   }
-  return { objects, culled: cull.outputObjectList, geometry, behind };
+  return { objects, culled: cull.outputObjectList, geometry, behind, depthDrawn };
 }
 
 /**

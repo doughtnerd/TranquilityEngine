@@ -80,7 +80,7 @@ export class FrameGraphHairPrepassTask extends FrameGraphObjectRendererTask {
 export interface HairPrepassOptions {
   index: number;
   camera: TargetCamera;
-  /** The camera's colour target, cleared (bound but not written), and its depth buffer, cleared. */
+  /** The camera's colour target, cleared (bound but not written), and the depth the render pass tests: cleared, or the geometry pass's (ADR 0743). */
   color: FrameGraphTextureHandle;
   depth: FrameGraphTextureHandle;
   /** What the camera's cull task leaves. */

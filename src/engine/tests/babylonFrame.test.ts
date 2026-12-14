@@ -16,6 +16,10 @@ import { _ObserveArray } from "@babylonjs/core/Misc/arrayTools.js";
 import { matrixChanged, refillIfChanged } from "../render/changeDetection";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS } from "../render/babylon/finishShader";
 import { AO_SETTINGS, type PostEffects } from "../render/postEffects";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { addViewTargets } from "../render/babylon/geometryPasses";
+import { planCameraPasses } from "../render/passPlan";
 
 describe("the finish pass (ADR 0075)", () => {
   it("is registered in WGSL and GLSL, each declaring every uniform", () => {
@@ -46,6 +50,31 @@ describe("the finish pass (ADR 0075)", () => {
   it("keeps its uniform list read-only (Babylon appends the vertex stage's 'scale' to the list it's given)", () => {
     expect(Object.isFrozen(FINISH_UNIFORMS)).toBe(true);
     expect(FINISH_UNIFORMS).not.toContain("scale");
+  });
+});
+
+describe("the render pass's depth (ADR 0743)", () => {
+  it("is the geometry pass's where it can be: not multisampled, in the overdraw view or without a geometry pass", () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const graph = new FrameGraph(scene);
+    try {
+      const targets = (o: { geometry?: boolean; samples?: number; overdraw?: boolean; depth?: boolean }) =>
+        addViewTargets(graph, { index: 0, size: { width: 4, height: 4 }, plan: planCameraPasses(null, o.geometry ?? true, null, false, null, 0, 0), samples: o.samples ?? 1, depth: o.depth ?? true, overdraw: o.overdraw ?? false });
+      const own = (t: ReturnType<typeof targets>) => t.clear.depthTexture !== undefined;
+      const shared = targets({});
+      expect([shared.sharesDepth, own(shared)]).toEqual([true, false]);
+      for (const o of [{ geometry: false }, { samples: 4 }, { overdraw: true }]) {
+        const t = targets(o);
+        expect([t.sharesDepth, own(t)]).toEqual([false, true]);
+      }
+      const none = targets({ depth: false }); // a render texture without depth draws in order
+      expect([none.sharesDepth, own(none)]).toEqual([false, false]);
+    } finally {
+      graph.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
   });
 });
 
@@ -426,6 +455,10 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
       const taa = tasks[at("taa0")] as FrameGraphMycoTAATask;
       expect(taa.objectRenderer).toBe((tasks[at("render0")] as FrameGraphObjectRendererTask).objectRenderer);
       expect(taa.velocityTexture).toBe(geometry.geometryLinearVelocityTexture);
+      // ADR 0743: the render pass draws into the geometry pass's depth, jittered alike, and has none of its own.
+      expect((tasks[at("render0")] as FrameGraphObjectRendererTask).depthTexture).toBe(geometry.outputDepthTexture);
+      expect(taa.before).toEqual([geometry.objectRenderer]);
+      expect((tasks[at("clear0")] as unknown as { depthTexture: unknown }).depthTexture).toBeUndefined();
       const blur = tasks[at("motionBlur0")] as FrameGraphMotionBlurTask;
       expect(blur.sourceTexture).toBe(taa.outputTexture);
       expect(blur.velocityTexture).toBe(geometry.geometryVelocityTexture);
@@ -657,11 +690,12 @@ describe("hair's depth prepass (ADR 0691 §3)", () => {
       const tasks = added.mock.calls.map(([task]) => task);
       const names = tasks.map((t) => t.name);
       expect(names.indexOf("hairPrepass0")).toBe(names.indexOf("render0") - 1);
-      const clear = tasks[names.indexOf("clear0")] as unknown as { outputTexture: number; outputDepthTexture: number };
+      const clear = tasks[names.indexOf("clear0")] as unknown as { outputTexture: number };
+      const geometry = tasks[names.indexOf("geometry0")] as FrameGraphGeometryRendererTask;
       const prepass = tasks[names.indexOf("hairPrepass0")] as FrameGraphObjectRendererTask & { colourPass: number };
       const render = tasks[names.indexOf("render0")] as FrameGraphObjectRendererTask;
       expect(prepass.targetTexture).toBe(clear.outputTexture);
-      expect(prepass.depthTexture).toBe(clear.outputDepthTexture);
+      expect(prepass.depthTexture).toBe(geometry.outputDepthTexture); // ADR 0743: over what the geometry pass drew
       expect(render.targetTexture).toBe(prepass.outputTexture);
       expect(render.depthTexture).toBe(prepass.outputDepthTexture);
       expect(prepass.colourPass).toBe(render.objectRenderer.renderPassId);
@@ -669,7 +703,7 @@ describe("hair's depth prepass (ADR 0691 §3)", () => {
       // TAA jitters the prepass as it jitters the render pass, so the depths match.
       const taa = tasks[names.indexOf("taa0")] as FrameGraphMycoTAATask;
       expect(taa.objectRenderer).toBe(render.objectRenderer);
-      expect(taa.prepass).toBe(prepass.objectRenderer);
+      expect(taa.before).toEqual([geometry.objectRenderer, prepass.objectRenderer]);
       // Alpha-tested hair only: no opaque, transparent or depth-only lists, particles or sprites.
       expect([prepass.renderAlphaTestMeshes, prepass.renderOpaqueMeshes, prepass.renderTransparentMeshes, prepass.renderDepthOnlyMeshes, prepass.renderParticles, prepass.renderSprites]).toEqual([true, false, false, false, false, false]);
       await draw();

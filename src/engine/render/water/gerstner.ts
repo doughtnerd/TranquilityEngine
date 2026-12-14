@@ -102,6 +102,13 @@ export function maxAmplitude(packed: PackedWaves): number {
   return a;
 }
 
+/** The greatest second derivative the waves' height can have: the sum of amplitude × wave number². */
+export function maxCurvature(packed: PackedWaves): number {
+  let c = 0;
+  for (let i = 0; i < packed.count; i++) c += packed.data[i * WAVE_STRIDE + 3] * packed.data[i * WAVE_STRIDE + 2] ** 2;
+  return c;
+}
+
 /** The vec4 uniforms holding each wave's direction x, direction z, wave number and amplitude. */
 export const WAVE_UNIFORMS: readonly string[] = Array.from({ length: MAX_WAVES }, (_, i) => `mycoWave${i}`);
 /** The vec4 uniforms holding the waves' phases, four to a uniform. */

@@ -703,6 +703,9 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0739](decisions/0739-shadow-casters-are-culled-in-webassembly.md) | Shadow casters are culled in WebAssembly; a cascade that draws the same isn't filled again | Proposed (built) |
 | [0740](decisions/0740-batches-are-culled-on-the-gpu-and-drawn-indirectly-on-webgpu.md) | Batches are culled on the GPU and drawn indirectly on WebGPU | Proposed (built) |
 | [0741](decisions/0741-the-suns-cascades-keep-what-their-still-casters-drew.md) | The sun's cascades keep what their still casters drew; movers are drawn over it | Proposed (built) |
+| [0742](decisions/0742-a-water-surface-draws-its-grid-coarser-with-distance.md) | A water surface draws its grid coarser with distance | Proposed (built) |
+| [0743](decisions/0743-the-render-pass-draws-into-the-geometry-passs-depth.md) | The render pass draws into the geometry pass's depth, so hidden surfaces aren't lit; TAA jitters both | Proposed (built) |
+| [0744](decisions/0744-lights-that-dont-reach-a-pixel-arent-worked-out-for-it.md) | Lights that don't reach a pixel aren't worked out for it | Proposed (built) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

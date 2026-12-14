@@ -4,8 +4,9 @@
  * whatever moved and anything drawn without motion vectors (particles, sprites). The resolve is `taaShaders.ts`.
  *
  * Each frame (`prepare`) the camera's jitter steps through a Halton (2, 3) sequence of sub-pixel offsets; the task puts
- * the offset into its scene's materials (`taaJitter.ts`) only while its own camera's render pass draws, so other views,
- * the geometry pass and previews are never jittered. The resolve then blends the jittered frame into the history.
+ * the offset into its scene's materials (`taaJitter.ts`) only while its own camera's passes draw, so other views and
+ * previews are never jittered. The geometry pass is jittered with the render pass, which tests against its depth (ADR
+ * 0743), as in Unreal and HDRP; its motion vectors don't hold the offset. The resolve then blends the jittered frame into the history.
  */
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
@@ -48,10 +49,10 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
   /** The camera's render pass: jittered while it draws. */
   objectRenderer: ObjectRenderer | undefined;
   /**
-   * A pass that draws the camera's scene just before its render pass, jittered alike (ADR 0691 §3: hair's depth prepass,
-   * whose depth the render pass tests against), or undefined.
+   * The passes that draw the camera's meshes before its render pass, jittered alike: the geometry pass and its write-back
+   * (ADR 0743), and hair's depth prepass (ADR 0691 §3).
    */
-  prepass: ObjectRenderer | undefined;
+  before: readonly ObjectRenderer[] = [];
   /**
    * Automatic exposure's adapted EV (`BabylonAutoExposure.adaptedEv`), or null without it: the resolve works on
    * pre-exposed colour (`taaShaders.ts`). Set before the graph records.
@@ -139,7 +140,7 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
     tm.resolveDanglingHandle(this.outputTexture, history);
 
     this.unhook();
-    for (const r of this.prepass ? [this.prepass, objectRenderer] : [objectRenderer]) {
+    for (const r of [...this.before, objectRenderer]) {
       r.onInitRenderingObservable.add(this.begin);
       r.onFinishRenderingObservable.add(this.end);
       this.observed.push(r);

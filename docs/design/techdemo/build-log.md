@@ -2,6 +2,24 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## The main pass's GPU cost (2026-12-14)
+
+Three changes: the sea is drawn coarser with distance (ADR 0742), surfaces hidden behind others are no longer lit (ADR
+0743), and lights that don't reach a pixel are skipped (ADR 0744). Paired, frame limit off, Cinematic, 2359 × 1327:
+
+| | Before | After |
+| --- | --- | --- |
+| Harbour, camera still | 42.3 ms | 34.0 ms (−8.2 ± 1.4) |
+| Town, camera still | 42.4 ms | 35.1 ms (−7.4 ± 0.7) |
+| Town, camera circling | 54.1 ms | 45.9 ms (−9.1 ± 9.9) |
+
+The main lit pass went from 19.5 to 9.6 ms in the harbour and from 14.7 to 8.7 ms in the town. JavaScript measured 1 to
+1.5 ms higher. The uploads per frame are the same and no function stands out, so the cause isn't known.
+
+**What's left in the main pass.** In the harbour 2.5 of the 9.6 ms are the vertices of a few scanned models drawn in full
+detail however far away: cliffs (120,000 triangles), rocks (60,000 to 90,000) and trees (87,000). The geometry pass draws
+them again. In the town it is lighting: the sun's shadow, clustered lights and area lights take about 1 ms each.
+
 ## Cached sun shadows (2026-12-14)
 
 On WebGPU the sun's cascades keep what their still casters drew, and only what moves is drawn over it (ADR 0741). Paired,

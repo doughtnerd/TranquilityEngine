@@ -46,6 +46,43 @@ describe("Babylon PBR shader fixes", () => {
     });
   }
 
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`${language}: the clustered loop skips a light that doesn't reach the pixel before it lights anything (ADR 0744)`, async () => {
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        const text = noSpace((await shaderText(pbr("plain", scene))).fragment);
+        const at = (s: string) => {
+          expect(text).toContain(s);
+          return text.indexOf(s);
+        };
+        const skip = at(">=1.0){continue;}");
+        expect(skip).toBeLessThan(at("light=getClusteredLight(lightDataTexture,mycoLight);"));
+        expect(text).not.toContain("getClusteredLight(lightDataTexture,batchOffset"); // every read goes through it
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+  }
+
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`${language}: both PCSS filters return after a search that finds no blocker (ADR 0744)`, async () => {
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        const text = noSpace((await shaderText(pbr("plain", scene))).fragment);
+        const searches = text.split("avgBlockerDepth:f32=sumBlockerDepth/numBlocker").length + text.split("floatavgBlockerDepth=sumBlockerDepth/numBlocker").length - 2;
+        expect(searches).toBe(2); // the cascades' and a single map's
+        expect(text.match(/if\(numBlocker<1\.0\)\{return1\.0;\}(else\{)?(var|float)avgBlockerDepth/g)).toHaveLength(2);
+        if (language === "wgsl") expect(text).not.toContain("textureSampleCompare(shadowTexture,shadowSampler,coords.xy,i32(coords.z),coords.w)");
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+  }
+
   it("wgsl: preLightingInfo's iridescence member ends with a comma, so the area light's members after it parse", async () => {
     const engine = nullEngine("wgsl");
     const scene = new Scene(engine);

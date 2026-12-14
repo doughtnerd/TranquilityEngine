@@ -31,12 +31,12 @@ export interface ScreenSpacePasses {
 
 /**
  * Adds camera `o.index`'s screen-space GI, reflections and TAA (as its plan asks, each needing the geometry pass) over
- * `o.source`. TAA jitters around `o.render`'s pass only, and the pass drawn just before it (`o.prepass`, hair's depth
- * prepass, ADR 0691 §3: its depth must match the render pass's).
+ * `o.source`. TAA jitters around `o.render`'s pass and those that drew depth before it (`o.before`: the geometry pass,
+ * ADR 0743, and hair's depth prepass, ADR 0691 §3), whose depth must match the render pass's.
  */
 export function addScreenSpacePasses(
   graph: FrameGraph,
-  o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask | null; render: FrameGraphObjectRendererTask; prepass?: FrameGraphObjectRendererTask | null; source: FrameGraphTextureHandle },
+  o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask | null; render: FrameGraphObjectRendererTask; before: readonly FrameGraphObjectRendererTask[]; source: FrameGraphTextureHandle },
 ): ScreenSpacePasses {
   const { index: i, camera, plan, geometry } = o;
   let source = o.source;
@@ -74,14 +74,14 @@ export function addScreenSpacePasses(
   }
 
   // ADR 0685: temporal anti-aliasing on the whole drawn image, before the effects, so they work on a stable one. The
-  // jitter goes into the materials' vertex stage (Babylon's TAA material plugin), leaving the motion vectors unjittered;
+  // jitter goes into the materials' vertex stage (Babylon's TAA material plugin), leaving the motion vectors without it;
   // the history reprojects through them and is clamped to the current pixel's neighbourhood.
   let taa: FrameGraphMycoTAATask | null = null;
   if (plan.passes.includes("taa") && geometry) {
-    taa = new FrameGraphMycoTAATask(`taa${i}`, graph); // jittered around its own pass only; cuts reset the history (update)
+    taa = new FrameGraphMycoTAATask(`taa${i}`, graph); // jittered around its own passes only; cuts reset the history (update)
     taa.sourceTexture = source;
     taa.objectRenderer = o.render.objectRenderer;
-    taa.prepass = o.prepass?.objectRenderer;
+    taa.before = o.before.map((t) => t.objectRenderer);
     taa.velocityTexture = geometry.geometryLinearVelocityTexture;
     graph.addTask(taa);
     source = taa.outputTexture;

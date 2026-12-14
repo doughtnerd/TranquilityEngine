@@ -12,6 +12,8 @@
  *
  * ADR 0691 §3: a task can be put right before the render pass, drawing into the same cleared targets (hair's depth
  * prepass): the render pass then draws into that task's outputs.
+ *
+ * ADR 0743: the render pass draws into the depth it is given (`depth`): its own, cleared, or the geometry pass's.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
@@ -92,6 +94,8 @@ export interface ScenePassOptions {
   /** What the camera's cull task leaves. */
   objects: FrameGraphObjectList;
   shadowGenerators: FrameGraphShadowGeneratorTask[];
+  /** The depth buffer the passes test and write: `clear`'s own, or the geometry pass's, already drawn (ADR 0743); null: none. */
+  depth: FrameGraphTextureHandle | null;
   /** Textures its materials sample behind the graph's back (scene depth, fog grid, contact-shadow mask…). */
   reads: FrameGraphTextureHandle[];
   /** Called just before the camera draws its objects. */
@@ -133,7 +137,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   });
   const before = o.prepass ? o.prepass(render) : null;
   render.targetTexture = before ? before.outputTexture : clear.outputTexture;
-  if (clear.depthTexture) render.depthTexture = before ? before.outputDepthTexture : clear.outputDepthTexture;
+  if (o.depth !== null) render.depthTexture = before ? before.outputDepthTexture : o.depth;
   render.camera = camera;
   render.objectList = o.objects;
   render.shadowGenerators = o.shadowGenerators;
@@ -156,7 +160,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   transparent.reads.push(...render.reads);
   transparent.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(scene), undefined, true);
   transparent.targetTexture = render.outputTexture;
-  if (clear.depthTexture) transparent.depthTexture = render.outputDepthTexture;
+  if (o.depth !== null) transparent.depthTexture = render.outputDepthTexture;
   transparent.camera = camera;
   transparent.objectList = blendedOf(o.objects);
   transparent.shadowGenerators = o.shadowGenerators;

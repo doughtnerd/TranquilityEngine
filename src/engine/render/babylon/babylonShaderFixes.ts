@@ -19,6 +19,15 @@
  *   Unreal and HDRP keep scene colour finite: a sun glint on calm water reaches about 10⁷ nits, which a half-float
  *   target stores as +Inf, and every later `c / (1 + c)` (TAA, the tonemap) turns into NaN, drawn black.
  *
+ * - **Clustered lights out of reach (ADR 0744, Babylon 9.32, GLSL and WGSL).** The clustered loop lit a pixel with every
+ *   light of its screen tile and depth slice, near or not: a whole BRDF for a light whose falloff is then zero. The loop
+ *   now reads the light's place and range first and skips one that doesn't reach the pixel, as Unreal's and HDRP's do.
+ *   With glTF falloff (the engine's) the result is the same; the other falloffs, which don't end at the range, are left.
+ * - **The sun's soft shadow with nothing in the way (ADR 0744, Babylon 9.32, GLSL and WGSL).** The cascades' PCSS took its
+ *   32 filter samples even when its blocker search found no blocker, then returned 1. It returns right after the search,
+ *   as Babylon's PCSS for a single map does (in WGSL the filter's samples then name their mip, the map's only one: an
+ *   implicit one isn't allowed after a return that depends on the pixel).
+ *
  * Not public API (ADR 0010).
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
@@ -35,12 +44,45 @@ const CLUSTERED_SHEEN_FIXED = "computeSheenLighting(preInfo,N,sheenOut.sheenColo
 const IRIDESCENCE_MEMBER = "!iridescenceIntensity: f32(?=\\s*#endif)";
 const IRIDESCENCE_MEMBER_FIXED = "iridescenceIntensity: f32,";
 
+/** Where the clustered loop reads a light, in each language, and the same after skipping a light out of reach. */
+const CLUSTERED_LIGHT_WGSL = "!let light=getClusteredLight\\(lightDataTexture,batchOffset\\+maskOffset\\+trailing\\);";
+const CLUSTERED_LIGHT_WGSL_IN_REACH = `let mycoLight=batchOffset+maskOffset+trailing;
+#ifdef USEGLTFLIGHTFALLOFF
+let mycoToLight=textureLoad(lightDataTexture,vec2u(0,mycoLight),0).xyz-posW;
+if (dot(mycoToLight,mycoToLight)*textureLoad(lightDataTexture,vec2u(4,mycoLight),0).y>=1.0) {continue;}
+#endif
+let light=getClusteredLight(lightDataTexture,mycoLight);`;
+const CLUSTERED_LIGHT_GLSL = "!ClusteredLight light=getClusteredLight\\(lightDataTexture,batchOffset\\+maskOffset\\+position\\);";
+const CLUSTERED_LIGHT_GLSL_IN_REACH = `int mycoLight=batchOffset+maskOffset+position;
+#ifdef USEGLTFLIGHTFALLOFF
+vec3 mycoToLight=texelFetch(lightDataTexture,ivec2(0,mycoLight),0).xyz-posW;
+if (dot(mycoToLight,mycoToLight)*texelFetch(lightDataTexture,ivec2(4,mycoLight),0).y>=1.0) {continue;}
+#endif
+ClusteredLight light=getClusteredLight(lightDataTexture,mycoLight);`;
+
+/** The cascades' PCSS after its blocker search (a single map's returns there already, so it doesn't match), and its filter's sample. */
+const BLOCKERS_WGSL = "!(?<=blockerDepth<depthMetric\\);\\}\\s*)var avgBlockerDepth";
+const BLOCKERS_GLSL = "!(?<=numBlocker\\+\\+;\\}\\}\\s*)float avgBlockerDepth";
+const NO_BLOCKER = "if (numBlocker<1.0) {return 1.0;}\n";
+const PCSS_SAMPLE_WGSL = "!textureSampleCompare(?=\\(shadowTexture,shadowSampler,coords\\.xy,i32\\(coords\\.z\\),coords\\.w\\))";
+
 /** The largest value a PBR surface writes per channel (ADR 0707): just under half-float's 65,504. */
 const HDR_OUTPUT_MAX = 65000;
 /** The output clamp's upper bound as Babylon 9.32 ships it (GLSL `clamp(finalColor.rgb,0.,30.0)`, WGSL with `vec3f(…)`). */
 // A lookbehind, not a group: Babylon reads `$1` followed by digits as one group number.
 const OUTPUT_CLAMP = "!(?<=clamp\\(finalColor\\.rgb,(?:vec3f\\()?0\\.\\)?,(?:vec3f\\()?)30\\.0";
 const OUTPUT_CLAMP_FIXED = `${HDR_OUTPUT_MAX}.0`;
+
+const FIXES = {
+  [CLUSTERED_LIGHT_WGSL]: CLUSTERED_LIGHT_WGSL_IN_REACH,
+  [CLUSTERED_LIGHT_GLSL]: CLUSTERED_LIGHT_GLSL_IN_REACH,
+  [BLOCKERS_WGSL]: `${NO_BLOCKER}var avgBlockerDepth`,
+  [BLOCKERS_GLSL]: `${NO_BLOCKER}float avgBlockerDepth`,
+  [PCSS_SAMPLE_WGSL]: "textureSampleCompareLevel",
+  [CLUSTERED_SHEEN]: CLUSTERED_SHEEN_FIXED,
+  [IRIDESCENCE_MEMBER]: IRIDESCENCE_MEMBER_FIXED,
+  [OUTPUT_CLAMP]: OUTPUT_CLAMP_FIXED,
+};
 
 /** @internal The fixes, on every PBR material. No defines, uniforms or samplers: only code replacements. */
 export class MycoBabylonShaderFixes extends MycoMaterialPlugin {
@@ -57,7 +99,7 @@ export class MycoBabylonShaderFixes extends MycoMaterialPlugin {
   override keptValues(): void {}
 
   override getCustomCode(shaderType: string): { [point: string]: string } | null {
-    return shaderType === "fragment" ? { [CLUSTERED_SHEEN]: CLUSTERED_SHEEN_FIXED, [IRIDESCENCE_MEMBER]: IRIDESCENCE_MEMBER_FIXED, [OUTPUT_CLAMP]: OUTPUT_CLAMP_FIXED } : null;
+    return shaderType === "fragment" ? FIXES : null;
   }
 }
 

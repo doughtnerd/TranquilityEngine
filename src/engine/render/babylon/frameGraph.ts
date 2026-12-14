@@ -339,7 +339,7 @@ export class BabylonFrame implements SceneFrame {
     const key = JSON.stringify({
       samples,
       shadows: shadows.map((s) => [s.light.uniqueId, s.cascaded, s.mapSize, s.numCascades]),
-      views: views.map((v, i) => [v.camera.uniqueId, viewSize(v, engine), v.clear ? "clear" : "over", plans[i].key, !!v.overlay && !!this.overlay, !!v.ui && !!this.ui, !!v.previewUI && !!this.previewUI, v.target?.key ?? "", !!v.backdrop, writeBacks[i]]),
+      views: views.map((v, i) => [v.camera.uniqueId, viewSize(v, engine), v.clear ? "clear" : "over", plans[i].key, !!v.overlay && !!this.overlay, !!v.ui && !!this.ui, !!v.previewUI && !!this.previewUI, v.target?.key ?? "", !!v.backdrop, writeBacks[i], !!v.overdraw]),
     });
     if (!this.building) {
       if (key !== this.key) {
@@ -421,7 +421,7 @@ export class BabylonFrame implements SceneFrame {
     // Every camera's clear runs before the shadow maps: a shadow map renders through Babylon's own render
     // target, behind the frame graph's back, and a clear right after it lands on the wrong target.
     const engine = this.scene.getEngine();
-    const targets = views.map((v, i) => addViewTargets(graph, { index: i, size: viewSize(v, engine), plan: plans[i], samples, depth: v.target?.depth !== false }));
+    const targets = views.map((v, i) => addViewTargets(graph, { index: i, size: viewSize(v, engine), plan: plans[i], samples, depth: v.target?.depth !== false, overdraw: !!v.overdraw }));
     this.shadowTasks = shadows.map((s, i) => addShadowTask(graph, s, i, views[0].camera, this.casterList));
     this.buildShadows = shadows;
     this.views = views.map((v, i) => {
@@ -450,7 +450,7 @@ export class BabylonFrame implements SceneFrame {
   }
 
   /** Camera `i`'s tasks, in the order they run: each group built by its own module (ADR 0693). */
-  private viewTasks(graph: FrameGraph, v: CameraView, plan: CameraPassPlan, i: number, { clear, geometryDepth }: ViewTargets, writeBack: boolean): ViewTasks {
+  private viewTasks(graph: FrameGraph, v: CameraView, plan: CameraPassPlan, i: number, { clear, sharesDepth, geometryDepth }: ViewTargets, writeBack: boolean): ViewTasks {
     const scene = this.scene;
     const camera = v.camera;
     const size = viewSize(v, scene.getEngine());
@@ -498,10 +498,13 @@ export class BabylonFrame implements SceneFrame {
     const diffuse = plan.subsurface > 0 && geometry ? addSubsurfaceTarget(graph, { index: i, size }) : null;
     let subsurface: FrameGraphSubsurfaceTask | null = null;
 
-    // ADR 0691 §3: hair's depth prepass, into the camera's cleared depth just before the render pass draws over it.
+    // ADR 0743: the render pass draws into the depth the geometry pass drew, or into its own, cleared.
+    const depth = sharesDepth ? passes.depthDrawn.at(-1)!.outputDepthTexture : clear.depthTexture ? clear.outputDepthTexture : null;
+
+    // ADR 0691 §3: hair's depth prepass, into the render pass's depth just before the render pass draws over it.
     const prepass =
-      plan.hairPrepass && clear.depthTexture
-        ? (render: FrameGraphObjectRendererTask) => addHairPrepass(graph, scene, { index: i, camera, color: clear.outputTexture, depth: clear.outputDepthTexture, objects: passes.culled, shadowGenerators, colourPass: render.objectRenderer.renderPassId })
+      plan.hairPrepass && depth !== null
+        ? (render: FrameGraphObjectRendererTask) => addHairPrepass(graph, scene, { index: i, camera, color: clear.outputTexture, depth, objects: passes.culled, shadowGenerators, colourPass: render.objectRenderer.renderPassId })
         : null;
 
     const reads: FrameGraphTextureHandle[] = [];
@@ -514,6 +517,7 @@ export class BabylonFrame implements SceneFrame {
       index: i,
       camera,
       clear,
+      depth,
       objects: passes.culled,
       shadowGenerators,
       reads,
@@ -541,7 +545,7 @@ export class BabylonFrame implements SceneFrame {
       source = lowres.output;
     }
 
-    const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, prepass: drawn.prepass, source });
+    const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, before: drawn.prepass ? [...passes.depthDrawn, drawn.prepass] : passes.depthDrawn, source });
     const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, ao: ao?.task ?? null, source: screen.output, luts: this.luts, exposures: this.exposures });
     // TAA resolves pre-exposed colour (ADR 0707): automatic exposure's adapted EV, metered after it (last frame's).
     if (screen.taa) screen.taa.exposureEv = post.exposure?.adaptedEv() ?? null;
