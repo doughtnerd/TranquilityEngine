@@ -206,6 +206,13 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     return "MycoLightmapPlugin";
   }
 
+  /** ADR 0735: the mesh's atlas is all it binds. Meshes share materials across atlases, so the textures are bound anyway. */
+  override keptValues(): void {}
+
+  override bindKept(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
+    this.hardBindForSubMesh(ubo, scene, engine, subMesh);
+  }
+
   /** Whether `mesh` draws with a lightmap: a lightmapped source with UV2, in a pass that is lit. */
   private static lit(mesh: AbstractMesh): LightmapAtlas | null {
     const atlas = sources.get(mesh);

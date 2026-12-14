@@ -76,6 +76,9 @@ export class MycoRibbonPlugin extends MycoMaterialPlugin {
   override getClassName(): string {
     return "MycoRibbonPlugin";
   }
+
+  /** It binds nothing (ADR 0735). */
+  override keptValues(): void {}
   override prepareDefines(defines: MaterialDefines): void {
     defines.MYCO_RIBBON = true;
   }

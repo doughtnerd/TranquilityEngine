@@ -372,6 +372,9 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     return "MycoHeightFogPlugin";
   }
 
+  /** It binds the view's values only (ADR 0735). */
+  override keptValues(): void {}
+
   /**
    * While volumetric fog is on (ADR 0675), opaque surfaces skip their own height fog and fog volumes (its apply pass fogs
    * them once, from the scene depth) and transparent ones read the froxel atlas; otherwise the analytic fog.

@@ -10,6 +10,7 @@ import "./babylonShaderFixes";
 // Shadow maps within the device's fragment-texture limit, on every PBR material (ADR 0709).
 import "./shadowBudget";
 import "./steadyDraws"; // draws that are the same as last frame's skip repeated work (ADR 0732)
+import "./steadyMaterials"; // and a material that has not changed is not bound again (ADR 0735)
 import "./drawWrapperGuard"; // a draw wrapper given an effect always has a material context (WebGPU)
 
 /**

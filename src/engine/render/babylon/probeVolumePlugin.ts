@@ -165,6 +165,9 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
     return "MycoProbeVolumePlugin";
   }
 
+  /** It binds the view's values only (ADR 0735). */
+  override keptValues(): void {}
+
   override isReadyForSubMesh(): boolean {
     const s = states.get(this._material.getScene());
     if (!s) return true;

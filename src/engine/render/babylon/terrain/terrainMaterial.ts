@@ -278,6 +278,18 @@ export class TerrainMaterialPlugin extends MycoMaterialPlugin {
     return "TerrainMaterialPlugin";
   }
 
+  /** ADR 0735: the terrain's own size, layers and maps. */
+  override keptValues(put: (value: unknown) => void): void {
+    const s = this.state;
+    for (const v of s.size) put(v);
+    for (const v of s.info) put(v);
+    for (const l of s.layers) for (const v of l) put(v);
+    for (const t of [s.heights, s.splat0, s.splat1, s.albedo, s.normal]) {
+      put(t);
+      put(t?._texture);
+    }
+  }
+
   override getUniforms(): { ubo: { name: string; size: number; type: string }[] } {
     return { ubo: ["mycoTerrainA", "mycoTerrainB", ...LAYER_UNIFORMS].map((name) => ({ name, size: 4, type: "vec4" })) };
   }

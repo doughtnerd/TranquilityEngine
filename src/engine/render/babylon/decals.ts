@@ -191,6 +191,9 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
     return "MycoDecalPlugin";
   }
 
+  /** It binds the view's values only (ADR 0735). */
+  override keptValues(): void {}
+
   override prepareDefines(defines: DecalDefines): void {
     defines.MYCO_DECAL = true;
     defines.MYCO_DECAL_MULTIPLY = this.blend === "multiply";

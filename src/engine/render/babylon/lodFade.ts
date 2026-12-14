@@ -115,6 +115,9 @@ export class MycoLodFadePlugin extends MycoMaterialPlugin {
     return "MycoLodFadePlugin";
   }
 
+  /** It binds nothing (ADR 0735). */
+  override keptValues(): void {}
+
   override prepareDefines(defines: LodFadeDefines, _scene: unknown, mesh: AbstractMesh): void {
     defines.MYCO_LOD_FADE = fadeSources.has(mesh);
   }

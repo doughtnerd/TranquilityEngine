@@ -53,6 +53,9 @@ export class MycoBabylonShaderFixes extends MycoMaterialPlugin {
     return "MycoBabylonShaderFixes";
   }
 
+  /** It binds nothing (ADR 0735). */
+  override keptValues(): void {}
+
   override getCustomCode(shaderType: string): { [point: string]: string } | null {
     return shaderType === "fragment" ? { [CLUSTERED_SHEEN]: CLUSTERED_SHEEN_FIXED, [IRIDESCENCE_MEMBER]: IRIDESCENCE_MEMBER_FIXED, [OUTPUT_CLAMP]: OUTPUT_CLAMP_FIXED } : null;
   }

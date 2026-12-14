@@ -80,6 +80,9 @@ export class MycoShadowBudgetPlugin extends MycoMaterialPlugin {
     return "MycoShadowBudgetPlugin";
   }
 
+  /** It binds nothing (ADR 0735). */
+  override keptValues(): void {}
+
   override fragmentTextures(): number {
     return 0;
   }

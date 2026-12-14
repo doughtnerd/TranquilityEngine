@@ -2,6 +2,26 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Kept material values (2026-12-14)
+
+A draw whose material, mesh and lights haven't changed is no longer bound again. It keeps its values on the GPU and
+takes only the view's from the pass's first draw (ADR 0735). Switched on and off within one page, over four launches,
+frame limit off, Cinematic:
+
+| | Off | On |
+| --- | --- | --- |
+| Harbour frame | 57.1 ms | 51.3 ms |
+| Town frame | 44.0 ms | 41.9 ms |
+| Harbour material binds | 489 | 70 |
+| Town material binds | 168 | 37 |
+
+No GPU errors, also with the camera circling and in Low, High and Ultra. The picture matches, also after live edits. An
+earlier attempt, which skipped repeated settings inside each bind, gained nothing measurable and was dropped.
+
+**Measuring:** separate launches of the old and new builds, timed while recording a GPU trace, showed no gain (harbour
+57.8 and 57.7 ms). The same build varied by up to 12 ms between launches. Switching a change on and off in one page,
+with a control launch where the switch does nothing, gave steady results.
+
 ## Kept render bundles (2026-12-13)
 
 Each WebGPU draw now keeps its recorded commands and plays them back while nothing it recorded changes (ADR 0734). The

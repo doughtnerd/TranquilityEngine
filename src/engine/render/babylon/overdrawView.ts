@@ -85,6 +85,9 @@ export class MycoOverdrawPlugin extends MycoMaterialPlugin {
     return "MycoOverdrawPlugin";
   }
 
+  /** It binds the view's values only (ADR 0735). */
+  override keptValues(): void {}
+
   override prepareDefines(defines: OverdrawDefines, scene: Scene, mesh: AbstractMesh): void {
     const on = overdrawOn(scene);
     defines.MYCO_OVERDRAW = on;

@@ -1,0 +1,244 @@
+// ADR 0735: a material that hasn't changed is not bound again (`render/babylon/steadyMaterials.ts`). No WebGPU in
+// Node, so the null engine stands in for Babylon's WebGPU engine with the members a bind reads. Materials, meshes and
+// the uniform block with its buffer per draw are Babylon's own; `gpu` is what each draw's buffer holds when it draws.
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
+import { Color3 } from "@babylonjs/core/Maths/math.color.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
+import { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pbr } from "../render/babylon/enginePbr";
+import { MycoMaterialPlugin } from "../render/babylon/mycoMaterialPlugin";
+
+class Engine extends NullEngine {
+  override get supportsUniformBuffers() {
+    return true;
+  }
+}
+
+interface Block extends Pick<UniformBuffer, "addUniform" | "create" | "getBuffer"> {
+  updateUniform(name: string, data: number[], size: number): void;
+  _uniformLocations: Record<string, number>;
+  _updateOwnerKeyed(owner: object): void;
+}
+interface Draw {
+  buffers: Record<string, unknown>;
+  setBuffer(name: string, buffer: unknown): void;
+}
+
+let engine: Engine;
+let scene: Scene;
+let binds: number;
+let uploaded: Map<unknown, Float32Array>;
+let frame: number;
+
+/** A compiled shader whose block holds `values`, written by name as WebGPU's pipeline context does. */
+function shader(values: Record<string, number>, defines = "#define FOG") {
+  const block = new UniformBuffer(engine, undefined, undefined, "LeftOver", false, true) as unknown as Block;
+  for (const [name, size] of Object.entries(values)) block.addUniform(name, size);
+  block.create();
+  const pipeline = { uniformBuffer: block, shaderProcessingContext: { textureNames: [] } };
+  const write = (name: string, v: number[]) => {
+    if (name in values) block.updateUniform(name, v, values[name]!);
+  };
+  const own: Record<string, unknown> = {
+    defines,
+    getPipelineContext: () => pipeline,
+    getEngine: () => engine,
+    setColor3: (n: string, c: Color3) => write(n, [c.r, c.g, c.b]),
+    setColor4: (n: string, c: Color3, a: number) => write(n, [c.r, c.g, c.b, a]),
+    setFloat4: (n: string, ...v: number[]) => write(n, v),
+    setFloat: (n: string, v: number) => write(n, [v]),
+  };
+  // Babylon sets many values a small shader doesn't have.
+  const effect = new Proxy(own, { get: (o, k) => (k in o ? o[k as string] : () => undefined) }) as unknown as Effect;
+  return { effect, block };
+}
+type Shader = ReturnType<typeof shader>;
+
+const VALUES = { vAlbedoColor: 4, vFogColor: 3 };
+
+/** A box with its own material, and how it is drawn. */
+function thing(s: Shader, name = "thing") {
+  const mesh = CreateBox(name, {}, scene);
+  const material = pbr(`${name} material`, scene);
+  mesh.material = material;
+  const draw: Draw = {
+    buffers: {},
+    setBuffer(n, b) {
+      this.buffers[n] = b;
+    },
+  };
+  const own = { textures: {}, samplers: {} };
+  mesh.subMeshes[0]!.setEffect(s.effect, { METALLICWORKFLOW: true } as unknown as MaterialDefines);
+  const transfer = mesh.transferToEffect.bind(mesh);
+  mesh.transferToEffect = (world) => {
+    binds++;
+    transfer(world);
+  };
+  return { mesh, material, draw, own, shader: s };
+}
+type Thing = ReturnType<typeof thing>;
+
+/** Draws `things` as one pass of a new frame; returns what each draw's GPU buffer holds, and how many were bound. */
+function pass(...things: Thing[]) {
+  Object.assign(engine, { _frameId: ++frame });
+  scene.incrementRenderId();
+  scene.resetCachedMaterial();
+  binds = 0;
+  const gpu = things.map((t) => {
+    Object.assign(engine, { _currentDrawContext: t.draw, _currentMaterialContext: t.own });
+    t.material.bindForSubMesh(t.mesh.computeWorldMatrix(), t.mesh, t.mesh.subMeshes[0]!);
+    t.shader.block._updateOwnerKeyed(t.draw);
+    return t.shader.block.getBuffer();
+  });
+  const read = (i: number, name: string, size = 3) => {
+    const at = things[i]!.shader.block._uniformLocations[name]!;
+    return Array.from(uploaded.get(gpu[i])!.subarray(at, at + size), (v) => +v.toFixed(3));
+  };
+  return { binds, read };
+}
+
+beforeEach(() => {
+  engine = new Engine();
+  Object.defineProperty(engine, "isWebGPU", { value: true });
+  uploaded = new Map();
+  frame = 0;
+  let id = 0;
+  const create = (data: ArrayLike<number>) => {
+    const b = { uniqueId: ++id, references: 1 };
+    uploaded.set(b, Float32Array.from(data));
+    return b;
+  };
+  Object.assign(engine, { createUniformBuffer: create, createDynamicUniformBuffer: create, updateUniformBuffer: (b: object, data: ArrayLike<number>) => uploaded.set(b, Float32Array.from(data)) });
+  Object.assign((engine as unknown as { _features: object })._features, { trackUbosInFrame: true, checkUbosContentBeforeUpload: true });
+  scene = new Scene(engine);
+  scene.activeCamera = new FreeCamera("camera", Vector3.Zero(), scene);
+  scene.fogMode = Scene.FOGMODE_LINEAR;
+  scene.fogColor = new Color3(0.5, 0.5, 0.5);
+});
+afterEach(() => engine.dispose());
+
+/** Draws until every value is known to be steady. */
+const settle = (...things: Thing[]) => {
+  for (let i = 0; i < 4; i++) pass(...things);
+};
+
+/** A colour as a material with image processing is given the fog's. */
+const linear = (c: Color3) => c.toLinearSpace().asArray().map((v) => +v.toFixed(3));
+
+describe("kept materials (ADR 0735)", () => {
+  it("binds only a pass's first draw while nothing changes, and every draw keeps its own values", () => {
+    const s = shader(VALUES);
+    const a = thing(s), b = thing(s), c = thing(s);
+    a.material.albedoColor = new Color3(1, 0, 0);
+    b.material.albedoColor = new Color3(0, 1, 0);
+    c.material.albedoColor = new Color3(0, 0, 1);
+    expect(pass(a, b, c).binds).toBe(3);
+    settle(a, b, c);
+    const p = pass(a, b, c);
+    expect(p.binds).toBe(1);
+    expect([p.read(0, "vAlbedoColor"), p.read(1, "vAlbedoColor"), p.read(2, "vAlbedoColor")]).toEqual([[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+  });
+
+  it("gives kept draws the view's new values", () => {
+    const s = shader(VALUES);
+    const a = thing(s), b = thing(s);
+    settle(a, b);
+    scene.fogColor = new Color3(0.25, 0.5, 0.75);
+    const p = pass(a, b);
+    expect(p.binds).toBe(1);
+    expect(p.read(1, "vFogColor")).toEqual(linear(scene.fogColor));
+  });
+
+  it("takes them from another shader's draw, wherever its block has them", () => {
+    const a = thing(shader(VALUES)), b = thing(shader({ vFogColor: 3, vEmissiveColor: 3, vAlbedoColor: 4 }, "#define FOG\n#define BUMP"));
+    settle(a, b);
+    scene.fogColor = new Color3(0.1, 0.2, 0.3);
+    const p = pass(a, b);
+    expect(p.binds).toBe(1);
+    expect(p.read(1, "vFogColor")).toEqual(linear(scene.fogColor));
+  });
+
+  it("binds a shader compiled with other view defines itself", () => {
+    const a = thing(shader(VALUES)), b = thing(shader(VALUES, "#define FOG\n#define SHADOWS"));
+    settle(a, b);
+    expect(pass(a, b).binds).toBe(2);
+  });
+
+  it.each<[string, (t: Thing) => void]>([
+    ["a colour changed in place", (t) => t.material.albedoColor.set(0.2, 0.4, 0.6)],
+    ["a new colour", (t) => (t.material.albedoColor = new Color3(0.2, 0.4, 0.6))],
+  ])("uploads %s at once", (_what, change) => {
+    const s = shader(VALUES);
+    const a = thing(s), b = thing(s);
+    settle(a, b);
+    change(b);
+    const p = pass(a, b);
+    expect(p.binds).toBe(2);
+    expect(p.read(1, "vAlbedoColor")).toEqual([0.2, 0.4, 0.6]);
+  });
+
+  it.each<[string, (t: Thing) => void]>([
+    ["its roughness", (t) => (t.material.roughness = 0.3)],
+    ["its clear coat", (t) => Object.assign(t.material.clearCoat, { isEnabled: true, intensity: 0.4 })],
+    ["its visibility", (t) => (t.mesh.visibility = 0.5)],
+    ["its place", (t) => (t.mesh.position.x = 3)],
+    ["whether it receives shadows", (t) => (t.mesh.receiveShadows = !t.mesh.receiveShadows)],
+    ["its texture bindings (reset)", (t) => (t.own.textures = {})],
+    ["the scene's environment intensity", () => (scene.environmentIntensity = 2)],
+    ["its lights", (t) => new HemisphericLight("lamp", Vector3.Up(), scene).includedOnlyMeshes.push(t.mesh)],
+  ])("binds a draw again when %s changes", (_what, change) => {
+    const s = shader(VALUES);
+    const a = thing(s), b = thing(s);
+    settle(a, b);
+    change(b);
+    expect(pass(a, b).binds).toBe(2);
+  });
+
+  it("binds a moved mesh until last frame's place is this frame's too", () => {
+    const s = shader(VALUES);
+    const a = thing(s), b = thing(s);
+    settle(a, b);
+    b.mesh.position.x = 3;
+    expect([pass(a, b).binds, pass(a, b).binds, pass(a, b).binds]).toEqual([2, 2, 1]);
+  });
+
+  it("always binds a shader with a value it doesn't know", () => {
+    const s = shader({ ...VALUES, somethingNew: 4 });
+    const a = thing(s), b = thing(s);
+    settle(a, b);
+    expect(pass(a, b).binds).toBe(2);
+  });
+
+  it("binds a material whose plugin doesn't state its values, and one that does when they change", () => {
+    class Silent extends MycoMaterialPlugin {
+      constructor(t: Thing, name: string) {
+        super(t.material, name, 300, {});
+        this.register();
+      }
+      override getClassName(): string {
+        return "TestPlugin";
+      }
+    }
+    class Stating extends Silent {
+      amount = 1;
+      override keptValues(put: (value: unknown) => void): void {
+        put(this.amount);
+      }
+    }
+    const s = shader(VALUES);
+    const a = thing(s), silent = thing(s), stating = thing(s);
+    new Silent(silent, "Silent");
+    const plugin = new Stating(stating, "Stating");
+    settle(a, silent, stating);
+    expect(pass(a, silent, stating).binds).toBe(2);
+    plugin.amount = 2;
+    expect(pass(a, silent, stating).binds).toBe(3);
+  });
+});

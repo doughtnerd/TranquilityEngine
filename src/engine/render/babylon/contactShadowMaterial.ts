@@ -127,6 +127,9 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
     return "MycoContactShadowPlugin";
   }
 
+  /** It binds the view's values only (ADR 0735). */
+  override keptValues(): void {}
+
   override prepareDefines(defines: ContactShadowDefines, scene: Scene, mesh: AbstractMesh): void {
     // Opaque draws only, as Unreal's screen-space contact shadows: the mask is marched from the opaque depth, so a
     // blended surface in front of it (water over the seabed) took the shadow of what lies behind it.

@@ -14,6 +14,10 @@
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
+import type { Scene } from "@babylonjs/core/scene.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 
 /** @internal A Babylon material plugin registered after its subclass's fields are set. */
@@ -45,6 +49,17 @@ export abstract class MycoMaterialPlugin extends MaterialPluginBase {
     this.getSamplers(samplers);
     return samplers.length;
   }
+
+  /**
+   * ADR 0735: what the plugin's binds read for this draw besides the view (its own settings, the mesh's), one `put` each,
+   * so that a draw with the same values isn't bound again (`steadyMaterials.ts`). A plugin without it is always bound.
+   * One whose binds give every draw of a pass the same, or that binds nothing, puts nothing. A new uniform or texture
+   * also goes in that file's lists.
+   */
+  keptValues?(put: (value: unknown) => void, subMesh: SubMesh): void;
+
+  /** Binds the textures that differ between meshes with the same material, for a draw that isn't bound again. */
+  bindKept?(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void;
 
   /** The languages the plugin has code for: WGSL and GLSL. A plugin with code in fewer overrides this. */
   override isCompatible(shaderLanguage: ShaderLanguage): boolean {

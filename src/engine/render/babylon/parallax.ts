@@ -70,6 +70,11 @@ export class MycoParallaxPlugin extends MycoMaterialPlugin {
     return "MycoParallaxPlugin";
   }
 
+  /** ADR 0735: its bind watches for another step count. */
+  override keptValues(put: (value: unknown) => void): void {
+    put(this.steps());
+  }
+
   /** How the material draws its height (the bump texture's alpha): `off` leaves Babylon's own parallax settings. */
   get mode(): MaterialParallax {
     return this.drawn;

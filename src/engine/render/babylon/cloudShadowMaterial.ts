@@ -149,6 +149,9 @@ export class MycoCloudShadowPlugin extends MycoMaterialPlugin {
     return "MycoCloudShadowPlugin";
   }
 
+  /** It binds the view's values only (ADR 0735). */
+  override keptValues(): void {}
+
   override prepareDefines(defines: CloudShadowDefines, scene: Scene, mesh: AbstractMesh): void {
     defines.MYCO_CLOUD_SHADOW = !drawsGeometryOnly(scene) && !!states.get(scene)?.map && mesh.receiveShadows;
   }

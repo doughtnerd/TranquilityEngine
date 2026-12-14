@@ -121,6 +121,9 @@ export class MycoAmbientOcclusionPlugin extends MycoMaterialPlugin {
     return "MycoAmbientOcclusionPlugin";
   }
 
+  /** It binds the view's values only (ADR 0735). */
+  override keptValues(): void {}
+
   override prepareDefines(defines: AODefines, scene: Scene, mesh: AbstractMesh): void {
     defines.MYCO_SSAO = !drawsGeometryOnly(scene) && !!states.get(scene)?.on && !this._material.needAlphaBlendingForMesh(mesh);
   }
