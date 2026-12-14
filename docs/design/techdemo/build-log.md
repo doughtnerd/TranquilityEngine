@@ -2,6 +2,12 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Shadow casters culled in WebAssembly (2026-12-14)
+
+The boxes of all shadow casters are tested against a cascade in one WebAssembly call, and a cascade whose casters are the
+same keeps its instances (ADR 0739). Handing the harbour's four cascades their casters went from 0.9 to 0.4 ms. Paired
+frames: harbour 32.4 → 31.6 ms (± 1.1), town 32.4 → 30.6 ms (± 1.8). No GPU errors.
+
 ## Kept render scene (2026-12-14)
 
 The mesh feature now syncs a renderer, and lists it for a view, only when something it's drawn from changed (ADR 0738).

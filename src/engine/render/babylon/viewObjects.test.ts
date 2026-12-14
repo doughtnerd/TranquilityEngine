@@ -51,14 +51,14 @@ describe("per-view object lists (ADR 0542 §3)", () => {
 
   it("combines cascade expanders: the first that claims a caster expands it", () => {
     const a = new Mesh("a", scene), b = new Mesh("b", scene), out = new Mesh("out", scene);
-    const claim = (mine: AbstractMesh): CascadeExpander => ({ expand: (m, _l, _layer, _p, o) => (m === mine ? (o.push(out), true) : false) });
+    const claim = (mine: AbstractMesh): CascadeExpander => ({ begin: () => {}, expand: (m, o) => (m === mine ? (o.push(out), true) : false) });
     expect(cascadesOf([drawing([], [])])).toBeNull();
     const one = claim(a);
     expect(cascadesOf([drawing([], [], one)])).toBe(one);
     const both = cascadesOf([drawing([], [], claim(a)), drawing([], [], claim(b))])!;
     const got: AbstractMesh[] = [];
-    expect(both.expand(b, 1, 0, [], got, null)).toBe(true);
-    expect(both.expand(out, 1, 0, [], got, null)).toBe(false);
+    expect(both.expand(b, got)).toBe(true);
+    expect(both.expand(out, got)).toBe(false);
     expect(got).toEqual([out]);
   });
 

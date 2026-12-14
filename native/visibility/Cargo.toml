@@ -6,6 +6,7 @@
 # Crates (in dependency order):
 #   vis-raster      no_std + alloc: the depth buffer, clipping, the simd128 rasteriser and its scalar reference, the coarse
 #                   min level, the occludee test and the conservativeness rules (ADR 0543 section 3).
+#   vis-cull        shadow caster culling per cascade over the render scene's flat arrays (ADR 0739).
 #   vis-trim        import time: per-triangle error of an occluder stand-in against its original, hole trimming,
 #                   the edge-neighbour table (std; never in the runtime module).
 #   vis-wasm        the runtime boundary (setup through wasm-bindgen, per-frame data through raw views over linear memory).
@@ -24,6 +25,7 @@ publish = false
 [workspace.dependencies]
 vis-raster = { path = "crates/vis-raster" }
 vis-trim = { path = "crates/vis-trim" }
+vis-cull = { path = "crates/vis-cull" }
 # sqrt for the no_std core: core has no f32 maths (floor and ceil are done with casts in the raster setup).
 libm = { version = "0.2", default-features = false }
 # The boundary's glue for setup calls; build.mjs checks wasm-bindgen-cli against this pin.

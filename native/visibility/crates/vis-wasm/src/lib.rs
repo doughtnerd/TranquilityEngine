@@ -14,7 +14,14 @@
 //!    counters at `stats_ptr` ([`STATS_LEN`] u32).
 //!
 //! `depth_ptr` is the last view's buffer (`width * height` floats of 1/w, 0 = empty) for the debug image.
+//!
+//! Shadow caster culling (ADR 0739) shares the module but not the core: `casters_new` makes a set of casters (one per
+//! renderer), `casters_reserve` sizes it, and the JavaScript side writes boxes and owners through views over
+//! `casters_boxes_ptr` and `casters_owners_ptr`, planes through `casters_planes_ptr`, calls `casters_cull` and reads the
+//! query's answer at `casters_inside_ptr` and `casters_versions_ptr`. Reserving may move every region, and may grow the
+//! memory.
 use std::cell::RefCell;
+use vis_cull::{Casters, Size};
 use vis_raster::{Config, FrameError, Occluders, Occlusion, Reject, View};
 use wasm_bindgen::prelude::*;
 
@@ -284,4 +291,112 @@ pub fn occlude(n_triangles: u32, n_boxes: u32) -> u32 {
 #[wasm_bindgen]
 pub fn buffer_size() -> u32 {
     with(|c| ((c.width as u32) << 16) | c.height as u32).unwrap_or(0)
+}
+
+/// Planes a caster query may have.
+pub const MAX_PLANES: usize = 16;
+
+/// The page's sets of casters, by handle, and the planes of the next query.
+struct CasterSets {
+    sets: Vec<Option<Casters>>,
+    planes: [f32; MAX_PLANES * 4],
+}
+
+thread_local! {
+    static CASTERS: RefCell<CasterSets> = const {
+        RefCell::new(CasterSets { sets: Vec::new(), planes: [0.0; MAX_PLANES * 4] })
+    };
+}
+
+fn with_casters<R>(set: u32, f: impl FnOnce(&mut Casters, &[f32]) -> R) -> Option<R> {
+    CASTERS.with(|c| {
+        let CasterSets { sets, planes } = &mut *c.borrow_mut();
+        sets.get_mut(set as usize)
+            .and_then(Option::as_mut)
+            .map(|s| f(s, planes))
+    })
+}
+
+/// A new, empty set of casters: its handle.
+#[wasm_bindgen]
+pub fn casters_new() -> u32 {
+    CASTERS.with(|c| {
+        let sets = &mut c.borrow_mut().sets;
+        let at = sets.iter().position(Option::is_none).unwrap_or(sets.len());
+        if at == sets.len() {
+            sets.push(None);
+        }
+        sets[at] = Some(Casters::default());
+        at as u32
+    })
+}
+
+/// Frees a set of casters.
+#[wasm_bindgen]
+pub fn casters_free(set: u32) {
+    CASTERS.with(|c| {
+        if let Some(s) = c.borrow_mut().sets.get_mut(set as usize) {
+            *s = None;
+        }
+    });
+}
+
+/// Room for `casters` casters of `owners` owners; the boxes and owners are to be written again.
+#[wasm_bindgen]
+pub fn casters_reserve(set: u32, casters: u32, owners: u32) {
+    with_casters(set, |c, _| c.reserve(casters as usize, owners as usize));
+}
+
+/// The boxes' address: six columns as long as the set's room (min x, y, z, max x, y, z).
+#[wasm_bindgen]
+pub fn casters_boxes_ptr(set: u32) -> u32 {
+    with_casters(set, |c, _| addr(c.boxes.as_ptr())).unwrap_or(0)
+}
+
+/// The owners' address: one u32 a caster.
+#[wasm_bindgen]
+pub fn casters_owners_ptr(set: u32) -> u32 {
+    with_casters(set, |c, _| addr(c.owners.as_ptr())).unwrap_or(0)
+}
+
+/// Where a query's planes go: up to [`MAX_PLANES`], four floats each, pointing inwards.
+#[wasm_bindgen]
+pub fn casters_planes_ptr() -> u32 {
+    CASTERS.with(|c| addr(c.borrow().planes.as_ptr()))
+}
+
+/// Tests the first `n` casters against the first `planes` planes, and against a smallest size seen from an eye when
+/// `threshold` is over 0, as query `query`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn casters_cull(
+    set: u32,
+    query: u32,
+    n: u32,
+    planes: u32,
+    threshold: f32,
+    x: f32,
+    y: f32,
+    z: f32,
+) {
+    let size = (threshold > 0.0).then_some(Size {
+        eye: [x, y, z],
+        threshold,
+    });
+    let count = (planes as usize).min(MAX_PLANES) * 4;
+    with_casters(set, |c, p| {
+        c.cull(query as usize, n as usize, &p[..count], size)
+    });
+}
+
+/// A query's answer's address: one byte a caster, 1 inside. Only for a query that has run.
+#[wasm_bindgen]
+pub fn casters_inside_ptr(set: u32, query: u32) -> u32 {
+    with_casters(set, |c, _| addr(c.inside(query as usize).as_ptr())).unwrap_or(0)
+}
+
+/// A query's versions' address: one u32 an owner, the same while the same casters of it are inside.
+#[wasm_bindgen]
+pub fn casters_versions_ptr(set: u32, query: u32) -> u32 {
+    with_casters(set, |c, _| addr(c.versions(query as usize).as_ptr())).unwrap_or(0)
 }

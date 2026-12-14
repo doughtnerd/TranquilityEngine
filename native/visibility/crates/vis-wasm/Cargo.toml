@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 vis-raster.workspace = true
+vis-cull.workspace = true
 wasm-bindgen.workspace = true
 
 [build-dependencies]

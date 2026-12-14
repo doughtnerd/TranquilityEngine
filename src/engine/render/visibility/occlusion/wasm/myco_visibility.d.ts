@@ -12,6 +12,52 @@ export function boxes_ptr(): number;
 export function buffer_size(): number;
 
 /**
+ * The boxes' address: six columns as long as the set's room (min x, y, z, max x, y, z).
+ */
+export function casters_boxes_ptr(set: number): number;
+
+/**
+ * Tests the first `n` casters against the first `planes` planes, and against a smallest size seen from an eye when
+ * `threshold` is over 0, as query `query`.
+ */
+export function casters_cull(set: number, query: number, n: number, planes: number, threshold: number, x: number, y: number, z: number): void;
+
+/**
+ * Frees a set of casters.
+ */
+export function casters_free(set: number): void;
+
+/**
+ * A query's answer's address: one byte a caster, 1 inside. Only for a query that has run.
+ */
+export function casters_inside_ptr(set: number, query: number): number;
+
+/**
+ * A new, empty set of casters: its handle.
+ */
+export function casters_new(): number;
+
+/**
+ * The owners' address: one u32 a caster.
+ */
+export function casters_owners_ptr(set: number): number;
+
+/**
+ * Where a query's planes go: up to [`MAX_PLANES`], four floats each, pointing inwards.
+ */
+export function casters_planes_ptr(): number;
+
+/**
+ * Room for `casters` casters of `owners` owners; the boxes and owners are to be written again.
+ */
+export function casters_reserve(set: number, casters: number, owners: number): void;
+
+/**
+ * A query's versions' address: one u32 an owner, the same while the same casters of it are inside.
+ */
+export function casters_versions_ptr(set: number, query: number): number;
+
+/**
  * The last view's depth buffer's address (`width * height` floats).
  */
 export function depth_ptr(): number;
@@ -84,6 +130,15 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly boxes_ptr: () => number;
     readonly buffer_size: () => number;
+    readonly casters_boxes_ptr: (a: number) => number;
+    readonly casters_cull: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly casters_free: (a: number) => void;
+    readonly casters_inside_ptr: (a: number, b: number) => number;
+    readonly casters_new: () => number;
+    readonly casters_owners_ptr: (a: number) => number;
+    readonly casters_planes_ptr: () => number;
+    readonly casters_reserve: (a: number, b: number, c: number) => void;
+    readonly casters_versions_ptr: (a: number, b: number) => number;
     readonly depth_ptr: () => number;
     readonly errors_ptr: () => number;
     readonly hidden_ptr: () => number;

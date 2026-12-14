@@ -46,7 +46,8 @@ import { addLodFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { LIGHTMAP_ST_ATTRIBUTE, markLightmapSource, setLightmapST } from "./lightmapPlugin";
 import { meshOf, modelSubMeshes } from "./modelVertices";
-import { aabbInPlanes, bigEnough, type CascadeExpander, type CasterSize } from "./shadowCulling";
+import { CasterScene, type CasterAnswer, type CasterSize } from "../visibility/casterCulling";
+import type { CascadeExpander } from "./shadowCulling";
 import { setMeshLayer } from "./layerMasks";
 import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
@@ -156,6 +157,9 @@ interface ThinPass {
   used: number;
   /** Filled on demand (a cascade), not by `endPasses`. */
   readonly deferred: boolean;
+  /** A cascade's: what it was filled from, `ThinBatch.casters` and its version in the cascade's answer. */
+  filled: number;
+  answered: number;
 }
 
 interface ThinBatch {
@@ -173,6 +177,9 @@ interface ThinBatch {
   sts: Float32Array | null;
   dirty: boolean;
   castShadows: boolean;
+  /** Its number among the casters' owners, or -1; and a number that grows when its casters, or anything in one, change. */
+  owner: number;
+  casters: number;
   /** Its per-pass sources (ADR 0542 §3). */
   passes: Map<PassKey, ThinPass>;
 }
@@ -200,6 +207,8 @@ class ThinDrawable implements Drawable {
   /** The passes that list it. */
   readonly passes: ThinPass[] = [];
   index = -1;
+  /** Its number among the shadow casters (ADR 0739) while `CASTERS_PASS` lists it, else -1. */
+  caster = -1;
   /** Names its matrix, fade and lightmap scale-offset: a new number each time one changes. */
   contents = ++contentsMade;
   /** Its matrix before it last moved, and the frame that was (`MeshBatches.frame`): motion vectors read them. */
@@ -217,7 +226,7 @@ class ThinDrawable implements Drawable {
     readonly key: string,
     readonly draw: DrawKey,
     readonly batch: ThinBatch,
-    private readonly clock: { readonly frame: number; readonly touched: Set<ThinPass> },
+    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly casters: CasterScene },
   ) {
     transformAabb(meshBounds(draw.src), this.matrix, 0, this.box);
   }
@@ -243,14 +252,15 @@ class ThinDrawable implements Drawable {
   }
   setMatrix(m: Matrix): void {
     // Where it starts isn't a move; nor does a second one in a frame change where it was last frame.
-    if (this.placed && this.movedAt !== this.clock.frame) {
+    if (this.placed && this.movedAt !== this.owner.frame) {
       this.before.set(this.matrix);
-      this.movedAt = this.clock.frame;
+      this.movedAt = this.owner.frame;
     }
     this.placed = true;
     this.changed();
     m.copyToArray(this.matrix);
     transformAabb(meshBounds(this.draw.src), this.matrix, 0, this.box);
+    if (this.caster >= 0) this.owner.casters.setBox(this.caster, this.box);
     if (this.index >= 0) {
       this.batch.buffer.set(this.matrix, this.index * 16);
       this.batch.dirty = true;
@@ -258,13 +268,26 @@ class ThinDrawable implements Drawable {
   }
   private changed(): void {
     this.contents = ++contentsMade;
-    for (const p of this.passes) this.clock.touched.add(p);
+    for (const p of this.passes) this.owner.touched.add(p);
+  }
+  /** Into the shadow casters, or out of them. */
+  cast(on: boolean): void {
+    if (on === this.caster >= 0) return;
+    const { casters } = this.owner, b = this.batch;
+    if (on) {
+      if (b.owner < 0) b.owner = casters.addOwner();
+      this.caster = casters.add(b.owner, this.box);
+    } else {
+      casters.remove(this.caster);
+      this.caster = -1;
+    }
   }
   /** Out of every pass that lists it. */
   leave(): void {
+    this.cast(false);
     for (const p of this.passes) {
       p.list.splice(placeOf(p.list, this.id), 1);
-      this.clock.touched.add(p);
+      this.owner.touched.add(p);
     }
     this.passes.length = 0;
   }
@@ -354,6 +377,15 @@ export class MeshBatches implements CascadeExpander {
   frame = 0;
   /** `flush` calls so far: what free instances' ages count in. */
   private frames = 0;
+  /** The boxes of everything `CASTERS_PASS` lists, for `begin` (ADR 0739). */
+  readonly casters = new CasterScene(() => {
+    for (const b of this.batches.values()) if (b.kind === "thin") b.casters++;
+  });
+  /** Each cascade's number among the casters' queries, by its pass, and when it last drew. */
+  private readonly queries = new Map<PassKey, { readonly query: number; used: number }>();
+  /** What `expand` fills now (`begin`). */
+  private readonly planes: number[] = [];
+  private cascade: { readonly pass: PassKey; readonly answer: CasterAnswer } | null = null;
   private sweptAt = -Infinity;
   private passMode = false;
   /** Passes whose list, or something in it, changed since they were last uploaded. */
@@ -473,7 +505,7 @@ export class MeshBatches implements CascadeExpander {
         if (sts) markLightmapSource(source, k.lightmap!, sts);
         source.thinInstanceCount = 0;
         source.setEnabled(false);
-        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, passes: new Map() };
+        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, passes: new Map() };
       } else {
         source.isVisible = false; // only its instances draw
         source.isPickable = false;
@@ -559,7 +591,10 @@ export class MeshBatches implements CascadeExpander {
       if (b.kind !== "thin") continue;
       for (const p of b.passes.values()) {
         if (p.deferred) continue;
-        for (const d of p.list) d.passes.length = 0;
+        for (const d of p.list) {
+          d.passes.length = 0;
+          d.cast(false);
+        }
         p.list.length = 0;
         this.touched.add(p);
       }
@@ -580,6 +615,7 @@ export class MeshBatches implements CascadeExpander {
     if (d.passes.includes(p)) return;
     p.list.splice(placeOf(p.list, d.id), 0, d);
     d.passes.push(p);
+    if (pass === CASTERS_PASS) d.cast(true);
     this.touched.add(p);
   }
 
@@ -601,6 +637,8 @@ export class MeshBatches implements CascadeExpander {
     for (const p of touched) {
       const drew = p.count > 0;
       if (this.upload(p, p.list)) moving.add(p);
+      const casters = this.casterOwner.get(p.source);
+      if (casters) casters.casters++;
       if (drew !== p.count > 0) {
         this.drawing = null;
         p.used = this.now;
@@ -618,6 +656,7 @@ export class MeshBatches implements CascadeExpander {
         b.passes.delete(key);
       }
     }
+    for (const [key, q] of this.queries) if (this.now - q.used > PASS_RETAIN_SECONDS) this.queries.delete(key);
   }
 
   /** Append the source meshes that draw something in `pass` (after `endPasses`). */
@@ -638,18 +677,41 @@ export class MeshBatches implements CascadeExpander {
   }
 
   /**
-   * `CascadeExpander`: a thin batch's casters source becomes the source of cascade `layer` of caster list `list`,
-   * holding only the casters whose world AABB reaches the cascade (`planes`) and is big enough for `size` (ADR 0710);
-   * nothing when none does.
+   * `CascadeExpander`: find, for every batch at once, the casters whose world AABB reaches cascade `layer` of caster list
+   * `list` (`planes`) and is big enough for `size` (ADR 0710, 0739).
    */
-  expand(mesh: AbstractMesh, list: number, layer: number, planes: readonly Plane[], out: AbstractMesh[], size: CasterSize | null): boolean {
+  begin(list: number, layer: number, planes: readonly Plane[], size: CasterSize | null): void {
+    const pass: PassKey = `cascade:${list}:${layer}`;
+    let q = this.queries.get(pass);
+    if (!q) {
+      const taken = new Set([...this.queries.values()].map((o) => o.query));
+      let query = 0;
+      while (taken.has(query)) query++;
+      this.queries.set(pass, (q = { query, used: 0 }));
+    }
+    q.used = this.now;
+    this.planes.length = 0;
+    for (const p of planes) this.planes.push(p.normal.x, p.normal.y, p.normal.z, p.d);
+    this.cascade = { pass, answer: this.casters.cull(q.query, this.planes, size) };
+  }
+
+  /**
+   * A thin batch's casters source becomes its source for the cascade `begin` named, holding only the casters that reach
+   * it; nothing when none does. One whose casters are as they were, and the same ones reach the cascade, draws what it holds.
+   */
+  expand(mesh: AbstractMesh, out: AbstractMesh[]): boolean {
     const b = this.casterOwner.get(mesh);
-    if (!b) return false;
-    const casters = b.passes.get(CASTERS_PASS)?.list ?? [];
-    const p = this.pass(b, `cascade:${list}:${layer}`, true);
-    p.list.length = 0;
-    for (const d of casters) if (aabbInPlanes(d.box, planes) && (!size || bigEnough(d.box, size))) p.list.push(d);
-    this.upload(p, p.list);
+    if (!b || !this.cascade) return false;
+    const { pass, answer } = this.cascade;
+    const p = this.pass(b, pass, true);
+    const answered = answer.versions[b.owner] ?? 0;
+    if (p.filled !== b.casters || p.answered !== answered) {
+      p.filled = b.casters;
+      p.answered = answered;
+      p.list.length = 0;
+      for (const d of b.passes.get(CASTERS_PASS)?.list ?? []) if (answer.inside[d.caster]) p.list.push(d);
+      this.upload(p, p.list);
+    }
     p.used = this.now;
     if (p.count > 0) out.push(p.source);
     return true;
@@ -661,6 +723,7 @@ export class MeshBatches implements CascadeExpander {
       b.source.dispose();
     }
     this.batches.clear();
+    this.casters.dispose();
   }
 
   private pass(b: ThinBatch, key: PassKey, deferred: boolean): ThinPass {
@@ -681,7 +744,7 @@ export class MeshBatches implements CascadeExpander {
     if (sts) markLightmapSource(source, b.draw.lightmap!, sts);
     source.thinInstanceCount = 0;
     source.setEnabled(false);
-    p = { source, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred };
+    p = { source, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1 };
     b.passes.set(key, p);
     this.passOwner.set(source, b);
     if (key === CASTERS_PASS) this.casterOwner.set(source, b);
@@ -755,7 +818,13 @@ export class MeshBatches implements CascadeExpander {
   }
 
   private disposePass(p: ThinPass): void {
-    if (!p.deferred) for (const d of p.list) d.passes.splice(d.passes.indexOf(p), 1);
+    const casters = this.casterOwner.has(p.source);
+    if (!p.deferred) {
+      for (const d of p.list) {
+        d.passes.splice(d.passes.indexOf(p), 1);
+        if (casters) d.cast(false);
+      }
+    }
     this.touched.delete(p);
     this.moving.delete(p);
     this.drawing = null;
@@ -768,7 +837,10 @@ export class MeshBatches implements CascadeExpander {
   }
 
   private disposeBatch(b: InstanceBatch | ThinBatch): void {
-    if (b.kind === "thin") this.disposePasses(b);
+    if (b.kind === "thin") {
+      this.disposePasses(b);
+      if (b.owner >= 0) this.casters.removeOwner(b.owner);
+    }
     b.source.dispose();
     this.batches.delete(b.key);
   }

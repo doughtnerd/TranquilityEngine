@@ -3,6 +3,15 @@
 export const memory: WebAssembly.Memory;
 export const boxes_ptr: () => number;
 export const buffer_size: () => number;
+export const casters_boxes_ptr: (a: number) => number;
+export const casters_cull: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+export const casters_free: (a: number) => void;
+export const casters_inside_ptr: (a: number, b: number) => number;
+export const casters_new: () => number;
+export const casters_owners_ptr: (a: number) => number;
+export const casters_planes_ptr: () => number;
+export const casters_reserve: (a: number, b: number, c: number) => void;
+export const casters_versions_ptr: (a: number, b: number) => number;
 export const depth_ptr: () => number;
 export const errors_ptr: () => number;
 export const hidden_ptr: () => number;

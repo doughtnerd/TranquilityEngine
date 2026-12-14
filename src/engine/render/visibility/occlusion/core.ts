@@ -8,8 +8,8 @@
  * module), Node reads it from disk. It is built for `simd128` with no scalar build, so a runtime without it never
  * downloads the module: the loader warns once and occlusion stays off. Not public API.
  */
-import { wasmModuleSource } from "../../../wasm/moduleSource";
 import { supportsSimd128 } from "../../../wasm/simd";
+import { visibilityModule } from "./module";
 import type { OcclusionCamera, OcclusionCore, VisibilityView } from "../types";
 
 /** The glue's exports this module uses (`wasm/myco_visibility.d.ts`). */
@@ -165,16 +165,9 @@ export function createOcclusionCoreLoader(deps: OcclusionCoreLoaderDeps): Occlus
     })());
 }
 
-/** Instantiates the committed module: fetched in browsers, read from disk in Node (the dedicated server, tests). */
-async function instantiateCommittedCore(): Promise<{ wasm: VisibilityWasm; memory: WebAssembly.Memory }> {
-  const glue = await import("./wasm/myco_visibility.js");
-  const out = await glue.default({ module_or_path: await wasmModuleSource(new URL("./wasm/myco_visibility_bg.wasm", import.meta.url)) });
-  return { wasm: glue, memory: out.memory };
-}
-
 /** @internal The page's loader. */
 export const loadOcclusionCore: OcclusionCoreLoader = createOcclusionCoreLoader({
   supportsSimd: supportsSimd128,
-  instantiate: instantiateCommittedCore,
+  instantiate: visibilityModule,
   warn: (message) => console.warn(message),
 });

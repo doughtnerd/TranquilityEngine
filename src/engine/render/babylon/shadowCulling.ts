@@ -20,25 +20,22 @@ import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
 import { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import type { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { CasterSize } from "../visibility/casterCulling";
+
+export type { CasterSize } from "../visibility/casterCulling";
 
 /** A shadow map's `getCustomRenderList`: each layer's casters, from that layer's view-projection matrix. */
 export type CustomRenderList = (layer: number, list: readonly AbstractMesh[], length: number) => AbstractMesh[] | null;
 
 /**
- * Casters that stand for many (ADR 0542 §3): `expand` gets one of the shadow map's casters, and when it is one of its
- * own, appends what cascade `layer` of caster list `list` draws instead (nothing when no instance reaches it) and
+ * Casters that stand for many (ADR 0542 §3). `begin` says which cascade `layer` of which caster list `list` is drawn next,
+ * and what reaches it: the inside of `planes`, big enough for `size`. `expand` then gets each of the shadow map's
+ * casters: when it's one of its own it appends what the cascade draws instead (nothing when no instance reaches it) and
  * returns true; false leaves the caster to the box test.
  */
 export interface CascadeExpander {
-  expand(mesh: AbstractMesh, list: number, layer: number, planes: readonly Plane[], out: AbstractMesh[], size: CasterSize | null): boolean;
-}
-
-/** ADR 0710: where the camera is and the smallest radius over distance a caster needs to cast. */
-export interface CasterSize {
-  x: number;
-  y: number;
-  z: number;
-  threshold: number;
+  begin(list: number, layer: number, planes: readonly Plane[], size: CasterSize | null): void;
+  expand(mesh: AbstractMesh, out: AbstractMesh[]): boolean;
 }
 
 /**
@@ -122,10 +119,11 @@ export function cascadeCasterList(transformOf: (layer: number) => Matrix | null,
     casters.length = 0;
     const many = expander();
     const small = size();
+    many?.begin(id, layer, tested, small);
     for (let i = 0; i < length; i++) {
       const mesh = list[i];
       if (!mesh) continue;
-      if (many?.expand(mesh, id, layer, tested, casters, small)) continue;
+      if (many?.expand(mesh, casters)) continue;
       const b = mesh.getBoundingInfo().boundingBox;
       const lo = b.minimumWorld, hi = b.maximumWorld;
       box[0] = lo.x; box[1] = lo.y; box[2] = lo.z; box[3] = hi.x; box[4] = hi.y; box[5] = hi.z;

@@ -19,6 +19,100 @@ export function buffer_size() {
 }
 
 /**
+ * The boxes' address: six columns as long as the set's room (min x, y, z, max x, y, z).
+ * @param {number} set
+ * @returns {number}
+ */
+export function casters_boxes_ptr(set) {
+    const ret = wasm.casters_boxes_ptr(set);
+    return ret >>> 0;
+}
+
+/**
+ * Tests the first `n` casters against the first `planes` planes, and against a smallest size seen from an eye when
+ * `threshold` is over 0, as query `query`.
+ * @param {number} set
+ * @param {number} query
+ * @param {number} n
+ * @param {number} planes
+ * @param {number} threshold
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ */
+export function casters_cull(set, query, n, planes, threshold, x, y, z) {
+    wasm.casters_cull(set, query, n, planes, threshold, x, y, z);
+}
+
+/**
+ * Frees a set of casters.
+ * @param {number} set
+ */
+export function casters_free(set) {
+    wasm.casters_free(set);
+}
+
+/**
+ * A query's answer's address: one byte a caster, 1 inside. Only for a query that has run.
+ * @param {number} set
+ * @param {number} query
+ * @returns {number}
+ */
+export function casters_inside_ptr(set, query) {
+    const ret = wasm.casters_inside_ptr(set, query);
+    return ret >>> 0;
+}
+
+/**
+ * A new, empty set of casters: its handle.
+ * @returns {number}
+ */
+export function casters_new() {
+    const ret = wasm.casters_new();
+    return ret >>> 0;
+}
+
+/**
+ * The owners' address: one u32 a caster.
+ * @param {number} set
+ * @returns {number}
+ */
+export function casters_owners_ptr(set) {
+    const ret = wasm.casters_owners_ptr(set);
+    return ret >>> 0;
+}
+
+/**
+ * Where a query's planes go: up to [`MAX_PLANES`], four floats each, pointing inwards.
+ * @returns {number}
+ */
+export function casters_planes_ptr() {
+    const ret = wasm.casters_planes_ptr();
+    return ret >>> 0;
+}
+
+/**
+ * Room for `casters` casters of `owners` owners; the boxes and owners are to be written again.
+ * @param {number} set
+ * @param {number} casters
+ * @param {number} owners
+ */
+export function casters_reserve(set, casters, owners) {
+    wasm.casters_reserve(set, casters, owners);
+}
+
+/**
+ * A query's versions' address: one u32 an owner, the same while the same casters of it are inside.
+ * @param {number} set
+ * @param {number} query
+ * @returns {number}
+ */
+export function casters_versions_ptr(set, query) {
+    const ret = wasm.casters_versions_ptr(set, query);
+    return ret >>> 0;
+}
+
+/**
  * The last view's depth buffer's address (`width * height` floats).
  * @returns {number}
  */
