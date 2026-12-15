@@ -73,15 +73,16 @@ const block = (type, inputs = {}) => ({ id: `b${++bid}`, type, inputs });
 const grad = (colors, alphas) => ({ gradient: { colors, alphas } });
 const rnd = (a, b) => ({ random: [a, b] });
 const out = (type, settings, blocks = []) => ({ type, settings: { material: "", texture: "", blending: "alpha", renderOrder: 0, mesh: "builtin:cube", speedScale: 0, lengthScale: 1, trailLength: 20, ...settings }, blocks });
-function system(id, name, { space = "world", capacity, duration = 1, looping = true, prewarm = false, spawn, init, update, output, extra }) {
-  return { id, name, position: [0, 0], settings: { space, capacity }, spawn: { settings: { duration, looping, startDelay: 0, prewarm }, blocks: spawn }, initialize: { blocks: init }, update: { blocks: update }, output, ...(extra ? { extraOutputs: extra } : {}) };
+// `bounds` (ADR 0753): the box around the node the camera culls a GPU system by, as recorded on the CPU executor.
+function system(id, name, { space = "world", capacity, bounds, duration = 1, looping = true, prewarm = false, spawn, init, update, output, extra }) {
+  return { id, name, position: [0, 0], settings: { space, capacity, ...(bounds ? { bounds } : {}) }, spawn: { settings: { duration, looping, startDelay: 0, prewarm }, blocks: spawn }, initialize: { blocks: init }, update: { blocks: update }, output, ...(extra ? { extraOutputs: extra } : {}) };
 }
 const effect = (rel, systems, effectType, note) => tool.write(`effects/${rel}.particles.json`, { format: "myco.particles@2", ...(effectType ? { settings: { effectType } } : {}), properties: [], systems }, note);
 
 bid = 0;
 const chimneySmoke = effect("chimney_smoke", [
   system("s1", "Smoke", {
-    capacity: 160, duration: 4, prewarm: true,
+    capacity: 160, bounds: { center: [0, 4.5, 0], size: [26, 16, 26] }, duration: 4, prewarm: true,
     spawn: [block("spawn.rate", { rate: 6 })],
     init: [
       block("init.lifetime", { lifetime: rnd(7, 10) }),
@@ -152,7 +153,7 @@ const brazierFire = effect("brazier_fire", [
   }),
   system("s2", "Sparks", {
     // ADR 0096: sparks bounce off the World's colliders (the square's paving), on the CPU; ADR 0126: and leave trails.
-    capacity: 120, duration: 1.5,
+    capacity: 120, bounds: { center: [0, -4.5, 0], size: [14, 16, 14] }, duration: 1.5,
     spawn: [block("spawn.rate", { rate: 9 }), block("spawn.burst", { time: 0.7, count: 8, probability: 0.6 })],
     init: [
       block("init.lifetime", { lifetime: rnd(1.4, 2.4) }),

@@ -1,7 +1,8 @@
 // Internal (ADR 0670 §3): the world box a kernel output's draw is culled by. Renderer-neutral: the Babylon draw
 // gives the box to its mesh's bounding info and lets the camera's frustum culling skip it.
 //
-// A system's fixed bounds (`SystemSettings.bounds`, in its space) are its box as authored. Without them ("auto"), the
+// A system's fixed bounds (`SystemSettings.bounds`) are its box as authored, around its node whatever its space (ADR 0753,
+// as Niagara's). Without them ("auto"), the
 // JavaScript executor's live particles are: their positions' box, padded by how far the output draws each particle
 // from its position (half a rotated quad, a stretched streak's length, a model's reach, a fog sphere's radius). Trails (whose history
 // trails behind the live positions) and GPU executors (whose particles aren't read back) aren't culled in auto.
@@ -55,14 +56,14 @@ function maxScale(m: ArrayLike<number>): number {
  * from its origin per unit of size.
  */
 export function outputBox(kernel: KernelSystem, k: number, matrix: ArrayLike<number>, live: LiveBounds | null | undefined, meshReach = 1): Box3 | null {
-  const local = kernel.space === "local";
   const b = kernel.bounds;
   if (b) {
     const half = b.size.map((s) => Math.abs(s) / 2);
-    return placeBox([b.center[0] - half[0], b.center[1] - half[1], b.center[2] - half[2]], [b.center[0] + half[0], b.center[1] + half[1], b.center[2] + half[2]], local ? matrix : null);
+    return placeBox([b.center[0] - half[0], b.center[1] - half[1], b.center[2] - half[2]], [b.center[0] + half[0], b.center[1] + half[1], b.center[2] + half[2]], matrix);
   }
   const out = kernel.outputs[k];
   if (!live || !out || out.type === "trail") return null;
+  const local = kernel.space === "local";
   const size = Math.max(0, live.size);
   let pad: number;
   if (out.type === "mesh") pad = size * meshReach;

@@ -159,7 +159,7 @@ export function outputCutout(type: OutputType, settings: Pick<OutputSettings, "c
   return { vertices: settings.cutoutVertices ?? DEFAULT_CUTOUT_VERTICES, threshold: settings.cutoutThreshold ?? DEFAULT_CUTOUT_THRESHOLD };
 }
 
-/** A system's fixed bounds (ADR 0670 §3): a box in the system's space (local or world), its centre and full size. */
+/** A system's fixed bounds (ADR 0670 §3, 0753): a box around its node, turned and scaled with it in either space: its centre and full size. */
 export interface SystemBounds {
   center: Vec3;
   size: Vec3;

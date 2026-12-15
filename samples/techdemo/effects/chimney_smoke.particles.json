@@ -14,7 +14,19 @@
       ],
       "settings": {
         "space": "world",
-        "capacity": 160
+        "capacity": 160,
+        "bounds": {
+          "center": [
+            0,
+            4.5,
+            0
+          ],
+          "size": [
+            26,
+            16,
+            26
+          ]
+        }
       },
       "spawn": {
         "settings": {

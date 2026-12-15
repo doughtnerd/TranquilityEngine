@@ -714,6 +714,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0750](decisions/0750-fog-reads-only-the-gpu-particles-near-a-froxel.md) | Volumetric fog sorts GPU particles into cells of its grid, so a froxel reads only those near it | Proposed (built) |
 | [0751](decisions/0751-parallax-occlusion-stops-at-the-hit.md) | Parallax occlusion's march ends at the hit and takes no more steps than it can show | Proposed (built) |
 | [0752](decisions/0752-rough-surfaces-take-no-screen-space-reflections.md) | Screen-space reflections leave out rough surfaces, as Unreal's, and ones too faint to see | Proposed (built) |
+| [0753](decisions/0753-fixed-particle-bounds-follow-the-node.md) | Fixed particle bounds are a box around the node in either space, as Niagara's | Proposed (built) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

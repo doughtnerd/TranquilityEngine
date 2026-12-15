@@ -246,7 +246,7 @@ export interface KernelSystem {
   needs: string[];
   /** What only the JavaScript executor runs (collider collision, ADR 0251): GPU executors skip it. */
   jsOnly: string[];
-  /** Fixed bounds in the system's space (ADR 0670 §3: `SystemSettings.bounds`); absent: auto. */
+  /** Fixed bounds around the system's node (ADR 0670 §3, 0753: `SystemSettings.bounds`); absent: auto. */
   bounds?: SystemBounds;
 }
 

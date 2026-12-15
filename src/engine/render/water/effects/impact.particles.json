@@ -18,7 +18,19 @@
       ],
       "settings": {
         "space": "world",
-        "capacity": 220
+        "capacity": 220,
+        "bounds": {
+          "center": [
+            0,
+            2.5,
+            0
+          ],
+          "size": [
+            5.4,
+            10,
+            5.4
+          ]
+        }
       },
       "spawn": {
         "settings": {
@@ -229,7 +241,19 @@
       ],
       "settings": {
         "space": "world",
-        "capacity": 200
+        "capacity": 200,
+        "bounds": {
+          "center": [
+            0,
+            -2.8,
+            0
+          ],
+          "size": [
+            23,
+            17,
+            23
+          ]
+        }
       },
       "spawn": {
         "settings": {
@@ -423,7 +447,19 @@
       ],
       "settings": {
         "space": "world",
-        "capacity": 48
+        "capacity": 48,
+        "bounds": {
+          "center": [
+            0,
+            3.2,
+            0
+          ],
+          "size": [
+            16,
+            10.4,
+            16
+          ]
+        }
       },
       "spawn": {
         "settings": {

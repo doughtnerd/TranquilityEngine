@@ -2,6 +2,27 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## JavaScript after the GPU work (2026-12-14)
+
+Profiled on Cinematic after ADR 0750–0752, unminified, profiler on. JavaScript a frame:
+
+| ms | Town | Harbour |
+| --- | --- | --- |
+| Drawing (frame graph) | 11.9 | 12.4 |
+| Syncing the scene into Babylon | 6.5 | 4.8 |
+| Scripts and fixed steps | 4.9 | 3.8 |
+| Visibility (occlusion, LOD input) | 2.3 | 0.9 |
+
+No single item is over 1 ms outside drawing. The biggest: particle stepping 1.8, mesh renderers' change checks 1.0,
+occlusion 0.9 (wasm), the wave sum for buoyancy and wakes 0.9, UI 0.7, rope lines 0.6, water wakes 0.6. In drawing:
+the main pass 5.4 (replayed draws 1.2, Babylon's own draws 2.5), shadow maps 3.0, the rest of the passes 3.5.
+
+GPU particle effects can now be culled: fixed bounds follow the node (ADR 0753), and the chimney smoke, brazier sparks
+and water bursts have them. The town's splashes out of view are no longer drawn, but the two views see nearly every
+chimney, so frame time is the same (paired, minified, 60 s a view: harbour 23.9 → 23.8 ms, town 23.0 → 23.0 ms).
+
+On a quiet machine, minified, the frame is 23–24 ms in both views (42 fps), JavaScript 21–22 ms.
+
 ## The town's GPU time (2026-12-14)
 
 Every pass was timed with GPU timestamps, then parts of the dearest ones were switched off in the running page. Three were doing

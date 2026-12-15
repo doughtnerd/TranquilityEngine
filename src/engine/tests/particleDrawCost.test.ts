@@ -215,8 +215,8 @@ describe("particle draws cost only what they show (ADR 0670)", () => {
       expect(box.centerWorld.x).toBeCloseTo(100, 3);
     });
 
-    it("culls by fixed bounds (in the system's space) wherever it runs", () => {
-      const p = play(graph({ capacity: 50, rate: 60, lifetime: 10, system: { space: "local", bounds: { center: [0, 1, 0], size: [4, 2, 6] } } }));
+    it.each(["local", "world"] as const)("culls by fixed bounds around its node, in %s space", (space) => {
+      const p = play(graph({ capacity: 50, rate: 60, lifetime: 10, system: { space, bounds: { center: [0, 1, 0], size: [4, 2, 6] } } }));
       steps(p, 5, 1 / 60, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1]);
       const m = meshOf(p);
       expect(m.alwaysSelectAsActiveMesh).toBe(false);
