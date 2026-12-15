@@ -538,6 +538,7 @@ export class BabylonRenderer {
       decals: this.decals,
       dynamicMeshes: this.dynamicMeshes,
       warnOnce: (key, message) => this.warnOnce(key, message),
+      warm: (items) => void this.readiness?.warmUnwarmed(items),
     };
   }
 

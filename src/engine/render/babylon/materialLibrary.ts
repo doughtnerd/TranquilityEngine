@@ -181,14 +181,16 @@ export class BabylonMaterialLibrary {
 
   /**
    * What a warm-up mesh's model meshes draw (ADR 0080): slots resolved as {@link meshMaterials} resolves
-   * a renderer's, from material assets only (script instances come later), sharing its multi-materials.
+   * a renderer's, from material assets only (script instances come later), sharing its multi-materials. A multi-material
+   * sets its submeshes on `mesh`; without one (asking only which material it is: terrain details following an edited
+   * asset, ADR 0761) the caller sets them.
    */
-  slotMaterials(w: SlotRequest, sources: readonly ModelMesh[]): (src: ModelMesh, mesh: Mesh) => BabylonMaterial {
+  slotMaterials(w: SlotRequest, sources: readonly ModelMesh[]): (src: ModelMesh, mesh?: Mesh) => BabylonMaterial {
     const material = w.material ? this.material(w.material) : null;
     const pick = this.slotPicker(w, materialSlots(sources), (slot) => this.material(w.materials![slot]!), material);
     return (src, mesh) => {
       const m = modelBaseMaterial(this.scene, this.modelMaterials, src, pick, this.slotMultis) ?? this.defaultMaterial;
-      if (m instanceof MultiMaterial) modelSubMeshes(src, mesh);
+      if (m instanceof MultiMaterial && mesh) modelSubMeshes(src, mesh);
       return m;
     };
   }

@@ -2,7 +2,7 @@
 // over `BabylonTerrainDrawing` (the Babylon objects, in `render/babylon/terrain/` with the rest of the Babylon code,
 // ADR 0075), and each terrain's details (ADR 0761: `DetailField` over `BabylonTerrainDetails`). Loaded the first time a World has a Terrain (ADR 0083), so neither is in the `myco` module.
 import type { BabylonFeatureFactory } from "../../../engine/render/babylon/feature";
-import { BabylonTerrainDetails } from "../../../engine/render/babylon/terrain/detailDrawing";
+import { BabylonTerrainDetails, type DetailMeshSources } from "../../../engine/render/babylon/terrain/detailDrawing";
 import { BabylonTerrainDrawing, canvasImageLoader, terrainCameraInfo } from "../../../engine/render/babylon/terrain/terrainDrawing";
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
 import { meshesIfLoaded } from "../../../engine/scene/models";
@@ -32,14 +32,16 @@ export const createTerrainFeature: BabylonFeatureFactory = (host) => {
     },
   };
   const images = canvasImageLoader((ref) => Assets.bytes(normalizeAssetPath(ref)));
-  // Detail meshes and materials as a MeshRenderer's (ADR 0761 §3): models through the model cache, materials through the library.
-  const sources = {
+  // Detail meshes and materials as a MeshRenderer's (ADR 0761 §3): models through the model cache, materials through the
+  // library; each kind warmed up as it's made (ADR 0080).
+  const sources: DetailMeshSources = {
     grass: grassClump(),
     meshes: meshesIfLoaded,
     material: (path: string) => host.materials.material(path),
-    slotMaterials: (req: { mesh: string; material: string }, src: Parameters<typeof host.materials.slotMaterials>[1]) => host.materials.slotMaterials(req, src),
-    isGraph: (m: Parameters<typeof host.materials.isGraph>[0]) => host.materials.isGraph(m),
-    warnOnce: (key: string, message: string) => host.warnOnce(key, message),
+    slotMaterials: (req, src) => host.materials.slotMaterials(req, src),
+    isGraph: (m) => host.materials.isGraph(m),
+    warm: (items) => host.warm(items),
+    warnOnce: (key, message) => host.warnOnce(key, message),
   };
   return new TerrainRenderer({
     create: (name) => new BabylonTerrainDrawing(host.scene, name, geometry, images),

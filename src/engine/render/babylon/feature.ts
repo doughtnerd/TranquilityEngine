@@ -280,6 +280,14 @@ export interface BabylonFeatureHost {
   readonly dynamicMeshes: DynamicMeshHost;
   warnOnce(key: string, message: string): void;
   /**
+   * ADR 0080, 0616: warm up content the feature made after the load's warm-up had its items, because its data arrived
+   * later (a terrain's detail kinds, once its asset has loaded), as Unreal precaches a component's PSOs when it's
+   * created: each item is drawn once, hidden, unless one with its key has been already; a load or activation waiting for
+   * readiness waits for them too, and a tier change warms them again. A renderer that warms nothing (a thumbnail's)
+   * ignores them.
+   */
+  warm(items: readonly WarmItem[]): void;
+  /**
    * ADR 0718: what the main view multiplies scene-linear colour by before tone mapping (its exposure), or null before
    * it's known (no view drawn yet, the adapted EV not read back yet). What has to look the same at any exposure
    * (world-space UI) divides by it.

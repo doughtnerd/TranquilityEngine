@@ -11,7 +11,8 @@
  * front of the view camera: it passes culling and is drawn, but covers no pixel.
  *
  * Besides MeshRenderers' meshes it draws what the renderer builds for other content (`WarmCustom`):
- * a particle effect's draws holding one particle each, a world-space UI canvas's plane. Built-in
+ * a particle effect's draws holding one particle each, a world-space UI canvas's plane, a terrain detail kind's meshes
+ * (in the shadow maps too when it casts). Built-in
  * materials are also drawn with the renderer's reflection-probe copies (`probeVariants`). While the tier crossfades
  * LOD changes, a mesh with levels is also drawn as a fade batch draws it (ADR 0542 §4), so a first transition doesn't
  * wait for that variant; a tier change that switches crossfade on warms everything again (`pipelineTierKey`). A
@@ -82,6 +83,8 @@ export const WARM_PREFIX = "myco.warm:";
 /** What a custom warm item built: meshes to draw this batch, and how to free them. */
 export interface WarmParts {
   meshes: Mesh[];
+  /** Those of `meshes` that cast shadows: drawn into the shadow maps too (a terrain detail's, ADR 0761). */
+  casters?: AbstractMesh[];
   /** Whether everything is ready to draw (effects compiled, textures loaded). */
   ready(): boolean;
   dispose(): void;
@@ -438,6 +441,7 @@ export class PipelineWarmer {
         this.retries.delete(w);
         b.items++;
         for (const m of parts.meshes) this.own(m, "_draw");
+        if (parts.casters) b.casters.push(...parts.casters);
         b.parts.push(parts);
         taken += Math.max(1, parts.meshes.length);
         continue;
