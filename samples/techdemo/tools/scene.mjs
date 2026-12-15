@@ -290,6 +290,13 @@ const terrain = {
   ],
 };
 
+// The sea breeze (ADR 0761): blows onshore, east (the node's forward turned 90° from +Z), swaying the terrain's plants.
+const wind = {
+  id: "wind",
+  name: "Sea Breeze",
+  components: [transform([0, 20, 0], quat(90)), { type: "engine.WindZone", data: { strength: 3, turbulence: 0.5, pulseFrequency: 0.2 } }],
+};
+
 const sea = {
   id: "sea",
   name: "Sea",
@@ -337,7 +344,7 @@ for (const v of viewpoints) v.parent = "viewpoints";
 const scene = {
   format: FORMAT,
   settings: { physics: "3d" },
-  nodes: [camera, sun, environment, fog, ...mist, terrain, sea, ...nodes, viewpointGroup, ...viewpoints],
+  nodes: [camera, sun, environment, fog, ...mist, terrain, wind, sea, ...nodes, viewpointGroup, ...viewpoints],
 };
 writeFileSync(join(SAMPLE, "scenes", "main.scene.json"), JSON.stringify(scene, null, 2) + "\n");
 console.log(`main.scene.json: ${scene.nodes.length} nodes (${k} sea cliffs)`);

@@ -389,6 +389,36 @@
       ]
     },
     {
+      "id": "wind",
+      "name": "Sea Breeze",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              20,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ]
+          }
+        },
+        {
+          "type": "engine.WindZone",
+          "data": {
+            "strength": 3,
+            "turbulence": 0.5,
+            "pulseFrequency": 0.2
+          }
+        }
+      ]
+    },
+    {
       "id": "sea",
       "name": "Sea",
       "components": [
