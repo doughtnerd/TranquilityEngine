@@ -1,6 +1,8 @@
 /**
  * Coverage-preserving mips off the main thread (ADR 0760 §1): an encoded image (a Blob) or a decoded one (an
- * ImageBitmap) is decoded to RGBA8 and handed to `coverageMips`, in a module Worker (`coverageWorker.ts`) where the
+ * ImageBitmap) is decoded to RGBA8, its transparent texels given their neighbours' colour (`dilateTransparent`,
+ * ADR 0766 §1, so neither the mips nor bilinear filtering blend in the colour under the alpha) and handed to
+ * `coverageMips` (without a cutoff, a blended surface's, only filtered), in a module Worker (`coverageWorker.ts`) where the
  * platform has Workers and OffscreenCanvas, else on the calling thread (a canvas decodes it there).
  *
  * Decoding asks for the image's own bytes: no premultiplied alpha and no colour-space conversion
@@ -15,6 +17,7 @@
  * an ordinary texture. Not public API (ADR 0010).
  */
 import { coverageMips, type CoverageLevel } from "./coverageMips";
+import { dilateTransparent } from "./dilate";
 
 /** What the levels are built from: an encoded image, or one already decoded. */
 export type CoverageSource = Blob | ImageBitmap;
@@ -23,7 +26,7 @@ export type CoverageSource = Blob | ImageBitmap;
 interface CoverageRequest {
   readonly id: number;
   readonly source: CoverageSource;
-  readonly cutoff: number;
+  readonly cutoff: number | null;
   readonly flipY: boolean;
 }
 
@@ -83,10 +86,11 @@ async function decode(source: CoverageSource): Promise<{ width: number; height: 
   }
 }
 
-/** Decode a source and build its levels, here. */
-async function build(source: CoverageSource, cutoff: number, flipY: boolean): Promise<CoverageLevel[]> {
+/** Decode a source, dilate its colour into its transparent texels and build its levels, here. */
+async function build(source: CoverageSource, cutoff: number | null, flipY: boolean): Promise<CoverageLevel[]> {
   const image = await decode(source);
   if (flipY) flipRows(image.data, image.width, image.height);
+  dilateTransparent(image.width, image.height, image.data);
   return coverageMips(image.width, image.height, image.data, cutoff);
 }
 
@@ -132,7 +136,7 @@ class CoverageWorker {
     port.addEventListener("messageerror", fail);
   }
 
-  levels(source: CoverageSource, cutoff: number, flipY: boolean): Promise<CoverageLevel[]> {
+  levels(source: CoverageSource, cutoff: number | null, flipY: boolean): Promise<CoverageLevel[]> {
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       this.waiting.set(id, { resolve, reject });
@@ -151,10 +155,11 @@ function worker(): CoverageWorker | null {
 }
 
 /**
- * The coverage-preserving levels of an image (ADR 0760 §1) at `cutoff`, level 0 first, rows bottom to top when
- * `flipY`. Built in the shared worker where there is one, else here. Rejects when the image can't be decoded.
+ * The coverage-preserving levels of an image (ADR 0760 §1) at `cutoff` (null: filtered only, for a blended surface),
+ * its transparent texels dilated (ADR 0766 §1), level 0 first, rows bottom to top when `flipY`. Built in the shared
+ * worker where there is one, else here. Rejects when the image can't be decoded.
  */
-export function coverageLevels(source: CoverageSource, cutoff: number, flipY: boolean): Promise<CoverageLevel[]> {
+export function coverageLevels(source: CoverageSource, cutoff: number | null, flipY: boolean): Promise<CoverageLevel[]> {
   const w = worker();
   return w ? w.levels(source, cutoff, flipY) : build(source, cutoff, flipY);
 }

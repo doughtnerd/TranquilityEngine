@@ -5,14 +5,18 @@
  * thins out with distance. This builds every level itself:
  * - each level is a 2×2 box filter of the one above (floor halving, at least 1, as the GPU sizes its levels; a source
  *   row or column with no partner, at an odd size, is dropped as `generateMipmap` drops it), colour averaged in linear
- *   light (decoded from sRGB and encoded again through lookup tables), alpha linear;
- * - then each level's alpha is scaled by the factor that gives it the same share of texels at or above the cutoff as
+ *   light (decoded from sRGB and encoded again through lookup tables) and weighted by alpha, alpha linear (ADR 0766 §1:
+ *   a texel's colour counts as much as it shows, so a nearly transparent texel's colour doesn't bleed into the level;
+ *   where all four are transparent, the plain average);
+ * - then, given a cutoff, each level's alpha is scaled by the factor that gives it the same share of texels at or above the cutoff as
  *   level 0 (Castaño 2010, as Unity's "Mip Maps Preserve Coverage"). The factor comes straight from a 256-bin histogram
  *   of the level's alpha: the alpha `t` above which the target share lies is read off the histogram, and the scale maps
  *   `t` onto the cutoff. A level that already keeps its coverage keeps its alpha (an opaque image is unchanged).
  *
  * Levels are filtered from the unscaled level above, in floating point, so rounding and scaling don't compound.
- * Level 0 is the input as it is. Not public API (ADR 0010).
+ * Level 0 is the input as it is: give transparent texels their neighbours' colour first (`dilate.ts`, ADR 0766), as
+ * `coverageBuilder.ts` does. Without a cutoff (a blended surface's colour, ADR 0766) the levels are only filtered.
+ * Not public API (ADR 0010).
  */
 
 /** One mip level: RGBA8, rows top to bottom as given. */
@@ -58,7 +62,10 @@ function toFloat(width: number, height: number, data: Uint8Array): FloatLevel {
   return { width, height, data: out };
 }
 
-/** The next level down: a 2×2 box filter, floor halving. A source of size 1 along an axis repeats its one row or column. */
+/**
+ * The next level down: a 2×2 box filter, floor halving, colour weighted by alpha. A source of size 1 along an axis
+ * repeats its one row or column.
+ */
 function halve(src: FloatLevel): FloatLevel {
   const width = Math.max(1, src.width >> 1);
   const height = Math.max(1, src.height >> 1);
@@ -76,7 +83,13 @@ function halve(src: FloatLevel): FloatLevel {
       const c = (y1 * sw + x0) * 4;
       const d = (y1 * sw + x1) * 4;
       const o = (y * width + x) * 4;
-      for (let k = 0; k < 4; k++) out[o + k] = 0.25 * (s[a + k] + s[b + k] + s[c + k] + s[d + k]);
+      const wa = s[a + 3], wb = s[b + 3], wc = s[c + 3], wd = s[d + 3];
+      const sum = wa + wb + wc + wd;
+      if (sum > 0) {
+        const inv = 1 / sum;
+        for (let k = 0; k < 3; k++) out[o + k] = (s[a + k] * wa + s[b + k] * wb + s[c + k] * wc + s[d + k] * wd) * inv;
+      } else for (let k = 0; k < 3; k++) out[o + k] = 0.25 * (s[a + k] + s[b + k] + s[c + k] + s[d + k]);
+      out[o + 3] = 0.25 * sum;
     }
   }
   return { width, height, data: out };
@@ -117,11 +130,12 @@ function coverageScale(hist: Uint32Array, count: number, target: number, pass: n
 
 /**
  * Every mip level of an RGBA8 image (`data`, `width` × `height`, sRGB colour, straight alpha) down to 1×1, each keeping
- * level 0's share of texels with alpha at or above `cutoff` (0..1). Level 0 is `data` itself.
+ * level 0's share of texels with alpha at or above `cutoff` (0..1; null keeps no share, only filtering). Level 0 is
+ * `data` itself.
  */
-export function coverageMips(width: number, height: number, data: Uint8Array, cutoff: number): CoverageLevel[] {
+export function coverageMips(width: number, height: number, data: Uint8Array, cutoff: number | null): CoverageLevel[] {
   if (data.length < width * height * 4) throw new Error(`coverageMips: ${width}×${height} needs ${width * height * 4} bytes, got ${data.length}`);
-  const pass = passByte(Math.min(1, Math.max(0, cutoff)));
+  const pass = cutoff === null ? 0 : passByte(Math.min(1, Math.max(0, cutoff)));
   const count0 = width * height;
   let passing = 0;
   for (let i = 3; i < count0 * 4; i += 4) if (data[i] >= pass) passing++;

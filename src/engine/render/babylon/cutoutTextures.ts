@@ -1,5 +1,7 @@
 /**
- * Cut-out surfaces' colour textures with coverage-preserving mips (ADR 0760 §1), on Babylon.
+ * Cut-out surfaces' colour textures with coverage-preserving mips (ADR 0760 §1), on Babylon; and blended surfaces'
+ * colour textures, whose mips are only filtered (`cutoff` null). Both have the colour of their opaque texels dilated
+ * into their transparent ones first (ADR 0766 §1), so filtering never blends in the colour under the alpha.
  *
  * `cutoutTexture` hands back a texture at once, empty (not ready, so what samples it waits as for any loading image),
  * and fills it when its levels arrive from `render/textures/coverageBuilder.ts` (built in a worker):
@@ -39,8 +41,8 @@ import type { CoverageLevel } from "../textures/coverageMips";
 
 /** How a cut-out colour texture loads. */
 export interface CutoutLoad {
-  /** The alpha test's cutoff (0..1) the levels keep coverage at. */
-  readonly cutoff: number;
+  /** The alpha test's cutoff (0..1) the levels keep coverage at; null for a blended surface's (filtered only). */
+  readonly cutoff: number | null;
   /** The image to build the levels from: its encoded bytes, or a decoded image. */
   source(): Promise<CoverageSource>;
   /** What an ordinary texture would load, for the fallback: a URL, and the buffer and extension Babylon takes with it. */

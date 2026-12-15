@@ -3,7 +3,8 @@
  * their import settings (ADR 0040) and sampled again when those change, render texture assets borrowed from their
  * owner (ADR 0109), and whether anything is still loading. A cut-out surface's colour (the `cutout` use, ADR 0760), and a
  * graph's colour texture whose alpha the graph clips (`graphCutout`), get mips of their own that keep their coverage
- * (`cutoutTextures.ts`). It says when a borrowed render texture is replaced, so the
+ * (`cutoutTextures.ts`); a blended surface's colour (`blend`, ADR 0766) gets mips of its own too, only filtered; all of
+ * them with their transparent texels' colour dilated from their neighbours. It says when a borrowed render texture is replaced, so the
  * library can rebuild what sampled it.
  */
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
@@ -102,7 +103,9 @@ export class MaterialTextures {
         reject(new Error(message ?? `couldn't load ${path}`));
       };
       const srgb = load.decode !== "shader" ? { useSRGBBuffer: load.decode === "srgb", gammaSpace: false } : {};
-      // A cut-out surface's colour (ADR 0760): mips that keep its coverage, built from the image; none asked for, none built.
+      // A cut-out surface's colour (ADR 0760): mips that keep its coverage, built from the image; a blended one's (ADR
+      // 0766, cutoff null): mips built from it, only filtered; both with the transparent texels dilated. None asked for,
+      // none built.
       const tex: Texture =
         load.cutoff !== undefined && sampling.mipmaps !== "none"
           ? cutoutTexture(this.scene, { cutoff: load.cutoff, source: () => imageBlob(url), fallback: { url }, invertY: true, samplingMode: samplingMode(sampling), ...srgb, name: url }, { onLoad, onError })

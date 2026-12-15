@@ -1,5 +1,6 @@
 // ADR 0760 §1: a cut-out colour texture gets storage for every mip level and each coverage-preserving level uploaded
-// into it, flipped as an ordinary texture is; its copies share the levels; and where the image can't be decoded it loads
+// into it, flipped as an ordinary texture is, its transparent texels coloured from their neighbours (ADR 0766 §1); a
+// blended surface's colour gets its levels the same way, only filtered; its copies share the levels; and where the image can't be decoded it loads
 // as an ordinary texture; and a restored graphics context gets the levels back. Drives `cutoutTexture` on a NullEngine,
 // watching the engine calls Babylon's backends implement (`createRawTexture`, `updateTextureData`), with the browser's
 // decoder stood in for by stubs.
@@ -68,8 +69,10 @@ describe("cut-out textures on Babylon (ADR 0760 §1)", () => {
       expect(created).toHaveBeenCalledTimes(1);
       expect(created.mock.calls[0].slice(0, 11)).toEqual([null, WIDTH, HEIGHT, Constants.TEXTUREFORMAT_RGBA, true, false, Texture.TRILINEAR_SAMPLINGMODE, null, Constants.TEXTURETYPE_UNSIGNED_BYTE, 0, false]);
       expect(uploads.map((u) => [u.lod, u.width, u.height])).toEqual([[0, 6, 4], [1, 3, 2], [2, 1, 1]]);
-      // invertY: level 0's first row is the image's last (transparent green), its last row the image's first (opaque red).
-      expect([...uploads[0].data.slice(0, 4)]).toEqual([0, 255, 0, 0]);
+      // invertY: level 0's first row is the image's last (transparent), its last row the image's first (opaque red).
+      // ADR 0766: the transparent texels' green is gone, dilated over with the opaque red.
+      expect([...uploads[0].data.slice(0, 4)]).toEqual([255, 0, 0, 0]);
+      for (const u of uploads) for (let i = 0; i < u.data.length; i += 4) expect([...u.data.slice(i, i + 3)]).toEqual([255, 0, 0]);
       expect([...uploads[0].data.slice((HEIGHT - 1) * WIDTH * 4, (HEIGHT - 1) * WIDTH * 4 + 4)]).toEqual([255, 0, 0, 255]);
       // A quarter of level 0 passes at 0.5; so does a quarter (rounded to a texel) of level 1, not none as averaging gives.
       const passing = (d: Uint8Array) => d.filter((_, i) => i % 4 === 3 && d[i] >= 128).length;
@@ -79,6 +82,23 @@ describe("cut-out textures on Babylon (ADR 0760 §1)", () => {
       expect(early.getInternalTexture()).toBe(internal);
       expect(tex.clone().getInternalTexture()).toBe(internal);
       expect(created).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("builds a blended surface's levels only filtered, without a cutoff (ADR 0766)", async () => {
+    stubDecoder();
+    const { scene, uploads, dispose } = setup();
+    try {
+      let loaded!: () => void;
+      const ready = new Promise<void>((resolve) => (loaded = resolve));
+      cutoutTexture(scene, load({ cutoff: null }), { onLoad: () => loaded() });
+      await ready;
+      expect(uploads.map((u) => [u.lod, u.width, u.height])).toEqual([[0, 6, 4], [1, 3, 2], [2, 1, 1]]);
+      // Level 1, bottom row first: two transparent rows average to 0, a transparent and an opaque one to a half.
+      expect([...uploads[1].data].filter((_, i) => i % 4 === 3)).toEqual([0, 0, 0, 128, 128, 128]);
+      for (const u of uploads) for (let i = 0; i < u.data.length; i += 4) expect([...u.data.slice(i, i + 3)]).toEqual([255, 0, 0]);
     } finally {
       dispose();
     }

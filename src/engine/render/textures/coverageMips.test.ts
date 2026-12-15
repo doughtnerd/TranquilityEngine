@@ -115,6 +115,34 @@ describe("coverage-preserving mips (ADR 0760)", () => {
     expect(level1.data[0]).toBe(188);
   });
 
+  it("weights colour by alpha: a transparent texel's colour doesn't bleed into the level (ADR 0766)", () => {
+    // Brown opaque beside white with no alpha, and beside white at alpha 1/255.
+    const data = new Uint8Array([120, 80, 50, 255, 255, 255, 255, 0, 120, 80, 50, 255, 255, 255, 255, 1]);
+    const [, level1] = coverageMips(4, 1, data, null);
+    expect([...level1.data.slice(0, 3)]).toEqual([120, 80, 50]);
+    // Within a few steps of the brown (a plain average would be pale, over 150 in every channel): the white at 1/255
+    // counts 1/256 of the average, in linear light.
+    for (let k = 0; k < 3; k++) expect(Math.abs(level1.data[4 + k] - [120, 80, 50][k])).toBeLessThanOrEqual(4);
+    // Four transparent texels keep their plain average.
+    const clear = new Uint8Array([10, 10, 10, 0, 30, 30, 30, 0]);
+    expect([...coverageMips(2, 1, clear, null)[1].data]).toEqual([22, 22, 22, 0]);
+  });
+
+  it("only filters without a cutoff: alpha is the plain average at every level", () => {
+    const data = leaves(64, 64);
+    const levels = coverageMips(64, 64, data, null);
+    let alpha = Array.from({ length: 64 * 64 }, (_, i) => data[i * 4 + 3] / 255);
+    let w = 64;
+    for (const level of levels.slice(1)) {
+      const h = w / 2;
+      const next = new Array<number>(h * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) next[y * h + x] = (alpha[2 * y * w + 2 * x] + alpha[2 * y * w + 2 * x + 1] + alpha[(2 * y + 1) * w + 2 * x] + alpha[(2 * y + 1) * w + 2 * x + 1]) / 4;
+      for (let i = 0; i < h * h; i++) expect(Math.abs(level.data[i * 4 + 3] - next[i] * 255)).toBeLessThanOrEqual(0.5 + 1e-6);
+      alpha = next;
+      w = h;
+    }
+  });
+
   it("returns level 0 as given", () => {
     const data = leaves(16, 16);
     expect(coverageMips(16, 16, data, 0.5)[0].data).toBe(data);
