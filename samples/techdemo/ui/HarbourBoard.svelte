@@ -62,7 +62,7 @@
   <div class="legend">
     <span class="swatch mark"></span><span class="line" text={farMark}></span>
   </div>
-  <button id="rebind" onclick={() => on?.rebind()}><span text={rebind}></span></button>
+  <button id="rebind" onclick={() => on?.rebind()}><span class="wrap" text={rebind}></span></button>
   <span class="note" text={debugLink}></span>
   <span class="note" text={splitScreen}></span>
 </div>
@@ -87,8 +87,8 @@
   #title { font-size: 40px; font-weight: bold; color: var(--brass); }
   #subtitle { font-size: 19px; color: var(--dim); white-space: pre-wrap; }
   .row { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
-  .setting { font-size: 24px; color: var(--ink); }
-  button { height: 44px; padding: 0 18px; border-radius: 6px; font-size: 19px; font-weight: bold; background-color: rgb(80%, 60%, 22%); color: rgb(10%, 7%, 3%); }
+  .setting { font-size: 24px; color: var(--ink); flex-grow: 1; flex-shrink: 1; }
+  button { height: 44px; padding: 0 18px; border-radius: 6px; font-size: 19px; font-weight: bold; background-color: rgb(80%, 60%, 22%); color: rgb(10%, 7%, 3%); flex-shrink: 0; }
   button:hover { background-color: rgb(92%, 72%, 30%); }
   button:pressed { background-color: rgb(62%, 44%, 14%); }
   #status { font-size: 22px; color: rgb(70%, 88%, 78%); }
@@ -98,6 +98,7 @@
   .red { background-color: rgb(84%, 28%, 22%); }
   .mark { background-color: rgb(100%, 78%, 30%); }
   .line { font-size: 18px; color: var(--ink); white-space: pre-wrap; }
-  #rebind { align-self: flex-start; }
+  #rebind { align-self: stretch; height: auto; padding: 8px 18px; }
+  .wrap { white-space: pre-wrap; }
   .note { font-size: 15px; color: var(--dim); white-space: pre-wrap; }
 </style>
