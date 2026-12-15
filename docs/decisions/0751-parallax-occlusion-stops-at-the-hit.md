@@ -1,4 +1,4 @@
-# Parallax occlusion stops at the hit
+# 0751. Parallax occlusion stops at the hit
 
 - **Status:** Proposed (built, awaiting acceptance)
 - **Date:** 2026-12-14

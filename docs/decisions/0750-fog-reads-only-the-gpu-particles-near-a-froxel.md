@@ -1,4 +1,4 @@
-# Volumetric fog reads only the GPU particles near a froxel
+# 0750. Volumetric fog reads only the GPU particles near a froxel
 
 - **Status:** Proposed (built, awaiting acceptance)
 - **Date:** 2026-12-14

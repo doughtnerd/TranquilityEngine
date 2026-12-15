@@ -1,4 +1,4 @@
-# Rough surfaces take no screen-space reflections
+# 0752. Rough surfaces take no screen-space reflections
 
 - **Status:** Proposed (built, awaiting acceptance)
 - **Date:** 2026-12-14
