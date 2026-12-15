@@ -799,6 +799,14 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">Terrain detail</span>
               {choice(i, "terrainDetail", "terrain detail", TERRAIN_DETAILS)}
             </label>
+            <label title="The share of terrain grass and plants drawn, thinned with distance (ADR 0761)">
+              <span class="tier-label">Detail density</span>
+              {tierNumber(i, "detailDensity", "detail density", 0, 1, 0.05)}
+            </label>
+            <label title="Scales how far from the camera terrain grass and plants are drawn (ADR 0761)">
+              <span class="tier-label">Detail distance</span>
+              {tierNumber(i, "detailDistance", "detail distance", 0.1, 4, 0.05)}
+            </label>
             <label title="Skin's subsurface scattering: off uses the pre-integrated lookup; low/medium/high blur skin's diffuse light with 11/21/32 samples per pixel (ADR 0691)">
               <span class="tier-label">Subsurface scattering</span>
               {choice(i, "subsurface", "subsurface scattering", SUBSURFACE_QUALITIES)}

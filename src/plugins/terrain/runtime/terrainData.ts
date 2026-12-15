@@ -16,6 +16,9 @@ import { TerrainTree } from "./quadtree";
 import { blankSplat, normalizeSplat, type SplatMaps } from "./splat";
 import type { DirtyRect } from "./brushes";
 
+/** How many changes `TerrainData.changedSince` can look back over. */
+const CHANGES_KEPT = 256;
+
 /** @internal One terrain file's data. */
 export class TerrainData {
   /** Bumped when the heights change (sculpting, an import): the texture, the collider and the tree follow it. */
@@ -27,6 +30,10 @@ export class TerrainData {
   /** The samples the last height change touched (null: all of them), so a drawing one version behind uploads only those rows. */
   lastHeightChange: DirtyRect | null = null;
   tree: TerrainTree;
+  /** Counts every change of heights or weights (`changedSince`). */
+  changeSerial = 0;
+  /** The last changes' rectangles (null: everything), oldest first, `CHANGES_KEPT` at most; the last is `changeSerial`'s. */
+  private readonly changes: (DirtyRect | null)[] = [];
 
   constructor(
     public settings: TerrainSettings,
@@ -44,11 +51,44 @@ export class TerrainData {
     this.tree.update(this.heights, r.x0, r.z0, r.x1, r.z1);
     this.lastHeightChange = rect ? { ...rect } : null;
     this.heightVersion++;
+    this.changed(rect);
   }
 
-  /** The splat weights changed in place. */
-  splatChanged(): void {
+  /** The splat weights in `rect` (texels; null: anywhere) changed in place. */
+  splatChanged(rect: DirtyRect | null = null): void {
     this.splatVersion++;
+    this.changed(rect);
+  }
+
+  /**
+   * The samples (heights and splat texels share the grid) changed since `serial` (a `changeSerial` read earlier) into
+   * `out`: false when nothing changed, true with `all` set when it can't tell where (too many changes ago, or one
+   * without a rectangle), else true with the rectangle around them all. What follows the data in pieces (the details
+   * ADR 0761 grows) rebuilds only there.
+   */
+  changedSince(serial: number, out: DirtyRect & { all: boolean }): boolean {
+    const n = this.changeSerial - serial;
+    if (n <= 0) return false;
+    out.all = n > this.changes.length;
+    out.x0 = out.z0 = Infinity;
+    out.x1 = out.z1 = -Infinity;
+    for (let i = this.changes.length - Math.min(n, this.changes.length); i < this.changes.length && !out.all; i++) {
+      const r = this.changes[i];
+      if (!r) out.all = true;
+      else {
+        out.x0 = Math.min(out.x0, r.x0);
+        out.z0 = Math.min(out.z0, r.z0);
+        out.x1 = Math.max(out.x1, r.x1);
+        out.z1 = Math.max(out.z1, r.z1);
+      }
+    }
+    return true;
+  }
+
+  private changed(rect: DirtyRect | null): void {
+    this.changeSerial++;
+    this.changes.push(rect ? { x0: rect.x0, z0: rect.z0, x1: rect.x1, z1: rect.z1 } : null);
+    if (this.changes.length > CHANGES_KEPT) this.changes.shift();
   }
 
   /** Replace the heights (an import, an undo across a resolution change): the tree is rebuilt. */
@@ -76,6 +116,7 @@ export class TerrainData {
     }
     this.lastHeightChange = null;
     this.heightVersion++;
+    this.changed(null);
   }
 
   /** New settings (the asset's JSON changed): enough splat maps for its layers. */

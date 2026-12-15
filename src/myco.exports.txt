@@ -676,6 +676,7 @@ WaterSplashEvent: type
 WaterSurface: value
 WaterWake: value
 WaterWave: type
+WindZone: value
 WorldChange: type
 WorldConfig: type
 WorldHandle: type

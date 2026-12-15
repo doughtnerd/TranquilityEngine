@@ -109,7 +109,7 @@ export class TerrainStroke {
     let rect: DirtyRect | null;
     if (this.tool === "paint") {
       rect = paintLayer(d.splat, Math.min(Math.max(Math.round(this.brush.layer), 0), s.layers.length - 1), gx, gz, brush);
-      if (rect) d.splatChanged();
+      if (rect) d.splatChanged(rect);
     } else {
       let target = 0;
       if (this.tool === "flatten") target = this.flattenTo ??= localHeightAt(d.heights, s.size[0], s.size[1], 1, x, z);
@@ -158,7 +158,7 @@ export function applyEdit(edit: TerrainEdit, side: "before" | "after"): void {
   if (edit.splat) {
     const n = d.splat.resolution;
     edit.splat[side].forEach((src, m) => d.splat.maps[m] && pasteRect(d.splat.maps[m]!, n, edit.splat!.rect, 4, src));
-    d.splatChanged();
+    d.splatChanged(edit.splat.rect);
   }
 }
 

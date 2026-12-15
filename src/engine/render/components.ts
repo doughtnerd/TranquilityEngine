@@ -568,6 +568,24 @@ export class FogVolume extends Component {
   volumetricOnly = false;
 }
 
+/**
+ * A wind source (ADR 0761 §5, as Unity's WindZone): wind blowing along the node's forward (+Z), what sways the grass and
+ * plants a terrain's layers grow. Directional: it blows the same everywhere. A scene uses one: the strongest when it
+ * has several.
+ */
+@component("engine.WindZone")
+export class WindZone extends Component {
+  /** The wind's speed in metres per second. */
+  @field(Number, { description: "The wind's speed in metres per second." })
+  strength = 3;
+  /** How much gusts vary it, 0 (steady) to 1 (gusts as strong as the wind). */
+  @field(Number, { description: "How much gusts vary the wind, 0 (steady) to 1 (gusts as strong as the wind)." })
+  turbulence = 0.5;
+  /** How often the wind pulses, in hertz. */
+  @field(Number, { description: "How often the wind swells and eases, in hertz." })
+  pulseFrequency = 0.2;
+}
+
 export type ProbeRefresh = "onLoad" | "everyFrame" | "baked";
 
 /**

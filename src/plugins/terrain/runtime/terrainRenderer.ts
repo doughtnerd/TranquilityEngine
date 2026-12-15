@@ -8,6 +8,9 @@
  * Patches are chosen once a frame for every view (the backend's instance buffers serve all of a frame's views), and
  * not culled to a frustum: what a view doesn't see the GPU clips, and shadow maps need patches behind the camera.
  * Without a view (a headless frame) the whole terrain draws as its root patch.
+ *
+ * Each terrain's details (ADR 0761: grass and plants its layers grow) follow the same main view through a
+ * `DetailField`, which builds a few cells a frame within `DETAIL_BUILD_BUDGET_MS`; without a view none draw.
  */
 import { srgbToLinear, parseHex } from "../../../engine/core/colorSpace";
 import type { Component } from "../../../engine/core/Component";
@@ -18,6 +21,8 @@ import type { BabylonFeature, DrawnNode, FeatureSyncContext } from "../../../eng
 import { PICK_ORDER } from "../../../engine/render/babylon/feature";
 import type { TerrainCameraInfo, TerrainDrawLayer, TerrainDrawPatches } from "../../../engine/render/babylon/terrain/terrainDrawing";
 import { Graphics } from "../../../engine/render/Graphics";
+import { sceneWind, stillWind } from "../../../engine/render/wind";
+import { DetailField, type DetailFrame, type TerrainDetailsPort } from "./detailField";
 import { PatchSelection, type TerrainTree, type TerrainView } from "./quadtree";
 import { Terrain } from "./Terrain";
 import type { TerrainData } from "./terrainData";
@@ -39,10 +44,15 @@ export interface TerrainDrawingPort {
   dispose(): void;
 }
 
+/** Milliseconds a frame the details may spend building cells (at least one cell a frame is built). */
+export const DETAIL_BUILD_BUDGET_MS = 1;
+
 /** What the terrain drawing borrows from the renderer. */
 export interface TerrainRenderHost {
   /** A new terrain's backend objects. */
   create(name: string): TerrainDrawingPort;
+  /** A new terrain's details' backend objects (ADR 0761). */
+  createDetails(name: string): TerrainDetailsPort;
   /** The frame's main view into `out`; false when there is none. */
   view(ctx: FeatureSyncContext | undefined, out: TerrainCameraInfo): boolean;
 }
@@ -63,6 +73,7 @@ interface Entry {
   /** The world box of what it draws (the unit cube's world matrix), and its drawing report. */
   readonly box: Float32Array;
   readonly drawn: DrawnNode;
+  readonly details: DetailField;
   seen: number;
   visible: boolean;
 }
@@ -83,7 +94,11 @@ export class TerrainRenderer implements BabylonFeature {
   private readonly view: { eye: Float64Array; pixelsPerMetre: number; orthographic: boolean; threshold: number; planes: null } = { eye: eyeLocal, pixelsPerMetre: 1, orthographic: false, threshold: 4, planes: null };
   private pass = 0;
   private waiting = false;
-  private readonly counts = { terrains: 0, patches: 0, balanced: 0 };
+  private readonly counts = { terrains: 0, patches: 0, balanced: 0, details: { cells: 0, instances: 0, chunks: 0 } };
+  private readonly wind = stillWind();
+  private readonly frame: DetailFrame = { eyeX: 0, eyeY: 0, eyeZ: 0, windX: 0, windZ: 1, windStrength: 0, windTurbulence: 0, windPulse: 0, time: 0 };
+  private readonly tier = { density: 1, distance: 1 };
+  private readonly now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
   constructor(private readonly host: TerrainRenderHost) {}
 
@@ -95,6 +110,12 @@ export class TerrainRenderer implements BabylonFeature {
     this.counts.terrains = 0;
     this.counts.patches = 0;
     this.counts.balanced = 0;
+    const dc = this.counts.details;
+    dc.cells = dc.instances = dc.chunks = 0;
+    sceneWind(world, this.wind);
+    this.frame.time = world.time.time;
+    this.tier.density = Graphics.tier.detailDensity ?? 1;
+    this.tier.distance = Graphics.tier.detailDistance ?? 1;
     for (const t of world._componentsOfType(Terrain)) {
       const entry = this.entry(t);
       entry.seen = pass;
@@ -103,6 +124,7 @@ export class TerrainRenderer implements BabylonFeature {
         if (t.terrain) this.waiting = true;
         entry.visible = false;
         entry.drawing.setVisible(false);
+        entry.details.port.setVisible(false);
         continue;
       }
       this.upload(entry, data);
@@ -121,13 +143,46 @@ export class TerrainRenderer implements BabylonFeature {
       entry.visible = t.isActiveAndEnabled;
       entry.drawing.setVisible(entry.visible);
       this.updateBox(entry, data, m, o);
+      this.syncDetails(entry, data, haveView, m, o);
       if (entry.visible) {
         this.counts.terrains++;
         this.counts.patches += sel.count;
         this.counts.balanced += sel.balanced;
+        const d = entry.details.diagnostics();
+        dc.cells += d.cells;
+        dc.instances += d.instances;
+        dc.chunks += d.chunks;
       }
     }
     for (const [t, entry] of this.entries) if (entry.seen !== pass) this.release(t);
+  }
+
+  /** The details near the main view (after `localView`, which left the eye in local space and the inverse in `inv`). */
+  private syncDetails(entry: Entry, data: TerrainData, haveView: boolean, m: Float32Array | null, o: number): void {
+    const port = entry.details.port;
+    const visible = entry.visible && haveView;
+    port.setVisible(visible);
+    if (!visible) return;
+    const scale = m ? Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!) || 1 : 1;
+    entry.details.sync(data, eyeLocal[0]!, eyeLocal[2]!, scale, this.tier, DETAIL_BUILD_BUDGET_MS, this.now);
+    port.setMatrix(m, o);
+    const f = this.frame, w = this.wind;
+    f.eyeX = eyeLocal[0]!;
+    f.eyeY = eyeLocal[1]!;
+    f.eyeZ = eyeLocal[2]!;
+    // The wind's direction in the terrain's local space (the inverse's rotation), flattened to the ground.
+    let x = w.dirX, z = w.dirZ;
+    if (m) {
+      x = inv[0]! * w.dirX + inv[4]! * w.dirY + inv[8]! * w.dirZ;
+      z = inv[2]! * w.dirX + inv[6]! * w.dirY + inv[10]! * w.dirZ;
+    }
+    const len = Math.hypot(x, z);
+    f.windX = len > 1e-6 ? x / len : 0;
+    f.windZ = len > 1e-6 ? z / len : 1;
+    f.windStrength = len > 1e-6 ? w.strength : 0;
+    f.windTurbulence = w.turbulence;
+    f.windPulse = w.pulseFrequency;
+    port.setFrame(f);
   }
 
   /** The main view in a terrain's local space (`m`: its node's world matrix, or null for identity). */
@@ -213,6 +268,7 @@ export class TerrainRenderer implements BabylonFeature {
       },
       box,
       drawn: { component: t, shape: { kind: "box", matrix: box }, order: PICK_ORDER.depthTested, pickable: false },
+      details: new DetailField(this.host.createDetails(t.node.name)),
       seen: 0,
       visible: false,
     };
@@ -224,6 +280,7 @@ export class TerrainRenderer implements BabylonFeature {
     const e = this.entries.get(c as Terrain);
     if (!e) return;
     e.drawing.dispose();
+    e.details.dispose();
     this.entries.delete(c as Terrain);
   }
 
@@ -232,7 +289,11 @@ export class TerrainRenderer implements BabylonFeature {
   }
 
   casters(out: Casters): void {
-    for (const e of this.entries.values()) if (e.visible) e.drawing.casters(out);
+    for (const e of this.entries.values()) {
+      if (!e.visible) continue;
+      e.drawing.casters(out);
+      e.details.port.casters(out);
+    }
   }
 
   /** Whether every Terrain's data has loaded and been uploaded (a World's first frames wait for it). */
@@ -242,12 +303,15 @@ export class TerrainRenderer implements BabylonFeature {
     return true;
   }
 
-  diagnostics(): { terrains: number; patches: number; balanced: number } {
+  diagnostics(): { terrains: number; patches: number; balanced: number; details: { cells: number; instances: number; chunks: number } } {
     return this.counts;
   }
 
   dispose(): void {
-    for (const e of this.entries.values()) e.drawing.dispose();
+    for (const e of this.entries.values()) {
+      e.drawing.dispose();
+      e.details.dispose();
+    }
     this.entries.clear();
   }
 }
