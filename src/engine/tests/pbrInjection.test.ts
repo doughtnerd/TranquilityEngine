@@ -31,6 +31,8 @@ const READS: PbrPoint[] = ["clearcoatParams", "sheenColor", "sheenRoughness", "s
 const LIGHTING: PbrPoint[] = ["directDiffuse", "directSpecular"];
 /** Points matching more than once in both languages. */
 const MULTI: PbrPoint[] = ["alphaTestCutoff"];
+/** ADR 0761: the previous position of the motion vector, in `main` and in the prepass include. */
+const PREVIOUS: PbrPoint[] = ["previousPosition"];
 
 /** `text` with `entries` applied as Babylon applies "!" keys: each match replaced, `$n` standing for its captures. */
 function patch(text: string, entries: { [key: string]: string }): string {
@@ -102,6 +104,19 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
             const patched = patch(source.fragment, pbrInjections(language, "fragment", { [point]: "CUT" }));
             expect(count(patched, /alpha\s*<\s*\(CUT\)/g)).toBe(2);
             expect(count(patched, /ALPHATESTVALUE/g)).toBe(count(source.fragment, /ALPHATESTVALUE/g) - 2);
+          });
+          continue;
+        }
+        if (PREVIOUS.includes(point)) {
+          it(`${point} replaces the position of both previous-position products, and leaves the bone-velocity one`, () => {
+            const [regex, replacement] = entry(language, point, "PREV");
+            expect([...source.vertex.matchAll(regex)]).toHaveLength(2);
+            expect(replacement).toBe("$1(PREV)");
+            const patched = patch(source.vertex, pbrInjections(language, "vertex", { [point]: "PREV" }));
+            const vec4 = language === "wgsl" ? "vec4f" : "vec4";
+            expect(count(patched, new RegExp(`finalPreviousWorld\\s*\\*\\s*${vec4}\\(\\s*\\(PREV\\)\\s*,\\s*1\\.0\\)`, "g"))).toBe(2);
+            expect(count(patched, /previousInfluence\s*\*\s*vec4f?\(\s*positionUpdated/g)).toBe(1);
+            expect(count(patched, /vCurrentPosition\s*=[^;]*positionUpdated/g)).toBe(count(source.vertex, /vCurrentPosition\s*=[^;]*positionUpdated/g));
           });
           continue;
         }

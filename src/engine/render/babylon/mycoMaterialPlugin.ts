@@ -61,6 +61,14 @@ export abstract class MycoMaterialPlugin extends MaterialPluginBase {
   /** Binds the textures that differ between meshes with the same material, for a draw that isn't bound again. */
   bindKept?(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void;
 
+  /**
+   * Puts this plugin's twin on `material`, a copy of its own (`cloneMaterial`). Babylon re-creates a clone's plugins by
+   * class name with the material alone (`RegisterClass`, then `copyTo`), which a plugin whose constructor takes more
+   * than the material can't be; such a plugin says here how a copy keeps it. Without it (and without a registered
+   * class) a copy goes without the plugin.
+   */
+  copyOnto?(material: Material): void;
+
   /** The languages the plugin has code for: WGSL and GLSL. A plugin with code in fewer overrides this. */
   override isCompatible(shaderLanguage: ShaderLanguage): boolean {
     return shaderLanguage === ShaderLanguage.WGSL || shaderLanguage === ShaderLanguage.GLSL;

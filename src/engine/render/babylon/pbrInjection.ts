@@ -47,6 +47,13 @@ export type PbrStage = "vertex" | "fragment";
 export const PBR_POINTS = {
   /** Vertex: where the world position is computed; code before it moves the vertex. */
   worldPosition: "vertex",
+  /**
+   * Vertex (ADR 0685, 0761): the object-space position the motion vector's previous clip position is computed from
+   * (`previousViewProjection * finalPreviousWorld * position`), in place of this frame's `positionUpdated`: where a plugin
+   * that moves vertices over time (wind) says where the vertex was last frame. The code is a vec3 expression. Babylon
+   * computes it twice in the expanded shader: in `main` for meshes without bone velocities and in the prepass include.
+   */
+  previousPosition: "vertex",
   /** Fragment: the albedo block's declaration, just after the normal is final (code here may change `normalW`). */
   albedoBlock: "fragment",
   /** Fragment: the first argument of `reflectivityBlock` (a vec4: metallic, roughness, IOR, F0). */
@@ -153,6 +160,12 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "statement",
     wgsl: statement("!var\\s+worldPos\\s*:\\s*vec4f\\s*=\\s*finalWorld\\s*\\*\\s*vec4f\\(\\s*positionUpdated\\s*,\\s*1\\.0\\s*\\)\\s*;", "var worldPos: vec4f = finalWorld * vec4f(positionUpdated, 1.0);"),
     glsl: statement("!vec4\\s+worldPos\\s*=\\s*finalWorld\\s*\\*\\s*vec4\\(\\s*positionUpdated\\s*,\\s*1\\.0\\s*\\)\\s*;", "vec4 worldPos = finalWorld * vec4(positionUpdated, 1.0);"),
+  },
+  // The `positionUpdated` of each previous-position product (the bone-velocity one, `* previousInfluence *`, is left).
+  previousPosition: {
+    kind: "replace",
+    wgsl: statement("!(vPreviousPosition\\s*=\\s*uniforms\\.previousViewProjection\\s*\\*\\s*finalPreviousWorld\\s*\\*\\s*vec4f\\(\\s*)positionUpdated\\b", "$1"),
+    glsl: statement("!(vPreviousPosition\\s*=\\s*previousViewProjection\\s*\\*\\s*finalPreviousWorld\\s*\\*\\s*vec4\\(\\s*)positionUpdated\\b", "$1"),
   },
   albedoBlock: {
     kind: "statement",

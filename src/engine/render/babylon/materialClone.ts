@@ -4,24 +4,27 @@
  */
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
+import type { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
 import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { Observable } from "@babylonjs/core/Misc/observable.js";
+import { GetClass } from "@babylonjs/core/Misc/typeStore.js";
 import { unmarked } from "./materialDirty";
+import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 
 /**
- * A clone of a material that frees what Babylon made for it. `Material.clone` copies each of the
+ * A clone of a material that frees what Babylon made for it, with the engine's plugins. `Material.clone` copies each of the
  * material's textures (every one but render targets: `SerializationHelper.Clone`), and those copies are
  * the clone's alone, but `dispose()` without `forceDisposeTextures` leaves them in the scene. They are the
  * textures the clone added to the scene; `dispose` frees them with the clone, and leaves alone whatever
  * texture the clone was given since (its base's, a loaded image's, a probe's), which isn't its to free.
- * Null when the material can't be cloned.
+ * Plugins come along as `keepPlugins` says. Null when the material can't be cloned.
  */
 export function cloneMaterial<T extends Material>(base: T, name: string): { material: T; dispose(): void } | null {
   const scene = base.getScene();
   const before = scene.textures.length;
   const copied = unmarked(scene, () => {
-    const material = base.clone(name) as T | null;
+    const material = keepPlugins(base, () => base.clone(name) as T | null);
     if (!material) return null;
     const made = shareUncopiable(base, material, scene.textures.slice(before));
     // A tiled texture's first matrix marks every material using it dirty (`Texture.getTextureMatrix`): worked out here,
@@ -38,6 +41,33 @@ export function cloneMaterial<T extends Material>(base: T, name: string): { mate
       for (const t of made) t.dispose();
     },
   };
+}
+
+/**
+ * `clone()` of `base` with its plugins. Babylon re-creates a clone's plugins by class name, with the material alone
+ * (`Material._clonePlugins`): those every new material gets (`RegisterMaterialPlugin`: fog, probe volumes…) and those
+ * whose class is registered (`RegisterClass`: parallax, cutout, skin, eye, hair, lightmaps, LOD fades) come along, their
+ * settings copied (`copyTo`). Any other plugin threw there (Babylon looks the class up on `window.BABYLON`), so the copy
+ * of a material with one couldn't be made at all: Babylon is told to skip those (`doNotSerialize`, for the clone only),
+ * and an engine plugin puts its own twin on the copy (`MycoMaterialPlugin.copyOnto`: the terrain details' wind keeps its
+ * kind's values). One with neither is left off the copy.
+ */
+function keepPlugins<T extends Material>(base: T, clone: () => T | null): T | null {
+  const plugins: MaterialPluginBase[] = base.pluginManager?._plugins ?? [];
+  const skipped = plugins.filter((p) => !p.doNotSerialize && !GetClass(`BABYLON.${p.getClassName()}`));
+  for (const p of skipped) p.doNotSerialize = true;
+  let material: T | null;
+  try {
+    material = clone();
+  } finally {
+    for (const p of skipped) p.doNotSerialize = false;
+  }
+  if (!material) return null;
+  for (const p of skipped) {
+    if (material.pluginManager?.getPlugin(p.name)) continue; // every new material has it: settings copied by Babylon
+    if (p instanceof MycoMaterialPlugin) p.copyOnto?.(material);
+  }
+  return material;
 }
 
 /**
