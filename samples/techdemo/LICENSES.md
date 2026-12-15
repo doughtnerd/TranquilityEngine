@@ -451,6 +451,16 @@ screen (M7) must name it.
 | `models/sand_rocks_small_01.glb.meta.json` | [Sand Rocks Small 01](https://polyhaven.com/a/sand_rocks_small_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
 | `models/island_tree_01.glb` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 86930 triangles (from 1599403), textures WebP ≤ 1024px |
 | `models/island_tree_01.glb.meta.json` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
+| `models/grass_medium_01.glb` | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 3002 triangles (from 24730), textures WebP ≤ 512px |
+| `models/grass_medium_01.glb.meta.json` | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
+| `models/flower_gazania.glb` | [Flower Gazania](https://polyhaven.com/a/flower_gazania) (Poly Haven) | James Ray Cock, Jenelle van Heerden | CC0 1.0 | LOD0 3619 triangles (from 14340), textures WebP ≤ 512px |
+| `models/flower_gazania.glb.meta.json` | [Flower Gazania](https://polyhaven.com/a/flower_gazania) (Poly Haven) | James Ray Cock, Jenelle van Heerden | CC0 1.0 | import settings |
+| `models/fern_02.glb` | [Fern 02](https://polyhaven.com/a/fern_02) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 1998 triangles (from 6232), textures WebP ≤ 512px |
+| `models/fern_02.glb.meta.json` | [Fern 02](https://polyhaven.com/a/fern_02) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
+| `models/shrub_03.glb` | [Shrub 03](https://polyhaven.com/a/shrub_03) (Poly Haven) | Rico Cilliers | CC0 1.0 | LOD0 2997 triangles (from 8287), textures WebP ≤ 512px |
+| `models/shrub_03.glb.meta.json` | [Shrub 03](https://polyhaven.com/a/shrub_03) (Poly Haven) | Rico Cilliers | CC0 1.0 | import settings |
+| `models/shrub_sorrel_01.glb` | [Shrub Sorrel 01](https://polyhaven.com/a/shrub_sorrel_01) (Poly Haven) | Rico Cilliers | CC0 1.0 | LOD0 1496 triangles (from 3319), textures WebP ≤ 512px |
+| `models/shrub_sorrel_01.glb.meta.json` | [Shrub Sorrel 01](https://polyhaven.com/a/shrub_sorrel_01) (Poly Haven) | Rico Cilliers | CC0 1.0 | import settings |
 | `models/dutch_ship_medium.glb` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | LOD0 59997 triangles (from 69162), textures WebP ≤ 1024px |
 | `models/dutch_ship_medium.glb.meta.json` | [Dutch Ship Medium](https://polyhaven.com/a/dutch_ship_medium) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini | CC0 1.0 | import settings |
 | `models/ship_pinnace.glb` | [Ship Pinnace](https://polyhaven.com/a/ship_pinnace) (Poly Haven) | James Ray Cock, Rico Cilliers, Nicolò Zubbini, Yann Kervran | CC0 1.0 | LOD0 69993 triangles (from 168317), textures WebP ≤ 512px |

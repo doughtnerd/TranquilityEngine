@@ -150,6 +150,22 @@
     "licence": "CC0 1.0",
     "site": "ambientCG"
   },
+  "fern_02": {
+    "kind": "model",
+    "title": "Fern 02",
+    "url": "https://polyhaven.com/a/fern_02",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/fern_02.glb",
+      "models/fern_02.glb.meta.json"
+    ],
+    "settings": "LOD0 1998 triangles (from 6232), textures WebP ≤ 512px"
+  },
   "fishermans_hat": {
     "kind": "model",
     "title": "Fishermans Hat",
@@ -165,6 +181,22 @@
     ],
     "settings": "LOD0 6000 triangles (from 10304), textures WebP ≤ 512px"
   },
+  "flower_gazania": {
+    "kind": "model",
+    "title": "Flower Gazania",
+    "url": "https://polyhaven.com/a/flower_gazania",
+    "authors": [
+      "James Ray Cock",
+      "Jenelle van Heerden"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/flower_gazania.glb",
+      "models/flower_gazania.glb.meta.json"
+    ],
+    "settings": "LOD0 3619 triangles (from 14340), textures WebP ≤ 512px"
+  },
   "food_apple_01": {
     "kind": "model",
     "title": "Food Apple 01",
@@ -179,6 +211,22 @@
       "models/food_apple_01.glb.meta.json"
     ],
     "settings": "LOD0 3000 triangles (from 7012), textures WebP ≤ 512px"
+  },
+  "grass_medium_01": {
+    "kind": "model",
+    "title": "Grass Medium 01",
+    "url": "https://polyhaven.com/a/grass_medium_01",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/grass_medium_01.glb",
+      "models/grass_medium_01.glb.meta.json"
+    ],
+    "settings": "LOD0 3002 triangles (from 24730), textures WebP ≤ 512px"
   },
   "Grass004": {
     "kind": "texture",
@@ -547,6 +595,36 @@
       "models/ship_pinnace.glb.meta.json"
     ],
     "settings": "LOD0 69993 triangles (from 168317), textures WebP ≤ 512px"
+  },
+  "shrub_03": {
+    "kind": "model",
+    "title": "Shrub 03",
+    "url": "https://polyhaven.com/a/shrub_03",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/shrub_03.glb",
+      "models/shrub_03.glb.meta.json"
+    ],
+    "settings": "LOD0 2997 triangles (from 8287), textures WebP ≤ 512px"
+  },
+  "shrub_sorrel_01": {
+    "kind": "model",
+    "title": "Shrub Sorrel 01",
+    "url": "https://polyhaven.com/a/shrub_sorrel_01",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "licence": "CC0 1.0",
+    "site": "Poly Haven",
+    "files": [
+      "models/shrub_sorrel_01.glb",
+      "models/shrub_sorrel_01.glb.meta.json"
+    ],
+    "settings": "LOD0 1496 triangles (from 3319), textures WebP ≤ 512px"
   },
   "street_lamp_01": {
     "kind": "model",

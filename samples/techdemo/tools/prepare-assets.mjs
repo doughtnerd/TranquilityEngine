@@ -58,6 +58,12 @@ export const MODELS = [
   { name: "sand_rocks_small_01", tris: 16000, tex: 512, lod: LOD2, occluder: "none" },
   // Meadow (M1, station 10).
   { name: "island_tree_01", tris: 90000, tex: 1024, lod: LOD3, occluder: "none", alpha: { island_tree_01_leaves: "leaves_alpha" }, mask: ["island_tree_01_leaves"], prune: true },
+  // Terrain details (ADR 0761): plants grown on the grass and moss layers, thin-instanced by the thousand, so small.
+  { name: "grass_medium_01", tris: 3000, tex: 512, lod: LOD2, occluder: "none", alpha: { grass_medium_01: "Alpha" }, mask: ["grass_medium_01"] },
+  { name: "flower_gazania", tris: 1200, tex: 512, lod: LOD2, occluder: "none", alpha: { flower_gazania: "Alpha" }, mask: ["flower_gazania"] },
+  { name: "fern_02", tris: 2000, tex: 512, lod: LOD2, occluder: "none", alpha: { fern_02: "Alpha" }, mask: ["fern_02"] },
+  { name: "shrub_03", tris: 3000, tex: 512, lod: LOD2, occluder: "none", alpha: { shrub_03: "Alpha" }, mask: ["shrub_03"] },
+  { name: "shrub_sorrel_01", tris: 1500, tex: 512, lod: LOD2, occluder: "none", alpha: { shrub_sorrel_01: "Alpha" }, mask: ["shrub_sorrel_01"] },
   // Boats, pier, props (placed from M2 on).
   { name: "dutch_ship_medium", tris: 60000, tex: 1024, lod: LOD3, occluder: "auto" },
   { name: "ship_pinnace", tris: 70000, tex: 512, lod: LOD3, occluder: "auto" },

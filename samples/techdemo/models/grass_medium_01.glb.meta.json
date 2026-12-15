@@ -1,0 +1,20 @@
+{
+  "format": "myco.import@1",
+  "lod": {
+    "levels": [
+      {
+        "ratio": 0.4,
+        "error": 0.015
+      },
+      {
+        "ratio": 0.15,
+        "error": 0.04
+      }
+    ],
+    "attributes": true,
+    "permissive": false,
+    "lockBorders": false,
+    "pixelError": 1
+  },
+  "occluder": "none"
+}
