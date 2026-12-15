@@ -9,7 +9,7 @@
  * - vertex: the graph's declarations at CUSTOM_VERTEX_DEFINITIONS; its inputs (`mycoVPos`,
  *   `mycoVNormal`, `mycoVUv`), body, offset and varyings just before `worldPos` is computed;
  * - fragment: declarations at CUSTOM_FRAGMENT_DEFINITIONS, the body at the start of `main`, base
- *   colour and alpha (and the alpha clip) at CUSTOM_FRAGMENT_UPDATE_ALPHA, metalness and roughness
+ *   colour and alpha (and the alpha clip, below) at CUSTOM_FRAGMENT_UPDATE_ALPHA, metalness and roughness
  *   into `reflectivityBlock`'s first argument, the normal just before the albedo block, emission
  *   before the final colour is composed;
  * - physical graphs (ADR 0052): each layer the graph uses is switched on in the material
@@ -31,6 +31,15 @@
  *   ring width per pixel), and every UV read of the rest of the graph reads the refracted UV inside the cornea
  *   (`mycoEyeUv`): its textures refract with the view. The eye plugin then mixes the limbal ring into the base colour,
  *   adds the caustic per light and keeps the iris out of the subsurface pass.
+ *
+ * The alpha clip (ADR 0760 §2) is a cut-out edge, as a mask material's alpha test is: the material has the cut-out plugin
+ * in `clip` mode (`cutout.ts`), and the clip is its `cutoutClipCode` at the graph's threshold (which can vary per pixel):
+ * hashed around it under TAA, alpha to coverage under MSAA, else the plain test. Hair graphs test against the hair
+ * threshold instead (above); sprite graphs (2D art, ADR 0415) and transparent ones (blended) keep the plain test.
+ * Textures whose samples the Alpha output reads (`alphaTextures`) load with coverage-preserving mips at the clip's
+ * threshold when it is the same for every pixel (`alphaClipValue`: the inline value, or a float property's value for
+ * this material; a hair graph without a clip, the hair threshold), as a mask material's colour does (ADR 0760 §1, Unity's
+ * per-texture "preserve coverage"); a threshold that varies per pixel, or a linear (data) texture, loads as before.
  *
  * Shadows: a graph with a vertex offset gives its material a `ShadowDepthWrapper`, so shadow maps draw
  * the displaced mesh. The wrapper is
@@ -59,7 +68,8 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { propertyOverride, type GraphValue } from "../../scene/shaderGraph";
 import { useEngineLightFalloff, useSpecularAntiAliasing } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { setHair } from "./hairMaterial";
+import { setHair, type HairParams } from "./hairMaterial";
+import { cutoutClipCode, setCutout } from "./cutout";
 import { markShadowMoves } from "./movingShadows";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "./skinMaterial";
 import { DEFAULT_EYE_PARAMS, eyeResolveCode, setEye } from "./eyeMaterial";
@@ -81,8 +91,11 @@ export interface GraphShared {
 /** Uniforms the WGSL Main Light helpers read (`nodes.ts`), bound from `GraphShared.mainLight`. */
 export const MAIN_LIGHT_UNIFORMS = { direction: "uMycoMainLightDir", color: "uMycoMainLightColor" } as const;
 
-/** Load a texture asset; `linear` asks for data (normal maps) rather than sRGB colour. */
-export type LoadGraphTexture = (path: string, linear: boolean) => Promise<BaseTexture>;
+/**
+ * Load a texture asset; `linear` asks for data (normal maps) rather than sRGB colour; `cutoff`, for a colour texture whose
+ * alpha the graph clips there, asks for mips that keep its coverage (ADR 0760).
+ */
+export type LoadGraphTexture = (path: string, linear: boolean, cutoff?: number) => Promise<BaseTexture>;
 
 /** A graph material and how to change its property values without recompiling (ADR 0049). */
 export interface BabylonGraphMaterial {
@@ -212,7 +225,7 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
     CUSTOM_FRAGMENT_MAIN_BEGIN: f.eye
       ? `${usesColor(f.eye.prelude, f.body) ? FRAGMENT_COLOR : ""}${f.eye.prelude}\n${eyeGraphResolve(f.eye.outputs)}\n${f.body.replaceAll(GRAPH_UV, "mycoEyeUv")}`
       : `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? `if (alpha < ${f.alphaClip}) { discard; }` : ""].join("\n"),
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("wgsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : ""].join("\n"),
   };
   if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
   if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs);
@@ -527,6 +540,32 @@ class MycoGraphPlugin extends MycoMaterialPlugin {
   }
 }
 
+/** A hair graph's material at the hair shader's defaults, which the graph's outputs replace (ADR 0691 §3). */
+const HAIR_GRAPH: HairParams = { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] };
+
+/**
+ * Whether a graph's alpha clip is a cut-out edge (ADR 0760 §2): it clips, and isn't hair (its own threshold), a sprite
+ * (2D art) or transparent (blended, its edge soft already; as Unity keeps alpha to mask off transparent surfaces).
+ */
+function clipsAsCutout(c: CompiledShaderGraph): boolean {
+  return !!c.fragment.alphaClip && !c.fragment.hair && !c.target.startsWith("sprite-") && c.surface !== "transparent";
+}
+
+/**
+ * The cutoff a graph's texture keeps its coverage at (ADR 0760 §1): for a texture the Alpha output reads, the clip's
+ * threshold when it is the same for every pixel (the inline value, or the float property's value as `state` has it); for
+ * a hair graph without a clip, the hair threshold. Undefined for every other texture, and for a threshold per pixel.
+ */
+function coverageCutoff(c: CompiledShaderGraph, texture: string, state: GraphState): number | undefined {
+  const f = c.fragment;
+  if (c.target.startsWith("sprite-") || !f.alphaTextures?.includes(texture)) return undefined;
+  if (f.hair && !f.alphaClip) return HAIR_GRAPH.alphaCutoff;
+  if (!f.alphaClip) return undefined;
+  const v = f.alphaClipValue;
+  const cutoff = typeof v === "number" ? v : typeof v === "string" ? state.numbers.get(v)?.[0] : undefined;
+  return cutoff !== undefined && Number.isFinite(cutoff) && cutoff > 0 ? cutoff : undefined;
+}
+
 const whiteCache = new WeakMap<Scene, RawTexture>();
 
 /** A 1×1 white texture: what an empty texture slot reads. */
@@ -557,7 +596,7 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   if (c.surface === "transparent") material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   if (c.target === "physical") enablePhysicalLayers(material, c.fragment.physical ?? {});
   // A hair graph is a hair material (ADR 0691 §3): the plugin at the hair shader's defaults, which the graph's outputs replace.
-  if (c.target === "hair") setHair(material, { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] });
+  if (c.target === "hair") setHair(material, HAIR_GRAPH);
   // A skin graph is a skin material (ADR 0691 §2): its profile from the graph's inline scattering, its values replaced by the graph's.
   const skin = c.fragment.skin;
   if ((c.target === "skin" || c.target === "eye") && skin) setSkin(material, { ...DEFAULT_SKIN_PARAMS, scatteringColor: skin.profile.color, scatteringRadius: skin.profile.radius, translucency: skin.translucent ? 1 : 0 });
@@ -569,24 +608,30 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   // assets without GLSL there, or without WGSL on WebGPU) draw plain PBR.
   const supported = graphSupports(c, material.shaderLanguage);
   const plugin = supported ? new MycoGraphPlugin(material, c, shared, state) : null;
+  // ADR 0760 §2: the graph's clip is a cut-out edge (`cutoutClipCode`), whose globals and defines the cut-out plugin has.
+  if (plugin && clipsAsCutout(c)) setCutout(material, true, "clip");
   const offset = material.shaderLanguage === ShaderLanguage.GLSL ? c.glsl?.vertex.offset : c.vertex.offset;
   const shadow = supported && offset ? graphShadowDepth(scene, name, c, shared, state, material) : null;
   let disposed = false;
-  const slotPaths = new Map<string, string>();
+  /** Each texture slot's load: its path, and the cutoff its mips keep coverage at (ADR 0760), if any. */
+  const slotLoads = new Map<string, { path: string; cutoff: number | undefined }>();
   const apply = (values: Record<string, GraphValue>) => {
+    // The numbers first: a texture's cutoff can be a float property's value.
+    for (const u of c.uniforms) if (u.type !== "sampler2D") state.numbers.set(u.name, uniformNumbers(u, values));
     for (const u of c.uniforms) {
-      if (u.type !== "sampler2D") {
-        state.numbers.set(u.name, uniformNumbers(u, values));
-        continue;
-      }
+      if (u.type !== "sampler2D") continue;
       const path = texturePath(u, values);
-      if (slotPaths.get(u.name) === path && state.textures.has(u.name)) continue;
-      slotPaths.set(u.name, path);
-      state.textures.set(u.name, white(scene));
+      const cutoff = u.linear ? undefined : coverageCutoff(c, u.name, state);
+      const was = slotLoads.get(u.name);
+      if (was?.path === path && was.cutoff === cutoff && state.textures.has(u.name)) continue;
+      const slot = { path, cutoff };
+      slotLoads.set(u.name, slot);
+      // Another image reads white until it loads; the same image at another cutoff keeps the old copy meanwhile.
+      if (was?.path !== path || !state.textures.has(u.name)) state.textures.set(u.name, white(scene));
       if (!path) continue;
-      loadTexture(path, !!u.linear)
+      loadTexture(path, !!u.linear, cutoff)
         .then((t) => {
-          if (disposed || slotPaths.get(u.name) !== path) return;
+          if (disposed || slotLoads.get(u.name) !== slot) return;
           state.textures.set(u.name, t);
         })
         .catch((err) => console.error(`[myco] shader graph texture "${path}" failed to load:`, err));

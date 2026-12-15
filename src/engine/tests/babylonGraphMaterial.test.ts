@@ -84,7 +84,9 @@ describe("shader graph materials on Babylon (ADR 0075 stage 4)", () => {
     const code = graphCode(compiled(), "fragment");
     expect(code.CUSTOM_FRAGMENT_MAIN_BEGIN).toBe("var n2: vec4f = uniforms.uTint;");
     expect(code.CUSTOM_FRAGMENT_UPDATE_ALPHA).toContain("surfaceAlbedo = n2.rgb;");
-    expect(code.CUSTOM_FRAGMENT_UPDATE_ALPHA).toContain("if (alpha < 0.5) { discard; }");
+    // The clip is a cut-out edge at the graph's threshold (ADR 0760 §2, graphCutout.test.ts).
+    expect(code.CUSTOM_FRAGMENT_UPDATE_ALPHA).toContain("mycoCutoutAt = 0.5;");
+    expect(code.CUSTOM_FRAGMENT_UPDATE_ALPHA).toContain("if (alpha < mycoCutoutCut) { discard; }");
     expect((await graphShaders(compiled())).main.fragment).toContain("reflectivityBlock(vec4f(0.25, 0.75, uniforms.vReflectivityColor.zw)");
     expect(code.CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION).toBe("finalEmissive = vec3f(0.0);");
   });

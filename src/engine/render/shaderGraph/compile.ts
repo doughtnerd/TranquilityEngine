@@ -58,6 +58,17 @@ export interface CompiledShaderGraph {
     physical: Partial<Record<PhysicalInput, string>> | null;
     /** The alpha clip threshold's expression, or null when clipping is off. */
     alphaClip: string | null;
+    /**
+     * ADR 0760 §1: the alpha clip's threshold when it is the same for every pixel: a number (the output's inline value),
+     * or the uniform of the float property it reads (a material's value); null when it varies per pixel or there is no
+     * clip. Absent where nothing worked it out (shader assets).
+     */
+    alphaClipValue?: number | string | null;
+    /**
+     * ADR 0760 §1: the texture uniforms whose samples the Alpha output reads (through any locals between), the textures
+     * that get coverage-preserving mips at a constant clip. Absent where nothing worked it out (shader assets).
+     */
+    alphaTextures?: string[];
     /** Hair graphs (ADR 0691 §3): every hair output's expression; absent or null for other targets. */
     hair?: Record<HairInput, string> | null;
     /**
@@ -179,6 +190,50 @@ function fogGraphAsSurface(graph: ShaderGraph, shaderLevel: ShaderLevel): Compil
     keywords: [],
     ksl: `${fogHelpersKsl(f.helperNames)}${f.code}`,
   };
+}
+
+/** A local's declaration as `WGSL_LANGUAGE.declare` writes it: its name and its expression. */
+const DECLARATION = /^var (\w+): [^=]+ = ([\s\S]*);$/;
+
+/**
+ * ADR 0760 §1: what reaches the alpha clip, read from the fragment code. `lines` are the stage's statements, one local
+ * each; the alpha's locals are followed back through the declarations they read. `textures` are the texture uniforms
+ * whose names those declarations mention (a sample, or a Custom Function handed the texture); `clipValue` is the clip's
+ * threshold followed back through plain copies to a number or a uniform read, else null.
+ */
+function alphaReach(lines: readonly string[], alpha: string, clip: string | null, textureNames: readonly string[]): { textures: string[]; clipValue: number | string | null } {
+  const declared = new Map<string, string>();
+  for (const line of lines) {
+    const m = DECLARATION.exec(line.trim());
+    if (m) declared.set(m[1], m[2]);
+  }
+  const seen = new Set<string>();
+  const reached: string[] = [alpha];
+  for (let i = 0; i < reached.length; i++) {
+    for (const id of reached[i].match(/\b[A-Za-z_]\w*\b/g) ?? []) {
+      const expr = declared.get(id);
+      if (expr === undefined || seen.has(id)) continue;
+      seen.add(id);
+      reached.push(expr);
+    }
+  }
+  const text = reached.join("\n");
+  const textures = textureNames.filter((t) => new RegExp(`\\b${t}\\b`).test(text));
+  let clipValue: number | string | null = null;
+  for (let e = clip?.trim(), hops = 0; e && hops < 64; hops++) {
+    while (/^\(.*\)$/.test(e) && !/\).*\(/.test(e.slice(1, -1))) e = e.slice(1, -1).trim();
+    if (/^-?\d+(\.\d*)?(e-?\d+)?$/i.test(e)) {
+      clipValue = Number(e);
+      break;
+    }
+    const uniform = /^uniforms\.(\w+)$/.exec(e);
+    if (uniform) {
+      clipValue = uniform[1];
+      break;
+    }
+    e = declared.get(e)?.trim();
+  }
+  return { textures, clipValue };
 }
 
 /** Compile a graph (or a sub-graph, drawn as its first output). Never throws for a bad graph; see `problems`. */
@@ -313,13 +368,14 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const linearKey = uniforms.filter((u) => u.linear).map((u) => u.name).join(",");
   const keyParts = [target, surface, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify([skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : ""];
   const key = hash(keyParts.join("\u0000"));
+  const reach = alphaReach([...(eye?.prelude.split("\n") ?? []), ...fragment.lines], alpha, alphaClip, uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name));
 
   return {
     target,
     surface,
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
-    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, hair, skin, eye },
+    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, alphaClipValue: reach.clipValue, alphaTextures: reach.textures, hair, skin, eye },
     uniforms,
     problems,
     nodeProblems,

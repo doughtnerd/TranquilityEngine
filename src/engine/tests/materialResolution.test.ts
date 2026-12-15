@@ -9,6 +9,7 @@ import { Assets } from "../scene/Assets";
 import { Material } from "../render/Material";
 import {
   cutoutUse,
+  graphTextureUse,
   instancingFor,
   isStampCurrent,
   overrideWarnings,
@@ -260,6 +261,14 @@ describe("material resolution (ADR 0127)", () => {
       expect(textureLoad("a.png", cutoutUse(0.3333333))).toEqual({ key: "a.png#cutout@0.333", decode: "shader", cutoff: 0.333 });
       expect(textureLoad("a.png", cutoutUse(0.5)).key).not.toBe(textureLoad("a.png", cutoutUse(0.6)).key);
       expect(textureLoad("a.png", cutoutUse(0.5)).key).not.toBe(textureLoad("a.png", "color").key);
+    });
+
+    it("loads a graph's clipped colour texture as a copy per cutoff, decoded in hardware; data and unclipped colour as before (ADR 0760)", () => {
+      expect(textureLoad("a.png", graphTextureUse(false, 0.5))).toEqual({ key: "a.png#graphCutout@0.5", decode: "srgb", cutoff: 0.5 });
+      expect(graphTextureUse(false, 0.3333333)).toBe("graphCutout@0.333");
+      expect(graphTextureUse(false)).toBe("graphColor");
+      expect(graphTextureUse(true, 0.5)).toBe("graphData"); // linear data keeps GPU mips
+      expect(textureLoad("a.png", graphTextureUse(false, 0.5)).key).not.toBe(textureLoad("a.png", cutoutUse(0.5)).key);
     });
   });
 });

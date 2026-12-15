@@ -330,7 +330,8 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
 
   /**
    * Whether the material draws as hair. Babylon can't take a plugin off a material, so a material that stops being
-   * hair keeps the plugin with `MYCO_HAIR` off: its code is then inert, and the alpha test is Babylon's own.
+   * hair keeps the plugin with `MYCO_HAIR` off: it then gives no code, and the alpha test is Babylon's own, or the
+   * cut-out plugin's (ADR 0760 §2).
    */
   get hair(): boolean {
     return this.on;
@@ -438,7 +439,11 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
     if (shaderType !== "fragment") return null;
-    return hairFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl");
+    const code = hairFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl");
+    // A material that stopped being hair: no code, so its alpha test is the cut-out plugin's again (ADR 0760 §2; the two
+    // would replace the same comparison). The points stay named (empty): Babylon collects them only when a plugin is added.
+    if (!this.on) for (const point of Object.keys(code)) code[point] = "";
+    return code;
   }
 
   /** A clone's plugin (Babylon's `_clonePlugins`) takes the values and shares the flow map. */

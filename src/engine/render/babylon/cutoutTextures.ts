@@ -18,7 +18,14 @@
  * - **Fallback.** When the image can't be decoded here (no `createImageBitmap`: Node, Vitest) or the build fails, every
  *   texture sharing it loads the image as an ordinary texture instead (`updateURL`), with GPU-made mips.
  *
- * WebGL context loss: the raw texture keeps no copy of its data, so a restored context gives it an empty texture.
+ * - **Context loss.** A raw texture keeps no copy of the levels, so on a restored context (Babylon's
+ *   `_rebuildInternalTextures`, which rebuilds each texture as it was made) it would come back empty. The levels' texture
+ *   rebuilds itself instead (`onRebuildCallback`): the image is read and the levels built again, as Babylon loads a URL
+ *   texture's image again, and uploaded into a new texture that takes the old one's place (every copy shares it). Not
+ *   ready meanwhile, so what samples it waits; where the levels can't be built again it loads the ordinary image.
+ *   Holding the levels on the CPU instead would cost a third more than the image for every cut-out texture, for an event
+ *   that seldom comes.
+ *
  * Not public API (ADR 0010).
  */
 import { Constants } from "@babylonjs/core/Engines/constants.js";
@@ -70,6 +77,20 @@ function uploadLevels(scene: Scene, levels: CoverageLevel[], load: CutoutLoad): 
   return internal;
 }
 
+/** The engine method that loads an image as an ordinary texture (for a rebuild that can't build the levels). */
+interface ImageUploads {
+  createTexture(url: string, noMipmap: boolean, invertY: boolean, scene: Scene, samplingMode: number, onLoad: (texture: InternalTexture) => void, onError: (message: string) => void, buffer: unknown, fallback: null, format: null, forcedExtension: string | undefined, mimeType: undefined, loaderOptions: undefined, creationFlags: undefined, useSRGBBuffer: boolean): InternalTexture;
+}
+
+/** The image as an ordinary texture, with GPU-made mips, once it has loaded. */
+function ordinaryTexture(scene: Scene, load: CutoutLoad): Promise<InternalTexture> {
+  const engine = scene.getEngine() as unknown as ImageUploads;
+  const { url, buffer, forcedExtension } = load.fallback;
+  return new Promise((resolve, reject) => {
+    engine.createTexture(url, false, load.invertY, scene, load.samplingMode, resolve, (message) => reject(new Error(message)), buffer ?? null, null, null, forcedExtension, undefined, undefined, undefined, !!load.useSRGBBuffer);
+  });
+}
+
 /** One image's levels, for the texture made from it and every copy of it. */
 class CutoutImage {
   private internal: InternalTexture | null = null;
@@ -115,10 +136,28 @@ class CutoutImage {
       return;
     }
     this.internal = internal;
+    internal.onRebuildCallback = () => ({ proxy: this.rebuild(), isReady: true, isAsync: true });
     users.forEach((u, i) => {
       if (i > 0) internal.incrementReferences(); // the first holds the reference it was made with
       u.take(internal);
     });
+  }
+
+  /**
+   * The levels again on a restored context: built from the image, else the ordinary image, else (neither loads) an empty
+   * texture as Babylon would have restored, so the rebuild always ends.
+   */
+  private rebuild(): Promise<InternalTexture> {
+    const { scene, load } = this;
+    return load
+      .source()
+      .then((source) => coverageLevels(source, load.cutoff, load.invertY))
+      .then((levels) => uploadLevels(scene, levels, load))
+      .catch(() => ordinaryTexture(scene, load))
+      .catch((err: unknown) => {
+        console.warn(`[myco] cut-out texture "${load.name ?? load.fallback.url}" couldn't be restored after the graphics context was lost:`, err);
+        return uploadLevels(scene, [{ width: 1, height: 1, data: new Uint8Array(4) }], load);
+      });
   }
 
   private fail(message: string): void {
