@@ -8,6 +8,7 @@ import { Color, Vector3 } from "../core/math";
 import { Assets } from "../scene/Assets";
 import { Material } from "../render/Material";
 import {
+  cutoutUse,
   instancingFor,
   isStampCurrent,
   overrideWarnings,
@@ -252,6 +253,13 @@ describe("material resolution (ADR 0127)", () => {
       expect(textureLoad("a.png", "color")).toEqual({ key: "a.png", decode: "shader" });
       expect(textureLoad("a.png", "graphColor")).toEqual({ key: "a.png#graphColor", decode: "srgb" });
       expect(textureLoad("a.png", "graphData")).toEqual({ key: "a.png#graphData", decode: "linear" });
+    });
+
+    it("loads a cut-out surface's colour as a copy of its own per cutoff, read as colour (ADR 0760)", () => {
+      expect(textureLoad("a.png", cutoutUse(0.5))).toEqual({ key: "a.png#cutout@0.5", decode: "shader", cutoff: 0.5 });
+      expect(textureLoad("a.png", cutoutUse(0.3333333))).toEqual({ key: "a.png#cutout@0.333", decode: "shader", cutoff: 0.333 });
+      expect(textureLoad("a.png", cutoutUse(0.5)).key).not.toBe(textureLoad("a.png", cutoutUse(0.6)).key);
+      expect(textureLoad("a.png", cutoutUse(0.5)).key).not.toBe(textureLoad("a.png", "color").key);
     });
   });
 });

@@ -417,15 +417,25 @@ export function samplingOf(settings: ImportSettings): Sampling {
 
 /**
  * How a texture is read: `color`, a material's image (the shader decodes sRGB); `graphColor`, for shader
- * graph code, which samples raw (the hardware decodes sRGB); `graphData`, linear data (normal maps).
+ * graph code, which samples raw (the hardware decodes sRGB); `graphData`, linear data (normal maps); `cutout@<cutoff>`
+ * (ADR 0760, {@link cutoutUse}), a cut-out surface's colour, read as `color` is, with mips that keep the share of texels
+ * at or above the cutoff.
  */
-export type TextureUse = "color" | "graphColor" | "graphData";
+export type TextureUse = "color" | "graphColor" | "graphData" | `cutout@${number}`;
 
-/** What a use asks of a texture load, and the key its copy is cached under (one copy per path and use). */
-export function textureLoad(path: string, use: TextureUse): { key: string; decode: "shader" | "srgb" | "linear" } {
+/** The use of an alpha-tested surface's colour texture at `cutoff` (0..1; kept to three decimals, so near cutoffs share a copy). */
+export const cutoutUse = (cutoff: number): TextureUse => `cutout@${Math.round(Math.min(1, Math.max(0, cutoff)) * 1000) / 1000}`;
+
+/**
+ * What a use asks of a texture load, and the key its copy is cached under (one copy per path and use): how it decodes,
+ * and for a cutout its cutoff (the copy's mips keep coverage at it, ADR 0760).
+ */
+export function textureLoad(path: string, use: TextureUse): { key: string; decode: "shader" | "srgb" | "linear"; cutoff?: number } {
+  const cutout = use.startsWith("cutout@") ? Number(use.slice(7)) : undefined;
   return {
     key: use === "color" ? path : `${path}#${use}`,
     decode: use === "graphColor" ? "srgb" : use === "graphData" ? "linear" : "shader",
+    ...(cutout !== undefined && Number.isFinite(cutout) ? { cutoff: cutout } : {}),
   };
 }
 

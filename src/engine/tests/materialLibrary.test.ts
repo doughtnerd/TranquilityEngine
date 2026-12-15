@@ -16,6 +16,7 @@ import { World } from "../core/World";
 import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../index";
 import { MeshRenderer } from "../render/components";
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
+import { cutoutUse } from "../render/materialResolution";
 import { meshOf } from "../render/babylon/modelVertices";
 import { previewMaterials } from "../render/babylon/previews/common";
 import { loadMeshes, materialSlots, meshesIfLoaded } from "../scene/models";
@@ -223,7 +224,8 @@ describe("the Babylon material library (ADR 0127)", () => {
         "images/flags.png": "data:image/png;base64,iVBORw0KGgo=",
         "materials/flags.material.json": { format: "myco.material@1", texture: "asset:images/flags.png", alphaMode: "mask" },
       });
-      const loaded = await lib.loadTexture("images/flags.png").catch(() => null);
+      // A masked material's colour is its cut-out copy (ADR 0760): that is the one loaded already.
+      const loaded = await lib.loadTexture("images/flags.png", cutoutUse(0.5)).catch(() => null);
       if (!loaded) return; // this engine couldn't decode it: nothing to test
       const copy = lib.copy("materials/flags.material.json", "line:flags")!;
       expect(lib.loading()).toBe(false); // what a line's or decal's look takes as "the copy is complete"

@@ -28,9 +28,10 @@
  * integrated around the strand (`mycoHairIblR`, `mycoHairIblTRT`).
  *
  * Coverage: Wyman and McGuire's hashed alpha test ("Hashed Alpha Testing", 2017), its isotropic form, with a per-frame
- * salt so TAA averages the noise into soft edges (`mycoHairHashedThreshold`). The screen derivative it needs is the
- * caller's (KSL has none).
+ * salt so TAA averages the noise into soft edges (`mycoHashedThreshold`, the shared chunk `hashedAlpha.ts`, ADR 0760).
+ * The screen derivative it needs is the caller's (KSL has none).
  */
+import { HASHED_ALPHA } from "./hashedAlpha";
 import { shaderSource, type ShaderSource } from "./shaderSource/shaderSource";
 
 /** Hair's index of refraction (keratin), as Marschner and Karis take it. */
@@ -46,7 +47,7 @@ export const HAIR_F0 = ((1 - HAIR_IOR) / (1 + HAIR_IOR)) ** 2;
 export const HAIR_TRT_AZIMUTHAL = 0.7633;
 
 /** The hair lobes in KSL: `mycoHairSpecular`, `mycoHairBacklit`, `mycoHairDiffuse`, the image-based light's helpers and the hashed alpha threshold. */
-export const HAIR_SHADING: ShaderSource = shaderSource(/* KSL */ `
+export const HAIR_SHADING: ShaderSource = shaderSource(HASHED_ALPHA, /* KSL */ `
 CONST(KF, MYCO_HAIR_F0) = ${HAIR_F0.toFixed(7)};
 CONST(KF, MYCO_HAIR_INV_IOR) = ${(1 / HAIR_IOR).toFixed(7)};
 CONST(KF, MYCO_HAIR_SQRT_2PI) = 2.5066283;
@@ -130,33 +131,5 @@ FN(KV3, mycoHairIblTRT, KV3 T, KV3 V, KV3 albedo) {
   VAR(KF, cosThetaD) = max(sqrt(max(1.0 - sinV * sinV, 0.0)), 0.01);
   VAR(KF, f) = mycoHairFresnel(cosThetaD * 0.5);
   return pow(max(albedo, KV3(0.0001)), KV3(0.8 / cosThetaD)) * ((1.0 - f) * (1.0 - f) * f * MYCO_HAIR_TRT_AZIMUTHAL);
-}
-
-FN(KF, mycoHairHash2, KV2 v) {
-  return fract(10000.0 * sin(17.0 * v.x + 0.1 * v.y) * (0.1 + abs(sin(13.0 * v.y + v.x))));
-}
-
-FN(KF, mycoHairHash3, KV3 v) {
-  return mycoHairHash2(KV2(mycoHairHash2(KV2(v.x, v.y)), v.z));
-}
-
-FN(KF, mycoHairHashedThreshold, KV3 p, KF maxDeriv, KF salt) {
-  VAR(KF, lg) = log2(1.0 / max(maxDeriv, 0.00000001));
-  VAR(KF, a0) = mycoHairHash3(floor(p * exp2(floor(lg))) + KV3(0.0, 0.0, salt));
-  VAR(KF, a1) = mycoHairHash3(floor(p * exp2(ceil(lg))) + KV3(0.0, 0.0, salt));
-  VAR(KF, t) = fract(lg);
-  VAR(KF, x) = (1.0 - t) * a0 + t * a1;
-  VAR(KF, a) = max(min(t, 1.0 - t), 0.0001);
-  VAR(KF, r) = 0.0;
-  if (x < 1.0 - a) {
-    if (x < a) {
-      r = x * x / (2.0 * a * (1.0 - a));
-    } else {
-      r = (x - 0.5 * a) / (1.0 - a);
-    }
-  } else {
-    r = 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
-  }
-  return clamp(r, 0.000001, 1.0);
 }
 `);

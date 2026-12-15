@@ -15,6 +15,8 @@ import { setSkin, skinParams } from "./skinMaterial";
 import { linearColor3 } from "./linearColor";
 import { setParallax } from "./parallax";
 import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
+import { cutoutUse, type TextureUse } from "../materialResolution";
+import { setCutout } from "./cutout";
 
 /** A built-in shader's name. */
 type BuiltinShader = (typeof BUILTIN_SHADERS)[number];
@@ -117,6 +119,8 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
     m.alphaCutOff = settings.alphaCutoff;
     m.useAlphaFromAlbedoTexture = true;
   } else if (mode === "opaque") m.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+  // ADR 0760 §2: a cutout's edge follows the anti-aliasing mode (hair has its own test).
+  setCutout(m, mode === "mask" && settings.shader !== "hair");
   if (isUnlitShader(settings.shader)) {
     m.unlit = true;
   } else {
@@ -131,10 +135,14 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
   shaderDraw(settings.shader).apply?.(m, settings);
 }
 
-/** One texture slot of a built-in material asset: its image path (no `asset:`), whether it holds colour, and how a loaded texture goes in. */
+/**
+ * One texture slot of a built-in material asset: its image path (no `asset:`), whether it holds colour, how a loaded
+ * texture goes in, and the use to load it for (`color` unless said: an alpha-tested colour texture's is `cutout`, ADR 0760).
+ */
 export interface BuiltinTextureSlot {
   readonly image: string;
   readonly srgb: boolean;
+  readonly use?: TextureUse;
   apply(tex: Texture): void;
 }
 
@@ -145,16 +153,19 @@ export interface BuiltinTextureSlot {
  */
 export function builtinTextureSlots(m: PBRMaterial, settings: MaterialSettings): BuiltinTextureSlot[] {
   const out: BuiltinTextureSlot[] = [];
-  const add = (ref: string, srgb: boolean, apply: (tex: Texture) => void) => {
+  const add = (ref: string, srgb: boolean, apply: (tex: Texture) => void, use?: TextureUse) => {
     const image = normalizeAssetPath(ref);
-    if (image) out.push({ image, srgb, apply });
+    if (image) out.push({ image, srgb, apply, ...(use ? { use } : {}) });
   };
+  // An alpha-tested colour texture (a mask, or hair, always tested) gets mips that keep its coverage (ADR 0760 §1).
+  const cutout = m.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST && m.useAlphaFromAlbedoTexture;
+  const baseUse = cutout ? cutoutUse(m.alphaCutOff) : undefined;
   add(settings.texture, true, (tex) => {
     // Babylon reads a texture's alpha only when told it has one (`hasAlpha`; it can't tell from a WebP or a JPEG):
     // without it a masked or hair material's alpha test never cut anything and its cards drew whole.
     if (m.useAlphaFromAlbedoTexture) tex.hasAlpha = true;
     m.albedoTexture = tex;
-  });
+  }, baseUse);
   if (isUnlitShader(settings.shader)) return out;
   // With parallax, the normal map arrives composed with the height map instead (`builtinParallaxMap`).
   if (parallaxMode(settings) === "off") {

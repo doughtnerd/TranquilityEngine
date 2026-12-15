@@ -11,7 +11,7 @@ const diffuse = program.fn("mycoHairDiffuse") as (T: V3, V: V3, L: V3) => number
 const lobeNormal = program.fn("mycoHairLobeNormal") as unknown as (T: V3, V: V3, shift: number) => V3;
 const iblR = program.fn("mycoHairIblR") as (T: V3, V: V3) => number;
 const iblTRT = program.fn("mycoHairIblTRT") as unknown as (T: V3, V: V3, albedo: V3) => V3;
-const hashed = program.fn("mycoHairHashedThreshold") as (p: V3, maxDeriv: number, salt: number) => number;
+const hashed = program.fn("mycoHashedThreshold") as (p: V3, maxDeriv: number, salt: number) => number;
 const gauss = program.fn("mycoHairGauss") as (b: number, x: number) => number;
 
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

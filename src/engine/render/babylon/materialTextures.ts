@@ -1,7 +1,8 @@
 /**
  * @internal The material library's textures (ADR 0127, 0566): texture assets loaded once per path and use, sampled by
  * their import settings (ADR 0040) and sampled again when those change, render texture assets borrowed from their
- * owner (ADR 0109), and whether anything is still loading. It says when a borrowed render texture is replaced, so the
+ * owner (ADR 0109), and whether anything is still loading. A cut-out surface's colour (the `cutout` use, ADR 0760) gets
+ * mips of its own that keep its coverage (`cutoutTextures.ts`). It says when a borrowed render texture is replaced, so the
  * library can rebuild what sampled it.
  */
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
@@ -9,6 +10,8 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { Assets } from "../../scene/Assets";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import { isRenderTexturePath } from "../renderTexture";
+import { imageBlob } from "../textures/coverageBuilder";
+import { cutoutTexture } from "./cutoutTextures";
 import { samplingOf, samplingSource, textureLoad, type MaterialWarning, type Sampling, type TextureUse } from "../materialResolution";
 
 export interface MaterialTexturesOptions {
@@ -83,23 +86,23 @@ export class MaterialTextures {
     }
     p = new Promise<Texture>((resolve, reject) => {
       const sampling = samplingOf(Assets.importSettings(path));
-      const tex: Texture = new Texture(url, this.scene, {
-        noMipmap: sampling.mipmaps === "none",
-        invertY: true,
-        samplingMode: samplingMode(sampling),
-        ...(load.decode !== "shader" ? { useSRGBBuffer: load.decode === "srgb", gammaSpace: false } : {}),
-        onLoad: () => {
-          this.sample(load.key, path, tex);
-          this.textures.set(load.key, tex);
-          this.pending.delete(load.key);
-          resolve(tex);
-        },
-        onError: (message) => {
-          this.pending.delete(load.key);
-          tex.dispose();
-          reject(new Error(message ?? `couldn't load ${path}`));
-        },
-      });
+      const onLoad = () => {
+        this.sample(load.key, path, tex);
+        this.textures.set(load.key, tex);
+        this.pending.delete(load.key);
+        resolve(tex);
+      };
+      const onError = (message?: string) => {
+        this.pending.delete(load.key);
+        tex.dispose();
+        reject(new Error(message ?? `couldn't load ${path}`));
+      };
+      const srgb = load.decode !== "shader" ? { useSRGBBuffer: load.decode === "srgb", gammaSpace: false } : {};
+      // A cut-out surface's colour (ADR 0760): mips that keep its coverage, built from the image; none asked for, none built.
+      const tex: Texture =
+        load.cutoff !== undefined && sampling.mipmaps !== "none"
+          ? cutoutTexture(this.scene, { cutoff: load.cutoff, source: () => imageBlob(url), fallback: { url }, invertY: true, samplingMode: samplingMode(sampling), ...srgb, name: url }, { onLoad, onError })
+          : new Texture(url, this.scene, { noMipmap: sampling.mipmaps === "none", invertY: true, samplingMode: samplingMode(sampling), ...srgb, onLoad, onError });
     });
     this.pending.set(load.key, p);
     return p;
