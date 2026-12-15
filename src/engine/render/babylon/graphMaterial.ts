@@ -15,7 +15,7 @@
  * - physical graphs (ADR 0052): each layer the graph uses is switched on in the material
  *   (`enablePhysicalLayers`) and its uniform reads in the fragment shader are replaced by the graph's
  *   values (`physicalPoints`): clear coat and its roughness, sheen colour and roughness,
- *   transmission and thickness (the sub-surface block's refraction), IOR (F0 and the refraction),
+ *   transmission (thin glass, ADR 0764: blended, the transmission lowering the alpha per pixel), IOR (F0),
  *   iridescence, and specular intensity (the F0 factor).
  * - hair graphs (ADR 0691 §3): the material is a hair material (`setHair`, the hair plugin's lobes in every light), and
  *   the graph's tangent, shift, roughnesses and transmission replace the plugin's values just before the lights (this
@@ -226,7 +226,7 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
     CUSTOM_FRAGMENT_MAIN_BEGIN: f.eye
       ? `${usesColor(f.eye.prelude, f.body) ? FRAGMENT_COLOR : ""}${f.eye.prelude}\n${eyeGraphResolve(f.eye.outputs)}\n${f.body.replaceAll(GRAPH_UV, "mycoEyeUv")}`
       : `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("wgsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : ""].join("\n"),
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("wgsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : "", graphGlass(f.physical?.transmission)].join("\n"),
   };
   if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
   if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs);
@@ -334,6 +334,14 @@ function spriteGraphCode(c: CompiledShaderGraph): { [point: string]: string } {
  * reads with the graph's values; `createGraphMaterial` switches the layers on so Babylon compiles
  * them in (ADR 0222: the points are `pbrInjection.ts`'s).
  */
+/**
+ * A graph's glass (ADR 0764): its Transmission, per pixel, is the share of what is behind that shows through, so it
+ * lowers the alpha after the graph's own alpha and clip (the clip tests the authored opacity, as Unity's does).
+ */
+function graphGlass(transmission: string | undefined): string {
+  return transmission ? `alpha = alpha * (1.0 - clamp(${transmission}, 0.0, 1.0));` : "";
+}
+
 function physicalPoints(p: Partial<Record<PhysicalInput, string>>): { [P in PbrPoint]?: string } {
   const points: { [P in PbrPoint]?: string } = {};
   // Clear coat: (intensity, roughness); the iridescence block reads it too.
@@ -345,12 +353,8 @@ function physicalPoints(p: Partial<Record<PhysicalInput, string>>): { [P in PbrP
     points.sheenColor = `vec4f(${p.sheenColor}, 1.0)`;
     if (p.sheenRoughness) points.sheenRoughness = p.sheenRoughness;
   }
-  // Transmission is the sub-surface block's refraction intensity (x; translucency, y, stays off); with no
-  // thickness map the block's thickness is the parameters' y.
-  if (p.transmission) {
-    points.subSurfaceIntensity = `vec3f(${p.transmission}, 0.0, 0.0)`;
-    points.thicknessParam = `vec2f(0.0, ${p.thickness ?? "0.0"})`;
-  }
+  // Transmission is thin glass (ADR 0764), the alpha's (`graphGlass`), not Babylon's refraction: that refracts the
+  // environment probe, so a graph's glass showed the sky instead of what is behind it.
   // The refraction's IOR (y holds 1 / IOR); the surface's F0 is set at the reflectivity block.
   if (p.ior) points.refractionInfos = `vec4f(uniforms.vRefractionInfos.x, 1.0 / ${p.ior}, uniforms.vRefractionInfos.zw)`;
   // Iridescence: (intensity, IOR, minimum and maximum thickness); the graph sets the intensity.
@@ -700,11 +704,13 @@ function enablePhysicalLayers(material: PBRMaterial, p: Partial<Record<PhysicalI
     material.sheen.intensity = 1;
     material.sheen.roughness = 1; // not null: Babylon defines SHEEN_ROUGHNESS and reads the roughness uniform
   }
-  material.subSurface.isRefractionEnabled = !!p.transmission;
+  // Transmission is thin glass (ADR 0764), as the physical shader's: blended, with reflections and highlights kept over
+  // the see-through; its alpha comes per pixel from the graph (`graphGlass`). Babylon's refraction stays off.
+  material.subSurface.isRefractionEnabled = false;
   if (p.transmission) {
-    material.subSurface.refractionIntensity = 1;
-    material.subSurface.minimumThickness = 0;
-    material.subSurface.maximumThickness = 1;
+    material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    material.useRadianceOverAlpha = true;
+    material.useSpecularOverAlpha = true;
   }
   material.iridescence.isEnabled = !!p.iridescence;
   if (p.iridescence) material.iridescence.intensity = 1;

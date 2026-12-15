@@ -1,3 +1,4 @@
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -87,8 +88,8 @@ describe("physical shader graphs on Babylon", () => {
     expect(src).toContain(`vec4f(${p.sheenColor}, 1.0)`);
     expect(src).not.toMatch(/uniforms\.vSheenColor\b/);
     expect(src).not.toMatch(/uniforms\.vSheenRoughness\b/);
-    expect(src).toContain(`vec3f(${p.transmission}, 0.0, 0.0)`);
-    expect(src).toContain(`vec2f(0.0, ${p.thickness})`);
+    // Transmission is thin glass (ADR 0764): it lowers the alpha per pixel (the material test below: no refraction).
+    expect(src).toContain(`alpha = alpha * (1.0 - clamp(${p.transmission}, 0.0, 1.0));`);
     expect(src).toContain(`1.0 / ${p.ior}`);
     expect(src).toContain(`vec4f(${p.iridescence}, uniforms.vIridescenceParams.yzw)`);
     expect(src).toContain(`vec4f(uniforms.vMetallicReflectanceFactors.rgb, ${p.specularIntensity})`);
@@ -128,8 +129,14 @@ describe("physical shader graphs on Babylon", () => {
       expect(m.clearCoat.isEnabled).toBe(true);
       expect(m.sheen.isEnabled).toBe(true);
       expect(m.sheen.roughness).not.toBeNull();
-      expect(m.subSurface.isRefractionEnabled).toBe(true);
       expect(m.iridescence.isEnabled).toBe(true);
+    });
+
+    it("draws a graph's transmission as thin glass: blended, reflections over the see-through, no refraction (ADR 0764)", () => {
+      const m = createGraphMaterial(scene, "glass", compileShaderGraph(allFeatures()), {}, shared, noTextures).material;
+      expect(m.subSurface.isRefractionEnabled).toBe(false);
+      expect(m.transparencyMode).toBe(PBRMaterial.PBRMATERIAL_ALPHABLEND);
+      expect([m.useRadianceOverAlpha, m.useSpecularOverAlpha]).toEqual([true, true]);
     });
 
     it("leaves the layers a graph doesn't use off", () => {
