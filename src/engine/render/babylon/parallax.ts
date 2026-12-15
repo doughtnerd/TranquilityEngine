@@ -46,21 +46,56 @@ const PARALLAX_PLUGIN = "MycoParallax";
 const MIN_STEPS = 4;
 
 /**
+ * Where parallax gives way to the normal map (ADR 0763). Babylon's march offset, `tan(view angle) * scale`, grows
+ * without bound as the view grazes the surface, and a march that strides over many texels per step smears the texture
+ * into streaks that shimmer under TAA jitter. As Unreal, HDRP and CryEngine do: the offset's tangent is capped, and the
+ * whole effect fades out towards grazing and with distance.
+ */
+const PARALLAX_LIMITS = {
+  /** Largest `length(view.xy) / view.z` the offset takes (3, about 72 degrees from the normal); beyond it the offset stops growing. */
+  maxTangent: "3.0",
+  /** `dot(view, normal)` at and above which the parallax is whole (about 75 degrees from the normal). */
+  fadeInFacing: "0.25",
+  /** `dot(view, normal)` at and below which there is none (about 85 degrees): the surface reads as its normal map. */
+  fadeOutFacing: "0.08",
+  /** The mip of the composed map (a pixel's footprint, in texels) where the parallax starts to fade: HDRP's PPD LOD threshold idea. */
+  fadeStartLod: "2.0",
+  /** The mip at and above which there is none: a pixel covers more texels than the height can show a shift in. */
+  fadeEndLod: "4.0",
+} as const;
+
+/**
+ * The fade and the capped offset, as statements (the same in both languages but for the types): `mycoFade` is 0 to 1,
+ * `mycoMax` Babylon's `vMaxOffset` capped and faded. They go after the derivatives (a return before them would leave
+ * WGSL's uniform control flow).
+ */
+function marchLimits(language: "wgsl" | "glsl"): string {
+  const L = PARALLAX_LIMITS;
+  const f = language === "wgsl";
+  return `${f ? "let" : "float"} mycoFade=smoothstep(${L.fadeOutFacing},${L.fadeInFacing},abs(dot(vViewDirCoT,vNormalCoT)))*(1.0-smoothstep(${L.fadeStartLod},${L.fadeEndLod},mycoLod));
+if (mycoFade<=0.0) {return ${f ? "vec2f" : "vec2"}(0.0);}
+${f ? "let" : "float"} mycoTan=length(vViewDirCoT.xy)/max(abs(vViewDirCoT.z),1e-4);
+${f ? "let mycoMax=" : "vec2 mycoMax="}vMaxOffset*(mycoFade*min(1.0,${L.maxTangent}/max(mycoTan,1e-4)));`;
+}
+
+/**
  * Parallax occlusion's march in place of Babylon's (ADR 0751). It ends at the hit, where Babylon's reads every step for
  * every pixel (WGSL allows its implicit-mip read nowhere else). As HDRP's, it reads the height at one mip worked out
  * before it starts, without anisotropic filtering: the mean of the two the pixel's footprint asks for. It never takes
- * more than two steps per texel of that mip that the ray crosses, so a surface far off or seen head-on takes few.
+ * more than two steps per texel of that mip that the ray crosses, so a surface far off or seen head-on takes few. It
+ * marches `mycoMax`, Babylon's offset capped and faded to nothing at grazing angles and far off (ADR 0763).
  */
 const MARCH = {
   wgsl: `let mycoSize=vec2f(textureDimensions(bumpSampler,0));
 let mycoDx=dpdx(texCoord)*mycoSize;let mycoDy=dpdy(texCoord)*mycoSize;
 let mycoLod=max(0.25*log2(max(dot(mycoDx,mycoDx)*dot(mycoDy,mycoDy),1e-12)),0.0);
-let numSamples=clamp(2.0*length(vMaxOffset*mycoSize)*exp2(-mycoLod),minSamples,mix(maxSamples,minSamples,dot(vViewDirCoT,vNormalCoT)));
+${marchLimits("wgsl")}
+let numSamples=clamp(2.0*length(mycoMax*mycoSize)*exp2(-mycoLod),minSamples,mix(maxSamples,minSamples,dot(vViewDirCoT,vNormalCoT)));
 let stepSize=1.0/numSamples;
 #ifdef PARALLAX_RHS
-let mycoStep=-stepSize*vMaxOffset;
+let mycoStep=-stepSize*mycoMax;
 #else
-let mycoStep=stepSize*vMaxOffset;
+let mycoStep=stepSize*mycoMax;
 #endif
 var mycoRay=1.0;var mycoLast=1.0;var mycoAt=vec2f(0.0);
 for (var i: i32=0; i<iMaxSamples; i++) {
@@ -75,12 +110,13 @@ return mycoAt;}`,
   glsl: `vec2 mycoSize=vec2(textureSize(bumpSampler,0));
 vec2 mycoDx=dFdx(texCoord)*mycoSize;vec2 mycoDy=dFdy(texCoord)*mycoSize;
 float mycoLod=max(0.25*log2(max(dot(mycoDx,mycoDx)*dot(mycoDy,mycoDy),1e-12)),0.0);
-float numSamples=clamp(2.0*length(vMaxOffset*mycoSize)*exp2(-mycoLod),minSamples,mix(maxSamples,minSamples,dot(vViewDirCoT,vNormalCoT)));
+${marchLimits("glsl")}
+float numSamples=clamp(2.0*length(mycoMax*mycoSize)*exp2(-mycoLod),minSamples,mix(maxSamples,minSamples,dot(vViewDirCoT,vNormalCoT)));
 float stepSize=1.0/numSamples;
 #ifdef PARALLAX_RHS
-vec2 mycoStep=-stepSize*vMaxOffset;
+vec2 mycoStep=-stepSize*mycoMax;
 #else
-vec2 mycoStep=stepSize*vMaxOffset;
+vec2 mycoStep=stepSize*mycoMax;
 #endif
 float mycoRay=1.0;float mycoLast=1.0;vec2 mycoAt=vec2(0.0);
 for (int i=0; i<iMaxSamples; i++) {
@@ -95,6 +131,13 @@ return mycoAt;}`,
 } as const;
 /** Babylon 9.32's march, in both languages. */
 const BABYLON_MARCH = "!(?:var numSamples: f32|float numSamples)=maxSamples[\\s\\S]*?return vCurrOffset;\\s*\\}";
+
+/**
+ * Babylon's offset parallax (`parallaxOffset`, the tier's march of 0 steps): its shift, `scale * view.xy * height`, with
+ * the same fade towards grazing as the march (ADR 0763; the shift is bounded, but at a grazing view it smears the same).
+ */
+const OFFSET_SHIFT = "!(var texCoordOffset: vec2f|vec2 texCoordOffset)\\s*=\\s*heightScale\\s*\\*\\s*viewDir\\.xy\\s*\\*\\s*height\\b";
+const OFFSET_FADE = `$1=heightScale*viewDir.xy*height*smoothstep(${PARALLAX_LIMITS.fadeOutFacing},${PARALLAX_LIMITS.fadeInFacing},abs(viewDir.z))`;
 
 class ParallaxDefines extends MaterialDefines {
   MYCO_PARALLAX = false;
@@ -165,7 +208,7 @@ export class MycoParallaxPlugin extends MycoMaterialPlugin {
     // The same points always (Babylon collects their names once); the count is the one the defines carry.
     const steps = Math.max(MIN_STEPS, this.compiledSteps ?? 0);
     const language = shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl";
-    return { ...pbrInjections(language, "fragment", { parallaxMaxSamples: `${steps}.0`, parallaxIterations: `${steps}` }), [BABYLON_MARCH]: MARCH[language] };
+    return { ...pbrInjections(language, "fragment", { parallaxMaxSamples: `${steps}.0`, parallaxIterations: `${steps}` }), [BABYLON_MARCH]: MARCH[language], [OFFSET_SHIFT]: OFFSET_FADE };
   }
 
   /** A clone's plugin (Babylon's `_clonePlugins`) draws the same way. */

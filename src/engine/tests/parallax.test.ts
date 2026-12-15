@@ -134,6 +134,27 @@ for (const language of ["wgsl", "glsl"] as const) {
       }
     });
 
+    it("caps the march's offset and fades it out at grazing angles and far off (ADR 0763)", async () => {
+      Graphics._apply("High");
+      const t = await text(settings({ heightMap: "asset:h.png" }));
+      // The offset's tangent is capped at 3, the fade runs from facing 0.25 down to 0.08 and from mip 2 to 4.
+      expect(t.fragment).toMatch(/mycoFade=smoothstep\(0\.08,0\.25,abs\(dot\(vViewDirCoT,vNormalCoT\)\)\)\*\(1\.0-smoothstep\(2\.0,4\.0,mycoLod\)\)/);
+      expect(t.fragment).toMatch(/mycoMax=vMaxOffset\*\(mycoFade\*min\(1\.0,3\.0\/max\(mycoTan,1e-4\)\)\)/);
+      // The march strides Babylon's uncapped offset nowhere.
+      expect(t.fragment).toContain("stepSize*mycoMax");
+      expect(t.fragment).not.toContain("stepSize*vMaxOffset");
+      // Nothing returns before the derivatives (WGSL's uniform control flow), and a fully faded pixel takes no offset.
+      const march = t.fragment.slice(t.fragment.indexOf("mycoLod="));
+      expect(march.indexOf("if (mycoFade<=0.0)")).toBeGreaterThan(0);
+      expect(t.fragment.indexOf(language === "wgsl" ? "dpdx(texCoord)" : "dFdx(texCoord)")).toBeLessThan(t.fragment.indexOf("if (mycoFade<=0.0)"));
+    });
+
+    it("fades offset parallax out at grazing angles too (ADR 0763)", async () => {
+      Graphics._apply("High");
+      const t = await text(settings({ shader: "physical", heightMap: "asset:h.png", parallax: "offset" }));
+      expect(t.fragment).toMatch(/texCoordOffset(: vec2f)?=heightScale\*viewDir\.xy\*height\*smoothstep\(0\.08,0\.25,abs\(viewDir\.z\)\)/);
+    });
+
     it("falls back to offset parallax on a tier with no steps, and draws no parallax without a bump texture", async () => {
       Graphics._apply("Low");
       const low = await text(settings({ heightMap: "asset:h.png" }));
