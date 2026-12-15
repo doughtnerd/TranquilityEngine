@@ -135,9 +135,10 @@ const BABYLON_MARCH = "!(?:var numSamples: f32|float numSamples)=maxSamples[\\s\
 /**
  * Babylon's offset parallax (`parallaxOffset`, the tier's march of 0 steps): its shift, `scale * view.xy * height`, with
  * the same fade towards grazing as the march (ADR 0763; the shift is bounded, but at a grazing view it smears the same).
+ * The match takes the statement's `;` and the replacement ends with one: Babylon's processing drops a line holding only `;`.
  */
-const OFFSET_SHIFT = "!(var texCoordOffset: vec2f|vec2 texCoordOffset)\\s*=\\s*heightScale\\s*\\*\\s*viewDir\\.xy\\s*\\*\\s*height\\b";
-const OFFSET_FADE = `$1=heightScale*viewDir.xy*height*smoothstep(${PARALLAX_LIMITS.fadeOutFacing},${PARALLAX_LIMITS.fadeInFacing},abs(viewDir.z))`;
+const OFFSET_SHIFT = "!(var texCoordOffset: vec2f|vec2 texCoordOffset)\\s*=\\s*heightScale\\s*\\*\\s*viewDir\\.xy\\s*\\*\\s*height\\s*;";
+const OFFSET_FADE = `$1=heightScale*viewDir.xy*height*smoothstep(${PARALLAX_LIMITS.fadeOutFacing},${PARALLAX_LIMITS.fadeInFacing},abs(viewDir.z));`;
 
 class ParallaxDefines extends MaterialDefines {
   MYCO_PARALLAX = false;

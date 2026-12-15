@@ -152,7 +152,7 @@ for (const language of ["wgsl", "glsl"] as const) {
     it("fades offset parallax out at grazing angles too (ADR 0763)", async () => {
       Graphics._apply("High");
       const t = await text(settings({ shader: "physical", heightMap: "asset:h.png", parallax: "offset" }));
-      expect(t.fragment).toMatch(/texCoordOffset(: vec2f)?=heightScale\*viewDir\.xy\*height\*smoothstep\(0\.08,0\.25,abs\(viewDir\.z\)\)/);
+      expect(t.fragment).toMatch(/texCoordOffset(: vec2f)?=heightScale\*viewDir\.xy\*height\*smoothstep\(0\.08,0\.25,abs\(viewDir\.z\)\);\s*return/); // the statement keeps its `;` (WGSL failed to parse without it)
     });
 
     it("falls back to offset parallax on a tier with no steps, and draws no parallax without a bump texture", async () => {
