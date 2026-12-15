@@ -103,6 +103,28 @@ describe("Buoyancy bodies push a disc per submerged sample point (ADR 0663)", ()
     const prints = frame(engine, world);
     expect(prints.map((f) => [f.strength, f.foam])).toEqual(Array(4).fill([0.4, 0.9]));
   });
+
+  it("presses as deep as each point really is, capped by its disturber's depth, so a bobbing hull eases in and out (ADR 0758)", async () => {
+    const { engine, world } = await headless();
+    enableWaterDisturbances(world);
+    const ship = body("ship", 0.05, (n) => n.addBehavior(Buoyancy, { size: new Vector2(4, 8) }));
+    ship.addBehavior(WaterDisturber, { strength: 0.6, radius: 3, depth: 2, foam: 0.3 });
+    // From 5 cm above to 5 cm below the water, a millimetre a frame: the pressed depth grows from nothing, never jumps.
+    let last = 0;
+    for (let y = 0.05; y >= -0.05; y -= 0.001) {
+      ship.transform!.position.y = y;
+      const prints = frame(engine, world);
+      const depth = prints.length ? Math.max(...prints.map((f) => f.depth)) : 0;
+      expect(depth).toBeLessThanOrEqual(Math.max(-y, 0) + 1e-4);
+      expect(Math.abs(depth - last)).toBeLessThan(0.0015);
+      for (const f of prints) expect([f.halfLength, f.profile]).toEqual([3, "round"]);
+      last = depth;
+    }
+    ship.transform!.position.y = -0.01;
+    expect(frame(engine, world).every((f) => f.depth <= 0.01 + 1e-4)).toBe(true);
+    ship.transform!.position.y = -5;
+    expect(frame(engine, world).map((f) => f.depth)).toEqual(Array(4).fill(2));
+  });
 });
 
 describe("moving colliders push their slice at the water line (ADR 0663)", () => {

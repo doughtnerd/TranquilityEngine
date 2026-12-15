@@ -28,7 +28,9 @@
  * half-float texture (`mycoDepthMap`: depth, shore distance; filtered, which both backends allow for half floats), with
  * `mycoShoreMap` mapping the rest position to its uv; without a map a 1×1 stand-in of deep water far from shore is bound,
  * so the path is the same. The vertex reads the depth at its rest position (a level-0 read, allowed in vertex shaders on
- * both backends) and shoals the waves with it (`mycoGerstnerShoaled`, equal to the plain sum in deep water); the
+ * both backends) and shoals the waves with it and the shore distance (`mycoGerstnerShoaled`, ADR 0755: the whole sum capped
+ * at breaking, faded over the last `waveMaskDepth` m, its sideways motion kept off the shore; the plain sum in deep
+ * water far from shore); the
  * breaking amount rides in `vMycoX.w` (no new varying: WebGPU's 16 outputs are nearly used). The fragment reads the
  * depth, the shore distance and the direction to the sea again per pixel (sharper shore lines than the grid's vertices
  * give) and adds `SHORE_SHADER`'s white water: surf on breaking crests, a swash band up the shore placed by the
@@ -97,6 +99,8 @@ interface WaterState {
   foamAmount: number;
   normalDetail: number;
   maxHeight: number;
+  /** The surface's wave mask depth (ADR 0755, `PackedWaves.maskDepth`). */
+  maskDepth: number;
   /** `mycoWake` and `mycoWakeArea` (`wakeShader.ts`), and the wake textures bound this frame. */
   wake: [number, number, number, number];
   wakeArea: [number, number, number, number];
@@ -111,7 +115,7 @@ interface WaterState {
 }
 
 function createState(): WaterState {
-  return { waves: {}, count: 0, time: 0, deep: [0, 0, 0], shallow: [0, 0, 0], foam: [0, 0, 0], foamAmount: 0, normalDetail: 0, maxHeight: 0, wake: [0, 0, 0, 0], wakeArea: [0, 0, 1, 1], wakeTrail: null, wakeField: null, shoreMap: [0, 1, 0, 0], shoreFoam: [0, 0, 0, 0], depthMap: null, sceneStandIn: null };
+  return { waves: {}, count: 0, time: 0, deep: [0, 0, 0], shallow: [0, 0, 0], foam: [0, 0, 0], foamAmount: 0, normalDetail: 0, maxHeight: 0, maskDepth: 0, wake: [0, 0, 0, 0], wakeArea: [0, 0, 1, 1], wakeTrail: null, wakeField: null, shoreMap: [0, 1, 0, 0], shoreFoam: [0, 0, 0, 0], depthMap: null, sceneStandIn: null };
 }
 
 
@@ -135,8 +139,9 @@ const WATER_SHADER = shaderSource(
   /* KSL */ `
 UNIFORM(KV4, mycoWaterA);
 UNIFORM(KV4, mycoWaterB);
-FN(KM3, mycoWaves, KF px, KF pz, KF depth) {
-  return mycoGerstnerShoaled(px, pz, KI(UNI(mycoWaterA).x + 0.5), depth);
+FN(KM3, mycoWaves, KF px, KF pz, KV2 site) {
+  // site: (depth, shore distance) at the rest position (mycoDepthAt); the mask depth rides in mycoWaterB.y.
+  return mycoGerstnerShoaled(px, pz, KI(UNI(mycoWaterA).x + 0.5), site.x, site.y, UNI(mycoWaterB).y);
 }
 FN(KF, mycoBreaking, KF depth) {
   return mycoWaveBreaking(KI(UNI(mycoWaterA).x + 0.5), depth);
@@ -187,7 +192,7 @@ function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLa
       // Before the world position's computation, so the displacement moves the vertex first.
       ...pbrInjections("wgsl", "vertex", { worldPosition: { before: [
         "let mycoD: vec2f = mycoDepthAt(positionUpdated.xz);",
-        "let mycoG: mat3x3f = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD.x);",
+        "let mycoG: mat3x3f = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD);",
         "let mycoBreak: f32 = mycoBreaking(mycoD.x);",
         "let mycoRest: vec2f = positionUpdated.xz;",
         "#ifdef NORMAL",
@@ -247,7 +252,7 @@ function waterCustomCodeGLSL(shaderType: string): { [point: string]: string } {
       CUSTOM_VERTEX_DEFINITIONS: `${waterFunctions("glsl")}\nvarying vec4 vMycoW;\nvarying vec4 vMycoX;`,
       ...pbrInjections("glsl", "vertex", { worldPosition: { before: [
         "vec2 mycoD = mycoDepthAt(positionUpdated.xz);",
-        "mat3 mycoG = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD.x);",
+        "mat3 mycoG = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD);",
         "float mycoBreak = mycoBreaking(mycoD.x);",
         "vec2 mycoRest = positionUpdated.xz;",
         "#ifdef NORMAL",
@@ -324,7 +329,7 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
       ubo.updateFloat4(name, v[0], v[1], v[2], v[3]);
     }
     ubo.updateFloat4("mycoWaterA", s.count, s.time, s.foamAmount, s.normalDetail);
-    ubo.updateFloat4("mycoWaterB", s.maxHeight, 0, 0, 0);
+    ubo.updateFloat4("mycoWaterB", s.maxHeight, s.maskDepth, 0, 0);
     ubo.updateFloat4("mycoDeep", s.deep[0], s.deep[1], s.deep[2], 1);
     ubo.updateFloat4("mycoShallow", s.shallow[0], s.shallow[1], s.shallow[2], 1);
     ubo.updateFloat4("mycoFoam", s.foam[0], s.foam[1], s.foam[2], 1);
@@ -690,6 +695,7 @@ export class BabylonWater {
     s.foamAmount = clamp01(w.foamAmount, 0.5);
     s.normalDetail = Math.max(0, numberOr(w.normalDetail, 0.5));
     s.maxHeight = maxAmplitude(packed);
+    s.maskDepth = packed.maskDepth;
   }
 
   private applyMaterial(w: WaterSurface, entry: WaterEntry): void {

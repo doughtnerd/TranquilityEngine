@@ -241,6 +241,10 @@ export function asDecalMaterial(m: Material, blend: DecalBlend, fallback: (() =>
   if (m instanceof PBRMaterial) {
     m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     if (blend !== "alpha") m.unlit = true;
+    // Alpha fades the whole decal, its reflections too: Babylon's default keeps specular and radiance over alpha (for
+    // glass), and at grazing angles Fresnel then drew a decal's transparent texels as an opaque dark sheet (ADR 0759).
+    m.useSpecularOverAlpha = false;
+    m.useRadianceOverAlpha = false;
   }
   new MycoDecalPlugin(m, blend, fallback);
 }

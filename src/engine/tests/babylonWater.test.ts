@@ -278,10 +278,10 @@ describe("the water WGSL", () => {
   it("sums the waves with GERSTNER_SHADER itself, shoaled over the depth under the vertex (ADR 0663)", () => {
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain(GERSTNER_SHADER.text("wgsl", { declarations: "omit" }));
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain(GERSTNER_SHOAL_SHADER.text("wgsl", { declarations: "omit" }));
-    expect(waterText.vertex).toContain("mycoGerstnerShoaled(px, pz, i32(uniforms.mycoWaterA.x + 0.5), depth)");
+    expect(waterText.vertex).toContain("mycoGerstnerShoaled(px, pz, i32(uniforms.mycoWaterA.x + 0.5), site.x, site.y, uniforms.mycoWaterB.y)");
     const body = waterText.vertex.slice(0, waterText.vertex.indexOf("var worldPos: vec4f = finalWorld"));
     expect(body.indexOf("let mycoD: vec2f = mycoDepthAt(positionUpdated.xz);")).toBeGreaterThan(-1);
-    expect(body.indexOf("mycoWaves(positionUpdated.x, positionUpdated.z, mycoD.x)")).toBeGreaterThan(body.indexOf("mycoDepthAt(positionUpdated.xz)"));
+    expect(body.indexOf("mycoWaves(positionUpdated.x, positionUpdated.z, mycoD)")).toBeGreaterThan(body.indexOf("mycoDepthAt(positionUpdated.xz)"));
     expect(waterText.vertex).toContain("vertexOutputs.vMycoX = vec4f(normalize((finalWorld * vec4f(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);");
   });
 
@@ -325,8 +325,8 @@ describe("the water GLSL (WebGL2 fallback)", () => {
 
   it("sums the waves with GERSTNER_SHADER itself, reads every packed uniform, and shadows none of them", () => {
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain(GERSTNER_SHADER.text("glsl", { declarations: "omit" }));
-    expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain("mycoGerstnerShoaled(px, pz, int(mycoWaterA.x + 0.5), depth)");
-    expect(Object.values(vertex).join("\n")).toContain("mat3 mycoG = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD.x);");
+    expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain("mycoGerstnerShoaled(px, pz, int(mycoWaterA.x + 0.5), site.x, site.y, mycoWaterB.y)");
+    expect(Object.values(vertex).join("\n")).toContain("mat3 mycoG = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD);");
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain("uniform sampler2D mycoDepthMap;");
     const all = [...Object.values(vertex), ...Object.values(fragment)].join("\n");
     for (const { name } of waterUbo) {
@@ -602,8 +602,8 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
       let waves = shaderSource(GERSTNER_SHADER, GERSTNER_SHOAL_SHADER).js({ uniforms: uniforms() });
       const outside = SHORE_SHADER.js({ uniforms: uniforms(), textures: { mycoDepthMap: () => [1000, 10000, 0, 0] } }).fn("mycoDepthAt");
       for (const [px, pz] of [[0, 0], [7.3, -4.1], [-30, 22]]) {
-        const depth = (outside([px, pz]) as number[])[0];
-        expect(waves.fn("mycoGerstnerShoaled")(px, pz, count, depth)).toEqual(waves.fn("mycoGerstner")(px, pz, count));
+        const [depth, shore] = outside([px, pz]) as number[];
+        expect(waves.fn("mycoGerstnerShoaled")(px, pz, count, depth, shore, u.mycoWaterB.y)).toEqual(waves.fn("mycoGerstner")(px, pz, count));
         expect(waves.fn("mycoWaveBreaking")(count, depth)).toBe(0);
       }
 
@@ -616,9 +616,10 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
       const depthAt = SHORE_SHADER.js({ uniforms: uniforms(), textures: { mycoDepthMap: filtered(map) } }).fn("mycoDepthAt");
       const packed = w._pack(waterTime(world()));
       for (const [px, pz] of [[-15, 3], [-2, -7], [8, 12]]) {
-        const depth = (depthAt([px, pz]) as number[])[0];
-        const d = (waves.fn("mycoGerstnerShoaled")(px, pz, count, depth) as number[][])[0];
-        const cpu = gerstner(packed, px, pz, undefined, sampleDepthMap(map, px, pz).depth);
+        const [depth, shore] = depthAt([px, pz]) as number[];
+        const d = (waves.fn("mycoGerstnerShoaled")(px, pz, count, depth, shore, u.mycoWaterB.y) as number[][])[0];
+        const site = sampleDepthMap(map, px, pz);
+        const cpu = gerstner(packed, px, pz, undefined, site.depth, site.shore);
         expect(d[1], `height at (${px}, ${pz})`).toBeCloseTo(cpu.dy, 4);
         expect(d[0]).toBeCloseTo(cpu.dx, 4);
       }

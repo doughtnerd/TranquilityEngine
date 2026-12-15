@@ -41,6 +41,12 @@ export interface ViewTargets {
   geometryDepth: FrameGraphTextureHandle | null;
 }
 
+/** ADR 0759: the view depth's texel type: 32-bit float when the engine can render and linearly filter it, else half float. */
+function viewDepthType(scene: Scene): number {
+  const caps = scene.getEngine().getCaps();
+  return caps.textureFloatRender && caps.textureFloatLinearFiltering ? Constants.TEXTURETYPE_FLOAT : Constants.TEXTURETYPE_HALF_FLOAT;
+}
+
 /**
  * A camera's colour and depth textures (`depth` false: a render texture asset without depth, ADR 0109, which draws in
  * order with no depth test) and the task that clears them, plus, when its plan has a geometry pass, that pass's own
@@ -134,8 +140,10 @@ export function addGeometryPasses(
     // back on after, and each switch marks every mesh it lights as needing new shader defines (`setShadowEnabled`).
     geometry.shadowGenerators = o.shadowGenerators;
     geometry.textureDescriptions = [
-      // Half float: WebGPU can't filter 32-bit float textures, and the AO and depth-of-field passes sample with filtering.
-      { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_R },
+      // ADR 0759: 32-bit float where the device can render and filter it (the AO and depth-of-field passes sample with
+      // filtering; WebGPU filters 32-bit float only with `float32-filterable`), else half float. Half float steps 3 cm at
+      // 40 m, and what rebuilds positions or normals from it (decals, contact shadows, SSR) shows the steps as contours.
+      { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: viewDepthType(scene), textureFormat: Constants.TEXTUREFORMAT_R },
     ];
     if (plan.geometry.normals) geometry.textureDescriptions.push({ type: Constants.PREPASS_NORMAL_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
     // ADR 0685: motion vectors. TAA reprojects through the linear ones (the engine's resolve, `temporalAA.ts`); Babylon's motion
@@ -167,7 +175,7 @@ export function addGeometryPasses(
   if (o.writeBack && geometry) {
     behind = new FrameGraphCopyToTextureTask(`depthBehind${i}`, graph);
     behind.sourceTexture = geometry.geometryViewDepthTexture;
-    behind.targetTexture = graph.textureManager.createRenderTargetTexture(`depthBehind${i}`, { size, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_R], useSRGBBuffers: [false], labels: [`depthBehind${i}`] } });
+    behind.targetTexture = graph.textureManager.createRenderTargetTexture(`depthBehind${i}`, { size, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [viewDepthType(scene)], formats: [Constants.TEXTUREFORMAT_R], useSRGBBuffers: [false], labels: [`depthBehind${i}`] } });
     graph.addTask(behind);
     const writeBack = new FrameGraphDepthWriteBackTask(`depthWriteBack${i}`, graph, scene, geometry);
     graph.addTask(writeBack);

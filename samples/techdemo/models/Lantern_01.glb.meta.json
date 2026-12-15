@@ -1,4 +1,7 @@
 {
   "format": "myco.import@1",
-  "occluder": "none"
+  "occluder": "none",
+  "materials": {
+    "Lantern_01_glass": "asset:materials/street_lamp_glass.material.json"
+  }
 }

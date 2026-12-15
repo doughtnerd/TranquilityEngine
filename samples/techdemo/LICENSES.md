@@ -65,6 +65,7 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `materials/house_shop_walls.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/iron.material.json` | `tools/village.mjs` | material |
 | `materials/lamp_post.material.json` | `tools/village.mjs` | material |
+| `materials/lantern_flame.material.json` | `tools/village.mjs` | material |
 | `materials/lantern_post.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/paving_square.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/paving_yard.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
@@ -126,6 +127,7 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `textures/generated/poster_fish.png` | `tools/village.mjs` | poster decal (SVG drawn by tools/village.mjs) |
 | `textures/generated/poster_regatta.png` | `tools/village.mjs` | poster decal (SVG drawn by tools/village.mjs) |
 | `textures/generated/rope.png` | `tools/village.mjs` | rope texture for LineRenderers (SVG) |
+| `textures/decals/Leaking012A.webp.meta.json` | `tools/village.mjs` | import settings: repeats across a wide wall (DecalProjector uvScale) |
 | `textures/generated/rope.png.meta.json` | `tools/village.mjs` | import settings: repeats along a tiled line |
 | `textures/generated/ship_pinnace_footprint.png` | `tools/village.mjs` | hull footprint baked from the model (ADR 0665) |
 | `textures/generated/sign_curiosities.png` | `tools/village.mjs` | the curio shop's sign (SVG) |

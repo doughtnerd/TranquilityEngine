@@ -30,10 +30,11 @@ import type { GameObject } from "../core/GameObject";
 import { ActionEvents, ActionPhase, EDGE_FLAGS, actionSets, actionSetsVersion, type ActionEventPhase, type ActionInfo, type ActionSetDef } from "./actions";
 import { actionKey, resolveActionFrom } from "./actionNames";
 import { actuated, coerce, newAccum, newActionState, settleAction, type Accum, type ActionState } from "./actionPhases";
-import { compileMapping, compileTable, sourceDims, type CompiledMapping, type PlayerTable } from "./bindingTable";
+import { compileMapping, compileTable, sourceDims, type CompiledContext, type CompiledMapping, type PlayerTable } from "./bindingTable";
 import type { MappingSpec } from "./contextTypes";
 import { controlById } from "./controls";
-import { magnitude, newPaired, pairedDevices, readSource } from "./controlReading";
+import { magnitude, newPaired, pairedDevices, readControl, readSource, wentDownThisFrame } from "./controlReading";
+import { PRESS_POINT } from "./controls";
 import { takesLocalInput } from "./deviceEntities";
 import { ControlledBy, InputPlayer, playerNodes } from "./players";
 import { profileOf } from "./profiles";
@@ -53,6 +54,12 @@ interface PlayerEval {
   /** The last evaluation, for the editor's input debugger: the mapping that gave each action its value, and each consumed control's claiming context. */
   readonly sources: Map<ActionState, CompiledMapping>;
   readonly claims: Map<number, string>;
+  /**
+   * Held controls waiting for release (ADR 0756), by context name then control id: true while the control was already
+   * down when it became visible to the context's button mappings, so they read it as not pressed until it is released.
+   * Rebuilt every frame from the active contexts: a context that goes, or a control it can't see, drops its entry.
+   */
+  guard: Map<string, Map<number, boolean>>;
 }
 
 const perWorld = new WeakMap<World, Map<GameObject, PlayerEval>>();
@@ -62,7 +69,7 @@ function evalOf(world: World, player: GameObject): PlayerEval {
   if (!m) perWorld.set(world, (m = new Map()));
   for (const p of m.keys()) if (!p.isValid) m.delete(p);
   let e = m.get(player);
-  if (!e) m.set(player, (e = { actions: new Map(), setsVersion: -1, sources: new Map(), claims: new Map() }));
+  if (!e) m.set(player, (e = { actions: new Map(), setsVersion: -1, sources: new Map(), claims: new Map(), guard: new Map() }));
   return e;
 }
 
@@ -133,6 +140,37 @@ const PHASE_EVENTS: [number, ActionEventPhase][] = [
 
 const paired = newPaired();
 const value = new Float32Array(3);
+const pressProbe = new Float32Array(3);
+
+/** Whether `controlId` is down now (past its press point) and was already down before this frame. */
+function wasAlreadyDown(controlId: number): boolean {
+  const c = controlById(controlId);
+  readControl(c, paired, pressProbe);
+  return (c.dimensions === 1 ? Math.abs(pressProbe[0]) : magnitude(pressProbe)) >= PRESS_POINT && !wentDownThisFrame(c, paired);
+}
+
+/**
+ * ADR 0756: settles, for one context, which of its button mappings' controls wait for release. A control already down
+ * the first frame the context can see it (it activated, a higher context stopped consuming it, the mapping was added)
+ * is blocked until it is released; a control that is up, or was already seen, isn't. Returns the blocked ids.
+ */
+function settleGuard(e: PlayerEval, next: Map<string, Map<number, boolean>>, ctx: CompiledContext, visible: ReadonlySet<number>): ReadonlySet<number> | null {
+  const before = e.guard.get(ctx.name);
+  const now = new Map<number, boolean>();
+  let blocked: Set<number> | null = null;
+  for (const m of ctx.mappings) {
+    if (m.action.kind !== "button") continue;
+    for (const c of m.controls) {
+      if (now.has(c) || visible.has(c)) continue;
+      const wasBlocked = before?.get(c);
+      const hold = wasBlocked === false ? false : wasAlreadyDown(c); // seen before and not blocked: nothing to wait for
+      now.set(c, hold);
+      if (hold) (blocked ??= new Set()).add(c);
+    }
+  }
+  next.set(ctx.name, now);
+  return blocked;
+}
 
 function evaluatePlayer(world: World, player: GameObject, dt: number): void {
   const info = player.getData(InputPlayer)!;
@@ -176,15 +214,21 @@ function evaluatePlayer(world: World, player: GameObject, dt: number): void {
   e.sources.clear();
   e.claims.clear();
   const chordClaims = table.contexts.map(() => new Set<number>());
+  const nextGuard = new Map<string, Map<number, boolean>>();
+  const blockedIn: (ReadonlySet<number> | null)[] = [];
   for (let level = 0; level < table.levels; level++) {
     table.contexts.forEach((ctx, ci) => {
       const claimedHere: number[] = [];
       const visible = new Set(chordClaims[ci]);
       for (const [c, at] of claimedAt) if (at < ci) visible.add(c);
+      // Held controls wait for release (ADR 0756), judged once per frame, on what the context sees at its first level.
+      if (level === 0) blockedIn[ci] = settleGuard(e, nextGuard, ctx, visible);
+      const blocked = blockedIn[ci];
+      const buttonVisible = blocked ? new Set([...visible, ...blocked]) : visible; // the same set when nothing waits
       for (const m of ctx.mappings) {
         const s = actionState(e, m.set, m.action);
         if (levelOf(s) !== level) continue;
-        const family = readSource(m, paired, visible, value);
+        const family = readSource(m, paired, m.action.kind === "button" ? buttonVisible : visible, value);
         const dims = sourceDims(m);
         for (const mod of m.modifiers) mod(value, Math.max(dims, m.action.valueFields.length), dt);
         coerce(m.action.kind, value, dims);
@@ -206,6 +250,7 @@ function evaluatePlayer(world: World, player: GameObject, dt: number): void {
         if (state > 0 && m.consume) {
           for (const c of m.chordClaims) {
             visible.add(c);
+            buttonVisible.add(c);
             chordClaims[ci].add(c);
           }
           claimedHere.push(...m.controls);
@@ -216,6 +261,7 @@ function evaluatePlayer(world: World, player: GameObject, dt: number): void {
         if (!e.claims.has(c)) e.claims.set(c, ctx.name);
       }
     });
+    if (level === 0) e.guard = nextGuard;
     for (const [s, acc] of accums) {
       if (levelOf(s) !== level) continue;
       if (fromUI?.has(actionKey(s.set, s.action))) {

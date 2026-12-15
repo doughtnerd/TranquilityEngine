@@ -8,7 +8,7 @@ import { Color, Vector3 } from "../../core/math";
 import { AssetRef, PlainObject, component, field } from "../../core/registry";
 import { World } from "../../core/World";
 import { WATER_INTERACTIONS, type WaterInteraction } from "./waterQuality";
-import { MAX_WAVES, WATER_PRESET, cleanWaves, createPackedWaves, packWaves, sampleWaves, type PackedWaves, type WaterWave } from "./gerstner";
+import { MAX_WAVES, WATER_PRESET, WAVE_MASK_DEPTH, cleanMaskDepth, cleanWaves, createPackedWaves, packWaves, sampleWaves, type PackedWaves, type WaterWave } from "./gerstner";
 import { sampleDepthMap, surfaceDepthMap, type DepthMapSample, type WaterDepthMap } from "./depthMap";
 
 declare module "../../core/waterEvents" {
@@ -93,6 +93,12 @@ export class WaterSurface extends Component {
   @field(AssetRef, { kind: "waterDepth" }) depthMap = "";
   /** Texels per side of the shore map when it is baked (ADR 0663 §2). */
   @field(Number) shoreResolution = 256;
+  /**
+   * Depth (m) over which the waves fade out to nothing at the shore line (ADR 0755), like Unreal's water "wave
+   * attenuation" depth. With `depthMap`, the waves near shore are capped at breaking as a whole and fade over the last
+   * this many metres, so troughs never dip below the sand and crests don't run through it. 0: no fade (the cap only).
+   */
+  @field(Number) waveMaskDepth = WAVE_MASK_DEPTH;
   /** Foam along the shore line, out to this many metres from it (ADR 0663 §2; 0: none). Needs `depthMap`. */
   @field(Number) shoreFoam = 1.5;
   /**
@@ -133,6 +139,7 @@ export class WaterSurface extends Component {
         from[6 + i * 4] = w?.speed ?? NaN;
       }
     }
+    this.packed.maskDepth = cleanMaskDepth(this.waveMaskDepth);
     return this.packed;
   }
 
@@ -153,19 +160,22 @@ export class WaterSurface extends Component {
 const depthScratch: DepthMapSample = { depth: 0, shore: 0, gx: 0, gz: 0 };
 let depthSource: WaterDepthMap | null = null;
 const depthOf = (px: number, pz: number) => sampleDepthMap(depthSource!, px, pz, depthScratch).depth;
+/** The shore distance read with the depth just before it (`sampleWaves` asks for both at one point, depth first). */
+const shoreOf = () => depthScratch.shore;
 
 /**
  * @internal `surface.sample` at an explicit water time. With a depth map loaded (`setSurfaceDepthMap`), the waves are
- * shoaled over its depth, as the shader shoals them, so buoyancy floats on the drawn surf.
+ * shoaled over its depth and kept off its shore (ADR 0755), as the shader does, so buoyancy floats on the drawn surf.
  */
 export function sampleSurface(surface: WaterSurface, x: number, z: number, time: number): WaterSample {
   const packed = surface._pack(time);
   const map = surfaceDepthMap(surface);
   depthSource = map;
   const depthAt = map ? depthOf : undefined;
+  const shoreAt = map ? shoreOf : undefined;
   const node = surface.node;
   if (!node.transform) {
-    const s = sampleWaves(packed, x, z, 6, depthAt);
+    const s = sampleWaves(packed, x, z, 6, depthAt, shoreAt);
     return { height: s.height, normal: new Vector3(s.nx, s.ny, s.nz), velocity: new Vector3(s.vx, s.vy, s.vz), waveHeight: s.waveHeight, breaking: s.breaking };
   }
   const e = node.entity;
@@ -177,7 +187,7 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   const rx = x - m[o + 12], rz = z - m[o + 14];
   const lx = det ? (d * rx - b * rz) / det : rx;
   const lz = det ? (-c * rx + a * rz) / det : rz;
-  const s = sampleWaves(packed, lx, lz, 6, depthAt);
+  const s = sampleWaves(packed, lx, lz, 6, depthAt, shoreAt);
   const height = m[o + 1] * lx + m[o + 5] * s.height + m[o + 9] * lz + m[o + 13];
   // Normals transform by the cofactor matrix (the inverse transpose up to scale).
   const c0x = m[o + 5] * m[o + 10] - m[o + 6] * m[o + 9], c0y = m[o + 6] * m[o + 8] - m[o + 4] * m[o + 10], c0z = m[o + 4] * m[o + 9] - m[o + 5] * m[o + 8];

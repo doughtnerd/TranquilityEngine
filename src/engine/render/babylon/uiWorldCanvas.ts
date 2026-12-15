@@ -36,8 +36,9 @@ function canvasMaterial(mesh: AbstractMesh, uniqueId: string, texture: AdvancedD
 
 /**
  * A world canvas's plane (`width` x `height` metres) and its GUI texture (`w` x `h` pixels).
- * Facing: the plane's UVs run +x right and +y up, so seen from the node's +Z the texture reads upright.
- * The material doesn't cull, so the winding doesn't matter (the back reads mirrored, as a sign does).
+ * Facing (Unity's convention for world-space canvases): the plane's UVs run +x right and +y up, so the texture reads
+ * upright from the node's −Z side, looking along its +Z; turn the node's +Z away from the viewer. The material doesn't
+ * cull, so the winding doesn't matter (seen from +Z the texture reads mirrored, as a sign's back would).
  */
 export function worldCanvasPlane(scene: Scene, name: string, width: number, height: number, w: number, h: number): { mesh: Mesh; adt: AdvancedDynamicTexture } {
   const mesh = CreatePlane(name, { width: Math.max(1e-6, width), height: Math.max(1e-6, height) }, scene);

@@ -85,7 +85,7 @@
           "data": {
             "strength": 0.6,
             "radius": 3,
-            "depth": 2,
+            "depth": 0.4,
             "foam": 0.3,
             "splash": 0,
             "impactSpray": 0.35

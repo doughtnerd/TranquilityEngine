@@ -129,6 +129,42 @@
       ]
     },
     {
+      "id": "flame",
+      "name": "Lantern Flame",
+      "parent": "lantern-post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.24,
+              0.36
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.03,
+              0.064,
+              0.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/lantern_flame.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
       "id": "light",
       "name": "Lantern Light",
       "parent": "lantern-post",

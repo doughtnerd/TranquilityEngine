@@ -106,6 +106,8 @@ material("window_lit", { color: "#3a2a18", roughness: 0.15, emission: "#ffb35c",
 material("window_dark", { shader: "physical", color: "#1d2630", roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02 });
 material("chimney_brick", { pbr: "Bricks105", tiling: [0.8, 2] });
 material("lamp_post", { color: "#2d2a26", roughness: 0.55, metalness: 0.8 });
+// The flame inside each Lantern_01 (the model has no emission: unlit, its glass shows a black inside).
+material("lantern_flame", { color: "#ffe2b0", roughness: 1, emission: "#ffb060", emissionIntensity: 12000 });
 // Lines take lit materials: the built-in line material is unlit, about one nit, which draws black in this physically lit scene.
 material("rope_line", { color: "#c8c0b4", roughness: 0.95, texture: "asset:textures/generated/rope.png", doubleSided: true });
 material("bunting_line", { roughness: 0.8, texture: "asset:textures/generated/bunting.png", alphaMode: "mask", alphaCutoff: 0.5, doubleSided: true });
@@ -326,8 +328,10 @@ function houseNodes(key, spec, { shop = false } = {}) {
   const lx = doorX + 0.95;
   part("lantern-bracket", "Lantern Bracket", [T([lx, PLINTH + 2.55, w / 2 + 0.18], ID, [0.05, 0.05, 0.36]), cube("iron")]);
   part("lantern", "Lantern", [T([lx, PLINTH + 2.12, w / 2 + 0.34], ID, 1.6), mesh("asset:models/Lantern_01.glb", null, { castShadows: false })]);
+  // Lantern_01's glass spans 0.061..0.13 m up (×1.6 here): the flame sits in it, the light just above the flame.
+  part("lantern-flame", "Lantern Flame", [T([lx, PLINTH + 2.12 + 0.15, w / 2 + 0.34], ID, [0.028, 0.06, 0.028]), mesh("builtin:sphere", "lantern_flame", { castShadows: false })]);
   part("lantern-light", "Lantern Light", [
-    T([lx, PLINTH + 2.32, w / 2 + 0.36]),
+    T([lx, PLINTH + 2.12 + 0.2, w / 2 + 0.34]),
     C("engine.Light", { type: "point", unit: "lumen", intensity: 220, color: [1, 0.72, 0.42, 1], range: 7, castShadows: false, volumetricIntensity: 0.6 }),
   ]);
   // Dirt streaks under the front eaves and above the back windows (DecalProjector, projecting into the wall: -Z).
@@ -423,6 +427,7 @@ const pierLanternPrefab = prefab("pier/pier_lantern", [
   n("post", "Post", "lantern-post", [T([0, 0.8, 0], ID, [0.14, 1.6, 0.14]), cube("lantern_post")]),
   n("arm", "Arm", "lantern-post", [T([0, 1.55, 0.18], ID, [0.06, 0.06, 0.4]), cube("iron")]),
   n("lantern", "Lantern", "lantern-post", [T([0, 1.08, 0.36], ID, 1.7), mesh("asset:models/Lantern_01.glb", null, { castShadows: false })]),
+  n("flame", "Lantern Flame", "lantern-post", [T([0, 1.08 + 0.16, 0.36], ID, [0.03, 0.064, 0.03]), mesh("builtin:sphere", "lantern_flame", { castShadows: false })]),
   n("light", "Lantern Light", "lantern-post", [T([0, 1.3, 0.38]), C("engine.Light", { type: "point", unit: "lumen", intensity: 320, color: [1, 0.7, 0.4, 1], range: 9, castShadows: false, volumetricIntensity: 0.8 })]),
 ], "pier lantern post with a clustered point light");
 
@@ -482,7 +487,7 @@ const dutchPrefab = prefab("boats/dutch_ship_medium", [
     T(),
     C("engine.Buoyancy", { mode: "kinematic", points: [[-2, 0, -8], [2, 0, -8], [-2.4, 0, 0], [2.4, 0, 0], [-1.6, 0, 9], [1.6, 0, 9]], follow: 1.5 }),
     C("engine.WaterWake", { fullSpeed: 4, ...DUTCH.wake, footprint: "asset:textures/generated/dutch_ship_footprint.png", draft: 1.2, feather: 0.4 }),
-    C("engine.WaterDisturber", { strength: 0.6, radius: 3, depth: 2, foam: 0.3, splash: 0, impactSpray: 0.35 }),
+    C("engine.WaterDisturber", { strength: 0.6, radius: 3, depth: 0.4, foam: 0.3, splash: 0, impactSpray: 0.35 }),
   ]),
   n("visual", "Visual", "ship", [T([0, 0.4, 0], yawQ(-90)), mesh("asset:models/dutch_ship_medium.glb", null, { occlusion: "occludee" }), C("engine.LODGroup", { fade: "crossfade", fadeDuration: 0.5 })]),
 ], "station 2: the moored Dutch ship (kinematic buoyancy, wake, footprint, disturber)");
@@ -1019,6 +1024,8 @@ await svgToPng("textures/generated/bunting.png", buntingSvg(), "bunting flags fo
 await svgToPng("textures/generated/rope.png", ropeSvg(), "rope texture for LineRenderers (SVG)");
 // Tiled along the lines (textureMode "tile"): they repeat, as Unity's line renderers need their textures' wrap mode Repeat.
 for (const t of ["bunting", "rope"]) write(`textures/generated/${t}.png.meta.json`, { format: "myco.import@1", wrap: "repeat" }, "import settings: repeats along a tiled line");
+// The eaves' dirt decal repeats across a wide wall (uvScale above 1).
+write("textures/decals/Leaking012A.webp.meta.json", { format: "myco.import@1", wrap: "repeat" }, "import settings: repeats across a wide wall (DecalProjector uvScale)");
 await svgToPng("textures/generated/sign_curiosities.png", signSvg(), "the curio shop's sign (SVG)", { width: 512, height: 128 });
 await blob("textures/generated/wet_patch.png", 256, 7, [255, 255, 255], { edge: 0.45, noise: 0.55, scale: 5 }, "wet patch decal: noise blob");
 await blob("textures/generated/tar_stain.png", 256, 13, [24, 20, 16], { edge: 0.18, noise: 0.7, scale: 7 }, "tar stain decal: noise blob");

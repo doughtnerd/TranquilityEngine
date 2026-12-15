@@ -1,6 +1,6 @@
 # 0396. Line and trail renderers are a plugin that builds ribbons on the CPU; 3D ribbons face each camera in the vertex shader and 2D ribbons are layered quads
 
-- **Status:** Accepted (proposed as 0382; renumbered when merging, as master had used that number)
+- **Status:** Accepted (proposed as 0382; renumbered when merging, as master had used that number); amended by 0757 (a view ribbon's side +1 is towards world up from either side)
 - **Date:** 2026-11-24
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

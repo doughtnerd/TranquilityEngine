@@ -153,7 +153,8 @@ const node = (id: string, components: { type: string; data: unknown }[], positio
 
 /**
  * A scene: a calm 20 m WaterSurface "sea" (20 texels a side, so texel centres sit on x = -9.5 … 9.5), a sloped static
- * "ground", a static "wall" at x 5…7 rising above the water, and a dynamic "crate" that must not count.
+ * "ground", a static "wall" at x 5…7 rising above the water, and a dynamic "crate" and a kinematic Buoyancy "boat"
+ * (no RigidBody) with a child "hull" that must not count (ADR 0758).
  */
 const BAKE_SCENE = JSON.stringify({
   format: "myco.scene@1",
@@ -162,6 +163,8 @@ const BAKE_SCENE = JSON.stringify({
     node("ground", [{ type: "engine.MeshRenderer", data: {} }]),
     node("wall", [{ type: "engine.MeshRenderer", data: {} }], [6, 0, 0]),
     node("crate", [{ type: "engine.MeshRenderer", data: {} }, { type: "engine.RigidBody", data: { bodyType: "dynamic" } }], [-7, 0, 0]),
+    node("boat", [{ type: "engine.MeshRenderer", data: {} }, { type: "engine.Buoyancy", data: { mode: "kinematic" } }], [-3, 0, 4]),
+    { ...node("hull", [{ type: "engine.MeshRenderer", data: {} }]), parent: "boat" },
   ],
 });
 
@@ -209,6 +212,7 @@ describe("baking the shoreline (ADR 0663 §2)", () => {
     const cast = surface.adapter.rayCasts[0]!;
     expect(cast.has(renderer("ground")) && cast.has(renderer("wall"))).toBe(true);
     expect(cast.has(renderer("crate"))).toBe(false);
+    expect(cast.has(renderer("boat")) || cast.has(renderer("hull"))).toBe(false); // a floating Buoyancy moves (ADR 0758)
     expect(staticShoreGeometry(openScene.value!.sync.world)).toHaveLength(2);
     // The file decodes to the map the surface now has.
     const saved = decodeWaterDepthMap(fs.files.get(joinPath(ROOT, path)) as Uint8Array);

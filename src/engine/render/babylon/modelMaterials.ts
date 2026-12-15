@@ -76,6 +76,9 @@ function surfaceMaterial(scene: Scene, cache: WeakMap<object, BabylonMaterial>, 
   } else {
     made.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
   }
+  // Babylon reads a texture's alpha only when told it has one (it can't tell from a WebP or a JPEG): without it a
+  // blended surface drew opaque (glass as a dark mirror) and a masked one cut nothing.
+  if (made.useAlphaFromAlbedoTexture && made.albedoTexture) made.albedoTexture.hasAlpha = true;
   if (surface.unlit) made.unlit = true;
   if (surface.emissive) made.emissiveColor = color3(surface.emissive);
   setMaterialMap(made, "emissionMap", surfaceTexture(scene, surface.emissiveMap));

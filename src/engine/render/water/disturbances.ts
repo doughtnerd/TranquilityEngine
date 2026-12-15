@@ -133,7 +133,10 @@ const unit = (v: number, d: number) => (Number.isFinite(v) ? Math.min(Math.max(v
 
 /**
  * Applies a node's `WaterDisturber` (or none: full strength, foam 0.5) to a footprint worked out from its collider or
- * sample point: `strength` and `foam` from it, and its `radius` (a round footprint) and `depth` where they are above 0.
+ * sample point: `strength` and `foam` from it, its `radius` (a round footprint) where above 0, and its `depth` where
+ * above 0 as a cap on the depth worked out (ADR 0758): the footprint never reaches deeper than the body really is under
+ * the water, so it grows from nothing as the body goes in and shrinks to nothing as it comes out. (Replacing the depth
+ * made a point 1 cm under press the whole tuned depth and one 1 cm above press nothing: a bobbing hull churned.)
  * False when it opts the node out (`strength` 0): push nothing.
  */
 export function tuneWaterFootprint(f: WaterFootprint, tuning: WaterFootprintTuning | null): boolean {
@@ -144,6 +147,6 @@ export function tuneWaterFootprint(f: WaterFootprint, tuning: WaterFootprintTuni
     f.halfLength = f.halfWidth = tuning.radius;
     f.profile = "round";
   }
-  if (tuning && tuning.depth > 0) f.depth = tuning.depth;
+  if (tuning && tuning.depth > 0) f.depth = Math.min(f.depth, tuning.depth);
   return true;
 }

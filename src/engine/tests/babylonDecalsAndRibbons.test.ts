@@ -197,6 +197,9 @@ describe("decal volumes on Babylon (ADR 0395)", () => {
     const alpha = pbr("l", scene);
     asDecalMaterial(alpha, "alpha");
     expect(alpha.unlit).toBe(false);
+    // ADR 0759: alpha fades the reflections too, or Fresnel draws the transparent texels opaque at grazing angles.
+    expect(alpha.useSpecularOverAlpha).toBe(false);
+    expect(alpha.useRadianceOverAlpha).toBe(false);
   });
 });
 
@@ -270,6 +273,10 @@ describe("dynamic meshes on Babylon (ADR 0396)", () => {
       const at = text.vertex.indexOf("mycoAcross = normalize");
       expect(at).toBeGreaterThan(text.vertex.search(/worldPos\s*[:=]/));
       expect(at).toBeLessThan(text.vertex.lastIndexOf("viewProjection"));
+      // ADR 0757: side +1 turned towards world up after normalising, so the texture doesn't turn over with the view.
+      const flip = text.vertex.search(/if \(dot\(mycoAcross, mycoUp\) < 0\.0\) \{ mycoAcross = -mycoAcross; \}/);
+      expect(flip).toBeGreaterThan(at);
+      expect(flip).toBeLessThan(text.vertex.indexOf("mycoAcross *"));
     });
   }
 });

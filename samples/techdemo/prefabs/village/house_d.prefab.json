@@ -1625,6 +1625,44 @@
       ]
     },
     {
+      "id": "lantern-flame",
+      "name": "Lantern Flame",
+      "parent": "house",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.22,
+              2.62,
+              3.59
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.028,
+              0.06,
+              0.028
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/lantern_flame.material.json",
+            "castShadows": false,
+            "contributeGI": true,
+            "lightmapScale": 0.25
+          }
+        }
+      ]
+    },
+    {
       "id": "lantern-light",
       "name": "Lantern Light",
       "parent": "house",
@@ -1635,7 +1673,7 @@
             "position": [
               -0.22,
               2.67,
-              3.61
+              3.59
             ],
             "rotation": [
               0,

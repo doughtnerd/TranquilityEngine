@@ -82,4 +82,23 @@ describe("model textures (ADR 0044, 0075)", () => {
       engine.dispose();
     }
   });
+
+  // A glTF surface's alpha comes from its base colour texture, which Babylon reads only when told the texture has one:
+  // without, the tech demo's lantern glass (BLEND, WebP) drew opaque, a dark mirror over the flame.
+  it("reads a blended or masked surface's alpha from its texture, and an opaque one's not", async () => {
+    const [rock] = await loadMeshes("asset:models/rock1.obj#Rock1");
+    vi.unstubAllGlobals();
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    try {
+      const withMode = (alphaMode: "blend" | "mask" | "opaque") => ({ ...rock, surfaces: [{ ...rock.surfaces[0], alphaMode }] });
+      const hasAlpha = (mode: "blend" | "mask" | "opaque") => (modelBaseMaterial(scene, new WeakMap(), withMode(mode)) as PBRMaterial).albedoTexture?.hasAlpha;
+      expect(hasAlpha("blend")).toBe(true);
+      expect(hasAlpha("mask")).toBe(true);
+      expect(hasAlpha("opaque")).toBe(false);
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
 });

@@ -207,6 +207,20 @@ export function readControl(c: Control, paired: Paired, out: Float32Array): numb
   return family;
 }
 
+/**
+ * Whether `c`, a button-like control, went down in this very frame on a device paired with the player (ADR 0756): a
+ * press edge, as against a control that was already held. False for controls without one (sticks, pointer deltas).
+ */
+export function wentDownThisFrame(c: Control, paired: Paired): boolean {
+  const s = c.source;
+  if (s.device === "keyboard") return paired.keyboard && devices.wentDown(s.key);
+  if (s.device === "pointer") return paired.pointer && s.read === "button" && devices.wentDown(mouseKey(s.button));
+  if (s.device === "touch") return !!paired.touch && s.read === "press" && ((paired.touch.down >> (s.slot < 0 ? PRIMARY_TOUCH : s.slot)) & 1) === 1;
+  if (s.device === "pen") return !!paired.pen && s.read === "button" && ((paired.pen.down >> s.bit) & 1) === 1;
+  if (s.device === "gamepad" && s.read === "button") return paired.pads.some((p) => ((p.view.down >> s.index) & 1) === 1);
+  return false;
+}
+
 /** A gamepad button's value; one pressed and released inside the frame reads fully pressed (it went down this frame, as a key tapped between frames reads held). */
 function padButton(v: Record<string, number>, index: number): number {
   const bit = 1 << index;

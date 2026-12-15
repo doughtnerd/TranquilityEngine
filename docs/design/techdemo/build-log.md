@@ -2,6 +2,39 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Bug round: walls, villagers, bunting, plaques, water, trees, Escape, lanterns (2026-12-15)
+
+Engine fixes:
+
+- **Flickering arcs on house walls** (ADR 0759): the eaves' dirt decal drew its reflections over its transparent
+  texels (Babylon's specular and radiance over alpha), opaque at grazing angles, and rebuilt its normal from a
+  half-float view depth that steps 3 cm at 40 m, which TAA's jitter moved each frame. Decals now fade everything with
+  alpha; the view depth is 32-bit float where the device can filter it.
+- **Bunting turning over from the other side** (ADR 0757): a view ribbon's side +1 now points towards world up.
+- **Waves cutting through the beach** (ADR 0755) and **churn under the docked ship** (ADR 0758): the wave sum is
+  attenuated at the shore as a whole and never moves sideways past the shore line; a disturber's depth caps the
+  ship's real submersion instead of replacing it (the six points jumped 2 m between frames). Wall spray samples 2 m out.
+- **Escape menu reopening** (ADR 0756): a held key reads as not pressed when a mapping gains it, until released.
+- **Model surfaces ignoring their texture's alpha**: Babylon reads a texture's alpha only when told it has one; a
+  glTF BLEND or MASK surface now says so (`modelMaterials.ts`, test in `modelTextures.test.ts`).
+
+Scene fixes:
+
+- **Villagers half in the ground**: `tools/life.mjs` wrote clips in the glTF frame; keys are now in engine space,
+  the pelvis at its rest height plus the bob.
+- **Floating trees**: each tree sits on the lowest ground of a ring around its trunk (`tools/scene.mjs`).
+- **Plaques**: dark matte bronze, light text (contrast ≥ 5.4:1), turned to face the viewpoint (`tools/ui.mjs`,
+  `ui/Plaque.svelte`).
+- **Black lanterns**: Lantern_01 has no emission and its glass shares the brass maps (metal, opaque). A flame
+  (`lantern_flame`) now sits in each house and pier lantern with the light just above it, and the glass draws with
+  `street_lamp_glass` (the model's sidecar, `prepare-assets.mjs` `surfaces`).
+- **Dirt streaks clamped**: `Leaking012A.webp` repeats (its import settings), as the decal's `uvScale` of `w / 3`
+  meant.
+- `prepare-assets.mjs` merged a Poly Haven alpha map with sharp's `joinChannel`, which wrote no alpha; it now
+  interleaves by hand. The island tree's leaves therefore never had alpha. Regenerating it gives correct leaves that
+  thin to specks under mipmapping (alpha-tested coverage is lost in the small mips), so the committed tree is left as
+  it was until mipmaps keep coverage.
+
 ## JavaScript after the GPU work (2026-12-14)
 
 Profiled on Cinematic after ADR 0750–0752, unminified, profiler on. JavaScript a frame:

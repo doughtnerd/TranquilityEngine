@@ -1920,7 +1920,7 @@
           "field": "position",
           "value": [
             -82.4,
-            45.711,
+            45.455,
             215
           ]
         },
@@ -1959,7 +1959,7 @@
           "field": "position",
           "value": [
             -109.967,
-            43.175,
+            42.824,
             224.796
           ]
         },
@@ -1998,7 +1998,7 @@
           "field": "position",
           "value": [
             -92.953,
-            46.298,
+            45.875,
             198.286
           ]
         },
@@ -2037,7 +2037,7 @@
           "field": "position",
           "value": [
             -79.211,
-            44.732,
+            44.444,
             229.698
           ]
         },
@@ -2076,7 +2076,7 @@
           "field": "position",
           "value": [
             -122.575,
-            43.106,
+            42.99,
             211.527
           ]
         },
@@ -2115,7 +2115,7 @@
           "field": "position",
           "value": [
             -69.852,
-            44.373,
+            43.849,
             203.556
           ]
         },
@@ -2154,7 +2154,7 @@
           "field": "position",
           "value": [
             -103.143,
-            42.007,
+            41.708,
             236.706
           ]
         },
@@ -2193,7 +2193,7 @@
           "field": "position",
           "value": [
             -110.225,
-            44.283,
+            43.988,
             194.109
           ]
         },
@@ -2232,7 +2232,7 @@
           "field": "position",
           "value": [
             -62.694,
-            41.934,
+            41.703,
             223.399
           ]
         },
@@ -2271,7 +2271,7 @@
           "field": "position",
           "value": [
             -127.982,
-            41.35,
+            41.151,
             224.758
           ]
         },
@@ -2310,7 +2310,7 @@
           "field": "position",
           "value": [
             -79.384,
-            46.332,
+            46.124,
             191.08
           ]
         },
@@ -2349,7 +2349,7 @@
           "field": "position",
           "value": [
             -83.532,
-            44.398,
+            44.114,
             240.981
           ]
         },
@@ -2388,7 +2388,7 @@
           "field": "position",
           "value": [
             -129.012,
-            43.375,
+            43.133,
             200.974
           ]
         },
@@ -2427,7 +2427,7 @@
           "field": "position",
           "value": [
             -55.594,
-            39.157,
+            38.537,
             208.76
           ]
         },
@@ -10001,7 +10001,9 @@
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
-              0.625, 1],
+              0.625,
+              1
+            ],
             "alignment": "view"
           }
         }
@@ -10144,7 +10146,9 @@
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
-              0.625, 1],
+              0.625,
+              1
+            ],
             "alignment": "view"
           }
         }
@@ -10287,7 +10291,9 @@
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
-              0.625, 1],
+              0.625,
+              1
+            ],
             "alignment": "view"
           }
         }
@@ -10430,7 +10436,9 @@
             "texture": "asset:textures/generated/bunting.png",
             "textureMode": "tile",
             "textureScale": [
-              0.625, 1],
+              0.625,
+              1
+            ],
             "alignment": "view"
           }
         }
@@ -17140,9 +17148,9 @@
             ],
             "rotation": [
               0,
-              0.9665,
+              -0.256668,
               0,
-              0.256668
+              0.9665
             ]
           }
         },
@@ -17170,8 +17178,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,
@@ -17227,9 +17235,9 @@
             ],
             "rotation": [
               0,
-              -0.999488,
+              0.032002,
               0,
-              0.032002
+              0.999488
             ]
           }
         },
@@ -17257,8 +17265,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,
@@ -17314,9 +17322,9 @@
             ],
             "rotation": [
               0,
-              0.958543,
+              -0.284947,
               0,
-              0.284947
+              0.958543
             ]
           }
         },
@@ -17344,8 +17352,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,
@@ -17401,9 +17409,9 @@
             ],
             "rotation": [
               0,
-              1,
               0,
-              0
+              0,
+              1
             ]
           }
         },
@@ -17431,8 +17439,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,
@@ -17488,9 +17496,9 @@
             ],
             "rotation": [
               0,
-              0.266934,
+              -0.963715,
               0,
-              0.963715
+              0.266934
             ]
           }
         },
@@ -17518,8 +17526,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,
@@ -17575,9 +17583,9 @@
             ],
             "rotation": [
               0,
-              -0.861871,
+              0.507128,
               0,
-              0.507128
+              0.861871
             ]
           }
         },
@@ -17618,8 +17626,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,
@@ -17709,8 +17717,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,
@@ -17766,9 +17774,9 @@
             ],
             "rotation": [
               0,
-              0.894427,
+              -0.447214,
               0,
-              0.447214
+              0.894427
             ]
           }
         },
@@ -17796,8 +17804,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,
@@ -17853,9 +17861,9 @@
             ],
             "rotation": [
               0,
-              -0.963715,
+              0.266934,
               0,
-              0.266934
+              0.963715
             ]
           }
         },
@@ -17883,8 +17891,8 @@
             "component": "asset:ui/Plaque.svelte",
             "mode": "world",
             "referenceResolution": [
-              600,
-              340
+              640,
+              370
             ],
             "pixelSize": 0.002,
             "maxUpdateRate": 4,

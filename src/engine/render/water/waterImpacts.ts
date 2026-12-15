@@ -34,9 +34,11 @@ import { WaterWake } from "./WaterWake";
 const IMPACT_RADIUS = 60;
 /**
  * How far out from a wall (m, along its normal) the water is sampled: the map's points sit on the shore line, where the
- * shoaled waves are capped to nothing, while what strikes the wall is the water at its foot.
+ * shoaled waves are capped to nothing, while what strikes the wall is the water at its foot. Two metres, since the
+ * waves' sideways motion is held within the shore distance (ADR 0755): at 1 m a storm's surge into the wall was cut to
+ * a metre's reach.
  */
-const WALL_SAMPLE_OFFSET = 1;
+const WALL_SAMPLE_OFFSET = 2;
 /** Points watched around each hull's waterline. */
 const HULL_POINTS = 8;
 

@@ -5,8 +5,8 @@
  * `depthMap` at it through an undoable edit.
  *
  * **Static render geometry** (`staticShoreGeometry`): enabled MeshRenderers on active nodes, except those that move:
- * on a node, or under one, with a dynamic or kinematic `RigidBody` or a `CharacterController`, and those on a node with a
- * `WaterSurface`. Render geometry rather than colliders, since decor rocks often have none. Sprites, particles, lines,
+ * on a node, or under one, with a dynamic or kinematic `RigidBody`, a `CharacterController` or a `Buoyancy` (a kinematic
+ * Buoyancy floats its node with no RigidBody at all, ADR 0758), and those on a node with a `WaterSurface`. Render geometry rather than colliders, since decor rocks often have none. Sprites, particles, lines,
  * gizmos and icons aren't MeshRenderers, and the renderer only answers for "meshes" drawings, so they're never hit.
  * Skinned meshes are left out: they animate.
  *
@@ -55,13 +55,13 @@ export interface DownRayCaster {
 
 const MOVING_BODY = new Set(["dynamic", "kinematic"]);
 
-/** True if `node` or a node above it moves under physics (a dynamic or kinematic body, a character), or is water. */
+/** True if `node` or a node above it moves under physics (a dynamic or kinematic body, a character, a floating Buoyancy), or is water. */
 function movesOrIsWater(world: World, node: GameObject): boolean {
   for (let n: GameObject | null = node; n; n = n.parent) {
     for (const c of world._componentsOf(n.entity)) {
       const id = getComponentId(c.constructor as never);
       if (id === "engine.RigidBody" && MOVING_BODY.has(String((c as unknown as { bodyType?: unknown }).bodyType ?? "dynamic"))) return true;
-      if (id === "engine.CharacterController") return true;
+      if (id === "engine.CharacterController" || id === "engine.Buoyancy") return true;
       if (n === node && c instanceof WaterSurface) return true;
     }
   }

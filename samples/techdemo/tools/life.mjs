@@ -245,13 +245,26 @@ const RIG = rigOf("models/RiggedFigure.glb");
 const side = (name) => Math.sign(RIG.get(name).t[0]); // +1: the figure's left (+X; it faces +Z)
 
 /**
+ * The engine's view of a glTF pose (ADR 0371, 0164): the import mirrors x (handedness), so a rotation's y and z parts
+ * and a translation's x change sign; and the static nodes above the root bone (Z_UP, Armature) fold into the root's
+ * rest, so the root bone's local pose is its global one (Y up). Anim-source tracks are read in that space.
+ */
+const mirrorQ = ([x, y, z, w]) => [x, -y, -z, w];
+const mirrorT = ([x, y, z]) => [-x, y, z];
+const isBone = (name) => name?.includes("_joint_");
+
+/**
  * An authored clip from world-space turns: `pose(t)` gives, per joint, a rotation applied to its rest global rotation
- * (`W · G`), and optionally the pelvis's lift in metres. Each key's local rotation is `(W_p G_p)⁻¹ · W_b G_b`, so a
- * joint keeps the turn its parent was given (feet stay level when `W` is identity).
+ * (`W · G`), and optionally the pelvis's lift in metres. Each key's local rotation is `(W_p G_p)⁻¹ · W_b G_b` (the
+ * root bone's is its global `W_b G_b`), so a joint keeps the turn its parent was given (feet stay level when `W` is
+ * identity). Turns are authored in the file's frame (Y up after Z_UP, the figure faces +Z, its left is +X) and every
+ * key is written in the engine's (mirrored; see `mirrorQ`), so the pelvis keys sit around the root's engine rest
+ * position (≈ [0, 0.686, 0]).
  */
 function clip(rel, name, { duration, loop, keys, pose, note }) {
-  const joints = [...RIG.keys()].filter((k) => k.includes("_joint_"));
+  const joints = [...RIG.keys()].filter(isBone);
   const tracks = new Map(joints.map((j) => [j, []]));
+  const restLocal = (j) => mirrorQ(isBone(RIG.get(j).parent) ? RIG.get(j).local.r : RIG.get(j).r);
   const lift = [];
   for (let k = 0; k <= keys; k++) {
     const t = (k / keys) * duration;
@@ -259,20 +272,19 @@ function clip(rel, name, { duration, loop, keys, pose, note }) {
     const world = (j) => qMul(turns[j] ?? ID, RIG.get(j).r);
     for (const j of joints) {
       const rig = RIG.get(j);
-      const parentWorld = rig.parent && RIG.get(rig.parent) && rig.parent.includes("_joint_") ? world(rig.parent) : RIG.get(rig.parent ?? "Armature")?.r ?? ID;
-      const local = qMul(qConj(parentWorld), world(j));
+      const parentWorld = isBone(rig.parent) ? world(rig.parent) : ID;
+      const local = mirrorQ(qMul(qConj(parentWorld), world(j)));
       tracks.get(j).push([r3(t), ...Q(local)]);
     }
-    // The pelvis's lift, in its parent's frame (Armature under Z_UP: world up is the parent's +Z).
-    const pr = RIG.get(RIG.get("torso_joint_1").parent).r;
-    const d = qRot(qConj(pr), [0, pelvis, 0]);
-    const base = RIG.get("torso_joint_1").local.t;
-    lift.push([r3(t), ...base.map((v, i) => +(v + d[i]).toFixed(5))]);
+    // The pelvis's lift: the root bone's rest position in the engine's model space (Y up), raised by `pelvis`.
+    const base = mirrorT(RIG.get("torso_joint_1").t);
+    lift.push([r3(t), ...base.map((v, i) => +(v + (i === 1 ? pelvis : 0)).toFixed(5))]);
   }
+  const same = (a, b) => Math.abs(a.reduce((s, v, i) => s + v * b[i], 0)) / (Math.hypot(...a) * Math.hypot(...b)) > 1 - 1e-9; // one rotation (q or -q)
   const out = [];
   for (const [bone, rotation] of tracks) {
-    const constant = rotation.every((key) => key.slice(1).every((v, i) => Math.abs(v - rotation[0][i + 1]) < 1e-5)); // the rest pose holds it
-    const track = { kind: "bone", target: { bone }, ...(constant ? {} : { rotation }), ...(bone === "torso_joint_1" ? { translation: lift } : {}) };
+    const atRest = rotation.every((key) => same(key.slice(1), restLocal(bone))); // the rest pose holds it
+    const track = { kind: "bone", target: { bone }, ...(atRest ? {} : { rotation }), ...(bone === "torso_joint_1" ? { translation: lift } : {}) };
     if (track.rotation || track.translation) out.push(track);
   }
   return tool.write(`clips/${rel}.anim.json`, { format: "myco.anim-source@1", name, rate: 30, duration, loop, rotation: "slerp", tracks: out }, note);

@@ -142,11 +142,23 @@ for (let i = 0; i < 9; i++) {
 }
 
 // Clifftop meadow (station 10): a copse of trees on the north headland.
+/** The trunk's flare radius per unit of scale (island_tree_01's base is about 0.9 m across at scale 1). */
+const TRUNK_RADIUS = 0.45;
+/**
+ * A pivot height that roots a tree on a slope (the meadow reaches 22–26°): the lowest ground on a ring of 12 points
+ * under its trunk, less 0.2 m, so no side of the flare floats above the ground.
+ */
+const rootedY = (x, z, radius) => {
+  let low = heightAt(x, z);
+  for (let k = 0; k < 12; k++) low = Math.min(low, heightAt(x + radius * Math.cos((k * Math.PI) / 6), z + radius * Math.sin((k * Math.PI) / 6)));
+  return low - 0.2;
+};
 group("meadow", "Clifftop Meadow");
 for (let i = 0; i < 14; i++) {
   const a = i * 137.5 * D, r = 9 + 5.5 * Math.sqrt(i);
   const x = -95 + Math.cos(a) * r * 1.4, z = 215 + Math.sin(a) * r;
-  instance(`tree-${i}`, `Tree ${i + 1}`, "island_tree_01", [x, heightAt(x, z) - 0.15, z], quat(rnd(i, 21) * 180), 2.3 + 0.5 * rnd(i, 13), "meadow");
+  const scale = 2.3 + 0.5 * rnd(i, 13);
+  instance(`tree-${i}`, `Tree ${i + 1}`, "island_tree_01", [x, rootedY(x, z, TRUNK_RADIUS * scale), z], quat(rnd(i, 21) * 180), scale, "meadow");
 }
 
 // --- The world: camera, sun, sky, fog, terrain, sea ------------------------------------------------------------------

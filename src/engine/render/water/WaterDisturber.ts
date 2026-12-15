@@ -12,8 +12,9 @@ import { component, field } from "../../core/registry";
  * collider, or the Buoyancy).
  *
  * - On a node whose collider or Buoyancy disturbs the water already, it tunes that: `strength` and `foam` scale it,
- *   and `radius` and `depth`, when above 0, replace the size worked out from the collider (a round footprint
- *   `radius` across, reaching `depth` below the water).
+ *   `radius`, when above 0, replaces the size worked out from the collider (a round footprint `radius` across), and
+ *   `depth`, when above 0, caps how far below the water the footprint reaches (ADR 0758: never deeper than the body
+ *   or sample point really is, so a bobbing hull presses the water smoothly in and out).
  * - On a node without a collider, it makes the node disturb the water: a round body `radius` m around its origin
  *   (0.5 m when `radius` is 0) and `depth` m above and below it (the radius when 0), pressing into the water while
  *   it crosses the water line.
@@ -24,7 +25,7 @@ export class WaterDisturber extends Component {
   @field(Number) strength = 1;
   /** Its footprint's radius on the water (m). 0: from the collider (0.5 m on a node without one). */
   @field(Number) radius = 0;
-  /** How far it reaches below the water (m). 0: from the collider (the radius on a node without one). */
+  /** The most it reaches below the water (m): a cap on the depth from the collider or sample point. 0: no cap (on a node without a collider: its depth, the radius when 0). */
   @field(Number) depth = 0;
   /** 0–1: how much foam it lays where it moves the water. */
   @field(Number) foam = 0.5;

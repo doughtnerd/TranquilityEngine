@@ -42,7 +42,7 @@ sharp.concurrency(2);
  * The models (Poly Haven, CC0). `tris`: LOD0 triangle budget for the whole model; `tex`: the largest texture side;
  * `lod`: generated levels (null: none, for small props); `occluder`: the sidecar's occluder stand-in;
  * `alpha`: a Poly Haven map merged into a material's base colour alpha (the 1k glTF ships it separately);
- * `mask`: materials drawn alpha-tested instead of blended.
+ * `mask`: materials drawn alpha-tested instead of blended; `surfaces`: surfaces drawn with one of the sample's material assets.
  */
 const LOD3 = { levels: [{ ratio: 0.5, error: 0.01 }, { ratio: 0.25, error: 0.02 }, { ratio: 0.1, error: 0.05 }], attributes: true, permissive: false, lockBorders: false, pixelError: 1 };
 /** Model surfaces drawn with parallax (M9, below): the model's sidecar maps each one to its material asset. */
@@ -65,7 +65,7 @@ export const MODELS = [
   { name: "Barrel_01", tris: 2700, tex: 512, lod: null, occluder: "none" },
   { name: "wooden_barrels_01", tris: 12000, tex: 512, lod: LOD2, occluder: "none" },
   { name: "wooden_crate_01", tris: 6600, tex: 512, lod: null, occluder: "none" },
-  { name: "Lantern_01", tris: 8000, tex: 512, lod: null, occluder: "none" },
+  { name: "Lantern_01", tris: 8000, tex: 512, lod: null, occluder: "none", surfaces: { Lantern_01_glass: "street_lamp_glass" } }, // its glass shares the brass maps (metal, opaque): lit glass instead
   { name: "street_lamp_01", tris: 12000, tex: 512, lod: LOD2, occluder: "none" },
   { name: "ocean_buoy", tris: 8000, tex: 512, lod: LOD2, occluder: "none" },
   { name: "lateral_sea_marker", tris: 8000, tex: 512, lod: LOD2, occluder: "none" },
@@ -654,7 +654,11 @@ async function processModel(spec) {
       const meta = await sharp(file).metadata();
       const size = Math.min(spec.tex, meta.width);
       const a = await sharp(alpha).resize(size, size, { fit: "fill" }).greyscale().raw().toBuffer();
-      img = sharp(file).resize(size, size, { fit: "fill" }).removeAlpha().joinChannel(a, { raw: { width: size, height: size, channels: 1 } });
+      // Interleaved by hand: sharp's joinChannel of a raw band encoded no alpha in the WebP (the lantern's glass drew opaque).
+      const rgb = await sharp(file).resize(size, size, { fit: "fill" }).removeAlpha().raw().toBuffer();
+      const rgba = Buffer.alloc(size * size * 4);
+      for (let k = 0; k < size * size; k++) (rgba[k * 4] = rgb[k * 3]), (rgba[k * 4 + 1] = rgb[k * 3 + 1]), (rgba[k * 4 + 2] = rgb[k * 3 + 2]), (rgba[k * 4 + 3] = a[k]);
+      img = sharp(rgba, { raw: { width: size, height: size, channels: 4 } });
     }
     const role = roles.get(i) ?? "color";
     const webp = await img.webp({ quality: role === "normal" ? 85 : role === "data" ? 78 : 80, alphaQuality: 90, effort: 6 }).toBuffer();
@@ -675,7 +679,8 @@ async function processModel(spec) {
   const sidecar = { format: "myco.import@1" };
   if (spec.lod) sidecar.lod = spec.lod;
   sidecar.occluder = spec.occluder;
-  const surfaces = surfaceMaterials(spec.name);
+  const own = Object.entries(spec.surfaces ?? {}).map(([surface, material]) => [surface, `asset:materials/${material}.material.json`]);
+  const surfaces = { ...surfaceMaterials(spec.name), ...Object.fromEntries(own) };
   if (Object.keys(surfaces).length) sidecar.materials = surfaces;
   writeFileSync(join(out, `${spec.name}.glb.meta.json`), JSON.stringify(sidecar, null, 2) + "\n");
   const kb = (statSync(join(out, `${spec.name}.glb`)).size / 1024).toFixed(0);

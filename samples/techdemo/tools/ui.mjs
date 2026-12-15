@@ -160,13 +160,14 @@ const M = {
 };
 
 // The plaque: a brass plate on a wooden post. Its node's origin is the plate's centre; the station node above it holds
-// the world-space view, which faces the node's +Z, so the plate sits just behind it.
+// the world-space view, which reads from the node's −Z side (seen looking along +Z, as Unity's world canvases), so the
+// plate and post sit just behind it, on +Z.
 const PLATE_HEIGHT = 1.35;
 const plaque = tool.prefab("stations/plaque", [
   n("plaque", "Plaque", null, [T()]),
-  n("post", "Post", "plaque", [T([0, -PLATE_HEIGHT / 2, -0.07], ID, [0.09, PLATE_HEIGHT, 0.09]), cylinder(M.post)]),
-  n("plate", "Plate", "plaque", [T([0, 0, -0.03], ID, [1.3, 0.76, 0.04]), cube(M.brass)]),
-  n("cap", "Cap", "plaque", [T([0, 0.4, -0.03], ID, [1.36, 0.05, 0.08]), cube(M.brass)]),
+  n("post", "Post", "plaque", [T([0, -PLATE_HEIGHT / 2, 0.07], ID, [0.09, PLATE_HEIGHT, 0.09]), cylinder(M.post)]),
+  n("plate", "Plate", "plaque", [T([0, 0, 0.03], ID, [1.3, 0.76, 0.04]), cube(M.brass)]),
+  n("cap", "Cap", "plaque", [T([0, 0.4, 0.03], ID, [1.36, 0.05, 0.08]), cube(M.brass)]),
 ], "a station's brass plaque (the plate behind its world-space view)");
 
 // A dusk lantern for the finale: a glowing globe in an iron cap, and its point light.
@@ -405,12 +406,13 @@ const pose = (id) => {
 const yawTo = (from, to) => (Math.atan2(to[0] - from[0], to[2] - from[2]) * 180) / Math.PI;
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-// [index, view id, plaque base [x, ground y or null, z], yaw (null: face the view), ADRs, music, heavy node ids]
+// [index, view id, plaque base [x, ground y or null, z], the node's yaw (null: its +Z turned away from the view, so the
+// face, on −Z, looks at it), ADRs, music, heavy node ids]
 const STATIONS = [
   [1, "station-1", [52, null, -136], null, "0112, 0689, 0542, 0543, 0079", "exterior", []],
   [2, "v-station-2", [-18, 1.8, 13.2], null, "0072, 0459, 0663, 0665", "exterior", []],
   [3, "v-station-3", [20, 1.8, 13.2], null, "0396, 0395, 0688, 0347", "exterior", []],
-  [4, "c-station-4", [-65.3, 1.75, 12.95], 180, "0691, 0688, 0685", "exterior", []],
+  [4, "c-station-4", [-65.3, 1.75, 12.95], 0, "0691, 0688, 0685", "exterior", []],
   [5, "v-station-5", [30, 3.0, -18], null, "0092, 0375, 0336", "exterior", []],
   [6, "v-station-6", [55, 7.7, 8], null, "0057, 0671, 0065, 0355, 0357", "market", ["l-brazier", "l-fish-stall", "l-vendor-fish", "l-vendor-fruit"]],
   [7, "t-station-7", [48.5, null, -20], 0, "0687, 0688, 0079, 0347", "tavern", ["t-fiddler"]],
@@ -432,9 +434,9 @@ for (const [index, viewId, [x, y, z], yaw, adrs, music, heavy] of STATIONS) {
   stationNodes.push(id);
   stationPlates[index] = at;
   add(n(id, `Station ${index} Plaque`, "u-stations", [
-    T(at, yawQ(yaw ?? yawTo(at, view))),
+    T(at, yawQ(yaw ?? yawTo(view, at))),
     C("techdemo.Station", { index, name: `station.${index}.name`, features: `station.${index}.features`, adrs, view: ref(viewId), captionRadius, heavyRadius: HEAVY_RADIUS[index] ?? captionRadius * 2, heavy: heavy.map(ref), music, near: false, heavyOn: true }),
-    C("engine.UIView", { component: "asset:ui/Plaque.svelte", mode: "world", referenceResolution: [600, 340], pixelSize: 0.002, maxUpdateRate: 4, dataProps: { station: "techdemo.Station" } }),
+    C("engine.UIView", { component: "asset:ui/Plaque.svelte", mode: "world", referenceResolution: [640, 370], pixelSize: 0.002, maxUpdateRate: 4, dataProps: { station: "techdemo.Station" } }),
   ]));
   add(inst(`u-plaque-${index}`, "Plaque", plaque, id, [0, 0, 0]));
 }

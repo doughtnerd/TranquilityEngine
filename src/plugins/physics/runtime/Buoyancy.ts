@@ -49,7 +49,8 @@ export class Buoyancy extends Component {
   /**
    * Whether its sample points disturb the water where it's drawn (ADR 0663): each one under water presses a disc
    * (half the spacing between points across, as deep as the point is) into the wake field, and a fast drop splashes.
-   * A `WaterDisturber` on the node tunes it. Visual only: it never changes the forces.
+   * A `WaterDisturber` on the node tunes it: its radius replaces the disc's, its depth caps the point's (ADR 0758), so
+   * a point bobbing through the surface presses the water smoothly in and out. Visual only: it never changes the forces.
    */
   @field(Boolean) disturbWater = true;
 

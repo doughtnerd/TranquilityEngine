@@ -6,6 +6,7 @@
  * computes the world position, the plugin moves it by
  * `normalize(cross(tangent, toEye)) × halfWidth × side + tangent × halfWidth × along`, `toEye` being the direction
  * to the camera (the camera's backward axis for an orthographic one), and points the normal at the camera.
+ * The across vector is turned so side +1 is towards world up, so the texture doesn't turn over with the view (ADR 0757).
  *
  * It goes on the line's material: the built-in line material, or a copy of a material asset or shader graph (never
  * the asset). Not public API (ADR 0010).
@@ -38,6 +39,11 @@ export function ribbonCode(shaderType: string, language: ShaderLanguage): { [poi
             "if (length(mycoAcross) < 1e-5) { mycoAcross = cross(mycoRibbonDir, vec3f(0.0, 1.0, 0.0)); }",
             "if (length(mycoAcross) < 1e-5) { mycoAcross = cross(mycoRibbonDir, vec3f(1.0, 0.0, 0.0)); }",
             "mycoAcross = normalize(mycoAcross);",
+            // ADR 0757: side +1 is towards world up (off the line's own direction; world +X for an upright line), so the
+            // ribbon's texture doesn't turn over when it is seen from its other side.
+            "var mycoUp: vec3f = vec3f(0.0, 1.0, 0.0) - mycoRibbonDir * mycoRibbonDir.y;",
+            "if (length(mycoUp) < 1e-3) { mycoUp = vec3f(1.0, 0.0, 0.0); }",
+            "if (dot(mycoAcross, mycoUp) < 0.0) { mycoAcross = -mycoAcross; }",
             `let mycoE: vec2f = vertexInputs.${RIBBON_EXTENT};`,
             `worldPos = vec4f(worldPos.xyz + mycoAcross * (mycoE.x * vertexInputs.${RIBBON_TANGENT}.w) + mycoRibbonDir * (mycoE.x * mycoE.y), 1.0);`,
             "vertexOutputs.vPositionW = worldPos.xyz;",
@@ -58,6 +64,9 @@ export function ribbonCode(shaderType: string, language: ShaderLanguage): { [poi
           "if (length(mycoAcross) < 1e-5) { mycoAcross = cross(mycoRibbonDir, vec3(0.0, 1.0, 0.0)); }",
           "if (length(mycoAcross) < 1e-5) { mycoAcross = cross(mycoRibbonDir, vec3(1.0, 0.0, 0.0)); }",
           "mycoAcross = normalize(mycoAcross);",
+          "vec3 mycoUp = vec3(0.0, 1.0, 0.0) - mycoRibbonDir * mycoRibbonDir.y;",
+          "if (length(mycoUp) < 1e-3) { mycoUp = vec3(1.0, 0.0, 0.0); }",
+          "if (dot(mycoAcross, mycoUp) < 0.0) { mycoAcross = -mycoAcross; }",
           `worldPos = vec4(worldPos.xyz + mycoAcross * (${RIBBON_EXTENT}.x * ${RIBBON_TANGENT}.w) + mycoRibbonDir * (${RIBBON_EXTENT}.x * ${RIBBON_EXTENT}.y), 1.0);`,
           "vPositionW = worldPos.xyz;",
           "#ifdef NORMAL",

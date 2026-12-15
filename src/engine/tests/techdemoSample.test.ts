@@ -14,7 +14,7 @@ import { readProject } from "../../node/projectFolder";
 import { parseGraphics } from "../core/graphics";
 import { settingsIssues } from "../core/settings";
 import { collectAssetRefs } from "../scene/SceneLoader";
-import { loadMeshes, meshTriangles } from "../scene/models";
+import { loadMeshes, loadModel, meshTriangles } from "../scene/models";
 import { parseSky } from "../sky/skyFormat";
 import { decodeWaterDepthMap } from "../render/water/depthMap";
 import { parseTerrain } from "../../plugins/terrain/runtime/format";
@@ -22,6 +22,7 @@ import { parseMaterial } from "../scene/material";
 import { decodePng } from "../core/png";
 import { parseParticleGraph } from "../scene/particleGraphFormat";
 import { parseAnimSource } from "../animation/animSource";
+import type { BoneTrack } from "../animation/tracks";
 import { parseAnimGraph } from "../animation/animGraph";
 import { parseDialogue } from "../audio/dialogue/format";
 import { parseLineTable } from "../audio/localisation/lines/format";
@@ -186,6 +187,78 @@ describe("tech demo sample", () => {
       }
     }
   }, 120_000);
+
+  it("keys the townsfolk's pelvis around the Rigged Figure's imported root bone, so they walk on the ground", async () => {
+    // The import folds the nodes above the root bone (Z_UP, Armature) into its rest, Y up: the clips' pelvis keys are
+    // in that space, a little above or below the rest position (the bob), never in the file's Z-up frame.
+    const path = "models/RiggedFigure.glb";
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ [path]: dataUrl(new Uint8Array(readFileSync(join(SAMPLE, path)))), [`${path}.meta.json`]: json(`${path}.meta.json`) }));
+    const skeleton = (await loadModel(path)).animation!.skeleton!;
+    const root = skeleton.bones.find((b) => b.name === "torso_joint_1")!;
+    expect(root.parent).toBe(-1);
+    expect(root.rest.position[1]).toBeGreaterThan(0.5); // the hips stand above the feet
+    const clips = files(join(SAMPLE, "clips")).filter((f) => /^clips\/townsfolk_.+\.anim\.json$/.test(f));
+    expect(clips.length).toBe(3);
+    for (const clip of clips) {
+      const track = parseAnimSource(json(clip), clip).value.tracks.find((t): t is BoneTrack => t.kind === "bone" && t.bone === "torso_joint_1");
+      expect(track?.translation.length, clip).toBeGreaterThan(0);
+      for (const [time, ...p] of track!.translation) expect(Math.hypot(...p.map((v, i) => v - root.rest.position[i]!)), `${clip} at ${time}`).toBeLessThan(0.05);
+    }
+  });
+
+  it("turns every station plaque's +Z away from its viewpoint, so its world canvas reads the right way round", () => {
+    // A world canvas reads from its node's −Z side (Unity's convention, uiWorldCanvas.ts).
+    type SceneNode = { id: string; parent?: string; components?: { type: string; data: Record<string, unknown> }[] };
+    const nodes = new Map((json("scenes/main.scene.json").nodes as SceneNode[]).map((n) => [n.id, n]));
+    const rotate = ([x, y, z, w]: number[], v: number[]) => {
+      const u = [y! * v[2]! - z! * v[1]!, z! * v[0]! - x! * v[2]!, x! * v[1]! - y! * v[0]!];
+      const uu = [y! * u[2]! - z! * u[1]!, z! * u[0]! - x! * u[2]!, x! * u[1]! - y! * u[0]!];
+      return v.map((c, i) => c + 2 * (w! * u[i]! + uu[i]!));
+    };
+    /** A node's world position and its +Z in world space, from the scene file's transforms (no scale on these chains). */
+    const pose = (id: string): { at: number[]; forward: number[] } => {
+      const node = nodes.get(id)!;
+      const t = (node.components ?? []).find((c) => c.type === "engine.Transform")?.data ?? {};
+      const p = (t.position as number[]) ?? [0, 0, 0], q = (t.rotation as number[]) ?? [0, 0, 0, 1];
+      if (!node.parent) return { at: p, forward: rotate(q, [0, 0, 1]) };
+      const parent = nodes.get(node.parent)!;
+      const pt = (parent.components ?? []).find((c) => c.type === "engine.Transform")?.data ?? {};
+      const pq = (pt.rotation as number[]) ?? [0, 0, 0, 1];
+      const up = pose(node.parent);
+      return { at: rotate(pq, p).map((v, i) => v + up.at[i]!), forward: rotate(pq, rotate(q, [0, 0, 1])) };
+    };
+    const stations = [...nodes.values()].filter((n) => n.components?.some((c) => c.type === "techdemo.Station"));
+    expect(stations.length).toBeGreaterThanOrEqual(9);
+    for (const station of stations) {
+      const view = (station.components!.find((c) => c.type === "techdemo.Station")!.data.view as { $node: string }).$node;
+      const plaque = pose(station.id), viewer = pose(view).at;
+      const toViewer = viewer.map((v, i) => v - plaque.at[i]!);
+      expect(plaque.forward.reduce((s, f, i) => s + f * toViewer[i]!, 0), station.id).toBeLessThan(0);
+    }
+  });
+
+  it("roots the meadow's trees on their slopes: no side of a trunk's flare above the ground", async () => {
+    const engine = await startScene();
+    for (let i = 0; i < 10; i++) engine.step(1 / 60);
+    const terrain = GameObject.findObjectOfType(Terrain)!;
+    expect(terrain.loaded).toBe(true);
+    type TreeNode = { id: string; parent?: string; overrides?: { field?: string; value?: number[] }[] };
+    const trees = (json("scenes/main.scene.json").nodes as TreeNode[]).filter((n) => n.id.startsWith("tree-"));
+    expect(trees.length).toBeGreaterThan(10);
+    const RING = 0.45; // the trunk's flare radius per unit of scale (tools/scene.mjs)
+    for (const tree of trees) {
+      expect(tree.parent).toBe("meadow"); // an untransformed group
+      const [x, y, z] = tree.overrides!.find((o) => o.field === "position")!.value!;
+      const scale = tree.overrides!.find((o) => o.field === "scale")!.value![0]!;
+      const r = RING * scale;
+      const ring = Array.from({ length: 12 }, (_, k) => terrain.heightAt(x! + r * Math.cos((k * Math.PI) / 6), z! + r * Math.sin((k * Math.PI) / 6)));
+      const centre = terrain.heightAt(x!, z!);
+      const h = 0.5, slope = Math.hypot(terrain.heightAt(x! + h, z!) - terrain.heightAt(x! - h, z!), terrain.heightAt(x!, z! + h) - terrain.heightAt(x!, z! - h)) / (2 * h);
+      expect(y!, `${tree.id}: pivot at or below the lowest ground under its flare`).toBeLessThanOrEqual(Math.min(...ring));
+      expect(y!, `${tree.id}: not buried`).toBeGreaterThanOrEqual(centre - 0.6 - r * slope);
+    }
+  }, 60_000);
 
   it("gives every M2/M3 station prefab the components plan §2.2 lists", () => {
     const has = (path: string, ...types: string[]) => {
