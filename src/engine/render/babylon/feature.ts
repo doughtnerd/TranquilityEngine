@@ -65,7 +65,7 @@ export interface ViewDrawing {
 
 /** @internal What the renderer worked out before a feature's phase (ADR 0130). */
 export interface FeatureSyncContext {
-  /** The main view: the first canvas camera (ADR 0129 `canvasCameras`), or null. Set from `lighting` on. */
+  /** The main view: the first canvas camera (ADR 0129 `canvasCameras`), or null. Set before `content` (where the camera was at the frame's start), and again after it. */
   view: Camera | null;
   /** Its Babylon camera, or null. */
   viewCamera: TargetCamera | null;

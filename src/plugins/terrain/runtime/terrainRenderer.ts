@@ -157,7 +157,7 @@ export class TerrainRenderer implements BabylonFeature {
     for (const [t, entry] of this.entries) if (entry.seen !== pass) this.release(t);
   }
 
-  /** The details near the main view (after `localView`, which left the eye in local space and the inverse in `inv`). */
+  /** The details near the main view (after `localView`, which left the eye in the terrain's local space in `eyeLocal`). */
   private syncDetails(entry: Entry, data: TerrainData, haveView: boolean, m: Float32Array | null, o: number): void {
     const port = entry.details.port;
     const visible = entry.visible && haveView;
@@ -166,16 +166,13 @@ export class TerrainRenderer implements BabylonFeature {
     const scale = m ? Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!) || 1 : 1;
     entry.details.sync(data, eyeLocal[0]!, eyeLocal[2]!, scale, this.tier, DETAIL_BUILD_BUDGET_MS, this.now);
     port.setMatrix(m, o);
+    // The camera and the wind in world space: the same for every terrain's details, so the shader takes them as the
+    // view's values and turns them into each terrain's space itself.
     const f = this.frame, w = this.wind;
-    f.eyeX = eyeLocal[0]!;
-    f.eyeY = eyeLocal[1]!;
-    f.eyeZ = eyeLocal[2]!;
-    // The wind's direction in the terrain's local space (the inverse's rotation), flattened to the ground.
-    let x = w.dirX, z = w.dirZ;
-    if (m) {
-      x = inv[0]! * w.dirX + inv[4]! * w.dirY + inv[8]! * w.dirZ;
-      z = inv[2]! * w.dirX + inv[6]! * w.dirY + inv[10]! * w.dirZ;
-    }
+    f.eyeX = this.camera.eye[0]!;
+    f.eyeY = this.camera.eye[1]!;
+    f.eyeZ = this.camera.eye[2]!;
+    const x = w.dirX, z = w.dirZ;
     const len = Math.hypot(x, z);
     f.windX = len > 1e-6 ? x / len : 0;
     f.windZ = len > 1e-6 ? z / len : 1;

@@ -76,7 +76,7 @@ export interface TerrainDetailsPort {
   dispose(): void;
 }
 
-/** What the shaders read each frame, in the terrain's local space. */
+/** What the shaders read each frame, in world space. */
 export interface DetailFrame {
   eyeX: number;
   eyeY: number;

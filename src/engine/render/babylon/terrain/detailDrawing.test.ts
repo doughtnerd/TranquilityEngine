@@ -4,6 +4,7 @@
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -54,6 +55,38 @@ describe("BabylonTerrainDetails (ADR 0761)", () => {
   });
   const meshes = (): Mesh[] => scene.meshes.filter((m) => m.name.startsWith("detail:")) as Mesh[];
   const plugin = (m: Material | null) => m?.pluginManager?.getPlugin("MycoWind") ?? null;
+
+  it("places a chunk's bounds where the terrain node puts it, so the view doesn't cull it", () => {
+    const d = new BabylonTerrainDetails(scene, "t", sources());
+    d.setKinds([kind()]);
+    const at = Matrix.Translation(-512, -45, -512);
+    d.setMatrix(at.m);
+    const a = instances(4);
+    d.setChunk(1, 0, 4, a.matrices, a.params, box);
+    const [mesh] = meshes();
+    let b = mesh!.getBoundingInfo().boundingBox;
+    expect(b.minimumWorld.x).toBeLessThan(-500);
+    expect(b.maximumWorld.x).toBeLessThan(-400);
+    expect(b.maximumWorld.y).toBeLessThan(0);
+    // The node moved: the chunk's bounds follow.
+    d.setMatrix(Matrix.Translation(100, 0, 0).m);
+    b = mesh!.getBoundingInfo().boundingBox;
+    expect(b.minimumWorld.x).toBeGreaterThan(50);
+    d.setChunk(1, 0, 0, a.matrices, a.params, box);
+  });
+
+  it("gives each chunk of grass its own instance buffers", () => {
+    const d = new BabylonTerrainDetails(scene, "t", sources());
+    d.setKinds([kind()]);
+    const a = instances(3), b = instances(7);
+    d.setChunk(1, 0, 3, a.matrices, a.params, box);
+    d.setChunk(2, 0, 7, b.matrices, b.params, box);
+    const [first, second] = meshes();
+    expect(first!.getVertexBuffer("world0")!.getData()).not.toBe(second!.getVertexBuffer("world0")!.getData());
+    expect((first!.getVertexBuffer("world0")!.getData() as Float32Array).length).toBe(3 * 16);
+    expect((second!.getVertexBuffer("world0")!.getData() as Float32Array).length).toBe(7 * 16);
+    d.dispose();
+  });
 
   it("draws a chunk of built-in grass as thin instances, two-sided, swayed by the wind plugin", () => {
     const d = new BabylonTerrainDetails(scene, "t", sources());

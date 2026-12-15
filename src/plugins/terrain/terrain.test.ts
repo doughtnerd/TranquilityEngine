@@ -138,8 +138,8 @@ describe("Terrain drawing, renderer-neutral (ADR 0689 §2)", () => {
     expect(f.windTurbulence).toBe(0.25);
     expect(f.windX).toBeCloseTo(1, 4);
     expect(f.windZ).toBeCloseTo(0, 4);
-    // The camera in the terrain's local space (the node sits at (10, 5, −20)).
-    expect([f.eyeX, f.eyeY, f.eyeZ]).toEqual([10, 35, 10]);
+    // The camera in world space, as it is (the shader turns it into each terrain's space).
+    expect([f.eyeX, f.eyeY, f.eyeZ]).toEqual([20, 40, -10]);
   });
 
   it("holds the first frame while a Terrain's asset loads", async () => {

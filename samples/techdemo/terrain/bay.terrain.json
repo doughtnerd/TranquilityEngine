@@ -42,7 +42,20 @@
           "wind": 1
         },
         {
-          "mesh": "asset:models/grass_medium_01.glb",
+          "mesh": "asset:models/grass_medium_01.glb#grass_medium_01_mid_a_LOD0",
+          "density": 0.08,
+          "minWeight": 0.5,
+          "scale": [
+            0.8,
+            1.3
+          ],
+          "maxSlope": 28,
+          "alignToGround": 0.3,
+          "distance": 40,
+          "wind": 0.8
+        },
+        {
+          "mesh": "asset:models/grass_medium_01.glb#grass_medium_01_large_c_LOD0",
           "density": 0.03,
           "minWeight": 0.5,
           "scale": [
@@ -55,8 +68,8 @@
           "wind": 0.8
         },
         {
-          "mesh": "asset:models/flower_gazania.glb",
-          "density": 0.015,
+          "mesh": "asset:models/flower_gazania.glb#flower_gazania_d_LOD0",
+          "density": 0.04,
           "minWeight": 0.6,
           "scale": [
             0.9,
@@ -65,19 +78,6 @@
           "maxSlope": 25,
           "alignToGround": 0.3,
           "distance": 30,
-          "wind": 0.6
-        },
-        {
-          "mesh": "asset:models/shrub_sorrel_01.glb",
-          "density": 0.02,
-          "minWeight": 0.5,
-          "scale": [
-            0.8,
-            1.2
-          ],
-          "maxSlope": 28,
-          "alignToGround": 0.3,
-          "distance": 35,
           "wind": 0.6
         }
       ]
@@ -97,7 +97,20 @@
       "tint": "#ffffff",
       "details": [
         {
-          "mesh": "asset:models/fern_02.glb",
+          "mesh": "asset:models/fern_02.glb#fern_02_a",
+          "density": 0.08,
+          "minWeight": 0.45,
+          "scale": [
+            0.7,
+            1.2
+          ],
+          "maxSlope": 35,
+          "alignToGround": 0.5,
+          "distance": 45,
+          "wind": 0.7
+        },
+        {
+          "mesh": "asset:models/fern_02.glb#fern_02_b",
           "density": 0.06,
           "minWeight": 0.45,
           "scale": [
@@ -110,8 +123,8 @@
           "wind": 0.7
         },
         {
-          "mesh": "asset:models/shrub_03.glb",
-          "density": 0.012,
+          "mesh": "asset:models/shrub_03.glb#shrub_03_a",
+          "density": 0.015,
           "minWeight": 0.5,
           "scale": [
             0.8,

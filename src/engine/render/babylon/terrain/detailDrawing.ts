@@ -4,7 +4,7 @@
  * frustum and a view has a few dozen draws. Renderer-neutral code (the Terrain plugin's `DetailField`) chooses the
  * cells and hands plain arrays in; this module only turns them into Babylon objects and names no plugin type.
  *
- * - **Meshes.** `builtin:grass` is the generated clump (one `Geometry` shared by every chunk), drawn two-sided with a
+ * - **Meshes.** `builtin:grass` is the generated clump (a `Geometry` of its own in each chunk), drawn two-sided with a
  *   PBR material lit by its vertex colours unless the kind names a material asset. Any other mesh reference resolves as
  *   a MeshRenderer's does (`meshesIfLoaded`: a model's LOD0 meshes, or a built-in mesh) with the materials a
  *   MeshRenderer of it would draw (`slotMaterials`: the kind's material, else the model's import settings, else its own);
@@ -25,7 +25,6 @@ import { ShadowDepthWrapper } from "@babylonjs/core/Materials/shadowDepthWrapper
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
-import { Geometry } from "@babylonjs/core/Meshes/geometry.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
 import "@babylonjs/core/Meshes/thinInstanceMesh.js";
@@ -64,7 +63,7 @@ export interface DetailDrawBox {
   readonly maxY: number;
 }
 
-/** What the camera and the wind are this frame, in the terrain's local space. */
+/** What the camera and the wind are this frame, in world space (every terrain's details get the same). */
 export interface DetailDrawFrame {
   readonly eyeX: number;
   readonly eyeY: number;
@@ -236,7 +235,7 @@ class KindDrawing {
       let mesh: Mesh;
       if (t.grass) {
         mesh = new Mesh(name, o.scene);
-        o.grassGeometry().applyToMesh(mesh);
+        o.grassVertices().applyToMesh(mesh);
       } else {
         mesh = meshOf(o.scene, name, t.src!);
         if (!t.material) {
@@ -287,12 +286,19 @@ class KindDrawing {
     const reach = (radius + top) * s; // a tilted or swaying instance's widest
     const min = new Vector3(b.x0 - reach, b.minY - reach, b.z0 - reach), max = new Vector3(b.x1 + reach, b.maxY + top * s + reach, b.z1 + reach);
     for (const mesh of chunk.meshes) {
-      mesh.setBoundingInfo(new BoundingInfo(min, max));
+      // The box is in the terrain's local space: placed by the frozen world matrix here, as Babylon won't sync it
+      // (doNotSyncBoundingInfo). Without the matrix every chunk sat at its local place and was culled from the view.
+      mesh.setBoundingInfo(new BoundingInfo(min, max, mesh.getWorldMatrix()));
       if (chunk.given !== chunk.matrices || chunk.givenParams !== chunk.params) {
         setThinInstanceMatrices(mesh, chunk.matrices);
+        // Plants don't move: their previous matrices are their matrices (motion vectors come from the camera alone).
+        // Given here, Babylon doesn't copy the matrices into its own previous-world buffer after every draw of every
+        // pass (some 2 MB a frame for the demo's meadow).
+        mesh.thinInstanceSetBuffer("previousMatrix", chunk.matrices, 16, false);
         mesh.thinInstanceSetBuffer(DETAIL_ATTRIBUTE, chunk.params, 4, false);
       } else {
         mesh.thinInstanceBufferUpdated("matrix");
+        mesh.thinInstanceBufferUpdated("previousMatrix");
         mesh.thinInstanceBufferUpdated(DETAIL_ATTRIBUTE);
       }
       mesh.thinInstanceCount = chunk.count;
@@ -319,7 +325,11 @@ class KindDrawing {
   }
 
   freeze(matrix: Matrix): void {
-    for (const c of this.chunks.values()) for (const m of c.meshes) m.freezeWorldMatrix(matrix);
+    for (const c of this.chunks.values())
+      for (const m of c.meshes) {
+        m.freezeWorldMatrix(matrix);
+        m.getBoundingInfo().update(m.getWorldMatrix());
+      }
   }
 
   casters(out: AbstractMesh[]): void {
@@ -347,7 +357,7 @@ export class BabylonTerrainDetails {
   readonly matrix = Matrix.Identity();
   visible = true;
   private kinds: KindDrawing[] = [];
-  private geometry: Geometry | null = null;
+  private vertices: VertexData | null = null;
   private readonly frame: DetailFrameState = { eye: [0, 0, 0, 0], wind: [0, 1, 0, 0], windB: [0, 0, 0, 0] };
   private waiting = false;
 
@@ -357,18 +367,22 @@ export class BabylonTerrainDetails {
     readonly sources: DetailMeshSources,
   ) {}
 
-  /** The grass clump's geometry, shared by every chunk of every grass kind (made on first use, and again after Babylon disposed it with its last mesh). */
-  grassGeometry(): Geometry {
-    if (!this.geometry || this.geometry.isDisposed()) {
+  /**
+   * The grass clump's vertices, which each chunk mesh takes into a `Geometry` of its own. Babylon keeps a mesh's thin
+   * instance buffers in its geometry, so chunks sharing one each overwrote the others' matrices: a chunk then drew more
+   * instances than the buffer it found held, and WebGPU dropped the pass. The clump is a few kilobytes a chunk.
+   */
+  grassVertices(): VertexData {
+    if (!this.vertices) {
       const g = this.sources.grass;
       const data = new VertexData();
       data.positions = g.positions;
       data.normals = g.normals;
       data.colors = g.colors;
       data.indices = g.indices;
-      this.geometry = new Geometry(`detail:${this.name}:grass`, this.scene, data, false);
+      this.vertices = data;
     }
-    return this.geometry;
+    return this.vertices;
   }
 
   /** The built-in grass look for one kind: two-sided, lit by its root-to-tip vertex colours. */
@@ -440,7 +454,5 @@ export class BabylonTerrainDetails {
   dispose(): void {
     for (const k of this.kinds) k.dispose();
     this.kinds = [];
-    this.geometry?.dispose();
-    this.geometry = null;
   }
 }

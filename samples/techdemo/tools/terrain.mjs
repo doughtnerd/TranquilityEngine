@@ -58,18 +58,22 @@ writeFileSync(join(terrainDir, "bay.splat.png"), encodePng(n, n, 4, 8, splat));
 
 const layer = (id, tiling) => ({ albedo: `asset:textures/terrain/${id}_color.jpg`, normal: `asset:textures/terrain/${id}_normal.jpg`, mask: `asset:textures/terrain/${id}_height.jpg`, tiling, tint: "#ffffff" });
 // Plants (ADR 0761): grown by the layers' weights near the camera. Built-in grass blades everywhere grass is, tufts,
-// flowers and sorrel among them; ferns and shrubs on the mossy ground. The model plants are a few thousand triangles
-// each, so sparse.
+// flowers among them; ferns and shrubs on the mossy ground. The model plants are hundreds of triangles each.
 const model = (name) => `asset:models/${name}.glb`;
+// Poly Haven's plant packs lay several variants out in a row: each detail draws one (`#mesh`, in its node's space, so
+// it stands at the instance's origin), as Unreal's grass varieties and Unity's detail prototypes each name one mesh. Each
+// kind is a draw per 64 m chunk and pass, so a few kinds, dense, rather than many sparse ones.
+const part = (name, mesh) => `${model(name)}#${mesh}`;
 const GRASS_DETAILS = [
   { mesh: "builtin:grass", density: 6, minWeight: 0.35, scale: [0.7, 1.25], maxSlope: 32, alignToGround: 0.4, distance: 45, colors: ["#7a9a3e", "#c2b061"], wind: 1 },
-  { mesh: model("grass_medium_01"), density: 0.03, minWeight: 0.5, scale: [0.8, 1.3], maxSlope: 28, alignToGround: 0.3, distance: 40, wind: 0.8 },
-  { mesh: model("flower_gazania"), density: 0.015, minWeight: 0.6, scale: [0.9, 1.4], maxSlope: 25, alignToGround: 0.3, distance: 30, wind: 0.6 },
-  { mesh: model("shrub_sorrel_01"), density: 0.02, minWeight: 0.5, scale: [0.8, 1.2], maxSlope: 28, alignToGround: 0.3, distance: 35, wind: 0.6 },
+  { mesh: part("grass_medium_01", "grass_medium_01_mid_a_LOD0"), density: 0.08, minWeight: 0.5, scale: [0.8, 1.3], maxSlope: 28, alignToGround: 0.3, distance: 40, wind: 0.8 },
+  { mesh: part("grass_medium_01", "grass_medium_01_large_c_LOD0"), density: 0.03, minWeight: 0.5, scale: [0.8, 1.3], maxSlope: 28, alignToGround: 0.3, distance: 40, wind: 0.8 },
+  { mesh: part("flower_gazania", "flower_gazania_d_LOD0"), density: 0.04, minWeight: 0.6, scale: [0.9, 1.4], maxSlope: 25, alignToGround: 0.3, distance: 30, wind: 0.6 },
 ];
 const MOSS_DETAILS = [
-  { mesh: model("fern_02"), density: 0.06, minWeight: 0.45, scale: [0.7, 1.2], maxSlope: 35, alignToGround: 0.5, distance: 45, wind: 0.7 },
-  { mesh: model("shrub_03"), density: 0.012, minWeight: 0.5, scale: [0.8, 1.3], maxSlope: 30, alignToGround: 0.2, distance: 60, wind: 0.4 },
+  { mesh: part("fern_02", "fern_02_a"), density: 0.08, minWeight: 0.45, scale: [0.7, 1.2], maxSlope: 35, alignToGround: 0.5, distance: 45, wind: 0.7 },
+  { mesh: part("fern_02", "fern_02_b"), density: 0.06, minWeight: 0.45, scale: [0.7, 1.2], maxSlope: 35, alignToGround: 0.5, distance: 45, wind: 0.7 },
+  { mesh: part("shrub_03", "shrub_03_a"), density: 0.015, minWeight: 0.5, scale: [0.8, 1.3], maxSlope: 30, alignToGround: 0.2, distance: 60, wind: 0.4 },
 ];
 
 const terrain = {

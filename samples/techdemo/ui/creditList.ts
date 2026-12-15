@@ -22,7 +22,6 @@ export const CREDITS: readonly Credit[] = [
   { title: "Flower Gazania (Poly Haven)", author: "James Ray Cock, Jenelle van Heerden", licence: "CC0 1.0", source: "https://polyhaven.com/a/flower_gazania", attribution: false },
   { title: "Fern 02 (Poly Haven)", author: "Rob Tuytel, Rico Cilliers", licence: "CC0 1.0", source: "https://polyhaven.com/a/fern_02", attribution: false },
   { title: "Shrub 03 (Poly Haven)", author: "Rico Cilliers", licence: "CC0 1.0", source: "https://polyhaven.com/a/shrub_03", attribution: false },
-  { title: "Shrub Sorrel 01 (Poly Haven)", author: "Rico Cilliers", licence: "CC0 1.0", source: "https://polyhaven.com/a/shrub_sorrel_01", attribution: false },
   { title: "Dutch Ship Medium (Poly Haven)", author: "James Ray Cock, Rico Cilliers, Nicolò Zubbini", licence: "CC0 1.0", source: "https://polyhaven.com/a/dutch_ship_medium", attribution: false },
   { title: "Ship Pinnace (Poly Haven)", author: "James Ray Cock, Rico Cilliers, Nicolò Zubbini, Yann Kervran", licence: "CC0 1.0", source: "https://polyhaven.com/a/ship_pinnace", attribution: false },
   { title: "Modular Wooden Pier (Poly Haven)", author: "Rico Cilliers", licence: "CC0 1.0", source: "https://polyhaven.com/a/modular_wooden_pier", attribution: false },

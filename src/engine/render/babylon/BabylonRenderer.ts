@@ -440,8 +440,10 @@ export class BabylonRenderer {
   sync(world: World): void {
     this.claim(world);
     const ctx = this.syncCtx;
-    ctx.view = ctx.viewCamera = null;
     ctx.ready = false;
+    // The main view before the content phase too: the terrain chooses its patches and grows its details from it there,
+    // and without it drew only its coarsest patch and no details outside the editor (whose view is set otherwise).
+    this.resolveView(world, ctx);
     this.reflecting = 0; // the mesh feature counts this frame's meshes drawn with a probe as it syncs
     // 2D lights first (ADR 0399): a new layout of layer batches refreshes the 2D materials (ADR 0418) before the content draws.
     this.lights2D.enabled = this.policy.lighting2D !== false;
@@ -458,13 +460,18 @@ export class BabylonRenderer {
     return this.scene.meshes.filter((m) => (m.layerMask & EDITOR_LAYER_MASK) === 0);
   }
 
+  /** Place the Babylon cameras and set the frame's main view (the first canvas camera) in `ctx`. */
+  private resolveView(world: World, ctx: FeatureSyncContext): void {
+    this.cameras.syncAll(world);
+    const view = this.cameras.viewCameras(world)[0] ?? null;
+    ctx.view = view;
+    ctx.viewCamera = view ? this.cameras.babylon(view) : null;
+  }
+
   /** The renderer's own steps between feature phases (ADR 0130 `SYNC_PHASES`). */
   private afterPhase(phase: SyncPhase, world: World, ctx: FeatureSyncContext): void {
     if (phase === "content") {
-      this.cameras.syncAll(world);
-      const view = this.cameras.viewCameras(world)[0] ?? null;
-      ctx.view = view;
-      ctx.viewCamera = view ? this.cameras.babylon(view) : null;
+      this.resolveView(world, ctx);
       this.casters.length = 0;
       this.features.casters(this.casters); // ADR 0276: only the meshes feature casts
       this.dynamicMeshes.casters(this.casters); // lines and trails with castShadows (ADR 0396): the host owns their meshes

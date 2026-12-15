@@ -2,6 +2,32 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Cutouts and the meadow: coverage mips, grass, plants and a sea breeze (2026-12-15)
+
+ADR 0760 (cutouts keep their coverage) and ADR 0761 (terrain layers grow grass and plants) built, then checked in the
+demo on WebGPU at Cinematic:
+
+- **The island tree was bare even up close.** Not the mips: meshopt's simplifier (with Prune) deleted whole leaf cards
+  to reach the triangle budget. `prepare-assets.mjs` now thins a surface listed in `cards` by whole card (a fixed hash,
+  kept cards grown by up to 1/√keep, as SpeedTree does); the tree is 138k triangles with its leaves' real alpha.
+- **The terrain drew only its coarsest patch in a game.** The renderer set the main view after the content phase, where
+  the terrain picks its patches and grows its details; it now sets it before too (`BabylonRenderer.resolveView`).
+  124 patches instead of 1.
+- **No grass drawn**, three causes: chunk bounds stayed at their local place (frozen bounds need the world matrix),
+  so every chunk was culled; the grass chunks shared one `Geometry`, where Babylon keeps thin-instance buffers, so they
+  overwrote each other's and a chunk drew past its buffer (WebGPU dropped the pass: a black frame); and each chunk now
+  hands Babylon its previous matrices (the plants don't move) instead of a copy after every draw.
+- **Plants as packs.** Poly Haven's grass, flower, fern and shrub files hold a row of variants: a detail naming the file
+  drew all of them at each instance (17 meshes for the grass). Each detail now names one variant (`#mesh`, node space).
+  The sorrel (one plant in eleven parts, eleven draws per chunk) was dropped.
+- **Cost.** Detail draws aren't replayed and bind in full, about 40 µs of CPU each, two passes. With 6 model kinds plus
+  the grass, the meadow costs about 2–4 ms of a 20 ms frame; 176 meshes (all variants, sorrel) had cost 13 ms. The frame's
+  camera, time and wind are now view values (`mycoWind*`), so a detail draw's own values stay the same from frame to frame.
+- **Sea Breeze**: a `WindZone` (3 m/s, turbulence 0.5, 0.2 Hz pulse) blowing along +x; the grass sways (6% of the
+  meadow's pixels change between frames 0.7 s apart, the dirt none).
+
+Not checked: the WebGL2 (GLSL) path, MSAA cutout edges, the village's grass.
+
 ## Bug round: walls, villagers, bunting, plaques, water, trees, Escape, lanterns (2026-12-15)
 
 Engine fixes:

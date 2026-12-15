@@ -611,21 +611,6 @@
     ],
     "settings": "LOD0 2997 triangles (from 8287), textures WebP ≤ 512px"
   },
-  "shrub_sorrel_01": {
-    "kind": "model",
-    "title": "Shrub Sorrel 01",
-    "url": "https://polyhaven.com/a/shrub_sorrel_01",
-    "authors": [
-      "Rico Cilliers"
-    ],
-    "licence": "CC0 1.0",
-    "site": "Poly Haven",
-    "files": [
-      "models/shrub_sorrel_01.glb",
-      "models/shrub_sorrel_01.glb.meta.json"
-    ],
-    "settings": "LOD0 1496 triangles (from 3319), textures WebP ≤ 512px"
-  },
   "street_lamp_01": {
     "kind": "model",
     "title": "Street Lamp 01",
