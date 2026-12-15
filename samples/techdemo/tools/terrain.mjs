@@ -57,13 +57,28 @@ writeFileSync(join(terrainDir, "bay.heightmap.png"), encodePng(n, n, 1, 16, grey
 writeFileSync(join(terrainDir, "bay.splat.png"), encodePng(n, n, 4, 8, splat));
 
 const layer = (id, tiling) => ({ albedo: `asset:textures/terrain/${id}_color.jpg`, normal: `asset:textures/terrain/${id}_normal.jpg`, mask: `asset:textures/terrain/${id}_height.jpg`, tiling, tint: "#ffffff" });
+// Plants (ADR 0761): grown by the layers' weights near the camera. Built-in grass blades everywhere grass is, tufts,
+// flowers and sorrel among them; ferns and shrubs on the mossy ground. The model plants are a few thousand triangles
+// each, so sparse.
+const model = (name) => `asset:models/${name}.glb`;
+const GRASS_DETAILS = [
+  { mesh: "builtin:grass", density: 6, minWeight: 0.35, scale: [0.7, 1.25], maxSlope: 32, alignToGround: 0.4, distance: 45, colors: ["#7a9a3e", "#c2b061"], wind: 1 },
+  { mesh: model("grass_medium_01"), density: 0.03, minWeight: 0.5, scale: [0.8, 1.3], maxSlope: 28, alignToGround: 0.3, distance: 40, wind: 0.8 },
+  { mesh: model("flower_gazania"), density: 0.015, minWeight: 0.6, scale: [0.9, 1.4], maxSlope: 25, alignToGround: 0.3, distance: 30, wind: 0.6 },
+  { mesh: model("shrub_sorrel_01"), density: 0.02, minWeight: 0.5, scale: [0.8, 1.2], maxSlope: 28, alignToGround: 0.3, distance: 35, wind: 0.6 },
+];
+const MOSS_DETAILS = [
+  { mesh: model("fern_02"), density: 0.06, minWeight: 0.45, scale: [0.7, 1.2], maxSlope: 35, alignToGround: 0.5, distance: 45, wind: 0.7 },
+  { mesh: model("shrub_03"), density: 0.012, minWeight: 0.5, scale: [0.8, 1.3], maxSlope: 30, alignToGround: 0.2, distance: 60, wind: 0.4 },
+];
+
 const terrain = {
   format: "myco.terrain@1",
   size: [TERRAIN.size, TERRAIN.size],
   height: TERRAIN.height,
   heightmap: "asset:terrain/bay.heightmap.png",
   splat: ["asset:terrain/bay.splat.png"],
-  layers: [layer("Ground054", 5), layer("Grass004", 3.5), layer("Rock064", 10), layer("Ground037", 4.5)],
+  layers: [layer("Ground054", 5), { ...layer("Grass004", 3.5), details: GRASS_DETAILS }, layer("Rock064", 10), { ...layer("Ground037", 4.5), details: MOSS_DETAILS }],
   triplanarAngle: 38,
 };
 writeFileSync(join(terrainDir, "bay.terrain.json"), JSON.stringify(terrain, null, 2) + "\n");
