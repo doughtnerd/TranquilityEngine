@@ -16,6 +16,7 @@ import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { Vector2 } from "@babylonjs/core/Maths/math.vector.js";
 import type { ObjectRenderer } from "@babylonjs/core/Rendering/objectRenderer.js";
+import { skippedDraws } from "./asyncPipelines";
 import { sceneJitter } from "./taaJitter";
 import type { AdaptedEv } from "./autoExposure";
 import { TAA_RESOLVE } from "./taaShaders";
@@ -151,13 +152,15 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
     pass.addDependencies([source, velocity]);
     const ev = this.exposureEv;
     if (ev?.handle !== undefined) pass.addDependencies(ev.handle);
+    const engine = this._frameGraph.engine;
     pass.setExecuteFunc((context) => {
       const effect = this.resolve.drawWrapper.effect;
       if (!effect) return;
+      const skipped = skippedDraws(engine);
       context.setTextureSamplingMode(source, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
       context.setTextureSamplingMode(velocity, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
       context.setTextureSamplingMode(history, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
-      context.applyFullScreenEffect(this.resolve.drawWrapper, () => {
+      const drew = context.applyFullScreenEffect(this.resolve.drawWrapper, () => {
         effect.setFloat4("taaInfo", 1 / this.width, 1 / this.height, BASE_SHARE, this.reset);
         const auto = this.autoExposure && !!ev;
         effect.setFloat4("taaExposure", this.exposure, auto ? 1 : 0, 0, 0);
@@ -171,7 +174,9 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
         context.bindTextureHandle(effect, "taaVelocity", velocity);
         this.resolve.bind();
       });
-      this.reset = 0;
+      // ADR 0762: the history starts again until a resolve has drawn into it (one skipped while its pipeline compiled,
+      // ADR 0698 §5, left it as it was: a new graph's, never written).
+      if (drew && skippedDraws(engine) === skipped) this.reset = 0;
     });
 
     const disabled = this._frameGraph.addRenderPass(`${this.name}_disabled`, true);

@@ -5,8 +5,9 @@
  *   for the one the lighting chose (ADR 0053).
  * - Each camera renders into its own HDR texture the size of its viewport rectangle (ADR 0056), so
  *   its projection has the rectangle's aspect ratio.
- * - Its effects follow (ADR 0051, filtered by the quality tier): screen-space GI and reflections (ADR 0687), temporal
- *   anti-aliasing (ADR 0685), ambient occlusion,
+ * - Screen-space GI and reflections (ADR 0687) light the opaque image before the transparent surfaces draw over it
+ *   (ADR 0762), then volumetric fog fogs it (ADR 0675).
+ * - Its effects follow (ADR 0051, filtered by the quality tier): temporal anti-aliasing (ADR 0685), ambient occlusion,
  *   depth of field, motion blur (fed by a geometry pass of view depth, normals and motion vectors), bloom, chromatic
  *   aberration.
  * - ADR 0686: automatic exposure meters the image after TAA (`autoExposure.ts`) and leaves the adapted EV in a 1×1
@@ -72,6 +73,7 @@ import { onceWarner } from "../../core/onceWarnings";
 import { refillIfChanged } from "../changeDetection";
 import { planCameraPasses, type CameraPassPlan } from "../passPlan";
 import type { ContactShadowLights } from "../lights/contactShadowMarch";
+import { skippedDraws } from "./asyncPipelines";
 import type { BabylonAutoExposure } from "./autoExposure";
 import { viewSize, type CameraView } from "./cameraView";
 import { FrameGraphDrawTask, FrameGraphOverlayTask } from "./canvasLayerTasks";
@@ -88,7 +90,7 @@ import "./historyTextureGuard";
 import { BabylonLuts } from "./lutTextures";
 import { addPostChain, updatePostChain, type PostChain } from "./postChain";
 import { addScenePasses, type ScenePasses } from "./scenePasses";
-import { addScreenSpacePasses, updateScreenSpacePasses, type ScreenSpacePasses } from "./screenSpacePasses";
+import { addLitCopyBack, addScreenSpaceLighting, addScreenSpacePasses, hasScreenSpaceLighting, setScreenSpaceExposure, updateScreenSpacePasses, type ScreenSpaceLighting, type ScreenSpacePasses } from "./screenSpacePasses";
 import { hasWriteBacks, registerSceneFrame, type AmbientOcclusionMask, type SceneDepth, type SceneDepthRequest, type SceneFrame, type SceneMask } from "./sceneDepthRegistry";
 import type { ScreenLayersHook } from "./screenLayers";
 import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
@@ -453,8 +455,9 @@ export class BabylonFrame implements SceneFrame {
   /** Camera `i`'s tasks, in the order they run: each group built by its own module (ADR 0693). */
   private viewTasks(graph: FrameGraph, v: CameraView, plan: CameraPassPlan, i: number, { clear, sharesDepth, geometryDepth }: ViewTargets, writeBack: boolean): ViewTasks {
     const scene = this.scene;
+    const engine = scene.getEngine();
     const camera = v.camera;
-    const size = viewSize(v, scene.getEngine());
+    const size = viewSize(v, engine);
     const shadowGenerators = this.shadowTasks;
     const passes = addGeometryPasses(graph, scene, { index: i, camera, size, plan, geometryDepth, shadowGenerators, writeBack });
     const { geometry, behind } = passes;
@@ -498,6 +501,7 @@ export class BabylonFrame implements SceneFrame {
     // ADR 0691 §2: the diffuse target the opaque pass writes for the subsurface pass, cleared before it.
     const diffuse = plan.subsurface > 0 && geometry ? addSubsurfaceTarget(graph, { index: i, size }) : null;
     let subsurface: FrameGraphSubsurfaceTask | null = null;
+    let lighting: ScreenSpaceLighting | null = null;
 
     // ADR 0743: the render pass draws into the depth the geometry pass drew, or into its own, cleared.
     const depth = sharesDepth ? passes.depthDrawn.at(-1)!.outputDepthTexture : clear.depthTexture ? clear.outputDepthTexture : null;
@@ -523,13 +527,25 @@ export class BabylonFrame implements SceneFrame {
       shadowGenerators,
       reads,
       beforeDraw: () => this.beforeView?.(camera, this.current[i]),
-      // ADR 0675: with volumetric fog the opaque scene is fogged from its view depth before the transparent pass draws over it.
-      // ADR 0691 §2: skin's diffuse light is blurred into the opaque scene before that, and before the transparent pass.
+      // The opaque scene is finished before the transparent pass draws over it, in this order (as Unreal's):
+      // ADR 0691 §2: skin's diffuse light is blurred into it;
+      // ADR 0762: screen-space GI, then reflections, light it (the geometry pass they read describes the opaque surfaces);
+      // ADR 0675: volumetric fog fogs it from its view depth, the lit surfaces included.
       splitTransparent:
-        (volumetric || diffuse) && geometry
-          ? (opaque) => {
+        (volumetric || diffuse || hasScreenSpaceLighting(plan)) && geometry
+          ? (opaque, render) => {
+              // ADR 0762: what's written back into the opaque image is complete only if every pass since the render pass
+              // drew; a pass skipped while its pipeline compiled (ADR 0698 §5) leaves its target as an older frame had it.
+              let skipped = 0;
+              render.objectRenderer.onFinishRenderingObservable.add(() => (skipped = skippedDraws(engine)));
+              const complete = () => skippedDraws(engine) === skipped;
               if (diffuse) subsurface = addSubsurfacePass(graph, { index: i, camera, samples: plan.subsurface, color: opaque, diffuse, depth: geometry.geometryViewDepthTexture, albedo: geometry.geometryAlbedoTexture });
-              volumetric?.addApply(opaque, geometry.geometryViewDepthTexture, size);
+              if (hasScreenSpaceLighting(plan)) lighting = addScreenSpaceLighting(graph, { index: i, camera, plan, geometry, source: opaque });
+              const lit = lighting?.output ?? opaque;
+              // Back into the opaque target, which the transparent pass draws into (with its depth; multisampled or not):
+              // the fog's apply writes it there, reading the lit image; without fog a copy does.
+              if (volumetric) volumetric.addApply(opaque, geometry.geometryViewDepthTexture, size, lit, complete);
+              else if (lit !== opaque) addLitCopyBack(graph, i, lit, opaque, complete);
             }
           : null,
       diffuse,
@@ -546,10 +562,11 @@ export class BabylonFrame implements SceneFrame {
       source = lowres.output;
     }
 
-    const screen = addScreenSpacePasses(graph, { index: i, camera, plan, geometry, render: drawn.render, before: drawn.prepass ? [...passes.depthDrawn, drawn.prepass] : passes.depthDrawn, source });
+    const screen = addScreenSpacePasses(graph, { index: i, plan, geometry, render: drawn.render, before: drawn.prepass ? [...passes.depthDrawn, drawn.prepass] : passes.depthDrawn, source, lighting });
     const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, ao: ao?.task ?? null, source: screen.output, luts: this.luts, exposures: this.exposures });
-    // TAA resolves pre-exposed colour (ADR 0707): automatic exposure's adapted EV, metered after it (last frame's).
-    if (screen.taa) screen.taa.exposureEv = post.exposure?.adaptedEv() ?? null;
+    // TAA resolves pre-exposed colour (ADR 0707) and SSGI holds what it gathers under the exposure (ADR 0762): automatic
+    // exposure's adapted EV, metered after TAA (last frame's).
+    setScreenSpaceExposure(screen, post.exposure?.adaptedEv() ?? null);
     return { camera, clear, geometry: passes, lights2D, contact, ao, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null };
   }
 

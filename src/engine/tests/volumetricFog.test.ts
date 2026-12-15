@@ -1028,6 +1028,24 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       expect(transparent.depthTexture).toBe(render.outputDepthTexture);
       expect(task("bloomPrefilter0").sourceTexture).toBe(transparent.outputTexture);
 
+      // ADR 0762: with screen-space GI and reflections they light the opaque image first, and the fog's apply reads their
+      // result straight into the opaque colour (no copy), before the transparent pass.
+      const lit = await tasks(fx({ ssgi: { intensity: 1, radius: 5, quality: "high" }, ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" } }));
+      const litNames = lit.map((t) => t.name);
+      const at = (name: string) => litNames.indexOf(name);
+      expect(at("render0")).toBeGreaterThanOrEqual(0);
+      expect(at("render0")).toBeLessThan(at("ssgi0"));
+      expect(at("ssgi0")).toBeLessThan(at("ssr0"));
+      expect(at("ssr0")).toBeLessThan(at("volumetricApply0"));
+      expect(at("volumetricApply0")).toBeLessThan(at("renderTransparent0"));
+      expect(litNames).not.toContain("volumetricOpaque0");
+      expect(litNames).not.toContain("litOpaque0");
+      const litRender = lit[at("render0")]!;
+      expect(lit[at("ssgi0")]!.sourceTexture).toBe(litRender.outputTexture);
+      expect(lit[at("ssr0")]!.sourceTexture).toBe(lit[at("ssgi0")]!.outputTexture);
+      expect(lit[at("volumetricApply0")]!.outputTexture).toBe(litRender.outputTexture);
+      expect(lit[at("renderTransparent0")]!.targetTexture).toBe(litRender.outputTexture);
+
       // Off again: the passes go. The fogged graph's tasks were disposed with it (here when its build failed; Babylon's
       // FrameGraph.dispose only resets them): the froxel task takes the camera's grid back, so no material binds its
       // released texture.

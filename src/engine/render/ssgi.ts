@@ -27,6 +27,15 @@ export const SSGI_STEPS = 8;
 /** How much of last frame's accumulation each frame keeps (0.9: about ten frames' worth). */
 export const SSGI_HISTORY_WEIGHT = 0.9;
 
+/**
+ * ADR 0762: the brightest light a ray gathers, as a luminance after the camera's exposure (1 is about paper white before
+ * tone mapping). The trace gathers last frame's lit colour; a ray that lands on the sun's glint on the water or an
+ * emissive window gathered thousands of times the light around it, and the surfaces near it turned white and pulsed as
+ * rays found and lost it. Held to a few times paper white (as HDRP and Unreal clamp indirect radiance), a bright source
+ * still lights what's near it, without blowing it out. The exposure makes the limit hold at every brightness of scene.
+ */
+export const SSGI_MAX_GATHERED = 4;
+
 /** A ray hits where it passes behind the depth buffer by less than this share of the radius (the surfaces' assumed thickness). */
 export const SSGI_THICKNESS_SHARE = 0.1;
 

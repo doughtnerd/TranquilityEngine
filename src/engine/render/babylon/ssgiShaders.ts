@@ -6,8 +6,11 @@
  *    cosine-weighted rays around its normal step through the depth buffer out to the radius; where one passes just
  *    behind the depth buffer it gathers the previous frame's lit colour at that point (reprojected by its motion
  *    vector). Rays that leave the screen gather nothing, faded over the screen's edge, so the probes' and environment's
- *    irradiance already in the image stays alone there. Writes the average radiance (rgb: the pixel's irradiance over
- *    π, which a Lambertian surface turns into outgoing light by its albedo) and the pixel's view depth (a).
+ *    irradiance already in the image stays alone there. What a ray gathers is held to a luminance of a few times paper
+ *    white after the camera's exposure (ADR 0762), so a sun glint or an emissive window doesn't blow out the surfaces
+ *    around it; and nothing is gathered in a frame whose lit colour isn't last frame's of this view (a cut, a new graph).
+ *    Writes the average radiance (rgb: the pixel's irradiance over π, which a Lambertian surface turns into outgoing
+ *    light by its albedo) and the pixel's view depth (a).
  * 2. **Accumulate** (`mycoSsgiAccumulate`): blends the trace with last frame's accumulation reprojected through the
  *    motion vectors, rejected off screen, where its depth disagrees (disocclusion) or after a camera cut.
  * 3. **Blur** (`mycoSsgiBlur`, run twice: across, then down): seven taps weighted by distance, depth and normal.
@@ -18,7 +21,7 @@
  * The functions are plain KSL, so tests run them as JavaScript (`shaderSource(...).js`).
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
-import { SSGI_STEPS } from "../ssgi";
+import { SSGI_MAX_GATHERED, SSGI_STEPS } from "../ssgi";
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
 /** One SSGI pass's shader: its name in the store, its KSL, its entry function, uniforms and textures. */
@@ -86,14 +89,14 @@ FN(KF, mycoSsgiDepthWeight, KF a, KF b) {
 `);
 
 /** The trace pass's uniforms (vec4s). */
-const TRACE_UNIFORMS = ["ssgiProj", "ssgiInfo", "ssgiFrame", "ssgiSamples"] as const;
+const TRACE_UNIFORMS = ["ssgiProj", "ssgiInfo", "ssgiFrame", "ssgiSamples", "ssgiExposure"] as const;
 
 /** The trace pass for `rays` rays per pixel (1 or 2): each count is its own shader. */
 function tracePass(rays: number): SSGIPassShader {
   const sample = (r: number) => (r === 0 ? "xy" : "zw");
   const gather = Array.from({ length: rays }, (_, r) => {
     const s = sample(r);
-    return `  sum = sum + mycoSsgiMarch(p, mycoSsgiCosineDir(n, fract(UNI(ssgiSamples).${s[0]} + noise), fract(UNI(ssgiSamples).${s[1]} + noise * 1.6180339)), fract(noise * 7.0 + ${fl(r * 0.5)}));\n`;
+    return `  sum = sum + mycoSsgiMarch(p, mycoSsgiCosineDir(n, fract(UNI(ssgiSamples).${s[0]} + noise), fract(UNI(ssgiSamples).${s[1]} + noise * 1.6180339)), fract(noise * 7.0 + ${fl(r * 0.5)}), limit);\n`;
   }).join("");
   const source = shaderSource(
     SSGI_COMMON,
@@ -102,18 +105,36 @@ function tracePass(rays: number): SSGIPassShader {
 UNIFORM(KV4, ssgiProj);
 // ssgiInfo: orthographic (0/1), radius (m), far plane (m), hit thickness (m)
 UNIFORM(KV4, ssgiInfo);
-// ssgiFrame: the trace's width and height (texels), near plane (m), -
+// ssgiFrame: the trace's width and height (texels), near plane (m), 1 when the lit colour is last frame's of this view
+// (0 after a cut or in a new graph's first frame: gather nothing)
 UNIFORM(KV4, ssgiFrame);
 // ssgiSamples: this frame's samples (render/ssgi.ts): ray 0's (u1, u2), ray 1's (u1, u2)
 UNIFORM(KV4, ssgiSamples);
+// ssgiExposure: the exposure (the compensation with automatic exposure), 1 with automatic exposure (or 0), -, -
+UNIFORM(KV4, ssgiExposure);
 TEXTURE2D(ssgiDepth);
 TEXTURE2D(ssgiNormal);
 TEXTURE2D(ssgiVelocity);
 TEXTURE2D(ssgiLit);
+TEXTURE2D(ssgiExposureSampler);
+
+// The camera's exposure, as the finish pass computes it: with automatic exposure, the adapted EV100 it reads (last
+// frame's), as TAA's resolve does (taaShaders.ts).
+FN(KF, mycoSsgiExposure) {
+  VAR(KF, ev) = KTEX(ssgiExposureSampler, KV2(0.5, 0.5)).x;
+  return max(UNI(ssgiExposure).x * select(1.0, 1.0 / (1.2 * exp2(ev)), UNI(ssgiExposure).y > 0.5), 1e-20);
+}
+
+// \`c\` with its luminance held to \`limit\`, its hue kept (ADR 0762).
+FN(KV3, mycoSsgiHold, KV3 c, KF limit) {
+  VAR(KF, l) = dot(c, KV3(0.2126, 0.7152, 0.0722));
+  return c * min(1.0, limit / max(l, 1e-20));
+}
 
 // March from \`origin\` along \`dir\` (view space) in ${SSGI_STEPS} steps spaced quadratically out to the radius, \`jitter\`
-// (0 to 1) shifting them; the previous frame's lit colour where the ray first passes just behind the depth buffer.
-FN(KV3, mycoSsgiMarch, KV3 origin, KV3 dir, KF jitter) {
+// (0 to 1) shifting them; the previous frame's lit colour where the ray first passes just behind the depth buffer, its
+// luminance held to \`limit\`.
+FN(KV3, mycoSsgiMarch, KV3 origin, KV3 dir, KF jitter, KF limit) {
   for (VAR(KI, s) = 0; s < ${SSGI_STEPS}; s++) {
     VAR(KF, f) = (KF(s) + jitter + 0.5) / ${fl(SSGI_STEPS)};
     VAR(KV3, q) = origin + dir * (UNI(ssgiInfo).y * f * f);
@@ -123,7 +144,7 @@ FN(KV3, mycoSsgiMarch, KV3 origin, KV3 dir, KF jitter) {
     VAR(KF, behind) = q.z - abs(KTEX(ssgiDepth, uv).x);
     if (behind > 0.0 && behind < UNI(ssgiInfo).w) {
       VAR(KV2, prev) = uv + KTEX(ssgiVelocity, uv).xy;
-      return mycoSsgiFinite(KTEX(ssgiLit, prev).xyz) * (mycoSsgiEdgeFade(uv) * mycoSsgiEdgeFade(prev));
+      return mycoSsgiHold(mycoSsgiFinite(KTEX(ssgiLit, prev).xyz), limit) * (mycoSsgiEdgeFade(uv) * mycoSsgiEdgeFade(prev));
     }
   }
   return KV3(0.0);
@@ -136,12 +157,14 @@ FN(KV4, mycoSsgiTrace, KV2 uv) {
   // Lifted off the surface along its normal, more with distance, so rays don't hit the surface they start on.
   VAR(KV3, p) = mycoSsgiViewPos(uv, d, UNI(ssgiProj), UNI(ssgiInfo).x) + n * (0.01 + 0.002 * d);
   VAR(KF, noise) = mycoSsgiNoise(floor(uv * UNI(ssgiFrame).xy));
+  // The brightest light a ray gathers, before the exposure: SSGI_MAX_GATHERED after it.
+  VAR(KF, limit) = ${fl(SSGI_MAX_GATHERED)} / mycoSsgiExposure();
   VAR(KV3, sum) = KV3(0.0);
-${gather}  return KV4(sum / ${fl(rays)}, d);
+${gather}  return KV4(sum * (UNI(ssgiFrame).w / ${fl(rays)}), d);
 }
 `,
   );
-  return { name: `mycoSsgiTrace${rays}`, source, entry: "mycoSsgiTrace", uniforms: TRACE_UNIFORMS, samplers: ["ssgiDepth", "ssgiNormal", "ssgiVelocity", "ssgiLit"] };
+  return { name: `mycoSsgiTrace${rays}`, source, entry: "mycoSsgiTrace", uniforms: TRACE_UNIFORMS, samplers: ["ssgiDepth", "ssgiNormal", "ssgiVelocity", "ssgiLit", "ssgiExposureSampler"] };
 }
 
 const ACCUMULATE = shaderSource(

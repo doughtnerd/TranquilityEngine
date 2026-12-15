@@ -16,6 +16,8 @@ import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import type { PostEffects } from "../postEffects";
+import { skippedDraws } from "./asyncPipelines";
+import type { AdaptedEv } from "./autoExposure";
 import { SSGI_HISTORY_WEIGHT, SSGI_MAX_RAYS, SSGI_THICKNESS_SHARE, ssgiSamples } from "../ssgi";
 import { SSGI_PASSES, ssgiTracePass, type SSGIPassShader } from "./ssgiShaders";
 
@@ -49,6 +51,11 @@ export class FrameGraphSSGITask extends FrameGraphTask {
   albedoTexture: FrameGraphTextureHandle | undefined;
   velocityTexture: FrameGraphTextureHandle | undefined;
   camera: Camera | undefined;
+  /**
+   * ADR 0762: automatic exposure's adapted EV (`BabylonAutoExposure.adaptedEv`), or null without it: what a ray gathers is
+   * held under a luminance after the exposure. Set before the graph records.
+   */
+  exposureEv: AdaptedEv | null = null;
   readonly outputTexture: FrameGraphTextureHandle;
 
   private readonly trace: EffectWrapper;
@@ -60,7 +67,16 @@ export class FrameGraphSSGITask extends FrameGraphTask {
   private intensity = 1;
   private radius = 5;
   private historyWeight = 0;
+  /** 1 when the lit colour the trace gathers is last frame's of this view; 0 after a cut or before the first frame drew. */
+  private gather = 0;
+  /** Whether the task has drawn since it recorded: a graph's histories hold nothing of this view before (ADR 0762). */
+  private drawn = false;
+  /** The engine's skipped draws as the trace began (`asyncPipelines.ts`). */
+  private skippedBefore = -1;
   private frame = 0;
+  /** This frame's exposure (the compensation with automatic exposure) and whether automatic exposure meters it. */
+  private exposure = 1;
+  private autoExposure = false;
   /** The lit-colour history's read side (last frame's), wrapped to bind it from a pass that doesn't draw into it. */
   private readonly litRead = new ThinTexture(null);
   private traceSize = { width: 1, height: 1 };
@@ -90,13 +106,25 @@ export class FrameGraphSSGITask extends FrameGraphTask {
   }
 
   /**
+   * This frame's exposure, as the finish pass applies it: `exposure` alone, or with `auto` the compensation on top of
+   * the adapted EV (used only with `exposureEv`). Allocates nothing.
+   */
+  setExposure(exposure: number, auto: boolean): void {
+    this.exposure = exposure > 0 && Number.isFinite(exposure) ? exposure : 1;
+    this.autoExposure = auto;
+  }
+
+  /**
    * This frame's values: the camera's SSGI settings, and whether its pose is a cut from the last (the accumulation
-   * starts again). Allocates nothing.
+   * starts again, and nothing is gathered from last frame's colour). In the first frame after the graph recorded the
+   * task, its histories hold nothing of this view, so that frame is a cut too. Allocates nothing.
    */
   prepare(ssgi: NonNullable<PostEffects["ssgi"]>, cut: boolean): void {
+    const fresh = cut || !this.drawn;
     this.intensity = ssgi.intensity;
     this.radius = ssgi.radius;
-    this.historyWeight = cut ? 0 : SSGI_HISTORY_WEIGHT;
+    this.historyWeight = fresh ? 0 : SSGI_HISTORY_WEIGHT;
+    this.gather = fresh ? 0 : 1;
     ssgiSamples(this.frame++, this.rays, this.samples);
   }
 
@@ -107,6 +135,7 @@ export class FrameGraphSSGITask extends FrameGraphTask {
     }
     const g = this._frameGraph;
     const tm = g.textureManager;
+    this.drawn = false; // new histories: the next frame starts them again
     const full = tm.getTextureDescription(source).size;
     const size = { width: Math.max(1, Math.round(full.width * this.ratio)), height: Math.max(1, Math.round(full.height * this.ratio)) };
     this.traceSize = size;
@@ -125,12 +154,21 @@ export class FrameGraphSSGITask extends FrameGraphTask {
     tm.resolveDanglingHandle(this.outputTexture, target("output", false, full));
 
     const camera = this.camera;
-    this.fullScreen("trace", traced, [depth, normal, velocity], this.trace, (context, effect) => {
+    const ev = this.exposureEv;
+    const traceInputs = [depth, normal, velocity];
+    if (ev?.handle !== undefined) traceInputs.push(ev.handle);
+    this.fullScreen("trace", traced, traceInputs, this.trace, (context, effect) => {
       const p = camera.getProjectionMatrix().m;
       const ortho = p[11] === 0 && p[15] === 1;
       effect.setFloat4("ssgiProj", p[0]!, p[5]!, ortho ? p[12]! : p[8]!, ortho ? p[13]! : p[9]!);
       effect.setFloat4("ssgiInfo", ortho ? 1 : 0, this.radius, camera.maxZ, this.radius * SSGI_THICKNESS_SHARE);
-      effect.setFloat4("ssgiFrame", this.traceSize.width, this.traceSize.height, camera.minZ, 0);
+      effect.setFloat4("ssgiFrame", this.traceSize.width, this.traceSize.height, camera.minZ, this.gather);
+      const auto = this.autoExposure && !!ev;
+      effect.setFloat4("ssgiExposure", this.exposure, auto ? 1 : 0, 0, 0);
+      // The adapted EV, or any texture while `ssgiExposure.y` is 0 (unread).
+      if (ev?.texture) effect.setTexture("ssgiExposureSampler", ev.texture);
+      else context.bindTextureHandle(effect, "ssgiExposureSampler", ev?.handle ?? depth);
+      this.skippedBefore = skippedDraws(g.engine);
       const s = this.samples;
       effect.setFloat4("ssgiSamples", s[0]!, s[1]!, s[2]!, s[3]!);
       context.bindTextureHandle(effect, "ssgiDepth", depth);
@@ -178,7 +216,11 @@ export class FrameGraphSSGITask extends FrameGraphTask {
     const output = g.addRenderPass(`${this.name}_output`);
     output.setRenderTarget(this.outputTexture);
     output.addDependencies(lit);
-    output.setExecuteFunc(() => {});
+    // ADR 0762: the histories hold this view once every pass drew in a frame (none skipped while its pipeline compiled).
+    output.setExecuteFunc(() => {
+      if (!this.drawn && this.skippedBefore === skippedDraws(g.engine)) this.drawn = true;
+      this.skippedBefore = -1;
+    });
 
     const disabled = g.addRenderPass(`${this.name}_disabled`, true);
     disabled.addDependencies(source);

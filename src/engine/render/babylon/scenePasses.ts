@@ -1,7 +1,8 @@
 /**
  * A camera's render pass (part of the frame graph, ADR 0693): its objects drawn into its colour target in linear HDR,
- * with clustered lights re-clustered for it (ADR 0079), and, with volumetric fog (ADR 0675), split into an opaque pass
- * and a second pass for transparent surfaces and particles drawn over the fogged image.
+ * with clustered lights re-clustered for it (ADR 0079), and, with volumetric fog (ADR 0675), skin's subsurface pass (ADR
+ * 0691) or screen-space GI or reflections (ADR 0762), split into an opaque pass and a second pass for transparent
+ * surfaces and particles drawn over the opaque image once those have finished it.
  *
  * ADR 0691 §2: with skin's subsurface pass the opaque pass also writes a second colour target, the diffuse target. It
  * registers a Babylon geometry-rendering configuration for its own render pass id (as Babylon's geometry renderer task
@@ -78,7 +79,7 @@ class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
 /** A camera's render pass, and its second pass for transparent surfaces and particles when split. */
 export interface ScenePasses {
   render: FrameGraphObjectRendererTask;
-  /** ADR 0675: the transparent surfaces and particles drawn over the fogged opaque image, or null when not split. */
+  /** ADR 0675, 0762: the transparent surfaces and particles drawn over the finished opaque image, or null when not split. */
   transparent: FrameGraphObjectRendererTask | null;
   /** The drawn image. */
   output: FrameGraphTextureHandle;
@@ -101,10 +102,12 @@ export interface ScenePassOptions {
   /** Called just before the camera draws its objects. */
   beforeDraw: () => void;
   /**
-   * ADR 0675: draw the opaque scene alone, call this with its colour (the volumetric fog applies itself to it), then
-   * draw the transparent surfaces and particles over it in a second pass; null: one pass draws everything.
+   * ADR 0675: draw the opaque scene alone, call this with its colour and the opaque pass's task (the passes that finish
+   * the opaque image add themselves here and leave their result in it: skin's subsurface pass, screen-space GI and
+   * reflections, ADR 0762, and the volumetric fog's apply), then draw the transparent surfaces and particles over it in a
+   * second pass; null: one pass draws everything.
    */
-  splitTransparent: ((opaque: FrameGraphTextureHandle) => void) | null;
+  splitTransparent: ((opaque: FrameGraphTextureHandle, render: FrameGraphObjectRendererTask) => void) | null;
   /**
    * ADR 0691 §2: the diffuse target the opaque pass also writes (PBR's irradiance; skin's diffuse light and profile id),
    * cleared beforehand; null: none. Needs `splitTransparent`, so the transparent surfaces draw into the image alone.
@@ -150,12 +153,13 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   graph.addTask(render);
   if (!o.splitTransparent) return { render, transparent: null, output: render.outputTexture, prepass: before };
 
-  // ADR 0675: the render pass draws the opaque scene only; it's fogged from its view depth, then a second pass draws the
-  // transparent surfaces and particles over it (they read the grid themselves).
+  // ADR 0675: the render pass draws the opaque scene only; it's finished (lit by screen-space GI and reflections, ADR 0762,
+  // and fogged from its view depth), then a second pass draws the transparent surfaces and particles over it (they read
+  // the fog grid themselves).
   render.renderTransparentMeshes = false;
   render.renderParticles = false;
   releaseUndrawn(render);
-  o.splitTransparent(render.outputTexture);
+  o.splitTransparent(render.outputTexture, render);
   const transparent = new FrameGraphSceneRendererTask(`renderTransparent${i}`, graph, scene, { enableClusteredLights: true });
   transparent.reads.push(...render.reads);
   transparent.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(scene), undefined, true);

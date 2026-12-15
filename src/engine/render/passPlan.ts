@@ -48,7 +48,8 @@ export interface CameraPassPlan {
   readonly lights2D: Light2DLayout | null;
   /**
    * Volumetric fog's froxel grid (ADR 0675), or null without it: its passes run before the render pass (`volumetric`)
-   * and its apply-to-opaque pass after it (`volumetricApply`), reading the geometry pass's depth.
+   * and its apply-to-opaque pass after it (`volumetricApply`, after screen-space GI and reflections: ADR 0762), reading
+   * the geometry pass's depth.
    */
   readonly volumetric: VolumetricLayout | null;
   /**
@@ -129,16 +130,18 @@ export interface VolumetricLayout {
  * ADR 0685: temporal anti-aliasing (`taa`) runs after the render pass and its composites (volumetric, low-res), before
  * ambient occlusion; motion blur after depth of field, before bloom. Each adds motion vectors to the geometry pass.
  *
- * ADR 0687: screen-space GI (`ssgi`) and then reflections (`ssr`) follow the render pass and its composites, before TAA,
- * which resolves their noise; so reflections show the bounced light. Both read the geometry pass's normals, SSR its
- * reflectivity and SSGI its albedo and motion vectors.
+ * ADR 0687: screen-space GI (`ssgi`) and then reflections (`ssr`) run before TAA, which resolves their noise; so
+ * reflections show the bounced light. Both read the geometry pass's normals, SSR its reflectivity and SSGI its albedo and
+ * motion vectors. ADR 0762: they light the opaque image, after the subsurface pass and before volumetric fog's apply and
+ * the transparent surfaces (the render pass's second half), which the geometry pass doesn't describe; so the render pass
+ * splits with either of them.
  *
  * ADR 0686: automatic exposure (`exposure`) meters the image after TAA, before the effects, on every tier.
  *
  * ADR 0691 §2: with `subsurface` samples (above 0: a skin draw is visible and the tier runs the pass) the `subsurface`
- * pass blurs skin's diffuse light right after the render pass's opaque surfaces, before volumetric fog applies to them
- * and before the transparent surfaces draw over them (so neither is blurred into the skin); it reads the geometry pass's
- * depth and albedo.
+ * pass blurs skin's diffuse light right after the render pass's opaque surfaces, before screen-space GI and reflections
+ * light them, volumetric fog applies to them and the transparent surfaces draw over them (so none is blurred into the
+ * skin); it reads the geometry pass's depth and albedo.
  *
  * ADR 0691 §3: with `hairPrepass` hair's depth prepass runs right before the render pass, into its depth buffer (after
  * the passes the render pass reads, so nothing between them touches that buffer).
@@ -163,10 +166,10 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   if (hairPrepass) passes.push("hairPrepass");
   passes.push("render");
   if (sss > 0) passes.push("subsurface");
+  if (ssgi) passes.push("ssgi"); // ADR 0762: on the opaque image, before the transparent surfaces draw
+  if (ssr) passes.push("ssr");
   if (volumetric) passes.push("volumetricApply");
   if (lowRes) passes.push("lowres");
-  if (ssgi) passes.push("ssgi");
-  if (ssr) passes.push("ssr");
   if (taa) passes.push("taa");
   if (effects?.autoExposure) passes.push("exposure"); // ADR 0686: metered on the anti-aliased image, before the effects
   if (ao) passes.push("ao");
