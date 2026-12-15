@@ -291,6 +291,40 @@ export function sampleDepthMap(map: WaterDepthMap, x: number, z: number, out: De
   return out;
 }
 
+/** A depth map's site at a point, as the water shader reads it (`mycoShoreAt`). */
+export interface ShoreSite {
+  depth: number;
+  shore: number;
+  /** The unit direction out to sea (the shore distance's gradient, normalised); 0, 0 where it has none. */
+  sx: number;
+  sz: number;
+}
+
+/**
+ * The map at local (x, z) as the water shader's `mycoShoreAt` reads it (ADR 0765): depth and shore distance, and the
+ * direction out to sea from forward differences of the shore distance one texel each way, normalised. Without a map:
+ * deep water far from shore, with no direction.
+ */
+export function sampleShoreSite(map: WaterDepthMap | null, x: number, z: number, out: ShoreSite = { depth: 0, shore: 0, sx: 0, sz: 0 }): ShoreSite {
+  if (!map) {
+    out.depth = DEEP_WATER_DEPTH; out.shore = FAR_FROM_SHORE; out.sx = 0; out.sz = 0;
+    return out;
+  }
+  const s = siteScratch;
+  sampleDepthMap(map, x, z, s);
+  out.depth = s.depth;
+  out.shore = s.shore;
+  const h = map.size / map.resolution;
+  const gx = sampleDepthMap(map, x + h, z, s).shore - out.shore;
+  const gz = sampleDepthMap(map, x, z + h, s).shore - out.shore;
+  const len = Math.hypot(gx, gz);
+  out.sx = len > 1e-6 ? gx / len : 0;
+  out.sz = len > 1e-6 ? gz / len : 0;
+  return out;
+}
+
+const siteScratch: DepthMapSample = { depth: 0, shore: 0, gx: 0, gz: 0 };
+
 // Where water can't be (world XZ): the wake field's interface, re-exported so map users can name it from here.
 export type { WaterSolidMask };
 

@@ -496,6 +496,7 @@
             "farWakes": true,
             "depthMap": "asset:scenes/main.water/sea.waterdepth",
             "shoreResolution": 512,
+            "swash": 0.25,
             "shoreFoam": 2.5,
             "contactFoam": 0.5
           }

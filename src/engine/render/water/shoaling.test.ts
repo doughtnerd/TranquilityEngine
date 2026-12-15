@@ -237,6 +237,7 @@ describe("sampleSurface with a depth map (ADR 0663)", () => {
     node.transform!.position.set(10, 1, -5);
     node.transform!.rotation = Quaternion.fromEuler(0, 30, 0);
     const water = node.addBehavior(WaterSurface);
+    water.swash = 0; // the waves alone: the run-up has its own tests (swash.test.ts)
     engine.step(1 / 60);
     const world = engine.world as unknown as World;
     const time = waterTime(world);

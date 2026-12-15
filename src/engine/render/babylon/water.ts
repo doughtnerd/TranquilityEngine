@@ -42,6 +42,13 @@
  * Shallow water blends toward the shallow colour over the last metre; a transparent surface (opacity below 1) also
  * fades out there, an opaque one stays opaque.
  *
+ * Run-up (ADR 0765, `swash.ts`): with a map and `swash` above 0, the vertex rises by the run-up level at its rest
+ * position (`mycoSwashAt`: the shore site read there, three depth map reads), so the water near shores rises over the
+ * beach and drains back with the dominant wave's crests; the grid already spans the land, under the terrain. The
+ * fragment works out the same level per pixel: the shallow fade and opacity follow the sheet's thickness, foam rides
+ * its leading edge, and the 0663 swash band (which only stood in for a run-up) is left out. `mycoRunup` is all zeros
+ * without a map.
+ *
  * Waves are packed into vec4 uniforms (UBO arrays are avoided, `waveUniforms`): `mycoWave0..7` hold
  * (direction x, direction z, wave number, amplitude) per wave and `mycoPhase0/1` the eight phases
  * (the fifth float of `WAVE_STRIDE`). The wave sum, the ripple noise and the colouring maths are KSL
@@ -71,6 +78,7 @@ import { shaderSource, type ShaderDialect } from "../shaderSource/shaderSource";
 import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, PHASE_UNIFORMS, WAVE_UNIFORMS, maxAmplitude, maxCurvature, waveUniforms } from "../water/gerstner";
 import { WaterGrid, type WaterGridView } from "../water/waterGrid";
 import { DEEP_WATER_DEPTH, FAR_FROM_SHORE, surfaceDepthMap, type WaterDepthMap } from "../water/depthMap";
+import { SWASH_SHADER, swashUniform } from "../water/swash";
 import { SHORE_SHADER, SHORE_TEXTURES } from "../water/shoreShader";
 import { waterTime, type WaterSurface } from "../water/WaterSurface";
 import { RIPPLE_SHADER, rippleTime } from "../water/ripples";
@@ -101,6 +109,8 @@ interface WaterState {
   maxHeight: number;
   /** The surface's wave mask depth (ADR 0755, `PackedWaves.maskDepth`). */
   maskDepth: number;
+  /** `mycoRunup` (`swash.ts`, ADR 0765): the run-up's height, dominant wave, reach and direction. */
+  swash: number[];
   /** `mycoWake` and `mycoWakeArea` (`wakeShader.ts`), and the wake textures bound this frame. */
   wake: [number, number, number, number];
   wakeArea: [number, number, number, number];
@@ -115,13 +125,13 @@ interface WaterState {
 }
 
 function createState(): WaterState {
-  return { waves: {}, count: 0, time: 0, deep: [0, 0, 0], shallow: [0, 0, 0], foam: [0, 0, 0], foamAmount: 0, normalDetail: 0, maxHeight: 0, maskDepth: 0, wake: [0, 0, 0, 0], wakeArea: [0, 0, 1, 1], wakeTrail: null, wakeField: null, shoreMap: [0, 1, 0, 0], shoreFoam: [0, 0, 0, 0], depthMap: null, sceneStandIn: null };
+  return { waves: {}, count: 0, time: 0, deep: [0, 0, 0], shallow: [0, 0, 0], foam: [0, 0, 0], foamAmount: 0, normalDetail: 0, maxHeight: 0, maskDepth: 0, swash: [0, 0, 0, 0], wake: [0, 0, 0, 0], wakeArea: [0, 0, 1, 1], wakeTrail: null, wakeField: null, shoreMap: [0, 1, 0, 0], shoreFoam: [0, 0, 0, 0], depthMap: null, sceneStandIn: null };
 }
 
 
 /** The plugin's uniform buffer entries (all vec4). */
 function waterUniformBuffer(): { name: string; size: number; type: string }[] {
-  const names = [...WAVE_UNIFORMS, ...PHASE_UNIFORMS, "mycoWaterA", "mycoWaterB", "mycoDeep", "mycoShallow", "mycoFoam", "mycoWake", "mycoWakeArea", "mycoShoreMap", "mycoShoreFoam", "mycoSceneView"];
+  const names = [...WAVE_UNIFORMS, ...PHASE_UNIFORMS, "mycoWaterA", "mycoWaterB", "mycoDeep", "mycoShallow", "mycoFoam", "mycoWake", "mycoWakeArea", "mycoShoreMap", "mycoShoreFoam", "mycoSceneView", "mycoRunup"];
   return names.map((name) => ({ name, size: 4, type: "vec4" }));
 }
 
@@ -133,6 +143,7 @@ function waterUniformBuffer(): { name: string; size: number; type: string }[] {
 const WATER_SHADER = shaderSource(
   GERSTNER_SHADER,
   GERSTNER_SHOAL_SHADER,
+  SWASH_SHADER,
   WAKE_SHADER,
   RIPPLE_SHADER,
   SHORE_SHADER,
@@ -142,6 +153,11 @@ UNIFORM(KV4, mycoWaterB);
 FN(KM3, mycoWaves, KF px, KF pz, KV2 site) {
   // site: (depth, shore distance) at the rest position (mycoDepthAt); the mask depth rides in mycoWaterB.y.
   return mycoGerstnerShoaled(px, pz, KI(UNI(mycoWaterA).x + 0.5), site.x, site.y, UNI(mycoWaterB).y);
+}
+FN(KF, mycoSwashAt, KV2 rest) {
+  // The run-up level (ADR 0765) at a rest position: three depth map reads, only while the run-up is on.
+  if (UNI(mycoRunup).x <= 0.0) { return 0.0; }
+  return mycoSwashLevel(rest, mycoShoreAt(rest));
 }
 FN(KF, mycoBreaking, KF depth) {
   return mycoWaveBreaking(KI(UNI(mycoWaterA).x + 0.5), depth);
@@ -166,12 +182,22 @@ FN(KV2, mycoWhiteWaterAt, KV4 w, KF breaking, KV2 slope, KV2 world, KV2 frag, KF
   VAR(KF, maxH) = UNI(mycoWaterB).x;
   VAR(KF, crest) = select(0.5, clamp(w.z / max(maxH, 1e-6) * 0.5 + 0.5, 0.0, 1.0), maxH > 0.0);
   VAR(KF, phase) = crest;
+  VAR(KF, noise) = mycoWakeGrain(world * 0.9, UNI(mycoWake).z);
+  if (UNI(mycoRunup).x > 0.0) {
+    // The run-up (ADR 0765): the water is level + depth deep here (the shallow fade follows the sheet), foam rides its
+    // leading edge, and the foam band below (which stands in for a run-up) is left out.
+    VAR(KF, level) = mycoSwashLevel(KV2(w.x, w.y), site);
+    VAR(KF, theta) = mycoSwashTheta(KV2(w.x, w.y), site.y, KV2(site.z, site.w));
+    VAR(KV4, wet) = KV4(site.x + level, site.y, site.z, site.w);
+    VAR(KV2, white) = mycoWhiteWater(wet, breaking, dot(slope, KV2(site.z, site.w)), crest, phase, 0.0, mycoSceneGap(frag, viewDepth, rayScale), noise);
+    VAR(KF, edge) = mycoFoamBreakup(mycoSwashFoamCover(wet.x, level, theta), noise);
+    return KV2(max(white.x, edge), white.y);
+  }
   if (maxH > 0.0 && site.y < mycoSwashRunup(maxH) * 3.0) {
-    // Near the shore the swash follows the open-sea waves' phase: the shoaled height dies away at the shore line.
+    // Near the shore the swash band follows the open-sea waves' phase: the shoaled height dies away at the shore line.
     VAR(KM3, sea) = mycoGerstner(w.x, w.y, KI(UNI(mycoWaterA).x + 0.5));
     phase = clamp(sea[0].y / maxH * 0.5 + 0.5, 0.0, 1.0);
   }
-  VAR(KF, noise) = mycoWakeGrain(world * 0.9, UNI(mycoWake).z);
   return mycoWhiteWater(site, breaking, dot(slope, KV2(site.z, site.w)), crest, phase, maxH, mycoSceneGap(frag, viewDepth, rayScale), noise);
 }
 `,
@@ -199,7 +225,7 @@ function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLa
         "normalUpdated = normalize(cross(mycoG[2], mycoG[1]));",
         "#endif",
         "positionUpdated = positionUpdated + mycoG[0];",
-        "positionUpdated.y = positionUpdated.y + mycoWakeHeight((finalWorld * vec4f(positionUpdated, 1.0)).xz);",
+        "positionUpdated.y = positionUpdated.y + mycoWakeHeight((finalWorld * vec4f(positionUpdated, 1.0)).xz) + mycoSwashAt(mycoRest);",
       ].join("\n"), after: [
         "vertexOutputs.vMycoW = vec4f(mycoRest, mycoG[0].y, mycoG[1].x * mycoG[2].z - mycoG[1].z * mycoG[2].x);",
         "vertexOutputs.vMycoX = vec4f(normalize((finalWorld * vec4f(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);",
@@ -259,7 +285,7 @@ function waterCustomCodeGLSL(shaderType: string): { [point: string]: string } {
         "normalUpdated = normalize(cross(mycoG[2], mycoG[1]));",
         "#endif",
         "positionUpdated = positionUpdated + mycoG[0];",
-        "positionUpdated.y = positionUpdated.y + mycoWakeHeight((finalWorld * vec4(positionUpdated, 1.0)).xz);",
+        "positionUpdated.y = positionUpdated.y + mycoWakeHeight((finalWorld * vec4(positionUpdated, 1.0)).xz) + mycoSwashAt(mycoRest);",
       ].join("\n"), after: [
         "vMycoW = vec4(mycoRest, mycoG[0].y, mycoG[1].x * mycoG[2].z - mycoG[1].z * mycoG[2].x);",
         "vMycoX = vec4(normalize((finalWorld * vec4(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);",
@@ -330,6 +356,7 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
     }
     ubo.updateFloat4("mycoWaterA", s.count, s.time, s.foamAmount, s.normalDetail);
     ubo.updateFloat4("mycoWaterB", s.maxHeight, s.maskDepth, 0, 0);
+    ubo.updateFloat4("mycoRunup", s.swash[0], s.swash[1], s.swash[2], s.swash[3]);
     ubo.updateFloat4("mycoDeep", s.deep[0], s.deep[1], s.deep[2], 1);
     ubo.updateFloat4("mycoShallow", s.shallow[0], s.shallow[1], s.shallow[2], 1);
     ubo.updateFloat4("mycoFoam", s.foam[0], s.foam[1], s.foam[2], 1);
@@ -696,6 +723,9 @@ export class BabylonWater {
     s.normalDetail = Math.max(0, numberOr(w.normalDetail, 0.5));
     s.maxHeight = maxAmplitude(packed);
     s.maskDepth = packed.maskDepth;
+    // The run-up needs the shore map: without one every point is far from shore, so it is left off (no extra reads).
+    if (usableDepthMap(surfaceDepthMap(w))) swashUniform(packed, w.swash, w.waveScale, s.swash);
+    else s.swash.fill(0);
   }
 
   private applyMaterial(w: WaterSurface, entry: WaterEntry): void {

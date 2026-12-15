@@ -9,7 +9,8 @@ import { AssetRef, PlainObject, component, field } from "../../core/registry";
 import { World } from "../../core/World";
 import { WATER_INTERACTIONS, type WaterInteraction } from "./waterQuality";
 import { MAX_WAVES, WATER_PRESET, WAVE_MASK_DEPTH, cleanMaskDepth, cleanWaves, createPackedWaves, packWaves, sampleWaves, type PackedWaves, type WaterWave } from "./gerstner";
-import { sampleDepthMap, surfaceDepthMap, type DepthMapSample, type WaterDepthMap } from "./depthMap";
+import { sampleDepthMap, sampleShoreSite, surfaceDepthMap, type DepthMapSample, type ShoreSite, type WaterDepthMap } from "./depthMap";
+import { SWASH_HEIGHT, swashLevel, swashUniform, type SwashResult } from "./swash";
 
 declare module "../../core/waterEvents" {
   /** `onWaterSplash` and `onWaterImpact` events (ADR 0663 §3) name the `WaterSurface` they happened on. */
@@ -99,6 +100,13 @@ export class WaterSurface extends Component {
    * this many metres, so troughs never dip below the sand and crests don't run through it. 0: no fade (the cap only).
    */
   @field(Number) waveMaskDepth = WAVE_MASK_DEPTH;
+  /**
+   * How high (m above rest level, at `waveScale` 1) each wave runs up the shore before it drains back (ADR 0765): with
+   * `depthMap`, the water near shores rises and falls with the arrival of the largest wave's crests, a fast run-up and
+   * a slower backwash, so the waterline advances up the beach and retreats (on a 1:25 beach 0.2 m is about 5 m). It
+   * scales with `waveScale`; buoyancy floats on it. 0: the waterline stays put.
+   */
+  @field(Number) swash = SWASH_HEIGHT;
   /** Foam along the shore line, out to this many metres from it (ADR 0663 §2; 0: none). Needs `depthMap`. */
   @field(Number) shoreFoam = 1.5;
   /**
@@ -163,9 +171,24 @@ const depthOf = (px: number, pz: number) => sampleDepthMap(depthSource!, px, pz,
 /** The shore distance read with the depth just before it (`sampleWaves` asks for both at one point, depth first). */
 const shoreOf = () => depthScratch.shore;
 
+const siteScratch: ShoreSite = { depth: 0, shore: 0, sx: 0, sz: 0 };
+const swashScratch: SwashResult = { level: 0, rate: 0 };
+const swashUniformScratch = [0, 0, 0, 0];
+
+/** The run-up (ADR 0765) at local rest position (px, pz), as the shader raises the vertex there; 0 without a map. */
+function runUp(surface: WaterSurface, packed: PackedWaves, map: WaterDepthMap | null, px: number, pz: number): SwashResult {
+  swashScratch.level = swashScratch.rate = 0;
+  if (!map) return swashScratch;
+  const uniform = swashUniform(packed, surface.swash, surface.waveScale, swashUniformScratch);
+  if (!(uniform[0] > 0)) return swashScratch;
+  const site = sampleShoreSite(map, px, pz, siteScratch);
+  return swashLevel(packed, uniform, px, pz, site.shore, site.sx, site.sz, swashScratch);
+}
+
 /**
  * @internal `surface.sample` at an explicit water time. With a depth map loaded (`setSurfaceDepthMap`), the waves are
- * shoaled over its depth and kept off its shore (ADR 0755), as the shader does, so buoyancy floats on the drawn surf.
+ * shoaled over its depth and kept off its shore (ADR 0755) and the water runs up the shore (ADR 0765), as the shader
+ * does, so buoyancy floats on the drawn surf.
  */
 export function sampleSurface(surface: WaterSurface, x: number, z: number, time: number): WaterSample {
   const packed = surface._pack(time);
@@ -176,7 +199,8 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   const node = surface.node;
   if (!node.transform) {
     const s = sampleWaves(packed, x, z, 6, depthAt, shoreAt);
-    return { height: s.height, normal: new Vector3(s.nx, s.ny, s.nz), velocity: new Vector3(s.vx, s.vy, s.vz), waveHeight: s.waveHeight, breaking: s.breaking };
+    const run = runUp(surface, packed, map, s.px, s.pz);
+    return { height: s.height + run.level, normal: new Vector3(s.nx, s.ny, s.nz), velocity: new Vector3(s.vx, s.vy + run.rate, s.vz), waveHeight: s.waveHeight, breaking: s.breaking };
   }
   const e = node.entity;
   const m = surface._world.worldMatrix(e);
@@ -188,7 +212,9 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   const lx = det ? (d * rx - b * rz) / det : rx;
   const lz = det ? (-c * rx + a * rz) / det : rz;
   const s = sampleWaves(packed, lx, lz, 6, depthAt, shoreAt);
-  const height = m[o + 1] * lx + m[o + 5] * s.height + m[o + 9] * lz + m[o + 13];
+  const run = runUp(surface, packed, map, s.px, s.pz);
+  const ly = s.height + run.level, lvy = s.vy + run.rate;
+  const height = m[o + 1] * lx + m[o + 5] * ly + m[o + 9] * lz + m[o + 13];
   // Normals transform by the cofactor matrix (the inverse transpose up to scale).
   const c0x = m[o + 5] * m[o + 10] - m[o + 6] * m[o + 9], c0y = m[o + 6] * m[o + 8] - m[o + 4] * m[o + 10], c0z = m[o + 4] * m[o + 9] - m[o + 5] * m[o + 8];
   const c1x = m[o + 9] * m[o + 2] - m[o + 10] * m[o + 1], c1y = m[o + 10] * m[o] - m[o + 8] * m[o + 2], c1z = m[o + 8] * m[o + 1] - m[o + 9] * m[o];
@@ -200,7 +226,7 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   const sign = ny < 0 ? -1 : 1; // a mirrored node still faces up
   nx = (nx / len) * sign; ny = (ny / len) * sign; nz = (nz / len) * sign;
   // Velocities are directions: the matrix's linear part.
-  const velocity = new Vector3(m[o] * s.vx + m[o + 4] * s.vy + m[o + 8] * s.vz, m[o + 1] * s.vx + m[o + 5] * s.vy + m[o + 9] * s.vz, m[o + 2] * s.vx + m[o + 6] * s.vy + m[o + 10] * s.vz);
+  const velocity = new Vector3(m[o] * s.vx + m[o + 4] * lvy + m[o + 8] * s.vz, m[o + 1] * s.vx + m[o + 5] * lvy + m[o + 9] * s.vz, m[o + 2] * s.vx + m[o + 6] * lvy + m[o + 10] * s.vz);
   return { height, normal: new Vector3(nx, ny, nz), velocity, waveHeight: Math.abs(m[o + 5]) * s.waveHeight, breaking: s.breaking };
 }
 
