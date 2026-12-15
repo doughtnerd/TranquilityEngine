@@ -378,8 +378,17 @@ export class BabylonVolumetricView {
    * Add the apply-to-opaque pass (pass 4) between the camera's opaque and transparent draws: `color` (the opaque scene,
    * `size` texels, the camera's) is copied, then drawn back fogged from `depth` (the geometry pass's view depth), so what
    * draws after it into `color` (transparent surfaces and particles, which fog themselves) isn't fogged twice.
+   *
+   * ADR 0762: given `source`, a texture of its own holding the opaque scene as later passes left it (lit by screen-space
+   * GI and reflections), that is what is fogged into `color`, with no copy. The pass draws only in frames `complete`
+   * says every pass before it drew: one skipped while its pipeline compiled (ADR 0698 §5) left its target as it was, and
+   * written back into `color` that showed an old frame under the new transparent surfaces.
    */
-  addApply(color: FrameGraphTextureHandle, depth: FrameGraphTextureHandle, size: { width: number; height: number }): void {
+  addApply(color: FrameGraphTextureHandle, depth: FrameGraphTextureHandle, size: { width: number; height: number }, source: FrameGraphTextureHandle = color, complete: () => boolean = () => true): void {
+    if (source !== color) {
+      this.graph.addTask(new VolumetricApplyTask(`volumetricApply${this.index}`, this.graph, this, source, depth, color, complete));
+      return;
+    }
     const copy = new FrameGraphCopyToTextureTask(`volumetricOpaque${this.index}`, this.graph);
     copy.sourceTexture = color;
     copy.targetTexture = this.graph.textureManager.createRenderTargetTexture(`volumetricOpaque${this.index}`, {
@@ -388,7 +397,7 @@ export class BabylonVolumetricView {
       options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`volumetricOpaque${this.index}`] },
     });
     this.graph.addTask(copy);
-    this.graph.addTask(new VolumetricApplyTask(`volumetricApply${this.index}`, this.graph, this, copy.outputTexture, depth, color));
+    this.graph.addTask(new VolumetricApplyTask(`volumetricApply${this.index}`, this.graph, this, copy.outputTexture, depth, color, complete));
   }
 
   /**
@@ -730,6 +739,8 @@ class VolumetricApplyTask extends FrameGraphTask {
     private readonly source: FrameGraphTextureHandle,
     private readonly depth: FrameGraphTextureHandle,
     readonly outputTexture: FrameGraphTextureHandle,
+    /** Whether this frame's source is complete (every pass that made it drew). */
+    private readonly complete: () => boolean,
   ) {
     super(name, graph);
     this.apply = passEffect(graph.scene, VOLUMETRIC_PASSES.apply, MEDIA_DEFINES);
@@ -754,7 +765,7 @@ class VolumetricApplyTask extends FrameGraphTask {
       context.bindTextureHandle(effect, "mycoVolColor", this.source);
       context.bindTextureHandle(effect, "mycoVolDepth", this.depth);
       context.bindTextureHandle(effect, FROXEL_ATLAS, view.integrated);
-    });
+    }, this.complete);
   }
 
   override dispose(): void {

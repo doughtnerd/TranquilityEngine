@@ -188,11 +188,11 @@ describe("screen-space reflections and GI (ADR 0687)", () => {
   const ssr = (quality: "low" | "medium" | "high" = "medium", intensity = 1) => ({ intensity, maxDistance: 50, thickness: 0.5, quality });
   const ssgi = (quality: "low" | "medium" | "high" = "low", intensity = 1) => ({ intensity, radius: 5, quality });
 
-  it("run SSGI then SSR after the render pass and its composites, before TAA", () => {
+  it("run SSGI then SSR on the opaque image right after the render pass, before the half-res composite and TAA (ADR 0762)", () => {
     expect(planCameraPasses(effects({ ssr: ssr() })).passes).toEqual(["clear", "geometry", "render", "ssr", "finish"]);
     expect(planCameraPasses(effects({ ssgi: ssgi() })).passes).toEqual(["clear", "geometry", "render", "ssgi", "finish"]);
     const all = effects({ antialias: "taa", ssr: ssr(), ssgi: ssgi(), ambientOcclusion: ao(), bloom });
-    expect(planCameraPasses(all, false, null, true).passes).toEqual(["clear", "geometry", "render", "lowres", "ssgi", "ssr", "taa", "ao", "bloom", "finish"]);
+    expect(planCameraPasses(all, false, null, true).passes).toEqual(["clear", "geometry", "render", "ssgi", "ssr", "lowres", "taa", "ao", "bloom", "finish"]);
   });
 
   it("ask the geometry pass for normals and reflectivity with SSR, normals, albedo and motion with SSGI", () => {
@@ -269,7 +269,8 @@ describe("skin's subsurface pass (ADR 0691 §2)", () => {
   it("runs right after the render pass, before volumetric fog's apply, the half-res pass, SSGI, SSR and TAA", () => {
     const e = effects({ antialias: "taa", ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" }, ssgi: { intensity: 1, radius: 5, quality: "low" } });
     const passes = plan(11, e, true, fog).passes;
-    expect(passes.slice(0, 9)).toEqual(["clear", "geometry", "volumetric", "render", "subsurface", "volumetricApply", "lowres", "ssgi", "ssr"]);
+    // ADR 0762: GI and reflections light the opaque image after the subsurface pass, before the fog applies to it.
+    expect(passes.slice(0, 9)).toEqual(["clear", "geometry", "volumetric", "render", "subsurface", "ssgi", "ssr", "volumetricApply", "lowres"]);
     expect(passes.indexOf("subsurface")).toBeLessThan(passes.indexOf("taa"));
   });
 

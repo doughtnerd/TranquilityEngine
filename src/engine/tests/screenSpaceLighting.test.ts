@@ -4,7 +4,7 @@
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { describe, expect, it } from "vitest";
 import { SSGI_PASSES, SSGI_COMMON } from "../render/babylon/ssgiShaders";
-import { SSGI_SETTINGS, ssgiSamples } from "../render/ssgi";
+import { SSGI_MAX_GATHERED, SSGI_SETTINGS, ssgiSamples } from "../render/ssgi";
 import { SSR_SETTINGS, ssrStepPixels } from "../render/ssr";
 
 type V = number[];
@@ -106,8 +106,12 @@ describe("screen-space GI's shared shader maths (ADR 0687 §3)", () => {
 
 describe("screen-space GI's passes (ADR 0687 §3)", () => {
   const proj = [1, 1, 0, 0];
-  /** A uniform for the trace: perspective, radius 5 m, far plane 1000 m, `thickness`; a 64 × 64 trace, near 0.1 m. */
-  const traceUniforms = (thickness: number) => ({ ssgiProj: proj, ssgiInfo: [0, 5, 1000, thickness], ssgiFrame: [64, 64, 0.1, 0], ssgiSamples: [0.3, 0.6, 0.7, 0.2] });
+  /**
+   * The trace's uniforms: perspective, radius 5 m, far plane 1000 m, `thickness`; a 64 × 64 trace, near 0.1 m, gathering
+   * (`gather` 1: last frame's colour is this view's); manual exposure `exposure`.
+   */
+  const traceUniforms = (thickness: number, gather = 1, exposure = 1) => ({ ssgiProj: proj, ssgiInfo: [0, 5, 1000, thickness], ssgiFrame: [64, 64, 0.1, gather], ssgiSamples: [0.3, 0.6, 0.7, 0.2], ssgiExposure: [exposure, 0, 0, 0] });
+  const noEv = () => [0, 0, 0, 0];
   const facing = () => [0, 0, -1, 1]; // view-space normal towards the camera
   const lit = () => [1, 0.5, 0.25, 1];
   const still = () => [0, 0, 0, 0];
@@ -116,24 +120,24 @@ describe("screen-space GI's passes (ADR 0687 §3)", () => {
     // A pixel at the bottom of a hole: 10 m away, everything around it 5 m away. Rays towards the camera pass behind it.
     const depth = (uv: V) => [Math.abs(uv[0]! - 0.5) < 1e-6 && Math.abs(uv[1]! - 0.5) < 1e-6 ? 10 : 5, 0, 0, 1];
     for (const pass of [SSGI_PASSES.trace1, SSGI_PASSES.trace2]) {
-      const trace = pass.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit } }).fn("mycoSsgiTrace");
+      const trace = pass.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit, ssgiExposureSampler: noEv } }).fn("mycoSsgiTrace");
       close(trace([0.5, 0.5]) as V, [1, 0.5, 0.25, 10], 4);
     }
   });
 
   it("gathers nothing from a wall facing the camera (rays never pass behind it), nor from the sky", () => {
     const wall = () => [5, 0, 0, 1];
-    const trace = SSGI_PASSES.trace2.source.js({ uniforms: traceUniforms(0.5), textures: { ssgiDepth: wall, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit } }).fn("mycoSsgiTrace");
+    const trace = SSGI_PASSES.trace2.source.js({ uniforms: traceUniforms(0.5), textures: { ssgiDepth: wall, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit, ssgiExposureSampler: noEv } }).fn("mycoSsgiTrace");
     close(trace([0.5, 0.5]) as V, [0, 0, 0, 5]);
     const sky = () => [1000, 0, 0, 1];
-    const skyTrace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(0.5), textures: { ssgiDepth: sky, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit } }).fn("mycoSsgiTrace");
+    const skyTrace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(0.5), textures: { ssgiDepth: sky, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit, ssgiExposureSampler: noEv } }).fn("mycoSsgiTrace");
     close(skyTrace([0.5, 0.5]) as V, [0, 0, 0, 1000]);
   });
 
   it("gathers nothing where last frame's colour is off the screen", () => {
     const depth = (uv: V) => [Math.abs(uv[0]! - 0.5) < 1e-6 && Math.abs(uv[1]! - 0.5) < 1e-6 ? 10 : 5, 0, 0, 1];
     const away = () => [0.7, 0, 0, 0]; // everything moved: last frame it was 0.7 of the screen to the right
-    const trace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: away, ssgiLit: lit } }).fn("mycoSsgiTrace");
+    const trace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: away, ssgiLit: lit, ssgiExposureSampler: noEv } }).fn("mycoSsgiTrace");
     close(trace([0.5, 0.5]) as V, [0, 0, 0, 10]);
   });
 
@@ -162,12 +166,42 @@ describe("screen-space GI's passes (ADR 0687 §3)", () => {
   it("holds what it gathers, keeps and writes in half-float range: a +Inf glint in last frame's colour doesn't spread", () => {
     const depth = (uv: V) => [Math.abs(uv[0]! - 0.5) < 1e-6 && Math.abs(uv[1]! - 0.5) < 1e-6 ? 10 : 5, 0, 0, 1];
     const glint = () => [Infinity, 2, 1, 1];
-    const trace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: glint } }).fn("mycoSsgiTrace");
-    close(trace([0.5, 0.5]) as V, [65000, 2, 1, 10], 2);
+    // Held finite, then to the gathered light's limit (below), its hue kept.
+    const trace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: glint, ssgiExposureSampler: noEv } }).fn("mycoSsgiTrace");
+    const held = trace([0.5, 0.5]) as V;
+    expect(held[0]! / held[1]!).toBeCloseTo(65000 / 2, 0);
+    expect(0.2126 * held[0]! + 0.7152 * held[1]! + 0.0722 * held[2]!).toBeCloseTo(SSGI_MAX_GATHERED, 3);
     const accumulate = SSGI_PASSES.accumulate.source.js({ uniforms: { ssgiTemporal: [0.9, 0.1, 0, 0] }, textures: { ssgiCurrent: () => [1, 1, 1, 10], ssgiHistory: () => [Infinity, 0, 0, 10], ssgiVelocity: still } }).fn("mycoSsgiAccumulate");
     close(accumulate([0.5, 0.5]) as V, [58500.1, 0.1, 0.1, 10], 1);
     const composite = SSGI_PASSES.composite.source.js({ uniforms: { ssgiComposite: [1, 0, 0, 0] }, textures: { ssgiColor: () => [64000, 0.2, 0.3, 1], ssgiResult: () => [Infinity, 0.5, 0.25, 7], ssgiAlbedo: () => [0.5, 0.5, 1, 1] } }).fn("mycoSsgiComposite");
     close(composite([0.3, 0.3]) as V, [65000, 0.45, 0.55, 1]);
+  });
+
+  it("holds what a ray gathers to a few times paper white after the exposure, keeping its hue (ADR 0762)", () => {
+    const depth = (uv: V) => [Math.abs(uv[0]! - 0.5) < 1e-6 && Math.abs(uv[1]! - 0.5) < 1e-6 ? 10 : 5, 0, 0, 1];
+    const luminance = (c: V) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+    const gathered = (lit: V, exposure: number, ev: number | null = null) => {
+      const uniforms = { ...traceUniforms(100, 1, exposure), ssgiExposure: [exposure, ev === null ? 0 : 1, 0, 0] };
+      const trace = SSGI_PASSES.trace2.source.js({ uniforms, textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: () => [...lit, 1], ssgiExposureSampler: () => [ev ?? 0, 0, 0, 1] } }).fn("mycoSsgiTrace");
+      return (trace([0.5, 0.5]) as V).slice(0, 3);
+    };
+    // Light under the limit is gathered as it is.
+    close(gathered([1, 0.5, 0.25], 1), [1, 0.5, 0.25], 4);
+    // The sun's glint on the water: held to the limit, the same hue.
+    const glint = gathered([3000, 2000, 1000], 1);
+    expect(luminance(glint)).toBeCloseTo(SSGI_MAX_GATHERED, 3);
+    close([glint[1]! / glint[0]!, glint[2]! / glint[0]!], [2 / 3, 1 / 3], 4);
+    // The limit is after the exposure: a scene exposed down 100 times may gather 100 times as much light.
+    expect(luminance(gathered([3000, 2000, 1000], 0.01))).toBeCloseTo(100 * SSGI_MAX_GATHERED, 0);
+    close(gathered([100, 100, 100], 0.01), [100, 100, 100], 3);
+    // With automatic exposure, the adapted EV's exposure (1 / (1.2 × 2^EV)) times the compensation, as the finish pass.
+    expect(luminance(gathered([30000, 20000, 10000], 2, 10))).toBeCloseTo((SSGI_MAX_GATHERED * 1.2 * 2 ** 10) / 2, -1);
+  });
+
+  it("gathers nothing in a frame whose last colour isn't this view's (a cut, a new graph's first frame)", () => {
+    const depth = (uv: V) => [Math.abs(uv[0]! - 0.5) < 1e-6 && Math.abs(uv[1]! - 0.5) < 1e-6 ? 10 : 5, 0, 0, 1];
+    const trace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(100, 0), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit, ssgiExposureSampler: noEv } }).fn("mycoSsgiTrace");
+    close(trace([0.5, 0.5]) as V, [0, 0, 0, 10]);
   });
 
   it("registers every pass in WGSL and GLSL, declaring its uniforms and textures", () => {

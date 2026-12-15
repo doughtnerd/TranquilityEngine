@@ -475,7 +475,7 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
 });
 
 describe("screen-space GI and reflections (ADR 0687)", () => {
-  it("add reflectivity and albedo to the geometry pass, and SSGI then SSR between the render pass and TAA, reading them", async () => {
+  it("add reflectivity and albedo to the geometry pass, and SSGI then SSR on the opaque image before the transparent pass, then TAA (ADR 0762)", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");
     const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
@@ -504,7 +504,11 @@ describe("screen-space GI and reflections (ADR 0687)", () => {
       expect(at("geometry0")).toBeLessThan(at("render0"));
       expect(at("render0")).toBeLessThan(at("ssgi0"));
       expect(at("ssgi0")).toBeLessThan(at("ssr0"));
-      expect(at("ssr0")).toBeLessThan(at("taa0"));
+      // ADR 0762: the render pass splits; the lit opaque image is copied back into its colour, which the transparent
+      // surfaces then draw over, and TAA takes that.
+      expect(at("ssr0")).toBeLessThan(at("litOpaque0"));
+      expect(at("litOpaque0")).toBeLessThan(at("renderTransparent0"));
+      expect(at("renderTransparent0")).toBeLessThan(at("taa0"));
       const geometry = tasks[at("geometry0")] as FrameGraphGeometryRendererTask;
       expect(geometry.textureDescriptions.map((d) => d.type)).toEqual([Constants.PREPASS_DEPTH_TEXTURE_TYPE, Constants.PREPASS_NORMAL_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE, Constants.PREPASS_ALBEDO_TEXTURE_TYPE]);
       const render = tasks[at("render0")] as unknown as { outputTexture: unknown };
@@ -524,7 +528,13 @@ describe("screen-space GI and reflections (ADR 0687)", () => {
       expect(ssr.ssr.ssrDownsample).toBe(1); // medium: half resolution
       expect(ssr.ssr.inputTextureColorIsInGammaSpace).toBe(false); // linear HDR in and out
       expect(ssr.ssr.generateOutputInGammaSpace).toBe(false);
-      expect((tasks[at("taa0")] as FrameGraphMycoTAATask).sourceTexture).toBe(ssr.outputTexture);
+      const back = tasks[at("litOpaque0")] as unknown as { outputTexture: unknown };
+      expect(back.outputTexture).toBe(render.outputTexture);
+      const transparent = tasks[at("renderTransparent0")] as FrameGraphObjectRendererTask;
+      expect(transparent.targetTexture).toBe(render.outputTexture);
+      expect([transparent.renderOpaqueMeshes, transparent.renderTransparentMeshes]).toEqual([false, true]);
+      expect((tasks[at("render0")] as FrameGraphObjectRendererTask).renderTransparentMeshes).toBe(false);
+      expect((tasks[at("taa0")] as FrameGraphMycoTAATask).sourceTexture).toBe(transparent.outputTexture);
       // Recording the SSGI task (Babylon's build) didn't fail for want of an input.
       expect(logged.mock.calls.flat().join(" ")).not.toContain("SSGI task");
     } finally {

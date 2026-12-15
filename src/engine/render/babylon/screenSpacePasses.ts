@@ -1,7 +1,11 @@
 /**
- * A camera's passes over its whole drawn image before the effects (part of the frame graph, ADR 0693): screen-space GI
- * and reflections (ADR 0687), then temporal anti-aliasing (ADR 0685), which resolves their noise. TAA's and SSGI's
- * histories reset together on a camera cut.
+ * A camera's screen-space passes (part of the frame graph, ADR 0693): screen-space GI and reflections (ADR 0687) over its
+ * opaque image, and temporal anti-aliasing (ADR 0685) over its whole drawn image, which resolves their noise. TAA's and
+ * SSGI's histories reset together on a camera cut, and start clean in a graph that was just built.
+ *
+ * ADR 0762: GI and reflections light the opaque scene before the transparent surfaces draw over it, as in Unreal and
+ * HDRP. The geometry pass they read (depth, normals, albedo, reflectivity) describes the opaque surfaces: run over the
+ * finished image they added the bounce light and reflections of the surface behind a window or a sign onto it.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -9,15 +13,25 @@ import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
 import { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask.js";
+import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { CameraPassPlan } from "../passPlan";
 import { SSR_SETTINGS, ssrStepPixels } from "../ssr";
 import "./ssrShaders";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
+import type { AdaptedEv } from "./autoExposure";
 import type { CameraView } from "./cameraView";
 import { FrameGraphSSGITask } from "./ssgiPasses";
 import { FrameGraphMycoTAATask } from "./temporalAA";
+
+/** A camera's screen-space GI and reflections over its opaque image, each null without it. */
+export interface ScreenSpaceLighting {
+  ssgi: FrameGraphSSGITask | null;
+  ssr: FrameGraphSSRRenderingPipelineTask | null;
+  /** The opaque image with them (the source when the plan has neither): a texture of its own, not the source. */
+  output: FrameGraphTextureHandle;
+}
 
 /** A camera's screen-space GI, reflections and TAA, each null without it. */
 export interface ScreenSpacePasses {
@@ -26,25 +40,25 @@ export interface ScreenSpacePasses {
   taa: FrameGraphMycoTAATask | null;
   /** Whether this frame's camera pose is a cut from the last, which resets the TAA and SSGI histories (ADR 0685, 0687). */
   cut: CameraCutDetector;
-  /** The image after them (the source when the plan has none). */
+  /** The image after TAA (the source without it). */
   output: FrameGraphTextureHandle;
 }
 
+/** Whether the plan has screen-space GI or reflections, which light the opaque image before the transparent pass. */
+export function hasScreenSpaceLighting(plan: CameraPassPlan): boolean {
+  return plan.ssgi !== null || plan.ssrRatio !== null;
+}
+
 /**
- * Adds camera `o.index`'s screen-space GI, reflections and TAA (as its plan asks, each needing the geometry pass) over
- * `o.source`. TAA jitters around `o.render`'s pass and those that drew depth before it (`o.before`: the geometry pass,
- * ADR 0743, and hair's depth prepass, ADR 0691 §3), whose depth must match the render pass's.
+ * Adds camera `o.index`'s screen-space GI, then reflections (which then show the bounced light), as its plan asks, over
+ * `o.source`: its opaque image, before the transparent surfaces draw (ADR 0762). Each reads the geometry pass. Their
+ * strengths, distances and steps are set in `updateScreenSpacePasses`.
  */
-export function addScreenSpacePasses(
-  graph: FrameGraph,
-  o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask | null; render: FrameGraphObjectRendererTask; before: readonly FrameGraphObjectRendererTask[]; source: FrameGraphTextureHandle },
-): ScreenSpacePasses {
+export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask; source: FrameGraphTextureHandle }): ScreenSpaceLighting {
   const { index: i, camera, plan, geometry } = o;
   let source = o.source;
-  // ADR 0687: screen-space GI, then reflections (which then show the bounced light), on the whole drawn image before TAA,
-  // which resolves their noise. Their strengths, distances and steps are set in `updateScreenSpacePasses`.
   let ssgi: FrameGraphSSGITask | null = null;
-  if (plan.ssgi && geometry) {
+  if (plan.ssgi) {
     ssgi = new FrameGraphSSGITask(`ssgi${i}`, graph, plan.ssgi.ratio, plan.ssgi.rays);
     ssgi.sourceTexture = source;
     ssgi.depthTexture = geometry.geometryViewDepthTexture;
@@ -56,7 +70,7 @@ export function addScreenSpacePasses(
     source = ssgi.outputTexture;
   }
   let ssr: FrameGraphSSRRenderingPipelineTask | null = null;
-  if (plan.ssrRatio !== null && geometry) {
+  if (plan.ssrRatio !== null) {
     ssr = new FrameGraphSSRRenderingPipelineTask(`ssr${i}`, graph, Constants.TEXTURETYPE_HALF_FLOAT);
     const r = ssr.ssr;
     r.ssrDownsample = plan.ssrRatio < 1 ? Math.round(1 / plan.ssrRatio) - 1 : 0; // Babylon's: 0 full size, 1 half
@@ -73,7 +87,65 @@ export function addScreenSpacePasses(
     graph.addTask(ssr);
     source = ssr.outputTexture;
   }
+  return { ssgi, ssr, output: source };
+}
 
+/** Copies a texture into another in the frames its `complete` says so. */
+class FrameGraphWriteBackTask extends FrameGraphTask {
+  constructor(
+    name: string,
+    frameGraph: FrameGraph,
+    private readonly source: FrameGraphTextureHandle,
+    readonly outputTexture: FrameGraphTextureHandle,
+    private readonly complete: () => boolean,
+  ) {
+    super(name, frameGraph);
+  }
+
+  override getClassName(): string {
+    return "MycoWriteBackTask";
+  }
+
+  record(): void {
+    const g = this._frameGraph;
+    const pass = g.addRenderPass(this.name);
+    pass.setRenderTarget(this.outputTexture);
+    pass.addDependencies(this.source);
+    pass.setExecuteFunc((context) => {
+      if (this.complete()) context.copyTexture(this.source);
+    });
+    const disabled = g.addRenderPass(`${this.name}_disabled`, true);
+    disabled.setRenderTarget(this.outputTexture);
+    disabled.addDependencies(this.source);
+    disabled.setExecuteFunc(() => {});
+  }
+}
+
+/**
+ * Copies the lit opaque image (`lit`, `addScreenSpaceLighting`'s output) back into the camera's opaque target (`opaque`),
+ * which the transparent pass then draws into with its depth buffer (multisampled or not). Without volumetric fog, whose
+ * apply pass writes it back itself. Only in frames `complete` says every pass that made `lit` drew: one skipped while its
+ * pipeline compiled (ADR 0698 §5) left its target as it was, an older frame, which the transparent surfaces then drew
+ * over (ADR 0762). The opaque image then stays as the render pass drew it, unlit, for that frame.
+ */
+export function addLitCopyBack(graph: FrameGraph, index: number, lit: FrameGraphTextureHandle, opaque: FrameGraphTextureHandle, complete: () => boolean): FrameGraphTask {
+  const task = new FrameGraphWriteBackTask(`litOpaque${index}`, graph, lit, opaque, complete);
+  graph.addTask(task);
+  return task;
+}
+
+/**
+ * Adds camera `o.index`'s TAA (as its plan asks, needing the geometry pass) over `o.source`, its whole drawn image, and
+ * gathers the camera's screen-space passes (`o.lighting`, added before its transparent pass, or null). TAA jitters around
+ * `o.render`'s pass and those that drew depth before it (`o.before`: the geometry pass, ADR 0743, and hair's depth
+ * prepass, ADR 0691 §3), whose depth must match the render pass's.
+ */
+export function addScreenSpacePasses(
+  graph: FrameGraph,
+  o: { index: number; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask | null; render: FrameGraphObjectRendererTask; before: readonly FrameGraphObjectRendererTask[]; source: FrameGraphTextureHandle; lighting: ScreenSpaceLighting | null },
+): ScreenSpacePasses {
+  const { index: i, plan, geometry } = o;
+  let source = o.source;
   // ADR 0685: temporal anti-aliasing on the whole drawn image, before the effects, so they work on a stable one. The
   // jitter goes into the materials' vertex stage (Babylon's TAA material plugin), leaving the motion vectors without it;
   // the history reprojects through them and is clamped to the current pixel's neighbourhood.
@@ -87,10 +159,20 @@ export function addScreenSpacePasses(
     graph.addTask(taa);
     source = taa.outputTexture;
   }
-  return { ssgi, ssr, taa, cut: new CameraCutDetector(), output: source };
+  // A new detector: the graph's first frame is a cut, so every history it keeps starts clean (ADR 0762).
+  return { ssgi: o.lighting?.ssgi ?? null, ssr: o.lighting?.ssr ?? null, taa, cut: new CameraCutDetector(), output: source };
 }
 
-/** Each frame: the camera cut that resets the histories, SSGI's settings and SSR's strength, reach and steps. */
+/**
+ * Before the graph records: automatic exposure's adapted EV (`BabylonAutoExposure.adaptedEv`, last frame's), or null
+ * without it, which TAA's resolve (ADR 0707) and SSGI's clamp of what it gathers (ADR 0762) read.
+ */
+export function setScreenSpaceExposure(p: ScreenSpacePasses, ev: AdaptedEv | null): void {
+  if (p.taa) p.taa.exposureEv = ev;
+  if (p.ssgi) p.ssgi.exposureEv = ev;
+}
+
+/** Each frame: the camera cut that resets the histories, the exposure, SSGI's settings and SSR's strength, reach and steps. */
 export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, engine: AbstractEngine): void {
   const e = v.effects;
   if (p.taa || p.ssgi) {
@@ -102,8 +184,11 @@ export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, eng
     p.taa?.prepare(cut);
     // ADR 0707: the exposure the finish pass applies (the compensation with automatic exposure).
     p.taa?.setExposure(v.exposure, !!e?.autoExposure);
-    // ADR 0687: the SSGI accumulation starts again on a cut too.
-    if (p.ssgi && e?.ssgi) p.ssgi.prepare(e.ssgi, cut);
+    // ADR 0687: the SSGI accumulation starts again on a cut too; ADR 0762: what it gathers is held under the exposure.
+    if (p.ssgi && e?.ssgi) {
+      p.ssgi.setExposure(v.exposure, !!e.autoExposure);
+      p.ssgi.prepare(e.ssgi, cut);
+    }
   }
   if (p.ssr && e?.ssr) {
     const r = p.ssr.ssr;
