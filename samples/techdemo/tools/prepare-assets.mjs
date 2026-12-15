@@ -42,7 +42,7 @@ sharp.concurrency(2);
  * The models (Poly Haven, CC0). `tris`: LOD0 triangle budget for the whole model; `tex`: the largest texture side;
  * `lod`: generated levels (null: none, for small props); `occluder`: the sidecar's occluder stand-in;
  * `alpha`: a Poly Haven map merged into a material's base colour alpha (the 1k glTF ships it separately);
- * `mask`: materials drawn alpha-tested instead of blended; `surfaces`: surfaces drawn with one of the sample's material assets.
+ * `mask`: materials drawn alpha-tested instead of blended; `cards`: leaf surfaces thinned by whole card to a triangle budget (counted in `tris`); `surfaces`: surfaces drawn with one of the sample's material assets.
  */
 const LOD3 = { levels: [{ ratio: 0.5, error: 0.01 }, { ratio: 0.25, error: 0.02 }, { ratio: 0.1, error: 0.05 }], attributes: true, permissive: false, lockBorders: false, pixelError: 1 };
 /** Model surfaces drawn with parallax (M9, below): the model's sidecar maps each one to its material asset. */
@@ -57,7 +57,7 @@ export const MODELS = [
   { name: "coast_land_rocks_02", tris: 50000, tex: 1024, lod: LOD3, occluder: "lod" },
   { name: "sand_rocks_small_01", tris: 16000, tex: 512, lod: LOD2, occluder: "none" },
   // Meadow (M1, station 10).
-  { name: "island_tree_01", tris: 90000, tex: 1024, lod: LOD3, occluder: "none", alpha: { island_tree_01_leaves: "leaves_alpha" }, mask: ["island_tree_01_leaves"], prune: true },
+  { name: "island_tree_01", tris: 140000, tex: 1024, lod: LOD3, occluder: "none", alpha: { island_tree_01_leaves: "leaves_alpha" }, mask: ["island_tree_01_leaves"], cards: { island_tree_01_leaves: 110000 }, prune: true },
   // Terrain details (ADR 0761): plants grown on the grass and moss layers, thin-instanced by the thousand, so small.
   { name: "grass_medium_01", tris: 3000, tex: 512, lod: LOD2, occluder: "none", alpha: { grass_medium_01: "Alpha" }, mask: ["grass_medium_01"] },
   { name: "flower_gazania", tris: 1200, tex: 512, lod: LOD2, occluder: "none", alpha: { flower_gazania: "Alpha" }, mask: ["flower_gazania"] },
@@ -553,12 +553,67 @@ function expStream(w, data, n, count, bits, mode) {
   return w.stream(filtered, count, stride, "ATTRIBUTES", "EXPONENTIAL", 34962);
 }
 
+/**
+ * Keep about `budget` triangles of a surface made of separate cards (leaves), choosing whole cards (connected pieces)
+ * by a fixed hash and growing each kept card about its centre so the crown keeps roughly its cover (SpeedTree's leaf
+ * reduction does the same). Scales `pos` in place.
+ */
+function thinCards(indices, pos, budget) {
+  const tris = indices.length / 3;
+  if (budget >= tris) return indices;
+  const parent = new Int32Array(pos.length / 3).map((_, i) => i);
+  const find = (i) => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  for (let t = 0; t < tris; t++) {
+    const a = find(indices[t * 3]);
+    for (let k = 1; k < 3; k++) {
+      const b = find(indices[t * 3 + k]);
+      if (a !== b) parent[b] = a;
+    }
+  }
+  const keep = budget / tris;
+  const grow = Math.min(3, 1 / Math.sqrt(keep));
+  const hash = (n) => {
+    let h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const kept = [];
+  const centre = new Map(); // root -> [x, y, z, n]
+  for (let t = 0; t < tris; t++) {
+    const root = find(indices[t * 3]);
+    if (hash(root) >= keep) continue;
+    kept.push(indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]);
+  }
+  const used = new Set(kept);
+  for (const v of used) {
+    const root = find(v);
+    const c = centre.get(root) ?? [0, 0, 0, 0];
+    c[0] += pos[v * 3]; c[1] += pos[v * 3 + 1]; c[2] += pos[v * 3 + 2]; c[3]++;
+    centre.set(root, c);
+  }
+  for (const v of used) {
+    const c = centre.get(find(v));
+    for (let k = 0; k < 3; k++) pos[v * 3 + k] = c[k] / c[3] + (pos[v * 3 + k] - c[k] / c[3]) * grow;
+  }
+  return Uint32Array.from(kept);
+}
+
 async function processModel(spec) {
   const dir = join(src, "models", spec.name);
   const gltf = JSON.parse(readFileSync(join(dir, `${spec.name}.gltf`), "utf8"));
   const bin = new Uint8Array(readFileSync(join(dir, gltf.buffers[0].uri))); // own ArrayBuffer, offset 0: aligned views
   const total = gltf.meshes.reduce((s, m) => s + m.primitives.reduce((t, p) => t + gltf.accessors[p.indices].count / 3, 0), 0);
-  const ratio = Math.min(1, spec.tris / total);
+  // Leaf cards (`cards`: surface -> triangle budget) are thinned by whole card, not simplified: meshopt collapses or
+  // prunes a four-triangle card, which left the island tree's crown bare. The rest share what is left of `tris`.
+  const cards = spec.cards ?? {};
+  const surfaceOf = (prim) => gltf.materials?.[prim.material]?.name;
+  const cardTris = gltf.meshes.reduce((s, m) => s + m.primitives.reduce((t, p) => t + (cards[surfaceOf(p)] !== undefined ? gltf.accessors[p.indices].count / 3 : 0), 0), 0);
+  const cardBudget = Object.values(cards).reduce((a, b) => a + b, 0);
+  const ratio = Math.min(1, Math.max(0, spec.tris - cardBudget) / Math.max(1, total - cardTris));
   const w = new GlbWriter();
   let kept = 0;
 
@@ -577,7 +632,9 @@ async function processModel(spec) {
       }
       let indices = readAccessor(gltf, bin, prim.indices, true).data;
 
-      if (ratio < 1) {
+      const cardBudgetHere = cards[surfaceOf(prim)];
+      if (cardBudgetHere !== undefined) indices = thinCards(indices, pos, cardBudgetHere);
+      else if (ratio < 1) {
         // Normals (and vertex colours) weigh in; UV seams are kept because seam vertices share positions.
         const an = (nrm ? 3 : 0) + (col ? 4 : 0);
         const attrs = new Float32Array(Math.max(1, an) * count);

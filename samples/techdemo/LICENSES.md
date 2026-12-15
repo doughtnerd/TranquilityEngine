@@ -449,7 +449,7 @@ screen (M7) must name it.
 | `models/coast_land_rocks_02.glb.meta.json` | [Coast Land Rocks 02](https://polyhaven.com/a/coast_land_rocks_02) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
 | `models/sand_rocks_small_01.glb` | [Sand Rocks Small 01](https://polyhaven.com/a/sand_rocks_small_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 16000 triangles (from 739469), textures WebP ≤ 512px |
 | `models/sand_rocks_small_01.glb.meta.json` | [Sand Rocks Small 01](https://polyhaven.com/a/sand_rocks_small_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
-| `models/island_tree_01.glb` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 86930 triangles (from 1599403), textures WebP ≤ 1024px |
+| `models/island_tree_01.glb` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 138063 triangles (from 1599403), textures WebP ≤ 1024px |
 | `models/island_tree_01.glb.meta.json` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
 | `models/grass_medium_01.glb` | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 3002 triangles (from 24730), textures WebP ≤ 512px |
 | `models/grass_medium_01.glb.meta.json` | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |

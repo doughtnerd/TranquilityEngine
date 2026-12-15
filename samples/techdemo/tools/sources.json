@@ -272,7 +272,7 @@
       "models/island_tree_01.glb",
       "models/island_tree_01.glb.meta.json"
     ],
-    "settings": "LOD0 86930 triangles (from 1599403), textures WebP ≤ 1024px"
+    "settings": "LOD0 138063 triangles (from 1599403), textures WebP ≤ 1024px"
   },
   "Lantern_01": {
     "kind": "model",
