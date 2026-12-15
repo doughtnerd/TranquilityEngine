@@ -83,7 +83,7 @@ for (const language of ["wgsl", "glsl"] as const) {
       expect(defined(taa.defines, "ALPHATEST")).toBe(true);
       expect(defined(taa.defines, "MYCO_HAIR_HASHED")).toBe(true);
       expect(count(taa.fragment, /alpha\s*<\s*\(mycoHairCut\)/g)).toBe(2);
-      expect(taa.fragment).toMatch(/mycoHairCut = mycoHairHashedThreshold\(hairP, max\(length\((dpdx|dFdx)\(hairP\)\)/);
+      expect(taa.fragment).toMatch(/mycoHairCut = mycoHashedThreshold\(hairP, max\(length\((dpdx|dFdx)\(hairP\)\)/);
       Graphics._apply("Low");
       const plain = await hairText();
       expect(defined(plain.defines, "MYCO_HAIR_HASHED")).toBe(false);
@@ -127,7 +127,7 @@ for (const language of ["wgsl", "glsl"] as const) {
       const others = (t: { defines: string }) => t.defines.split("\n").filter((d) => !/\bDEPTHPREPASS\b/.test(d));
       expect(others(depth)).toEqual(others(lit));
       const f = depth.fragment;
-      const threshold = f.search(/mycoHairCut = mycoHairHashedThreshold\(/);
+      const threshold = f.search(/mycoHairCut = mycoHashedThreshold\(/);
       const stop = f.search(/#ifdef DEPTHPREPASS\b/);
       expect(threshold).toBeGreaterThan(0);
       expect(stop).toBeGreaterThan(threshold); // the threshold is set before Babylon's depth-only stop…

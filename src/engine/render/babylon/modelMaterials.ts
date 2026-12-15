@@ -16,6 +16,9 @@ import { pbr } from "./enginePbr";
 import { flipInMatrix, keepTextureTransformLive } from "./liveTextureTransforms";
 import { onOwnerDisposed } from "./materialClone";
 import { isSrgbMap, setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
+import { bitmapOf, imageBlob, type CoverageSource } from "../textures/coverageBuilder";
+import { setCutout } from "./cutout";
+import { cutoutTexture } from "./cutoutTextures";
 
 let bufferTextures = 0;
 
@@ -41,6 +44,32 @@ function surfaceTexture(scene: Scene, info: TextureInfo | null | undefined, line
   return tex;
 }
 
+/**
+ * A masked surface's colour texture (ADR 0760 §1): mips that keep its coverage at `cutoff`, built from the model's image
+ * (its URL, its bytes or the decoded image). A KTX2 image comes with its own mips and is left as it is.
+ */
+function cutoutSurfaceTexture(scene: Scene, info: TextureInfo | null | undefined, cutoff: number): Texture | null {
+  if (!info || info.mimeType === "image/ktx2") return surfaceTexture(scene, info);
+  let source: () => Promise<CoverageSource>;
+  let fallback: { url: string; buffer?: unknown };
+  if (info.src) {
+    const src = info.src;
+    source = () => imageBlob(src);
+    fallback = { url: src };
+  } else if (info.bytes) {
+    const bytes = info.bytes;
+    source = async () => new Blob([bytes as BlobPart], info.mimeType ? { type: info.mimeType } : {});
+    fallback = { url: `data:myco-model-texture-${++bufferTextures}`, buffer: bytes };
+  } else if (info.image) {
+    const image = info.image;
+    source = () => bitmapOf(image as ImageBitmapSource);
+    fallback = { url: `data:myco-model-texture-${++bufferTextures}`, buffer: image };
+  } else return null;
+  const tex = cutoutTexture(scene, { cutoff, source, fallback, invertY: true, samplingMode: Texture.TRILINEAR_SAMPLINGMODE, gammaSpace: true });
+  if (info.uvSet) tex.coordinatesIndex = info.uvSet;
+  return tex;
+}
+
 let ktx2Registered: Promise<unknown> | null = null;
 /** Babylon's KTX2 texture loader, registered on the first KTX2 texture (glTF KHR_texture_basisu, ADR 0088). */
 function ensureKtx2Loader(): void {
@@ -59,7 +88,9 @@ function surfaceMaterial(scene: Scene, cache: WeakMap<object, BabylonMaterial>, 
   made.roughness = surface.roughness;
   made.backFaceCulling = !surface.doubleSided;
   if (surface.doubleSided) made.twoSidedLighting = true;
-  made.albedoTexture = surfaceTexture(scene, surface.map);
+  const masked = surface.alphaMode === "mask";
+  made.albedoTexture = masked ? cutoutSurfaceTexture(scene, surface.map, surface.alphaCutoff ?? 0.5) : surfaceTexture(scene, surface.map);
+  setCutout(made, masked); // ADR 0760 §2: the edge follows the anti-aliasing mode
   if (surface.alphaMode === undefined) {
     if (surface.transparent && surface.opacity < 1) {
       made.alpha = surface.opacity;

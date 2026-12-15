@@ -131,7 +131,7 @@ const mainBegin = (language: PbrLanguage): string => {
     "#ifdef ALPHATEST",
     "mycoHairCut = ALPHATESTVALUE;",
     "#if defined(MYCO_HAIR) && defined(MYCO_HAIR_HASHED)",
-    `{\n${decl} = ${g.position};\nmycoHairCut = mycoHairHashedThreshold(hairP, ${g.derivative("hairP")}, ${g.uniform("mycoHairParams")}.z);\n}`,
+    `{\n${decl} = ${g.position};\nmycoHairCut = mycoHashedThreshold(hairP, ${g.derivative("hairP")}, ${g.uniform("mycoHairParams")}.z);\n}`,
     "#endif",
     "#endif",
   ].join("\n");

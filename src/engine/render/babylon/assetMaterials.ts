@@ -15,7 +15,7 @@ import type { KeywordValue } from "../../scene/shaderKeywords";
 import type { CompiledShaderGraph } from "../shaderGraph/compile";
 import type { ShaderLevel } from "../../core/graphics";
 import { Graphics } from "../Graphics";
-import { isStampCurrent, resolveMaterial, type AssetRead, type MaterialStamp, type MaterialWarning, type ResolvedMaterial } from "../materialResolution";
+import { isStampCurrent, resolveMaterial, type AssetRead, type MaterialStamp, type MaterialWarning, type ResolvedMaterial, type TextureUse } from "../materialResolution";
 import type { BabylonGraphMaterial, LoadGraphTexture } from "./graphMaterial";
 import type { MaterialCopies } from "./materialCopies";
 import { applyBuiltinSettings, builtinParallaxMap, builtinTextureSlots } from "./builtinMaterials";
@@ -37,10 +37,10 @@ export interface AssetMaterialsDeps {
   readonly scene: Scene;
   readonly read: AssetRead;
   readonly copies: MaterialCopies;
-  /** A colour texture for a built-in material's slot. */
-  loadTexture(image: string): Promise<Texture>;
+  /** A texture for a built-in material's slot, for a use (`color` unless said). */
+  loadTexture(image: string, use?: TextureUse): Promise<Texture>;
   /** The texture `loadTexture` would give, if it has loaded already, else null. */
-  loadedTexture(image: string): Texture | null;
+  loadedTexture(image: string, use?: TextureUse): Texture | null;
   readonly loadGraphTexture: LoadGraphTexture;
   warn(w: MaterialWarning): void;
 }
@@ -208,13 +208,13 @@ export class AssetMaterials {
       };
       // A texture loaded already (for another material, a line's texture) goes on now, not in a promise callback: a
       // copy made right after this (a line's or decal's look, ADR 0492) would otherwise miss it and never draw it.
-      const loaded = this.deps.loadedTexture(image);
+      const loaded = this.deps.loadedTexture(image, slot.use);
       if (loaded) {
         put(loaded);
         continue;
       }
       this.deps
-        .loadTexture(image)
+        .loadTexture(image, slot.use)
         .then((shared) => {
           if (this.assets.get(path) !== entry) return; // replaced meanwhile
           put(shared);
