@@ -1,7 +1,8 @@
 // ADR 0760 §1: a cut-out colour texture gets storage for every mip level and each coverage-preserving level uploaded
 // into it, flipped as an ordinary texture is; its copies share the levels; and where the image can't be decoded it loads
-// as an ordinary texture. Drives `cutoutTexture` on a NullEngine, watching the engine calls Babylon's backends implement
-// (`createRawTexture`, `updateTextureData`), with the browser's decoder stood in for by stubs.
+// as an ordinary texture; and a restored graphics context gets the levels back. Drives `cutoutTexture` on a NullEngine,
+// watching the engine calls Babylon's backends implement (`createRawTexture`, `updateTextureData`), with the browser's
+// decoder stood in for by stubs.
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
@@ -78,6 +79,52 @@ describe("cut-out textures on Babylon (ADR 0760 §1)", () => {
       expect(early.getInternalTexture()).toBe(internal);
       expect(tex.clone().getInternalTexture()).toBe(internal);
       expect(created).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("builds and uploads its levels again on a restored context, into the texture its copies share", async () => {
+    stubDecoder();
+    const { scene, created, uploads, dispose } = setup();
+    try {
+      let loaded!: () => void;
+      const ready = new Promise<void>((resolve) => (loaded = resolve));
+      const tex = cutoutTexture(scene, load(), { onLoad: () => loaded() });
+      await ready;
+      const copy = tex.clone();
+      const internal = tex.getInternalTexture()!;
+      uploads.length = 0;
+      // What Babylon's restore does for each of its textures (`_rebuildInternalTextures`; a NullEngine lists no raw ones).
+      internal._rebuild();
+      expect(internal.isReady).toBe(false); // what samples it waits meanwhile
+      await vi.waitFor(() => expect(internal.isReady).toBe(true));
+      expect(created).toHaveBeenCalledTimes(2);
+      expect(uploads.map((u) => [u.lod, u.width, u.height])).toEqual([[0, 6, 4], [1, 3, 2], [2, 1, 1]]);
+      expect(tex.getInternalTexture()).toBe(internal);
+      expect(copy.getInternalTexture()).toBe(internal);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("loads the ordinary image on a restored context where the levels can't be built again", async () => {
+    stubDecoder();
+    const { engine, scene, created, dispose } = setup();
+    try {
+      let loaded!: () => void;
+      const ready = new Promise<void>((resolve) => (loaded = resolve));
+      let reads = 0;
+      const tex = cutoutTexture(scene, load({ source: async () => (reads++ ? Promise.reject(new Error("gone")) : new Blob([new Uint8Array([1])])) }), { onLoad: () => loaded() });
+      await ready;
+      const internal = tex.getInternalTexture()!;
+      const ordinary = vi.spyOn(engine, "createTexture");
+      internal._rebuild();
+      await vi.waitFor(() => expect(internal.isReady).toBe(true));
+      expect(ordinary).toHaveBeenCalledTimes(1);
+      expect(ordinary.mock.calls[0][0]).toBe(load().fallback.url);
+      expect(created).toHaveBeenCalledTimes(1);
+      expect(tex.getInternalTexture()).toBe(internal);
     } finally {
       dispose();
     }

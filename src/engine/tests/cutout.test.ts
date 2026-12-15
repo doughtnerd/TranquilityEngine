@@ -52,8 +52,8 @@ for (const language of ["wgsl", "glsl"] as const) {
       expect(defined(t.defines, "ALPHATEST")).toBe(true);
       expect(defined(t.defines, "MYCO_CUTOUT")).toBe(true);
       expect(count(t.fragment, /alpha\s*<\s*\(mycoCutoutTest\(alpha\)\)/g)).toBe(2);
-      expect(t.fragment).toContain("mycoCutoutCut = ALPHATESTVALUE;");
-      expect(t.fragment.indexOf("mycoCutoutCut = ALPHATESTVALUE;")).toBeLessThan(t.fragment.search(/albedoOpacityOut\s*=\s*albedoOpacityBlock\(/));
+      expect(t.fragment).toContain("mycoCutoutAt = ALPHATESTVALUE;\nmycoCutoutCut = mycoCutoutAt;");
+      expect(t.fragment.indexOf("mycoCutoutAt = ALPHATESTVALUE;")).toBeLessThan(t.fragment.search(/albedoOpacityOut\s*=\s*albedoOpacityBlock\(/));
       expect(t.fragment).toContain(language === "wgsl" ? "var<private> mycoCutoutCut: f32;" : "float mycoCutoutCut;");
     });
 
@@ -62,7 +62,8 @@ for (const language of ["wgsl", "glsl"] as const) {
       const taa = await text();
       expect(defined(taa.defines, "MYCO_CUTOUT_HASHED")).toBe(true);
       expect(defined(taa.defines, "MYCO_CUTOUT_A2C")).toBe(false);
-      expect(taa.fragment).toMatch(/mycoCutoutCut = mycoCutoutHashedCut\(mycoHashedThreshold\(cutoutP, max\(length\((dpdx|dFdx)\(cutoutP\)\)/);
+      expect(taa.fragment).toMatch(/mycoCutoutHash = mycoHashedThreshold\(cutoutP, max\(length\((dpdx|dFdx)\(cutoutP\)\)/);
+      expect(taa.fragment.indexOf("mycoCutoutCut = mycoCutoutHashedCut(mycoCutoutHash, mycoCutoutAt);")).toBeGreaterThan(taa.fragment.search(/mycoCutoutHash = mycoHashedThreshold/));
       for (const tier of ["Low", "Medium"]) {
         Graphics._apply(tier); // off, SMAA
         const plain = await text();
@@ -78,7 +79,7 @@ for (const language of ["wgsl", "glsl"] as const) {
       expect(defined(t.defines, "MYCO_CUTOUT_A2C")).toBe(true);
       expect(defined(t.defines, "MYCO_CUTOUT_HASHED")).toBe(false);
       expect(t.fragment).toMatch(/mycoCutoutParams\.y > 0\.5\) \{\s*mycoCutoutCut = 0\.0;/);
-      const ramp = t.fragment.search(/finalColor\.a = clamp\(\(mycoCutoutAlpha - ALPHATESTVALUE\) \/ cutoutWidth \+ 0\.5, 0\.0, 1\.0\);/);
+      const ramp = t.fragment.search(/finalColor\.a = clamp\(\(mycoCutoutAlpha - mycoCutoutAt\) \/ cutoutWidth \+ 0\.5, 0\.0, 1\.0\);/);
       expect(ramp).toBeGreaterThan(t.fragment.search(/fwidth\(mycoCutoutAlpha\)/));
       expect(ramp).toBeGreaterThan(t.fragment.search(/finalColor\s*[:=]/)); // after Babylon's final colour (alpha 1 after its test)…
       expect(ramp).toBeLessThan(t.fragment.lastIndexOf(language === "wgsl" ? "fragmentOutputs.color=finalColor" : "gl_FragColor=finalColor")); // …before it is written
@@ -88,6 +89,31 @@ for (const language of ["wgsl", "glsl"] as const) {
       const hair = await text({ ...defaultMaterialSettings("hair"), alphaMode: "mask" });
       expect(hair.fragment).not.toContain("mycoCutout");
       expect(count(hair.fragment, /alpha\s*<\s*\(mycoHairCut\)/g)).toBe(2);
+    });
+
+    it("gives a material that stops being hair the cut-out edge again, and takes it away when it becomes hair", async () => {
+      Graphics._apply("High"); // TAA: the edge is hashed, hair's test too
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        const m = new PBRMaterial("m", scene);
+        applyBuiltinSettings(m, { ...defaultMaterialSettings("hair"), alphaMode: "mask" });
+        applyBuiltinSettings(m, MASK); // a script's Material: hair, then a lit mask
+        const lit = await shaderText(m);
+        expect(defined(lit.defines, "MYCO_HAIR")).toBe(false);
+        expect(defined(lit.defines, "MYCO_CUTOUT_HASHED")).toBe(true);
+        expect(count(lit.fragment, /alpha\s*<\s*\(mycoCutoutTest\(alpha\)\)/g)).toBe(2);
+        expect(lit.fragment).not.toMatch(/alpha\s*<\s*\(mycoHairCut\)/);
+        applyBuiltinSettings(m, { ...defaultMaterialSettings("hair"), alphaMode: "mask" }); // and hair again
+        const hair = await shaderText(m);
+        expect(defined(hair.defines, "MYCO_HAIR")).toBe(true);
+        expect(defined(hair.defines, "MYCO_CUTOUT_HASHED")).toBe(false);
+        expect(hair.fragment).not.toMatch(/mycoCutoutTest|mycoCutoutCut/); // its uniform stays declared, nothing reads it
+        expect(count(hair.fragment, /alpha\s*<\s*\(mycoHairCut\)/g)).toBe(2);
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
     });
 
     it("leaves opaque and blended materials without it", async () => {

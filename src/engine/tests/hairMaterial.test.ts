@@ -111,7 +111,9 @@ for (const language of ["wgsl", "glsl"] as const) {
       });
       expect(defined(off.defines, "MYCO_HAIR")).toBe(false);
       expect(defined(off.defines, "ANISOTROPIC")).toBe(false);
-      expect(off.fragment).toContain("mycoHairCut = ALPHATESTVALUE;");
+      // No hair code (its uniforms stay declared): the alpha test is Babylon's own, or the cut-out plugin's (ADR 0760 §2).
+      expect(off.fragment).not.toContain("mycoHairCut");
+      expect(off.fragment).toMatch(/\balpha\s*<\s*ALPHATESTVALUE\b/);
     });
 
     it("draws the depth prepass as Babylon's depth-only variant: the same hashed alpha test, then nothing lit", async () => {

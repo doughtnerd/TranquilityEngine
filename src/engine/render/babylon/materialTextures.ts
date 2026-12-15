@@ -1,8 +1,9 @@
 /**
  * @internal The material library's textures (ADR 0127, 0566): texture assets loaded once per path and use, sampled by
  * their import settings (ADR 0040) and sampled again when those change, render texture assets borrowed from their
- * owner (ADR 0109), and whether anything is still loading. A cut-out surface's colour (the `cutout` use, ADR 0760) gets
- * mips of its own that keep its coverage (`cutoutTextures.ts`). It says when a borrowed render texture is replaced, so the
+ * owner (ADR 0109), and whether anything is still loading. A cut-out surface's colour (the `cutout` use, ADR 0760), and a
+ * graph's colour texture whose alpha the graph clips (`graphCutout`), get mips of their own that keep their coverage
+ * (`cutoutTextures.ts`). It says when a borrowed render texture is replaced, so the
  * library can rebuild what sampled it.
  */
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
@@ -12,7 +13,7 @@ import { normalizeAssetPath } from "../../scene/assetPath";
 import { isRenderTexturePath } from "../renderTexture";
 import { imageBlob } from "../textures/coverageBuilder";
 import { cutoutTexture } from "./cutoutTextures";
-import { samplingOf, samplingSource, textureLoad, type MaterialWarning, type Sampling, type TextureUse } from "../materialResolution";
+import { graphTextureUse, samplingOf, samplingSource, textureLoad, type MaterialWarning, type Sampling, type TextureUse } from "../materialResolution";
 
 export interface MaterialTexturesOptions {
   /** A render texture asset's texture (ADR 0109), or null; without it render texture paths fail to load. */
@@ -44,8 +45,11 @@ export class MaterialTextures {
     private readonly opts: MaterialTexturesOptions,
   ) {}
 
-  /** What graph materials load their texture properties with: a linear texture as data, else as colour. */
-  readonly graphLoader = (p: string, linear: boolean): Promise<Texture> => this.load(p, linear ? "graphData" : "graphColor");
+  /**
+   * What graph materials load their texture properties with: a linear texture as data, else as colour, with
+   * coverage-preserving mips when the graph clips its alpha at `cutoff` (ADR 0760).
+   */
+  readonly graphLoader = (p: string, linear: boolean, cutoff?: number): Promise<Texture> => this.load(p, graphTextureUse(linear, cutoff));
 
   /** A loaded texture, else null while it starts loading (`onReady` runs once with it); a failed load warns once per path and use. */
   texture(path: string, use: TextureUse = "color", onReady?: (texture: Texture) => void): Texture | null {

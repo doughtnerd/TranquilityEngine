@@ -17,12 +17,19 @@
  * coverage-preserving mips (`cutoutTextures.ts`).
  *
  * Where the code goes: `CUSTOM_FRAGMENT_DEFINITIONS` (the threshold's globals and functions),
- * `CUSTOM_FRAGMENT_MAIN_BEGIN` (the threshold, before Babylon's albedo block tests alpha), `alphaTestCutoff` (the test
- * reads the threshold, and records the alpha it tests), `CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR` (alpha to coverage's alpha).
+ * `CUSTOM_FRAGMENT_MAIN_BEGIN` (the pixel's hash and the threshold, before Babylon's albedo block tests alpha),
+ * `alphaTestCutoff` (the test reads the threshold, and records the alpha it tests), `CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR`
+ * (alpha to coverage's alpha).
  *
- * Hair keeps its own test (ADR 0691 §3): a material with the hair plugin gets no code from this one (the two would put
- * their thresholds at the same point). Graph materials clip in their own code (`graphMaterial.ts`) and don't use it.
- * The plugin registers its class with Babylon so a material's clone carries it. Not public API (ADR 0010).
+ * Shader graphs clip in their own code, after the graph's alpha, at a cutoff that can vary per pixel (`graphMaterial.ts`):
+ * their material has the plugin in `clip` mode (`setCutout(m, true, "clip")`, define `MYCO_CUTOUT_CLIP`), which puts
+ * the hash at the start of `main` and alpha to coverage's alpha before the colour is written, and the graph's clip is
+ * `cutoutClipCode`: the same threshold at the graph's cutoff, then the discard. One edge, one hash, for both.
+ *
+ * Hair keeps its own test (ADR 0691 §3): while a material is hair (the hair plugin on) this one gives no code and the
+ * plain edge (the two would put their thresholds at the same point); once the hair plugin is off, the material's next
+ * program has this plugin's code again. The plugin registers its class with Babylon so a material's clone carries it.
+ * Not public API (ADR 0010).
  */
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
@@ -36,7 +43,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { Graphics } from "../Graphics";
 import { HASHED_ALPHA } from "../hashedAlpha";
 import { shaderSource } from "../shaderSource/shaderSource";
-import { HAIR_PLUGIN } from "./hairMaterial";
+import { hairPlugin } from "./hairMaterial";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections, type PbrLanguage } from "./pbrInjection";
 
@@ -56,18 +63,22 @@ class CutoutDefines extends MaterialDefines {
   MYCO_CUTOUT = false;
   MYCO_CUTOUT_HASHED = false;
   MYCO_CUTOUT_A2C = false;
+  MYCO_CUTOUT_CLIP = false;
 }
 
 /**
- * The threshold's globals, the test's hook (it records the alpha it tests, for alpha to coverage) and the hashed
- * threshold centred on the cutoff: a hash `h` uniform over (0, 1] becomes a threshold below the cutoff for h < ½ and
- * above it for h > ½, so the share of frames a pixel draws rises from 0 at alpha 0 through ½ at the cutoff to 1 at 1.
+ * The threshold's globals (the threshold, the alpha tested, the cutoff it is centred on, the pixel's hash), the test's
+ * hook (it records the alpha it tests, for alpha to coverage) and the hashed threshold centred on the cutoff: a hash `h`
+ * uniform over (0, 1] becomes a threshold below the cutoff for h < ½ and above it for h > ½, so the share of frames a
+ * pixel draws rises from 0 at alpha 0 through ½ at the cutoff to 1 at 1.
  */
 const DEFINITIONS = shaderSource(
   HASHED_ALPHA,
   /* KSL */ `
 GLOBAL(KF, mycoCutoutCut);
 GLOBAL(KF, mycoCutoutAlpha);
+GLOBAL(KF, mycoCutoutAt);
+GLOBAL(KF, mycoCutoutHash);
 
 FN(KF, mycoCutoutTest, KF a) {
   mycoCutoutAlpha = a;
@@ -89,44 +100,72 @@ const GLUE: Record<PbrLanguage, { position: string; derivative: (p: string) => s
   glsl: { position: "vPositionW", derivative: (p) => `max(length(dFdx(${p})), length(dFdy(${p})))`, params: "mycoCutoutParams", decl: "vec3 cutoutP" },
 };
 
-/** The threshold, before Babylon's albedo block tests alpha: the cutoff, hashed around it, or nothing (alpha to coverage). */
-const mainBegin = (language: PbrLanguage): string => {
+/** The pixel's hash while hashed, at the start of `main` (the derivatives need uniform control flow). */
+const hashCode = (language: PbrLanguage): string => {
   const g = GLUE[language];
-  return [
-    "#ifdef ALPHATEST",
-    "mycoCutoutCut = ALPHATESTVALUE;",
-    "#ifdef MYCO_CUTOUT_HASHED",
-    `{\n${g.decl} = ${g.position};\nmycoCutoutCut = mycoCutoutHashedCut(mycoHashedThreshold(cutoutP, ${g.derivative("cutoutP")}, ${g.params}.x), ALPHATESTVALUE);\n}`,
-    "#endif",
-    "#ifdef MYCO_CUTOUT_A2C",
-    `if (${g.params}.y > 0.5) {\nmycoCutoutCut = 0.0;\n}`,
-    "#endif",
-    "#endif",
-  ].join("\n");
+  return ["#ifdef MYCO_CUTOUT_HASHED", `{\n${g.decl} = ${g.position};\nmycoCutoutHash = mycoHashedThreshold(cutoutP, ${g.derivative("cutoutP")}, ${g.params}.x);\n}`, "#endif"].join("\n");
 };
 
-/** Alpha to coverage's alpha: the tested alpha as a one-pixel ramp at the cutoff (the colour's alpha is 1 after the test). */
-const beforeFragColor = (language: PbrLanguage): string => {
+/** The threshold for a cutoff (an expression, evaluated once): the cutoff, hashed around it, or nothing (alpha to coverage). */
+const thresholdCode = (language: PbrLanguage, cutoff: string): string =>
+  [
+    `mycoCutoutAt = ${cutoff};`,
+    "mycoCutoutCut = mycoCutoutAt;",
+    "#ifdef MYCO_CUTOUT_HASHED",
+    "mycoCutoutCut = mycoCutoutHashedCut(mycoCutoutHash, mycoCutoutAt);",
+    "#endif",
+    "#ifdef MYCO_CUTOUT_A2C",
+    `if (${GLUE[language].params}.y > 0.5) {\nmycoCutoutCut = 0.0;\n}`,
+    "#endif",
+  ].join("\n");
+
+/** Babylon's alpha test: the threshold at its cutoff, before its albedo block tests alpha. */
+const mainBegin = (language: PbrLanguage): string => ["#ifdef ALPHATEST", hashCode(language), thresholdCode(language, "ALPHATESTVALUE"), "#endif"].join("\n");
+
+/**
+ * Alpha to coverage's alpha: the tested alpha as a one-pixel ramp at the cutoff (the colour's alpha is 1 after the test).
+ * `when` is the condition its code compiles under.
+ */
+const beforeFragColor = (language: PbrLanguage, when: string): string => {
   const g = GLUE[language];
   const decl = language === "wgsl" ? "let cutoutWidth: f32" : "float cutoutWidth";
   return [
-    "#if defined(ALPHATEST) && defined(MYCO_CUTOUT_A2C)",
+    `#if ${when}`,
     "{",
     `${decl} = max(fwidth(mycoCutoutAlpha), 0.0001);`,
-    `if (${g.params}.y > 0.5) {\nfinalColor.a = clamp((mycoCutoutAlpha - ALPHATESTVALUE) / cutoutWidth + 0.5, 0.0, 1.0);\n}`,
+    `if (${g.params}.y > 0.5) {\nfinalColor.a = clamp((mycoCutoutAlpha - mycoCutoutAt) / cutoutWidth + 0.5, 0.0, 1.0);\n}`,
     "}",
     "#endif",
   ].join("\n");
 };
 
+/** How a material's alpha is tested: Babylon's alpha test (`ALPHATEST`), or a clip in the material's own code (a graph's). */
+export type CutoutTest = "babylon" | "clip";
+
 /** The plugin's code in one language, for Babylon's `getCustomCode`. */
-export function cutoutFragmentCode(language: PbrLanguage): { [point: string]: string } {
+export function cutoutFragmentCode(language: PbrLanguage, test: CutoutTest = "babylon"): { [point: string]: string } {
+  if (test === "clip") {
+    return {
+      CUSTOM_FRAGMENT_DEFINITIONS: DEFINITIONS.text(language),
+      CUSTOM_FRAGMENT_MAIN_BEGIN: hashCode(language),
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: beforeFragColor(language, "defined(MYCO_CUTOUT_A2C)"),
+    };
+  }
   return {
     CUSTOM_FRAGMENT_DEFINITIONS: DEFINITIONS.text(language),
     CUSTOM_FRAGMENT_MAIN_BEGIN: mainBegin(language),
-    CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: beforeFragColor(language),
+    CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: beforeFragColor(language, "defined(ALPHATEST) && defined(MYCO_CUTOUT_A2C)"),
     ...pbrInjections(language, "fragment", { alphaTestCutoff: "mycoCutoutTest(alpha)" }),
   };
+}
+
+/**
+ * A clip in a material's own code (a shader graph's Alpha Clip) by the cut-out edge, after `alpha` is set: the
+ * threshold at `cutoff` (an expression in `language`), and the pixel discarded below it. The material has the plugin
+ * in `clip` mode (`setCutout(m, true, "clip")`), whose globals and defines it reads.
+ */
+export function cutoutClipCode(language: PbrLanguage, cutoff: string): string {
+  return ["{", thresholdCode(language, cutoff), "mycoCutoutAlpha = alpha;", "if (alpha < mycoCutoutCut) { discard; }", "}"].join("\n");
 }
 
 /** The engine's alpha to coverage switch (Babylon's WebGL2 and WebGPU extensions) and its current target's sample count. */
@@ -138,6 +177,8 @@ interface CoverageEngine {
 /** @internal The cut-out edge's plugin on one PBR material. */
 export class MycoCutoutPlugin extends MycoMaterialPlugin {
   private on = true;
+  /** Where the material tests alpha: Babylon's test, or its own code's clip (`cutoutClipCode`). */
+  private where: CutoutTest = "babylon";
   /** The edge the program compiled with (the tier's anti-aliasing can change under it). */
   private compiled: CutoutEdge | null = null;
   /** Whether this draw switched alpha to coverage on, for `unbind` to switch it off. */
@@ -173,8 +214,25 @@ export class MycoCutoutPlugin extends MycoMaterialPlugin {
     this.markAllDefinesAsDirty();
   }
 
+  /** Where the material tests alpha (`clip`: its own code clips, with `cutoutClipCode`). */
+  get test(): CutoutTest {
+    return this.where;
+  }
+
+  set test(test: CutoutTest) {
+    if (test === this.where) return;
+    this.where = test;
+    this.markAllDefinesAsDirty();
+  }
+
+  /** Whether the material is hair now: hair tests alpha with its own threshold at the same point (ADR 0691 §3). */
+  private hair(): boolean {
+    return hairPlugin(this._material) !== null;
+  }
+
+  /** The edge: the tier's while cut out and not hair, else the plain test. */
   private edge(): CutoutEdge {
-    return this.on ? cutoutEdge() : "plain";
+    return this.on && !this.hair() ? cutoutEdge() : "plain";
   }
 
   override prepareDefines(defines: CutoutDefines): void {
@@ -182,6 +240,7 @@ export class MycoCutoutPlugin extends MycoMaterialPlugin {
     defines.MYCO_CUTOUT = this.on;
     defines.MYCO_CUTOUT_HASHED = edge === "hashed";
     defines.MYCO_CUTOUT_A2C = edge === "coverage";
+    defines.MYCO_CUTOUT_CLIP = this.where === "clip";
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
@@ -221,23 +280,28 @@ export class MycoCutoutPlugin extends MycoMaterialPlugin {
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
     if (shaderType !== "fragment") return null;
-    // Hair tests alpha with its own threshold at the same point (ADR 0691 §3).
-    if (this._material.pluginManager?.getPlugin(HAIR_PLUGIN)) return null;
-    return cutoutFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl");
+    const code = cutoutFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl", this.where);
+    // Hair tests alpha with its own threshold at the same point (ADR 0691 §3): while the material is hair, no code. The
+    // points stay named (empty), because Babylon collects a material's points only when a plugin is added: a material
+    // that stops being hair gets the code again in the program it compiles next.
+    if (this.hair()) for (const point of Object.keys(code)) code[point] = "";
+    return code;
   }
 
-  /** A clone's plugin (Babylon's `_clonePlugins`) takes whether it is cut out. */
+  /** A clone's plugin (Babylon's `_clonePlugins`) takes whether it is cut out, and where it tests. */
   override copyTo(plugin: MycoCutoutPlugin): void {
     plugin.cutout = this.on;
+    plugin.test = this.where;
   }
 
   override serialize(): ReturnType<MycoMaterialPlugin["serialize"]> {
-    return { ...super.serialize(), cutoutOn: this.on };
+    return { ...super.serialize(), cutoutOn: this.on, cutoutTest: this.where };
   }
 
-  override parse(source: { cutoutOn?: boolean }, scene: Scene, rootUrl: string): void {
+  override parse(source: { cutoutOn?: boolean; cutoutTest?: CutoutTest }, scene: Scene, rootUrl: string): void {
     super.parse(source, scene, rootUrl);
     if (source.cutoutOn !== undefined) this.cutout = source.cutoutOn;
+    if (source.cutoutTest !== undefined) this.test = source.cutoutTest;
   }
 }
 
@@ -252,13 +316,16 @@ export function cutoutPlugin(m: Material): MycoCutoutPlugin | null {
 
 /**
  * @internal Give an alpha-tested material its cut-out edge (ADR 0760 §2), adding the plugin the first time, or take it
- * away (`false`: the plugin stays, off).
+ * away (`false`: the plugin stays, off). `test` says where the material tests alpha: Babylon's alpha test, or a clip
+ * in its own code (a shader graph's, which then clips with `cutoutClipCode`).
  */
-export function setCutout(m: PBRBaseMaterial, on: boolean): void {
+export function setCutout(m: PBRBaseMaterial, on: boolean, test: CutoutTest = "babylon"): void {
   const existing = m.pluginManager?.getPlugin<MycoCutoutPlugin>(CUTOUT_PLUGIN) as MycoCutoutPlugin | null | undefined;
   if (!on) {
     if (existing) existing.cutout = false;
     return;
   }
-  (existing ?? new MycoCutoutPlugin(m)).cutout = true;
+  const plugin = existing ?? new MycoCutoutPlugin(m);
+  plugin.cutout = true;
+  plugin.test = test;
 }

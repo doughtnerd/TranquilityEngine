@@ -419,22 +419,34 @@ export function samplingOf(settings: ImportSettings): Sampling {
  * How a texture is read: `color`, a material's image (the shader decodes sRGB); `graphColor`, for shader
  * graph code, which samples raw (the hardware decodes sRGB); `graphData`, linear data (normal maps); `cutout@<cutoff>`
  * (ADR 0760, {@link cutoutUse}), a cut-out surface's colour, read as `color` is, with mips that keep the share of texels
- * at or above the cutoff.
+ * at or above the cutoff; `graphCutout@<cutoff>` (ADR 0760, {@link graphTextureUse}), a graph's colour texture whose alpha
+ * it clips, read as `graphColor` is, with those mips.
  */
-export type TextureUse = "color" | "graphColor" | "graphData" | `cutout@${number}`;
+export type TextureUse = "color" | "graphColor" | "graphData" | `cutout@${number}` | `graphCutout@${number}`;
+
+/** A cutoff clamped to 0..1 and kept to three decimals. */
+const roundCutoff = (cutoff: number): number => Math.round(Math.min(1, Math.max(0, cutoff)) * 1000) / 1000;
 
 /** The use of an alpha-tested surface's colour texture at `cutoff` (0..1; kept to three decimals, so near cutoffs share a copy). */
-export const cutoutUse = (cutoff: number): TextureUse => `cutout@${Math.round(Math.min(1, Math.max(0, cutoff)) * 1000) / 1000}`;
+export const cutoutUse = (cutoff: number): TextureUse => `cutout@${roundCutoff(cutoff)}`;
+
+/**
+ * How a shader graph reads a texture (ADR 0048, 0760): linear data, or colour; colour whose alpha the graph clips at a
+ * `cutoff` the same for every pixel gets mips that keep its coverage there, as a mask material's colour does.
+ */
+export const graphTextureUse = (linear: boolean, cutoff?: number): TextureUse =>
+  linear ? "graphData" : cutoff !== undefined && Number.isFinite(cutoff) ? `graphCutout@${roundCutoff(cutoff)}` : "graphColor";
 
 /**
  * What a use asks of a texture load, and the key its copy is cached under (one copy per path and use): how it decodes,
  * and for a cutout its cutoff (the copy's mips keep coverage at it, ADR 0760).
  */
 export function textureLoad(path: string, use: TextureUse): { key: string; decode: "shader" | "srgb" | "linear"; cutoff?: number } {
-  const cutout = use.startsWith("cutout@") ? Number(use.slice(7)) : undefined;
+  const at = use.indexOf("@");
+  const cutout = use.startsWith("cutout@") || use.startsWith("graphCutout@") ? Number(use.slice(at + 1)) : undefined;
   return {
     key: use === "color" ? path : `${path}#${use}`,
-    decode: use === "graphColor" ? "srgb" : use === "graphData" ? "linear" : "shader",
+    decode: use === "graphColor" || use.startsWith("graphCutout@") ? "srgb" : use === "graphData" ? "linear" : "shader",
     ...(cutout !== undefined && Number.isFinite(cutout) ? { cutoff: cutout } : {}),
   };
 }
