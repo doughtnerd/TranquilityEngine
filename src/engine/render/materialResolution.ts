@@ -420,9 +420,11 @@ export function samplingOf(settings: ImportSettings): Sampling {
  * graph code, which samples raw (the hardware decodes sRGB); `graphData`, linear data (normal maps); `cutout@<cutoff>`
  * (ADR 0760, {@link cutoutUse}), a cut-out surface's colour, read as `color` is, with mips that keep the share of texels
  * at or above the cutoff; `graphCutout@<cutoff>` (ADR 0760, {@link graphTextureUse}), a graph's colour texture whose alpha
- * it clips, read as `graphColor` is, with those mips.
+ * it clips, read as `graphColor` is, with those mips; `blend` (ADR 0766), a blended surface's colour, read as `color` is,
+ * with mips built from it as a cutout's are but only filtered. All three have their transparent texels' colour dilated
+ * from their neighbours (ADR 0766 §1).
  */
-export type TextureUse = "color" | "graphColor" | "graphData" | `cutout@${number}` | `graphCutout@${number}`;
+export type TextureUse = "color" | "graphColor" | "graphData" | "blend" | `cutout@${number}` | `graphCutout@${number}`;
 
 /** A cutoff clamped to 0..1 and kept to three decimals. */
 const roundCutoff = (cutoff: number): number => Math.round(Math.min(1, Math.max(0, cutoff)) * 1000) / 1000;
@@ -439,9 +441,11 @@ export const graphTextureUse = (linear: boolean, cutoff?: number): TextureUse =>
 
 /**
  * What a use asks of a texture load, and the key its copy is cached under (one copy per path and use): how it decodes,
- * and for a cutout its cutoff (the copy's mips keep coverage at it, ADR 0760).
+ * and, when its mips are built from the image with its transparent texels dilated (ADR 0760, 0766), the cutoff they keep
+ * coverage at: a number for a cutout, null for a blended surface's colour (filtered only); absent, GPU-made mips.
  */
-export function textureLoad(path: string, use: TextureUse): { key: string; decode: "shader" | "srgb" | "linear"; cutoff?: number } {
+export function textureLoad(path: string, use: TextureUse): { key: string; decode: "shader" | "srgb" | "linear"; cutoff?: number | null } {
+  if (use === "blend") return { key: `${path}#blend`, decode: "shader", cutoff: null };
   const at = use.indexOf("@");
   const cutout = use.startsWith("cutout@") || use.startsWith("graphCutout@") ? Number(use.slice(at + 1)) : undefined;
   return {

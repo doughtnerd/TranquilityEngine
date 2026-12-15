@@ -46,9 +46,11 @@ function surfaceTexture(scene: Scene, info: TextureInfo | null | undefined, line
 
 /**
  * A masked surface's colour texture (ADR 0760 §1): mips that keep its coverage at `cutoff`, built from the model's image
- * (its URL, its bytes or the decoded image). A KTX2 image comes with its own mips and is left as it is.
+ * (its URL, its bytes or the decoded image); a blended surface's (`cutoff` null, ADR 0766): mips built from it, only
+ * filtered. Both with the transparent texels' colour dilated from their neighbours (ADR 0766 §1). A KTX2 image comes
+ * with its own mips and is left as it is.
  */
-function cutoutSurfaceTexture(scene: Scene, info: TextureInfo | null | undefined, cutoff: number): Texture | null {
+function cutoutSurfaceTexture(scene: Scene, info: TextureInfo | null | undefined, cutoff: number | null): Texture | null {
   if (!info || info.mimeType === "image/ktx2") return surfaceTexture(scene, info);
   let source: () => Promise<CoverageSource>;
   let fallback: { url: string; buffer?: unknown };
@@ -89,7 +91,8 @@ function surfaceMaterial(scene: Scene, cache: WeakMap<object, BabylonMaterial>, 
   made.backFaceCulling = !surface.doubleSided;
   if (surface.doubleSided) made.twoSidedLighting = true;
   const masked = surface.alphaMode === "mask";
-  made.albedoTexture = masked ? cutoutSurfaceTexture(scene, surface.map, surface.alphaCutoff ?? 0.5) : surfaceTexture(scene, surface.map);
+  made.albedoTexture =
+    masked || surface.alphaMode === "blend" ? cutoutSurfaceTexture(scene, surface.map, masked ? (surface.alphaCutoff ?? 0.5) : null) : surfaceTexture(scene, surface.map);
   setCutout(made, masked); // ADR 0760 §2: the edge follows the anti-aliasing mode
   if (surface.alphaMode === undefined) {
     if (surface.transparent && surface.opacity < 1) {

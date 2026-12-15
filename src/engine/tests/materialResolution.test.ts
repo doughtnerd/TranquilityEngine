@@ -270,5 +270,10 @@ describe("material resolution (ADR 0127)", () => {
       expect(graphTextureUse(true, 0.5)).toBe("graphData"); // linear data keeps GPU mips
       expect(textureLoad("a.png", graphTextureUse(false, 0.5)).key).not.toBe(textureLoad("a.png", cutoutUse(0.5)).key);
     });
+
+    it("loads a blended surface's colour as a copy of its own, read as colour, its mips built without a cutoff (ADR 0766)", () => {
+      expect(textureLoad("a.png", "blend")).toEqual({ key: "a.png#blend", decode: "shader", cutoff: null });
+      expect(textureLoad("a.png", "blend").key).not.toBe(textureLoad("a.png", "color").key);
+    });
   });
 });
