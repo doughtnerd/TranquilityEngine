@@ -11,8 +11,8 @@
  *   chunks wait while the model loads. Each chunk mesh shares the model mesh's vertex buffers (`meshOf`).
  * - **Materials.** Model materials are shared by every renderer, so each kind draws a copy of its own (`cloneMaterial`,
  *   which keeps the engine's plugins: parallax, cutouts…) with the `MycoWind` plugin (`detailMaterial.ts`): fade,
- *   thinning, wind and tint. A shader graph material can't be copied that way and draws as it is: no fade or wind
- *   (warned once).
+ *   thinning, wind and tint. A shader graph's material copies with its graph (the graph plugin's twin), so it fades and
+ *   sways too; a material that can't be copied draws as it is (warned once).
  * - **Edits.** A copy follows what it was made from, as a MeshRenderer's material does: each frame the kind asks again
  *   what it would draw (the material asset, the model's meshes and their slot materials, which the library rebuilds when
  *   their files change) and which textures that has (they arrive after a material is made: a parallax map, a normal map);
@@ -112,8 +112,6 @@ export interface DetailMeshSources {
    * set on `mesh` when given (without one, the caller sets them).
    */
   slotMaterials(req: { mesh: string; material: string }, sources: readonly ModelMesh[]): (src: ModelMesh, mesh?: Mesh) => Material;
-  /** Whether a material is a shader graph's (which can't be copied with a plugin of its own). */
-  isGraph(m: Material): boolean;
   /** Warm these items up (ADR 0080): drawn once, hidden, unless warmed already. */
   warm(items: readonly WarmCustom[]): void;
   warnOnce(key: string, message: string): void;
@@ -237,7 +235,8 @@ class KindDrawing {
       this.owned.push(() => multi.dispose(false, false, false));
       return multi;
     }
-    if (base instanceof PBRMaterial && !o.sources.isGraph(base)) {
+    // A shader graph's material copies too: its graph plugin puts a twin on the copy (`copyOnto`), so it fades and sways.
+    if (base instanceof PBRMaterial) {
       const made = cloneMaterial(base, `${name}:${base.name}`);
       if (made) {
         made.material.doNotSerialize = true;
@@ -249,7 +248,7 @@ class KindDrawing {
         return made.material;
       }
     }
-    o.sources.warnOnce(`detail-material:${base.name}`, `Terrain details: the material "${base.name}" can't take the detail shader (a shader graph?); it draws without fading or swaying in the wind.`);
+    o.sources.warnOnce(`detail-material:${base.name}`, `Terrain details: the material "${base.name}" can't be copied with the detail shader; it draws without fading or swaying in the wind.`);
     return base;
   }
 

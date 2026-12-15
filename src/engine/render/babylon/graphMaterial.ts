@@ -57,6 +57,7 @@ import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { DrawWrapper } from "@babylonjs/core/Materials/drawWrapper.js";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
+import type { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
@@ -486,6 +487,21 @@ class MycoGraphPlugin extends MycoMaterialPlugin {
   /** After a keyword change: Babylon re-evaluates the defines (and picks or compiles that variant) on the next draw. */
   keywordsChanged(): void {
     this.markAllDefinesAsDirty();
+    for (const twin of this.twins) twin.keywordsChanged();
+  }
+
+  /** The plugins of this material's copies, which read the same values and keywords. */
+  private readonly twins: MycoGraphPlugin[] = [];
+
+  /**
+   * A copy of the material (`cloneMaterial`: a terrain detail's, with its wind plugin) draws the same graph: a twin that
+   * shares the compiled graph and the material's values, so property, texture and keyword changes reach it too.
+   */
+  override copyOnto(material: Material): void {
+    if (!(material instanceof PBRMaterial) || this.depth) return;
+    const twin = new MycoGraphPlugin(material, this.compiled, this.shared, this.state);
+    this.twins.push(twin);
+    material.onDisposeObservable.addOnce(() => this.twins.splice(this.twins.indexOf(twin), 1));
   }
 
   /** Ask for the mesh's UVs when the graph reads them (`graphUsesUv`); Babylon then defines UV1. */

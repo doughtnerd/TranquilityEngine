@@ -39,7 +39,6 @@ export const createTerrainFeature: BabylonFeatureFactory = (host) => {
     meshes: meshesIfLoaded,
     material: (path: string) => host.materials.material(path),
     slotMaterials: (req, src) => host.materials.slotMaterials(req, src),
-    isGraph: (m) => host.materials.isGraph(m),
     warm: (items) => host.warm(items),
     warnOnce: (key, message) => host.warnOnce(key, message),
   };

@@ -65,7 +65,6 @@ describe("BabylonTerrainDetails (ADR 0761)", () => {
     meshes: (ref) => (loaded ? meshesIfLoaded(models[ref] ?? ref) : null),
     material: () => asset,
     slotMaterials: () => () => base,
-    isGraph: () => false,
     warm: (items) => warmed.push(...items),
     warnOnce: () => {},
   });
@@ -342,7 +341,6 @@ describe("MycoWind in Babylon's PBR shaders (ADR 0761, 0685)", () => {
           meshes: () => null,
           material: () => null,
           slotMaterials: () => () => new PBRMaterial("unused", scene),
-          isGraph: () => false,
           warm: () => {},
           warnOnce: () => {},
         });

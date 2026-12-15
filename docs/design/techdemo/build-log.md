@@ -2,6 +2,21 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Cutout and plant follow-ups (2026-12-15)
+
+The open items of ADR 0760 and 0761, built by two agents on disjoint files and merged here:
+
+- Plants warm their pipelines at load (main, geometry and shadow passes); the scene load no longer reaches its 15 s
+  shader deadline.
+- The sway is in the motion vectors (last frame's time and wind place the previous position).
+- A plant's material copy is rebuilt when its material, model or textures change; copies keep the engine's plugins,
+  and a shader graph's material copies with its graph, so graph plants fade and sway.
+- Graph alpha clips use the cut-out modes and their alpha textures get coverage mips; cut-out textures survive a WebGL
+  context loss; a material that stops being hair gets the cut-out test back.
+
+Seen: WebGL2 (TAA and MSAA) matches WebGPU; MSAA on WebGPU; grass by the village steps. The meadow measured 3–4 ms of CPU
+with plants on against off (noisy run; the terrain feature's sync is 0.2 ms).
+
 ## Cutouts and the meadow: coverage mips, grass, plants and a sea breeze (2026-12-15)
 
 ADR 0760 (cutouts keep their coverage) and ADR 0761 (terrain layers grow grass and plants) built, then checked in the

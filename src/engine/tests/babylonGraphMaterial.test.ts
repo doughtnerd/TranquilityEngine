@@ -8,6 +8,7 @@ import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGraphMaterial, type GraphShared } from "../render/babylon/graphMaterial";
+import { cloneMaterial } from "../render/babylon/materialClone";
 import { graphCode, graphPlugins, graphShaders } from "./graphPluginCode";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 import type { CompiledShaderGraph } from "../render/shaderGraph/compile";
@@ -161,6 +162,21 @@ describe("shader graph materials on Babylon (ADR 0075 stage 4)", () => {
     quads.setVerticesData("color", new Float32Array(16).fill(1), false, 4);
     expect(defines(quads).VERTEXCOLOR).toBe(true);
     expect(defines(CreatePlane("plain", { size: 1 }, scene)).VERTEXCOLOR).toBeFalsy();
+  });
+
+  it("keeps its graph on a copy (a terrain detail's), sharing the material's values", async () => {
+    asWebGPU();
+    const m = createGraphMaterial(scene, "g", compiled(), { Speed: 5 }, shared, noTextures);
+    const made = cloneMaterial(m.material, "copy")!;
+    const copy = made.material;
+    expect(copy).not.toBe(m.material);
+    expect(copy.pluginManager?.getPlugin("MycoGraph")).toBeTruthy();
+    expect((await shaderText(copy)).vertex).toContain("positionUpdated = positionUpdated + (vec3f(0.0, n1, 0.0));");
+    // The copy reads the original's values: a property change reaches both.
+    m.setProperties({ Speed: 7 });
+    expect(m.state.numbers.get("uSpeed")).toEqual([7]);
+    made.dispose();
+    m.dispose();
   });
 
   describe("shadows follow the vertex offset", () => {
