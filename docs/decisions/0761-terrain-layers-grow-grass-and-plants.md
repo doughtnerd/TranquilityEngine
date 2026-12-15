@@ -1,6 +1,6 @@
 # 0761. Terrain layers grow grass and plants, swayed by a wind zone
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

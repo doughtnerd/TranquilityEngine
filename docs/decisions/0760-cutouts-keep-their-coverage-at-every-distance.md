@@ -1,6 +1,6 @@
 # 0760. Cutouts keep their coverage at every distance, and their edges follow the anti-aliasing mode
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
