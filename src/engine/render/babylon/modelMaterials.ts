@@ -16,6 +16,7 @@ import { pbr } from "./enginePbr";
 import { flipInMatrix, keepTextureTransformLive } from "./liveTextureTransforms";
 import { onOwnerDisposed } from "./materialClone";
 import { isSrgbMap, setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
+import { setGlass } from "./glass";
 import { bitmapOf, imageBlob, type CoverageSource } from "../textures/coverageBuilder";
 import { setCutout } from "./cutout";
 import { cutoutTexture } from "./cutoutTextures";
@@ -124,6 +125,7 @@ function surfaceMaterial(scene: Scene, cache: WeakMap<object, BabylonMaterial>, 
   if (p) {
     setPhysicalLayers(made, p, color3(p.sheenColor), color3(p.specularColor));
     applyLayerExtras(scene, made, surface);
+    setGlass(made, p.transmission); // ADR 0764: KHR_materials_transmission as thin glass, over the surface's alpha
   }
   // An animated texture transform stays live on the textures (ADR 0371, T24) instead of baked into the UVs.
   if (surface.animatedTextureTransform) keepTextureTransformLive(made, surface.animatedTextureTransform);

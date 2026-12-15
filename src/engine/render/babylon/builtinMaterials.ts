@@ -17,6 +17,7 @@ import { setParallax } from "./parallax";
 import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
 import { cutoutUse, type TextureUse } from "../materialResolution";
 import { setCutout } from "./cutout";
+import { setGlass } from "./glass";
 
 /** A built-in shader's name. */
 type BuiltinShader = (typeof BUILTIN_SHADERS)[number];
@@ -133,6 +134,8 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
   if (settings.shader !== "eye") setEye(m, null); // and the eye
   setParallax(m, parallaxMode(settings), settings.heightScale); // ADR 0691 §1: lit and physical with a height map
   shaderDraw(settings.shader).apply?.(m, settings);
+  // ADR 0764: the physical shader's transmission is thin glass, over the alpha set above (hair's is its glow).
+  setGlass(m, settings.shader === "physical" ? settings.transmission : 0);
 }
 
 /**

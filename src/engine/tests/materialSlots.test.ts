@@ -104,13 +104,15 @@ describe("material slots (ADR 0089)", () => {
       // A model mesh with this one surface draws it as its own PBR material.
       const surfaceMaterial = (surface: SurfaceInfo) => modelBaseMaterial(scene, new WeakMap(), { name: "Mesh", surfaces: [surface], data: { groups: [] } } as unknown as ModelMesh) as PBRMaterial;
       const m = surfaceMaterial(surface);
-      expect(m.transparencyMode).toBe(PBRMaterial.PBRMATERIAL_ALPHATEST);
+      // ADR 0764: transmission is thin glass, which blends whatever the surface's alpha mode.
+      expect(m.transparencyMode).toBe(PBRMaterial.PBRMATERIAL_ALPHABLEND);
+      expect(m.alpha).toBeCloseTo(0.2);
       expect(m.alphaCutOff).toBe(0.4);
       expect(m.emissiveColor.asArray()).toEqual([2, 1, 0]);
       expect(m.backFaceCulling).toBe(false);
       expect(m.clearCoat.isEnabled).toBe(true);
       expect(m.sheen.isEnabled).toBe(true);
-      expect(m.subSurface.isRefractionEnabled).toBe(true);
+      expect(m.subSurface.isRefractionEnabled).toBe(false);
       expect(m.indexOfRefraction).toBeCloseTo(1.4);
       expect(m.iridescence.isEnabled).toBe(false);
       const blend = surfaceMaterial({ ...surface, alphaMode: "blend", opacity: 0.5, physical: undefined });

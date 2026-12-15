@@ -1,0 +1,67 @@
+/**
+ * Thin glass (ADR 0764): how a PBR material with the physical shader's `transmission` shows what is behind it. Babylon's
+ * sub-surface refraction, with no refraction texture, refracts the scene's environment (`scene.environmentTexture`), so
+ * a window showed a flat probe colour instead of the street. Glass here is a transparent surface instead, as Unity's
+ * and Unreal's thin translucent glass is: alpha-blended, the transmission (less what the volume absorbs over its
+ * thickness) the share of the background that shows through, with Babylon's radiance and specular over alpha keeping
+ * reflections and highlights (Fresnel included) visible over the see-through. No refraction offset; Babylon's own
+ * refraction stays off.
+ *
+ * The material's own opacity and blend (its colour's alpha and alpha mode) are kept beside it, so a renderer's copy
+ * can start again from them (`unglazed`), and a material can stop being glass.
+ * Not public API (ADR 0010).
+ */
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+
+/** A glass material's transmission and the opacity and blend it has without the glass. */
+interface Glass {
+  readonly transmission: number;
+  readonly alpha: number;
+  readonly transparencyMode: number | null;
+}
+
+const glasses = new WeakMap<PBRMaterial, Glass>();
+
+/** The opacity and blend a material has without its glass: what `setGlass` kept, or its own when it isn't glass. */
+export function unglazed(m: PBRMaterial): { readonly alpha: number; readonly transparencyMode: number | null } {
+  return glasses.get(m) ?? { alpha: m.alpha, transparencyMode: m.transparencyMode };
+}
+
+/** The transmission a material draws with as glass, 0 when it isn't glass. */
+export const glassTransmission = (m: PBRMaterial): number => glasses.get(m)?.transmission ?? 0;
+
+/**
+ * The share of light that passes through the glass's volume: the attenuation colour (linear) at its distance, raised
+ * to the thickness over that distance per channel (glTF's KHR_materials_volume, Beer-Lambert), as a luminance.
+ */
+function volumeTransmittance(m: PBRMaterial): number {
+  const s = m.subSurface;
+  const distance = s.tintColorAtDistance;
+  if (!(distance > 0) || !Number.isFinite(distance)) return 1;
+  const d = Math.max(s.maximumThickness, 0) / distance;
+  const c = s.tintColor;
+  const channel = (v: number): number => Math.pow(Math.min(Math.max(v, 0), 1), d);
+  return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b);
+}
+
+/**
+ * Makes `m` thin glass with `transmission` (above 0), or stops it being glass (0). `m.alpha` and `m.transparencyMode`
+ * are taken as the material's own opacity and blend, so set them first (from `unglazed` of the material a copy is
+ * made from); the thickness and attenuation are read from Babylon's sub-surface fields, where the physical layers keep
+ * them (`setPhysicalLayers`, `setPhysicalExtras`), so set those first too. Glass blends: it sorts with the transparent
+ * surfaces, writes no depth and casts no shadow (Babylon's shadow maps leave blended surfaces out).
+ */
+export function setGlass(m: PBRMaterial, transmission: number): void {
+  m.subSurface.isRefractionEnabled = false;
+  if (!(transmission > 0)) {
+    glasses.delete(m);
+    return;
+  }
+  const own: Glass = { transmission, alpha: m.alpha, transparencyMode: m.transparencyMode };
+  glasses.set(m, own);
+  const through = Math.min(transmission, 1) * volumeTransmittance(m);
+  m.alpha = own.alpha * (1 - through);
+  m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  m.useRadianceOverAlpha = true;
+  m.useSpecularOverAlpha = true;
+}

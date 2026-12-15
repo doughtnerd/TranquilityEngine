@@ -67,6 +67,7 @@ import { canLightmap, releaseLightmapTextures } from "./lightmapPlugin";
 import { lightmapDebugLook, worldSurfaceArea, type LightmapDebugSettings } from "../lightmaps/debugView";
 import { uvChartStats } from "../lightmaps/packing";
 import { LightmapDebugMaterials } from "./lightmapDebug";
+import { glassTransmission } from "./glass";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -217,7 +218,7 @@ const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null a
 
 /** A Babylon material in the engine's material terms (diagnostics, ADR 0128). */
 function drawnMaterial(m: BabylonMaterial): DrawnMaterial {
-  if (m instanceof PBRMaterial) return { unlit: m.unlit, clearcoat: m.clearCoat.isEnabled ? m.clearCoat.intensity : 0, transmission: m.subSurface.isRefractionEnabled ? m.subSurface.refractionIntensity : 0 };
+  if (m instanceof PBRMaterial) return { unlit: m.unlit, clearcoat: m.clearCoat.isEnabled ? m.clearCoat.intensity : 0, transmission: glassTransmission(m) };
   const lit = m as { unlit?: boolean; disableLighting?: boolean };
   return { unlit: !!(lit.unlit ?? lit.disableLighting), clearcoat: 0, transmission: 0 };
 }
