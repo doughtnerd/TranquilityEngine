@@ -11,3 +11,13 @@
 .terrain-editor-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .terrain-editor-note { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .terrain-editor-error { margin: 0; padding: 4px 6px; border: 1px solid var(--danger); border-radius: 4px; background: var(--danger-soft); color: var(--danger); font-size: var(--fs-sm); }
+/* What each layer grows (ADR 0761 §7). */
+.terrain-details { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); outline: none; }
+.terrain-details-head { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.terrain-detail-layer { display: flex; flex-direction: column; gap: 4px; }
+.terrain-detail-layer-name { flex: 1; font-size: var(--fs-sm); }
+.terrain-detail { display: flex; flex-direction: column; gap: 3px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
+.terrain-detail-row { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 6px; }
+.terrain-detail-row select, .terrain-detail-row input[type="number"] { min-width: 0; width: 100%; }
+.terrain-detail-pair { display: flex; gap: 4px; min-width: 0; }
+.terrain-detail-pair > * { flex: 1; min-width: 0; }

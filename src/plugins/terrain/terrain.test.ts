@@ -1,7 +1,8 @@
 // The Terrain plugin through the engine (ADR 0689 §2): a terrain asset loaded by its World service, `heightAt` and
 // `normalAt` on a moved node, and a TerrainCollider built from it by the physics plugin (Rapier) that rays and bodies meet.
 import { describe, expect, it } from "vitest";
-import { Assets, Engine, GameObject, Physics, RigidBody, SceneManager, SphereCollider, Terrain, TerrainCollider, Vector3 } from "../../myco";
+import { Assets, Engine, GameObject, Physics, Quaternion, RigidBody, SceneManager, SphereCollider, Terrain, TerrainCollider, Vector3, WindZone } from "../../myco";
+import type { DetailFrame, TerrainDetailKind } from "./runtime/detailField";
 import { sculpt } from "./runtime/brushes";
 import { HEIGHT_MAX } from "./runtime/heightmap";
 import { encodePng } from "../../engine/core/png";
@@ -19,12 +20,12 @@ async function heightmapUrl(): Promise<string> {
   return `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
 }
 
-async function setup(file = "ground") {
+async function setup(file = "ground", layers: unknown[] = [{}]) {
   Assets.clearSources();
   Assets.addSource(
     Assets.fromObject({
       "s.json": { format: "myco.scene@1", settings: { physics: "3d" }, nodes: [] },
-      [`terrain/${file}.terrain.json`]: { format: "myco.terrain@1", size: [64, 64], height: 30, heightmap: `asset:terrain/${file}.png`, splat: [], layers: [{}] },
+      [`terrain/${file}.terrain.json`]: { format: "myco.terrain@1", size: [64, 64], height: 30, heightmap: `asset:terrain/${file}.png`, splat: [], layers },
       [`terrain/${file}.png`]: await heightmapUrl(),
     }),
   );
@@ -64,6 +65,7 @@ function fakeHost() {
       };
       return port;
     },
+    createDetails: () => ({ setKinds: () => {}, setChunk: () => {}, setMatrix: () => {}, setFrame: () => {}, setVisible: () => {}, casters: () => {}, dispose: () => {} }),
     view: (_ctx, out) => {
       out.eye.set([20, 40, -10]);
       out.fovY = 1;
@@ -82,7 +84,7 @@ describe("Terrain drawing, renderer-neutral (ADR 0689 §2)", () => {
     const renderer = new TerrainRenderer(host);
     renderer.sync(engine.world);
     expect(calls).toEqual(["heights 33", "layers 1", "splat 33x1", "patches 1", "visible true"]);
-    expect(renderer.diagnostics()).toEqual({ terrains: 1, patches: 1, balanced: 0 });
+    expect(renderer.diagnostics()).toEqual({ terrains: 1, patches: 1, balanced: 0, details: { cells: 0, instances: 0, chunks: 0 } });
     expect(renderer.loaded()).toBe(true);
     expect([...renderer.drawn()].map((d) => d.component)).toEqual([terrain]);
     calls.length = 0;
@@ -99,6 +101,45 @@ describe("Terrain drawing, renderer-neutral (ADR 0689 §2)", () => {
     engine.step(1 / 60);
     renderer.sync(engine.world);
     expect(disposed).toEqual(["ground"]);
+  });
+
+  it("grows its layers' details near the main view, swayed by the strongest WindZone in the terrain's space (ADR 0761)", async () => {
+    const { engine } = await setup("grassy", [{ details: [{ density: 1, distance: 40, colors: ["#ffffff", "#808080"] }] }]);
+    const kinds: TerrainDetailKind[][] = [];
+    const frames: DetailFrame[] = [];
+    let chunks = 0;
+    const { host } = fakeHost();
+    host.createDetails = () => ({
+      setKinds: (k) => void kinds.push([...k]),
+      setChunk: (_c, _k, count) => void (chunks += count > 0 ? 1 : 0),
+      setMatrix: () => {},
+      setFrame: (f) => void frames.push({ ...f }),
+      setVisible: () => {},
+      casters: () => {},
+      dispose: () => {},
+    });
+    const calm = GameObject.create("calm");
+    calm.addBehavior(WindZone, { strength: 1 });
+    const gale = GameObject.create("gale");
+    gale.addBehavior(WindZone, { strength: 8, turbulence: 0.25 });
+    // Blowing along world +x (its forward, +z, turned a quarter about y).
+    gale.transform!.rotation = Quaternion.rotateY(Math.PI / 2);
+    engine.step(1 / 60);
+    const renderer = new TerrainRenderer(host);
+    for (let i = 0; i < 20; i++) renderer.sync(engine.world);
+    expect(kinds.length).toBe(1);
+    expect(kinds[0]!.map((k) => k.mesh)).toEqual(["builtin:grass"]);
+    expect(kinds[0]![0]!.distance).toBe(40);
+    expect(kinds[0]![0]!.dry[0]).toBeCloseTo(0.2158, 3); // #80 in linear
+    expect(chunks).toBeGreaterThan(0);
+    expect(renderer.diagnostics().details.instances).toBeGreaterThan(0);
+    const f = frames.at(-1)!;
+    expect(f.windStrength).toBe(8);
+    expect(f.windTurbulence).toBe(0.25);
+    expect(f.windX).toBeCloseTo(1, 4);
+    expect(f.windZ).toBeCloseTo(0, 4);
+    // The camera in the terrain's local space (the node sits at (10, 5, −20)).
+    expect([f.eyeX, f.eyeY, f.eyeZ]).toEqual([10, 35, 10]);
   });
 
   it("holds the first frame while a Terrain's asset loads", async () => {

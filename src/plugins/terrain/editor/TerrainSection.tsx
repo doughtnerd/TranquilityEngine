@@ -1,6 +1,7 @@
 // Under a Terrain's fields in the Inspector (ADR 0689 §2): the brush the scene view's terrain tool uses (its card's
 // Edit Terrain toggle turns the tool on), Import heightmap, and Undo / Redo of the terrain's strokes. The brush is the
-// same for every terrain and kept between sessions; strokes are written to the asset's pngs a moment after each.
+// same for every terrain and kept between sessions; strokes are written to the asset's pngs a moment after each. Below
+// them, what each layer grows (ADR 0761 §7, `TerrainDetailsList`).
 import { useRef, useState } from "preact/hooks";
 import { normalizeAssetPath } from "../../../engine/scene/Assets";
 import { editor, usePanelHistory, type InspectorSectionProps } from "../../../editor/sdk";
@@ -8,6 +9,7 @@ import { Terrain } from "../runtime/Terrain";
 import { whenTerrainLoaded } from "../runtime/terrainLoading";
 import { importEdit, importHeightmap, TERRAIN_TOOLS } from "./terrainEditing";
 import { editingTerrain, setBrush, terrainBrush, terrainHistory } from "./terrainSession";
+import { TerrainDetailsList } from "./TerrainDetailsList";
 import "./terrainEditor.css";
 
 /** A labelled slider with its value. */
@@ -98,6 +100,7 @@ export function TerrainSection({ scene, paths }: InspectorSectionProps) {
           <span class="terrain-editor-note" aria-live="polite">
             {readOnly ?? (editing ? "Drag on the terrain in the scene view. Shift+drag with Raise lowers." : "Turn on Edit Terrain in this card's header to sculpt and paint in the scene view.")}
           </span>
+          <TerrainDetailsList path={normalizeAssetPath(ref)} />
           <span class="terrain-editor-note">{`${data.heights.resolution}×${data.heights.resolution} samples, ${data.settings.size[0]}×${data.settings.size[1]} m, ${data.settings.height} m high`}</span>
           {error && <p class="terrain-editor-error" role="alert">{error}</p>}
         </>
