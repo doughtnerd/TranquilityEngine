@@ -15,6 +15,7 @@ import { hairPlugin, type HairParams, type MycoHairPlugin } from "./hairMaterial
 import { linearColor3, setLinearColor3 } from "./linearColor";
 import { skinPlugin, type MycoSkinPlugin, type SkinParams } from "./skinMaterial";
 import { eyePlugin, type EyeParams, type MycoEyePlugin } from "./eyeMaterial";
+import { glassTransmission, setGlass, unglazed } from "./glass";
 import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
 import { parallaxPlugin, setParallax } from "./parallax";
 import type { TextureTransform } from "./textureTransform";
@@ -36,7 +37,7 @@ const NUMBER_OVERRIDES: readonly (readonly [string, (m: PBRMaterial, v: number) 
   ["clearcoatRoughness", (m, v) => (m.clearCoat.roughness = v)],
   ["sheen", (m, v) => ((m.sheen.isEnabled = v > 0), (m.sheen.intensity = v))],
   ["sheenRoughness", (m, v) => (m.sheen.roughness = v)],
-  ["transmission", (m, v) => ((m.subSurface.isRefractionEnabled = v > 0), (m.subSurface.refractionIntensity = v))],
+  ["transmission", () => undefined], // thin glass (ADR 0764), set last by `setGlass` over the alpha
   ["thickness", (m, v) => (m.subSurface.maximumThickness = Math.max(v, 0.001))],
   ["ior", (m, v) => (m.indexOfRefraction = v)],
   ["iridescence", (m, v) => ((m.iridescence.isEnabled = v > 0), (m.iridescence.intensity = v))],
@@ -49,12 +50,20 @@ const NUMBER_OVERRIDES: readonly (readonly [string, (m: PBRMaterial, v: number) 
  * A renderer's copy of a built-in material set in place (ADR 0049): every property an override can
  * touch back to `base`'s value, then `values`' overrides (all but `texture`). Done in place so the copy
  * (and the meshes drawing it, and its compiled effect) live as long as the renderer: changing an
- * override every frame, as a fade does, only changes uniforms.
+ * override every frame, as a fade does, only changes uniforms. `base` may be `m` itself (a script's Material).
  */
 export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values: Record<string, GraphValue>): void {
+  setGlass(m, overrideBuiltin(m, base, values));
+}
+
+/** `applyBuiltinOverrides` but the glass (ADR 0764), which goes on last, over the alpha: returns its transmission. */
+function overrideBuiltin(m: PBRMaterial, base: PBRMaterial, values: Record<string, GraphValue>): number {
+  // Read before anything changes: `base` may be `m`.
+  const own = unglazed(base);
+  let transmission = glassTransmission(base);
   m.albedoColor.copyFrom(base.albedoColor);
-  m.alpha = base.alpha;
-  m.transparencyMode = base.transparencyMode;
+  m.alpha = own.alpha;
+  m.transparencyMode = own.transparencyMode;
   m.emissiveColor.copyFrom(base.emissiveColor);
   m.metallic = base.metallic;
   m.roughness = base.roughness;
@@ -65,8 +74,6 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   m.sheen.intensity = base.sheen.intensity;
   m.sheen.roughness = base.sheen.roughness;
   m.sheen.color.copyFrom(base.sheen.color);
-  m.subSurface.isRefractionEnabled = base.subSurface.isRefractionEnabled;
-  m.subSurface.refractionIntensity = base.subSurface.refractionIntensity;
   m.subSurface.maximumThickness = base.subSurface.maximumThickness;
   m.indexOfRefraction = base.indexOfRefraction;
   m.iridescence.isEnabled = base.iridescence.isEnabled;
@@ -90,7 +97,7 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
   if (color) {
     setLinearColor3(m.albedoColor, color);
     m.alpha = color.a;
-    m.transparencyMode = color.a < 1 ? PBRMaterial.PBRMATERIAL_ALPHABLEND : base.transparencyMode;
+    m.transparencyMode = color.a < 1 ? PBRMaterial.PBRMATERIAL_ALPHABLEND : own.transparencyMode;
   }
   const emission = overrideColor(values.emission);
   if (emission) setLinearColor3(m.emissiveColor, emission);
@@ -98,12 +105,15 @@ export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values:
     const v = values[key];
     if (typeof v === "number" && !(hair && key === "transmission")) set(m, v); // hair's transmission is its glow (TT), not glass
   }
+  const t = values.transmission;
+  if (typeof t === "number" && !hair) transmission = t;
   const rotation = values.anisotropyRotation;
   if (typeof rotation === "number") m.anisotropy.angle = (rotation * Math.PI) / 180;
   const sheenColor = overrideColor(values.sheenColor);
   if (sheenColor) setLinearColor3(m.sheen.color, sheenColor);
   const specular = overrideColor(values.specularColor);
   if (specular) setLinearColor3(m.metallicReflectanceColor, specular);
+  return transmission;
 }
 
 /** The hair shader's numeric overrides (ADR 0691 §3), as `MeshRenderer.setMaterialProperty` names them. */
@@ -200,7 +210,8 @@ const NO_VALUES: Record<string, GraphValue> = Object.freeze({});
 export function applySlotOverrides(copy: PBRMaterial, base: PBRMaterial, values: ReadonlyMap<string, MaterialPropertyValue>): void {
   let numbers: Record<string, GraphValue> | null = null;
   for (const [k, v] of values) if (typeof v === "number" && SLOT_NUMBERS.has(k)) (numbers ??= {})[k] = v;
-  applyBuiltinOverrides(copy, base, numbers ?? NO_VALUES);
+  const ownBlend = unglazed(base).transparencyMode;
+  const transmission = overrideBuiltin(copy, base, numbers ?? NO_VALUES);
   const num = (k: string): number | undefined => {
     const v = values.get(k);
     return typeof v === "number" ? v : undefined;
@@ -211,7 +222,7 @@ export function applySlotOverrides(copy: PBRMaterial, base: PBRMaterial, values:
     copy.albedoColor.set(c[0], c[1], c[2]);
     if (c.length > 3) {
       copy.alpha = c[3];
-      if (c[3] < 1 && base.transparencyMode === null) copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      if (c[3] < 1 && ownBlend === null) copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     }
   }
   if ((c = components(values.get("emission"))) && c.length >= 3) copy.emissiveColor.set(c[0], c[1], c[2]);
@@ -246,4 +257,5 @@ export function applySlotOverrides(copy: PBRMaterial, base: PBRMaterial, values:
     };
     setCopyTextureTransform(copy, base, t);
   }
+  setGlass(copy, transmission); // ADR 0764: last, over the alpha and the volume tint
 }

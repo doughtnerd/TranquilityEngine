@@ -119,7 +119,10 @@ export interface PhysicalLayerNumbers {
   readonly specularIntensity: number;
 }
 
-/** Clearcoat, sheen, transmission, IOR, iridescence and specular on a PBR material, each layer on above 0; colours linear. */
+/**
+ * Clearcoat, sheen, the glass's thickness, IOR, iridescence and specular on a PBR material, each layer on above 0; colours
+ * linear. Transmission itself is `setGlass` (ADR 0764), after `setPhysicalExtras`.
+ */
 export function setPhysicalLayers(m: PBRMaterial, p: PhysicalLayerNumbers, sheenColor: Color3, specularColor: Color3): void {
   m.clearCoat.isEnabled = p.clearcoat > 0;
   m.clearCoat.intensity = p.clearcoat;
@@ -128,8 +131,7 @@ export function setPhysicalLayers(m: PBRMaterial, p: PhysicalLayerNumbers, sheen
   m.sheen.intensity = p.sheen;
   m.sheen.color = sheenColor;
   m.sheen.roughness = p.sheenRoughness;
-  m.subSurface.isRefractionEnabled = p.transmission > 0;
-  m.subSurface.refractionIntensity = p.transmission;
+  // Transmission is thin glass (ADR 0764, `glass.ts`), which the caller sets once the volume tint is on too.
   m.subSurface.maximumThickness = Math.max(p.thickness, 0.001);
   m.indexOfRefraction = p.ior;
   m.iridescence.isEnabled = p.iridescence > 0;

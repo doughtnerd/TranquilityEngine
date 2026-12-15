@@ -189,8 +189,10 @@ describe("the Babylon material library (ADR 0127)", () => {
       expect(m.unlit).toBe(false);
       expect(m.clearCoat.isEnabled).toBe(true);
       expect(m.clearCoat.intensity).toBe(1);
-      expect(m.subSurface.isRefractionEnabled).toBe(true);
-      expect(m.subSurface.refractionIntensity).toBe(0.5);
+      // ADR 0764: transmission is thin glass, half see-through over the colour's alpha, not Babylon's probe refraction.
+      expect(m.subSurface.isRefractionEnabled).toBe(false);
+      expect(m.needAlphaBlending()).toBe(true);
+      expect(m.alpha).toBeCloseTo(0.5);
       expect(m.indexOfRefraction).toBeCloseTo(1.33);
     });
 
