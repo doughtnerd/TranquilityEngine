@@ -10,7 +10,11 @@ import { GameObject, PlanarReflectionProbe, type Engine } from "../engine";
 import { type EditorOverlay, viewport } from "../engine/editor";
 import type { ComponentEditMode, ViewportDrag, ViewportToolContext, ViewportToolContribution } from "./contributions";
 import { PLANAR_PROBE, planarProbeFields, type PlanarProbeFields } from "./planarProbeShape";
-import { editor, type OpenScene, shapeKit3d, theme, viewportColors } from "./sdk";
+import { writeComponentField } from "./componentField";
+import * as shapeKit3d from "./shapeKit3d";
+import { openScene, selectedNodes, selectedWorldNode, selection, type OpenScene } from "./state";
+import { theme, viewportColors } from "./theme";
+import { viewport as viewportSurface } from "./viewportSurface";
 
 /** The tool's id: also its overlay id and its active-tool id. */
 export const PLANAR_PROBE_TOOL_ID = "myco.render.planar-probe";
@@ -18,7 +22,7 @@ export const PLANAR_PROBE_TOOL_ID = "myco.render.planar-probe";
 export const PLANAR_PROBE_TYPE = "engine.PlanarReflectionProbe";
 
 /** The tool's mode: which probe's handles show, non-null exactly while the tool is active. */
-export const editingPlanarProbe: ReadonlySignal<ComponentEditMode | null> = editor.viewport.mode<ComponentEditMode>(PLANAR_PROBE_TOOL_ID);
+export const editingPlanarProbe: ReadonlySignal<ComponentEditMode | null> = viewportSurface.mode<ComponentEditMode>(PLANAR_PROBE_TOOL_ID);
 
 // Mirrors in the colour of water and glass: bright when the node is selected, dim otherwise.
 const MIRROR = 0x5ec8e5;
@@ -30,8 +34,8 @@ export const readPlanarProbe = (p: PlanarReflectionProbe): PlanarProbeFields => 
 /** The probe being edited, if it's still there. */
 function editedProbe(): { node: GameObject; probe: PlanarReflectionProbe; editing: ComponentEditMode } | null {
   const editing = editingPlanarProbe.value;
-  const node = editor.scene.selection.node();
-  if (!editing || !node?.transform || editor.scene.selection.active !== editing.key) return null;
+  const node = selectedWorldNode();
+  if (!editing || !node?.transform || selection.value !== editing.key) return null;
   const probe = node.getComponents(PlanarReflectionProbe)[editing.index];
   return probe ? { node, probe, editing } : null;
 }
@@ -39,7 +43,7 @@ function editedProbe(): { node: GameObject; probe: PlanarReflectionProbe; editin
 /** What to draw this frame: every probe's mirror, slab and normal in the edited scene, handles for the one being edited. */
 function probeOverlay(engine: Engine): EditorOverlay {
   const overlay: EditorOverlay = { lines: [], handles: [] };
-  const selected = new Set(editor.scene.selection.nodes().map((s) => s.node));
+  const selected = new Set(selectedNodes().map((s) => s.node));
   for (const probe of GameObject.findObjectsOfType(PlanarReflectionProbe)) {
     const node = probe.node;
     if (!node.transform || !engine.world.inEditMode(node.entity)) continue;
@@ -69,7 +73,7 @@ export const planarProbeTool: ViewportToolContribution<ComponentEditMode> = {
     view.onPress((p) => {
       if (p.button !== 0) return null;
       const edited = editedProbe();
-      const open = editor.scene.peekOpen();
+      const open = openScene.peek();
       if (!edited || !open) return null;
       const handle = viewport(world).pickOverlayHandle(p.x, p.y);
       if (!handle) return null;
@@ -90,7 +94,7 @@ function startProbeDrag(view: ViewportToolContext<ComponentEditMode>, scene: Ope
     move: (p) => {
       const patch = drag(viewport(view.world).rayAt(p.x, p.y), p.alt);
       if (!patch) return;
-      for (const [field, value] of Object.entries(patch)) void editor.scene.writeField(place, field, tidied(value));
+      for (const [field, value] of Object.entries(patch)) void writeComponentField(place, field, tidied(value));
     },
   });
 }
