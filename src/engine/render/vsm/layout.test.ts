@@ -83,7 +83,7 @@ const CONSTANTS: Record<string, { words: number; fields: Record<string, number> 
   VsmPhysical: { words: PHYSICAL.WORDS, fields: { owner: PHYSICAL.OWNER, used: PHYSICAL.USED } },
   VsmList: {
     words: LIST.WORDS,
-    fields: { count: LIST.COUNT, dispatchX: LIST.DISPATCH_X, dispatchY: LIST.DISPATCH_Y, dispatchZ: LIST.DISPATCH_Z, capacity: LIST.CAPACITY, dropped: LIST.DROPPED, pad0: LIST.PAD0, pad1: LIST.PAD1 },
+    fields: { count: LIST.COUNT, dispatchX: LIST.DISPATCH_X, dispatchY: LIST.DISPATCH_Y, dispatchZ: LIST.DISPATCH_Z, capacity: LIST.CAPACITY, dropped: LIST.DROPPED, first: LIST.FIRST, pad: LIST.PAD },
   },
   VsmItem: { words: ITEM.WORDS, fields: { entry: ITEM.ENTRY, map: ITEM.MAP } },
   VsmBucket: { words: BUCKET.WORDS, fields: { count: BUCKET.COUNT, start: BUCKET.START, cursor: BUCKET.CURSOR, pad: BUCKET.PAD } },

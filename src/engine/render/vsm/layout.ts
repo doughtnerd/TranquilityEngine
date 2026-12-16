@@ -92,8 +92,10 @@ export const MAP_KIND = { SUN: 0, SPOT: 1, POINT: 2 } as const;
  * - `LIVE`: the row is in use (kernels skip others).
  * - `INVALIDATE`: every page of the map is invalid this frame (the light moved, turned or changed range or angle).
  * - `SCROLLED`: a sun level whose window moved since last frame; entries whose page left the window are released.
+ * - `RELEASE`: the map's light is gone: this frame releases every page it owns and clears its entries; the next frame
+ *   the row is free and its table range may be reused.
  */
-export const MAP_FLAGS = { LIVE: 1, INVALIDATE: 2, SCROLLED: 4 } as const;
+export const MAP_FLAGS = { LIVE: 1, INVALIDATE: 2, SCROLLED: 4, RELEASE: 8 } as const;
 
 /**
  * A shadowed local light in a view (one of the view's `MAX_SLOTS`, at `params.firstLight + slot`):
@@ -142,9 +144,10 @@ export const PHYSICAL = { WORDS: 2, OWNER: 0, USED: 1 } as const;
 
 /**
  * A list's header: its count (atomic; past `CAPACITY` items are counted in `DROPPED` and not written), the indirect
- * dispatch arguments of the pass that drains it (`DISPATCH_X/Y/Z`, byte offset 4, written by `ARM`), and its capacity.
+ * dispatch arguments of the pass that drains it (`DISPATCH_X/Y/Z`, byte offset 4, written by `ARM`), its capacity, and
+ * `FIRST`, where its items start in their buffer (item lists share `items`, page lists share `pages`).
  */
-export const LIST = { WORDS: 8, COUNT: 0, DISPATCH_X: 1, DISPATCH_Y: 2, DISPATCH_Z: 3, CAPACITY: 4, DROPPED: 5, PAD0: 6, PAD1: 7 } as const;
+export const LIST = { WORDS: 8, COUNT: 0, DISPATCH_X: 1, DISPATCH_Y: 2, DISPATCH_Z: 3, CAPACITY: 4, DROPPED: 5, FIRST: 6, PAD: 7 } as const;
 /**
  * The lists (headers in the lists buffer, in this order; items each in their own buffer):
  * - `NEED`: requested entries without a page (allocation drains it). `DRAW`: entries to draw (newly allocated, or
@@ -153,6 +156,8 @@ export const LIST = { WORDS: 8, COUNT: 0, DISPATCH_X: 1, DISPATCH_Y: 2, DISPATCH
  * - `COMPOSE`: entries given a composite page (the raster copies their static depth and draws movers over it).
  * - `PAIRS`: culled pairs before binning. `RECLAIM`: static pages unrequested for `EVICT_FRAMES`, oldest first.
  * - `FREE`: free static pages (a stack; `COUNT` its height).
+ *
+ * Each view's `RESET` empties every list but `FREE` (its count carries from frame to frame).
  */
 export const LISTS = { NEED: 0, DRAW: 1, MOVERS: 2, RENDER: 3, COMPOSE: 4, PAIRS: 5, RECLAIM: 6, FREE: 7, COUNT: 8 } as const;
 /** A list item: a page-table entry and its map. */
@@ -352,7 +357,7 @@ export const RECORDS: readonly GpuRecord[] = [
   {
     name: "VsmList",
     words: LIST.WORDS,
-    fields: [u32("count", LIST.COUNT, true), u32("dispatchX", LIST.DISPATCH_X), u32("dispatchY", LIST.DISPATCH_Y), u32("dispatchZ", LIST.DISPATCH_Z), u32("capacity", LIST.CAPACITY), u32("dropped", LIST.DROPPED, true), u32("pad0", LIST.PAD0), u32("pad1", LIST.PAD1)],
+    fields: [u32("count", LIST.COUNT, true), u32("dispatchX", LIST.DISPATCH_X), u32("dispatchY", LIST.DISPATCH_Y), u32("dispatchZ", LIST.DISPATCH_Z), u32("capacity", LIST.CAPACITY), u32("dropped", LIST.DROPPED, true), u32("first", LIST.FIRST), u32("pad", LIST.PAD)],
   },
   { name: "VsmItem", words: ITEM.WORDS, fields: [u32("entry", ITEM.ENTRY), u32("map", ITEM.MAP)] },
   { name: "VsmBucket", words: BUCKET.WORDS, fields: [u32("count", BUCKET.COUNT, true), u32("start", BUCKET.START), u32("cursor", BUCKET.CURSOR, true), u32("pad", BUCKET.PAD)] },
@@ -452,6 +457,7 @@ const CONSTANTS: readonly (readonly [string, number])[] = [
   ["VSM_MAP_LIVE", MAP_FLAGS.LIVE],
   ["VSM_MAP_INVALIDATE", MAP_FLAGS.INVALIDATE],
   ["VSM_MAP_SCROLLED", MAP_FLAGS.SCROLLED],
+  ["VSM_MAP_RELEASE", MAP_FLAGS.RELEASE],
   ["VSM_CASTER_LIVE", CASTER_FLAGS.LIVE],
   ["VSM_CASTER_CASTS", CASTER_FLAGS.CASTS],
   ["VSM_CASTER_CUTOUT", CASTER_FLAGS.CUTOUT],
