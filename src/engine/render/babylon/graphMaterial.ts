@@ -73,6 +73,7 @@ import { setHair, type HairParams } from "./hairMaterial";
 import { cutoutClipCode, setCutout } from "./cutout";
 import { fixedRule, resolveSurface } from "../surfaceRules";
 import { stampSurface } from "./queues";
+import { attachRefraction } from "./refraction";
 import { applySurface, setSurfaceRule } from "./surfaceState";
 import { markShadowMoves } from "./movingShadows";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "./skinMaterial";
@@ -229,7 +230,7 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
     CUSTOM_FRAGMENT_MAIN_BEGIN: f.eye
       ? `${usesColor(f.eye.prelude, f.body) ? FRAGMENT_COLOR : ""}${f.eye.prelude}\n${eyeGraphResolve(f.eye.outputs)}\n${f.body.replaceAll(GRAPH_UV, "mycoEyeUv")}`
       : `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("wgsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : "", graphGlass(f.physical?.transmission)].join("\n"),
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("wgsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : "", graphGlass(f.physical?.transmission), graphRefraction(f.refraction)].join("\n"),
   };
   if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
   if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs);
@@ -343,6 +344,11 @@ function spriteGraphCode(c: CompiledShaderGraph): { [point: string]: string } {
  */
 function graphGlass(transmission: string | undefined): string {
   return transmission ? `alpha = alpha * (1.0 - clamp(${transmission}, 0.0, 1.0));` : "";
+}
+
+/** ADR 0779 §2 step 8: the Refraction output's offset, which the refraction (`refraction.ts`) adds to its own. */
+function graphRefraction(offset: string | null | undefined): string {
+  return offset ? `#ifdef MYCO_REFRACTION\nmycoRefractionOffset = ${offset};\n#endif` : "";
 }
 
 function physicalPoints(p: Partial<Record<PhysicalInput, string>>): { [P in PbrPoint]?: string } {
@@ -601,9 +607,11 @@ function applyGraphSurface(material: PBRMaterial, c: CompiledShaderGraph): void 
   const rule = fixedRule(kind, c.blendMode, c.depthPrepass, c.renderPriority);
   setSurfaceRule(material, rule);
   const glass = c.target === "physical" && !!c.fragment.physical?.transmission;
-  const surface = resolveSurface(rule, { alpha: 1, glass });
+  // ADR 0779 §2 step 8: a connected Refraction output reads the scene colour behind the surface: transmissive.
+  const surface = resolveSurface(rule, { alpha: 1, glass, transmissive: !!c.fragment.refraction });
   if (surface.kind === "transparent") applySurface(material, surface);
   else stampSurface(material, surface);
+  if (surface.transmissive) attachRefraction(material, false);
 }
 
 const whiteCache = new WeakMap<Scene, RawTexture>();

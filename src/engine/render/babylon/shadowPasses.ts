@@ -13,12 +13,14 @@ import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import { CascadeCache, CasterWatch } from "./cascadeCache";
 import "./cascadesGuard";
 import { LocalCasters, localShadowFrame } from "./localShadows";
+import { drawTakesPart } from "./queues";
 import { cascadeCasterList, type CascadeExpander, type CasterSize, type CustomRenderList, type ShadowedView } from "./shadowCulling";
 
 /** A light that can cast shadows: its shadow map. */
@@ -46,6 +48,12 @@ export interface ShadowRequest {
   casterThreshold: number;
 }
 
+/** ADR 0779 §4: whether a submesh's draw casts a shadow (opaque, cutout, and transparent with `depthPrepass`). */
+const castsShadow = (subMesh: SubMesh): boolean => {
+  const material = subMesh.getMaterial();
+  return !material || drawTakesPart(subMesh.getMesh(), material, "castShadows");
+};
+
 /** Adds light `i`'s shadow map task to `graph`, drawing `casters`; cascades follow `camera`. */
 export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, camera: TargetCamera, casters: FrameGraphObjectList): FrameGraphShadowGeneratorTask {
   const task = s.cascaded ? new FrameGraphCascadedShadowGeneratorTask(`shadow${i}`, graph) : new FrameGraphShadowGeneratorTask(`shadow${i}`, graph);
@@ -54,6 +62,12 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
   task.objectList = casters;
   task.mapSize = s.mapSize;
   shadowFilter(task, s);
+  // ADR 0779 §4: transparent surfaces with `depthPrepass` cast shadows (the generator's transparent list, which
+  // `castsShadow` narrows to them); the rest of the transparent draws don't, as before. Dithered by their alpha
+  // (Babylon's soft transparent shadow: the alpha texture times the material's alpha), so clear texels cast none; opaque
+  // and cutout draws are as before.
+  task.transparencyShadow = true;
+  task.enableSoftTransparentShadow = true;
   if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
     task.numCascades = s.numCascades;
     task.stabilizeCascades = true;
@@ -86,6 +100,9 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
     }
     if (task && task.disabled === drawn) task.disabled = !drawn;
     if (task) shadowFilter(task, s); // ADR 0688
+    // The generator is built when its task records (again when its map changes): it draws only the draws that cast.
+    const generator = task?.shadowGenerator as ShadowGenerator | undefined;
+    if (generator && generator.customAllowRendering !== castsShadow) generator.customAllowRendering = castsShadow;
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
       task.shadowMaxZ = s.shadowMaxZ;
       const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;

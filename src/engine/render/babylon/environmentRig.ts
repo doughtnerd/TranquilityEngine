@@ -4,6 +4,7 @@
  * when the World has no map, and a procedural sky's bake when the map is a `*.sky.json` (ADR 0112, contributed to the
  * lighting rig, ADR 0252). Part of the lighting rig (`lighting.ts`), which resolves it after its lights each frame.
  */
+import { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { EquiRectangularCubeTexture } from "@babylonjs/core/Materials/Textures/equiRectangularCubeTexture.js";
@@ -24,6 +25,7 @@ import { cubemapReady, loadCubemap } from "./sky/cubemaps";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import type { onceWarner } from "../../core/onceWarnings";
 import { EVERY_LAYER } from "./layerMasks";
+import { stampDrawRole } from "./queues";
 
 interface EnvMap {
   path: string;
@@ -135,6 +137,13 @@ export class BabylonEnvironment {
       this.skyMaterial = new PBRMaterial("myco.skybox", this.scene);
       this.skyMaterial.backFaceCulling = false;
       this.skyMaterial.disableLighting = true;
+      // ADR 0779 §2 step 4: the sky draws last in the opaque queues, depth-tested and writing no depth, as the procedural
+      // sky does (`BabylonSky.ts`): in Babylon's alpha-test list (drawn after the opaque one; its alpha is 1, so nothing
+      // is cut), sorted after every cutout draw (`queues.ts`), and out of the geometry pass, which skips materials that
+      // write no depth.
+      this.skyMaterial.transparencyMode = Material.MATERIAL_ALPHATEST;
+      this.skyMaterial.disableDepthWrite = true;
+      stampDrawRole(this.skyMaterial, "sky");
       this.skybox.material = this.skyMaterial;
     }
     const mat = this.skyMaterial!;

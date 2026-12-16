@@ -3,6 +3,7 @@
 // flat probe colour instead of the street). Material assets, model surfaces and renderers' copies alike.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Color } from "../core/math";
@@ -10,6 +11,8 @@ import { applyBuiltinSettings } from "../render/babylon/builtinMaterials";
 import { pbr } from "../render/babylon/enginePbr";
 import { applyBuiltinOverrides, applySlotOverrides } from "../render/babylon/materialOverrides";
 import { modelBaseMaterial } from "../render/babylon/modelMaterials";
+import { queueOfMaterial } from "../render/babylon/queues";
+import { nullEngine, shaderText } from "./pbrShaderSource";
 import { defaultMaterialSettings, type MaterialSettings } from "../scene/material";
 import type { ModelMesh, SurfaceInfo } from "../scene/models";
 
@@ -41,6 +44,44 @@ describe("thin glass (ADR 0764)", () => {
     expect(m.useSpecularOverAlpha).toBe(true);
     expect(m.indexOfRefraction).toBeCloseTo(1.5);
   });
+
+  it("draws glass in the transmissive queue, compiled to refract the camera's scene colour copy (ADR 0779 §2 step 8)", () => {
+    const m = asset(TAVERN_GLASS);
+    expect(queueOfMaterial(m)).toBe("transmissive");
+    const mesh = CreateBox("window", {}, scene);
+    mesh.material = m;
+    const subMesh = mesh.subMeshes[0]!;
+    m.isReadyForSubMesh(mesh, subMesh);
+    expect((subMesh.materialDefines as unknown as Record<string, unknown>).MYCO_REFRACTION).toBe(true);
+    // Not glass: blended as before, nothing refracted.
+    const plain = asset(physical({ color: new Color(1, 1, 1, 0.5), transmission: 0 }));
+    expect(queueOfMaterial(plain)).toBe("transparent");
+    mesh.material = plain;
+    plain.isReadyForSubMesh(mesh, subMesh);
+    expect((subMesh.materialDefines as unknown as Record<string, unknown>).MYCO_REFRACTION).toBeFalsy();
+  });
+
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`composites glass over the refracted copy after its fog, before it is written out (${language})`, async () => {
+      const e = nullEngine(language);
+      try {
+        const s = new Scene(e);
+        const m = pbr("material:glass", s);
+        applyBuiltinSettings(m, TAVERN_GLASS);
+        const { fragment, defines } = await shaderText(m);
+        expect(defines).toContain("MYCO_REFRACTION");
+        const sample = fragment.indexOf(language === "wgsl" ? "textureSampleLevel(mycoSceneColor" : "textureLod(mycoSceneColor");
+        const out = fragment.indexOf(language === "wgsl" ? "fragmentOutputs.color=finalColor" : "gl_FragColor=finalColor");
+        expect(sample).toBeGreaterThan(fragment.lastIndexOf("mycoApplyHeightFog(finalColor.rgb")); // fogged first
+        expect(sample).toBeGreaterThan(0);
+        expect(sample).toBeLessThan(out);
+        // The projected offset's derivatives come before the branch on whether a copy is bound (WGSL's uniformity rule).
+        expect(fragment.indexOf(language === "wgsl" ? "dpdx(mycoN0.x)" : "dFdx(mycoN0.x)")).toBeLessThan(fragment.indexOf("mycoSceneColorInfo.z > 0.5"));
+      } finally {
+        e.dispose();
+      }
+    });
+  }
 
   it("lets through the transmission share of what the colour's alpha already lets through", () => {
     expect(asset(physical({ color: new Color(1, 1, 1, 0.5), transmission: 0.5 })).alpha).toBeCloseTo(0.25, 6);

@@ -10,29 +10,92 @@
  * what Babylon doesn't know: priority, the depth prepass, the transmissive queue, the blend. When the two disagree (an
  * opaque material on a fading mesh), the draw is in the queue Babylon draws it in, with a plain surface of that kind.
  *
+ * Two queues come from what a material is for, not its surface: the sky's material and decal materials carry a draw
+ * role (`stampDrawRole`). The scene keeps which live materials draw in a queue its frame graph builds a pass for (decals,
+ * the transmissive queue: `sceneHasQueue`), and which queues a mesh draws in (`meshQueues`).
+ *
  * Sorting (ADR 0779 §5) is installed per renderer with `sortByQueues`: opaque and cutout draws by priority, then
- * Babylon's material grouping (`PainterSortCompare`); blended draws by band, priority, then back to front by distance
- * minus the mesh's sorting offset, as Godot 4's alpha sort (`render_forward_clustered.h:742-752`, the depth minus
- * `sorting_offset` at `render_forward_clustered.cpp:983-994`). Nothing here allocates per draw.
+ * Babylon's material grouping (`PainterSortCompare`), the sky last (it sits in Babylon's alpha-test list, drawn after
+ * the opaque one); blended draws by band, queue (decal, transmissive, transparent), priority, then back to front by
+ * distance minus the mesh's sorting offset, as Godot 4's alpha sort (`render_forward_clustered.h:742-752`, the depth
+ * minus `sorting_offset` at `render_forward_clustered.cpp:983-994`). Nothing here allocates per draw.
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RenderingGroup } from "@babylonjs/core/Rendering/renderingGroup.js";
+import type { Scene } from "@babylonjs/core/scene.js";
 import { surfaceOf } from "../surfaceRules";
-import { compareBlended, isBlendedQueue, OPAQUE_SURFACE, queueOf, takesPart, type BlendedSortKey, type QueueEffect, type RenderQueue, type Surface } from "../renderQueue";
+import { compareBlended, isBlendedQueue, OPAQUE_SURFACE, queueOf, queueOrder, takesPart, type BlendedSortKey, type DrawRole, type QueueEffect, type RenderQueue, type Surface } from "../renderQueue";
 
 const surfaces = new WeakMap<Material, Surface>();
+/** Materials whose draws have a queue of their own (the sky's, a decal's), not their surface's. */
+const roles = new WeakMap<Material, Exclude<DrawRole, "surface">>();
 
 /** The surfaces of a material nothing stamped (or a draw Babylon blends or tests against its stamp): shared, made once. */
 const TRANSPARENT_SURFACE = surfaceOf("transparent");
 const CUTOUT_SURFACE = surfaceOf("cutout");
 
+/**
+ * The queues whose passes a frame graph builds only while a scene has a draw that can be in them (ADR 0779 §2): decals
+ * (their own pass when the render pass splits) and the transmissive queue (the scene colour copy).
+ */
+export type BuiltQueue = "decal" | "transmissive";
+
+/** Per scene, the live materials that put draws in each built queue. */
+const built = new WeakMap<Scene, Record<BuiltQueue, Set<Material>>>();
+/** Materials whose disposal already takes them out of `built`. */
+const watched = new WeakSet<Material>();
+
+function track(material: Material, queue: BuiltQueue, on: boolean): void {
+  const scene = material.getScene();
+  let sets = built.get(scene);
+  if (!sets) {
+    if (!on) return;
+    built.set(scene, (sets = { decal: new Set(), transmissive: new Set() }));
+  }
+  if (!on) {
+    sets[queue].delete(material);
+    return;
+  }
+  sets[queue].add(material);
+  if (watched.has(material)) return;
+  watched.add(material);
+  material.onDisposeObservable.addOnce(() => {
+    sets!.decal.delete(material);
+    sets!.transmissive.delete(material);
+  });
+}
+
+/** Whether `scene` has a live material that draws in `queue`: its frame graph then builds that queue's pass. */
+export function sceneHasQueue(scene: Scene, queue: BuiltQueue): boolean {
+  return (built.get(scene)?.[queue].size ?? 0) > 0;
+}
+
 /** Record a material's resolved surface. The mapping module calls this whenever it (re)applies the material's settings. */
 export function stampSurface(material: Material, surface: Surface): void {
   surfaces.set(material, surface);
+  track(material, "transmissive", surface.kind === "transparent" && surface.transmissive);
+  // ADR 0779 §3, §4: a transparent surface with `depthPrepass` (Godot's `depth_prepass_alpha`) draws a depth-only pass
+  // before its colour in the colour pass (`blendedDepthPrepass`, Babylon's sorted render and the replayed one alike);
+  // it is in the geometry pass and casts shadows too (`depthPrepassAlpha.ts`, `shadowPasses.ts`).
+  const prepass = surface.kind === "transparent" && surface.depthPrepass;
+  if (material.needDepthPrePass !== prepass) material.needDepthPrePass = prepass;
 }
+
+/**
+ * Put every draw of `material` in the queue of `role` (ADR 0779 §1): the sky's material (the sky queue, last of the opaque
+ * queues) and decal materials (the decal queue, after the opaque image is drawn and before it is finished). Its surface
+ * still says how it draws (a decal blends).
+ */
+export function stampDrawRole(material: Material, role: "sky" | "decal"): void {
+  roles.set(material, role);
+  if (role === "decal") track(material, "decal", true);
+}
+
+/** The role a material's draws have: its stamped one, else a surface draw. */
+const roleOf = (material: Material): DrawRole => roles.get(material) ?? "surface";
 
 /**
  * A material's surface: the stamped one, or, for a material nothing stamped (Babylon's own, the editor's), the one its
@@ -70,13 +133,13 @@ export function surfaceOfDraw(mesh: AbstractMesh, material: Material): Surface {
 
 /** The queue a draw of `material` on `mesh` is in (an instance: its source mesh's draw). */
 export function queueOfDraw(mesh: AbstractMesh, material: Material): RenderQueue {
-  return queueOf(surfaceOfDraw(mesh, material));
+  return queueOf(surfaceOfDraw(mesh, material), roleOf(material));
 }
 
 /** Whether a draw of `material` on `mesh` takes part in `effect` (ADR 0779 §4). */
 export function drawTakesPart(mesh: AbstractMesh, material: Material, effect: QueueEffect): boolean {
   const s = surfaceOfDraw(mesh, material);
-  return takesPart(queueOf(s), effect, s.depthPrepass);
+  return takesPart(queueOf(s, roleOf(material)), effect, s.depthPrepass);
 }
 
 /** Whether a draw of `material` on `mesh` is in a blended queue (transmissive or transparent): sorted back to front, drawn over the opaque image. */
@@ -96,6 +159,22 @@ export function meshBlends(mesh: AbstractMesh): boolean {
   return false;
 }
 
+/** A queue's bit in `meshQueues`. */
+export const queueBit = (queue: RenderQueue): number => 1 << queueOrder(queue);
+
+/** The queues a mesh's submeshes draw in, one bit each (`queueBit`); an instance: its source's, which it draws with. */
+export function meshQueues(mesh: AbstractMesh): number {
+  const drawn = drawnMesh(mesh);
+  const subMeshes = drawn.subMeshes;
+  if (!subMeshes) return 0;
+  let bits = 0;
+  for (let i = 0; i < subMeshes.length; i++) {
+    const m = subMeshes[i]!.getMaterial();
+    if (m) bits |= queueBit(queueOfDraw(drawn, m));
+  }
+  return bits;
+}
+
 /**
  * The surface of a material whose mesh isn't known (a batch's material, a custom shader): as `surfaceOfDraw`, by the
  * material's own blending (a mesh's visibility and vertex alpha aside).
@@ -106,13 +185,13 @@ export function surfaceOfMaterialDraw(material: Material): Surface {
 
 /** The queue a material draws in, its mesh aside (see `surfaceOfMaterialDraw`). */
 export function queueOfMaterial(material: Material): RenderQueue {
-  return queueOf(surfaceOfMaterialDraw(material));
+  return queueOf(surfaceOfMaterialDraw(material), roleOf(material));
 }
 
 /** Whether a material's draws take part in `effect`, its mesh aside (see `surfaceOfMaterialDraw`). */
 export function materialTakesPart(material: Material, effect: QueueEffect): boolean {
   const s = surfaceOfMaterialDraw(material);
-  return takesPart(queueOf(s), effect, s.depthPrepass);
+  return takesPart(queueOf(s, roleOf(material)), effect, s.depthPrepass);
 }
 
 /**
@@ -171,27 +250,52 @@ interface SortedSubMesh extends SubMesh {
 }
 
 // Two keys reused by every compare: sorting allocates nothing.
-const keyA: BlendedSortKey = { band: 0, priority: 0, distance: 0 };
-const keyB: BlendedSortKey = { band: 0, priority: 0, distance: 0 };
+const keyA: BlendedSortKey = { band: 0, queue: 0, priority: 0, distance: 0 };
+const keyB: BlendedSortKey = { band: 0, queue: 0, priority: 0, distance: 0 };
+
+const DECAL_QUEUE = queueOrder("decal");
+const TRANSMISSIVE_QUEUE = queueOrder("transmissive");
+const TRANSPARENT_QUEUE = queueOrder("transparent");
 
 function fillKey(key: BlendedSortKey, s: SortedSubMesh): void {
   // The band is the mesh's `alphaIndex`: a 2D draw order or decal band (`layeredQuads.ts`), or Babylon's default
   // `Number.MAX_VALUE`, which is `BAND_3D`.
   const o = orders.get(s.getMesh());
+  const m = s.getMaterial();
   key.band = s._alphaIndex;
-  key.priority = priorityOf(s, o);
+  // Babylon put it in its blended list, so its queue is a blended one: a decal's, else transmissive or transparent by
+  // its surface (a stamped opaque surface Babylon blends, a fading mesh, is transparent).
+  const surface = m ? surfaceOfMaterial(m) : TRANSPARENT_SURFACE;
+  key.queue = m && roles.get(m) === "decal" ? DECAL_QUEUE : surface.kind === "transparent" && surface.transmissive ? TRANSMISSIVE_QUEUE : TRANSPARENT_QUEUE;
+  key.priority = o?.ownPriority ? o.priority : surface.priority;
   key.distance = s._distanceToCamera - (o ? o.offset : 0);
 }
 
-/** Blended draws (transmissive, transparent): band, priority, then back to front by distance minus sorting offset. */
+/**
+ * Blended draws (decals, transmissive, transparent): band, queue, priority, then back to front by distance minus
+ * sorting offset.
+ */
 function compareBlendedDraws(a: SubMesh, b: SubMesh): number {
   fillKey(keyA, a as SortedSubMesh);
   fillKey(keyB, b as SortedSubMesh);
   return compareBlended(keyA, keyB);
 }
 
-/** Opaque and cutout draws: priority (higher later), then Babylon's grouping by material. */
+/** Whether a submesh draws the sky (its material has the sky's role). */
+function drawsSky(subMesh: SubMesh): boolean {
+  const m = subMesh.getMaterial();
+  return !!m && roles.get(m) === "sky";
+}
+
+/**
+ * Opaque and cutout draws: the sky last (ADR 0779 §2 step 4: after opaque and cutout, so the depth already drawn culls
+ * it, as Godot's `_render_scene` draws the sky after the opaque pass, `render_forward_clustered.cpp:1461-2653`), then
+ * priority (higher later), then Babylon's grouping by material. Babylon draws its alpha-test list after its opaque list
+ * (`RenderingGroup.render`), and the sky's material asks for alpha testing so it is in that list.
+ */
 function compareOpaqueDraws(a: SubMesh, b: SubMesh): number {
+  const sa = drawsSky(a);
+  if (sa !== drawsSky(b)) return sa ? 1 : -1;
   const pa = priorityOf(a, orders.get(a.getMesh()));
   const pb = priorityOf(b, orders.get(b.getMesh()));
   if (pa !== pb) return pa - pb;

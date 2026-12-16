@@ -16,7 +16,7 @@ import type { FroxelGrid } from "./volumetricGrid";
  * One kind of pass in a camera's part of the frame. ADR 0780: `upscale` (the temporal upscaler) takes `taa`'s place when
  * the camera upscales, and `reactive` (the upscaler's reactive and composition mask) runs right before it.
  */
-export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "hairPrepass" | "render" | "subsurface" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "reactive" | "upscale" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
+export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "hairPrepass" | "render" | "decals" | "subsurface" | "volumetricApply" | "sceneColor" | "lowres" | "ssgi" | "ssr" | "taa" | "reactive" | "upscale" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
 
 /** What a camera asks of the upscaler (ADR 0780 §1.7): its mode (tier, player override and camera resolved) and dynamic resolution. */
 export interface UpscaleRequest {
@@ -97,6 +97,25 @@ export interface CameraPassPlan {
    * while the scene has hair on a tier that runs it; whether it draws in a frame (hair visible) is per-frame data.
    */
   readonly hairPrepass: boolean;
+  /**
+   * ADR 0779 §2: whether the render pass splits into the opaque queues (opaque, cutout, the sky), the passes that finish
+   * the opaque image, and a second pass for the blended queues (transmissive, transparent) drawn over it. It splits for
+   * anything that reads or changes the finished opaque image before the blended draws: skin's subsurface pass, SSGI, SSR,
+   * volumetric fog's apply (ADR 0675, 0762) and the scene colour copy (`sceneColor`). Unsplit, one pass draws every queue
+   * in the order of §2.
+   */
+  readonly split: boolean;
+  /**
+   * ADR 0779 §2 step 5: decals draw in a pass of their own (`decals`) right after the opaque pass, before the passes that
+   * finish the opaque image. Only when the render pass splits and the scene has decals; unsplit, they draw first among
+   * the render pass's blended draws.
+   */
+  readonly decals: boolean;
+  /**
+   * ADR 0779 §2 step 7: the scene colour copy (`sceneColor`), the finished opaque image copied into a mip chain that the
+   * transmissive queue samples (refraction, its blur by roughness), while the scene has a transmissive material.
+   */
+  readonly transmissive: boolean;
   /**
    * ADR 0780: the temporal upscaler, or null without it (no `upscale` pass; `taa` resolves as before). The key holds its
    * `maxScale` and `guides`, never the current scale, so dynamic resolution never rebuilds the graph.
@@ -179,12 +198,18 @@ export interface VolumetricLayout {
  * ADR 0691 §3: with `hairPrepass` hair's depth prepass runs right before the render pass, into its depth buffer (after
  * the passes the render pass reads, so nothing between them touches that buffer).
  *
+ * ADR 0779 §2: with `transmissive` (the scene has a transmissive material) the render pass splits, and the `sceneColor`
+ * copy runs once the opaque image is finished (after the fog's apply), before the blended queues draw over it; with
+ * `decals` (the scene has decals) a split render pass draws them in a `decals` pass right after it, before the passes
+ * that finish the opaque image. The order follows Godot 4's `RenderForwardClustered::_render_scene`
+ * (`render_forward_clustered.cpp:1461-2653`): opaque pass, sky, the screen and depth copy, then the alpha pass.
+ *
  * ADR 0780: with `upscale` on a `taa` camera, the temporal upscaler (`upscale`) runs in `taa`'s place, after the `reactive`
  * mask pass, which follows the half-res composite (FSR 2's autogen reactivity reads the finished internal image). Without
  * `upscale` (or off `taa`) nothing changes. Everything before it draws at the internal resolution, everything after it at
  * the output's.
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0, subsurface = 0, hairPrepass = false, upscale: UpscaleRequest | null = null): CameraPassPlan {
+export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0, subsurface = 0, hairPrepass = false, decals = false, transmissive = false, upscale: UpscaleRequest | null = null): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
   const taa = effects?.antialias === "taa";
   const upscaling = taa && upscale !== null;
@@ -204,10 +229,13 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   if (volumetric) passes.push("volumetric");
   if (hairPrepass) passes.push("hairPrepass");
   passes.push("render");
+  const split = sss > 0 || !!ssgi || !!ssr || !!volumetric || transmissive;
+  if (split && decals) passes.push("decals"); // ADR 0779 §2 step 5: on the opaque image, before anything finishes it
   if (sss > 0) passes.push("subsurface");
   if (ssgi) passes.push("ssgi"); // ADR 0762: on the opaque image, before the transparent surfaces draw
   if (ssr) passes.push("ssr");
   if (volumetric) passes.push("volumetricApply");
+  if (transmissive) passes.push("sceneColor"); // ADR 0779 §2 step 7: the finished opaque image, for the transmissive queue
   if (lowRes) passes.push("lowres");
   if (upscaling) passes.push("reactive", "upscale");
   else if (taa) passes.push("taa");
@@ -233,6 +261,9 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
     subsurface: sss,
     hairPrepass,
     upscale: upscaling ? { mode: upscale.mode, maxScale: upscaleScale(upscale.mode), dynamic: upscale.dynamic && !ssr, guides: !!effects?.depthOfField || motionBlur } : null,
+    split,
+    decals: split && decals,
+    transmissive,
   };
   return { ...plan, key: layoutKey(plan) };
 }

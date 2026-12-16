@@ -20,6 +20,7 @@ import { ReflectionProbe as BabylonReflectionProbe } from "@babylonjs/core/Probe
 import type { Scene } from "@babylonjs/core/scene.js";
 import "./prefilterGuard";
 import { AsyncPipelines } from "./asyncPipelines";
+import { sortByQueues } from "./queues";
 
 /** Samples per texel when a bake is prefiltered (the sky bakes with as many, at lower resolutions and more often). */
 const PREFILTER_QUALITY = 1024;
@@ -175,6 +176,7 @@ function acquireDrawer(scene: Scene, resolution: number): Drawer {
       true,
     );
     drawn.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE; // rendered by hand in `capture`
+    sortByQueues(drawn); // ADR 0779 §5: a capture's faces draw the queues in the camera's order (the sky last, decals…)
     byResolution.set(resolution, (d = { probe, users: 0 }));
   }
   d.users++;

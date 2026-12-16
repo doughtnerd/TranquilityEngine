@@ -92,7 +92,9 @@ export function takesPart(queue: RenderQueue, effect: QueueEffect, depthPrepass 
     case "sky":
       return effect === "fogApply";
     case "decal":
-      return effect === "receiveLighting";
+      // A decal draws before the opaque image is finished (§2 step 5), so the volumetric fog's apply fogs it with the
+      // surface it marks ("via the surface"); it doesn't fog itself as well.
+      return effect === "receiveLighting" || effect === "fogApply";
     case "overlay":
       return false;
     case "transmissive":
@@ -108,6 +110,8 @@ export function takesPart(queue: RenderQueue, effect: QueueEffect, depthPrepass 
 export interface BlendedSortKey {
   /** The 2D band (sorting layer and order in layer, ADR 0657) for 2D draws and decal order; 3D draws use `BAND_3D`. */
   band: number;
+  /** The draw's queue as its place in `RENDER_QUEUES` (`queueOrder`): decals, then transmissive, then transparent. */
+  queue: number;
   priority: number;
   /** Distance from the camera to the draw's bounds centre, minus its sorting offset, in metres. */
   distance: number;
@@ -116,9 +120,35 @@ export interface BlendedSortKey {
 /** The band of 3D transparent draws: after every finite 2D band, as today. */
 export const BAND_3D = Number.MAX_VALUE;
 
-/** Back-to-front order of blended draws: band, then priority (higher later), then farther first. */
+/** A queue's place in the draw order (`RENDER_QUEUES`): what `BlendedSortKey.queue` holds. */
+export function queueOrder(queue: RenderQueue): number {
+  switch (queue) {
+    case "opaque":
+      return 0;
+    case "cutout":
+      return 1;
+    case "sky":
+      return 2;
+    case "decal":
+      return 3;
+    case "transmissive":
+      return 4;
+    case "transparent":
+      return 5;
+    case "overlay":
+      return 6;
+  }
+}
+
+/**
+ * Back-to-front order of blended draws: band, then queue (§2: decals, then the transmissive queue, then the transparent
+ * one), then priority (higher later), then farther first. The band comes first so 2D stays ahead of 3D (ADR 0657);
+ * within the 3D band, every transmissive draw comes before every transparent one, as Bevy's `Transmissive3d` phase does
+ * before `Transparent3d`.
+ */
 export function compareBlended(a: BlendedSortKey, b: BlendedSortKey): number {
   if (a.band !== b.band) return a.band < b.band ? -1 : 1;
+  if (a.queue !== b.queue) return a.queue - b.queue;
   if (a.priority !== b.priority) return a.priority - b.priority;
   if (a.distance !== b.distance) return a.distance > b.distance ? -1 : 1;
   return 0;

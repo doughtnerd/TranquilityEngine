@@ -5,7 +5,11 @@
  * and Unreal's thin translucent glass is: alpha-blended, the transmission (less what the volume absorbs over its
  * thickness) the share of the background that shows through, with Babylon's radiance and specular over alpha keeping
  * reflections and highlights (Fresnel included) visible over the see-through (added over it in nits, not by raising
- * the alpha: ADR 0778, `babylonShaderFixes.ts`). No refraction offset; Babylon's own refraction stays off.
+ * the alpha: ADR 0778, `babylonShaderFixes.ts`). Babylon's own refraction stays off.
+ *
+ * ADR 0779 §2 step 8: glass is transmissive. It draws in the transmissive queue, after the camera's scene colour copy,
+ * and refracts that copy by its IOR and thickness, blurred by its roughness (`refraction.ts`); with a thickness near 0
+ * (thin glass) it looks as it blended before.
  *
  * The material's own opacity and blend (its colour's alpha and alpha mode) are kept beside it, so a renderer's copy
  * can start again from them (`unglazed`), and a material can stop being glass.
@@ -16,6 +20,7 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Surface } from "../renderQueue";
 import { resolveSurface, surfaceOf, type SurfaceRule } from "../surfaceRules";
 import { stampSurface } from "./queues";
+import { attachRefraction } from "./refraction";
 import { surfaceRuleOf } from "./surfaceState";
 
 /** A glass material's transmission and the opacity and blend it has without the glass. */
@@ -70,11 +75,12 @@ export function setGlass(m: PBRMaterial, transmission: number): void {
   m.alphaMode = Constants.ALPHA_COMBINE;
   m.useRadianceOverAlpha = true;
   m.useSpecularOverAlpha = true;
-  // ADR 0779 §3: glass is a transparent surface with the material's priority. Not transmissive yet: it reads no scene
-  // colour (thick glass with refraction is the transmissive queue's, a later wave).
+  // ADR 0779 §2 step 8, §3: glass is a transmissive surface with the material's priority: it draws in the transmissive
+  // queue, over the scene colour copy, which it refracts (`refraction.ts`).
   stampSurface(m, glassSurface(surfaceRuleOf(m)));
+  attachRefraction(m, true);
 }
 
 /** The surface of glass made from a material authored with `rule` (none: priority 0). */
 const glassSurface = (rule: SurfaceRule | undefined): Surface =>
-  rule ? resolveSurface(rule, { alpha: 1, glass: true }) : surfaceOf("transparent");
+  rule ? resolveSurface(rule, { alpha: 1, glass: true }) : surfaceOf("transparent", "alpha", false, 0, true);

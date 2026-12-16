@@ -15,21 +15,37 @@
  * prepass): the render pass then draws into that task's outputs.
  *
  * ADR 0743: the render pass draws into the depth it is given (`depth`): its own, cleared, or the geometry pass's.
+ *
+ * ADR 0779 §2: the queues draw in Godot 4 Forward+'s order (`RenderForwardClustered::_render_scene`,
+ * `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp:1461-2653`):
+ * 1. the opaque queues: opaque, cutout, then the sky (`queues.ts` sorts it last; Godot's sky draw follows the opaque
+ *    pass);
+ * 2. decals, on the opaque image before anything finishes it;
+ * 3. the passes that finish the opaque image (subsurface, SSGI, SSR, the fog's apply: `splitTransparent`);
+ * 4. the scene colour copy (Godot's `copy_effects->copy_to_fb_rect` into the mipmapped back buffer, the
+ *    `screen_texture` its refractive materials read), when the scene has a transmissive material;
+ * 5. the transmissive queue, then the transparent queue, sorted together (`queues.ts`, ADR 0779 §5).
+ * Unsplit, one pass draws them all in that order: Babylon's opaque list, then its alpha-test list (the sky last), then
+ * its blended list (decals first by their band and queue). Split, the render pass draws step 1, a pass of its own step 2
+ * (`decals`), and a second pass, over the finished image, step 5.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
 import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGraphRenderContext.js";
+import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
 import type { FrameGraphRenderPass } from "@babylonjs/core/FrameGraph/Passes/renderPass.js";
 import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { reclusterForNextCamera } from "./lighting";
 import { unmarked } from "./materialDirty";
-import { meshBlends, sortByQueues } from "./queues";
+import { meshQueues, queueBit, sortByQueues } from "./queues";
 
 /** The camera's render pass, which also declares the textures its objects sample behind the graph's back. */
 class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
@@ -78,6 +94,10 @@ class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
 /** A camera's render pass, and its second pass for transparent surfaces and particles when split. */
 export interface ScenePasses {
   render: FrameGraphObjectRendererTask;
+  /** ADR 0779 §2 step 5: the decals drawn on the opaque image right after the render pass, or null (not split, or no decals). */
+  decals: FrameGraphObjectRendererTask | null;
+  /** ADR 0779 §2 step 7: the scene colour copy the transmissive queue samples, or null without a transmissive material. */
+  sceneColor: FrameGraphSceneColorTask | null;
   /** ADR 0675, 0762: the transparent surfaces and particles drawn over the finished opaque image, or null when not split. */
   transparent: FrameGraphObjectRendererTask | null;
   /** The drawn image. */
@@ -118,6 +138,14 @@ export interface ScenePassOptions {
    * Null: none.
    */
   prepass: ((render: FrameGraphObjectRendererTask) => FrameGraphObjectRendererTask) | null;
+  /** ADR 0779 §2 step 5: the scene has decals, which a split render pass draws in a pass of their own (`decals`). */
+  decals?: boolean;
+  /**
+   * ADR 0779 §2 steps 7–8: the scene has a transmissive material. The render pass splits (with or without
+   * `splitTransparent`), and the finished opaque image is copied into a mip chain before the blended queues draw, in
+   * frames whose camera has a transmissive draw in view.
+   */
+  transmissive?: boolean;
 }
 
 /** Adds camera `o.index`'s render pass (and, split, its transparent pass) to `graph`. */
@@ -153,51 +181,209 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   sortByQueues(render.objectRenderer);
   sortByQueues(scene);
   graph.addTask(render);
-  if (!o.splitTransparent) return { render, transparent: null, output: render.outputTexture, prepass: before };
+  if (!o.splitTransparent && !o.transmissive) return { render, decals: null, sceneColor: null, transparent: null, output: render.outputTexture, prepass: before };
 
-  // ADR 0675: the render pass draws the opaque scene only; it's finished (lit by screen-space GI and reflections, ADR 0762,
-  // and fogged from its view depth), then a second pass draws the transparent surfaces and particles over it (they read
-  // the fog grid themselves).
+  // ADR 0675, 0779 §2: the render pass draws the opaque queues only (opaque, cutout, the sky); decals mark it; it's
+  // finished (lit by screen-space GI and reflections, ADR 0762, and fogged from its view depth); its copy is taken for the
+  // transmissive queue; then a second pass draws the blended queues and particles over it (they read the fog grid
+  // themselves).
   render.renderTransparentMeshes = false;
   render.renderParticles = false;
   releaseUndrawn(render);
-  o.splitTransparent(render.outputTexture, render);
-  const transparent = new FrameGraphSceneRendererTask(`renderTransparent${i}`, graph, scene, { enableClusteredLights: true });
-  transparent.reads.push(...render.reads);
-  transparent.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(scene), undefined, true);
-  transparent.targetTexture = render.outputTexture;
-  if (o.depth !== null) transparent.depthTexture = render.outputDepthTexture;
-  transparent.camera = camera;
-  transparent.objectList = blendedOf(o.objects);
-  transparent.shadowGenerators = o.shadowGenerators;
-  transparent.forceLayerMaskCheck = true;
-  unmarked(scene, () => (transparent.disableImageProcessing = true));
-  transparent.resolveMSAAColors = true;
+  const lists = new QueueLists(scene, o.objects);
+  const decals = o.decals ? addDecalPass(graph, scene, o, render, lists) : null;
+  o.splitTransparent?.(render.outputTexture, render);
+  const sceneColor = o.transmissive ? addSceneColorCopy(graph, i, render, lists) : null;
+  const transparent = overImage(new FrameGraphSceneRendererTask(`renderTransparent${i}`, graph, scene, { enableClusteredLights: true }), scene, o, render);
+  transparent.objectList = lists.blended;
   transparent.renderDepthOnlyMeshes = false;
   transparent.renderOpaqueMeshes = false;
   transparent.renderAlphaTestMeshes = false;
-  sortByQueues(transparent.objectRenderer);
+  if (sceneColor) transparent.reads.push(sceneColor.outputTexture); // sampled behind the graph's back (`refraction.ts`)
   releaseUndrawn(transparent);
   graph.addTask(transparent);
-  return { render, transparent, output: transparent.outputTexture, prepass: before };
+  return { render, decals, sceneColor, transparent, output: transparent.outputTexture, prepass: before };
 }
 
 /**
- * ADR 0732: `objects` with only the meshes that blend, read when the transparent pass runs. Babylon readies and sorts
- * every mesh of a pass's list before it skips the opaque ones: in the tech demo over a thousand, for fifty draws.
+ * A pass drawing over the render pass's image, as the render pass does (its camera, depth, shadow maps, reads, the
+ * queues' sort, linear HDR), re-clustering the lights for its camera.
  */
-function blendedOf(objects: FrameGraphObjectList): FrameGraphObjectList {
-  return {
-    get meshes() {
-      return objects.meshes?.filter(meshBlends) ?? null;
-    },
-    get particleSystems() {
-      return objects.particleSystems;
-    },
-    get spriteManagers() {
-      return objects.spriteManagers;
-    },
-  } as FrameGraphObjectList;
+function overImage(task: FrameGraphSceneRendererTask, scene: Scene, o: ScenePassOptions, render: FrameGraphSceneRendererTask): FrameGraphSceneRendererTask {
+  task.reads.push(...render.reads);
+  task.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(scene), undefined, true);
+  task.targetTexture = render.outputTexture;
+  if (o.depth !== null) task.depthTexture = render.outputDepthTexture;
+  task.camera = o.camera;
+  task.shadowGenerators = o.shadowGenerators;
+  task.forceLayerMaskCheck = true;
+  unmarked(scene, () => (task.disableImageProcessing = true));
+  task.resolveMSAAColors = true;
+  sortByQueues(task.objectRenderer);
+  return task;
+}
+
+/**
+ * ADR 0779 §2 step 5: the decals, drawn on the opaque image right after the render pass, before the passes that finish
+ * it (SSR reflects them, the fog's apply fogs them). Their own pass draws into the image alone: under skin's subsurface
+ * pass the render pass also writes the diffuse target, which a blended decal must not reach. Decals test no depth
+ * (`decals.ts`), so the pass binds none.
+ */
+function addDecalPass(graph: FrameGraph, scene: Scene, o: ScenePassOptions, render: FrameGraphSceneRendererTask, lists: QueueLists): FrameGraphSceneRendererTask {
+  const task = overImage(new FrameGraphSceneRendererTask(`decals${o.index}`, graph, scene, { enableClusteredLights: true }), scene, o, render);
+  task.depthTexture = undefined;
+  task.objectList = lists.decals;
+  task.renderDepthOnlyMeshes = false;
+  task.renderOpaqueMeshes = false;
+  task.renderAlphaTestMeshes = false;
+  task.renderParticles = false;
+  task.renderSprites = false;
+  releaseUndrawn(task);
+  graph.addTask(task);
+  return task;
+}
+
+/**
+ * ADR 0779 §2 step 7: the finished opaque image copied into a mip chain the transmissive queue samples (Godot 4 copies
+ * the opaque image into its mipmapped back buffer before the alpha pass when a material reads the screen:
+ * `copy_effects->copy_to_fb_rect`, `render_forward_clustered.cpp:1461-2653`). The target is allocated with the graph,
+ * which has it only while the scene has a transmissive material; the copy runs only in frames whose camera has a
+ * transmissive draw in view.
+ */
+function addSceneColorCopy(graph: FrameGraph, i: number, render: FrameGraphSceneRendererTask, lists: QueueLists): FrameGraphSceneColorTask {
+  const task = new FrameGraphSceneColorTask(`sceneColor${i}`, graph, () => lists.transmissive);
+  task.sourceTexture = render.outputTexture;
+  graph.addTask(task);
+  return task;
+}
+
+/** The levels of a full mip chain for a `width` × `height` texture (down to 1×1). */
+export const mipLevels = (width: number, height: number): number => Math.floor(Math.log2(Math.max(1, width, height))) + 1;
+
+/**
+ * ADR 0779 §2 step 7: copies its source into its target's level 0 and fills the target's mip chain, in frames `wanted`
+ * says (a transmissive draw is in view); otherwise it does nothing, not even bind the target.
+ */
+export class FrameGraphSceneColorTask extends FrameGraphTask {
+  sourceTexture: FrameGraphTextureHandle | undefined;
+  /** The copy: linear HDR at the source's size with a full mip chain, allocated with the graph. */
+  readonly outputTexture: FrameGraphTextureHandle;
+  /** The scene's frame id when the copy last ran (it holds this frame's image only if that is the current one). */
+  copiedFrame = -1;
+
+  constructor(
+    name: string,
+    graph: FrameGraph,
+    private readonly wanted: () => boolean,
+  ) {
+    super(name, graph);
+    this.outputTexture = graph.textureManager.createDanglingHandle();
+  }
+
+  override getClassName(): string {
+    return "FrameGraphSceneColorTask";
+  }
+
+  override record(): void {
+    const source = this.sourceTexture;
+    if (source === undefined) throw new Error(`FrameGraphSceneColorTask "${this.name}": sourceTexture is required`);
+    const tm = this._frameGraph.textureManager;
+    const size = tm.getTextureAbsoluteDimensions(source);
+    const target = tm.createRenderTargetTexture(this.name, {
+      size: { width: size.width, height: size.height },
+      sizeIsPercentage: false,
+      options: { createMipMaps: true, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [this.name] },
+    });
+    tm.resolveDanglingHandle(this.outputTexture, target);
+    const scene = this._frameGraph.scene;
+    const pass = this._frameGraph.addRenderPass(this.name);
+    pass.addDependencies(source);
+    pass.setRenderTarget(this.outputTexture);
+    pass.setExecuteFunc((context) => {
+      if (!this.wanted()) return;
+      context.setTextureSamplingMode(source, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
+      context.copyTexture(source);
+      context.generateMipMaps();
+      // Sampled at a level chosen by roughness (`textureLod`), between levels.
+      context.setTextureSamplingMode(this.outputTexture, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE);
+      this.copiedFrame = scene.getFrameId();
+    });
+    const disabled = this._frameGraph.addRenderPass(`${this.name}_disabled`, true);
+    disabled.addDependencies(source);
+    disabled.setRenderTarget(this.outputTexture);
+    disabled.setExecuteFunc(() => {});
+  }
+}
+
+const DECAL_BIT = queueBit("decal");
+const BLENDED_BITS = queueBit("transmissive") | queueBit("transparent");
+const TRANSMISSIVE_BIT = queueBit("transmissive");
+
+/**
+ * ADR 0732, 0779 §2: what a split render pass's later passes draw from the camera's culled list (`source`): the meshes
+ * with a decal draw (the decal pass) and those with a blended draw (the transparent pass; Babylon readies and sorts every
+ * mesh of a pass's list before it skips the opaque ones: in the tech demo over a thousand, for fifty draws), and whether
+ * a transmissive draw is in view (the scene colour copy). Filled once a frame, when the first of them is read, into
+ * arrays kept from frame to frame: nothing allocated per frame.
+ */
+class QueueLists {
+  private frame = -1;
+  private readonly blendedMeshes: AbstractMesh[] = [];
+  private readonly decalMeshes: AbstractMesh[] = [];
+  private transmits = false;
+  readonly blended: FrameGraphObjectList;
+  readonly decals: FrameGraphObjectList;
+
+  constructor(
+    private readonly scene: Scene,
+    private readonly source: FrameGraphObjectList,
+  ) {
+    const lists = this;
+    this.blended = {
+      get meshes() {
+        lists.fill();
+        return lists.blendedMeshes;
+      },
+      get particleSystems() {
+        return source.particleSystems;
+      },
+      get spriteManagers() {
+        return source.spriteManagers;
+      },
+    } as FrameGraphObjectList;
+    this.decals = {
+      get meshes() {
+        lists.fill();
+        return lists.decalMeshes;
+      },
+      particleSystems: null,
+    } as unknown as FrameGraphObjectList;
+  }
+
+  /** Whether a transmissive draw is in view this frame. */
+  get transmissive(): boolean {
+    this.fill();
+    return this.transmits;
+  }
+
+  private fill(): void {
+    const frame = this.scene.getFrameId();
+    if (frame === this.frame) return;
+    this.frame = frame;
+    const blended = this.blendedMeshes;
+    const decals = this.decalMeshes;
+    blended.length = 0;
+    decals.length = 0;
+    this.transmits = false;
+    const meshes = this.source.meshes ?? this.scene.meshes;
+    for (let k = 0; k < meshes.length; k++) {
+      const mesh = meshes[k]!;
+      const bits = meshQueues(mesh);
+      if (bits & DECAL_BIT) decals.push(mesh);
+      if (bits & BLENDED_BITS) blended.push(mesh);
+      if (bits & TRANSMISSIVE_BIT) this.transmits = true;
+    }
+  }
 }
 
 

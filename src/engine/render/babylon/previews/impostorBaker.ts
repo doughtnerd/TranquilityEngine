@@ -32,6 +32,7 @@ import { impostorFrame } from "../../impostorShading";
 import { dilateTransparent } from "../../textures/dilate";
 import { meshOf } from "../modelVertices";
 import { MycoMaterialPlugin } from "../mycoMaterialPlugin";
+import { sortByQueues } from "../queues";
 import { createPreviewScene, previewMaterials, sceneReady } from "./common";
 
 
@@ -177,6 +178,7 @@ export async function bakeImpostor(engine: AbstractEngine, path: string, setting
     target.clearColor = new Color4(0, 0, 0, 0);
     target.renderList = meshes;
     target.activeCamera = camera;
+    sortByQueues(target); // ADR 0779 §5: as the camera's render pass sorts them
     scene.customRenderTargets.push(target);
 
     const pass = async (normal: boolean): Promise<Uint8Array> => {

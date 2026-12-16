@@ -89,6 +89,11 @@ export interface CompiledShaderGraph {
      * eye plugin starts from. Absent or null for other targets (eye graphs also fill `skin`, for the sclera).
      */
     eye?: { outputs: Record<EyeInput, string>; prelude: string; inline: { irisDepth: number; corneaIOR: number; limbalRing: number } } | null;
+    /**
+     * ADR 0779 §2 step 8: the Refraction output's expression (a screen offset, a share of the view's size) when it is
+     * connected, which makes the surface transmissive; absent or null otherwise.
+     */
+    refraction?: string | null;
   };
   uniforms: CompiledUniform[];
   /** Everything wrong, as "Title (id): message". */
@@ -265,7 +270,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const connected = (id: string) => root.incoming.has(portRef(output.id, id));
 
   let offset: string | null = null, baseColor: string, alpha: string;
-  let metalness: string | null = null, roughness: string | null = null, emission: string | null = null, normal: string | null = null, alphaClip: string | null = null, mask: string | null = null;
+  let metalness: string | null = null, roughness: string | null = null, emission: string | null = null, normal: string | null = null, alphaClip: string | null = null, mask: string | null = null, refraction: string | null = null;
   let physical: Partial<Record<PhysicalInput, string>> | null = null;
   let hair: Record<HairInput, string> | null = null;
   let skin: NonNullable<CompiledShaderGraph["fragment"]["skin"]> | null = null;
@@ -303,6 +308,8 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     emission = lit || hairTarget ? fragment.surface(output, port("emission")) : null;
     normal = (lit || spriteLit || hairTarget) && connected("normal") ? fragment.surface(output, port("normal")) : null;
     mask = spriteLit && connected("mask") ? fragment.surface(output, port("mask")) : null;
+    const refracts = graph.target === "lit" || graph.target === "physical" || graph.target === "unlit";
+    refraction = refracts && connected("refraction") ? fragment.surface(output, port("refraction")) : null;
     const clipValue = output.inputs?.alphaClip;
     alphaClip = connected("alphaClip") || (typeof clipValue === "number" && clipValue > 0) ? fragment.surface(output, port("alphaClip")) : null;
     // ADR 0779 §3: a cutout surface clips at its Alpha Clip port, at the default cutoff when that is left at 0.
@@ -377,7 +384,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const authoring: Record<string, unknown> = {};
   if (!sub) writeSurfaceAuthoring(graph, authoring);
   const authoringKey = Object.keys(authoring).length ? [JSON.stringify(authoring)] : [];
-  const keyParts = [target, surface, ...authoringKey, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify([skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : ""];
+  const keyParts = [target, surface, ...authoringKey, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify([skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : "", ...(refraction ? [`refraction ${refraction}`] : [])];
   const key = hash(keyParts.join("\u0000"));
   const reach = alphaReach([...(eye?.prelude.split("\n") ?? []), ...fragment.lines], alpha, alphaClip, uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name));
 
@@ -387,7 +394,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     ...(sub ? {} : { blendMode: graph.blendMode, depthPrepass: graph.depthPrepass, renderPriority: graph.renderPriority }),
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
-    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, alphaClipValue: reach.clipValue, alphaTextures: reach.textures, hair, skin, eye },
+    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, alphaClipValue: reach.clipValue, alphaTextures: reach.textures, hair, skin, eye, refraction },
     uniforms,
     problems,
     nodeProblems,
@@ -442,6 +449,7 @@ export function shaderGraphListing(c: CompiledShaderGraph): string {
     ...(c.fragment.roughness ? [`// roughness ${c.fragment.roughness}`] : []),
     ...(c.fragment.normal ? [`// tangent-space normal ${c.fragment.normal}`] : []),
     ...(c.fragment.emission ? [`// emission ${c.fragment.emission}`] : []),
+    ...(c.fragment.refraction ? [`// refraction offset ${c.fragment.refraction} (transmissive)`] : []),
     ...Object.entries(c.fragment.physical ?? {}).map(([k, v]) => `// ${k} ${v} (physical)`),
     ...Object.entries(c.fragment.hair ?? {}).map(([k, v]) => `// ${k} ${v} (hair)`),
     ...Object.entries(c.fragment.skin?.outputs ?? {}).map(([k, v]) => `// ${k} ${v} (skin)`),

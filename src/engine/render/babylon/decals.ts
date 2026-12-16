@@ -2,9 +2,11 @@
  * Decal volumes on Babylon (ADR 0395): the backend half of `DecalHost`.
  *
  * Each batch is one unit box (-0.5..0.5) drawn as thin instances, one per decal, with a material carrying
- * `MycoDecalPlugin`. The box draws its back faces in the render pass, after the opaque meshes (`placeDecal`'s band,
- * ADR 0186), with depth test off and no depth write, so it works with the camera inside it and the geometry pass never
- * draws it (Babylon's geometry pass skips materials that don't write depth). In the fragment shader the plugin reads
+ * `MycoDecalPlugin`. The box draws its back faces after the opaque meshes and before the passes that finish the opaque
+ * image (the decal queue, ADR 0779 §2: first among the render pass's blended draws, or a pass of its own when the render
+ * pass splits, `scenePasses.ts`; decals among themselves by `placeDecal`'s band), with depth test off and no depth
+ * write, so it works with the camera inside it and the geometry pass never draws it (Babylon's geometry pass skips
+ * materials that don't write depth). In the fragment shader the plugin reads
  * the scene depth (ADR 0109) where the box covers the screen, rebuilds the world position of the surface behind it,
  * moves it into the decal's box, discards it outside the box or where nothing was drawn, and hands Babylon's PBR shader
  * that surface's position, a normal from the position's screen derivatives and the decal's UV in place of the box's
@@ -44,7 +46,7 @@ import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import { surfaceOf } from "../surfaceRules";
-import { stampSurface } from "./queues";
+import { stampDrawRole, stampSurface } from "./queues";
 
 /**
  * The per-instance attributes beside Babylon's `matrix` and `instanceColor`: the box's inverse (rows 0..2), UV scale and
@@ -282,9 +284,11 @@ export function asDecalMaterial(m: Material, blend: DecalBlend, fallback: (() =>
     m.useSpecularOverAlpha = false;
     m.useRadianceOverAlpha = false;
   }
-  // ADR 0779 §3: a decal blends with its blend. Its queue role ("decal", drawn before the opaque image is finished) is
-  // the next wave's; until then it is a transparent surface, where it draws today.
+  // ADR 0779 §3: a decal blends with its blend; its draws are in the decal queue (§2 step 5): first among the blended
+  // draws of a single render pass, and a pass of their own, after the opaque pass and before the passes that finish the
+  // opaque image (SSR, SSGI, the fog's apply), when the render pass splits (`scenePasses.ts`).
   stampSurface(m, surfaceOf("transparent", blend));
+  stampDrawRole(m, "decal");
   new MycoDecalPlugin(m, blend, fallback);
 }
 
