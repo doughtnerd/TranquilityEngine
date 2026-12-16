@@ -224,7 +224,7 @@ function shadowFilter(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): vo
   const generator = task.shadowGenerator;
   if (pcss && generator && generator.contactHardeningLightSizeUVRatio !== s.lightSizeUV) generator.contactHardeningLightSizeUVRatio = s.lightSizeUV;
   // Each cascade's normal bias grows with its texel (a far cascade's lit ground shadowed itself in bands).
-  if (task instanceof FrameGraphCascadedShadowGeneratorTask && task.shadowGenerator) biasCascadesByTexel(task.shadowGenerator as unknown as CascadedGenerator, s.normalBias, pcss ? "medium" : s.kernel, s.mapSize);
+  if (task instanceof FrameGraphCascadedShadowGeneratorTask && task.shadowGenerator) biasCascadesByTexel(task.shadowGenerator as unknown as CascadedGenerator, s, pcss ? "medium" : s.kernel);
 }
 
 /** Each directional shadow generator's caster list, per cascade (see `shadowCulling.ts`), and the size it culls by. */
