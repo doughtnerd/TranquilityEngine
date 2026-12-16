@@ -35,3 +35,14 @@
 ## Lessons
 
 (none yet)
+
+## 2026-12-16: G0 spike kit merged
+
+- `spikes/g0/` (11 WebGPU micro-benchmarks for the wave-0 spikes of 0781–0785, seeded synthetic scenes) and
+  `tools/g0-spikes/run.mjs`. Thresholds per spike come from the ADR budgets plus D10's 8 ms gate (`spikes/g0/README.md`).
+- Verified in the container on SwiftShader WebGPU only (format check; the numbers mean nothing about a GPU). 25 unit
+  tests for the pure helpers pass. 17 spikes need the engine and are listed in every report as "needs integration".
+- The kit typechecks with its own `tsconfig.json` and `@webgpu/types` (`npm install --prefix spikes/g0`), so it's not
+  in `npm run typecheck`.
+- Night city: storefront emission went from 2.4 to 0.9; shops clipped to white. Follow-up: interior textures, so shops
+  read as rooms.
