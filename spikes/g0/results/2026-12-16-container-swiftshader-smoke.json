@@ -1,0 +1,3525 @@
+{
+  "kit": "myco-g0-spikes",
+  "version": 1,
+  "date": "2026-12-16T08:25:57.464Z",
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "profile": "smoke",
+  "timing": "gpu-timestamp",
+  "adapter": {
+    "vendor": "google",
+    "architecture": "swiftshader",
+    "device": "0xc0de",
+    "description": "SwiftShader Device (Subzero)",
+    "isFallbackAdapter": true,
+    "features": [
+      "bgra8unorm-storage",
+      "chromium-experimental-sampling-resource-table",
+      "chromium-experimental-timestamp-query-inside-passes",
+      "clip-distances",
+      "core-features-and-limits",
+      "depth-clip-control",
+      "depth32float-stencil8",
+      "float32-blendable",
+      "float32-filterable",
+      "indirect-first-instance",
+      "rg11b10ufloat-renderable",
+      "subgroup-size-control",
+      "subgroups",
+      "texture-component-swizzle",
+      "texture-compression-astc",
+      "texture-compression-astc-sliced-3d",
+      "texture-compression-bc",
+      "texture-compression-bc-sliced-3d",
+      "texture-compression-etc2",
+      "texture-compression-unaligned",
+      "timestamp-query"
+    ],
+    "limits": {
+      "maxTextureDimension1D": 8192,
+      "maxTextureDimension2D": 8192,
+      "maxTextureDimension3D": 2048,
+      "maxTextureArrayLayers": 256,
+      "maxBindGroups": 4,
+      "maxBindGroupsPlusVertexBuffers": 24,
+      "maxBindingsPerBindGroup": 1000,
+      "maxDynamicUniformBuffersPerPipelineLayout": 8,
+      "maxDynamicStorageBuffersPerPipelineLayout": 4,
+      "maxSampledTexturesPerShaderStage": 16,
+      "maxSamplersPerShaderStage": 16,
+      "maxStorageBuffersPerShaderStage": 10,
+      "maxStorageTexturesPerShaderStage": 4,
+      "maxUniformBuffersPerShaderStage": 12,
+      "maxUniformBufferBindingSize": 65536,
+      "maxStorageBufferBindingSize": 1073741824,
+      "minUniformBufferOffsetAlignment": 256,
+      "minStorageBufferOffsetAlignment": 256,
+      "maxVertexBuffers": 8,
+      "maxBufferSize": 1073741824,
+      "maxVertexAttributes": 16,
+      "maxVertexBufferArrayStride": 2048,
+      "maxInterStageShaderVariables": 28,
+      "maxColorAttachments": 8,
+      "maxColorAttachmentBytesPerSample": 128,
+      "maxComputeWorkgroupStorageSize": 32768,
+      "maxComputeInvocationsPerWorkgroup": 256,
+      "maxComputeWorkgroupSizeX": 256,
+      "maxComputeWorkgroupSizeY": 256,
+      "maxComputeWorkgroupSizeZ": 64,
+      "maxComputeWorkgroupsPerDimension": 65535,
+      "maxImmediateSize": 64,
+      "maxStorageBuffersInFragmentStage": 10,
+      "maxStorageTexturesInFragmentStage": 4,
+      "maxStorageBuffersInVertexStage": 10,
+      "maxStorageTexturesInVertexStage": 4
+    },
+    "wgslLanguageFeatures": [
+      "buffer_view",
+      "fragment_depth",
+      "immediate_address_space",
+      "linear_indexing",
+      "packed_4x8_integer_dot_product",
+      "pointer_composite_access",
+      "readonly_and_readwrite_storage_textures",
+      "subgroup_id",
+      "subgroup_uniformity",
+      "swizzle_assignment",
+      "texture_and_sampler_let",
+      "texture_formats_tier1",
+      "uniform_buffer_standard_layout",
+      "unrestricted_pointer_parameters"
+    ]
+  },
+  "spikes": [
+    {
+      "id": "caps",
+      "title": "Adapter features, limits and functional probes",
+      "adr": "0781 S2, 0782 S2, 0783 S1, 0784 S1",
+      "answers": [
+        "0781 S2: which of indirect-first-instance, timestamp-query, atomic-vec2u-min-max and the multi-draw flag are exposed",
+        "0781 §9: maxBindGroups (Babylon needs one free, S3), storage buffers in the vertex stage",
+        "0782 S2: clip-distances and timestamp-query",
+        "0783 S1: subgroups, rg11b10ufloat-renderable, timestamp-query",
+        "0784 S1: texture-formats-tier1 (r8unorm storage writes) and maxTextureDimension3D above 256"
+      ],
+      "status": "ok",
+      "wallMs": 16,
+      "facts": {
+        "features": {
+          "indirect-first-instance": true,
+          "timestamp-query": true,
+          "clip-distances": true,
+          "subgroups": true,
+          "texture-formats-tier1": false,
+          "texture-formats-tier2": false,
+          "atomic-vec2u-min-max": false,
+          "rg11b10ufloat-renderable": true,
+          "float32-filterable": true,
+          "float32-blendable": true,
+          "primitive-index": false,
+          "shader-f16": false,
+          "dual-source-blending": false,
+          "depth-clip-control": true,
+          "bgra8unorm-storage": true,
+          "chromium-experimental-multi-draw-indirect": false,
+          "chromium-experimental-timestamp-query-inside-passes": true,
+          "core-features-and-limits": true
+        },
+        "limits": {
+          "maxBindGroups": 4,
+          "maxBindGroupsPlusVertexBuffers": 24,
+          "maxBindingsPerBindGroup": 1000,
+          "maxStorageBuffersPerShaderStage": 10,
+          "maxStorageBuffersInVertexStage": 10,
+          "maxStorageBuffersInFragmentStage": 10,
+          "maxStorageTexturesPerShaderStage": 4,
+          "maxStorageTexturesInFragmentStage": 4,
+          "maxSampledTexturesPerShaderStage": 16,
+          "maxSamplersPerShaderStage": 16,
+          "maxStorageBufferBindingSize": 1073741824,
+          "maxBufferSize": 1073741824,
+          "maxTextureDimension2D": 8192,
+          "maxTextureDimension3D": 2048,
+          "maxTextureArrayLayers": 256,
+          "maxColorAttachments": 8,
+          "maxColorAttachmentBytesPerSample": 128,
+          "maxInterStageShaderVariables": 28,
+          "maxComputeWorkgroupStorageSize": 32768,
+          "maxComputeInvocationsPerWorkgroup": 256,
+          "maxComputeWorkgroupsPerDimension": 65535
+        },
+        "subgroupSizes": "4..4",
+        "r8unormStorageWrite3D": "The texture usage (TextureUsage::StorageBinding) includes TextureUsage::StorageBinding, which is incompatible with the format (TextureFormat::R8Unorm).",
+        "r8unormStorageReadWrite3D": "The texture usage (TextureUsage::StorageBinding) includes TextureUsage::StorageBinding, which is incompatible with the format (TextureFormat::R8Unorm).",
+        "r8unorm3DRenderAttachment": true,
+        "r8unorm3D_256": true,
+        "r8unorm3D_512": true,
+        "rg11b10ufloatRenderAttachment": true,
+        "clipDistancesWgsl": true,
+        "subgroupsWgsl": true,
+        "multiDrawIndirectMethod": true,
+        "wgslLanguageFeatures": [
+          "buffer_view",
+          "fragment_depth",
+          "immediate_address_space",
+          "linear_indexing",
+          "packed_4x8_integer_dot_product",
+          "pointer_composite_access",
+          "readonly_and_readwrite_storage_textures",
+          "subgroup_id",
+          "subgroup_uniformity",
+          "swizzle_assignment",
+          "texture_and_sampler_let",
+          "texture_formats_tier1",
+          "uniform_buffer_standard_layout",
+          "unrestricted_pointer_parameters"
+        ],
+        "preferredCanvasFormat": "rgba8unorm"
+      },
+      "notes": [
+        "Features and limits are what this browser exposes with the flags it was started with; run.mjs also records the browser started without flags (report.defaultFlags)."
+      ],
+      "cases": []
+    },
+    {
+      "id": "indirect",
+      "title": "Indirect draws and dispatches: cost per command",
+      "adr": "0781 S2",
+      "answers": [
+        "0781 S2: cost per indirect draw and dispatch (count × the browser's indirect validation)",
+        "0781 S2: the cost of an empty bin (instanceCount 0), and multi-draw indirect where exposed"
+      ],
+      "status": "ok",
+      "wallMs": 2127,
+      "facts": {
+        "indirectFirstInstance": true
+      },
+      "notes": [],
+      "cases": [
+        {
+          "case": "draw direct",
+          "params": {
+            "draws": 100
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 2.279,
+            "p95": 4.757,
+            "min": 2.069,
+            "max": 5.261,
+            "mean": 2.903,
+            "stdev": 1.343
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 7.1,
+            "p95": 8.14,
+            "min": 3,
+            "max": 8.3,
+            "mean": 5.94,
+            "stdev": 2.375
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "µs/command": 22.79
+          }
+        },
+        {
+          "case": "drawIndirect",
+          "params": {
+            "draws": 100,
+            "firstInstance": true
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 2.013,
+            "p95": 4.282,
+            "min": 1.789,
+            "max": 4.819,
+            "mean": 2.542,
+            "stdev": 1.279
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 2.7,
+            "p95": 5.06,
+            "min": 2.6,
+            "max": 5.4,
+            "mean": 3.42,
+            "stdev": 1.195
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.2,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.1
+          },
+          "derived": {
+            "µs/command": 20.13
+          }
+        },
+        {
+          "case": "drawIndirect empty",
+          "params": {
+            "draws": 100,
+            "instanceCount": 0
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 0.05104,
+            "p95": 0.06855,
+            "min": 0.04586,
+            "max": 0.07284,
+            "mean": 0.05385,
+            "stdev": 0.01086
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 2.8,
+            "p95": 3.68,
+            "min": 2.6,
+            "max": 3.8,
+            "mean": 3.02,
+            "stdev": 0.4919
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "µs/command": 0.5104
+          }
+        },
+        {
+          "case": "drawIndexedIndirect",
+          "params": {
+            "draws": 100,
+            "firstInstance": true
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 1.86,
+            "p95": 2.464,
+            "min": 1.737,
+            "max": 2.607,
+            "mean": 1.977,
+            "stdev": 0.3574
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 2.6,
+            "p95": 3.66,
+            "min": 2.6,
+            "max": 3.9,
+            "mean": 2.88,
+            "stdev": 0.5718
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0,
+            "min": 0,
+            "max": 0,
+            "mean": 0,
+            "stdev": 0
+          },
+          "derived": {
+            "µs/command": 18.6
+          }
+        },
+        {
+          "case": "dispatch direct",
+          "params": {
+            "dispatches": 100
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 1.423,
+            "p95": 3.901,
+            "min": 0.7588,
+            "max": 4.007,
+            "mean": 2.122,
+            "stdev": 1.511
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 4.6,
+            "p95": 7.1,
+            "min": 2.5,
+            "max": 7.6,
+            "mean": 4.48,
+            "stdev": 2.097
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.08,
+            "stdev": 0.08367
+          },
+          "derived": {
+            "µs/command": 14.23
+          }
+        },
+        {
+          "case": "dispatchIndirect",
+          "params": {
+            "dispatches": 100
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 4.834,
+            "p95": 10.88,
+            "min": 3.282,
+            "max": 11.25,
+            "mean": 6.447,
+            "stdev": 3.659
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 8.9,
+            "p95": 13.92,
+            "min": 5.2,
+            "max": 14.3,
+            "mean": 9.36,
+            "stdev": 3.951
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.04,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "µs/command": 48.34
+          }
+        },
+        {
+          "case": "drawIndirect in bundle",
+          "params": {
+            "draws": 100
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 2.649,
+            "p95": 3.209,
+            "min": 2.515,
+            "max": 3.242,
+            "mean": 2.801,
+            "stdev": 0.3354
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 3.6,
+            "p95": 4.52,
+            "min": 3.5,
+            "max": 4.7,
+            "mean": 3.82,
+            "stdev": 0.507
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.08,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.02,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "µs/command": 26.49
+          }
+        },
+        {
+          "case": "multiDrawIndirect",
+          "params": {},
+          "gpuMs": null,
+          "cpuMs": null,
+          "encodeMs": null,
+          "skipped": "chromium-experimental-multi-draw-indirect not exposed"
+        },
+        {
+          "case": "draw direct",
+          "params": {
+            "draws": 1000
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 31.17,
+            "p95": 34.17,
+            "min": 26.27,
+            "max": 34.27,
+            "mean": 31.17,
+            "stdev": 3.201
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 32.9,
+            "p95": 36.34,
+            "min": 28.1,
+            "max": 36.7,
+            "mean": 32.88,
+            "stdev": 3.267
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "µs/command": 31.17
+          }
+        },
+        {
+          "case": "drawIndirect",
+          "params": {
+            "draws": 1000,
+            "firstInstance": true
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 31.11,
+            "p95": 35.5,
+            "min": 26.46,
+            "max": 36.09,
+            "mean": 31.01,
+            "stdev": 3.832
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 32.6,
+            "p95": 37.3,
+            "min": 28.2,
+            "max": 37.7,
+            "mean": 32.92,
+            "stdev": 3.851
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "µs/command": 31.11
+          }
+        },
+        {
+          "case": "drawIndirect empty",
+          "params": {
+            "draws": 1000,
+            "instanceCount": 0
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 0.1407,
+            "p95": 0.2087,
+            "min": 0.1314,
+            "max": 0.2118,
+            "mean": 0.1628,
+            "stdev": 0.03815
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 2.8,
+            "p95": 4.04,
+            "min": 2.1,
+            "max": 4.3,
+            "mean": 2.92,
+            "stdev": 0.8468
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.07071
+          },
+          "derived": {
+            "µs/command": 0.1407
+          }
+        },
+        {
+          "case": "drawIndexedIndirect",
+          "params": {
+            "draws": 1000,
+            "firstInstance": true
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 29.51,
+            "p95": 35.43,
+            "min": 25.14,
+            "max": 35.76,
+            "mean": 30.77,
+            "stdev": 4.219
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 35.9,
+            "p95": 37.76,
+            "min": 26.8,
+            "max": 38.1,
+            "mean": 34.04,
+            "stdev": 4.444
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "µs/command": 29.51
+          }
+        },
+        {
+          "case": "dispatch direct",
+          "params": {
+            "dispatches": 1000
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 21.01,
+            "p95": 47.85,
+            "min": 6.966,
+            "max": 48.9,
+            "mean": 26.56,
+            "stdev": 18.77
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 23.4,
+            "p95": 49.86,
+            "min": 8.2,
+            "max": 50.7,
+            "mean": 28.56,
+            "stdev": 19.14
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.44,
+            "min": 0.1,
+            "max": 0.5,
+            "mean": 0.2,
+            "stdev": 0.1732
+          },
+          "derived": {
+            "µs/command": 21.01
+          }
+        },
+        {
+          "case": "dispatchIndirect",
+          "params": {
+            "dispatches": 1000
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 28.79,
+            "p95": 66.59,
+            "min": 19.59,
+            "max": 75.11,
+            "mean": 35.41,
+            "stdev": 22.83
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 55.1,
+            "p95": 90.84,
+            "min": 40,
+            "max": 95.9,
+            "mean": 62.22,
+            "stdev": 21.86
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 2.18,
+            "min": 0,
+            "max": 2.7,
+            "mean": 0.6,
+            "stdev": 1.175
+          },
+          "derived": {
+            "µs/command": 28.79
+          }
+        },
+        {
+          "case": "drawIndirect in bundle",
+          "params": {
+            "draws": 1000
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 32.48,
+            "p95": 38.11,
+            "min": 24.02,
+            "max": 39.33,
+            "mean": 31.5,
+            "stdev": 5.715
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 33.8,
+            "p95": 39.68,
+            "min": 25.7,
+            "max": 40.8,
+            "mean": 33.22,
+            "stdev": 5.593
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "µs/command": 32.48
+          }
+        }
+      ]
+    },
+    {
+      "id": "clusterDraw",
+      "title": "Vertex-pulled unindexed cluster draws vs indexed draws",
+      "adr": "0781 S2",
+      "answers": [
+        "0781 S2: vertex cost of unindexed pulled draws against indexed draws",
+        "0781 S2: the cost of degenerate triangles in 128-triangle cluster instances"
+      ],
+      "status": "ok",
+      "wallMs": 1104,
+      "facts": {
+        "triangles": 32768,
+        "clusters": 256,
+        "pixelsPerTriangleOnscreen": 3.5694580078125,
+        "trimmedDegenerateShare": 0.122589111328125
+      },
+      "notes": [
+        "Mtri/ms counts real triangles; the degenerate case's slots cost vertex work without counting."
+      ],
+      "cases": [
+        {
+          "case": "indexed",
+          "params": {
+            "where": "offscreen",
+            "triangles": 32768
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 5.604,
+            "p95": 5.969,
+            "min": 4.763,
+            "max": 6.006,
+            "mean": 5.535,
+            "stdev": 0.4759
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 7.1,
+            "p95": 7.2,
+            "min": 6.3,
+            "max": 7.2,
+            "mean": 6.88,
+            "stdev": 0.4087
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.08,
+            "stdev": 0.08367
+          },
+          "derived": {
+            "Mtri/ms": 0.005847
+          }
+        },
+        {
+          "case": "pulled unindexed",
+          "params": {
+            "where": "offscreen",
+            "triangles": 32768
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 5.055,
+            "p95": 6.235,
+            "min": 4.449,
+            "max": 6.319,
+            "mean": 5.313,
+            "stdev": 0.7734
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 5.9,
+            "p95": 9.04,
+            "min": 5.6,
+            "max": 9.6,
+            "mean": 6.72,
+            "stdev": 1.678
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.08,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.02,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "Mtri/ms": 0.006482
+          }
+        },
+        {
+          "case": "pulled clusters, indirect",
+          "params": {
+            "where": "offscreen",
+            "clusters": 256,
+            "degenerate": 0
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 6.573,
+            "p95": 11.87,
+            "min": 5.746,
+            "max": 12.73,
+            "mean": 7.974,
+            "stdev": 2.844
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 7.3,
+            "p95": 12.84,
+            "min": 7.1,
+            "max": 13.7,
+            "mean": 8.94,
+            "stdev": 2.827
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.06,
+            "stdev": 0.08944
+          },
+          "derived": {
+            "Mtri/ms": 0.004985
+          }
+        },
+        {
+          "case": "pulled clusters, indirect",
+          "params": {
+            "where": "offscreen",
+            "clusters": 256,
+            "degenerate": 0.123
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 6.658,
+            "p95": 8.093,
+            "min": 5.291,
+            "max": 8.113,
+            "mean": 6.787,
+            "stdev": 1.262
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 7.4,
+            "p95": 9.54,
+            "min": 5.9,
+            "max": 9.7,
+            "mean": 7.78,
+            "stdev": 1.519
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "Mtri/ms": 0.004318
+          }
+        },
+        {
+          "case": "indexed",
+          "params": {
+            "where": "onscreen",
+            "triangles": 32768
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 19.24,
+            "p95": 19.8,
+            "min": 17.35,
+            "max": 19.8,
+            "mean": 18.71,
+            "stdev": 1.249
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 20.6,
+            "p95": 23.36,
+            "min": 18.7,
+            "max": 24,
+            "mean": 20.84,
+            "stdev": 1.948
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "Mtri/ms": 0.001703
+          }
+        },
+        {
+          "case": "pulled unindexed",
+          "params": {
+            "where": "onscreen",
+            "triangles": 32768
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 25.59,
+            "p95": 27.96,
+            "min": 22.49,
+            "max": 28.38,
+            "mean": 25.62,
+            "stdev": 2.117
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 30.6,
+            "p95": 36.1,
+            "min": 28.1,
+            "max": 37.2,
+            "mean": 31.5,
+            "stdev": 3.445
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.07071
+          },
+          "derived": {
+            "Mtri/ms": 0.001281
+          }
+        },
+        {
+          "case": "pulled clusters, indirect",
+          "params": {
+            "where": "onscreen",
+            "clusters": 256,
+            "degenerate": 0
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 27.2,
+            "p95": 32.35,
+            "min": 21.85,
+            "max": 32.44,
+            "mean": 27.28,
+            "stdev": 4.929
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 31.9,
+            "p95": 37,
+            "min": 23.9,
+            "max": 37.8,
+            "mean": 31.02,
+            "stdev": 5.39
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.16,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.04,
+            "stdev": 0.08944
+          },
+          "derived": {
+            "Mtri/ms": 0.001205
+          }
+        },
+        {
+          "case": "pulled clusters, indirect",
+          "params": {
+            "where": "onscreen",
+            "clusters": 256,
+            "degenerate": 0.123
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 21.89,
+            "p95": 26.97,
+            "min": 17.99,
+            "max": 27.05,
+            "mean": 22.47,
+            "stdev": 4.247
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 22.5,
+            "p95": 27.88,
+            "min": 19.7,
+            "max": 28,
+            "mean": 23.6,
+            "stdev": 3.888
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "Mtri/ms": 0.001313
+          }
+        }
+      ]
+    },
+    {
+      "id": "overshading",
+      "title": "Quad overshading at 1, 2 and 4 pixel triangles",
+      "adr": "0781 S2 (§5's main number)",
+      "answers": [
+        "0781 S2: overshading at 1, 2 and 4 pixels of error (triangle legs of 1, 2, 4 px) against large triangles"
+      ],
+      "status": "ok",
+      "wallMs": 1339,
+      "facts": {},
+      "notes": [
+        "overshade = (heavy − light pass) at this size ÷ the same at 32 px legs. Needs timestamp-query; without it, compare cpuMs by eye."
+      ],
+      "cases": [
+        {
+          "case": "tiled triangles",
+          "params": {
+            "legPx": 32,
+            "triangles": 120,
+            "width": 320,
+            "height": 180,
+            "fsIterations": 16
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 7.952,
+            "p95": 11.28,
+            "min": 5.178,
+            "max": 11.6,
+            "mean": 8.139,
+            "stdev": 2.691
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 9.5,
+            "p95": 19.06,
+            "min": 6.8,
+            "max": 20.5,
+            "mean": 11.44,
+            "stdev": 5.694
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.08,
+            "stdev": 0.08367
+          },
+          "passes": {
+            "heavy": 7.488,
+            "light": 0.4832
+          },
+          "derived": {
+            "fragmentMs": 7.005,
+            "overshade": 1
+          }
+        },
+        {
+          "case": "tiled triangles",
+          "params": {
+            "legPx": 8,
+            "triangles": 1840,
+            "width": 320,
+            "height": 180,
+            "fsIterations": 16
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 8.015,
+            "p95": 10.41,
+            "min": 6.686,
+            "max": 10.66,
+            "mean": 8.357,
+            "stdev": 1.661
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 9.3,
+            "p95": 11.36,
+            "min": 7.9,
+            "max": 11.5,
+            "mean": 9.58,
+            "stdev": 1.539
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          },
+          "passes": {
+            "heavy": 6.317,
+            "light": 1.476
+          },
+          "derived": {
+            "fragmentMs": 4.841,
+            "overshade": 0.6911
+          }
+        },
+        {
+          "case": "tiled triangles",
+          "params": {
+            "legPx": 4,
+            "triangles": 7200,
+            "width": 320,
+            "height": 180,
+            "fsIterations": 16
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 17.82,
+            "p95": 21.34,
+            "min": 17.3,
+            "max": 21.8,
+            "mean": 18.81,
+            "stdev": 1.878
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 20.5,
+            "p95": 22.58,
+            "min": 17.9,
+            "max": 22.9,
+            "mean": 20.36,
+            "stdev": 1.92
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "passes": {
+            "heavy": 12.69,
+            "light": 5.468
+          },
+          "derived": {
+            "fragmentMs": 7.222,
+            "overshade": 1.031
+          }
+        },
+        {
+          "case": "tiled triangles",
+          "params": {
+            "legPx": 2,
+            "triangles": 28800,
+            "width": 320,
+            "height": 180,
+            "fsIterations": 16
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 44.74,
+            "p95": 47.69,
+            "min": 35.33,
+            "max": 48.34,
+            "mean": 43.19,
+            "stdev": 4.868
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 46.1,
+            "p95": 48.72,
+            "min": 36.6,
+            "max": 49.2,
+            "mean": 44.42,
+            "stdev": 4.835
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0.1,
+            "max": 0.1,
+            "mean": 0.1,
+            "stdev": 5.101e-10
+          },
+          "passes": {
+            "heavy": 25.61,
+            "light": 17.03
+          },
+          "derived": {
+            "fragmentMs": 8.58,
+            "overshade": 1.225
+          }
+        },
+        {
+          "case": "tiled triangles",
+          "params": {
+            "legPx": 1,
+            "triangles": 115200,
+            "width": 320,
+            "height": 180,
+            "fsIterations": 16
+          },
+          "gpuMs": {
+            "n": 4,
+            "median": 115.8,
+            "p95": 140.2,
+            "min": 102,
+            "max": 142.5,
+            "mean": 119,
+            "stdev": 19.37
+          },
+          "cpuMs": {
+            "n": 4,
+            "median": 119.1,
+            "p95": 142.4,
+            "min": 105.6,
+            "max": 144.3,
+            "mean": 122,
+            "stdev": 19.15
+          },
+          "encodeMs": {
+            "n": 4,
+            "median": 0.05,
+            "p95": 0.185,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.075,
+            "stdev": 0.09574
+          },
+          "passes": {
+            "heavy": 68.85,
+            "light": 48.76
+          },
+          "derived": {
+            "fragmentMs": 20.09,
+            "overshade": 2.868
+          }
+        }
+      ]
+    },
+    {
+      "id": "hzb",
+      "title": "HZB build cost",
+      "adr": "0781 S2",
+      "answers": [
+        "0781 S2: the pyramid's size and build cost (§4 budgets 0.3 ms for both builds) — full chain vs the existing 512 × 256"
+      ],
+      "status": "ok",
+      "wallMs": 264,
+      "facts": {},
+      "notes": [
+        "One pass, one dispatch a level (no single-pass downsampler). 0781 §4: the pyramid is built twice a frame."
+      ],
+      "cases": [
+        {
+          "case": "full chain",
+          "params": {
+            "depth": "270p",
+            "base": "240x135",
+            "levels": 8,
+            "bytes": 172220
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 4.895,
+            "p95": 8.085,
+            "min": 3.804,
+            "max": 8.523,
+            "mean": 5.473,
+            "stdev": 1.995
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 7,
+            "p95": 10.6,
+            "min": 4.8,
+            "max": 11.5,
+            "mean": 7.02,
+            "stdev": 2.735
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.2,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.08367
+          }
+        },
+        {
+          "case": "512 × 256",
+          "params": {
+            "depth": "270p",
+            "base": "512x256",
+            "levels": 10,
+            "bytes": 699052
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 11.36,
+            "p95": 12.35,
+            "min": 10.57,
+            "max": 12.52,
+            "mean": 11.39,
+            "stdev": 0.7692
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 12.1,
+            "p95": 13.52,
+            "min": 11.1,
+            "max": 13.6,
+            "mean": 12.26,
+            "stdev": 1.115
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          }
+        }
+      ]
+    },
+    {
+      "id": "vsm",
+      "title": "Virtual shadow maps: marking, allocation, page-routed raster and compose",
+      "adr": "0782 S2",
+      "answers": [
+        "0782 S2: marking at 1440p (§9 budgets 0.15 ms) and pages requested by a street view (will 1,024 pages hold it?)",
+        "0782 S2: page-routed instanced draws into a 4096² depth32float pool; clip distances against discard",
+        "0782 S2: bundle replay over GPU-written arguments; compose by frag_depth; pages a frame (64/256/512)"
+      ],
+      "status": "ok",
+      "wallMs": 4534,
+      "facts": {
+        "poolBytes": 67108864,
+        "clipDistances": true
+      },
+      "notes": [
+        "Casters are generated spheres in Babylon's layout (float32x3 + uint16), not Babylon's own buffers (that half of S2 needs integration).",
+        "Compose copies static pages into a 4096 × 1024 composite pool (256 pages, High's size) through frag_depth; movers aren't drawn over them."
+      ],
+      "cases": [
+        {
+          "case": "mark + allocate, cold",
+          "params": {
+            "width": 640,
+            "height": 360,
+            "markStride": 1,
+            "entries": 229376
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 16.39,
+            "p95": 20.96,
+            "min": 11.7,
+            "max": 22.01,
+            "mean": 16.38,
+            "stdev": 3.726
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 17.7,
+            "p95": 23.34,
+            "min": 13.9,
+            "max": 24.5,
+            "mean": 18.3,
+            "stdev": 3.901
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.07071
+          },
+          "passes": {
+            "mark": 11.03,
+            "allocate": 5.36
+          },
+          "derived": {
+            "pagesRequested": 80,
+            "pagesAllocated": 80,
+            "allocationFailures": 0
+          }
+        },
+        {
+          "case": "mark + allocate, warm",
+          "params": {
+            "width": 640,
+            "height": 360,
+            "markStride": 1,
+            "entries": 229376
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 13.85,
+            "p95": 20.56,
+            "min": 11.71,
+            "max": 21.06,
+            "mean": 15.46,
+            "stdev": 4.159
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 16.7,
+            "p95": 21.62,
+            "min": 13.7,
+            "max": 22,
+            "mean": 17.4,
+            "stdev": 3.572
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          },
+          "passes": {
+            "mark": 9.196,
+            "allocate": 4.658
+          },
+          "derived": {
+            "pagesRequested": 80,
+            "pagesAllocated": 0,
+            "allocationFailures": 0
+          }
+        },
+        {
+          "case": "mark + allocate, cold",
+          "params": {
+            "width": 640,
+            "height": 360,
+            "markStride": 2,
+            "entries": 229376
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 8.03,
+            "p95": 11.14,
+            "min": 6.109,
+            "max": 11.29,
+            "mean": 8.479,
+            "stdev": 2.363
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 11.9,
+            "p95": 12.3,
+            "min": 7.4,
+            "max": 12.3,
+            "mean": 10.74,
+            "stdev": 2.136
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.08,
+            "stdev": 0.08367
+          },
+          "passes": {
+            "mark": 3.005,
+            "allocate": 4.817
+          },
+          "derived": {
+            "pagesRequested": 76,
+            "pagesAllocated": 76,
+            "allocationFailures": 0
+          }
+        },
+        {
+          "case": "mark + allocate, warm",
+          "params": {
+            "width": 640,
+            "height": 360,
+            "markStride": 2,
+            "entries": 229376
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 7.932,
+            "p95": 13.04,
+            "min": 7.308,
+            "max": 14.09,
+            "mean": 9.113,
+            "stdev": 2.851
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 10.7,
+            "p95": 14.42,
+            "min": 8.8,
+            "max": 15,
+            "mean": 11.16,
+            "stdev": 2.513
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.04,
+            "stdev": 0.05477
+          },
+          "passes": {
+            "mark": 3.216,
+            "allocate": 5.172
+          },
+          "derived": {
+            "pagesRequested": 76,
+            "pagesAllocated": 0,
+            "allocationFailures": 0
+          }
+        },
+        {
+          "case": "clear + raster pages (clip distances, encoded)",
+          "params": {
+            "pages": 16,
+            "castersPerPage": 8,
+            "trianglesPerCaster": 384
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 37.57,
+            "p95": 43.19,
+            "min": 34.34,
+            "max": 43.85,
+            "mean": 38.4,
+            "stdev": 3.834
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 38.5,
+            "p95": 46.9,
+            "min": 35.6,
+            "max": 48.1,
+            "mean": 40.18,
+            "stdev": 5.075
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.2,
+            "p95": 0.2,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.16,
+            "stdev": 0.05477
+          },
+          "passes": {
+            "clear": 1.427,
+            "raster": 35.77
+          },
+          "derived": {
+            "pages/ms": 0.4259
+          }
+        },
+        {
+          "case": "clear + raster pages (clip distances, bundle)",
+          "params": {
+            "pages": 16,
+            "castersPerPage": 8,
+            "trianglesPerCaster": 384
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 40.04,
+            "p95": 45.14,
+            "min": 36.2,
+            "max": 45.68,
+            "mean": 40.63,
+            "stdev": 3.764
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 43.7,
+            "p95": 47.38,
+            "min": 37.2,
+            "max": 47.8,
+            "mean": 42.94,
+            "stdev": 4.235
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0.1,
+            "max": 0.1,
+            "mean": 0.1,
+            "stdev": 5.101e-10
+          },
+          "passes": {
+            "clear": 1.29,
+            "raster": 38.43
+          },
+          "derived": {
+            "pages/ms": 0.3996
+          }
+        },
+        {
+          "case": "clear + raster pages (discard, encoded)",
+          "params": {
+            "pages": 16,
+            "castersPerPage": 8,
+            "trianglesPerCaster": 384
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 39.63,
+            "p95": 44.11,
+            "min": 33.53,
+            "max": 45.15,
+            "mean": 38.89,
+            "stdev": 4.382
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 42.6,
+            "p95": 47.14,
+            "min": 35.1,
+            "max": 47.6,
+            "mean": 42.3,
+            "stdev": 4.769
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.07071
+          },
+          "passes": {
+            "clear": 1.341,
+            "raster": 38.49
+          },
+          "derived": {
+            "pages/ms": 0.4037
+          }
+        },
+        {
+          "case": "clear + raster pages (discard, bundle)",
+          "params": {
+            "pages": 16,
+            "castersPerPage": 8,
+            "trianglesPerCaster": 384
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 34,
+            "p95": 40.08,
+            "min": 30.9,
+            "max": 40.97,
+            "mean": 34.91,
+            "stdev": 3.989
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 38.1,
+            "p95": 45.26,
+            "min": 32.1,
+            "max": 46.7,
+            "mean": 38.36,
+            "stdev": 5.451
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.04472
+          },
+          "passes": {
+            "clear": 0.9744,
+            "raster": 32.84
+          },
+          "derived": {
+            "pages/ms": 0.4706
+          }
+        },
+        {
+          "case": "compose pages by frag_depth",
+          "params": {
+            "pages": 16
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 5.361,
+            "p95": 6.062,
+            "min": 3.531,
+            "max": 6.235,
+            "mean": 5.107,
+            "stdev": 0.9867
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 6.1,
+            "p95": 7.28,
+            "min": 5.9,
+            "max": 7.5,
+            "mean": 6.38,
+            "stdev": 0.6535
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.2,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.08,
+            "stdev": 0.1095
+          },
+          "derived": {
+            "pages/ms": 2.985
+          }
+        },
+        {
+          "case": "clear + raster pages (clip distances, encoded)",
+          "params": {
+            "pages": 64,
+            "castersPerPage": 8,
+            "trianglesPerCaster": 384
+          },
+          "gpuMs": {
+            "n": 3,
+            "median": 141.5,
+            "p95": 150,
+            "min": 127.5,
+            "max": 151,
+            "mean": 140,
+            "stdev": 11.81
+          },
+          "cpuMs": {
+            "n": 3,
+            "median": 142.6,
+            "p95": 153,
+            "min": 131.7,
+            "max": 154.2,
+            "mean": 142.8,
+            "stdev": 11.25
+          },
+          "encodeMs": {
+            "n": 3,
+            "median": 0.1,
+            "p95": 0.19,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.1
+          },
+          "passes": {
+            "clear": 6.117,
+            "raster": 138.5
+          },
+          "derived": {
+            "pages/ms": 0.4523
+          }
+        },
+        {
+          "case": "clear + raster pages (clip distances, bundle)",
+          "params": {
+            "pages": 64,
+            "castersPerPage": 8,
+            "trianglesPerCaster": 384
+          },
+          "gpuMs": {
+            "n": 2,
+            "median": 157.2,
+            "p95": 160.7,
+            "min": 153.4,
+            "max": 161.1,
+            "mean": 157.2,
+            "stdev": 5.491
+          },
+          "cpuMs": {
+            "n": 2,
+            "median": 160.4,
+            "p95": 165.1,
+            "min": 155.1,
+            "max": 165.6,
+            "mean": 160.4,
+            "stdev": 7.425
+          },
+          "encodeMs": {
+            "n": 2,
+            "median": 0.15,
+            "p95": 0.195,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.15,
+            "stdev": 0.07071
+          },
+          "passes": {
+            "clear": 6.859,
+            "raster": 150.4
+          },
+          "derived": {
+            "pages/ms": 0.4071
+          }
+        },
+        {
+          "case": "clear + raster pages (discard, encoded)",
+          "params": {
+            "pages": 64,
+            "castersPerPage": 8,
+            "trianglesPerCaster": 384
+          },
+          "gpuMs": {
+            "n": 2,
+            "median": 154.7,
+            "p95": 158.2,
+            "min": 150.8,
+            "max": 158.6,
+            "mean": 154.7,
+            "stdev": 5.566
+          },
+          "cpuMs": {
+            "n": 2,
+            "median": 158.8,
+            "p95": 163,
+            "min": 154,
+            "max": 163.5,
+            "mean": 158.8,
+            "stdev": 6.718
+          },
+          "encodeMs": {
+            "n": 2,
+            "median": 0.15,
+            "p95": 0.195,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.15,
+            "stdev": 0.07071
+          },
+          "passes": {
+            "clear": 5.729,
+            "raster": 149
+          },
+          "derived": {
+            "pages/ms": 0.4137
+          }
+        },
+        {
+          "case": "clear + raster pages (discard, bundle)",
+          "params": {
+            "pages": 64,
+            "castersPerPage": 8,
+            "trianglesPerCaster": 384
+          },
+          "gpuMs": {
+            "n": 3,
+            "median": 143.8,
+            "p95": 148.1,
+            "min": 139,
+            "max": 148.6,
+            "mean": 143.8,
+            "stdev": 4.795
+          },
+          "cpuMs": {
+            "n": 3,
+            "median": 145.2,
+            "p95": 149.2,
+            "min": 141.4,
+            "max": 149.7,
+            "mean": 145.4,
+            "stdev": 4.155
+          },
+          "encodeMs": {
+            "n": 3,
+            "median": 0,
+            "p95": 0,
+            "min": 0,
+            "max": 0,
+            "mean": 0,
+            "stdev": 0
+          },
+          "passes": {
+            "clear": 3.968,
+            "raster": 139.8
+          },
+          "derived": {
+            "pages/ms": 0.4451
+          }
+        },
+        {
+          "case": "compose pages by frag_depth",
+          "params": {
+            "pages": 64
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 13.81,
+            "p95": 15.45,
+            "min": 12.05,
+            "max": 15.62,
+            "mean": 13.8,
+            "stdev": 1.455
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 15.8,
+            "p95": 21.3,
+            "min": 12.9,
+            "max": 21.7,
+            "mean": 16.78,
+            "stdev": 3.796
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.08,
+            "stdev": 0.08367
+          },
+          "derived": {
+            "pages/ms": 4.634
+          }
+        }
+      ]
+    },
+    {
+      "id": "lightGrid",
+      "title": "Light grid build and per-pixel stochastic sampling",
+      "adr": "0783 S1",
+      "answers": [
+        "0783 S1: table, grid and the two-reservoir pick at 520, 1,000 and 4,000 lights at 960p (§9: grid 0.3 ms, sampling 0.7, lists 0.1)",
+        "0783 S1: visible lists without subgroups (16 rounds of workgroup atomicMin)"
+      ],
+      "status": "ok",
+      "wallMs": 13201,
+      "facts": {
+        "internal": "427x240",
+        "cells": 3584,
+        "coarseCells": 8
+      },
+      "notes": [
+        "Visibility in the lists pass is a 70 % hash (no traces here; screenTrace and fieldRays time those). Cells behind the depth chain aren't skipped."
+      ],
+      "cases": [
+        {
+          "case": "grid + sampling + lists",
+          "params": {
+            "lights": 520,
+            "internal": "427x240",
+            "samplesPerPixel": "4 per 2x2",
+            "gridLightsWeighed": 16
+          },
+          "gpuMs": {
+            "n": 2,
+            "median": 708.1,
+            "p95": 725.7,
+            "min": 688.6,
+            "max": 727.7,
+            "mean": 708.1,
+            "stdev": 27.63
+          },
+          "cpuMs": {
+            "n": 2,
+            "median": 710,
+            "p95": 726.9,
+            "min": 691.2,
+            "max": 728.8,
+            "mean": 710,
+            "stdev": 26.59
+          },
+          "encodeMs": {
+            "n": 2,
+            "median": 0.05,
+            "p95": 0.095,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.05,
+            "stdev": 0.07071
+          },
+          "passes": {
+            "coarse": 3.098,
+            "grid": 575,
+            "sampling": 17.66,
+            "lists": 112.4
+          },
+          "derived": {
+            "gridIndices": 43975,
+            "meanLightsPerCell": 12.269810267857142,
+            "overflowCells": 0
+          }
+        },
+        {
+          "case": "grid + sampling + lists",
+          "params": {
+            "lights": 1000,
+            "internal": "427x240",
+            "samplesPerPixel": "4 per 2x2",
+            "gridLightsWeighed": 16
+          },
+          "gpuMs": {
+            "n": 2,
+            "median": 1001,
+            "p95": 1005,
+            "min": 997.2,
+            "max": 1006,
+            "mean": 1001,
+            "stdev": 5.998
+          },
+          "cpuMs": {
+            "n": 2,
+            "median": 1002,
+            "p95": 1006,
+            "min": 998.4,
+            "max": 1007,
+            "mean": 1002,
+            "stdev": 5.798
+          },
+          "encodeMs": {
+            "n": 2,
+            "median": 0.05,
+            "p95": 0.095,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.05,
+            "stdev": 0.07071
+          },
+          "passes": {
+            "coarse": 6.687,
+            "grid": 818.3,
+            "sampling": 23.34,
+            "lists": 153.1
+          },
+          "derived": {
+            "gridIndices": 66528,
+            "meanLightsPerCell": 18.5625,
+            "overflowCells": 0
+          }
+        },
+        {
+          "case": "grid + sampling + lists",
+          "params": {
+            "lights": 4000,
+            "internal": "427x240",
+            "samplesPerPixel": "4 per 2x2",
+            "gridLightsWeighed": 16
+          },
+          "gpuMs": {
+            "n": 2,
+            "median": 2621,
+            "p95": 2629,
+            "min": 2612,
+            "max": 2630,
+            "mean": 2621,
+            "stdev": 12.26
+          },
+          "cpuMs": {
+            "n": 2,
+            "median": 2623,
+            "p95": 2632,
+            "min": 2614,
+            "max": 2633,
+            "mean": 2623,
+            "stdev": 13.44
+          },
+          "encodeMs": {
+            "n": 2,
+            "median": 0.2,
+            "p95": 0.2,
+            "min": 0.2,
+            "max": 0.2,
+            "mean": 0.2,
+            "stdev": 6.585e-10
+          },
+          "passes": {
+            "coarse": 20.76,
+            "grid": 2312,
+            "sampling": 30.39,
+            "lists": 257.6
+          },
+          "derived": {
+            "gridIndices": 289669,
+            "meanLightsPerCell": 80.82282366071429,
+            "overflowCells": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "screenTrace",
+      "title": "Screen-space traces on a depth chain",
+      "adr": "0783 S2",
+      "answers": [
+        "0783 S2: the depth chain at 960p (§9: 0.15 ms) and the march (§9: 0.8 ms before M6), step counts 16/24/32",
+        "0783 S2: how many rays the thickness rule answers blocked / clear / unknown on a street scene"
+      ],
+      "status": "ok",
+      "wallMs": 3128,
+      "facts": {},
+      "notes": [
+        "One ray per internal pixel (0783 `medium` traces one ray per pixel). Leak and false-shadow captures in the night city need integration."
+      ],
+      "cases": [
+        {
+          "case": "depth chain",
+          "params": {
+            "internal": "427x240",
+            "levels": 6,
+            "bytes": 1091768
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 5.997,
+            "p95": 6.809,
+            "min": 4.708,
+            "max": 6.963,
+            "mean": 5.796,
+            "stdev": 0.8945
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 7.3,
+            "p95": 7.88,
+            "min": 6.2,
+            "max": 8,
+            "mean": 7.14,
+            "stdev": 0.6768
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          }
+        },
+        {
+          "case": "trace, linear",
+          "params": {
+            "steps": 16,
+            "rays": 102480
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 59.85,
+            "p95": 65.91,
+            "min": 46.61,
+            "max": 67.3,
+            "mean": 57.05,
+            "stdev": 8.177
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 61.3,
+            "p95": 68.7,
+            "min": 49.1,
+            "max": 70.5,
+            "mean": 58.98,
+            "stdev": 8.427
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.2,
+            "p95": 0.2,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.14,
+            "stdev": 0.08944
+          },
+          "derived": {
+            "Mrays/ms": 0.001712,
+            "blocked": 0.04019320843091335,
+            "clear": 0.4389344262295082,
+            "unknown": 0.5208723653395785,
+            "meanSteps": 12.007816159250586
+          }
+        },
+        {
+          "case": "trace, linear",
+          "params": {
+            "steps": 24,
+            "rays": 102480
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 75.4,
+            "p95": 90.41,
+            "min": 51.99,
+            "max": 92.82,
+            "mean": 72.62,
+            "stdev": 15.95
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 77.5,
+            "p95": 94.7,
+            "min": 52.6,
+            "max": 97.5,
+            "mean": 74.96,
+            "stdev": 17.42
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.2,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.1
+          },
+          "derived": {
+            "Mrays/ms": 0.001359,
+            "blocked": 0.05756245120999219,
+            "clear": 0.414763856362217,
+            "unknown": 0.5276736924277908,
+            "meanSteps": 17.49419398907104
+          }
+        },
+        {
+          "case": "trace, linear",
+          "params": {
+            "steps": 32,
+            "rays": 102480
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 83.17,
+            "p95": 95.36,
+            "min": 64.48,
+            "max": 95.69,
+            "mean": 82.19,
+            "stdev": 13.33
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 84.3,
+            "p95": 96.86,
+            "min": 66,
+            "max": 97.2,
+            "mean": 83.64,
+            "stdev": 13.3
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "Mrays/ms": 0.001232,
+            "blocked": 0.07563427010148321,
+            "clear": 0.40106362217017955,
+            "unknown": 0.5233021077283372,
+            "meanSteps": 22.843023028883685
+          }
+        },
+        {
+          "case": "trace, hierarchical",
+          "params": {
+            "steps": 16,
+            "rays": 102480
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 78.63,
+            "p95": 89.75,
+            "min": 69.48,
+            "max": 92.24,
+            "mean": 78.2,
+            "stdev": 9.077
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 79.3,
+            "p95": 91.7,
+            "min": 71.1,
+            "max": 94.3,
+            "mean": 79.96,
+            "stdev": 9.004
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0.1,
+            "max": 0.1,
+            "mean": 0.1,
+            "stdev": 5.101e-10
+          },
+          "derived": {
+            "Mrays/ms": 0.001303,
+            "blocked": 0.047433645589383296,
+            "clear": 0.7359972677595629,
+            "unknown": 0.21656908665105387,
+            "meanSteps": 12.20998243559719
+          }
+        },
+        {
+          "case": "trace, hierarchical",
+          "params": {
+            "steps": 32,
+            "rays": 102480
+          },
+          "gpuMs": {
+            "n": 4,
+            "median": 108.9,
+            "p95": 111.1,
+            "min": 91.71,
+            "max": 111.3,
+            "mean": 105.2,
+            "stdev": 9.122
+          },
+          "cpuMs": {
+            "n": 4,
+            "median": 110.7,
+            "p95": 113.1,
+            "min": 92.8,
+            "max": 113.4,
+            "mean": 106.9,
+            "stdev": 9.483
+          },
+          "encodeMs": {
+            "n": 4,
+            "median": 0.1,
+            "p95": 0.185,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.08165
+          },
+          "derived": {
+            "Mrays/ms": 0.000941,
+            "blocked": 0.09014441842310694,
+            "clear": 0.5382416081186573,
+            "unknown": 0.37161397345823577,
+            "meanSteps": 16.484777517564403
+          }
+        }
+      ]
+    },
+    {
+      "id": "fieldWrite",
+      "title": "r8unorm 3D field: three ways to write it, and merges",
+      "adr": "0784 S1",
+      "answers": [
+        "0784 S1: the three ways to write r8unorm 3D (compute storage with texture-formats-tier1, render passes into slices, staging buffer + copyBufferToTexture)",
+        "0784 S1: the merge at a scroll step, 40 movers and a camera cut (§10: 0.3 ms walking, ≤ 1.0 ms a frame on a cut)"
+      ],
+      "status": "ok",
+      "wallMs": 2342,
+      "facts": {
+        "field": "64^3 r8unorm, 0.800 m voxels",
+        "instances": 300,
+        "meanInstancesPerBrick": 7.15,
+        "stagingBytes": 3801088
+      },
+      "notes": [
+        "buffer + copy: GPU time covers the compute pass only (copies run outside passes); compare its cpuMs to the others'.",
+        "Instances are boxes sampling one 64³ rounded-box field; a real merge reads per-mesh atlas boxes (same cost shape)."
+      ],
+      "cases": [
+        {
+          "case": "storage",
+          "params": {},
+          "gpuMs": null,
+          "cpuMs": null,
+          "encodeMs": null,
+          "skipped": "texture-formats-tier1 not exposed (no r8unorm storage writes)"
+        },
+        {
+          "case": "camera cut (buffer + copy)",
+          "params": {
+            "field": "64^3",
+            "regions": 1,
+            "voxels": 262144
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 51.13,
+            "p95": 57.79,
+            "min": 49.16,
+            "max": 58.06,
+            "mean": 53.11,
+            "stdev": 3.981
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 53.8,
+            "p95": 59.02,
+            "min": 50.5,
+            "max": 59.3,
+            "mean": 54.6,
+            "stdev": 3.874
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.08,
+            "stdev": 0.08367
+          },
+          "derived": {
+            "Mvoxels/ms": 0.005127
+          }
+        },
+        {
+          "case": "scroll step (buffer + copy)",
+          "params": {
+            "field": "64^3",
+            "regions": 1,
+            "voxels": 32768
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 7.629,
+            "p95": 11.21,
+            "min": 6.59,
+            "max": 12.1,
+            "mean": 8.258,
+            "stdev": 2.191
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 10,
+            "p95": 12.84,
+            "min": 9.3,
+            "max": 12.9,
+            "mean": 10.84,
+            "stdev": 1.767
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.04,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "Mvoxels/ms": 0.004295
+          }
+        },
+        {
+          "case": "40 movers (buffer + copy)",
+          "params": {
+            "field": "64^3",
+            "regions": 40,
+            "voxels": 163840
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 23.65,
+            "p95": 25.35,
+            "min": 16.06,
+            "max": 25.75,
+            "mean": 22.28,
+            "stdev": 3.704
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 25,
+            "p95": 26.68,
+            "min": 19.9,
+            "max": 27.1,
+            "mean": 24.22,
+            "stdev": 2.655
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.2,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.14,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "Mvoxels/ms": 0.006928
+          }
+        },
+        {
+          "case": "camera cut (render slices)",
+          "params": {
+            "field": "64^3",
+            "regions": 1,
+            "voxels": 262144
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 86.78,
+            "p95": 98.44,
+            "min": 74.36,
+            "max": 101,
+            "mean": 85.63,
+            "stdev": 10.41
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 91.7,
+            "p95": 102.9,
+            "min": 79.8,
+            "max": 105.2,
+            "mean": 90.54,
+            "stdev": 10.12
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.3,
+            "p95": 0.4,
+            "min": 0.2,
+            "max": 0.4,
+            "mean": 0.32,
+            "stdev": 0.08367
+          },
+          "derived": {
+            "Mvoxels/ms": 0.003021
+          }
+        },
+        {
+          "case": "scroll step (render slices)",
+          "params": {
+            "field": "64^3",
+            "regions": 1,
+            "voxels": 32768
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 10.29,
+            "p95": 11.2,
+            "min": 8.302,
+            "max": 11.2,
+            "mean": 10.06,
+            "stdev": 1.256
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 13.6,
+            "p95": 14.6,
+            "min": 10.1,
+            "max": 14.8,
+            "mean": 13.08,
+            "stdev": 1.777
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "Mvoxels/ms": 0.003184
+          }
+        },
+        {
+          "case": "40 movers (render slices)",
+          "params": {
+            "field": "64^3",
+            "regions": 40,
+            "voxels": 163840
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 60.02,
+            "p95": 81.69,
+            "min": 56.72,
+            "max": 85.92,
+            "mean": 65.34,
+            "stdev": 11.87
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 86.5,
+            "p95": 102.2,
+            "min": 78.9,
+            "max": 106.1,
+            "mean": 87.94,
+            "stdev": 10.68
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 1.4,
+            "p95": 4.72,
+            "min": 1.4,
+            "max": 5.5,
+            "mean": 2.26,
+            "stdev": 1.813
+          },
+          "derived": {
+            "Mvoxels/ms": 0.00273
+          }
+        }
+      ]
+    },
+    {
+      "id": "fieldRays",
+      "title": "Rays per millisecond through the global distance field",
+      "adr": "0784 S2 (and S1's dense vs sparse)",
+      "answers": [
+        "0784 S2: rays a millisecond for 0783's shadow rays (1.6 M, 64 and 32 steps): §3's 1.2–2.4 ms estimate",
+        "0784 S2: 16 m and 205 m radiance rays, at 256³, 192³ and 128³",
+        "0784 S1: dense against sparse sampling (a page-table read at every step)"
+      ],
+      "status": "ok",
+      "wallMs": 3890,
+      "facts": {
+        "clipmapExtentsM": "51.2, 102.4, 204.8, 409.6"
+      },
+      "notes": [
+        "Clipmaps keep Lumen's extents (51.2 m × 2^k); a smaller N means coarser voxels, not a smaller field.",
+        "Sparse = the dense data read through a brick page table, empty bricks answered by the coarse field: the indirection's cost, not sparse memory."
+      ],
+      "cases": [
+        {
+          "case": "shadow rays",
+          "params": {
+            "field": "64^3",
+            "rays": 65536,
+            "maxSteps": 64,
+            "fieldBytes": 1064960
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 93.79,
+            "p95": 107.7,
+            "min": 88.24,
+            "max": 110.5,
+            "mean": 96.24,
+            "stdev": 8.522
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 95.1,
+            "p95": 112.1,
+            "min": 89.5,
+            "max": 115.1,
+            "mean": 98.68,
+            "stdev": 9.948
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "Mrays/ms": 0.0006988,
+            "ms per 1.6M rays": 2290,
+            "hit": 0.4884490966796875,
+            "clear": 0.5115509033203125,
+            "unknown": 0,
+            "meanSteps": 7.623016357421875
+          }
+        },
+        {
+          "case": "shadow rays",
+          "params": {
+            "field": "64^3",
+            "rays": 65536,
+            "maxSteps": 32,
+            "fieldBytes": 1064960
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 91.23,
+            "p95": 95,
+            "min": 73.22,
+            "max": 95.3,
+            "mean": 88.17,
+            "stdev": 8.891
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 94.7,
+            "p95": 97.44,
+            "min": 74.6,
+            "max": 97.6,
+            "mean": 90.6,
+            "stdev": 9.512
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "Mrays/ms": 0.0007184,
+            "ms per 1.6M rays": 2227,
+            "hit": 0.4884490966796875,
+            "clear": 0.5115509033203125,
+            "unknown": 0,
+            "meanSteps": 7.623016357421875
+          }
+        },
+        {
+          "case": "radiance 16 m",
+          "params": {
+            "field": "64^3",
+            "rays": 16384,
+            "maxSteps": 64,
+            "lengthM": 16,
+            "fieldBytes": 1064960
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 17.83,
+            "p95": 18.15,
+            "min": 17.16,
+            "max": 18.18,
+            "mean": 17.7,
+            "stdev": 0.4551
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 18.7,
+            "p95": 19.9,
+            "min": 18.1,
+            "max": 20.1,
+            "mean": 18.92,
+            "stdev": 0.7497
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "Mrays/ms": 0.0009189,
+            "hit": 0.48443603515625,
+            "clear": 0.51556396484375,
+            "unknown": 0,
+            "meanSteps": 4.61444091796875
+          }
+        },
+        {
+          "case": "radiance 205 m",
+          "params": {
+            "field": "64^3",
+            "rays": 4096,
+            "maxSteps": 64,
+            "lengthM": 205,
+            "fieldBytes": 1064960
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 7.213,
+            "p95": 13.14,
+            "min": 4.205,
+            "max": 14.61,
+            "mean": 8.041,
+            "stdev": 3.888
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 8.8,
+            "p95": 16.4,
+            "min": 8,
+            "max": 17.1,
+            "mean": 11.12,
+            "stdev": 4.067
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "Mrays/ms": 0.0005679,
+            "hit": 0.689453125,
+            "clear": 0.156005859375,
+            "unknown": 0.154541015625,
+            "meanSteps": 6.770263671875
+          }
+        },
+        {
+          "case": "shadow rays, sparse",
+          "params": {
+            "field": "64^3",
+            "rays": 65536,
+            "maxSteps": 64,
+            "fieldBytes": 1064960
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 86.62,
+            "p95": 89.69,
+            "min": 66.57,
+            "max": 90.41,
+            "mean": 81.66,
+            "stdev": 9.611
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 89.1,
+            "p95": 91.96,
+            "min": 70.4,
+            "max": 92,
+            "mean": 84.56,
+            "stdev": 9.414
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.04,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "Mrays/ms": 0.0007566,
+            "ms per 1.6M rays": 2115,
+            "hit": 0.4884490966796875,
+            "clear": 0.5115509033203125,
+            "unknown": 0,
+            "meanSteps": 7.623016357421875
+          }
+        },
+        {
+          "case": "shadow rays",
+          "params": {
+            "field": "32^3",
+            "rays": 65536,
+            "maxSteps": 64,
+            "fieldBytes": 133120
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 76.31,
+            "p95": 90.95,
+            "min": 57.68,
+            "max": 91.84,
+            "mean": 75.71,
+            "stdev": 14.41
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 77.6,
+            "p95": 92.58,
+            "min": 58.6,
+            "max": 93.2,
+            "mean": 77.26,
+            "stdev": 14.8
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.06,
+            "stdev": 0.05477
+          },
+          "derived": {
+            "Mrays/ms": 0.0008588,
+            "ms per 1.6M rays": 1863,
+            "hit": 0.5173187255859375,
+            "clear": 0.4826812744140625,
+            "unknown": 0,
+            "meanSteps": 5.8413543701171875
+          }
+        },
+        {
+          "case": "shadow rays",
+          "params": {
+            "field": "32^3",
+            "rays": 65536,
+            "maxSteps": 32,
+            "fieldBytes": 133120
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 68.03,
+            "p95": 73.77,
+            "min": 66.54,
+            "max": 74.18,
+            "mean": 69.52,
+            "stdev": 3.443
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 71.8,
+            "p95": 75,
+            "min": 68.7,
+            "max": 75.3,
+            "mean": 71.78,
+            "stdev": 2.833
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.08,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.02,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "Mrays/ms": 0.0009633,
+            "ms per 1.6M rays": 1661,
+            "hit": 0.5173187255859375,
+            "clear": 0.4826812744140625,
+            "unknown": 0,
+            "meanSteps": 5.8413543701171875
+          }
+        },
+        {
+          "case": "radiance 16 m",
+          "params": {
+            "field": "32^3",
+            "rays": 16384,
+            "maxSteps": 64,
+            "lengthM": 16,
+            "fieldBytes": 133120
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 16.55,
+            "p95": 16.9,
+            "min": 13.72,
+            "max": 16.98,
+            "mean": 15.94,
+            "stdev": 1.302
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 17.8,
+            "p95": 18.08,
+            "min": 14.6,
+            "max": 18.1,
+            "mean": 17.1,
+            "stdev": 1.463
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.08,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.02,
+            "stdev": 0.04472
+          },
+          "derived": {
+            "Mrays/ms": 0.00099,
+            "hit": 0.49395751953125,
+            "clear": 0.50604248046875,
+            "unknown": 0,
+            "meanSteps": 3.963134765625
+          }
+        },
+        {
+          "case": "radiance 205 m",
+          "params": {
+            "field": "32^3",
+            "rays": 4096,
+            "maxSteps": 64,
+            "lengthM": 205,
+            "fieldBytes": 133120
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 4.831,
+            "p95": 7.538,
+            "min": 3.85,
+            "max": 8.126,
+            "mean": 5.321,
+            "stdev": 1.643
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 5.7,
+            "p95": 8.84,
+            "min": 4.7,
+            "max": 9.5,
+            "mean": 6.34,
+            "stdev": 1.847
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.2,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.08367
+          },
+          "derived": {
+            "Mrays/ms": 0.0008479,
+            "hit": 0.733154296875,
+            "clear": 0.13232421875,
+            "unknown": 0.134521484375,
+            "meanSteps": 4.75439453125
+          }
+        }
+      ]
+    },
+    {
+      "id": "post",
+      "title": "Post effects and the decal buffer",
+      "adr": "0785 S4, 6.10",
+      "answers": [
+        "0785 S4: film grain, Panini (Catmull-Rom vs bilinear), SSLF at quarter and half resolution, flare occlusion and draw at 1440p output (4.x: 0.05–0.3, 0.15, 0.1 ms)",
+        "0785 6.10: DBuffer draw (≈0.25 ms) and resolve (≈0.15 ms) for 600 decals at 960p, raw-WebGPU stand-in"
+      ],
+      "status": "ok",
+      "wallMs": 2461,
+      "facts": {},
+      "notes": [
+        "Grain's cost is the difference between the two finish rows. The DBuffer rows stand in for 6.10's estimate; the Babylon geometry configuration and PBR read need integration (S1)."
+      ],
+      "cases": [
+        {
+          "case": "finish (tone map only)",
+          "params": {
+            "output": "640x360"
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 22.43,
+            "p95": 25.23,
+            "min": 15.78,
+            "max": 25.48,
+            "mean": 21.2,
+            "stdev": 4.126
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 23.5,
+            "p95": 27.68,
+            "min": 16.6,
+            "max": 27.9,
+            "mean": 22.92,
+            "stdev": 4.74
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.08,
+            "stdev": 0.08367
+          }
+        },
+        {
+          "case": "finish + film grain",
+          "params": {
+            "output": "640x360"
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 21.02,
+            "p95": 33.07,
+            "min": 20.15,
+            "max": 36.02,
+            "mean": 23.89,
+            "stdev": 6.795
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 23.7,
+            "p95": 35.44,
+            "min": 22.3,
+            "max": 37.5,
+            "mean": 26.72,
+            "stdev": 6.318
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          }
+        },
+        {
+          "case": "panini, bilinear",
+          "params": {
+            "output": "640x360"
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 10.33,
+            "p95": 12.81,
+            "min": 10.01,
+            "max": 12.84,
+            "mean": 11.18,
+            "stdev": 1.455
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 11.7,
+            "p95": 15.62,
+            "min": 11.6,
+            "max": 16,
+            "mean": 13,
+            "stdev": 1.989
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.12,
+            "stdev": 0.04472
+          }
+        },
+        {
+          "case": "panini, Catmull-Rom",
+          "params": {
+            "output": "640x360"
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 35.84,
+            "p95": 39.45,
+            "min": 29.92,
+            "max": 40.01,
+            "mean": 35.07,
+            "stdev": 3.987
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 37.4,
+            "p95": 40.48,
+            "min": 31.6,
+            "max": 41.1,
+            "mean": 36.44,
+            "stdev": 3.673
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.07071
+          }
+        },
+        {
+          "case": "SSLF",
+          "params": {
+            "resolution": "quarter",
+            "size": "160x90",
+            "output": "640x360"
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 17.98,
+            "p95": 21.97,
+            "min": 14.18,
+            "max": 22.67,
+            "mean": 17.77,
+            "stdev": 3.45
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 19.5,
+            "p95": 23.16,
+            "min": 15.4,
+            "max": 23.8,
+            "mean": 19.12,
+            "stdev": 3.392
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.2,
+            "p95": 0.2,
+            "min": 0.1,
+            "max": 0.2,
+            "mean": 0.16,
+            "stdev": 0.05477
+          },
+          "passes": {
+            "threshold": 0.7253,
+            "ghosts": 2.352,
+            "streak": 5.465,
+            "composite": 7.624
+          }
+        },
+        {
+          "case": "SSLF",
+          "params": {
+            "resolution": "half",
+            "size": "320x180",
+            "output": "640x360"
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 36.75,
+            "p95": 40.63,
+            "min": 28.14,
+            "max": 41.52,
+            "mean": 35.8,
+            "stdev": 4.846
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 39.9,
+            "p95": 43.16,
+            "min": 32.8,
+            "max": 43.7,
+            "mean": 39,
+            "stdev": 4.102
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.1,
+            "min": 0,
+            "max": 0.1,
+            "mean": 0.08,
+            "stdev": 0.04472
+          },
+          "passes": {
+            "threshold": 2.431,
+            "ghosts": 6.882,
+            "streak": 17.51,
+            "composite": 6.9
+          }
+        },
+        {
+          "case": "lens flares (occlusion + draw)",
+          "params": {
+            "flares": 64,
+            "elements": 6,
+            "output": "640x360"
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 68.19,
+            "p95": 71.61,
+            "min": 58.65,
+            "max": 71.65,
+            "mean": 67.5,
+            "stdev": 5.284
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 75.9,
+            "p95": 76.38,
+            "min": 70.1,
+            "max": 76.5,
+            "mean": 74.06,
+            "stdev": 2.875
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.06,
+            "stdev": 0.08944
+          },
+          "passes": {
+            "occlusion": 0.2196,
+            "draw": 67.97
+          }
+        },
+        {
+          "case": "DBuffer draw",
+          "params": {
+            "decals": 600,
+            "internal": "427x240",
+            "fragments": 68320
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 32.92,
+            "p95": 33.93,
+            "min": 22.04,
+            "max": 34.11,
+            "mean": 29.2,
+            "stdev": 5.805
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 34.4,
+            "p95": 37.28,
+            "min": 22.7,
+            "max": 37.9,
+            "mean": 31.06,
+            "stdev": 6.571
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.1,
+            "p95": 0.18,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.1,
+            "stdev": 0.07071
+          }
+        },
+        {
+          "case": "DBuffer resolve",
+          "params": {
+            "internal": "427x240",
+            "reads": 7,
+            "writes": 4
+          },
+          "gpuMs": {
+            "n": 5,
+            "median": 9.08,
+            "p95": 12.07,
+            "min": 6.824,
+            "max": 12.59,
+            "mean": 9.349,
+            "stdev": 2.156
+          },
+          "cpuMs": {
+            "n": 5,
+            "median": 12.8,
+            "p95": 14.5,
+            "min": 8.8,
+            "max": 14.9,
+            "mean": 12.16,
+            "stdev": 2.255
+          },
+          "encodeMs": {
+            "n": 5,
+            "median": 0.2,
+            "p95": 0.2,
+            "min": 0,
+            "max": 0.2,
+            "mean": 0.14,
+            "stdev": 0.08944
+          }
+        }
+      ]
+    }
+  ],
+  "needsIntegration": [
+    {
+      "adr": "0781",
+      "spike": "S1 build",
+      "why": "clusterlod over the vendored meshoptimizer on the tech demo's models: a worker build, not a GPU page"
+    },
+    {
+      "adr": "0781",
+      "spike": "S3 Babylon",
+      "why": "a PBR material with pulled vertex inputs through the patched WGSL processor, the fourth bind group, bundles over GPU-written args in Babylon's passes"
+    },
+    {
+      "adr": "0782",
+      "spike": "S1 reference",
+      "why": "Sundial's Babylon adapter in the night city against our cascades"
+    },
+    {
+      "adr": "0782",
+      "spike": "S2 (Babylon half)",
+      "why": "page-routed draws from Babylon's own vertex/index buffers in Babylon's encoder; pages a frame at stations 1–5"
+    },
+    {
+      "adr": "0782",
+      "spike": "S3 receivers",
+      "why": "the mask read at the lightShadow point, a blended PBR material with the pools; SMRT 2×4/4×6/8×8 at 1440p in materials"
+    },
+    {
+      "adr": "0783",
+      "spike": "S2 captures",
+      "why": "leak and false-shadow captures in the night city"
+    },
+    {
+      "adr": "0783",
+      "spike": "S3 receivers",
+      "why": "opaque PBR reading two lighting textures with lights compiled out per light; today's clustered loop at 520/1,000 lights"
+    },
+    {
+      "adr": "0783",
+      "spike": "S4 guiding",
+      "why": "visible lists vs ReSTIR at equal rays against a reference render: needs the night city and a reference mode"
+    },
+    {
+      "adr": "0784",
+      "spike": "S0 mesh fields",
+      "why": "the Rust mesh-SDF build on the tech demo's meshes (wasm and native)"
+    },
+    {
+      "adr": "0784",
+      "spike": "S2 captures",
+      "why": "leak and over-occlusion captures with the expand rule"
+    },
+    {
+      "adr": "0784",
+      "spike": "S3 gather",
+      "why": "screen probes over the field with emissive hit lighting at station 8: noise and the low look"
+    },
+    {
+      "adr": "0784",
+      "spike": "S4 receivers",
+      "why": "opaque PBR reading giDiffuse/giSpecular; clipmaps through probeVolumePlugin; the cost of what §10 removes"
+    },
+    {
+      "adr": "0784",
+      "spike": "S5 reflections",
+      "why": "reflections on the wet avenue with voxel-lit hits; probe normalisation on glass"
+    },
+    {
+      "adr": "0785",
+      "spike": "S1 DBuffer on Babylon",
+      "why": "frame-graph object renderer with per-target alphaModes (WebGPU and WebGL2), the PBR sampled-texture count"
+    },
+    {
+      "adr": "0785",
+      "spike": "S2 planar view",
+      "why": "oblique projection via freezeProjectionMatrix and the night city's avenue at 0.25/0.5/0.75 scale"
+    },
+    {
+      "adr": "0785",
+      "spike": "S3 LTC shapes",
+      "why": "Babylon's LTC2 table and emissionTexture atlas rectangles; disc/tube against a numeric reference"
+    },
+    {
+      "adr": "0785",
+      "spike": "S4 captures",
+      "why": "Panini Catmull-Rom against bilinear captures (this kit times both, the look needs captures)"
+    }
+  ],
+  "totalMs": 34454,
+  "runner": {
+    "browser": "chrome",
+    "version": "158.0.8127.88",
+    "headless": true,
+    "flags": [
+      "--enable-unsafe-webgpu",
+      "--enable-webgpu-developer-features",
+      "--ignore-gpu-blocklist",
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+      "--disable-backgrounding-occluded-windows",
+      "--use-webgpu-adapter=swiftshader",
+      "--enable-unsafe-swiftshader",
+      "--use-angle=swiftshader"
+    ]
+  },
+  "defaultFlags": {
+    "adapter": null,
+    "features": [],
+    "facts": {},
+    "error": "no WebGPU adapter (navigator.gpu missing or requestAdapter returned null)"
+  }
+}

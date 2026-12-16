@@ -64,16 +64,21 @@ export interface Report {
   defaultFlags?: { adapter: string | null; features: string[]; facts: Record<string, unknown>; error?: string };
 }
 
+/** Skip reasons that mean the run was cut short, not that the adapter lacks something. */
+export const CUT_SHORT = /^(spike time budget spent|device lost)/;
+
 /**
- * A spike's status from its cases: `error` when it threw or every case failed, `partial` when some case failed or a
- * set-up error was noted, `skipped` when every case was skipped (a feature the adapter lacks), else `ok`. A skipped
- * case beside measured ones is an answer ("not exposed"), not a failure.
+ * A spike's status from its cases: `error` when it threw or every case failed; `partial` when some case failed, was
+ * cut short by the time budget or a lost device, or a set-up error was noted; `skipped` when every case was skipped
+ * for a missing feature; else `ok`. A case skipped for a missing feature beside measured ones is an answer ("not
+ * exposed"), not a failure.
  */
 export function spikeStatus(r: Pick<SpikeResult, "status" | "cases" | "notes">): SpikeResult["status"] {
   if (r.status === "error") return "error";
   const errors = r.cases.filter((c) => c.error).length;
   if (r.cases.length > 0 && errors === r.cases.length) return "error";
-  if (errors > 0 || r.status === "partial") return "partial";
+  const cut = r.cases.some((c) => c.skipped && CUT_SHORT.test(c.skipped));
+  if (errors > 0 || cut || r.status === "partial") return "partial";
   if (r.cases.length > 0 && r.cases.every((c) => c.skipped)) return "skipped";
   return "ok";
 }

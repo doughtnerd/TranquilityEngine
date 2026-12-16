@@ -141,6 +141,10 @@ describe("spikeStatus", () => {
     expect(spikeStatus({ status: "ok", cases: [skipped], notes: [] })).toBe("skipped");
     expect(spikeStatus({ status: "ok", cases: [], notes: [] })).toBe("ok");
   });
+  it("is partial when the time budget or a lost device cut cases", () => {
+    expect(spikeStatus({ status: "ok", cases: [ok, { ...ok, skipped: "spike time budget spent" }], notes: [] })).toBe("partial");
+    expect(spikeStatus({ status: "ok", cases: [{ ...ok, skipped: "device lost" }], notes: [] })).toBe("partial");
+  });
   it("keeps a thrown spike an error and a set-up error partial", () => {
     expect(spikeStatus({ status: "error", cases: [ok], notes: [] })).toBe("error");
     expect(spikeStatus({ status: "partial", cases: [ok], notes: [] })).toBe("partial");
