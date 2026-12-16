@@ -25,6 +25,7 @@
  *   them as function parameters, which a replacement would break);
  * - "perLight": the code goes in once per light of Babylon's unrolled light loop, `{X}` in it standing for that
  *   light's index (its place in the mesh's `lightSources`);
+ * - "perLightAfter" (ADR 0785): as "perLight", after Babylon's matched lines instead of before them;
  * - "lighting" (ADR 0691): the code goes in once per light wherever Babylon adds a light's diffuse or specular to its
  *   totals: in the unrolled loop (each light Babylon computes in `main`) and in the clustered-light loop (ADR 0079,
  *   each light of a cluster, inside `computeClusteredLighting`). The module wraps the code in a block that names the
@@ -56,6 +57,15 @@ export const PBR_POINTS = {
   previousPosition: "vertex",
   /** Fragment: the albedo block's declaration, just after the normal is final (code here may change `normalW`). */
   albedoBlock: "fragment",
+  /**
+   * Fragment (ADR 0785 §6.5): statements right after the per-pixel normal is final (the normal map, detail map, forced
+   * forward normal and the two-sided flip applied), before the albedo block. Code here may set `normalW` (DBuffer decal
+   * normals: `normalize(normalW * w1 + Nd)`); everything after it (lighting, the geometry pass's normal output,
+   * reflections) reads the result. In scope: `normalW`, `viewDirectionW`, the position (`vPositionW` in GLSL,
+   * `fragmentInputs.vPositionW` in WGSL) and the fragment's coordinate. A point of its own, so the decal plugin doesn't
+   * share `albedoBlock`'s restated declaration with another plugin.
+   */
+  surfaceNormal: "fragment",
   /** Fragment: the first argument of `reflectivityBlock` (a vec4: metallic, roughness, IOR, F0). */
   reflectivity: "fragment",
   /** Fragment: the normal handed to the clear coat block, in place of the geometric normal. */
@@ -69,6 +79,31 @@ export const PBR_POINTS = {
    * without a shadow map), before it adds it to its totals and multiplies the light's contribution by it.
    */
   lightShadow: "fragment",
+  /**
+   * Fragment, once per light (ADR 0785 §3.2): statements right after Babylon computes area light `{X}`'s LTC result
+   * (`computeAreaPreLightingInfo`, textured or not), inside that light's area-light branch, before its diffuse and
+   * specular are taken from it. Code here may replace `preInfo.areaLightDiffuse` (vec3, the identity's form factor) and,
+   * inside `#ifdef SPECULARTERM`, `preInfo.areaLightSpecular` (vec3, the GGX LTC's form factor); `preInfo.areaLightFresnel`
+   * (LTC2's terms) is the shape's too. It runs for every area light Babylon draws (`RectAreaLight`, one per light slot), so
+   * a disc or tube is a branch on a per-light uniform, no define. In scope: `preInfo`, `viewDirectionW`, `normalW`,
+   * `roughness`, the position (`vPositionW` in GLSL, `fragmentInputs.vPositionW` in WGSL), the light's `vLightData{X}`
+   * (centre in xyz), `vLightWidth{X}`, `vLightHeight{X}` (half-axes in xyz), and the LTC tables `areaLightsLTC1Sampler`,
+   * `areaLightsLTC2Sampler` (WGSL: and their `…SamplerSampler`s). `{X}` stands for the light's index.
+   */
+  areaLighting: "fragment",
+  /**
+   * Fragment, geometry configuration only (ADR 0785 §6.6): the alpha the geometry pass writes to its normal target, Babylon's
+   * `writeGeometryInfo` (1 where the surface draws, 0 where a depth-prepass transparent is below its cutoff). The code is
+   * the float expression in its place; it may read `writeGeometryInfo`. Both of Babylon's normal writes (view and world
+   * space) take it. The engine's geometry flags (`geometryFlags.ts`) go here.
+   */
+  geometryNormalAlpha: "fragment",
+  /**
+   * Fragment, geometry configuration only (ADR 0780 §1.4): the blue channel of the geometry pass's linear motion vector
+   * (Babylon writes 0; its target is RG unless the plan asks for RGBA). The code is the float expression in its place; it
+   * may read `writeGeometryInfo`. The material's `reactive` goes here, for the upscaler's composition mask.
+   */
+  linearVelocityBlue: "fragment",
   /**
    * Fragment: after `finalIrradiance` takes the environment's diffuse irradiance (before energy conservation, albedo and
    * ambient occlusion scale it); code here may set `finalIrradiance` (light probe volumes, ADR 0687). Inside `#ifdef REFLECTION`.
@@ -156,6 +191,7 @@ type Definition =
   | { kind: "value"; wgsl: Spelling & { head: string; tail: string }; glsl: Spelling & { head: string; tail: string } }
   | { kind: "read"; wgsl: string }
   | { kind: "perLight"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
+  | { kind: "perLightAfter"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
   | { kind: "lighting"; unrolled: Around & { index: number }; clustered: Around }
   | { kind: "replace"; wgsl: Spelling; glsl: Spelling };
 
@@ -181,6 +217,13 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "statement",
     wgsl: statement("!var\\s+albedoOpacityOut\\s*:\\s*albedoOpacityOutParams\\s*;", "var albedoOpacityOut: albedoOpacityOutParams;"),
     glsl: statement("!albedoOpacityOutParams\\s+albedoOpacityOut\\s*;", "albedoOpacityOutParams albedoOpacityOut;"),
+  },
+  // ADR 0785 §6.5: the two-sided flip of the final normal (`#if defined(TWOSIDEDLIGHTING) && defined(NORMAL)` with its
+  // MIRRORED branch: the only one of the three such blocks that has it), restated whole; the code follows it.
+  surfaceNormal: {
+    kind: "after",
+    wgsl: statement("!(#if\\s+defined\\(TWOSIDEDLIGHTING\\)\\s*&&\\s*defined\\(NORMAL\\)\\s*#if\\s+defined\\(MIRRORED\\)\\s*normalW\\s*=[^;]*;\\s*#else\\s*normalW\\s*=[^;]*;\\s*#endif\\s*#endif)", "$1"),
+    glsl: statement("!(#if\\s+defined\\(TWOSIDEDLIGHTING\\)\\s*&&\\s*defined\\(NORMAL\\)\\s*#if\\s+defined\\(MIRRORED\\)\\s*normalW\\s*=[^;]*;\\s*#else\\s*normalW\\s*=[^;]*;\\s*#endif\\s*#endif)", "$1"),
   },
   reflectivity: {
     kind: "argument",
@@ -208,6 +251,27 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "perLight",
     wgsl: { match: "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))", restate: "aggShadow+=shadow;$1", index: 2 },
     glsl: { match: "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))", restate: "aggShadow+=shadow;$1", index: 2 },
+  },
+  // ADR 0785 §3.2: the PBR branch's untextured area call (one per light; its light data carries the index) through the
+  // `#endif` closing the textured/untextured choice, so the code runs after either. Babylon's non-PBR branch
+  // (`info=computeAreaLighting…`) isn't matched.
+  areaLighting: {
+    kind: "perLightAfter",
+    wgsl: { match: "!(preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*?\\bvLightData(\\d+)\\b[^;]*;\\s*#endif)", restate: "$1", index: 2 },
+    glsl: { match: "!(preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*?\\bvLightData(\\d+)\\b[^;]*;\\s*#endif)", restate: "$1", index: 2 },
+  },
+  // ADR 0785 §6.6: Babylon's geometry-configuration normal writes, the whole statement (the replacement ends with ";", so
+  // nothing is left behind it on its own line), the vector captured.
+  geometryNormalAlpha: {
+    kind: "value",
+    wgsl: { match: "!fragData\\[PREPASS_NORMAL_INDEX\\]\\s*=\\s*vec4f\\(([^;\\n]*),\\s*writeGeometryInfo\\s*\\)\\s*;", restate: "", head: "fragData[PREPASS_NORMAL_INDEX]=vec4f($1,", tail: ");" },
+    glsl: { match: "!WRITE_GEOMETRY_FRAGMENT_OUTPUT\\(\\s*PREPASS_NORMAL_INDEX\\s*,\\s*vec4\\(([^;\\n]*),\\s*writeGeometryInfo\\s*\\)\\s*\\)\\s*;", restate: "", head: "WRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_NORMAL_INDEX,vec4($1,", tail: "));" },
+  },
+  // ADR 0780 §1.4: the linear motion write, `vec4(velocity, 0.0, writeGeometryInfo)`.
+  linearVelocityBlue: {
+    kind: "value",
+    wgsl: { match: "!fragData\\[PREPASS_VELOCITY_LINEAR_INDEX\\]\\s*=\\s*vec4f\\(\\s*velocity\\s*,\\s*0\\.0\\s*,\\s*writeGeometryInfo\\s*\\)\\s*;", restate: "", head: "fragData[PREPASS_VELOCITY_LINEAR_INDEX]=vec4f(velocity,", tail: ",writeGeometryInfo);" },
+    glsl: { match: "!WRITE_GEOMETRY_FRAGMENT_OUTPUT\\(\\s*PREPASS_VELOCITY_LINEAR_INDEX\\s*,\\s*vec4\\(\\s*velocity\\s*,\\s*0\\.0\\s*,\\s*writeGeometryInfo\\s*\\)\\s*\\)\\s*;", restate: "", head: "WRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_VELOCITY_LINEAR_INDEX,vec4(velocity,", tail: ",writeGeometryInfo));" },
   },
   irradiance: {
     kind: "after",
@@ -353,6 +417,10 @@ export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: {
       case "perLight":
         if (before?.includes("$")) throw new Error(`PBR point "${name}" takes no "$" in its code`); // Babylon reads "$n" as a capture
         entries[def[language].match] = join(before?.replace(/\{X\}/g, `$${def[language].index}`), def[language].restate);
+        break;
+      case "perLightAfter":
+        if (before?.includes("$")) throw new Error(`PBR point "${name}" takes no "$" in its code`);
+        entries[def[language].match] = join(def[language].restate, before?.replace(/\{X\}/g, `$${def[language].index}`));
         break;
     }
   }

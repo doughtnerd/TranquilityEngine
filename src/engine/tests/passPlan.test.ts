@@ -1,7 +1,7 @@
 // A camera's pass plan (ADR 0274): its passes in order, the textures they need, and a layout key built
 // only from those passes, so a value that is a uniform never rebuilds the frame graph.
 import { describe, expect, it } from "vitest";
-import { needsVelocity, planCameraPasses } from "../render/passPlan";
+import { needsVelocity, planCameraPasses, planPlanarView, type FeatureRequest } from "../render/passPlan";
 import type { PostEffects } from "../render/postEffects";
 
 const effects = (over: Partial<PostEffects> = {}): PostEffects => ({
@@ -48,7 +48,7 @@ describe("a camera's passes", () => {
   it("add the half-res pass after the render pass and before the effects, forcing the geometry pass for its depth (ADR 0673)", () => {
     const plain = planCameraPasses(null, false, null, true);
     expect(plain.passes).toEqual(["clear", "geometry", "render", "lowres", "finish"]);
-    expect(plain.geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });
+    expect(plain.geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false, reactive: false });
     const all = effects({ bloom, ambientOcclusion: ao(), depthOfField: dof });
     expect(planCameraPasses(all, true, null, true).passes).toEqual(["clear", "geometry", "render", "lowres", "ao", "dof", "bloom", "finish"]);
     // The key says whether the pass is there, so the frame graph rebuilds when half-res outputs appear or go.
@@ -66,9 +66,9 @@ describe("a camera's passes", () => {
 describe("a camera's textures", () => {
   it("give the geometry pass depth, and normals only when ambient occlusion reads them", () => {
     expect(planCameraPasses(null).geometry).toBeNull();
-    expect(planCameraPasses(effects({ depthOfField: dof })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });
-    expect(planCameraPasses(null, true).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });
-    expect(planCameraPasses(effects({ ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });
+    expect(planCameraPasses(effects({ depthOfField: dof })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false, reactive: false });
+    expect(planCameraPasses(null, true).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false, reactive: false });
+    expect(planCameraPasses(effects({ ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: false, blurVelocity: false, reflectivity: false, albedo: false, reactive: false });
   });
 
   it("turn multisampling off when ambient occlusion's geometry pass would share the depth", () => {
@@ -162,9 +162,9 @@ describe("motion vectors, temporal anti-aliasing and motion blur (ADR 0685)", ()
     expect(needsVelocity(effects({ antialias: "taa" }))).toBe(true);
     expect(needsVelocity(effects({ antialias: "msaa", motionBlur: blur }))).toBe(false);
     expect(needsVelocity(null)).toBe(false);
-    expect(planCameraPasses(effects({ antialias: "taa" })).geometry).toEqual({ normals: false, velocity: true, blurVelocity: false, reflectivity: false, albedo: false });
-    expect(planCameraPasses(effects({ motionBlur: blur })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: true, reflectivity: false, albedo: false });
-    expect(planCameraPasses(effects({ antialias: "taa", motionBlur: blur, ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: true, blurVelocity: true, reflectivity: false, albedo: false });
+    expect(planCameraPasses(effects({ antialias: "taa" })).geometry).toEqual({ normals: false, velocity: true, blurVelocity: false, reflectivity: false, albedo: false, reactive: false });
+    expect(planCameraPasses(effects({ motionBlur: blur })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: true, reflectivity: false, albedo: false, reactive: false });
+    expect(planCameraPasses(effects({ antialias: "taa", motionBlur: blur, ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: true, blurVelocity: true, reflectivity: false, albedo: false, reactive: false });
   });
 
   it("turn multisampling off with TAA, and draw no FXAA pass", () => {
@@ -196,8 +196,8 @@ describe("screen-space reflections and GI (ADR 0687)", () => {
   });
 
   it("ask the geometry pass for normals and reflectivity with SSR, normals, albedo and motion with SSGI", () => {
-    expect(planCameraPasses(effects({ ssr: ssr() })).geometry).toEqual({ normals: true, velocity: false, blurVelocity: false, reflectivity: true, albedo: false });
-    expect(planCameraPasses(effects({ ssgi: ssgi() })).geometry).toEqual({ normals: true, velocity: true, blurVelocity: false, reflectivity: false, albedo: true });
+    expect(planCameraPasses(effects({ ssr: ssr() })).geometry).toEqual({ normals: true, velocity: false, blurVelocity: false, reflectivity: true, albedo: false, reactive: false });
+    expect(planCameraPasses(effects({ ssgi: ssgi() })).geometry).toEqual({ normals: true, velocity: true, blurVelocity: false, reflectivity: false, albedo: true, reactive: false });
     expect(needsVelocity(effects({ ssgi: ssgi() }))).toBe(true);
     expect(needsVelocity(effects({ ssr: ssr() }))).toBe(false); // reflections keep no history
     expect(planCameraPasses(effects({ ssr: ssr(), ssgi: ssgi() })).multisample).toBe(true); // they read the resolved colour
@@ -277,7 +277,7 @@ describe("skin's subsurface pass (ADR 0691 §2)", () => {
   it("asks the geometry pass for depth and albedo, and turns multisampling off", () => {
     const p = plan(11);
     expect(p.passes).toEqual(["clear", "geometry", "render", "subsurface", "finish"]);
-    expect(p.geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: true });
+    expect(p.geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: true, reactive: false });
     expect(p.multisample).toBe(false);
     expect(plan(0).multisample).toBe(true);
   });
@@ -409,5 +409,89 @@ describe("decals and the transmissive queue (ADR 0779 §2)", () => {
     const base = planCameraPasses(effects({ ssr }));
     expect(planCameraPasses(effects({ ssr }), false, null, false, null, 0, 0, false, true).key).not.toBe(base.key);
     expect(planCameraPasses(effects({ ssr }), false, null, false, null, 0, 0, false, false, true).key).not.toBe(base.key);
+  });
+});
+
+describe("the HDRP-gap passes' slots (ADR 0785 §8)", () => {
+  const ssr = { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" as const };
+  const mb = { intensity: 1, samples: 32 };
+  const withFeatures = (e: PostEffects | null, f: FeatureRequest | null, o: { decals?: boolean; upscale?: boolean } = {}) =>
+    planCameraPasses(e, false, null, false, null, 0, 0, false, !!o.decals, false, o.upscale ? { mode: "quality", dynamic: false } : null, f);
+
+  it("change nothing when no feature is asked for: the passes and the key are as before", () => {
+    for (const e of [null, effects({ ssr, bloom, antialias: "taa", motionBlur: mb })]) {
+      const before = planCameraPasses(e);
+      for (const f of [null, {}, { planar: null, dbuffer: null, lensFlares: false, sslf: false, panini: false }, { planar: { views: 0, scale: 0.5, msaa: true } }]) {
+        const p = withFeatures(e, f);
+        expect(p.passes).toEqual(before.passes);
+        expect(p.key).toBe(before.key);
+        expect(p.planar).toBeNull();
+        expect(p.dbuffer).toBeNull();
+      }
+    }
+  });
+
+  it("draw the planar views before the passes that light the image, each with the mirrored view's own plan; the key holds count, size and MSAA", () => {
+    const p = withFeatures(effects({ ssr }), { planar: { views: 2, scale: 0.5, msaa: true } });
+    expect(p.passes.slice(0, 4)).toEqual(["clear", "geometry", "planar", "render"]);
+    expect(withFeatures(null, { planar: { views: 1, scale: 1, msaa: false }, dbuffer: { tint: false } }).passes.slice(0, 5)).toEqual(["clear", "geometry", "dbuffer", "decalResolve", "planar"]);
+    expect(withFeatures(null, { planar: { views: 1, scale: 1, msaa: false } }).passes).toEqual(["clear", "planar", "render", "finish"]);
+    expect(p.planar).toMatchObject({ views: 2, scale: 0.5 });
+    expect(p.planar!.view).toEqual(planPlanarView({ msaa: true }));
+    expect(p.key).toContain("planar(2@0.5,msaa)");
+    expect(withFeatures(effects({ ssr }), { planar: { views: 1, scale: 0.5, msaa: true } }).key).not.toBe(p.key);
+    expect(withFeatures(effects({ ssr }), { planar: { views: 2, scale: 0.25, msaa: true } }).key).not.toBe(p.key);
+    expect(withFeatures(effects({ ssr }), { planar: { views: 2, scale: 0.5, msaa: false } }).key).not.toBe(p.key);
+  });
+
+  it("plan a mirrored view as one unsplit render pass: no geometry pass, screen-space pass, upscaler or post", () => {
+    const v = planPlanarView({ msaa: false });
+    expect(v.passes).toEqual(["clear", "render"]);
+    expect(v).toMatchObject({ geometry: null, multisample: false, aoRatio: null, ssrRatio: null, ssgi: null, split: false, decals: false, upscale: null, planar: null, dbuffer: null });
+    expect(planPlanarView({ msaa: true }).multisample).toBe(true);
+    expect(v.key.startsWith("mirror:")).toBe(true);
+    expect(v.key).not.toBe(planCameraPasses(null).key);
+  });
+
+  it("put the DBuffer and its resolve right after the geometry pass, which it forces with normals (the flags' alpha)", () => {
+    const p = withFeatures(null, { dbuffer: { tint: true } });
+    expect(p.passes).toEqual(["clear", "geometry", "dbuffer", "decalResolve", "render", "finish"]);
+    expect(p.geometry?.normals).toBe(true);
+    expect(p.dbuffer).toEqual({ tint: true });
+    expect(p.key).toContain("dbuffer(tint)");
+    expect(withFeatures(null, { dbuffer: { tint: false } }).key).not.toBe(p.key);
+    const contact = planCameraPasses(effects({ ssr }), false, null, false, null, 2, 0, false, false, false, null, { dbuffer: { tint: false } });
+    expect(contact.passes.slice(0, 5)).toEqual(["clear", "geometry", "dbuffer", "decalResolve", "contactShadows"]);
+  });
+
+  it("turn the decal pass after a split render pass into the emissive decals' pass with the DBuffer", () => {
+    expect(withFeatures(effects({ ssr }), { dbuffer: { tint: true } }, { decals: true }).passes).toContain("decalEmissive");
+    expect(withFeatures(effects({ ssr }), { dbuffer: { tint: true } }, { decals: true }).passes).not.toContain("decals");
+    expect(withFeatures(effects({ ssr }), null, { decals: true }).passes).toContain("decals");
+  });
+
+  it("run the flares' occlusion after the half-res composite and before the upscaler, and draw them after Panini, before bloom", () => {
+    const p = withFeatures(effects({ antialias: "taa", motionBlur: mb, bloom }), { lensFlares: true, panini: true, sslf: true }, { upscale: true });
+    const at = (k: string) => p.passes.indexOf(k as never);
+    expect(at("lensFlareOcclusion")).toBeGreaterThan(at("sceneColor"));
+    expect(at("lensFlareOcclusion")).toBeLessThan(at("reactive"));
+    expect(p.passes.slice(at("motionBlur"))).toEqual(["motionBlur", "panini", "lensFlare", "bloom", "sslf", "finish"]);
+  });
+
+  it("force the geometry pass for the flares' depth, and plan SSLF only with bloom", () => {
+    const p = withFeatures(null, { lensFlares: true });
+    expect(p.passes).toEqual(["clear", "geometry", "render", "lensFlareOcclusion", "lensFlare", "finish"]);
+    expect(withFeatures(effects({}), { sslf: true }).passes).not.toContain("sslf");
+    expect(withFeatures(effects({ bloom }), { sslf: true }).passes).toEqual(["clear", "render", "bloom", "sslf", "finish"]);
+    expect(withFeatures(effects({}), { panini: true }).passes).toEqual(["clear", "render", "panini", "finish"]);
+  });
+
+  it("ask an upscaling camera's geometry pass for the materials' reactive in its linear motion target (ADR 0780 §1.4)", () => {
+    const up = withFeatures(effects({ antialias: "taa" }), null, { upscale: true });
+    expect(up.geometry).toMatchObject({ velocity: true, reactive: true });
+    expect(up.key).toContain("velocity+reactive");
+    const taa = planCameraPasses(effects({ antialias: "taa" }));
+    expect(taa.geometry).toMatchObject({ velocity: true, reactive: false });
+    expect(taa.key).not.toContain("reactive)");
   });
 });

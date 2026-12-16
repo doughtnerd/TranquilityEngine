@@ -22,6 +22,8 @@ import { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Te
 import { Material } from "@babylonjs/core/Materials/material.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { DBUFFER_LAYOUT, type DBufferBlendFactor, type DBufferTarget } from "../decals";
 import type { CameraPassPlan } from "../passPlan";
 import { drawDepthPrepassTransparents } from "./depthPrepassAlpha";
 import { drawGeometryOnly } from "./geometryOnly";
@@ -103,7 +105,77 @@ export interface GeometryPasses {
   behind: FrameGraphCopyToTextureTask | null;
   /** The tasks that draw the camera's meshes into the geometry pass's depth, in order: the geometry pass and the write-back. */
   depthDrawn: FrameGraphGeometryRendererTask[];
+  /**
+   * ADR 0785 §6.4: the geometry pass's targets as the passes after it read them, or null without a geometry pass: its own,
+   * until the DBuffer's resolve patches the normal, reflectivity and albedo (`patchGeometryHandles`). Every reader added
+   * after the resolve (contact shadows, ambient occlusion, SSR, SSGI, the subsurface pass, 0783's and 0784's passes) takes
+   * its handles from here, not from the task.
+   */
+  surface: GeometryHandles | null;
 }
+
+/**
+ * The geometry pass's targets a later pass reads (named as `FrameGraphGeometryRendererTask`'s, so the task itself serves
+ * where nothing is patched). Normal, reflectivity and albedo can be replaced by patched versions (ADR 0785 §6.4).
+ */
+export interface GeometryHandles {
+  readonly geometryViewDepthTexture: FrameGraphTextureHandle;
+  /** View-space normals; alpha: the flags of `render/geometryFlags.ts` (ADR 0785 §6.6). */
+  geometryViewNormalTexture: FrameGraphTextureHandle;
+  geometryReflectivityTexture: FrameGraphTextureHandle;
+  geometryAlbedoTexture: FrameGraphTextureHandle;
+  readonly geometryLinearVelocityTexture: FrameGraphTextureHandle;
+  readonly geometryVelocityTexture: FrameGraphTextureHandle;
+}
+
+/** ADR 0785 §6.4: what the DBuffer's resolve wrote in place of the geometry pass's targets (each absent: unchanged). */
+export interface PatchedGeometry {
+  normal?: FrameGraphTextureHandle;
+  reflectivity?: FrameGraphTextureHandle;
+  albedo?: FrameGraphTextureHandle;
+}
+
+/**
+ * ADR 0785 §6.4: from now on, the passes added after this read `patched`'s targets in place of the geometry pass's (the
+ * frame graph orders them after the pass that writes them). Build time only.
+ */
+export function patchGeometryHandles(passes: GeometryPasses, patched: PatchedGeometry): void {
+  const s = passes.surface;
+  if (!s) throw new Error("patchGeometryHandles: the camera has no geometry pass");
+  if (patched.normal !== undefined) s.geometryViewNormalTexture = patched.normal;
+  if (patched.reflectivity !== undefined) s.geometryReflectivityTexture = patched.reflectivity;
+  if (patched.albedo !== undefined) s.geometryAlbedoTexture = patched.albedo;
+}
+
+/**
+ * ADR 0785 §6.2: whether the DBuffer's tint plane (`db3`, multiply decals) can be blended as the layout says: it needs a
+ * blend state per target, which WebGPU has and WebGL2 has with `OES_draw_buffers_indexed` (Babylon's
+ * `blendParametersPerTarget`). Without it every target takes target 0's blend, which `db0`–`db2` share, so the DBuffer is
+ * three targets and multiply decals darken in grey through `db0`'s weight.
+ */
+export function dbufferTintPlane(engine: AbstractEngine): boolean {
+  return !!engine.getCaps().blendParametersPerTarget;
+}
+
+const BLEND_FACTORS: Record<DBufferBlendFactor, number> = {
+  zero: 0, // GL's ZERO and ONE (Babylon's constants have no name for them)
+  one: 1,
+  oneMinusSrcAlpha: Constants.GL_ALPHA_FUNCTION_ONE_MINUS_SRC_ALPHA,
+  dst: Constants.GL_ALPHA_FUNCTION_DST_COLOR,
+};
+
+/**
+ * ADR 0785 §6.2: the DBuffer's blend per attachment, from `DBUFFER_LAYOUT`, as Babylon's alpha state takes them
+ * (`setAlphaBlendFunctionParameters(srcRGB, dstRGB, srcAlpha, dstAlpha, target)`, GL factor enums on every engine): four
+ * targets with the tint plane, three without (`dbufferTintPlane`). No Babylon alpha mode is `ONE, ONE_MINUS_SRC_ALPHA` on
+ * colour with `ZERO, ONE_MINUS_SRC_ALPHA` on alpha, so the decal draw sets these itself. Made once per layout.
+ */
+export function dbufferBlendParameters(tint: boolean): readonly (readonly [number, number, number, number])[] {
+  return tint ? BLENDS_WITH_TINT : BLENDS_WITHOUT_TINT;
+}
+const blendOf = (t: DBufferTarget): readonly [number, number, number, number] => Object.freeze([BLEND_FACTORS[t.colorBlend[0]], BLEND_FACTORS[t.colorBlend[1]], BLEND_FACTORS[t.alphaBlend[0]], BLEND_FACTORS[t.alphaBlend[1]]] as const);
+const BLENDS_WITH_TINT = Object.freeze(DBUFFER_LAYOUT.map(blendOf));
+const BLENDS_WITHOUT_TINT = Object.freeze(DBUFFER_LAYOUT.filter((t) => t.name !== "db3").map(blendOf));
 
 /**
  * Adds camera `index`'s cull task, its geometry pass when the plan has one (depth-tested against `geometryDepth`), and,
@@ -150,7 +222,9 @@ export function addGeometryPasses(
     if (plan.geometry.normals) geometry.textureDescriptions.push({ type: Constants.PREPASS_NORMAL_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
     // ADR 0685: motion vectors. TAA reprojects through the linear ones (the engine's resolve, `temporalAA.ts`); Babylon's motion
     // blur decodes the other encoding (cube-rooted, biased, alpha as coverage), so it gets its own target.
-    if (plan.geometry.velocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RG });
+    // ADR 0780 §1.4: on an upscaling camera it's RGBA, its blue the material's `reactive` (`geometryFlags.ts`), which the
+    // reactive mask copies into its composition channel.
+    if (plan.geometry.velocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: plan.geometry.reactive ? Constants.TEXTUREFORMAT_RGBA : Constants.TEXTUREFORMAT_RG });
     // The geometry pass reads instances' previous world matrices (instanced and thin-instance batches: LOD levels, auto
     // batching), which Babylon keeps only while the scene asks for them: without, their buffers were unbound, the
     // motion vectors garbage and the TAA history of every batched mesh flickered. Never switched back off (cheap).
@@ -189,7 +263,17 @@ export function addGeometryPasses(
     graph.addTask(writeBack);
     depthDrawn.push(writeBack);
   }
-  return { objects, culled: cull.outputObjectList, geometry, behind, depthDrawn };
+  const surface: GeometryHandles | null = geometry
+    ? {
+        geometryViewDepthTexture: geometry.geometryViewDepthTexture,
+        geometryViewNormalTexture: geometry.geometryViewNormalTexture,
+        geometryReflectivityTexture: geometry.geometryReflectivityTexture,
+        geometryAlbedoTexture: geometry.geometryAlbedoTexture,
+        geometryLinearVelocityTexture: geometry.geometryLinearVelocityTexture,
+        geometryVelocityTexture: geometry.geometryVelocityTexture,
+      }
+    : null;
+  return { objects, culled: cull.outputObjectList, geometry, behind, depthDrawn, surface };
 }
 
 /**
