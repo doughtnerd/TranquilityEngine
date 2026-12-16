@@ -489,3 +489,16 @@
   49 ms of JS a frame under the profiler, 5.2 MB allocated a frame. `meshes.ts` is 16% of JS (`unchanged`,
   `sameChoice`, `sync`, `prepareViews`) and the top allocator; then Babylon's uniform buffers (13 s), visibility input
   (7 s), per-frame readiness checks, shadow-map draws (22 s total) and main-pass draws (47 s total). Sent to CPU pass 2.
+
+## 2026-12-16: CPU pass 2 merged
+
+- Mesh feature steady frames allocate nothing (60-renderer test: 20 KB a frame → 0; `viewChoices.ts` replaces
+  `sameChoice`, `refill.ts` fills lists in place; material library, probe copies and script materials stamp entries
+  instead of rebuilding maps). Warm-up's blend copy no longer marks every submesh. The DBuffer task keeps the frame's
+  shadow maps instead of toggling every shadowed light (each toggle rebuilt defines). 798 tests.
+- **V8 lessons:** code run once a frame stays in early tiers for thousands of frames, where `for…of` over a Map/Set
+  allocates an iterator and a closure-holding function allocates a context per call: use `forEach` with a callback made
+  once. `Map.clear()` allocates; `length = 0` then push discards storage.
+- **Not found:** the night city's ~270 light-define recomputes a frame (needs the frame graph, which NullEngine can't
+  run). Open: cross-sync look caching, cached shadow-generator readiness, `owns`, `shadowPasses` allocations,
+  `refillCasters`; whole-group bundle replay needs an ADR.
