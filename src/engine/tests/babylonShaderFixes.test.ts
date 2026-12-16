@@ -83,6 +83,34 @@ describe("Babylon PBR shader fixes", () => {
     });
   }
 
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`${language}: a blended surface keeps its alpha and adds its reflections over the see-through (ADR 0770)`, async () => {
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        const m = pbr("glass", scene);
+        m.alpha = 0.1;
+        m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        m.useRadianceOverAlpha = true;
+        m.useSpecularOverAlpha = true;
+        const text = noSpace((await shaderText(m)).fragment);
+        expect(text).not.toContain("alpha=saturate(alpha+luminanceOverAlpha*luminanceOverAlpha);");
+        const at = (s: string) => {
+          expect(text).toContain(s);
+          return text.indexOf(s);
+        };
+        const raised = at("luminanceOverAlpha=clamp(max(alpha,luminanceOverAlpha/60000.0),0.004,1.0);");
+        expect(raised).toBeLessThan(at("finalSpecularScaled/=luminanceOverAlpha;"));
+        expect(at("finalSpecularScaled/=luminanceOverAlpha;")).toBeLessThan(at("alpha=luminanceOverAlpha;"));
+        // The divided terms are the ones the colour composition adds.
+        expect(at("alpha=luminanceOverAlpha;")).toBeLessThan(text.lastIndexOf("finalSpecularScaled+"));
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+  }
+
   it("wgsl: preLightingInfo's iridescence member ends with a comma, so the area light's members after it parse", async () => {
     const engine = nullEngine("wgsl");
     const scene = new Scene(engine);

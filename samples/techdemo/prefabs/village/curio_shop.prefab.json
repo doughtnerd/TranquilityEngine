@@ -1408,7 +1408,7 @@
           "type": "engine.Transform",
           "data": {
             "position": [
-              -1.15,
+              -3,
               2.9,
               3.68
             ],
@@ -1443,7 +1443,7 @@
           "type": "engine.Transform",
           "data": {
             "position": [
-              -1.15,
+              -3,
               2.47,
               3.84
             ],
@@ -1478,7 +1478,7 @@
           "type": "engine.Transform",
           "data": {
             "position": [
-              -1.15,
+              -3,
               2.62,
               3.84
             ],
@@ -1514,7 +1514,7 @@
           "type": "engine.Transform",
           "data": {
             "position": [
-              -1.15,
+              -3,
               2.67,
               3.84
             ],
@@ -1661,8 +1661,8 @@
       ]
     },
     {
-      "id": "bay-base",
-      "name": "Base",
+      "id": "bay-riser",
+      "name": "Stall Riser",
       "parent": "bay",
       "components": [
         {
@@ -1670,8 +1670,8 @@
           "data": {
             "position": [
               0,
-              -0.2,
-              0
+              -1.29,
+              0.015
             ],
             "rotation": [
               0,
@@ -1680,9 +1680,44 @@
               1
             ],
             "scale": [
-              4.4,
-              0.4,
-              1.6
+              4.16,
+              2.42,
+              1.53
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/curio_riser.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-floor",
+      "name": "Display Floor",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.02,
+              -0.065
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.9,
+              0.04,
+              1.37
             ]
           }
         },
@@ -1696,8 +1731,8 @@
       ]
     },
     {
-      "id": "bay-top",
-      "name": "Top",
+      "id": "bay-sill",
+      "name": "Sill",
       "parent": "bay",
       "components": [
         {
@@ -1705,8 +1740,8 @@
           "data": {
             "position": [
               0,
-              2.4,
-              0
+              -0.04,
+              0.73
             ],
             "rotation": [
               0,
@@ -1715,9 +1750,642 @@
               1
             ],
             "scale": [
-              4.5,
+              4.3,
+              0.08,
+              0.22
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-sill-l",
+      "name": "Sill (left)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.05,
+              -0.04,
+              -0.065
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
               0.2,
-              1.7
+              0.08,
+              1.37
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-post-l",
+      "name": "Corner Post (left)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.05,
+              1.15,
+              0.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.1,
+              2.3,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-jamb-l",
+      "name": "Wall Jamb (left)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.05,
+              1.15,
+              -0.71
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.1,
+              2.3,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-side-l",
+      "name": "Side Glass (left)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.05,
+              1.15,
+              -0.05
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.42,
+              2.3,
+              0.012
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-transom-l",
+      "name": "Side Transom (left)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.05,
+              1.93,
+              -0.01
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.06,
+              0.06,
+              1.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-sill-r",
+      "name": "Sill (right)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.05,
+              -0.04,
+              -0.065
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.2,
+              0.08,
+              1.37
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-post-r",
+      "name": "Corner Post (right)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.05,
+              1.15,
+              0.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.1,
+              2.3,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-jamb-r",
+      "name": "Wall Jamb (right)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.05,
+              1.15,
+              -0.71
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.1,
+              2.3,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-side-r",
+      "name": "Side Glass (right)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.05,
+              1.15,
+              -0.05
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              1.42,
+              2.3,
+              0.012
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-transom-r",
+      "name": "Side Transom (right)",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.05,
+              1.93,
+              -0.01
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.06,
+              0.06,
+              1.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-glass",
+      "name": "Window Glass",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.15,
+              0.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.02,
+              2.3,
+              0.012
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-transom",
+      "name": "Transom",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.93,
+              0.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4,
+              0.06,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-bar-0",
+      "name": "Glazing Bar 1",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.4,
+              2.115,
+              0.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.045,
+              0.37,
+              0.045
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-bar-1",
+      "name": "Glazing Bar 2",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.115,
+              0.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.045,
+              0.37,
+              0.045
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-bar-2",
+      "name": "Glazing Bar 3",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              2.115,
+              0.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.045,
+              0.37,
+              0.045
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-fascia",
+      "name": "Fascia",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.65,
+              0.045
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.3,
+              0.7,
+              1.59
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-cornice",
+      "name": "Cornice",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.04,
+              0.085
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.44,
+              0.08,
+              1.67
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/shop_paint.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bay-back",
+      "name": "Display Backboard",
+      "parent": "bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.15,
+              -0.74
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4,
+              2.3,
+              0.02
             ]
           }
         },
@@ -1726,146 +2394,6 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/wood_shelf.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "bay-post-00",
-      "name": "Post",
-      "parent": "bay",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              -2.1,
-              1.15,
-              -0.7
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              0.12,
-              2.3,
-              0.12
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "bay-post-01",
-      "name": "Post",
-      "parent": "bay",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              -2.1,
-              1.15,
-              0.7
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              0.12,
-              2.3,
-              0.12
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "bay-post-10",
-      "name": "Post",
-      "parent": "bay",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              2.1,
-              1.15,
-              -0.7
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              0.12,
-              2.3,
-              0.12
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "bay-post-11",
-      "name": "Post",
-      "parent": "bay",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              2.1,
-              1.15,
-              0.7
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              0.12,
-              2.3,
-              0.12
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/wood_frame.material.json"
           }
         }
       ]
@@ -1881,7 +2409,7 @@
             "position": [
               0,
               0.78,
-              -0.15
+              -0.18
             ],
             "rotation": [
               0,
@@ -1890,9 +2418,9 @@
               1
             ],
             "scale": [
-              4.1,
+              3.8,
               0.05,
-              1.05
+              1.1
             ]
           }
         },
@@ -1916,7 +2444,7 @@
             "position": [
               0,
               1.5,
-              -0.15
+              -0.18
             ],
             "rotation": [
               0,
@@ -1925,9 +2453,9 @@
               1
             ],
             "scale": [
-              4.1,
+              3.8,
               0.05,
-              1.05
+              1.1
             ]
           }
         },
@@ -1936,114 +2464,6 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/wood_shelf.material.json"
-          }
-        }
-      ]
-    },
-    {
-      "id": "bay-glass",
-      "name": "Window Glass",
-      "parent": "bay",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              1.15,
-              0.77
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "scale": [
-              4.1,
-              2.25,
-              0.012
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/shop_window.material.json",
-            "castShadows": false
-          }
-        }
-      ]
-    },
-    {
-      "id": "bay-side-l",
-      "name": "Side Glass",
-      "parent": "bay",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              -2.12,
-              1.15,
-              0
-            ],
-            "rotation": [
-              0,
-              0.707107,
-              0,
-              0.707107
-            ],
-            "scale": [
-              1.4,
-              2.25,
-              0.012
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/shop_window.material.json",
-            "castShadows": false
-          }
-        }
-      ]
-    },
-    {
-      "id": "bay-side-r",
-      "name": "Side Glass",
-      "parent": "bay",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              2.12,
-              1.15,
-              0
-            ],
-            "rotation": [
-              0,
-              0.707107,
-              0,
-              0.707107
-            ],
-            "scale": [
-              1.4,
-              2.25,
-              0.012
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "builtin:cube",
-            "material": "asset:materials/shop_window.material.json",
-            "castShadows": false
           }
         }
       ]
@@ -2058,8 +2478,8 @@
           "data": {
             "position": [
               0,
-              2.85,
-              0.8
+              2.65,
+              0.86
             ],
             "rotation": [
               0,
@@ -2068,9 +2488,9 @@
               1
             ],
             "scale": [
-              3.2,
-              0.8,
-              0.08
+              2.2,
+              0.55,
+              0.04
             ]
           }
         },

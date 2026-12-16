@@ -325,7 +325,8 @@ function houseNodes(key, spec, { shop = false } = {}) {
     windowAt(0, y, 3);
   }
   // Wall lantern beside the door: Lantern_01 on an iron bracket, a warm point light (clustered, no shadows).
-  const lx = doorX + 0.95;
+  // The curio shop's bay window fills the wall right of its door: its lantern hangs left of the door.
+  const lx = shop ? doorX - 0.9 : doorX + 0.95;
   part("lantern-bracket", "Lantern Bracket", [T([lx, PLINTH + 2.55, w / 2 + 0.18], ID, [0.05, 0.05, 0.36]), cube("iron")]);
   part("lantern", "Lantern", [T([lx, PLINTH + 2.12, w / 2 + 0.34], ID, 1.6), mesh("asset:models/Lantern_01.glb", null, { castShadows: false })]);
   // Lantern_01's glass spans 0.061..0.13 m up (×1.6 here): the flame sits in it, the light just above the flame.
@@ -368,6 +369,10 @@ material("gallery_velvet", { pbr: "Fabric085", shader: "physical", color: "#5b1a
 material("gallery_iridescent", { shader: "physical", color: "#1b1d22", roughness: 0.12, metalness: 1, iridescence: 1, iridescenceIOR: 1.3, iridescenceThicknessMin: 180, iridescenceThicknessMax: 620 });
 material("gallery_brushed", { pbr: "Metal049A", shader: "physical", color: "#d6d2cc", roughness: 0.32, anisotropy: 0.85, anisotropyRotation: 90, tiling: [1, 2] });
 material("gallery_gold", { shader: "physical", color: "#f2c46b", roughness: 0.22, metalness: 1, specularIntensity: 1 });
+// The shopfront's paint: a deep green over the wood's grain (its normal map), satin.
+material("shop_paint", { color: "#2f5446", roughness: 0.45, metalness: 0, normalMap: "asset:textures/materials/Wood098_normal.jpg", normalScale: 0.6, tiling: [1, 1] });
+// The stall riser under the bay: the plinth's brick at the plinth's brick size.
+material("curio_riser", { pbr: "Bricks105", color: "#8c8579", tiling: [1.71, 0.97] });
 material("shop_window", { shader: "physical", color: "#ffffff", roughness: 0.01, transmission: 1, thickness: 0.006, ior: 1.52, doubleSided: true });
 material("sign_board", { texture: "asset:textures/generated/sign_curiosities.png", roughness: 0.6 });
 const curioPrefab = (() => {
@@ -379,15 +384,32 @@ const curioPrefab = (() => {
   const y0 = PLINTH + 0.45;
   const part = (id, name, components, parent = "bay") => nodes.push(n(id, name, parent, components));
   nodes.push(n("bay", "Bay Window (station 11)", root, [T([bx, y0, z0 + bayD / 2])]));
-  // Frame: base, top, four posts, two shelves; the shop's wall is its back.
-  part("bay-base", "Base", [T([0, -0.2, 0], ID, [bayW + 0.2, 0.4, bayD + 0.1]), cube("wood_shelf")]);
-  part("bay-top", "Top", [T([0, bayH + 0.1, 0], ID, [bayW + 0.3, 0.2, bayD + 0.2]), cube("wood_shelf")]);
-  for (const [i, x] of [-bayW / 2, bayW / 2].entries()) for (const [j, z] of [-bayD / 2 + 0.05, bayD / 2 - 0.05].entries()) part(`bay-post-${i}${j}`, "Post", [T([x, bayH / 2, z], ID, [0.12, bayH, 0.12]), cube("wood_frame")]);
-  for (const [i, y] of [0.78, 1.5].entries()) part(`bay-shelf-${i}`, `Shelf ${i + 1}`, [T([0, y, -0.15], ID, [bayW - 0.1, 0.05, bayD - 0.45]), cube("wood_shelf")]);
-  part("bay-glass", "Window Glass", [T([0, bayH / 2, bayD / 2 + 0.02], ID, [bayW - 0.1, bayH - 0.05, 0.012]), cube("shop_window", { castShadows: false })]);
-  part("bay-side-l", "Side Glass", [T([-bayW / 2 - 0.02, bayH / 2, 0], yawQ(90), [bayD - 0.1, bayH - 0.05, 0.012]), cube("shop_window", { castShadows: false })]);
-  part("bay-side-r", "Side Glass", [T([bayW / 2 + 0.02, bayH / 2, 0], yawQ(90), [bayD - 0.1, bayH - 0.05, 0.012]), cube("shop_window", { castShadows: false })]);
-  part("sign", "Sign", [T([0, bayH + 0.55, bayD / 2 + 0.05], ID, [3.2, 0.8, 0.08]), cube("sign_board", { castShadows: false })]);
+  // A shopfront bay, built as one: the bay's origin is its display floor, its back the shop's wall (z = -bayD / 2).
+  // A brick stall riser reaching into the slope as the plinth does, under a painted sill, painted corner posts and wall jambs with the glass
+  // set in them, a transom with glazing bars over the top lights, and a fascia carrying the sign under a cornice. Inside,
+  // a dark wooden display floor and backboard, two shelves. Every piece sits on the box (±bayW / 2, ±bayD / 2), so the
+  // frame is flush with the wall and the posts, sill and fascia line up.
+  const hw = bayW / 2, front = bayD / 2, back = -bayD / 2, fr = 0.1, glassZ = front - fr / 2, glassX = hw - fr / 2;
+  const sillD = 0.22, sillOut = glassZ + sillD / 2 + 0.03, transomY = 1.93, fasciaH = 0.7, sideLen = glassZ - fr / 2 - back;
+  part("bay-riser", "Stall Riser", [T([0, -1.29, (back + front + 0.03) / 2], ID, [bayW - 0.04, 2.42, bayD + 0.03]), cube("curio_riser")]);
+  part("bay-floor", "Display Floor", [T([0, -0.02, (back + glassZ - 0.08) / 2], ID, [bayW - 0.3, 0.04, glassZ - 0.08 - back]), cube("wood_shelf")]);
+  part("bay-sill", "Sill", [T([0, -0.04, sillOut - sillD / 2], ID, [bayW + 0.1, 0.08, sillD]), cube("shop_paint")]);
+  for (const [k, sx] of [["l", -1], ["r", 1]]) {
+    const side = k === "l" ? "left" : "right";
+    part(`bay-sill-${k}`, `Sill (${side})`, [T([sx * glassX, -0.04, (back + glassZ - 0.08) / 2], ID, [0.2, 0.08, glassZ - 0.08 - back]), cube("shop_paint")]);
+    part(`bay-post-${k}`, `Corner Post (${side})`, [T([sx * glassX, bayH / 2, glassZ], ID, [fr, bayH, fr]), cube("shop_paint")]);
+    part(`bay-jamb-${k}`, `Wall Jamb (${side})`, [T([sx * glassX, bayH / 2, back + 0.04], ID, [fr, bayH, 0.08]), cube("shop_paint")]);
+    part(`bay-side-${k}`, `Side Glass (${side})`, [T([sx * glassX, bayH / 2, back + sideLen / 2], yawQ(90), [sideLen + 0.02, bayH, 0.012]), cube("shop_window", { castShadows: false })]);
+    part(`bay-transom-${k}`, `Side Transom (${side})`, [T([sx * glassX, transomY, back + 0.08 + (sideLen - 0.08) / 2], ID, [0.06, 0.06, sideLen - 0.08]), cube("shop_paint")]);
+  }
+  part("bay-glass", "Window Glass", [T([0, bayH / 2, glassZ], ID, [bayW - 2 * fr + 0.02, bayH, 0.012]), cube("shop_window", { castShadows: false })]);
+  part("bay-transom", "Transom", [T([0, transomY, glassZ], ID, [bayW - 2 * fr, 0.06, 0.06]), cube("shop_paint")]);
+  for (const [i, x] of [-1, 0, 1].entries()) part(`bay-bar-${i}`, `Glazing Bar ${i + 1}`, [T([x * bayW / 3, (transomY + bayH) / 2, glassZ], ID, [0.045, bayH - transomY, 0.045]), cube("shop_paint")]);
+  part("bay-fascia", "Fascia", [T([0, bayH + fasciaH / 2, (back + sillOut) / 2], ID, [bayW + 0.1, fasciaH, sillOut - back]), cube("shop_paint")]);
+  part("bay-cornice", "Cornice", [T([0, bayH + fasciaH + 0.04, (back + sillOut + 0.08) / 2], ID, [bayW + 0.24, 0.08, sillOut + 0.08 - back]), cube("shop_paint")]);
+  part("bay-back", "Display Backboard", [T([0, bayH / 2, back + 0.01], ID, [bayW - 2 * fr, bayH, 0.02]), cube("wood_shelf")]);
+  for (const [i, y] of [0.78, 1.5].entries()) part(`bay-shelf-${i}`, `Shelf ${i + 1}`, [T([0, y, back + 0.02 + 0.55], ID, [bayW - 0.4, 0.05, 1.1]), cube("wood_shelf")]);
+  part("sign", "Sign", [T([0, bayH + fasciaH / 2, sillOut + 0.02], ID, [2.2, 0.55, 0.04]), cube("sign_board", { castShadows: false })]);
   // The gallery. Floor of the bay (y 0): the bust and the velvet cushion; shelf 1 (0.78): glass, car paint, iridescent;
   // shelf 2 (1.5): brushed metal and gold.
   part("bust", "Marble Bust", [T([-1.35, 0, -0.15], yawQ(25), 1.1), mesh("asset:models/marble_bust_01.glb")]);

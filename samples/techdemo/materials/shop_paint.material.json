@@ -1,0 +1,13 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#2f5446",
+  "roughness": 0.45,
+  "metalness": 0,
+  "normalMap": "asset:textures/materials/Wood098_normal.jpg",
+  "normalScale": 0.6,
+  "tiling": [
+    1,
+    1
+  ]
+}

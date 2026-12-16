@@ -36,6 +36,7 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `materials/bunting_line.material.json` | `tools/village.mjs` | material |
 | `materials/chimney_brick.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/crane_wood.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/curio_riser.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/fender.material.json` | `tools/village.mjs` | material |
 | `materials/gallery_brushed.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
 | `materials/gallery_carpaint.material.json` | `tools/village.mjs` | material |
@@ -75,6 +76,7 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `materials/rope_line.material.json` | `tools/village.mjs` | material |
 | `materials/rope.material.json` | `tools/village.mjs` | material |
 | `materials/sack_net.material.json` | `tools/village.mjs` | material: ambientCG maps (see below) |
+| `materials/shop_paint.material.json` | `tools/village.mjs` | material |
 | `materials/shop_window.material.json` | `tools/village.mjs` | material |
 | `materials/sign_board.material.json` | `tools/village.mjs` | material |
 | `materials/street_lamp_bulb.material.json` | `tools/village.mjs` | material |

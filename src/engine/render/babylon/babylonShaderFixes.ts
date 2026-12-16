@@ -27,6 +27,9 @@
  *   32 filter samples even when its blocker search found no blocker, then returned 1. It returns right after the search,
  *   as Babylon's PCSS for a single map does (in WGSL the filter's samples then name their mip, the map's only one: an
  *   implicit one isn't allowed after a return that depends on the pixel).
+ * - **Reflections over a blended surface (ADR 0770, Babylon 9.32, GLSL and WGSL).** `pbrBlockFinalLitComponents` raises a
+ *   blended pixel's alpha by its reflections' luminance squared, which in nits makes any reflecting glass opaque. The
+ *   reflections are added over the see-through instead (`OVER_ALPHA` below).
  *
  * Not public API (ADR 0010).
  */
@@ -73,7 +76,34 @@ const HDR_OUTPUT_MAX = 65000;
 const OUTPUT_CLAMP = "!(?<=clamp\\(finalColor\\.rgb,(?:vec3f\\()?0\\.\\)?,(?:vec3f\\()?)30\\.0";
 const OUTPUT_CLAMP_FIXED = `${HDR_OUTPUT_MAX}.0`;
 
+/**
+ * Reflections over a blended surface (ADR 0770). Babylon raises a blended pixel's alpha by the square of its reflections'
+ * luminance (`alpha=saturate(alpha+luminanceOverAlpha*luminanceOverAlpha)`), a rule for display-referred colour; in nits
+ * any reflection at all makes the pixel opaque, so glass drew as a flat mirror of the probe. Instead the surface keeps its
+ * own alpha and its reflections and highlights are divided by it, so the blend (src × alpha) adds them whole over the
+ * see-through: Unity's "preserve specular lighting", premultiplied in effect. The alpha is raised only as far as a
+ * reflection needs to stay under the output clamp (`HDR_OUTPUT_MAX`), and kept above a floor so the division stays finite.
+ * The same text in both languages; `luminanceOverAlpha`, a mutable local, carries the new alpha.
+ */
+const OVER_ALPHA = "!alpha=saturate\\(alpha\\+luminanceOverAlpha\\*luminanceOverAlpha\\);";
+const OVER_ALPHA_MIN = 0.004;
+const OVER_ALPHA_FIXED = `luminanceOverAlpha=clamp(max(alpha,luminanceOverAlpha/${HDR_OUTPUT_MAX - 5000}.0),${OVER_ALPHA_MIN},1.0);
+#if defined(REFLECTION) && defined(RADIANCEOVERALPHA)
+finalRadianceScaled/=luminanceOverAlpha;
+#if defined(CLEARCOAT)
+clearcoatOut.finalClearCoatRadianceScaled/=luminanceOverAlpha;
+#endif
+#endif
+#if defined(SPECULARTERM) && defined(SPECULAROVERALPHA)
+finalSpecularScaled/=luminanceOverAlpha;
+#endif
+#if defined(CLEARCOAT) && defined(CLEARCOATOVERALPHA)
+finalClearCoatScaled/=luminanceOverAlpha;
+#endif
+alpha=luminanceOverAlpha;`;
+
 const FIXES = {
+  [OVER_ALPHA]: OVER_ALPHA_FIXED,
   [CLUSTERED_LIGHT_WGSL]: CLUSTERED_LIGHT_WGSL_IN_REACH,
   [CLUSTERED_LIGHT_GLSL]: CLUSTERED_LIGHT_GLSL_IN_REACH,
   [BLOCKERS_WGSL]: `${NO_BLOCKER}var avgBlockerDepth`,

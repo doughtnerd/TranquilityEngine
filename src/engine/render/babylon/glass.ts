@@ -4,8 +4,8 @@
  * a window showed a flat probe colour instead of the street. Glass here is a transparent surface instead, as Unity's
  * and Unreal's thin translucent glass is: alpha-blended, the transmission (less what the volume absorbs over its
  * thickness) the share of the background that shows through, with Babylon's radiance and specular over alpha keeping
- * reflections and highlights (Fresnel included) visible over the see-through. No refraction offset; Babylon's own
- * refraction stays off.
+ * reflections and highlights (Fresnel included) visible over the see-through (added over it in nits, not by raising
+ * the alpha: ADR 0770, `babylonShaderFixes.ts`). No refraction offset; Babylon's own refraction stays off.
  *
  * The material's own opacity and blend (its colour's alpha and alpha mode) are kept beside it, so a renderer's copy
  * can start again from them (`unglazed`), and a material can stop being glass.
