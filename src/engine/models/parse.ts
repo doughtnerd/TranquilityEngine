@@ -14,6 +14,7 @@ import type { LightmapUvResult } from "./lightmapUv/layout";
 import { lightmapUvSourceOf, meshWithLightmapUvs } from "./lightmapUv/meshUvs";
 import { decodeStoredLightmapUvs, encodeStoredLightmapUvs, type StoredLightmapUv } from "./lightmapUv/stored";
 import { bakeMeshes } from "./bake";
+import { withImpostor } from "./impostor";
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
 import { setImageSource } from "./imageSources";
 import { texturePaths } from "./surfaces";
@@ -164,7 +165,7 @@ export async function parseModel(path: string, url: string, settings: ImportSett
   if (useBaked && Assets.has(path + BAKED_SUFFIX)) {
     try {
       const baked = decodeBakedModel(await fetchBytes(Assets.url(path + BAKED_SUFFIX)), settings, (p) => Assets.url(p));
-      if (baked) return baked;
+      if (baked) return withImpostor(path, baked, settings, fetchBytes, warnOnce);
       warnOnce(`${path}${BAKED_SUFFIX} was baked with other import settings; loading ${path} instead.`);
     } catch (err) {
       warnOnce(`Couldn't read ${path}${BAKED_SUFFIX} (${(err as Error).message}); loading ${path} instead.`);
@@ -217,7 +218,8 @@ export async function parseModel(path: string, url: string, settings: ImportSett
 
 /** `data` with what the import generates: lightmap UVs first, so every LOD level shares LOD0's (ADR 0690 §2). */
 async function generated(path: string, data: ModelData, settings: ImportSettings, lods: LodHost | null, lightmapUvs: LightmapUvHost | null, generateUvs: boolean): Promise<ModelData> {
-  return withLods(path, await withLightmapUvs(path, data, settings, lightmapUvs, generateUvs), settings, lods);
+  const withLevels = await withLods(path, await withLightmapUvs(path, data, settings, lightmapUvs, generateUvs), settings, lods);
+  return withImpostor(path, withLevels, settings, fetchBytes, warnOnce); // ADR 0770: after the mesh levels, the last level
 }
 
 /**

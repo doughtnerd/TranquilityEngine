@@ -156,6 +156,7 @@ export {
 } from "./inputDebug";
 
 export {
+  type BakedImpostor,
   createThumbnailRenderer,
   loadParticleEffectPreview,
   MaterialPreview,

@@ -80,7 +80,7 @@ import { normalizeAssetPath } from "./assetPath";
 import { checkFormat } from "../core/formatHeader";
 import { deepEqual } from "../core/deepEqual";
 import { formatJson } from "../core/jsonText";
-import { DEFAULT_LOD_SETTINGS, type LodLevelSettings, type LodSettings, type OccluderSetting } from "./lod/types";
+import { DEFAULT_IMPOSTOR_SETTINGS, IMPOSTOR_FRAMES_MAX, IMPOSTOR_FRAMES_MIN, IMPOSTOR_RESOLUTION_MAX, IMPOSTOR_RESOLUTION_MIN, DEFAULT_LOD_SETTINGS, type ImpostorSettings, type LodLevelSettings, type LodSettings, type OccluderSetting } from "./lod/types";
 
 export const IMPORT_FORMAT = "myco.import@1";
 export const SIDECAR_SUFFIX = ".meta.json";
@@ -274,6 +274,8 @@ export interface ImportSettings {
   occluder: OccluderSetting;
   /** Models (ADR 0690 §2): the second UV set lightmaps use. */
   lightmapUVs: LightmapUvSetting;
+  /** Models (ADR 0770 §1): the octahedral impostor baked as the last LOD level; null (absent) for none. */
+  impostor: ImpostorSettings | null;
   /**
    * Top-level keys this engine doesn't know (a newer engine's, a tool's), kept as written so rewriting the sidecar
    * doesn't lose them (ADR 0574); written back after the known keys. Absent when there are none.
@@ -313,6 +315,7 @@ const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSe
   lod: null,
   occluder: "auto",
   lightmapUVs: "auto",
+  impostor: null,
 });
 
 /** The top-level sidecar keys this engine reads: every setting's, and the format header. */
@@ -523,6 +526,7 @@ export function parseImportSettings(input: unknown, where = "import settings"): 
     if (raw.occluder === "auto" || raw.occluder === "lod" || raw.occluder === "none") settings.occluder = raw.occluder;
     else bad("occluder", '"auto", "lod" or "none"');
   }
+  if (raw.impostor !== undefined && raw.impostor !== null) settings.impostor = parseImpostorSettings(raw.impostor, `${where}: impostor`, problems);
   if (raw.lightmapUVs !== undefined) {
     if (raw.lightmapUVs === "auto" || raw.lightmapUVs === "keep" || raw.lightmapUVs === "off") settings.lightmapUVs = raw.lightmapUVs;
     else bad("lightmapUVs", '"auto", "keep" or "off"');
@@ -635,6 +639,28 @@ function parseLodSettings(raw: unknown, where: string, problems: string[]): LodS
   return { levels, attributes, permissive, lockBorders, pixelError };
 }
 
+/** The sidecar's `impostor` (ADR 0770 §1): each field checked and clamped, a bad one replaced by its default. */
+function parseImpostorSettings(raw: unknown, where: string, problems: string[]): ImpostorSettings | null {
+  if (!isObject(raw)) {
+    problems.push(`${where} should be an object; no impostor.`);
+    return null;
+  }
+  const d = DEFAULT_IMPOSTOR_SETTINGS;
+  let layout = d.layout;
+  if (raw.layout !== undefined) {
+    if (raw.layout === "sphere" || raw.layout === "hemisphere") layout = raw.layout;
+    else problems.push(`${where}.layout should be "sphere" or "hemisphere"; using "${d.layout}".`);
+  }
+  const int = (key: "frames" | "resolution", min: number, max: number): number => {
+    const v = raw[key];
+    if (v === undefined) return d[key];
+    if (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max) return v;
+    problems.push(`${where}.${key} should be a whole number from ${min} to ${max}; using ${d[key]}.`);
+    return d[key];
+  };
+  return { layout, frames: int("frames", IMPOSTOR_FRAMES_MIN, IMPOSTOR_FRAMES_MAX), resolution: int("resolution", IMPOSTOR_RESOLUTION_MIN, IMPOSTOR_RESOLUTION_MAX) };
+}
+
 /** The sidecar JSON of `lod`: every key written, so the file says what it generates. */
 function lodSettingsToJson(lod: LodSettings): Record<string, unknown> {
   return { levels: lod.levels.map((l) => ({ ratio: l.ratio, error: l.error })), attributes: lod.attributes, permissive: lod.permissive, lockBorders: lod.lockBorders, pixelError: lod.pixelError };
@@ -737,6 +763,7 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
   if (settings.lod) out.lod = lodSettingsToJson(settings.lod);
   if (settings.occluder !== d.occluder) out.occluder = settings.occluder;
   if (settings.lightmapUVs !== d.lightmapUVs) out.lightmapUVs = settings.lightmapUVs;
+  if (settings.impostor) out.impostor = { layout: settings.impostor.layout, frames: settings.impostor.frames, resolution: settings.impostor.resolution };
   if (settings.sprites.length > 0) {
     out.sprites = settings.sprites.map((s) => ({ name: s.name, rect: [...s.rect], pivot: [...s.pivot], ...(s.border && s.border.some((b) => b !== 0) ? { border: [...s.border] } : {}), ...(s.fill === "tile" ? { fill: "tile" } : {}), ...(s.skin ? { skin: sectionJson("skin", s.skin) } : {}), ...(s.outline && s.outline.length ? { outline: s.outline.map((poly) => poly.map((p) => [p[0], p[1]])) } : {}) }));
   }

@@ -9,7 +9,7 @@ import { instantiateDocument, instantiateNodes } from "./sceneNodes";
 
 export { MaterialPreview, NodePreviewRenderer, loadParticleEffectPreview, type PreviewMesh } from "../render/previewRouting";
 export type { ParticleEffectPreviewApi as ParticleEffectPreview, PreviewBackground } from "../render/previewTypes";
-export type { PosedPreviewSpec, ThumbnailKind, ThumbnailPreview, ThumbnailRendererApi as ThumbnailRenderer } from "../render/previewTypes";
+export type { BakedImpostor, PosedPreviewSpec, ThumbnailKind, ThumbnailPreview, ThumbnailRendererApi as ThumbnailRenderer } from "../render/previewTypes";
 
 /** Thumbnails' scene files (ADR 0505): instantiated as the editor does, problems ignored (a thumbnail shows what loads). */
 const thumbnailScenes: SceneInstantiator = {

@@ -17,7 +17,9 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { materialGraph } from "../../../scene/material";
 import { moveOrbit, orbitOf, orbitPosition, previewPixels, type Orbit } from "../../thumbnailMath";
-import type { PosedPreviewSpec, ThumbnailKind, ThumbnailPreview, ThumbnailRendererApi } from "../../previewTypes";
+import type { BakedImpostor, PosedPreviewSpec, ThumbnailKind, ThumbnailPreview, ThumbnailRendererApi } from "../../previewTypes";
+import type { ImpostorSettings } from "../../../scene/lod/types";
+import { bakeImpostor } from "./impostorBaker";
 import { aimCamera, ensureCanvasSize, readGraph, readMaterial, renderFrame, usesTime } from "./common";
 import { PreviewStage } from "./previewStage";
 import { ThumbnailScenes, type ThumbnailOptions, type ThumbnailScene } from "./thumbnailScenes";
@@ -314,6 +316,11 @@ export class ThumbnailRenderer implements ThumbnailRendererApi {
    * live in each thumbnail's own scene and are freed with it, so there is nothing kept to forget.
    */
   clearCaches(): void {}
+
+  bakeImpostor(path: string, settings: ImpostorSettings): Promise<BakedImpostor> {
+    if (this.lost) return Promise.reject(new Error("The GPU context was lost; try again."));
+    return bakeImpostor(this.engine, path, settings);
+  }
 
   dispose(): void {
     this.disposed = true;

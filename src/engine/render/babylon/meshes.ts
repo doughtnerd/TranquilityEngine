@@ -57,6 +57,7 @@ import { visibilityService } from "../visibility/service";
 import { outgoingOf } from "../visibility/select";
 import { LOD_CULLED, type OcclusionRole, type VisibilityResult, type VisibilityStats } from "../visibility/types";
 import { canFade } from "./lodFade";
+import { impostorMaterial } from "./impostorMaterial";
 import { PICK_ORDER, type BabylonFeature, type DrawnDescription, type DrawnNode, type FeatureSyncContext, type FeatureView, type ViewDrawing } from "./feature";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { matrixChanged } from "../changeDetection";
@@ -252,9 +253,17 @@ function sameChoice(c: Chosen, views: readonly FeatureView[], casters: Visibilit
   return (casters?.casterLevels[slot] ?? 0) === values[i];
 }
 
-/** The level a model mesh draws for a group level: min(level, its last), 0 without levels (ADR 0542 §2). */
-function meshLevel(src: ModelMesh, level: number): number {
-  const n = src.lods?.levels.length ?? 1;
+/**
+ * The level a renderer's model mesh draws for a group level: min(level, its last), 0 without levels (ADR 0542 §2). From
+ * its model's impostor level on (ADR 0770 §4), the impostor (its index: one past the mesh's levels) for the first mesh
+ * that carries it, nothing (-1) for the others: one card draws the whole model. `shaded` false (shadow casters, debug
+ * tints) keeps the last mesh level instead.
+ */
+function meshLevel(sources: readonly ModelMesh[], i: number, level: number, shaded = true): number {
+  const lods = sources[i].lods;
+  const n = lods?.levels.length ?? 1;
+  const impostor = shaded ? lods?.impostor : undefined;
+  if (impostor && level >= impostor.level) return sources.findIndex((s) => s.lods?.impostor === impostor) === i ? n : -1;
   return level < n ? level : n - 1;
 }
 
@@ -383,7 +392,10 @@ export class BabylonMeshes implements BabylonFeature {
       ld.frame = frame;
       return ld.d;
     };
-    const use = (r: MeshRenderer, e: MeshEntry, i: number, level: number): Drawable => touch(this.levelDrawable(r, e, i, meshLevel(e.sources![i], level)));
+    const use = (r: MeshRenderer, e: MeshEntry, i: number, level: number, shaded = true): Drawable | null => {
+      const at = meshLevel(e.sources!, i, level, shaded);
+      return at < 0 ? null : touch(this.levelDrawable(r, e, i, at));
+    };
     // Each view's outgoing levels during fades (ADR 0542 §4).
     const fadeFrom = views.map((v) => (v.result ? service.fadeLevels(v.result) : null));
     // The scene view's debug tints (ADR 0542 §7, 0543 §6): only views of kind "sceneView" use them.
@@ -439,7 +451,7 @@ export class BabylonMeshes implements BabylonFeature {
             // levels per view, so turning the camera doesn't toggle and remake Babylon instances.
             const kept = result.levels[slot];
             if (kept !== LOD_CULLED) for (let i = 0; i < n; i++) {
-              const ld = e.levels[i]?.[meshLevel(e.sources![i], kept)];
+              const ld = e.levels[i]?.[meshLevel(e.sources!, i, kept)];
               if (ld) this.batches.add(touch(ld), pass, lists[k], false);
             }
             continue;
@@ -466,6 +478,7 @@ export class BabylonMeshes implements BabylonFeature {
           const src = e.sources![i];
           if (f === 0) {
             const d = use(r, e, i, level);
+            if (!d) continue;
             this.batches.add(d, pass, list);
             if (k === 0) e.shown.push(d);
             continue;
@@ -475,8 +488,8 @@ export class BabylonMeshes implements BabylonFeature {
             if (k === 0) e.shown.push(d);
           };
           // Fading: each level this mesh draws for the incoming and the outgoing group level (-1: none).
-          const into = level === LOD_CULLED ? -1 : meshLevel(src, level);
-          const out = from === LOD_CULLED ? -1 : meshLevel(src, from);
+          const into = level === LOD_CULLED ? -1 : meshLevel(e.sources!, i, level);
+          const out = from === LOD_CULLED ? -1 : meshLevel(e.sources!, i, from);
           if (into === out || !fadeable(e.keys[i])) {
             // The same mesh both ways draws whole; a mesh that can't fade shows the level showing more.
             const shown = into === out ? into : outgoingOf(f) < 0.5 ? out : into;
@@ -499,7 +512,8 @@ export class BabylonMeshes implements BabylonFeature {
       // shadow distance; hidden ones still cast); a renderer without a slot casts LOD0, as its views draw it.
       let casterLevel = r.castShadows ? 0 : LOD_CULLED;
       if (casters && slot >= 0 && slot < casters.casterLevels.length) casterLevel = casters.casterLevels[slot];
-      if (casterLevel !== LOD_CULLED) for (let i = 0; i < n; i++) this.batches.add(use(r, e, i, casterLevel), CASTERS_PASS, casterMeshes);
+      // An impostor casts as its model's last mesh level (ADR 0770 §5): a card turned to the light would cast a flat shape.
+      if (casterLevel !== LOD_CULLED) for (let i = 0; i < n; i++) this.batches.add(use(r, e, i, casterLevel, false)!, CASTERS_PASS, casterMeshes);
       this.sweep(r, e, frame);
       if (!tinting && slot >= 0 && e.keys.every((k) => k.mode === "thin")) e.chosen = { slot, membership, occlusion: r.occlusion, values: choice(slot, views, casters) };
     }
@@ -529,7 +543,7 @@ export class BabylonMeshes implements BabylonFeature {
   private drawTinted(r: MeshRenderer, e: MeshEntry, level: number, color: number, flat: boolean, pass: string, list: AbstractMesh[], first: boolean, frame: number): void {
     const n = e.sources!.length;
     for (let i = 0; i < n; i++) {
-      const ld = this.tintDrawable(r, e, i, meshLevel(e.sources![i], level), color, flat);
+      const ld = this.tintDrawable(r, e, i, meshLevel(e.sources!, i, level, false), color, flat);
       ld.used = this.now;
       ld.frame = frame;
       this.batches.add(ld.d, pass, list);
@@ -840,14 +854,27 @@ export class BabylonMeshes implements BabylonFeature {
     e.meshes = [];
   }
 
+  /**
+   * `key` (a renderer mesh's LOD0 batch) for `level` of its model mesh `src`: the level's mesh, or at one past its last
+   * the model's impostor (ADR 0770 §5), its card in the impostor's material, unlightmapped.
+   */
+  private levelKey(key: DrawKey, src: ModelMesh, level: number): DrawKey {
+    const lods = src.lods;
+    if (lods?.impostor && level >= lods.levels.length) {
+      key.src = lods.impostor.card;
+      key.material = impostorMaterial(this.host.scene, lods.impostor);
+      key.lightmap = null;
+    } else if (level > 0) key.src = lods!.levels[level].mesh;
+    return key;
+  }
+
   /** A renderer mesh's drawable at `level` (of its model mesh), acquired on first use at its matrix. */
   private levelDrawable(r: MeshRenderer, e: MeshEntry, i: number, level: number): LevelDrawable {
     const part = (e.levels[i] ??= []);
     let ld = part[level];
     if (ld) return ld;
     const src = e.sources![i];
-    const key = { ...e.keys[i] };
-    if (level > 0) key.src = src.lods!.levels[level].mesh;
+    const key = this.levelKey({ ...e.keys[i] }, src, level);
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, level > 0 ? `${r.node.name}:${src.name}:lod${level}` : `${r.node.name}:${src.name}`, e.matrix ? tmpMatrix : undefined);
     d.setOccludable(e.occludable);
@@ -864,8 +891,7 @@ export class BabylonMeshes implements BabylonFeature {
     let ld = part[level];
     if (ld) return ld;
     const src = e.sources![i];
-    const key: DrawKey = { ...e.keys[i], fade: true };
-    if (level > 0) key.src = src.lods!.levels[level].mesh;
+    const key = this.levelKey({ ...e.keys[i], fade: true }, src, level);
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:fade`, e.matrix ? tmpMatrix : undefined);
     d.setOccludable(e.occludable);

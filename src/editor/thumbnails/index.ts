@@ -2,8 +2,9 @@
 // One service per project, kept in `.myco/thumbnails/` for a writable project folder and in memory
 // otherwise; the engine's thumbnail renderer is loaded the first time something needs drawing.
 import { effect } from "@preact/signals";
-import { createThumbnailRenderer, type PosedPreviewSpec, type ThumbnailKind, type ThumbnailPreview, type ThumbnailRenderer } from "../../engine/editor";
+import { createThumbnailRenderer, type BakedImpostor, type PosedPreviewSpec, type ThumbnailKind, type ThumbnailPreview, type ThumbnailRenderer } from "../../engine/editor";
 import { projectFileKind } from "../../engine/scene/projectFiles";
+import type { ImpostorSettings } from "../../engine/scene/lod/types";
 import type { EditorProject } from "../projects";
 import { currentProject } from "../state";
 import { type AudioSummary, decodeAudioSummary } from "./audio";
@@ -32,6 +33,11 @@ function getRenderer(): Promise<ThumbnailRenderer> {
     },
   );
   return made;
+}
+
+/** A model's impostor baked on the shared renderer (ADR 0770 §2). */
+export async function bakeImpostor(path: string, settings: ImpostorSettings): Promise<BakedImpostor> {
+  return (await getRenderer()).bakeImpostor(path, settings);
 }
 
 let warnedPreview = false;

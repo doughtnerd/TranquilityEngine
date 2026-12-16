@@ -305,6 +305,16 @@ export interface MeshLevelErrors {
   /** Level 0's is 0. */
   readonly levels: readonly { readonly drawError: number }[];
   readonly pixelError: number;
+  /** ADR 0770: its model's impostor, the level after its last (`frames` per side of a `resolution` px atlas). */
+  readonly impostor?: { readonly frames: number; readonly resolution: number };
+}
+
+/**
+ * ADR 0770 §4: the height at which an impostor takes over, the object about a frame's size on a 1080-line view
+ * (`resolution / frames` px), so its texels are no larger than pixels.
+ */
+export function impostorHeight(impostor: { readonly frames: number; readonly resolution: number }): number {
+  return impostor.resolution / Math.max(1, impostor.frames) / REFERENCE_HEIGHT_PX;
 }
 
 /**
@@ -312,11 +322,22 @@ export interface MeshLevelErrors {
  * is good enough while 99 % of its surface strays under `pixelError` pixels at 1080p (ADR 0745): the group leaves level i
  * for i + 1 once h < pixelError / (1080 × drawError of i + 1). Every member must be good enough, so each height is the
  * smallest over the members (one past its last level, a member draws its last). The last value is 0.01. With no member
- * levels: `[0]`, LOD0 and never culled.
+ * levels: `[0]`, LOD0 and never culled. A member's impostor (ADR 0770 §4) is one more level after the last mesh level,
+ * taken once the object is about a frame's size (`impostorHeight`, the smallest over the members that have one).
  */
 export function automaticHeights(meshes: readonly MeshLevelErrors[]): number[] {
   let n = 0;
-  for (const m of meshes) n = Math.max(n, m.levels.length);
+  let impostor = Infinity;
+  for (const m of meshes) {
+    n = Math.max(n, m.levels.length);
+    if (m.impostor) impostor = Math.min(impostor, impostorHeight(m.impostor));
+  }
+  if (impostor < Infinity) {
+    const out = n <= 1 ? [] : automaticHeights(meshes.map((m) => ({ levels: m.levels, pixelError: m.pixelError }))).slice(0, n - 1);
+    out.push(out.length ? Math.min(impostor, out[out.length - 1]) : impostor);
+    out.push(Math.min(AUTOMATIC_CULL_HEIGHT, out[out.length - 1]));
+    return out;
+  }
   if (n <= 1) return [0];
   const out: number[] = [];
   for (let i = 0; i < n - 1; i++) {

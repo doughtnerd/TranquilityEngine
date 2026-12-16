@@ -52,6 +52,66 @@ export interface ModelLods {
   readonly bounds: Bounds6;
   /** The sidecar's `pixelError`, which derives automatic transition heights (ADR 0542 §2). */
   readonly pixelError: number;
+  /**
+   * ADR 0770: the model's baked impostor, the level after the last of `levels` (shared by every mesh of the model; a
+   * renderer draws it once for the whole model). Absent: none.
+   */
+  readonly impostor?: ModelImpostor;
+}
+
+/** The impostor layouts (ADR 0770 §1): the whole sphere of view directions, or its upper half. */
+export type ImpostorLayout = "sphere" | "hemisphere";
+
+/** The sidecar's `impostor` (ADR 0770 §1; null in the sidecar: none). */
+export interface ImpostorSettings {
+  readonly layout: ImpostorLayout;
+  /** Frames per side of the atlas, 4–32. */
+  readonly frames: number;
+  /** The atlas's side in pixels, 256–4096. */
+  readonly resolution: number;
+}
+
+/** What the import panel's "Generate impostor" switch fills in (ADR 0770 §1), Unreal's Impostor Baker's. */
+export const DEFAULT_IMPOSTOR_SETTINGS: ImpostorSettings = { layout: "hemisphere", frames: 16, resolution: 2048 };
+/** The ranges of `ImpostorSettings.frames` and `.resolution`. */
+export const IMPOSTOR_FRAMES_MIN = 4;
+export const IMPOSTOR_FRAMES_MAX = 32;
+export const IMPOSTOR_RESOLUTION_MIN = 256;
+export const IMPOSTOR_RESOLUTION_MAX = 4096;
+
+/** The suffix of an impostor's description beside its model (`<model>.impostor.json`, ADR 0770 §3). */
+export const IMPOSTOR_SUFFIX = ".impostor.json";
+/** Its base colour (sRGB, coverage in alpha) and normal-and-depth atlases beside the model. */
+export const impostorColorPath = (model: string): string => `${model}.impostor.color.png`;
+export const impostorNormalPath = (model: string): string => `${model}.impostor.normal.png`;
+
+/** What `<model>.impostor.json` holds (ADR 0770 §3). */
+export interface ImpostorDescription {
+  readonly layout: ImpostorLayout;
+  readonly frames: number;
+  readonly resolution: number;
+  /** The model-space bounding sphere the frames were fitted to. */
+  readonly center: readonly [number, number, number];
+  readonly radius: number;
+  /** The model's surfaces' area-weighted means. */
+  readonly roughness: number;
+  readonly metallic: number;
+  /** The settings and the model's bytes it was baked from (`impostorKey`): stale when they differ. */
+  readonly key: string;
+}
+
+/** A model's baked impostor as loaded (ADR 0770 §4): its description, its atlases' asset paths and its card. */
+export interface ModelImpostor extends ImpostorDescription {
+  /** The atlases' asset paths. */
+  readonly color: string;
+  readonly normal: string;
+  /**
+   * The card: four corners (UV (0,0)…(1,1), positions the sphere's facing +Z) and two unused vertices that make its
+   * bounds the sphere's box; the impostor material turns it to the camera.
+   */
+  readonly card: ModelMesh;
+  /** The group level it draws from: one past the model's last mesh level (the most levels any of its meshes has). */
+  readonly level: number;
 }
 
 /** One level's generation settings in the sidecar (ADR 0542 §1). */

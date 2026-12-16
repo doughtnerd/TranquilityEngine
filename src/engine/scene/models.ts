@@ -22,6 +22,7 @@ import { Assets, normalizeAssetPath, sidecarValue } from "./Assets";
 import { BUILTIN_MESHES, builtinMeshData, type BuiltinMesh } from "./builtinMeshes";
 import { Mat4 } from "../core/math";
 import { LIGHTMAP_UV_SUFFIX, splitSpriteRef, type ImportSettings } from "./importSettings";
+import { IMPOSTOR_SUFFIX } from "./lod/types";
 import type { ModelLods } from "./lod/types";
 import { onceWarner } from "../core/onceWarnings";
 
@@ -273,6 +274,8 @@ interface CacheEntry {
   sidecar: object | undefined;
   /** The URL of the model's stored lightmap UVs (ADR 0695), "" without: a new file loads the model again. */
   storedUvs: string;
+  /** The URL of its baked impostor's description (ADR 0770), "" without: a new bake loads the model again. */
+  storedImpostor: string;
   promise: Promise<ModelData>;
   data: ModelData | null;
   error: unknown;
@@ -321,9 +324,11 @@ export function loadModel(ref: string): Promise<ModelData> {
   const sidecar = sidecarValue(path);
   const storedPath = path + LIGHTMAP_UV_SUFFIX;
   const storedUvs = Assets.has(storedPath) ? Assets.url(storedPath) : "";
+  const impostorPath = path + IMPOSTOR_SUFFIX;
+  const storedImpostor = Assets.has(impostorPath) ? Assets.url(impostorPath) : "";
   const cached = cache.get(path);
-  if (cached && cached.url === url && cached.sidecar === sidecar && cached.storedUvs === storedUvs) return cached.promise;
-  const entry: CacheEntry = { url, sidecar, storedUvs, data: null, error: null, promise: null! };
+  if (cached && cached.url === url && cached.sidecar === sidecar && cached.storedUvs === storedUvs && cached.storedImpostor === storedImpostor) return cached.promise;
+  const entry: CacheEntry = { url, sidecar, storedUvs, storedImpostor, data: null, error: null, promise: null! };
   entry.promise = importModel(path, url, Assets.importSettings(path)).then(
     (data) => {
       entry.data = data;
@@ -439,7 +444,22 @@ function selectMeshes(data: ModelData, path: string, ref: string | null): readon
   }
   // ADR 0118: with node pivots, one mesh on its own is in its node's space (a whole model stays in model
   // space); `#Part#model` (what scene format 1 files migrate to) pins it to model space.
-  return [!modelSpace && Assets.importSettings(path).pivots === "node" ? nodeSpaceMesh(mesh) : mesh];
+  const part = withoutImpostor(mesh);
+  return [!modelSpace && Assets.importSettings(path).pivots === "node" ? nodeSpaceMesh(part) : part];
+}
+
+const partOf = new WeakMap<ModelMesh, ModelMesh>();
+
+/** A mesh drawn on its own without its model's impostor (ADR 0770 §4: the card is the whole model's). */
+function withoutImpostor(mesh: ModelMesh): ModelMesh {
+  if (!mesh.lods?.impostor) return mesh;
+  let out = partOf.get(mesh);
+  if (out) return out;
+  const { impostor: _impostor, ...lods } = mesh.lods;
+  const copy = { ...mesh } as { -readonly [K in keyof ModelMesh]: ModelMesh[K] };
+  copy.lods = { ...lods, levels: lods.levels.map((l) => (l.mesh === mesh ? { ...l, mesh: copy } : l)) };
+  partOf.set(mesh, (out = copy));
+  return out;
 }
 
 /** @internal The suffix pinning one mesh of a model to model space (`asset:car.glb#Wheel#model`, ADR 0118). */

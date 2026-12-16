@@ -4,6 +4,8 @@
 // tracks it, as reading the signal would.
 import { computed, untracked } from "@preact/signals";
 import type { ImportSettings } from "../../engine/scene/importSettings";
+import { IMPOSTOR_SUFFIX, impostorColorPath, impostorNormalPath, type ImpostorSettings } from "../../engine/scene/lod/types";
+import { bakeImpostor } from "../thumbnails";
 import type { SceneFile } from "../../engine/scene/SceneLoader";
 import { readImportSettings, writeImportSettings } from "../assetImport";
 import { showAsset } from "../inspectorTarget";
@@ -204,6 +206,12 @@ export interface AssetsSurface {
    * Resolves to the files changed (a tab's scene as "<path> (unsaved)").
    */
   rewrite(project: EditorProject, edit: AssetRewrite): Promise<string[]>;
+  /**
+   * Bake a model's octahedral impostor (ADR 0770 §2) with `settings` on the thumbnail renderer's GPU context and write
+   * it beside the model: `<model>.impostor.json`, `.impostor.color.png`, `.impostor.normal.png`. The model then loads
+   * again with it. Throws for a read-only project or a failed bake.
+   */
+  bakeImpostor(project: EditorProject, path: string, settings: ImpostorSettings): Promise<void>;
 }
 
 /** A change `assets.rewrite` applies across the project's asset files (ADR 0618). */
@@ -241,4 +249,13 @@ export const assets: AssetsSurface = {
       { mentioned: (text) => edit.mentioned(text), json: (json, path) => edit.json(json, path), scene: (file) => edit.scene?.(file) ?? null, settings: () => null },
       edit.label ?? "Update project files",
     ),
+  async bakeImpostor(project, path, settings) {
+    if (!project.canSave) throw new Error("the project is read-only");
+    const baked = await bakeImpostor(path, settings);
+    await project.writeBinary(impostorColorPath(path), baked.color);
+    await project.writeBinary(impostorNormalPath(path), baked.normal);
+    // The description last: a model reloads when it changes, by then with both atlases in place.
+    await project.writeBinary(path + IMPOSTOR_SUFFIX, new TextEncoder().encode(JSON.stringify(baked.description, null, 2) + "\n"));
+    docVersion.value++;
+  },
 };

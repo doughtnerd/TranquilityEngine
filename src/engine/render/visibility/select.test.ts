@@ -386,6 +386,20 @@ describe("automaticHeights", () => {
     expect(h[2]).toBeCloseTo(0.001, 6);
     expect(h[3]).toBeCloseTo(0.001, 6); // the last value never above the one before
   });
+
+  it("puts an impostor after the last mesh level, once the object is about a frame's size (ADR 0770)", () => {
+    const impostor = { frames: 16, resolution: 2048 }; // 128 px frames: h = 128 / 1080
+    const tree = { levels: [{ drawError: 0 }, { drawError: err(0.4) }], pixelError: 1, impostor };
+    const h = automaticHeights([tree]);
+    expect(h).toHaveLength(3);
+    expect(h[0]).toBeCloseTo(0.4, 6);
+    expect(h[1]).toBeCloseTo(128 / 1080, 6);
+    expect(h[2]).toBe(AUTOMATIC_CULL_HEIGHT);
+    // Without generated levels: LOD0, then the impostor; never a height above the one before.
+    expect(automaticHeights([{ levels: [{ drawError: 0 }], pixelError: 1, impostor }])).toEqual([128 / 1080, AUTOMATIC_CULL_HEIGHT]);
+    const coarse = automaticHeights([{ levels: [{ drawError: 0 }, { drawError: err(0.05) }], pixelError: 1, impostor }]);
+    expect(coarse[1]).toBeCloseTo(0.05, 6);
+  });
 });
 
 describe("level preview (the editor's scene view, ADR 0542 §7)", () => {

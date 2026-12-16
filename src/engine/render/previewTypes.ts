@@ -8,6 +8,14 @@ import type { BuiltinMesh } from "../scene/models";
 import type { World } from "../core/World";
 import type { SceneFile } from "../scene/SceneLoader";
 import type { GameObject } from "../core/GameObject";
+import type { ImpostorDescription, ImpostorSettings } from "../scene/lod/types";
+
+/** A baked impostor (ADR 0770 §2): its description (`<model>.impostor.json`) and its atlases' PNG bytes. */
+export interface BakedImpostor {
+  readonly description: ImpostorDescription;
+  readonly color: Uint8Array;
+  readonly normal: Uint8Array;
+}
 
 /**
  * How a thumbnail's headless World gets a scene file's nodes: the editor runtime's instantiation, which the editor
@@ -82,6 +90,8 @@ export interface ThumbnailRendererApi {
   previewPosed(spec: PosedPreviewSpec, target: HTMLCanvasElement): ThumbnailPreview;
   /** Forget every loaded texture (another project opened). */
   clearCaches(): void;
+  /** Bakes a model's octahedral impostor (ADR 0770 §2) with `settings`. */
+  bakeImpostor(path: string, settings: ImpostorSettings): Promise<BakedImpostor>;
   dispose(): void;
 }
 

@@ -1,6 +1,6 @@
 // The model import panel's LOD section as pure state (ADR 0542 §1, §7): the draft's `lod` edited as the rows change,
 // and what the loaded model reports about each level it generated.
-import { DEFAULT_LOD_SETTINGS, type LodLevelSettings, type LodSettings } from "../../../engine/scene/lod/types";
+import { DEFAULT_IMPOSTOR_SETTINGS, DEFAULT_LOD_SETTINGS, IMPOSTOR_FRAMES_MAX, IMPOSTOR_FRAMES_MIN, IMPOSTOR_RESOLUTION_MAX, IMPOSTOR_RESOLUTION_MIN, type ImpostorSettings, type LodLevelSettings, type LodSettings } from "../../../engine/scene/lod/types";
 import type { ModelMesh } from "../../../engine/scene/models";
 
 /** Levels a model can have beyond LOD0 in the panel (ADR 0542 §1: add and remove up to four). */
@@ -117,4 +117,19 @@ export function shortWarning(reports: readonly LevelReport[] | null, lod: LodSet
   const which = short.map((r) => `LOD${r.level}`).join(", ");
   const hint = lod.permissive ? "Raise the error limit or lower the target." : "For a hard-edged mesh, turn on Permissive; otherwise raise the error limit.";
   return `${which} stopped short of the target. ${hint}`;
+}
+
+/** ADR 0770: the impostor settings with "Generate impostor" turned on (the defaults) or off (null). */
+export function setImpostor(current: ImpostorSettings | null, on: boolean): ImpostorSettings | null {
+  return on ? (current ?? { ...DEFAULT_IMPOSTOR_SETTINGS }) : null;
+}
+
+/** The impostor settings with `change` applied, frames and resolution kept whole and in range. */
+export function editImpostor(current: ImpostorSettings, change: Partial<ImpostorSettings>): ImpostorSettings {
+  const whole = (v: number | undefined, lo: number, hi: number, fallback: number) => (v !== undefined && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : fallback);
+  return {
+    layout: change.layout ?? current.layout,
+    frames: whole(change.frames, IMPOSTOR_FRAMES_MIN, IMPOSTOR_FRAMES_MAX, current.frames),
+    resolution: whole(change.resolution, IMPOSTOR_RESOLUTION_MIN, IMPOSTOR_RESOLUTION_MAX, current.resolution),
+  };
 }

@@ -9,6 +9,8 @@ import type { ImportSettings } from "../../../engine/scene/importSettings";
 import type { LodSettings, OccluderSetting } from "../../../engine/scene/lod/types";
 import type { ModelMesh } from "../../../engine/scene/models";
 import "./modelImportSettings.css";
+import { editImpostor, setImpostor } from "./modelImportSettingsLogic";
+import type { ImpostorSettings } from "../../../engine/scene/lod/types";
 import { addLevel, canAddLevel, editLevel, levelReports, modelTriangles, removeLevel, setGenerate, setPixelError, shortWarning, suggestsLods, MAX_LOD_LEVELS } from "./modelImportSettingsLogic";
 
 /** The Import Settings card's rows for a model. */
@@ -60,6 +62,7 @@ export function ModelImportSettings(props: ImportSettingsViewProps) {
           </select>
         </label>
         <ModelLodRows path={path} lod={draft.lod} occluder={draft.occluder} dirty={dirty} readOnly={readOnly} onLod={(lod) => set({ lod })} onOccluder={(occluder) => set({ occluder })} />
+        <ModelImpostorRows path={path} impostor={draft.impostor} dirty={dirty} readOnly={readOnly} onChange={(impostor) => set({ impostor })} />
         <label class="import-row" title="The second UV set baked lighting is stored in (ADR 0690)">
           <span>Lightmap UVs</span>
           <select aria-label="Lightmap UVs" value={draft.lightmapUVs} onChange={(e) => set({ lightmapUVs: (e.currentTarget as HTMLSelectElement).value as ImportSettings["lightmapUVs"] })}>
@@ -259,6 +262,67 @@ function ModelLodRows(props: { path: string; lod: LodSettings | null; occluder: 
           ))}
         </select>
       </label>
+    </>
+  );
+}
+
+/**
+ * The impostor (ADR 0770): "Generate impostor", its layout, frames and atlas size, and Bake, which renders it and writes
+ * it beside the model (`.impostor.json` and two PNG atlases); the model then draws it as its last LOD level.
+ */
+function ModelImpostorRows(props: { path: string; impostor: ImpostorSettings | null; dirty: boolean; readOnly: string | null; onChange: (impostor: ImpostorSettings | null) => void }) {
+  const { path, impostor } = props;
+  const [busy, setBusy] = useState(false);
+  const locked = !!props.readOnly;
+  const project = editor.project.current;
+  const num = (e: Event) => Number((e.currentTarget as HTMLInputElement).value);
+  const bake = async () => {
+    if (!project || !impostor || editor.project.refuseReadOnly(project, "bake an impostor")) return;
+    setBusy(true);
+    try {
+      await editor.assets.bakeImpostor(project, path, impostor);
+      editor.messages.info(`Baked the impostor of ${editor.assets.fileName(path)}.`);
+    } catch (err) {
+      editor.messages.failed(`Couldn't bake the impostor of ${editor.assets.fileName(path)}`, err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <label class="import-row" title="Draw the model, far away, as a camera-facing card showing pictures baked from many directions (Unreal's octahedral impostors, ADR 0770)">
+        <span>Generate impostor</span>
+        <input type="checkbox" aria-label="Generate impostor" checked={impostor !== null} disabled={locked} onChange={(e) => props.onChange(setImpostor(impostor, (e.currentTarget as HTMLInputElement).checked))} />
+      </label>
+      {impostor && (
+        <>
+          <label class="import-row" title="Hemisphere: views from above only (most props on the ground); Sphere: from every side">
+            <span>Views</span>
+            <select aria-label="Impostor views" value={impostor.layout} disabled={locked} onChange={(e) => props.onChange(editImpostor(impostor, { layout: (e.currentTarget as HTMLSelectElement).value as ImpostorSettings["layout"] }))}>
+              <option value="hemisphere">Hemisphere</option>
+              <option value="sphere">Sphere</option>
+            </select>
+          </label>
+          <label class="import-row" title="Views per side of the grid: more is smoother turning, smaller pictures">
+            <span>Frames</span>
+            <input type="number" min={4} max={32} step={1} aria-label="Impostor frames" value={impostor.frames} disabled={locked} onChange={(e) => props.onChange(editImpostor(impostor, { frames: num(e) }))} />
+          </label>
+          <label class="import-row" title="The atlases' size in pixels">
+            <span>Resolution</span>
+            <input type="number" min={256} max={4096} step={256} aria-label="Impostor resolution" value={impostor.resolution} disabled={locked} onChange={(e) => props.onChange(editImpostor(impostor, { resolution: num(e) }))} />
+          </label>
+          <div class="import-row">
+            <span>Impostor</span>
+            <button
+              disabled={busy || props.dirty || locked}
+              title={props.readOnly ?? (props.dirty ? "Apply or revert these settings first" : "Render the impostor and write it beside the model")}
+              onClick={() => void bake()}
+            >
+              {busy ? "Baking…" : "Bake Impostor"}
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 }
