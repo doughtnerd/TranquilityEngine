@@ -76,6 +76,8 @@ import { glassTransmission } from "./glass";
 import { ClusterDraws, type ClusterDrawn } from "./clusterDraws";
 import { clusterShadowsOf } from "./clusterShadows";
 import { queueOfMaterial } from "./queues";
+import { setMeshGeometryFlag } from "./geometryFlags";
+import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -154,6 +156,8 @@ interface Synced {
   active: boolean;
   castShadows: boolean;
   receiveShadows: boolean;
+  /** ADR 0785 §6.3. */
+  receiveDecals: boolean;
   contributeGI: boolean;
   sortingOffset: number;
   lightmapped: boolean;
@@ -884,7 +888,7 @@ export class BabylonMeshes implements BabylonFeature {
   /** Whether `r` still is what `entry` was synced from; one that only moved takes its new place. */
   private unchanged(world: World, r: MeshRenderer, e: MeshEntry, lightmaps: WorldLightmaps): boolean {
     const s = e.synced;
-    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.contributeGI !== s.contributeGI || r.sortingOffset !== s.sortingOffset || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainMaterials) return false;
+    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.receiveDecals !== s.receiveDecals || r.contributeGI !== s.contributeGI || r.sortingOffset !== s.sortingOffset || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainMaterials) return false;
     const look = this.lookOf(r);
     if (look !== s.look || look.version !== s.version) return false;
     const version = world.tVersion[s.entity];
@@ -985,6 +989,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, level > 0 ? `${r.node.name}:${src.name}:lod${level}` : `${r.node.name}:${src.name}`, e.matrix ? tmpMatrix : undefined);
     d.setOccludable(e.occludable);
+    if (d.mesh) setMeshGeometryFlag(d.mesh, GEOMETRY_FLAG_RECEIVES_DECALS, r.receiveDecals); // ADR 0785 §6.3
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset); // LOD levels share LOD0's UV2 (ADR 0690 §2)
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
@@ -1002,6 +1007,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:fade`, e.matrix ? tmpMatrix : undefined);
     d.setOccludable(e.occludable);
+    if (d.mesh) setMeshGeometryFlag(d.mesh, GEOMETRY_FLAG_RECEIVES_DECALS, r.receiveDecals); // ADR 0785 §6.3
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset);
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
@@ -1044,7 +1050,9 @@ export class BabylonMeshes implements BabylonFeature {
     const moved = visible && (sources?.length ?? 0) > 0 && matrixChanged(entry, world16, e * 16);
     if (moved) entry.areas = null;
     const debug = this.lightmapDebug;
-    const mode = this.instancingFor(r);
+    // ADR 0785 §6.3: the decal bit is a mesh's, so a renderer that refuses decals draws its own mesh, never an instance
+    // of one shared with receivers. (A `DrawKey.receiveDecals` in meshBatches.ts would let refusers instance together.)
+    const mode = r.receiveDecals ? this.instancingFor(r) : "off";
     // Its baked lightmap (ADR 0690 §7): null when it has none, or moved since it got one.
     const lightmap = sources?.length ? lightmaps.slotsOf(r) : null;
     let changed = !same;
@@ -1121,7 +1129,7 @@ export class BabylonMeshes implements BabylonFeature {
     entry.casts = r.castShadows;
     if (!sources || debug || variant || r.variant || !r._plainMaterials) return;
     const look = this.lookOf(r);
-    entry.synced = { look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
+    entry.synced = { look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
   }
 
   /**
@@ -1134,7 +1142,8 @@ export class BabylonMeshes implements BabylonFeature {
     const clusters = this.clusters;
     let mesh: ClusterMesh | null = null;
     let pose: NodePose | null = null;
-    if (clusters?.ready && this.perView && !this.lightmapDebug) {
+    // A renderer refusing decals (ADR 0785 §6.3) draws classic: a cluster bin's draw carries no per-renderer decal bit.
+    if (clusters?.ready && this.perView && !this.lightmapDebug && r.receiveDecals) {
       mesh = src.lods?.clusters?.mesh ?? null;
       if (!mesh && r.mesh.includes("#") && !r.mesh.endsWith(MODEL_SPACE_SUFFIX)) {
         // A node-space part (ADR 0118): its cluster mesh is the model-space part's.
