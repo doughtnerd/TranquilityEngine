@@ -437,3 +437,31 @@
 - **Agent hygiene:** it edited with heredoc and `sed` scripts against rule 3; committed content unaffected.
 - **Started:** M4 wave 2 (VSM raster, task, casters, projection, forward lookups); `lighting.ts` lines wait for M5's merge.
 - **e2e after M3 wave 4:** chromium (projectsettings, graphics, lod, playstats) 17 passed; chromium-slow (nightcity-bench, export) 13 passed.
+
+## 2026-12-16: M5 wave 2, M6 wave 2, M4 wave 2 and the CPU fix merged
+
+- **M5 wave 2 (0783 T13–T19):** sampling with reprojected visible lists, hierarchical screen traces (12/16/24), stride-2
+  shade, temporal and spatial filters, the task, the light feed and the receivers. Container lights compile out of PBR
+  through the new `lightSkip` point (no G0 fallback); the pass's textures enter at `lightTotals`. Fixed wave 1's grid
+  row direction and the depth chain's sky. `pipelineTierKey` keys on many lights on/off. 415 + 639 tests.
+- **M6 wave 2 (0784 T16–T21):** the global field (4 r8unorm clipmaps by storage writes: High 192³ 32.3 MB, Ultra 256³
+  76.5 MB; a cut fills in 2 frames; steady frames record nothing), the trace library (tested against an exact march),
+  the feed (stored fields only, D47), the task, the `fieldDistance`/`fieldMeshes`/`fieldUpdate` views and the Stats
+  row. 994 tests on M5 + M6.
+- **M4 wave 2 (0782 T11–T15):** G0 answered: raw pipelines read Babylon's vertex and index buffers (0 of 65,536 texels
+  wrong on SwiftShader). Raster with bundles over GPU-written arguments, projection with min/max blocks and hard PCF,
+  receivers at `lightShadow` (WGSL), the caster feed, the task; the coordinator wired the sun's request in
+  `lighting.ts`. The guard `renderQueueDecisions` caught the caster feed deciding cutout by `needAlphaTesting`; it now
+  asks the queue. 959 tests.
+- **CPU fix:** two per-frame dirty-marking loops removed (material overrides re-set alpha/blend each frame; queue lists
+  pushed into Babylon's observed `renderList`), plus a `mipBias` bug that wrote "undefined" into bump-mapped PBR
+  shaders. Container profile at Ultra: JS 720 → 415 ms a frame. `--cpu-profile` added to the bench.
+- **e2e on the merged result** (chromium: graphics, lighting, postprocessing, playstats, probes, upscaling,
+  projectsettings, scene-tools; slow: nightcity-bench): all pass.
+- **Owner rule:** no timing benches in the container (ground rules); the laptop is the check.
+- **Open:** M5's extra-lobe materials (clear coat, sheen…) and ineligible cameras show shadow-casting point and spot
+  lights unshadowed while the pass runs (ADR's "ratio for extra lobes" not built); outputs are rgba16float (~95 B/px);
+  TAA jitter ignored. M6: terrain doesn't call `setTerrain`; ray counters stay 0; `visibility.ts` needs a `texture3d`
+  kind for `fieldVisibilitySource`. M4: a stale composite index in `vsm/manage.ts` (guarded downstream); the y
+  convention and Babylon internals are unchecked on a GPU; the night city's tiers don't set `manyLights` or
+  `virtualShadows`. CPU: warm-up during measured frames, `prepareViews` allocates ~0.9 MB a frame.

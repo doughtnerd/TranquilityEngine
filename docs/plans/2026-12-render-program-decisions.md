@@ -304,3 +304,11 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
     - *Revert:* per-mesh UV ranges in `models/clusters/quantize.ts`, or write v1 (still read).
 50. **D50. A mesh opened by range draws nothing until its root pages land**, rather than drawing classic meanwhile.
     - *Revert:* draw classic until `streaming` reports the roots resident.
+51. **D51. Many lights compiles container lights out of PBR with a `lightSkip` point** (M5 wave 2), not the G0
+    fallback of zeroing them; uniforms stay declared. *Revert:* `manyLightsMaterial.ts`'s `lightSkip`.
+52. **D52. While the many-lights pass runs, shadow-casting point and spot lights join the container and are traced**,
+    with no shadow maps. Extra-lobe materials and ineligible cameras see them unshadowed until the extra-lobe ratio
+    lands. *Revert:* `lighting.ts`'s routing keeps shadowed lights out of the container.
+53. **D53. Many-lights outputs are `rgba16float`, the shadow ratio in diffuse alpha** (~95 B/px); rg11b10 later.
+54. **D54. The global field needs `texture-formats-tier1`;** without it GI and the field views are off with a reason.
+55. **D55. The VSM mask is `rgba8unorm`** (a storage texture), **the min/max a storage buffer.**
