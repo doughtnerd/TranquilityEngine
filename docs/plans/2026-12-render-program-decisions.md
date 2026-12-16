@@ -168,4 +168,9 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
     - *Why:* W3-A steps the tier down only at the resolution floor. A CPU-bound game keeps GPU time low, so the scale
       never reaches the floor and the tier never drops, though a lower tier (draw distance, LOD bias) cuts CPU work.
     - *Revert:* keep W3-A's floor-only rule.
+24. **D24. The night city's tiers carry every new field explicitly, with dynamic resolution off.**
+    - *Why:* a tier written with a name only loads with the values from before ADRs 0780 and 0785 (every pixel, no
+      planar reflections, cookies or lens flare), so the showcase would never show M7. Dynamic resolution is off so the
+      bench measures a fixed cost per upscaling mode, as game benchmarks do.
+    - *Revert:* `samples/nightcity/project.json`'s tier entries.
 

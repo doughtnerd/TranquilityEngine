@@ -165,3 +165,20 @@
 - **Gap:** no renderer-level test fails if `BabylonRenderer` stops passing `textureMipBias` (e2e only).
 - Decisions D22, D23.
 
+## 2026-12-16: M3 T13 and M2 W3-C merged
+
+- **M3 T13:** two-phase cluster occlusion (Karis/Stubbe/Wihlidal 2021; Bevy's design): early against last frame's
+  pyramid with late queues for what it hides, a late pass after the geometry pass against the rebuilt pyramid, then a
+  merge for the render pass. T9's follow-ups: occlusion follows `occlusionBuffer`; one pyramid shared with GpuCulling;
+  the `ClusterScene` is created at the first qualifying renderer (now ≈38 MB with six work queues per view); LOD error
+  at the internal render height. Contract change accepted: `encodeLate(encoder, view, pyramid)` and `encodeMerge`.
+  Kernels naga-validated, not run on a GPU. Checks: typecheck, 256 tests; 16 new tests fail on the old source.
+  - **Bug found (pre-existing, now a task):** the depth pyramid reads the whole depth texture, but under dynamic
+    resolution only the internal sub-rectangle holds this frame's depth.
+- **M2 W3-C:** D23 built (auto quality steps the tier on a CPU-only miss; `FrameMonitor` is now allocation-free);
+  `tests/e2e/upscaling.spec.ts`; the bench comparer gates each upscaling mode (internal size against the baseline and
+  the mode's ratio). 7 new unit tests and 9 comparer tests fail on the old code.
+  - Its question about turning dynamic resolution off for the bench: the night city's name-only tiers already loaded
+    with it off, but also with every M7 field off. The coordinator made its tiers explicit (D24).
+  - Known gap: editor Play keeps the editor's quality, so the saved upscaling choice is tested only in an exported game.
+
