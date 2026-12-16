@@ -1,0 +1,386 @@
+// Cluster casters in the sun's cascades (ADR 0781 §7, T14), through the cluster culling's port (`ClusterScene`) and a
+// cascaded generator's parts: the views and bins it asks for, the culling it records when the map binds, and the passes
+// it draws on each layer after Babylon's.
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Observable } from "@babylonjs/core/Misc/observable.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { NO_BIN, type ClusterScene, type ClusterViewState } from "../clusters/index";
+import { ClusterShadows, clusterShadowsOf, type ClusterShadowCascades, type ClusterShadowDevice } from "./clusterShadows";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** The port, recording what's asked of it. */
+function fakeCulling() {
+  const calls: unknown[][] = [];
+  const views: { id: number; kind: string; state?: { planes: number[]; clip: number[]; eye: number[]; orthographic: boolean; pixelScale: number; pixelError: number; minSize: number; layers: number; pyramid: unknown } }[] = [];
+  let bins = 0;
+  const buffers = { pool: {}, clusters: {}, instances: {}, visible: {}, args: { label: "args" }, version: 1 };
+  const culling = {
+    lost: false,
+    buffers,
+    addBin: () => (calls.push(["addBin", bins]), bins++),
+    removeBin: (b: number) => void calls.push(["removeBin", b]),
+    addView: (kind: string) => {
+      const id = views.length;
+      views.push({ id, kind });
+      calls.push(["addView", kind, id]);
+      return id;
+    },
+    removeView: (v: number) => void calls.push(["removeView", v]),
+    setView: (v: number, s: ClusterViewState) => {
+      views[v]!.state = { planes: Array.from(s.planes), clip: Array.from(s.clip), eye: Array.from(s.eye), orthographic: s.orthographic, pixelScale: s.pixelScale, pixelError: s.pixelError, minSize: s.minSize, layers: s.layers, pyramid: s.pyramid };
+      calls.push(["setView", v]);
+    },
+    encodeEarly: (encoder: unknown, v: number) => void calls.push(["encodeEarly", encoder, v]),
+    argsOffset: (v: number, b: number) => v * 1000 + b * 16,
+  };
+  return { culling: culling as unknown as ClusterScene, calls, views };
+}
+
+function fakeDevice() {
+  const samplers: any[] = [];
+  const writes: { offset: number; floats: number[] }[] = [];
+  const device: ClusterShadowDevice = {
+    createBuffer: ({ label }) => ({ label, destroy: () => {} }) as any,
+    createShaderModule: (d) => d,
+    createComputePipeline: () => ({}),
+    createBindGroup: (d: any) => ({ group: d.label, entries: d.entries }),
+    createCommandEncoder: () => ({}),
+    createBindGroupLayout: (d: any) => d,
+    createPipelineLayout: (d: any) => d,
+    createRenderPipelineAsync: async (d: any) => ({ pipeline: d.label, depthStencil: d.depthStencil }),
+    createSampler: (d: any) => (samplers.push(d), { sampler: `${d.addressModeU}/${d.addressModeV}` }),
+    queue: {
+      writeBuffer: (_b, offset, data, from = 0, size?: number) => {
+        const bytes = data instanceof ArrayBuffer ? data : (data as ArrayBufferView).buffer;
+        writes.push({ offset, floats: [...new Float32Array(bytes as ArrayBuffer, from, (size ?? (bytes as ArrayBuffer).byteLength - from) / 4)] });
+      },
+      submit: () => {},
+    },
+  };
+  return { device, samplers, writes };
+}
+
+/** A render encoder: the passes begun on it, and what each drew. */
+function fakeEngine() {
+  const log: unknown[][] = [];
+  const passes: { descriptor: any; calls: unknown[][]; ended: boolean }[] = [];
+  const engine = {
+    frameId: 1,
+    useReverseDepthBuffer: false,
+    _endCurrentRenderPass: () => void log.push(["endBabylonPass"]),
+    _renderEncoder: {
+      beginRenderPass: (descriptor: any) => {
+        const p = { descriptor: { ...descriptor, depthStencilAttachment: { ...descriptor.depthStencilAttachment } }, calls: [] as unknown[][], ended: false };
+        passes.push(p);
+        log.push(["beginRenderPass"]);
+        return {
+          setPipeline: (x: unknown) => void p.calls.push(["pipeline", x]),
+          setBindGroup: (i: number, g: any, o?: number[]) => void p.calls.push(["group", i, g, o ? [...o] : undefined]),
+          drawIndirect: (b: unknown, o: number) => void p.calls.push(["draw", b, o]),
+          end: () => void (p.ended = true),
+        };
+      },
+    },
+  };
+  return { engine, log, passes };
+}
+
+const ortho = (half: number, near: number, far: number, reversed = false) => {
+  const view = Matrix.LookAtLH(new Vector3(0, 50, 0), Vector3.Zero(), new Vector3(0, 0, 1));
+  const projection = Matrix.OrthoOffCenterLH(-half, half, -half, half, reversed ? far : near, reversed ? near : far, true);
+  return { view, projection, transform: view.multiply(projection) };
+};
+
+/** A cascaded generator's parts, two cascades of a 1024 map. */
+function fakeGenerator(scene: { getEngine(): unknown }) {
+  const cascades = [ortho(10, 0, 100), ortho(40, 0, 100)];
+  const map = {
+    onBeforeBindObservable: new Observable<unknown>(),
+    onAfterRenderObservable: new Observable<number>(),
+    depthStencilTexture: { _hardwareTexture: { underlyingResource: { format: "depth32float", createView: (d: any) => ({ layer: d.baseArrayLayer, count: d.arrayLayerCount }) } } },
+    getScene: () => scene,
+    _currentLayer: 0,
+  };
+  const generator = {
+    numCascades: 2,
+    mapSize: 1024,
+    filter: 7,
+    depthClamp: true,
+    bias: 0.01,
+    normalBias: 0.02,
+    cascades,
+    map,
+    getShadowMap: () => map,
+    getCascadeTransformMatrix: (i: number) => cascades[i]?.transform ?? null,
+    getCascadeProjectionMatrix: (i: number) => cascades[i]?.projection ?? null,
+    getLight: () => ({ getDepthMinZ: () => 1, getDepthMaxZ: () => 100 }),
+    _cachedDirection: { x: 0, y: -1, z: 0 },
+    _getCamera: () => null,
+  };
+  return generator;
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const inside = (planes: number[], p: readonly number[]) => {
+  for (let i = 0; i < planes.length; i += 4) if (planes[i]! * p[0]! + planes[i + 1]! * p[1]! + planes[i + 2]! * p[2]! + planes[i + 3]! < 0) return false;
+  return true;
+};
+
+describe("ClusterShadows", () => {
+  let babylon: NullEngine;
+  let scene: Scene;
+  let shadows: ClusterShadows;
+  let port: ReturnType<typeof fakeCulling>;
+  let gpu: ReturnType<typeof fakeDevice>;
+  let fake: ReturnType<typeof fakeEngine>;
+  let mapScene: { getEngine(): unknown };
+
+  beforeEach(() => {
+    babylon = new NullEngine();
+    scene = new Scene(babylon);
+    port = fakeCulling();
+    gpu = fakeDevice();
+    fake = fakeEngine();
+    mapScene = { getEngine: () => fake.engine };
+    shadows = ClusterShadows.attach(scene, port.culling, gpu.device);
+  });
+  afterEach(() => {
+    shadows.dispose();
+    babylon.dispose();
+  });
+
+  const opaque = (name: string) => new PBRMaterial(name, scene);
+  const cutout = (name: string, uvSet = 0) => {
+    const m = new PBRMaterial(name, scene);
+    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+    m.alphaCutOff = 0.3;
+    const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+    t.coordinatesIndex = uvSet;
+    t.hasAlpha = true;
+    m.albedoTexture = t;
+    return m;
+  };
+  /** Its texture on the GPU, as WebGPU leaves it once loaded (the null engine makes none). */
+  const uploaded = (m: PBRMaterial, view: string) => {
+    const internal = m.albedoTexture!.getInternalTexture() as any;
+    internal._hardwareTexture = { view };
+    internal.isReady = true;
+  };
+  const blended = (name: string) => {
+    const m = new PBRMaterial(name, scene);
+    m.alpha = 0.5;
+    return m;
+  };
+
+  it("is the scene's own, until a new one is attached or it's disposed", () => {
+    expect(clusterShadowsOf(scene)).toBe(shadows);
+    const again = ClusterShadows.attach(scene, port.culling, gpu.device);
+    expect(clusterShadowsOf(scene)).toBe(again);
+    again.dispose();
+    expect(clusterShadowsOf(scene)).toBeNull();
+  });
+
+  it("bins every opaque surface together, each cutout material apart, and blended ones nowhere", () => {
+    const a = opaque("a"), b = opaque("b"), leaf = cutout("leaf"), bark = cutout("bark");
+    const binA = shadows.shadowBin(a);
+    expect(shadows.shadowBin(b)).toBe(binA);
+    const binLeaf = shadows.shadowBin(leaf);
+    expect(binLeaf).not.toBe(binA);
+    expect(shadows.shadowBin(leaf)).toBe(binLeaf);
+    expect(shadows.shadowBin(bark)).not.toBe(binLeaf);
+    expect(shadows.shadowBin(blended("glass"))).toBe(NO_BIN);
+    // Its alpha read from the second UV set, which the cluster vertex hasn't: it casts classic.
+    expect(shadows.shadowBin(cutout("decal", 1))).toBeNull();
+    expect(port.calls.filter((c) => c[0] === "addBin")).toHaveLength(3);
+
+    shadows.releaseShadowBin(a);
+    shadows.releaseShadowBin(leaf);
+    expect(port.calls.some((c) => c[0] === "removeBin")).toBe(false);
+    shadows.releaseShadowBin(b);
+    shadows.releaseShadowBin(leaf);
+    expect(port.calls.filter((c) => c[0] === "removeBin").map((c) => c[1])).toEqual([binA, binLeaf]);
+  });
+
+  it("makes a shadow view per cascade and culls them all when the map binds, with this frame's boxes", () => {
+    const g = fakeGenerator(mapScene);
+    shadows.shadowBin(opaque("a"));
+    expect(shadows.follow(g as unknown as ClusterShadowCascades, [3, 4, 5], 0.01, 0.5, null)).toBe(true);
+    expect(port.views.map((v) => v.kind)).toEqual(["shadow", "shadow"]);
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    const cull = port.calls.filter((c) => c[0] === "setView" || c[0] === "encodeEarly");
+    expect(cull.map((c) => [c[0], c[c.length - 1]])).toEqual([["setView", 0], ["setView", 1], ["encodeEarly", 0], ["encodeEarly", 1]]);
+    expect(cull[2]![1]).toBe(fake.engine._renderEncoder);
+    expect(fake.log[0]).toEqual(["endBabylonPass"]); // compute outside Babylon's pass
+
+    const near = port.views[0]!.state!, far = port.views[1]!.state!;
+    expect(near.orthographic).toBe(true);
+    expect(near.pyramid).toBeNull();
+    expect(near.clip).toEqual([...g.cascades[0]!.transform.m]);
+    // A texel is the cascade's height (20, 80) over 1024: the error in texels.
+    expect(near.pixelScale).toBeCloseTo(1024 / 20, 4);
+    expect(far.pixelScale).toBeCloseTo(1024 / 80, 4);
+    expect(near.pixelError).toBe(0.5);
+    expect([near.eye, near.minSize, near.layers >>> 0]).toEqual([[3, 4, 5], 0.01, 0xffffffff]);
+
+    // Depth clamped: four sides and the far one; what lies between the light and the box still casts.
+    expect(near.planes).toHaveLength(20);
+    expect(inside(near.planes, [9, 0, 9])).toBe(true);
+    expect(inside(near.planes, [0, 500, 0])).toBe(true);
+    expect(inside(near.planes, [0, -60, 0])).toBe(false);
+    expect(inside(near.planes, [12, 0, 0])).toBe(false);
+    // Padded by two texels and the normal bias.
+    expect(inside(near.planes, [10.05, 0, 0])).toBe(true);
+    expect(inside(far.planes, [12, 0, 0])).toBe(true);
+  });
+
+  it("keeps the light side without depth clamping (PCSS), and finds the sides with reversed depth", () => {
+    const g = fakeGenerator(mapScene);
+    g.filter = 8; // PCSS: no clamp
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    const planes = port.views[0]!.state!.planes;
+    expect(planes).toHaveLength(24);
+    expect(inside(planes, [0, 500, 0])).toBe(false);
+    expect(inside(planes, [0, 40, 0])).toBe(true);
+
+    fake.engine.useReverseDepthBuffer = true;
+    fake.engine.frameId++;
+    g.cascades[0] = ortho(10, 0, 100, true);
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    const reversed = port.views[0]!.state!.planes;
+    expect([inside(reversed, [0, 500, 0]), inside(reversed, [0, 40, 0]), inside(reversed, [0, -60, 0]), inside(reversed, [12, 0, 0])]).toEqual([false, true, false, false]);
+  });
+
+  it("culls once a frame, however often the map binds (its readiness check binds it too)", () => {
+    const g = fakeGenerator(mapScene);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    expect(port.calls.filter((c) => c[0] === "encodeEarly")).toHaveLength(2);
+    fake.engine.frameId++;
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    expect(port.calls.filter((c) => c[0] === "encodeEarly")).toHaveLength(4);
+  });
+
+  it("draws each bin of the layer Babylon just drew, in its own pass on that layer's depth, with the layer's bias", async () => {
+    const g = fakeGenerator(mapScene);
+    const a = opaque("a"), leaf = cutout("leaf");
+    const binA = shadows.shadowBin(a)!, binLeaf = shadows.shadowBin(leaf)!;
+    uploaded(leaf, "leaf view");
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    expect(shadows.casting).toBe(false); // its pipelines are being made
+    await settle();
+    expect(shadows.casting).toBe(true);
+
+    g.map._currentLayer = 1;
+    g.normalBias = 0.08; // `cascadeBias.ts` sets each layer's
+    g.map.onAfterRenderObservable.notifyObservers(0);
+    expect(fake.passes).toHaveLength(1);
+    const pass = fake.passes[0]!;
+    expect(pass.descriptor).toEqual({ depthStencilAttachment: { view: { layer: 1, count: 1 }, depthLoadOp: "load", depthStoreOp: "store" }, colorAttachments: [] });
+    expect(pass.ended).toBe(true);
+    const draws = pass.calls.filter((c) => c[0] === "draw");
+    expect(draws).toEqual([["draw", port.culling.buffers.args, 1000 + binA * 16], ["draw", port.culling.buffers.args, 1000 + binLeaf * 16]]);
+    const pipelines = pass.calls.filter((c) => c[0] === "pipeline").map((c) => (c[1] as any).pipeline);
+    expect(pipelines).toEqual(["cluster depth", "cluster depth cutout"]);
+    const cutoutGroup = pass.calls.find((c) => c[0] === "group" && c[1] === 2)![2] as any;
+    expect(cutoutGroup.entries.map((e: any) => e.resource)[0]).toBe("leaf view");
+    expect(gpu.samplers[0]).toMatchObject({ addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge", magFilter: "linear" });
+    // Slot 1 (the second cascade): its matrix, the light, depth and normal bias, Babylon's depth values (min, min + max).
+    const slot = gpu.writes.find((w) => w.offset === 256)!;
+    expect(slot.floats.slice(0, 16)).toEqual([...g.cascades[1]!.transform.m].map(Math.fround));
+    expect(slot.floats.slice(16)).toEqual([0, -1, 0, 0, Math.fround(0.01), Math.fround(0.08), 1, 101]);
+    // The cut-off and UV matrix of the leaf.
+    const leafValues = gpu.writes.find((w) => w.floats.length === 20)!;
+    expect(leafValues.floats[16]).toBe(Math.fround(0.3));
+  });
+
+  it("draws nothing in a kept cascade's movers pass, and its bins in the others", async () => {
+    const g = fakeGenerator(mapScene);
+    shadows.shadowBin(opaque("a"));
+    let pass: "all" | "still" | "moving" = "moving";
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, () => pass);
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    await settle();
+    g.map.onAfterRenderObservable.notifyObservers(0);
+    expect(fake.passes).toHaveLength(0);
+    pass = "still";
+    g.map.onAfterRenderObservable.notifyObservers(0);
+    pass = "all";
+    g.map.onAfterRenderObservable.notifyObservers(0);
+    expect(fake.passes).toHaveLength(2);
+  });
+
+  it("redraws every kept cascade once its pipelines are made, or after a pass it couldn't draw", async () => {
+    const g = fakeGenerator(mapScene);
+    const leaf = cutout("leaf");
+    shadows.shadowBin(leaf);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    g.map.onAfterRenderObservable.notifyObservers(0); // not made yet: drawn without them
+    const out: number[] = [];
+    shadows.changes(out);
+    expect(out).toEqual([]);
+    await settle();
+    fake.engine.frameId++;
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    shadows.changes(out);
+    expect(out).toEqual([-1e30, -1e30, -1e30, 1e30, 1e30, 1e30]);
+
+    // Its texture isn't on the GPU yet: the leaf's bin waits, and the cascades redraw when it's there.
+    out.length = 0;
+    g.map.onAfterRenderObservable.notifyObservers(0);
+    expect(fake.passes.at(-1)!.calls.filter((c) => c[0] === "draw")).toEqual([]);
+    shadows.changes(out);
+    expect(out).toHaveLength(6);
+  });
+
+  it("notes where cluster casters came, moved and went, for the kept cascades", () => {
+    const key = {}, bounds = [-1, -1, -1, 1, 1, 1];
+    const world = Matrix.Translation(10, 0, 0).m;
+    const out: number[] = [];
+    shadows.stand(key, bounds, world);
+    shadows.changes(out);
+    expect(out).toEqual([9, -1, -1, 11, 1, 1]);
+    out.length = 0;
+    shadows.stand(key, bounds, world);
+    shadows.changes(out);
+    expect(out).toEqual([]);
+    // Turned and scaled: its world box grows.
+    shadows.stand(key, bounds, Matrix.Scaling(2, 1, 1).multiply(Matrix.RotationY(Math.PI / 2)).multiply(Matrix.Translation(10, 0, 0)).m);
+    shadows.changes(out);
+    expect(out.slice(0, 6)).toEqual([9, -1, -1, 11, 1, 1]);
+    expect(out.slice(6).map((n) => Math.round(n * 1e5) / 1e5)).toEqual([9, -1, -2, 11, 1, 2]);
+    out.length = 0;
+    shadows.changes(out); // not cast this frame: where it was
+    expect(out.map((n) => Math.round(n * 1e5) / 1e5)).toEqual([9, -1, -2, 11, 1, 2]);
+    out.length = 0;
+    shadows.changes(out);
+    expect(out).toEqual([]);
+  });
+
+  it("lets a map's views go once it's no longer followed, and hooks a generator's new map", () => {
+    const g = fakeGenerator(mapScene);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    const next = fakeGenerator(mapScene);
+    (g as any).getShadowMap = () => next.map;
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    expect(g.map.onBeforeBindObservable.hasObservers()).toBe(false);
+    expect(next.map.onBeforeBindObservable.hasObservers()).toBe(true);
+    // The generator cleared its map's observers (it does when it sets the map up again): hooked again.
+    next.map.onBeforeBindObservable.clear();
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    expect(next.map.onBeforeBindObservable.hasObservers()).toBe(true);
+
+    const out: number[] = [];
+    for (let i = 0; i < 4; i++) shadows.changes(out);
+    expect(port.calls.filter((c) => c[0] === "removeView").map((c) => c[1])).toEqual([0, 1]);
+    expect(next.map.onBeforeBindObservable.hasObservers()).toBe(false);
+  });
+});

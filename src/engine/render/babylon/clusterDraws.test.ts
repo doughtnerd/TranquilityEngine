@@ -24,6 +24,8 @@ import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/ser
 import { makeView } from "../visibility/views";
 import type { ViewKind } from "../visibility/types";
 import type { FeatureView, ViewDrawing } from "./feature";
+import type { ClusterScene } from "../clusters/index";
+import { ClusterShadows, type ClusterShadowDevice } from "./clusterShadows";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 
@@ -336,5 +338,26 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     const scenes = feature.prepareViews([view(s, "scene", "sceneView")], null);
     expect(listOf(scenes, 0).some(isCarrier)).toBe(false);
     expect(carrier.isEnabled()).toBe(false);
+  });
+
+  it("tells the cluster shadows where the instances a view draws through clusters cast from (ADR 0781 §7)", async () => {
+    // The cascades' culling isn't asked anything here: only where casters stand (`clusterShadows.test.ts` has the rest).
+    const shadows = ClusterShadows.attach(scene, {} as ClusterScene, gpu.device as unknown as ClusterShadowDevice);
+    rock("a", 3);
+    rock("quiet", 6).castShadows = false;
+    const s = await service();
+    settle(() => [view(s, "game", "camera")]);
+    const out: number[] = [];
+    shadows.changes(out);
+    expect(out).toHaveLength(6); // the rock that casts, not the one that doesn't
+    const [x0, , z0, x1, , z1] = out;
+    expect([x0! < 0 && x1! > 0, z0! > 2 && z0! < 3 && z1! > 3 && z1! < 4]).toEqual([true, true]);
+    // In the scene view it draws classic, and casts classic: it goes from the cluster casters.
+    frame();
+    feature.prepareViews([view(s, "scene", "sceneView")], null);
+    out.length = 0;
+    shadows.changes(out);
+    expect(out).toHaveLength(6);
+    shadows.dispose();
   });
 });

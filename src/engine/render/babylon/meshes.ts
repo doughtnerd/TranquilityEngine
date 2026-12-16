@@ -74,6 +74,7 @@ import { uvChartStats } from "../lightmaps/packing";
 import { LightmapDebugMaterials } from "./lightmapDebug";
 import { glassTransmission } from "./glass";
 import { ClusterDraws, type ClusterDrawn } from "./clusterDraws";
+import { clusterShadowsOf } from "./clusterShadows";
 import { queueOfMaterial } from "./queues";
 
 /** @internal What the mesh feature takes from the renderer. */
@@ -226,6 +227,16 @@ const NO_LIGHTMAP_ST: readonly number[] = [1, 1, 0, 0];
 /** The materials of a cluster mesh's surfaces, and what else picks its bins, refilled per renderer mesh (ADR 0781). */
 const clusterMaterials: BabylonMaterial[] = [];
 const clusterLook = { receiveShadows: true, applyFog: true, layer: 0, lightmap: null as LightmapSlot["atlas"] | null };
+
+/**
+ * Whether a cluster instance casts into the shadow views this frame (its `casts`, uploaded when it changes). The cluster
+ * draws keep no setter for it yet: this is `ClusterDrawn.setHidden`'s rule for `casts`.
+ */
+function castThroughClusters(clusters: ClusterDraws, c: ClusterDrawn, casts: boolean): void {
+  if (c.state.casts === casts) return;
+  c.state.casts = casts;
+  clusters.changed(c);
+}
 
 /**
  * Whether a surface's material can draw from a cluster bin (ADR 0781 §1, "What qualifies"; §5): the cluster variant is
@@ -428,6 +439,7 @@ export class BabylonMeshes implements BabylonFeature {
       clusterViews[k] = !!clusters && !!v.camera && v.visibility.kind === "camera" && clusters.useView(v.camera, v.visibility, pixelError);
       anyClusters ||= clusterViews[k]!;
     }
+    const clusterShadows = anyClusters ? clusterShadowsOf(this.host.scene) : null;
     const touch = (ld: LevelDrawable): Drawable => {
       ld.used = this.now;
       ld.frame = frame;
@@ -567,6 +579,17 @@ export class BabylonMeshes implements BabylonFeature {
       // shadow distance; hidden ones still cast); a renderer without a slot casts LOD0, as its views draw it.
       let casterLevel = r.castShadows ? 0 : LOD_CULLED;
       if (casters && slot >= 0 && slot < casters.casterLevels.length) casterLevel = casters.casterLevels[slot];
+      // ADR 0781 §7: an instance a view draws through clusters casts through them into the sun's cascades too, culled per
+      // cascade (`clusterShadows.ts`); where it stands goes to the kept cascades (ADR 0741). Its classic caster stays in
+      // the casters pass: point, spot and plain directional maps draw it, and so do the cascades until the expander
+      // leaves cluster casters out of them (the depth is the same). One kept off screen (hidden in the camera views)
+      // casts classic only.
+      if (clusterShadows) for (const c of e.clusters) {
+        if (!c) continue;
+        const casts = casterLevel !== LOD_CULLED && c.drawnAt === frame;
+        castThroughClusters(clusters!, c, casts);
+        if (casts) clusterShadows.stand(c, c.mesh.bounds, c.state.world);
+      }
       // An impostor casts as its model's last mesh level (ADR 0770 §5): a card turned to the light would cast a flat shape.
       // During the main view's crossfade the casters draw both levels with its fade values, dithered in the shadow map as
       // on screen (`lodFadeShadows.ts`), so the shadow doesn't pop at the midpoint. Unreal's dithered LOD transition runs
