@@ -16,6 +16,9 @@
  *   at once and clear the history.
  * - **CPU-bound.** Without GPU time, a frame whose renderer CPU time is over 90 % of its frame time is CPU-bound: fewer
  *   pixels can't help, so it holds the scale and its time isn't taken (Unreal's `CPUBoundScreenPercentage` idea).
+ * - **Never up into a CPU miss** (decision D23). A frame whose renderer CPU time is over the budget doesn't raise the
+ *   scale, whatever its GPU time: the frame is late on the CPU, so more pixels buy nothing. Automatic quality steps the
+ *   tier down for such frames instead (`qualityDetect.ts`, `FrameMonitor`), as the scale never reaches its floor.
  * - **Vsync, without GPU time** (ours: Unreal always has GPU timings). A browser frame starts on the display's refresh,
  *   so a frame that met a 60 Hz budget measures the budget whatever it spared: such a frame (between the target and 10 %
  *   over the budget) counts as on target, so the scale holds instead of creeping down to the floor. What a frame spares
@@ -146,7 +149,9 @@ export class DynamicResolution {
     if (this.sinceChange < CHANGE_PERIOD || this.count < HISTORY) return this.current;
     let wanted = this.current * Math.sqrt(target / this.median());
     wanted = Math.min(this.max, Math.max(this.min, wanted));
-    if (wanted > this.current) wanted = Math.min(wanted, this.current + MAX_UP_STEP);
+    // Never up into a CPU miss (decision D23): a frame whose CPU work alone is over the budget is late whatever the GPU
+    // spares, so its GPU headroom isn't a reason to add pixels; automatic quality steps the tier for it instead.
+    if (wanted > this.current) wanted = cpuMs > this.budget ? this.current : Math.min(wanted, this.current + MAX_UP_STEP);
     const toBound = (wanted === this.min || wanted === this.max) && wanted !== this.current;
     if (Math.abs(wanted - this.current) >= CHANGE_THRESHOLD || toBound) this.change(wanted);
     return this.current;

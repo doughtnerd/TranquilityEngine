@@ -98,4 +98,86 @@ describe("FrameMonitor", () => {
     expect(r).not.toContain("stepDown");
     expect(r[r.length - 1]).toBe("done");
   });
+
+  it("judges at high frame rates too (the window holds at most 256 frames)", () => {
+    const m = new FrameMonitor({ targetFps: 1000 });
+    // Against a 1000 fps target with a 1.4 factor, 1.43 ms frames are slow; 256 of them span only 0.37 s.
+    const r = feed(m, 4, 1 / 700);
+    expect(r).toContain("stepDown");
+  });
+});
+
+/** Feed `seconds` of frames of `dt` s with the renderer's CPU and GPU times (ms); the verdicts after the settle. */
+function feedTimed(m: FrameMonitor, seconds: number, dt: number, cpuMs: number, gpuMs: number): Set<string> {
+  const out = new Set<string>();
+  for (let t = 0; t < seconds - 1e-9; t += dt) {
+    const v = m.frame(dt, cpuMs, gpuMs);
+    if (t > 3) out.add(v);
+  }
+  return out;
+}
+
+// Decision D23: the tier also steps when the CPU alone misses the budget (60 fps: 16.7 ms), over the same window.
+describe("FrameMonitor: which side misses the budget", () => {
+  const SLOW = 1 / 30; // vsync halves the rate of a frame that misses 60 Hz
+
+  it("GPU-bound: a slow GPU with a CPU inside the budget asks for the resolution-first step", () => {
+    const r = feedTimed(new FrameMonitor({ targetFps: 60 }), 5, SLOW, 6, 30);
+    expect(r.has("stepDown")).toBe(true);
+    expect(r.has("stepDownCpu")).toBe(false);
+  });
+
+  it("CPU-bound: a CPU over the budget with GPU time under it steps at once", () => {
+    const r = feedTimed(new FrameMonitor({ targetFps: 60 }), 5, SLOW, 24, 6);
+    expect(r.has("stepDownCpu")).toBe(true);
+    expect(r.has("stepDown")).toBe(false);
+  });
+
+  it("both over: resolution goes first (the CPU rule needs GPU time under the budget)", () => {
+    const r = feedTimed(new FrameMonitor({ targetFps: 60 }), 5, SLOW, 24, 25);
+    expect(r.has("stepDown")).toBe(true);
+    expect(r.has("stepDownCpu")).toBe(false);
+  });
+
+  it("neither over: fast frames only watch, whatever the CPU and GPU times", () => {
+    const r = feedTimed(new FrameMonitor({ targetFps: 60 }), 5, 1 / 60, 8, 8);
+    expect([...r]).toEqual(["watching"]);
+    // A CPU over the budget whose frames still keep up (the slow-frame rule's 1.4 × budget) isn't a step either.
+    const near = feedTimed(new FrameMonitor({ targetFps: 60 }), 5, 0.019, 18, 6);
+    expect([...near]).toEqual(["watching"]);
+  });
+
+  it("no GPU timer: CPU time filling the frame is CPU-bound; a CPU over the budget in a longer frame isn't", () => {
+    // 24 ms of a 25 ms frame (no vsync): the frames dynamic resolution holds on.
+    const filled = feedTimed(new FrameMonitor({ targetFps: 60 }), 5, 0.025, 24, Number.NaN);
+    expect(filled.has("stepDownCpu")).toBe(true);
+    expect(filled.has("stepDown")).toBe(false);
+    // 20 ms of a 33 ms frame: something else fills the rest (the GPU, maybe): resolution first.
+    const vsynced = feedTimed(new FrameMonitor({ targetFps: 60 }), 5, SLOW, 20, Number.NaN);
+    expect(vsynced.has("stepDown")).toBe(true);
+    expect(vsynced.has("stepDownCpu")).toBe(false);
+  });
+
+  it("GPU time on a minority of frames counts as no GPU timer", () => {
+    const m = new FrameMonitor({ targetFps: 60 });
+    const out = new Set<string>();
+    let i = 0;
+    for (let t = 0; t < 5; t += SLOW, i++) {
+      // GPU time every third frame (6 ms, under the budget), CPU 20 ms of a 33 ms frame: not CPU-bound without a timer.
+      const v = m.frame(SLOW, 20, i % 3 === 0 ? 6 : Number.NaN);
+      if (t > 3) out.add(v);
+    }
+    expect(out.has("stepDown")).toBe(true);
+    expect(out.has("stepDownCpu")).toBe(false);
+  });
+
+  it("the CPU rule follows the window: it ends a second after the CPU fits again", () => {
+    const m = new FrameMonitor({ targetFps: 60, watchSeconds: 20 });
+    expect(feedTimed(m, 5, SLOW, 24, 6).has("stepDownCpu")).toBe(true);
+    // Still slow frames, now GPU-bound: within a second (30 frames) the window's median turns over.
+    const after: string[] = [];
+    for (let i = 0; i < 40; i++) after.push(m.frame(SLOW, 6, 30));
+    expect(after.slice(0, 10)).toContain("stepDownCpu");
+    expect(after.slice(30)).toEqual(Array(10).fill("stepDown"));
+  });
 });

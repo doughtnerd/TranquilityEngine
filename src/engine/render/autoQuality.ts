@@ -78,23 +78,30 @@ function atLowest(): boolean {
 
 class Watch implements AutoQuality {
   private readonly monitor: FrameMonitor;
+  private readonly budgetMs: number;
   private frames = 0;
   private stopped = false;
 
   constructor(targetFps: number) {
     this.monitor = new FrameMonitor({ targetFps });
     this.monitor.setAtLowest(atLowest());
+    this.budgetMs = 1000 / Math.max(targetFps, 1);
   }
 
   frame(dt: number): boolean {
     if (this.stopped) return false;
     if (++this.frames < WARM_UP_FRAMES) return true;
     if (!Graphics.autoDetected) return this.stop(); // the player chose a tier meanwhile
-    const verdict = this.monitor.frame(dt);
+    // The last drawn frame's renderer CPU time, and its GPU time only while the CPU misses the budget: reading
+    // `gpuMs` keeps the renderer timing the GPU (a read-back per pass), which only the CPU rule needs.
+    const stats = Graphics.frameStats;
+    const cpuMs = stats.cpuMs;
+    const verdict = this.monitor.frame(dt, cpuMs, cpuMs > this.budgetMs ? stats.gpuMs : Number.NaN);
     if (verdict === "done") return this.stop();
     // ADR 0780 §2.3: while dynamic resolution can still lower the resolution, it goes first; the tier steps only once
-    // the scale sits at its floor (the slow frames that got it there still count then).
-    if (verdict === "stepDown" && (Graphics._resolution?.atFloor ?? true)) {
+    // the scale sits at its floor (the slow frames that got it there still count then). When the CPU alone misses the
+    // budget, fewer pixels can't help and the scale never reaches its floor: the tier steps at once (decision D23).
+    if (verdict === "stepDownCpu" || (verdict === "stepDown" && (Graphics._resolution?.atFloor ?? true))) {
       const tiers = Graphics.tiers;
       const i = tiers.indexOf(Graphics.quality);
       if (i > 0) {
