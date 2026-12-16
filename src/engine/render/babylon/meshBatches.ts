@@ -934,9 +934,10 @@ export class MeshBatches implements CascadeExpander {
         for (const d of casters) this.onGpu(d);
         this.writeInstances();
         this.setItems(p, casters);
+        p.count = casters.length; // what the GPU may draw (all of them may cast through clusters)
       }
       p.used = this.now;
-      if (answer.counts[b.owner]) out.push(p.source);
+      if (answer.counts[b.owner] && p.count > 0) out.push(p.source);
       return true;
     }
     const answered = answer.versions[b.owner] ?? 0;
