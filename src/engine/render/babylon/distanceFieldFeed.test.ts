@@ -1,0 +1,121 @@
+// ADR 0784 §2 (T18): the world's mesh renderers become the field's instance rows: built-in meshes as analytic shapes,
+// following their nodes, out when disabled, opted out or destroyed; terrain through its hook; steady frames change
+// nothing.
+import { afterEach, describe, expect, it } from "vitest";
+import { Engine, GameObject } from "../../index";
+import type { DistanceField, FieldHeightmap } from "../distanceField";
+import { INSTANCE, INSTANCE_FLAGS, INSTANCE_SOURCE } from "../distanceField/layout";
+import { MeshRenderer } from "../components";
+import { DistanceFieldFeed } from "./distanceFieldFeed";
+
+const engines: Engine[] = [];
+afterEach(() => {
+  for (const e of engines.splice(0)) e.dispose();
+});
+
+/** A field that records what the feed tells it. */
+function recordingField() {
+  const heightmaps = new Map<number, FieldHeightmap | null>();
+  const field = {
+    setInstances() {},
+    setMeshField() {},
+    setHeightmap(i: number, m: FieldHeightmap | null) {
+      heightmaps.set(i, m);
+    },
+  } as unknown as DistanceField;
+  return { field, heightmaps };
+}
+
+async function setup() {
+  const engine = await Engine.create({ headless: true });
+  engines.push(engine);
+  const { field, heightmaps } = recordingField();
+  const feed = new DistanceFieldFeed(field, 64);
+  return { engine, feed, heightmaps, world: engine.world };
+}
+
+const kindOf = (feed: DistanceFieldFeed, row: number) => feed.table.u32[row * INSTANCE.WORDS + INSTANCE.SOURCE]! >>> INSTANCE_SOURCE.KIND_SHIFT;
+const boxOf = (feed: DistanceFieldFeed, row: number) => {
+  const out = [0, 0, 0, 0, 0, 0];
+  feed.table.worldBox(row, out);
+  return out;
+};
+
+describe("the distance field's feed (ADR 0784 §2, T18)", () => {
+  it("puts each built-in mesh in as its analytic shape, where its node is", async () => {
+    const { feed, world } = await setup();
+    const shapes = ["cube", "sphere", "capsule", "cylinder", "plane", "quad"];
+    shapes.forEach((s, i) => {
+      const r = GameObject.create(s).addComponent(MeshRenderer);
+      r.mesh = `builtin:${s}`;
+      r.node.transform!.position.set(i * 10, 1, 0);
+    });
+    feed.update(world);
+    expect(feed.table.count).toBe(6);
+    expect(feed.table.changed.subarray(0, feed.table.changedCount).length).toBe(6);
+    expect([0, 1, 2, 3, 4, 5].map((r) => kindOf(feed, r))).toEqual([INSTANCE_SOURCE.BOX, INSTANCE_SOURCE.SPHERE, INSTANCE_SOURCE.CAPSULE, INSTANCE_SOURCE.CYLINDER, INSTANCE_SOURCE.PLANE, INSTANCE_SOURCE.QUAD]);
+    expect(boxOf(feed, 0)).toEqual([-0.5, 0.5, -0.5, 0.5, 1.5, 0.5]);
+    expect(boxOf(feed, 2)).toEqual([19.5, 0, -0.5, 20.5, 2, 0.5]);
+    expect(feed.table.u32[4 * INSTANCE.WORDS + INSTANCE.FLAGS]! & INSTANCE_FLAGS.TWO_SIDED).toBe(INSTANCE_FLAGS.TWO_SIDED);
+    expect(feed.counts).toEqual({ renderers: 6, meshesWithoutField: 0 });
+  });
+
+  it("changes nothing on a steady frame", async () => {
+    const { feed, world } = await setup();
+    GameObject.create("a").addComponent(MeshRenderer);
+    feed.update(world);
+    feed.table.takeChanges();
+    feed.update(world);
+    expect(feed.table.changedCount).toBe(0);
+    expect(feed.table.dirtyBoxCount).toBe(0);
+    expect(feed.table.movingCount).toBe(0);
+  });
+
+  it("moves a row with its node, as a mover", async () => {
+    const { feed, world } = await setup();
+    const r = GameObject.create("a").addComponent(MeshRenderer);
+    feed.update(world);
+    feed.table.takeChanges();
+    r.node.transform!.position.set(3, 0, 0);
+    feed.update(world);
+    expect(boxOf(feed, 0)).toEqual([2.5, -0.5, -0.5, 3.5, 0.5, 0.5]);
+    expect(feed.table.isMoving(0)).toBe(true);
+  });
+
+  it("takes a renderer out when it is disabled, opted out, destroyed or its mesh changes", async () => {
+    const { engine, feed, world } = await setup();
+    const a = GameObject.create("a").addComponent(MeshRenderer);
+    const b = GameObject.create("b").addComponent(MeshRenderer);
+    const c = GameObject.create("c").addComponent(MeshRenderer);
+    const d = GameObject.create("d").addComponent(MeshRenderer);
+    feed.update(world);
+    expect(feed.table.count).toBe(4);
+    a.enabled = false;
+    b.distanceField = false;
+    GameObject.destroy(c.node);
+    engine.step(1 / 60); // destruction lands at the frame's end
+    feed.update(world);
+    expect(feed.table.count).toBe(1);
+    d.mesh = "builtin:sphere";
+    feed.update(world);
+    expect(feed.table.count).toBe(1);
+    const live = [...Array(feed.table.capacity).keys()].filter((row) => kindOf(feed, row) !== INSTANCE_SOURCE.NONE);
+    expect(live.map((row) => kindOf(feed, row))).toEqual([INSTANCE_SOURCE.SPHERE]);
+    a.enabled = true;
+    feed.update(world);
+    expect(feed.table.count).toBe(2);
+  });
+
+  it("puts a terrain in through its hook, as a heightmap row over its samples", async () => {
+    const { feed, heightmaps } = await setup();
+    const map = { heights: new Float32Array([0, 1, 2, 3, 4, 5]), columns: 3, rows: 2, cell: 2 };
+    feed.setTerrain("ground", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1], map);
+    expect(feed.table.count).toBe(1);
+    expect(kindOf(feed, 0)).toBe(INSTANCE_SOURCE.HEIGHTMAP);
+    expect(heightmaps.get(0)).toBe(map);
+    expect(boxOf(feed, 0)).toEqual([10, -8, 0, 14, 5, 2]);
+    feed.setTerrain("ground", null, null);
+    expect(feed.table.count).toBe(0);
+    expect(heightmaps.get(0)).toBeNull();
+  });
+});

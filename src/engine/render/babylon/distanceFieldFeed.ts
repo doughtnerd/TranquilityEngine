@@ -1,0 +1,270 @@
+/**
+ * The global distance field's feed (ADR 0784 §2, T18): the world's mesh renderers as rows of the field's instance
+ * table, each frame. Built-in meshes are analytic shapes; model meshes with a mesh field (an `.sdf` companion or a baked
+ * v8 model; builds at import stay gated off, D47) read it from the atlas; meshes without one are counted and left out.
+ * Terrain comes in through `setTerrain` (the terrain plugin's hook, not yet called by the plugin). No Babylon: it reads
+ * the scene through the same module interfaces the mesh sync does (`meshesIfLoaded`, the world's matrices and
+ * transform versions), never `meshes.ts`. Internal: not public API.
+ *
+ * - A renderer is in the field while it is active and enabled with `distanceField` on, and its model has loaded.
+ * - Its rows follow its node's world matrix: a matrix that changes makes the instance a mover (`instances.ts`' rule),
+ *   so a teleport is merged as motion for `STILL_FRAMES` frames, then settles.
+ * - A mesh drawn in its node's space (a model with node pivots, ADR 0118) carries a field built in model space: its
+ *   instance matrix is the node's world matrix times the inverse of the mesh's pose.
+ * - Mesh fields get the field's mesh numbers by identity, given back when the last instance of one goes.
+ *
+ * Steady frames allocate nothing: renderers are kept in arrays and compared by transform version.
+ */
+import type { World } from "../../core/World";
+import { Mat4 } from "../../core/mat4";
+import type { MeshField } from "../../models/distanceField/format";
+import type { DistanceField, FieldHeightmap } from "../distanceField";
+import { FieldInstanceTable } from "../distanceField/instances";
+import { INSTANCE_FLAGS, INSTANCE_SOURCE, NONE } from "../distanceField/layout";
+import { MeshRenderer } from "../meshRenderer";
+import { beginMeshLookups, BUILTIN_PREFIX, endMeshLookups, meshesIfLoaded, MODEL_SPACE_SUFFIX, type ModelMesh } from "../../scene/models";
+
+/** Each built-in mesh's shape and local box (Unity's sizes, `scene/builtinMeshes.ts`; `shapes.ts` the distances). */
+const BUILTIN_SHAPES: Readonly<Record<string, { kind: number; box: readonly number[] }>> = {
+  cube: { kind: INSTANCE_SOURCE.BOX, box: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5] },
+  sphere: { kind: INSTANCE_SOURCE.SPHERE, box: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5] },
+  capsule: { kind: INSTANCE_SOURCE.CAPSULE, box: [-0.5, -1, -0.5, 0.5, 1, 0.5] },
+  cylinder: { kind: INSTANCE_SOURCE.CYLINDER, box: [-0.5, -1, -0.5, 0.5, 1, 0.5] },
+  plane: { kind: INSTANCE_SOURCE.PLANE, box: [-5, 0, -5, 5, 0, 5] },
+  quad: { kind: INSTANCE_SOURCE.QUAD, box: [-0.5, -0.5, 0, 0.5, 0.5, 0] },
+};
+
+/** A part of a renderer in the field: one instance row. */
+interface Part {
+  row: number;
+  /** Mesh number (MESH sources), or -1. */
+  mesh: number;
+  /** The inverse of the mesh's pose (node-space meshes), or null. */
+  unpose: Float64Array | null;
+}
+
+/** A renderer the feed has seen. */
+interface Entry {
+  renderer: MeshRenderer;
+  entity: number;
+  ref: string;
+  version: number;
+  stamp: number;
+  parts: Part[];
+  /** Model meshes without a field (counted). */
+  withoutField: number;
+}
+
+/** A terrain's heightmap and where it is. */
+interface Terrain {
+  row: number;
+  heightmap: number;
+}
+
+export interface FeedCounts {
+  /** Renderers in the field, and model meshes of them left out for want of a mesh field. */
+  renderers: number;
+  meshesWithoutField: number;
+}
+
+/** The feed of one world into one field. */
+export class DistanceFieldFeed {
+  /** The instance table the field reads (`DistanceField.setInstances`). */
+  readonly table = new FieldInstanceTable(256);
+  readonly counts: FeedCounts = { renderers: 0, meshesWithoutField: 0 };
+
+  private readonly entries: Entry[] = [];
+  private readonly entryOf = new Map<MeshRenderer, number>();
+  private stamp = 0;
+  private readonly meshNumber = new Map<MeshField, number>();
+  private readonly meshUsers: number[] = [];
+  private readonly freeMeshes: number[] = [];
+  private readonly terrains = new Map<string, Terrain>();
+  private readonly freeHeightmaps: number[] = [];
+  private nextHeightmap = 0;
+  private readonly matrix = new Float64Array(16);
+  private readonly desc = { source: 0, localBox: [0, 0, 0, 0, 0, 0] as number[], coverage: 1, flags: 0, material: NONE };
+
+  constructor(
+    private readonly field: DistanceField,
+    private readonly meshFields: number,
+  ) {
+    field.setInstances(this.table);
+  }
+
+  /**
+   * The frame's renderers: rows added for renderers that came into the field, moved for those whose node moved,
+   * removed for those that left. Call once a frame before the field's `encodeFrame`.
+   */
+  update(world: World): void {
+    this.table.endFrame();
+    const stamp = ++this.stamp;
+    const renderers = world._componentsOfType(MeshRenderer);
+    let inField = 0, without = 0;
+    beginMeshLookups();
+    try {
+      for (let i = 0; i < renderers.length; i++) {
+        const r = renderers[i]!;
+        if (!r.isActiveAndEnabled || !r.distanceField) continue;
+        const e = r.node.entity;
+        let index = this.entryOf.get(r);
+        let entry = index === undefined ? undefined : this.entries[index];
+        if (entry && entry.ref !== r.mesh) {
+          this.drop(index!);
+          entry = undefined;
+        }
+        if (!entry) {
+          entry = this.add(world, r, e, stamp);
+          if (!entry) continue;
+        } else if (world.tVersion[e] !== entry.version) {
+          entry.version = world.tVersion[e]!;
+          const m = world.worldMatrix(e);
+          for (let p = 0; p < entry.parts.length; p++) this.table.setMatrix(entry.parts[p]!.row, this.instanceMatrix(m, e * 16, entry.parts[p]!.unpose));
+        }
+        entry.stamp = stamp;
+        inField++;
+        without += entry.withoutField;
+      }
+    } finally {
+      endMeshLookups();
+    }
+    // Renderers that left: swap-removed from the back.
+    for (let i = this.entries.length - 1; i >= 0; i--) if (this.entries[i]!.stamp !== stamp) this.drop(i);
+    this.counts.renderers = inField;
+    this.counts.meshesWithoutField = without;
+  }
+
+  /**
+   * A terrain's heightmap in the field under `id` (the terrain plugin's hook): its world matrix (column-major; its local
+   * space has the first sample at the origin, x along columns, z along rows) and heights. Null takes it out.
+   */
+  setTerrain(id: string, matrix: ArrayLike<number> | null, map: FieldHeightmap | null): void {
+    const old = this.terrains.get(id);
+    if (old) {
+      this.table.remove(old.row);
+      this.field.setHeightmap(old.heightmap, null);
+      this.freeHeightmaps.push(old.heightmap);
+      this.terrains.delete(id);
+    }
+    if (!matrix || !map || map.columns < 2 || map.rows < 2) return;
+    const heightmap = this.freeHeightmaps.pop() ?? this.nextHeightmap++;
+    this.field.setHeightmap(heightmap, map);
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < map.heights.length; i++) {
+      lo = Math.min(lo, map.heights[i]!);
+      hi = Math.max(hi, map.heights[i]!);
+    }
+    // Ground is solid below: the box reaches a band below the lowest sample.
+    const box = [0, lo - 4 * map.cell, 0, (map.columns - 1) * map.cell, hi, (map.rows - 1) * map.cell];
+    const row = this.table.add(matrix, { source: (INSTANCE_SOURCE.HEIGHTMAP << INSTANCE_SOURCE.KIND_SHIFT) | heightmap, localBox: box, coverage: 1, flags: 0, material: NONE });
+    this.terrains.set(id, { row, heightmap });
+  }
+
+  /** Every row out (the world is gone or the field is replaced). */
+  clear(): void {
+    for (let i = this.entries.length - 1; i >= 0; i--) this.drop(i);
+    for (const id of [...this.terrains.keys()]) this.setTerrain(id, null, null);
+  }
+
+  /** A renderer into the field: one row a mesh that is a shape or has a field. Undefined while its model loads. */
+  private add(world: World, r: MeshRenderer, e: number, stamp: number): Entry | undefined {
+    const ref = r.mesh;
+    const meshes = meshesIfLoaded(ref);
+    if (!meshes) return undefined;
+    const entry: Entry = { renderer: r, entity: e, ref, version: world.tVersion[e]!, stamp, parts: [], withoutField: 0 };
+    const m = world.worldMatrix(e);
+    if (ref.startsWith(BUILTIN_PREFIX)) {
+      const shape = BUILTIN_SHAPES[ref.slice(BUILTIN_PREFIX.length)];
+      if (shape) {
+        this.describe(shape.kind << INSTANCE_SOURCE.KIND_SHIFT, shape.box, shape.kind === INSTANCE_SOURCE.PLANE || shape.kind === INSTANCE_SOURCE.QUAD ? INSTANCE_FLAGS.TWO_SIDED : 0);
+        entry.parts.push({ row: this.table.add(this.instanceMatrix(m, e * 16, null), this.desc), mesh: -1, unpose: null });
+      }
+    } else {
+      // One mesh named on its own (`#Part`) may be drawn in its node's space: its model-space twin says the pose.
+      const single = meshes.length === 1 && ref.includes("#") && !ref.endsWith(MODEL_SPACE_SUFFIX);
+      const twin = single ? (meshesIfLoaded(ref + MODEL_SPACE_SUFFIX)?.[0] ?? null) : null;
+      for (const mesh of meshes) {
+        const stored = (twin ?? mesh).distanceField?.field ?? null;
+        if (!stored) {
+          entry.withoutField++;
+          continue;
+        }
+        const number = this.meshFor(stored);
+        if (number < 0) {
+          entry.withoutField++;
+          continue;
+        }
+        const unpose = twin && twin.data !== mesh.data ? inversePose(twin) : null;
+        const f = stored;
+        this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | number, [f.min[0], f.min[1], f.min[2], f.min[0] + f.dims[0] * f.voxel, f.min[1] + f.dims[1] * f.voxel, f.min[2] + f.dims[2] * f.voxel], 0);
+        entry.parts.push({ row: this.table.add(this.instanceMatrix(m, e * 16, unpose), this.desc), mesh: number, unpose });
+      }
+    }
+    this.entryOf.set(r, this.entries.length);
+    this.entries.push(entry);
+    return entry;
+  }
+
+  private describe(source: number, box: readonly number[], flags: number): void {
+    this.desc.source = source;
+    for (let i = 0; i < 6; i++) this.desc.localBox[i] = box[i]!;
+    this.desc.flags = flags;
+  }
+
+  /** Entry `i` out of the field: its rows removed, its mesh numbers released, swap-removed. */
+  private drop(i: number): void {
+    const entry = this.entries[i]!;
+    for (const part of entry.parts) {
+      this.table.remove(part.row);
+      if (part.mesh >= 0) this.releaseMesh(part.mesh);
+    }
+    this.entryOf.delete(entry.renderer);
+    const last = this.entries.pop()!;
+    if (last !== entry) {
+      this.entries[i] = last;
+      this.entryOf.set(last.renderer, i);
+    }
+  }
+
+  /** The field's number for a mesh field (registered on first use); -1 when the field's table is full. */
+  private meshFor(field: MeshField): number {
+    let n = this.meshNumber.get(field);
+    if (n === undefined) {
+      n = this.freeMeshes.pop() ?? this.meshUsers.length;
+      if (n >= this.meshFields) return -1;
+      this.meshNumber.set(field, n);
+      this.meshUsers[n] = 0;
+      this.field.setMeshField(n, field);
+    }
+    this.meshUsers[n]!++;
+    return n;
+  }
+
+  private releaseMesh(n: number): void {
+    if (--this.meshUsers[n]! > 0) return;
+    for (const [field, number] of this.meshNumber)
+      if (number === n) {
+        this.meshNumber.delete(field);
+        break;
+      }
+    this.field.setMeshField(n, null);
+    this.freeMeshes.push(n);
+  }
+
+  /** World matrix `m` (at `o`), times `unpose` when given, into the scratch matrix. */
+  private instanceMatrix(m: Float32Array, o: number, unpose: Float64Array | null): Float64Array {
+    if (unpose) Mat4.multiply(this.matrix, 0, m, o, unpose, 0);
+    else for (let i = 0; i < 16; i++) this.matrix[i] = m[o + i]!;
+    return this.matrix;
+  }
+}
+
+/** The inverse of a mesh's node pose (model space to node space). */
+function inversePose(mesh: ModelMesh): Float64Array | null {
+  const pose = mesh.pose;
+  if (!pose) return null;
+  const m = new Float64Array(16);
+  Mat4.compose(m, 0, [...pose.position], 0, [...pose.rotation], 0, [...pose.scale], 0);
+  const inv = new Float64Array(16);
+  return Mat4.invert(inv, 0, m, 0) ? inv : null;
+}
