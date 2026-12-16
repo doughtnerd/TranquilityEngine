@@ -1,0 +1,49 @@
+/**
+ * The sun's virtual shadow task (ADR 0782, T12), through its seam: the lighting rig's request builder, the WebGPU gate
+ * and the per-view registration. WebGL2 (NullEngine here) adds no task and leaves the cascades alone.
+ */
+import { describe, expect, it } from "vitest";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
+import { addVirtualShadowView, setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun } from "./virtualShadowTask";
+
+const SUN = { direction: { x: 0, y: -1, z: 0 }, uniqueId: 7 };
+const LIGHT = { type: "directional", shadowQuality: "pcss" as const, shadowNormalBias: 0.02, shadowSoftness: 2, lightSize: 0.5 };
+
+describe("virtual shadow task", () => {
+  it("builds the sun's request from the Light", () => {
+    const r = virtualShadowRequest(SUN, LIGHT, true, true);
+    expect([r.light, r.kind, r.drawn, r.slot, r.filter, r.normalBias, r.softness]).toEqual([7, "directional", true, -1, "pcss", 0.02, 1]);
+    expect(r.babylonLight).toBe(SUN);
+    // The tier's soft shadows off: PCF; the default sun size (0.53°); a Light that is off is not drawn.
+    const hard = virtualShadowRequest(SUN, { ...LIGHT, lightSize: undefined }, false, false);
+    expect([hard.filter, hard.softness, hard.drawn]).toEqual(["pcf", 1.06, false]);
+    expect(virtualShadowRequest(SUN, { ...LIGHT, type: "spot" }, true, true).softness).toBe(0);
+  });
+
+  it("runs on WebGPU with a device only", () => {
+    const engine = new NullEngine();
+    expect(virtualShadowsRun(engine)).toBe(false);
+    expect(virtualShadowsRun({ isWebGPU: true } as unknown as AbstractEngine)).toBe(false);
+    expect(virtualShadowsRun({ isWebGPU: true, _device: {} } as unknown as AbstractEngine)).toBe(true);
+    engine.dispose();
+  });
+
+  it("adds no task off WebGPU, and requests there change nothing", () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const camera = new FreeCamera("c", new Vector3(0, 1, -5), scene);
+    const graph = new FrameGraph(scene);
+    const before = graph.tasks.length;
+    setVirtualShadowRequests(scene, VIRTUAL_SHADOW_TIERS.high, 200, [virtualShadowRequest(SUN, LIGHT, true, true)]);
+    expect(addVirtualShadowView(graph, scene, { index: 0, camera, depth: 0 as never, casters: [] })).toBeNull();
+    expect(graph.tasks.length).toBe(before);
+    scene.dispose();
+    engine.dispose();
+  });
+});

@@ -457,7 +457,7 @@ const CLUSTERS_BEFORE: Pick<QualityTier, "clusterPixelError" | "clusterMemory"> 
  * Not the render scale or particle budget.
  */
 export function pipelineTierKey(t: Readonly<QualityTier>): string {
-  return [t.antialias, t.shadows, t.shadowCascades, t.shaderLevel, t.postProcessing, t.bloom, t.ambientOcclusion, t.depthOfField, t.reflectionProbes, t.lodCrossfade, t.volumetricFog === "off" ? "analytic" : "volumetric", t.motionBlur, t.ssr, t.ssgi, t.softShadows, t.contactShadows, t.subsurface === "off" ? "preintegrated" : "scattered", t.parallaxSteps, t.hairQuality, t.manyLights === "off" ? "clustered" : "sampled"].join("|");
+  return [t.antialias, t.shadows, t.shadowCascades, t.shaderLevel, t.postProcessing, t.bloom, t.ambientOcclusion, t.depthOfField, t.reflectionProbes, t.lodCrossfade, t.volumetricFog === "off" ? "analytic" : "volumetric", t.motionBlur, t.ssr, t.ssgi, t.softShadows, t.contactShadows, t.subsurface === "off" ? "preintegrated" : "scattered", t.parallaxSteps, t.hairQuality, t.manyLights === "off" ? "clustered" : "sampled", t.virtualShadows].join("|");
 }
 
 /** A tier without `volumetricFog` (written before ADR 0675) takes one step below its shader level. */

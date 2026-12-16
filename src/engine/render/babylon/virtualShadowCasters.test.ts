@@ -1,0 +1,207 @@
+// ADR 0782 §4 (wave 2, T13): the caster feed on a NullEngine whose buffers stand for GPU buffers. Opaque, cutout,
+// skinned and thin-instanced casters; bins per geometry range and pool (cutout: and material); 0741's mover rule
+// (moved within its settle frames, skinned); rows set only when they change; casters and bins freed with their mesh.
+import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
+import { WebGPUDataBuffer } from "@babylonjs/core/Meshes/WebGPU/webgpuDataBuffer.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
+import type { VsmBinDraw, VsmCasterState } from "../vsm/index";
+import type { VsmRasterBin } from "../vsm/raster";
+import { VsmCasterFeed, type VsmFeedShadows } from "./virtualShadowCasters";
+
+/** A NullEngine whose vertex and index buffers carry a stand-in GPU buffer each (a WebGPU engine's have a GPUBuffer). */
+class BufferedNullEngine extends NullEngine {
+  private made = 0;
+  override createVertexBuffer(): WebGPUDataBuffer {
+    return this.buffer("vertices");
+  }
+  override createDynamicVertexBuffer(): WebGPUDataBuffer {
+    return this.buffer("vertices");
+  }
+  override createIndexBuffer(): WebGPUDataBuffer {
+    return this.buffer("indices");
+  }
+  private buffer(kind: string): WebGPUDataBuffer {
+    const b = new WebGPUDataBuffer({ label: `${kind} ${this.made++}` });
+    b.references = 1;
+    return b;
+  }
+}
+
+/** The core's caster and bin calls, recorded. */
+function fakeShadows() {
+  const rows = new Map<number, VsmCasterState & { sets: number }>();
+  const bins = new Map<number, VsmBinDraw>();
+  let nextCaster = 0, nextBin = 0;
+  let sets = 0;
+  const shadows: VsmFeedShadows = {
+    addCaster: () => nextCaster++,
+    setCaster: (id, state) => {
+      sets++;
+      rows.set(id, { ...state, world: Array.from(state.world), boxMin: Array.from(state.boxMin), boxMax: Array.from(state.boxMax), sets: (rows.get(id)?.sets ?? 0) + 1 });
+    },
+    removeCaster: (id) => void rows.delete(id),
+    addBin: (draw) => (bins.set(nextBin, draw), nextBin++),
+    removeBin: (id) => void bins.delete(id),
+  };
+  return { shadows, rows, bins, sets: () => sets };
+}
+
+function setup() {
+  const engine = new BufferedNullEngine();
+  const scene = new Scene(engine);
+  const core = fakeShadows();
+  const raster = new Map<number, VsmRasterBin>();
+  const feed0 = new VsmCasterFeed(core.shadows, { setBin: (bin, draw) => void (draw ? raster.set(bin, draw) : raster.delete(bin)) }, { createSampler: () => ({ label: "sampler" }) });
+  // Each update is a frame: Babylon keeps a world matrix computed in the same render.
+  const feed = { update: (meshes: readonly AbstractMesh[]) => (scene.incrementRenderId(), feed0.update(meshes)), get bounds() { return feed0.bounds; }, get binCount() { return feed0.binCount; } };
+  disposers.push(() => (feed0.dispose(), scene.dispose(), engine.dispose()));
+  return { engine, scene, feed, raster, ...core };
+}
+
+const disposers: (() => void)[] = [];
+afterEach(() => {
+  for (const d of disposers.splice(0)) d();
+});
+
+const label = (b: unknown) => (b as { label: string }).label;
+
+describe("VsmCasterFeed (ADR 0782 §4)", () => {
+  it("feeds an opaque mesh as one caster of a static bin over its geometry's own buffers", () => {
+    const { scene, feed, rows, bins, raster } = setup();
+    const box = CreateBox("box", { size: 2 }, scene);
+    box.material = new PBRMaterial("m", scene);
+    box.position.set(10, 0, 0);
+    feed.update([box]);
+    expect(rows.size).toBe(1);
+    const row = [...rows.values()][0]!;
+    expect([row.casts, row.cutout, row.mover, row.hidden, row.mirrored]).toEqual([true, false, false, false, false]);
+    expect(Array.from(row.boxMin)).toEqual([9, -1, -1]);
+    expect(Array.from(row.boxMax)).toEqual([11, 1, 1]);
+    expect(Array.from(row.world).slice(12, 15)).toEqual([10, 0, 0]);
+    expect(bins.get(row.bin)).toEqual({ indexCount: 36, firstIndex: 0, baseVertex: 0 });
+    const draw = raster.get(row.bin)!;
+    expect([draw.pool, draw.kind, draw.position.stride, draw.position.offset, draw.position.format, draw.index.format]).toEqual(["static", "opaque", 12, 0, "float32x3", "uint16"]);
+    expect(label(draw.position.buffer)).toBe(label(box.getVertexBuffer(VertexBuffer.PositionKind)!.getBuffer()!.underlyingResource));
+    expect(label(draw.index.buffer)).toBe(label(box.geometry!.getIndexBuffer()!.underlyingResource));
+    expect([...feed.bounds]).toEqual([9, -1, -1, 11, 1, 1]);
+  });
+
+  it("sets nothing in a still frame; a mesh that moves becomes a mover in the composite pool, and still again after it settles", () => {
+    const { scene, feed, rows, raster, sets } = setup();
+    const box = CreateBox("box", { size: 1 }, scene);
+    feed.update([box]);
+    const before = sets();
+    for (let f = 0; f < 5; f++) feed.update([box]);
+    expect(sets()).toBe(before);
+    box.position.x = 3;
+    feed.update([box]);
+    let row = [...rows.values()][0]!;
+    expect(row.mover).toBe(true);
+    expect(raster.get(row.bin)!.pool).toBe("composite");
+    expect(Array.from(row.world).slice(12, 15)).toEqual([3, 0, 0]);
+    for (let f = 1; f < CASCADE_SETTLE_FRAMES; f++) feed.update([box]);
+    expect([...rows.values()][0]!.mover).toBe(true);
+    feed.update([box]);
+    row = [...rows.values()][0]!;
+    expect(row.mover).toBe(false);
+    expect(raster.get(row.bin)!.pool).toBe("static");
+  });
+
+  it("feeds a skinned mesh (the skin kernel's 48-byte vertices) as a mover drawn by the opaque program at that stride", () => {
+    const { engine, scene, feed, rows, raster } = setup();
+    const body = CreateBox("body", { size: 1 }, scene);
+    // 48 bytes a vertex, interleaved, as `skinnedMeshes.ts` hands the skinned positions to Babylon.
+    const skin = new VertexBuffer(engine, engine.createVertexBuffer(), VertexBuffer.PositionKind, { updatable: true, stride: 48, offset: 0, size: 3, type: VertexBuffer.FLOAT, useBytes: true });
+    body.setVerticesBuffer(skin);
+    feed.update([body]);
+    const row = [...rows.values()][0]!;
+    expect(row.mover).toBe(true);
+    const draw = raster.get(row.bin)!;
+    expect([draw.pool, draw.kind, draw.position.stride]).toEqual(["composite", "skinned", 48]);
+  });
+
+  it("feeds a cutout mesh hidden until its alpha texture is on the GPU, then in a bin of its own material with its alpha source", () => {
+    const { scene, feed, rows, raster } = setup();
+    const leaves = CreateBox("leaves", { size: 1 }, scene);
+    const material = new PBRMaterial("leaves", scene);
+    const albedo = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+    albedo.hasAlpha = true;
+    albedo.uScale = 2;
+    material.albedoTexture = albedo;
+    material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+    material.alphaCutOff = 0.3;
+    leaves.material = material;
+    feed.update([leaves]);
+    let row = [...rows.values()][0]!;
+    expect([row.cutout, row.hidden]).toEqual([true, true]);
+    expect(raster.size).toBe(0);
+    // The texture reaches the GPU (a WebGPU engine's texture has a hardware view).
+    const internal = albedo.getInternalTexture()!;
+    internal.isReady = true;
+    (internal as unknown as { _hardwareTexture: unknown })._hardwareTexture = { view: { label: "albedo view" } };
+    feed.update([leaves]);
+    row = [...rows.values()][0]!;
+    expect(row.hidden).toBe(false);
+    const draw = raster.get(row.bin)!;
+    expect([draw.kind, label(draw.alpha!.view), label(draw.alpha!.sampler), draw.alpha!.channel, draw.alpha!.cutoff, Array.from(draw.alpha!.transform)]).toEqual(["cutout", "albedo view", "sampler", 3, 0.3, [2, 1, 0, 0]]);
+    expect(draw.uv!.format).toBe("float32x2");
+    // Another opaque mesh of the same geometry shape shares no bin with it.
+    const plain = CreateBox("plain", { size: 1 }, scene);
+    feed.update([leaves, plain]);
+    expect(new Set([...rows.values()].map((r) => r.bin)).size).toBe(2);
+  });
+
+  it("feeds each thin instance as a caster of the same bin, at the mesh world times its instance matrix", () => {
+    const { scene, feed, rows, bins } = setup();
+    const crate = CreateBox("crate", { size: 1 }, scene);
+    crate.position.y = 1;
+    const matrices = new Float32Array(32);
+    Matrix.Translation(5, 0, 0).copyToArray(matrices, 0);
+    Matrix.Scaling(-1, 1, 1).copyToArray(matrices, 16);
+    crate.thinInstanceSetBuffer("matrix", matrices, 16);
+    feed.update([crate]);
+    const all = [...rows.values()];
+    expect(all).toHaveLength(2);
+    expect(new Set(all.map((r) => r.bin)).size).toBe(1);
+    expect(bins.size).toBe(1);
+    expect(Array.from(all[0]!.world).slice(12, 15)).toEqual([5, 1, 0]);
+    expect(Array.from(all[0]!.boxMin)).toEqual([4.5, 0.5, -0.5]);
+    expect([all[0]!.mirrored, all[1]!.mirrored]).toEqual([false, true]);
+  });
+
+  it("frees a mesh's casters and its bins when it leaves the caster list", () => {
+    const { scene, feed, rows, bins, raster } = setup();
+    const a = CreateBox("a", { size: 1 }, scene);
+    const b = CreateBox("b", { size: 1 }, scene);
+    feed.update([a, b]);
+    expect([rows.size, bins.size, raster.size]).toEqual([2, 2, 2]);
+    feed.update([b]);
+    expect([rows.size, bins.size, raster.size]).toEqual([1, 1, 1]);
+    feed.update([]);
+    expect([rows.size, bins.size, raster.size, feed.binCount]).toEqual([0, 0, 0, 0]);
+  });
+
+  it("leaves out disabled and hidden meshes, and submeshes that cast no shadow", () => {
+    const { scene, feed, rows } = setup();
+    const off = CreateBox("off", { size: 1 }, scene);
+    off.setEnabled(false);
+    const hidden = CreateBox("hidden", { size: 1 }, scene);
+    hidden.isVisible = false;
+    const glass = CreateBox("glass", { size: 1 }, scene);
+    const m = new PBRMaterial("glass", scene);
+    m.alpha = 0.5;
+    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    glass.material = m;
+    feed.update([off, hidden, glass]);
+    expect(rows.size).toBe(0);
+    void Vector3;
+  });
+});

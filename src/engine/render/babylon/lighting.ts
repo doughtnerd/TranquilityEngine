@@ -52,6 +52,8 @@ import { worldLightmaps } from "../lightmaps/worldLightmaps";
 import { EVERYTHING } from "../../core/layers";
 import { setLightLayers } from "./layerMasks";
 import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
+import { setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun, type BabylonVirtualShadowRequest } from "./virtualShadowTask";
+import { virtualShadowTier } from "../lights/virtualShadowRules";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpBack = new Vector3();
@@ -396,6 +398,9 @@ export class BabylonLighting implements LightingContributions {
     feed?.begin();
     let main: BabylonLight | null = null;
     const sun = this.sunLight(world);
+    // ADR 0782 (T12): on WebGPU with the tier's virtual shadows, the sun casts through the paged pool, not cascades.
+    const vsmTier = virtualShadowsRun(this.scene.getEngine()) ? virtualShadowTier(tier.shadows, tier.virtualShadows ?? false) : null;
+    const vsmRequests: BabylonVirtualShadowRequest[] = [];
     this.selectAreaLights(world, camera, tier.areaLights);
     this.shapedAreas = false;
     for (const l of world._componentsOfType(Light)) {
@@ -414,6 +419,13 @@ export class BabylonLighting implements LightingContributions {
       // otherwise turning it on (a lantern lit at dusk, a station's lights) recompiled every material it lights.
       // ADR 0783: a clustered light has no shadow map (under the many-lights pass a shadow-casting one is traced instead).
       const casts = l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize && slotted && !entry.clustered;
+      if (casts && vsmTier && l.type === "directional" && l === sun) {
+        setShadowEnabled(entry.light, false);
+        delete entry.shadow;
+        vsmRequests.push(virtualShadowRequest(entry.light as DirectionalLight, l, on, tier.softShadows));
+        if (on) any = true;
+        continue;
+      }
       setShadowEnabled(entry.light, casts);
       if (on) any = true;
       if (!casts) {
@@ -464,6 +476,7 @@ export class BabylonLighting implements LightingContributions {
       }
       shadows.push({ ...e.shadow, drawn: false, mapSize: localShadowMapSize(e.type, mapSize) });
     }
+    setVirtualShadowRequests(this.scene, vsmTier, tier.shadowDistance, vsmRequests);
     this.selectContactShadows(world, camera, sun, tier.contactShadows);
     setAreaShapes(this.scene, this.shapedAreas);
     this.selectCookies(world, camera, tier.cookieAtlas ?? 0, tier.cookieLights ?? 0);

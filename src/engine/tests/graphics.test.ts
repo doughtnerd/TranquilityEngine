@@ -506,6 +506,10 @@ describe("the rendering tier fields (ADRs 0685–0689)", () => {
     for (const change of [{ motionBlur: false }, { ssr: "off" }, { ssgi: "high" }, { softShadows: false }, { contactShadows: false }] as Partial<QualityTier>[]) expect(pipelineTierKey({ ...high, ...change })).not.toBe(pipelineTierKey(high));
     for (const change of [{ areaLights: 2 }, { volumetricClouds: "high" }, { terrainDetail: "low" }] as Partial<QualityTier>[]) expect(pipelineTierKey({ ...high, ...change })).toBe(pipelineTierKey(high));
   });
+  it("pipeline key takes virtual shadows (ADR 0782: the sun's receivers compile in, its cascade goes)", () => {
+    const high = defaultTier("High");
+    expect(pipelineTierKey({ ...high, virtualShadows: !high.virtualShadows })).not.toBe(pipelineTierKey(high));
+  });
 });
 
 describe("skin's subsurface scattering tier field (ADR 0691 §2)", () => {
