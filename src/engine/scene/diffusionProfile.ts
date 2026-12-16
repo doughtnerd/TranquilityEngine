@@ -14,7 +14,10 @@
  * ```
  * Colours are written as hex (sRGB), as materials write them. A field left out reads its default.
  */
-import type { Color } from "../core/color";
+import { Color } from "../core/color";
+import { parseHex } from "../core/colorSpace";
+import { checkFormat } from "../core/formatHeader";
+import { formatJson } from "../core/jsonText";
 
 export const DIFFUSION_PROFILE_FORMAT = "myco.diffusion@1";
 
@@ -60,30 +63,120 @@ export const FOLIAGE_DIFFUSION_PROFILE = "builtin:diffusion/foliage";
 export const WAX_DIFFUSION_PROFILE = "builtin:diffusion/wax";
 export const BUILTIN_DIFFUSION_PROFILES: readonly string[] = [SKIN_DIFFUSION_PROFILE, FOLIAGE_DIFFUSION_PROFILE, WAX_DIFFUSION_PROFILE];
 
+/** A profile from its file's values (hex colours). */
+function profileOf(
+  scatteringColor: string,
+  multiplier: number,
+  ior: number,
+  texturingMode: DiffusionTexturingMode,
+  transmission: DiffusionTransmission,
+  transmissionTint: string,
+  thicknessRange: [number, number],
+): DiffusionProfileAsset {
+  return {
+    scatteringColor: Color.from(scatteringColor),
+    multiplier,
+    worldScale: 1,
+    ior,
+    texturingMode,
+    diffuseShadingPower: 1,
+    borderColor: Color.from("#000000"),
+    transmission,
+    transmissionTint: Color.from(transmissionTint),
+    thicknessRange,
+  };
+}
+
+const BUILTINS: Readonly<Record<string, () => DiffusionProfileAsset>> = {
+  // ADR 0691's skin: red scatters furthest, 3 mm; thick transmission (ears, nostrils) through the shadow map.
+  [SKIN_DIFFUSION_PROFILE]: () => profileOf("#d1593a", 3, 1.4, "postScatter", "thick", "#ffffff", [0.2, 5]),
+  // Leaves: short scattering, green widest; light through the blade from the thickness map alone, tinted yellow-green.
+  [FOLIAGE_DIFFUSION_PROFILE]: () => profileOf("#6fae3c", 0.6, 1.45, "postScatter", "thin", "#c8e67a", [0.05, 0.5]),
+  // Paraffin: warm and long (centimetres of glow), soft texture (pre- and post-scatter), thick candles.
+  [WAX_DIFFUSION_PROFILE]: () => profileOf("#f0c890", 8, 1.44, "prePostScatter", "thick", "#ffd8a0", [1, 20]),
+};
+
 /** What a new profile asset holds: the skin defaults (the table in ADR 0785 §5.1). */
 export function defaultDiffusionProfile(): DiffusionProfileAsset {
-  throw new Error("defaultDiffusionProfile: not built (ADR 0785 T8)");
+  return BUILTINS[SKIN_DIFFUSION_PROFILE]!();
 }
 
 /** A built-in profile (a copy), or null when `ref` names none. */
 export function builtinDiffusionProfile(ref: string): DiffusionProfileAsset | null {
-  throw new Error("builtinDiffusionProfile: not built (ADR 0785 T8)");
+  const make = BUILTINS[ref];
+  return make ? make() : null;
 }
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const KEYS: readonly (keyof DiffusionProfileAsset)[] = ["scatteringColor", "multiplier", "worldScale", "ior", "texturingMode", "diffuseShadingPower", "borderColor", "transmission", "transmissionTint", "thicknessRange"];
 
 /**
  * Read a diffusion profile document. Bad values are reported in `problems` and read as their defaults; a file whose
  * header isn't `DIFFUSION_PROFILE_FORMAT` (`checkFormat`) is the default profile with that error and `ok` false.
  */
 export function parseDiffusionProfile(raw: unknown, where = "diffusion profile"): { profile: DiffusionProfileAsset; problems: string[]; ok: boolean } {
-  throw new Error("parseDiffusionProfile: not built (ADR 0785 T8)");
+  const profile = defaultDiffusionProfile();
+  const header = checkFormat(raw, DIFFUSION_PROFILE_FORMAT, where);
+  if (!header.ok) return { profile, problems: [header.message], ok: false };
+  const o = header.fields;
+  const problems: string[] = [];
+  for (const key of Object.keys(o)) if (key !== "format" && !KEYS.includes(key as keyof DiffusionProfileAsset)) problems.push(`${where}: unknown field "${key}"; it's ignored.`);
+
+  const color = (key: "scatteringColor" | "borderColor" | "transmissionTint"): void => {
+    const v = o[key];
+    if (v === undefined) return;
+    const rgba = typeof v === "string" ? parseHex(v) : null;
+    if (rgba) profile[key] = new Color(rgba[0], rgba[1], rgba[2], rgba[3]);
+    else problems.push(`${where}: "${key}" should be a hex colour such as "#d1593a"; using ${profile[key].toHex()}.`);
+  };
+  const num = (key: "multiplier" | "worldScale" | "ior" | "diffuseShadingPower", ok: (n: number) => boolean, expected: string): void => {
+    const v = o[key];
+    if (v === undefined) return;
+    if (typeof v === "number" && Number.isFinite(v) && ok(v)) profile[key] = v;
+    else problems.push(`${where}: "${key}" should be ${expected}; using ${profile[key]}.`);
+  };
+  color("scatteringColor");
+  num("multiplier", (n) => n >= 0, "a number of millimetres, 0 or more");
+  num("worldScale", (n) => n > 0, "a number of metres per world unit, above 0");
+  num("ior", (n) => n >= 1, "an index of refraction, 1 or more");
+  if (o.texturingMode !== undefined) {
+    if (DIFFUSION_TEXTURING_MODES.includes(o.texturingMode as DiffusionTexturingMode)) profile.texturingMode = o.texturingMode as DiffusionTexturingMode;
+    else problems.push(`${where}: unknown texturingMode ${JSON.stringify(o.texturingMode)} (postScatter or prePostScatter); using "${profile.texturingMode}".`);
+  }
+  num("diffuseShadingPower", (n) => n > 0, "a number above 0");
+  color("borderColor");
+  if (o.transmission !== undefined) {
+    if (DIFFUSION_TRANSMISSIONS.includes(o.transmission as DiffusionTransmission)) profile.transmission = o.transmission as DiffusionTransmission;
+    else problems.push(`${where}: unknown transmission ${JSON.stringify(o.transmission)} (thick, thin or none); using "${profile.transmission}".`);
+  }
+  color("transmissionTint");
+  const range = o.thicknessRange;
+  if (range !== undefined) {
+    const good = Array.isArray(range) && range.length === 2 && range.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0) && (range[0] as number) <= (range[1] as number);
+    if (good) profile.thicknessRange = [range[0] as number, range[1] as number];
+    else problems.push(`${where}: "thicknessRange" should be two millimetre values [min, max], 0 ≤ min ≤ max; using [${profile.thicknessRange.join(", ")}].`);
+  }
+  return { profile, problems, ok: true };
 }
 
 /** The profile as its file's JSON object (format first; every field written, colours as hex). */
 export function diffusionProfileJSON(profile: DiffusionProfileAsset): Record<string, unknown> {
-  throw new Error("diffusionProfileJSON: not built (ADR 0785 T8)");
+  return {
+    format: DIFFUSION_PROFILE_FORMAT,
+    scatteringColor: profile.scatteringColor.toHex(),
+    multiplier: profile.multiplier,
+    worldScale: profile.worldScale,
+    ior: profile.ior,
+    texturingMode: profile.texturingMode,
+    diffuseShadingPower: profile.diffuseShadingPower,
+    borderColor: profile.borderColor.toHex(),
+    transmission: profile.transmission,
+    transmissionTint: profile.transmissionTint.toHex(),
+    thicknessRange: [profile.thicknessRange[0], profile.thicknessRange[1]],
+  };
 }
 
 /** The profile as file text (`formatJson`). */
 export function formatDiffusionProfile(profile: DiffusionProfileAsset): string {
-  throw new Error("formatDiffusionProfile: not built (ADR 0785 T8)");
+  return formatJson(diffusionProfileJSON(profile));
 }

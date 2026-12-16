@@ -18,7 +18,9 @@
  */
 import type { SubsurfaceQuality } from "../core/graphics";
 import { onceWarner, type WarnOnce } from "../core/onceWarnings";
-import type { DiffusionTexturingMode, DiffusionTransmission } from "../scene/diffusionProfile";
+import type { Color } from "../core/color";
+import { srgbToLinear } from "../core/colorSpace";
+import { defaultDiffusionProfile, type DiffusionTexturingMode, type DiffusionTransmission } from "../scene/diffusionProfile";
 
 /** Disk samples per pixel for each tier quality (0: no pass; skin uses the pre-integrated lookup). */
 export const SUBSURFACE_SAMPLES: Readonly<Record<SubsurfaceQuality, number>> = { off: 0, low: 11, medium: 21, high: 32 };
@@ -247,16 +249,60 @@ export const SUBSURFACE_PROFILE_ROW_FLOATS = 16;
  * other field, so a skin material without a profile asset renders as before (ADR 0785 §5.2).
  */
 export function anonymousDiffusionProfile(profile: SubsurfaceProfile): DiffusionProfile {
-  throw new Error("anonymousDiffusionProfile: not built (ADR 0785 T8)");
+  const skin = defaultDiffusionProfile();
+  const linear = (c: Color): [number, number, number] => [srgbToLinear(c.r), srgbToLinear(c.g), srgbToLinear(c.b)];
+  return {
+    color: profile.color,
+    multiplier: profile.radius,
+    worldScale: skin.worldScale,
+    texturingMode: skin.texturingMode,
+    diffuseShadingPower: skin.diffuseShadingPower,
+    borderColor: linear(skin.borderColor),
+    transmission: skin.transmission,
+    transmissionTint: linear(skin.transmissionTint),
+    thicknessRange: skin.thicknessRange,
+  };
 }
+
+const rowDistances = new Float32Array(3);
+const rowProfile: { color: readonly [number, number, number]; radius: number } = { color: [0, 0, 0], radius: 0 };
+const TEXTURING_IDS: Readonly<Record<DiffusionTexturingMode, number>> = { postScatter: 0, prePostScatter: 1 };
+const TRANSMISSION_IDS: Readonly<Record<DiffusionTransmission, number>> = { none: 0, thin: 1, thick: 2 };
 
 /**
  * Write `profile`'s row (`SUBSURFACE_PROFILE_ROW_FLOATS` floats, laid out as that constant says) to `out` at `offset`;
  * returns the widest shape distance (mm). Allocates nothing.
  */
 export function packDiffusionProfileRow(profile: DiffusionProfile, out: Float32Array, offset: number): number {
-  throw new Error("packDiffusionProfileRow: not built (ADR 0785 T8)");
+  rowProfile.color = profile.color;
+  rowProfile.radius = profile.multiplier;
+  burleyDistances(rowProfile, rowDistances);
+  const scale = profile.worldScale > 0 ? 1 / profile.worldScale : 1;
+  let widest = 0;
+  for (let c = 0; c < 3; c++) {
+    const d = rowDistances[c] * scale;
+    out[offset + c] = d;
+    if (d > widest) widest = d;
+  }
+  out[offset + 3] = burleyFilterRadius(widest);
+  const b = profile.borderColor, t = profile.transmissionTint;
+  out[offset + 4] = b[0];
+  out[offset + 5] = b[1];
+  out[offset + 6] = b[2];
+  out[offset + 7] = TEXTURING_IDS[profile.texturingMode];
+  out[offset + 8] = t[0];
+  out[offset + 9] = t[1];
+  out[offset + 10] = t[2];
+  out[offset + 11] = TRANSMISSION_IDS[profile.transmission];
+  out[offset + 12] = profile.thicknessRange[0];
+  out[offset + 13] = profile.thicknessRange[1];
+  out[offset + 14] = profile.diffuseShadingPower;
+  out[offset + 15] = 0;
+  return widest;
 }
+
+/** HDRP's pixels per disk sample (`SSS_PIXELS_PER_SAMPLE`): the adaptive count is the filter's area over this. */
+const PIXELS_PER_SAMPLE = 4;
 
 /**
  * Golubev's adaptive sample count (ADR 0785 §5.3): a pixel whose projected filter radius is `radiusPixels` takes this
@@ -264,7 +310,10 @@ export function packDiffusionProfileRow(profile: DiffusionProfile, out: Float32A
  * (HDRP's Max Radius rule: the blur is skipped).
  */
 export function subsurfaceSampleCount(radiusPixels: number, ceiling: number): number {
-  throw new Error("subsurfaceSampleCount: not built (ADR 0785 T8)");
+  if (!(radiusPixels >= 1) || !(ceiling >= 1)) return 0;
+  // HDRP's SubsurfaceScattering.compute (Golubev 2018): one sample per few pixels of the filter's disk, within budget.
+  const n = Math.floor((Math.PI * radiusPixels * radiusPixels) / PIXELS_PER_SAMPLE);
+  return Math.min(Math.floor(ceiling), Math.max(1, n));
 }
 
 /** A material drawing with a profile, as a `SubsurfaceScene` holds it. */
