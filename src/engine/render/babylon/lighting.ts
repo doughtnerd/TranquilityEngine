@@ -42,6 +42,10 @@ import { CONTACT_LIGHT_FLOATS, contactShadowLights, type ContactShadowLights } f
 import { setContactShadowLights } from "./contactShadowMaterial";
 import { cloudShadowAtCamera, setCloudShadow, type CloudShadowMap } from "./cloudShadowMaterial";
 import { effectiveLightUnit, lightIntensityScale } from "../exposure";
+import { cookieKind } from "../lights/cookies";
+import { MycoAreaLight, setAreaShapes } from "./areaLightShapes";
+import { BabylonCookieAtlas, type CookieDecoder } from "./cookieAtlas";
+import { COOKIE_ROW_FLOATS, setCookieLights, writeCookieRow } from "./cookieLights";
 
 import { onceWarner } from "../../core/onceWarnings";
 import { worldLightmaps } from "../lightmaps/worldLightmaps";
@@ -206,6 +210,30 @@ export interface LightingContributions {
 /** @internal How the rig gets its studio room: made and owned by it (the default), or someone else's (the asset thumbnails share one, ADR 0153), or none (null). */
 export interface LightingOptions {
   studio?: HDRCubeTexture | null;
+  /** How light cookies are read (ADR 0785 §2.2; default: the browser's decode of the asset). */
+  decodeCookie?: CookieDecoder;
+}
+
+/** A cookie light's pose this frame (`writeCookieRow`), reused. */
+interface CookiePoseScratch {
+  kind: "spot" | "point" | "directional";
+  origin: [number, number, number];
+  right: [number, number, number];
+  up: [number, number, number];
+  forward: [number, number, number];
+  spotAngle: number;
+  size: [number, number];
+  offset: [number, number];
+}
+
+/** A unit copy of the matrix column `m[o..o+2]` into `out`; false when it has no length. */
+function unitColumn(m: ArrayLike<number>, o: number, out: [number, number, number]): boolean {
+  const x = m[o]!, y = m[o + 1]!, z = m[o + 2]!, len = Math.hypot(x, y, z);
+  if (!(len > 1e-12 && Number.isFinite(len))) return false;
+  out[0] = x / len;
+  out[1] = y / len;
+  out[2] = z / len;
+  return true;
 }
 
 /**
@@ -281,6 +309,23 @@ export class BabylonLighting implements LightingContributions {
   private readonly contactChosen: number[] = [];
   private readonly contactScratch = { index: [] as number[], distance: [] as number[], chosen: [] as number[] };
   private readonly contactLights: BabylonLight[] = [];
+  /** ADR 0785 §2.2: the cookie atlas, sized by the tier's `cookieAtlas`. */
+  private readonly cookies: BabylonCookieAtlas;
+  /** Counts syncs: the atlas evicts the cookies seen least recently. */
+  private cookieFrame = 0;
+  /** The `cookieLights` cap last warned about (−1: none). */
+  private cookieCapWarned = -1;
+  /** ADR 0785 §2.4: scratch for choosing this frame's cookie lights (reused), their Babylon lights and table rows. */
+  private readonly cookieCandidates: Light[] = [];
+  private readonly cookieDistances: number[] = [];
+  private readonly cookieChosen: number[] = [];
+  private readonly cookieLights: BabylonLight[] = [];
+  /** Each cookie light's Light, for the fog (`cookieOf`). */
+  private readonly cookieOwners: Light[] = [];
+  private cookieRows = new Float32Array(16 * COOKIE_ROW_FLOATS);
+  private readonly cookiePose: CookiePoseScratch = { kind: "spot", origin: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], spotAngle: 30, size: [10, 10], offset: [0, 0] };
+  /** ADR 0785 §3: whether a lit area light this frame is a disc or a tube. */
+  private shapedAreas = false;
 
   constructor(
     private readonly scene: Scene,
@@ -288,6 +333,7 @@ export class BabylonLighting implements LightingContributions {
   ) {
     this.environment = new BabylonEnvironment(scene, this.warnOnce, options.studio);
     this.ies = new BabylonIesProfiles(scene);
+    this.cookies = new BabylonCookieAtlas(scene, { decode: options.decodeCookie, warn: this.warnOnce });
     // The light a World without Lights gets: the default rig's (ADR 0277).
     const { ambient, sun } = addDefaultLights(scene, "myco.default");
     this.defaults = [ambient, sun];
@@ -344,12 +390,14 @@ export class BabylonLighting implements LightingContributions {
     let main: BabylonLight | null = null;
     const sun = this.sunLight(world);
     this.selectAreaLights(world, camera, tier.areaLights);
+    this.shapedAreas = false;
     for (const l of world._componentsOfType(Light)) {
       const slotted = l.type !== "area" || this.areaLit.has(l);
       // An area light past the tier's slots is never made; one that had a slot stays, dark (see `parked`).
       if (!slotted && !this.lights.has(l)) continue;
       const on = this.syncLight(world, l, slotted);
       const entry = this.lights.get(l)!;
+      if (on && l.type === "area" && (l.areaShape ?? "rectangle") !== "rectangle") this.shapedAreas = true;
       if (on && l === sun) {
         if (this.resolved.sun) this.applySun(entry.light);
         main = entry.light;
@@ -408,6 +456,8 @@ export class BabylonLighting implements LightingContributions {
       shadows.push({ ...e.shadow, drawn: false, mapSize: localShadowMapSize(e.type, mapSize) });
     }
     this.selectContactShadows(world, camera, sun, tier.contactShadows);
+    setAreaShapes(this.scene, this.shapedAreas);
+    this.selectCookies(world, camera, tier.cookieAtlas ?? 0, tier.cookieLights ?? 0);
     this.reservePointLights();
     // A World with no Light of its own gets the default ones, so meshes never draw black.
     for (const d of this.defaults) {
@@ -486,6 +536,70 @@ export class BabylonLighting implements LightingContributions {
     }
     this.contactShadows.count = count;
     setContactShadowLights(this.scene, lights, count);
+  }
+
+  /**
+   * ADR 0785 §2.4: this frame's forward cookie lights (spot, point and directional Lights with a `cookie`, lit and of the
+   * scene's own), at most the tier's `cookieLights`, directional lights first, then nearest the camera; past the cap a
+   * light draws without its cookie (warned once). Each gets its rectangle in the atlas (sized by the tier's
+   * `cookieAtlas`; 0 is none) and its row in the materials' table (`cookieLights.ts`). A cookie still loading, or that
+   * can't fit, leaves its light without one this frame.
+   */
+  private selectCookies(world: World, camera: BabylonCamera | null, atlasSize: number, max: number): void {
+    const { cookieCandidates: candidates, cookieDistances: distances, cookieChosen: chosen, cookieLights: lights, cookies: atlas } = this;
+    atlas.setSize(atlasSize);
+    const frame = ++this.cookieFrame;
+    candidates.length = 0;
+    const eye = camera?.globalPosition;
+    if (atlas.size > 0) {
+      for (const l of world._componentsOfType(Light)) {
+        if (!l.cookie || !l.isActiveAndEnabled) continue;
+        const kind = cookieKind(l.type, l.areaShape ?? "rectangle");
+        if (kind === "none") continue;
+        if (l.type === "area") {
+          this.warnOnce("cookie|area", "an area light has a cookie; textured area lights aren't drawn yet, so it lights without it.");
+          continue;
+        }
+        const entry = this.lights.get(l);
+        if (!entry || entry.clustered || entry.light.intensity <= 0) continue;
+        const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+        distances[candidates.length] = l.type === "directional" ? -1 : eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
+        candidates.push(l);
+      }
+    }
+    selectNearest(distances, candidates.length, max, chosen);
+    if (candidates.length > chosen.length && this.cookieCapWarned !== max) {
+      this.cookieCapWarned = max; // the message is built once a cap, not each frame
+      this.warnOnce(`cookie|cap|${max}`, `${candidates.length} lights have cookies, more than this quality tier draws (cookieLights ${max}); the farthest light without their cookies.`);
+    }
+    if (this.cookieRows.length < chosen.length * COOKIE_ROW_FLOATS) this.cookieRows = new Float32Array(chosen.length * 2 * COOKIE_ROW_FLOATS);
+    const pose = this.cookiePose;
+    let count = 0;
+    lights.length = 0;
+    const owners = this.cookieOwners;
+    owners.length = 0;
+    for (const i of chosen) {
+      const l = candidates[i]!;
+      const kind = l.type === "directional" ? "directional" : l.type === "point" ? "point" : "spot";
+      const rect = atlas.rect(l.cookie, kind, frame);
+      if (!rect) continue;
+      const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+      if (!unitColumn(m, o, pose.right) || !unitColumn(m, o + 4, pose.up) || !unitColumn(m, o + 8, pose.forward)) continue;
+      pose.kind = kind;
+      pose.origin[0] = m[o + 12]!;
+      pose.origin[1] = m[o + 13]!;
+      pose.origin[2] = m[o + 14]!;
+      pose.spotAngle = l.spotAngle;
+      pose.size[0] = l.cookieSize.x;
+      pose.size[1] = l.cookieSize.y;
+      pose.offset[0] = l.cookieOffset.x;
+      pose.offset[1] = l.cookieOffset.y;
+      writeCookieRow(this.cookieRows, count * COOKIE_ROW_FLOATS, pose, rect, atlas.size);
+      lights.push(this.lights.get(l)!.light);
+      owners.push(l);
+      count++;
+    }
+    setCookieLights(this.scene, atlas.texture, lights, this.cookieRows, count, owners);
   }
 
   /**
@@ -641,6 +755,9 @@ export class BabylonLighting implements LightingContributions {
     if (l.type === "spot" && l.iesProfile) return false; // the container's shader has no IES profiles (ADR 0688)
     // ADR 0688: contact shadows multiply a light's own shadow by its index in the material; the container's lights have none.
     if (l.contactShadows && Graphics.tier.contactShadows) return false;
+    // ADR 0785 §2.4: a cookie is read by the light's index in the material; the container's lights have none. While the
+    // tier draws cookies at all, a Light with one stays a scene light even past the cap, so the cap moving recompiles nothing.
+    if (l.cookie && (Graphics.tier.cookieAtlas ?? 0) > 0 && (Graphics.tier.cookieLights ?? 0) > 0) return false;
     return this.clusterContainer() !== null;
   }
 
@@ -680,7 +797,7 @@ export class BabylonLighting implements LightingContributions {
     if (l.type === "area") provideAreaLightTables(this.scene); // the engine's LTC tables, before Babylon fetches its own
     const light =
       l.type === "area"
-        ? new RectAreaLight(name, Vector3.Zero(), 1, 1, this.scene)
+        ? new MycoAreaLight(name, Vector3.Zero(), 1, 1, this.scene) // ADR 0785 §3: a rectangle, disc or tube
         : l.type === "point"
         ? new PointLight(name, Vector3.Zero(), this.scene)
         : l.type === "spot"
@@ -757,6 +874,8 @@ export class BabylonLighting implements LightingContributions {
    */
   private poseArea(l: Light, light: RectAreaLight, m: ArrayLike<number>, o: number): void {
     light.position = light.position.set(m[o + 12], m[o + 13], m[o + 14]);
+    // ADR 0785 §3: the shape rides in the light's own uniforms; its edges are the shape's axes (a tube: length, diameter).
+    if (light instanceof MycoAreaLight) light.setShape(l.areaShape ?? "rectangle");
     const xl = Math.hypot(m[o], m[o + 1], m[o + 2]), yl = Math.hypot(m[o + 4], m[o + 5], m[o + 6]);
     if (!(xl > 1e-12 && yl > 1e-12 && Number.isFinite(xl + yl))) return;
     const w = Math.max(0, l.width) / xl, h = Math.max(0, l.height) / yl;
@@ -861,6 +980,9 @@ export class BabylonLighting implements LightingContributions {
     for (const d of this.defaults) d.dispose();
     this.environment.dispose();
     this.ies.dispose();
+    this.cookies.dispose();
+    setCookieLights(this.scene, null, this.cookieLights, this.cookieRows, 0);
+    setAreaShapes(this.scene, false);
     this.requests = [];
     this.pending.sun = this.pending.skyEnvironment = this.resolved.sun = this.resolved.skyEnvironment = null;
     setCloudShadow(this.scene, null, null, null);

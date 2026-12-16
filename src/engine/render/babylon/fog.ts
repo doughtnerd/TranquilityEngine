@@ -25,6 +25,7 @@ import { fogLight, fogSunShare } from "./fogLight";
 import { setFogVolumes, setHeightFog, type FogVolumeState } from "./heightFog";
 import type { LightingContributions } from "./lighting";
 import { hasSceneFrame } from "./sceneDepthRegistry";
+import { COOKIE_ROW_FLOATS, cookieOf, cookieTable } from "./cookieLights";
 import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } from "./froxelPasses";
 import { FogMediaBuilder } from "./fogMedia";
 import { emptyFogGraphValues, setVolumetricFog, type VolumetricFogSettings } from "./volumetricFog";
@@ -65,6 +66,8 @@ interface Gathered extends FogVolumeBounds, FogVolumeState {
 interface FogLight {
   distance: number;
   packed: Float32Array;
+  /** Its cookie's row (ADR 0785 §2.4, `writeCookieRow`), kind 0 without one. */
+  cookie: Float32Array;
 }
 
 /** @internal The World's first enabled Fog, mirrored into the scene's distance and height fog, and its FogVolumes. */
@@ -223,7 +226,13 @@ export class FogFeature implements BabylonFeature {
       if ((l.type !== "point" && l.type !== "spot") || !l.isActiveAndEnabled) continue;
       const strength = Math.max(0, l.intensity) * Math.max(0, l.volumetricIntensity);
       if (!(strength > 0)) continue;
-      const f = (this.fogLights[lit.length] ??= { distance: 0, packed: new Float32Array(VOLUMETRIC_LIGHT_VEC4S * 4) });
+      const f = (this.fogLights[lit.length] ??= { distance: 0, packed: new Float32Array(VOLUMETRIC_LIGHT_VEC4S * 4), cookie: new Float32Array(COOKIE_ROW_FLOATS) });
+      // ADR 0785 §2.4: the cookie the lighting rig gave it this frame, the same row the lit materials read.
+      const ci = cookieOf(s, l);
+      if (ci >= 0) {
+        const rows = cookieTable(s).rows;
+        for (let k = 0, from = ci * COOKIE_ROW_FLOATS; k < COOKIE_ROW_FLOATS; k++) f.cookie[k] = rows[from + k]!;
+      } else f.cookie[7] = 0;
       const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
       const x = m[o + 12]!, y = m[o + 13]!, z = m[o + 14]!;
       const range = Math.max(0, l.range);
@@ -260,6 +269,12 @@ export class FogFeature implements BabylonFeature {
     lit.sort((a, b) => a.distance - b.distance);
     v.lightCount = Math.min(VOLUMETRIC_LIGHT_MAX, lit.length);
     for (let i = 0; i < v.lightCount; i++) v.lights.set(lit[i]!.packed, i * VOLUMETRIC_LIGHT_VEC4S * 4);
+    const cookies = (v.cookies ??= new Float32Array(VOLUMETRIC_LIGHT_MAX * COOKIE_ROW_FLOATS));
+    for (let i = 0; i < VOLUMETRIC_LIGHT_MAX; i++) {
+      if (i < v.lightCount) cookies.set(lit[i]!.cookie, i * COOKIE_ROW_FLOATS);
+      else cookies[i * COOKIE_ROW_FLOATS + 7] = 0;
+    }
+    v.cookieAtlas = cookieTable(s).atlas;
     setVolumetricFog(s, v);
   }
 

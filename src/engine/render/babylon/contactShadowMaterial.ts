@@ -38,6 +38,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { CONTACT_SHADOW_CHANNELS } from "../lights/lightRules";
 import { contactShadowMask } from "./sceneDepthRegistry";
 import { cloudShadowPerLight } from "./cloudShadowMaterial";
+import { cookiePerLight } from "./cookieLights";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
@@ -178,8 +179,11 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
       CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? WGSL_BEFORE_LIGHTS : GLSL_BEFORE_LIGHTS,
       // The one plugin at the `lightShadow` point: Babylon would join a second plugin's code for the same pattern into a
-      // duplicated light loop, so the cloud shadows' statement rides here (ADR 0723).
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { lightShadow: `${wgsl ? WGSL_SHADOW : GLSL_SHADOW}\n${cloudShadowPerLight(wgsl ? "wgsl" : "glsl")}` }),
+      // duplicated light loop, so the cookies' statement (ADR 0785 §2.4, first: it scales the lighting, not the shadow)
+      // and the cloud shadows' (ADR 0723) ride here.
+      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", {
+        lightShadow: `${cookiePerLight(wgsl ? "wgsl" : "glsl")}\n${wgsl ? WGSL_SHADOW : GLSL_SHADOW}\n${cloudShadowPerLight(wgsl ? "wgsl" : "glsl")}`,
+      }),
     };
   }
 }

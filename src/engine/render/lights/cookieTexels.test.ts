@@ -1,0 +1,117 @@
+// ADR 0785 §2.2: a cookie's texels in the atlas, from a decoded image to every level of its slot.
+import { describe, expect, it } from "vitest";
+import { linearToSrgb, srgbToLinear } from "../../core/colorSpace";
+import { COOKIE_BORDER, type CookieRect } from "./cookies";
+import { cookieMipCount } from "./cookieAtlas";
+import { cookieLevels, type CookieImage, type CookieLevel } from "./cookieTexels";
+
+/** An image `width × height` whose texel (x, y) (rows top down) is `at(x, y)`'s RGBA bytes. */
+const image = (width: number, height: number, at: (x: number, y: number) => [number, number, number, number]): CookieImage => {
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) data.set(at(x, y), (y * width + x) * 4);
+  return { width, height, data };
+};
+const rect = (x: number, y: number, width: number, height: number): CookieRect => ({ x, y, width, height, mips: cookieMipCount(width, height) });
+/** Level `l`'s texel at atlas texel (x, y) of that level, as RGBA bytes. */
+const at = (l: CookieLevel, x: number, y: number): number[] => {
+  const o = ((y - l.y) * l.width + (x - l.x)) * 4;
+  return [...l.data.slice(o, o + 4)];
+};
+
+describe("cookieLevels (ADR 0785 §2.2)", () => {
+  // Four quadrants of the image: top left red, top right green, bottom left blue, bottom right white.
+  const quads = image(8, 8, (x, y) => (y < 4 ? (x < 4 ? [255, 0, 0, 255] : [0, 255, 0, 255]) : x < 4 ? [0, 0, 255, 255] : [255, 255, 255, 255]));
+
+  it("writes level 0 over the slot (the rectangle and its border), rows bottom to top with the image's top row at v = 1", () => {
+    const r = rect(20, 36, 8, 8);
+    const [l0] = cookieLevels(quads, "spot", r);
+    expect([l0!.level, l0!.x, l0!.y, l0!.width, l0!.height]).toEqual([0, 20 - COOKIE_BORDER, 36 - COOKIE_BORDER, 8 + 2 * COOKIE_BORDER, 8 + 2 * COOKIE_BORDER]);
+    expect(at(l0!, 20, 43)).toEqual([255, 0, 0, 255]); // top left of the image: u 0, v 1
+    expect(at(l0!, 27, 43)).toEqual([0, 255, 0, 255]);
+    expect(at(l0!, 20, 36)).toEqual([0, 0, 255, 255]); // bottom left: v 0
+    expect(at(l0!, 27, 36)).toEqual([255, 255, 255, 255]);
+  });
+
+  it("clamps a spot cookie's border to its edge", () => {
+    const [l0] = cookieLevels(quads, "spot", rect(8, 8, 8, 8));
+    expect(at(l0!, 8 - COOKIE_BORDER, 8)).toEqual(at(l0!, 8, 8));
+    expect(at(l0!, 15 + COOKIE_BORDER, 15 + COOKIE_BORDER)).toEqual(at(l0!, 15, 15));
+  });
+
+  it("wraps a directional cookie's border (it tiles)", () => {
+    const [l0] = cookieLevels(quads, "directional", rect(8, 8, 8, 8));
+    expect(at(l0!, 7, 8)).toEqual(at(l0!, 15, 8)); // left of the first column: the last column
+    expect(at(l0!, 16, 15)).toEqual(at(l0!, 8, 15));
+    expect(at(l0!, 8, 7)).toEqual(at(l0!, 8, 15)); // below the bottom row: the top row
+    expect(at(l0!, 7, 8)).not.toEqual(at(l0!, 8, 8));
+  });
+
+  it("folds a point cookie's border as the octahedral map continues (mirrored, the other coordinate flipped)", () => {
+    const stripes = image(16, 8, (x, y) => [x * 16, y * 32, 128, 255]);
+    const [l0] = cookieLevels(stripes, "point", rect(8, 8, 8, 8));
+    for (let j = 0; j < 8; j++) {
+      expect(at(l0!, 7, 8 + j)).toEqual(at(l0!, 8, 8 + 7 - j)); // across the left side
+      expect(at(l0!, 16, 8 + j)).toEqual(at(l0!, 15, 8 + 7 - j)); // across the right side
+      expect(at(l0!, 8 + j, 7)).toEqual(at(l0!, 8 + 7 - j, 8)); // across the bottom
+    }
+  });
+
+  it("draws a point light's 2D cookie as an equirectangular panorama: up at the top of the octahedral square, +X on its right", () => {
+    // Top row white, else black; the half at longitude ≥ 0 (+X side) red, the other green, in the rows between.
+    const pano = image(16, 8, (x, y) => (y === 0 ? [255, 255, 255, 255] : x >= 8 ? [255, 0, 0, 255] : [0, 255, 0, 255]));
+    const [l0] = cookieLevels(pano, "point", rect(8, 8, 8, 8));
+    expect(at(l0!, 11, 15)[1]).toBeGreaterThan(200); // near +Y: the top row's white
+    expect(at(l0!, 11, 15)[2]).toBeGreaterThan(200);
+    expect(at(l0!, 15, 11)).toEqual([255, 0, 0, 255]); // near +X: red
+    expect(at(l0!, 8, 11)).toEqual([0, 255, 0, 255]); // near −X: green
+  });
+
+  it("bakes rgb × a in, linear, and writes alpha 1", () => {
+    const half = image(4, 4, () => [255, 255, 255, 128]);
+    const clear = image(4, 4, () => [255, 0, 0, 0]);
+    const [h] = cookieLevels(half, "spot", rect(4, 4, 4, 4));
+    const [c] = cookieLevels(clear, "spot", rect(4, 4, 4, 4));
+    const expected = Math.round(linearToSrgb(128 / 255) * 255);
+    expect(at(h!, 5, 5)).toEqual([expected, expected, expected, 255]);
+    expect(at(c!, 5, 5)).toEqual([0, 0, 0, 255]);
+  });
+
+  it("averages a box over each texel when the cookie shrinks to its rectangle", () => {
+    const checker = image(8, 8, (x, y) => ((x + y) & 1 ? [255, 255, 255, 255] : [0, 0, 0, 255]));
+    const [l0] = cookieLevels(checker, "spot", rect(4, 4, 4, 4));
+    const mid = Math.round(linearToSrgb(0.5) * 255);
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) expect(Math.abs(at(l0!, 4 + i, 4 + j)[0]! - mid)).toBeLessThanOrEqual(1);
+  });
+
+  it("writes each level down to the rectangle's last mip, only texels wholly inside the slot, each the linear mean of the four under it", () => {
+    const noise = image(16, 16, (x, y) => [(x * 37 + y * 11) % 256, (x * 5 + y * 71) % 256, (x * y * 13) % 256, 255]);
+    const r = rect(13, 9, 16, 16); // the slot starts at odd texels (9, 5): its first level-1 texel is half outside
+    const levels = cookieLevels(noise, "spot", r);
+    expect(levels.map((l) => l.level)).toEqual([0, 1, 2]);
+    expect(r.mips).toBe(3);
+    const sx = r.x - COOKIE_BORDER, sy = r.y - COOKIE_BORDER, sw = r.width + 2 * COOKIE_BORDER, sh = r.height + 2 * COOKIE_BORDER;
+    for (const l of levels) {
+      const step = 1 << l.level;
+      expect(l.x * step).toBeGreaterThanOrEqual(sx);
+      expect(l.y * step).toBeGreaterThanOrEqual(sy);
+      expect((l.x + l.width) * step).toBeLessThanOrEqual(sx + sw);
+      expect((l.y + l.height) * step).toBeLessThanOrEqual(sy + sh);
+      expect(l.data.length).toBe(l.width * l.height * 4);
+    }
+    expect(levels[1]!.x).toBe(Math.ceil(sx / 2));
+    const lin = (b: number) => srgbToLinear(b / 255);
+    for (let k = 1; k < levels.length; k++) {
+      const l = levels[k]!, p = levels[k - 1]!;
+      for (let y = l.y; y < l.y + l.height; y++) {
+        for (let x = l.x; x < l.x + l.width; x++) {
+          for (let c = 0; c < 3; c++) {
+            const mean = (lin(at(p, 2 * x, 2 * y)[c]!) + lin(at(p, 2 * x + 1, 2 * y)[c]!) + lin(at(p, 2 * x, 2 * y + 1)[c]!) + lin(at(p, 2 * x + 1, 2 * y + 1)[c]!)) / 4;
+            // From the bytes of the level above, a step of rounding each.
+            expect(Math.abs(at(l, x, y)[c]! - Math.round(linearToSrgb(mean) * 255))).toBeLessThanOrEqual(2);
+          }
+          expect(at(l, x, y)[3]).toBe(255);
+        }
+      }
+    }
+  });
+});

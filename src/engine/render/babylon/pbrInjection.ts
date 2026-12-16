@@ -257,8 +257,8 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
   // (`info=computeAreaLighting…`) isn't matched.
   areaLighting: {
     kind: "perLightAfter",
-    wgsl: { match: "!(preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*?\\bvLightData(\\d+)\\b[^;]*;\\s*#endif)", restate: "$1", index: 2 },
-    glsl: { match: "!(preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*?\\bvLightData(\\d+)\\b[^;]*;\\s*#endif)", restate: "$1", index: 2 },
+    wgsl: { match: "!(preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*?\\b(?:vLightData|light(?=\\d+\\.vLightData\\b))(\\d+)[^;]*;\\s*#endif)", restate: "$1", index: 2 },
+    glsl: { match: "!(preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*?\\b(?:vLightData|light(?=\\d+\\.vLightData\\b))(\\d+)[^;]*;\\s*#endif)", restate: "$1", index: 2 },
   },
   // ADR 0785 §6.6: Babylon's geometry-configuration normal writes, the whole statement (the replacement ends with ";", so
   // nothing is left behind it on its own line), the vector captured.
