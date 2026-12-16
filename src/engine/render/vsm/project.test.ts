@@ -1,0 +1,194 @@
+// ADR 0782 §5 (wave 2, T14): the projection on a fake device. Its kernels only run in a browser (both are validated with
+// naga); here: what each binds, the parameters a view writes (its packing, the tier's level bias and levels, the
+// normal biases, the pools' columns), the two dispatches, the mask a view gets and makes again only at a new size, and
+// nothing made on the device in a steady frame.
+import { describe, expect, it } from "vitest";
+import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
+import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
+import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
+import { createVirtualShadows } from "./index";
+import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectView } from "./project";
+import { VsmRaster } from "./raster";
+
+interface FakeBuffer extends GpuBuffer {
+  label: string;
+  size: number;
+  bytes: Uint8Array;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function fakeDevice() {
+  const made = { buffers: 0, textures: 0, groups: 0, pipelines: 0 };
+  const modules: { label: string; code: string }[] = [];
+  const groups: any[] = [];
+  const textures: any[] = [];
+  const buffers: FakeBuffer[] = [];
+  const device = {
+    createBuffer: ({ size, label }: { size: number; label: string }) => {
+      made.buffers++;
+      const b: FakeBuffer = { label, size, bytes: new Uint8Array(size), destroy: () => {}, mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size), unmap: () => {} };
+      buffers.push(b);
+      return b;
+    },
+    createTexture: (d: any) => {
+      made.textures++;
+      const t = { ...d, destroyed: false, destroy: () => void (t.destroyed = true), createView: () => ({ label: `${d.label} view`, texture: t }) };
+      textures.push(t);
+      return t;
+    },
+    createShaderModule: (d: { label: string; code: string }) => (modules.push(d), { label: d.label, getCompilationInfo: async () => ({ messages: [] }) }),
+    createBindGroupLayout: (d: any) => d,
+    createPipelineLayout: (d: any) => d,
+    createComputePipeline: (d: any) => (made.pipelines++, d),
+    createRenderPipeline: (d: any) => d,
+    createBindGroup: (d: any) => (made.groups++, groups.push(d), d),
+    createRenderBundleEncoder: () => ({}),
+    queue: {
+      writeBuffer: (b: FakeBuffer, offset: number, data: ArrayBufferView | ArrayBufferLike) =>
+        b.bytes.set(ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data as ArrayBuffer), offset),
+      submit: () => {},
+    },
+    lost: new Promise<unknown>(() => {}),
+  } as unknown as GpuDevice;
+  return { device, made, modules, groups, textures, buffers };
+}
+
+function encoder() {
+  const log: string[] = [];
+  const enc = {
+    beginComputePass: () => {
+      let pipeline = "";
+      log.push("pass");
+      return {
+        setPipeline: (p: { label: string }) => void (pipeline = p.label),
+        setBindGroup: (i: number, g: { label: string }, offsets?: number[]) => void log.push(`  ${i} ${g.label}${offsets ? ` @${offsets[0]}` : ""}`),
+        dispatchWorkgroups: (x: number, y = 1) => void log.push(`  ${pipeline} ${x}x${y}`),
+        end: () => void log.push("end"),
+      };
+    },
+  } as unknown as GpuEncoder;
+  return { enc, log };
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+const commands = (): GpuCommands => ({ record: (work) => work({} as GpuEncoder), write: () => {}, submitted: (done) => done() });
+const tier = VIRTUAL_SHADOW_TIERS.high;
+
+function setup() {
+  const fake = fakeDevice();
+  const shadows = createVirtualShadows(fake.device, commands(), { tier, capacities: { localLights: 0, casters: 16, dirty: 8, bins: 4, views: 2, tiles: 100 } });
+  const raster = new VsmRaster(fake.device, shadows, { tier, bins: 4, clipDistances: false });
+  const projection = new VsmProjection(fake.device, shadows, raster, { tier, views: 2 });
+  return { ...fake, shadows, raster, projection };
+}
+
+const DEPTH_A = { label: "depth A" };
+const TO_WORLD = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 4, 5, 6, 1];
+const view = (over: Partial<VsmProjectView> = {}): VsmProjectView => ({
+  depth: DEPTH_A,
+  depthWidth: 330,
+  depthHeight: 250,
+  viewport: [0, 10, 321, 240],
+  toWorld: TO_WORLD,
+  rayX: [0, 1, 0, 0],
+  rayY: [0, 0.75, 0, 0],
+  far: 1000,
+  footprint: 0.002,
+  footprintBase: 0,
+  ...over,
+});
+
+describe("VsmProjection (ADR 0782 §5)", () => {
+  it("binds the core's lists, items, page table and maps, the min/max buffers and both pools", async () => {
+    const { projection, groups, shadows, raster, buffers } = setup();
+    expect(await projection.compiled).toEqual([]);
+    const b = shadows.buffers;
+    const minmax = groups.find((g) => g.label === "vsm min max");
+    const project = groups.find((g) => g.label === "vsm project");
+    const res = (g: { entries: { resource: { buffer?: unknown } }[] }) => g.entries.map((e) => e.resource.buffer ?? e.resource);
+    const staticMinMax = buffers.find((x) => x.label === "vsm static min max")!;
+    const compositeMinMax = buffers.find((x) => x.label === "vsm composite min max")!;
+    expect(res(minmax).slice(1)).toEqual([b.lists, b.items, b.pageTable, staticMinMax, compositeMinMax, raster.staticPool.view, raster.compositePool.view]);
+    expect(res(project).slice(1)).toEqual([b.lists, b.items, b.pageTable, b.maps, staticMinMax, compositeMinMax, raster.staticPool.view, raster.compositePool.view]);
+    // One vec2f per 4 × 4 block of every page.
+    expect(staticMinMax.size).toBe(tier.staticPages * 32 * 32 * 8);
+    expect(compositeMinMax.size).toBe(tier.compositePages * 32 * 32 * 8);
+  });
+
+  it("makes a view's rgba8unorm mask at the depth's size, again only when the size changes", () => {
+    const { projection, textures } = setup();
+    const a = projection.mask(0, 330, 250);
+    expect([a.width, a.height, (a.texture as { format: string }).format, (a.texture as { usage: number }).usage]).toEqual([330, 250, "rgba8unorm", 0x08 | 0x04]);
+    expect(projection.mask(0, 330, 250)).toBe(a);
+    const b = projection.mask(0, 660, 500);
+    expect(b).not.toBe(a);
+    expect(textures.find((t) => t === a.texture).destroyed).toBe(true);
+    expect(projection.mask(1, 10, 10)).not.toBe(b);
+  });
+
+  it("records the min/max over both lists' capacities, then a thread a pixel of the internal viewport", () => {
+    const { projection } = setup();
+    const { enc, log } = encoder();
+    projection.mask(1, 330, 250);
+    projection.encode(enc, 1, view(), { normalBias: 0.02 });
+    expect(log).toEqual([
+      "pass",
+      "  0 vsm min max @256",
+      `  vsm min max ${Math.max(tier.pagesPerFrame, tier.compositePages)}x2`,
+      "  0 vsm project @256",
+      "  1 vsm project view",
+      "  vsm project 41x30",
+      "end",
+    ]);
+  });
+
+  it("writes the view packing, the tier's level bias and levels, the normal biases and the pools' columns", () => {
+    const { projection, buffers, raster } = setup();
+    const { enc } = encoder();
+    projection.mask(1, 330, 250);
+    projection.encode(enc, 1, view(), { normalBias: 0.02 });
+    const bytes = buffers.find((b) => b.label === "vsm project")!.bytes.buffer;
+    const f = new Float32Array(bytes, 256, 48);
+    const u = new Uint32Array(bytes, 256, 48);
+    expect([...f.subarray(0, 16)]).toEqual(TO_WORLD);
+    expect([...f.subarray(16, 24)]).toEqual([0, 1, 0, 0, 0, 0.75, 0, 0]);
+    expect([...u.subarray(24, 28)]).toEqual([0, 10, 321, 240]);
+    expect([f[28], f[29], f[30], f[31]]).toEqual([1000, expect.closeTo(0.002, 6), 0, tier.lodBias]);
+    expect([u[32], u[33]]).toEqual([0, tier.lastLevel - tier.firstLevel + 1]);
+    expect([f[34], f[35]]).toEqual([VSM_NORMAL_BIAS, expect.closeTo(0.02, 6)]);
+    expect([u[36], u[37], u[38], u[39]]).toEqual([raster.staticPool.columns, raster.compositePool.columns, tier.staticPages, tier.compositePages]);
+    expect([f[40], f[41], f[42]]).toEqual([4, 5, 6]);
+  });
+
+  it("makes nothing in a steady frame; a new depth texture or mask makes only the view's group again", () => {
+    const { projection, made } = setup();
+    const { enc } = encoder();
+    projection.mask(0, 330, 250);
+    projection.encode(enc, 0, view(), { normalBias: 0 });
+    const after = { ...made };
+    for (let i = 0; i < 3; i++) projection.encode(enc, 0, view(), { normalBias: 0 });
+    expect(made).toEqual(after);
+    projection.encode(enc, 0, view({ depth: { label: "depth B" } }), { normalBias: 0 });
+    expect(made.groups).toBe(after.groups + 1);
+    projection.mask(0, 100, 100);
+    projection.encode(enc, 0, view({ depth: { label: "depth B" }, viewport: [0, 0, 100, 100] }), { normalBias: 0 });
+    expect(made.groups).toBe(after.groups + 2);
+  });
+
+  it("records nothing for a view without a mask", () => {
+    const { projection } = setup();
+    const { enc, log } = encoder();
+    projection.encode(enc, 0, view(), { normalBias: 0 });
+    expect(log).toEqual([]);
+  });
+
+  it("reads the composite page only when this view's compose list holds the entry, and only allocated, valid pages", () => {
+    const { modules } = setup();
+    const code = modules.find((m) => m.label === "vsm project")!.code;
+    expect(code).toContain("items[lists[VSM_LIST_COMPOSE].first + c].entry == entry");
+    expect(code).toContain("(word & (VSM_ALLOCATED | VSM_VALID)) == (VSM_ALLOCATED | VSM_VALID)");
+    // PCF: the min/max skip before the 4 × 4 loads, and taps clamped inside the page.
+    expect(code.indexOf("if (o.depth <= range.x) { return 1.0; }")).toBeLessThan(code.indexOf("vsmPoolDepth(o, base + vec2i(i, j))"));
+    expect(code).toContain("clamp(t, vec2i(0), vec2i(127))");
+  });
+});
