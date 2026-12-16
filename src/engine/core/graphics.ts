@@ -308,6 +308,12 @@ export interface QualityTier {
    * Low and Medium off, High and Ultra on; a tier written before it reads off.
    */
   screenSpaceLensFlare: boolean;
+  /**
+   * Local lights sampled per pixel with traced shadows (ADR 0783 §9; WebGPU with the upscaler's `taa`): off keeps the
+   * clustered loop; low, medium and high sample more (`render/lights/manyLightRules.ts`). Low and Medium off, High
+   * medium, Ultra high; a tier written before it reads off.
+   */
+  manyLights: ScreenEffectQuality;
 }
 
 /** The cookie atlas's side in texels (ADR 0785 §2.2); 0 is no atlas. */
@@ -363,10 +369,10 @@ export const defaultGraphics = (): GraphicsSettings => ({
   autoDetect: false,
   targetFrameRate: 60,
   tiers: [
-    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 0, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0.25, cookieAtlas: 1024, cookieLights: 4, screenSpaceLensFlare: false },
-    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "low", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "low", ssgi: "off", softShadows: false, contactShadows: true, areaLights: 4, volumetricClouds: "low", terrainDetail: "medium", subsurface: "low", parallaxSteps: 8, hairQuality: "high", detailDensity: 0.5, detailDistance: 0.75, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 1, planarResolution: 0.25, cookieAtlas: 2048, cookieLights: 8, screenSpaceLensFlare: false },
-    { name: "High", renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "quality", dynamicResolution: true, dynamicResolutionMin: 0.5, planarReflections: 2, planarResolution: 0.5, cookieAtlas: 2048, cookieLights: 16, screenSpaceLensFlare: true },
-    { name: "Ultra", renderScale: 1, antialias: "taa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 200, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", volumetricFog: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 32, hairQuality: "high", detailDensity: 1, detailDistance: 1.25, upscaling: "nativeAA", dynamicResolution: true, dynamicResolutionMin: 0.5, planarReflections: 4, planarResolution: 0.75, cookieAtlas: 4096, cookieLights: 32, screenSpaceLensFlare: true },
+    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 0, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0.25, cookieAtlas: 1024, cookieLights: 4, screenSpaceLensFlare: false, manyLights: "off" },
+    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "low", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "low", ssgi: "off", softShadows: false, contactShadows: true, areaLights: 4, volumetricClouds: "low", terrainDetail: "medium", subsurface: "low", parallaxSteps: 8, hairQuality: "high", detailDensity: 0.5, detailDistance: 0.75, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 1, planarResolution: 0.25, cookieAtlas: 2048, cookieLights: 8, screenSpaceLensFlare: false, manyLights: "off" },
+    { name: "High", renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "quality", dynamicResolution: true, dynamicResolutionMin: 0.5, planarReflections: 2, planarResolution: 0.5, cookieAtlas: 2048, cookieLights: 16, screenSpaceLensFlare: true, manyLights: "medium" },
+    { name: "Ultra", renderScale: 1, antialias: "taa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 200, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", volumetricFog: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 32, hairQuality: "high", detailDensity: 1, detailDistance: 1.25, upscaling: "nativeAA", dynamicResolution: true, dynamicResolutionMin: 0.5, planarReflections: 4, planarResolution: 0.75, cookieAtlas: 4096, cookieLights: 32, screenSpaceLensFlare: true, manyLights: "high" },
   ],
 });
 
@@ -392,8 +398,11 @@ const UPSCALING_BEFORE: Pick<QualityTier, "upscaling" | "dynamicResolution" | "d
  */
 const HDRP_GAPS_BEFORE: Pick<QualityTier, "planarReflections" | "planarResolution" | "cookieAtlas" | "cookieLights" | "screenSpaceLensFlare"> = { planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false };
 
+/** ADR 0783 §9: a tier written before `manyLights` keeps the clustered lights whatever its name. */
+const MANY_LIGHTS_BEFORE: Pick<QualityTier, "manyLights"> = { manyLights: "off" };
+
 /** Tier settings besides `RENDERING_KEYS` that a tier may carry (`hairQuality`, the upscaling and the HDRP-gap fields have their own default rules). */
-const OTHER_KEYS = ["hairQuality", "upscaling", "dynamicResolution", "dynamicResolutionMin", "planarReflections", "planarResolution", "cookieAtlas", "cookieLights", "screenSpaceLensFlare"] as const;
+const OTHER_KEYS = ["hairQuality", "upscaling", "dynamicResolution", "dynamicResolutionMin", "planarReflections", "planarResolution", "cookieAtlas", "cookieLights", "screenSpaceLensFlare", "manyLights"] as const;
 
 /**
  * The tier settings that change the pipelines draws need (ADR 0080), as a key: the sample count, the
@@ -449,6 +458,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       Object.assign(tier, UPSCALING_BEFORE);
       // ADR 0785 §8: without the HDRP-gap fields, none of them (as before them).
       Object.assign(tier, HDRP_GAPS_BEFORE);
+      Object.assign(tier, MANY_LIGHTS_BEFORE); // ADR 0783 §9: off unless written
       for (const key of Object.keys(t)) if (!TIER_KEYS.includes(key)) problems.push(`${at} ("${t.name}"): unknown setting "${key}".`);
       const bad = (key: string, expected: string) => problems.push(`${at} ("${t.name}"): ${key} should be ${expected}; using ${JSON.stringify(tier[key as keyof QualityTier])}.`);
       if (t.renderScale !== undefined) {
@@ -510,7 +520,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
         if (typeof t.dynamicResolutionMin === "number" && t.dynamicResolutionMin >= 0.33 && t.dynamicResolutionMin <= 1) tier.dynamicResolutionMin = t.dynamicResolutionMin;
         else bad("dynamicResolutionMin", "a number from 0.33 to 1");
       }
-      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "occlusionBuffer" | "ssr" | "ssgi" | "volumetricClouds" | "terrainDetail" | "subsurface" | "hairQuality" | "upscaling">(key: K, options: readonly QualityTier[K][]) => {
+      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "occlusionBuffer" | "ssr" | "ssgi" | "volumetricClouds" | "terrainDetail" | "subsurface" | "hairQuality" | "upscaling" | "manyLights">(key: K, options: readonly QualityTier[K][]) => {
         const v = t[key];
         if (v === undefined) return;
         if (options.includes(v as QualityTier[K])) tier[key] = v as QualityTier[K];
@@ -529,6 +539,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       choice("terrainDetail", TERRAIN_DETAILS);
       choice("subsurface", SUBSURFACE_QUALITIES);
       choice("upscaling", UPSCALE_MODES);
+      choice("manyLights", SCREEN_EFFECT_QUALITIES);
       // ADR 0691 §3: a tier written before hair quality existed follows its shader level, as the prepass did (low: none).
       if (t.hairQuality === undefined) tier.hairQuality = tier.shaderLevel === "low" ? "low" : "high";
       else choice("hairQuality", HAIR_QUALITIES);

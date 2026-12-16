@@ -1,0 +1,206 @@
+/**
+ * Many lights (ADR 0783): local lights sampled per pixel and their shadows traced, renderer-neutral, raw WebGPU, no
+ * Babylon. Its port is `ManyLights`: the Babylon side (`babylon/manyLightsTask.ts`, `babylon/manyLightsFeed.ts`, wave 2)
+ * hands it the frame's local lights (`setLights`), records a view's passes into its encoder (`encodeView`) and binds the
+ * lighting textures it wrote (`outputs`) in the opaque materials; `counters` feeds the Profiler and `RenderStats`.
+ * Internal: not public API.
+ *
+ * README — who owns which file (ADR 0783, Build plan; one writer each):
+ *
+ * | File | Owner | What |
+ * |---|---|---|
+ * | `index.ts` (this) | M5 lead | The port: `ManyLights` and the shapes it takes. Contract; changes go through the lead |
+ * | `layout.ts`, test | M5 lead (T1) | Every GPU record's words and the WGSL generated from them. Contract |
+ * | `visibility.ts`, test | M5 lead | The WGSL contract of the three tracers (§4, §8), stubs that answer unknown |
+ * | `lightTable.ts`, test | T2 | Rows from light descriptions, change tracking, growth |
+ * | `gridMath.ts`, `lightGrid.ts`, tests | T3 | The grid's cell maths (KSL) and its coarse and main passes |
+ * | `depthChain.ts`, test | T4 | Nearest and farthest view depth, mip by mip |
+ * | `samplingMath.ts`, test | T5 | Reservoirs, the unlisted clamp, warping, weights (KSL: WGSL and its JavaScript twin) |
+ * | `lightEval.ts`, test | T6 | One light at one surface point, as Babylon's PBR lights it (KSL) |
+ * | `noise.ts`, `noiseData.ts` | T7 | The spatio-temporal blue-noise mask (data from `tools/blue-noise/`) |
+ * | `counters.ts`, test | T10 | Counter readback into `ManyLightsCounters` |
+ * | `sampling.ts`, `guiding.ts` | T13 (wave 2) | Sampling and visible lists |
+ * | `trace.ts` | T14 (wave 2) | The screen tracer and the ray dispatch |
+ * | `shade.ts`, `denoise.ts` | T15, T16 (wave 2) | Shading and upsample; temporal and spatial filters |
+ * | `create.ts` | T17 (wave 2) | `createManyLights`, composing the above behind this port |
+ *
+ * Elsewhere: `render/lights/manyLightRules.ts` (the tier table, which lights the table holds, `LightShadowMethod`),
+ * `render/lights/iesAtlas.ts` (the IES atlas rows), `core/graphics.ts`'s `manyLights` tier field.
+ *
+ * Views are plain numbers the module hands out and reuses once released, so a frame allocates nothing. Every `set…`
+ * copies what it's given; callers may reuse their arrays and state objects.
+ */
+import type { GpuEncoder } from "../gpuKernels/commands";
+import type { ManyLightsLevel } from "../lights/manyLightRules";
+
+export { MAX_LIGHTS } from "./layout";
+
+/** What a light's type is in the table: an area light's shape rides with it (ADR 0785 §3). */
+export type ManyLightType = "point" | "spot" | "area";
+
+/**
+ * One local light as the feed describes it each frame (the table copies it into a row, `layout.ts`'s `LIGHT`). Vectors
+ * are world space. The feed keeps one object per light and rewrites it in place.
+ */
+export interface ManyLightDescription {
+  readonly type: ManyLightType;
+  /** World position (an area light's centre). */
+  readonly position: ArrayLike<number>;
+  /** Unit direction it shines along: a spot's and an area light's node +Z. Ignored for point lights. */
+  readonly direction: ArrayLike<number>;
+  /** An area light's unit X and Y axes (its node's, normalised). Ignored for point and spot lights. */
+  readonly axisX: ArrayLike<number>;
+  readonly axisY: ArrayLike<number>;
+  /** An area light's shape and size in metres (`Light.areaShape`, `width`, `height`). */
+  readonly areaShape: "rectangle" | "disc" | "tube";
+  readonly width: number;
+  readonly height: number;
+  /** Metres (0: no limit). */
+  readonly range: number;
+  /** Linear colour × intensity in the frame's light units (ADR 0686), 3 numbers. */
+  readonly color: ArrayLike<number>;
+  /** A spot's full cone angle and edge softness (`Light.spotAngle` in degrees, `spotSoftness` 0–1). */
+  readonly spotAngle: number;
+  readonly spotSoftness: number;
+  /** Its IES atlas row (`lights/iesAtlas.ts`), or -1 without a profile (or while it loads). */
+  readonly iesRow: number;
+  /** Whether its samples trace a ray (`Light.castShadows`). */
+  readonly castShadows: boolean;
+  /** `Light.sourceRadius` and `Light.shadowSoftness`: samples pick points on a sphere of `radius × softness / 0.3`. */
+  readonly sourceRadius: number;
+  readonly shadowSoftness: number;
+  /** Its virtual shadow map's index (0782), or -1 without one. */
+  readonly virtualMap: number;
+}
+
+/** What `createManyLights` (T17) takes. */
+export interface ManyLightsOptions {
+  /** The tier's `manyLights` quality (the pass doesn't exist at `off`). */
+  readonly quality: ManyLightsLevel;
+  /** The largest internal size any view will have (the upscaler's `maxScale` × the output), for the textures. */
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  /** Views at once (the camera, a scene view). */
+  readonly views: number;
+  /** The adapter has `rg11b10ufloat-renderable`: lighting textures use it, else `rgba16float` (§5). */
+  readonly rg11b10: boolean;
+}
+
+/** A view registered with `addView`. */
+export type ManyLightsViewId = number;
+
+/**
+ * A view's state, as `setView` copies it each frame. Matrices are column-major 4 × 4 (16 numbers); view space is
+ * Babylon's left-handed one (+Z forward).
+ */
+export interface ManyLightsViewState {
+  /** World to view, and back. */
+  readonly view: ArrayLike<number>;
+  readonly inverseView: ArrayLike<number>;
+  /** Last frame's world to clip (this frame's on the first frame or after a cut). */
+  readonly previousClip: ArrayLike<number>;
+  /** The internal viewport in pixels this frame (at most the options' maximum). */
+  readonly width: number;
+  readonly height: number;
+  /** The camera's near and far planes (the grid spans them, far clamped by the module). */
+  readonly near: number;
+  readonly far: number;
+  /** `tan(fovX / 2)` and `tan(fovY / 2)`. */
+  readonly projectX: number;
+  readonly projectY: number;
+  /** The upscaler's sub-pixel jitter this frame, in pixels. */
+  readonly jitterX: number;
+  readonly jitterY: number;
+  /** The frame's pre-exposure (ADR 0707). */
+  readonly exposure: number;
+  /** The camera cut this frame (`render/temporalHistory.ts`): no history, lists and reprojection start over. */
+  readonly cut: boolean;
+}
+
+/** The geometry pass's textures a view reads this frame (renderer texture views, as WebGPU `GPUTextureView`s). */
+export interface ManyLightsViewInputs {
+  /** View depth (`r32float`, linear, positive). */
+  readonly depth: unknown;
+  /** View normals. */
+  readonly normals: unknown;
+  /** Specular colour and roughness (ADR 0687's reflectivity target). */
+  readonly reflectivity: unknown;
+  /** Linear screen-space motion (ADR 0685). */
+  readonly velocity: unknown;
+  /** Bumped whenever any view above is a new texture, so the module rebuilds its bind groups. */
+  readonly version: number;
+}
+
+/** The lighting a view's opaque materials read (§1), at internal resolution, pre-exposed. */
+export interface ManyLightsOutputs {
+  /** Shadowed diffuse irradiance of the local lights, without albedo (`rg11b10ufloat` or `rgba16float`). */
+  readonly diffuse: unknown;
+  /** Shadowed specular radiance (GGX with the pixel's roughness and specular colour). */
+  readonly specular: unknown;
+  /** Shadowed over unshadowed luminance of the same samples (`r16float`), for lobes the pass can't shade. */
+  readonly ratio: unknown;
+  /** Bumped whenever a texture above is replaced (a resize past the maximum, a lost device), so materials rebind. */
+  readonly version: number;
+}
+
+/** A view's counters, read back a few frames late (zeros until they arrive; §10). */
+export interface ManyLightsCounters {
+  /** Rows in the light table (CPU side, this frame). */
+  readonly lights: number;
+  /** Grid indices written, cells cut at the per-cell cap (D37), cells cut by a full pool, cells skipped behind depth. */
+  readonly gridIndices: number;
+  readonly cappedCells: number;
+  readonly poolOverflowCells: number;
+  readonly skippedCells: number;
+  /** Samples picked. */
+  readonly samples: number;
+  /** Rays by the source that answered (§4), and rays shared as duplicates. */
+  readonly raysScreenBlocked: number;
+  readonly raysScreenClear: number;
+  readonly raysVirtualMap: number;
+  readonly raysDistanceField: number;
+  readonly raysUnknown: number;
+  readonly raysDuplicate: number;
+  /** Virtual-map pages the samples requested. */
+  readonly pagesRequested: number;
+  /** Mean visible-list length over tiles with a list. */
+  readonly meanListLength: number;
+  /** Pixels whose history was rejected. */
+  readonly historyResets: number;
+}
+
+/**
+ * One device's local lights and the per-view passes that sample, trace, shade and denoise them (ADR 0783 §1–§5). The
+ * port the Babylon side calls. Each frame: `setLights` once, then per view `setView` and `encodeView` (before the view's
+ * render pass, after its geometry pass), then the materials bind `outputs`.
+ */
+export interface ManyLights {
+  /** The kernels' compile errors, once compiled (empty when they compiled). */
+  readonly compiled: Promise<string[]>;
+  /** The device was lost: every call does nothing and the owner builds a new module. */
+  readonly lost: boolean;
+
+  /**
+   * This frame's local lights, the first `count` of `lights` (the feed's reused objects). Rows that changed are written
+   * at the next `encodeView`; the table grows by doubling past its capacity.
+   */
+  setLights(lights: ArrayLike<ManyLightDescription>, count: number): void;
+
+  /** A view. Null when full. */
+  addView(): ManyLightsViewId | null;
+  /** Copies `state` for this frame. */
+  setView(view: ManyLightsViewId, state: ManyLightsViewState): void;
+  removeView(view: ManyLightsViewId): void;
+
+  /**
+   * Records `view`'s passes into `encoder` (outside a pass): table upload, depth chain, light grid, sampling, tracing,
+   * visible lists, shading and denoising, reading `inputs` and writing `outputs(view)`.
+   */
+  encodeView(encoder: GpuEncoder, view: ManyLightsViewId, inputs: ManyLightsViewInputs): void;
+  /** The textures `view`'s materials read (the same object each call, updated in place). */
+  outputs(view: ManyLightsViewId): ManyLightsOutputs;
+  /** `view`'s latest counters (one object per view, updated in place). */
+  counters(view: ManyLightsViewId): ManyLightsCounters;
+
+  dispose(): void;
+}

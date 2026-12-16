@@ -9,7 +9,7 @@ import { MemoryStorage, Storage } from "../platform/Storage";
 // Graphics class that switches the active tier.
 
 const DEFAULT_NAMES = ["Low", "Medium", "High", "Ultra"];
-const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false };
+const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "off" };
 // HIGH is what a stored tier without its fields reads: High's values, but every pixel and no dynamic resolution (ADR 0780 §1.7), not High's upscaling.
 
 afterEach(() => {
@@ -28,8 +28,8 @@ describe("parseGraphics", () => {
     const raw = {
       defaultTier: "Only",
       tiers: [
-        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 4, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "performance", dynamicResolution: true, dynamicResolutionMin: 0.33, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false },
-        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 64, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "ultraPerformance", dynamicResolution: false, dynamicResolutionMin: 1, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false },
+        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 4, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "performance", dynamicResolution: true, dynamicResolutionMin: 0.33, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "low" },
+        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 64, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "ultraPerformance", dynamicResolution: false, dynamicResolutionMin: 1, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "high" },
       ],
     };
     const { graphics, problems } = parseGraphics(raw);
@@ -628,6 +628,41 @@ describe("upscaling tier fields (ADR 0780 §1.7, §2.3)", () => {
   it("don't key pipelines: the upscaler is the frame graph's (its plan key), the bias a uniform", () => {
     const high = defaultTier("High");
     expect(pipelineTierKey({ ...high, upscaling: "performance", dynamicResolution: false, dynamicResolutionMin: 0.8 })).toBe(pipelineTierKey(high));
+  });
+});
+
+describe("the manyLights tier field (ADR 0783 §9)", () => {
+  it("defaults off at Low and Medium, medium at High, high at Ultra", () => {
+    expect(defaultGraphics().tiers.map((t) => [t.name, t.manyLights])).toEqual([
+      ["Low", "off"],
+      ["Medium", "off"],
+      ["High", "medium"],
+      ["Ultra", "high"],
+    ]);
+  });
+  it("reads off in a tier written before it, whatever its name, so stored projects keep the clustered lights", () => {
+    const { graphics, problems } = parseGraphics({ defaultTier: "High", tiers: [{ name: "Low" }, { name: "High" }, { name: "Ultra" }, { name: "Mine" }] });
+    expect(problems).toEqual([]);
+    expect(graphics.tiers.map((t) => t.manyLights)).toEqual(["off", "off", "off", "off"]);
+  });
+  const one = (patch: Record<string, unknown>) => parseGraphics({ defaultTier: "A", tiers: [{ name: "A", ...patch }] });
+  it("reads every quality it offers, as a tier setting", () => {
+    for (const v of ["off", "low", "medium", "high"]) {
+      const { graphics, problems } = one({ manyLights: v });
+      expect(problems).toEqual([]);
+      expect(graphics.tiers[0]!.manyLights).toBe(v);
+    }
+  });
+  it("reports a bad value and keeps off", () => {
+    for (const v of ["ultra", 2, true, null]) {
+      const { graphics, problems } = one({ manyLights: v });
+      expect(problems, JSON.stringify(v)).toHaveLength(1);
+      expect(graphics.tiers[0]!.manyLights).toBe("off");
+    }
+  });
+  it("round-trips the default tiers through a stored section", () => {
+    const { graphics } = parseGraphics(JSON.parse(JSON.stringify(defaultGraphics())));
+    expect(graphics.tiers.map((t) => t.manyLights)).toEqual(["off", "off", "medium", "high"]);
   });
 });
 

@@ -25,11 +25,16 @@ import type { FroxelGrid } from "./volumetricGrid";
  *   when the DBuffer is on;
  * - `lensFlareOcclusion`: the flares' visibility from the geometry pass's depth, before the upscaler (§4.2);
  * - `panini`, `lensFlare`, `sslf`: after motion blur, in HDRP's order (§4.1); `sslf` inside bloom.
+ *
+ * ADR 0783 adds `manyLights`: local lights sampled, traced, shaded and denoised into the lighting textures, after the
+ * geometry pass (and the DBuffer's resolve, whose targets it reads) and before the render pass, whose opaque materials
+ * read them. Planned by T17 (wave 2); no plan has it yet.
  */
 export type PassKind =
   | "clear"
   | "planar"
   | "geometry"
+  | "manyLights"
   | "dbuffer"
   | "decalResolve"
   | "contactShadows"
@@ -220,8 +225,24 @@ export interface CameraPassPlan {
    * is `decalEmissive`.
    */
   readonly dbuffer: DBufferRequest | null;
+  /**
+   * ADR 0783 §1: the light pre-pass (`manyLights`), or null without it. The key holds its quality and texture format;
+   * lights, their count and the light table are per-frame data. Always null until T17 plans it.
+   */
+  readonly manyLights: ManyLightsPlan | null;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
+}
+
+/**
+ * ADR 0783 §1, §5, §9: the light pre-pass's part of a plan. It needs the geometry pass with normals, reflectivity and
+ * linear motion, and the upscaler (`taa`), whose accumulation finishes its noise.
+ */
+export interface ManyLightsPlan {
+  /** The tier's `manyLights` quality (never `off` here). */
+  readonly quality: "low" | "medium" | "high";
+  /** The lighting textures are `rg11b10ufloat` (the adapter renders it), else `rgba16float`. */
+  readonly rg11b10: boolean;
 }
 
 /** The geometry pass's textures beside view depth (see `CameraPassPlan.geometry`). */
@@ -409,6 +430,7 @@ export function planCameraPasses(
     transmissive,
     planar,
     dbuffer,
+    manyLights: null,
   };
   return { ...plan, key: layoutKey(plan) };
 }
@@ -441,6 +463,7 @@ export function planPlanarView(o: { msaa: boolean }): CameraPassPlan {
     upscale: null,
     planar: null,
     dbuffer: null,
+    manyLights: null,
   };
   return { ...plan, key: `mirror:${layoutKey(plan)}` };
 }
