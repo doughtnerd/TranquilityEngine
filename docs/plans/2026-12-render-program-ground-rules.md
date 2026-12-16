@@ -21,6 +21,9 @@
      `src/engine/tests/coreImports.test.ts`, and any guard your brief names
    - **Never `git stash` during a merge** (it drops the merge). To prove a test fails before, revert the source file
      alone with `git show <base>:<path>`, run, restore.
+   - **No timing benches in the container** (owner's rule): software WebGPU runs at seconds a frame and other agents
+     skew it. Prove performance work with unit tests or deterministic counters (draws, allocations, dirty marks), and
+     give the owner the laptop command.
    - **Never Playwright**, never the full Vitest suite, never `test:e2e`.
 6. **Tests go through the real interface** (CLAUDE.md): no test-only exports, members, flags or hooks.
    - A bug fix or new behaviour gets a test, and you prove it fails without the change (revert the source, run it,
