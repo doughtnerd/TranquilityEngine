@@ -1,7 +1,7 @@
 // Where everything sits on a shader graph node (ADR 0046). Fixed rows, so port positions are known
 // without measuring the DOM: the panel draws from them and xyflow's core hit-tests with them.
 // Rows from the top: the header, each output, each input, then each setting.
-import { nodeDef, nodePorts, settingValue, type PortDef, type SettingDef, type ValueType } from "../../../../engine/render/shaderGraph/nodes";
+import { nodeDef, nodePorts, nodeSettings, settingValue, type PortDef, type SettingDef, type ValueType } from "../../../../engine/render/shaderGraph/nodes";
 import type { GraphNode, ShaderGraph } from "../../../../engine/scene/shaderGraph";
 
 export const HEADER = 26;
@@ -40,7 +40,8 @@ export function inlineFields(port: PortDef, connected: boolean, dynamic: ValueTy
 /** A node's size and rows. `connected` says which inputs have a connection; `dynamic` is the node's resolved dynamic type. */
 export function nodeBox(node: GraphNode, graph: ShaderGraph, connected: (port: string) => boolean, dynamic: ValueType = "float"): NodeBox {
   const ports = nodePorts(node, graph);
-  const settings = nodeDef(node.type)?.settings ?? [];
+  const def = nodeDef(node.type);
+  const settings = !def ? [] : graph.subgraph ? (def.settings ?? []) : nodeSettings(def, graph.target);
   const rows: NodeRow[] = [...ports.outputs.map((port) => ({ kind: "output" as const, port })), ...ports.inputs.map((port) => ({ kind: "input" as const, port })), ...settings.map((setting) => ({ kind: "setting" as const, setting }))];
   const fields = Math.max(1, ...ports.inputs.map((p) => inlineFields(p, connected(p.id), dynamic)));
   const width = BASE_WIDTH + (fields - 1) * FIELD_WIDTH + (node.type === "output" ? 24 : 0);

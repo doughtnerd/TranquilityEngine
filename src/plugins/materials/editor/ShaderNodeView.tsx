@@ -151,6 +151,8 @@ function SettingField(props: { node: GraphNode; setting: SettingDef; graph: Shad
   else if (setting.kind === "keyword") field = select([{ value: "", label: "(pick a keyword)" }, ...(graph.keywords ?? []).map((k) => ({ value: k.name, label: k.name }))]);
   else if (setting.kind === "texture")
     field = <AssetPicker class={`${NO_DRAG} ${NO_WHEEL}`} label={label} kinds={TEXTURE_SLOT} none="White" value={value} disabled={props.readOnly} onCommit={(v) => props.onValue(v, false)} />;
+  else if (setting.kind === "diffusion")
+    field = <AssetPicker class={`${NO_DRAG} ${NO_WHEEL}`} label={label} kinds={["diffusion"]} none={graph.target === "subsurface" ? "Skin (built-in)" : "None (inline scattering)"} value={value} disabled={props.readOnly} onCommit={(v) => props.onValue(v, false)} />;
   else if (setting.kind === "color") field = <ColorField class={NO_DRAG} label={label} disabled={props.readOnly} value={value} onValue={props.onValue} />;
   else field = <input type="text" class={NO_DRAG} aria-label={label} disabled={props.readOnly} value={value} onChange={(e) => props.onValue((e.currentTarget as HTMLInputElement).value, false)} />;
   return (

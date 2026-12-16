@@ -12,6 +12,7 @@ import type { FieldValue } from "../engine/editor";
 import { isImportCompanionPath } from "../engine/scene/importSettings";
 import { BUILTIN_MESHES } from "../engine/scene/models";
 import { BUILTIN_EFFECT_TYPES } from "../engine/scene/effectType";
+import { BUILTIN_DIFFUSION_PROFILES } from "../engine/scene/diffusionProfile";
 import { fieldKindKnown, satisfiesFieldKind, subAssetEntries } from "./assetKindLookup";
 import { parseAssetRef } from "./assetRefValues";
 import { logMessage } from "./messages";
@@ -27,6 +28,7 @@ const fileName = (path: string) => {
 const BUILTINS: Partial<Record<AssetFieldKind, readonly string[]>> = {
   mesh: BUILTIN_MESHES.map((m) => `builtin:${m}`),
   effecttype: BUILTIN_EFFECT_TYPES,
+  diffusion: BUILTIN_DIFFUSION_PROFILES, // ADR 0785 §5.1: Skin, Foliage, Wax
 };
 
 /** Field kinds already warned about. */

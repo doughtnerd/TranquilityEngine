@@ -31,6 +31,8 @@ export interface SubsurfaceParams {
   /** How much of the blur applies, 0–1 (times the mask map's red). */
   readonly mask: number;
   readonly mode: SubsurfaceMode;
+  /** A graph computes the mask per pixel (its Subsurface Mask connected). */
+  readonly perPixel?: boolean;
 }
 
 /**
@@ -50,7 +52,7 @@ export function setSubsurface(m: PBRMaterial, params: SubsurfaceParams | null): 
     translucency: 0,
     lobeMix: 0,
     profile: p,
-    subsurface: { mask: params.mask, mode: params.mode },
+    subsurface: { mask: params.mask, mode: params.mode, perPixel: params.perPixel },
   });
 }
 

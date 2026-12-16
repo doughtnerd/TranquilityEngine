@@ -73,6 +73,8 @@ import { SUBSURFACE_DEFINE, subsurfaceFragmentOutput } from "./subsurfaceOutput"
  */
 export interface SubsurfaceShading {
   mask: number;
+  /** A graph computes the mask per pixel (`mycoSssMaskValue`, after the plugin sets it from `mask`): the mask compiles in. */
+  perPixel?: boolean;
   mode: SubsurfaceMode;
 }
 
@@ -547,8 +549,9 @@ export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMemb
     }
     this.join();
     const dualBefore = !before.subsurface;
-    const maskBefore = !!before.subsurface && before.subsurface.mask < 1;
-    if (!same || dualBefore !== !p.subsurface || maskBefore !== (!!p.subsurface && p.subsurface.mask < 1) || before.subsurface?.mode !== p.subsurface?.mode) this.markAllDefinesAsDirty();
+    const maskOf = (s: SubsurfaceShading | null | undefined): boolean => !!s && (s.mask < 1 || !!s.perPixel);
+    const maskBefore = maskOf(before.subsurface);
+    if (!same || dualBefore !== !p.subsurface || maskBefore !== maskOf(p.subsurface) || before.subsurface?.mode !== p.subsurface?.mode) this.markAllDefinesAsDirty();
     if (this.on) this.applyTranslucency();
   }
 
@@ -645,7 +648,7 @@ export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMemb
   /** Whether the `subsurface` shader's mask applies (a value below 1, or a map). */
   private get masked(): boolean {
     const s = this.params.subsurface;
-    return !!s && (s.mask < 1 || !!this.mask);
+    return !!s && (s.mask < 1 || !!s.perPixel || !!this.mask);
   }
 
   override prepareDefinesBeforeAttributes(defines: MaterialDefines): void {
