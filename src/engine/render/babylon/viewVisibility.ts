@@ -39,12 +39,14 @@ export class ViewVisibility {
   /** This frame's views with their visibility, by the frame-graph view they belong to (`fitView`). */
   private readonly views = new Map<CameraView, FeatureView>();
   /** Each view's object list, rebuilt each frame while a feature chooses drawables per view. */
-  private readonly objects = new ViewObjectLists();
+  private readonly objects: ViewObjectLists;
   /** Each probe capture's render list this frame, by its key. */
   private readonly probeLists = new Map<string, AbstractMesh[]>();
   private readonly probeList = (key: string): AbstractMesh[] | null => this.probeLists.get(key) ?? null;
 
-  constructor(private readonly host: ViewVisibilityHost) {}
+  constructor(private readonly host: ViewVisibilityHost) {
+    this.objects = new ViewObjectLists(host.scene);
+  }
 
   /** Whether `world` runs the visibility stage, so level drawables apply (the pipeline readiness's `levelsApplied`). */
   static applies(world: World | null): boolean {
@@ -93,7 +95,7 @@ export class ViewVisibility {
     if (!drawings.length) return undefined;
     // Probes capture what they always did (no editor-only meshes), with the drawables chosen for them.
     const editorOnly = (m: AbstractMesh) => (m.layerMask & EDITOR_LAYER_MASK) !== 0;
-    const lists = this.objects.build(this.host.scene.meshes, drawings, fviews.length, (i) => (i >= views.length ? editorOnly : null));
+    const lists = this.objects.build(drawings, fviews.length, (i) => (i >= views.length ? editorOnly : null));
     views.forEach((v, i) => (v.objects = lists[i]));
     this.probeLists.clear();
     captures.forEach((c, k) => this.probeLists.set(c.key, lists[views.length + k] as AbstractMesh[]));
