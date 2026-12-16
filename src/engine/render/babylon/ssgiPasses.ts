@@ -4,6 +4,10 @@
  * the lit colour the next frame's rays gather (the composite's output at the trace's resolution). The rules (the
  * qualities, the frame's samples) are in `render/ssgi.ts`; the frame graph makes the task from the camera's pass plan
  * and sets its values each frame (`prepare`), without a rebuild.
+ *
+ * ADR 0780 §2.2: every pass draws into the sub-rectangle of its target the camera's `ViewportScale` covers this frame
+ * (dynamic resolution), reads through `ssgiShaders.ts`'s clamped helpers, and the accumulation and the lit colour are
+ * read back in last frame's sub-rectangle. Without a `viewport` the task draws all of its targets (full scale).
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
@@ -12,6 +16,7 @@ import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGr
 import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import type { IViewportLike } from "@babylonjs/core/Maths/math.like.js";
 import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
@@ -20,6 +25,7 @@ import { skippedDraws } from "./asyncPipelines";
 import type { AdaptedEv } from "./autoExposure";
 import { SSGI_HISTORY_WEIGHT, SSGI_MAX_RAYS, SSGI_THICKNESS_SHARE, ssgiSamples } from "../ssgi";
 import { SSGI_PASSES, ssgiTracePass, type SSGIPassShader } from "./ssgiShaders";
+import { ViewportScale } from "./viewportScale";
 
 /** The accumulation's history is rejected where its depth differs from the pixel's by more than this share. */
 const DEPTH_TOLERANCE = 0.1;
@@ -56,6 +62,11 @@ export class FrameGraphSSGITask extends FrameGraphTask {
    * held under a luminance after the exposure. Set before the graph records.
    */
   exposureEv: AdaptedEv | null = null;
+  /**
+   * ADR 0780 §2.2: the camera's internal viewport (dynamic resolution), read each frame; null: the whole of every target
+   * (full scale). Set before the graph records.
+   */
+  viewport: ViewportScale | null = null;
   readonly outputTexture: FrameGraphTextureHandle;
 
   private readonly trace: EffectWrapper;
@@ -80,6 +91,10 @@ export class FrameGraphSSGITask extends FrameGraphTask {
   /** The lit-colour history's read side (last frame's), wrapped to bind it from a pass that doesn't draw into it. */
   private readonly litRead = new ThinTexture(null);
   private traceSize = { width: 1, height: 1 };
+  /** The viewport the passes draw in: `viewport`, or one at full scale over the source's size (record). */
+  private view = new ViewportScale();
+  /** This frame's sub-rectangle, relative to each target (Babylon's viewport, read as each pass sets it). */
+  private readonly rect: IViewportLike = { x: 0, y: 0, width: 1, height: 1 };
 
   constructor(
     name: string,
@@ -139,6 +154,11 @@ export class FrameGraphSSGITask extends FrameGraphTask {
     const full = tm.getTextureDescription(source).size;
     const size = { width: Math.max(1, Math.round(full.width * this.ratio)), height: Math.max(1, Math.round(full.height * this.ratio)) };
     this.traceSize = size;
+    if (this.viewport) this.view = this.viewport;
+    else {
+      this.view = new ViewportScale();
+      this.view.configure(full.width, full.height, 1);
+    }
     const target = (label: string, history = false, s = size) =>
       tm.createRenderTargetTexture(`${this.name}_${label}`, {
         size: s,
@@ -162,7 +182,7 @@ export class FrameGraphSSGITask extends FrameGraphTask {
       const ortho = p[11] === 0 && p[15] === 1;
       effect.setFloat4("ssgiProj", p[0]!, p[5]!, ortho ? p[12]! : p[8]!, ortho ? p[13]! : p[9]!);
       effect.setFloat4("ssgiInfo", ortho ? 1 : 0, this.radius, camera.maxZ, this.radius * SSGI_THICKNESS_SHARE);
-      effect.setFloat4("ssgiFrame", this.traceSize.width, this.traceSize.height, camera.minZ, this.gather);
+      effect.setFloat4("ssgiFrame", this.drawnWidth(), this.drawnHeight(), camera.minZ, this.gather);
       const auto = this.autoExposure && !!ev;
       effect.setFloat4("ssgiExposure", this.exposure, auto ? 1 : 0, 0, 0);
       // The adapted EV, or any texture while `ssgiExposure.y` is 0 (unread).
@@ -189,12 +209,12 @@ export class FrameGraphSSGITask extends FrameGraphTask {
       context.bindTextureHandle(effect, "ssgiVelocity", velocity);
     });
     this.fullScreen("blurX", blurX, [accumulated, normal], this.blur, (context, effect) => {
-      effect.setFloat4("ssgiBlur", 1 / this.traceSize.width, 0, 0, 0);
+      effect.setFloat4("ssgiBlur", 1 / this.drawnWidth(), 0, 0, 0);
       context.bindTextureHandle(effect, "ssgiInput", accumulated);
       context.bindTextureHandle(effect, "ssgiNormal", normal);
     });
     this.fullScreen("blurY", blurY, [blurX, normal], this.blur, (context, effect) => {
-      effect.setFloat4("ssgiBlur", 0, 1 / this.traceSize.height, 0, 0);
+      effect.setFloat4("ssgiBlur", 0, 1 / this.drawnHeight(), 0, 0);
       context.bindTextureHandle(effect, "ssgiInput", blurX);
       context.bindTextureHandle(effect, "ssgiNormal", normal);
     });
@@ -228,7 +248,19 @@ export class FrameGraphSSGITask extends FrameGraphTask {
     disabled.setExecuteFunc((context) => context.copyTexture(source));
   }
 
-  /** A full-screen pass drawing `wrapper` into `target`, reading `inputs`, bound by `bind`. */
+  /** The trace's width this frame, in texels drawn (its sub-rectangle's). */
+  private drawnWidth(): number {
+    return Math.max(1, Math.round(this.traceSize.width * this.view.viewportWidth));
+  }
+
+  private drawnHeight(): number {
+    return Math.max(1, Math.round(this.traceSize.height * this.view.viewportHeight));
+  }
+
+  /**
+   * A full-screen pass drawing `wrapper` into this frame's sub-rectangle of `target` (as Babylon's post-process task
+   * does with its `viewport`), reading `inputs`, bound by `bind` and the viewport's helpers.
+   */
   private fullScreen(label: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void): void {
     const pass = this._frameGraph.addRenderPass(`${this.name}_${label}`);
     pass.setRenderTarget(target);
@@ -236,10 +268,24 @@ export class FrameGraphSSGITask extends FrameGraphTask {
     pass.setExecuteFunc((context) => {
       const effect = wrapper.drawWrapper.effect;
       if (!effect) return;
-      context.applyFullScreenEffect(wrapper.drawWrapper, () => {
-        bind(context, effect);
-        wrapper.bind();
-      });
+      const view = this.view;
+      this.rect.width = view.viewportWidth;
+      this.rect.height = view.viewportHeight;
+      context.setViewport(this.rect);
+      context.applyFullScreenEffect(
+        wrapper.drawWrapper,
+        () => {
+          bind(context, effect);
+          view.bind(effect);
+          effect.setFloat4("ssgiTexel", 1 / this.traceSize.width, 1 / this.traceSize.height, 0, 0);
+          wrapper.bind();
+        },
+        undefined,
+        false,
+        false,
+        false,
+        true, // the viewport set above
+      );
     });
   }
 
