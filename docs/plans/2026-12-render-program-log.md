@@ -206,3 +206,12 @@
 - **Running:** the depth pyramid under dynamic resolution; M7 W2-A (DBuffer decals), W2-B (cookies, area shapes),
   W2-C (planar reflections).
 
+## 2026-12-16: depth pyramid under dynamic resolution fixed
+
+- Both pyramids (instance culling and clusters) reduce only the rectangle the camera drew into this frame
+  (`PyramidSource`, `drawnRect` from the viewport recorded while the camera draws); level sizes never change, so a
+  scale change rebuilds nothing. 4 new tests fail on the old source; 63 pass after the merge.
+- e2e with W2-F and T14 merged: 26 passed, 4 skipped (WebGPU-only). The earlier `graphics` and `lod` failures were
+  load (they pass now).
+- **Running:** M7 W2-A, W2-B, W2-C; M3 cluster shadows attached (with no double casting into cascades).
+
