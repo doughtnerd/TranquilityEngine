@@ -26,7 +26,7 @@ export const PROBE_FLOATS = 13;
 /** `triangles[2i + 1]` for a triangle that occludes and bounces light but bakes no texels. */
 export const NOT_LIGHTMAPPED = 0xffffffff;
 /** Light type codes, `lights[i * LIGHT_FLOATS]`. */
-export const LightType = { directional: 0, point: 1, spot: 2, rect: 3 } as const;
+export const LightType = { directional: 0, point: 1, spot: 2, rect: 3, disc: 4, tube: 5 } as const;
 /** {@link AtlasBakeResult.mask} values. */
 export const TexelMask = { padding: 0, covered: 1, insideGeometry: 2 } as const;
 
@@ -42,10 +42,13 @@ export const TexelMask = { padding: 0, covered: 1, insideGeometry: 2 } as const;
  * - `materials`: {@link MATERIAL_FLOATS} each: `albedo r, g, b, alpha, emission r, g, b (radiance), alpha cutoff
  *   (> 0: alpha-tested), two-sided (0/1), 0, 0, 0`. A one-sided material's back face absorbs.
  * - `lights`: {@link LIGHT_FLOATS} each: `[0] type ({@link LightType}), [1–3] colour × intensity, [4–6] position,
- *   [7–9] direction it shines (node +Z), [10–12] rectangle width axis (node +X), [13] range (0 = unlimited),
- *   [14] point/spot emitter radius in metres or directional angular radius in radians, [15] spot cos(outer half-angle),
- *   [16] spot cos(inner half-angle), [17] rectangle width, [18] rectangle height, [19] 1 = bounces only (a `mixed`
- *   light: left out of the direct light at texels and probes, kept where paths reflect), 0 = direct and bounced`.
+ *   [7–9] direction it shines (node +Z), [10–12] area light width axis (node +X; a tube's axis), [13] range
+ *   (0 = unlimited), [14] point/spot emitter radius in metres or directional angular radius in radians, [15] spot
+ *   cos(outer half-angle), [16] spot cos(inner half-angle), [17] area width, [18] area height (a disc's axes; a tube's
+ *   length and diameter), [19] 1 = bounces only (a `mixed` light: left out of the direct light at texels and probes,
+ *   kept where paths reflect), 0 = direct and bounced`. Area lights (ADR 0785 §3.1): a rectangle and a disc (an
+ *   ellipse) face +Z, one-sided; a tube is a cylinder along +X with flat ends, emitting outward; all emit radiance
+ *   `colour × intensity`.
  * - `environment`: an equirectangular radiance map, RGB, row 0 at the top (+Y), `u = 0.5 + atan2(x, −z)/2π`,
  *   `v = acos(y)/π`. 1 × 1 is a uniform sky; 0 × 0 black.
  * - `atlasMaterials` (optional): per lightmapped atlas, its surfaces' albedo (RGBA) and emission (RGB) rasterised into
