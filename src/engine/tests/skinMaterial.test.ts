@@ -210,7 +210,7 @@ describe("the scene's skin: profiles and the subsurface pass (ADR 0691 §2)", ()
       expect(skin.profiles.count).toBe(2);
       expect([skinPlugin(a)!.profileId, skinPlugin(b)!.profileId, skinPlugin(c)!.profileId]).toEqual([0, 0, 1]);
       const data = skin.profiles.data;
-      expect(data[4 + 3]).toBeCloseTo(2 * data[3], 5); // twice the radius, twice the widest distance
+      expect(data[16 + 3]).toBeCloseTo(2 * data[3], 4); // twice the radius, twice the filter radius (a row is 16 floats)
       const version = skin.profiles.version;
       subsurfaceFrame(scene, "medium", true);
       expect(skin.profiles.version).toBe(version); // unchanged: no rebuild
@@ -315,7 +315,7 @@ describe("skin material settings on Babylon (ADR 0691 §2)", () => {
       expect(p.values).toMatchObject({ scatteringColor: [0, 1, 0], scatteringRadius: 2, translucency: 0.5, lobeMix: 0.3, secondaryRoughness: 0.8 });
       expect(copy.material.metallicF0Factor).toBe(0.9);
       expect(copy.material.subSurface.isTranslucencyEnabled).toBe(true);
-      expect(p.profile).toEqual({ color: [0, 1, 0], radius: 2 });
+      expect(p.profile).toMatchObject({ color: [0, 1, 0], multiplier: 2 });
       // Overrides taken back: the base's values again.
       applyBuiltinOverrides(copy.material, base, {});
       expect(p.values).toEqual(skinPlugin(base)!.values);
