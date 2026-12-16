@@ -25,7 +25,11 @@ scorch.addBehavior(DecalProjector, { texture: "textures/scorch.png", size: new V
 | `size` | The box: width, height and how deep it projects. Surfaces anywhere inside the box receive the decal. |
 | `pivot` | Where the box's centre is from the node, in node units (not scaled by `size`, as in Unity). |
 | `uvScale`, `uvOffset` | Tile and shift the texture across the box. |
-| `blend` | `alpha`: drawn over the surface and lit by the scene's lights, environment and fog. `multiply`: darkens what's under it (dirt, grime), unlit, keeping the surface's own shading and shadows. `additive`: adds light (glows, magic circles), unlit. |
+| `blend` | `alpha`: changes the surface itself before it's lit (its colour, bumps, metalness, roughness and ambient occlusion), so the decal takes the surface's lights, shadows, reflections and fog. `multiply`: darkens the surface's colour before it's lit (dirt, grime), so lit and shadowed parts darken alike. `additive`: adds light (glows, magic circles), unlit. |
+| `affectsAlbedo`, `affectsNormal`, `affectsMask` | `alpha` decals: which of the surface's channels the decal changes: its colour, its normal (bumps), its metalness, roughness and ambient occlusion. All on by default; a decal that only adds dents turns `affectsAlbedo` off. |
+| `normalBlend` | `alpha` decals, 0 to 1: how much of the decal's normal replaces the surface's. |
+| `normalMap`, `maskMap` | The built-in material's normal map, and its mask map (R ambient occlusion, G roughness, B metalness, as glTF packs them). The normal changes the surface only with a normal map: a decal without one keeps the surface's own bumps. Greyed while a material is set. |
+| `roughness`, `metallic` | The built-in material's roughness (1: matte, as posters were) and metalness (0), times the mask map's G and B. Greyed while a material is set. |
 | `order` | Where two decals overlap, the higher order draws on top. |
 | `drawDistance`, `fadeRange` | Beyond `drawDistance` metres from the camera the decal isn't drawn; it fades out over the last `fadeRange` metres. |
 | `angleFade` | In radians, between a surface's normal and the projection: full strength below x, gone past y. Stops a decal smearing down the sides of things it hits at a grazing angle. |
@@ -42,7 +46,7 @@ Select the projector and press **Edit Bounds** in its Inspector card: the box ge
 
 ### What receives decals
 
-Everything opaque and depth-tested inside the box: meshes and models, moving and animated ones too, so a decal stays put in the world while things pass through it. Sprites, tilemaps and other 2D content, water, particles and transparent materials never receive 3D decals. There's no per-object opt-out yet, so keep boxes tight around what they should mark.
+Everything opaque and depth-tested inside the box: meshes and models, moving and animated ones too, so a decal stays put in the world while things pass through it. Sprites, tilemaps and other 2D content, water, particles and transparent materials never receive 3D decals. Turn a MeshRenderer's **Receive Decals** off to keep decals off it (characters, held props, vehicles driving through a stain).
 
 ### Materials
 
@@ -88,8 +92,8 @@ Decals sharing a material, blend and order draw together as one instanced draw, 
 
 ## Known limits
 
-- Lit (`alpha`) decals are lit by the scene's lights but don't take shadow maps: in shadow they look unshadowed. Use `multiply` for grime that should stay in shadow.
-- No per-object opt-out from receiving 3D decals yet.
+- `multiply` decals darken in grey (their colour's brightness only) on WebGL2 devices without `OES_draw_buffers_indexed`; the renderer warns once.
+- `additive` decals aren't dimmed by distance or height fog yet.
 - 2D decals clip to a parent sprite only, not to tilemaps or whole sorting layers.
 - Clicking a projected decal in the scene view doesn't select it; select it in the Hierarchy.
 - Script `Material` values aren't applied to decal materials.

@@ -13,9 +13,15 @@
  * own varyings. So the scene's lights, image-based lighting, fog and height fog shade the decal where it lands, and a
  * shader graph's nodes see the surface's UV.
  *
- * Shadow maps are not applied (Babylon works their coordinates out per vertex, from the box): the decal mesh doesn't
- * receive shadows. While a camera has no scene depth yet the material binds a 1×1 stand-in and discards everything,
- * so it is always ready and never holds a World's first frames. `multiply` and `additive` decals are unlit: multiply darkens what is lit there, additive adds light.
+ * ADR 0785 §6 changes where `alpha` and `multiply` decals go: into the DBuffer (`decalBuffer.ts`), drawn in Babylon's
+ * geometry configuration with the surface's normal and receive flag read from the geometry pass, writing premultiplied
+ * planes in place of colour (`dbufferOutputs`); the opaque materials then mix the resolved planes into their surface
+ * before lighting (`decalSurface.ts`), so these decals take the surface's shadows, GI and fog. Their boxes are on no
+ * layer, so only the DBuffer draws them. `additive` decals stay in the decal queue as above: emissive, unlit, unfogged.
+ *
+ * Shadow maps are not applied to a decal box itself (Babylon works their coordinates out per vertex, from the box): the
+ * decal mesh doesn't receive shadows. While a camera has no scene depth yet the material binds a 1×1 stand-in and
+ * discards everything, so it is always ready and never holds a World's first frames.
  *
  * Materials: the built-in decal material (lit, rough, the texture's colour and alpha) per (texture, blend), or one copy
  * of a material asset or shader graph per (asset, blend) from the material library (ADR 0127), never the asset.
@@ -454,6 +460,8 @@ export interface BabylonDecalDeps {
 export class BabylonDecals implements DecalHost {
   private readonly looks: SharedLooks;
   private readonly batches = new Set<BabylonDecalBatch>();
+  /** The alpha and multiply batches (ADR 0785 §6.2), in a list the DBuffer walks each frame. */
+  private readonly dbufferBatches: BabylonDecalBatch[] = [];
   /** While any batch has decals, every camera keeps a depth pass (ADR 0109); this releases it. */
   private releaseDepth: (() => void) | null = null;
   /** A 1×1 texture the decal materials bind while a camera has no scene depth yet (made on first use). */
@@ -469,8 +477,10 @@ export class BabylonDecals implements DecalHost {
     readDecalsOn(deps.scene);
     this.dbuffer = new DBufferDecals(deps.scene, {
       meshes: this.dbufferMeshes,
+      // Asked once a frame: indexed, so nothing is allocated (a Set's iterator would be).
       drawing: () => {
-        for (const b of this.batches) if (b.drawsInDBuffer()) return true;
+        const list = this.dbufferBatches;
+        for (let i = 0; i < list.length; i++) if (list[i]!.drawsInDBuffer()) return true;
         return false;
       },
       warnOnce: (key, message) => deps.warnOnce(key, message),
@@ -487,6 +497,7 @@ export class BabylonDecals implements DecalHost {
   createBatch(name: string, look: DecalLook): DecalBatch {
     const b = new BabylonDecalBatch(this, name, look);
     this.batches.add(b);
+    if (look.blend !== "additive") this.dbufferBatches.push(b);
     return b;
   }
 
@@ -539,6 +550,8 @@ export class BabylonDecals implements DecalHost {
   /** @internal */
   forget(b: BabylonDecalBatch): void {
     this.batches.delete(b);
+    const at = this.dbufferBatches.indexOf(b);
+    if (at >= 0) this.dbufferBatches.splice(at, 1);
     this.updateDepth();
   }
 
