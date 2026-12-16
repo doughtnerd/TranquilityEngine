@@ -6,6 +6,7 @@ import { Assets } from "../../scene/Assets";
 import { decodeBakedModel } from "../bakedModel";
 import { defaultImportSettings, formatImportSettings, parseImportSettings, type ImportSettings } from "../../scene/importSettings";
 import { loadMeshes, type ModelMesh } from "../../scene/models";
+import { Mat4 } from "../../core/math";
 import { bakeModelFile } from "../parse";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { memoryLodCache, setLodHost } from "./cache";
@@ -90,6 +91,42 @@ function bumpyObj(rows = 40, columns = 64): string {
 }
 
 const OBJ_URL = `data:text/plain;base64,${Buffer.from(bumpyObj()).toString("base64")}`;
+
+/** The bumpy sphere as a glTF mesh on a node moved 6 m aside and turned 30° about Y (as a pier section sits in its kit). */
+function posedRockGltf(): string {
+  const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+  for (const line of bumpyObj().split("\n")) {
+    const [kind, ...v] = line.split(" ");
+    if (kind === "v") positions.push(...v.map(Number));
+    else if (kind === "vn") normals.push(...v.map(Number));
+    else if (kind === "f") indices.push(...v.map((c) => Number(c.split("/")[0]) - 1));
+  }
+  const p = new Float32Array(positions), n = new Float32Array(normals), ix = new Uint32Array(indices);
+  const bin = new Uint8Array(p.byteLength + n.byteLength + ix.byteLength);
+  bin.set(new Uint8Array(p.buffer), 0);
+  bin.set(new Uint8Array(n.buffer), p.byteLength);
+  bin.set(new Uint8Array(ix.buffer), p.byteLength * 2);
+  const half = Math.PI / 12;
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name: "Rock", mesh: 0, translation: [6, 0.5, -3], rotation: [0, Math.sin(half), 0, Math.cos(half)] }],
+    meshes: [{ name: "RockMesh", primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2 }] }],
+    buffers: [{ byteLength: bin.length, uri: `data:application/octet-stream;base64,${Buffer.from(bin).toString("base64")}` }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: p.byteLength },
+      { buffer: 0, byteOffset: p.byteLength, byteLength: n.byteLength },
+      { buffer: 0, byteOffset: p.byteLength * 2, byteLength: ix.byteLength },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: p.length / 3, type: "VEC3", min: [-1.2, -1.2, -1.2], max: [1.2, 1.2, 1.2] },
+      { bufferView: 1, componentType: 5126, count: n.length / 3, type: "VEC3" },
+      { bufferView: 2, componentType: 5125, count: ix.length, type: "SCALAR" },
+    ],
+  };
+  return `data:model/gltf+json;base64,${Buffer.from(JSON.stringify(gltf)).toString("base64")}`;
+}
 const SIDECAR = { format: "myco.import@1", lod: DEFAULT_LOD_SETTINGS };
 
 /** A baked file with its JSON changed by `edit` (re-padded to 4 bytes; the binary data, its offsets relative to the JSON's end, kept). */
@@ -223,6 +260,36 @@ describe("models with generated levels", () => {
     new DataView(old.buffer).setUint32(8, 4, true);
     expect(() => decodeBakedModel(old.buffer, defaultImportSettings(), (p) => p)).toThrow(/version 4; this engine reads 5 and 6/);
   });
+
+  it("move with one mesh into its node's space: every level, the bounds and the stand-in (ADR 0118, 0776)", async () => {
+    setLodHost({ generate: generateLods, cache: memoryLodCache() });
+    use({ "models/posed-rock.gltf": posedRockGltf(), "models/posed-rock.gltf.meta.json": SIDECAR });
+    const model = (await loadMeshes("asset:models/posed-rock.gltf")).find((m) => m.name === "Rock")!;
+    const [node] = await loadMeshes("asset:models/posed-rock.gltf#Rock");
+    expect(model.lods!.levels).toHaveLength(4);
+    expect(node.pose).toBeUndefined();
+    expectShared(node);
+    // Node space through the pose is model space, for LOD0 and so for every level sharing its vertices.
+    const pose = new Float64Array(16);
+    Mat4.compose(pose, 0, [...model.pose!.position], 0, [...model.pose!.rotation], 0, [...model.pose!.scale], 0);
+    for (let i = 0; i < node.data.positions.length; i += 3) {
+      const back = Mat4.transformPoint(pose, 0, node.data.positions[i], node.data.positions[i + 1], node.data.positions[i + 2]);
+      for (let a = 0; a < 3; a++) expect(back[a]).toBeCloseTo(model.data.positions[i + a], 4);
+    }
+    const got = node.lods!, want = model.lods!;
+    expect(got.levels.map((l) => Array.from(l.mesh.data.indices))).toEqual(want.levels.map((l) => Array.from(l.mesh.data.indices)));
+    // The bounds are the node-space vertices' (the model-space ones sit at the node's place, off to one side).
+    const p = node.data.positions;
+    const axis = (a: number) => Array.from({ length: p.length / 3 }, (_, i) => p[i * 3 + a]);
+    const b = [0, 1, 2].map((a) => Math.min(...axis(a))).concat([0, 1, 2].map((a) => Math.max(...axis(a))));
+    got.bounds.forEach((v, i) => expect(v).toBeCloseTo(b[i], 5));
+    expect(Math.abs(got.bounds[0] - want.bounds[0])).toBeGreaterThan(1);
+    // Errors keep their length: fractions of a turned box's other diagonal.
+    const diagonal = (x: readonly number[]) => Math.hypot(x[3] - x[0], x[4] - x[1], x[5] - x[2]);
+    got.levels.forEach((l, i) => expect(l.drawError * diagonal(got.bounds)).toBeCloseTo(want.levels[i].drawError * diagonal(want.bounds), 6));
+    expect(got.occluder!.error * diagonal(got.bounds)).toBeCloseTo(want.occluder!.error * diagonal(want.bounds), 6);
+    expect(Array.from(got.occluder!.indices)).toEqual(Array.from(want.occluder!.indices));
+  }, 60_000);
 
   it("load a game's baked levels without generating anything", async () => {
     use({ "models/shipped-rock.obj": OBJ_URL, "models/shipped-rock.obj.meta.json": SIDECAR });
