@@ -79,7 +79,9 @@ export type { MaterialSettings, MaterialShader } from "./scene/material";
 
 // Render Components defined here but owned by a plugin (SpriteRenderer, ParticleSystem, WaterSurface…) are exported
 // by that plugin's `runtime/public.ts`, not here.
-export { Camera, Fog, FogVolume, LODGroup, Light, ReflectionProbe, WindZone, type FogColorMode, type FogMode, type LightBakeMode, type LightShadowQuality, type LightType, type LightUnit, type LodFade, type MaterialPropertyValue, type ProbeRefresh, type Projection, type VolumetricSampling } from "./render/components";
+export { Camera, Fog, FogVolume, LODGroup, LensFlare, Light, PlanarReflectionProbe, ReflectionProbe, WindZone, type FogColorMode, type FogMode, type LightAreaShape, type LightBakeMode, type LightShadowQuality, type LightType, type LightUnit, type LodFade, type MaterialPropertyValue, type ProbeRefresh, type Projection, type VolumetricSampling } from "./render/components";
+export type { FilmGrainType } from "./render/filmGrain";
+export type { PlanarRefresh, PlanarResolution } from "./render/planarReflection";
 export type { LodVisibility, OcclusionRole } from "./render/visibility/types";
 export { CameraViewOffset } from "./render/cameraViewOffset";
 export { Material, type MaterialValue } from "./render/Material";

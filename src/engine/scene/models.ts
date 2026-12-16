@@ -98,6 +98,8 @@ export interface SurfaceInfo {
   /** Opaque, cut out below `alphaCutoff`, or blended. Absent: blended when `transparent`. */
   readonly alphaMode?: SurfaceAlphaMode;
   readonly alphaCutoff?: number;
+  /** A blended surface draws its back faces, then its front faces (ADR 0785 §7). Absent: false. */
+  readonly backThenFront?: boolean;
   /** Not lit (`KHR_materials_unlit`). */
   readonly unlit?: boolean;
   /** The mesh's vertex colours multiply the colour. */

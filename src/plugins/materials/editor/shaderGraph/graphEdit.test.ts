@@ -143,6 +143,11 @@ describe("shader graph edits", () => {
     expect(setGraphOptions({ ...sample(), reactive: 0.7 }, { surface: "cutout" }).reactive).toBe(0.7); // other changes keep it
   });
 
+  it("sets back-then-front (ADR 0785 §7), both ways, and other changes keep it", () => {
+    for (const on of [true, false]) expect(setGraphOptions(sample(), { backThenFront: on }).backThenFront).toBe(on);
+    expect(setGraphOptions({ ...sample(), backThenFront: true }, { surface: "transparent" }).backThenFront).toBe(true);
+  });
+
   it("renames, retypes and removes properties with the Property nodes reading them", () => {
     let g = edits.addProperty(defaultShaderGraph(), "color").graph;
     g = edits.addProperty(g, "color").graph;

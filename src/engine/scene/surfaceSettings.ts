@@ -6,6 +6,7 @@
  * ```jsonc
  * "blendMode": "alpha",     // transparent only: "alpha" (default) | "premultiplied" | "additive" | "multiply"
  * "depthPrepass": false,    // transparent only (Godot's depth_prepass_alpha): solid pixels get scene depth and shadows
+ * "backThenFront": false,  // transparent only (ADR 0785 §7, HDRP's Back Then Front): draws back faces, then front faces
  * "renderPriority": 0,      // Godot's render_priority: a whole number −128…127, higher draws later in its queue
  * "reactive": 0             // 0 … 1 (ADR 0780 §1.4): how much the temporal upscaler trusts this frame over its history
  *                           // here: animated textures on solid surfaces (scrolling signs, video screens), or a blended
@@ -36,6 +37,11 @@ export interface SurfaceAuthoring {
   blendMode: SurfaceBlendMode;
   /** Transparent only: pixels at or above the cutoff draw into the geometry pass and the shadow maps. */
   depthPrepass: boolean;
+  /**
+   * ADR 0785 §7 (HDRP's "Back Then Front Rendering"): a double-sided transparent surface draws its back faces, then its
+   * front faces. Cleared where `depthPrepass` is on (the prepass writes the front faces' depth, hiding the back ones).
+   */
+  backThenFront: boolean;
   /** Sorts within its queue before distance; higher draws later. Whole, −128…127. */
   renderPriority: number;
   /**
@@ -45,7 +51,7 @@ export interface SurfaceAuthoring {
   reactive: number;
 }
 
-export const defaultSurfaceAuthoring = (): SurfaceAuthoring => ({ blendMode: "alpha", depthPrepass: false, renderPriority: 0, reactive: 0 });
+export const defaultSurfaceAuthoring = (): SurfaceAuthoring => ({ blendMode: "alpha", depthPrepass: false, backThenFront: false, renderPriority: 0, reactive: 0 });
 
 /**
  * Read the surface settings from a file's fields into `into`; bad values keep the default and are listed in `problems`.
@@ -59,6 +65,10 @@ export function parseSurfaceAuthoring(raw: Record<string, unknown>, where: strin
   if (raw.depthPrepass !== undefined) {
     if (typeof raw.depthPrepass === "boolean") into.depthPrepass = raw.depthPrepass;
     else problems.push(`${where}: "depthPrepass" should be true or false.`);
+  }
+  if (raw.backThenFront !== undefined) {
+    if (typeof raw.backThenFront === "boolean") into.backThenFront = raw.backThenFront;
+    else problems.push(`${where}: "backThenFront" should be true or false.`);
   }
   if (raw.renderPriority !== undefined) {
     if (typeof raw.renderPriority === "number" && !Number.isNaN(raw.renderPriority)) into.renderPriority = wholePriority(raw.renderPriority);
@@ -74,6 +84,7 @@ export function parseSurfaceAuthoring(raw: Record<string, unknown>, where: strin
 export function writeSurfaceAuthoring(s: SurfaceAuthoring, out: Record<string, unknown>): void {
   if (s.blendMode !== "alpha") out.blendMode = s.blendMode;
   if (s.depthPrepass) out.depthPrepass = true;
+  if (s.backThenFront) out.backThenFront = true;
   const priority = wholePriority(s.renderPriority);
   if (priority !== 0) out.renderPriority = priority;
   if (s.reactive > 0) out.reactive = Math.min(1, s.reactive);

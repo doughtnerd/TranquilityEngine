@@ -90,7 +90,7 @@ const color3 = (c: readonly number[]): Color3 => new Color3(c[0], c[1], c[2]);
  */
 function modelSurfaceRule(surface: SurfaceInfo): SurfaceRule {
   const mode = surface.alphaMode ?? (surface.transparent && (surface.opacity < 1 || !!surface.map) ? "blend" : "auto");
-  return surfaceRule(mode);
+  return surfaceRule(mode, "alpha", false, 0, surface.backThenFront ?? false);
 }
 
 /** One model surface as a PBR material, shared by every mesh using it (`cache` is the owner's, per scene). */

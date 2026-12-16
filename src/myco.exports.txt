@@ -203,6 +203,7 @@ FieldChoices: type
 FieldEncoding: type
 FieldOptions: type
 FieldType: type
+FilmGrainType: type
 FixedJoint2D: value
 FixedJoint: value
 FixedStepSimulationSystemGroup: value
@@ -265,12 +266,14 @@ KeyOfId: type
 KnownAssetFieldKind: type
 LODGroup: value
 LayerMask: value
+LensFlare: value
 LifecycleHooks: type
 Light2D: value
 Light2DNormals: type
 Light2DOverlap: type
 Light2DType: type
 Light: value
+LightAreaShape: type
 LightBakeMode: type
 LightBlendStyle: type
 LightProbeBakeProgress: type
@@ -399,6 +402,9 @@ PhysicsWorld3DBackend: type
 PhysicsWorldBackend: type
 PhysicsWorldOptions: type
 PlainObject: value
+PlanarReflectionProbe: value
+PlanarRefresh: type
+PlanarResolution: type
 Plane: value
 PlatformOverrides: type
 PlayerChange: type
@@ -653,6 +659,7 @@ UIWhiteSpaceCollapse: type
 UIWordBreak: type
 UI_CONTEXT_PRIORITY: value
 UnbindOptions: type
+UpscaleMode: type
 Vec2Input: type
 Vec2Like: type
 Vec3Input: type

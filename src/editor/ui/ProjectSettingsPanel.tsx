@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { Panel } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useDraftText } from "../widgets/draftText";
-import { ANTIALIAS_MODES, HAIR_QUALITIES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, SUBSURFACE_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
+import { ANTIALIAS_MODES, COOKIE_ATLAS_SIZES, HAIR_QUALITIES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, SUBSURFACE_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
 import { UPSCALE_MODES, UPSCALE_RATIOS } from "../../engine/render/upscaling";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
@@ -582,6 +582,9 @@ const AO_OPTIONS = ["off", "low", "medium", "high", "ultra"] as const;
 /** ADR 0780 §1.7: the upscaling modes by FSR 2's names and ratios, as games show them in their options menus. */
 const UPSCALE_NAMES: Record<string, string> = { nativeAA: "Native AA", quality: "Quality", balanced: "Balanced", performance: "Performance", ultraPerformance: "Ultra Performance" };
 const UPSCALE_LABELS: Record<string, string> = Object.fromEntries(UPSCALE_MODES.map((m) => [m, m === "nativeAA" ? `${UPSCALE_NAMES[m]} (1×)` : `${UPSCALE_NAMES[m]} (${UPSCALE_RATIOS[m]}×)`]));
+/** ADR 0785 §2.2: the cookie atlas sizes as the tier card shows them. */
+const COOKIE_ATLAS_LABELS: Record<string, string> = { "0": "Off", "1024": "1024", "2048": "2048", "4096": "4096" };
+
 /** How render scale and upscaling differ (ADR 0780 §1.7), shown under the tiers and on both fields. */
 const RENDER_SCALE_HINT = "Render scale sizes the whole canvas, the UI and overlay included (0.75 draws everything at three quarters of the screen's pixels, then stretches it).";
 const UPSCALING_HINT =
@@ -628,7 +631,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
       }}
     />
   );
-  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles" | "motionBlur" | "softShadows" | "contactShadows" | "dynamicResolution", label: string, disabled = false) => (
+  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles" | "motionBlur" | "softShadows" | "contactShadows" | "dynamicResolution" | "screenSpaceLensFlare", label: string, disabled = false) => (
     <input
       type="checkbox"
       aria-label={`${g.tiers[i].name} ${label}`}
@@ -829,6 +832,26 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label title="The most area lights a camera draws, nearest first (ADR 0688)">
               <span class="tier-label">Area lights</span>
               {tierNumber(i, "areaLights", "area lights", 0, 16, 1)}
+            </label>
+            <label title="The most planar reflection probes a camera renders, the largest on screen first; the rest fall back to reflection probes. 0 turns planar reflections off (ADR 0785)">
+              <span class="tier-label">Planar reflections</span>
+              {tierNumber(i, "planarReflections", "planar reflections", 0, 4, 1)}
+            </label>
+            <label class={t.planarReflections === 0 ? "disabled" : ""} title="A planar probe's view size as a share of the camera's internal size, 0 to 1 (ADR 0785)">
+              <span class="tier-label">Planar resolution</span>
+              {tierNumber(i, "planarResolution", "planar resolution", 0, 1, 0.05, t.planarReflections === 0)}
+            </label>
+            <label title="The cookie atlas's side in texels, shared by every light cookie; 0 turns light cookies off (ADR 0785)">
+              <span class="tier-label">Cookie atlas</span>
+              {choice(i, "cookieAtlas", "cookie atlas", COOKIE_ATLAS_SIZES, false, COOKIE_ATLAS_LABELS)}
+            </label>
+            <label class={t.cookieAtlas === 0 ? "disabled" : ""} title="The most forward cookie lights a camera draws with their cookie, nearest first; past it a light draws without (ADR 0785)">
+              <span class="tier-label">Cookie lights</span>
+              {tierNumber(i, "cookieLights", "cookie lights", 0, 64, 1, t.cookieAtlas === 0)}
+            </label>
+            <label class={t.postProcessing && t.bloom ? "" : "disabled"} title="Lets a camera's PostProcessing add screen-space lens flare from the bright parts of the image; needs post-processing and bloom (ADR 0785)">
+              <span class="tier-label">Screen-space lens flare</span>
+              {toggle(i, "screenSpaceLensFlare", "screen-space lens flare", !t.postProcessing || !t.bloom)}
             </label>
             <label title="Volumetric cloud layers: off draws them flat; low/medium/high march 48/64/96 steps (ADR 0689)">
               <span class="tier-label">Volumetric clouds</span>

@@ -349,6 +349,12 @@ export function MaterialInspector(props: { path: string }) {
               <span>Depth Prepass</span>
               <input type="checkbox" aria-label="Depth Prepass" disabled={readOnly} checked={settings.depthPrepass} onChange={(e) => set({ depthPrepass: (e.currentTarget as HTMLInputElement).checked })} />
             </label>
+            {!settings.depthPrepass && (
+              <label class="import-row" title="Draws the back faces of a double-sided surface first, then its front faces, so glass and water show their far side behind their near side. Not with a depth prepass">
+                <span>Back Then Front</span>
+                <input type="checkbox" aria-label="Back Then Front" disabled={readOnly} checked={settings.backThenFront} onChange={(e) => set({ backThenFront: (e.currentTarget as HTMLInputElement).checked })} />
+              </label>
+            )}
           </>
         )}
         {(settings.alphaMode === "cutout" || hair || (mayBlend && settings.depthPrepass)) && number("Alpha Cutoff", settings.alphaCutoff, (v, drag) => set({ alphaCutoff: v }, drag), [0, 1])}

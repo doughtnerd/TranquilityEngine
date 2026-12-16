@@ -18,6 +18,7 @@
  *                                       // below alphaCutoff; older files' "mask" reads as "cutout")
  *   "blendMode": "alpha",               // blended surfaces: "alpha" (default) | "premultiplied" | "additive" | "multiply"
  *   "depthPrepass": false,              // blended surfaces: pixels at or above alphaCutoff get scene depth, SSAO and shadows
+ *   "backThenFront": false,            // blended surfaces (ADR 0785 §7): draw back faces, then front faces; not with depthPrepass
  *   "renderPriority": 0,                // a whole number −128…127: sorts within the surface's queue before distance (higher later)
  *   "reactive": 0,                      // 0 … 1 (ADR 0780 §1.4): how much the temporal upscaler trusts this frame here (animated textures)
  *   "metalness": 0,                     // lit: 0 (default) … 1

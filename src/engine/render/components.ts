@@ -11,6 +11,8 @@ import { World } from "../core/World";
 import { EVERYTHING } from "../core/layers";
 import { sampleLights2D } from "./lights2D/sample";
 import type { LightUnit, MeteringMode } from "./exposure";
+import type { FilmGrainType } from "./filmGrain";
+import type { PlanarRefresh, PlanarResolution } from "./planarReflection";
 
 export type { LightUnit } from "./exposure";
 
@@ -165,6 +167,18 @@ export type LightBakeMode = "realtime" | "mixed" | "baked";
 /** How a Light filters its shadow map (ADR 0688): percentage-closer, or percentage-closer soft shadows (contact hardening). */
 export type LightShadowQuality = "pcf" | "pcss";
 
+/** How an area Light is shaped (ADR 0785 §3). */
+export type LightAreaShape = "rectangle" | "disc" | "tube";
+
+/** Whether a `distanceFade` value fades anything (its end is past its start). */
+const distanceFades = (v: unknown): boolean => typeof v === "object" && v !== null && (v as Vector2).x < (v as Vector2).y;
+
+/** A Light takes a cookie (ADR 0785 §2.1) unless it is ambient, or a disc or tube area light. */
+const takesCookie = (t: Readonly<Record<string, unknown>>): boolean => t.type !== "ambient" && !(t.type === "area" && t.areaShape !== "rectangle");
+
+/** Whether the Light has a cookie assigned. */
+const hasCookie = (t: Readonly<Record<string, unknown>>): boolean => typeof t.cookie === "string" && t.cookie !== "";
+
 /** Directional, point and spot lights cast shadow maps; with `castShadows` on, their shadow fields show (ADR 0688). */
 const castsShadowMaps = (t: Readonly<Record<string, unknown>>): boolean => (t.type === "directional" || t.type === "point" || t.type === "spot") && t.castShadows === true;
 
@@ -197,11 +211,22 @@ export class Light extends Component {
   @field(Number) spotAngle = 30;
   /** Spot: how soft the cone's edge is, 0 (hard) to 1. */
   @field(Number) spotSoftness = 0.2;
-  /** Area (ADR 0688): the rectangle's width along the node's X axis, in metres. */
-  @field(Number, { description: "The area light's width (along its node's X axis), in metres.", shownWhen: (t) => t.type === "area" })
+  /**
+   * Area (ADR 0785 §3): the light's shape. `rectangle` (the default) is a rectangle facing +Z; `disc` an ellipse with
+   * axes `width` and `height` facing +Z; `tube` a capsule along the node's X, `width` long and `height` across, that
+   * shines all around.
+   */
+  @field(String, {
+    choices: ["rectangle", "disc", "tube"],
+    description: "The area light's shape: a rectangle or disc facing the node's +Z axis, or a tube along its X axis that shines all around.",
+    shownWhen: (t) => t.type === "area",
+  })
+  areaShape: LightAreaShape = "rectangle";
+  /** Area (ADR 0688): the rectangle's width along the node's X axis, in metres (a disc's X axis; a tube's length). */
+  @field(Number, { description: "The area light's width (along its node's X axis), in metres: a tube's length.", shownWhen: (t) => t.type === "area" })
   width = 1;
-  /** Area: the rectangle's height along the node's Y axis, in metres. */
-  @field(Number, { description: "The area light's height (along its node's Y axis), in metres.", shownWhen: (t) => t.type === "area" })
+  /** Area: the rectangle's height along the node's Y axis, in metres (a disc's Y axis; a tube's diameter). */
+  @field(Number, { description: "The area light's height (along its node's Y axis), in metres: a tube's diameter.", shownWhen: (t) => t.type === "area" })
   height = 1;
   /**
    * Spot (ADR 0688): a photometric profile (`.ies`, IESNA LM-63) that shapes the light by angle in place of the
@@ -209,6 +234,24 @@ export class Light extends Component {
    */
   @field(AssetRef, { kind: "ies", description: "A photometric profile (.ies) that shapes the light by angle, in place of the cone's soft edge.", shownWhen: (t) => t.type === "spot" })
   iesProfile = "";
+  /**
+   * ADR 0785 §2: a texture the light's colour is multiplied by, by direction (a cookie): blinds, stained glass, a
+   * window's frame. Spot and directional lights project a 2D texture; point lights take a cube texture; a rectangle
+   * area light emits a 2D texture; disc and tube area lights and ambient lights take none. Empty: none. It never
+   * changes what casts the light's shadow.
+   */
+  @field(AssetRef, {
+    kind: ["texture", "rendertexture"],
+    description: "A texture that shapes the light's colour by direction: blinds, stained glass, a window's frame. Spot and directional lights project it; a rectangle area light emits it.",
+    shownWhen: takesCookie,
+  })
+  cookie = "";
+  /** Directional (ADR 0785 §2.1): how many metres one repeat of the cookie covers on the light's plane. */
+  @field(Vector2, { description: "How many metres one repeat of the cookie covers (directional lights tile it, for cloud shadows and foliage dapple).", shownWhen: (t) => t.type === "directional" && hasCookie(t) })
+  cookieSize = new Vector2(10, 10);
+  /** Directional: where the cookie is shifted to on the light's plane, in metres. */
+  @field(Vector2, { description: "Shifts the cookie along the light's plane, in metres (animate it to drift clouds).", shownWhen: (t) => t.type === "directional" && hasCookie(t) })
+  cookieOffset = new Vector2(0, 0);
   /**
    * Directional: this is the World's sun (ADR 0393), the light shader graphs' Main Light nodes read. Its rotation
    * places a procedural sky's sun, which colours it (ADR 0539), unless a `Sky` component runs the time of day. Without one flagged, the brightest directional light is the sun; with several, the
@@ -420,6 +463,56 @@ export class PostProcessing extends Component {
    * upscales (or reconstructs at native resolution with Native AA).
    */
   @field(Number, { description: "How strongly the temporal upscaler sharpens the image, 0 to 1 (0 = off). Applies on quality tiers whose anti-aliasing is TAA." }) sharpening = 0.25;
+
+  /**
+   * ADR 0785 §4.4 (HDRP's Panini Projection, Sharpless 2010): a cylindrical remap that keeps vertical lines straight and
+   * squeezes the stretched edges of a wide field of view. Runs after the upscaler; skipped when `paniniDistance` is 0 or
+   * the horizontal field of view is under 60 degrees.
+   */
+  @field(Boolean, { description: "Remaps a wide view so vertical lines stay straight and the edges stretch less (Panini projection). Has no effect below a 60 degree horizontal field of view." }) panini = false;
+  /** How strong the Panini remap is, 0 (none) to 1 (full; HDRP's Distance). */
+  @field(Number, { description: "How strong the Panini remap is, 0 (none) to 1 (full).", shownWhen: (t) => t.panini === true }) paniniDistance = 1;
+  /** How much the remap is cropped so the image fills the screen, 0 (no crop) to 1 (fills the screen; HDRP's Crop to Fit). */
+  @field(Number, { description: "How much the image is cropped so it fills the screen: 0 leaves curved empty corners, 1 fills the screen.", shownWhen: (t) => t.panini === true }) paniniCropToFit = 1;
+
+  /**
+   * ADR 0785 §4.5 (HDRP's Film Grain): noise added in the final pass, after tone mapping. `fine`, `medium` and `large`
+   * are procedural; `custom` tiles `filmGrainTexture`.
+   */
+  @field(String, { choices: ["off", "fine", "medium", "large", "custom"], description: "Film grain added to the final image: off, a procedural grain in three sizes, or your own tileable texture." })
+  filmGrain: FilmGrainType = "off";
+  /** Custom grain: a tileable greyscale texture. */
+  @field(AssetRef, { kind: "texture", description: "The tileable greyscale texture the custom grain repeats.", shownWhen: (t) => t.filmGrain === "custom" }) filmGrainTexture = "";
+  /** How strong the grain is, 0 to 1 (0.3 = default). */
+  @field(Number, { description: "How strong the grain is, 0 to 1.", shownWhen: (t) => t.filmGrain !== "off" }) filmGrainIntensity = 0.3;
+  /** How much brighter areas get less grain, 0 (the same everywhere) to 1 (HDRP's Response; 0.8 = default). */
+  @field(Number, { description: "How much brighter areas get less grain: 0 is the same everywhere, 1 the least in highlights.", shownWhen: (t) => t.filmGrain !== "off" }) filmGrainResponse = 0.8;
+
+  /**
+   * ADR 0785 §4.3 (HDRP's Screen Space Lens Flare): ghosts, a halo and streaks made from the bloom image. Runs where the
+   * quality tier's `screenSpaceLensFlare` is on and bloom runs.
+   */
+  @field(Boolean, { description: "Adds lens flare made from the bright parts of the image: ghosts, a halo and streaks. Needs Bloom and a quality tier that allows it." }) screenSpaceLensFlare = false;
+  /** Strength of the whole effect (1 = default). */
+  @field(Number, { description: "Strength of the whole screen-space lens flare.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfIntensity = 1;
+  /** Colour the effect is multiplied by. */
+  @field(Color, { description: "The colour the lens flare is multiplied by.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfTint = Color.white;
+  /** Multiplier of the regular ghosts (the image flipped through the centre; 1 = default). */
+  @field(Number, { description: "Strength of the regular ghosts.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfRegular = 1;
+  /** Multiplier of the reversed ghosts (1 = default). */
+  @field(Number, { description: "Strength of the reversed ghosts.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfReversed = 1;
+  /** Multiplier of the warped halo (1 = default). */
+  @field(Number, { description: "Strength of the warped halo around the centre.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfWarped = 1;
+  /** Multiplier of the streaks (1 = default). */
+  @field(Number, { description: "Strength of the streaks.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfStreaks = 1;
+  /** How long the streaks are, 0 to 1 (0.5 = default). */
+  @field(Number, { description: "How long the streaks are, 0 to 1.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfStreakLength = 0.5;
+  /** The streaks' angle in degrees (0 = horizontal). */
+  @field(Number, { description: "The streaks' angle in degrees (0 is horizontal).", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfStreakAngle = 0;
+  /** How bright a pixel must be, after exposure, to make a streak, 0 to 1 (0.25 = default). */
+  @field(Number, { description: "How bright a pixel must be to make a streak, 0 to 1.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfStreakThreshold = 0.25;
+  /** How much the colours split along the effect, 0 (none) to 1. */
+  @field(Number, { description: "How much red, green and blue split apart in the lens flare, 0 to 1.", shownWhen: (t) => t.screenSpaceLensFlare === true }) sslfChromaticAberration = 0;
 }
 
 /**
@@ -636,6 +729,90 @@ export class ReflectionProbe extends Component {
   override _onDetach(): void {
     this._world.render?.release(this);
   }
+}
+
+/**
+ * A mirror for planar reflections (ADR 0785 §1, HDRP's Planar Reflection Probe): a rectangle in the node's XY plane,
+ * its normal the node's +Z. Smooth, flat surfaces (floors, water, glass) near it reflect a mirrored render of the scene
+ * instead of reflection probes. The quality tier caps how many probes render per camera (`planarReflections`) and at
+ * what size (`planarResolution`); the largest on screen win.
+ */
+@component("engine.PlanarReflectionProbe")
+export class PlanarReflectionProbe extends Component {
+  /** The mirror's rectangle in the node's XY plane, in metres. */
+  @field(Vector2, { description: "The mirror's width and height in metres, in the node's XY plane. The mirror faces the node's +Z axis." })
+  size = new Vector2(10, 10);
+  /** How far off the plane, in metres, a surface may lie and still take the probe (HDRP's influence volume, as a slab). */
+  @field(Number, { description: "How far off the mirror's plane, in metres, a surface may lie and still reflect it." }) influenceDepth = 0.5;
+  /** Multiplier of the reflection (1 = default). */
+  @field(Number, { description: "Strength of the reflection." }) intensity = 1;
+  /**
+   * `everyFrame` renders the mirrored view each frame; `onEnable` once when the probe turns on; `onDemand` only when
+   * `capture()` is called (HDRP's Realtime Mode).
+   */
+  @field(String, { choices: ["everyFrame", "onEnable", "onDemand"], description: "When the mirrored view is redrawn: every frame, once when the probe turns on, or only when a script calls capture()." })
+  refresh: PlanarRefresh = "everyFrame";
+  /** The mirrored view's size: `tier` takes the quality tier's share of the camera's internal size, or a fixed fraction of it. */
+  @field(String, { choices: ["tier", "quarter", "half", "full"], description: "The mirrored view's size as a share of the camera's: the quality tier's, or a quarter, half or all of it." })
+  resolution: PlanarResolution = "tier";
+  /** Metres the clip plane sits below the mirror, so contact seams don't show. */
+  @field(Number, { description: "How far below the mirror, in metres, the mirrored view is clipped, so seams where objects touch it don't show." }) clipOffset = 0.02;
+  /** Far distance of the mirrored view in metres; 0 uses the viewing camera's. */
+  @field(Number, { description: "How far the mirrored view sees, in metres. 0 uses the camera's far distance." }) far = 0;
+  /** The layers the mirrored view draws (HDRP's Culling Mask): leave out small props to save draws. */
+  @field(Number, { integer: true, layerMask: true, animatable: false, description: "The layers the mirrored view draws. Leave out small props to save draws." })
+  cullingMask = EVERYTHING;
+  /** Builds the mip chain rough receivers read; off is a pure mirror, cheaper (HDRP's Rough Reflections). */
+  @field(Boolean, { description: "Blurs the reflection for rough surfaces. Off is a pure mirror and costs less." }) roughReflections = true;
+  /** Receivers rougher than this ignore the probe and use reflection probes, 0 to 1. */
+  @field(Number, { description: "Surfaces rougher than this ignore the probe and reflect reflection probes instead, 0 to 1." }) maxRoughness = 0.5;
+
+  /** @internal Bumped by `capture()`; the render backend redraws the mirrored view when it changes. */
+  _captureRequests = 0;
+
+  /** Redraw the mirrored view on the next frame: how an `onDemand` probe refreshes. */
+  capture(): void {
+    this._captureRequests++;
+  }
+
+  override _onDetach(): void {
+    this._world.render?.release(this);
+  }
+}
+
+/**
+ * A lens flare at its node, usually on a light (ADR 0785 §4.2, HDRP's Lens Flare (SRP)): the elements of a
+ * `*.lensflare.json` asset drawn along the axis from the light through the screen's centre, hidden where the light is
+ * behind geometry.
+ */
+@component("engine.LensFlare")
+export class LensFlare extends Component {
+  /** The lens flare asset (`asset:flares/sun.lensflare.json`). Empty: nothing is drawn. */
+  @field(AssetRef, { kind: "lensflare", description: "The lens flare asset (.lensflare.json) to draw: its ghosts, rings and streaks." }) flare = "";
+  /** Multiplier of every element's brightness (1 = default). */
+  @field(Number, { description: "Brightness of the whole flare." }) intensity = 1;
+  /** Multiplier of every element's size (1 = default). */
+  @field(Number, { description: "Size of the whole flare." }) scale = 1;
+  /** On a spot light: no flare when the camera sees the light from behind or the side, outside its cone. */
+  @field(Boolean, { description: "Fades the flare out when the camera is outside a spot light's cone, so a lamp seen from behind gives none." }) attenuationByLightShape = true;
+  /** Metres from the camera where the flare starts to fade and where it is gone; start at or past end: no fade. */
+  @field(Vector2, { description: "The distance, in metres from the camera, where the flare starts to fade and where it is gone. Leave both at 0 for no fade." })
+  distanceFade = new Vector2(0, 0);
+  /** The flare's scale at the start and at the end of `distanceFade`, as multipliers of `scale` (1, 1 = unchanged). */
+  @field(Vector2, { description: "How the flare's size changes over the distance fade: its size multiplier at the start and at the end.", shownWhen: (t) => distanceFades(t.distanceFade) })
+  scaleByDistance = new Vector2(1, 1);
+  /** The share of the screen's half-size, at its edge, over which the flare fades out (0: none; 0.1 = default). */
+  @field(Number, { description: "How close to the screen's edge the flare starts to fade out, as a fraction of the screen (0 = no fade)." }) screenEdgeFade = 0.1;
+  /** Hides the flare where geometry covers the light (a depth test of `occlusionSamples` points; HDRP's Occlusion). */
+  @field(Boolean, { description: "Hides the flare where something stands between the camera and the light." }) occlusion = true;
+  /** Radius, in metres, of the disc of test points around the light. */
+  @field(Number, { description: "Radius, in metres, of the area around the light that is tested for cover.", shownWhen: (t) => t.occlusion === true }) occlusionRadius = 0.1;
+  /** How many points are tested (16 = default): more gives a smoother fade as the light passes behind an edge. */
+  @field(Number, { integer: true, description: "How many points are tested for cover: more fades smoothly as the light passes behind an edge.", shownWhen: (t) => t.occlusion === true }) occlusionSamples = 16;
+  /** Metres the test points are moved toward the camera, so the light's own housing doesn't hide it. */
+  @field(Number, { description: "How far the test points are moved toward the camera, in metres, so the light's own fixture doesn't hide it.", shownWhen: (t) => t.occlusion === true }) occlusionOffset = 0.05;
+  /** Whether a light just off the screen still flares: its off-screen test points count as visible. */
+  @field(Boolean, { description: "Keeps the flare when the light is just off the screen, drawing the part that reaches in.", shownWhen: (t) => t.occlusion === true }) allowOffScreen = false;
 }
 
 /**
