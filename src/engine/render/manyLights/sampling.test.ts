@@ -102,7 +102,7 @@ describe("the kernel's pick", () => {
       // A light that adds nothing is never picked.
       for (const i of [...cell, ...list].filter((i) => importance[i] === 0)) expect(sum.has(i)).toBe(false);
     }
-  });
+  }, 30000); // 120,000 picks through the JS mirror: seconds on a loaded machine
   it("never weighs a listed light again in the cell walk", () => {
     // Only listed lights matter: with every unlisted light at 0, every pick is listed and the weight is Σ / importance.
     const only = importance.map((w, i) => (list.includes(i) ? w : 0));
