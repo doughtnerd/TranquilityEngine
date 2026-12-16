@@ -1,0 +1,12 @@
+{
+  "format": "myco.material@1",
+  "shader": "physical",
+  "color": "#26e0ff",
+  "roughness": 0.18,
+  "transmission": 0.6,
+  "thickness": 0.05,
+  "ior": 1.49,
+  "emissionMap": "asset:textures/sign_emblem_1.png",
+  "emission": "#26e0ff",
+  "emissionIntensity": 4
+}

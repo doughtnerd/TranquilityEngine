@@ -47,7 +47,8 @@ import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { Light2DPlugin, type LitQuadSetup } from "./lights2DMaterial";
 import { setMeshLayer } from "./layerMasks";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
-import { setDrawPriority } from "./queues";
+import { surfaceOf } from "../surfaceRules";
+import { setDrawPriority, stampSurface } from "./queues";
 import { BAND_3D, clampPriority } from "../renderQueue";
 
 // --- the material ----------------------------------------------------------------------------------
@@ -60,6 +61,7 @@ export function layeredQuadMaterial(name: string, scene: Scene, texture: Texture
   m.disableDepthWrite = true;
   m.depthFunction = Constants.ALWAYS; // 2D content draws in layer order, not by depth (ADR 0014)
   m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  stampSurface(m, surfaceOf("transparent")); // ADR 0779 §3: 2D quads blend (an additive one is restamped by its maker)
   m.useAlphaFromAlbedoTexture = true;
   m.albedoTexture = texture;
   return m;

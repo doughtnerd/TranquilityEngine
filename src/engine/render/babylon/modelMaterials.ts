@@ -17,6 +17,8 @@ import { flipInMatrix, keepTextureTransformLive } from "./liveTextureTransforms"
 import { onOwnerDisposed } from "./materialClone";
 import { isSrgbMap, setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
 import { setGlass } from "./glass";
+import { resolveSurface, surfaceRule, type SurfaceRule } from "../surfaceRules";
+import { applySurface, setSurfaceRule } from "./surfaceState";
 import { bitmapOf, imageBlob, type CoverageSource } from "../textures/coverageBuilder";
 import { setCutout } from "./cutout";
 import { cutoutTexture } from "./cutoutTextures";
@@ -81,6 +83,16 @@ function ensureKtx2Loader(): void {
 
 const color3 = (c: readonly number[]): Color3 => new Color3(c[0], c[1], c[2]);
 
+/**
+ * The surface rule a model surface authors (ADR 0779 §3): glTF's alpha mode as it is; without one (OBJ, FBX), blended
+ * when the model calls it transparent and it has something to see through (an opacity below 1, or a texture whose
+ * alpha it then uses), else `auto`, so a renderer's colour override can still fade it.
+ */
+function modelSurfaceRule(surface: SurfaceInfo): SurfaceRule {
+  const mode = surface.alphaMode ?? (surface.transparent && (surface.opacity < 1 || !!surface.map) ? "blend" : "auto");
+  return surfaceRule(mode);
+}
+
 /** One model surface as a PBR material, shared by every mesh using it (`cache` is the owner's, per scene). */
 function surfaceMaterial(scene: Scene, cache: WeakMap<object, BabylonMaterial>, surface: SurfaceInfo, meshName: string): BabylonMaterial {
   const cached = cache.get(surface);
@@ -91,26 +103,19 @@ function surfaceMaterial(scene: Scene, cache: WeakMap<object, BabylonMaterial>, 
   made.roughness = surface.roughness;
   made.backFaceCulling = !surface.doubleSided;
   if (surface.doubleSided) made.twoSidedLighting = true;
-  const masked = surface.alphaMode === "mask";
+  // The surface (ADR 0779 §3): glTF's alpha mode (MASK is `cutout`); an OBJ or FBX surface the model calls transparent
+  // blends, with its texture's alpha (audit #11: it used to blend by its opacity only), and is `auto` otherwise.
+  const rule = modelSurfaceRule(surface);
+  setSurfaceRule(made, rule);
+  const resolved = resolveSurface(rule, { alpha: surface.opacity });
+  const cut = resolved.kind === "cutout";
   made.albedoTexture =
-    masked || surface.alphaMode === "blend" ? cutoutSurfaceTexture(scene, surface.map, masked ? (surface.alphaCutoff ?? 0.5) : null) : surfaceTexture(scene, surface.map);
-  setCutout(made, masked); // ADR 0760 §2: the edge follows the anti-aliasing mode
-  if (surface.alphaMode === undefined) {
-    if (surface.transparent && surface.opacity < 1) {
-      made.alpha = surface.opacity;
-      made.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    }
-  } else if (surface.alphaMode === "blend") {
-    made.alpha = surface.opacity;
-    made.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    made.useAlphaFromAlbedoTexture = !!made.albedoTexture;
-  } else if (surface.alphaMode === "mask") {
-    made.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-    made.alphaCutOff = surface.alphaCutoff ?? 0.5;
-    made.useAlphaFromAlbedoTexture = !!made.albedoTexture;
-  } else {
-    made.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-  }
+    resolved.kind !== "opaque" ? cutoutSurfaceTexture(scene, surface.map, cut ? (surface.alphaCutoff ?? 0.5) : null) : surfaceTexture(scene, surface.map);
+  setCutout(made, cut); // ADR 0760 §2: the edge follows the anti-aliasing mode
+  made.alpha = resolved.kind === "transparent" ? surface.opacity : 1;
+  made.alphaCutOff = surface.alphaCutoff ?? 0.5;
+  made.useAlphaFromAlbedoTexture = resolved.kind !== "opaque" && !!made.albedoTexture;
+  applySurface(made, resolved);
   // Babylon reads a texture's alpha only when told it has one (it can't tell from a WebP or a JPEG): without it a
   // blended surface drew opaque (glass as a dark mirror) and a masked one cut nothing.
   if (made.useAlphaFromAlbedoTexture && made.albedoTexture) made.albedoTexture.hasAlpha = true;
@@ -128,7 +133,7 @@ function surfaceMaterial(scene: Scene, cache: WeakMap<object, BabylonMaterial>, 
   if (p) {
     setPhysicalLayers(made, p, color3(p.sheenColor), color3(p.specularColor));
     applyLayerExtras(scene, made, surface);
-    setGlass(made, p.transmission); // ADR 0764: KHR_materials_transmission as thin glass, over the surface's alpha
+    setGlass(made, p.transmission); // ADR 0764: KHR_materials_transmission as thin glass, over the surface's alpha (stamps it)
   }
   // An animated texture transform stays live on the textures (ADR 0371, T24) instead of baked into the UVs.
   if (surface.animatedTextureTransform) keepTextureTransformLive(made, surface.animatedTextureTransform);

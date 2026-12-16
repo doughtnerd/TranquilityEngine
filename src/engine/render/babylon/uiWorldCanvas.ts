@@ -13,6 +13,8 @@ import { Graphics } from "../Graphics";
 import { WARM_PREFIX, type WarmItem } from "./warmUp";
 import { quiet } from "./uiControls";
 import { filteredCanvasMips } from "./uiWorldCanvasMips";
+import { surfaceOf } from "../surfaceRules";
+import { stampSurface } from "./queues";
 
 /**
  * ADR 0718: what a world canvas's white is after exposure, before tone mapping: the texture's colours land where a
@@ -42,6 +44,7 @@ function canvasMaterial(mesh: AbstractMesh, uniqueId: string, texture: AdvancedD
   material.albedoTexture = texture;
   material.useAlphaFromAlbedoTexture = true;
   material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  stampSurface(material, surfaceOf("transparent")); // ADR 0779 §3: a world canvas blends with its alpha
   material.backFaceCulling = false;
   // ADR 0777: drawn just in front of the surface it sits on, at every distance (Babylon flips the sign for reversed depth).
   material.zOffset = WORLD_CANVAS_DEPTH_BIAS.slope;

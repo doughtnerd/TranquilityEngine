@@ -17,10 +17,11 @@ at its High setting.
 These are real limits, not tripwires: the engine renders through WebGPU and WebGL2 in a browser or a Tauri webview.
 - **No hardware ray tracing in WebGPU.** Unreal's hardware Lumen and RT shadows are out of reach. Tracing runs in compute
   against distance fields, screen space or software BVHs.
-- **No 64-bit atomics in core WebGPU.** A Nanite-style visibility buffer needs depth and id packed into 32 bits, or a
-  depth pass then an id pass.
+- **No 64-bit atomics in core WebGPU.** The 2026-11 spec draft adds an optional `atomic-vec2u-min-max` feature
+  (64-bit min/max on storage buffers), but adapters expose it unevenly. A Nanite-style visibility buffer therefore
+  needs depth and id in 32 bits, or a depth pass then an id pass; ADR 0781 draws forward bins instead.
 - **No mesh shaders.** Cluster culling writes indirect draw arguments from compute.
-- **No multi-draw indirect in core WebGPU** (Chrome has an experimental feature). Use one indirect draw per batch, and
+- **No multi-draw indirect in core WebGPU** (Chrome has one behind a flag since Chrome 131). Use one indirect draw per batch, and
   merge geometry into shared buffers so batches are few.
 - **One main thread for script and scene sync** (rendering has its own thread, ADR 0754).
 

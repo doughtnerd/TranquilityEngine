@@ -68,8 +68,8 @@ export interface TextureInfo {
   readonly uvSet?: number;
 }
 
-/** @internal How a surface's alpha is used (glTF's alpha modes). */
-export type SurfaceAlphaMode = "opaque" | "mask" | "blend";
+/** @internal How a surface's alpha is used (glTF's alpha modes; its MASK is `cutout`, ADR 0779). */
+export type SurfaceAlphaMode = "opaque" | "cutout" | "blend";
 
 /** @internal A model's own material without renderer types (ADR 0075). */
 export interface SurfaceInfo {

@@ -1,0 +1,187 @@
+// The night city benchmark sample (ADR 0780 §3.1; ADR 0031): its settings and assets parse with no problems, its
+// scene loads headless through the public API without a warning and with every asset it names, it holds the content
+// the ADR's table asks for (lights, shadowed spots, signs, walkers, fog volumes, probes, the bench path), its walkers
+// and animated signs follow the city's clock (so a benchmark that steps the clock by frame sees the same frames at
+// any frame rate), every art file is in LICENSES.md, and the folder stays under its size tripwire.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Assets, Engine, FogVolume, GameObject, Light, LODGroup, MeshRenderer, ReflectionProbe, SceneManager, SkinnedMeshRenderer } from "../../myco";
+import { readProject } from "../../node/projectFolder";
+import { parseGraphics } from "../core/graphics";
+import { settingsIssues } from "../core/settings";
+import { collectAssetRefs } from "../scene/SceneLoader";
+import { parseMaterial } from "../scene/material";
+import { parseParticleGraph } from "../scene/particleGraphFormat";
+import { parseAnimSource } from "../animation/animSource";
+import { parseAnimGraph } from "../animation/animGraph";
+import { parseSky } from "../sky/skyFormat";
+import { cityClock } from "../../../samples/nightcity/scripts/cityClock";
+import { SidewalkWalker } from "../../../samples/nightcity/scripts/behaviors/SidewalkWalker";
+import { NeonSign } from "../../../samples/nightcity/scripts/behaviors/NeonSign";
+
+// Every script the sample's scene names registers here.
+import.meta.glob("../../../samples/nightcity/scripts/**/*.ts", { eager: true });
+
+const SAMPLE = fileURLToPath(new URL("../../../samples/nightcity", import.meta.url));
+/** The size tripwire. Raise it with a reason in the sample's README (CLAUDE.md: gates are tripwires). */
+const SIZE_LIMIT_MB = 20;
+/** Code and text that need no licence entry. */
+const UNLICENSED = [/^scripts\//, /^tools\//, /^LICENSES\.md$/, /^CREDITS\.md$/, /^README\.md$/, /^project\.json$/, /^sample\.json$/];
+
+const files = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (name.startsWith(".") || name === "node_modules") return [];
+    return statSync(full).isDirectory() ? files(full) : [relative(SAMPLE, full).split(sep).join("/")];
+  });
+const json = (path: string) => JSON.parse(readFileSync(join(SAMPLE, path), "utf8"));
+
+const engines: Engine[] = [];
+afterEach(() => {
+  for (const e of engines.splice(0)) e.dispose();
+  Assets.clearSources();
+  cityClock.fixedStep = 0;
+  vi.restoreAllMocks();
+});
+
+async function startScene(): Promise<Engine> {
+  const project = await readProject(SAMPLE);
+  Assets.clearSources();
+  Assets.addSource(project.assets);
+  const engine = await Engine.create({ headless: true, project: project.settings });
+  engines.push(engine);
+  await SceneManager.load("scenes/main.scene.json");
+  return engine;
+}
+const allOf = GameObject.findObjectsOfType.bind(GameObject);
+
+/** Where a walker should be on its loop at the city clock's time (the loop's formula, independent of the script). */
+function expectedPlace(w: SidewalkWalker): [number, number] {
+  const h = w.half, perimeter = 8 * h;
+  let s = (w.phase + w.speed * cityClock.time) % perimeter;
+  if (w.clockwise) s = perimeter - s;
+  const side = Math.min(3, Math.floor(s / (2 * h)));
+  const u = s - side * 2 * h - h;
+  const [x, z] = [[u, -h], [h, u], [-u, h], [-h, -u]][side]!;
+  return [w.centerX + x!, w.centerZ + z!];
+}
+
+describe("night city sample", () => {
+  it("has project settings with the engine's four tiers, Ultra by default, and no problems", () => {
+    const project = json("project.json");
+    expect(settingsIssues(project).problems).toEqual([]);
+    const { graphics, problems } = parseGraphics(project.graphics);
+    expect(problems).toEqual([]);
+    expect(graphics.tiers.map((t) => t.name)).toEqual(["Low", "Medium", "High", "Ultra"]);
+    expect(graphics.defaultTier).toBe("Ultra");
+  });
+
+  it("parses its sky, materials, rain, clips and graph with no problems", () => {
+    const all = files(SAMPLE);
+    expect(parseSky(json("skies/night-city.sky.json")).problems).toEqual([]);
+    const materials = all.filter((f) => f.endsWith(".material.json"));
+    expect(materials.length).toBeGreaterThan(50);
+    for (const f of materials) expect(parseMaterial(json(f), f).problems, f).toEqual([]);
+    for (const f of all.filter((x) => x.endsWith(".particles.json"))) expect(parseParticleGraph(json(f), f).problems, f).toEqual([]);
+    for (const f of all.filter((x) => x.endsWith(".anim.json"))) expect(parseAnimSource(json(f), f).problems, f).toEqual([]);
+    for (const f of all.filter((x) => x.endsWith(".animgraph.json"))) expect(parseAnimGraph(json(f), f).problems, f).toEqual([]);
+    // The wet street: smooth where the puddles are (the roughness map), with SSR on the camera.
+    const asphalt = parseMaterial(json("materials/asphalt_wet.material.json"), "asphalt").settings;
+    expect(asphalt.metalRoughMap).toBe("asset:textures/asphalt_wet_arm.jpg");
+    const camera = json("scenes/main.scene.json").nodes.find((n: { id: string }) => n.id === "camera");
+    expect(camera.components.find((c: { type: string }) => c.type === "engine.PostProcessing").data).toMatchObject({ screenSpaceReflections: true, screenSpaceGI: true, bloom: true });
+  });
+
+  it("loads its scene headless without a warning, with every asset it references, and the content ADR 0780 §3.1 asks for", async () => {
+    const warn = vi.spyOn(console, "warn");
+    const error = vi.spyOn(console, "error");
+    const engine = await startScene();
+    // Let the asynchronous loads (models, clips, graphs) finish between steps, so their warnings land here.
+    for (let i = 0; i < 10; i++) {
+      engine.step(1 / 60);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    const missing = [...collectAssetRefs("scenes/main.scene.json")].filter((ref) => !Assets.has(ref.replace(/^asset:/, "").split("#")[0]!));
+    expect(missing).toEqual([]);
+    // A headless World doesn't generate LOD levels (the editor does, game builds bake them): that note is expected.
+    const headlessLodNote = /asks for LOD levels, which only the editor generates and game builds bake/;
+    expect(warn.mock.calls.map((c) => c.join(" ")).filter((m) => !headlessLodNote.test(m))).toEqual([]);
+    expect(error.mock.calls.map((c) => c.join(" "))).toEqual([]);
+
+    const lights = allOf(Light);
+    const points = lights.filter((l) => l.type === "point"), spots = lights.filter((l) => l.type === "spot");
+    expect(points.length).toBe(400);
+    expect(points.every((l) => !l.castShadows && l.range > 0)).toBe(true);
+    expect(spots.filter((l) => !l.castShadows).length).toBe(120);
+    expect(spots.filter((l) => l.castShadows).length).toBe(16);
+    expect(spots.every((l) => l.range > 0)).toBe(true);
+    const moon = lights.filter((l) => l.type === "directional");
+    expect(moon.map((l) => [l.sun, l.castShadows])).toEqual([[false, true]]); // not the sky's sun: that would put a daytime sun where the moonlight comes from
+
+    const signs = allOf(NeonSign);
+    expect(signs.length).toBe(100); // a third of the 300 signs
+    expect(new Set(signs.map((s) => s.mode))).toEqual(new Set(["flicker", "pulse", "cycle"]));
+    expect(allOf(SkinnedMeshRenderer).length).toBe(250);
+    expect(allOf(SidewalkWalker).length).toBe(250);
+    expect(allOf(FogVolume).length).toBeGreaterThanOrEqual(40);
+    expect(allOf(ReflectionProbe).length).toBeGreaterThanOrEqual(16);
+    const renderers = allOf(MeshRenderer);
+    // ~600 buildings (+ crowns, storefronts) and ~6,000 props of several parts each: thousands of renderers drawing few meshes.
+    expect(renderers.filter((r) => r.mesh.includes("models/building_")).length).toBeGreaterThan(600);
+    expect(allOf(LODGroup).length).toBeGreaterThan(5500);
+    expect(new Set(renderers.map((r) => `${r.mesh}|${r.material}`)).size).toBeLessThan(400);
+
+    // The benchmark's path and poses: waypoints in order, then the fixed poses.
+    const named = (name: string) => SceneManager.activeScene!.children.find((n) => n.name === name)!;
+    const path = named("BenchPath");
+    expect(path.children.length).toBeGreaterThanOrEqual(12);
+    expect(path.children.map((c) => c.name)).toEqual([...path.children.map((c) => c.name)].sort());
+    expect(named("BenchPoses").children.length).toBe(8);
+    expect(named("Main Camera")).toBeTruthy();
+  }, 120_000);
+
+  it("moves walkers and animates signs by the city's clock, so a fixed step shows the same frame at any frame rate", async () => {
+    const engine = await startScene();
+    cityClock.fixedStep = 1 / 60;
+    for (let i = 0; i < 90; i++) engine.step(i % 2 ? 1 / 30 : 1 / 144); // an uneven frame rate
+    expect(cityClock.frame).toBe(90);
+    expect(cityClock.time).toBeCloseTo(90 / 60, 9);
+    const walkers = allOf(SidewalkWalker);
+    for (const w of walkers.slice(0, 40)) {
+      const [x, z] = expectedPlace(w);
+      expect(w.transform.position.x).toBeCloseTo(x, 4);
+      expect(w.transform.position.z).toBeCloseTo(z, 4);
+    }
+    // Every animated sign has set its glow, and the glows change over time.
+    const signs = allOf(NeonSign);
+    const glow = () => signs.map((s) => JSON.stringify(s.node.getComponent(MeshRenderer)!.getMaterialProperty("emission")));
+    const before = glow();
+    expect(before.every((g) => g !== undefined)).toBe(true);
+    for (let i = 0; i < 60; i++) engine.step(1 / 60);
+    const after = glow();
+    expect(after.filter((g, k) => g !== before[k]).length).toBeGreaterThan(signs.length / 3);
+
+    // Without a fixed step the clock follows the frame's delta time.
+    cityClock.fixedStep = 0;
+    const t = cityClock.time;
+    engine.step(0.25);
+    expect(cityClock.time).toBeCloseTo(t + 0.25, 9);
+  }, 120_000);
+
+  it("lists every art file in LICENSES.md and credits the CC BY Rigged Figure", () => {
+    const licences = readFileSync(join(SAMPLE, "LICENSES.md"), "utf8");
+    const unlisted = files(SAMPLE).filter((f) => !UNLICENSED.some((r) => r.test(f)) && !licences.includes(`\`${f}\``));
+    expect(unlisted).toEqual([]);
+    const credits = readFileSync(join(SAMPLE, "CREDITS.md"), "utf8");
+    expect(credits.slice(credits.indexOf("## Attribution required"), credits.indexOf("## CC0"))).toMatch(/Rigged Figure.*Cesium.*CC BY 4\.0/s);
+    for (const set of ["Asphalt026C", "Concrete034"]) expect(credits).toContain(set);
+  });
+
+  it(`stays under its ${SIZE_LIMIT_MB} MB size tripwire`, () => {
+    const bytes = files(SAMPLE).reduce((sum, f) => sum + statSync(join(SAMPLE, f)).size, 0);
+    expect(bytes / 2 ** 20).toBeLessThan(SIZE_LIMIT_MB);
+  });
+});

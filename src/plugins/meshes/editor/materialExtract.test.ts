@@ -20,7 +20,7 @@ describe("extracting a model's materials (ADR 0089)", () => {
     const tex = (src: string, uvSet = 0) => ({ image: null, src, uvSet });
     const roles: string[] = [];
     const { settings, lost } = materialFromSurface(
-      surface({ alphaMode: "mask", alphaCutoff: 0.3, emissive: [2, 0, 0], emissiveMap: tex("e"), metalRoughMap: tex("mr"), occlusionMap: tex("o", 1), occlusionStrength: 0.5, normalMap: tex("n"), normalScale: 0.8 }),
+      surface({ alphaMode: "cutout", alphaCutoff: 0.3, emissive: [2, 0, 0], emissiveMap: tex("e"), metalRoughMap: tex("mr"), occlusionMap: tex("o", 1), occlusionStrength: 0.5, normalMap: tex("n"), normalScale: 0.8 }),
       (info, role) => (roles.push(role), `asset:${info.src}.png`),
     );
     expect(colorHex(settings.color)).toBe("#ff8000");
@@ -28,7 +28,7 @@ describe("extracting a model's materials (ADR 0089)", () => {
     expect(colorHex(settings.emission)).toBe("#ff0000");
     expect(settings.emissionIntensity).toBe(2); // HDR emission as colour × intensity
     expect([settings.emissionMap, settings.metalRoughMap, settings.occlusionMap, settings.normalMap]).toEqual(["asset:e.png", "asset:mr.png", "asset:o.png", "asset:n.png"]);
-    expect([settings.occlusionStrength, settings.normalScale, settings.alphaMode, settings.alphaCutoff]).toEqual([0.5, 0.8, "mask", 0.3]);
+    expect([settings.occlusionStrength, settings.normalScale, settings.alphaMode, settings.alphaCutoff]).toEqual([0.5, 0.8, "cutout", 0.3]);
     expect(roles).toEqual(["Normal", "Emission", "MetalRough", "Occlusion"]);
     expect(lost).toEqual(["occlusion map (on the second UV set)"]);
     const blend = materialFromSurface(surface({ alphaMode: "blend" }), () => "").settings;

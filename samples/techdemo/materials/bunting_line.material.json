@@ -3,7 +3,7 @@
   "shader": "lit",
   "roughness": 0.8,
   "texture": "asset:textures/generated/bunting.png",
-  "alphaMode": "mask",
+  "alphaMode": "cutout",
   "alphaCutoff": 0.5,
   "doubleSided": true
 }

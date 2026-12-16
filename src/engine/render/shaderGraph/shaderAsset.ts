@@ -29,6 +29,10 @@
 import type { ShaderAsset } from "../../scene/shaderAsset";
 import { hash, PROPERTY_UNIFORM, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform } from "./compile";
 import { textureDeclarationsWgsl } from "./wgsl";
+import { writeSurfaceAuthoring } from "../../scene/surfaceSettings";
+
+/** A threshold as a float literal both languages read (GLSL needs the point: `1` is an int there). */
+const clipLiteral = (v: number): string => (Number.isInteger(v) ? v.toFixed(1) : String(v));
 
 /** The source text of each language the asset has, read by the caller (files through `Assets`). */
 export interface ShaderAssetSources {
@@ -72,6 +76,9 @@ export function compileShaderAsset(shader: ShaderAsset, sources: ShaderAssetSour
   const uniforms: CompiledUniform[] = shader.properties.map((p) => ({ name: p.name, type: PROPERTY_UNIFORM[p.type], property: p.name, propertyType: p.type, value: p.value }));
   const textures = uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name);
   const lit = shader.target === "lit";
+  // ADR 0779 §3: a cutout shader asset clips its alpha at `alphaClip`, in both languages.
+  const clipValue = shader.surface === "cutout" ? shader.alphaClip : null;
+  const clip = clipValue === null ? null : clipLiteral(clipValue);
 
   const wgslCode = sources.wgsl ?? "";
   const glslCode = sources.glsl;
@@ -107,7 +114,8 @@ export function compileShaderAsset(shader: ShaderAsset, sources: ShaderAssetSour
     emission: lit && okW ? `${S}.emission` : null,
     normal: normalW && okW ? `${S}.normal` : null,
     physical: null,
-    alphaClip: null,
+    alphaClip: clip,
+    alphaClipValue: clipValue,
   };
 
   // --- GLSL -------------------------------------------------------------------------------------------
@@ -145,15 +153,23 @@ export function compileShaderAsset(shader: ShaderAsset, sources: ShaderAssetSour
         emission: lit && okG ? `${S}.emission` : null,
         normal: normalG ? `${S}.normal` : null,
         physical: null,
-        alphaClip: null,
+        alphaClip: clip,
       },
     };
   }
 
-  const key = hash(["shader", shader.target, shader.surface, shader.doubleSided, JSON.stringify(uniforms.map((u) => [u.name, u.type])), vertexW.declarations, vertexW.body, fragmentW.declarations, fragmentW.body, fragmentW.normal, glsl ? JSON.stringify(glsl) : ""].join("\u0000"));
+  // The surface settings and the clip (ADR 0779 §3), in the key only when not the defaults, so older assets keep their keys.
+  const authoring: Record<string, unknown> = {};
+  writeSurfaceAuthoring(shader, authoring);
+  if (clip) authoring.alphaClip = clip;
+  const authoringKey = Object.keys(authoring).length ? [JSON.stringify(authoring)] : [];
+  const key = hash(["shader", shader.target, shader.surface, ...authoringKey, shader.doubleSided, JSON.stringify(uniforms.map((u) => [u.name, u.type])), vertexW.declarations, vertexW.body, fragmentW.declarations, fragmentW.body, fragmentW.normal, glsl ? JSON.stringify(glsl) : ""].join("\u0000"));
   return {
     target: shader.target,
     surface: shader.surface,
+    blendMode: shader.blendMode,
+    depthPrepass: shader.depthPrepass,
+    renderPriority: shader.renderPriority,
     doubleSided: shader.doubleSided,
     vertex: vertexW,
     fragment: fragmentW,

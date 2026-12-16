@@ -14,7 +14,11 @@
  *   "emissionMap": "", "emissionIntensity": 1,     // lit: emission texture (times emission) and a multiplier (HDR glow)
  *   "metalRoughMap": "",                // lit: roughness in green, metalness in blue (glTF's layout), times the factors
  *   "occlusionMap": "", "occlusionStrength": 1,    // lit: ambient occlusion in red
- *   "alphaMode": "auto", "alphaCutoff": 0.5,       // "auto" (blend when color alpha < 1) | "opaque" | "blend" | "mask" (cut out below alphaCutoff)
+ *   "alphaMode": "auto", "alphaCutoff": 0.5,       // the surface (ADR 0779 §3): "auto" (blend when color alpha < 1) | "opaque" | "blend" | "cutout" (cut out
+ *                                       // below alphaCutoff; older files' "mask" reads as "cutout")
+ *   "blendMode": "alpha",               // blended surfaces: "alpha" (default) | "premultiplied" | "additive" | "multiply"
+ *   "depthPrepass": false,              // blended surfaces: pixels at or above alphaCutoff get scene depth, SSAO and shadows
+ *   "renderPriority": 0,                // a whole number −128…127: sorts within the surface's queue before distance (higher later)
  *   "metalness": 0,                     // lit: 0 (default) … 1
  *   "roughness": 0.5,                   // lit: 0 (mirror) … 1 (default 0.5)
  *   "emission": "#000000",              // lit: light the surface gives off (default none)
@@ -60,6 +64,7 @@ import { isShaderGraphPath, type GraphValue } from "./shaderGraph";
 import { parseKeywordValues, type KeywordValue } from "./shaderKeywords";
 import { checkFormat } from "../core/formatHeader";
 import { formatJson } from "../core/jsonText";
+import { defaultSurfaceAuthoring, parseSurfaceAuthoring, writeSurfaceAuthoring, type SurfaceAuthoring } from "./surfaceSettings";
 
 export const MATERIAL_FORMAT = "myco.material@1";
 export const MATERIAL_SUFFIX = ".material.json";
@@ -152,11 +157,15 @@ const PARALLAX_SHADERS: readonly string[] = ["lit", "physical"];
 export const parallaxMode = (settings: Pick<MaterialSettings, "shader" | "heightMap" | "parallax">): MaterialParallax =>
   PARALLAX_SHADERS.includes(settings.shader) && settings.heightMap ? settings.parallax : "off";
 
-/** How a material's alpha is used: `auto` blends when the colour's alpha is below 1 (ADR 0043); `mask` cuts out below `alphaCutoff`. */
-export type MaterialAlphaMode = "auto" | "opaque" | "blend" | "mask";
+/**
+ * How a material's alpha is used, its surface (ADR 0779 §3): `auto` blends when the colour's alpha is below 1 (ADR 0043);
+ * `cutout` cuts out below `alphaCutoff` and stays opaque in every pass. Older files' `mask` reads as `cutout`.
+ */
+export type MaterialAlphaMode = "auto" | "opaque" | "blend" | "cutout";
+export const MATERIAL_ALPHA_MODES: readonly MaterialAlphaMode[] = ["auto", "opaque", "blend", "cutout"];
 
 /** A material asset's settings. */
-export interface MaterialSettings extends Record<MaterialMapKey, string> {
+export interface MaterialSettings extends Record<MaterialMapKey, string>, SurfaceAuthoring {
   shader: MaterialShader;
   /** Base colour; its alpha below 1 makes the material see-through. */
   color: Color;
@@ -177,7 +186,7 @@ export interface MaterialSettings extends Record<MaterialMapKey, string> {
   /** The occlusion map's strength, 0–1. */
   occlusionStrength: number;
   alphaMode: MaterialAlphaMode;
-  /** `mask`: alpha below this is cut out. */
+  /** `cutout` (and hair, and blended surfaces with `depthPrepass`): alpha below this is cut out. */
   alphaCutoff: number;
   /** The clearcoat normal map's strength. Physical only. */
   clearcoatNormalScale: number;
@@ -306,6 +315,7 @@ const commonDefaults = (): MaterialSettings => ({
   occlusionStrength: 1,
   alphaMode: "auto",
   alphaCutoff: 0.5,
+  ...defaultSurfaceAuthoring(),
   clearcoatNormalScale: 1,
   attenuationColor: Color.white,
   attenuationDistance: 0,
@@ -473,9 +483,12 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
     else bad(key, expected);
   }
   if (raw.alphaMode !== undefined) {
-    if (raw.alphaMode === "auto" || raw.alphaMode === "opaque" || raw.alphaMode === "blend" || raw.alphaMode === "mask") settings.alphaMode = raw.alphaMode;
-    else bad("alphaMode", '"auto", "opaque", "blend" or "mask"');
+    // ADR 0779: "mask" was renamed "cutout"; older files still load, and are written "cutout" when saved.
+    if (raw.alphaMode === "mask") settings.alphaMode = "cutout";
+    else if ((MATERIAL_ALPHA_MODES as readonly unknown[]).includes(raw.alphaMode)) settings.alphaMode = raw.alphaMode as MaterialAlphaMode;
+    else bad("alphaMode", '"auto", "opaque", "blend" or "cutout"');
   }
+  parseSurfaceAuthoring(raw, where, problems, settings);
   settings.attenuationColor = color("attenuationColor", settings.attenuationColor);
   unit("metalness");
   unit("roughness");
@@ -566,6 +579,7 @@ function materialJSON(settings: MaterialSettings): Record<string, unknown> {
   for (const { key } of MATERIAL_MAPS) if (settings[key]) out[key] = settings[key];
   for (const { key } of EXTRA_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (settings.alphaMode !== d.alphaMode) out.alphaMode = settings.alphaMode;
+  writeSurfaceAuthoring(settings, out);
   if (settings.parallax !== d.parallax) out.parallax = settings.parallax;
   if (colorHex(settings.attenuationColor) !== colorHex(d.attenuationColor)) out.attenuationColor = colorHex(settings.attenuationColor);
   if (settings.doubleSided) out.doubleSided = true;

@@ -17,8 +17,8 @@
 import { Assets } from "../../../scene/Assets";
 import { parseMaterial } from "../../../scene/material";
 import type { ModelMesh } from "../../../scene/models";
-import { authoredSurface } from "../../authoredSurfaces";
 import { queueOf } from "../../renderQueue";
+import { resolveSurface, surfaceRule } from "../../surfaceRules";
 import { maxScale } from "../bounds";
 import { edgeNeighbors, NO_NEIGHBOR } from "./neighbors";
 
@@ -73,7 +73,7 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
     let opaque = false;
     try {
       const { settings } = parseMaterial(raw, path);
-      opaque = queueOf(authoredSurface(settings.alphaMode, settings.color.a)) === "opaque";
+      opaque = queueOf(resolveSurface(surfaceRule(settings.alphaMode), { alpha: settings.color.a })) === "opaque";
     } catch {
       opaque = false;
     }
@@ -83,7 +83,7 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
   for (const m of meshes) {
     for (const s of m.surfaces) {
       // Its opacity below 1 keeps it out even when it says opaque: what shows through it mustn't be hidden.
-      if (queueOf(authoredSurface(s.alphaMode ?? (s.transparent ? "blend" : "opaque"), s.opacity)) !== "opaque" || s.opacity < 1) return false;
+      if (queueOf(resolveSurface(surfaceRule(s.alphaMode ?? (s.transparent ? "blend" : "opaque")), { alpha: s.opacity })) !== "opaque" || s.opacity < 1) return false;
     }
   }
   return true;

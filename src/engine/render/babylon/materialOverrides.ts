@@ -16,6 +16,9 @@ import { linearColor3, setLinearColor3 } from "./linearColor";
 import { skinPlugin, type MycoSkinPlugin, type SkinParams } from "./skinMaterial";
 import { eyePlugin, type EyeParams, type MycoEyePlugin } from "./eyeMaterial";
 import { glassTransmission, setGlass, unglazed } from "./glass";
+import { resolveSurface } from "../surfaceRules";
+import { stampSurface } from "./queues";
+import { applySurface, setSurfaceRule, surfaceRuleOf } from "./surfaceState";
 import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
 import { parallaxPlugin, setParallax } from "./parallax";
 import type { TextureTransform } from "./textureTransform";
@@ -54,6 +57,32 @@ const NUMBER_OVERRIDES: readonly (readonly [string, (m: PBRMaterial, v: number) 
  */
 export function applyBuiltinOverrides(m: PBRMaterial, base: PBRMaterial, values: Record<string, GraphValue>): void {
   setGlass(m, overrideBuiltin(m, base, values));
+  stampCopy(m, base);
+}
+
+/**
+ * Whether runtime alpha below 1 makes `base`'s copies blend (ADR 0779 §3, the slot rule; audit #4): only a surface
+ * authored `auto`. A material without a kept rule counts as `auto` when it has no transparency mode of its own.
+ */
+function followsAlpha(base: PBRMaterial, ownMode: number | null): boolean {
+  const rule = surfaceRuleOf(base);
+  return rule ? rule.mode === "auto" : ownMode === null;
+}
+
+/**
+ * The surface a copy of `base` draws with now (ADR 0779 §3), put on it and stamped last, over the glass: `base`'s rule
+ * with the copy's own alpha (before the glass), so only an `auto` surface follows a colour override. Resolving takes
+ * shared surfaces, so a fade every frame allocates nothing. A base without a rule (nothing authored it) is left as its
+ * Babylon state says.
+ */
+function stampCopy(copy: PBRMaterial, base: PBRMaterial): void {
+  const rule = surfaceRuleOf(base);
+  if (!rule) return;
+  if (copy !== base) setSurfaceRule(copy, rule);
+  const glass = glassTransmission(copy) > 0;
+  const surface = resolveSurface(rule, { alpha: unglazed(copy).alpha, glass });
+  if (glass) stampSurface(copy, surface);
+  else applySurface(copy, surface);
 }
 
 /** `applyBuiltinOverrides` but the glass (ADR 0764), which goes on last, over the alpha: returns its transmission. */
@@ -97,7 +126,8 @@ function overrideBuiltin(m: PBRMaterial, base: PBRMaterial, values: Record<strin
   if (color) {
     setLinearColor3(m.albedoColor, color);
     m.alpha = color.a;
-    m.transparencyMode = color.a < 1 ? PBRMaterial.PBRMATERIAL_ALPHABLEND : own.transparencyMode;
+    // The slot rule (audit #4): an explicitly opaque or cut-out surface doesn't start blending with its colour's alpha.
+    m.transparencyMode = color.a < 1 && followsAlpha(base, own.transparencyMode) ? PBRMaterial.PBRMATERIAL_ALPHABLEND : own.transparencyMode;
   }
   const emission = overrideColor(values.emission);
   if (emission) setLinearColor3(m.emissiveColor, emission);
@@ -222,7 +252,7 @@ export function applySlotOverrides(copy: PBRMaterial, base: PBRMaterial, values:
     copy.albedoColor.set(c[0], c[1], c[2]);
     if (c.length > 3) {
       copy.alpha = c[3];
-      if (c[3] < 1 && ownBlend === null) copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      if (c[3] < 1 && followsAlpha(base, ownBlend)) copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     }
   }
   if ((c = components(values.get("emission"))) && c.length >= 3) copy.emissiveColor.set(c[0], c[1], c[2]);
@@ -258,4 +288,5 @@ export function applySlotOverrides(copy: PBRMaterial, base: PBRMaterial, values:
     setCopyTextureTransform(copy, base, t);
   }
   setGlass(copy, transmission); // ADR 0764: last, over the alpha and the volume tint
+  stampCopy(copy, base);
 }

@@ -1,0 +1,36 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "root",
+      "name": "blade",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/sign_blade.glb",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    }
+  ]
+}

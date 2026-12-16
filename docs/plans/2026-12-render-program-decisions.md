@@ -3,7 +3,7 @@
 ## Summary for the owner
 
 - **Needs you:** nothing yet.
-- **Biggest calls so far:** D1–D3 below.
+- **Biggest calls so far:** D1–D10 below.
 
 ## Decisions
 
@@ -20,3 +20,35 @@
    lights, dynamic GI, the HDRP gaps, world scale.**
    - *Why:* upscaling and GPU culling buy the frame time that everything after them spends.
    - *Revert:* reorder the plan's table.
+4. **D4. ADR 0780 accepted** (temporal upscaling as an FSR 2.2 port, dynamic resolution, the night-city benchmark).
+   *Why:* upscaling is the largest frame-time lever; the benchmark is the program's gate. *Revert:* set 0780 to Proposed.
+5. **D5. Mip bias 0 at Native AA, FSR 2's `log2(ratio) − 1` while upscaling** (the designer proposed −1 at native too).
+   *Why:* −1 at native sharpens textures beyond today's TAA look and can shimmer, with no resolution to recover.
+   *Revert:* the bias line in ADR 0780's mode section.
+6. **D6. The benchmark (0780 wave 1 D, E, F) is built before M1 wave 2**, so the owner can measure on 2026-12-17.
+   *Why:* the owner asked to measure tomorrow; the bench only needs frame stats, the sample and the harness.
+   *Revert:* n/a.
+7. **D7. ADR 0781 accepted as designed** (on Fable): forward bins rather than a visibility buffer, pixel error measured
+   at internal resolution, clusters opt-in per model with classic LOD levels kept, a TypeScript builder with one vendored
+   meshoptimizer file, `indirect-first-instance` required, skinning and morphs out of scope, uncompressed vertices first.
+   *Why:* each one is measured or reasoned in the record and has a gate to revisit it (wave-0 spikes, G0).
+   *Revert:* set 0781 to Proposed; nothing is built yet.
+8. **D8. ADR 0782 accepted as designed:** virtual shadow maps on WebGPU (16k levels in 128² pages, one cached pool,
+   SMRT soft shadows replacing PCSS there, up to 16 shadowed local lights per camera), cascades kept on WebGL2; Sundial
+   (MIT) is a reference, not a dependency. Default tiers: Low off, Medium to Ultra on.
+   *Why:* Unreal's shape, with the texel argument for 16k levels made in the record; the cache generalises ADR 0741.
+   *Revert:* set 0782 to Proposed; nothing is built yet.
+9. **D9. ADR 0783 accepted as designed** (on Fable): a light pre-pass of per-pixel stochastic samples with traced
+   visibility; visible light lists rather than ReSTIR reservoirs unless spike S4 says otherwise; unknown rays count as lit
+   before M6; new `Light.shadowMethod` and tier field `manyLights` (High `medium`, Ultra `high`); the sun stays on 0782.
+   *Why:* MegaLights' published shape and its case against ReSTIR; the forward clustered path stays for what can't be
+   screen-sampled. *Revert:* set 0783 to Proposed; nothing is built yet.
+10. **D10. ADR 0784 accepted as designed** (on Fable): Lumen's software path (mesh SDFs from a Rust core, 4 global
+   clipmaps, voxel hit lighting, world probes, screen probes, field-traced reflections); GI on means lightmaps and baked
+   probes aren't read (per-scene `baked` opt-out); mesh fields on by default for static models.
+   **Program frame-budget gate (new):** the designs add up to 11–13 ms at High (0782 2.2 + 0783 5.0 + 0784 3.8–5.8)
+   before geometry, shading and post. Each record's G0 measures its share on the owner's machine; if the three exceed
+   8 ms at High (960p internal, 60 fps target), the High tier steps down first: GI `low` (probes only), many lights
+   `low`, and only then fewer shadow pages. Ultra keeps the full set.
+   *Why:* Cyberpunk-class High means 60 fps on a mid GPU; the designs were each budgeted alone.
+   *Revert:* set 0784 to Proposed; drop the gate line.

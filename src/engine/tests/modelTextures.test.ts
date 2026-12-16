@@ -91,10 +91,10 @@ describe("model textures (ADR 0044, 0075)", () => {
     const engine = new NullEngine();
     const scene = new Scene(engine);
     try {
-      const withMode = (alphaMode: "blend" | "mask" | "opaque") => ({ ...rock, surfaces: [{ ...rock.surfaces[0], alphaMode }] });
-      const hasAlpha = (mode: "blend" | "mask" | "opaque") => (modelBaseMaterial(scene, new WeakMap(), withMode(mode)) as PBRMaterial).albedoTexture?.hasAlpha;
+      const withMode = (alphaMode: "blend" | "cutout" | "opaque") => ({ ...rock, surfaces: [{ ...rock.surfaces[0], alphaMode }] });
+      const hasAlpha = (mode: "blend" | "cutout" | "opaque") => (modelBaseMaterial(scene, new WeakMap(), withMode(mode)) as PBRMaterial).albedoTexture?.hasAlpha;
       expect(hasAlpha("blend")).toBe(true);
-      expect(hasAlpha("mask")).toBe(true);
+      expect(hasAlpha("cutout")).toBe(true);
       expect(hasAlpha("opaque")).toBe(false);
     } finally {
       scene.dispose();

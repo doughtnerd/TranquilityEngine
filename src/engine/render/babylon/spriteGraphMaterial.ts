@@ -14,6 +14,8 @@ import { lightLayeredQuads } from "./layeredQuads";
 import type { LitQuadSetup } from "./lights2DMaterial";
 import type { SpriteGraph } from "./assetMaterials";
 import { normalizeAssetPath } from "../../scene/assetPath";
+import { surfaceOf } from "../surfaceRules";
+import { stampSurface } from "./queues";
 
 /** What builds the graph's material (the material library's `spriteGraphMaterial`). */
 export type SpriteGraphFactory = (name: string, graph: SpriteGraph, overrides: Record<string, GraphValue>) => BabylonGraphMaterial;
@@ -37,6 +39,8 @@ export function spriteGraphMaterial(make: SpriteGraphFactory, name: string, grap
   m.disableDepthWrite = true;
   m.depthFunction = Constants.ALWAYS;
   m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  // ADR 0779 §3: a 2D draw blends with its alpha whatever the graph's surface says (its layer orders it, ADR 0657).
+  stampSurface(m, surfaceOf("transparent"));
   const c = graph.compiled;
   if (c.target === "sprite-custom-lit") lightLayeredQuads(m, { ...(lit ?? { batch: -1, normal: null, mask: null, greenDown: false }), graph: { normal: false, mask: false, custom: true } });
   else if (c.target === "sprite-lit" && lit) lightLayeredQuads(m, { ...lit, graph: { normal: !!c.fragment.normal, mask: !!c.fragment.mask, custom: false } });

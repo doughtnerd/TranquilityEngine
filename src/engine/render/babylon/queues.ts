@@ -20,10 +20,14 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RenderingGroup } from "@babylonjs/core/Rendering/renderingGroup.js";
-import { CUTOUT_SURFACE, TRANSPARENT_SURFACE } from "../authoredSurfaces";
+import { surfaceOf } from "../surfaceRules";
 import { compareBlended, isBlendedQueue, OPAQUE_SURFACE, queueOf, takesPart, type BlendedSortKey, type QueueEffect, type RenderQueue, type Surface } from "../renderQueue";
 
 const surfaces = new WeakMap<Material, Surface>();
+
+/** The surfaces of a material nothing stamped (or a draw Babylon blends or tests against its stamp): shared, made once. */
+const TRANSPARENT_SURFACE = surfaceOf("transparent");
+const CUTOUT_SURFACE = surfaceOf("cutout");
 
 /** Record a material's resolved surface. The mapping module calls this whenever it (re)applies the material's settings. */
 export function stampSurface(material: Material, surface: Surface): void {

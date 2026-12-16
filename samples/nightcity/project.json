@@ -1,0 +1,51 @@
+{
+  "name": "Night City",
+  "display": {
+    "width": 1920,
+    "height": 1080,
+    "backgroundColor": "#07060c"
+  },
+  "time": {
+    "fixedDeltaTime": 0.016666666666666666
+  },
+  "physics": {
+    "gravity": [
+      0,
+      -9.81
+    ],
+    "layers": [
+      "Default"
+    ]
+  },
+  "render": {
+    "sortingLayers": [
+      "Default"
+    ],
+    "pixelsPerUnit": 100
+  },
+  "graphics": {
+    "defaultTier": "Ultra",
+    "autoDetect": false,
+    "targetFrameRate": 60,
+    "platformDefaults": {
+      "desktop": "Ultra",
+      "web": "Ultra",
+      "mobile": "High"
+    },
+    "tiers": [
+      {
+        "name": "Low"
+      },
+      {
+        "name": "Medium"
+      },
+      {
+        "name": "High"
+      },
+      {
+        "name": "Ultra"
+      }
+    ]
+  },
+  "autoload": []
+}

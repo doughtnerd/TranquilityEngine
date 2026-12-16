@@ -43,6 +43,8 @@ import { SharedLooks, type SharedLook } from "./sharedLooks";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
+import { surfaceOf } from "../surfaceRules";
+import { stampSurface } from "./queues";
 
 /**
  * The per-instance attributes beside Babylon's `matrix` and `instanceColor`: the box's inverse (rows 0..2), UV scale and
@@ -280,6 +282,9 @@ export function asDecalMaterial(m: Material, blend: DecalBlend, fallback: (() =>
     m.useSpecularOverAlpha = false;
     m.useRadianceOverAlpha = false;
   }
+  // ADR 0779 §3: a decal blends with its blend. Its queue role ("decal", drawn before the opaque image is finished) is
+  // the next wave's; until then it is a transparent surface, where it draws today.
+  stampSurface(m, surfaceOf("transparent", blend));
   new MycoDecalPlugin(m, blend, fallback);
 }
 

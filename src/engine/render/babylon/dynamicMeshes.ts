@@ -18,6 +18,8 @@ import { markThinInstancesChanged } from "./localShadows";
 import { MycoRibbonPlugin, RIBBON_EXTENT, RIBBON_TANGENT } from "./ribbonPlugin";
 import { linearRgba } from "./linearColor";
 import { SharedLooks, type SharedLook } from "./sharedLooks";
+import { surfaceOf } from "../surfaceRules";
+import { stampSurface } from "./queues";
 
 /** What the dynamic meshes borrow from the renderer. */
 export interface BabylonDynamicMeshDeps {
@@ -72,6 +74,7 @@ export class BabylonDynamicMeshes implements DynamicMeshHost {
         m.unlit = true;
         m.backFaceCulling = false;
         m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        stampSurface(m, surfaceOf("transparent")); // ADR 0779 §3: the built-in line material blends with its alpha
         if (ribbon) new MycoRibbonPlugin(m);
       },
     });

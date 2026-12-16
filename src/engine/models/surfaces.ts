@@ -91,7 +91,7 @@ function surfaceOf(source: Material): SurfaceInfo {
     surface.occlusionStrength = m.aoMapIntensity ?? 1;
   }
   if (source.alphaTest > 0) {
-    surface.alphaMode = "mask";
+    surface.alphaMode = "cutout"; // glTF MASK (ADR 0779: the cutout surface)
     surface.alphaCutoff = source.alphaTest;
   } else if (source.userData?.mycoGltf) surface.alphaMode = source.transparent ? "blend" : "opaque";
   if (source.userData?.mycoUnlit) surface.unlit = true;

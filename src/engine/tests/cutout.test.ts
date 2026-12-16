@@ -1,5 +1,5 @@
 // ADR 0760 §2: cut-out edges follow the anti-aliasing mode. Reads the shader text Babylon compiles for alpha-tested
-// materials (built-in "mask" materials, model surfaces with glTF MASK), in both languages: the hashed test under TAA,
+// materials (built-in "cutout" materials, model surfaces with glTF MASK), in both languages: the hashed test under TAA,
 // alpha to coverage under MSAA, the plain test otherwise; and that hair keeps its own.
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -29,7 +29,7 @@ afterEach(() => {
   Graphics._apply("High");
 });
 
-const MASK: MaterialSettings = { ...defaultMaterialSettings(), alphaMode: "mask", alphaCutoff: 0.4 };
+const MASK: MaterialSettings = { ...defaultMaterialSettings(), alphaMode: "cutout", alphaCutoff: 0.4 };
 
 for (const language of ["wgsl", "glsl"] as const) {
   describe(`cut-out edges (ADR 0760 §2), ${language}`, () => {
@@ -86,7 +86,7 @@ for (const language of ["wgsl", "glsl"] as const) {
     });
 
     it("gives hair no cut-out code: hair keeps its own test", async () => {
-      const hair = await text({ ...defaultMaterialSettings("hair"), alphaMode: "mask" });
+      const hair = await text({ ...defaultMaterialSettings("hair"), alphaMode: "cutout" });
       expect(hair.fragment).not.toContain("mycoCutout");
       expect(count(hair.fragment, /alpha\s*<\s*\(mycoHairCut\)/g)).toBe(2);
     });
@@ -97,14 +97,14 @@ for (const language of ["wgsl", "glsl"] as const) {
       const scene = new Scene(engine);
       try {
         const m = new PBRMaterial("m", scene);
-        applyBuiltinSettings(m, { ...defaultMaterialSettings("hair"), alphaMode: "mask" });
+        applyBuiltinSettings(m, { ...defaultMaterialSettings("hair"), alphaMode: "cutout" });
         applyBuiltinSettings(m, MASK); // a script's Material: hair, then a lit mask
         const lit = await shaderText(m);
         expect(defined(lit.defines, "MYCO_HAIR")).toBe(false);
         expect(defined(lit.defines, "MYCO_CUTOUT_HASHED")).toBe(true);
         expect(count(lit.fragment, /alpha\s*<\s*\(mycoCutoutTest\(alpha\)\)/g)).toBe(2);
         expect(lit.fragment).not.toMatch(/alpha\s*<\s*\(mycoHairCut\)/);
-        applyBuiltinSettings(m, { ...defaultMaterialSettings("hair"), alphaMode: "mask" }); // and hair again
+        applyBuiltinSettings(m, { ...defaultMaterialSettings("hair"), alphaMode: "cutout" }); // and hair again
         const hair = await shaderText(m);
         expect(defined(hair.defines, "MYCO_HAIR")).toBe(true);
         expect(defined(hair.defines, "MYCO_CUTOUT_HASHED")).toBe(false);
@@ -157,7 +157,7 @@ describe("which materials cut out (ADR 0760 §2)", () => {
     try {
       const surface = (name: string, alphaMode: SurfaceInfo["alphaMode"]): SurfaceInfo => ({ name, color: [1, 1, 1], opacity: 1, transparent: false, metalness: 0, roughness: 1, doubleSided: false, map: null, alphaMode, alphaCutoff: 0.3 }) as SurfaceInfo;
       const mesh = (s: SurfaceInfo) => ({ name: s.name, surfaces: [s], data: { groups: [] } }) as unknown as ModelMesh;
-      const masked = modelBaseMaterial(scene, new WeakMap(), mesh(surface("leaf", "mask"))) as PBRMaterial;
+      const masked = modelBaseMaterial(scene, new WeakMap(), mesh(surface("leaf", "cutout"))) as PBRMaterial;
       expect(masked.transparencyMode).toBe(PBRMaterial.PBRMATERIAL_ALPHATEST);
       expect(masked.alphaCutOff).toBe(0.3);
       expect(cutoutPlugin(masked)).not.toBeNull();
