@@ -14,16 +14,17 @@
  *   material dirty.
  * - **Composed maps** (`ParallaxMaps`): RGB from the normal map (flat, `(0.5, 0.5, 1)`, without one) and alpha from
  *   the height map's red, drawn once on the GPU with an `EffectRenderer` in the engine's own language (WGSL on WebGPU,
- *   GLSL on WebGL2), mipmapped. One per (normal, height) pair, shared by reference count; each user gets a texture
+ *   GLSL on WebGL2), then made an ordinary mipmapped texture from its pixels (sampled as a render target it streaked at
+ *   slants on WebGPU). One per (normal, height) pair, shared by reference count; each user gets a texture
  *   of its own on the composed image, with the material's tiling, and releases it when its material goes.
  *
  * Not public API (ADR 0010).
  */
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
-import type { RenderTargetWrapper } from "@babylonjs/core/Engines/renderTargetWrapper.js";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { EffectRenderer, EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
+import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
@@ -309,7 +310,7 @@ export interface ParallaxLease {
 
 interface ComposedEntry {
   refs: number;
-  target: Promise<RenderTargetWrapper | null>;
+  target: Promise<InternalTexture | null>;
   /** Set once released by every user: a target that arrives afterwards is disposed. */
   dead: boolean;
 }
@@ -341,7 +342,7 @@ export class ParallaxMaps {
     let released = false;
     let own: Texture | null = null;
     const texture = held.target.then((target) => {
-      if (released || !target?.texture) return null;
+      if (released || !target) return null;
       own = this.texture(target, tiling);
       return own;
     });
@@ -374,8 +375,7 @@ export class ParallaxMaps {
   }
 
   /** A texture of its own on `target`'s image (holding a reference to it), repeating `tiling` times. */
-  private texture(target: RenderTargetWrapper, tiling: readonly [number, number]): Texture {
-    const internal = target.texture!;
+  private texture(internal: InternalTexture, tiling: readonly [number, number]): Texture {
     internal.incrementReferences();
     const tex = new Texture(null, this.scene, { internalTexture: internal, noMipmap: false });
     tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -411,8 +411,35 @@ export class ParallaxMaps {
     return wrapper;
   }
 
-  /** Draws the composed map of `s` (as large as the larger input), mipmapped. Runs between frames, from a load. */
-  private async compose(s: ParallaxSources): Promise<RenderTargetWrapper> {
+  /**
+   * Draws the composed map of `s` (as large as the larger input), then makes it an ordinary mipmapped texture from its
+   * pixels. Runs between frames, from a load.
+   *
+   * Sampled as a render target, the map streaked wherever a surface took a lower mip at a slant (walls, roofs, paving;
+   * WebGPU), though its mips read back right; the same pixels in an ordinary texture draw clean. The read-back costs a
+   * copy of each map once, at load.
+   */
+  private async compose(s: ParallaxSources): Promise<InternalTexture> {
+    const engine = this.scene.getEngine();
+    const target = await this.draw(s);
+    const { width, height } = target;
+    const image = target.texture!;
+    let pixels: ArrayBufferView;
+    try {
+      pixels = await engine._readTexturePixels(image, width, height, -1, 0);
+    } catch {
+      // An engine that can't read a texture back (Babylon's NullEngine) keeps the render target's image, mipmapped.
+      image.incrementReferences();
+      target.dispose();
+      return image;
+    }
+    target.dispose();
+    const data = new Uint8Array(pixels.buffer, pixels.byteOffset, width * height * 4);
+    return engine.createRawTexture(data, width, height, Constants.TEXTUREFORMAT_RGBA, true, false, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE, null, Constants.TEXTURETYPE_UNSIGNED_BYTE);
+  }
+
+  /** Draws the composed map of `s` into a render target of its own. */
+  private async draw(s: ParallaxSources): Promise<ReturnType<AbstractEngine["createRenderTargetTexture"]>> {
     const engine = this.scene.getEngine();
     const wrapper = await this.program(engine, !!s.normal);
     const sizes = [s.height.getSize(), ...(s.normal ? [s.normal.getSize()] : [])];
@@ -437,7 +464,7 @@ export class ParallaxMaps {
       if (s.normal) effect.setTexture("normalSampler", s.normal);
       effect.setTexture("heightSampler", s.height);
       renderer.draw();
-      engine.unBindFramebuffer(target, false); // and its mipmaps
+      engine.unBindFramebuffer(target, false); // and its mipmaps, for an engine that keeps the target
     } finally {
       renderer.restoreStates();
       // Unbind only (ADR 0697 §7): between frames, a full restore opened a render pass on the canvas's current texture,

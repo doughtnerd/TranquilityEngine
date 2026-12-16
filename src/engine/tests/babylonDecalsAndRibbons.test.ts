@@ -241,6 +241,31 @@ describe("dynamic meshes on Babylon (ADR 0396)", () => {
     host.dispose();
   });
 
+  it("gives every mesh on a shared look its material once the material asset arrives (the market's bunting lines)", async () => {
+    const scene = sceneOf();
+    let asset: unknown = undefined; // still loading
+    const materials = new BabylonMaterialLibrary(scene, { read: () => asset });
+    const host = new BabylonDynamicMeshes({ scene, materials, warnOnce: () => {} });
+    const lines = [host.createMesh("a"), host.createMesh("b"), host.createMesh("c")];
+    const frame = (): void => {
+      for (const line of lines) {
+        line.setGeometry(geometry(4, false));
+        line.setLook("asset:materials/bunting.material.json", "");
+        line.setVisible(true);
+      }
+    };
+    frame();
+    asset = { format: "myco.material@1", shader: "lit", color: "#ff0000" };
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+      frame();
+    }
+    const drawn = lines.map((l) => host.meshOf(l)!.material);
+    expect(drawn[0]).toBeTruthy();
+    expect(drawn).toEqual([drawn[0], drawn[0], drawn[0]]);
+    host.dispose();
+  });
+
   it("casts shadows only when asked, visible and drawn; the built-in look is unlit and two-sided with the ribbon plugin", () => {
     const scene = sceneOf();
     const host = new BabylonDynamicMeshes({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });

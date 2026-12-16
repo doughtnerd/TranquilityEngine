@@ -237,10 +237,10 @@ class BabylonDynamicMesh implements DynamicMesh {
   setLook(material: string, texture: string): void {
     if (this.disposed) return;
     if (material === this.material && texture === this.texture && this.look) {
-      if (!this.look.ready || !this.look.material) {
-        this.owner.refresh(this.lookKey!);
-        if (this.mesh && this.look.material && this.mesh.material !== this.look.material) this.mesh.material = this.look.material;
-      }
+      if (!this.look.ready || !this.look.material) this.owner.refresh(this.lookKey!);
+      // A look shared by several meshes is made ready by whichever asks first: every other mesh on it takes its
+      // material here too (only the first of the market's four bunting lines had one, the rest drew Babylon's default).
+      if (this.mesh && this.look.material && this.mesh.material !== this.look.material) this.mesh.material = this.look.material;
       return;
     }
     this.material = material;

@@ -9910,9 +9910,9 @@
             ],
             "rotation": [
               0,
+              -0.365518,
               0,
-              0,
-              1
+              0.930804
             ]
           }
         },
@@ -10035,7 +10035,7 @@
               0.625,
               1
             ],
-            "alignment": "view"
+            "alignment": "transformZ"
           }
         }
       ]
@@ -10055,9 +10055,9 @@
             ],
             "rotation": [
               0,
+              0.365518,
               0,
-              0,
-              1
+              0.930804
             ]
           }
         },
@@ -10180,7 +10180,7 @@
               0.625,
               1
             ],
-            "alignment": "view"
+            "alignment": "transformZ"
           }
         }
       ]
@@ -10200,9 +10200,9 @@
             ],
             "rotation": [
               0,
+              -0.079592,
               0,
-              0,
-              1
+              0.996828
             ]
           }
         },
@@ -10325,7 +10325,7 @@
               0.625,
               1
             ],
-            "alignment": "view"
+            "alignment": "transformZ"
           }
         }
       ]
@@ -10470,7 +10470,7 @@
               0.625,
               1
             ],
-            "alignment": "view"
+            "alignment": "transformZ"
           }
         }
       ]
