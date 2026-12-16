@@ -27,6 +27,7 @@ import { nullEngine } from "./pbrShaderSource";
 import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
 import { loadPluginFeatures } from "../render/babylon/featureSet";
 import { drawPlace, sortingOrder } from "../render/sortOrder";
+import { BAND_3D } from "../render/renderQueue";
 import { defaultEmitter, defaultRenderer, defaultShape, type ParticleEffect, type ParticleEmitterSettings, type ParticleRenderer, PARTICLES_FORMAT } from "../scene/particles";
 
 /** An effect as its `myco.particles@1` file's JSON object. */
@@ -374,14 +375,15 @@ describe("particles on the Babylon backend (ADR 0075 stage 5)", () => {
     warn.mockRestore();
   });
 
-  it("orders draws by renderOrder through alphaIndex", () => {
+  it("puts every 3D draw in the 3D band, whatever its renderOrder", () => {
     const p = make();
     const c = fakeSystem({
       emitters: [still("Two", { renderOrder: 2 }), still("Minus", { renderOrder: -1 }), still("Zero", {}), still("TrailBack", { mode: "trail", renderOrder: -3 }), still("MeshZero", { mode: "mesh" })],
     });
     frames(p, c, 2);
-    // Negative orders under the scene's other transparent meshes, 0 among them, positive over them.
-    expect(drawn().map((m) => m.alphaIndex)).toEqual([Number.POSITIVE_INFINITY, -1, Number.MAX_VALUE, -3, Number.MAX_VALUE]);
+    // With the scene's other transparent meshes, after all 2D content: the render order is the draw's priority there
+    // (ADR 0779 §5; the order they draw in is `renderQueueSort.test.ts`'s).
+    expect(drawn().map((m) => m.alphaIndex)).toEqual([BAND_3D, BAND_3D, BAND_3D, BAND_3D, BAND_3D]);
   });
 
   it("draws a 2D system at its sorting layer's order, lit by 2D lights through the 2D quad material (ADR 0415)", async () => {

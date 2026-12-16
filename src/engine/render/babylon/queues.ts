@@ -12,20 +12,18 @@
  *
  * Sorting (ADR 0779 §5) is installed per renderer with `sortByQueues`: opaque and cutout draws by priority, then
  * Babylon's material grouping (`PainterSortCompare`); blended draws by band, priority, then back to front by distance
- * minus the mesh's sorting offset, as Godot's `render_forward_clustered.h:742-752` (`sort_by_depth` on
- * `GeometryInstanceSurfaceDataCache::sort.priority` and `depth - sorting_offset`). Nothing here allocates per draw.
+ * minus the mesh's sorting offset, as Godot 4's alpha sort (`render_forward_clustered.h:742-752`, the depth minus
+ * `sorting_offset` at `render_forward_clustered.cpp:983-994`). Nothing here allocates per draw.
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RenderingGroup } from "@babylonjs/core/Rendering/renderingGroup.js";
-// A material nothing stamped (or a draw Babylon blends or tests against its stamp) gets these shared surfaces: never a new object.
 import { CUTOUT_SURFACE, TRANSPARENT_SURFACE } from "../authoredSurfaces";
 import { compareBlended, isBlendedQueue, OPAQUE_SURFACE, queueOf, takesPart, type BlendedSortKey, type QueueEffect, type RenderQueue, type Surface } from "../renderQueue";
 
 const surfaces = new WeakMap<Material, Surface>();
-
 
 /** Record a material's resolved surface. The mapping module calls this whenever it (re)applies the material's settings. */
 export function stampSurface(material: Material, surface: Surface): void {
@@ -34,7 +32,7 @@ export function stampSurface(material: Material, surface: Surface): void {
 
 /**
  * A material's surface: the stamped one, or, for a material nothing stamped (Babylon's own, the editor's), the one its
- * Babylon state implies.
+ * Babylon state implies (a shared surface, never a new object).
  */
 export function surfaceOfMaterial(material: Material): Surface {
   const stamped = surfaces.get(material);
@@ -147,7 +145,7 @@ export function setDrawPriority(mesh: AbstractMesh, priority: number): void {
   o.priority = priority;
 }
 
-/** Sort `mesh`'s blended draws as if `metres` nearer the camera (`MeshRenderer.sortingOffset`). Writes only on a change. */
+/** Sort `mesh`'s blended draws as if `metres` nearer the camera (`MeshRenderer.sortingOffset`). A mesh at 0 keeps no entry. */
 export function setSortingOffset(mesh: AbstractMesh, metres: number): void {
   const offset = Number.isFinite(metres) ? metres : 0;
   const o = orders.get(mesh);
@@ -155,9 +153,8 @@ export function setSortingOffset(mesh: AbstractMesh, metres: number): void {
   else if (offset !== 0) orderOf(mesh).offset = offset;
 }
 
-/** A submesh's priority: its mesh's own, else its material's surface's. */
-function priorityOf(subMesh: SubMesh): number {
-  const o = orders.get(subMesh.getMesh());
+/** A submesh's priority: its mesh's own (`o`, its `MeshOrder` if any), else its material's surface's. */
+function priorityOf(subMesh: SubMesh, o: MeshOrder | undefined): number {
   if (o?.ownPriority) return o.priority;
   const m = subMesh.getMaterial();
   return m ? surfaceOfMaterial(m).priority : 0;
@@ -176,9 +173,10 @@ const keyB: BlendedSortKey = { band: 0, priority: 0, distance: 0 };
 function fillKey(key: BlendedSortKey, s: SortedSubMesh): void {
   // The band is the mesh's `alphaIndex`: a 2D draw order or decal band (`layeredQuads.ts`), or Babylon's default
   // `Number.MAX_VALUE`, which is `BAND_3D`.
+  const o = orders.get(s.getMesh());
   key.band = s._alphaIndex;
-  key.priority = priorityOf(s);
-  key.distance = s._distanceToCamera - (orders.get(s.getMesh())?.offset ?? 0);
+  key.priority = priorityOf(s, o);
+  key.distance = s._distanceToCamera - (o ? o.offset : 0);
 }
 
 /** Blended draws (transmissive, transparent): band, priority, then back to front by distance minus sorting offset. */
@@ -190,8 +188,8 @@ function compareBlendedDraws(a: SubMesh, b: SubMesh): number {
 
 /** Opaque and cutout draws: priority (higher later), then Babylon's grouping by material. */
 function compareOpaqueDraws(a: SubMesh, b: SubMesh): number {
-  const pa = priorityOf(a);
-  const pb = priorityOf(b);
+  const pa = priorityOf(a, orders.get(a.getMesh()));
+  const pb = priorityOf(b, orders.get(b.getMesh()));
   if (pa !== pb) return pa - pb;
   return RenderingGroup.PainterSortCompare(a, b);
 }
