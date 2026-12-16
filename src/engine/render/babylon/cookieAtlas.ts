@@ -81,6 +81,14 @@ export interface CookieAtlasOptions {
   warn(key: string, message: string): void;
 }
 
+/** A cookie path's normalized file and its allocator key per projection. */
+interface CookieKeys {
+  readonly file: string;
+  readonly spot: string;
+  readonly directional: string;
+  readonly point: string;
+}
+
 /** @internal The cookie atlas texture of one Babylon scene (ADR 0785 §2.2). */
 export class BabylonCookieAtlas {
   private allocator: CookieAtlas | null = null;
@@ -90,7 +98,10 @@ export class BabylonCookieAtlas {
   /** Keys whose levels the current texture holds. */
   private readonly written = new Set<string>();
   private readonly evicted: string[] = [];
-  private readonly keys = new Map<string, string>();
+  /** Each `cookie` path's normalized file and keys (null: a render texture). */
+  private readonly keys = new Map<string, CookieKeys | null>();
+  /** Keys warned as not fitting. */
+  private readonly unfit = new Set<string>();
   private readonly decode: CookieDecoder;
 
   constructor(
@@ -123,6 +134,7 @@ export class BabylonCookieAtlas {
     this.atlas = null;
     this.allocator = null;
     this.written.clear();
+    this.unfit.clear();
     if (!want) return;
     this.allocator = new CookieAtlas(want);
     // Mipmapped, sRGB, trilinear and clamped: the reads wrap inside each rectangle themselves (`mycoCookieAtlasUv`).
@@ -141,14 +153,12 @@ export class BabylonCookieAtlas {
   rect(path: string, projection: CookieProjection, frame: number): CookieRect | null {
     const allocator = this.allocator;
     if (!allocator || !path) return null;
-    const file = normalizeAssetPath(path);
-    if (isRenderTexturePath(file)) {
-      this.options.warn(`cookie|rendertexture|${file}`, `the cookie "${file}" is a render texture; render-texture cookies aren't drawn yet, so its light draws without it.`);
-      return null;
-    }
+    const cookie = this.cookieOf(path);
+    if (!cookie) return null;
+    const file = cookie.file;
     const image = this.image(file);
     if (!image) return null;
-    const key = this.keyOf(projection, file);
+    const key = cookie[projection];
     // A point light's cube is one octahedral square, as tall as the panorama.
     const side = Math.min(image.width, image.height);
     const w = projection === "point" ? side : image.width, h = projection === "point" ? side : image.height;
@@ -159,7 +169,9 @@ export class BabylonCookieAtlas {
     }
     this.evicted.length = 0;
     if (!rect) {
-      this.options.warn(`cookie|nofit|${key}`, `the cookie "${file}" doesn't fit in the cookie atlas (${this.size}²) beside the cookies in view; its light draws without it.`);
+      if (this.unfit.has(key)) return null; // warned (no message built each frame)
+      this.unfit.add(key);
+      this.options.warn(`cookie|nofit|${key}|${this.size}`, `the cookie "${file}" doesn't fit in the cookie atlas (${this.size}²) beside the cookies in view; its light draws without it.`);
       return null;
     }
     if (!this.written.has(key)) {
@@ -182,12 +194,19 @@ export class BabylonCookieAtlas {
     return null;
   }
 
-  /** One string per projection and path, made once (no string building per frame). */
-  private keyOf(projection: CookieProjection, file: string): string {
-    const id = `${projection}|${file}`;
-    let key = this.keys.get(id);
-    if (!key) this.keys.set(id, (key = id));
-    return key;
+  /**
+   * A light's `cookie` path, normalized, and its allocator keys per projection, made once a path (no string building per
+   * frame); null for a render texture (warned once).
+   */
+  private cookieOf(path: string): CookieKeys | null {
+    let c = this.keys.get(path);
+    if (c === undefined) {
+      const file = normalizeAssetPath(path);
+      c = isRenderTexturePath(file) ? null : { file, spot: `spot|${file}`, directional: `directional|${file}`, point: `point|${file}` };
+      this.keys.set(path, c);
+    }
+    if (!c) this.options.warn("cookie|rendertexture", "a light's cookie is a render texture; render-texture cookies aren't drawn yet, so its light draws without it.");
+    return c;
   }
 
   /** Every level of the cookie into its rectangle's slot. */
@@ -210,10 +229,10 @@ export class BabylonCookieAtlas {
     const file = normalizeAssetPath(path);
     this.images.delete(file);
     for (const projection of ["spot", "directional", "point"] as const) {
-      const key = this.keys.get(`${projection}|${file}`);
-      if (!key) continue;
+      const key = `${projection}|${file}`;
       this.allocator?.evict(key);
       this.written.delete(key);
+      this.unfit.delete(key);
     }
   }
 
