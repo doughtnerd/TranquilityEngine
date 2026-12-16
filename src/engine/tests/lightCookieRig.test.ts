@@ -76,7 +76,7 @@ describe("light cookies and area shapes in the lighting rig (ADR 0785 §2.4, §3
 
   it("gives a spot, a point and a directional light their cookie, each a scene light of its own with its projection's row", async () => {
     Graphics.quality = "Medium";
-    light({ type: "spot", cookie: "blinds.png", spotAngle: 50 }, "spot", [1, 2, 3]);
+    const spotLight = light({ type: "spot", cookie: "blinds.png", spotAngle: 50 }, "spot", [1, 2, 3]);
     light({ type: "point", cookie: "glass.png" }, "point", [4, 0, 0]);
     light({ type: "directional", cookie: "clouds.png", cookieSize: new Vector2(8, 4), cookieOffset: new Vector2(2, 1) }, "sun");
     light({ type: "point" }, "plain");
@@ -91,6 +91,7 @@ describe("light cookies and area shapes in the lighting rig (ADR 0785 §2.4, §3
     expect([sun[4], sun[5]]).toEqual([8, 4]);
     expect([sun[16], sun[17]]).toEqual([0.25, 0.25]); // the offset in repeats
     expect(row("plain")).toBeNull();
+    expect(cookieOf(scene, spotLight)).toBe(cookieOf(scene, byName("spot"))); // the fog finds it by its Light
     const t = cookieTable(scene);
     expect(t.atlas!.getSize()).toEqual({ width: 2048, height: 2048 }); // Medium's atlas
     expect(uploads).toBeGreaterThan(0);

@@ -16,6 +16,10 @@ import type { FeatureSyncContext } from "../render/babylon/feature";
 import { FOG_SPEC, FogFeature } from "../render/babylon/fog";
 import type { LightingContribution } from "../render/babylon/lighting";
 import { BabylonProbes } from "../render/babylon/probes";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { COOKIE_KINDS, COOKIE_ROW_FLOATS, setCookieLights } from "../render/babylon/cookieLights";
+import { registerSceneFrame } from "../render/babylon/sceneDepthRegistry";
+import { volumetricFogSettings } from "../render/babylon/volumetricFog";
 import { _registeredRenderFeatures } from "../render/renderFeatures";
 
 /** A plugin's render feature spec, as its activation registered it. */
@@ -174,6 +178,30 @@ describe("render feature adapters (ADR 0130)", () => {
     expect(feature.lookup(0, 0, 0)).toBeNull();
     expect(scene.textures.length).toBeLessThan(before);
     feature.dispose();
+  });
+
+  it("volumetric fog lights carry the cookie the lighting rig gave their Light, in their packed order (ADR 0785 §2.4)", () => {
+    registerSceneFrame(scene, {} as never); // a frame graph to run the froxels on
+    const fog = new FogFeature({ scene, lighting: { contribute: () => {} } });
+    GameObject.create("fog").addBehavior(Fog, { mode: "exponential", density: 0.05, volumetric: true });
+    const near = GameObject.create("near").addBehavior(Light, { type: "spot", range: 5 });
+    const far = GameObject.create("far").addBehavior(Light, { type: "point", range: 5 });
+    far.node.transform!.position.set(30, 0, 0);
+    engine.step(1 / 60);
+    const atlas = RawTexture.CreateRGBATexture(new Uint8Array(4).fill(255), 1, 1, scene);
+    const rows = new Float32Array(COOKIE_ROW_FLOATS).map((_, i) => i + 1);
+    rows[7] = COOKIE_KINDS.point;
+    setCookieLights(scene, atlas, [{}], rows, 1, [far]); // the far light has a cookie, the near one none
+    fog.sync(World.require());
+    const v = volumetricFogSettings(scene)!;
+    expect(v.lightCount).toBe(2);
+    expect(Array.from(v.cookies!.subarray(0, COOKIE_ROW_FLOATS))[7]).toBe(0); // the near light first, without
+    expect(Array.from(v.cookies!.subarray(COOKIE_ROW_FLOATS, 2 * COOKIE_ROW_FLOATS))).toEqual(Array.from(rows));
+    expect(v.cookieAtlas).toBe(atlas);
+    setCookieLights(scene, null, [], rows, 0);
+    fog.sync(World.require());
+    expect(volumetricFogSettings(scene)!.cookies![COOKIE_ROW_FLOATS + 7]).toBe(0);
+    fog.dispose();
   });
 
   it("each spec declares its phase, types and loading", () => {

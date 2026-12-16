@@ -171,6 +171,8 @@ const TABLE = "mycoCookies";
 interface CookieState {
   count: number;
   readonly lights: unknown[];
+  /** What each light stands for (the `Light` component), for the fog, which knows components, not Babylon lights. */
+  readonly owners: unknown[];
   rows: Float32Array;
   atlas: BaseTexture | null;
   placeholder: RawTexture | null;
@@ -180,35 +182,40 @@ const states = new WeakMap<Scene, CookieState>();
 
 function stateOf(scene: Scene): CookieState {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { count: 0, lights: [], rows: new Float32Array(0), atlas: null, placeholder: null }));
+  if (!s) states.set(scene, (s = { count: 0, lights: [], owners: [], rows: new Float32Array(0), atlas: null, placeholder: null }));
   return s;
 }
 
 /**
  * @internal The lighting rig, each frame: the atlas and the cookie lights (`lights[i]`'s row at `rows[i ×
  * COOKIE_ROW_FLOATS]`, the first `count`). Going from none to some, or back, marks the scene's materials dirty so they
- * compile the plugin in or out; otherwise only the table each draw writes changes. The rows are copied.
+ * compile the plugin in or out; otherwise only the table each draw writes changes. The rows are copied. `owners[i]`
+ * (optional) is what `lights[i]` stands for, which `cookieOf` also finds it by.
  */
-export function setCookieLights(scene: Scene, atlas: BaseTexture | null, lights: readonly unknown[], rows: Float32Array, count: number): void {
+export function setCookieLights(scene: Scene, atlas: BaseTexture | null, lights: readonly unknown[], rows: Float32Array, count: number, owners?: readonly unknown[]): void {
   const s = stateOf(scene);
   const was = s.count > 0;
   s.count = atlas ? count : 0;
   s.atlas = atlas;
   if (s.rows.length < count * COOKIE_ROW_FLOATS) s.rows = new Float32Array(Math.max(count, 8) * COOKIE_ROW_FLOATS);
-  for (let i = 0; i < s.count; i++) s.lights[i] = lights[i];
+  for (let i = 0; i < s.count; i++) {
+    s.lights[i] = lights[i];
+    s.owners[i] = owners?.[i] ?? null;
+  }
   s.lights.length = s.count;
+  s.owners.length = s.count;
   for (let i = 0, n = s.count * COOKIE_ROW_FLOATS; i < n; i++) s.rows[i] = rows[i]!;
   if (was !== s.count > 0) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
 }
 
 /**
- * @internal Light `light`'s cookie this frame, for the fog's lights (ADR 0785 §2.4): its row's place in `table` (×
- * `COOKIE_ROW_FLOATS`), or −1 without one; and the atlas.
+ * @internal Light `light`'s cookie this frame (a Babylon light, or the owner it was set with), for the fog's lights
+ * (ADR 0785 §2.4): its row's place in `cookieTable`'s rows (× `COOKIE_ROW_FLOATS`), or −1 without one.
  */
 export function cookieOf(scene: Scene, light: unknown): number {
   const s = states.get(scene);
   if (!s || !light) return -1;
-  for (let i = 0; i < s.count; i++) if (s.lights[i] === light) return i;
+  for (let i = 0; i < s.count; i++) if (s.lights[i] === light || s.owners[i] === light) return i;
   return -1;
 }
 

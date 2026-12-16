@@ -320,6 +320,8 @@ export class BabylonLighting implements LightingContributions {
   private readonly cookieDistances: number[] = [];
   private readonly cookieChosen: number[] = [];
   private readonly cookieLights: BabylonLight[] = [];
+  /** Each cookie light's Light, for the fog (`cookieOf`). */
+  private readonly cookieOwners: Light[] = [];
   private cookieRows = new Float32Array(16 * COOKIE_ROW_FLOATS);
   private readonly cookiePose: CookiePoseScratch = { kind: "spot", origin: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], spotAngle: 30, size: [10, 10], offset: [0, 0] };
   /** ADR 0785 §3: whether a lit area light this frame is a disc or a tube. */
@@ -574,6 +576,8 @@ export class BabylonLighting implements LightingContributions {
     const pose = this.cookiePose;
     let count = 0;
     lights.length = 0;
+    const owners = this.cookieOwners;
+    owners.length = 0;
     for (const i of chosen) {
       const l = candidates[i]!;
       const kind = l.type === "directional" ? "directional" : l.type === "point" ? "point" : "spot";
@@ -592,9 +596,10 @@ export class BabylonLighting implements LightingContributions {
       pose.offset[1] = l.cookieOffset.y;
       writeCookieRow(this.cookieRows, count * COOKIE_ROW_FLOATS, pose, rect, atlas.size);
       lights.push(this.lights.get(l)!.light);
+      owners.push(l);
       count++;
     }
-    setCookieLights(this.scene, atlas.texture, lights, this.cookieRows, count);
+    setCookieLights(this.scene, atlas.texture, lights, this.cookieRows, count, owners);
   }
 
   /**

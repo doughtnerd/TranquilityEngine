@@ -88,6 +88,7 @@ import {
   type SphereBins,
 } from "../volumetricGrid";
 import { cloudShadowOf } from "./cloudShadowMaterial";
+import { COOKIE_ROW_FLOATS } from "./cookieLights";
 import { ambientRadiance } from "./fogLight";
 import { sceneProbeVolumes } from "./probeVolumePlugin";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
@@ -120,6 +121,12 @@ export interface VolumetricFogSettings {
   /** Point and spot lights packed (`VOLUMETRIC_LIGHT_VEC4S` vec4s each; a point light has cos outer −2), and how many. */
   lights: Float32Array;
   lightCount: number;
+  /**
+   * ADR 0785 §2.4: each of `lights`' cookie, in the same order, `COOKIE_ROW_VEC4S` vec4s a light (`writeCookieRow`, kind 0
+   * without one), and the atlas they index. Absent: no cookies.
+   */
+  cookies?: Float32Array;
+  cookieAtlas?: BaseTexture | null;
   /** The fog graphs making the medium (ADR 0676) and their property values. */
   media: FogMedia;
   /** Seconds the fog graphs read as Time. */
@@ -553,6 +560,27 @@ export class BabylonVolumetricView {
   }
 }
 
+/** The media pass's cookie table: `VolumetricFogSettings.cookies`, a row per packed light (ADR 0785 §2.4). */
+export const VOLUMETRIC_COOKIES = "mycoVolCookies";
+/** The media pass's cookie atlas sampler. */
+export const VOLUMETRIC_COOKIE_ATLAS = "mycoVolCookieAtlas";
+
+/**
+ * ADR 0785 §2.4: the fog lights' cookies, where the media pass's shader declares the table and the atlas (the froxel read
+ * itself is `froxelPasses.ts`'s, task T22: it reads light i's row at `VOLUMETRIC_COOKIES[i × COOKIE_ROW_VEC4S + k]` with
+ * `COOKIE_LOOKUP`, kind 0 none). A shader without them is left alone.
+ */
+function bindCookies(effect: Effect, fs: VolumetricFogSettings | undefined, none: BaseTexture): void {
+  if (!effect.getUniformNames().includes(VOLUMETRIC_COOKIES)) return;
+  const cookies = fs?.cookies;
+  if (cookies) effect.setFloatArray4(VOLUMETRIC_COOKIES, cookies);
+  else effect.setFloatArray4(VOLUMETRIC_COOKIES, NO_COOKIES);
+  if (effect.getSamplers().includes(VOLUMETRIC_COOKIE_ATLAS)) effect.setTexture(VOLUMETRIC_COOKIE_ATLAS, fs?.cookieAtlas ?? none);
+}
+
+/** Every fog light without a cookie (kind 0). */
+const NO_COOKIES = new Float32Array(VOLUMETRIC_LIGHT_MAX * COOKIE_ROW_FLOATS);
+
 /** Bind the camera and grid uniforms every pass reads. */
 function bindCamera(effect: Effect, v: Readonly<FrameValues>): void {
   const L = v.lookup;
@@ -685,6 +713,7 @@ class VolumetricFogTask extends FrameGraphTask {
       effect.setFloat4("mycoVolShadowInfo", v.shadowInfo[0]!, v.shadowInfo[1]!, v.shadowInfo[2]!, v.shadowInfo[3]!);
       effect.setFloat4("mycoVolLightInfo", v.lightInfo[0]!, v.lightInfo[1]!, v.lightInfo[2]!, v.lightInfo[3]!);
       effect.setFloatArray4("mycoVolLights", v.lights);
+      bindCookies(effect, fs, view.particleTextures.none);
       bindSystems(effect);
       context.bindTextureHandle(effect, "mycoVolGpuCells", cells);
       const t = view.particleTextures;
