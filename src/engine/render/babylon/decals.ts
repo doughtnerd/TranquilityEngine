@@ -4,8 +4,9 @@
  * Each batch is one unit box (-0.5..0.5) drawn as thin instances, one per decal, with a material carrying
  * `MycoDecalPlugin`. The box draws its back faces after the opaque meshes and before the passes that finish the opaque
  * image (the decal queue, ADR 0779 §2: first among the render pass's blended draws, or a pass of its own when the render
- * pass splits, `scenePasses.ts`; decals among themselves by `placeDecal`'s band), with depth test off and no depth write, so it works with the camera inside it and the geometry pass never
- * draws it (Babylon's geometry pass skips materials that don't write depth). In the fragment shader the plugin reads
+ * pass splits, `scenePasses.ts`; decals among themselves by `placeDecal`'s band), with depth test off and no depth
+ * write, so it works with the camera inside it and the geometry pass never draws it (Babylon's geometry pass skips
+ * materials that don't write depth). In the fragment shader the plugin reads
  * the scene depth (ADR 0109) where the box covers the screen, rebuilds the world position of the surface behind it,
  * moves it into the decal's box, discards it outside the box or where nothing was drawn, and hands Babylon's PBR shader
  * that surface's position, a normal from the position's screen derivatives and the decal's UV in place of the box's

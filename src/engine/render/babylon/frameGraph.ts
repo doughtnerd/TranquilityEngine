@@ -40,6 +40,17 @@
  * ADR 0673: particle outputs drawn at half resolution get, per camera, a downsampled depth, a half-size draw and a
  * depth-aware composite after the render pass, before the effects (`lowResTransparency.ts`).
  *
+ * ADR 0779 §2: a camera draws its queues in Godot 4 Forward+'s order (`scenePasses.ts`). While the scene has decals and
+ * the render pass splits, they draw in a pass of their own right after it (jittered with it under TAA); while it has a
+ * transmissive material (glass, a graph with a Refraction output), the render pass splits and the finished opaque image
+ * is copied into a mip chain before the blended queues draw (`sceneColor`), in frames in which the camera sees one.
+ *
+ * In order, a camera's passes: the shadow maps (shared) → clear → cull → geometry pass (opaque, cutout, transparent
+ * with `depthPrepass`) and its write-back → 2D lights, contact shadows, ambient occlusion, the fog grid → hair's prepass
+ * → render pass (opaque, cutout, the sky last) → decals → subsurface → SSGI → SSR → the fog's apply → scene colour copy →
+ * the blended queues (transmissive, then transparent; particles) → half-res particles → TAA → exposure → the effects →
+ * finish.
+ *
  * Each camera's tasks follow its pass plan (`render/passPlan.ts`, ADR 0274). The graph is rebuilt only
  * when its layout changes (cameras, their sizes and pass plan keys, shadow lights, MSAA); every value,
  * the finish pass's uniforms included, is updated in place each frame.
