@@ -39,6 +39,7 @@ import { INSTANCES_KERNEL } from "./kernels/instances";
 import { ARM_KERNEL, CLEAR_KERNEL } from "./kernels/queues";
 import { NODE_LANES, PARAMS, QUEUES, SLOTS, WORKGROUP, type ClusterKernelSpec, type ClusterResource } from "./kernels/shared";
 import { BIN, COUNTERS, DRAW_ARGS, MAX_VISIBLE_SLOTS, NONE, QUEUE, VISIBLE, WORK_ITEM } from "./layout";
+import { ClusterCounterReadback } from "./counters";
 import { ClusterPool, type PoolPage } from "./pool";
 import { ClusterTables, type ClusterTableBuffers } from "./tables";
 
@@ -81,8 +82,6 @@ function bvhDepth(bvh: ClusterBvh): number {
   return depth;
 }
 
-const zeroCounters = (): ClusterViewCounters => ({ visibleInstances: 0, visibleClusters: 0, triangles: 0, testedClusters: 0, droppedNodes: 0, droppedClusters: 0, droppedVisible: 0 });
-
 class Scene implements ClusterScene {
   readonly compiled: Promise<string[]>;
   readonly buffers: ClusterDrawBuffers;
@@ -102,7 +101,8 @@ class Scene implements ClusterScene {
   private readonly clearGroups: number;
   private readonly viewLive: boolean[];
   private readonly viewPyramid: (GpuBuffer | null)[];
-  private readonly viewCounters: ClusterViewCounters[];
+  /** Each view's counters, read back a few frames late (T12, `counters.ts`). */
+  private readonly readback: ClusterCounterReadback;
   private readonly binLive: boolean[];
   private readonly freeBins: number[] = [];
   private binTop = 0;
@@ -198,7 +198,7 @@ class Scene implements ClusterScene {
     this.clearGroups = Math.ceil(Math.max(c.bins, QUEUES.PER_VIEW) / WORKGROUP);
     this.viewLive = new Array<boolean>(views).fill(false);
     this.viewPyramid = new Array<GpuBuffer | null>(views).fill(null);
-    this.viewCounters = Array.from({ length: views }, zeroCounters);
+    this.readback = new ClusterCounterReadback(device, views);
     this.binLive = new Array<boolean>(c.bins).fill(false);
 
     const { pool, tables, own } = this;
@@ -296,6 +296,7 @@ class Scene implements ClusterScene {
     if (view === null || view >= this.viewLive.length) return null;
     this.viewLive[view] = true;
     this.viewPyramid[view] = null;
+    this.readback.reset(view);
     return view;
   }
 
@@ -315,6 +316,8 @@ class Scene implements ClusterScene {
   upload(): void {
     if (this.isLost) return;
     this.tables.upload(this.commands);
+    // Last frame's counters, copied before this frame's culling clears them (ADR 0781 §7: read a few frames late).
+    this.readback.request(this.commands, this.own.counters);
     this.uploaded = true;
   }
 
@@ -372,7 +375,7 @@ class Scene implements ClusterScene {
   }
 
   counters(view: ClusterViewId): ClusterViewCounters {
-    return this.viewCounters[view]!;
+    return this.readback.counters(view);
   }
 
   dispose(): void {
@@ -380,7 +383,9 @@ class Scene implements ClusterScene {
     this.tables.dispose(this.commands);
     const buffers = [...Object.values(this.own), this.placeholder];
     this.pyramidGroups.clear();
+    const readback = this.readback;
     this.commands.submitted(() => {
+      readback.dispose();
       for (const b of buffers) b.destroy();
     });
   }

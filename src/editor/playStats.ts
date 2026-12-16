@@ -120,3 +120,9 @@ export function takeSnapshot(engine: Engine, collector: StatsCollector): StatsSn
   return { frame: collector.frames.summary(collector.now()), stepMs: step, heap: jsHeap(), worlds };
 }
 
+
+/** The Clusters row of a World's render stats (ADR 0781 §7): null when no cluster mesh drew (the row is left out). */
+export function clusterStatsRow(r: RenderStats): { readonly clusters: string; readonly detail: string } | null {
+  if (r.clusters === 0 && r.clusterInstances === 0) return null;
+  return { clusters: r.clusters.toLocaleString(), detail: `instances ${r.clusterInstances.toLocaleString()} · triangles ${r.clusterTriangles.toLocaleString()}` };
+}

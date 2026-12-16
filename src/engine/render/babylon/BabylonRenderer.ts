@@ -76,6 +76,7 @@ import { FOG_SPEC, FogFeature } from "./fog";
 import { unknownLayerMessage } from "../sortOrder";
 import { createEngine } from "./createEngine";
 import { DrawCounter, GpuPassTimer, type TimedEngine } from "./drawCounter";
+import { clusterStatsOf } from "../clusters/counters";
 import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
 import type { ReadinessReport } from "../RenderSurface";
 import { liveWarmContent } from "../liveWarmContent";
@@ -778,6 +779,7 @@ export class BabylonRenderer {
       }
     }
     const post = this.lastPost;
+    const clusters = clusterStatsOf(this.scene);
     const lights2D = this.lights2D.state();
     // The 2D lighting rig reports once a World has 2D lights or shadow casters (ADR 0399).
     const features: RenderFeatureDiagnostics = lights2D.lights || lights2D.casters ? { lights2D } : {};
@@ -789,7 +791,8 @@ export class BabylonRenderer {
       renderTextures: this.renderTextures.state(),
       // The draw calls of the frame drawn last (`render` resets Babylon's counter as each frame starts; 0 on NullEngine).
       // Programs: the shader effects the engine has compiled and holds (on WebGPU, each makes its pipelines).
-      stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: this.draws.triangles, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine) },
+      // ADR 0781 §7: the cluster pipeline's counters, which the scene's cluster draws gather (zeros without them).
+      stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: this.draws.triangles, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine), clusterInstances: clusters.visibleInstances, clusters: clusters.visibleClusters, clusterTriangles: clusters.triangles },
       cameras,
       drawn: [],
       features,
