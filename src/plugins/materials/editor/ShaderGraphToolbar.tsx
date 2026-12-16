@@ -7,6 +7,7 @@ import { editor } from "../../../editor/sdk";
 import { setGraphOptions, setGraphPreviewShape, setNodePreviewShape } from "./shaderGraph/graphEdit";
 import { createMaterialForGraph } from "./shaderGraphAssets";
 import { GRAPH_TARGET_LABELS } from "./graphTargets";
+import { REACTIVE_HINT } from "./surfaceHints";
 
 export interface ShaderGraphToolbarProps {
   path: string;
@@ -97,6 +98,23 @@ export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
         onChange={(e) => {
           const v = Number((e.currentTarget as HTMLInputElement).value);
           if (Number.isFinite(v)) commit(setGraphOptions(graph, { renderPriority: v }));
+        }}
+      />
+    </label>
+    <label title={REACTIVE_HINT}>
+      Reactive{" "}
+      <input
+        type="number"
+        style={{ width: "4.5em" }}
+        step={0.05}
+        min={0}
+        max={1}
+        aria-label="Reactive"
+        disabled={readOnly}
+        value={graph.reactive}
+        onChange={(e) => {
+          const v = Number((e.currentTarget as HTMLInputElement).value);
+          if (Number.isFinite(v)) commit(setGraphOptions(graph, { reactive: v }));
         }}
       />
     </label>

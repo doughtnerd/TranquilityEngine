@@ -10,6 +10,7 @@ import type { ShaderKeyword } from "../../../engine/scene/shaderKeywords";
 import { materialShaderFile, sameMaterial, withKeywordValue } from "./materialAssets";
 import { createMaterialForGraph } from "./shaderGraphAssets";
 import { GRAPH_TARGET_LABELS } from "./graphTargets";
+import { REACTIVE_HINT } from "./surfaceHints";
 import { PropertyValue, TEXTURE_SLOT } from "./ShaderPropertyValue";
 import { AssetDocumentFrame, AssetPicker, ColorField, editor, openAssetDocument, LargePreview, SliderField, EmptyState } from "../../../editor/sdk";
 
@@ -366,6 +367,10 @@ export function MaterialInspector(props: { path: string }) {
               if (Number.isFinite(v)) set({ renderPriority: wholePriority(v) });
             }}
           />
+        </label>
+        <label class="import-row" title={REACTIVE_HINT}>
+          <span>Reactive</span>
+          <SliderField label="Reactive" min={0} max={1} step={0.01} clamp value={settings.reactive} disabled={readOnly} onValue={(v, drag) => set({ reactive: v }, drag)} />
         </label>
         <label class="import-row">
           <span>Double Sided</span>
