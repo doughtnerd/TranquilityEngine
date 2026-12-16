@@ -216,6 +216,32 @@ export function obliqueProjection(projection: ArrayLike<number>, viewPlane: Plan
   return out;
 }
 
+/** Scratch for `obliqueProjectionFor`: the projection read with standard depth. */
+const STANDARD = new Float32Array(16);
+
+/**
+ * The clip-space depth row of `m` (column-vector reading: m[2], m[6], m[10], m[14]) turned between reversed and standard
+ * depth, in place. Both are their own inverse: [0, 1] reversed is `z' = w − z` (near at 1, far at 0); [−1, 1] reversed
+ * is `z' = −z` (near at +1, far at −1), as Babylon builds them (`PerspectiveFovLHToRef` with `reverseDepthBufferMode`).
+ */
+function flipDepthRow(m: Float32Array, ndcHalfZ: boolean): void {
+  for (let c = 2; c < 16; c += 4) m[c] = ndcHalfZ ? m[c + 1] - m[c] : -m[c];
+}
+
+/**
+ * `obliqueProjection` for either depth convention (ADR 0785 §1.2): with `reversed` (`engine.useReverseDepthBuffer`, near
+ * at 1) the projection is turned to standard depth, its near plane moved onto `viewPlane`, and turned back, so the
+ * mirror is still the near plane (depth 1) and what is behind it clips. Writes `out` and returns it; allocates nothing.
+ */
+export function obliqueProjectionFor(projection: ArrayLike<number>, viewPlane: Plane, ndcHalfZ: boolean, reversed: boolean, out: Float32Array): Float32Array {
+  if (!reversed) return obliqueProjection(projection, viewPlane, ndcHalfZ, out);
+  copyProjection(projection, STANDARD);
+  flipDepthRow(STANDARD, ndcHalfZ);
+  obliqueProjection(STANDARD, viewPlane, ndcHalfZ, out);
+  flipDepthRow(out, ndcHalfZ);
+  return out;
+}
+
 /**
  * Whether a draw whose world bounds are `min`–`max` takes the probe (ADR 0785 §1.3): the box meets the slab (the
  * rectangle, `influenceDepth` either side). The receiver's per-pixel rules are `takesProbeAt`'s.
