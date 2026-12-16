@@ -34,16 +34,44 @@
     },
     "tiers": [
       {
-        "name": "Low"
+        "name": "Low",
+        "upscaling": "nativeAA",
+        "dynamicResolution": false,
+        "planarReflections": 0,
+        "planarResolution": 0.25,
+        "cookieAtlas": 1024,
+        "cookieLights": 4,
+        "screenSpaceLensFlare": false
       },
       {
-        "name": "Medium"
+        "name": "Medium",
+        "upscaling": "nativeAA",
+        "dynamicResolution": false,
+        "planarReflections": 1,
+        "planarResolution": 0.25,
+        "cookieAtlas": 2048,
+        "cookieLights": 8,
+        "screenSpaceLensFlare": false
       },
       {
-        "name": "High"
+        "name": "High",
+        "upscaling": "quality",
+        "dynamicResolution": false,
+        "planarReflections": 2,
+        "planarResolution": 0.5,
+        "cookieAtlas": 2048,
+        "cookieLights": 16,
+        "screenSpaceLensFlare": true
       },
       {
-        "name": "Ultra"
+        "name": "Ultra",
+        "upscaling": "nativeAA",
+        "dynamicResolution": false,
+        "planarReflections": 4,
+        "planarResolution": 0.75,
+        "cookieAtlas": 4096,
+        "cookieLights": 32,
+        "screenSpaceLensFlare": true
       }
     ]
   },
