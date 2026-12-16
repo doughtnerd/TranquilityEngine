@@ -1,0 +1,225 @@
+[nightcity-bench] CPU profile: 334580 samples over 184738 ms, 3600 frames
+  JavaScript 176972 ms (49.16 ms/frame), GC 1848 ms (0.51 ms/frame), browser (program) 4700 ms (1.31 ms/frame), idle 490 ms (0.14 ms/frame)
+
+  by group      self ms     %JS   total ms
+  engine        82451.1   46.6   176148.8
+  babylon       74837.0   42.3   100869.8
+  (native)       9947.0    5.6    12372.6
+  other          5672.9    3.2     5906.8
+  plugins        4053.5    2.3    11005.7
+  src (other)      10.9    0.0       10.9
+
+  top 45 functions by self time
+    self ms     %JS   total ms  function  (file:line)
+     8112.0    4.6    11126.1  unchanged  (engine: src/engine/render/babylon/meshes.ts:877)
+     7710.0    4.4     7710.0  sameChoice  (engine: src/engine/render/babylon/meshes.ts:273)
+     4482.1    2.5    10987.9  fillInput  (engine: src/engine/render/visibility/membership.ts:274)
+     4407.8    2.5    19760.2  sync  (engine: src/engine/render/babylon/meshes.ts:375)
+     4115.9    2.3     4693.1  updateUniform  (babylon: node_modules/@babylonjs/core/Materials/uniformBuffer.js:608)
+     3978.2    2.2    17837.3  prepareViews  (engine: src/engine/render/babylon/meshes.ts:413)
+     3438.5    1.9     3438.5  writeBuffer  ((native): (native))
+     2830.1    1.6     2830.1  _buffersEqual  (babylon: node_modules/@babylonjs/core/Materials/uniformBuffer.js:410)
+     2542.7    1.4     3195.6  lodMeshes  (engine: src/engine/render/meshRenderer.ts:88)
+     2460.0    1.4     2460.0  fillHeights  (engine: src/engine/render/visibility/membership.ts:331)
+     2124.4    1.2    88219.6  _renderWithFrameGraphAfterBeforeRender  (babylon: node_modules/@babylonjs/core/scene.pure.js:4410)
+     2099.7    1.2     4874.2  occlude  (engine: src/engine/render/visibility/occlusion/pass.ts:164)
+     1894.6    1.1    18726.5  bindForSubMesh  (babylon: node_modules/@babylonjs/core/Materials/PBR/pbrBaseMaterial.pure.js:1532)
+     1826.5    1.0     8426.8  _updateOwnerKeyed  (babylon: node_modules/@babylonjs/core/Materials/uniformBuffer.js:462)
+     1809.5    1.0     1893.6  _checkNewFrame  (babylon: node_modules/@babylonjs/core/Materials/uniformBuffer.js:583)
+     1678.8    0.9     1973.3  _getInstancesRenderList  (babylon: node_modules/@babylonjs/core/Meshes/mesh.pure.js:1673)
+     1676.7    0.9     3073.9  _prepareRenderingManager  (babylon: node_modules/@babylonjs/core/Rendering/objectRenderer.js:651)
+     1461.9    0.8     1461.9  get hasAZeroComponent  (babylon: node_modules/@babylonjs/core/Maths/math.vector.pure.js:1641)
+     1459.9    0.8     1517.0  _handlePluginEventIsReadyForSubMesh  (babylon: node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js:96)
+     1423.9    0.8     1430.4  owns  (engine: src/engine/render/babylon/meshes.ts:364)
+     1415.8    0.8     2406.7  wasm-function[4]  (other: assets/myco_visibility_bg-rjSALt1p.wasm:1)
+     1401.6    0.8     1449.3  getTotalVertices  (babylon: node_modules/@babylonjs/core/Meshes/mesh.pure.js:850)
+     1392.3    0.8    18841.9  engine._draw  (engine: src/engine/render/babylon/drawBundles.ts:181)
+     1381.7    0.8     3086.2  isReady  (babylon: node_modules/@babylonjs/core/Lights/Shadows/shadowGenerator.js:1133)
+     1360.4    0.8     1360.4  submit  ((native): (native))
+     1309.2    0.7     4028.0  afterPhase  (engine: src/engine/render/babylon/BabylonRenderer.ts:510)
+     1299.2    0.7     1299.2  get x  (babylon: node_modules/@babylonjs/core/Maths/math.vector.pure.js:964)
+     1293.2    0.7    18312.4  _draw  (babylon: node_modules/@babylonjs/core/Meshes/mesh.pure.js:1606)
+     1289.6    0.7     1289.6  passMeshes  (engine: src/engine/render/babylon/meshBatches.ts:868)
+     1218.6    0.7     1218.6  get  (babylon: node_modules/@babylonjs/core/Buffers/buffer.align.pure.js:35)
+     1204.3    0.7     1228.9  _getDrawWrapper  (babylon: node_modules/@babylonjs/core/Meshes/subMesh.pure.js:30)
+     1177.5    0.7     1214.4  expire  (engine: src/engine/render/babylon/meshes.ts:800)
+     1134.9    0.6     1134.9  put  (engine: src/engine/render/babylon/drawBundles.ts:99)
+     1049.1    0.6     1617.8  copy  (engine: src/engine/render/babylon/probeCopies.ts:42)
+     1047.9    0.6     3089.6  changed  (engine: src/engine/render/babylon/drawBundles.ts:106)
+     1010.9    0.6     7518.9  isReady  (engine: src/engine/render/babylon/steadyDraws.ts:97)
+      986.5    0.6     1100.9  PrepareDefinesForLight  (babylon: node_modules/@babylonjs/core/Materials/materialHelper.functions.js:858)
+      970.8    0.5    13454.8  _draw  (babylon: node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js:2874)
+      962.2    0.5     1944.9  syncLight  (engine: src/engine/render/babylon/lighting.ts:707)
+      961.5    0.5     1812.6  expand  (engine: src/engine/render/babylon/meshBatches.ts:921)
+      918.0    0.5     3473.3  read  (engine: src/engine/render/babylon/localShadows.ts:265)
+      898.7    0.5    14621.4  _renderSubMeshForShadowMap  (babylon: node_modules/@babylonjs/core/Lights/Shadows/shadowGenerator.js:904)
+      889.5    0.5     1704.3  syncVolumetric  (engine: src/engine/render/babylon/fog.ts:183)
+      886.0    0.5      886.0  beginRenderPass  ((native): (native))
+      876.8    0.5      876.8  _update  (babylon: node_modules/@babylonjs/core/Culling/boundingBox.js:118)
+
+  top 45 functions by total time
+    self ms     %JS   total ms  function  (file:line)
+        4.3    0.0   176058.5  frame  (engine: src/engine/boot/Engine.ts:451)
+        8.1    0.0   176038.4  step  (engine: src/engine/boot/Engine.ts:478)
+        4.8    0.0   175903.0  stepWorld  (engine: src/engine/boot/Engine.ts:556)
+       14.6    0.0   175894.6  step  (engine: src/engine/core/World.ts:623)
+       17.8    0.0   119020.4  render  (engine: src/engine/render/babylon/BabylonSurface.ts:164)
+       54.9    0.0   118990.4  render  (engine: src/engine/render/babylon/BabylonRenderer.ts:583)
+       11.4    0.0    94912.7  drawFrame  (engine: src/engine/render/babylon/pipelineReadiness.ts:267)
+       14.2    0.0    94882.2  draw  (engine: src/engine/render/babylon/BabylonRenderer.ts:652)
+       69.2    0.0    94856.8  render  (engine: src/engine/render/babylon/frameGraph.ts:477)
+       18.6    0.0    89018.8  render  (babylon: node_modules/@babylonjs/core/scene.pure.js:4523)
+       30.6    0.0    88994.7  _renderFrame  (babylon: node_modules/@babylonjs/core/scene.pure.js:4535)
+       63.4    0.0    88893.5  _renderWithFrameGraph  (babylon: node_modules/@babylonjs/core/scene.pure.js:4386)
+     2124.4    1.2    88219.6  _renderWithFrameGraphAfterBeforeRender  (babylon: node_modules/@babylonjs/core/scene.pure.js:4410)
+       78.6    0.0    80833.1  execute  (babylon: node_modules/@babylonjs/core/FrameGraph/frameGraph.js:319)
+      129.8    0.1    80710.8  _execute  (babylon: node_modules/@babylonjs/core/FrameGraph/frameGraphTask.js:185)
+       28.4    0.0    69340.6  _execute  (babylon: node_modules/@babylonjs/core/FrameGraph/Passes/pass.js:31)
+       76.4    0.0    67728.4  render  (babylon: node_modules/@babylonjs/core/Rendering/objectRenderer.js:531)
+       59.3    0.0    61483.9  render  (babylon: node_modules/@babylonjs/core/Rendering/renderingManager.js:111)
+        9.5    0.0    61403.9  render  (babylon: node_modules/@babylonjs/core/Rendering/renderingGroup.js:89)
+       19.0    0.0    58347.0  _execute  (babylon: node_modules/@babylonjs/core/FrameGraph/Passes/renderPass.js:120)
+       22.9    0.0    52368.4  (anonymous)  (babylon: node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js:318)
+       17.4    0.0    52063.5  render  (babylon: node_modules/@babylonjs/core/FrameGraph/frameGraphRenderContext.js:256)
+      232.8    0.1    46632.1  render  (engine: src/engine/render/babylon/replayedDraws.ts:260)
+      798.1    0.5    44341.1  render  (babylon: node_modules/@babylonjs/core/Meshes/mesh.pure.js:2108)
+       71.1    0.0    43564.0  render  (babylon: node_modules/@babylonjs/core/Meshes/subMesh.pure.js:361)
+        3.9    0.0    43057.6  _renderOpaqueSorted  (babylon: node_modules/@babylonjs/core/Rendering/renderingGroup.js:158)
+        5.0    0.0    32174.7  sync  (engine: src/engine/render/babylon/BabylonSurface.ts:145)
+       49.6    0.0    32167.6  sync  (engine: src/engine/render/babylon/BabylonRenderer.ts:477)
+       97.9    0.1    27904.4  syncPhase  (engine: src/engine/render/babylon/featureSet.ts:87)
+       86.2    0.0    25367.3  _render  (babylon: node_modules/@babylonjs/core/Materials/Textures/renderTargetTexture.pure.js:744)
+        6.2    0.0    24415.1  render  (babylon: node_modules/@babylonjs/core/Materials/Textures/renderTargetTexture.pure.js:722)
+      410.6    0.2    23458.4  bind  (engine: src/engine/render/babylon/steadyMaterials.ts:164)
+       13.7    0.0    21884.9  (anonymous)  (babylon: node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js:276)
+       12.2    0.0    21848.1  renderUnmanaged  (babylon: node_modules/@babylonjs/core/FrameGraph/frameGraphContext.js:21)
+       34.3    0.0    21005.6  _renderToTarget  (babylon: node_modules/@babylonjs/core/Materials/Textures/renderTargetTexture.pure.js:827)
+       41.3    0.0    19809.9  apply  (engine: src/engine/render/babylon/viewVisibility.ts:64)
+     4407.8    2.5    19760.2  sync  (engine: src/engine/render/babylon/meshes.ts:375)
+       34.6    0.0    19130.9  _processRendering  (babylon: node_modules/@babylonjs/core/Meshes/mesh.pure.js:1926)
+       14.8    0.0    19031.7  engine.drawElementsType  (engine: src/engine/render/babylon/drawCounter.ts:83)
+        2.2    0.0    18857.4  drawElementsType  (babylon: node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js:3011)
+     1392.3    0.8    18841.9  engine._draw  (engine: src/engine/render/babylon/drawBundles.ts:181)
+       13.3    0.0    18748.3  AsyncPipelines.engine._draw  (engine: src/engine/render/babylon/asyncPipelines.ts:138)
+     1894.6    1.1    18726.5  bindForSubMesh  (babylon: node_modules/@babylonjs/core/Materials/PBR/pbrBaseMaterial.pure.js:1532)
+     1293.2    0.7    18312.4  _draw  (babylon: node_modules/@babylonjs/core/Meshes/mesh.pure.js:1606)
+       91.2    0.1    18129.1  prepareViews  (engine: src/engine/render/babylon/featureSet.ts:120)
+
+  top 45 files by self time
+    self ms     %JS   total ms  file
+    28281.5   16.0    39352.0  engine: src/engine/render/babylon/meshes.ts
+    13087.4    7.4    19389.9  babylon: node_modules/@babylonjs/core/Materials/uniformBuffer.js
+     9947.0    5.6    12372.6  (native): (native)
+     7624.0    4.3    59700.6  babylon: node_modules/@babylonjs/core/Meshes/mesh.pure.js
+     7143.1    4.0    11207.8  engine: src/engine/render/visibility/membership.ts
+     4884.6    2.8     5081.1  babylon: node_modules/@babylonjs/core/Maths/math.vector.pure.js
+     4805.1    2.7     8340.2  engine: src/engine/render/babylon/meshBatches.ts
+     3590.0    2.0    18842.5  engine: src/engine/render/babylon/drawBundles.ts
+     3383.5    1.9    27669.4  babylon: node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
+     3375.3    1.9    18153.6  babylon: node_modules/@babylonjs/core/Lights/Shadows/shadowGenerator.js
+     3135.0    1.8     3781.2  engine: src/engine/render/babylon/drawStamps.ts
+     3030.3    1.7     3286.4  other: assets/myco_visibility_bg-rjSALt1p.wasm
+     2917.8    1.6    89418.2  babylon: node_modules/@babylonjs/core/scene.pure.js
+     2756.2    1.6     6143.2  babylon: node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js
+     2643.3    1.5     3328.9  engine: src/engine/render/meshRenderer.ts
+     2591.9    1.5    10370.6  babylon: node_modules/@babylonjs/core/Materials/materialHelper.functions.js
+     2538.1    1.4    23883.1  babylon: node_modules/@babylonjs/core/Materials/PBR/pbrBaseMaterial.pure.js
+     2438.2    1.4     4953.2  engine: src/engine/render/visibility/occlusion/pass.ts
+     2356.3    1.3     2356.3  other: assets/myco_anim_bg-DToMGYRy.wasm
+     2313.4    1.3    45808.7  babylon: node_modules/@babylonjs/core/Meshes/subMesh.pure.js
+     2133.4    1.2     6697.4  babylon: node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js
+     1946.6    1.1     2288.1  engine: src/engine/render/babylon/lighting.ts
+     1908.9    1.1    71194.8  babylon: node_modules/@babylonjs/core/Rendering/objectRenderer.js
+     1812.9    1.0     5710.1  babylon: node_modules/@babylonjs/core/Engines/WebGPU/webgpuPipelineContext.js
+     1694.0    1.0     1828.0  babylon: node_modules/@babylonjs/core/node.js
+     1620.3    0.9     2447.0  babylon: node_modules/@babylonjs/core/Materials/material.pure.js
+     1499.3    0.8     1499.3  babylon: node_modules/@babylonjs/core/Materials/materialDefines.js
+     1487.2    0.8    12577.3  engine: src/engine/render/babylon/localShadows.ts
+     1479.3    0.8   151160.8  engine: src/engine/render/babylon/BabylonRenderer.ts
+     1313.9    0.7     1329.5  babylon: node_modules/@babylonjs/core/Culling/boundingBox.js
+     1264.4    0.7     1264.4  babylon: node_modules/@babylonjs/core/Maths/math.color.pure.js
+     1261.0    0.7     1264.9  babylon: node_modules/@babylonjs/core/Buffers/buffer.align.pure.js
+     1223.1    0.7     4782.4  plugins: src/plugins/animation/runtime/features/skinning/sync.ts
+     1203.4    0.7     4621.1  engine: src/engine/render/babylon/materialLibrary.ts
+     1184.8    0.7     1228.0  babylon: node_modules/@babylonjs/core/Engines/WebGPU/webgpuMaterialContext.js
+     1136.7    0.6     2017.0  engine: src/engine/render/babylon/fog.ts
+     1064.1    0.6     1632.7  engine: src/engine/render/babylon/probeCopies.ts
+     1063.6    0.6     8169.4  engine: src/engine/render/babylon/steadyDraws.ts
+     1015.9    0.6     1015.9  engine: src/engine/render/visibility/select.ts
+     1010.1    0.6     7586.9  babylon: node_modules/@babylonjs/core/Materials/effect.pure.js
+      993.7    0.6    46634.9  engine: src/engine/render/babylon/replayedDraws.ts
+      979.2    0.6     1009.9  engine: src/engine/core/GameObject.ts
+      958.6    0.5     1479.3  engine: src/engine/scene/models.ts
+      952.2    0.5     1154.1  engine: src/engine/render/visibility/gpuCulling.ts
+      949.8    0.5      965.1  engine: src/engine/scene/Assets.ts
+
+  top 45 files by total time
+    self ms     %JS   total ms  file
+       17.2    0.0   176059.5  engine: src/engine/boot/Engine.ts
+      592.4    0.3   175896.5  engine: src/engine/core/World.ts
+       25.6    0.0   151196.7  engine: src/engine/render/babylon/BabylonSurface.ts
+     1479.3    0.8   151160.8  engine: src/engine/render/babylon/BabylonRenderer.ts
+       23.5    0.0    98718.6  engine: src/engine/render/babylon/pipelineReadiness.ts
+      138.5    0.1    94902.5  engine: src/engine/render/babylon/frameGraph.ts
+     2917.8    1.6    89418.2  babylon: node_modules/@babylonjs/core/scene.pure.js
+      103.5    0.1    81569.5  babylon: node_modules/@babylonjs/core/FrameGraph/frameGraph.js
+      137.6    0.1    80713.7  babylon: node_modules/@babylonjs/core/FrameGraph/frameGraphTask.js
+     1908.9    1.1    71194.8  babylon: node_modules/@babylonjs/core/Rendering/objectRenderer.js
+       28.4    0.0    69340.6  babylon: node_modules/@babylonjs/core/FrameGraph/Passes/pass.js
+      267.5    0.2    62136.0  babylon: node_modules/@babylonjs/core/Rendering/renderingManager.js
+      116.0    0.1    61853.7  babylon: node_modules/@babylonjs/core/Rendering/renderingGroup.js
+     7624.0    4.3    59700.6  babylon: node_modules/@babylonjs/core/Meshes/mesh.pure.js
+       19.0    0.0    58347.6  babylon: node_modules/@babylonjs/core/FrameGraph/Passes/renderPass.js
+      130.6    0.1    57829.6  babylon: node_modules/@babylonjs/core/FrameGraph/frameGraphRenderContext.js
+       80.1    0.0    52390.0  babylon: node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js
+      993.7    0.6    46634.9  engine: src/engine/render/babylon/replayedDraws.ts
+      292.8    0.2    46508.3  engine: src/engine/render/babylon/featureSet.ts
+     2313.4    1.3    45808.7  babylon: node_modules/@babylonjs/core/Meshes/subMesh.pure.js
+    28281.5   16.0    39352.0  engine: src/engine/render/babylon/meshes.ts
+     3383.5    1.9    27669.4  babylon: node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
+      537.6    0.3    26427.3  babylon: node_modules/@babylonjs/core/Materials/Textures/renderTargetTexture.pure.js
+     2538.1    1.4    23883.1  babylon: node_modules/@babylonjs/core/Materials/PBR/pbrBaseMaterial.pure.js
+      863.3    0.5    23469.3  engine: src/engine/render/babylon/steadyMaterials.ts
+       17.6    0.0    22427.7  babylon: node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js
+       18.4    0.0    21877.3  babylon: node_modules/@babylonjs/core/FrameGraph/frameGraphContext.js
+      220.8    0.1    21574.9  engine: src/engine/render/babylon/drawCounter.ts
+       47.4    0.0    19809.9  engine: src/engine/render/babylon/viewVisibility.ts
+    13087.4    7.4    19389.9  babylon: node_modules/@babylonjs/core/Materials/uniformBuffer.js
+     3590.0    2.0    18842.5  engine: src/engine/render/babylon/drawBundles.ts
+       49.8    0.0    18752.7  engine: src/engine/render/babylon/asyncPipelines.ts
+     3375.3    1.9    18153.6  babylon: node_modules/@babylonjs/core/Lights/Shadows/shadowGenerator.js
+      888.7    0.5    18112.0  engine: src/engine/render/visibility/service.ts
+      419.6    0.2    13503.9  engine: src/engine/render/babylon/cascadeCache.ts
+     1487.2    0.8    12577.3  engine: src/engine/render/babylon/localShadows.ts
+     9947.0    5.6    12372.6  (native): (native)
+     7143.1    4.0    11207.8  engine: src/engine/render/visibility/membership.ts
+     2591.9    1.5    10370.6  babylon: node_modules/@babylonjs/core/Materials/materialHelper.functions.js
+     4805.1    2.7     8340.2  engine: src/engine/render/babylon/meshBatches.ts
+     1063.6    0.6     8169.4  engine: src/engine/render/babylon/steadyDraws.ts
+     1010.1    0.6     7586.9  babylon: node_modules/@babylonjs/core/Materials/effect.pure.js
+     2133.4    1.2     6697.4  babylon: node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js
+      136.4    0.1     6408.8  engine: src/engine/core/scheduler.ts
+     2756.2    1.6     6143.2  babylon: node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js
+
+  allocations (sampled, collected objects included): 18435.52 MB, 99.79 MB/s, 5243.9 KB/frame
+    engine          9361.50 MB
+    babylon         4587.00 MB
+    (native)        3927.86 MB
+    plugins          529.64 MB
+    other             29.53 MB
+    top allocating functions:
+     2958.34 MB  prepareViews  (src/engine/render/babylon/meshes.ts:413)
+     1737.30 MB  unchanged  (src/engine/render/babylon/meshes.ts:877)
+     1489.50 MB  exec  ((native))
+      807.83 MB  join  ((native))
+      714.48 MB  PrepareDefinesForLight  (node_modules/@babylonjs/core/Materials/materialHelper.functions.js:858)
+      440.40 MB  expand  (src/engine/render/babylon/meshBatches.ts:921)
+      394.39 MB  isReady  (node_modules/@babylonjs/core/Lights/Shadows/shadowGenerator.js:1133)
+      338.48 MB  passMeshes  (src/engine/render/babylon/meshBatches.ts:868)
+      314.11 MB  _prepareShadowDefines  (node_modules/@babylonjs/core/Lights/Shadows/shadowGenerator.js:1110)
+      297.97 MB  push  ((native))
+      292.21 MB  toString  (node_modules/@babylonjs/core/Materials/materialDefines.js:214)
+      281.03 MB  slotPicker  (src/engine/render/babylon/materialLibrary.ts:356)
+      270.42 MB  subarray  ((native))
+      220.48 MB  loadModel  (src/engine/scene/models.ts:322)
+      206.36 MB  PBRMaterialDefines  (node_modules/@babylonjs/core/Materials/PBR/pbrBaseMaterial.pure.js:48)

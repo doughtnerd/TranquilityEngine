@@ -476,3 +476,16 @@
 - Still CPU-bound: upscaling halves GPU time and leaves the frame unchanged. About 43 µs of main-thread time per draw.
 - Not a clean before/after: the first run was Ultra (CPU 60.2 ms), this one High. The CPU profile wasn't uploaded yet.
 - File: `bench/nightcity/runs/2026-12-16-amd-8060s-high-1440p-native-quality-cpufix.json`.
+
+### Same tier, before and after the CPU fix (Ultra, 2560×1440, WebGPU, AMD 8060S)
+
+| | CPU p50 | GPU p50 | Frame p50 / p95 |
+|---|---|---|---|
+| before (first run) | 60.2 ms | 24.2 ms | 67.5 ms |
+| after, native | 44.8 ms (−26%) | 26.3 ms | 54.1 / 76.7 ms |
+| after, quality (960p) | 36.5 ms | 11.9 ms | 45.0 / 63.1 ms |
+
+- Still CPU-bound. The laptop profile (`bench/nightcity/runs/2026-12-16-amd-8060s-ultra-cpuprofile-summary.txt`):
+  49 ms of JS a frame under the profiler, 5.2 MB allocated a frame. `meshes.ts` is 16% of JS (`unchanged`,
+  `sameChoice`, `sync`, `prepareViews`) and the top allocator; then Babylon's uniform buffers (13 s), visibility input
+  (7 s), per-frame readiness checks, shadow-map draws (22 s total) and main-pass draws (47 s total). Sent to CPU pass 2.
