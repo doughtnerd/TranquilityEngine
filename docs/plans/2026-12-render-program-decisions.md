@@ -39,8 +39,13 @@ milestone is in the plan (`2026-12-render-program.md`) and the build log (`-log.
   debug views (cluster, triangle and LOD-level colours in the editor).
 - **Decisions to glance at:** D28–D32 (point-cookie panorama, cookie priority, decal normals only with a normal map,
   DBuffer only while decals draw, planar views' shared scale and box mips).
+- **Your first GPU results (2026-12-16, AMD 8060S):** the spike kit says the new shadow, lighting and GI designs
+  fit the High tier's 8 ms (D33; per-choice entries D34–D39). The bench says the game is **CPU-bound**: the main
+  thread takes 60 ms a frame against the GPU's 24 ms, about 15 fps at Ultra 1440p native (D40). A profiling task is
+  on it.
 - **Needs you:**
-  1. **The laptop benchmark and the GPU spike kit** (both below). It decides the High tier's budget (D10) and gives the first real-GPU baseline.
+  1. **One more laptop run once the CPU fix lands:** the bench at High with upscaling, with `--cpu-profile` (the
+     command is in the log when it lands). It settles High's budget and checks the CPU fix on your machine.
   2. D12's first point (double-precision core positions) is the one call that changes the engine's core data. It's
      accepted but not built (M8 wave 1), so a "no" costs nothing yet.
 - **Biggest calls so far:** D1–D12 below.
@@ -212,4 +217,44 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
     resolution, and mip with the GPU's box chain** (W2-C; the ADR asks for a Gaussian blur).
     - *Why:* one atlas, one sampler (WebGL2's 16-sampler limit); Gaussian blur is a follow-up.
     - *Revert:* per-probe scale in `planarReflections.ts`'s `request`.
+33. **D33. The program frame-budget gate (D10) passes on the owner's GPU, provisionally** (AMD Radeon 8060S, RDNA 3.5,
+    spike kit 2026-12-16, `bench/spikes/2026-12-16-amd-8060s.json`). At High's 1707×960 internal resolution the measured
+    pieces sum to about 5.3–7.8 ms against 8 ms:
+    - 0782 shadows: page marking 0.13 ms, raster of 256 pages 0.56 ms, compose 0.10 ms; about 0.8–1.0 ms (budget 2.2).
+    - 0783 lights: grid, sampling and lists 0.43 ms (520 lights) to 0.55 ms (1,000), hierarchical screen traces
+      0.33 ms, 1.6 M field shadow rays 1.1–1.9 ms; about 2.0–2.8 ms (budget 5.0).
+    - 0784 GI: not measured whole; its field writes (0.04 ms a scroll step, 0.07 ms for 40 movers) and radiance rays
+      (0.1–0.13 ms a batch) sit under the design's figures, so the 2.5–4 ms estimate stands.
+    - *So:* no High step-down now. M4, M5 and M6 start with the per-choice entries below. Recheck the sum on the
+      integrated passes.
+    - *Revert:* apply D10's step-down order.
+34. **D34. Shadow pages are marked at stride 2 and clipped by discard, not clip distances** (0782).
+    - *Why:* marking costs 0.13 ms at stride 2 against 0.45 ms at stride 1, for 6% fewer pages. Page raster with
+      discard is 1.8× faster than with clip distances on RDNA 3.5.
+    - *Revert:* the stride and clip constants in 0782's tier table.
+35. **D35. Screen traces are hierarchical** (0783).
+    - *Why:* 3.5× faster than linear at 16 steps (0.33 against 1.18 ms), with fewer unresolved rays (12% against 52%).
+    - *Revert:* the trace mode setting.
+36. **D36. The distance field is written by storage writes; High uses 192³ clipmaps, Ultra 256³** (0784).
+    - *Why:* render-slice writes are 4× slower for movers. 1.6 M shadow rays cost 1.4 ms at 192³ and 1.9 ms at 256³.
+      The sparse page table adds 23%, so it waits until memory needs it.
+    - *Revert:* the tier field sizes.
+37. **D37. The light grid caps cell lists; High is sized for 1,000 lights, Ultra 2,000** (0783).
+    - *Why:* at 4,000 lights 32k cells overflowed and the grid pass took 1.06 ms. 1,000 lights cost 0.55 ms in all.
+    - *Revert:* the tier counts.
+38. **D38. Clusters keep pulled, unindexed draws, and the culling's indirect dispatches stay few** (0781).
+    - *Why:* pulled vertices cost 2× indexed off-screen but the same on-screen (1.50 against 1.47 ms for 2 M
+      triangles), as the record accepted. `dispatchIndirect` costs 1.6 µs a command against 0.13 µs for
+      `drawIndirect`, so the culling dispatches a few times per level, never per instance. `multiDrawIndirect` gives
+      nothing over plain indirect draws, and needs developer flags.
+39. **D39. The visibility-buffer gate (0781 §5) is half met; no record is written yet.**
+    - `atomic-vec2u-min-max` is exposed in Chrome 159's default flags on this device. That is one device, not "most
+      users".
+    - 1-pixel triangles overshade 2.8× (2-pixel 2.0×), so the cluster cut's 1-pixel error is the cost to watch on
+      the cluster station.
+40. **D40. The main thread is the night-city bench's bottleneck** (Ultra, 2560×1440 native, WebGPU).
+    - CPU p50 60.2 ms against GPU 24.2 ms; frame 67.5 ms, about 15 fps; 850 draws and 363k triangles p50.
+    - A CPU profiling task runs now and adds `--cpu-profile` to the bench.
+    - High's 60 fps needs a High run with upscaling before the base scene's GPU cost is judged. An estimate from
+      Ultra native puts it near 10–11 ms of GPU before 0782–0784's 5–8 ms, which is over 16.7 ms.
 

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "bench": "path",
+  "path": "BenchPath",
+  "scene": "main",
+  "frames": 1800,
+  "warmup": 60,
+  "tier": "Ultra",
+  "dynamic": false,
+  "size": [
+    2560,
+    1440
+  ],
+  "backend": "webgpu",
+  "adapter": {
+    "vendor": "amd",
+    "architecture": "rdna-3",
+    "description": "AMD Radeon(TM) 8060S Graphics",
+    "webgl": "ANGLE (AMD, AMD Radeon(TM) 8060S Graphics (0x00001586) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "fallback": false
+  },
+  "software": false,
+  "modes": {
+    "native": {
+      "samples": 1800,
+      "cpuMs": {
+        "p50": 60.2,
+        "p95": 103.8,
+        "p99": 115.9
+      },
+      "gpuMs": {
+        "p50": 24.189,
+        "p95": 26.444,
+        "p99": 27.444
+      },
+      "gpuSamples": 1795,
+      "frameMs": {
+        "p50": 67.5,
+        "p95": 113.2,
+        "p99": 125.5
+      },
+      "drawCalls": {
+        "p50": 850,
+        "max": 1863
+      },
+      "triangles": {
+        "p50": 362702,
+        "max": 838426
+      },
+      "internal": [
+        2560,
+        1440
+      ],
+      "output": [
+        2560,
+        1440
+      ],
+      "scale": 1
+    }
+  },
+  "skippedModes": []
+}
