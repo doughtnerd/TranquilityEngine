@@ -37,6 +37,13 @@ export class MeshRenderer extends Component implements LodMember {
   /** Show shadows cast onto it. */
   @field(Boolean) receiveShadows = true;
   /**
+   * ADR 0785 §6.7 (0395's open per-mesh opt-out): whether decals change this mesh's surface (its colour, normal and
+   * material values, before lighting). Turn it off for characters, held props and vehicles that decals shouldn't mark.
+   * Saved and shown; the decal pass that reads it is a later wave.
+   */
+  @field(Boolean, { description: "Whether decals mark it: they change its colour, normal and material values before lighting. Turn off for characters, held props and vehicles." })
+  receiveDecals = true;
+  /**
    * The model's material variant to draw (glTF `KHR_materials_variants`, ADR 0118), by name; empty
    * draws the file's default materials. It changes only slots drawing the model's own material: a
    * slot with a material asset keeps it. The choices are `variants`.

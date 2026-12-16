@@ -3,7 +3,7 @@
 // and the Inspector's text and visibility rules.
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, SceneManager } from "../index";
-import { LensFlare, Light, PlanarReflectionProbe, PostProcessing } from "../render/components";
+import { LensFlare, Light, MeshRenderer, PlanarReflectionProbe, PostProcessing } from "../render/components";
 import { Color, Vector2 } from "../core/math";
 import { getComponentClass, getFields, type ComponentClass } from "../core/registry";
 import { EVERYTHING } from "../core/layers";
@@ -167,5 +167,20 @@ describe("PostProcessing Panini, film grain and screen-space lens flare (ADR 078
   });
   it("describes the new fields", () => {
     for (const f of getFields(PostProcessing).filter((x) => /^(panini|filmGrain|sslf|screenSpaceLensFlare)/.test(x.name))) expect(f.options?.description, f.name).toMatch(/\S/);
+  });
+});
+
+describe("MeshRenderer.receiveDecals (ADR 0785 §6.7)", () => {
+  it("defaults to true, so every mesh takes decals as before", () => {
+    expect(new MeshRenderer().receiveDecals).toBe(true);
+  });
+  it("loads true and false from a scene, and is saved by the field system as a Boolean with a tooltip", async () => {
+    for (const receiveDecals of [true, false]) expect((await load(MeshRenderer, "engine.MeshRenderer", { receiveDecals })).receiveDecals).toBe(receiveDecals);
+    const f = fieldOf(MeshRenderer, "receiveDecals");
+    expect(f.type).toBe(Boolean);
+    expect(f.options?.description).toMatch(/decals/);
+  });
+  it("an older scene without it reads true", async () => {
+    expect((await load(MeshRenderer, "engine.MeshRenderer", { castShadows: false })).receiveDecals).toBe(true);
   });
 });
