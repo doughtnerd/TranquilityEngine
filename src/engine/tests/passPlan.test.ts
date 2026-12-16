@@ -320,9 +320,19 @@ describe("the temporal upscaler (ADR 0780)", () => {
   it("takes TAA's place on a taa camera, after the reactive mask and the half-res composite", () => {
     const metering = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" as const };
     const p = plan(effects({ antialias: "taa", autoExposure: metering, bloom }));
-    expect(p.passes).toEqual(["clear", "geometry", "render", "lowres", "reactive", "upscale", "exposure", "bloom", "finish"]);
+    expect(p.passes).toEqual(["clear", "geometry", "render", "sceneColor", "lowres", "reactive", "upscale", "exposure", "bloom", "finish"]);
     expect(p.geometry?.velocity).toBe(true);
     expect(p.multisample).toBe(false);
+  });
+
+  it("always splits the render pass and copies the opaque image, which the reactive mask compares the final one with (§1.4)", () => {
+    const p = plan(effects({ antialias: "taa" }));
+    expect(p.split).toBe(true);
+    expect(p.transmissive).toBe(false); // the scene has no transmissive material: the copy is the reactive mask's
+    expect(p.passes.indexOf("sceneColor")).toBeLessThan(p.passes.indexOf("reactive"));
+    const glass = planCameraPasses(effects({ antialias: "taa" }), false, null, false, null, 0, 0, false, false, true, { mode: "quality", dynamic: false });
+    expect(glass.passes.filter((x) => x === "sceneColor")).toHaveLength(1);
+    expect(glass.transmissive).toBe(true);
   });
 
   it("is absent without a request or off taa: the plan is as before", () => {
