@@ -22,6 +22,15 @@ import { filteredCanvasMips } from "./uiWorldCanvasMips";
 const PAPER_WHITE = 1;
 
 /**
+ * ADR 0777: a world canvas's depth bias, in the depth buffer's resolvable steps (`units`) and times the plane's depth
+ * slope across a pixel (`slope`), towards the camera. A canvas is a face on a sign, a centimetre or so in front of the
+ * board it's on; one step of a perspective depth buffer is about n⁻¹·z²·2⁻²⁴ in the world (near n = 0.3 m: 2 cm at
+ * 300 m), so a fixed gap loses to the board at a distance and the two swap pixels with TAA's jitter. A bias in steps
+ * grows with the steps (Unity's `Offset -1, -1` for decals and overlays, a polygon offset in GL, `depthBias` in WebGPU).
+ */
+const WORLD_CANVAS_DEPTH_BIAS = { units: -4, slope: -1 } as const;
+
+/**
  * ADR 0718: a world canvas's material. Unlit PBR, its colour the GUI texture (alpha included) times a brightness
  * `setWorldCanvasExposure` keeps at the view's inverse exposure. Not Babylon GUI's own StandardMaterial: that clamps
  * its colour to 1 before the scene's linear conversion, so in a scene lit in physical units (ADR 0686) a canvas was
@@ -34,6 +43,9 @@ function canvasMaterial(mesh: AbstractMesh, uniqueId: string, texture: AdvancedD
   material.useAlphaFromAlbedoTexture = true;
   material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   material.backFaceCulling = false;
+  // ADR 0777: drawn just in front of the surface it sits on, at every distance (Babylon flips the sign for reversed depth).
+  material.zOffset = WORLD_CANVAS_DEPTH_BIAS.slope;
+  material.zOffsetUnits = WORLD_CANVAS_DEPTH_BIAS.units;
   mesh.material = material;
 }
 

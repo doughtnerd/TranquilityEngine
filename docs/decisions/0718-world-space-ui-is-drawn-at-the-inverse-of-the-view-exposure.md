@@ -1,6 +1,6 @@
 # 0718. World-space UI is drawn unlit at the inverse of the view's exposure
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [0777](0777-world-canvases-draw-with-a-depth-bias-in-depth-steps.md) (the canvas material draws with a depth bias in depth steps)
 - **Date:** 2026-12-11
 - **Deciders:** Chris Carlson
 - **Related:** 0076, 0080, 0126, 0423, 0686, 0707
