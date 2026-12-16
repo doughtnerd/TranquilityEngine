@@ -9,9 +9,10 @@
 // - what each draw shades with: its material asset, its texture, or the dot, with the soft fade
 //   (ADR 0126) wherever the output is soft;
 // - whether it draws at half resolution (ADR 0673: quad and stretched outputs without a material asset, not 2D);
-// - where it sits in the draw order: its mesh's place among transparent meshes, 2D content included, is
-//   its `alphaIndex`, which the layered 2D quads module sets (`placeParticles`, `layeredQuads.ts`,
-//   ADR 0186), the only place a particle draw is ordered.
+// - where it sits in the draw order: a 3D output's mesh is in the 3D band at its emitter's `renderOrder`,
+//   its priority (`placeParticles`, `layeredQuads.ts`; sorted by `queues.ts`, ADR 0779 §5: after every 2D
+//   draw and the decals, then by priority, then back to front), a 2D output's in its sorting layer and
+//   order (`placeInLayer`, ADR 0186). Those two are the only places a particle draw is ordered.
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";

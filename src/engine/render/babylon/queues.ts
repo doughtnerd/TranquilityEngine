@@ -10,10 +10,15 @@
  * what Babylon doesn't know: priority, the depth prepass, the transmissive queue, the blend. When the two disagree (an
  * opaque material on a fading mesh), the draw is in the queue Babylon draws it in, with a plain surface of that kind.
  *
+ * Two queues come from what a material is for, not its surface: the sky's material and decal materials carry a draw
+ * role (`stampDrawRole`). The scene keeps which live materials draw in a queue its frame graph builds a pass for (decals,
+ * the transmissive queue: `sceneHasQueue`), and which queues a mesh draws in (`meshQueues`).
+ *
  * Sorting (ADR 0779 §5) is installed per renderer with `sortByQueues`: opaque and cutout draws by priority, then
- * Babylon's material grouping (`PainterSortCompare`); blended draws by band, priority, then back to front by distance
- * minus the mesh's sorting offset, as Godot 4's alpha sort (`render_forward_clustered.h:742-752`, the depth minus
- * `sorting_offset` at `render_forward_clustered.cpp:983-994`). Nothing here allocates per draw.
+ * Babylon's material grouping (`PainterSortCompare`), the sky last (it sits in Babylon's alpha-test list, drawn after
+ * the opaque one); blended draws by band, queue (decal, transmissive, transparent), priority, then back to front by
+ * distance minus the mesh's sorting offset, as Godot 4's alpha sort (`render_forward_clustered.h:742-752`, the depth
+ * minus `sorting_offset` at `render_forward_clustered.cpp:983-994`). Nothing here allocates per draw.
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";

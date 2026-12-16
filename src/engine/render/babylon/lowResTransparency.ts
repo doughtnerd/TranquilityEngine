@@ -42,6 +42,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { LOW_RES_DEPTH } from "../lowResDepth";
 import { unmarked } from "./materialDirty";
+import { sortByQueues } from "./queues";
 
 // --- which meshes draw at half resolution -------------------------------------------------------------------
 
@@ -329,6 +330,7 @@ export function addLowResTasks(graph: FrameGraph, scene: Scene, input: LowResInp
   unmarked(scene, () => (draw.disableImageProcessing = true)); // as the render pass (ADR 0698 §3)
   draw.reads.push(down.outputTexture);
   draw.objectRenderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (drawsAtHalfResolution(mesh) ? mesh.isReady(!!preWarm || refreshRate === 0) : !!preWarm);
+  sortByQueues(draw.objectRenderer); // ADR 0779 §5: the half-res draws sort as the full-res ones do
   graph.addTask(draw);
 
   // 3. Composited over the camera's colour with the depth-aware upsample.
