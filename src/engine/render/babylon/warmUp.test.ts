@@ -18,6 +18,7 @@ import { memoryLodCache, setLodHost } from "../../models/lod/cache";
 import { generateLods } from "../../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import type { WarmMesh } from "../../scene/warmUp";
+import { onDefaultLayer } from "./layerMasks";
 import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { LIGHTMAP_ST_ATTRIBUTE, lightmapAtlasOf, WARM_LIGHTMAP_ATLASES } from "./lightmapPlugin";
 import { PipelineWarmer, WARM_PREFIX, type WarmMaterials } from "./warmUp";
@@ -200,6 +201,25 @@ describe("pipeline warm-up of the crossfade variant (ADR 0080, 0542 §4)", () =>
     const blend = scene.materials.find((m) => m.name.endsWith(":blend"));
     expect(blend?.alpha).toBe(0.5); // the copy was made, blended
     expect(walks.filter((name) => name.endsWith(":blend"))).toEqual([]);
+  });
+
+  it("puts its meshes on the Default layer before they draw, so the renderer's layer pass doesn't mark their lights dirty (CPU pass 3)", async () => {
+    // The night city's dirty counter: every warm batch's meshes drew on Babylon's default mask, then the renderer's next
+    // sync moved them to Default (`onDefaultLayer`), which marked their lights dirty and had every pass work their
+    // defines out again.
+    scene.activeCamera = camera;
+    for (const m of ["auto", "thin", "off"] as const) {
+      mode = m;
+      batch(warm("builtin:cube"));
+      const warmMeshes = scene.meshes.filter((x) => x.name.startsWith(WARM_PREFIX));
+      expect(warmMeshes.length).toBeGreaterThan(0);
+      for (const x of warmMeshes) expect(x.layerMask).toBe(1);
+      scene.render();
+      for (const x of scene.meshes) onDefaultLayer(x); // the renderer's sync
+      const dirty = warmMeshes.flatMap((x) => x.subMeshes ?? []).filter((s) => (s.materialDefines as unknown as { _areLightsDirty?: boolean } | null)?._areLightsDirty);
+      expect(dirty).toEqual([]);
+      warmer.dispose();
+    }
   });
 
   it("draws a lightmapped renderer as a lightmapped batch draws it, with the variant's placeholder atlas, still casting (ADR 0690 §7)", () => {
