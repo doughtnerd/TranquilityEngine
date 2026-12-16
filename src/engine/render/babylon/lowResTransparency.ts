@@ -38,11 +38,13 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import type { IViewportLike } from "@babylonjs/core/Maths/math.like.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { LOW_RES_DEPTH } from "../lowResDepth";
 import { unmarked } from "./materialDirty";
 import { sortByQueues } from "./queues";
+import { ViewportScale } from "./viewportScale";
 
 // --- which meshes draw at half resolution -------------------------------------------------------------------
 
@@ -132,14 +134,17 @@ const COMPOSITE_SHADER = "mycoLowResComposite";
 const UNIFORMS = ["lowResScale"];
 const COMPOSITE_SAMPLERS = ["lowColor", "lowDepth", "sceneDepth"];
 
-/** The downsample: `textureSampler` is the full-size depth; `lowResScale.xy` the full size over the half size. */
+/**
+ * The downsample: `textureSampler` is the full-size depth; `lowResScale.xy` the full size over the half size, `zw` the
+ * last texel of the depth drawn this frame (ADR 0780 §2.2: taps stay inside the sub-rectangle).
+ */
 ShaderStore.ShadersStore[`${DOWNSAMPLE_SHADER}PixelShader`] = /* glsl */ `
 varying vec2 vUV;
 uniform sampler2D textureSampler;
 uniform vec4 lowResScale;
 ${LOW_RES_DEPTH.text("glsl")}
 void main(void) {
-  ivec2 maxc = textureSize(textureSampler, 0) - ivec2(1);
+  ivec2 maxc = min(textureSize(textureSampler, 0) - ivec2(1), ivec2(lowResScale.zw));
   ivec2 b = ivec2(floor(gl_FragCoord.xy * lowResScale.xy - 0.5));
   float a = abs(texelFetch(textureSampler, clamp(b, ivec2(0), maxc), 0).r);
   float c = abs(texelFetch(textureSampler, clamp(b + ivec2(1, 0), ivec2(0), maxc), 0).r);
@@ -156,7 +161,7 @@ uniform lowResScale: vec4f;
 ${LOW_RES_DEPTH.text("wgsl")}
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
-  let maxc = vec2i(textureDimensions(textureSampler)) - vec2i(1);
+  let maxc = min(vec2i(textureDimensions(textureSampler)) - vec2i(1), vec2i(uniforms.lowResScale.zw));
   let b = vec2i(floor(fragmentInputs.position.xy * uniforms.lowResScale.xy - 0.5));
   let a = abs(textureLoad(textureSampler, clamp(b, vec2i(0), maxc), 0).r);
   let c = abs(textureLoad(textureSampler, clamp(b + vec2i(1, 0), vec2i(0), maxc), 0).r);
@@ -168,7 +173,8 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
 
 /**
  * The composite: `textureSampler` is the camera's colour, `sceneDepth` its full-size depth, `lowColor` and `lowDepth`
- * the half-res target and depth; `lowResScale.xy` the half size over the full size. Premultiplied over.
+ * the half-res target and depth; `lowResScale.xy` the half size over the full size, `zw` the last half-size texel drawn
+ * this frame (ADR 0780 §2.2). Premultiplied over.
  */
 ShaderStore.ShadersStore[`${COMPOSITE_SHADER}PixelShader`] = /* glsl */ `
 varying vec2 vUV;
@@ -185,7 +191,7 @@ void main(void) {
   vec2 hp = gl_FragCoord.xy * lowResScale.xy - 0.5;
   vec2 base = floor(hp);
   ivec2 b = ivec2(base);
-  ivec2 maxc = textureSize(lowColor, 0) - ivec2(1);
+  ivec2 maxc = min(textureSize(lowColor, 0) - ivec2(1), ivec2(lowResScale.zw));
   ivec2 p0 = clamp(b, ivec2(0), maxc);
   ivec2 p1 = clamp(b + ivec2(1, 0), ivec2(0), maxc);
   ivec2 p2 = clamp(b + ivec2(0, 1), ivec2(0), maxc);
@@ -216,7 +222,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let hp = fragmentInputs.position.xy * uniforms.lowResScale.xy - 0.5;
   let base = floor(hp);
   let b = vec2i(base);
-  let maxc = vec2i(textureDimensions(lowColor)) - vec2i(1);
+  let maxc = min(vec2i(textureDimensions(lowColor)) - vec2i(1), vec2i(uniforms.lowResScale.zw));
   let p0 = clamp(b, vec2i(0), maxc);
   let p1 = clamp(b + vec2i(1, 0), vec2i(0), maxc);
   let p2 = clamp(b + vec2i(0, 1), vec2i(0), maxc);
@@ -271,6 +277,12 @@ export interface LowResInputs {
   color: FrameGraphTextureHandle;
   /** The frame's shadow map tasks (so the pass doesn't switch the lights' shadows off and on). */
   shadowGenerators: FrameGraphShadowGeneratorTask[];
+  /**
+   * ADR 0780 §2.2: the camera's internal viewport (dynamic resolution), read each frame; `size` is then its allocated
+   * size. The downsample and the composite draw its sub-rectangle and tap inside it (the half-res draw follows the
+   * camera's own viewport). Without it, the whole of each target.
+   */
+  viewport?: ViewportScale;
 }
 
 /** A camera's half-res passes. */
@@ -303,13 +315,20 @@ export function addLowResTasks(graph: FrameGraph, scene: Scene, input: LowResInp
   const texture = (name: string, size: { width: number; height: number }, format: number) =>
     tm.createRenderTargetTexture(`${name}${i}`, { size, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [format], useSRGBBuffers: [false], labels: [`${name}${i}`] } });
   const language = scene.getEngine().isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL;
+  // ADR 0780 §2.2: the sub-rectangle drawn this frame, in full-size and half-size texels.
+  const viewport = input.viewport ?? new ViewportScale();
+  if (!input.viewport) viewport.configure(width, height, 1);
+  const fullW = () => Math.max(1, Math.min(width, Math.round(width * viewport.viewportWidth)));
+  const fullH = () => Math.max(1, Math.min(height, Math.round(height * viewport.viewportHeight)));
+  const rect = viewportRect(viewport);
 
   // 1. The nearest of each 2×2 of the scene depth.
   const down = new FrameGraphCustomPostProcessTask(`lowresDepth${i}`, graph, { name: DOWNSAMPLE_SHADER, fragmentShader: DOWNSAMPLE_SHADER, useShaderStore: true, shaderLanguage: language, uniforms: [...UNIFORMS], samplers: [] });
   down.sourceTexture = input.sceneDepth;
   down.sourceSamplingMode = Constants.TEXTURE_NEAREST_SAMPLINGMODE;
   down.targetTexture = texture("lowresDepth", half, Constants.TEXTUREFORMAT_R);
-  down.onApplyObservable.add((effect: Effect) => effect.setFloat4("lowResScale", width / half.width, height / half.height, 0, 0));
+  down.viewport = rect;
+  down.onApplyObservable.add((effect: Effect) => effect.setFloat4("lowResScale", width / half.width, height / half.height, fullW() - 1, fullH() - 1));
   graph.addTask(down);
 
   // 2. The half-res meshes into a half-size target cleared to transparent black.
@@ -339,10 +358,26 @@ export function addLowResTasks(graph: FrameGraph, scene: Scene, input: LowResInp
   composite.sourceSamplingMode = Constants.TEXTURE_NEAREST_SAMPLINGMODE;
   composite.targetTexture = texture("lowresOut", { width, height }, Constants.TEXTUREFORMAT_RGBA);
   composite.textures.push(["lowColor", draw.outputTexture], ["lowDepth", down.outputTexture], ["sceneDepth", input.sceneDepth]);
-  composite.onApplyObservable.add((effect: Effect) => effect.setFloat4("lowResScale", half.width / width, half.height / height, 0, 0));
+  composite.viewport = rect;
+  // The half-size texels drawn: the half of the full ones, rounded up as the half size is.
+  composite.onApplyObservable.add((effect: Effect) => effect.setFloat4("lowResScale", half.width / width, half.height / height, Math.min(half.width, Math.ceil(fullW() / 2)) - 1, Math.min(half.height, Math.ceil(fullH() / 2)) - 1));
   graph.addTask(composite);
 
   return new LowResTasks(composite.outputTexture, down.outputTexture);
+}
+
+/** `viewport`'s sub-rectangle as Babylon's relative viewport, read live when a task draws (it allocates nothing). */
+function viewportRect(viewport: ViewportScale): IViewportLike {
+  return {
+    x: 0,
+    y: 0,
+    get width() {
+      return viewport.viewportWidth;
+    },
+    get height() {
+      return viewport.viewportHeight;
+    },
+  };
 }
 
 // --- a depth to bind before the pass exists ------------------------------------------------------------------
