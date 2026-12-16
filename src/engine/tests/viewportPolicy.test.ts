@@ -102,6 +102,25 @@ describe("viewport handle render policy (ADR 0129)", () => {
     }
   });
 
+  it("setDebugView hands each distance field view to the policy (ADR 0784 §11), without a lightmap view", () => {
+    const { port, handle } = setup(true);
+    handle.setDebugView("lightmapCharts");
+    for (const view of ["fieldDistance", "fieldMeshes", "fieldUpdate"] as const) {
+      handle.setDebugView(view);
+      expect(port.policy.debugView).toBe(view);
+      expect(port.policy.lightmapDebug).toBeNull();
+    }
+  });
+
+  it("says why the distance field views can't be shown: the renderer's reason once it has loaded, a reason before", () => {
+    const { handle, adapter, load } = setup(true);
+    expect(handle.fieldViewsUnavailable()).toBe("The renderer hasn't started yet.");
+    load();
+    expect(handle.fieldViewsUnavailable()).toBeNull();
+    adapter.fieldViewsReason = "The distance field views need WebGPU.";
+    expect(handle.fieldViewsUnavailable()).toBe("The distance field views need WebGPU.");
+  });
+
   it("says why the cluster debug views can't be shown: the renderer's reason once it has loaded, a reason before", () => {
     const { handle, adapter, load } = setup(true);
     expect(handle.clusterViewsUnavailable()).toBe("The renderer hasn't started yet.");

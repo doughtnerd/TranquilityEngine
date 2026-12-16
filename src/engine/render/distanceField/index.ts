@@ -16,7 +16,10 @@
  * | `atlas.ts` | T8 | The mesh-field atlas: shelf allocation, streaming, the budget |
  * | `instances.ts` | T9 | The CPU instance table: rows, change tracking, still and moving |
  * | `counters.ts` | T13 | Counter readback |
- * | `merge.ts` | T16 (wave 2) | `createDistanceField` and the merge kernels |
+ * | `merge.ts` | T16 (wave 2) | `createDistanceField`: the GPU resources and a frame's uploads and dispatches |
+ * | `mergeSchedule.ts` | T16 (wave 2) | The merge's work on the CPU: scrolls, dirty and moving bricks, budget, stash, region cull |
+ * | `mergeKernel.ts` | T16 (wave 2) | The merge kernel's WGSL and bindings |
+ * | `mergeRules.ts` | T16 (wave 2) | The merge's rules in KSL (encoding, caps, culls), shared by the kernel and tests |
  * | `traceMath.ts` | T17 (wave 2) | A JavaScript march the trace library is tested against |
  *
  * Guards (`engine/tests/babylonImports.test.ts`): nothing here imports Babylon, `render/gi/` or `render/manyLights/`;
@@ -83,6 +86,23 @@ export interface DistanceFieldFrame {
   readonly eye: ArrayLike<number>;
   /** A camera cut or teleport: every brick is invalid and rebuilds over the next frames, nearest first. */
   readonly cut: boolean;
+  /**
+   * Read the GPU counters back (only while something shows them: the Profiler, a debug view). Needs `afterSubmit`: the
+   * readback maps its buffer once the frame is submitted.
+   */
+  readonly readCounters?: boolean;
+  /** Calls `done` once the frame's work is submitted (the renderer's frame hook). */
+  readonly afterSubmit?: (done: () => void) => void;
+}
+
+/** A terrain heightmap in the field (`INSTANCE_SOURCE.HEIGHTMAP`; `layout.ts`' `HEIGHTMAP` says its local space). */
+export interface FieldHeightmap {
+  /** Heights, row-major, x fastest: `columns × rows` (2 at least each). */
+  readonly heights: Float32Array;
+  readonly columns: number;
+  readonly rows: number;
+  /** The spacing of samples, local units. */
+  readonly cell: number;
 }
 
 /**
@@ -141,6 +161,8 @@ export interface DistanceField {
    * last leaves (Lumen's streaming, §2).
    */
   setMeshField(mesh: number, field: MeshField | null): void;
+  /** Heightmap `index` (an `INSTANCE_SOURCE.HEIGHTMAP` index, below 64), copied; null forgets it. */
+  setHeightmap(index: number, map: FieldHeightmap | null): void;
 
   /**
    * Records the frame's update into `encoder` (outside a pass): the clipmaps scroll toward `frame.eye`, entering and
@@ -152,6 +174,14 @@ export interface DistanceField {
   readonly bindings: DistanceFieldBindings;
   /** The latest counters. */
   readonly counters: DistanceFieldCounters;
+  /** Voxels per axis of each clipmap. */
+  readonly fieldSize: number;
+  /**
+   * Each brick's state for the `fieldUpdate` view (`mergeSchedule.ts`' `BRICK_STATE` bits: merged this frame, stashed,
+   * not yet valid, stale), clipmap after clipmap, `(fieldSize / BRICK_VOXELS)³` words each, into `out`; returns the
+   * words written.
+   */
+  brickStates(out: Uint32Array): number;
 
   dispose(): void;
 }

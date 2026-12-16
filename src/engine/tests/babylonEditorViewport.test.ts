@@ -119,6 +119,11 @@ describe("the editor viewport's Babylon adapter (ADR 0128)", () => {
     expect(make().clusterViewsUnavailable()).toBe("Clusters draw on WebGPU only; this view uses WebGL2.");
   });
 
+  it("says the distance field views can't be shown on an engine that isn't WebGPU (ADR 0784 §11)", () => {
+    loaded = true;
+    expect(make().fieldViewsUnavailable()).toBe("The distance field views need WebGPU.");
+  });
+
   it("picks, casts rays and projects through the view camera, in engine types", () => {
     const viewport = make();
     const near = box("near", [0, 0, -2]);

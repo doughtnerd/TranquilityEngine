@@ -150,6 +150,13 @@ export class FakeViewportAdapter implements ViewportAdapter {
     return this.clusterViewsReason;
   }
 
+  /** What `fieldViewsUnavailable` answers (null: the distance field views can be shown, as on WebGPU with storage r8unorm). */
+  fieldViewsReason: string | null = null;
+
+  fieldViewsUnavailable(): string | null {
+    return this.fieldViewsReason;
+  }
+
   bakeReflectionProbe(_probe: ReflectionProbe): Promise<ArrayBuffer> {
     return this.bakeResult instanceof Error ? Promise.reject(this.bakeResult) : Promise.resolve(this.bakeResult);
   }
