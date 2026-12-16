@@ -69,24 +69,22 @@ export function dbufferDrawing(scene: Scene): DBufferDraw | null {
   return drawing.get(scene) ?? null;
 }
 
-/** One camera's packed texture this graph, wrapped on first read. */
+/** One camera's packed texture in the graph that made it, wrapped on first read. */
 interface PackedView {
   readonly graph: FrameGraph;
   readonly handle: FrameGraphTextureHandle;
   texture: ThinTexture | null;
-  /** The scene frame its tasks last ran in (`update`): older, and the graph has dropped them. */
-  frame: number;
 }
 
 const packedViews = new WeakMap<Camera, PackedView>();
 
 /**
- * @internal ADR 0785 §6.4: the packed DBuffer `camera` draws with this frame, or null: none (bind the neutral texel).
- * Valid while the camera's render pass runs.
+ * @internal ADR 0785 §6.4: the packed DBuffer `camera` draws with, or null: none (bind the neutral texel). Only while
+ * the graph that made it is the scene's: a graph rebuilt without the DBuffer leaves the camera none.
  */
 export function dbufferPacked(scene: Scene, camera: Camera | null): ThinTexture | null {
   const v = camera ? packedViews.get(camera) : undefined;
-  if (!v || v.frame !== scene.getFrameId()) return null;
+  if (!v || v.graph !== scene.frameGraph) return null;
   if (!v.texture) {
     const internal = v.graph.textureManager.getTextureFromHandle(v.handle);
     if (!internal) return null;
@@ -433,13 +431,9 @@ export class DBufferDecals implements DBufferFramePasses {
     const shape: ResolveShape = { tint, reflectivity: !!o.plan.geometry?.reflectivity, albedo: !!o.plan.geometry?.albedo };
     const resolve = new DBufferResolveTask(`decalResolve${o.index}`, graph, o.camera, o.viewport, o.size, draw, o.geometry, shape);
     graph.addTask(resolve);
-    const view: PackedView = { graph, handle: resolve.packed, texture: null, frame: -1 };
-    packedViews.set(o.camera, view);
+    packedViews.set(o.camera, { graph, handle: resolve.packed, texture: null });
     return {
       reads: [resolve.packed],
-      update: () => {
-        view.frame = scene.getFrameId();
-      },
       jittered: [draw],
       patched: resolve.patched,
     };

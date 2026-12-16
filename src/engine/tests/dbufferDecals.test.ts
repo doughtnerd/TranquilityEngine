@@ -267,6 +267,25 @@ describe("the opaque materials' DBuffer read (ADR 0785 §6.5)", () => {
     });
   }
 
+  it("binds the 1 × 1 neutral texel (weights 1, tint white) on a camera without a DBuffer", async () => {
+    const engine = nullEngine("glsl");
+    disposers.push(() => engine.dispose());
+    const scene = new Scene(engine);
+    new TargetCamera("c", Vector3.Zero(), scene);
+    const decals = new BabylonDecals({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });
+    disposers.push(() => decals.dispose());
+    const m = pbr("m", scene);
+    const plugin = m.pluginManager!.getPlugin("MycoDecalSurface")!;
+    const setTexture = vi.fn();
+    plugin.bindForSubMesh({ setTexture } as never, scene, engine, null as never);
+    const [name, texture] = setTexture.mock.calls[0]!;
+    expect(name).toBe("mycoDecalDBuffer");
+    expect(texture.getSize()).toEqual({ width: 1, height: 1 });
+    expect(texture.format).toBe(Constants.TEXTUREFORMAT_RGBA_INTEGER);
+    expect(texture.textureType).toBe(Constants.TEXTURETYPE_UNSIGNED_INTEGER);
+    expect(texture.samplingMode).toBe(Constants.TEXTURE_NEAREST_SAMPLINGMODE); // an integer texture: no filtering
+  });
+
   it("leaves transparent surfaces and the decal boxes without it, and every material without it before decals load", async () => {
     const engine = nullEngine("glsl");
     disposers.push(() => engine.dispose());
