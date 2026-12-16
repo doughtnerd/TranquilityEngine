@@ -18,6 +18,7 @@
  */
 import type { SubsurfaceQuality } from "../core/graphics";
 import { onceWarner, type WarnOnce } from "../core/onceWarnings";
+import type { DiffusionTexturingMode, DiffusionTransmission } from "../scene/diffusionProfile";
 
 /** Disk samples per pixel for each tier quality (0: no pass; skin uses the pre-integrated lookup). */
 export const SUBSURFACE_SAMPLES: Readonly<Record<SubsurfaceQuality, number>> = { off: 0, low: 11, medium: 21, high: 32 };
@@ -25,11 +26,14 @@ export const SUBSURFACE_SAMPLES: Readonly<Record<SubsurfaceQuality, number>> = {
 /** The most samples any quality takes (the sample uniform's length). */
 export const SUBSURFACE_MAX_SAMPLES = 32;
 
-/** Distinct profiles a frame draws with (3 bits of profile id). */
-export const SUBSURFACE_MAX_PROFILES = 8;
+/**
+ * Distinct profiles a frame draws with (ADR 0785 §5.3: HDRP's 15 plus a default, up from ADR 0691's 8). The id is a
+ * whole number in a half float, which holds whole numbers to 2048 exactly.
+ */
+export const SUBSURFACE_MAX_PROFILES = 16;
 
 /**
- * The diffuse target's alpha for a skin pixel is this plus its profile id (0–7). Babylon's PBR writes 0 or 1 there
+ * The diffuse target's alpha for a skin pixel is this plus its profile id (0–15). Babylon's PBR writes 0 or 1 there
  * for every other surface (its geometry coverage), so `alpha >= SUBSURFACE_ID_BASE - 0.5` marks skin.
  */
 export const SUBSURFACE_ID_BASE = 2;
@@ -153,7 +157,7 @@ export class SubsurfaceProfileTable {
     return this.changes;
   }
 
-  /** The id (0–7) `profile` draws with: an equal profile's, a new one, or past the limit the nearest one's. */
+  /** The id (0–15) `profile` draws with: an equal profile's, a new one, or past the limit the nearest one's. */
   add(profile: SubsurfaceProfile): number {
     const d = this.scratch;
     const widest = burleyDistances(profile, d);
@@ -203,6 +207,92 @@ export interface SubsurfaceFrameInput {
   readonly profiles: SubsurfaceProfileTable;
   /** Whether a skin draw was visible in the last rendered frame: the blur is skipped when not. */
   readonly drawn: boolean;
+}
+
+// --- Diffusion profiles (ADR 0785 §5) --------------------------------------------------------------------------------
+
+/**
+ * A resolved diffusion profile (ADR 0785 §5.1): what the frame's table holds a row of, from a profile asset
+ * (`scene/diffusionProfile.ts`) or a skin material's inline scattering (`anonymousDiffusionProfile`). Colours linear.
+ */
+export interface DiffusionProfile {
+  /** Per-channel shape (linear, 0–1). */
+  readonly color: readonly [number, number, number];
+  /** Millimetres: the scattering distance of a channel whose colour is 1. */
+  readonly multiplier: number;
+  /** Metres per world unit for this profile; distances are divided by it. */
+  readonly worldScale: number;
+  readonly texturingMode: DiffusionTexturingMode;
+  readonly diffuseShadingPower: number;
+  /** What a blur sample landing on another profile contributes (linear; black occludes, ADR 0691's rule). */
+  readonly borderColor: readonly [number, number, number];
+  readonly transmission: DiffusionTransmission;
+  /** Linear. */
+  readonly transmissionTint: readonly [number, number, number];
+  /** Millimetres the thickness map's 0 and 1 stand for. */
+  readonly thicknessRange: readonly [number, number];
+}
+
+/**
+ * Floats per profile row in the pass's uniform (ADR 0785 §5.3), four vec4s:
+ * 0. shape distance R, G, B (mm, × multiplier ÷ world scale), then the filter radius (`burleyFilterRadius` of the widest);
+ * 1. border colour R, G, B, then the texturing mode (0 `postScatter`, 1 `prePostScatter`);
+ * 2. transmission tint R, G, B, then the transmission mode (0 `none`, 1 `thin`, 2 `thick`);
+ * 3. thickness range min and max (mm), the diffuse shading power, then 0.
+ */
+export const SUBSURFACE_PROFILE_ROW_FLOATS = 16;
+
+/**
+ * A skin material's inline `scatteringColor` × `scatteringRadius` (ADR 0691) as a profile: skin's defaults for every
+ * other field, so a skin material without a profile asset renders as before (ADR 0785 §5.2).
+ */
+export function anonymousDiffusionProfile(profile: SubsurfaceProfile): DiffusionProfile {
+  throw new Error("anonymousDiffusionProfile: not built (ADR 0785 T8)");
+}
+
+/**
+ * Write `profile`'s row (`SUBSURFACE_PROFILE_ROW_FLOATS` floats, laid out as that constant says) to `out` at `offset`;
+ * returns the widest shape distance (mm). Allocates nothing.
+ */
+export function packDiffusionProfileRow(profile: DiffusionProfile, out: Float32Array, offset: number): number {
+  throw new Error("packDiffusionProfileRow: not built (ADR 0785 T8)");
+}
+
+/**
+ * Golubev's adaptive sample count (ADR 0785 §5.3): a pixel whose projected filter radius is `radiusPixels` takes this
+ * many disk samples, at most `ceiling` (the tier's count, `SUBSURFACE_SAMPLES`), and 0 when the radius is under one pixel
+ * (HDRP's Max Radius rule: the blur is skipped).
+ */
+export function subsurfaceSampleCount(radiusPixels: number, ceiling: number): number {
+  throw new Error("subsurfaceSampleCount: not built (ADR 0785 T8)");
+}
+
+/** A material drawing with a profile, as a `SubsurfaceScene` holds it. */
+export interface SubsurfaceMember {
+  readonly profile: DiffusionProfile;
+  /** Its id in the frame's table (`2 + id` in the diffuse target's alpha), set by the scene. */
+  profileId: number;
+}
+
+/**
+ * One scene's subsurface materials (ADR 0785 §5.3; replaces ADR 0691's `SkinScene`): skin, eyes and the `subsurface`
+ * shader register here, their profiles go in the frame's table (rebuilt only when a profile changes), and `frame` hands
+ * the pass its input. The renderer implements it per scene.
+ */
+export interface SubsurfaceScene {
+  /** Live members. */
+  readonly size: number;
+  /** A member started drawing with a profile. */
+  add(member: SubsurfaceMember): void;
+  /** A member stopped (or was disposed). */
+  remove(member: SubsurfaceMember): void;
+  /** A member's profile changed. */
+  changed(): void;
+  /**
+   * The frame's input for a tier's `quality`, or null (no members, or the tier has no pass); `warming` counts as drawn.
+   * Rebuilds the table first when a profile changed. Allocates nothing.
+   */
+  frame(quality: SubsurfaceQuality, warming: boolean): SubsurfaceFrameInput | null;
 }
 
 /** The pre-integrated lookup's curvature axis ends at this curvature (1/mm: a 2 mm radius, tighter than ears). */
