@@ -89,10 +89,11 @@ import { addLowResTasks, keepHalfResOut, wantsLowResPass, type LowResTasks } fro
 import "./historyTextureGuard";
 import { BabylonLuts } from "./lutTextures";
 import { addPostChain, updatePostChain, type PostChain } from "./postChain";
-import { addScenePasses, type ScenePasses } from "./scenePasses";
+import { addScenePasses, mipLevels, type ScenePasses } from "./scenePasses";
 import { addLitCopyBack, addScreenSpaceLighting, addScreenSpacePasses, hasScreenSpaceLighting, setScreenSpaceExposure, updateScreenSpacePasses, type ScreenSpaceLighting, type ScreenSpacePasses } from "./screenSpacePasses";
-import { hasWriteBacks, registerSceneFrame, type AmbientOcclusionMask, type SceneDepth, type SceneDepthRequest, type SceneFrame, type SceneMask } from "./sceneDepthRegistry";
+import { hasWriteBacks, registerSceneFrame, type AmbientOcclusionMask, type SceneColor, type SceneDepth, type SceneDepthRequest, type SceneFrame, type SceneMask } from "./sceneDepthRegistry";
 import type { ScreenLayersHook } from "./screenLayers";
+import { sceneHasQueue } from "./queues";
 import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
 import { addSubsurfacePass, addSubsurfaceTarget, type FrameGraphSubsurfaceTask } from "./subsurfacePasses";
 import type { SubsurfaceFrameInput } from "../subsurface";
@@ -127,6 +128,18 @@ interface ViewTasks {
   depth: SceneDepth | null;
   /** The depth behind written-back meshes once built (ADR 0663), wrapped on first request. */
   depthBehind: SceneDepth | null;
+  /** ADR 0779 §2 step 7: the camera's scene colour copy, wrapped on first request. */
+  color: SceneColor | null;
+}
+
+/**
+ * The passes TAA jitters with the render pass (ADR 0685): those that drew depth before it (the geometry pass and its
+ * write-back, hair's prepass) and the decals drawn on its image after it, which sample its (jittered) scene depth.
+ */
+function jittered(depthDrawn: FrameGraphObjectRendererTask[], drawn: ScenePasses): FrameGraphObjectRendererTask[] {
+  const before = drawn.prepass ? [...depthDrawn, drawn.prepass] : [...depthDrawn];
+  if (drawn.decals) before.push(drawn.decals);
+  return before;
 }
 
 /** @internal The frame graph of one Babylon scene (ADR 0075 stage 3). */
@@ -298,6 +311,22 @@ export class BabylonFrame implements SceneFrame {
   }
 
   /**
+   * @internal ADR 0779 §2 step 7: a camera's scene colour copy this frame (see `sceneColor`), or null: no transmissive
+   * material in the scene, or no transmissive draw in the camera's view this frame (the copy didn't run).
+   */
+  sceneColor(camera: TargetCamera): SceneColor | null {
+    const t = this.viewOf(camera);
+    const task = t?.scene.sceneColor;
+    if (!t || !task || task.copiedFrame !== this.scene.getFrameId()) return null;
+    if (!t.color) {
+      const internal = this.graph!.textureManager.getTextureFromHandle(task.outputTexture);
+      if (!internal) return null;
+      t.color = { texture: new ThinTexture(internal), width: internal.width, height: internal.height, levels: mipLevels(internal.width, internal.height) };
+    }
+    return t.color;
+  }
+
+  /**
    * @internal ADR 0718: what a camera's finish pass multiplies scene-linear colour by before tone mapping (its fixed
    * exposure, or the compensation over its adapted EV), or null when it isn't drawn or its adapted EV isn't known yet.
    */
@@ -334,7 +363,11 @@ export class BabylonFrame implements SceneFrame {
     // ADR 0771: each camera's grid follows its render size.
     const maxTexture = engine.getCaps().maxTextureSize;
     const volumetric = (v: CameraView) => (v.overdraw ? null : volumetricLayout(this.scene, shadows, this.volumetricSun, viewSize(v, engine), maxTexture));
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, volumetric(v), this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none"));
+    // ADR 0779 §2: decals in a pass of their own, and the scene colour copy for the transmissive queue, while the scene has
+    // them (not whether a camera sees them, which changes every frame); the overdraw view counts layers, unrefracted.
+    const decals = sceneHasQueue(this.scene, "decal");
+    const transmissive = sceneHasQueue(this.scene, "transmissive");
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, volumetric(v), this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none", decals, transmissive && !v.overdraw));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
@@ -552,6 +585,8 @@ export class BabylonFrame implements SceneFrame {
           : null,
       diffuse,
       prepass,
+      decals: plan.decals,
+      transmissive: plan.transmissive,
     });
     let source = drawn.output;
 
@@ -564,12 +599,12 @@ export class BabylonFrame implements SceneFrame {
       source = lowres.output;
     }
 
-    const screen = addScreenSpacePasses(graph, { index: i, plan, geometry, render: drawn.render, before: drawn.prepass ? [...passes.depthDrawn, drawn.prepass] : passes.depthDrawn, source, lighting });
+    const screen = addScreenSpacePasses(graph, { index: i, plan, geometry, render: drawn.render, before: jittered(passes.depthDrawn, drawn), source, lighting });
     const post = addPostChain(graph, scene, { index: i, view: v, plan, size, geometry, ao: ao?.task ?? null, source: screen.output, luts: this.luts, exposures: this.exposures });
     // TAA resolves pre-exposed colour (ADR 0707) and SSGI holds what it gathers under the exposure (ADR 0762): automatic
     // exposure's adapted EV, metered after TAA (last frame's).
     setScreenSpaceExposure(screen, post.exposure?.adaptedEv() ?? null);
-    return { camera, clear, geometry: passes, lights2D, contact, ao, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null };
+    return { camera, clear, geometry: passes, lights2D, contact, ao, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null, color: null };
   }
 
   /** Values that change without changing the graph's layout. */

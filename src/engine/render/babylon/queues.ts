@@ -149,16 +149,20 @@ export function meshBlends(mesh: AbstractMesh): boolean {
   return false;
 }
 
-/** Whether any of a mesh's submeshes draws in `queue` (an instance: its source's, which it draws with). */
-export function meshInQueue(mesh: AbstractMesh, queue: RenderQueue): boolean {
+/** A queue's bit in `meshQueues`. */
+export const queueBit = (queue: RenderQueue): number => 1 << queueOrder(queue);
+
+/** The queues a mesh's submeshes draw in, one bit each (`queueBit`); an instance: its source's, which it draws with. */
+export function meshQueues(mesh: AbstractMesh): number {
   const drawn = drawnMesh(mesh);
   const subMeshes = drawn.subMeshes;
-  if (!subMeshes) return false;
+  if (!subMeshes) return 0;
+  let bits = 0;
   for (let i = 0; i < subMeshes.length; i++) {
     const m = subMeshes[i]!.getMaterial();
-    if (m && queueOfDraw(drawn, m) === queue) return true;
+    if (m) bits |= queueBit(queueOfDraw(drawn, m));
   }
-  return false;
+  return bits;
 }
 
 /**

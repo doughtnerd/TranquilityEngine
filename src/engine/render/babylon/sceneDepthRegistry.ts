@@ -51,6 +51,21 @@ export interface AmbientOcclusionMask {
   target: { width: number; height: number };
 }
 
+/**
+ * @internal ADR 0779 §2 step 7: a camera's scene colour copy this frame, which its transmissive draws sample (refraction,
+ * blurred by roughness through the mip chain): the finished opaque image (linear HDR, before the blended queues), at the
+ * camera's drawing size, with every mip level. Only in frames whose camera has a transmissive draw in view; null
+ * otherwise, and the draw then blends over what is behind it unrefracted.
+ */
+export interface SceneColor {
+  /** For `Effect.setTexture`. */
+  texture: ThinTexture;
+  width: number;
+  height: number;
+  /** How many mip levels it has (the coarsest is 1×1). */
+  levels: number;
+}
+
 /** How a consumer reads the scene depth (ADR 0663). */
 export interface SceneDepthRequest {
   /**
@@ -69,6 +84,7 @@ export interface SceneFrame {
   lowResDepth(camera: TargetCamera): BaseTexture | null;
   contactShadowMask(camera: TargetCamera): SceneMask | null;
   ambientOcclusionMask(camera: TargetCamera): AmbientOcclusionMask | null;
+  sceneColor(camera: TargetCamera): SceneColor | null;
 }
 
 /** Each scene's frame graph. */
@@ -185,6 +201,11 @@ export function contactShadowMask(scene: Scene, camera: TargetCamera): SceneMask
  */
 export function ambientOcclusionMask(scene: Scene, camera: TargetCamera): AmbientOcclusionMask | null {
   return frames.get(scene)?.ambientOcclusionMask(camera) ?? null;
+}
+
+/** @internal ADR 0779 §2 step 7: `camera`'s scene colour copy this frame (see `SceneColor`), or null. */
+export function sceneColor(scene: Scene, camera: TargetCamera): SceneColor | null {
+  return frames.get(scene)?.sceneColor(camera) ?? null;
 }
 
 /** @internal Whether `scene` is drawn by a frame graph (a World's renderer), so `sceneDepth` can serve it; previews and tools draw their own scenes. */
