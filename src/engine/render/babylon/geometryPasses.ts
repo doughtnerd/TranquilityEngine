@@ -26,6 +26,7 @@ import type { CameraPassPlan } from "../passPlan";
 import { drawDepthPrepassTransparents } from "./depthPrepassAlpha";
 import { drawGeometryOnly } from "./geometryOnly";
 import { viewDepthDrawn } from "./gpuDraws";
+import { clusterViewDepthDrawn } from "./clusterDraws";
 import { keptOutOfSceneDepth, writtenBack, type SceneDepth } from "./sceneDepthRegistry";
 
 // ADR 0743: two shaders of one material (the geometry pass's and the render pass's) give a vertex the very same depth.
@@ -168,7 +169,11 @@ export function addGeometryPasses(
     renderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (keptOutOfSceneDepth(mesh) ? !!preWarm : ready ? ready(mesh, refreshRate, preWarm) : mesh.isReady(!!preWarm || refreshRate === 0));
     graph.addTask(geometry);
     const drawn = geometry.geometryViewDepthTexture;
-    geometry.onAfterTaskExecute.add(() => viewDepthDrawn(camera, () => graph.textureManager.getTextureFromHandle(drawn))); // ADR 0740
+    const depthOf = () => graph.textureManager.getTextureFromHandle(drawn);
+    geometry.onAfterTaskExecute.add(() => {
+      viewDepthDrawn(camera, depthOf); // ADR 0740
+      clusterViewDepthDrawn(camera, depthOf); // ADR 0781 §4: the cluster view's pyramid
+    });
   }
 
   // ADR 0663: opaque meshes kept out of the geometry pass are written back into it before anything reads it, once its

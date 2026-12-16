@@ -566,8 +566,13 @@ function nodeSpaceMesh(mesh: ModelMesh): ModelMesh {
       const triangleErrors = rescale ? occluder.triangleErrors.map((e) => e * k) : occluder.triangleErrors;
       occluder = { ...occluder, indices: flipped(occluder.indices), neighbors, error: occluder.error * k, triangleErrors };
     }
+    // ADR 0781: a cluster mesh is built in model space and shared by every renderer of its model; it can't follow the
+    // node-space vertices as the levels do, so the node-space copy carries none. The renderer draws it from the
+    // model-space part (`#Part#model`) through the node's pose instead.
+    // (`clusters` is declared by the models domain, `models/meshClusters.ts`, which a program of the scene alone lacks.)
+    const { clusters: _modelSpace, ...nodeLods } = lods as ModelLods & { readonly clusters?: unknown };
     result.lods = {
-      ...lods,
+      ...nodeLods,
       levels: lods.levels.map((l) => ({ ...l, error: l.error * k, drawError: l.drawError * k, mesh: l.mesh === mesh ? result : nodeMesh(l.mesh) })),
       occluder,
       bounds,
