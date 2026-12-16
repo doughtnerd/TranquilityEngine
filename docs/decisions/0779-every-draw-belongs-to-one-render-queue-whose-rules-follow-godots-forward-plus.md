@@ -1,6 +1,6 @@
 # 0779. Every draw belongs to one render queue, and the queues' order and rules follow Godot 4's Forward+
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; building)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

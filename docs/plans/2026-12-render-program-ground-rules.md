@@ -1,0 +1,45 @@
+# Render program: ground rules for every worker
+
+1. **Base.** Check HEAD is the commit your brief names, or a descendant. If not, run
+   `git checkout -b <your branch> <sha>`.
+2. **Read first:**
+   - `CLAUDE.md`
+   - `.claude/skills/architecture/SKILL.md`
+   - the ADRs your brief names
+   - `docs/architecture/render-queue-audit.md` for M1
+3. **Shell in a worktree.** Run commands from the worktree root with relative paths, one command per call. No
+   `cd /abs && …` chains, no `git -C`, no heredocs that write files: use the edit tools. Never write under the main
+   checkout's path.
+4. **Commit early and often** (WIP is fine). Containers restart.
+5. **Checks:**
+   - `npm run typecheck`
+   - `npx vitest related <changed files> --run`, plus your new or edited test files
+   - the guard tests: `src/engine/tests/babylonImports.test.ts`, `src/engine/tests/domainImports.test.ts`,
+     `src/engine/tests/coreImports.test.ts`, and any guard your brief names
+   - **Never Playwright**, never the full Vitest suite, never `test:e2e`.
+6. **Tests go through the real interface** (CLAUDE.md): no test-only exports, members, flags or hooks.
+   - A bug fix or new behaviour gets a test, and you prove it fails without the change (revert the source, run it,
+     restore) and say so in your report.
+   - Test every option a setting offers, not only the default.
+7. **Babylon** is imported module by module (`@babylonjs/core/…/x.js`), never from the barrel. Babylon, three.js,
+   Rapier and Howler never appear in the public API.
+8. **Performance** (owner's goal: as close to zero per-frame allocation as possible):
+   - No per-frame closures, arrays, object spreads or generators in hot paths.
+   - Cache per material or per mesh; reuse buffers.
+9. **Rendering references** (ADR 0779 §6): cite the reference you follow (a Godot file and lines, Unreal or HDRP docs,
+   a paper) in the code comment or ADR "As built" notes. Godot (MIT) can be read and ported with attribution. Unreal's
+   source must not be copied.
+10. **Files.** Touch only your brief's files. Coordinator-owned files (leave them alone; put suggested text in your
+    report instead):
+    - `package.json`, `package-lock.json`
+    - `docs/README.md`
+    - `docs/architecture/implementation-status.md`
+    - `docs/plans/*`
+    - the ADR files (except where your brief grants an "As built" edit)
+11. **Report:**
+    - branch and commits
+    - what was done
+    - numbers (draws, ms, sizes) where relevant
+    - checks run and their results
+    - deviations from the brief
+    - decisions the owner might want to review
