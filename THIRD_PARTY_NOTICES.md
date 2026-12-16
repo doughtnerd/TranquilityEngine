@@ -177,3 +177,9 @@ Code from these projects is compiled into Myco Engine's own modules. Libraries u
 - **wasi-libc** (the C library Rust's `wasm32-wasip1` target links: libvorbis needs libm, qsort and stdio) — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; it includes **musl**, MIT, Copyright © 2005-2020 Rich Felker, et al., and dlmalloc (CC0). https://github.com/WebAssembly/wasi-libc
 - **rubato** 5.1.0 (resampling), **rustfft** 6.4.1, **transpose** 0.2.3, **strength_reduce** 0.2.4, **primal-check** 0.3.4, **num-complex** 0.4.6, **num-integer** 0.1.47, **num-traits** 0.2.19, **audioadapter** 5.0.0, **audioadapter-buffers** 5.2.0, **audioadapter-sample** 5.2.0 — MIT or Apache-2.0. **realfft** 3.5.1, **windowfunctions** 0.1.1 — MIT. **audio-codec-algorithms** 0.8.1 — 0BSD or Apache-2.0. (rubato's build-time proc macro and its parser crates aren't linked.)
 - The encoder's own code (`audio-encode`, including its IMA ADPCM encoder of the public IMA/DVI algorithm) is Myco code: Apache-2.0 OR MIT.
+
+## Cluster builder (`src/engine/models/clusters/build.ts`, `src/engine/models/vendor/meshopt_clusterizer.*`; editor and export only, never in a game build; ADR 0781)
+
+- **meshoptimizer** — MIT, Copyright (c) 2016-2026 Arseny Kapoulkine. https://github.com/zeux/meshoptimizer.
+  - `js/meshopt_clusterizer.js` and its `.d.ts` are vendored unmodified at commit `67a14bf`, for `partitionClusters`, which the pinned npm release lacks. They keep their MIT header.
+  - `build.ts` is a TypeScript port of `demo/clusterlod.h` at the same commit, cited line by line.
