@@ -15,11 +15,17 @@ milestone is in the plan (`2026-12-render-program.md`) and the build log (`-log.
     stats overlay, the bench scripts, the runner and the comparer; a software baseline.
 - **Also merged:**
   - M1 wave 2, the pass order. Sky last, decals in their own pass, a scene-colour copy and a transmissive queue: glass
-    and graph Refraction outputs refract. Transparents that ask for it draw a depth prepass. Affected e2e specs pass.
-  - M2 wave 1: the FSR 2.2 port, the dynamic-resolution controller, GPU timing on demand, mip bias.
-  - M3 wave 1, GPU clusters: builder, pages and BVH, file format, GPU pool and tables, culling kernels, import setting.
-  - M7 contracts.
-- **Running:** M2 wave 2 (the upscaler wired into the frame) and five of M7's renderer-neutral modules.
+    and graph Refraction outputs refract. Transparents that ask for it draw a depth prepass.
+  - M2 waves 1 and 2: the FSR 2.2 port in the frame (it replaces TAA on TAA cameras), the dynamic-resolution
+    controller, GPU timing on demand, mip bias, viewport-aware AO/SSGI/fog, the player's upscaling setting
+    (`Graphics.upscaling`, saved) and sharpening.
+  - M3 waves 1 and part of 2, GPU clusters: builder, pages and BVH, file format, GPU pool and tables, culling kernels,
+    pulled vertex inputs (a Babylon patch), the baked `.mycoclusters` file, the import switch, counters. Not drawn yet.
+  - M7 wave 1: planar reflection maths, light cookies and their atlas, disc and tube area lights, lens-flare assets,
+    Panini, film grain, diffusion profiles, the decal buffer packing.
+  - Two WebGL2 breaks that the merges introduced were found by the e2e run and fixed, each with a guard (log).
+- **Running:** M2 wave 3 (dynamic resolution switched on), M3 cluster draws, M1 wave 3 (fog and shadow checks), M7
+  settings and components.
 - **Needs you:**
   1. **The laptop benchmark and the GPU spike kit** (both below). It decides the High tier's budget (D10) and gives the first real-GPU baseline.
   2. D12's first point (double-precision core positions) is the one call that changes the engine's core data. It's

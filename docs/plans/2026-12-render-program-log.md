@@ -34,7 +34,8 @@
 
 ## Lessons
 
-(none yet)
+- WebGL2 broke twice where WGSL tests passed (ground rule 12): a KSL local named `half`, and a mip-bias replacement
+  that left a lone `;`. Both now have guards.
 
 ## 2026-12-16: G0 spike kit merged
 
@@ -90,3 +91,24 @@
   We compute it in closed form (Snyder) instead.
 - **Recurring load failure:** `waterGrid.test.ts` timed out at two merge checks (passes alone). Work item: give it a
   longer timeout or a lighter case.
+
+
+## 2026-12-16: M2 W2-C, M3 T8 and T10–T12 merged; two WebGL2 regressions fixed
+
+- **W2-C** (reactive per material, biased graph samples, sharpening 0.25, `Graphics.upscaling` restored at boot,
+  Project panel rows, `UpscaleMode`). `Graphics.upscaling` was on both W2-A and W2-C; W2-C's accessor kept.
+- **M3 T8** (the Babylon patch for pulled vertex inputs, `clusterVertexPull.ts`) and **T10–T12** (bake v7 and
+  `.mycoclusters`, the import panel switch, counters).
+- **Regressions found by the post-merge e2e run** (12 regular and 3 slow specs failed after W2-A):
+  - `viewportScale.ts` declared a KSL local `half`, reserved in GLSL: every viewport-patched WebGL2 effect (SSAO2…)
+    failed, the frame graph never built. Renamed; KSL now refuses GLSL-reserved names. The guard caught a second one
+    at once (`clusterSnorm16(half)` from T8).
+  - The mip-bias plugin's regex replacement left each read's `;` on a line of its own; WebGL2 drops it, so every
+    biased PBR shader failed (`'albedoOpacityOut' : syntax error`). The match now takes the statement's end.
+  - `eyeGraph.test` followed W2-C's `mycoGraphSample`.
+- **Checks:** typecheck; unit tests 7,590 engine + 8,014 plugins/editor/tools pass, except `techdemoLightmaps` (fails
+  before the program). e2e: chromium postprocessing, graphics, particles, lines-and-decals, physical, lighting,
+  shadergraph, shadersubgraph, playstats, lod, occlusion pass (5 skipped, WebGPU-only).
+- **Next wave (running):** M2 W3-A (dynamic resolution on, mip bias, motion blur guide, reactive G, SSR viewport,
+  terrain bias), M3 T9 (bins as draws), M1 wave 3 (fog twice, LOD fade and graph clip in shadows, water shadows), M7
+  T10–T13 (tier fields, components, `receiveDecals`, back-then-front).
