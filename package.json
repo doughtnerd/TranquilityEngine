@@ -43,6 +43,8 @@
     "docs:wiki": "node tools/build-wiki.mjs",
     "test:e2e": "playwright test --project=chromium",
     "test:e2e:slow": "playwright test --project=chromium-slow",
+    "bench:nightcity": "node tools/nightcity-bench/run.mjs",
+    "bench:nightcity:open": "node tools/nightcity-bench/run.mjs --open",
     "test:e2e:chromium": "playwright test --project=chromium --project=chromium-slow",
     "test:e2e:webkit": "playwright test --project=webkit --project=webkit-slow",
     "test:e2e:all": "playwright test",
