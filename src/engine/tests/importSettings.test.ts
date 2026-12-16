@@ -208,3 +208,47 @@ describe("spriteFrame", () => {
     expect(f).toMatchObject({ uv: null, missingSlice: true, size: [4, 2] });
   });
 });
+
+describe("the clusters import setting (ADR 0781 §1)", () => {
+  const parse = (clusters: unknown) => parseImportSettings({ format: "myco.import@1", clusters });
+  const defaults = { maxError: 0, attributes: true, minTriangles: 20000 };
+
+  it("is null when absent or null", () => {
+    expect(defaultImportSettings().clusters).toBeNull();
+    expect(parseImportSettings({ format: "myco.import@1" }).settings.clusters).toBeNull();
+    expect(parse(null)).toMatchObject({ settings: { clusters: null }, problems: [] });
+    expect("clusters" in importSettingsJSON(defaultImportSettings())).toBe(false);
+  });
+
+  it("reads valid keys, and fills missing ones from the defaults", () => {
+    expect(parse({ maxError: 0.25, attributes: false, minTriangles: 0 })).toMatchObject({ settings: { clusters: { maxError: 0.25, attributes: false, minTriangles: 0 } }, problems: [] });
+    expect(parse({})).toMatchObject({ settings: { clusters: defaults }, problems: [] });
+    expect(parse({ maxError: 1, minTriangles: 100_000_000 }).settings.clusters).toEqual({ ...defaults, maxError: 1, minTriangles: 100_000_000 });
+  });
+
+  it.each([
+    ["maxError", -0.1], ["maxError", 1.5], ["maxError", "0.5"], ["maxError", Number.NaN],
+    ["attributes", 1], ["attributes", "true"],
+    ["minTriangles", -1], ["minTriangles", 1.5], ["minTriangles", 100_000_001], ["minTriangles", "9"],
+  ])("replaces a bad %s (%j) with its default, with a problem", (key, value) => {
+    const { settings, problems } = parse({ maxError: 0.5, attributes: false, minTriangles: 7, [key]: value });
+    const expected = { maxError: 0.5, attributes: false, minTriangles: 7 } as Record<string, unknown>;
+    expected[key] = (defaults as Record<string, unknown>)[key];
+    expect(settings.clusters).toEqual(expected);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`clusters.${key}`);
+  });
+
+  it("drops a clusters that isn't an object, with a problem", () => {
+    const { settings, problems } = parse("on");
+    expect(settings.clusters).toBeNull();
+    expect(problems).toHaveLength(1);
+  });
+
+  it("writes every key to the sidecar and reads it back", () => {
+    const settings = { ...defaultImportSettings(), clusters: { maxError: 0.125, attributes: false, minTriangles: 5000 } };
+    expect(importSettingsJSON(settings).clusters).toEqual({ maxError: 0.125, attributes: false, minTriangles: 5000 });
+    expect(importSettingsJSON({ ...defaultImportSettings(), clusters: defaults }).clusters).toEqual(defaults);
+    expect(parseImportSettings(importSettingsJSON(settings))).toMatchObject({ settings: { clusters: settings.clusters }, problems: [] });
+  });
+});
