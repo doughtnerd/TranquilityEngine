@@ -1,0 +1,7 @@
+/* The lens flare asset editor (ADR 0785 §4.2): an element's card, its header actions and the add row. */
+.lensflare-element { margin-bottom: 8px; }
+.lensflare-element-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.lensflare-element-head h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); color: var(--text); }
+.lensflare-element-actions { display: flex; gap: 4px; flex: none; }
+.lensflare-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.lensflare-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }

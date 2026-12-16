@@ -5,6 +5,7 @@
 // mesh, model material slots, the particle graph's material list); only the definitions live here.
 import { builtinFogGraph, FOG_GRAPH_BUILTIN } from "../../../engine/render/shaderGraph/fogGraph";
 import { materialsManifest } from "../manifest";
+import { diffusionProfileFormat } from "./diffusionProfileEditorLogic";
 import { materialFormat, shaderAssetFormat } from "./materialFormat";
 import { createShader } from "./shaderAssets";
 import { SHADER_GRAPH_PANEL } from "./shaderGraphAssets";
@@ -13,6 +14,8 @@ import { editor, type EditorPlugin } from "../../../editor/sdk";
 
 /** A sphere with a highlight, stroked in a 24×24 box. */
 const MATERIAL_ICON = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM6 9a7 7 0 0 1 6-4";
+/** A droplet with a ring of scatter around it, stroked in a 24x24 box. */
+const DIFFUSION_ICON = "M12 4c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9zM4 20h16";
 /** A page with a folded corner: the file icon graphs have always shown until their thumbnail renders. */
 const GRAPH_ICON = "M7 3h7l5 5v13H7zM14 3v5h5";
 
@@ -35,6 +38,19 @@ export const materialsEditorPlugin: EditorPlugin = {
       create: { label: "New Material", category: "Rendering", what: "materials" },
       referencedAs: ["material"],
       preview: "material",
+    });
+    // Diffusion profiles (ADR 0785 §5): `.diffusion.json` files that skin, eye and subsurface materials' Diffusion Profile
+    // fields take (with the built-in Skin, Foliage and Wax); New Diffusion Profile starts from the skin defaults.
+    context.registerAssetKind({
+      id: "diffusion",
+      extensions: [".diffusion.json"],
+      label: "Diffusion Profile",
+      icon: DIFFUSION_ICON,
+      format: diffusionProfileFormat,
+      folder: "materials",
+      inspector: () => import("./DiffusionProfileInspector").then((m) => m.DiffusionProfileInspector),
+      create: { label: "New Diffusion Profile", category: "Rendering", what: "diffusion profiles" },
+      referencedAs: ["diffusion"],
     });
     context.registerAssetKind({
       id: "shader",

@@ -11,6 +11,7 @@ import type { SceneDocument } from "./document";
 import { IMAGE_SUB_ASSETS } from "./imageSubAssets";
 import { actionSetKind } from "./actionSetKind";
 import { inputContextKind } from "./inputContextKind";
+import { lensFlareFormat } from "./lensFlareEditorLogic";
 import { wouldNest } from "./prefabNesting";
 import { assetKinds, type AssetKindContribution, type AssetSceneNodes } from "./contributions";
 import { STRINGS_ASSET_KIND } from "./stringsKind";
@@ -102,8 +103,20 @@ const CORE_ASSET_KINDS: readonly AssetKindContribution[] = [
   },
   // IES photometric profiles (ADR 0688): core, as the Light component that takes them is. Plain text (LM-63).
   { id: "ies", extensions: [".ies"], label: "IES Profile", icon: "M9 3h6l2 6H7zM12 9v3M6 21l6-9 6 9M3 17l9-5 9 5", referencedAs: ["ies"], codeEditor: true },
-  // Lens flare assets (ADR 0785 §4.2): core, as the LensFlare component that takes them is. JSON, edited as text for now.
-  { id: "lensflare", extensions: [".lensflare.json"], label: "Lens Flare", icon: "M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 21l18-18M17 7m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0", referencedAs: ["lensflare"], codeEditor: true },
+  // Lens flare assets (ADR 0785 §4.2): core, as the LensFlare component that takes them is. The Inspector edits the elements
+  // (`ui/LensFlareInspector.tsx`); double-clicking still opens the JSON in the Code panel.
+  {
+    id: "lensflare",
+    extensions: [".lensflare.json"],
+    label: "Lens Flare",
+    icon: "M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 21l18-18M17 7m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
+    format: lensFlareFormat,
+    folder: "flares",
+    inspector: () => import("./ui/LensFlareInspector").then((m) => m.LensFlareInspector),
+    create: { label: "New Lens Flare", category: "Rendering", what: "lens flares" },
+    referencedAs: ["lensflare"],
+    codeEditor: true,
+  },
   // String tables and translations (ADR 0356 §1): asset documents the Localisation panel edits.
   STRINGS_ASSET_KIND,
   // Input contexts (ADR 0336): core, as the input system is.
