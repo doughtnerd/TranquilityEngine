@@ -12,7 +12,8 @@ import { previewedQuality, previewQuality, qualityTiers } from "../graphicsPrevi
 import { sceneToolbarItems, type SceneToolbarItemContribution } from "../contributions";
 import { lazyComponent, type LazyComponent } from "../widgets/lazy";
 import { usePopover } from "../widgets/popover";
-import { DENSITY_RAMP, LIGHTMAP_DEBUG_COLORS, OVERDRAW_RAMP, overdrawCss, type DebugView } from "../../engine/editor";
+import { CLUSTER_LEVEL_RAMP, DENSITY_RAMP, LIGHTMAP_DEBUG_COLORS, OVERDRAW_RAMP, overdrawCss, viewport } from "../../engine/editor";
+import { drawModeChoices } from "../drawModes";
 import { atlasLegend, densityLabel, hexCss } from "./lightmapLegendLogic";
 import "./scene-tools.css";
 
@@ -258,13 +259,6 @@ const DEBUG_MODES: { mode: VisibilityDebugMode; label: string; title: string }[]
   { mode: "occlusion", label: "Occlusion", title: "Show the occlusion buffer, what it culled (red boxes) and its numbers" },
 ];
 
-const DRAW_MODES: { mode: DebugView; label: string; title: string }[] = [
-  { mode: "none", label: "Shaded", title: "Draw the scene as it looks" },
-  { mode: "overdraw", label: "Transparent overdraw", title: "Colour each pixel by how many transparent layers cover it (particles, sprites, water, glass); opaque geometry shows dark grey" },
-  { mode: "lightmapDensity", label: "Lightmap texel density", title: "Colour each Contribute GI renderer by its lightmap texels per metre against the scene's target, with a checker of its texels" },
-  { mode: "lightmapCharts", label: "Lightmap charts", title: "Colour each baked renderer by its chart: a hue per atlas, a shade per chart, with a checker of its atlas texels" },
-  { mode: "lightmapBaked", label: "Baked lighting", title: "Show the baked lightmaps alone, on white surfaces without real-time lights" },
-];
 
 /**
  * The View popover (ADR 0674, 0543 §4, §6, 0542 §7): the scene view's draw mode (shaded or transparent overdraw, per
@@ -302,6 +296,10 @@ function LayersMenu() {
 
 function ViewMenu() {
   const debug = cleanDebugMode(visibilityDebug.value);
+  // ADR 0781 §5: the cluster views need clusters, which draw on WebGPU only.
+  const world = sceneCamera.value?._world;
+  const clusterReason = world ? viewport(world).clusterViewsUnavailable() : "Open a scene to use the cluster views.";
+  const modes = drawModeChoices(clusterReason);
   const check = (label: string, title: string, value: boolean, set: (on: boolean) => void) => (
     <label class="snap-row check" title={title}>
       <input type="checkbox" checked={value} aria-label={label} onChange={(e) => set((e.currentTarget as HTMLInputElement).checked)} />
@@ -312,12 +310,13 @@ function ViewMenu() {
     <div class="snap-form view-menu-form">
       <fieldset class="view-menu-debug view-menu-draw">
         <legend>Draw mode</legend>
-        {DRAW_MODES.map((m) => (
-          <label key={m.mode} class="snap-row check" title={m.title}>
-            <input type="radio" name="scene-draw-mode" checked={sceneDebugView.value === m.mode} aria-label={m.label} onChange={() => (sceneDebugView.value = m.mode)} />
+        {modes.map((m) => (
+          <label key={m.mode} class={`snap-row check${m.unavailable ? " unavailable" : ""}`} title={m.title}>
+            <input type="radio" name="scene-draw-mode" checked={sceneDebugView.value === m.mode} disabled={m.unavailable !== null} aria-label={m.label} onChange={() => (sceneDebugView.value = m.mode)} />
             <span>{m.label}</span>
           </label>
         ))}
+        {clusterReason && <p class="view-menu-note">{clusterReason}</p>}
       </fieldset>
       {check("Occlusion culling", "Hide what the scene view can't see behind occluders, as game cameras do", sceneOcclusion.value === true, (on) => (sceneOcclusion.value = on))}
       {check("Freeze culling", "Keep the scene view's current LOD levels and hidden objects while the camera moves", freezeCulling.value === true, (on) => (freezeCulling.value = on))}
@@ -398,6 +397,27 @@ export function LightmapLegend() {
       )}
       {view === "lightmapBaked" && <span class="overdraw-legend-title">Baked light alone (no albedo, no real-time lights)</span>}
       <ol class="overdraw-legend-stops lightmap-legend-flat">{flat.map(([label, color]) => swatch(label, color))}</ol>
+    </div>
+  );
+}
+
+/**
+ * The cluster LOD level view's legend (ADR 0781 §5), in the scene view's corner while the draw mode is "Cluster LOD
+ * levels": the ramp's colours, as the id pass's resolve draws them, level 0 the finest.
+ */
+export function ClusterLevelLegend() {
+  if (sceneDebugView.value !== "clusterLevels") return null;
+  return (
+    <div class="overdraw-legend" role="region" aria-label="Cluster LOD level legend">
+      <span class="overdraw-legend-title">Cluster LOD level (0 finest)</span>
+      <ol class="overdraw-legend-stops">
+        {CLUSTER_LEVEL_RAMP.map((color, i) => (
+          <li key={i} class="overdraw-legend-stop">
+            <span class="overdraw-legend-swatch" style={{ background: hexCss(color) }} aria-hidden="true" />
+            <span>{i === CLUSTER_LEVEL_RAMP.length - 1 ? `${i}+` : i}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

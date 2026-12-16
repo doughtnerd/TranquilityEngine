@@ -48,6 +48,7 @@ export { componentCatalog, isDataComponent, isEditableComponent, type ComponentT
 export {
   addEditorOverlay,
   atlasColor,
+  CLUSTER_LEVEL_RAMP,
   DENSITY_RAMP,
   LIGHTMAP_DEBUG_COLORS,
   OVERDRAW_RAMP,

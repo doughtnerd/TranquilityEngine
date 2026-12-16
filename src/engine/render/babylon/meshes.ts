@@ -74,6 +74,7 @@ import { uvChartStats } from "../lightmaps/packing";
 import { LightmapDebugMaterials } from "./lightmapDebug";
 import { glassTransmission } from "./glass";
 import { ClusterDraws, type ClusterDrawn } from "./clusterDraws";
+import { clusterDebugCamera } from "./clusterDebugView";
 import { queueOfMaterial } from "./queues";
 import { setMeshGeometryFlag } from "./geometryFlags";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
@@ -427,9 +428,10 @@ export class BabylonMeshes implements BabylonFeature {
     clusterViews.length = views.length;
     let anyClusters = false;
     const pixelError = 1 / Math.max(Graphics.tier.lodBias, 1e-3); // a finer tier refines further
+    const debugCamera = clusters ? clusterDebugCamera(this.host.scene) : null; // the editor's cluster draw modes (0781 §5)
     for (let k = 0; k < views.length; k++) {
       const v = views[k]!;
-      clusterViews[k] = !!clusters && !!v.camera && v.visibility.kind === "camera" && clusters.useView(v.camera, v.visibility, pixelError);
+      clusterViews[k] = !!clusters && !!v.camera && (v.visibility.kind === "camera" || v.camera === debugCamera) && clusters.useView(v.camera, v.visibility, pixelError);
       anyClusters ||= clusterViews[k]!;
     }
     const touch = (ld: LevelDrawable): Drawable => {

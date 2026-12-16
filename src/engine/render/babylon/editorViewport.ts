@@ -23,6 +23,7 @@ import type { GameObject } from "../../core/GameObject";
 import type { Component } from "../../core/Component";
 import type { DownRayGrid, DownRayHits } from "../downRays";
 import { castRaysDownOnDrawn } from "./downRayCast";
+import { clustersUnsupported } from "./clusterDraws";
 import type { Camera, ReflectionProbe, SpriteRenderer } from "../components";
 import type { EditorColors, EditorOverlay, GizmoHandlers, GizmoOptions, ScreenRect, ViewportAdapter, ViewportUI, ViewRay, WorldBox } from "../editorViewport";
 import { readView } from "./editorBatches";
@@ -128,6 +129,10 @@ export class BabylonEditorViewport implements ViewportAdapter {
 
   ui(): ViewportUI | null {
     return this.ctx.renderer.ui();
+  }
+
+  clusterViewsUnavailable(): string | null {
+    return clustersUnsupported(this.ctx.scene.getEngine());
   }
 
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer> {

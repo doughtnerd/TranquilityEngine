@@ -387,6 +387,34 @@ export class ClusterDrawn {
   }
 }
 
+/** Each scene's cluster draws (the id pass reads a view's bins through them, `clusterDrawsOf`). */
+const drawsOf = new WeakMap<Scene, ClusterDraws>();
+
+/** @internal `scene`'s cluster draws, or null where it has none (WebGL2, a device without what clusters need). */
+export function clusterDrawsOf(scene: Scene): ClusterDraws | null {
+  return drawsOf.get(scene) ?? null;
+}
+
+/**
+ * @internal Why `engine` can't draw clusters (ADR 0781 §5: WebGPU with compute and `indirect-first-instance`), or null
+ * when it can. Shown where a feature needs clusters (the editor's cluster debug views).
+ */
+export function clustersUnsupported(engine: AbstractEngine): string | null {
+  const device = (engine as unknown as Internals)._device;
+  if (!engine.isWebGPU || !device) return "Clusters draw on WebGPU only; this view uses WebGL2.";
+  if (!engine.getCaps().supportComputeShaders) return "Clusters need compute shaders, which this GPU doesn't offer.";
+  if (!device.features?.has("indirect-first-instance")) return "Clusters need the GPU feature indirect-first-instance, which this GPU doesn't offer.";
+  return null;
+}
+
+/** What a camera's cluster view draws, for the id pass (`ClusterDraws.idSource`; `clusters/idPass.ts`'s `ClusterIdSource`). */
+export interface ClusterIdSourceOut {
+  buffers: ClusterScene["buffers"] | null;
+  readonly clip: Float32Array;
+  readonly offsets: number[];
+  count: number;
+}
+
 /** @internal One scene's cluster draws, on WebGPU only. */
 export class ClusterDraws {
   /** The frame (`encode` calls) so far. */
@@ -434,10 +462,11 @@ export class ClusterDraws {
    */
   static create(scene: Scene, ready: () => void): ClusterDraws | null {
     const engine = scene.getEngine();
-    const device = (engine as unknown as Internals)._device;
-    if (!engine.isWebGPU || !device || !engine.getCaps().supportComputeShaders || !device.features?.has("indirect-first-instance")) return null;
+    if (clustersUnsupported(engine) !== null) return null;
     watchDrawnViewports(scene); // where each camera drew, for its own pyramid (ADR 0780 §2.1)
-    return new ClusterDraws(scene, device, ready);
+    const draws = new ClusterDraws(scene, (engine as unknown as Internals)._device!, ready);
+    drawsOf.set(scene, draws);
+    return draws;
   }
 
   private constructor(
@@ -742,8 +771,30 @@ export class ClusterDraws {
     if (late) late.disabled = true;
   }
 
+  /**
+   * ADR 0781 §5, the id pass: what `camera`'s cluster view drew this frame, into `out` (the scene's buffers, the view's
+   * world-to-clip, each bin's argument offset in the view). False when it has no cluster view this frame. Read after the
+   * frame's passes, when the arguments hold both phases' clusters. Allocates nothing once `out.offsets` has grown.
+   */
+  idSource(camera: Camera, out: ClusterIdSourceOut): boolean {
+    const v = this.views.get(camera);
+    const culling = this.culling;
+    if (!v || !v.live || !culling || !this.ready) return false;
+    out.buffers = culling.buffers;
+    out.clip.set(v.state.clip);
+    const carriers = this.carriers;
+    let n = 0;
+    for (let i = 0; i < carriers.length; i++) {
+      const bin = this.carrierBins.get(carriers[i]!);
+      if (bin) out.offsets[n++] = culling.argsOffset(v.id, bin.id);
+    }
+    out.count = n;
+    return true;
+  }
+
   dispose(): void {
     this.disposed = true;
+    if (drawsOf.get(this.scene) === this) drawsOf.delete(this.scene);
     for (const c of this.carriers) c.dispose();
     this.carriers.length = 0;
     this.carrierBins.clear();

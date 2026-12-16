@@ -25,7 +25,7 @@ import type { World } from "../core/World";
 import { visibilityService, type OcclusionDebug } from "./visibility/service";
 import { DEFAULT_LIGHTMAP_SETTINGS } from "./lightmaps/settings";
 import type { LightmapDebugSettings } from "./lightmaps/debugView";
-import { lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
+import { isClusterDebugView, lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
 
 /** @internal Editor gizmo settings (ADR 0022). */
 export interface GizmoOptions {
@@ -150,9 +150,14 @@ export interface EditorViewport {
   /**
    * The scene view's draw mode (ADR 0674, 0690 §8): shaded ("none", the default), the transparent overdraw view, or a
    * lightmap debug view, which colours texel density against `lightmap.texelsPerUnit` (the open scene's Lightmapping
-   * target; default 20). Game views ignore it.
+   * target; default 20), or a cluster debug view (ADR 0781 §5; see `clusterViewsUnavailable`). Game views ignore it.
    */
   setDebugView(view: DebugView, lightmap?: { texelsPerUnit?: number }): void;
+  /**
+   * Why the cluster debug views (ADR 0781 §5) can't be shown, as a sentence for the View menu, or null when they can:
+   * clusters draw on WebGPU only. A reason until the renderer's editor tools have loaded.
+   */
+  clusterViewsUnavailable(): string | null;
 
   // --- Queries (canvas CSS pixels, origin top-left) ------------------------------------------
   /** The grid as drawn, or null. */
@@ -228,6 +233,8 @@ export interface ViewportAdapter {
   ui(): ViewportUI | null;
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer>;
   castRaysDown(grid: DownRayGrid, components: ReadonlySet<Component>): DownRayHits;
+  /** Why the cluster debug views can't be shown, or null (`EditorViewport.clusterViewsUnavailable`). */
+  clusterViewsUnavailable(): string | null;
 }
 
 /**
@@ -424,7 +431,12 @@ export class ViewportHandle implements EditorViewport {
     const was = this.lightmapDebug;
     // Kept when nothing changed (the editor sets it again on every edit, for the target).
     this.lightmapDebug = !mode ? null : was?.mode === mode && was.texelsPerUnit === texelsPerUnit ? was : Object.freeze({ mode, texelsPerUnit });
-    this.policy.setPolicy({ debugView: view === "overdraw" || mode ? view : "none", lightmapDebug: this.lightmapDebug });
+    this.policy.setPolicy({ debugView: view === "overdraw" || mode || isClusterDebugView(view) ? view : "none", lightmapDebug: this.lightmapDebug });
+  }
+
+  clusterViewsUnavailable(): string | null {
+    const a = this.live(false);
+    return a ? a.clusterViewsUnavailable() : "The renderer hasn't started yet.";
   }
 
   // --- Queries -----------------------------------------------------------------------------------

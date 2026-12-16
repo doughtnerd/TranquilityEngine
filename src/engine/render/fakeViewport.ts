@@ -143,6 +143,13 @@ export class FakeViewportAdapter implements ViewportAdapter {
     return this.uiCore;
   }
 
+  /** What `clusterViewsUnavailable` answers (null: the cluster debug views can be shown, as on WebGPU). */
+  clusterViewsReason: string | null = null;
+
+  clusterViewsUnavailable(): string | null {
+    return this.clusterViewsReason;
+  }
+
   bakeReflectionProbe(_probe: ReflectionProbe): Promise<ArrayBuffer> {
     return this.bakeResult instanceof Error ? Promise.reject(this.bakeResult) : Promise.resolve(this.bakeResult);
   }

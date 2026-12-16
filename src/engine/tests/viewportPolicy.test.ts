@@ -92,6 +92,25 @@ describe("viewport handle render policy (ADR 0129)", () => {
     expect(port.policy.debugView).toBe("overdraw");
   });
 
+  it("setDebugView hands each cluster debug view to the policy (ADR 0781 §5), without a lightmap view", () => {
+    const { port, handle } = setup(true);
+    handle.setDebugView("lightmapCharts");
+    for (const view of ["clusters", "clusterTriangles", "clusterLevels"] as const) {
+      handle.setDebugView(view);
+      expect(port.policy.debugView).toBe(view);
+      expect(port.policy.lightmapDebug).toBeNull();
+    }
+  });
+
+  it("says why the cluster debug views can't be shown: the renderer's reason once it has loaded, a reason before", () => {
+    const { handle, adapter, load } = setup(true);
+    expect(handle.clusterViewsUnavailable()).toBe("The renderer hasn't started yet.");
+    load();
+    expect(handle.clusterViewsUnavailable()).toBeNull(); // WebGPU: they can
+    adapter.clusterViewsReason = "Clusters draw on WebGPU only; this view uses WebGL2.";
+    expect(handle.clusterViewsUnavailable()).toBe("Clusters draw on WebGPU only; this view uses WebGL2.");
+  });
+
   it("a non-eager handle sets nothing at construction and perObject once, on first use", () => {
     const { port, handle } = setup(false);
     expect(port.calls).toEqual([]);

@@ -86,6 +86,7 @@ import { _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
 import { onDefaultLayer } from "./layerMasks";
 import { setOverdrawView } from "./overdrawView";
+import { ClusterDebugView, clusterIdView } from "./clusterDebugView";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import { takeGpuMsRead } from "../frameStats";
@@ -163,6 +164,8 @@ export class BabylonRenderer {
   private readonly visibility: ViewVisibility;
   /** What the last frame's first camera ran (the post diagnostics). */
   private lastPost: { composed: boolean; toneMapping: ToneMappingName; effects: PostEffects | null; composedCameras: number } | null = null;
+  /** ADR 0781 §5: the scene view's cluster debug views, made the first time one is chosen (null before, and on WebGL2). */
+  private clusterDebug: ClusterDebugView | null = null;
   private clearColor: Color4;
   private owner: World | null = null;
   private disposed = false;
@@ -621,6 +624,10 @@ export class BabylonRenderer {
       overdraw.camera.layerMask &= ~EDITOR_LAYER_MASK;
     }
     setOverdrawView(this.scene, overdraw?.camera ?? null);
+    // ADR 0781 §5: the scene view's cluster debug views, on its own camera, composited after the frame (the id pass).
+    const clusterView = this.policy.sceneView && first ? clusterIdView(this.policy.debugView) : null;
+    const clusterDebug = clusterView ? (this.clusterDebug ??= ClusterDebugView.of(this.scene)) : this.clusterDebug;
+    clusterDebug?.want(clusterView ? first!.camera : null);
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
@@ -648,6 +655,7 @@ export class BabylonRenderer {
       // A layout change rebuilds the graph instead of running it: that frame shows the clear colour and doesn't count.
       held = readiness ? readiness.drawFrame(this.frame.ready, draw, () => this.contentLoaded && !this.features.holdingFirstFrame()) : (draw(), false);
       if (held) engine.restoreDefaultFramebuffer();
+      else if (clusterView && clusterDebug && this.frame.ready && plan[0]!.output.kind === "canvas") clusterDebug.draw(first!.camera, plan[0]!.output.rect, clusterView);
     }
     if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
     engine.endFrame();
@@ -720,6 +728,7 @@ export class BabylonRenderer {
     this.disposed = true;
     if (Graphics._resolution === this.resolution) Graphics._resolution = null;
     this.readiness?.dispose();
+    this.clusterDebug?.dispose();
     this.tools?.dispose();
     this.frame.overlay = null;
     this.overlayLayer?.dispose();

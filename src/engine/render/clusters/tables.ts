@@ -598,7 +598,8 @@ export class ClusterTables {
         ct.f32[at + CLUSTER.BOX_MAX + k] = c.boxes[i * 6 + 3 + k];
       }
       ct.f32[at + CLUSTER.ERROR] = c.errors[i];
-      ct.u32[at + CLUSTER.PACKED] = (c.triangleCount[i] & CLUSTER_PACKED.TRIANGLES_MASK) | ((c.surface[i] & CLUSTER_PACKED.SURFACE_MASK) << CLUSTER_PACKED.SURFACE_SHIFT);
+      const level = Math.min(m.groups.depth[c.group[i]], CLUSTER_PACKED.LEVEL_MASK); // the id pass's level view (ADR 0781 §5)
+      ct.u32[at + CLUSTER.PACKED] = (c.triangleCount[i] & CLUSTER_PACKED.TRIANGLES_MASK) | ((c.surface[i] & CLUSTER_PACKED.SURFACE_MASK) << CLUSTER_PACKED.SURFACE_SHIFT) | (level << CLUSTER_PACKED.LEVEL_SHIFT);
       ct.u32[at + CLUSTER.VERTEX] = NONE;
       ct.u32[at + CLUSTER.INDEX] = NONE;
       ct.u32[at + CLUSTER.COLOR] = NONE;
