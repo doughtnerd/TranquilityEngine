@@ -33,7 +33,7 @@ import { worldSun } from "../sunLight";
 import { Graphics } from "../Graphics";
 import type { ShadowRequest } from "./shadowPasses";
 import { addDefaultLights, DEFAULT_RIG, DEFAULT_SUN, DEFAULT_SUN_TOWARD } from "./defaultRig";
-import { BabylonEnvironment } from "./environmentRig";
+import { BabylonEnvironment, type EnvironmentFrame } from "./environmentRig";
 import { provideAreaLightTables } from "./areaLightTables";
 import { BabylonIesProfiles } from "./iesTextures";
 import { fitDirectionalShadow } from "../lights/shadowFit";
@@ -302,6 +302,8 @@ export class BabylonLighting implements LightingContributions {
   private readonly volumetricColor = [1, 1, 1];
   /** This frame's contributions so far (`contribute`), resolved and cleared by `sync`. */
   private readonly pending: Required<LightingContribution> = { sun: null, skyEnvironment: null, skyFog: 0 };
+  /** What the environment resolves with, set by each `sync`. */
+  private readonly environmentFrame: { -readonly [K in keyof EnvironmentFrame]: EnvironmentFrame[K] } = { far: 0, skyEnvironment: null, skyFog: 0 };
   /** The contributions the last `sync` resolved with. */
   private readonly resolved: Required<LightingContribution> = { sun: null, skyEnvironment: null, skyFog: 0 };
   /** The shadow maps the last `sync` asked for. */
@@ -381,7 +383,11 @@ export class BabylonLighting implements LightingContributions {
     pending.sun = pending.skyEnvironment = null;
     pending.skyFog = 0;
     this.requests = this.syncLights(world, camera);
-    this.environment.sync(world, { far, skyEnvironment: resolved.skyEnvironment, skyFog: resolved.skyFog });
+    const frame = this.environmentFrame; // set in place: nothing made a frame
+    frame.far = far;
+    frame.skyEnvironment = resolved.skyEnvironment;
+    frame.skyFog = resolved.skyFog;
+    this.environment.sync(world, frame);
   }
 
   /** The shadow maps the last `sync` asked for: one per shadow-casting light, drawn while it's on (ADR 0699). */
@@ -399,8 +405,12 @@ export class BabylonLighting implements LightingContributions {
     const mapSize = SHADOW_MAP_SIZE[tier.shadows];
     const cascadeFill = this.cascadeLights;
     cascadeFill.begin();
+    // Indexed loops in this function (CPU pass 4): a `for…of` made an array iterator a frame whenever V8 didn't inline the
+    // calls around it (`node --max-inlined-bytecode-size=200` showed it every run, about 56 bytes a frame).
+    const worldLights = world._componentsOfType(Light);
     if (camera && mapSize && tier.shadowCascades > 1) {
-      for (const l of world._componentsOfType(Light)) {
+      for (let i = 0; i < worldLights.length; i++) {
+        const l = worldLights[i]!;
         if (cascadeFill.count >= this.cascadeLimit(tier.cascadedLights ?? 1)) break;
         if (l.type === "directional" && l.castShadows && l.isActiveAndEnabled) cascadeFill.push(l);
       }
@@ -423,7 +433,8 @@ export class BabylonLighting implements LightingContributions {
     vsmRequests.begin();
     this.selectAreaLights(world, camera, tier.areaLights);
     this.shapedAreas = false;
-    for (const l of world._componentsOfType(Light)) {
+    for (let i = 0; i < worldLights.length; i++) {
+      const l = worldLights[i]!;
       const slotted = l.type !== "area" || this.areaLit.has(l);
       // An area light past the tier's slots is never made; one that had a slot stays, dark (see `parked`).
       if (!slotted && !this.lights.has(l)) continue;
@@ -487,7 +498,8 @@ export class BabylonLighting implements LightingContributions {
     }
     // ADR 0700 §4: parked lights that cast keep their maps, undrawn, as Unity's shadowed-light slots: the next
     // shadow-casting Light of their type takes one and recompiles nothing. A tier without shadows lets them go.
-    for (const e of this.parked) {
+    for (let i = 0; i < this.parked.length; i++) {
+      const e = this.parked[i]!;
       if (!e.shadow) continue;
       if (!mapSize) {
         delete e.shadow;
@@ -506,7 +518,8 @@ export class BabylonLighting implements LightingContributions {
     this.selectCookies(world, camera, tier.cookieAtlas ?? 0, tier.cookieLights ?? 0);
     this.reservePointLights();
     // A World with no Light of its own gets the default ones, so meshes never draw black.
-    for (const d of this.defaults) {
+    for (let i = 0; i < this.defaults.length; i++) {
+      const d = this.defaults[i]!;
       if (d.isEnabled(false) === any) d.setEnabled(!any); // setting it again has every mesh look its lights up again
       setShadowEnabled(d, false);
     }
@@ -780,9 +793,8 @@ export class BabylonLighting implements LightingContributions {
    */
   private reservePointLights(): void {
     if (this.cluster) return; // point lights cluster: nothing to reserve
-    let points = false;
-    for (const e of this.lights.values()) if (e.type === "point") points = true;
-    if (!points) return;
+    this.countLights();
+    if (!this.counted.points) return;
     while (this.regularCount() < MAX_KEPT_LIGHTS) {
       const light = new PointLight("myco.parked", Vector3.Zero(), this.scene);
       light.intensity = 0;
@@ -793,10 +805,24 @@ export class BabylonLighting implements LightingContributions {
 
   /** Lights of the scene's own, lit or parked: what counts against a material's 8 (the container takes one). */
   private regularCount(): number {
-    let n = this.parked.length + (this.cluster ? 1 : 0);
-    for (const e of this.lights.values()) if (!e.clustered) n++;
-    return n;
+    this.countLights();
+    return this.counted.regular + this.parked.length + (this.cluster ? 1 : 0);
   }
+
+  /**
+   * Counts the lights in use into `counted`. With `forEach` and a callback made once: a `for…of` over the Map's values
+   * makes an iterator each call where V8 can't optimise it away (CPU pass 4, about 370 bytes a frame here).
+   */
+  private countLights(): void {
+    this.counted.points = false;
+    this.counted.regular = 0;
+    this.lights.forEach(this.countLight);
+  }
+  private readonly counted = { points: false, regular: 0 };
+  private readonly countLight = (e: LightEntry): void => {
+    if (e.type === "point") this.counted.points = true;
+    if (!e.clustered) this.counted.regular++;
+  };
 
   /** Whether `l` goes in the clustered light container (ADR 0079): a point or spot light without a shadow map, where the engine can cluster. */
   private wantsCluster(l: Light): boolean {
@@ -897,13 +923,17 @@ export class BabylonLighting implements LightingContributions {
     }
     // Set in place, then handed back so lights that react to a new position or direction (spot) do.
     const shadowLight = light as BabylonLight & IShadowLight;
-    shadowLight.position = shadowLight.position.set(m[o + 12], m[o + 13], m[o + 14]);
+    // Handed over only when changed (CPU pass 4): fractional numbers passed to a call V8 doesn't inline are boxed, a
+    // steady light needs nothing redone, and Babylon's setters mark the light's matrices dirty however equal the values.
+    const position = shadowLight.position, px = m[o + 12], py = m[o + 13], pz = m[o + 14];
+    if (position.x !== px || position.y !== py || position.z !== pz) shadowLight.position = position.set(px, py, pz);
     if (light instanceof DirectionalLight || light instanceof SpotLight) {
       // +Z, where cameras look too. A node scaled to nothing along it has no direction: the light keeps its last one
       // (a zero direction gave NaN shading and a NaN shadow camera).
-      // A square root, not `Math.hypot`: V8 calls hypot of three numbers as a builtin, boxing each (CPU pass 4).
+      // A square root, not `Math.hypot`: V8 calls hypot of three numbers as a builtin, boxing each.
       const x = m[o + 8], y = m[o + 9], z = m[o + 10], len = Math.sqrt(x * x + y * y + z * z);
-      if (len > 1e-12 && Number.isFinite(len)) light.direction = light.direction.set(x / len, y / len, z / len);
+      const d = light.direction, dx = x / len, dy = y / len, dz = z / len;
+      if (len > 1e-12 && Number.isFinite(len) && (d.x !== dx || d.y !== dy || d.z !== dz)) light.direction = d.set(dx, dy, dz);
     }
     if (light instanceof SpotLight || light instanceof PointLight) shadowDepthRange(light, l.range);
     // Handed over only when changed: a fractional number passed to a setter V8 doesn't inline is boxed each frame.
