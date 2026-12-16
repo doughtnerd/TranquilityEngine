@@ -76,6 +76,13 @@ export class MeshRenderer extends Component implements LodMember {
    */
   @field(Number, { description: "Metres taken off its distance to the camera when transparent surfaces sort back to front: positive draws it as if nearer, over transparents just in front; negative as if farther. Opaque surfaces ignore it." })
   sortingOffset = 0;
+  /**
+   * ADR 0784 §1 (Unreal's "Affect Distance Field Lighting"): whether its mesh is in the global distance field that dynamic
+   * global illumination, traced reflections and many lights' shadow rays trace. Off: light passes through it there.
+   * Its model's import setting builds the field; detail meshes are left out by rule.
+   */
+  @field(Boolean, { description: "Whether it is in the distance field dynamic global illumination and traced reflections trace. Off: their light passes through it (its own shadows and drawing are unchanged)." })
+  distanceField = true;
 
   /** @internal The LOD0 model meshes it draws (ADR 0542 §2: what an `LODGroup` controls), or null while its model loads. */
   lodMeshes(): readonly ModelMesh[] | null {
