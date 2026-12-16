@@ -631,7 +631,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
       }}
     />
   );
-  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles" | "motionBlur" | "softShadows" | "contactShadows" | "dynamicResolution" | "screenSpaceLensFlare", label: string, disabled = false) => (
+  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles" | "motionBlur" | "softShadows" | "contactShadows" | "dynamicResolution" | "screenSpaceLensFlare" | "virtualShadows", label: string, disabled = false) => (
     <input
       type="checkbox"
       aria-label={`${g.tiers[i].name} ${label}`}
@@ -832,6 +832,10 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label class={t.antialias === "taa" ? "" : "disabled"} title="WebGPU: every point, spot and area light shaded with a few sampled lights a pixel and traced shadows, denoised over frames; needs TAA (ADR 0783). WebGL2 keeps the clustered lights">
               <span class="tier-label">Many lights</span>
               {choice(i, "manyLights", "many lights", SCREEN_EFFECT_QUALITIES, t.antialias !== "taa")}
+            </label>
+            <label class={t.shadows === "off" || t.shadows === "low" ? "disabled" : ""} title="On WebGPU, the sun and up to 16 spot and point lights per camera cast through virtual shadow maps: paged, cached and as sharp as the screen needs, sized by Shadows (medium to ultra). WebGL2 keeps cascades (ADR 0782)">
+              <span class="tier-label">Virtual shadows</span>
+              {toggle(i, "virtualShadows", "virtual shadows", t.shadows === "off" || t.shadows === "low")}
             </label>
             <label title="The most area lights a camera draws, nearest first (ADR 0688)">
               <span class="tier-label">Area lights</span>
