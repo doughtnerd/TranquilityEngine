@@ -20,6 +20,33 @@ export interface CountSummary {
   readonly p50: number;
   readonly max: number;
 }
+/** A count's spread over the sampled frames: its emptiest, its middle and its densest frame. */
+export interface RangeSummary {
+  readonly min: number;
+  readonly p50: number;
+  readonly max: number;
+}
+
+/**
+ * What the engine may add to `Graphics.frameStats` (ADR 0781 §7): the cluster pipeline's counters (RenderStats' names) and
+ * the GPU time of each pass by name (ms; absent or NaN where the adapter has no timestamp queries). They are not in the
+ * public `FrameStats` yet, so the bench reads them when a build carries them and records nothing when it doesn't.
+ */
+interface ExtraStats {
+  readonly clusterInstances?: number;
+  readonly clusters?: number;
+  readonly clusterTriangles?: number;
+  readonly passMs?: Readonly<Record<string, number>> | null;
+}
+
+/** What the cluster pipeline drew over a station's sampled frames. */
+export interface ClusterReport {
+  /** Frames that had counters. */
+  readonly samples: number;
+  readonly instances: RangeSummary;
+  readonly visible: RangeSummary;
+  readonly triangles: RangeSummary;
+}
 
 /** One mode's numbers in the report. */
 export interface ModeReport {
@@ -35,6 +62,10 @@ export interface ModeReport {
   readonly internal: readonly [number, number];
   readonly output: readonly [number, number];
   readonly scale: number;
+  /** The cluster counters, or null when the build's frame stats carry none (or no frame had any). */
+  readonly clusters?: ClusterReport | null;
+  /** GPU time per pass by name, or null when the build or the adapter gives none. */
+  readonly passMs?: Readonly<Record<string, Percentiles>> | null;
 }
 
 /** The whole report: the run, then each mode. */
@@ -87,6 +118,13 @@ function counts(values: Float64Array, n: number): CountSummary {
   return { p50: percentile(s, n, 0.5), max: s[n - 1]! };
 }
 
+/** min, p50 and max of `values[0..n)`, sorted in place. */
+function range(values: Float64Array, n: number): RangeSummary {
+  if (n === 0) return { min: 0, p50: 0, max: 0 };
+  const s = values.subarray(0, n).sort();
+  return { min: s[0]!, p50: percentile(s, n, 0.5), max: s[n - 1]! };
+}
+
 /** One mode's sampled frames. */
 export class ModeSamples {
   private n = 0;
@@ -99,8 +137,18 @@ export class ModeSamples {
   private internal: [number, number] = [0, 0];
   private output: [number, number] = [0, 0];
   private scale = 1;
+  /** The cluster counters per frame that had them (`clusterN` of them). */
+  private clusterN = 0;
+  private readonly clusterInst: Float64Array;
+  private readonly clusterVis: Float64Array;
+  private readonly clusterTris: Float64Array;
+  /** GPU time per pass: a buffer per pass name, made the first time the pass is seen (the only allocation while sampling). */
+  private readonly passes = new Map<string, { values: Float64Array; n: number }>();
 
-  constructor(capacity: number) {
+  constructor(private readonly capacity: number) {
+    this.clusterInst = new Float64Array(capacity);
+    this.clusterVis = new Float64Array(capacity);
+    this.clusterTris = new Float64Array(capacity);
     this.cpu = new Float64Array(capacity);
     this.gpu = new Float64Array(capacity);
     this.frame = new Float64Array(capacity);
@@ -117,6 +165,23 @@ export class ModeSamples {
     this.draws[i] = stats.drawCalls;
     this.tris[i] = stats.triangles;
     if (Number.isFinite(stats.gpuMs)) this.gpu[this.gpuN++] = stats.gpuMs;
+    const extra = stats as FrameStats & ExtraStats;
+    if (typeof extra.clusterTriangles === "number") {
+      const c = this.clusterN++;
+      this.clusterInst[c] = extra.clusterInstances ?? 0;
+      this.clusterVis[c] = extra.clusters ?? 0;
+      this.clusterTris[c] = extra.clusterTriangles;
+    }
+    const passes = extra.passMs;
+    if (passes) {
+      for (const name in passes) {
+        const ms = passes[name]!;
+        if (!Number.isFinite(ms)) continue;
+        let p = this.passes.get(name);
+        if (!p) this.passes.set(name, (p = { values: new Float64Array(this.capacity), n: 0 }));
+        if (p.n < p.values.length) p.values[p.n++] = ms;
+      }
+    }
     this.n = i + 1;
     if (i === 0) {
       this.internal = [stats.internalWidth, stats.internalHeight];
@@ -142,6 +207,8 @@ export class ModeSamples {
       internal: this.internal,
       output: this.output,
       scale: round(this.scale),
+      clusters: this.clusterN > 0 ? { samples: this.clusterN, instances: range(this.clusterInst, this.clusterN), visible: range(this.clusterVis, this.clusterN), triangles: range(this.clusterTris, this.clusterN) } : null,
+      passMs: this.passes.size > 0 ? Object.fromEntries([...this.passes].map(([name, p]) => [name, percentiles(p.values, p.n)])) : null,
     };
   }
 }
@@ -185,4 +252,48 @@ interface GpuAdapterLike {
 export function isSoftware(adapter: AdapterReport, backend: string): boolean {
   if (backend === "webgpu") return adapter.fallback || SOFTWARE.test(`${adapter.vendor} ${adapter.architecture} ${adapter.description}`);
   return adapter.webgl === "" || SOFTWARE.test(adapter.webgl);
+}
+
+// --- The cluster station's report (ADR 0781 §9) ------------------------------------------------------------------------
+
+/** One run of the cluster station: the same three views, measured with clusters on or off. */
+export interface StationRun {
+  /** The camera path through the dense blocks. */
+  readonly path: ModeReport;
+  /** The still camera: nothing moves, so what the GPU does each frame is the same. */
+  readonly still: ModeReport;
+  /** The fast turn: one full turn, the worst case for occlusion culling. */
+  readonly turn: ModeReport;
+}
+
+/** A pair: the same station with clusters on and with them off, in the order they ran (which alternates between pairs). */
+export interface StationPair {
+  readonly order: readonly ("on" | "off")[];
+  readonly on: StationRun | null;
+  readonly off: StationRun | null;
+}
+
+/**
+ * The cluster station's whole report. `clusters` is the sides asked for ("ab" runs both, in pairs); `backend` tells whether
+ * cluster meshes could draw at all (WebGPU only, ADR 0781): on WebGL2 both sides draw the classic levels.
+ */
+export interface StationReport {
+  readonly version: number;
+  readonly bench: "clusters";
+  readonly path: "ClusterPath";
+  readonly scene: string | null;
+  /** The path's sampled frames. */
+  readonly frames: number;
+  readonly stillFrames: number;
+  readonly turnFrames: number;
+  readonly warmup: number;
+  readonly tier: string;
+  readonly upscaling: string;
+  readonly dynamic: boolean;
+  readonly size: readonly [number, number] | null;
+  readonly backend: string;
+  readonly adapter: AdapterReport;
+  readonly software: boolean;
+  readonly clusters: "ab" | "on" | "off";
+  readonly pairs: readonly StationPair[];
 }
