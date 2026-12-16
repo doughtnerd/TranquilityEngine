@@ -133,11 +133,11 @@ class MaterialTable {
     if (settings) {
       const { albedo, emission } = materialColors(settings);
       m.splice(0, 7, ...albedo, ...emission);
-      m[7] = settings.alphaMode === "mask" ? settings.alphaCutoff : 0;
+      m[7] = settings.alphaMode === "cutout" ? settings.alphaCutoff : 0;
       m[8] = settings.doubleSided ? 1 : 0;
     } else {
       m.splice(0, 7, ...surface.color, surface.opacity, ...(surface.emissive ?? [0, 0, 0]));
-      m[7] = surface.alphaMode === "mask" ? (surface.alphaCutoff ?? 0.5) : 0;
+      m[7] = surface.alphaMode === "cutout" ? (surface.alphaCutoff ?? 0.5) : 0;
       m[8] = surface.doubleSided ? 1 : 0;
     }
     const i = this.values.length / MATERIAL_FLOATS;
