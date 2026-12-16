@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { Color } from "../../../engine";
 import { compileShaderGraph } from "../../../engine/render/shaderGraph/compile";
-import { MATERIAL_MAPS, MATERIAL_PARALLAX_MODES, colorHex, materialGraph, withShader, type MaterialAlphaMode, type MaterialInstancing, type MaterialMapKey, type MaterialParallax, type MaterialSettings } from "../../../engine/scene/material";
+import { MATERIAL_MAPS, MATERIAL_PARALLAX_MODES, SUBSURFACE_MODES, colorHex, materialGraph, withShader, type SubsurfaceMode, type MaterialAlphaMode, type MaterialInstancing, type MaterialMapKey, type MaterialParallax, type MaterialSettings } from "../../../engine/scene/material";
 import { isShaderAssetPath, type ShaderAsset } from "../../../engine/scene/shaderAsset";
 import { RENDER_PRIORITY_MAX, RENDER_PRIORITY_MIN, wholePriority, type SurfaceBlendMode } from "../../../engine/scene/surfaceSettings";
 import { propertyOverride, type GraphProperty, type GraphValue, type ShaderGraph } from "../../../engine/scene/shaderGraph";
@@ -10,6 +10,7 @@ import type { ShaderKeyword } from "../../../engine/scene/shaderKeywords";
 import { materialShaderFile, sameMaterial, withKeywordValue } from "./materialAssets";
 import { createMaterialForGraph } from "./shaderGraphAssets";
 import { GRAPH_TARGET_LABELS } from "./graphTargets";
+import { profileFileName, profileText } from "./diffusionProfileSave";
 import { REACTIVE_HINT } from "./surfaceHints";
 import { PropertyValue, TEXTURE_SLOT } from "./ShaderPropertyValue";
 import { AssetDocumentFrame, AssetPicker, ColorField, editor, openAssetDocument, LargePreview, SliderField, EmptyState } from "../../../editor/sdk";
@@ -30,7 +31,10 @@ export function MaterialInspector(props: { path: string }) {
   const physical = settings.shader === "physical";
   const skin = settings.shader === "skin";
   const eye = settings.shader === "eye";
-  const lit = settings.shader === "lit" || physical || skin || eye;
+  const subsurface = settings.shader === "subsurface";
+  const lit = settings.shader === "lit" || physical || skin || eye || subsurface;
+  /** ADR 0785 §5.2: skin and the sclera keep their inline scattering only while they name no profile. */
+  const inlineScattering = !settings.diffusionProfile;
   const hair = settings.shader === "hair";
   /** ADR 0779 §3: the blend settings apply to a surface that blends or may (`auto`); hair is always cut out. */
   const mayBlend = !hair && (settings.alphaMode === "blend" || settings.alphaMode === "auto");
@@ -87,6 +91,35 @@ export function MaterialInspector(props: { path: string }) {
   /** A physical layer's texture rows (ADR 0118). */
   const layerMaps = (group: string) =>
     MATERIAL_MAPS.filter((m) => "group" in m && m.group === group).map((m) => <Fragment key={m.key}>{texture(m.label, settings[m.key as MaterialMapKey], (v) => set({ [m.key]: v } as Partial<MaterialSettings>))}</Fragment>);
+  /** Save the profile the material draws with as a file beside it, and name it (ADR 0785 §5.2). */
+  const saveProfile = async () => {
+    const p = editor.project.peek();
+    if (!p) return;
+    const text = profileText(doc.value.peek(), (f) => (p.assets.has(f) ? p.assets.get(f) : undefined));
+    const made = await editor.project.createFile({
+      folder: editor.assets.folderOf(path),
+      name: profileFileName(path),
+      what: "diffusion profiles",
+      write: (project, at) => project.writeText(at, text),
+      created: (at) => `Created ${editor.assets.fileName(at)}; ${editor.assets.fileName(path)} draws with it.`,
+    });
+    if (made) set({ diffusionProfile: made });
+  };
+  /** The material's diffusion profile (ADR 0785 §5.2), and the button that saves the one it draws with as a file. */
+  const profileRow = () => (
+    <>
+      <label class="import-row" title="How far light travels under the surface, per colour, and how it shines through (a profile asset or a built-in)">
+        <span>Diffusion Profile</span>
+        <AssetPicker label="Diffusion Profile" kinds={["diffusion"]} stored="path" none={subsurface ? "Skin (built-in)" : "None (inline scattering)"} value={settings.diffusionProfile} disabled={readOnly} onCommit={(v) => set({ diffusionProfile: v })} />
+      </label>
+      <div class="import-row">
+        <span />
+        <button title="Save the profile this material draws with as a profile asset beside it, and use that" disabled={readOnly || !project.canSave} onClick={() => void saveProfile()}>
+          Save as Profile
+        </button>
+      </div>
+    </>
+  );
   /** A colour row; with `alpha` its opacity too. */
   const color = (label: string, value: Color, onValue: (c: Color, drag: boolean) => void, alpha: boolean) => (
     <label class="import-row">
@@ -108,6 +141,7 @@ export function MaterialInspector(props: { path: string }) {
             <option value="hair">Hair (strands)</option>
             <option value="skin">Skin (subsurface scattering)</option>
             <option value="eye">Eye (refracting cornea)</option>
+            <option value="subsurface">Subsurface (marble, wax, leaves…)</option>
             <option value="unlit">Unlit</option>
             {graphs.map((f) => (
               <option key={f} value={`asset:${f}`}>
@@ -299,8 +333,9 @@ export function MaterialInspector(props: { path: string }) {
         {skin && (
           <>
             <h4 class="material-group">Skin</h4>
-            {color("Scattering Color", settings.scatteringColor, (c, drag) => set({ scatteringColor: c }, drag), false)}
-            {number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
+            {profileRow()}
+            {inlineScattering && color("Scattering Color", settings.scatteringColor, (c, drag) => set({ scatteringColor: c }, drag), false)}
+            {inlineScattering && number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
             {number("Translucency", settings.translucency, (v, drag) => set({ translucency: v }, drag), [0, 1])}
             {texture("Thickness Map", settings.thicknessMap, (v) => set({ thicknessMap: v }))}
             {number("Specular Intensity", settings.specularIntensity, (v, drag) => set({ specularIntensity: v }, drag), [0, 1])}
@@ -321,8 +356,29 @@ export function MaterialInspector(props: { path: string }) {
             {number("Limbal Ring Width", settings.limbalRingWidth, (v, drag) => set({ limbalRingWidth: v }, drag), [0, 1])}
             {color("Limbal Ring Color", settings.limbalRingColor, (c, drag) => set({ limbalRingColor: c }, drag), false)}
             <h4 class="material-group">Sclera</h4>
-            {color("Scattering Color", settings.scatteringColor, (c, drag) => set({ scatteringColor: c }, drag), false)}
-            {number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
+            {profileRow()}
+            {inlineScattering && color("Scattering Color", settings.scatteringColor, (c, drag) => set({ scatteringColor: c }, drag), false)}
+            {inlineScattering && number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
+          </>
+        )}
+        {subsurface && (
+          <>
+            <h4 class="material-group">Subsurface</h4>
+            {profileRow()}
+            <label class="import-row" title="Scatter: blurred under the surface by the profile, with its transmission (marble, wax, skin-like). Transmission: only the light through it (leaves, paper), at no blur cost">
+              <span>Mode</span>
+              <select aria-label="Subsurface Mode" disabled={readOnly} value={settings.subsurfaceMode} onChange={(e) => set({ subsurfaceMode: (e.currentTarget as HTMLSelectElement).value as SubsurfaceMode })}>
+                {SUBSURFACE_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {m === "scatter" ? "Scatter" : "Transmission"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {settings.subsurfaceMode === "scatter" && number("Subsurface Mask", settings.subsurfaceMask, (v, drag) => set({ subsurfaceMask: v }, drag), [0, 1])}
+            {settings.subsurfaceMode === "scatter" && layerMaps("Subsurface")}
+            {texture("Thickness Map", settings.thicknessMap, (v) => set({ thicknessMap: v }))}
+            {number("Specular Intensity", settings.specularIntensity, (v, drag) => set({ specularIntensity: v }, drag), [0, 1])}
           </>
         )}
         <label class="import-row" title="Auto blends when the colour's alpha is below 1; Cutout cuts out pixels whose alpha is below the cutoff and stays opaque">
