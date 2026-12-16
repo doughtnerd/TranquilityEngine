@@ -22,7 +22,11 @@ describe("the mip-bias plugin's shader (guard)", () => {
       const scene = new Scene(engine);
       try {
         const m = pbr("biased", scene);
-        const text = noSpace((await shaderText(m)).fragment);
+        const raw = (await shaderText(m)).fragment;
+        const text = noSpace(raw);
+        // Babylon ends each "!"-pattern replacement with a newline; the read's statement must end before it, as a line
+        // holding only ";" is dropped on WebGL2 and the next declaration fails to compile ("'albedoOpacityOut' : syntax error").
+        expect(raw).not.toMatch(/mycoMipBias\)\s*\n\s*;/);
         const plain = language === "glsl" ? /\b(?:TEXRD|texture2D)\((\w+Sampler),/g : /\b(?:TEXRD|textureSample)\((\w+Sampler),/g;
         const biased = language === "glsl" ? /\btexture\((\w+Sampler),[^;()]+,mycoMipBias\)/g : /\btextureSampleBias\((\w+Sampler),\w+,[^;()]+,uniforms\.mycoMipBias\)/g;
         const plainNames = new Set([...text.matchAll(plain)].map((x) => x[1]!));

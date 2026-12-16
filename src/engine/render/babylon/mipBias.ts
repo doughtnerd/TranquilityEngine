@@ -77,11 +77,14 @@ const NAMES = BIASED_SAMPLERS.join("|");
 /**
  * One material-texture read (`TEXRD`, Babylon's helper, or a plain sample) whose UV has no parentheses, as every one of
  * them in Babylon 9.32 is. GLSL: `TEXRD(s,uv)` / `texture2D(s,uv)`; WGSL: `TEXRD(t,ts,uv)` / `textureSample(t,ts,uv)`.
+ * The match takes the rest of the read's statement too (a swizzle, then `;`; no call, so no second read): Babylon ends
+ * every replacement with a newline, and a `;` left alone on the next line is dropped on WebGL2, breaking the shader.
  */
-const GLSL_READ = `!\\b(?:TEXRD|texture2D)\\((${NAMES}),([^;()]+)\\)`;
-const GLSL_BIASED = `texture($1,$2,${MIP_BIAS_UNIFORM})`;
-const WGSL_READ = `!\\b(?:TEXRD|textureSample)\\((${NAMES}),(\\1Sampler),([^;()]+)\\)`;
-const WGSL_BIASED = `textureSampleBias($1,$2,$3,uniforms.${MIP_BIAS_UNIFORM})`;
+const REST = "([^;\\n()]*;)?";
+const GLSL_READ = `!\\b(?:TEXRD|texture2D)\\((${NAMES}),([^;()]+)\\)${REST}`;
+const GLSL_BIASED = `texture($1,$2,${MIP_BIAS_UNIFORM})$3`;
+const WGSL_READ = `!\\b(?:TEXRD|textureSample)\\((${NAMES}),(\\1Sampler),([^;()]+)\\)${REST}`;
+const WGSL_BIASED = `textureSampleBias($1,$2,$3,uniforms.${MIP_BIAS_UNIFORM})$4`;
 
 /** The bias each scene's materials read now (0 unless an upscaling camera's passes are drawing). */
 const biases = new WeakMap<Scene, { value: number }>();
