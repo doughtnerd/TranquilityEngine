@@ -32,6 +32,7 @@ import { RegisterMaterialPlugin, UnregisterMaterialPlugin } from "@babylonjs/cor
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
 import type { Observer } from "@babylonjs/core/Misc/observable.js";
 import type { Scene } from "@babylonjs/core/scene.js";
@@ -136,7 +137,7 @@ export class MycoMipBiasPlugin extends MycoMaterialPlugin {
 
 const PLUGIN_NAME = "MycoMipBias";
 const register = (): void => RegisterMaterialPlugin(PLUGIN_NAME, (material: Material) => (material instanceof PBRMaterial ? new MycoMipBiasPlugin(material) : null));
-let registered: Observer<void> | null = null;
+let registered: Observer<AbstractEngine> | null = null;
 
 /**
  * Put the plugin on every PBR material made from now on (once; again after Babylon drops its plugins when its last engine
