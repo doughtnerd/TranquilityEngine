@@ -15,7 +15,7 @@
 // set the frame before, so with a steady frame rate it is exact).
 //
 // Everything here is the public `myco` API and the browser's own; nothing reads engine internals.
-import { Camera, Graphics, PresentationSystemGroup, Time, Vector3, system, updateAfter, updateInGroup, type GameObject, type ISystem, type SystemState } from "myco";
+import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type GameObject, type ISystem, type SystemState } from "myco";
 import { POSE_COUNT, readBenchFlags, type BenchFlags } from "./benchFlags";
 import { ModeSamples, REPORT_PREFIX, REPORT_VERSION, isSoftware, readAdapter, type AdapterReport, type BenchReport, type ModeReport } from "./benchReport";
 
@@ -27,6 +27,10 @@ const ORBIT_RADIUS = 30;
 const LOOK_AHEAD = 0.01;
 /** The fixed step animated content advances by while benchmarking (s). */
 const FIXED_DT = 1 / 60;
+/** A held first frame draws the UI at most (a few quads); a frame of the scene draws far more triangles. */
+const HELD_FRAME_TRIANGLES = 64;
+/** Frames to wait for the scene to draw before warming up anyway (software rendering compiles pipelines for minutes). */
+const MAX_WAIT = 6000;
 
 const flags: BenchFlags | null = typeof location === "undefined" ? null : readBenchFlags(location.search);
 /** The one World the bench runs in (the first one with a main camera), claimed on its first frame. */
@@ -65,6 +69,9 @@ export class BenchPathSystem implements ISystem {
   private readonly results: Record<string, ModeReport> = {};
   private adapter: AdapterReport | null = null;
   private overlay: HTMLElement | null = null;
+  /** Whether the scene's load reached readiness (SceneManager.whenReady), and frames waited for the scene to draw. */
+  private loaded = false;
+  private waited = 0;
 
   onCreate(): void {
     this.active = flags !== null && !claimed;
@@ -119,6 +126,13 @@ export class BenchPathSystem implements ISystem {
       this.modes.push("native");
     }
     void readAdapter().then((a) => (this.adapter = a));
+    SceneManager.whenReady().then(
+      () => (this.loaded = true),
+      (err: unknown) => {
+        console.warn("[nightcity-bench] the scene's load failed; benchmarking what drew:", err);
+        this.loaded = true;
+      },
+    );
     this.overlay = makeOverlay();
     this.beginMode(f);
   }
@@ -136,12 +150,22 @@ export class BenchPathSystem implements ISystem {
   private warmupFrame(f: BenchFlags): void {
     this.fixStep();
     this.place(0);
-    // The warm-up counts from the first frame that drew (a World's first frames can be held while its content loads).
-    if (this.frame === 0 && Graphics.frameStats.drawCalls === 0) return;
+    // The warm-up counts from the first frame that drew the scene: a World's first frames are held (the clear colour,
+    // and the UI) while its content loads and its pipelines compile, which takes minutes with software rendering.
+    if (this.frame === 0 && !this.sceneDrawn()) {
+      if (++this.waited % 300 === 0) this.status(`${this.modes[this.mode]}: waiting for the scene to draw (${this.waited} frames)`);
+      if (this.waited < MAX_WAIT) return;
+      console.warn(`[nightcity-bench] the scene hasn't drawn after ${MAX_WAIT} frames: warming up anyway.`);
+    }
     if (++this.frame < f.warmup) return;
     this.phase = "measure";
     this.frame = 0;
     this.measureFrame(f);
+  }
+
+  /** Whether the scene's load is ready (SceneManager.whenReady) and the last frame drew more than a held frame's UI. */
+  private sceneDrawn(): boolean {
+    return this.loaded && Graphics.frameStats.triangles > HELD_FRAME_TRIANGLES;
   }
 
   /** One frame of the measured part: read the last frame's stats if it was measured, then place this one. */

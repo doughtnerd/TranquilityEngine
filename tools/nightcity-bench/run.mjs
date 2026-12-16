@@ -15,7 +15,8 @@
 //      bench=poses, size=640x360 by default.
 //    - `--open`: a real browser on this machine's GPU, launched through Playwright: the installed Chrome (or Edge,
 //      `--browser msedge`; `--browser chromium` is Playwright's own), in a window, with the GPU blocklist ignored.
-//      bench=path, size=2560x1440 by default (ADR 0780's owner setup). `--headless` runs it without a window.
+//      bench=path, size=2560x1440 by default (ADR 0780's owner setup). `--headless` runs it without a window;
+//      `--software` draws with SwiftShader's WebGL2 instead of the GPU (the container's gate without the spec).
 //    - `--serve`: only serves, and prints the address to open in any browser. The page shows the report when it is done
 //      and sends it back here, which prints it, compares it and exits. bench=path, the window's own size by default.
 // 4. Writes the report (test-results/nightcity-bench.json, `--out`), prints it, and compares it with the baseline
@@ -44,7 +45,7 @@ const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "fram
 
 /** The command line as options. Throws on a bad one. */
 export function parseArgs(argv) {
-  const o = { sample: "nightcity", how: "spec", page: {}, reuse: false, port: Number(process.env.NIGHTCITY_BENCH_PORT ?? 0), browser: null, headless: false, out: join(root, "test-results/nightcity-bench.json"), baseline: null, update: false, compare: true, timeoutMin: 60 };
+  const o = { sample: "nightcity", how: "spec", page: {}, reuse: false, port: Number(process.env.NIGHTCITY_BENCH_PORT ?? 0), browser: null, headless: false, software: false, out: join(root, "test-results/nightcity-bench.json"), baseline: null, update: false, compare: true, timeoutMin: 60 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => {
@@ -60,6 +61,7 @@ export function parseArgs(argv) {
     else if (a === "--port") o.port = Number(value());
     else if (a === "--browser") o.browser = value();
     else if (a === "--headless") o.headless = true;
+    else if (a === "--software") o.software = true;
     else if (a === "--out") o.out = resolve(value());
     else if (a === "--baseline") o.baseline = resolve(value());
     else if (a === "--update-baseline") o.update = true;
@@ -231,8 +233,9 @@ async function runSpec(url, o) {
   return JSON.parse(readFileSync(o.out, "utf8"));
 }
 
-/** GPU flags for a real browser on this machine. */
-function gpuArgs() {
+/** GPU flags for a real browser on this machine (`software`: SwiftShader's WebGL2 instead, as the container's gate draws). */
+function gpuArgs(software) {
+  if (software) return ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"];
   const args = ["--ignore-gpu-blocklist", "--enable-gpu", "--enable-webgpu-developer-features", "--autoplay-policy=no-user-gesture-required"];
   // Linux: WebGPU is behind a flag in Chrome, and wants Vulkan.
   if (process.platform === "linux") args.push("--enable-unsafe-webgpu", "--enable-features=Vulkan");
@@ -249,7 +252,7 @@ async function runOpen(url, o) {
     try {
       const own = ch === "chromium";
       const executablePath = own && !existsSync(chromium.executablePath()) && existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined;
-      browser = await chromium.launch({ ...(own ? (executablePath ? { executablePath } : {}) : { channel: ch }), headless: o.headless, args: gpuArgs() });
+      browser = await chromium.launch({ ...(own ? (executablePath ? { executablePath } : {}) : { channel: ch }), headless: o.headless, args: gpuArgs(o.software) });
       console.log(`${PREFIX} browser: ${ch} ${browser.version()}${o.headless ? " (headless)" : ""}`);
       break;
     } catch (err) {
