@@ -24,8 +24,13 @@ milestone is in the plan (`2026-12-render-program.md`) and the build log (`-log.
   - M7 wave 1: planar reflection maths, light cookies and their atlas, disc and tube area lights, lens-flare assets,
     Panini, film grain, diffusion profiles, the decal buffer packing.
   - Two WebGL2 breaks that the merges introduced were found by the e2e run and fixed, each with a guard (log).
-- **Running:** M2 wave 3 (dynamic resolution switched on), M3 cluster draws, M1 wave 3 (fog and shadow checks), M7
-  settings and components.
+  - M1 complete except LOD fade in shadows (moved into M3's shadow task): fog once per pixel, graph cutouts in shadows,
+    water casts none (D21).
+  - M3 wave 2: clusters draw in the game view on WebGPU (not yet run on a real GPU).
+  - M7 wave 1 complete: settings, components, the baker's disc and tube lights; lumen area lights now give their
+    stated power for every shape.
+- **Running:** M2 wave 3 (dynamic resolution on), M3 wave 3 (two-phase occlusion; cluster shadows and LOD fade in
+  shadows). Next: M7 wave 2 (the forward renderer for decals, cookies, planar reflections, lens effects).
 - **Needs you:**
   1. **The laptop benchmark and the GPU spike kit** (both below). It decides the High tier's budget (D10) and gives the first real-GPU baseline.
   2. D12's first point (double-precision core positions) is the one call that changes the engine's core data. It's
@@ -151,3 +156,7 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
    - Composited overlay cameras keep TAA, because the upscaler's output alpha is 1.
    - `Graphics.upscaling` (ADR 0780 §1.7) is the player's override.
    *Revert:* `DEFAULT_SHARPENING` in `postEffects.ts`; `resolveUpscale`'s composited rule.
+21. **D21. Water receives shadows and casts none, opaque or transparent** (M1 wave 3).
+    - *Why:* its waves move in the vertex shader and a caster would redraw cached cascades every frame (ADR 0741);
+      nothing is visible under opaque water. Godot's rule is the same with `cast_shadow` off.
+    - *Revert:* `waterFeature.ts`'s caster flag, and its test in `babylonWater.test.ts`.

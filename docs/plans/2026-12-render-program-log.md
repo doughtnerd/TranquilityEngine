@@ -129,3 +129,27 @@
     where the ADR groups them; kept for a simpler inspector.
 - Lesson: `vitest related` over a broad change can pass 10 minutes; briefs name explicit test lists.
 
+## 2026-12-16: M7 T14, M1 wave 3 and M3 T9 merged
+
+- **M7 T14:** disc and tube emitters in the lightmap baker (uniform area sampling, PBRT), wasm 114,623 → 116,364 B
+  (gate 131 KB). Bake and real-time agree per shape (test against `ltcIntegrate`).
+  - It found that lumen area lights divided by width × height whatever the shape. Fixed by the coordinator:
+    `lightIntensityScale` takes the shape; the pure area formula moved to `render/lights/areaShapeArea.ts` so
+    `exposure.ts` stays free of the shader module.
+  - Known, for M7 wave 2: the real-time tube is ~4% dim under a thin tube and up to ~15% at grazing angles for a wide one
+    (the ADR's thin-cylinder approximation); the bake is exact. Tube bakes are noisier (half the uniform samples face
+    away); sampling the visible half would fix it.
+- **M1 wave 3:** fog once (the sky fogged itself over the volumetric grid's range: its fog now starts at the grid's
+  end); graph clip and hair in shadow maps; water casts no shadow (decision, tested). Coordinator check: the graph tests
+  fail 5/22 on the old file.
+  - Tickets: LOD fade in shadow maps (given to M3 T14, which owns `meshes.ts` and `shadowPasses.ts`); with volumetric
+    fog on, cameras without a grid (probe captures) get no height fog.
+- **M3 T9:** cluster bins drawn in the game view on WebGPU, one-phase occlusion. Not run on a GPU. It monkey-wraps the
+  engine buffer manager's `releaseBuffer` to keep Babylon from destroying the GPU-written argument buffers when a draw
+  context is disposed (logged as a Babylon-internals dependency, with a test).
+  - Follow-ups given to T13: follow the `occlusionBuffer` tier, share GpuCulling's pyramid, a lazy `ClusterScene`
+    (~20 MB per WebGPU renderer, thumbnails included), pixel error at internal resolution.
+- **Process:** three agents broke the no-heredoc rule (no harm found). The rule is restated in bold in every brief.
+- **Running:** M2 W3-A, M3 T13 (two-phase), M3 T14 (shadows and LOD fade). M7 wave 2 starts when W3-A frees
+  `frameGraph.ts` (W2-F lands its plan first).
+

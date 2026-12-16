@@ -163,7 +163,14 @@ and why. Unreal's source is under Epic's EULA: read its documentation and talks,
   - Decals are fogged by the fog's apply.
 - **Transmissive (§1, §2 step 8):** glass and graphs with a `refraction` output refract the copy by IOR and thickness, blurred by roughness at mip `roughness × 8` (`refraction.ts`). The copy is allocated while the scene has a transmissive material (about 22 MB at 1080p) and runs only in frames where the camera sees one.
 - **`depthPrepass` (§3, §4):** Babylon's `needDepthPrePass` in the colour pass; drawn into the geometry pass, discarding alpha below 0.99; and casting shadows dithered by alpha, because Babylon's shadow shader can't run the material's alpha (`depthPrepassAlpha.ts`).
-- **Not yet:** wave 3's checks (fog applied twice, LOD fade, graph clip and water in shadows).
+- **Wave 3:**
+  - Fog is applied once per pixel. The sky's own height fog starts where the drawing camera's volumetric grid ends
+    (`fogStart`, `volumetricFogEnd`); the apply pass composites the grid's far value. Godot `sky.glsl:283-295`,
+    `scene_forward_clustered.glsl:1488-1536`.
+  - A shader graph's alpha shapes its shadow: alpha clip and hair draw through a `ShadowDepthWrapper` with the plain
+    clip; a transparent graph with `depthPrepass` dithers by its alpha. Godot `scene_forward_clustered.glsl:1348-1360`.
+  - Water receives shadows and casts none, opaque or transparent (Godot's `cast_shadow` off).
+- **Not yet:** LOD fade in shadow maps (casters switch at the fade midpoint; moved to 0781 wave 3's shadow task).
 
 ## Alternatives considered
 
