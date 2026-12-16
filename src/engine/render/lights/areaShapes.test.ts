@@ -4,7 +4,7 @@ import { AREA_SHAPE_FUNCTIONS, AREA_SHAPE_IDS, AREA_SHAPE_KSL, AREA_SHAPES, area
 type V3 = [number, number, number];
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
-const sub = (a: readonly number[], b: readonly number[]): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const sub = (a: ArrayLike<number>, b: ArrayLike<number>): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: readonly number[], b: readonly number[]): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: readonly number[], b: readonly number[]): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a: readonly number[]): V3 => {
