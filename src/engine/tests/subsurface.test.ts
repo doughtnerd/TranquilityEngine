@@ -172,10 +172,10 @@ describe("the frame's profile table (ADR 0691 §2)", () => {
     expect(table.count).toBe(2);
     expect(Array.from(table.data.slice(4, 8))).toEqual([1, 0.5, 0.25, 1]);
     expect(table.data[3]).toBeCloseTo(1.911, 5);
-    expect(Array.from(table.data.slice(8))).toEqual(new Array(24).fill(0));
+    expect(Array.from(table.data.slice(8))).toEqual(new Array(SUBSURFACE_MAX_PROFILES * 4 - 8).fill(0));
   });
 
-  it("holds 8, then gives the nearest one's id with a warning, once", () => {
+  it("holds SUBSURFACE_MAX_PROFILES, then gives the nearest one's id with a warning, once", () => {
     const warn = vi.fn();
     const table = new SubsurfaceProfileTable(warn);
     for (let k = 0; k < SUBSURFACE_MAX_PROFILES; k++) expect(table.add(profile(k + 1))).toBe(k);
@@ -264,7 +264,7 @@ describe("the subsurface pass's shader (ADR 0691 §2)", () => {
 
   it("reads the profile id from the diffuse target's alpha: Babylon's 0 and 1 aren't skin", () => {
     const decode = SUBSURFACE_COMMON.js().fn("mycoSssProfileId");
-    expect([decode(0), decode(1), decode(SUBSURFACE_ID_BASE), decode(SUBSURFACE_ID_BASE + 0.4), decode(SUBSURFACE_ID_BASE + 7), decode(99)]).toEqual([-1, -1, 0, 0, 7, 7]);
+    expect([decode(0), decode(1), decode(SUBSURFACE_ID_BASE), decode(SUBSURFACE_ID_BASE + 0.4), decode(SUBSURFACE_ID_BASE + 7), decode(99)]).toEqual([-1, -1, 0, 0, 7, SUBSURFACE_MAX_PROFILES - 1]);
   });
 
   it("adds nothing off skin, nor where skin's diffuse light is even", () => {

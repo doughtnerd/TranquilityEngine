@@ -151,7 +151,7 @@ describe("Babylon materials stamp their surface", () => {
     expect([autoSeeThrough.useAlphaFromAlbedoTexture, autoSeeThrough.alphaMode, surfaceOfMaterial(autoSeeThrough)]).toEqual([
       true,
       Constants.ALPHA_PREMULTIPLIED,
-      { kind: "transparent", blend: "premultiplied", depthPrepass: false, priority: 0, transmissive: false, reactive: 0 },
+      { kind: "transparent", blend: "premultiplied", depthPrepass: false, priority: 0, transmissive: false, reactive: 0, backThenFront: false },
     ]);
   });
 
@@ -177,7 +177,7 @@ describe("Babylon materials stamp their surface", () => {
     expect([hair.transparencyMode, surfaceOfMaterial(hair)]).toEqual([PBRMaterial.PBRMATERIAL_ALPHATEST, expect.objectContaining({ kind: "cutout", priority: 3 })]);
     const glass = builtin({ transmission: 0.8, alphaMode: "opaque", renderPriority: 2 }, "physical");
     // ADR 0779 §2 step 8: glass refracts the scene colour behind it, in the transmissive queue.
-    expect(surfaceOfMaterial(glass)).toEqual({ kind: "transparent", blend: "alpha", depthPrepass: false, priority: 2, transmissive: true, reactive: 0 });
+    expect(surfaceOfMaterial(glass)).toEqual({ kind: "transparent", blend: "alpha", depthPrepass: false, priority: 2, transmissive: true, reactive: 0, backThenFront: false });
     applyBuiltinSettings(glass, { ...defaultMaterialSettings("physical"), alphaMode: "opaque" });
     expect(surfaceOfMaterial(glass).kind).toBe("opaque"); // stops being glass
   });

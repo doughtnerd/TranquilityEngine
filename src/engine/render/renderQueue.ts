@@ -35,9 +35,15 @@ export interface Surface {
    * reactive mask above the automatic value. Kept to the mask's 8 bits (`surfaceOf`).
    */
   readonly reactive: number;
+  /**
+   * ADR 0785 §7, HDRP's "Back Then Front Rendering": a double-sided transparent or transmissive surface draws its back
+   * faces, then its front faces, in its one sorted draw (Babylon's `separateCullingPass`). Only a transparent surface
+   * without `depthPrepass` keeps it (`surfaceOf`): the prepass would write the front faces' depth and hide the back ones.
+   */
+  readonly backThenFront: boolean;
 }
 
-export const OPAQUE_SURFACE: Surface = Object.freeze({ kind: "opaque", blend: "alpha", depthPrepass: false, priority: 0, transmissive: false, reactive: 0 });
+export const OPAQUE_SURFACE: Surface = Object.freeze({ kind: "opaque", blend: "alpha", depthPrepass: false, priority: 0, transmissive: false, reactive: 0, backThenFront: false });
 
 /** The queues, in draw order (ADR 0779 §2). */
 export type RenderQueue = "opaque" | "cutout" | "sky" | "decal" | "transmissive" | "transparent" | "overlay";

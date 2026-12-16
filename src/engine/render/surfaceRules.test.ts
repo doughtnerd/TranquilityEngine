@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OPAQUE_SURFACE } from "./renderQueue";
-import { resolveSurface, surfaceOf, surfaceRule } from "./surfaceRules";
+import { backThenFrontCleared, fixedRule, keepsBackThenFront, resolveSurface, surfaceOf, surfaceRule } from "./surfaceRules";
 
 // ADR 0780 §1.4: `Surface.reactive` is part of the shared surface's identity, kept to the mask's 8 bits.
 describe("surfaceOf's reactive value", () => {
@@ -37,5 +37,61 @@ describe("surfaceOf's reactive value", () => {
     expect(surfaceOf("opaque", "alpha", false, 0, false, Number.NaN)).toBe(surfaceOf("opaque"));
     expect(surfaceOf("opaque", "alpha", false, 0, false, 7).reactive).toBe(1);
     expect(surfaceOf("opaque", "alpha", false, 0, false, 0.5001)).toBe(surfaceOf("opaque", "alpha", false, 0, false, 0.5));
+  });
+});
+
+// ADR 0785 §7: HDRP's back-then-front pass for double-sided transparent surfaces.
+describe("surfaceOf's backThenFront", () => {
+  it("defaults to false, on every kind and on OPAQUE_SURFACE", () => {
+    expect(OPAQUE_SURFACE.backThenFront).toBe(false);
+    for (const kind of ["opaque", "cutout", "transparent"] as const) expect(surfaceOf(kind).backThenFront).toBe(false);
+  });
+
+  it("is kept on a transparent surface, transmissive or not, and is its own shared surface", () => {
+    for (const transmissive of [false, true]) {
+      const s = surfaceOf("transparent", "alpha", false, 0, transmissive, 0, true);
+      expect([s.backThenFront, s.transmissive]).toEqual([true, transmissive]);
+      expect(surfaceOf("transparent", "alpha", false, 0, transmissive, 0, true)).toBe(s);
+      expect(surfaceOf("transparent", "alpha", false, 0, transmissive)).not.toBe(s);
+    }
+  });
+
+  it("doesn't collide with the other fields' bits (every blend, priority and reactive value)", () => {
+    for (const blend of ["alpha", "premultiplied", "additive", "multiply"] as const)
+      for (const priority of [-128, 0, 127])
+        for (const reactive of [0, 1]) {
+          const s = surfaceOf("transparent", blend, false, priority, true, reactive, true);
+          expect([s.blend, s.priority, s.reactive, s.transmissive, s.depthPrepass, s.backThenFront]).toEqual([blend, priority, reactive, true, false, true]);
+        }
+  });
+
+  it("is dropped on opaque and cutout surfaces, which have no back-to-front draw", () => {
+    expect(surfaceOf("opaque", "alpha", false, 0, false, 0, true)).toBe(surfaceOf("opaque"));
+    expect(surfaceOf("cutout", "alpha", false, 0, false, 0, true)).toBe(surfaceOf("cutout"));
+    expect(keepsBackThenFront("opaque", false)).toBe(false);
+    expect(keepsBackThenFront("cutout", false)).toBe(false);
+    expect(backThenFrontCleared("opaque", false, true)).toBe(false);
+  });
+
+  it("is cleared with depthPrepass, which would hide the back faces, and that is reported", () => {
+    const s = surfaceOf("transparent", "alpha", true, 0, false, 0, true);
+    expect([s.depthPrepass, s.backThenFront]).toEqual([true, false]);
+    expect(s).toBe(surfaceOf("transparent", "alpha", true));
+    expect(keepsBackThenFront("transparent", true)).toBe(false);
+    expect(keepsBackThenFront("transparent", false)).toBe(true);
+    expect(backThenFrontCleared("transparent", true, true)).toBe(true);
+    expect(backThenFrontCleared("transparent", true, false)).toBe(false);
+    expect(backThenFrontCleared("transparent", false, true)).toBe(false);
+  });
+
+  it("goes through authored rules: blend and auto keep it while transparent, and runtime alpha decides for auto", () => {
+    expect(resolveSurface(surfaceRule("blend", "alpha", false, 0, true), { alpha: 1 }).backThenFront).toBe(true);
+    expect(resolveSurface(fixedRule("transparent", "additive", false, 0, true), { alpha: 1 }).backThenFront).toBe(true);
+    const auto = surfaceRule("auto", "alpha", false, 0, true);
+    expect(resolveSurface(auto, { alpha: 0.5 }).backThenFront).toBe(true);
+    expect(resolveSurface(auto, { alpha: 1 }).backThenFront).toBe(false);
+    expect(resolveSurface(surfaceRule("blend", "alpha", true, 0, true), { alpha: 1 }).backThenFront).toBe(false);
+    expect(surfaceRule("blend", "alpha", false, 0, true)).not.toBe(surfaceRule("blend"));
+    expect(surfaceRule("blend", "alpha", false, 0, true).backThenFront).toBe(true);
   });
 });
