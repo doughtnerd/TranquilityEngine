@@ -105,3 +105,19 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
    single-precision physics within ±4 km, client-local crowds simulated in TypeScript.
    *Why:* Unreal's Large World Coordinates are doubles too; an 8 km single-precision cap doesn't fit a Cyberpunk-scale
    city. *Revert:* set 0786 to Proposed; nothing is built until M8 wave 1 (after M3 wave 3 and M4 wave 2).
+13. **D13. The FSR 2.2 port keeps FSR's own choices where ADR 0780's text differs** (M2 wave 1):
+   - 3×3 Lanczos taps, not 16.
+   - The masks target is RGBA8, with a third channel for the accumulation mask.
+   - A 4-frame luma history target, for luma instability.
+   - The history's alpha holds FSR 2.2's temporal reactive factor.
+   *Why:* FSR 2.2's shipped shaders do it this way. The extra targets still fit WebGL2's 4 draw buffers.
+   *Revert:* per item in `upscalerShaders.ts`. The record gets an "As built" note at M2's end.
+14. **D14. GPU timing runs only while someone reads `frameStats.gpuMs`, and stays on for 1 s after the last read.**
+   *Why:* timestamp queries cost GPU time and stall some drivers. The bench and the Stats overlay read it every
+   frame, so it's on when it's watched. The first frames of a read may show NaN.
+   *Revert:* set the linger time in `BabylonRenderer.ts` to infinite.
+15. **D15. Starting M3 waves 0 and 1 before M1 and M2 finish.** ADR 0781 says to start after them. Its contracts and
+   wave 1 (builder, file, pool, kernels, import setting) touch no file M1 or M2 is editing, and it's the longest
+   milestone.
+   *Why:* time; the record's reason was file overlap (`meshBatches.ts`, `replayedDraws.ts`), which wave 1 doesn't touch.
+   *Revert:* n/a. Wave 2, which wires the frame, still waits for M1 and M2.
