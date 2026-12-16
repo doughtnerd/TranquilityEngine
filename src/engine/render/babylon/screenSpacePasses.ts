@@ -183,6 +183,9 @@ export function addScreenSpacePasses(
     reactive = new FrameGraphReactiveMaskTask(`reactive${i}`, graph, up.viewport);
     reactive.colorTexture = source;
     reactive.opaqueTexture = up.opaque;
+    // ADR 0780 §1.4: the materials' own reactive values (`Surface.reactive`), which the geometry pass wrote in the linear
+    // velocity target's blue (`plan.geometry.reactive`, `geometryFlags.ts`).
+    if (plan.geometry?.reactive) reactive.compositionTexture = geometry.geometryLinearVelocityTexture;
     graph.addTask(reactive);
     upscale = new FrameGraphMycoUpscaleTask(`upscale${i}`, graph, up.camera, up.viewport, plan.upscale.guides);
     upscale.colorTexture = source;

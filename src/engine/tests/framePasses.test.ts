@@ -184,3 +184,23 @@ describe("the planar and post slots (§1, §4)", () => {
     expect(s.names()).toContain("upscale0");
   });
 });
+
+describe("the reactive mask's composition channel (ADR 0780 §1.4)", () => {
+  it("reads the materials' reactive from an RGBA linear motion target on an upscaling camera", async () => {
+    const s = setup(effects({ antialias: "taa" }), "Ultra", "quality");
+    await s.draw();
+    const geometry = s.named<FrameGraphGeometryRendererTask>("geometry0");
+    expect(s.named<FrameGraphReactiveMaskTask>("reactive0").compositionTexture).toBe(geometry.geometryLinearVelocityTexture);
+    const linear = geometry.textureDescriptions.find((d) => d.type === Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE);
+    expect(linear?.textureFormat).toBe(Constants.TEXTUREFORMAT_RGBA);
+  });
+
+  it("leaves the linear motion target two channels on a camera that doesn't upscale (TAA alone)", async () => {
+    const s = setup(effects({ antialias: "taa" }));
+    s.view.backdrop = new Color4(0, 0, 0, 0); // composited over a backdrop: TAA, never the upscaler (ADR 0780 §1.7)
+    await s.draw();
+    expect(s.names()).toContain("taa0");
+    const linear = s.named<FrameGraphGeometryRendererTask>("geometry0").textureDescriptions.find((d) => d.type === Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE);
+    expect(linear?.textureFormat).toBe(Constants.TEXTUREFORMAT_RG);
+  });
+});

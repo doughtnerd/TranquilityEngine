@@ -8,8 +8,12 @@
  *   cutoff. `opaque` is ADR 0779's scene colour copy, taken before the blended queues draw; `final` is the internal image
  *   the upscaler takes (after the half-res composite). So what draws without motion vectors (transparent queues,
  *   particles, ribbons, world canvases, the half-res composite) leans the upscaler toward the current frame.
- * - **G, composition** (FSR 2's transparency-and-composition mask): 0 for now. Materials whose `reactive` is above 0
- *   write it in a later pass (ADR 0780 §1.4, once materials carry the field).
+ * - **G, composition** (FSR 2's transparency-and-composition mask, `ffx_fsr2_upsample.h`'s `fTransparencyAndComposition`):
+ *   the materials' own `Surface.reactive` (ADR 0780 §1.4), which the geometry pass wrote into its linear velocity
+ *   target's blue (`geometryFlags.ts`, on upscaling cameras only: `CameraPassPlan.geometry.reactive`) and this pass
+ *   copies (`compositionTexture`); 0 without it. In place of a depth-equal pass drawing the opaque meshes again: the
+ *   geometry pass already draws each of them once with the same vertex code, so the value costs one channel of a target
+ *   it writes anyway, and no draw, pipeline or shader variant.
  *
  * The pass draws into this frame's sub-rectangle of its max-size target (ADR 0780 §2.1) and reads through the viewport
  * helpers (`viewportScale.ts`). Colour is pre-exposed as the upscaler's is (ADR 0707): the camera's exposure, or with
@@ -44,9 +48,12 @@ const SOURCE = shaderSource(
   /* KSL */ `
 // reactiveInfo: the scale, the cutoff, the exposure, 1 with automatic exposure (or 0).
 UNIFORM(KV4, reactiveInfo);
+// reactiveComposition.x: 1 when reactiveCompositionSampler holds the materials' reactive in its blue (or 0: none).
+UNIFORM(KV4, reactiveComposition);
 TEXTURE2D(reactiveColor);
 TEXTURE2D(reactiveOpaque);
 TEXTURE2D(reactiveExposureSampler);
+TEXTURE2D(reactiveCompositionSampler);
 `,
   VIEWPORT_SCALE_KSL,
   /* KSL */ `
@@ -61,7 +68,7 @@ FN(KV3, mycoReactiveTonemap, KV3 c, KF k) {
   return e / (max(max(e.x, e.y), e.z) + 1.0);
 }
 
-// The mask at a viewport UV: R reactive (autogen), G composition (0 for now).
+// The mask at a viewport UV: R reactive (autogen), G composition (the materials' reactive).
 FN(KV4, mycoReactiveMask, KV2 uv) {
   VAR(KV2, at) = mycoViewUv(uv);
   VAR(KF, k) = mycoReactiveExposure();
@@ -69,7 +76,8 @@ FN(KV4, mycoReactiveMask, KV2 uv) {
   VAR(KV3, pre) = mycoReactiveTonemap(KTEX(reactiveOpaque, at).xyz, k);
   VAR(KV3, delta) = abs(post - pre);
   VAR(KF, r) = min(max(delta.x, max(delta.y, delta.z)) * UNI(reactiveInfo).x, UNI(reactiveInfo).y);
-  return KV4(r, 0.0, 0.0, 1.0);
+  VAR(KF, g) = clamp(KTEX(reactiveCompositionSampler, at).z * UNI(reactiveComposition).x, 0.0, 1.0);
+  return KV4(r, g, 0.0, 1.0);
 }
 `,
 );
@@ -78,8 +86,8 @@ FN(KV4, mycoReactiveMask, KV2 uv) {
 export const REACTIVE_MASK: ReactiveMaskShader = {
   name: "mycoReactiveMask",
   source: SOURCE,
-  uniforms: ["reactiveInfo", ...VIEWPORT_SCALE_UNIFORMS],
-  samplers: ["reactiveColor", "reactiveOpaque", "reactiveExposureSampler"],
+  uniforms: ["reactiveInfo", "reactiveComposition", ...VIEWPORT_SCALE_UNIFORMS],
+  samplers: ["reactiveColor", "reactiveOpaque", "reactiveExposureSampler", "reactiveCompositionSampler"],
 };
 
 ShaderStore.ShadersStore[`${REACTIVE_MASK.name}PixelShader`] = `varying vec2 vUV;\n${SOURCE.text("glsl")}\nvoid main(void) {\n  gl_FragColor = mycoReactiveMask(vUV);\n}\n`;
@@ -87,11 +95,14 @@ ShaderStore.ShadersStoreWGSL[`${REACTIVE_MASK.name}PixelShader`] = `varying vUV:
 
 /**
  * One camera's reactive mask. Set the final internal image (`colorTexture`) and the scene colour copy (`opaqueTexture`)
- * before the graph records; `outputTexture` (R8G8, the camera's max internal size) is what the upscaler reads.
+ * before the graph records, and the geometry pass's linear velocity (`compositionTexture`) when its blue holds the
+ * materials' reactive; `outputTexture` (R8G8, the camera's max internal size) is what the upscaler reads.
  */
 export class FrameGraphReactiveMaskTask extends FrameGraphTask {
   colorTexture: FrameGraphTextureHandle | undefined;
   opaqueTexture: FrameGraphTextureHandle | undefined;
+  /** The geometry pass's RGBA linear velocity, its blue the materials' reactive (G), or undefined: G is 0. */
+  compositionTexture: FrameGraphTextureHandle | undefined;
   /** Automatic exposure's adapted EV, or null without it. Set before the graph records. */
   exposureEv: AdaptedEv | null = null;
   readonly outputTexture: FrameGraphTextureHandle;
@@ -143,13 +154,14 @@ export class FrameGraphReactiveMaskTask extends FrameGraphTask {
   }
 
   record(): void {
-    const { colorTexture: color, opaqueTexture: opaque } = this;
+    const { colorTexture: color, opaqueTexture: opaque, compositionTexture: composition } = this;
     if (color === undefined || opaque === undefined) throw new Error(`reactive mask task "${this.name}": colour and opaque textures are required`);
     const ev = this.exposureEv;
     const pass = this._frameGraph.addRenderPass(this.name);
     pass.setRenderTarget(this.outputTexture);
     pass.addDependencies([color, opaque]);
     if (ev?.handle !== undefined) pass.addDependencies(ev.handle);
+    if (composition !== undefined) pass.addDependencies(composition);
     const engine = this._frameGraph.engine;
     const viewport = this.viewport;
     const bind = (): void => {
@@ -160,6 +172,9 @@ export class FrameGraphReactiveMaskTask extends FrameGraphTask {
       else this.context!.bindTextureHandle(effect, "reactiveExposureSampler", ev?.handle ?? color);
       this.context!.bindTextureHandle(effect, "reactiveColor", color);
       this.context!.bindTextureHandle(effect, "reactiveOpaque", opaque);
+      // Without the materials' reactive, G reads the colour and weighs it 0 (a texture must be bound either way).
+      effect.setFloat4("reactiveComposition", composition !== undefined ? 1 : 0, 0, 0, 0);
+      this.context!.bindTextureHandle(effect, "reactiveCompositionSampler", composition ?? color);
       this.effect.bind();
     };
     pass.setExecuteFunc((context) => {
@@ -168,11 +183,13 @@ export class FrameGraphReactiveMaskTask extends FrameGraphTask {
       context.setTextureSamplingMode(color, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
       // The copy is sampled trilinearly by the transmissive queue (drawn before this); its level 0 here, texel for texel.
       context.setTextureSamplingMode(opaque, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
+      if (composition !== undefined) context.setTextureSamplingMode(composition, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
       drawInViewport(context, engine, viewport, this.effect.drawWrapper, bind);
     });
     const disabled = this._frameGraph.addRenderPass(`${this.name}_disabled`, true);
     disabled.setRenderTarget(this.outputTexture);
     disabled.addDependencies([color, opaque]);
+    if (composition !== undefined) disabled.addDependencies(composition);
     disabled.setExecuteFunc(() => {});
   }
 
