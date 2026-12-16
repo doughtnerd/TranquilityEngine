@@ -5,7 +5,7 @@
  * KSL text `PAGE_MATH` (the kernels include `PAGE_MATH.text("wgsl")`), so both run the same rules; the tests run the
  * KSL as JavaScript (`PAGE_MATH.js()`) against the same hand cases. Renderer-neutral. Internal: not public API.
  *
- * Contract written by the M4 lead before wave 1; T1 fills the bodies.
+ * Contract written by the M4 lead before wave 1; T1 filled the bodies.
  *
  * **Conventions.**
  * - A sun level k is a `VIRTUAL_TEXELS`-wide square of half-width 2^k metres: its texel is 2^(k − 13) m and its page
@@ -38,7 +38,7 @@ export const LOCAL_MIPS = 8;
 export const MIP_START: readonly number[] = Object.freeze([0, 16384, 20480, 21504, 21760, 21824, 21840, 21844, 21845]);
 /** Page-table entries of a local map (a spot, or one point face). */
 export const LOCAL_ENTRIES = 21845;
-/** A point light's faces (+X, −X, +Y, −Y, +Z, −Z: Babylon's `getShadowDirection` order, as 0711 draws them). */
+/** A point light's faces (+X, −X, −Y, +Y, +Z, −Z: Babylon's `PointLight.getShadowDirection` order, as 0711 draws them). */
 export const POINT_FACES = 6;
 /** A level k's texel is 2^(k − `LEVEL_TEXEL_SHIFT`) metres (its half-width 2^k over 2^13 texels). */
 export const LEVEL_TEXEL_SHIFT = 13;
@@ -60,111 +60,127 @@ export const RANK_COUNT = 32;
 /** LRU age buckets (`layout.ts`'s `AGE_BUCKETS`). */
 export const AGE_BUCKET_COUNT = 8;
 
-const notBuilt = (): never => {
-  throw new Error("vsm page math: not built yet (ADR 0782 wave 1, T1)");
-};
-
 /** A sun level's texel in metres. */
 export function levelTexel(level: number): number {
-  return notBuilt();
+  return 2 ** (level - LEVEL_TEXEL_SHIFT);
 }
 
 /** A sun level's page width in metres. */
 export function levelPageWidth(level: number): number {
-  return notBuilt();
+  return 2 ** (level - LEVEL_PAGE_SHIFT);
 }
 
-/** The page a level's window is centred on for a camera at light-space `coordinate` (one axis): whole pages, rounded. */
+/**
+ * The page a level's window is centred on for a camera at light-space `coordinate` (one axis): whole pages, the nearest
+ * (half up), so the camera stays within half a page of the window's centre and the window moves a page at a time.
+ */
 export function levelOrigin(coordinate: number, level: number): number {
-  return notBuilt();
+  return Math.floor(coordinate / levelPageWidth(level) + 0.5);
 }
 
-/** A page's toroidal slot (one axis), 0…`PAGES − 1`, for any page number. */
+/** A page's toroidal slot (one axis), 0…`PAGES − 1`, for any page number (negative too). */
 export function slotOf(page: number): number {
-  return notBuilt();
+  return page & (PAGES - 1);
 }
 
 /** The page in the window around `origin` (one axis) whose slot is `slot`. */
 export function slotPage(slot: number, origin: number): number {
-  return notBuilt();
+  const lo = origin - HALF_PAGES;
+  return lo + ((slot - slotOf(lo)) & (PAGES - 1));
 }
 
 /** Whether `page` (one axis) is in the window around `origin`. */
 export function inWindow(page: number, origin: number): boolean {
-  return notBuilt();
+  return page >= origin - HALF_PAGES && page < origin + HALF_PAGES;
 }
 
 /** A sun page's entry in its level's table. */
 export function sunEntry(pageX: number, pageY: number): number {
-  return notBuilt();
+  return slotOf(pageY) * PAGES + slotOf(pageX);
 }
 
 /** The first page (one axis) a span from `lo` metres covers in a window around `origin`, clipped to the window. */
 export function pageFirst(lo: number, pageWidth: number, origin: number): number {
-  return notBuilt();
+  return Math.max(Math.floor(lo / pageWidth), origin - HALF_PAGES);
 }
 
 /** The last page (one axis) a span to `hi` metres covers, clipped to the window; below `pageFirst` when it misses. */
 export function pageLast(hi: number, pageWidth: number, origin: number): number {
-  return notBuilt();
+  return Math.min(Math.floor(hi / pageWidth), origin + HALF_PAGES - 1);
 }
 
-/** The sun level whose texel matches a pixel's world `footprint` (metres), plus `bias`, clamped to the levels. */
+/**
+ * The sun level whose texel matches a pixel's world `footprint` (metres), plus `bias`, clamped to the levels: the
+ * coarsest level whose texel is no larger than the footprint, so a texel is ½–1 of the pixel (ADR 0782 §9's page
+ * count). A footprint of 0 or less takes the first level.
+ */
 export function sunLevel(footprint: number, firstLevel: number, lastLevel: number, bias: number): number {
-  return notBuilt();
+  if (!(footprint > 0)) return firstLevel;
+  const level = Math.floor(Math.log2(footprint) + LEVEL_TEXEL_SHIFT + bias);
+  return Math.min(Math.max(level, firstLevel), lastLevel);
 }
 
 /** Pages a side of a local map's mip. */
 export function mipPages(mip: number): number {
-  return notBuilt();
+  return PAGES >> mip;
 }
 
 /** A local map's entry for page (x, y) of `mip`. */
 export function localEntry(mip: number, x: number, y: number): number {
-  return notBuilt();
+  return MIP_START[mip]! + y * mipPages(mip) + x;
 }
 
 /** The mip of a local map's entry (its offset from the map's first entry). */
 export function entryMip(entry: number): number {
-  return notBuilt();
+  let mip = 0;
+  while (mip < LOCAL_MIPS - 1 && entry >= MIP_START[mip + 1]!) mip++;
+  return mip;
 }
 
 /**
  * The mip of a local map whose texel matches a pixel's `footprint` at clip w `w` (`texel` the map's mip-0 texel per
- * metre of w), plus `bias`, clamped to 0…`LOCAL_MIPS − 1`.
+ * metre of w), plus `bias`, clamped to 0…`LOCAL_MIPS − 1`: the coarsest mip whose texel is no larger than the footprint.
  */
 export function localMip(footprint: number, w: number, texel: number, bias: number): number {
-  return notBuilt();
+  const t0 = texel * w;
+  if (!(footprint > 0) || !(t0 > 0)) return 0;
+  const mip = Math.floor(Math.log2(footprint / t0) + bias);
+  return Math.min(Math.max(mip, 0), LOCAL_MIPS - 1);
 }
 
 /** The page (one axis) of an ndc coordinate in a mip `pages` wide, clamped to the map. */
 export function ndcPage(ndc: number, pages: number): number {
-  return notBuilt();
+  return Math.min(Math.max(Math.floor((ndc * 0.5 + 0.5) * pages), 0), pages - 1);
 }
 
-/** The cube face (0 +X, 1 −X, 2 +Y, 3 −Y, 4 +Z, 5 −Z) a direction from a point light falls in; ties favour x, then y. */
+/** The cube face a direction from a point light falls in (`POINT_FACES` order); ties favour x, then y. */
 export function cubeFace(dx: number, dy: number, dz: number): number {
-  return notBuilt();
+  const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
+  if (ax >= ay && ax >= az) return dx >= 0 ? 0 : 1;
+  if (ay >= az) return dy >= 0 ? 3 : 2;
+  return dz >= 0 ? 4 : 5;
 }
 
 /** The coarse level: the first whose pages are at least `shadowDistance / 4` wide, clamped to the levels. */
 export function coarseLevel(shadowDistance: number, firstLevel: number, lastLevel: number): number {
-  return notBuilt();
+  const level = Math.ceil(LEVEL_PAGE_SHIFT + Math.log2(Math.max(shadowDistance, 1e-6) / 4));
+  return Math.min(Math.max(level, firstLevel), lastLevel);
 }
 
 /** The angle in radians a level may turn before it is redrawn in a new basis: `BAND_DEGREES × 2^(level − firstLevel)`. */
 export function bandAngle(level: number, firstLevel: number): number {
-  return notBuilt();
+  return ((BAND_DEGREES * Math.PI) / 180) * 2 ** (level - firstLevel);
 }
 
 /** Whether a level drawn with light direction `a` must be redrawn for direction `b` (unit vectors). */
 export function bandExceeded(ax: number, ay: number, az: number, bx: number, by: number, bz: number, level: number, firstLevel: number): boolean {
-  return notBuilt();
+  const cos = Math.min(Math.max(ax * bx + ay * by + az * bz, -1), 1);
+  return Math.acos(cos) > bandAngle(level, firstLevel);
 }
 
 /** A page's render rank (0 finest … `RANK_COUNT − 1` coarsest): its map's rank base plus its mip, clamped. */
 export function rankOf(rankBase: number, mip: number): number {
-  return notBuilt();
+  return Math.min(rankBase + mip, RANK_COUNT - 1);
 }
 
 /**
@@ -172,9 +188,97 @@ export function rankOf(rankBase: number, mip: number): number {
  * else 0 (oldest, `evictFrames × 2^7` and more) … `AGE_BUCKET_COUNT − 1` (just reclaimable).
  */
 export function ageBucket(age: number, evictFrames: number): number {
-  return notBuilt();
+  if (age < evictFrames) return -1;
+  const doublings = Math.floor(Math.log2(age / evictFrames));
+  return AGE_BUCKET_COUNT - 1 - Math.min(doublings, AGE_BUCKET_COUNT - 1);
 }
 
-/** The same rules in KSL (`vsm…` functions), for the kernels' WGSL and the tests' JavaScript. */
+/**
+ * The same rules in KSL, for the kernels (`PAGE_MATH.text("wgsl")`) and the tests (`PAGE_MATH.js()`). Integers are
+ * `KI` (page numbers may be negative); `vsmMipStart(m)` is `MIP_START[m]` in closed form, `(4^8 − 4^(8 − m)) / 3`.
+ */
 export const PAGE_MATH: ShaderSource = shaderSource(/* KSL */ `
+FN(KF, vsmLevelTexel, KI level) {
+  return exp2(KF(level - ${LEVEL_TEXEL_SHIFT}));
+}
+FN(KF, vsmLevelPageWidth, KI level) {
+  return exp2(KF(level - ${LEVEL_PAGE_SHIFT}));
+}
+FN(KI, vsmLevelOrigin, KF coord, KI level) {
+  return KI(floor(coord / vsmLevelPageWidth(level) + 0.5));
+}
+FN(KI, vsmSlotOf, KI page) {
+  return page & ${PAGES - 1};
+}
+FN(KI, vsmSlotPage, KI slot, KI origin) {
+  VAR(KI, lo) = origin - ${HALF_PAGES};
+  return lo + ((slot - vsmSlotOf(lo)) & ${PAGES - 1});
+}
+FN(KB, vsmInWindow, KI page, KI origin) {
+  return page >= origin - ${HALF_PAGES} && page < origin + ${HALF_PAGES};
+}
+FN(KI, vsmSunEntry, KI x, KI y) {
+  return vsmSlotOf(y) * ${PAGES} + vsmSlotOf(x);
+}
+FN(KI, vsmPageFirst, KF lo, KF width, KI origin) {
+  return max(KI(floor(lo / width)), origin - ${HALF_PAGES});
+}
+FN(KI, vsmPageLast, KF hi, KF width, KI origin) {
+  return min(KI(floor(hi / width)), origin + ${HALF_PAGES - 1});
+}
+FN(KI, vsmSunLevel, KF footprint, KI firstLevel, KI lastLevel, KF bias) {
+  if (footprint <= 0.0) {
+    return firstLevel;
+  }
+  VAR(KF, level) = floor(log2(footprint) + ${LEVEL_TEXEL_SHIFT}.0 + bias);
+  return KI(clamp(level, KF(firstLevel), KF(lastLevel)));
+}
+FN(KI, vsmMipPages, KI mip) {
+  return ${PAGES} >> KU(mip);
+}
+FN(KI, vsmMipStart, KI mip) {
+  return (65536 - (1 << KU(2 * (8 - mip)))) / 3;
+}
+FN(KI, vsmLocalEntry, KI mip, KI x, KI y) {
+  return vsmMipStart(mip) + y * vsmMipPages(mip) + x;
+}
+FN(KI, vsmEntryMip, KI entry) {
+  VAR(KI, mip) = 0;
+  for (VAR(KI, m) = 1; m < ${LOCAL_MIPS}; m++) {
+    if (entry >= vsmMipStart(m)) {
+      mip = m;
+    }
+  }
+  return mip;
+}
+FN(KI, vsmLocalMip, KF footprint, KF w, KF texel, KF bias) {
+  VAR(KF, t0) = texel * w;
+  if (footprint <= 0.0 || t0 <= 0.0) {
+    return 0;
+  }
+  return KI(clamp(floor(log2(footprint / t0) + bias), 0.0, ${LOCAL_MIPS - 1}.0));
+}
+FN(KI, vsmNdcPage, KF ndc, KI pages) {
+  return KI(clamp(floor((ndc * 0.5 + 0.5) * KF(pages)), 0.0, KF(pages - 1)));
+}
+FN(KI, vsmCubeFace, KV3 d) {
+  VAR(KV3, a) = abs(d);
+  if (a.x >= a.y && a.x >= a.z) {
+    return select(1, 0, d.x >= 0.0);
+  }
+  if (a.y >= a.z) {
+    return select(2, 3, d.y >= 0.0);
+  }
+  return select(5, 4, d.z >= 0.0);
+}
+FN(KI, vsmRankOf, KI rankBase, KI mip) {
+  return min(rankBase + mip, ${RANK_COUNT - 1});
+}
+FN(KI, vsmAgeBucket, KI age, KI evictFrames) {
+  if (age < evictFrames) {
+    return -1;
+  }
+  VAR(KI, doublings) = KI(floor(log2(KF(age) / KF(evictFrames))));
+  return ${AGE_BUCKET_COUNT - 1} - min(doublings, ${AGE_BUCKET_COUNT - 1});
+}
 `);
