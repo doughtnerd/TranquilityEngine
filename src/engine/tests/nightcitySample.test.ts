@@ -106,8 +106,8 @@ describe("night city sample", () => {
 
     const missing = [...collectAssetRefs("scenes/main.scene.json")].filter((ref) => !Assets.has(ref.replace(/^asset:/, "").split("#")[0]!));
     expect(missing).toEqual([]);
-    // A headless World doesn't generate LOD levels (the editor does, game builds bake them): that note is expected.
-    const headlessLodNote = /asks for LOD levels, which only the editor generates and game builds bake/;
+    // A headless World doesn't generate LOD levels or build cluster meshes (the editor does, game builds bake them): those notes are expected.
+    const headlessLodNote = /asks for (LOD levels, which only the editor generates|cluster meshes, which only the editor builds) and game builds bake/;
     expect(warn.mock.calls.map((c) => c.join(" ")).filter((m) => !headlessLodNote.test(m))).toEqual([]);
     expect(error.mock.calls.map((c) => c.join(" "))).toEqual([]);
 

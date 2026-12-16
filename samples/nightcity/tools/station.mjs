@@ -56,25 +56,27 @@ function sidecar(rel, { lod, occluder, clusters }) {
 }
 
 /**
- * A detailed building: the facade box of the city's buildings plus, on every floor, a pilaster at each bay's edge, a
- * sill under each bay's window and a ledge round the top: a few thousand triangles for a tall one, none of them flat.
+ * A detailed building: the facade box of the city's buildings plus, on every floor, a pilaster at each bay's edge and a
+ * ledge round the top: several thousand triangles for a tall one, none of them flat.
  * The details are plain wall colour (the facade texture's wall texel).
  */
 function detailedBuilding(w, d, floors) {
   const h = floors * FLOOR_M;
   const mb = new MeshBuilder(FACADE_UV).box(0, h / 2, 0, w, h, d, { topUv: ROOF_UV });
-  const flat = { uv: ROOF_UV };
   const bx = Math.round(w / BAY_M), bz = Math.round(d / BAY_M);
+  // Faces against the wall (and, for the pilasters, the ends the next floor's pilaster and the ledge cover) are left out.
+  const alongX = (s) => ({ uv: ROOF_UV, skip: [s > 0 ? "back" : "front", "top", "bottom"] });
+  const alongZ = (s) => ({ uv: ROOF_UV, skip: [s > 0 ? "left" : "right", "top", "bottom"] });
+  const ledgeX = (s) => ({ uv: ROOF_UV, skip: [s > 0 ? "back" : "front", "bottom"] });
+  const ledgeZ = (s) => ({ uv: ROOF_UV, skip: [s > 0 ? "left" : "right", "bottom"] });
   for (let f = 0; f < floors; f++) {
     const y = f * FLOOR_M;
     for (const s of [1, -1]) {
       // The street-facing and back walls (along x), then the side walls (along z).
-      for (let k = 0; k <= bx; k++) mb.box(-w / 2 + (k * w) / bx, y + (FLOOR_M - 0.2) / 2, s * (d / 2 + 0.125), 0.3, FLOOR_M - 0.2, 0.25, flat);
-      for (let k = 0; k < bx; k++) mb.box(-w / 2 + ((k + 0.5) * w) / bx, y + 0.9, s * (d / 2 + 0.175), (w / bx) * 0.6, 0.1, 0.35, flat);
-      mb.box(0, y + FLOOR_M - 0.1, s * (d / 2 + 0.1), w + 0.4, 0.2, 0.2, flat);
-      for (let k = 0; k <= bz; k++) mb.box(s * (w / 2 + 0.125), y + (FLOOR_M - 0.2) / 2, -d / 2 + (k * d) / bz, 0.25, FLOOR_M - 0.2, 0.3, flat);
-      for (let k = 0; k < bz; k++) mb.box(s * (w / 2 + 0.175), y + 0.9, -d / 2 + ((k + 0.5) * d) / bz, 0.35, 0.1, (d / bz) * 0.6, flat);
-      mb.box(s * (w / 2 + 0.1), y + FLOOR_M - 0.1, 0, 0.2, 0.2, d + 0.4, flat);
+      for (let k = 0; k <= bx; k++) mb.box(-w / 2 + (k * w) / bx, y + (FLOOR_M - 0.2) / 2, s * (d / 2 + 0.125), 0.3, FLOOR_M - 0.2, 0.25, alongX(s));
+      mb.box(0, y + FLOOR_M - 0.1, s * (d / 2 + 0.1), w + 0.4, 0.2, 0.2, ledgeX(s));
+      for (let k = 0; k <= bz; k++) mb.box(s * (w / 2 + 0.125), y + (FLOOR_M - 0.2) / 2, -d / 2 + (k * d) / bz, 0.25, FLOOR_M - 0.2, 0.3, alongZ(s));
+      mb.box(s * (w / 2 + 0.1), y + FLOOR_M - 0.1, 0, 0.2, 0.2, d + 0.4, ledgeZ(s));
     }
   }
   return mb;
