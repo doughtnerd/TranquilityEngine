@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { buildClusterHierarchy } from "./hierarchy";
-import { BVH_CHILDREN, BVH_EMPTY, BVH_LEAF, TERMINAL_ERROR, type ClusterBvh, type ClusterGroups } from "./types";
+import {
+  BVH_CHILDREN,
+  BVH_EMPTY,
+  BVH_LEAF,
+  TERMINAL_ERROR,
+  type ClusterBvh,
+  type ClusterGroups,
+} from "./types";
 
 /** A seeded PRNG (mulberry32). */
 function rng(seed: number): () => number {
@@ -35,13 +42,24 @@ function makeGroups(specs: readonly GroupSpec[], seed = 1): ClusterGroups {
     const s = specs[g];
     const [x, y, z] = s.center;
     boxes.set([x - 1, y - 1, z - 1, x + 1, y + 1, z + 1], g * 6);
-    spheres.set([x + r() * 0.2, y - r() * 0.2, z, s.radius ?? 1.8 + r()], g * 4);
+    spheres.set(
+      [x + r() * 0.2, y - r() * 0.2, z, s.radius ?? 1.8 + r()],
+      g * 4,
+    );
     errors[g] = s.terminal ? TERMINAL_ERROR : 0.01 * (s.depth + 1) * (1 + r());
     firstCluster[g] = g;
     clusterCount[g] = 1;
     depth[g] = s.depth;
   }
-  return { count: n, boxes, spheres, errors, firstCluster, clusterCount, depth };
+  return {
+    count: n,
+    boxes,
+    spheres,
+    errors,
+    firstCluster,
+    clusterCount,
+    depth,
+  };
 }
 
 /** The groups under each slot (slot index → group list), walking from the root; checks the tree's shape on the way. */
@@ -87,36 +105,49 @@ function walk(bvh: ClusterBvh, groups: ClusterGroups): Map<number, number[]> {
 }
 
 /** Every slot's box, sphere and error checked against the groups under it. */
-function checkBvh(bvh: ClusterBvh, groups: ClusterGroups): Map<number, number[]> {
+function checkBvh(
+  bvh: ClusterBvh,
+  groups: ClusterGroups,
+): Map<number, number[]> {
   expect(bvh.count).toBeGreaterThanOrEqual(1);
   expect(bvh.boxes.length).toBe(bvh.count * BVH_CHILDREN * 6);
   expect(bvh.spheres.length).toBe(bvh.count * BVH_CHILDREN * 4);
   expect(bvh.errors.length).toBe(bvh.count * BVH_CHILDREN);
   expect(bvh.children.length).toBe(bvh.count * BVH_CHILDREN);
   const under = walk(bvh, groups);
+  // Collected rather than asserted one by one: a large tree has millions of (slot, group) pairs.
+  const outside: string[] = [];
   for (const [slot, list] of under) {
     let error = 0;
     for (const g of list) {
       error = Math.max(error, groups.errors[g]);
-      for (let k = 0; k < 3; k++) {
-        expect(bvh.boxes[slot * 6 + k]).toBeLessThanOrEqual(groups.boxes[g * 6 + k]);
-        expect(bvh.boxes[slot * 6 + 3 + k]).toBeGreaterThanOrEqual(groups.boxes[g * 6 + 3 + k]);
-      }
+      for (let k = 0; k < 3; k++)
+        if (
+          bvh.boxes[slot * 6 + k] > groups.boxes[g * 6 + k] ||
+          bvh.boxes[slot * 6 + 3 + k] < groups.boxes[g * 6 + 3 + k]
+        )
+          outside.push(`box of slot ${slot}, group ${g}`);
       const d = Math.hypot(
         groups.spheres[g * 4] - bvh.spheres[slot * 4],
         groups.spheres[g * 4 + 1] - bvh.spheres[slot * 4 + 1],
         groups.spheres[g * 4 + 2] - bvh.spheres[slot * 4 + 2],
       );
-      expect(d + groups.spheres[g * 4 + 3]).toBeLessThanOrEqual(bvh.spheres[slot * 4 + 3]);
+      if (d + groups.spheres[g * 4 + 3] > bvh.spheres[slot * 4 + 3])
+        outside.push(`sphere of slot ${slot}, group ${g}`);
     }
-    expect(bvh.errors[slot]).toBe(error);
+    if (bvh.errors[slot] !== error) outside.push(`error of slot ${slot}`);
     // A leaf's box and sphere are its group's.
     if (list.length === 1 && bvh.children[slot] & BVH_LEAF) {
       const g = list[0];
-      expect(Array.from(bvh.boxes.subarray(slot * 6, slot * 6 + 6))).toEqual(Array.from(groups.boxes.subarray(g * 6, g * 6 + 6)));
-      expect(Array.from(bvh.spheres.subarray(slot * 4, slot * 4 + 4))).toEqual(Array.from(groups.spheres.subarray(g * 4, g * 4 + 4)));
+      expect(Array.from(bvh.boxes.subarray(slot * 6, slot * 6 + 6))).toEqual(
+        Array.from(groups.boxes.subarray(g * 6, g * 6 + 6)),
+      );
+      expect(Array.from(bvh.spheres.subarray(slot * 4, slot * 4 + 4))).toEqual(
+        Array.from(groups.spheres.subarray(g * 4, g * 4 + 4)),
+      );
     }
   }
+  expect(outside).toEqual([]);
   return under;
 }
 
@@ -124,19 +155,26 @@ function scattered(count: number, levels: number, seed: number): GroupSpec[] {
   const r = rng(seed);
   const specs: GroupSpec[] = [];
   for (let i = 0; i < count; i++)
-    specs.push({ depth: Math.floor((i * levels) / count), center: [r() * 100 - 50, r() * 40, r() * 100 - 50], terminal: i === count - 1 });
+    specs.push({
+      depth: Math.floor((i * levels) / count),
+      center: [r() * 100 - 50, r() * 40, r() * 100 - 50],
+      terminal: i === count - 1,
+    });
   return specs;
 }
 
 describe("buildClusterHierarchy", () => {
   it("is one root node for one group", () => {
-    const groups = makeGroups([{ depth: 0, center: [1, 2, 3], terminal: true }]);
+    const groups = makeGroups([
+      { depth: 0, center: [1, 2, 3], terminal: true },
+    ]);
     const bvh = buildClusterHierarchy(groups);
     checkBvh(bvh, groups);
     expect(bvh.count).toBe(1);
     expect(bvh.children[0]).toBe((BVH_LEAF | 0) >>> 0);
     expect(bvh.errors[0]).toBe(TERMINAL_ERROR);
-    for (let s = 1; s < BVH_CHILDREN; s++) expect(bvh.children[s]).toBe(BVH_EMPTY);
+    for (let s = 1; s < BVH_CHILDREN; s++)
+      expect(bvh.children[s]).toBe(BVH_EMPTY);
   });
 
   it("puts up to eight groups of one level in the root", () => {
@@ -159,7 +197,9 @@ describe("buildClusterHierarchy", () => {
       const bvh = buildClusterHierarchy(groups);
       checkBvh(bvh, groups);
       // Nodes are nearly full: no more than a full tree's per level plus a partial node a row.
-      expect(bvh.count).toBeLessThanOrEqual(Math.ceil(count / 7) + levels * 4 + 2);
+      expect(bvh.count).toBeLessThanOrEqual(
+        Math.ceil(count / 7) + levels * 4 + 2,
+      );
     }
   });
 
@@ -170,11 +210,14 @@ describe("buildClusterHierarchy", () => {
     let mixedOutsideRoot = 0;
     for (const [slot, list] of under) {
       if (slot < BVH_CHILDREN) continue;
-      if (new Set(list.map((g) => groups.depth[g])).size > 1) mixedOutsideRoot++;
+      if (new Set(list.map((g) => groups.depth[g])).size > 1)
+        mixedOutsideRoot++;
     }
     expect(mixedOutsideRoot).toBe(0);
     // The root's slots are the three level roots.
-    const rootLevels = [...Array(BVH_CHILDREN).keys()].filter((s) => bvh.children[s] !== BVH_EMPTY);
+    const rootLevels = [...Array(BVH_CHILDREN).keys()].filter(
+      (s) => bvh.children[s] !== BVH_EMPTY,
+    );
     expect(rootLevels.length).toBe(3);
   });
 
@@ -184,7 +227,14 @@ describe("buildClusterHierarchy", () => {
     const specs: GroupSpec[] = [];
     for (let i = 0; i < 64; i++) {
       const clump = (i * 5) % 8;
-      specs.push({ depth: 0, center: [clump * 100 + r() * 3, r() * 3, clump % 2 === 0 ? r() * 3 : 40 + r() * 3] });
+      specs.push({
+        depth: 0,
+        center: [
+          clump * 100 + r() * 3,
+          r() * 3,
+          clump % 2 === 0 ? r() * 3 : 40 + r() * 3,
+        ],
+      });
     }
     const groups = makeGroups(specs, 4);
     const bvh = buildClusterHierarchy(groups);
@@ -193,13 +243,21 @@ describe("buildClusterHierarchy", () => {
     for (let s = 0; s < BVH_CHILDREN; s++) {
       const list = under.get(s);
       expect(list?.length).toBe(8);
-      expect(new Set(list?.map((g) => Math.floor(groups.spheres[g * 4] / 100 + 0.5))).size).toBe(1);
+      expect(
+        new Set(list?.map((g) => Math.floor(groups.spheres[g * 4] / 100 + 0.5)))
+          .size,
+      ).toBe(1);
     }
   });
 
   it("keeps sphere containment when the spheres are huge or far off the origin", () => {
     const specs: GroupSpec[] = [];
-    for (let i = 0; i < 50; i++) specs.push({ depth: 0, center: [1e5 + i * 0.01, -2e4, 3e4 + (i % 7)], radius: i === 3 ? 5000 : 0.001 });
+    for (let i = 0; i < 50; i++)
+      specs.push({
+        depth: 0,
+        center: [1e5 + i * 0.01, -2e4, 3e4 + (i % 7)],
+        radius: i === 3 ? 5000 : 0.001,
+      });
     const groups = makeGroups(specs, 9);
     checkBvh(buildClusterHierarchy(groups), groups);
   });

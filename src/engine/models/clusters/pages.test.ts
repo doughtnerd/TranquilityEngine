@@ -39,7 +39,11 @@ interface GroupSpec {
 }
 
 const ALL_STREAMS =
-  CLUSTER_STREAM.NORMAL | CLUSTER_STREAM.TANGENT | CLUSTER_STREAM.UV | CLUSTER_STREAM.LIGHTMAP_UV | CLUSTER_STREAM.COLOR;
+  CLUSTER_STREAM.NORMAL |
+  CLUSTER_STREAM.TANGENT |
+  CLUSTER_STREAM.UV |
+  CLUSTER_STREAM.LIGHTMAP_UV |
+  CLUSTER_STREAM.COLOR;
 
 /** Random unit vector, sometimes an axis or a pole (the octahedron's corners and folds). */
 function unit(r: () => number, i: number): [number, number, number] {
@@ -64,7 +68,11 @@ function unit(r: () => number, i: number): [number, number, number] {
  * A DAG built by hand from `specs`: every cluster gets vertices of its own around its group's centre. Clusters are
  * stored in reverse group order, so the input's `firstCluster` doesn't run in group order.
  */
-function makeDag(specs: readonly GroupSpec[], streams: number, seed = 1): ClusterDag {
+function makeDag(
+  specs: readonly GroupSpec[],
+  streams: number,
+  seed = 1,
+): ClusterDag {
   const r = rng(seed);
   const order = specs.map((_, i) => i).reverse();
   let clusterCount = 0;
@@ -129,7 +137,14 @@ function makeDag(specs: readonly GroupSpec[], streams: number, seed = 1): Cluste
     for (const cs of s.clusters) {
       vertexStart[c] = v;
       triangleStart[c] = t;
-      const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      const box = [
+        Infinity,
+        Infinity,
+        Infinity,
+        -Infinity,
+        -Infinity,
+        -Infinity,
+      ];
       for (let i = 0; i < cs.verts; i++, v++) {
         vertices[v] = v;
         for (let k = 0; k < 3; k++) {
@@ -140,13 +155,19 @@ function makeDag(specs: readonly GroupSpec[], streams: number, seed = 1): Cluste
         }
       }
       for (let i = 0; i < cs.tris; i++, t++)
-        for (let k = 0; k < 3; k++) triangles[t * 3 + k] = Math.floor(r() * cs.verts);
+        for (let k = 0; k < 3; k++)
+          triangles[t * 3 + k] = Math.floor(r() * cs.verts);
       cBoxes.set(box, c * 6);
       for (let k = 0; k < 3; k++) {
         gb[k] = Math.min(gb[k], box[k]);
         gb[k + 3] = Math.max(gb[k + 3], box[k + 3]);
       }
-      const ownSphere = [(box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2, 1.8];
+      const ownSphere = [
+        (box[0] + box[3]) / 2,
+        (box[1] + box[4]) / 2,
+        (box[2] + box[5]) / 2,
+        1.8,
+      ];
       cRefined[c] = cs.refined === undefined ? CLUSTER_NONE : cs.refined;
       cErrors[c] = cs.refined === undefined ? 0 : gErrors[cs.refined];
       cSpheres.set(ownSphere, c * 4);
@@ -161,7 +182,11 @@ function makeDag(specs: readonly GroupSpec[], streams: number, seed = 1): Cluste
   triangleStart[clusterCount] = t;
   // A refined cluster's own sphere is its refined group's.
   for (let i = 0; i < clusterCount; i++)
-    if (cRefined[i] !== CLUSTER_NONE) cSpheres.set(gSpheres.subarray(cRefined[i] * 4, cRefined[i] * 4 + 4), i * 4);
+    if (cRefined[i] !== CLUSTER_NONE)
+      cSpheres.set(
+        gSpheres.subarray(cRefined[i] * 4, cRefined[i] * 4 + 4),
+        i * 4,
+      );
 
   const vertexStreams: VertexStreams = {
     positions,
@@ -209,18 +234,26 @@ function makeDag(specs: readonly GroupSpec[], streams: number, seed = 1): Cluste
   };
 }
 
-const boxKey = (boxes: Float32Array, i: number) => Array.from(boxes.subarray(i * 6, i * 6 + 6)).join(",");
+const boxKey = (boxes: Float32Array, i: number) =>
+  Array.from(boxes.subarray(i * 6, i * 6 + 6)).join(",");
 
 /** Each output cluster's and group's index in the input, matched by their (unique, random) boxes. */
-function identify(dag: ClusterDag, out: PackedClusterPages): { cluster: number[]; group: number[] } {
+function identify(
+  dag: ClusterDag,
+  out: PackedClusterPages,
+): { cluster: number[]; group: number[] } {
   const cIn = new Map<string, number>();
-  for (let i = 0; i < dag.clusters.count; i++) cIn.set(boxKey(dag.clusters.boxes, i), i);
+  for (let i = 0; i < dag.clusters.count; i++)
+    cIn.set(boxKey(dag.clusters.boxes, i), i);
   const gIn = new Map<string, number>();
-  for (let i = 0; i < dag.groups.count; i++) gIn.set(boxKey(dag.groups.boxes, i), i);
+  for (let i = 0; i < dag.groups.count; i++)
+    gIn.set(boxKey(dag.groups.boxes, i), i);
   const cluster: number[] = [];
-  for (let i = 0; i < out.clusters.count; i++) cluster.push(cIn.get(boxKey(out.clusters.boxes, i)) ?? -1);
+  for (let i = 0; i < out.clusters.count; i++)
+    cluster.push(cIn.get(boxKey(out.clusters.boxes, i)) ?? -1);
   const group: number[] = [];
-  for (let i = 0; i < out.groups.count; i++) group.push(gIn.get(boxKey(out.groups.boxes, i)) ?? -1);
+  for (let i = 0; i < out.groups.count; i++)
+    group.push(gIn.get(boxKey(out.groups.boxes, i)) ?? -1);
   return { cluster, group };
 }
 
@@ -294,9 +327,15 @@ function checkPacked(dag: ClusterDag, out: PackedClusterPages): void {
       Array.from(dag.clusters.spheres.subarray(old * 4, old * 4 + 4)),
     );
     const refined = dag.clusters.refined[old];
-    expect(clusters.refined[c]).toBe(refined === CLUSTER_NONE ? CLUSTER_NONE : newGroup.get(refined));
-    expect(clusters.vertexCount[c]).toBe(dag.clusters.vertexStart[old + 1] - dag.clusters.vertexStart[old]);
-    expect(clusters.triangleCount[c]).toBe(dag.clusters.triangleStart[old + 1] - dag.clusters.triangleStart[old]);
+    expect(clusters.refined[c]).toBe(
+      refined === CLUSTER_NONE ? CLUSTER_NONE : newGroup.get(refined),
+    );
+    expect(clusters.vertexCount[c]).toBe(
+      dag.clusters.vertexStart[old + 1] - dag.clusters.vertexStart[old],
+    );
+    expect(clusters.triangleCount[c]).toBe(
+      dag.clusters.triangleStart[old + 1] - dag.clusters.triangleStart[old],
+    );
   }
 
   // Pages: contiguous groups of one level, byte ranges back to back and 4-aligned.
@@ -307,14 +346,20 @@ function checkPacked(dag: ClusterDag, out: PackedClusterPages): void {
     expect(pages.groupCount[p]).toBeGreaterThanOrEqual(1);
     expect(pages.byteOffset[p]).toBe(offset);
     expect(pages.byteOffset[p] % 4).toBe(0);
-    expect(pages.byteLength[p]).toBe(pageByteLength(pages.vertices[p], pages.triangles[p], colors));
+    expect(pages.byteLength[p]).toBe(
+      pageByteLength(pages.vertices[p], pages.triangles[p], colors),
+    );
     expect(pages.byteLength[p] % 4).toBe(0);
     let vertices = 0;
     let triangles = 0;
     for (let g = group; g < group + pages.groupCount[p]; g++) {
       expect(groups.page[g]).toBe(p);
       expect(groups.depth[g]).toBe(pages.level[p]);
-      for (let c = groups.firstCluster[g]; c < groups.firstCluster[g] + groups.clusterCount[g]; c++) {
+      for (
+        let c = groups.firstCluster[g];
+        c < groups.firstCluster[g] + groups.clusterCount[g];
+        c++
+      ) {
         expect(clusters.vertexOffset[c]).toBe(vertices);
         expect(clusters.indexOffset[c]).toBe(triangles * 3);
         vertices += clusters.vertexCount[c];
@@ -324,8 +369,12 @@ function checkPacked(dag: ClusterDag, out: PackedClusterPages): void {
     expect(pages.vertices[p]).toBe(vertices);
     expect(pages.triangles[p]).toBe(triangles);
     // The index padding is zeros.
-    const indexEnd = pages.byteOffset[p] + vertices * (CLUSTER_VERTEX.BYTES + (colors ? 4 : 0)) + triangles * 3;
-    for (let b = indexEnd; b < pages.byteOffset[p] + pages.byteLength[p]; b++) expect(pageBytes[b]).toBe(0);
+    const indexEnd =
+      pages.byteOffset[p] +
+      vertices * (CLUSTER_VERTEX.BYTES + (colors ? 4 : 0)) +
+      triangles * 3;
+    for (let b = indexEnd; b < pages.byteOffset[p] + pages.byteLength[p]; b++)
+      expect(pageBytes[b]).toBe(0);
     group += pages.groupCount[p];
     offset += pages.byteLength[p];
   }
@@ -333,13 +382,24 @@ function checkPacked(dag: ClusterDag, out: PackedClusterPages): void {
   expect(pageBytes.byteLength).toBe(offset);
 
   // Dependencies: exactly the pages of the coarser groups made from this page's groups, sorted, without repeats.
-  const expected: Set<number>[] = Array.from({ length: pages.count }, () => new Set());
+  const expected: Set<number>[] = Array.from(
+    { length: pages.count },
+    () => new Set(),
+  );
   for (let c = 0; c < clusters.count; c++)
-    if (clusters.refined[c] !== CLUSTER_NONE) expected[groups.page[clusters.refined[c]]].add(groups.page[clusters.group[c]]);
+    if (clusters.refined[c] !== CLUSTER_NONE)
+      expected[groups.page[clusters.refined[c]]].add(
+        groups.page[clusters.group[c]],
+      );
   expect(pages.dependencyStart[0]).toBe(0);
   expect(pages.dependencyStart[pages.count]).toBe(pages.dependencies.length);
   for (let p = 0; p < pages.count; p++) {
-    const deps = Array.from(pages.dependencies.subarray(pages.dependencyStart[p], pages.dependencyStart[p + 1]));
+    const deps = Array.from(
+      pages.dependencies.subarray(
+        pages.dependencyStart[p],
+        pages.dependencyStart[p + 1],
+      ),
+    );
     expect(deps).toEqual([...expected[p]].sort((a, b) => a - b));
   }
 }
@@ -349,68 +409,130 @@ function checkGeometry(dag: ClusterDag, out: PackedClusterPages): void {
   const { clusters, groups, pages, pageBytes } = out;
   const s = dag.vertexStreams;
   const colors = (dag.streams & CLUSTER_STREAM.COLOR) !== 0;
-  const view = new DataView(pageBytes.buffer, pageBytes.byteOffset, pageBytes.byteLength);
+  const view = new DataView(
+    pageBytes.buffer,
+    pageBytes.byteOffset,
+    pageBytes.byteLength,
+  );
   const id = identify(dag, out);
+  // Collected rather than asserted one by one: a fixture has tens of thousands of values.
+  const bad: string[] = [];
+  let where = "";
+  const check = (ok: boolean, what: string) => {
+    if (!ok && bad.length < 20) bad.push(`${where}: ${what}`);
+  };
   for (let c = 0; c < clusters.count; c++) {
     const old = id.cluster[c];
     const p = groups.page[clusters.group[c]];
     const base = pages.byteOffset[p];
-    const indexBase = base + pages.vertices[p] * (CLUSTER_VERTEX.BYTES + (colors ? 4 : 0));
+    const indexBase =
+      base + pages.vertices[p] * (CLUSTER_VERTEX.BYTES + (colors ? 4 : 0));
     const t0 = dag.clusters.triangleStart[old];
+    where = `cluster ${c}`;
     for (let i = 0; i < clusters.triangleCount[c] * 3; i++)
-      expect(pageBytes[indexBase + clusters.indexOffset[c] + i]).toBe(dag.clusters.triangles[t0 * 3 + i]);
+      check(
+        pageBytes[indexBase + clusters.indexOffset[c] + i] ===
+          dag.clusters.triangles[t0 * 3 + i],
+        `index ${i}`,
+      );
     for (let i = 0; i < clusters.vertexCount[c]; i++) {
+      where = `cluster ${c} vertex ${i}`;
       const src = dag.clusters.vertices[dag.clusters.vertexStart[old] + i];
       const vtx = clusters.vertexOffset[c] + i;
       const at = base + vtx * CLUSTER_VERTEX.BYTES;
       const word = (w: number) => view.getUint32(at + w * 4, true);
-      for (let k = 0; k < 3; k++) expect(view.getFloat32(at + (CLUSTER_VERTEX.POSITION + k) * 4, true)).toBe(s.positions[src * 3 + k]);
+      for (let k = 0; k < 3; k++)
+        check(
+          view.getFloat32(at + (CLUSTER_VERTEX.POSITION + k) * 4, true) ===
+            s.positions[src * 3 + k],
+          `position ${k}`,
+        );
       if (s.uvs) {
-        expect(view.getFloat32(at + CLUSTER_VERTEX.UV * 4, true)).toBe(s.uvs[src * 2]);
-        expect(view.getFloat32(at + (CLUSTER_VERTEX.UV + 1) * 4, true)).toBe(s.uvs[src * 2 + 1]);
+        check(
+          view.getFloat32(at + CLUSTER_VERTEX.UV * 4, true) === s.uvs[src * 2],
+          "u",
+        );
+        check(
+          view.getFloat32(at + (CLUSTER_VERTEX.UV + 1) * 4, true) ===
+            s.uvs[src * 2 + 1],
+          "v",
+        );
       } else {
-        expect(word(CLUSTER_VERTEX.UV)).toBe(0);
-        expect(word(CLUSTER_VERTEX.UV + 1)).toBe(0);
+        check(word(CLUSTER_VERTEX.UV) === 0, "no u");
+        check(word(CLUSTER_VERTEX.UV + 1) === 0, "no v");
       }
       if (s.normals) {
         const w = word(CLUSTER_VERTEX.NORMAL);
         const n = Array.from(s.normals.subarray(src * 3, src * 3 + 3));
         const [ex, ey] = octExact(n);
-        expect(Math.abs(snorm16(w & 0xffff) - ex)).toBeLessThanOrEqual(STEP);
-        expect(Math.abs(snorm16(w >>> 16) - ey)).toBeLessThanOrEqual(STEP);
+        check(Math.abs(snorm16(w & 0xffff) - ex) <= STEP, "octahedral x");
+        check(Math.abs(snorm16(w >>> 16) - ey) <= STEP, "octahedral y");
         const d = octDecode(snorm16(w & 0xffff), snorm16(w >>> 16));
-        for (let k = 0; k < 3; k++) expect(Math.abs(d[k] - n[k])).toBeLessThanOrEqual(4 * STEP);
-      } else expect(word(CLUSTER_VERTEX.NORMAL)).toBe(0);
+        for (let k = 0; k < 3; k++)
+          check(Math.abs(d[k] - n[k]) <= 4 * STEP, `normal ${k}`);
+      } else check(word(CLUSTER_VERTEX.NORMAL) === 0, "no normal");
       if (s.tangents) {
         const w = word(CLUSTER_VERTEX.TANGENT);
         const tg = Array.from(s.tangents.subarray(src * 4, src * 4 + 3));
         const [ex, ey] = octExact(tg);
-        expect(Math.abs(snorm16(w & 0xffff) - ex)).toBeLessThanOrEqual(STEP);
-        expect(Math.abs(snorm16(w >>> 16) - ey)).toBeLessThanOrEqual(STEP);
+        check(Math.abs(snorm16(w & 0xffff) - ex) <= STEP, "octahedral x");
+        check(Math.abs(snorm16(w >>> 16) - ey) <= STEP, "octahedral y");
         const d = octDecode(snorm16(w & 0xffff), snorm16(w >>> 16));
-        for (let k = 0; k < 3; k++) expect(Math.abs(d[k] - tg[k])).toBeLessThanOrEqual(4 * STEP);
-        expect((w & TANGENT_SIGN_BIT) !== 0).toBe(s.tangents[src * 4 + 3] < 0);
-      } else expect(word(CLUSTER_VERTEX.TANGENT)).toBe(0);
+        for (let k = 0; k < 3; k++)
+          check(Math.abs(d[k] - tg[k]) <= 4 * STEP, `tangent ${k}`);
+        check(
+          ((w & TANGENT_SIGN_BIT) !== 0) === s.tangents[src * 4 + 3] < 0,
+          "bitangent sign",
+        );
+      } else check(word(CLUSTER_VERTEX.TANGENT) === 0, "no tangent");
       if (s.uvs2) {
         const w = word(CLUSTER_VERTEX.LIGHTMAP_UV);
-        expect(Math.abs(unorm16(w) - s.uvs2[src * 2])).toBeLessThanOrEqual(0.5 / 65535 + 1e-9);
-        expect(Math.abs(unorm16(w >>> 16) - s.uvs2[src * 2 + 1])).toBeLessThanOrEqual(0.5 / 65535 + 1e-9);
-      } else expect(word(CLUSTER_VERTEX.LIGHTMAP_UV)).toBe(0);
+        check(
+          Math.abs(unorm16(w) - s.uvs2[src * 2]) <= 0.5 / 65535 + 1e-9,
+          "lightmap u",
+        );
+        check(
+          Math.abs(unorm16(w >>> 16) - s.uvs2[src * 2 + 1]) <=
+            0.5 / 65535 + 1e-9,
+          "lightmap v",
+        );
+      } else check(word(CLUSTER_VERTEX.LIGHTMAP_UV) === 0, "no lightmap UV");
       if (colors && s.colors) {
-        const w = view.getUint32(base + pages.vertices[p] * CLUSTER_VERTEX.BYTES + vtx * 4, true);
+        const w = view.getUint32(
+          base + pages.vertices[p] * CLUSTER_VERTEX.BYTES + vtx * 4,
+          true,
+        );
         for (let k = 0; k < 4; k++)
-          expect(Math.abs(((w >>> (8 * k)) & 0xff) / 255 - s.colors[src * 4 + k])).toBeLessThanOrEqual(0.5 / 255 + 1e-9);
+          check(
+            Math.abs(((w >>> (8 * k)) & 0xff) / 255 - s.colors[src * 4 + k]) <=
+              0.5 / 255 + 1e-9,
+            `colour ${k}`,
+          );
       }
     }
   }
+  expect(bad).toEqual([]);
 }
 
 /** A two-level DAG: 6 level-0 groups and 2 level-1 groups made from them, and a terminal level-2 group. */
 function smallSpecs(): GroupSpec[] {
-  const c = (verts: number, tris: number, refined?: number): ClusterSpec => ({ verts, tris, refined });
+  const c = (verts: number, tris: number, refined?: number): ClusterSpec => ({
+    verts,
+    tris,
+    refined,
+  });
   return [
-    { depth: 1, center: [0, 0, 0], clusters: [c(40, 30, 2), c(33, 20, 3), c(20, 11, 4)] },
-    { depth: 2, center: [0, 0, 0], clusters: [c(60, 50, 0), c(10, 5, 7)], terminal: true },
+    {
+      depth: 1,
+      center: [0, 0, 0],
+      clusters: [c(40, 30, 2), c(33, 20, 3), c(20, 11, 4)],
+    },
+    {
+      depth: 2,
+      center: [0, 0, 0],
+      clusters: [c(60, 50, 0), c(10, 5, 7)],
+      terminal: true,
+    },
     { depth: 0, center: [-5, 0, 0], clusters: [c(30, 40), c(255, 128)] },
     { depth: 0, center: [-4, 1, 0], clusters: [c(12, 10)] },
     { depth: 0, center: [-3, 0, 2], clusters: [c(3, 1), c(7, 5), c(9, 9)] },
@@ -431,7 +553,12 @@ describe("packClusterPages", () => {
   });
 
   it("leaves absent streams zero and carries no colours without COLOR", () => {
-    for (const streams of [0, CLUSTER_STREAM.NORMAL | CLUSTER_STREAM.UV, CLUSTER_STREAM.TANGENT | CLUSTER_STREAM.LIGHTMAP_UV, ALL_STREAMS & ~CLUSTER_STREAM.COLOR]) {
+    for (const streams of [
+      0,
+      CLUSTER_STREAM.NORMAL | CLUSTER_STREAM.UV,
+      CLUSTER_STREAM.TANGENT | CLUSTER_STREAM.LIGHTMAP_UV,
+      ALL_STREAMS & ~CLUSTER_STREAM.COLOR,
+    ]) {
       const dag = makeDag(smallSpecs(), streams, 7);
       const out = packClusterPages(dag);
       checkPacked(dag, out);
@@ -440,7 +567,9 @@ describe("packClusterPages", () => {
       let triangles = 0;
       for (let p = 0; p < out.pages.count; p++) {
         vertices += out.pages.vertices[p];
-        expect(out.pages.byteLength[p]).toBe(pageByteLength(out.pages.vertices[p], out.pages.triangles[p], false));
+        expect(out.pages.byteLength[p]).toBe(
+          pageByteLength(out.pages.vertices[p], out.pages.triangles[p], false),
+        );
         triangles += out.pages.triangles[p];
       }
       expect(vertices).toBe(dag.vertexStreams.positions.length / 3);
@@ -451,29 +580,57 @@ describe("packClusterPages", () => {
   it("encodes octahedral normals and tangents within one snorm16 step, with the bitangent sign", () => {
     const specs: GroupSpec[] = [];
     for (let g = 0; g < 8; g++)
-      specs.push({ depth: 0, center: [g * 3, 0, 0], clusters: Array.from({ length: 4 }, () => ({ verts: 255, tris: 4 })) });
+      specs.push({
+        depth: 0,
+        center: [g * 3, 0, 0],
+        clusters: Array.from({ length: 4 }, () => ({ verts: 255, tris: 4 })),
+      });
     const dag = makeDag(specs, ALL_STREAMS, 99);
     const out = packClusterPages(dag);
     checkGeometry(dag, out);
   });
 
   it("keeps every page under the target unless it holds one group, and packs small groups together", () => {
-    for (const colorStreams of [ALL_STREAMS, ALL_STREAMS & ~CLUSTER_STREAM.COLOR]) {
+    for (const colorStreams of [
+      ALL_STREAMS,
+      ALL_STREAMS & ~CLUSTER_STREAM.COLOR,
+    ]) {
       const full = (): ClusterSpec => ({ verts: 255, tris: 128 });
       const specs: GroupSpec[] = [];
       // 12 groups of about 34 KB: three or so to a page.
-      for (let g = 0; g < 12; g++) specs.push({ depth: 0, center: [g, g % 3, 0], clusters: [full(), full(), full(), full()] });
+      for (let g = 0; g < 12; g++)
+        specs.push({
+          depth: 0,
+          center: [g, g % 3, 0],
+          clusters: [full(), full(), full(), full()],
+        });
       // One group past the target on its own.
-      specs.push({ depth: 0, center: [3, 3, 3], clusters: Array.from({ length: 20 }, full) });
+      specs.push({
+        depth: 0,
+        center: [3, 3, 3],
+        clusters: Array.from({ length: 20 }, full),
+      });
       // A coarser level of the same kind.
       for (let g = 0; g < 6; g++)
-        specs.push({ depth: 1, center: [g, 0, 1], clusters: [full(), full(), { ...full(), refined: 2 * g }, { ...full(), refined: 2 * g + 1 }] });
+        specs.push({
+          depth: 1,
+          center: [g, 0, 1],
+          clusters: [
+            full(),
+            full(),
+            { ...full(), refined: 2 * g },
+            { ...full(), refined: 2 * g + 1 },
+          ],
+        });
       const dag = makeDag(specs, colorStreams, 3);
       const out = packClusterPages(dag);
       checkPacked(dag, out);
       let huge = 0;
       for (let p = 0; p < out.pages.count; p++) {
-        if (out.pages.groupCount[p] > 1) expect(out.pages.byteLength[p]).toBeLessThanOrEqual(PAGE_TARGET_BYTES);
+        if (out.pages.groupCount[p] > 1)
+          expect(out.pages.byteLength[p]).toBeLessThanOrEqual(
+            PAGE_TARGET_BYTES,
+          );
         if (out.pages.byteLength[p] > PAGE_TARGET_BYTES) {
           expect(out.pages.groupCount[p]).toBe(1);
           huge++;
@@ -492,7 +649,10 @@ describe("packClusterPages", () => {
       specs.push({
         depth: 0,
         center: [far ? 500 + (g % 5) : g % 5, (g * 7) % 3, far ? 300 : 0],
-        clusters: [{ verts: 255, tris: 128 }, { verts: 255, tris: 128 }],
+        clusters: [
+          { verts: 255, tris: 128 },
+          { verts: 255, tris: 128 },
+        ],
       });
     }
     const dag = makeDag(specs, ALL_STREAMS, 5);
@@ -501,7 +661,11 @@ describe("packClusterPages", () => {
     let mixed = 0;
     for (let p = 0; p < out.pages.count; p++) {
       const sides = new Set<boolean>();
-      for (let g = out.pages.firstGroup[p]; g < out.pages.firstGroup[p] + out.pages.groupCount[p]; g++)
+      for (
+        let g = out.pages.firstGroup[p];
+        g < out.pages.firstGroup[p] + out.pages.groupCount[p];
+        g++
+      )
         sides.add(out.groups.spheres[g * 4] > 250);
       if (sides.size > 1) mixed++;
     }
@@ -510,7 +674,18 @@ describe("packClusterPages", () => {
   });
 
   it("packs a DAG of one cluster into one page", () => {
-    const dag = makeDag([{ depth: 0, center: [0, 0, 0], clusters: [{ verts: 3, tris: 1 }], terminal: true }], ALL_STREAMS, 11);
+    const dag = makeDag(
+      [
+        {
+          depth: 0,
+          center: [0, 0, 0],
+          clusters: [{ verts: 3, tris: 1 }],
+          terminal: true,
+        },
+      ],
+      ALL_STREAMS,
+      11,
+    );
     const out = packClusterPages(dag);
     checkPacked(dag, out);
     checkGeometry(dag, out);
