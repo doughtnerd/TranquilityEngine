@@ -2,6 +2,29 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Bug round: glass, parallax, swash, signs, hair, bunting (2026-12-15)
+
+Ten reported bugs, five agents on disjoint files plus fixes here (ADR 0762 to 0766):
+
+- **Glass** (0764): transmission draws as thin, blended glass with reflections over it; windows show what is behind
+  them. Shader graphs with a Transmission input do the same, per pixel.
+- **Walls, roofs, paving** (0763): parallax is capped and fades at grazing angles and with distance. The streaks ("dirt
+  lines", smeared roofs, stretched paving) came from sampling the composed normal + height map as a render target on
+  WebGPU at lower mips; the map is now read back into an ordinary texture at load. Seen clean on the walls.
+- **Swash** (0765): waves run up the shore and drain back; buoyancy follows the same height.
+- **Signs, plaques, the harbour board** (0766, 0762): world canvases build linear mips in a worker and use the tier's
+  anisotropy; the board faces the yard and its texts fit. SSGI and SSR light the opaque scene before transparent
+  surfaces, and SSGI's gathered light is capped, which took the blue and yellow blobs off the board.
+- **Hair** (0766): transparent texels take their neighbours' colour (no white or black halo). A pale sheet beyond the
+  scalp still shows; the hashed threshold ignores `alphaCutoff` (ADR 0691).
+- **Bunting:** only the first of the four lines had its material; the others drew Babylon's default white (the pale
+  bands). Every mesh on a shared look now takes its material (`dynamicMeshes.ts`). The lines face sideways
+  (`transformZ`), so the pennants hang down from either side.
+
+Found, not fixed: skin is far too red (`skinMaterial.ts` maps translucency 0.7 to Babylon's `translucencyIntensity`,
+which dims the front lighting by 0.3 and adds red back-light); blended built-in materials don't ask for dilation yet.
+Not checked on a GPU: the run-up at a beach, tavern speckles, distant plaque flicker, WebGL2.
+
 ## Cutout and plant follow-ups (2026-12-15)
 
 The open items of ADR 0760 and 0761, built by two agents on disjoint files and merged here:

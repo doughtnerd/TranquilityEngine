@@ -44,8 +44,12 @@ layers: built-in material assets (`builtinMaterials.ts`), model surfaces (`model
   the specular F0.
 - Glass blends, so it sorts with the transparent surfaces, writes no depth, and casts no shadow (the engine's shadow
   maps leave blended surfaces out; `transparencyShadow` is off).
-- Hair's `transmission` is its backlit glow (ADR 0691), never glass. Shader graphs with a Transmission input keep their
-  own refraction (`graphMaterial.ts`), out of this record.
+- Hair's `transmission` is its backlit glow (ADR 0691), never glass.
+- **Shader graphs** with a Transmission input are glass the same way (`graphMaterial.ts`, added after the owner asked
+  that anyone can author transparent materials): the material blends with reflections and highlights over alpha,
+  Babylon's refraction stays off, and the graph's Transmission, per pixel, lowers the alpha after the graph's own alpha
+  and clip (`alpha *= 1 - clamp(transmission, 0, 1)`), so a transmission map or a Fresnel term varies the see-through
+  across the surface. Thickness and IOR no longer bend anything (no refraction); the IOR still sets F0.
 - The draw stamps (`drawStamps.ts`) need nothing new: glass is no longer "beneath" (refraction off), and its alpha and
   blend are already stamped like any blended material's.
 

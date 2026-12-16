@@ -37,6 +37,12 @@ documented values in `PARALLAX_LIMITS`):
 - **Offset parallax** multiplies its shift by the same grazing smoothstep (of `abs(viewDir.z)`, its tangent-space view
   vector being unit; the distance fade needs a mip the offset path doesn't compute and its shift is bounded, so it has
   none).
+- **The composed map is an ordinary texture** (found while checking this record on a GPU): the normal + height map
+  (`ParallaxMaps`) was drawn into a render target and sampled from it. On WebGPU that streaked every parallax surface
+  wherever it took a lower mip at a slant (the walls' "dirt lines", roofs and the plaza's paving), though its mips read
+  back right; the same pixels in an ordinary texture draw clean, with or without the parallax. The map is still drawn
+  on the GPU, then read back once at load into an ordinary mipmapped texture (`compose`). An engine that can't read a
+  texture back (Babylon's NullEngine) keeps the render target. Cost: one read-back and upload per pair, at load.
 
 ## Alternatives considered
 
