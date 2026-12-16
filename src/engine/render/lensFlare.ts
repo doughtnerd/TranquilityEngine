@@ -9,7 +9,8 @@
  * p = 2 the light mirrored through it). A directional light's flare sits at infinity along the light (its direction
  * projected with w = 0). Positions are rectilinear: with Panini on, the draw maps them through `paniniForward`.
  */
-import type { LensFlareElement } from "../scene/lensFlare";
+import type { LensFlareElement, LensFlareElementType } from "../scene/lensFlare";
+import { shaderSource, type ShaderSource } from "./shaderSource/shaderSource";
 
 /** The most flares a camera draws and tests (ADR 0785 §4.2): the occlusion row texture's width. */
 export const LENS_FLARE_MAX_PER_CAMERA = 64;
@@ -37,6 +38,57 @@ export const LENS_FLARE_KSL = Object.freeze({
   /** `KF mycoFlareOcclusion(KU index)`: the flare's occlusion texel, read in the vertex shader (0 collapses its quads). */
   occlusion: "mycoFlareOcclusion",
 } as const);
+
+/** The shape code the draw's fragment shader switches on (`mycoFlareShape`), per element type. */
+export const LENS_FLARE_SHAPE_CODE: Readonly<Record<LensFlareElementType, number>> = Object.freeze({ image: 0, circle: 1, polygon: 2, ring: 3 });
+
+/**
+ * The procedural shapes (ADR 0785 §4.2), signed-distance coverage in KSL (ADR 0250), so no texture assets are needed.
+ * `p` is the point in the element's quad, −1…1 on each axis (aspect and rotation already applied by the quad); the shape's
+ * outer edge is at radius 1, softened inward over `falloff` (a share of the radius, the element's `edgeFalloff`).
+ * - circle: 1 inside radius 1 − falloff, 0 at 1;
+ * - polygon: a regular `sides`-gon with its corners on the unit circle (the SDF of a regular polygon, Inigo Quilez's
+ *   "2D distance functions", MIT, in polar form), its edge distance blended toward the circle's by `roundness`;
+ * - ring: a band at radius 1 − falloff, falling off over `falloff` on each side (at least 1% of the radius).
+ * `mycoFlareShape(p, shape)` picks one by `LENS_FLARE_SHAPE_CODE` (`shape` = code, falloff, sides, roundness); `image` is
+ * the texture's, sampled by the draw itself, so it returns 1 for it.
+ */
+export const LENS_FLARE_SHAPES_SOURCE: ShaderSource = shaderSource(/* KSL */ `
+FN(KF, mycoFlareEdge, KF d, KF falloff) {
+  VAR(KF, f) = max(falloff, 0.0001);
+  return 1.0 - smoothstep(1.0 - f, 1.0, d);
+}
+
+FN(KF, mycoFlareCircle, KV2 p, KF falloff) {
+  return mycoFlareEdge(length(p), falloff);
+}
+
+FN(KF, mycoFlarePolygon, KV2 p, KF sides, KF roundness, KF falloff) {
+  VAR(KF, n) = max(sides, 3.0);
+  VAR(KF, sector) = 6.283185307179586 / n;
+  VAR(KF, a) = atan2(p.y, p.x);
+  VAR(KF, local) = a - sector * floor(a / sector + 0.5);
+  VAR(KF, r) = length(p);
+  // The distance to the edge along the sector's middle, scaled so the corners sit on radius 1.
+  VAR(KF, edge) = r * cos(local) / cos(3.141592653589793 / n);
+  VAR(KF, d) = mix(edge, r, clamp(roundness, 0.0, 1.0));
+  return mycoFlareEdge(d, falloff);
+}
+
+FN(KF, mycoFlareRing, KV2 p, KF falloff) {
+  VAR(KF, f) = max(falloff, 0.01);
+  VAR(KF, band) = abs(length(p) - (1.0 - f));
+  return 1.0 - smoothstep(0.0, f, band);
+}
+
+FN(KF, mycoFlareShape, KV2 p, KV4 shape) {
+  VAR(KF, code) = floor(shape.x + 0.5);
+  if (code == 1.0) { return mycoFlareCircle(p, shape.y); }
+  if (code == 2.0) { return mycoFlarePolygon(p, shape.z, shape.w, shape.y); }
+  if (code == 3.0) { return mycoFlareRing(p, shape.y); }
+  return 1.0;
+}
+`);
 
 /**
  * Write element `element`'s copies for a flare whose light projects to `lightX`, `lightY` (NDC) into `out` from `offset`,

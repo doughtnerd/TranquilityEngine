@@ -14,12 +14,19 @@
  * conserving (`BLOOM_COMPOSITE`); then the exposure; then the grade (brightness in stops, white balance, contrast in log2
  * around mid grey, hue, saturation), which so sees 0.18 as mid grey whatever the scene's light level.
  *
+ * ADR 0785 §4.3: the screen-space lens flare (`screenSpaceLensFlare.ts`, on with `sslfMix.x`) is added to the bloom
+ * before its composite, as HDRP writes it into its bloom texture. §4.5: film grain (`render/filmGrain.ts`, HDRP's Film
+ * Grain) is added after tone mapping and before the sRGB encode, on with `grain.x` (its intensity): procedural value noise
+ * seeded by `grain.w` (the World's frame count, so a capture under a frozen frame clock is the same every time), or a
+ * custom tile at 1:1 shifted by a per-frame offset. Not in an HDR render texture's linear output or the overdraw view.
+ *
  * In the scene view's overdraw view (ADR 0674, `tone.w` 1) it shows the overdraw count through the ramp
  * instead (`render/overdraw.ts`), replacing grading and tone mapping.
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { BLOOM_COMPOSITE } from "../bloomShaders";
 import { COLOR_GRADE } from "../colorGrading";
+import { FILM_GRAIN_SOURCE } from "../filmGrain";
 import { OVERDRAW_FINISH } from "../overdraw";
 import { shaderSource } from "../shaderSource/shaderSource";
 
@@ -27,22 +34,23 @@ import { shaderSource } from "../shaderSource/shaderSource";
 export const FINISH_SHADER = "mycoFinish";
 
 /** The finish pass's uniforms (vec4s; see the shaders for their components). */
-export const FINISH_UNIFORMS: readonly string[] = Object.freeze(["grade", "tone", "vignetteShape", "lut", "backdrop", "autoExposure", "balance", "bloomMix"]);
+export const FINISH_UNIFORMS: readonly string[] = Object.freeze(["grade", "tone", "vignetteShape", "lut", "backdrop", "autoExposure", "balance", "bloomMix", "grain", "grainTexture", "sslfMix"]);
 
 /**
  * The finish pass's extra textures: the colour lookup table strip (ADR 0111, `lutTextures.ts`), automatic exposure's
- * adapted EV100 (ADR 0686; any texture while `autoExposure.x` is 0), and the bloom (ADR 0722; any texture while
- * `bloomMix.z` is 0).
+ * adapted EV100 (ADR 0686; any texture while `autoExposure.x` is 0), the bloom (ADR 0722; any texture while
+ * `bloomMix.z` is 0), custom film grain's tile (ADR 0785 §4.5; any texture while `grainTexture.x` is 0) and the
+ * screen-space lens flare (ADR 0785 §4.3; any texture while `sslfMix.x` is 0).
  */
-export const FINISH_SAMPLERS: readonly string[] = Object.freeze(["lutSampler", "exposureSampler", "bloomSampler"]);
+export const FINISH_SAMPLERS: readonly string[] = Object.freeze(["lutSampler", "exposureSampler", "bloomSampler", "grainSampler", "sslfSampler"]);
 
 /** `toneMapping` uniform values. */
 export const TONE_MAPPING_CODE = { none: 0, aces: 1, agx: 2, neutral: 3 } as const;
 
 /** The pass's uniforms, textures and colour maths. */
-const FINISH = shaderSource(COLOR_GRADE, BLOOM_COMPOSITE, /* KSL */ `
+const FINISH = shaderSource(COLOR_GRADE, BLOOM_COMPOSITE, FILM_GRAIN_SOURCE, /* KSL */ `
 TEXTURE2D(textureSampler);
-// Eight vec4s keep the parameters few and aligned.
+// vec4s keep the parameters few and aligned.
 // grade: brightness (stops), contrast, saturation, hue (radians); applied after exposure (ADR 0722)
 UNIFORM(KV4, grade);
 // tone: exposure, tone mapping (TONE_MAPPING_CODE, -1 linear out), vignette on (0/1), overdraw view (0/1, ADR 0674)
@@ -59,9 +67,17 @@ UNIFORM(KV4, autoExposure);
 UNIFORM(KV4, balance);
 // bloomMix: weight (the share scattered), threshold (exposed), on (0/1), - (ADR 0722)
 UNIFORM(KV4, bloomMix);
+// grain: intensity (0: none), response, procedural cell size in output pixels, seed (a whole number) (ADR 0785 §4.5)
+UNIFORM(KV4, grain);
+// grainTexture: custom tile on (0/1), the tile's size in texels, this frame's offset in texels (x, y)
+UNIFORM(KV4, grainTexture);
+// sslfMix: screen-space lens flare on (0/1), added to the bloom before its composite (ADR 0785 §4.3), -, -, -
+UNIFORM(KV4, sslfMix);
 TEXTURE2D(lutSampler);
 TEXTURE2D(exposureSampler);
 TEXTURE2D(bloomSampler);
+TEXTURE2D(grainSampler);
+TEXTURE2D(sslfSampler);
 
 // The exposure: tone.x, times, with automatic exposure, 1 / (1.2 * 2^EV100) of the adapted EV in exposureSampler.
 FN(KF, exposureScale) {
@@ -139,7 +155,9 @@ FN(KV3, gradeColor, KV3 source, KV2 uv) {
   VAR(KF, exposure) = exposureScale();
   VAR(KV3, c) = max(source, KV3(0.0));
   if (UNI(bloomMix).z > 0.5) {
-    c = bloomComposite(c, KTEX(bloomSampler, uv).xyz, exposure, UNI(bloomMix).y, UNI(bloomMix).x);
+    VAR(KV3, bloom) = KTEX(bloomSampler, uv).xyz;
+    if (UNI(sslfMix).x > 0.5) { bloom = bloom + max(KTEX(sslfSampler, uv).xyz, KV3(0.0)); }
+    c = bloomComposite(c, bloom, exposure, UNI(bloomMix).y, UNI(bloomMix).x);
   }
   c = colorGrade(c * exposure, UNI(grade), UNI(balance).xyz);
   if (UNI(tone).z > 0.5) {
@@ -150,11 +168,24 @@ FN(KV3, gradeColor, KV3 source, KV2 uv) {
   return c;
 }
 
-// Tone mapping, the sRGB encode, then a .cube table grades the display-referred image.
-FN(KV3, displayColor, KV3 c0) {
+// ADR 0785 §4.5: this pixel's grain, 0-1: the procedural value noise (cells grain.z output pixels wide), or the custom
+// tile at 1:1 shifted by this frame's offset. \`pixel\` is the output pixel's integer coordinates.
+FN(KF, finishGrain, KV2 pixel) {
+  if (UNI(grainTexture).x > 0.5) {
+    VAR(KF, size) = max(UNI(grainTexture).y, 1.0);
+    VAR(KV2, at) = (pixel + UNI(grainTexture).zw + KV2(0.5, 0.5)) / size;
+    return KTEX(grainSampler, at - floor(at)).x;
+  }
+  return mycoGrainNoise(pixel, max(UNI(grain).z, 0.0001), UNI(grain).w);
+}
+
+// Tone mapping, film grain (ADR 0785 §4.5: after tone mapping, before the sRGB encode), the sRGB encode, then a .cube
+// table grades the display-referred image.
+FN(KV3, displayColor, KV3 c0, KV2 pixel) {
   VAR(KV3, c) = c0;
   VAR(KI, mode) = KI(UNI(tone).y + 0.5);
   if (mode == 1) { c = aces(c); } else if (mode == 2) { c = agx(c); } else if (mode == 3) { c = clamp(neutral(c), KV3(0.0), KV3(1.0)); } else { c = clamp(c, KV3(0.0), KV3(1.0)); }
+  if (UNI(grain).x > 0.0) { c = clamp(mycoFilmGrain(c, finishGrain(pixel), UNI(grain).x, UNI(grain).y), KV3(0.0), KV3(1.0)); }
   VAR(KV3, outc) = srgb(c);
   if (UNI(lut).x > 0.0) { outc = mix(outc, applyLut(outc), UNI(lut).x); }
   return outc;
@@ -179,7 +210,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     fragmentOutputs.color = vec4f(c, source.a);
     return fragmentOutputs;
   }
-  let outc = displayColor(c);
+  let outc = displayColor(c, floor(input.position.xy));
   if (uniforms.backdrop.a > 0.5) {
     // The editor's background, not tone mapped: behind what the camera drew (premultiplied by its alpha).
     fragmentOutputs.color = vec4f(outc + uniforms.backdrop.rgb * (1.0 - clamp(source.a, 0.0, 1.0)), 1.0);
@@ -206,7 +237,7 @@ void main(void) {
     gl_FragColor = vec4(c, source.a);
     return;
   }
-  vec3 outc = displayColor(c);
+  vec3 outc = displayColor(c, floor(gl_FragCoord.xy));
   if (backdrop.a > 0.5) {
     gl_FragColor = vec4(outc + backdrop.rgb * (1.0 - clamp(source.a, 0.0, 1.0)), 1.0);
     return;

@@ -74,6 +74,7 @@ import { BabylonDecals } from "./decals";
 import { BabylonDynamicMeshes } from "./dynamicMeshes";
 import { PROBES_SPEC, ProbesFeature } from "./features";
 import { FOG_SPEC, FogFeature } from "./fog";
+import { BabylonPostFeatures, POST_FEATURES_SPEC } from "./postFeatures";
 import { unknownLayerMessage } from "../sortOrder";
 import { createEngine } from "./createEngine";
 import { DrawCounter, GpuPassTimer, type TimedEngine } from "./drawCounter";
@@ -256,6 +257,7 @@ export class BabylonRenderer {
           const { PlanarReflectionsFeature } = await import("./planarReflections");
           return cancelled() ? null : new PlanarReflectionsFeature(scene);
         }),
+        eagerFeature(POST_FEATURES_SPEC, new BabylonPostFeatures({ scene, materials: this.materials, warnOnce: (key, message) => this.warnOnce(key, message) })), // ADR 0785 §4
       ],
       plugged,
       this.featureHost(), // the core services plugin features are built from (ADR 0135, 0154)

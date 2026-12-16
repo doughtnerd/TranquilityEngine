@@ -47,10 +47,13 @@ FN(KU, mycoGrainPcg, KU v) {
   return (w >> 22u) ^ w;
 }
 
-FN(KF, mycoGrainCorner, KU x, KU y, KU seed) {
-  return KF(mycoGrainPcg(x + mycoGrainPcg(y + mycoGrainPcg(seed))) >> 8u) / 16777216.0;
+// A cell corner's hash as 0-1, from its column and its row's hash (pcg(y + pcg(seed))).
+FN(KF, mycoGrainCorner, KU x, KU row) {
+  return KF(mycoGrainPcg(x + row) >> 8u) / 16777216.0;
 }
 
+// Value noise: the seed's and the two rows' hashes once each, then one per corner (7 PCG steps a pixel, not 12; the
+// same values as hashing each corner in full, as grainNoise does).
 FN(KF, mycoGrainNoise, KV2 pixel, KF size, KF seed) {
   VAR(KV2, p) = pixel * (1.0 / size);
   VAR(KV2, i) = floor(p);
@@ -58,11 +61,13 @@ FN(KF, mycoGrainNoise, KV2 pixel, KF size, KF seed) {
   VAR(KV2, u) = f * f * (KV2(3.0, 3.0) - f * 2.0);
   VAR(KU, ix) = KU(i.x);
   VAR(KU, iy) = KU(i.y);
-  VAR(KU, sd) = KU(seed);
-  VAR(KF, a) = mycoGrainCorner(ix, iy, sd);
-  VAR(KF, b) = mycoGrainCorner(ix + 1u, iy, sd);
-  VAR(KF, c) = mycoGrainCorner(ix, iy + 1u, sd);
-  VAR(KF, d) = mycoGrainCorner(ix + 1u, iy + 1u, sd);
+  VAR(KU, sd) = mycoGrainPcg(KU(seed));
+  VAR(KU, row0) = mycoGrainPcg(iy + sd);
+  VAR(KU, row1) = mycoGrainPcg(iy + 1u + sd);
+  VAR(KF, a) = mycoGrainCorner(ix, row0);
+  VAR(KF, b) = mycoGrainCorner(ix + 1u, row0);
+  VAR(KF, c) = mycoGrainCorner(ix, row1);
+  VAR(KF, d) = mycoGrainCorner(ix + 1u, row1);
   VAR(KF, top) = a + (b - a) * u.x;
   VAR(KF, bottom) = c + (d - c) * u.x;
   return top + (bottom - top) * u.y;
