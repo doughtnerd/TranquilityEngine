@@ -8,6 +8,7 @@
  * spot light's candela, an area light's nits), so `legacy` values read as those units and a scene's colour buffer is
  * luminance in nits. EV100 is the exposure value at ISO 100; Frostbite's formulation (Lagarde & de Rousiers 2014).
  */
+import { areaShapeArea, type AreaShape } from "./lights/areaShapeArea";
 
 /** The number of bins in automatic exposure's luminance histogram. */
 export const EXPOSURE_HISTOGRAM_BINS = 64;
@@ -135,10 +136,11 @@ export function effectiveLightUnit(type: string, unit: LightUnit): LightUnit {
  * the whole sphere (1 / 4π, as Babylon's luminous-power mode and Unreal do) and an area light's over its rectangle as a
  * Lambertian emitter (1 / (π · width · height)). `legacy`, and a unit that doesn't apply to the type, is 1.
  */
-export function lightIntensityScale(type: string, unit: LightUnit, width = 1, height = 1): number {
+export function lightIntensityScale(type: string, unit: LightUnit, width = 1, height = 1, shape: AreaShape = "rectangle"): number {
   if (effectiveLightUnit(type, unit) !== "lumen") return 1;
   if (type !== "area") return 1 / (4 * Math.PI);
-  const area = Math.abs(width * height);
+  // ADR 0785 §3: lumens spread over the shape's own emitting area (a disc is π/4 of its box; a tube is its side and ends).
+  const area = Math.abs(areaShapeArea(shape, width, height));
   return area > 0 && Number.isFinite(area) ? 1 / (Math.PI * area) : 1;
 }
 

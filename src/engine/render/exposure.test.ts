@@ -244,6 +244,16 @@ describe("light units", () => {
     expect(lightIntensityScale("point", "legacy")).toBe(1);
   });
 
+  it("spread an area light's lumens over its own shape's emitting area (ADR 0785 §3: disc and tube)", () => {
+    // Lumens Φ over a one-sided Lambertian emitter of area A give radiance Φ / (π A).
+    expect(lightIntensityScale("area", "lumen", 2, 0.5, "rectangle")).toBeCloseTo(1 / Math.PI);
+    expect(lightIntensityScale("area", "lumen", 2, 0.5, "disc")).toBeCloseTo(1 / (Math.PI * ((Math.PI * 2 * 0.5) / 4)));
+    const r = 0.1, length = 1.5;
+    expect(lightIntensityScale("area", "lumen", length, 2 * r, "tube")).toBeCloseTo(1 / (Math.PI * (2 * Math.PI * r * length + 2 * Math.PI * r * r)));
+    expect(lightIntensityScale("area", "nits", 2, 0.5, "tube")).toBe(1); // nits are radiance already
+    expect(lightIntensityScale("area", "lumen", 0, 1, "disc")).toBe(1);
+  });
+
   it("are mixed when legacy and physical lights share a World (ambient lights don't count)", () => {
     expect(mixesLightUnits([{ type: "directional", unit: "lux" }, { type: "point", unit: "lumen" }])).toBe(false);
     expect(mixesLightUnits([{ type: "directional", unit: "lux" }, { type: "point", unit: "legacy" }])).toBe(true);

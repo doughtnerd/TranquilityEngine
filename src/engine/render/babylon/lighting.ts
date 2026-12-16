@@ -605,7 +605,7 @@ export class BabylonLighting implements LightingContributions {
       const peak = this.ies.peakCandela(l.iesProfile);
       if (peak !== null) return intensity * peak;
     }
-    return intensity * lightIntensityScale(l.type, unit, l.width, l.height);
+    return intensity * lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
   }
 
   /**

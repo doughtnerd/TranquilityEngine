@@ -120,7 +120,7 @@ export function lightRecord(l: Light, m: ArrayLike<number>, o: number): Float32A
   const type = l.type === "directional" ? LightType.directional : l.type === "point" ? LightType.point : l.type === "spot" ? LightType.spot : l.type === "area" ? (AREA_TYPES[l.areaShape] ?? LightType.rect) : null;
   if (type === null) return null;
   const f = new Float32Array(LIGHT_FLOATS);
-  const scale = Math.max(0, l.intensity) * lightIntensityScale(l.type, l.unit ?? "legacy", l.width, l.height);
+  const scale = Math.max(0, l.intensity) * lightIntensityScale(l.type, l.unit ?? "legacy", l.width, l.height, l.areaShape);
   f[0] = type;
   f[1] = srgbToLinear(l.color.r) * scale;
   f[2] = srgbToLinear(l.color.g) * scale;

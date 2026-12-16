@@ -40,10 +40,9 @@
  * evaluation.
  */
 import { shaderSource } from "../shaderSource/shaderSource";
+import { areaShapeArea, type AreaShape } from "./areaShapeArea";
 
-/** `Light.areaShape` (ADR 0785 §3.1). */
-export type AreaShape = "rectangle" | "disc" | "tube";
-export const AREA_SHAPES: readonly AreaShape[] = ["rectangle", "disc", "tube"];
+export { AREA_SHAPES, areaShapeArea, type AreaShape } from "./areaShapeArea";
 
 /**
  * The per-light uniform value of each shape (ADR 0785 §3.2): the material branches on it at run time, so shapes need no
@@ -539,20 +538,6 @@ export function ltcIntegrate(geometry: AreaLightGeometry, minv: ArrayLike<number
     f = geometry.shape === "disc" ? ltcDisc(minv, CEN, HX, HY) : ltcRect(minv, CEN, HX, HY);
   }
   return clamp(f, 0, 1);
-}
-
-/** The shape's emitting area in square metres (`width`, `height` as the Light's): power for the fog's point stand-in (§3.2). */
-export function areaShapeArea(shape: AreaShape, width: number, height: number): number {
-  switch (shape) {
-    case "rectangle":
-      return width * height;
-    case "disc":
-      return (PI * width * height) / 4;
-    case "tube": {
-      const r = height / 2;
-      return 2 * PI * r * width + 2 * PI * r * r;
-    }
-  }
 }
 
 /**
