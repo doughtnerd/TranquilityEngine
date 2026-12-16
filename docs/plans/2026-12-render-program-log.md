@@ -304,3 +304,23 @@
   (ground rule 12); no existing KSL name used one.
 - **Checks:** typecheck clean; 223 + 167 + 32 + 208 tests.
 - **Running:** W2-E (diffusion profiles), the CPU profiling task. Next: M4 wave 1.
+
+## 2026-12-17: M7 W2-E merged; M4, M5, M6 wave 1 started
+
+- **W2-E, diffusion profiles:**
+  - A 16-row profile table; past 16 profiles the nearest one is used, with a warning.
+  - Golubev's adaptive sample count: none under 1 px, the tier's count as the ceiling.
+  - The border colour; the post and pre/post texturing modes; the mask in the diffuse target's alpha.
+  - The profile's ior sets F0.
+  - `skin.diffusionProfile` (empty keeps the inline values); the sclera takes a profile.
+  - A new `subsurface` shader and graph target, with scatter and transmission modes.
+  - Skin, Foliage and Wax built-in profiles; the inspector's "Save as profile".
+  - Spot-check: 4 of `subsurfaceGraph`'s 6 tests fail on the old `compile.ts`. 303 tests pass after the merge.
+- **Follow-ups:**
+  - Thick transmission from shadow-map thickness: it needs the `lightShadow` point (VSM, M4) and depth-readable maps
+    on WebGL2.
+  - Register the `diffusion` asset kind (W2-G).
+  - `subsurfaceSampleCount` is a JS export only tests call: move it under the KSL mirror (no test-only exports).
+- **Started:** M4 wave 1 (VSM core), M5 wave 1 (many lights core) and M6 wave 1 (mesh SDFs and GI foundations),
+  each lead briefed with the spike numbers (D34–D37) as requirements. `core/graphics.ts` and `passPlan.ts` have three
+  writers adding separate fields; the coordinator merges them.

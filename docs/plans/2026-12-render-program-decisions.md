@@ -257,4 +257,10 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
     - A CPU profiling task runs now and adds `--cpu-profile` to the bench.
     - High's 60 fps needs a High run with upscaling before the base scene's GPU cost is judged. An estimate from
       Ultra native puts it near 10–11 ms of GPU before 0782–0784's 5–8 ms, which is over 16.7 ms.
+41. **D41. A subsurface sample landing on another profile's pixel contributes the centre's own light × the border
+    colour** (W2-E). Black reproduces the old dropping exactly, and face and sclera no longer bleed into each other.
+    - *Revert:* the border branch in `subsurfaceShaders.ts`.
+42. **D42. `thick` transmission reads the thickness map until shadow maps carry thickness** (W2-E). Babylon's PCF
+    maps on WebGL2 can't be read as depth; the VSM pools (M4) can.
+    - *Revert:* none needed; it is the fallback the ADR names.
 
