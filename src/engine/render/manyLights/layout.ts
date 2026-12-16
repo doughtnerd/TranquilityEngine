@@ -175,8 +175,9 @@ export const VIEW_FLAGS = { CUT: 1, DEPTH_SKIP: 2 } as const;
 
 /**
  * A view's counters, cleared each frame and added to atomically by the kernels.
- * - `GRID_INDICES`: indices the grid wrote; `CAPPED_CELLS`: cells with more lights than `CELL_LIGHTS` (D37);
- *   `POOL_OVERFLOW_CELLS`: cells cut short because the pool was full; `SKIPPED_CELLS`: cells behind the depth chain.
+ * - `GRID_INDICES`: the index pool's cursor, indices the grid asked for (past `POOL_CAPACITY` the pool overflowed);
+ *   `CAPPED_CELLS`: cells with more lights than `CELL_LIGHTS` (D37); `POOL_OVERFLOW_CELLS`: cells cut short because the
+ *   pool was full; `SKIPPED_CELLS`: cells behind (or before) the depth chain.
  * - `SAMPLES`: samples picked; `RAYS_*`: rays by the source that answered (§4), `RAYS_DUPLICATE` rays shared (§3).
  * - `PAGES_REQUESTED`: virtual-map pages the samples asked for (wave 3).
  * - `LIST_ENTRIES`, `LIST_TILES`: visible-list entries written and tiles with a list (their mean length).
