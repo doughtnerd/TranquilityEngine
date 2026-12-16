@@ -74,8 +74,9 @@ material("asphalt_wet", ground("asphalt_wet", 0.6));
 material("concrete_damp", ground("concrete_damp", 0.8));
 material("road_marking", { color: "#d6d4c8", roughness: 0.3 });
 material("storefront_glass", { shader: "physical", color: "#ffffff", roughness: 0.03, transmission: 1, thickness: 0.01, ior: 1.52, doubleSided: true });
+/** Storefront interiors: dim enough that a lit shop reads as a room, not a light box (2.4 clipped to white at exposure 1). */
 const SHOPS = { warm: "#ffd8a0", cool: "#cfe4ff", pink: "#ff9fd8", green: "#a8ffcf" };
-for (const [k, c] of Object.entries(SHOPS)) material(`shop_${k}`, { color: "#101010", roughness: 0.8, emission: c, emissionIntensity: 2.4 });
+for (const [k, c] of Object.entries(SHOPS)) material(`shop_${k}`, { color: "#101010", roughness: 0.8, emission: c, emissionIntensity: 0.9 });
 
 /** The neon colours (sRGB) signs are tinted with. */
 const NEON = { pink: "#ff2fa8", cyan: "#26e0ff", amber: "#ffae2a", violet: "#a24bff", green: "#3dff8a", red: "#ff3838" };
