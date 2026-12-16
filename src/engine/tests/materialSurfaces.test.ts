@@ -12,7 +12,12 @@ import { createGraphMaterial, type GraphShared } from "../render/babylon/graphMa
 import { cloneMaterial } from "../render/babylon/materialClone";
 import { applyBuiltinOverrides, applySlotOverrides } from "../render/babylon/materialOverrides";
 import { modelBaseMaterial } from "../render/babylon/modelMaterials";
+import { CopyTextures } from "../render/babylon/copyTextures";
+import { MaterialCopies } from "../render/babylon/materialCopies";
 import { surfaceOfMaterial } from "../render/babylon/queues";
+import { ScriptMaterials } from "../render/babylon/scriptMaterials";
+import { Material as EngineMaterial } from "../render/Material";
+import type { ResolvedMaterial } from "../render/materialResolution";
 import { SURFACE_BLENDS, type SurfaceBlend } from "../render/renderQueue";
 import { compileShaderGraph } from "../render/shaderGraph/compile";
 import { compileShaderAsset } from "../render/shaderGraph/shaderAsset";
@@ -107,6 +112,66 @@ describe("authored surface settings", () => {
     expect([c.fragment.alphaClip, c.glsl?.fragment.alphaClip]).toEqual(["1.0", "1.0"]);
     const opaque = compileShaderAsset({ ...shader, surface: "opaque" }, { wgsl: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {}" });
     expect(opaque.fragment.alphaClip).toBeNull();
+  });
+
+  // ADR 0780 §1.4: `reactive`, 0–1, authored beside the depth prepass on every material source.
+  describe("reactive", () => {
+    const BAD: unknown[] = [-0.1, 1.5, "high", true, null];
+    const graphRaw = (fields: Record<string, unknown>) => ({ ...JSON.parse(formatShaderGraph(defaultShaderGraph())), ...fields });
+    const assetRaw = (fields: Record<string, unknown>) => ({ format: "myco.shader@1", wgsl: { code: "" }, ...fields });
+
+    it("material assets read and write it; 0 isn't written; bad values keep 0", () => {
+      for (const reactive of [0, 0.25, 0.6, 1]) {
+        const { settings, problems } = material({ alphaMode: "blend", reactive });
+        expect(problems).toEqual([]);
+        expect(settings.reactive).toBe(reactive);
+        const written = JSON.parse(formatMaterial(settings));
+        if (reactive === 0) expect(written).not.toHaveProperty("reactive");
+        else expect(written.reactive).toBe(reactive);
+      }
+      expect(defaultMaterialSettings().reactive).toBe(0);
+      for (const reactive of BAD) {
+        const { settings, problems } = material({ reactive });
+        expect(settings.reactive).toBe(0);
+        expect(problems).toEqual(['m: "reactive" should be a number from 0 to 1; using 0.']);
+      }
+    });
+
+    it("shader graphs read and write it, and compile it", () => {
+      for (const reactive of [0, 0.25, 1]) {
+        const { graph, problems } = parseShaderGraph(graphRaw({ reactive }), "g");
+        expect(problems).toEqual([]);
+        expect(graph.reactive).toBe(reactive);
+        const written = JSON.parse(formatShaderGraph(graph));
+        if (reactive === 0) expect(written).not.toHaveProperty("reactive");
+        else expect(written.reactive).toBe(reactive);
+        expect(compileShaderGraph(graph).reactive).toBe(reactive);
+      }
+      // A different value is a different compiled graph (the stamped surface comes from it).
+      expect(compileShaderGraph({ ...defaultShaderGraph(), reactive: 0.5 }).key).not.toBe(compileShaderGraph(defaultShaderGraph()).key);
+      for (const reactive of BAD) {
+        const { graph, problems } = parseShaderGraph(graphRaw({ reactive }), "g");
+        expect(graph.reactive).toBe(0);
+        expect(problems).toContain('g: "reactive" should be a number from 0 to 1; using 0.');
+      }
+    });
+
+    it("shader assets read and write it, and compile it", () => {
+      for (const reactive of [0, 0.25, 1]) {
+        const { shader, problems } = parseShaderAsset(assetRaw({ reactive }), "s");
+        expect(problems).toEqual([]);
+        expect(shader.reactive).toBe(reactive);
+        const written = JSON.parse(formatShaderAsset(shader));
+        if (reactive === 0) expect(written).not.toHaveProperty("reactive");
+        else expect(written.reactive).toBe(reactive);
+        expect(compileShaderAsset(shader, { wgsl: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {}" }).reactive).toBe(reactive);
+      }
+      for (const reactive of BAD) {
+        const { shader, problems } = parseShaderAsset(assetRaw({ reactive }), "s");
+        expect(shader.reactive).toBe(0);
+        expect(problems).toContain('s: "reactive" should be a number from 0 to 1; using 0.');
+      }
+    });
   });
 });
 
@@ -278,6 +343,89 @@ describe("Babylon materials stamp their surface", () => {
 
     it("a hair graph is cut out", () => {
       expect(surfaceOfMaterial(graphMaterial({ target: "hair", surface: "transparent" })).kind).toBe("cutout");
+    });
+  });
+
+  // ADR 0780 §1.4: the authored `reactive` reaches the stamped surface from every source, kept to the mask's 8 bits.
+  describe("reactive reaches the stamped surface", () => {
+    const shared: GraphShared = { time: 0, resolution: [1, 1] };
+    const noTextures = () => Promise.reject(new Error("no textures in tests"));
+    const SURFACE_CODE = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {}";
+    const VALUES = [0, 0.6, 1];
+
+    it("built-ins: every alpha mode, hair and glass", () => {
+      for (const reactive of VALUES) {
+        for (const alphaMode of ["auto", "opaque", "cutout", "blend"] as const) expect(surfaceOfMaterial(builtin({ alphaMode, reactive })).reactive).toBe(reactive);
+        expect(surfaceOfMaterial(builtin({ alphaMode: "blend", blendMode: "additive", depthPrepass: true, renderPriority: 3, reactive }))).toMatchObject({ kind: "transparent", blend: "additive", depthPrepass: true, priority: 3, reactive });
+        expect(surfaceOfMaterial(builtin({ reactive }, "hair"))).toMatchObject({ kind: "cutout", reactive });
+        expect(surfaceOfMaterial(builtin({ transmission: 0.8, reactive }, "physical"))).toMatchObject({ kind: "transparent", transmissive: true, reactive });
+      }
+      // Re-applying settings without it clears it.
+      const m = builtin({ reactive: 0.6 });
+      applyBuiltinSettings(m, defaultMaterialSettings());
+      expect(surfaceOfMaterial(m).reactive).toBe(0);
+    });
+
+    it("built-ins: a copy, a renderer's colour override and a model slot's override keep it", () => {
+      const base = builtin({ reactive: 0.6 });
+      expect(surfaceOfMaterial(cloneMaterial(base, "copy")!.material).reactive).toBe(0.6);
+      const copy = base.clone("override");
+      applyBuiltinOverrides(copy, base, { color: [1, 1, 1, 0.5] });
+      expect(surfaceOfMaterial(copy)).toMatchObject({ kind: "transparent", reactive: 0.6 });
+      const slot = base.clone("slot");
+      applySlotOverrides(slot, base, new Map([["color", [1, 1, 1, 0.5]]]));
+      expect(surfaceOfMaterial(slot)).toMatchObject({ kind: "transparent", reactive: 0.6 });
+    });
+
+    it("shader graphs: every surface, and a refracting graph", () => {
+      const made = (g: Partial<ShaderGraph>) => createGraphMaterial(scene, "g", compileShaderGraph({ ...defaultShaderGraph(), ...g }), {}, shared, noTextures).material;
+      for (const reactive of VALUES) {
+        for (const surface of ["opaque", "cutout", "transparent"] as const) expect(surfaceOfMaterial(made({ surface, reactive }))).toMatchObject({ kind: surface, reactive });
+        const refracting = made({ reactive, nodes: [...defaultShaderGraph().nodes, { id: "uv", type: "uv", position: [0, 0] }], edges: [{ from: "uv.out", to: "output.refraction" }] });
+        expect(surfaceOfMaterial(refracting)).toMatchObject({ transmissive: true, reactive });
+      }
+    });
+
+    it("shader assets: every surface", () => {
+      for (const reactive of VALUES) {
+        for (const surface of ["opaque", "cutout", "transparent"] as const) {
+          const { shader } = parseShaderAsset({ format: "myco.shader@1", surface, reactive, wgsl: { code: "" } });
+          const m = createGraphMaterial(scene, "s", compileShaderAsset(shader, { wgsl: SURFACE_CODE }), {}, shared, noTextures).material;
+          expect(surfaceOfMaterial(m)).toMatchObject({ kind: surface, reactive });
+        }
+      }
+    });
+
+    it("model surfaces author none: 0", () => {
+      const s = { name: "s", color: [1, 1, 1], opacity: 0.5, transparent: true, metalness: 0, roughness: 1, doubleSided: false, map: null } as unknown as SurfaceInfo;
+      const m = modelBaseMaterial(scene, new WeakMap(), { name: "m", surfaces: [s], data: { groups: [] } } as unknown as ModelMesh) as PBRMaterial;
+      expect(surfaceOfMaterial(m)).toMatchObject({ kind: "transparent", reactive: 0 });
+    });
+
+    it("script Materials: an asset's shared Material and an instance keep the asset's value", () => {
+      const settings = { ...defaultMaterialSettings(), reactive: 0.6 };
+      const asset = builtin(settings);
+      const resolved = { path: "sign.material.json", settings, compiled: null } as unknown as ResolvedMaterial;
+      const scripts = new ScriptMaterials({
+        copies: new MaterialCopies(scene, shared, noTextures),
+        textures: new CopyTextures(scene, noTextures),
+        asset: () => asset,
+        resolved: () => resolved,
+        rebuild: () => {},
+        defaultMaterial: () => asset,
+        warn: () => {},
+      });
+      const instance = new EngineMaterial("sign.material.json");
+      instance.setColor("color", new Color(1, 1, 1, 0.5));
+      const drawn = scripts.instance(instance)!;
+      expect(drawn).not.toBe(asset);
+      expect(surfaceOfMaterial(drawn)).toMatchObject({ kind: "transparent", reactive: 0.6 });
+      const sharedMaterial = new EngineMaterial("sign.material.json");
+      sharedMaterial.setFloat("metalness", 1);
+      scripts.applyShared("sign.material.json", asset, sharedMaterial);
+      expect(asset.metallic).toBe(1);
+      expect(surfaceOfMaterial(asset).reactive).toBe(0.6);
+      scripts.disposeAll();
     });
   });
 });
