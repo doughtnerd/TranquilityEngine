@@ -13,6 +13,7 @@
  * hooks too, so no feature is reached by name, the sprite and mesh features included.
  */
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Sink } from "./refill";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { Layer } from "@babylonjs/core/Layers/layer.js";
 import type { Component } from "../../core/Component";
@@ -58,7 +59,7 @@ export interface ViewDrawing {
   /** Whether a scene mesh is one it places in views itself: left out of every view's list unless `meshes` adds it. */
   owns(mesh: AbstractMesh): boolean;
   /** Append what view `i` (in the order `prepareViews` got them) draws. */
-  meshes(i: number, out: AbstractMesh[]): void;
+  meshes(i: number, out: Sink<AbstractMesh>): void;
   /** Casters that stand for many, compacted per shadow cascade (`shadowCulling.ts`), or null. */
   readonly cascades: CascadeExpander | null;
 }

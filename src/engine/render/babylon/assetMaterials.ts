@@ -98,10 +98,16 @@ export class AssetMaterials {
    * however the reference is written (`asset:materials/a.material.json` and `materials/a.material.json` are one):
    * otherwise two renderers of one material drew two copies, and the warm-up warmed one the scene didn't draw.
    */
-  get(ref: string): BabylonMaterial | null {
-    if (!ref) return null;
+  /** `ref` as the project path its entry is kept under, remembered (renderers ask for theirs every frame). */
+  private pathOf(ref: string): string {
     let path = this.paths.get(ref);
     if (path === undefined) this.paths.set(ref, (path = normalizeAssetPath(ref)));
+    return path;
+  }
+
+  get(ref: string): BabylonMaterial | null {
+    if (!ref) return null;
+    const path = this.pathOf(ref);
     const level = Graphics.tier.shaderLevel;
     const cached = this.assets.get(path);
     if (cached && !cached.rebuild) {
@@ -137,7 +143,7 @@ export class AssetMaterials {
 
   /** How the asset at `path` resolved when last built, or null (not built). */
   resolved(path: string): ResolvedMaterial | null {
-    return this.assets.get(normalizeAssetPath(path))?.resolved ?? null;
+    return this.assets.get(this.pathOf(path))?.resolved ?? null;
   }
 
   /** Build `path` afresh next time (its own texture has to load onto a new build, ADR 0107). */

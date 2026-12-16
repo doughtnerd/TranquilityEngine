@@ -69,6 +69,7 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Sink } from "./refill";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
 import { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
@@ -611,7 +612,7 @@ export class ClusterDraws {
   }
 
   /** Append the carriers, which a cluster view draws. */
-  carriersInto(out: AbstractMesh[]): void {
+  carriersInto(out: Sink<AbstractMesh>): void {
     for (const c of this.carriers) out.push(c);
   }
 

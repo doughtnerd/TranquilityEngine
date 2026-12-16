@@ -6,36 +6,40 @@
  */
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { ViewDrawing } from "./feature";
+import { Refill } from "./refill";
 import type { CascadeExpander } from "./shadowCulling";
 
 /** @internal The object lists of a frame's views, rebuilt each frame into arrays it keeps. */
 export class ViewObjectLists {
   private readonly lists: AbstractMesh[][] = [];
-  private readonly base: AbstractMesh[] = [];
+  private readonly refills: Refill<AbstractMesh>[] = [];
+  private readonly base = new Refill<AbstractMesh>();
 
   /**
    * `count` lists: the scene's meshes no drawing owns, less those `exclude(i)` rejects for view `i` (when it gives a
    * test), then each drawing's meshes for view `i`. The arrays are reused by the next build.
    */
   build(sceneMeshes: readonly AbstractMesh[], drawings: readonly ViewDrawing[], count: number, exclude: (view: number) => ((mesh: AbstractMesh) => boolean) | null = () => null): readonly (readonly AbstractMesh[])[] {
-    const base = this.base;
-    base.length = 0;
+    // Refilled in place: a `length = 0` and pushes would grow each list's storage anew every frame (`refill.ts`).
+    this.base.begin();
     const nd = drawings.length;
     outer: for (let k = 0; k < sceneMeshes.length; k++) {
       const m = sceneMeshes[k];
       for (let j = 0; j < nd; j++) if (drawings[j].owns(m)) continue outer;
-      base.push(m);
+      this.base.push(m);
     }
+    const base = this.base.end();
     const lists = this.lists;
-    lists.length = count;
+    lists.length = this.refills.length = count;
     for (let i = 0; i < count; i++) {
-      const list = (lists[i] ??= []);
-      list.length = 0;
+      const list = (this.refills[i] ??= new Refill());
+      list.begin();
       const out = exclude(i);
       if (out) {
-        for (const m of base) if (!out(m)) list.push(m);
-      } else for (const m of base) list.push(m);
-      for (const d of drawings) d.meshes(i, list);
+        for (let k = 0; k < base.length; k++) if (!out(base[k]!)) list.push(base[k]!);
+      } else for (let k = 0; k < base.length; k++) list.push(base[k]!);
+      for (let j = 0; j < nd; j++) drawings[j].meshes(i, list);
+      lists[i] = list.end();
     }
     return lists;
   }

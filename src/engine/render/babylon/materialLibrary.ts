@@ -89,7 +89,13 @@ export class BabylonMaterialLibrary {
   private readonly modelMaterials = new WeakMap<object, BabylonMaterial>();
   private readonly slotMultis = new WeakMap<object, Map<string, MultiMaterial>>();
   /** In a sync: what renderers with nothing of their own draw, by material, then model (ADR 0733). Null between syncs. */
-  private plain: Map<string, Map<string, MeshMaterials>> | null = null;
+  /**
+   * Each entry stamped with the sync that worked it out (`plainSync`; -1 between syncs): kept from sync to sync rather
+   * than made or cleared each one, since a cleared Map allocates its table again and a sync runs every frame.
+   */
+  private readonly plain = new Map<string, Map<string, { sync: number; materials: MeshMaterials | null }>>();
+  private plainSync = -1;
+  private syncs = 0;
 
   constructor(
     readonly scene: Scene,
@@ -146,13 +152,14 @@ export class BabylonMaterialLibrary {
    */
   meshMaterials(r: MeshRenderer, slots: readonly MaterialSlot[], variant?: string): MeshMaterials {
     // Renderers of one model and material, with nothing of their own, draw the same: worked out once a sync.
-    if (!this.plain || variant || !r._plainMaterials) return this.ownMaterials(r, slots, variant);
+    if (this.plainSync < 0 || variant || !r._plainMaterials) return this.ownMaterials(r, slots, variant);
     let byModel = this.plain.get(r.material);
     if (!byModel) this.plain.set(r.material, (byModel = new Map()));
-    const known = byModel.get(r.mesh);
-    if (known) {
+    let entry = byModel.get(r.mesh);
+    if (!entry) byModel.set(r.mesh, (entry = { sync: -1, materials: null }));
+    if (entry.sync === this.plainSync) {
       this.owners.release(r); // copies of overrides it had before
-      return known;
+      return entry.materials!;
     }
     const made = this.ownMaterials(r, slots);
     const drawn = new Map<ModelMesh, BabylonMaterial>();
@@ -164,7 +171,8 @@ export class BabylonMaterialLibrary {
         return m;
       },
     };
-    byModel.set(r.mesh, shared);
+    entry.sync = this.plainSync;
+    entry.materials = shared;
     return shared;
   }
 
@@ -197,7 +205,7 @@ export class BabylonMaterialLibrary {
 
   /** Start a sync of a World's renderers: script instances not drawn by its end are freed ({@link endSync}). */
   beginSync(): void {
-    this.plain = new Map();
+    this.plainSync = ++this.syncs;
     this.assets.beginSync();
     this.scripts.beginSync();
     this.probes.beginSync();
@@ -205,11 +213,22 @@ export class BabylonMaterialLibrary {
 
   /** Free the script Material instances and blended probe copies no renderer drew since {@link beginSync}. */
   endSync(): void {
-    this.plain = null;
+    // Now and then, forget what renderers no longer draw (it holds their materials).
+    if ((this.syncs & 255) === 0) this.plain.forEach(this.forgetUndrawn);
+    this.plainSync = -1;
     this.assets.endSync();
     this.scripts.endSync();
     this.probes.endSync();
   }
+
+  private readonly forgetUndrawn = (byModel: Map<string, { sync: number }>, material: string): void => {
+    byModel.forEach(this.forgetIfUndrawn);
+    if (!byModel.size) this.plain.delete(material);
+  };
+
+  private readonly forgetIfUndrawn = (e: { sync: number }, mesh: string, byModel: Map<string, unknown>): void => {
+    if (e.sync !== this.plainSync) byModel.delete(mesh);
+  };
 
   /** A renderer went: free its override copies. */
   release(r: MeshRenderer): void {

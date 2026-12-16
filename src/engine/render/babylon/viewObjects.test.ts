@@ -21,7 +21,9 @@ describe("per-view object lists (ADR 0542 §3)", () => {
 
   const drawing = (owned: AbstractMesh[], perView: AbstractMesh[][], cascades: CascadeExpander | null = null): ViewDrawing => ({
     owns: (m) => owned.includes(m),
-    meshes: (i, out) => out.push(...(perView[i] ?? [])),
+    meshes: (i, out) => {
+      for (const m of perView[i] ?? []) out.push(m);
+    },
     cascades,
   });
 

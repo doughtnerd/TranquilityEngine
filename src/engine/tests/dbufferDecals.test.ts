@@ -120,6 +120,19 @@ describe("the DBuffer's passes (ADR 0785 §6.2–6.4)", () => {
     expect(draw.depthTest).toBe(false);
   });
 
+  it("leaves the lights' shadows as they are, as the geometry pass does (CPU pass 2: no light-dirty marks a frame)", async () => {
+    // Babylon's object renderer sets each shadow-capable light's `shadowEnabled` to "has a shadow map in this task's list,
+    // unless it disables shadows" before it draws and restores it after; each flip marks every mesh the light lights as
+    // needing its defines worked out again. The decal boxes draw without lights (`drawGeometryOnly`), so the DBuffer
+    // takes the frame's shadow maps like every other pass and switches nothing.
+    const s = setup(effects());
+    s.batch({ material: "", texture: "", blend: "alpha" });
+    await s.draw();
+    const draw = s.named<Draw>("dbuffer0");
+    expect(draw.disableShadows).toBe(false);
+    expect(draw.shadowGenerators).toEqual(s.named<Draw>("geometry0").shadowGenerators);
+  });
+
   it("asks for nothing without an alpha or multiply decal: additive ones draw in the decal queue", async () => {
     const s = setup(effects());
     s.batch({ material: "", texture: "", blend: "additive" });

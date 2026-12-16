@@ -44,6 +44,7 @@ import { nextBatchSize } from "../batchSize";
 import { Graphics } from "../Graphics";
 import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
 import { cloneMaterial } from "./materialClone";
+import { unmarked } from "./materialDirty";
 import { canLightmap, markLightmapSource, setLightmapST, warmLightmapAtlas } from "./lightmapPlugin";
 import { meshOf } from "./modelVertices";
 import { impostorMaterial } from "./impostorMaterial";
@@ -514,8 +515,11 @@ export class PipelineWarmer {
           // What a renderer fading its colour draws (`applyBuiltinOverrides`: alpha below 1 blends).
           // Freed with the textures Babylon's clone copies, or every warm-up left a set of them in the scene.
           const { material: blend, dispose } = cloneMaterial(m, `${WARM_PREFIX}${m.name}:blend`)!; // a PBR material always clones
-          blend.alpha = 0.5;
-          blend.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+          // Unmarked: each setter would walk every submesh of the scene for the copy's, and no mesh draws it yet.
+          unmarked(this.deps.scene, () => {
+            blend.alpha = 0.5;
+            blend.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+          });
           b.disposers.push(dispose);
           b.blends.push([blend, m]);
           out.push(blend);
