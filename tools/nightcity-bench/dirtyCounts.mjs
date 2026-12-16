@@ -9,18 +9,22 @@
 // shadow generators rebuilding a caster's defines (`ShadowGenerator._prepareShadowDefines`). Counts, not times.
 //
 // The counters are wrapped in the page from here (`page.evaluate`, on the prototypes reached from the running scene), so
-// nothing of them ships. It prints each frame's totals, then the steady frames' marks by light or mesh name and by the
-// caller's stack (a profiling player, `MYCO_PLAYER_PROFILE=1`, keeps the function names), and fails (exit 1) when a
-// steady frame rebuilds more light defines than `--max-light-rebuilds` (default 0) or marks more than `--max-marks`
-// (default 0).
+// nothing of them ships. It prints each frame's totals, then the steady frames' marks by light, mesh or material name,
+// and by name and caller stack (a profiling player, `MYCO_PLAYER_PROFILE=1`, with its source maps: `fn (src/…:line)`),
+// writes them to test-results/nightcity-dirty-counts.json (`--out`), and fails (exit 1) when a steady frame rebuilds
+// more light defines than `--max-light-rebuilds` (default 0) or marks more than `--max-marks` (default 0).
 //
+// On a machine with a GPU (Windows, macOS, Linux; the installed Chrome or Edge, in a window):
+//   node tools/nightcity-bench/run.mjs --open --tier Ultra --dirty-counts
 // In a container, WebGPU needs a headed Chromium in a virtual display, its GPU watchdog off; software rendering takes
 // seconds a frame:
 //   xvfb-run -a -s "-screen 0 1920x1080x24" node tools/nightcity-bench/run.mjs --dirty-counts --browser chromium
 // Options: --count N (frames counted, default 40), --steady N (the last N of them are the steady ones, default 10),
 // --size WxH (default 1280x720), --tier NAME, --max-light-rebuilds N, --max-marks N, --stack N (stack frames kept, 8),
 // --wait-warm MINUTES (counting starts once no warm-up mesh is left, or after this long; default 90, 0: at once).
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { cleanSource, mapResolver } from "./profile.mjs";
 
 const PREFIX = "[nightcity-bench]";
 
@@ -69,9 +73,13 @@ function install(stackDepth) {
     if (!m) map.set(frame, (m = new Map()));
     m.set(key, (m.get(key) ?? 0) + 1);
   };
+  // The caller's frames as `name@url:line:column` (source-mapped in Node, `mapStack`).
   const stackOf = () => {
     const lines = new Error().stack.split("\n").slice(3, 3 + stackDepth);
-    return lines.map((l) => l.trim().replace(/^at /, "").replace(/\(?https?:\/\/[^/]+\//, "(").replace(/:\d+\)?$/, ")")).join(" < ");
+    return lines.map((l) => {
+      const m = /^\s*at (?:(.*?) \()?(.*?):(\d+):(\d+)\)?$/.exec(l);
+      return m ? `${m[1] ?? "(anonymous)"}@${m[2]}:${m[3]}:${m[4]}` : l.trim().replace(/^at /, "");
+    }).join(" < ");
   };
   const wrap = (proto, name, kind, label, withStack, before) => {
     if (!proto) return `${kind}: not found`;
@@ -154,11 +162,34 @@ export function dirtyOptions(argv) {
   return o;
 }
 
+/**
+ * A counted key's stack (`kind | name | fn@url:line:col < …`) with each frame moved to its source where `resolve`
+ * (profile.mjs's `mapResolver`) knows it: `fn (src/engine/…:line)`; frames it doesn't know keep the script's file name.
+ */
+export function mapStack(key, resolve) {
+  const parts = key.split(" | ");
+  if (parts.length < 3) return key;
+  const frames = parts[2].split(" < ").map((f) => {
+    const m = /^(.*)@(.*):(\d+):(\d+)$/.exec(f);
+    if (!m) return f;
+    const [, fn, url, line, column] = m;
+    const at = resolve({ url, lineNumber: Number(line) - 1, columnNumber: Number(column) - 1 });
+    const name = fn || "(anonymous)";
+    if (!at) return `${name} (${url.replace(/^.*\//, "")}:${line})`;
+    const shown = at.name && (fn === "(anonymous)" || fn.length <= 2) ? at.name : name;
+    return `${shown} (${cleanSource(at.source)}:${at.line + 1})`;
+  });
+  return [...parts.slice(0, 2), frames.join(" < ")].join(" | ");
+}
+
 /** The marks counted against `--max-marks`: those that make some material work its defines out again. */
 const MARKS = ["light._markMeshesAsLightDirty", "mesh._markSubMeshesAsLightDirty", "material._markAllSubMeshesAsDirty", "defines.markAsLightDirty", "defines.markAllAsDirty"];
 
-/** Run the counter on `url` (the served player) in `browser`'s new page; resolves to the exit code. */
-export async function countDirty(browser, url, d, size) {
+/**
+ * Run the counter on `url` (the served player) in `browser`'s new page; resolves to the exit code. `out`: the JSON
+ * report's file (null: none); `mapDirs`: folders the player's source maps are looked for in (profile.mjs).
+ */
+export async function countDirty(browser, url, d, size, { out = null, mapDirs = [] } = {}) {
   const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   page.on("console", (msg) => {
@@ -194,26 +225,44 @@ export async function countDirty(browser, url, d, size) {
   const steadyFrom = end - d.steady;
   let now = start;
   while (now < end + 1) {
-    await page.waitForTimeout(2000);
+    await page.waitForTimeout(250);
     const next = await page.evaluate(() => globalThis.__dirtyCounts.engine.frameId);
-    if (next !== now) console.log(`${PREFIX} frame ${next - start} / ${d.frames}`);
+    if (next !== now && (next - start) % 10 === 0) console.log(`${PREFIX} frame ${next - start} / ${d.frames}`);
     now = next;
   }
   const r = await page.evaluate(read, steadyFrom);
   await context.close();
-  const keys = [...new Set(r.perFrame.flatMap(([, m]) => Object.keys(m)))].sort();
-  console.log(`\n${PREFIX} counts per frame (frames ${start}..${end}; steady from ${steadyFrom})`);
-  for (const [f, m] of r.perFrame) if (f >= start && f < end) console.log(`  ${String(f).padStart(6)}${f >= steadyFrom ? "*" : " "} ${keys.map((k) => `${k}=${m[k] ?? 0}`).join(" ")}`);
+  const resolve = mapResolver(mapDirs);
+  const steady = r.steady.map(([k, n]) => [mapStack(k, resolve), n]);
+  // By kind and name (a light's, a mesh's or a material's), the callers summed.
+  const byNameMap = new Map();
+  for (const [k, n] of steady) {
+    const name = k.split(" | ").slice(0, 2).join(" | ");
+    byNameMap.set(name, (byNameMap.get(name) ?? 0) + n);
+  }
+  const byName = [...byNameMap].sort((a, b) => b[1] - a[1]);
+  const frames = r.perFrame.filter(([f]) => f >= start && f < end);
+  const keys = [...new Set(frames.flatMap(([, m]) => Object.keys(m)))].sort();
+  console.log(`\n${PREFIX} counts per frame (frames ${start}..${end}; * steady, from ${steadyFrom})`);
+  for (const [f, m] of frames) console.log(`  ${String(f).padStart(6)}${f >= steadyFrom ? "*" : " "} ${keys.map((k) => `${k}=${m[k] ?? 0}`).join(" ")}`);
+  console.log(`\n${PREFIX} steady frames' marks by kind and name (total over ${d.steady} frames)`);
+  for (const [k, n] of byName.slice(0, 40)) console.log(`  ${String(n).padStart(6)}  ${k}`);
   console.log(`\n${PREFIX} steady frames' marks by name and caller (total over ${d.steady} frames)`);
-  for (const [k, n] of r.steady.slice(0, 60)) console.log(`  ${String(n).padStart(6)}  ${k}`);
+  for (const [k, n] of steady.slice(0, 60)) console.log(`  ${String(n).padStart(6)}  ${k}`);
   let worstRebuilds = 0;
   let worstMarks = 0;
-  for (const [f, m] of r.perFrame) {
-    if (f < steadyFrom || f >= end) continue;
+  for (const [f, m] of frames) {
+    if (f < steadyFrom) continue;
     worstRebuilds = Math.max(worstRebuilds, m["pbr.rebuild:lights-dirty"] ?? 0);
     worstMarks = Math.max(worstMarks, MARKS.reduce((s, k) => s + (m[k] ?? 0), 0));
   }
   const ok = worstRebuilds <= d.maxLightRebuilds && worstMarks <= d.maxMarks;
+  if (out) {
+    mkdirSync(dirname(out), { recursive: true });
+    const report = { url, scene: installed === true ? null : installed, frames: { start, end, steadyFrom }, perFrame: frames, byName, byCaller: steady, worstRebuilds, worstMarks, limits: { maxLightRebuilds: d.maxLightRebuilds, maxMarks: d.maxMarks }, pass: ok };
+    writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+    console.log(`\n${PREFIX} wrote ${out}`);
+  }
   console.log(`\n${PREFIX} steady frames: at most ${worstRebuilds} light-define rebuilds (limit ${d.maxLightRebuilds}) and ${worstMarks} dirty marks (limit ${d.maxMarks}) a frame: ${ok ? "PASS" : "FAIL"}`);
   return ok ? 0 : 1;
 }

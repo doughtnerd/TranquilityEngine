@@ -44,9 +44,11 @@
 // (NIGHTCITY_BENCH_PORT), --timeout MINUTES (default 60), --cpu-profile FILE (with --open: the measured
 // frames' CPU profile written to FILE, e.g. bench.cpuprofile, with its top functions and files printed; profile.mjs).
 //
-// The dirty counter (CPU pass 3), `--dirty-counts`: the night city held still in a real browser, its per-frame marks
-// that make Babylon work defines out again counted by name and caller, PASS or FAIL against a limit (dirtyCounts.mjs,
-// whose header has its options: --count, --steady, --max-light-rebuilds, --max-marks, --stack).
+// The dirty counter (CPU pass 3), `--dirty-counts` (with or without `--open`; e.g. `--open --tier Ultra --dirty-counts`):
+// the night city held still in a real browser, its per-frame marks that make Babylon work defines out again counted by
+// light, mesh or material name and by caller (source-mapped), printed as tables and written to
+// test-results/nightcity-dirty-counts.json (`--out`), PASS or FAIL against a limit (dirtyCounts.mjs, whose header has
+// its options: --count, --steady, --max-light-rebuilds, --max-marks, --stack, --wait-warm).
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -90,14 +92,20 @@ export function parseArgs(argv) {
     else if (a === "--no-compare") o.compare = false;
     else if (a === "--timeout") o.timeoutMin = Number(value());
     else if (a === "--cpu-profile") o.cpuProfile = resolve(value()); // profile.mjs
-    else if (a === "--dirty-counts") o.how = "dirty"; // dirtyCounts.mjs
+    else if (a === "--dirty-counts") o.dirtyCounts = true; // dirtyCounts.mjs
     else if (DIRTY_FLAGS.includes(a)) (o.dirtyArgs ??= []).push(a, value());
     else if (PAGE_FLAGS.includes(name)) o.page[name] = value();
     else if (a === "-h" || a === "--help") o.help = true;
     else throw new Error(`unknown option ${a}`);
   }
-  if (o.dirtyArgs && o.how !== "dirty") throw new Error(`${o.dirtyArgs[0]} belongs to --dirty-counts`);
-  if (o.how === "dirty") o.dirty = dirtyOptions(o.dirtyArgs ?? []);
+  // The dirty counter runs in a browser this tool opens (`--open`, the default for it).
+  if (o.dirtyCounts) {
+    if (o.how === "serve") throw new Error("--dirty-counts opens its own browser: drop --serve");
+    if (o.cpuProfile) throw new Error("--dirty-counts and --cpu-profile are separate runs");
+    o.how = "dirty";
+    o.dirty = dirtyOptions(o.dirtyArgs ?? []);
+    if (!argv.includes("--out")) o.out = join(root, "test-results/nightcity-dirty-counts.json");
+  } else if (o.dirtyArgs) throw new Error(`${o.dirtyArgs[0]} belongs to --dirty-counts`);
   if (o.cpuProfile && o.how !== "open") throw new Error("--cpu-profile needs --open (the browser is driven over the DevTools protocol)");
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
@@ -323,11 +331,11 @@ async function launchBrowser(o, extraArgs = []) {
 }
 
 /** The dirty counter (dirtyCounts.mjs) in a browser on this machine's GPU; resolves to its exit code. */
-async function runDirty(url, o) {
+async function runDirty(url, o, served) {
   // Software WebGPU takes seconds a frame: without this the GPU process restarts and the device is lost.
-  const browser = await launchBrowser(o, ["--disable-gpu-watchdog"]);
+  const browser = await launchBrowser(o, process.platform === "linux" || o.software ? ["--disable-gpu-watchdog"] : []);
   try {
-    return await countDirty(browser, url, o.dirty, o.page.size.split("x").map(Number));
+    return await countDirty(browser, url, o.dirty, o.page.size.split("x").map(Number), { out: o.out, mapDirs: [served, join(root, "dist/player")] });
   } finally {
     await browser.close();
   }
@@ -411,7 +419,7 @@ export async function main(argv) {
   if (o.how === "dirty") {
     const server = await serve(out, o.port);
     try {
-      return await runDirty(`${server.url}index.html?${benchQuery(o.page)}`, o);
+      return await runDirty(`${server.url}index.html?${benchQuery(o.page)}`, o, out);
     } finally {
       await server.close();
     }
