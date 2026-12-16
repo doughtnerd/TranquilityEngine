@@ -34,6 +34,8 @@ export interface CompiledShaderGraph {
   renderPriority?: number;
   /** ADR 0780 §1.4: the authored reactive value, 0–1 (absent: 0). */
   reactive?: number;
+  /** ADR 0785 §7: the authored back-then-front draw (absent: false). */
+  backThenFront?: boolean;
   doubleSided: boolean;
   vertex: {
     declarations: string;
@@ -412,7 +414,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   return {
     target,
     surface,
-    ...(sub ? {} : { blendMode: graph.blendMode, depthPrepass: graph.depthPrepass, renderPriority: graph.renderPriority, reactive: graph.reactive }),
+    ...(sub ? {} : { blendMode: graph.blendMode, depthPrepass: graph.depthPrepass, renderPriority: graph.renderPriority, reactive: graph.reactive, backThenFront: graph.backThenFront }),
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
     fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, alphaClipValue: reach.clipValue, alphaTextures: reach.textures, hair, skin, eye, refraction },

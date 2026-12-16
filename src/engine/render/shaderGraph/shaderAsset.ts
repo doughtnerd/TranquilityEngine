@@ -171,6 +171,7 @@ export function compileShaderAsset(shader: ShaderAsset, sources: ShaderAssetSour
     depthPrepass: shader.depthPrepass,
     renderPriority: shader.renderPriority,
     reactive: shader.reactive,
+    backThenFront: shader.backThenFront,
     doubleSided: shader.doubleSided,
     vertex: vertexW,
     fragment: fragmentW,

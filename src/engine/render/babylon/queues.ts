@@ -82,6 +82,17 @@ export function stampSurface(material: Material, surface: Surface): void {
   // it is in the geometry pass and casts shadows too (`depthPrepassAlpha.ts`, `shadowPasses.ts`).
   const prepass = surface.kind === "transparent" && surface.depthPrepass;
   if (material.needDepthPrePass !== prepass) material.needDepthPrePass = prepass;
+  // ADR 0785 §7 (HDRP's "Back Then Front Rendering"): Babylon draws the mesh's back faces, then its front faces, in the
+  // one sorted draw (`mesh.pure.js` draws `separateCullingPass` materials twice, back faces first). Both sides must draw
+  // and light, so culling goes off and the back faces light two-sided. Unstamping clears only the flag: the material's
+  // source sets its own culling whenever it applies its settings, before this stamp.
+  const twoPass = surface.kind === "transparent" && surface.backThenFront;
+  if (twoPass) {
+    if (!material.separateCullingPass) material.separateCullingPass = true;
+    if (material.backFaceCulling) material.backFaceCulling = false;
+    const lit = material as { twoSidedLighting?: boolean };
+    if (lit.twoSidedLighting === false) lit.twoSidedLighting = true;
+  } else if (material.separateCullingPass) material.separateCullingPass = false;
 }
 
 /**

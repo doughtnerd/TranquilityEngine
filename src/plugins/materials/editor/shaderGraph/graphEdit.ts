@@ -170,7 +170,7 @@ function dropInvalidEdges(g: ShaderGraph): ShaderGraph {
  * priority kept whole in −128…127), reactive (ADR 0780 §1.4, held to 0–1), double-sided. Lit-only inputs lose their
  * connections when the graph turns unlit.
  */
-export function setGraphOptions(graph: ShaderGraph, patch: Partial<Pick<ShaderGraph, "target" | "surface" | "blendMode" | "depthPrepass" | "renderPriority" | "reactive" | "doubleSided">>): ShaderGraph {
+export function setGraphOptions(graph: ShaderGraph, patch: Partial<Pick<ShaderGraph, "target" | "surface" | "blendMode" | "depthPrepass" | "backThenFront" | "renderPriority" | "reactive" | "doubleSided">>): ShaderGraph {
   const g = { ...clone(graph), ...patch };
   if (patch.renderPriority !== undefined) g.renderPriority = wholePriority(patch.renderPriority);
   if (patch.reactive !== undefined) g.reactive = patch.reactive > 0 ? Math.min(1, patch.reactive) : 0;

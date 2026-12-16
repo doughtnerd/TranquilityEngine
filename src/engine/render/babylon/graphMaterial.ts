@@ -604,7 +604,7 @@ function coverageCutoff(c: CompiledShaderGraph, texture: string, state: GraphSta
  */
 function applyGraphSurface(material: PBRMaterial, c: CompiledShaderGraph): void {
   const kind = c.target === "hair" ? "cutout" : c.surface;
-  const rule = fixedRule(kind, c.blendMode, c.depthPrepass, c.renderPriority, false, c.reactive);
+  const rule = fixedRule(kind, c.blendMode, c.depthPrepass, c.renderPriority, c.backThenFront ?? false, c.reactive);
   setSurfaceRule(material, rule);
   const glass = c.target === "physical" && !!c.fragment.physical?.transmission;
   // ADR 0779 §2 step 8: a connected Refraction output reads the scene colour behind the surface: transmissive.

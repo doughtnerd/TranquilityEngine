@@ -82,6 +82,11 @@ export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
     <label title="Pixels at or above the Alpha Clip also write depth and cast shadows">
       <input type="checkbox" aria-label="Depth Prepass" disabled={readOnly} checked={graph.depthPrepass} onChange={(e) => commit(setGraphOptions(graph, { depthPrepass: (e.currentTarget as HTMLInputElement).checked }))} /> Depth Prepass
     </label>
+    {!graph.depthPrepass && (
+      <label title="Draws the back faces first, then the front faces, so glass and water show their far side behind their near side. Not with a depth prepass">
+        <input type="checkbox" aria-label="Back Then Front" disabled={readOnly} checked={graph.backThenFront} onChange={(e) => commit(setGraphOptions(graph, { backThenFront: (e.currentTarget as HTMLInputElement).checked }))} /> Back Then Front
+      </label>
+    )}
       </>
     )}
     <label title="Sorts the surface within its render queue before distance: higher draws later (-128 to 127)">

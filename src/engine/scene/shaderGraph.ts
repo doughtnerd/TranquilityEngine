@@ -9,6 +9,7 @@
  *   "surface": "opaque",             // "opaque" (default) | "cutout" (clips at the Alpha Clip port, 0.5 when unset) | "transparent" (ADR 0779 §3)
  *   "blendMode": "alpha",            // transparent: "alpha" (default) | "premultiplied" | "additive" | "multiply"
  *   "depthPrepass": false,           // transparent: solid pixels draw into the geometry pass and the shadow maps
+ *   "backThenFront": false,         // blended surfaces (ADR 0785 §7): draw back faces, then front faces; not with depthPrepass
  *   "renderPriority": 0,             // a whole number −128…127: sorts within the surface's queue (higher later)
  *   "reactive": 0,                   // 0 … 1 (ADR 0780 §1.4): how much the temporal upscaler trusts this frame here (animated textures)
  *   "doubleSided": false,

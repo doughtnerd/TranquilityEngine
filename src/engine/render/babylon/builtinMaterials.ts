@@ -147,7 +147,7 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
  * priority and reactive value (ADR 0780 §1.4); hair is always `cutout` (ADR 0691 §3), whatever `alphaMode` says.
  */
 function builtinSurfaceRule(settings: MaterialSettings): SurfaceRule {
-  return surfaceRule(settings.shader === "hair" ? "cutout" : settings.alphaMode, settings.blendMode, settings.depthPrepass, settings.renderPriority, false, settings.reactive);
+  return surfaceRule(settings.shader === "hair" ? "cutout" : settings.alphaMode, settings.blendMode, settings.depthPrepass, settings.renderPriority, settings.backThenFront, settings.reactive);
 }
 
 /**
