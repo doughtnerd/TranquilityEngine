@@ -172,11 +172,12 @@ describe("Babylon materials stamp their surface", () => {
     expect(surfaceOfMaterial(builtin({ alphaMode: "opaque", depthPrepass: true })).depthPrepass).toBe(false);
   });
 
-  it("built-ins: hair is cut out whatever its alpha mode; physical transmission is glass, transparent with its priority", () => {
+  it("built-ins: hair is cut out whatever its alpha mode; physical transmission is glass, transmissive with its priority", () => {
     const hair = builtin({ alphaMode: "blend", renderPriority: 3 }, "hair");
     expect([hair.transparencyMode, surfaceOfMaterial(hair)]).toEqual([PBRMaterial.PBRMATERIAL_ALPHATEST, expect.objectContaining({ kind: "cutout", priority: 3 })]);
     const glass = builtin({ transmission: 0.8, alphaMode: "opaque", renderPriority: 2 }, "physical");
-    expect(surfaceOfMaterial(glass)).toEqual({ kind: "transparent", blend: "alpha", depthPrepass: false, priority: 2, transmissive: false });
+    // ADR 0779 §2 step 8: glass refracts the scene colour behind it, in the transmissive queue.
+    expect(surfaceOfMaterial(glass)).toEqual({ kind: "transparent", blend: "alpha", depthPrepass: false, priority: 2, transmissive: true });
     applyBuiltinSettings(glass, { ...defaultMaterialSettings("physical"), alphaMode: "opaque" });
     expect(surfaceOfMaterial(glass).kind).toBe("opaque"); // stops being glass
   });
@@ -259,6 +260,20 @@ describe("Babylon materials stamp their surface", () => {
         expect([m.transparencyMode, m.alphaMode]).toEqual([PBRMaterial.PBRMATERIAL_ALPHABLEND, BABYLON_BLEND[blendMode]]);
         expect(surfaceOfMaterial(m)).toMatchObject({ kind: "transparent", blend: blendMode, depthPrepass: true });
       }
+    });
+
+    it("a graph with its Refraction output connected is transmissive, whatever its surface (ADR 0779 §2 step 8)", () => {
+      const refracting = (g: Partial<ShaderGraph>): Partial<ShaderGraph> => ({
+        ...g,
+        nodes: [...defaultShaderGraph().nodes, { id: "uv", type: "uv", position: [0, 0] }],
+        edges: [{ from: "uv.out", to: "output.refraction" }],
+      });
+      const c = compileShaderGraph({ ...defaultShaderGraph(), ...refracting({}) });
+      expect(c.problems).toEqual([]);
+      expect(c.fragment.refraction).toBeTruthy();
+      expect(compileShaderGraph(defaultShaderGraph()).fragment.refraction).toBeNull();
+      expect(surfaceOfMaterial(graphMaterial(refracting({ surface: "opaque", renderPriority: 4 })))).toMatchObject({ kind: "transparent", transmissive: true, priority: 4 });
+      expect(surfaceOfMaterial(graphMaterial({ surface: "transparent" })).transmissive).toBe(false);
     });
 
     it("a hair graph is cut out", () => {
