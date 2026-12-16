@@ -121,3 +121,14 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
    milestone.
    *Why:* time; the record's reason was file overlap (`meshBatches.ts`, `replayedDraws.ts`), which wave 1 doesn't touch.
    *Revert:* n/a. Wave 2, which wires the frame, still waits for M1 and M2.
+16. **D16. All glass is transmissive** (M1 wave 2): it refracts the scene-colour copy, so a scene with glass splits the
+   render pass and pays for the copy. Godot and HDRP make refraction opt-in.
+   *Why:* a city at night is mostly glass, and refraction is the look. Glass with near-zero thickness looks as before.
+   The copy costs one blit plus mips per frame with glass in view, about 22 MB at 1080p.
+   *Revert:* in `glass.ts`, stamp `transmissive` only when thickness > 0.
+17. **D17. `depthPrepass` transparents cast dithered shadows** (alpha as coverage), not a cut at 0.99. Babylon's
+   shadow shader can't run the material's alpha.
+   *Revert:* skip them in `shadowPasses.ts`, as before.
+18. **D18. The M3 cluster builder has no sloppy fallback:** a group that won't drop below 85 % is terminal, as ADR 0781
+   §1 says. `clodDefaultConfig` turns the sloppy fallback on. A 1M-triangle sphere had no stuck groups; real scans may.
+   *Revert:* add `simplifySloppy` on a stuck group in `build.ts`.

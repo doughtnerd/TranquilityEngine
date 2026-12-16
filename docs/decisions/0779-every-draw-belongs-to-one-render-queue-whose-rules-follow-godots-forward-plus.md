@@ -151,6 +151,20 @@ water and 2D all resolve to:
 it follows (a Godot file and lines, Unreal or HDRP documentation, a paper) under References, and says where it differs
 and why. Unreal's source is under Epic's EULA: read its documentation and talks, never copy its code.
 
+## As built (M1, 2026-12-16)
+
+- **Surfaces (§3):** resolved once in `render/surfaceRules.ts`. Built-ins, graphs and models stamp them through `babylon/surfaceState.ts`. `mask` is renamed to `cutout` everywhere. A material override replaces the whole surface (audit #4).
+- **Queue decisions (§1, §4):** only in `babylon/queues.ts`, and the guard test `renderQueueDecisions` keeps them there. When Babylon's blending and the stamp disagree, the draw is in the queue Babylon draws it in, with a plain surface of that kind.
+- **Sorting (§5):** installed per renderer with `sortByQueues`: the main passes, the half-res pass, probe captures and the impostor baker. Blended draws sort by band, then queue (decal, transmissive, transparent), then priority, then distance minus `MeshRenderer.sortingOffset`. Particles stay in the 3D band at any `renderOrder`.
+- **Pass order (§2):** in `scenePasses.ts` and `frameGraph.ts`.
+  - The render pass draws opaque, cutout, then the sky last. The sky is alpha-tested, which puts it in Babylon's second opaque list, and it writes no depth.
+  - When the render pass splits (subsurface, SSGI, SSR, fog apply or a transmissive material), decals follow in their own pass, then the passes that finish the opaque image, then `sceneColor` copies that image into a mip chain, then one pass draws transmissive, transparent and particles.
+  - Unsplit, decals draw first among the blended draws.
+  - Decals are fogged by the fog's apply.
+- **Transmissive (§1, §2 step 8):** glass and graphs with a `refraction` output refract the copy by IOR and thickness, blurred by roughness at mip `roughness × 8` (`refraction.ts`). The copy is allocated while the scene has a transmissive material (about 22 MB at 1080p) and runs only in frames where the camera sees one.
+- **`depthPrepass` (§3, §4):** Babylon's `needDepthPrePass` in the colour pass; drawn into the geometry pass, discarding alpha below 0.99; and casting shadows dithered by alpha, because Babylon's shadow shader can't run the material's alpha (`depthPrepassAlpha.ts`).
+- **Not yet:** wave 3's checks (fog applied twice, LOD fade, graph clip and water in shadows).
+
 ## Alternatives considered
 
 - **Keep Babylon's defaults and fix call sites one by one.** That is what produced the drift: nothing says what the

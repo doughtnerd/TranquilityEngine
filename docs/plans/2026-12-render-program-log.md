@@ -46,3 +46,20 @@
   in `npm run typecheck`.
 - Night city: storefront emission went from 2.4 to 0.9; shops clipped to white. Follow-up: interior textures, so shops
   read as rooms.
+
+## 2026-12-16: M1 wave 2, M2 wave 1, M3 wave 1 merged
+
+- **M1 wave 2:** the pass order (see ADR 0779's "As built"). The merge with M2's pass plan conflicted. Resolved by
+  keeping both: the `planCameraPasses` arguments run `…, decals, transmissive, upscale`.
+- **M2 wave 1:** the FSR 2.2 port, the controller, GPU timing on demand, mip bias (D13, D14).
+- **M3 wave 1:** contracts, then T1–T7 in parallel (6 agents).
+  - S1's first number: a 1M-triangle mesh builds in 10.8 s in Node with attributes (6.8 s without). That gives 16,330
+    clusters, 1,005 groups, 14 levels, 0 stuck.
+  - The GPU cluster record is 64 B, not about 48 (≈128 MB of records at 2M clusters).
+  - The kernels pass naga validation (done outside the repo) but have not run on a GPU.
+- **Lessons:**
+  - Six agents plus the coordinator ran the 15 GB container out of memory. `tsc` was OOM-killed several times; it
+    needs `NODE_OPTIONS=--max-old-space-size=6144` under load.
+  - The shared `node_modules/.vitest-cache` gives ENOTEMPTY at Vitest startup when runs overlap; rerun.
+  - Under load (load average 16), `bloomShaders`, `wakeFieldKernels` and `waterGrid` time out. All three pass alone.
+  - Cap: at most 4 agents at once.
