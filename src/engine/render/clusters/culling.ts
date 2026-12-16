@@ -4,11 +4,13 @@
  * drawn where their own error is under a pixel or their finer group isn't resident; then binning (count, prefix sum,
  * scatter, arguments). Raw WebGPU on `render/gpuKernels/`, as `visibility/gpuCulling.ts`. Internal: not public API.
  *
- * Wave-1 task T5 fills this file and `kernels/*.ts` (one phase); T13 adds the late phase in wave 3. It composes
- * `ClusterPool` (`pool.ts`) and `ClusterTables` (`tables.ts`), T4's.
+ * Wave-1 task T5 wrote this file and `kernels/*.ts` (one phase); T13 (wave 3) added the late phase and the merge. It
+ * composes `ClusterPool` (`pool.ts`) and `ClusterTables` (`tables.ts`), T4's.
  *
- * References: Bevy `cull_instances.wesl:40-74`, `cull_bvh.wesl:27-109`, `cull_clusters.wesl:27-92`, `cull_shared.wesl`
- * (MIT/Apache-2.0, `79896718`); meshoptimizer `demo/clusterlod.h:134-164` (the draw rules for groups and BVH nodes).
+ * References: Bevy `cull_instances.wesl:40-74`, `cull_bvh.wesl:27-109`, `cull_clusters.wesl:27-92`, `cull_shared.wesl`,
+ * `visibility_buffer_raster_node.rs:106-200` (two passes with the pyramid between) (MIT/Apache-2.0, `79896718`);
+ * meshoptimizer `demo/clusterlod.h:134-164` (the draw rules for groups and BVH nodes); Karis, Stubbe, Wihlidal, "Nanite:
+ * A Deep Dive", SIGGRAPH 2021 (two-pass occlusion culling: ideas only).
  *
  * **One view's early phase** (`encodeEarly`), one compute pass:
  * 1. `CLEAR`: the view's queues, bins and counters emptied.
@@ -18,10 +20,21 @@
  * 4. `ARM` the cluster queue, `CLUSTERS` drains it into the view's visible list (candidates).
  * 5. `ARM` the visible list, then `BIN_COUNT`, `BIN_PREFIX` (also each bin's arguments) and `BIN_SCATTER`.
  *
- * **Regions.** View `v`'s rows are at index `v` of each per-view table, its queue headers from `v × 4`, its items from
- * `v × 3 × queueItems`, its visible slots from `v × visibleClusters` and its bins and argument records from `v × bins`:
- * "the view's index × capacity", as `tables.ts` writes `VISIBLE_FIRST`. The kernels take the view, its first queue and
- * its first bin from `params` (one uniform slot a view and step, written once), and `VISIBLE_FIRST` from its row.
+ * With a pyramid, what is behind it and only that (instances, BVH slots, clusters) is deferred to the late queues.
+ *
+ * **Its late phase** (`encodeLate`, once the early draws are in the depth and the pyramid is rebuilt from it), one compute
+ * pass: `CLEAR` (the bins, and the late visible list placed after the early one), the late instances, the BVH levels from
+ * `LATE_NODES` (A and B swapping after), the late clusters into the late visible list, and its binning: the bins' arguments
+ * now draw only what the late phase found, into the same depth.
+ *
+ * **The merge** (`encodeMerge`, after the late draws): `CLEAR` makes the visible list cover both phases, and it is binned
+ * again, so the render pass draws each bin once with both phases' clusters.
+ *
+ * **Regions.** View `v`'s rows are at index `v` of each per-view table, its queue headers from `v × QUEUES.PER_VIEW`
+ * (`tables.ts`'s `QUEUES_PER_VIEW`), its items from `v × QUEUES.ITEM_QUEUES × queueItems`, its visible slots from
+ * `v × visibleClusters` and its bins and argument records from `v × bins`: "the view's index × capacity", as `tables.ts`
+ * writes `VISIBLE_FIRST`. The kernels take the view, its first queue, its first bin and the phase from `params` (one
+ * uniform slot a view and step, written once), and `VISIBLE_FIRST` from its row.
  *
  * **Per frame** this records into the caller's encoder and allocates nothing: the pipelines are made with the scene,
  * the kernels' bind groups when the tables' buffers first exist and again only when their `version` changes, and a
@@ -37,7 +50,7 @@ import { BIN_COUNT_KERNEL, BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL } from "./kerne
 import { CLUSTERS_KERNEL } from "./kernels/clusters";
 import { INSTANCES_KERNEL } from "./kernels/instances";
 import { ARM_KERNEL, CLEAR_KERNEL } from "./kernels/queues";
-import { NODE_LANES, PARAMS, QUEUES, SLOTS, WORKGROUP, type ClusterKernelSpec, type ClusterResource } from "./kernels/shared";
+import { NODE_LANES, PARAMS, PHASES, QUEUES, SLOTS, WORKGROUP, type ClusterKernelSpec, type ClusterResource } from "./kernels/shared";
 import { BIN, COUNTERS, DRAW_ARGS, MAX_VISIBLE_SLOTS, NONE, QUEUE, VISIBLE, WORK_ITEM } from "./layout";
 import { ClusterCounterReadback } from "./counters";
 import { ClusterPool, type PoolPage } from "./pool";
@@ -63,6 +76,11 @@ interface Kernel {
 /** The kernels by step. */
 const SPECS = { clear: CLEAR_KERNEL, arm: ARM_KERNEL, instances: INSTANCES_KERNEL, bvh: BVH_KERNEL, clusters: CLUSTERS_KERNEL, binCount: BIN_COUNT_KERNEL, binPrefix: BIN_PREFIX_KERNEL, binScatter: BIN_SCATTER_KERNEL } as const;
 type Step = keyof typeof SPECS;
+
+/** `Scene.viewPhase`: no late phase pending, an early phase deferred work to one, the late phase ran (a merge is due). */
+const IDLE = 0,
+  DEFERRED = 1,
+  LATE_DONE = 2;
 
 /** The levels of `bvh` below and including its root (node 0): the BVH dispatches its mesh needs. */
 function bvhDepth(bvh: ClusterBvh): number {
@@ -101,6 +119,8 @@ class Scene implements ClusterScene {
   private readonly clearGroups: number;
   private readonly viewLive: boolean[];
   private readonly viewPyramid: (GpuBuffer | null)[];
+  /** Where each view is in this frame's phases: `IDLE`, `DEFERRED` (an early phase tested a pyramid), `LATE_DONE`. */
+  private readonly viewPhase: Uint8Array;
   /** Each view's counters, read back a few frames late (T12, `counters.ts`). */
   private readonly readback: ClusterCounterReadback;
   private readonly binLive: boolean[];
@@ -143,16 +163,24 @@ class Scene implements ClusterScene {
     // Each view's parameter slots and queue headers, written once: they depend only on the view's index.
     const params = new Uint32Array((views * SLOTS.PER_VIEW * PARAMS.SLOT_BYTES) / 4);
     const headers = new Uint32Array(views * QUEUES.PER_VIEW * QUEUE.WORDS);
-    const slots: readonly (readonly [slot: number, read: number, write: number, lanes: number])[] = [
-      [SLOTS.NODES_A, QUEUES.NODES_A, QUEUES.NODES_B, NODE_LANES],
-      [SLOTS.NODES_B, QUEUES.NODES_B, QUEUES.NODES_A, NODE_LANES],
-      [SLOTS.CLUSTERS, QUEUES.CLUSTERS, NONE, 1],
-      [SLOTS.VISIBLE, QUEUES.VISIBLE, NONE, 1],
+    const { EARLY, LATE, MERGE } = PHASES;
+    const slots: readonly (readonly [slot: number, read: number, write: number, lanes: number, phase: number])[] = [
+      [SLOTS.NODES_A, QUEUES.NODES_A, QUEUES.NODES_B, NODE_LANES, EARLY],
+      [SLOTS.NODES_B, QUEUES.NODES_B, QUEUES.NODES_A, NODE_LANES, EARLY],
+      [SLOTS.CLUSTERS, QUEUES.CLUSTERS, NONE, 1, EARLY],
+      [SLOTS.VISIBLE, QUEUES.VISIBLE, NONE, 1, EARLY],
+      [SLOTS.LATE_INSTANCES, QUEUES.LATE_INSTANCES, NONE, 1, LATE],
+      [SLOTS.LATE_FIRST, QUEUES.LATE_NODES, QUEUES.NODES_A, NODE_LANES, LATE],
+      [SLOTS.LATE_NODES_A, QUEUES.NODES_A, QUEUES.NODES_B, NODE_LANES, LATE],
+      [SLOTS.LATE_NODES_B, QUEUES.NODES_B, QUEUES.NODES_A, NODE_LANES, LATE],
+      [SLOTS.LATE_CLUSTERS, QUEUES.LATE_CLUSTERS, NONE, 1, LATE],
+      [SLOTS.LATE_VISIBLE, QUEUES.LATE_VISIBLE, NONE, 1, LATE],
+      [SLOTS.MERGE, QUEUES.VISIBLE, NONE, 1, MERGE],
     ];
     this.offsets = [];
     for (let v = 0; v < views; v++) {
       const viewOffsets: number[][] = [];
-      for (const [slot, read, write, lanes] of slots) {
+      for (const [slot, read, write, lanes, phase] of slots) {
         const at = (v * SLOTS.PER_VIEW * PARAMS.SLOT_BYTES + slot * PARAMS.SLOT_BYTES) / 4;
         params[at + PARAMS.VIEW] = v;
         params[at + PARAMS.FIRST_QUEUE] = v * QUEUES.PER_VIEW;
@@ -161,14 +189,16 @@ class Scene implements ClusterScene {
         params[at + PARAMS.LANES] = lanes;
         params[at + PARAMS.BINS] = c.bins;
         params[at + PARAMS.FIRST_BIN] = v * c.bins;
+        params[at + PARAMS.PHASE] = phase;
         viewOffsets[slot] = [at * 4];
       }
       this.offsets.push(viewOffsets);
       for (let q = 0; q < QUEUES.PER_VIEW; q++) {
         const h = (v * QUEUES.PER_VIEW + q) * QUEUE.WORDS;
-        const visible = q === QUEUES.VISIBLE;
+        const visible = q === QUEUES.VISIBLE || q === QUEUES.LATE_VISIBLE;
         headers[h + QUEUE.FIRST] = visible ? v * c.visibleClusters : (v * QUEUES.ITEM_QUEUES + q) * c.queueItems;
-        headers[h + QUEUE.CAPACITY] = visible ? c.visibleClusters : c.queueItems;
+        // The late visible list is placed and given room by the late phase's `CLEAR`.
+        headers[h + QUEUE.CAPACITY] = q === QUEUES.LATE_VISIBLE ? 0 : visible ? c.visibleClusters : c.queueItems;
       }
     }
     commands.write(this.own.params, 0, params);
@@ -198,6 +228,7 @@ class Scene implements ClusterScene {
     this.clearGroups = Math.ceil(Math.max(c.bins, QUEUES.PER_VIEW) / WORKGROUP);
     this.viewLive = new Array<boolean>(views).fill(false);
     this.viewPyramid = new Array<GpuBuffer | null>(views).fill(null);
+    this.viewPhase = new Uint8Array(views);
     this.readback = new ClusterCounterReadback(device, views);
     this.binLive = new Array<boolean>(c.bins).fill(false);
 
@@ -296,6 +327,7 @@ class Scene implements ClusterScene {
     if (view === null || view >= this.viewLive.length) return null;
     this.viewLive[view] = true;
     this.viewPyramid[view] = null;
+    this.viewPhase[view] = IDLE;
     this.readback.reset(view);
     return view;
   }
@@ -310,6 +342,7 @@ class Scene implements ClusterScene {
     if (this.isLost || !this.viewLive[view]) return;
     this.viewLive[view] = false;
     this.viewPyramid[view] = null;
+    this.viewPhase[view] = IDLE;
     this.tables.removeView(view);
   }
 
@@ -325,8 +358,9 @@ class Scene implements ClusterScene {
     if (this.isLost || !this.uploaded || !this.viewLive[view]) return;
     this.bind();
     const k = this.kernels, offsets = this.offsets[view]!, pyramid = this.pyramidGroup(this.viewPyramid[view] ?? this.placeholder);
-    const nodesA = offsets[SLOTS.NODES_A]!, clusters = offsets[SLOTS.CLUSTERS]!, visible = offsets[SLOTS.VISIBLE]!;
-    const dispatch = this.own.dispatch;
+    const nodesA = offsets[SLOTS.NODES_A]!;
+    // With a pyramid, what is behind it is deferred to the late phase (`encodeLate`).
+    this.viewPhase[view] = this.viewPyramid[view] ? DEFERRED : IDLE;
     const pass = encoder.beginComputePass();
 
     this.use(pass, k.clear, nodesA, pyramid);
@@ -341,33 +375,45 @@ class Scene implements ClusterScene {
 
     for (let level = 0; level < this.levels; level++) {
       const read = level & 1 ? QUEUES.NODES_B : QUEUES.NODES_A;
-      const slot = offsets[level & 1 ? SLOTS.NODES_B : SLOTS.NODES_A]!;
-      this.use(pass, k.arm, slot, pyramid);
-      pass.dispatchWorkgroups(1, 1);
-      this.use(pass, k.bvh, slot, pyramid);
-      pass.dispatchWorkgroupsIndirect(dispatch, this.dispatchAt(view, read));
+      this.drain(pass, k.bvh, offsets[level & 1 ? SLOTS.NODES_B : SLOTS.NODES_A]!, pyramid, view, read);
     }
 
-    this.use(pass, k.arm, clusters, pyramid);
-    pass.dispatchWorkgroups(1, 1);
-    this.use(pass, k.clusters, clusters, pyramid);
-    pass.dispatchWorkgroupsIndirect(dispatch, this.dispatchAt(view, QUEUES.CLUSTERS));
-
-    this.use(pass, k.arm, visible, pyramid);
-    pass.dispatchWorkgroups(1, 1);
-    this.use(pass, k.binCount, visible, pyramid);
-    pass.dispatchWorkgroupsIndirect(dispatch, this.dispatchAt(view, QUEUES.VISIBLE));
-    this.use(pass, k.binPrefix, visible, pyramid);
-    pass.dispatchWorkgroups(1, 1);
-    this.use(pass, k.binScatter, visible, pyramid);
-    pass.dispatchWorkgroupsIndirect(dispatch, this.dispatchAt(view, QUEUES.VISIBLE));
+    this.drain(pass, k.clusters, offsets[SLOTS.CLUSTERS]!, pyramid, view, QUEUES.CLUSTERS);
+    this.bin(pass, offsets[SLOTS.VISIBLE]!, pyramid, view, QUEUES.VISIBLE);
     pass.end();
   }
 
-  /** Wave 3 (T13): the late phase. Records nothing yet. */
-  encodeLate(encoder: GpuEncoder, view: ClusterViewId): void {
-    void encoder;
-    void view;
+  encodeLate(encoder: GpuEncoder, view: ClusterViewId, pyramid: GpuBuffer): void {
+    if (this.isLost || !this.viewLive[view] || this.viewPhase[view] !== DEFERRED) return;
+    this.viewPhase[view] = LATE_DONE;
+    this.bind();
+    const k = this.kernels, offsets = this.offsets[view]!, group = this.pyramidGroup(pyramid);
+    const instances = offsets[SLOTS.LATE_INSTANCES]!;
+    const pass = encoder.beginComputePass();
+
+    this.use(pass, k.clear, instances, group);
+    pass.dispatchWorkgroups(this.clearGroups, 1);
+    this.drain(pass, k.instances, instances, group, view, QUEUES.LATE_INSTANCES);
+    // The first level drains `LATE_NODES` (deferred nodes, late instances' roots) into A; then A and B swap.
+    for (let level = 0; level < this.levels; level++) {
+      const read = level === 0 ? QUEUES.LATE_NODES : level & 1 ? QUEUES.NODES_A : QUEUES.NODES_B;
+      const slot = offsets[level === 0 ? SLOTS.LATE_FIRST : level & 1 ? SLOTS.LATE_NODES_A : SLOTS.LATE_NODES_B]!;
+      this.drain(pass, k.bvh, slot, group, view, read);
+    }
+    this.drain(pass, k.clusters, offsets[SLOTS.LATE_CLUSTERS]!, group, view, QUEUES.LATE_CLUSTERS);
+    this.bin(pass, offsets[SLOTS.LATE_VISIBLE]!, group, view, QUEUES.LATE_VISIBLE);
+    pass.end();
+  }
+
+  encodeMerge(encoder: GpuEncoder, view: ClusterViewId): void {
+    if (this.isLost || !this.viewLive[view] || this.viewPhase[view] !== LATE_DONE) return;
+    this.viewPhase[view] = IDLE;
+    const k = this.kernels, merge = this.offsets[view]![SLOTS.MERGE]!, group = this.pyramidGroup(this.placeholder);
+    const pass = encoder.beginComputePass();
+    this.use(pass, k.clear, merge, group);
+    pass.dispatchWorkgroups(this.clearGroups, 1);
+    this.bin(pass, merge, group, view, QUEUES.VISIBLE);
+    pass.end();
   }
 
   argsOffset(view: ClusterViewId, bin: ClusterBinId): number {
@@ -393,6 +439,26 @@ class Scene implements ClusterScene {
   /** The byte offset of view `view`'s queue `queue` dispatch arguments in the dispatch buffer. */
   private dispatchAt(view: ClusterViewId, queue: number): number {
     return ((view * QUEUES.PER_VIEW + queue) * QUEUE.WORDS + QUEUE.DISPATCH_X) * 4;
+  }
+
+  /** `ARM` queue `queue` of `view`, then `kernel` drains it with one indirect dispatch (both with the step's `slot`). */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private drain(pass: any, kernel: Kernel, slot: readonly number[], pyramid: unknown, view: ClusterViewId, queue: number): void {
+    this.use(pass, this.kernels.arm, slot, pyramid);
+    pass.dispatchWorkgroups(1, 1);
+    this.use(pass, kernel, slot, pyramid);
+    pass.dispatchWorkgroupsIndirect(this.own.dispatch, this.dispatchAt(view, queue));
+  }
+
+  /** Bins the visible list `queue` of `view` (`ARM`, count, prefix sum and arguments, scatter) with the step's `slot`. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private bin(pass: any, slot: readonly number[], pyramid: unknown, view: ClusterViewId, queue: number): void {
+    const k = this.kernels;
+    this.drain(pass, k.binCount, slot, pyramid, view, queue);
+    this.use(pass, k.binPrefix, slot, pyramid);
+    pass.dispatchWorkgroups(1, 1);
+    this.use(pass, k.binScatter, slot, pyramid);
+    pass.dispatchWorkgroupsIndirect(this.own.dispatch, this.dispatchAt(view, queue));
   }
 
   /** Sets `kernel`'s pipeline and groups on `pass`, with the step's parameter slot. */

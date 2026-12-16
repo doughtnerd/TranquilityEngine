@@ -242,9 +242,13 @@ function steps(ops: readonly Op[]) {
 }
 
 const SLOT = 256;
-const VIEW_SLOTS = 4 * SLOT;
+const VIEW_SLOTS = 11 * SLOT;
+/** Queue headers a view has, and the queues whose items are in the items buffer. */
+const PER_VIEW = 8, ITEM_QUEUES = 6;
+/** The queues by name (`kernels/shared.ts`'s `QUEUES`). */
+const Q = { NODES_A: 0, NODES_B: 1, CLUSTERS: 2, LATE_INSTANCES: 3, LATE_NODES: 4, LATE_CLUSTERS: 5, VISIBLE: 6, LATE_VISIBLE: 7 };
 /** Byte offset of view `v`'s queue `q` dispatch arguments. */
-const dispatchAt = (v: number, q: number) => ((v * 4 + q) * QUEUE.WORDS + QUEUE.DISPATCH_X) * 4;
+const dispatchAt = (v: number, q: number) => ((v * PER_VIEW + q) * QUEUE.WORDS + QUEUE.DISPATCH_X) * 4;
 
 describe("the cluster scene's culling (ADR 0781 §4)", () => {
   it("binds every kernel's buffers by the names its WGSL declares", () => {
@@ -293,23 +297,31 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
     const { bins, views, queueItems, visibleClusters } = CAPACITIES;
     expect(s.own("params").size).toBe(views * VIEW_SLOTS);
     for (let v = 0; v < views; v++) {
-      const row = (slot: number) => [...params.slice((v * VIEW_SLOTS + slot * SLOT) / 4, (v * VIEW_SLOTS + slot * SLOT) / 4 + 7)];
-      // view, first queue, read, write, lanes, bins, first bin
-      expect(row(0)).toEqual([v, v * 4, 0, 1, 8, bins, v * bins]);
-      expect(row(1)).toEqual([v, v * 4, 1, 0, 8, bins, v * bins]);
-      expect(row(2)).toEqual([v, v * 4, 2, 0xffffffff, 1, bins, v * bins]);
-      expect(row(3)).toEqual([v, v * 4, 3, 0xffffffff, 1, bins, v * bins]);
+      const row = (slot: number) => [...params.slice((v * VIEW_SLOTS + slot * SLOT) / 4, (v * VIEW_SLOTS + slot * SLOT) / 4 + 8)];
+      const none = 0xffffffff, first = v * PER_VIEW;
+      // view, first queue, read, write, lanes, bins, first bin, phase (early 0, late 1, merge 2)
+      expect(row(0)).toEqual([v, first, Q.NODES_A, Q.NODES_B, 8, bins, v * bins, 0]);
+      expect(row(1)).toEqual([v, first, Q.NODES_B, Q.NODES_A, 8, bins, v * bins, 0]);
+      expect(row(2)).toEqual([v, first, Q.CLUSTERS, none, 1, bins, v * bins, 0]);
+      expect(row(3)).toEqual([v, first, Q.VISIBLE, none, 1, bins, v * bins, 0]);
+      expect(row(4)).toEqual([v, first, Q.LATE_INSTANCES, none, 1, bins, v * bins, 1]);
+      expect(row(5)).toEqual([v, first, Q.LATE_NODES, Q.NODES_A, 8, bins, v * bins, 1]);
+      expect(row(6)).toEqual([v, first, Q.NODES_A, Q.NODES_B, 8, bins, v * bins, 1]);
+      expect(row(7)).toEqual([v, first, Q.NODES_B, Q.NODES_A, 8, bins, v * bins, 1]);
+      expect(row(8)).toEqual([v, first, Q.LATE_CLUSTERS, none, 1, bins, v * bins, 1]);
+      expect(row(9)).toEqual([v, first, Q.LATE_VISIBLE, none, 1, bins, v * bins, 1]);
+      expect(row(10)).toEqual([v, first, Q.VISIBLE, none, 1, bins, v * bins, 2]);
     }
     const headers = new Uint32Array(s.own("queues").bytes.buffer);
+    const header = (v: number, q: number) => [headers[(v * PER_VIEW + q) * QUEUE.WORDS + QUEUE.FIRST], headers[(v * PER_VIEW + q) * QUEUE.WORDS + QUEUE.CAPACITY]];
     for (let v = 0; v < views; v++) {
-      for (let q = 0; q < 3; q++) {
-        const h = (v * 4 + q) * QUEUE.WORDS;
-        expect([headers[h + QUEUE.FIRST], headers[h + QUEUE.CAPACITY]]).toEqual([(v * 3 + q) * queueItems, queueItems]);
-      }
-      const h = (v * 4 + 3) * QUEUE.WORDS;
-      expect([headers[h + QUEUE.FIRST], headers[h + QUEUE.CAPACITY]]).toEqual([v * visibleClusters, visibleClusters]);
+      for (let q = 0; q < ITEM_QUEUES; q++) expect(header(v, q)).toEqual([(v * ITEM_QUEUES + q) * queueItems, queueItems]);
+      expect(header(v, Q.VISIBLE)).toEqual([v * visibleClusters, visibleClusters]);
+      // The late list starts in the same region, with no room until the late phase places it after the early one.
+      expect(header(v, Q.LATE_VISIBLE)).toEqual([v * visibleClusters, 0]);
     }
-    expect(s.own("items").size).toBe(views * 3 * queueItems * 8);
+    expect(s.own("queues").size).toBe(views * PER_VIEW * QUEUE.WORDS * 4);
+    expect(s.own("items").size).toBe(views * ITEM_QUEUES * queueItems * 8);
     expect(s.own("candidates").size).toBe(views * visibleClusters * VISIBLE.WORDS * 4);
     expect(s.own("visible").size).toBe(views * visibleClusters * VISIBLE.WORDS * 4);
     expect(s.own("bins").size).toBe(views * bins * BIN.WORDS * 4);
@@ -364,16 +376,129 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
       { kernel: "mycoClusterArm", offset: base, dispatch: "1x1" },
       { kernel: "mycoClusterBvh", offset: base, dispatch },
       { kernel: "mycoClusterArm", offset: base + 2 * SLOT, dispatch: "1x1" },
-      { kernel: "mycoClusterClusters", offset: base + 2 * SLOT, dispatch: `@${dispatchAt(view, 2)}` },
+      { kernel: "mycoClusterClusters", offset: base + 2 * SLOT, dispatch: `@${dispatchAt(view, Q.CLUSTERS)}` },
       { kernel: "mycoClusterArm", offset: base + 3 * SLOT, dispatch: "1x1" },
-      { kernel: "mycoClusterBinCount", offset: base + 3 * SLOT, dispatch: `@${dispatchAt(view, 3)}` },
+      { kernel: "mycoClusterBinCount", offset: base + 3 * SLOT, dispatch: `@${dispatchAt(view, Q.VISIBLE)}` },
       { kernel: "mycoClusterBinPrefix", offset: base + 3 * SLOT, dispatch: "1x1" },
-      { kernel: "mycoClusterBinScatter", offset: base + 3 * SLOT, dispatch: `@${dispatchAt(view, 3)}` },
+      { kernel: "mycoClusterBinScatter", offset: base + 3 * SLOT, dispatch: `@${dispatchAt(view, Q.VISIBLE)}` },
     ]);
     expect(enc.passes()).toBe(1);
     expect(enc.ops.at(-1)).toEqual({ op: "end" });
     // Every indirect dispatch reads the dispatch buffer, which no kernel binds read-write but the arm.
     for (const o of enc.ops) if (o.op === "indirect") expect(o.buffer).toBe(s.own("dispatch"));
+  });
+
+  it("records the late phase after an early one tested a pyramid: late instances, the BVH from the deferred nodes, late clusters, their binning", () => {
+    const s = setup();
+    const m = s.scene.addMesh(mesh(3))!;
+    s.scene.addInstance(m);
+    s.scene.addView("camera");
+    const view = s.scene.addView("camera")!;
+    frame(s, view, viewState(s.pyramid));
+    const rebuilt = s.device.createBuffer({ size: 16, usage: 0, label: "rebuilt pyramid" }) as FakeBuffer;
+    const late = fakeEncoder();
+    s.scene.encodeLate(late.encoder, view, rebuilt);
+    const base = view * VIEW_SLOTS;
+    const at = (q: number) => `@${dispatchAt(view, q)}`;
+    expect(steps(late.ops)).toEqual([
+      { kernel: "mycoClusterClear", offset: base + 4 * SLOT, dispatch: `${Math.ceil(CAPACITIES.bins / 64)}x1` },
+      { kernel: "mycoClusterArm", offset: base + 4 * SLOT, dispatch: "1x1" },
+      { kernel: "mycoClusterInstances", offset: base + 4 * SLOT, dispatch: at(Q.LATE_INSTANCES) },
+      // Level 0 drains the deferred nodes and the late instances' roots into A; then A and B swap.
+      { kernel: "mycoClusterArm", offset: base + 5 * SLOT, dispatch: "1x1" },
+      { kernel: "mycoClusterBvh", offset: base + 5 * SLOT, dispatch: at(Q.LATE_NODES) },
+      { kernel: "mycoClusterArm", offset: base + 6 * SLOT, dispatch: "1x1" },
+      { kernel: "mycoClusterBvh", offset: base + 6 * SLOT, dispatch: at(Q.NODES_A) },
+      { kernel: "mycoClusterArm", offset: base + 7 * SLOT, dispatch: "1x1" },
+      { kernel: "mycoClusterBvh", offset: base + 7 * SLOT, dispatch: at(Q.NODES_B) },
+      { kernel: "mycoClusterArm", offset: base + 8 * SLOT, dispatch: "1x1" },
+      { kernel: "mycoClusterClusters", offset: base + 8 * SLOT, dispatch: at(Q.LATE_CLUSTERS) },
+      { kernel: "mycoClusterArm", offset: base + 9 * SLOT, dispatch: "1x1" },
+      { kernel: "mycoClusterBinCount", offset: base + 9 * SLOT, dispatch: at(Q.LATE_VISIBLE) },
+      { kernel: "mycoClusterBinPrefix", offset: base + 9 * SLOT, dispatch: "1x1" },
+      { kernel: "mycoClusterBinScatter", offset: base + 9 * SLOT, dispatch: at(Q.LATE_VISIBLE) },
+    ]);
+    expect(late.passes()).toBe(1);
+    // The culling kernels test the pyramid rebuilt from the early draws, not the one the early phase was given.
+    const pyramids = new Set(late.ops.flatMap((o) => (o.op === "group" && o.index === 1 ? [o.group.entries[0]!.resource.buffer.label] : [])));
+    expect(pyramids).toEqual(new Set(["rebuilt pyramid"]));
+    // Once a frame: a second late phase records nothing.
+    const again = fakeEncoder();
+    s.scene.encodeLate(again.encoder, view, rebuilt);
+    expect(again.passes()).toBe(0);
+  });
+
+  it("merges the phases after the late one: the visible list covers both and is binned again, once", () => {
+    const s = setup();
+    s.scene.addInstance(s.scene.addMesh(mesh(2))!);
+    const view = s.scene.addView("camera")!;
+    frame(s, view, viewState(s.pyramid));
+    // Before the late phase there is nothing to merge: the early arguments draw everything.
+    const early = fakeEncoder();
+    s.scene.encodeMerge(early.encoder, view);
+    expect(early.passes()).toBe(0);
+    s.scene.encodeLate(fakeEncoder().encoder, view, s.pyramid);
+    const merge = fakeEncoder();
+    s.scene.encodeMerge(merge.encoder, view);
+    const base = view * VIEW_SLOTS + 10 * SLOT;
+    expect(steps(merge.ops)).toEqual([
+      { kernel: "mycoClusterClear", offset: base, dispatch: `${Math.ceil(CAPACITIES.bins / 64)}x1` },
+      { kernel: "mycoClusterArm", offset: base, dispatch: "1x1" },
+      { kernel: "mycoClusterBinCount", offset: base, dispatch: `@${dispatchAt(view, Q.VISIBLE)}` },
+      { kernel: "mycoClusterBinPrefix", offset: base, dispatch: "1x1" },
+      { kernel: "mycoClusterBinScatter", offset: base, dispatch: `@${dispatchAt(view, Q.VISIBLE)}` },
+    ]);
+    const again = fakeEncoder();
+    s.scene.encodeMerge(again.encoder, view);
+    expect(again.passes()).toBe(0);
+    // The next frame starts over: its late phase records again.
+    frame(s, view, viewState(s.pyramid));
+    const next = fakeEncoder();
+    s.scene.encodeLate(next.encoder, view, s.pyramid);
+    expect(next.passes()).toBe(1);
+  });
+
+  it("records no late phase nor merge for a view culled without a pyramid (occlusion off, an orthographic view, the first frame)", () => {
+    const s = setup();
+    s.scene.addInstance(s.scene.addMesh(mesh(2))!);
+    const camera = s.scene.addView("camera")!;
+    const shadow = s.scene.addView("shadow")!;
+    frame(s, camera, viewState(null));
+    frame(s, shadow, { ...viewState(null), orthographic: true });
+    for (const view of [camera, shadow]) {
+      const enc = fakeEncoder();
+      s.scene.encodeLate(enc.encoder, view, s.pyramid);
+      s.scene.encodeMerge(enc.encoder, view);
+      expect(enc.passes()).toBe(0);
+    }
+    // A pyramid the next frame: the late phase follows.
+    frame(s, camera, viewState(s.pyramid));
+    const enc = fakeEncoder();
+    s.scene.encodeLate(enc.encoder, camera, s.pyramid);
+    expect(enc.passes()).toBe(1);
+  });
+
+  it("keeps each view's phases apart", () => {
+    const s = setup();
+    s.scene.addInstance(s.scene.addMesh(mesh(1))!);
+    const a = s.scene.addView("camera")!;
+    const b = s.scene.addView("camera")!;
+    frame(s, a, viewState(s.pyramid));
+    frame(s, b, viewState(null));
+    const late = fakeEncoder();
+    s.scene.encodeLate(late.encoder, b, s.pyramid);
+    expect(late.passes()).toBe(0);
+    s.scene.encodeLate(late.encoder, a, s.pyramid);
+    expect(late.passes()).toBe(1);
+    // Every step of view a's late phase uses its own parameter slots.
+    for (const step of steps(late.ops)) expect(Math.floor(step.offset! / VIEW_SLOTS)).toBe(a);
+    // A view removed between its phases records neither.
+    frame(s, b, viewState(s.pyramid));
+    s.scene.removeView(b);
+    const gone = fakeEncoder();
+    s.scene.encodeLate(gone.encoder, b, s.pyramid);
+    s.scene.encodeMerge(gone.encoder, b);
+    expect(gone.passes()).toBe(0);
   });
 
   it("follows the deepest mesh's BVH as meshes come and go", () => {
@@ -438,7 +563,10 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
     const run = () => {
       frame(s, camera, camState);
       frame(s, shadow, shadowState);
-      s.scene.encodeLate(fakeEncoder().encoder, camera);
+      const late = fakeEncoder();
+      s.scene.encodeLate(late.encoder, camera, s.pyramid);
+      s.scene.encodeMerge(late.encoder, camera);
+      expect(late.passes()).toBe(2);
     };
     run();
     const made = s.total();
@@ -456,18 +584,26 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
     await expect(s.scene.compiled).resolves.toEqual([]);
   });
 
-  it("records nothing late this wave, nor anything once the device is lost", async () => {
+  it("declares each kernel's parameters in the words the scene writes them", () => {
+    const fields = ["view", "firstQueue", "read", "write", "lanes", "bins", "firstBin", "phase"];
+    for (const k of KERNELS) {
+      const struct = /struct ClusterParams \{([^}]*)\}/.exec(k.code)![1]!;
+      expect(struct.split(",").map((f) => f.split(":")[0]!.trim()).filter(Boolean)).toEqual(fields);
+    }
+  });
+
+  it("records nothing once the device is lost", async () => {
     const s = setup();
     s.scene.addInstance(s.scene.addMesh(mesh(1))!);
     const view = s.scene.addView("camera")!;
-    const late = fakeEncoder();
-    s.scene.encodeLate(late.encoder, view);
-    expect(late.passes()).toBe(0);
+    frame(s, view, viewState(s.pyramid));
     s.lose();
     await Promise.resolve();
     await Promise.resolve();
     expect(s.scene.lost).toBe(true);
-    const enc = frame(s, view, viewState(null));
+    const enc = frame(s, view, viewState(s.pyramid));
+    s.scene.encodeLate(enc.encoder, view, s.pyramid);
+    s.scene.encodeMerge(enc.encoder, view);
     expect(enc.passes()).toBe(0);
     expect(s.scene.addMesh(mesh(1))).toBeNull();
   });

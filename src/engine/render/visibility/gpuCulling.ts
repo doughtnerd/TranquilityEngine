@@ -298,7 +298,7 @@ export class GpuCulling {
   private readonly items = new Table(noItems, 2, 0, "culling items");
   private readonly draws = new Table(words, DRAW_WORDS, 0, "culling draws");
   private readonly views = new Table(floats, VIEW_FLOATS, 0, "culling views");
-  private readonly pyramid: GpuBuffer;
+  private readonly pyramidBuffer: GpuBuffer;
   private argsBuffer!: GpuBuffer;
   private argsRoom = 0;
   private culledBuffer!: GpuBuffer;
@@ -323,7 +323,7 @@ export class GpuCulling {
     this.kernel = new GpuKernel(device, CULL_KERNEL);
     this.pyramidKernel = new GpuKernel(device, PYRAMID_KERNEL);
     this.compiled = Promise.all([this.kernel.ready, this.pyramidKernel.ready]).then((e) => e.flat());
-    this.pyramid = device.createBuffer({ size: PYRAMID_FLOATS * 4, usage: BUFFER.STORAGE, label: "depth pyramid" });
+    this.pyramidBuffer = device.createBuffer({ size: PYRAMID_FLOATS * 4, usage: BUFFER.STORAGE, label: "depth pyramid" });
     this.roomForArgs(256);
     this.roomForCulled(1024);
   }
@@ -336,6 +336,15 @@ export class GpuCulling {
   /** The draws' indirect arguments. */
   get args(): GpuBuffer {
     return this.argsBuffer;
+  }
+
+  /**
+   * The depth pyramid `encodePyramid` builds and the view given a `SeenDepth` is tested against (`PYRAMID_KERNEL`'s
+   * layout, `PYRAMID_FLOATS` floats). The same buffer for the culling's life: the cluster culling reads it too (ADR 0781
+   * §4), so one view's depth is reduced once a build.
+   */
+  get pyramid(): GpuBuffer {
+    return this.pyramidBuffer;
   }
 
   addInstance(): number {
@@ -474,7 +483,7 @@ export class GpuCulling {
       { binding: 1, buffer: this.items.gpu! },
       { binding: 2, buffer: this.draws.gpu! },
       { binding: 3, buffer: this.views.gpu! },
-      { binding: 4, buffer: this.pyramid },
+      { binding: 4, buffer: this.pyramidBuffer },
       { binding: 5, buffer: this.argsBuffer },
       { binding: 6, buffer: this.culledBuffer },
     ]);
@@ -491,13 +500,13 @@ export class GpuCulling {
       this.depthTexture = depth;
       this.pyramidKernel.invalidate();
     }
-    this.pyramidKernel.encode(encoder, this.pyramidKernel.group("", () => [{ binding: 0, view: view() }, { binding: 1, buffer: this.pyramid }]), PYRAMID_DISPATCHES);
+    this.pyramidKernel.encode(encoder, this.pyramidKernel.group("", () => [{ binding: 0, view: view() }, { binding: 1, buffer: this.pyramidBuffer }]), PYRAMID_DISPATCHES);
   }
 
   dispose(): void {
     this.kernel.dispose();
     this.pyramidKernel.dispose();
-    const buffers = [this.instances.gpu, this.items.gpu, this.draws.gpu, this.views.gpu, this.pyramid, this.argsBuffer, this.culledBuffer];
+    const buffers = [this.instances.gpu, this.items.gpu, this.draws.gpu, this.views.gpu, this.pyramidBuffer, this.argsBuffer, this.culledBuffer];
     this.later(() => {
       for (const b of buffers) b?.destroy();
     });

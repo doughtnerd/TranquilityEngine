@@ -167,8 +167,8 @@ export interface ClusterViewCounters {
 
 /**
  * One device's cluster meshes, instances, bins and views, and the culling that fills each view's bins. The port the
- * Babylon side calls (ADR 0781 §8). Wave 1 builds one phase: `encodeEarly` against the pyramid a view was given;
- * `encodeLate` records nothing until wave 3 (T13).
+ * Babylon side calls (ADR 0781 §8). Each frame a view runs `encodeEarly` (against the pyramid it was given, last frame's)
+ * and, with a pyramid, `encodeLate` once the early draws are in the depth and `encodeMerge` after the late draws.
  */
 export interface ClusterScene {
   /** The kernels' compile errors, once compiled (empty when they compiled). */
@@ -214,10 +214,18 @@ export interface ClusterScene {
    */
   encodeEarly(encoder: GpuEncoder, view: ClusterViewId): void;
   /**
-   * Records `view`'s late phase (ADR 0781 §4, two-phase occlusion): what the early phase queued as hidden, tested against
-   * the pyramid rebuilt since, then merged into the same bins. Wave 3 (T13); records nothing before.
+   * Records `view`'s late phase (ADR 0781 §4, two-phase occlusion) into `encoder`: what the early phase found behind its
+   * pyramid, and only that, tested against `pyramid` (rebuilt from the depth the early phase's draws are in, through this
+   * frame's view), then binned: until `encodeMerge`, each bin's arguments draw only the late phase's clusters, for a pass
+   * over the same depth. Records nothing when this frame's early phase of `view` had no pyramid (nothing was deferred).
    */
-  encodeLate(encoder: GpuEncoder, view: ClusterViewId): void;
+  encodeLate(encoder: GpuEncoder, view: ClusterViewId, pyramid: GpuBuffer): void;
+  /**
+   * Records the merge of `view`'s two phases (after the late phase's draws): each bin's arguments draw both phases'
+   * clusters from then on, so a later pass draws each bin once. Records nothing unless the late phase ran this frame (then
+   * the early phase's arguments already draw everything).
+   */
+  encodeMerge(encoder: GpuEncoder, view: ClusterViewId): void;
 
   /** The buffers draws bind. */
   readonly buffers: ClusterDrawBuffers;

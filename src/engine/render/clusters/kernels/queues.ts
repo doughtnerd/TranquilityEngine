@@ -1,7 +1,13 @@
 /**
- * The queue kernels (ADR 0781 §4): `CLEAR` empties a view's queues, bins and counters before its culling; `ARM` closes a
- * queue before the pass that drains it: its count clamped to its capacity, the drain's indirect dispatch arguments
- * written, and the queue the drain fills emptied (the BVH's two queues swap each level).
+ * The queue kernels (ADR 0781 §4): `CLEAR` starts a phase; `ARM` closes a queue before the pass that drains it: its count
+ * clamped to its capacity, the drain's indirect dispatch arguments written, and the queue the drain fills emptied (the
+ * BVH's two queues swap each level).
+ *
+ * `CLEAR` by phase (`params.phase`), the bins emptied in each:
+ * - early: every queue of the view and its counters emptied;
+ * - late: the late visible list placed right after the early one (its first slot and the room left), so the merge has
+ *   both in one run of slots;
+ * - merge: the early list made to cover the late one too.
  *
  * The arguments go into the `dispatch` buffer (`ClusterQueue` records, at the same header index and `DISPATCH_X`
  * word), not into the queue headers themselves: a dispatch may not read its indirect arguments from a buffer it also
@@ -29,10 +35,29 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
     atomicStore(&bins[at].count, 0u);
     atomicStore(&bins[at].cursor, 0u);
   }
+  if (params.phase != PHASE_EARLY) {
+    if (t == 0u) {
+      let early = params.firstQueue + QUEUE_VISIBLE;
+      let late = params.firstQueue + QUEUE_LATE_VISIBLE;
+      let used = min(atomicLoad(&queues[early].count), queues[early].capacity);
+      if (params.phase == PHASE_LATE) {
+        queues[late].first = queues[early].first + used;
+        queues[late].capacity = queues[early].capacity - used;
+        atomicStore(&queues[late].count, 0u);
+      } else {
+        atomicStore(&queues[early].count, used + min(atomicLoad(&queues[late].count), queues[late].capacity));
+      }
+    }
+    return;
+  }
   if (t < QUEUES_PER_VIEW) {
     let h = params.firstQueue + t;
     atomicStore(&queues[h].count, 0u);
     atomicStore(&queues[h].dropped, 0u);
+    if (t == QUEUE_LATE_VISIBLE) {
+      // Nothing late until the late phase places it.
+      queues[h].capacity = 0u;
+    }
   }
   if (t == 0u) {
     let v = params.view;

@@ -21,12 +21,13 @@ import { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Tex
 import { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
 import { Material } from "@babylonjs/core/Materials/material.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { CameraPassPlan } from "../passPlan";
 import { drawDepthPrepassTransparents } from "./depthPrepassAlpha";
 import { drawGeometryOnly } from "./geometryOnly";
 import { viewDepthDrawn } from "./gpuDraws";
-import { clusterViewDepthDrawn } from "./clusterDraws";
+import { addClusterLatePass, clusterViewDepthDrawn } from "./clusterDraws";
 import { keptOutOfSceneDepth, writtenBack, type SceneDepth } from "./sceneDepthRegistry";
 
 // ADR 0743: two shaders of one material (the geometry pass's and the render pass's) give a vertex the very same depth.
@@ -180,6 +181,14 @@ export function addGeometryPasses(
   // view depth is copied for them (they read what is behind them while the render pass draws them).
   let behind: FrameGraphCopyToTextureTask | null = null;
   const depthDrawn = geometry ? [geometry] : [];
+  // ADR 0781 §4: the late pass of the camera's cluster view, into the geometry pass's targets (off in frames without one).
+  if (geometry && scene.getEngine().isWebGPU) {
+    const drawn = geometry.geometryViewDepthTexture;
+    const late = new FrameGraphDepthWriteBackTask(`clusterLate${i}`, graph, scene, geometry, () => true);
+    addClusterLatePass(scene, camera, late, () => graph.textureManager.getTextureFromHandle(drawn));
+    graph.addTask(late);
+    depthDrawn.push(late);
+  }
   if (o.writeBack && geometry) {
     behind = new FrameGraphCopyToTextureTask(`depthBehind${i}`, graph);
     behind.sourceTexture = geometry.geometryViewDepthTexture;
@@ -216,7 +225,13 @@ export function wrapSceneDepth(graph: FrameGraph, handle: FrameGraphTextureHandl
 class FrameGraphDepthWriteBackTask extends FrameGraphGeometryRendererTask {
   private attachments: number[] | null = null;
 
-  constructor(name: string, graph: FrameGraph, scene: Scene, readonly geometry: FrameGraphGeometryRendererTask) {
+  constructor(
+    name: string,
+    graph: FrameGraph,
+    scene: Scene,
+    readonly geometry: FrameGraphGeometryRendererTask,
+    draws: (mesh: AbstractMesh) => boolean = writtenBack,
+  ) {
     super(name, graph, scene);
     this.camera = geometry.camera;
     this.objectList = geometry.objectList;
@@ -227,7 +242,7 @@ class FrameGraphDepthWriteBackTask extends FrameGraphGeometryRendererTask {
     this.textureDescriptions = geometry.textureDescriptions.map((d) => ({ ...d }));
     this.shadowGenerators = geometry.shadowGenerators; // so it doesn't switch the lights' shadows either
     drawGeometryOnly(this.objectRenderer, scene);
-    this.objectRenderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (writtenBack(mesh) ? mesh.isReady(!!preWarm || refreshRate === 0) : !!preWarm);
+    this.objectRenderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (draws(mesh) ? mesh.isReady(!!preWarm || refreshRate === 0) : !!preWarm);
   }
 
   getClassName(): string {

@@ -25,24 +25,40 @@ export const PREFIX_WORKGROUP = 256;
 export const NODE_LANES = 8;
 
 /**
- * A view's queues (`QUEUE` headers, `QUEUES.PER_VIEW` a view, view `v`'s from header `v × PER_VIEW`): two BVH queues
- * that swap each level, the clusters waiting to be tested, and the visible clusters before binning. Items of the first
- * three are in the items buffer, `queueItems` each; the visible list's in the candidates buffer, `visibleClusters` a view.
+ * A view's queues (`QUEUE` headers, `QUEUES.PER_VIEW` a view, view `v`'s from header `v × PER_VIEW`, as `tables.ts`'s
+ * `QUEUES_PER_VIEW`):
+ * - `NODES_A`, `NODES_B`: the BVH queues, swapping each level; `CLUSTERS`: the clusters waiting to be tested.
+ * - `LATE_INSTANCES`, `LATE_NODES`, `LATE_CLUSTERS`: what the early phase found behind last frame's depth and only that,
+ *   tested again by the late phase against the pyramid rebuilt from the early draws (ADR 0781 §4, two-phase occlusion).
+ *   The late phase's BVH starts from `LATE_NODES` (late instances push their roots there) and swaps A and B after; its
+ *   leaves and its clusters use `LATE_CLUSTERS`.
+ * - `VISIBLE`: the early phase's visible clusters before binning; `LATE_VISIBLE`: the late phase's, right after them in
+ *   the same region (its first slot and room are set when the late phase starts); the merge makes `VISIBLE` cover both.
+ *
+ * Items of the first `ITEM_QUEUES` are in the items buffer, `queueItems` each; the visible lists' in the candidates
+ * buffer, `visibleClusters` a view.
  */
-export const QUEUES = { NODES_A: 0, NODES_B: 1, CLUSTERS: 2, VISIBLE: 3, PER_VIEW: 4, ITEM_QUEUES: 3 } as const;
+export const QUEUES = { NODES_A: 0, NODES_B: 1, CLUSTERS: 2, LATE_INSTANCES: 3, LATE_NODES: 4, LATE_CLUSTERS: 5, VISIBLE: 6, LATE_VISIBLE: 7, PER_VIEW: 8, ITEM_QUEUES: 6 } as const;
+
+/** The phase a dispatch runs in (`PARAMS.PHASE`): the early phase, the late phase, or the merge of both into one list. */
+export const PHASES = { EARLY: 0, LATE: 1, MERGE: 2 } as const;
 
 /**
  * The parameters of a dispatch (a `ClusterParams` uniform, `WORDS` words, one slot of `SLOT_BYTES` a view and step):
  * - `VIEW`: the view's row; `FIRST_QUEUE`: its first queue header; `FIRST_BIN`: its first bin and argument record.
  * - `READ`, `WRITE`: the queues (of `QUEUES`) the step drains and fills (`NONE`: none); `LANES`: invocations an item.
- * - `BINS`: bins a view.
+ * - `BINS`: bins a view; `PHASE`: `PHASES`.
  */
-export const PARAMS = { WORDS: 8, SLOT_BYTES: 256, VIEW: 0, FIRST_QUEUE: 1, READ: 2, WRITE: 3, LANES: 4, BINS: 5, FIRST_BIN: 6, PAD: 7 } as const;
+export const PARAMS = { WORDS: 8, SLOT_BYTES: 256, VIEW: 0, FIRST_QUEUE: 1, READ: 2, WRITE: 3, LANES: 4, BINS: 5, FIRST_BIN: 6, PHASE: 7 } as const;
 /**
- * The slots a view has, by step: `NODES_A` (clear, instances, and the BVH levels that read queue A), `NODES_B` (levels
- * that read B), `CLUSTERS` (the cluster pass), `VISIBLE` (binning).
+ * The slots a view has, by step.
+ * - Early phase: `NODES_A` (clear, instances, and the BVH levels that read queue A), `NODES_B` (levels that read B),
+ *   `CLUSTERS` (the cluster pass), `VISIBLE` (binning).
+ * - Late phase: `LATE_INSTANCES` (clear, the late instances), `LATE_FIRST` (its first BVH level, reading `LATE_NODES`),
+ *   `LATE_NODES_A`, `LATE_NODES_B` (the levels after), `LATE_CLUSTERS` (the cluster pass), `LATE_VISIBLE` (binning).
+ * - `MERGE`: the merge's clear and binning.
  */
-export const SLOTS = { NODES_A: 0, NODES_B: 1, CLUSTERS: 2, VISIBLE: 3, PER_VIEW: 4 } as const;
+export const SLOTS = { NODES_A: 0, NODES_B: 1, CLUSTERS: 2, VISIBLE: 3, LATE_INSTANCES: 4, LATE_FIRST: 5, LATE_NODES_A: 6, LATE_NODES_B: 7, LATE_CLUSTERS: 8, LATE_VISIBLE: 9, MERGE: 10, PER_VIEW: 11 } as const;
 
 /** What a binding holds: the uniform parameters, a read-only or a read-write storage buffer. */
 export type ClusterBindingKind = "uniform" | "read" | "storage";
@@ -126,19 +142,31 @@ struct ClusterParams {
   lanes: u32,
   bins: u32,
   firstBin: u32,
-  pad: u32,
+  phase: u32,
 }
 
 const WORKGROUP: u32 = ${WORKGROUP}u;
 const QUEUE_NODES_A: u32 = ${QUEUES.NODES_A}u;
 const QUEUE_NODES_B: u32 = ${QUEUES.NODES_B}u;
 const QUEUE_CLUSTERS: u32 = ${QUEUES.CLUSTERS}u;
+const QUEUE_LATE_INSTANCES: u32 = ${QUEUES.LATE_INSTANCES}u;
+const QUEUE_LATE_NODES: u32 = ${QUEUES.LATE_NODES}u;
+const QUEUE_LATE_CLUSTERS: u32 = ${QUEUES.LATE_CLUSTERS}u;
 const QUEUE_VISIBLE: u32 = ${QUEUES.VISIBLE}u;
+const QUEUE_LATE_VISIBLE: u32 = ${QUEUES.LATE_VISIBLE}u;
 const QUEUES_PER_VIEW: u32 = ${QUEUES.PER_VIEW}u;
+const PHASE_EARLY: u32 = ${PHASES.EARLY}u;
+const PHASE_LATE: u32 = ${PHASES.LATE}u;
+const PHASE_MERGE: u32 = ${PHASES.MERGE}u;
 
 /** The item an invocation takes in a dispatch of (x, y) workgroups (\`gpuKernels/layout.ts\`'s \`dispatchGroups\`). */
 fn itemOf(id: vec3u, grid: vec3u) -> u32 {
   return id.x + id.y * grid.x * WORKGROUP;
+}
+
+/** This dispatch is of the late phase: it tests what the early one deferred, against this frame's depth. */
+fn isLate() -> bool {
+  return params.phase == PHASE_LATE;
 }
 `;
 
@@ -210,7 +238,12 @@ fn imperceptible(v: u32, instance: u32, sphere: vec4f, error: f32) -> bool {
 /**
  * The pyramid test (\`gpuCulling.ts\`'s \`behind\`, without the growth by camera movement: ADR 0781 §4): \`b\` projected
  * with the matrix the pyramid was drawn with is behind the farthest depth everywhere it covers. Reads
- * \`PYRAMID_KERNEL\`'s layout (linear depth, \`visibility/pyramid.ts\`). Needs `views` and `pyramid`.
+ * \`PYRAMID_KERNEL\`'s layout (linear depth, \`visibility/pyramid.ts\`). Needs `params`, `views`, `instances` and `pyramid`.
+ *
+ * Two phases (Karis, Stubbe, Wihlidal, "Nanite: A Deep Dive", SIGGRAPH 2021, two-pass occlusion culling; Bevy
+ * `visibility_buffer_raster_node.rs:106-200`): the early phase tests against last frame's pyramid, through last frame's
+ * view (\`PYRAMID_CLIP\`) and each instance's last-frame matrix, which is how that depth saw it; the late phase against the
+ * pyramid rebuilt from this frame's early draws, through this frame's view (\`CLIP\`) and matrices.
  */
 export const OCCLUSION_WGSL = `
 const PYRAMID_START = array<u32, ${PYRAMID_LEVELS}>(${Array.from({ length: PYRAMID_LEVELS }, (_, l) => `${levelStart(l)}u`).join(", ")});
@@ -220,8 +253,15 @@ fn testsOcclusion(v: u32, flags: u32) -> bool {
   return (views[v].flags & CLUSTER_VIEW_OCCLUSION) != 0u && (flags & CLUSTER_INSTANCE_OCCLUDABLE) != 0u;
 }
 
+/** The model-to-world matrix the pyramid's depth saw \`instance\` with: last frame's early, this frame's late. */
+fn seenWorld(instance: u32) -> mat4x4f {
+  if (isLate()) { return instances[instance].world; }
+  return instances[instance].previous;
+}
+
 fn occluded(v: u32, b: Box) -> bool {
-  let clip = views[v].pyramidClip;
+  var clip = views[v].pyramidClip;
+  if (isLate()) { clip = views[v].clip; }
   let near = views[v].near;
   var least = vec2f(2.0);
   var most = vec2f(-2.0);
