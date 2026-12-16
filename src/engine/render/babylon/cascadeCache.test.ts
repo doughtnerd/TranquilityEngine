@@ -15,6 +15,8 @@ import { CascadeCache, CasterWatch } from "./cascadeCache";
 import { markFadeSource } from "./lodFade";
 import { markShadowMoves } from "./movingShadows";
 import { cascadeCasterList, type CascadeExpander, type Casters } from "./shadowCulling";
+import { Refill } from "./refill";
+import { allocationsIn } from "../../tests/allocationProfile";
 
 describe("casters a kept cascade follows (ADR 0741)", () => {
   let engine: NullEngine, scene: Scene, watch: CasterWatch;
@@ -79,6 +81,27 @@ describe("casters a kept cascade follows (ADR 0741)", () => {
     const many = box("many", 0), one = box("one", 5);
     const expander: CascadeExpander = { begin: () => {}, expand: () => false, claims: (m) => m === many, changes: () => {} };
     expect(frame([many, one], expander)).toEqual([4.5]);
+  });
+
+  it("allocates nothing on a frame where casters move and still ones stay, writing changes into a kept list (CPU pass 3)", async () => {
+    const meshes = Array.from({ length: 40 }, (_, i) => box(`b${i}`, i * 2));
+    const changed = new Refill<number>();
+    const read = (): void => {
+      scene.incrementRenderId();
+      changed.begin();
+      watch.read(meshes, null, changed);
+      changed.end();
+    };
+    let t = 0;
+    const run = (frames: number): void => {
+      for (let i = 0; i < frames; i++) {
+        meshes[0]!.position.x = ++t; // one keeps moving
+        read();
+      }
+    };
+    run(3000); // the first frames see each caster and settle; the rest are steady
+    expect(changed.items).toEqual([]);
+    expect(await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400))).toEqual([]);
   });
 
   it("draws a kept cascade's movers pass for movers drawn by others (cluster casters), with none of its own (ADR 0781 §7)", async () => {

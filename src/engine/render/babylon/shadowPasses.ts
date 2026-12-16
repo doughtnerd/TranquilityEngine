@@ -218,8 +218,9 @@ function shadowFilter(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): vo
   const pcss = s.filter === "pcss";
   task.filter = pcss ? ShadowGenerator.FILTER_PCSS : ShadowGenerator.FILTER_PCF;
   task.filteringQuality = pcss || s.kernel === "medium" ? ShadowGenerator.QUALITY_MEDIUM : s.kernel === "high" ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_LOW;
-  task.bias = s.bias;
-  task.normalBias = s.normalBias;
+  // Handed over only when changed: a fractional number passed to a setter is boxed, a small allocation every frame.
+  if (task.bias !== s.bias) task.bias = s.bias;
+  if (task.normalBias !== s.normalBias) task.normalBias = s.normalBias;
   const generator = task.shadowGenerator;
   if (pcss && generator && generator.contactHardeningLightSizeUVRatio !== s.lightSizeUV) generator.contactHardeningLightSizeUVRatio = s.lightSizeUV;
   // Each cascade's normal bias grows with its texel (a far cascade's lit ground shadowed itself in bands).
@@ -262,8 +263,13 @@ function cascadedList(generator: CascadedShadowGenerator, casters: readonly Abst
 function cullDirectional(generator: ShadowGenerator, expander: () => CascadeExpander | null, size: CasterSize | null): void {
   const map = generator.getShadowMap();
   if (!map) return;
-  const entry = cascadeLists.get(generator) ?? listFor(generator, () => generator.getTransformMatrix(), expander, cascadeCasterList);
+  const entry = cascadeLists.get(generator) ?? directionalList(generator, expander);
   useCasterList(entry, map, size, null, null);
+}
+
+/** Its own function: a closure in the per-frame caller would allocate its context on every call. */
+function directionalList(generator: ShadowGenerator, expander: () => CascadeExpander | null): CasterList {
+  return listFor(generator, () => generator.getTransformMatrix(), expander, cascadeCasterList);
 }
 
 /** Makes a map's caster list on first use (`cascadeCasterList`'s arguments). */

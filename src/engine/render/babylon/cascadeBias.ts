@@ -32,18 +32,20 @@ const hooked = new WeakMap<RenderTargetTexture, CascadeBias>();
 export function biasCascadesByTexel(generator: CascadedGenerator, normalBias: number, kernel: ShadowKernel, mapSize: number): void {
   const map = generator.getShadowMap();
   if (!map) return;
-  let bias = hooked.get(map);
-  if (!bias) {
-    const made: CascadeBias = { normalBias, kernel, mapSize };
-    // After Babylon's own observer, which selects the layer's cascade.
-    map.onBeforeRenderObservable.add((layer) => {
-      const projection = generator.getCascadeProjectionMatrix(layer ?? 0);
-      generator.normalBias = cascadeNormalBias(made.normalBias, projection ? projection.m[0] : 0, made.mapSize, made.kernel);
-    });
-    hooked.set(map, made);
-    bias = made;
-  }
+  const bias = hooked.get(map) ?? hook(generator, map, normalBias, kernel, mapSize);
   bias.normalBias = normalBias;
   bias.kernel = kernel;
   bias.mapSize = mapSize;
+}
+
+/** Hooks `map` once. Its own function: a closure in the per-frame caller would allocate its context on every call. */
+function hook(generator: CascadedGenerator, map: RenderTargetTexture, normalBias: number, kernel: ShadowKernel, mapSize: number): CascadeBias {
+  const made: CascadeBias = { normalBias, kernel, mapSize };
+  // After Babylon's own observer, which selects the layer's cascade.
+  map.onBeforeRenderObservable.add((layer) => {
+    const projection = generator.getCascadeProjectionMatrix(layer ?? 0);
+    generator.normalBias = cascadeNormalBias(made.normalBias, projection ? projection.m[0] : 0, made.mapSize, made.kernel);
+  });
+  hooked.set(map, made);
+  return made;
 }
