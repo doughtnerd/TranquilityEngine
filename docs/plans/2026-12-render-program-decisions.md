@@ -3,7 +3,7 @@
 ## Summary for the owner
 
 - **Needs you:** nothing yet.
-- **Biggest calls so far:** D1–D10 below.
+- **Biggest calls so far:** D1–D11 below.
 
 ## Decisions
 
@@ -52,3 +52,7 @@
    `low`, and only then fewer shadow pages. Ultra keeps the full set.
    *Why:* Cyberpunk-class High means 60 fps on a mid GPU; the designs were each budgeted alone.
    *Revert:* set 0784 to Proposed; drop the gate line.
+11. **D11. ADR 0785 accepted as designed:** planar reflections ranked above SSR and traced rays where they apply
+   (HDRP ranks SSR first; a planar view is exact, so it should win where present); a DBuffer pre-pass for decals rather
+   than Godot's clustered decals; additive decals become emissive; 8-bit sRGB cookie atlas; disc lights in real time;
+   16 diffusion profiles. *Why:* reasons in each §; the DBuffer also closes audit #3. *Revert:* set 0785 to Proposed.
