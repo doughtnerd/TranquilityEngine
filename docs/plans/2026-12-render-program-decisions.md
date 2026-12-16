@@ -3,7 +3,7 @@
 ## Summary for the owner
 
 - **Needs you:** nothing yet.
-- **Biggest calls so far:** D1–D9 below.
+- **Biggest calls so far:** D1–D10 below.
 
 ## Decisions
 
@@ -43,3 +43,12 @@
    before M6; new `Light.shadowMethod` and tier field `manyLights` (High `medium`, Ultra `high`); the sun stays on 0782.
    *Why:* MegaLights' published shape and its case against ReSTIR; the forward clustered path stays for what can't be
    screen-sampled. *Revert:* set 0783 to Proposed; nothing is built yet.
+10. **D10. ADR 0784 accepted as designed** (on Fable): Lumen's software path (mesh SDFs from a Rust core, 4 global
+   clipmaps, voxel hit lighting, world probes, screen probes, field-traced reflections); GI on means lightmaps and baked
+   probes aren't read (per-scene `baked` opt-out); mesh fields on by default for static models.
+   **Program frame-budget gate (new):** the designs add up to 11–13 ms at High (0782 2.2 + 0783 5.0 + 0784 3.8–5.8)
+   before geometry, shading and post. Each record's G0 measures its share on the owner's machine; if the three exceed
+   8 ms at High (960p internal, 60 fps target), the High tier steps down first: GI `low` (probes only), many lights
+   `low`, and only then fewer shadow pages. Ultra keeps the full set.
+   *Why:* Cyberpunk-class High means 60 fps on a mid GPU; the designs were each budgeted alone.
+   *Revert:* set 0784 to Proposed; drop the gate line.

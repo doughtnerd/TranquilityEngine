@@ -1,6 +1,6 @@
 # 0784. On WebGPU, indirect light and reflections are traced each frame against a global distance field: mesh distance fields built at import and merged into camera clipmaps, voxel lighting and world probes lit by the sun, the sampled lights, the sky and emissive surfaces, a screen-probe final gather at internal resolution, and reflections traced screen first; lightmaps, probe volumes, SSGI and SSR stay for WebGL2 and the lower tiers
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; budgets provisional until the wave-0 spikes and the program frame-budget gate, decision D10)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (on WebGPU with the tier's `globalIllumination` on, it replaces 0687's SSGI pass and its sampling of
