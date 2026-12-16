@@ -1,9 +1,11 @@
 /**
  * A camera's effects after TAA and its finish (part of the frame graph, ADR 0693; ADR 0051, filtered by the quality
  * tier): automatic exposure's metering (ADR 0686), ambient occlusion, depth of field, object motion blur (ADR 0685),
- * bloom's mip chain (ADR 0722, `bloomPass.ts`), chromatic aberration, then the finish pass (`finishShader.ts`: bloom
- * composite, exposure, grade, colour lookup table, vignette, tone map, sRGB encode) into the camera's rectangle of the
- * canvas or its render texture, and FXAA on tiers that ask for it.
+ * the Panini projection (ADR 0785 §4.1, `paniniPass.ts`), the data-driven lens flares (§4.2, `lensFlarePass.ts`, laid out
+ * by the scene's `post` provider, `postFeatures.ts`), bloom's mip chain (ADR 0722, `bloomPass.ts`) with the screen-space
+ * lens flare (§4.3), chromatic aberration, then the finish pass (`finishShader.ts`: bloom composite, exposure, grade,
+ * colour lookup table, vignette, tone map, film grain (§4.5), sRGB encode) into the camera's rectangle of the canvas or
+ * its render texture, and FXAA on tiers that ask for it.
  *
  * ADR 0780 §1.1, §1.6: the chain runs at the camera's output size, after TAA or the upscaler. With the upscaler, depth of
  * field and motion blur read its output-size guides (depth, and the encoded velocity with its coverage in alpha) in place
@@ -28,13 +30,37 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { bloomWeight } from "../bloomShaders";
 import { whiteBalanceCoefficients } from "../colorGrading";
 import { AO_SETTINGS } from "../postEffects";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { grainSeed, grainSize, grainTextureOffset } from "../filmGrain";
 import type { CameraPassPlan } from "../passPlan";
 import type { FrameGraphAmbientOcclusionTask } from "./ambientOcclusionPass";
 import { BabylonAutoExposure, FrameGraphExposedPostProcessTask } from "./autoExposure";
 import { BabylonBloom } from "./bloomPass";
 import { viewSize, type CameraView } from "./cameraView";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
+import type { PostFramePasses } from "./framePasses";
+import { FrameGraphLensFlareTask, type LensFlareView } from "./lensFlarePass";
 import type { BabylonLuts } from "./lutTextures";
+import { BabylonPanini } from "./paniniPass";
+
+/**
+ * What the post chain reads from the scene's `post` frame-pass provider (`postFeatures.ts`) beside its requests: a
+ * camera's flare layout and occlusion texture, custom grain's texture, and the frame count that seeds the grain.
+ */
+export interface PostChainFeed {
+  flares(graph: FrameGraph, index: number): { view: LensFlareView; occlusion: FrameGraphTextureHandle } | null;
+  texture(path: string): BaseTexture | null;
+  readonly frame: number;
+}
+
+/** The provider as the chain's feed, or null (no provider, or one that feeds nothing). */
+function feedOf(post: PostFramePasses | null | undefined): PostChainFeed | null {
+  return post && "flares" in post && "texture" in post ? (post as PostFramePasses & PostChainFeed) : null;
+}
+
+/** The finish pass's film grain and SSLF samplers (`finishShader.ts`). */
+const GRAIN_SAMPLER = FINISH_SAMPLERS[3]!;
+const SSLF_SAMPLER = FINISH_SAMPLERS[4]!;
 
 /** A camera's effect passes (each null without it), its finish pass and the values it reads. */
 export interface PostChain {
@@ -44,8 +70,18 @@ export interface PostChain {
   ao: FrameGraphAmbientOcclusionTask | null;
   dof: FrameGraphDepthOfFieldTask | null;
   motionBlur: FrameGraphMotionBlurTask | null;
+  /** ADR 0785 §4.1: the Panini projection, or null without it. */
+  panini: BabylonPanini | null;
+  /** ADR 0785 §4.2: the data-driven lens flares' draw, or null without it. */
+  flares: FrameGraphLensFlareTask | null;
+  /** Panini's forward map for the flares' positions (made once), or null. */
+  paniniForward: ((x: number, y: number, out: number[]) => void) | null;
   /** ADR 0722: bloom's mip chain, which the finish pass composites, or null without it. */
   bloom: BabylonBloom | null;
+  /** The provider's feed (flares, grain's texture and seed), or null. */
+  feed: PostChainFeed | null;
+  /** Custom film grain's texture path this frame, or "". */
+  grainPath: string;
   ca: FrameGraphChromaticAberrationTask | null;
   finish: FrameGraphCustomPostProcessTask;
   fxaa: FrameGraphFXAATask | null;
@@ -73,6 +109,8 @@ export interface PostChainOptions {
   luts: BabylonLuts;
   /** Where automatic exposure's buffers and textures outside the graph go, to be freed with the graph (ADR 0686). */
   exposures: BabylonAutoExposure[];
+  /** ADR 0785 §4: the scene's `post` frame-pass provider (lens flares' layout, custom grain's texture), or null. */
+  post?: PostFramePasses | null;
 }
 
 /** Adds camera `o.index`'s effects (as its plan asks), its finish pass and FXAA to `graph`. */
@@ -110,10 +148,36 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
     graph.addTask(motionBlur);
     source = motionBlur.outputTexture;
   }
+  // ADR 0785 §4.1: the Panini projection (HDRP's, after depth of field and motion blur, before bloom); a copy while off.
+  const feed = feedOf(o.post);
+  let panini: BabylonPanini | null = null;
+  if (has("panini")) {
+    panini = new BabylonPanini(graph, scene, { index: i, source, size });
+    source = panini.output;
+  }
+  // ADR 0785 §4.2: the data-driven lens flares, added into the HDR image before bloom (so they bloom, as HDRP draws
+  // them), at Panini's warped positions. Into Panini's own target when it ran, else a copy of the image.
+  let flares: FrameGraphLensFlareTask | null = null;
+  const flareLayout = has("lensFlare") ? (feed?.flares(graph, i) ?? null) : null;
+  if (flareLayout) {
+    flares = new FrameGraphLensFlareTask(`lensFlare${i}`, graph, scene, {
+      source,
+      size,
+      inPlace: !!panini,
+      occlusion: flareLayout.occlusion,
+      exposureEv: exposure?.adaptedEv() ?? null,
+      placeholder: () => o.luts.identity(),
+    });
+    flares.view = flareLayout.view;
+    graph.addTask(flares);
+    source = flares.outputTexture;
+  }
+  const forward = panini;
+  const paniniForward = forward && flares ? (x: number, y: number, out: number[]) => forward.forward(x, y, out) : null;
   // ADR 0722: bloom reads this image; the finish pass adds its result. Its threshold, scatter and exposure are set each
-  // frame (`updatePostChain`), before the graph first runs.
+  // frame (`updatePostChain`), before the graph first runs. ADR 0785 §4.3: the screen-space lens flare reads its mips.
   let bloom: BabylonBloom | null = null;
-  if (has("bloom")) bloom = new BabylonBloom(graph, scene, { index: i, source, size, exposure, placeholder: () => o.luts.identity() });
+  if (has("bloom")) bloom = new BabylonBloom(graph, scene, { index: i, source, size, exposure, placeholder: () => o.luts.identity(), sslf: has("sslf") });
   let ca: FrameGraphChromaticAberrationTask | null = null;
   if (has("ca")) {
     ca = new FrameGraphChromaticAberrationTask(`ca${i}`, graph);
@@ -133,7 +197,11 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
   });
   const finishValues: Record<string, [number, number, number, number]> = { balance: [1, 1, 1, 0] };
   const luts = o.luts;
-  const chain: PostChain = { exposure, ao, dof, motionBlur, bloom, ca, finish, fxaa: null, finishValues, lutPath: null };
+  finishValues.grain = [0, 0, 1, 0];
+  finishValues.grainTexture = [0, 1, 0, 0];
+  finishValues.sslfMix = [0, 0, 0, 0];
+  const chain: PostChain = { exposure, ao, dof, motionBlur, panini, flares, paniniForward, bloom, feed, grainPath: "", ca, finish, fxaa: null, finishValues, lutPath: null };
+  const sslf = bloom?.sslf ?? null;
   finish.onApplyObservable.add((effect: Effect) => {
     // The camera's colour lookup table once loaded (ADR 0111), else the identity table at intensity 0.
     const path = chain.lutPath;
@@ -141,6 +209,10 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
     effect.setTexture(FINISH_SAMPLERS[0], lut?.texture ?? luts.identity());
     if (!exposure) effect.setTexture(FINISH_SAMPLERS[1], luts.identity()); // unread while autoExposure.x is 0 (ADR 0686)
     if (!bloom) effect.setTexture(FINISH_SAMPLERS[2], luts.identity()); // unread while bloomMix.z is 0 (ADR 0722)
+    if (!sslf) effect.setTexture(SSLF_SAMPLER, luts.identity()); // unread while sslfMix.x is 0 (ADR 0785 §4.3)
+    // ADR 0785 §4.4: custom grain's tile once loaded; else unread (grainTexture.x is 0 then: see updatePostChain).
+    const tile = chain.grainPath && chain.feed ? chain.feed.texture(chain.grainPath) : null;
+    effect.setTexture(GRAIN_SAMPLER, tile ?? luts.identity());
     const l = finishValues.lut ?? [0, 2, 0, 0];
     effect.setFloat4("lut", lut ? l[0] : 0, lut?.size ?? 2, 0, 0);
     for (const u of FINISH_UNIFORMS) {
@@ -153,6 +225,7 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
   exposure?.bindTo(finish);
   // The bloom is half the camera's size: sampled bilinearly.
   if (bloom) finish.handles.push({ name: FINISH_SAMPLERS[2]!, handle: bloom.output, sampling: Constants.TEXTURE_BILINEAR_SAMPLINGMODE });
+  if (sslf) finish.handles.push({ name: SSLF_SAMPLER, handle: sslf.output, sampling: Constants.TEXTURE_BILINEAR_SAMPLINGMODE });
   // A render texture asset (ADR 0109) is the whole target; otherwise the camera's rectangle of the canvas.
   const output = v.target ? tm.importTexture(`target${i}`, v.target.texture) : backbufferColorTextureHandle;
   const viewport = { x: v.viewport.x, y: v.viewport.y, width: v.viewport.width, height: v.viewport.height };
@@ -197,6 +270,13 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
     d.focalLength = 50;
     d.fStop = Math.max(0.5, e.depthOfField.focusRange / Math.max(0.1, e.depthOfField.bokehScale));
   }
+  // ADR 0785 §4.1, §4.2: Panini from the camera's field of view, then the flares' copies mapped through it.
+  t.panini?.update(v.camera, e?.panini ?? null);
+  if (t.flares) {
+    t.flares.view?.prepare(t.panini?.active ? t.paniniForward : null);
+    t.flares.setExposure(v.exposure, !!(t.exposure && e?.autoExposure));
+    t.flares.upload();
+  }
   if (t.ca && e?.chromaticAberration) {
     t.ca.postProcess.aberrationAmount = e.chromaticAberration.amount * viewSize(v, engine).width;
   }
@@ -220,8 +300,49 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
   // ADR 0722: bloom's threshold is on the exposed image, so its prefilter applies the exposure the finish pass does.
   if (t.bloom && e?.bloom) t.bloom.update(e.bloom.threshold, e.bloom.radius, v.exposure, auto);
   f.bloomMix = t.bloom && e?.bloom ? [bloomWeight(e.bloom.intensity), Math.max(0, Number.isFinite(e.bloom.threshold) ? e.bloom.threshold : 0.9), 1, 0] : [0, 0, 0, 0];
+  // ADR 0785 §4.3: the screen-space lens flare, from bloom's mips.
+  const sslf = t.bloom?.sslf ?? null;
+  const sslfOn = !!(sslf && e?.bloom && e.sslf);
+  if (sslfOn) sslf!.update(e!.sslf!, v.exposure, auto);
+  f.sslfMix![0] = sslfOn ? 1 : 0;
+  updateGrain(t, v, engine);
   t.lutPath = e?.lut?.path ?? null;
   f.lut = [e?.lut?.intensity ?? 0, 2, 0, 0];
   const b = v.backdrop;
   f.backdrop = b ? [b.r, b.g, b.b, 1] : [0, 0, 0, 0];
+}
+
+const GRAIN_OFFSET = [0, 0];
+
+/**
+ * ADR 0785 §4.5: film grain's finish values (HDRP's Film Grain): a preset's procedural noise, its cells sized for the
+ * output height, or custom grain's tile once loaded (until then, none), at an offset that changes each frame. Seeded by the
+ * World's frame count, so a capture under a frozen frame clock is the same every time. Allocates nothing.
+ */
+function updateGrain(t: PostChain, v: CameraView, engine: AbstractEngine): void {
+  const grain = t.finishValues.grain!;
+  const tile = t.finishValues.grainTexture!;
+  const g = v.overdraw ? null : (v.effects?.filmGrain ?? null);
+  const frame = t.feed?.frame ?? 0;
+  t.grainPath = g?.type === "custom" ? g.texture : "";
+  const texture = t.grainPath && t.feed ? t.feed.texture(t.grainPath) : null;
+  const on = !!g && (g.type !== "custom" || !!texture);
+  grain[0] = on ? g!.intensity : 0;
+  grain[1] = on ? g!.response : 0;
+  const type = g?.type ?? "custom";
+  grain[2] = on && type !== "custom" ? grainSize(type, viewSize(v, engine).height) : 1;
+  grain[3] = grainSeed(frame);
+  if (texture && on) {
+    const size = Math.max(1, texture.getSize().width);
+    grainTextureOffset(frame, size, GRAIN_OFFSET);
+    tile[0] = 1;
+    tile[1] = size;
+    tile[2] = GRAIN_OFFSET[0]!;
+    tile[3] = GRAIN_OFFSET[1]!;
+  } else {
+    tile[0] = 0;
+    tile[1] = 1;
+    tile[2] = 0;
+    tile[3] = 0;
+  }
 }

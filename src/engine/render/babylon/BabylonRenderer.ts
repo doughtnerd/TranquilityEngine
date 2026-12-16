@@ -73,6 +73,7 @@ import { BabylonDecals } from "./decals";
 import { BabylonDynamicMeshes } from "./dynamicMeshes";
 import { PROBES_SPEC, ProbesFeature } from "./features";
 import { FOG_SPEC, FogFeature } from "./fog";
+import { BabylonPostFeatures, POST_FEATURES_SPEC } from "./postFeatures";
 import { unknownLayerMessage } from "../sortOrder";
 import { createEngine } from "./createEngine";
 import { DrawCounter, GpuPassTimer, type TimedEngine } from "./drawCounter";
@@ -244,7 +245,11 @@ export class BabylonRenderer {
     // 0135, 0140): sprites, tilemaps, then meshes. The `lighting` phase's features (the fog, the Sky
     // plugin's sky) only contribute to the lighting rig, in any order; it resolves after the phase (ADR 0252).
     this.features = new RenderFeatureSet(
-      [eagerFeature(FOG_SPEC, this.fog), eagerFeature(PROBES_SPEC, new ProbesFeature(this.probes, { reflecting: () => this.reflecting }))],
+      [
+        eagerFeature(FOG_SPEC, this.fog),
+        eagerFeature(PROBES_SPEC, new ProbesFeature(this.probes, { reflecting: () => this.reflecting })),
+        eagerFeature(POST_FEATURES_SPEC, new BabylonPostFeatures({ scene, materials: this.materials, warnOnce: (key, message) => this.warnOnce(key, message) })), // ADR 0785 §4
+      ],
       plugged,
       this.featureHost(), // the core services plugin features are built from (ADR 0135, 0154)
     );
