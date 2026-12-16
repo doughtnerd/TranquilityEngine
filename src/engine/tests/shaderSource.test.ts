@@ -109,6 +109,14 @@ FN(KI, modI, KI a, KI b) { return a % b; }
     expect(() => shaderSource("FN(KV2, f, KV2 x) { VAR(KV2, y) = x; y %= 2.0; return y; }").js().fn("f")).toThrow(/%/);
   });
 
+  it("refuses a name GLSL ES 3.0 reserves (it compiles in WGSL and fails on WebGL2)", () => {
+    for (const ksl of ["FN(KV2, f, KV2 t) { VAR(KV2, half) = t * 0.5; return half; }", "FN(KF, f, KF sample) { return sample; }", "CONST(KF, filter) = 1.0;", "GLOBAL(KF, input);", "FN(KF, output) { return 1.0; }"]) {
+      expect(() => shaderSource(ksl).text("wgsl"), ksl).toThrow(/reserve/);
+      expect(() => shaderSource(ksl).text("glsl"), ksl).toThrow(/reserve/);
+    }
+    expect(shaderSource("FN(KV2, f, KV2 t) { VAR(KV2, inset) = t * 0.5; return inset; }").text("glsl")).toContain("vec2 inset");
+  });
+
   it("runs only the preprocessor branches the defines select", () => {
     const fog = shaderSource(/* KSL */ `
 FN(KF, amount) {

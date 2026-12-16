@@ -120,8 +120,21 @@ function replaceCalls(src: string, name: string, f: (args: string[]) => string):
 
 const TYPE = String.raw`\w+(?:\[\d+\])?`;
 
+/**
+ * Words GLSL ES 3.00 reserves (§3.8, "reserved for future use", plus keywords WGSL lacks). A KSL name that is one of
+ * them translates to valid WGSL and fails to compile on WebGL2, so a declaration of one is refused in both dialects.
+ */
+const GLSL_RESERVED = new Set(
+  "attribute varying coherent volatile restrict readonly writeonly resource atomic_uint noperspective patch sample subroutine common partition active asm class union enum typedef template this goto inline noinline public static extern external interface long short double half fixed unsigned superp input output hvec2 hvec3 hvec4 dvec2 dvec3 dvec4 fvec2 fvec3 fvec4 sampler3DRect filter sizeof cast namespace using lowp mediump highp precision invariant centroid flat smooth layout uniform buffer shared in out inout discard".split(" "),
+);
+
+function checkName(name: string): void {
+  if (GLSL_RESERVED.has(name)) throw new Error(`KSL: "${name}" is a word GLSL ES 3.00 reserves; name it otherwise (it would compile in WGSL and fail on WebGL2)`);
+}
+
 /** A declaration of `name` with KSL type `t` (maybe an array), in `dialect`, before type words are mapped. */
 function declare(t: string, name: string, dialect: ShaderDialect, keyword: string): string {
+  checkName(name);
   const arr = /^(\w+)\[(\d+)\]$/.exec(t);
   if (dialect === "glsl") return `${keyword ? `${keyword} ` : ""}${arr ? `${arr[1]} ${name}[${arr[2]}]` : `${t} ${name}`}`;
   return `${keyword} ${name}: ${arr ? `array<${arr[1]}, ${arr[2]}>` : t}`;
@@ -131,6 +144,7 @@ function translate(src: string, dialect: ShaderDialect, options: ShaderTextOptio
   const omit = options.declarations === "omit";
   let s = src;
   s = s.replace(/FN\(([^,]+),\s*(\w+)((?:,[^)]*)?)\)\s*\{/g, (_m, ret: string, name: string, rest: string) => {
+    checkName(name);
     const params = splitParams(rest.replace(/^,/, "")).map((p) => p.split(/\s+/));
     if (dialect === "glsl") return `${ret.trim()} ${name}(${params.map(([t, n]) => declare(t, n, "glsl", "")).join(", ")}) {`;
     const r = ret.trim() === "void" ? "" : ` -> ${ret.trim()}`;

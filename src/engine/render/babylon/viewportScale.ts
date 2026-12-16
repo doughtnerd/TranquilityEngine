@@ -31,8 +31,8 @@ UNIFORM(KV4, mycoViewportTexel);
 
 // A whole-view UV into the sub-rectangle \`rect\` (its share of the texture), held half a texel of \`texel\` inside it.
 FN(KV2, mycoViewRectUv, KV2 uv, KV2 rect, KV2 texel) {
-  VAR(KV2, half) = texel * 0.5;
-  return clamp(uv * rect, half, max(rect - half, half));
+  VAR(KV2, inset) = texel * 0.5;
+  return clamp(uv * rect, inset, max(rect - inset, inset));
 }
 FN(KV2, mycoViewUv, KV2 uv) { return mycoViewRectUv(uv, UNI(mycoViewport).xy, UNI(mycoViewportTexel).xy); }
 FN(KV2, mycoPrevViewUv, KV2 uv) { return mycoViewRectUv(uv, UNI(mycoViewport).zw, UNI(mycoViewportTexel).xy); }
