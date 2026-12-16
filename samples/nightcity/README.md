@@ -52,8 +52,8 @@ The station of [ADR 0781](../../docs/decisions/0781-high-poly-meshes-draw-as-gpu
 inactive in the scene, so the city and its stations play and measure as they always did).
 
 - **Content:** 90 detailed buildings (a facade box with a pilaster at every bay and a ledge on every floor, 8 to 40
-  floors, 10 meshes) and 711 props (street lamps, cars, benches, bins, bollards, hydrants, rooftop AC units, 14 prop
-  meshes' worth of parts): about 400,000 source triangles in 800 instances. No lights beyond the moon: the station
+  floors, 10 meshes) and 711 props (street lamps, cars, benches, bins, bollards, hydrants, rooftop AC units; 14 part
+  meshes): about 400,000 source triangles in 800 instances. No lights beyond the moon: the station
   measures geometry.
 - **Two twins from one placement:** **Clusters On** and **Clusters Off**. Their model files are the same bytes under
   `models/station/on/` and `models/station/off/`; only the sidecar differs: the *on* models' `.meta.json` has
