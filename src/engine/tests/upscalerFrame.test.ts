@@ -209,6 +209,41 @@ describe("the temporal upscaler in the frame (ADR 0780)", () => {
     }
   });
 
+  it("draws every internal pass with the output's projection, whatever target was bound before it", async () => {
+    // Babylon computes a pass's projection (initRender) before it binds the pass's target, from the size of whichever
+    // target is still bound: the output after an object renderer, the internal one after a full-screen pass. 1280 × 720
+    // at Quality draws 854 × 480, a wider aspect: the geometry pass and the render pass got different projections, and
+    // the render pass's depth test failed in stripes across the ground against the geometry pass's depth (ADR 0743).
+    // [tier, mode, the view's dynamic scale (Ultra has dynamic resolution on)]
+    for (const [tier, mode, scale] of [["Ultra", "quality", 0.55], ["Low", "quality", 1], ["Low", "performance", 1], ["Low", "balanced", 1]] as const) {
+      const s = live(tier, mode);
+      try {
+        s.view.upscaleScale = scale;
+        await s.draw();
+        await s.draw();
+        const viewport = s.frame.upscaledViewport!;
+        const internal = s.engine.createRenderTargetTexture({ width: viewport.allocatedWidth, height: viewport.allocatedHeight }, { generateMipMaps: false });
+        for (const name of ["geometry0", "render0"]) {
+          const r = s.named<FrameGraphObjectRendererTask>(name).objectRenderer;
+          for (const bound of [null, internal]) {
+            if (bound) s.engine.bindFramebuffer(bound);
+            else s.engine.restoreDefaultFramebuffer();
+            r.onInitRenderingObservable.notifyObservers(r);
+            const p = s.camera.getProjectionMatrix(true).m;
+            r.onFinishRenderingObservable.notifyObservers(r);
+            expect(p[5]! / p[0]!, `${tier} ${mode} ${name}, ${bound ? "internal" : "output"} target bound`).toBeCloseTo(OUTPUT.width / OUTPUT.height, 6); // the matrix is float32
+          }
+        }
+        s.engine.restoreDefaultFramebuffer();
+        internal.dispose();
+        // Outside the camera's passes the projection is Babylon's own again.
+        expect(s.camera.getProjectionMatrix(true).m[5]! / s.camera.getProjectionMatrix(true).m[0]!).toBeCloseTo(OUTPUT.width / OUTPUT.height, 6); // the matrix is float32
+      } finally {
+        s.dispose();
+      }
+    }
+  });
+
   it("moves the drawn sub-rectangle with dynamic resolution's scale, within the max, without rebuilding the graph", async () => {
     const s = live("Ultra", "quality"); // Ultra: dynamic resolution on
     try {

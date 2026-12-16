@@ -552,3 +552,35 @@
     (whole-group bundle replay, needs an ADR).
   - The warm-up's ~650-frame tail.
 - File: `bench/nightcity/runs/2026-12-16-amd-8060s-ultra-dirty-counts-cpu3.json`.
+## 2026-12-16: the upscaler's stripes were two projections (night-city defects A and B)
+
+- **Cause.** Babylon's object renderer computes a pass's projection in `initRender`, before the frame graph binds the
+  pass's target, from the size of whatever target is still bound. After an object renderer that's the output
+  (2560×1440, aspect 1.7778); after a full-screen pass at internal size it's 1706×960 (1.7771). So under upscaling the
+  geometry pass and the render pass drew the camera with two projections, and the render pass's less-or-equal test
+  against the geometry pass's depth (ADR 0743) failed in long staircased rows on grazing ground. Facades lost whole
+  windows to the same failure and showed interleaved noise (defect B). Native draws everything at one size, so it never
+  showed. 1440 × ⅔ = 960 exactly: the mismatch is horizontal (2560 × ⅔ = 1706.7, rounded to an even 1706).
+- **Evidence** (stripe metric on `--capture` frames, quality, High):
+  - base 109.6 / 39.0 (f820/f821), 9.3 / 2.3 (f900/f901).
+  - Bisect, none of which removed it: locks off 120; history off 189; jitter zero 10–15; no sub-rectangle 109.6; mip
+    bias 0 still 397 on the raw internal image; AO, contact shadows, SSGI, GI, many lights, particles, shadows, SSR,
+    fog, planar all off: still 240–277 on the raw internal image.
+  - The raw internal image (accumulate replaced by a nearest read of the colour, jitter zero) was striped at 165.
+    The render pass given its own cleared depth instead of the geometry pass's: 2.5–2.9. At 2556×1440 (internal
+    1704×960, the same aspect): 2.5–2.9; at 2560×1440 in the same run: 165.
+  - Native at renderScale ⅔ (the canvas itself smaller, one size everywhere): 1.7–2.3.
+- **Fix** (`upscaler.ts`, `freezeProjection`): while each of the camera's internal passes draws, its projection is
+  Babylon's own (`camera.js:726-751`) at the output's aspect, frozen, so every pass draws the frustum the upscaler maps to
+  the output whatever target was bound before it. Prepare's Kfov uses the same aspect. Allocates nothing.
+- **After** (quality, High, 2560×1440): f820/821 2.0/1.9, f900/901 2.7/2.7; all ten default frames 0.9–5.1 (the highest
+  are the crosswalk frames, 150 and 450, as in native). Also clean: Ultra quality (dynamic resolution) 1.7–2.4;
+  quality and performance at 2559×1301 1.7–3.1. Facades keep every window.
+- **Test:** `upscalerFrame.test.ts`, "draws every internal pass with the output's projection, whatever target was bound
+  before it": the geometry and render passes' projection with the output and then the internal target bound, at Quality,
+  Performance, Balanced and Quality with dynamic resolution. Fails before the fix (aspect 1.7764 against 1.7778).
+- **Defect C** (native, stripes on the wet street): not reproduced. Native street frames 150–450, with and without SSR,
+  at 2560×1440, 2560×1301 and 2559×1301: no stripes on the street; the metric's peaks are the crosswalks. The sidewalk's
+  reflections at 250 have jagged edges (planar reflections at half resolution), not stripes. The same mismatch could
+  reach native where a full-screen pass at another aspect runs right before an object renderer; none was seen.
+- **Not done:** `postprocessing.spec.ts:40` (the pirates scene view under fog) fails at HEAD as well, before this change.
