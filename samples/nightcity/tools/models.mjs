@@ -3,9 +3,9 @@
 import { BAY_M, FACADE_CELLS, FLOOR_M } from "./textures.mjs";
 import { MeshBuilder, write } from "./lib.mjs";
 
-const FACADE_UV = [BAY_M * FACADE_CELLS, FLOOR_M * FACADE_CELLS];
+export const FACADE_UV = [BAY_M * FACADE_CELLS, FLOOR_M * FACADE_CELLS];
 /** A roof's UV: one wall texel of the facade (row and column 1 are wall in every style). */
-const ROOF_UV = [1.5 / 1024, 1.5 / 1024];
+export const ROOF_UV = [1.5 / 1024, 1.5 / 1024];
 
 /** The .meta.json beside a model: `lod` levels to generate (props), the occluder stand-in. */
 function meta(rel, { lod, occluder } = {}) {

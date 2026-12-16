@@ -15,18 +15,15 @@
 // set the frame before, so with a steady frame rate it is exact).
 //
 // Everything here is the public `myco` API and the browser's own; nothing reads engine internals.
-import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type GameObject, type ISystem, type SystemState } from "myco";
+import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type ISystem, type SystemState } from "myco";
+import { FIXED_DT, UPSCALE_MODES, applyMode, applySize, aimCamera, forwardOf, makeOverlay, pathPoints, splinePose } from "./benchCamera";
 import { POSE_COUNT, readBenchFlags, type BenchFlags } from "./benchFlags";
 import { ModeSamples, REPORT_PREFIX, REPORT_VERSION, isSoftware, readAdapter, type AdapterReport, type BenchReport, type ModeReport } from "./benchReport";
 
-/** The scene node whose children are the path's control points. */
-const PATH_NODE = "BenchPath";
 /** The fallback orbit's radius (m): bench=path goes once around it; bench=poses stops at 8 points of it. */
 const ORBIT_RADIUS = 30;
 /** How far ahead along the path the camera looks, as a fraction of the path. */
 const LOOK_AHEAD = 0.01;
-/** The fixed step animated content advances by while benchmarking (s). */
-const FIXED_DT = 1 / 60;
 /** A held first frame draws the UI at most (a few quads); a frame of the scene draws far more triangles. */
 const HELD_FRAME_TRIANGLES = 64;
 /** Frames to wait for the scene to draw before warming up anyway (software rendering compiles pipelines for minutes). */
@@ -74,7 +71,7 @@ export class BenchPathSystem implements ISystem {
   private waited = 0;
 
   onCreate(): void {
-    this.active = flags !== null && !claimed;
+    this.active = flags !== null && flags.station === null && !claimed;
   }
 
   onUpdate(state: SystemState): void {
@@ -235,14 +232,7 @@ export class BenchPathSystem implements ISystem {
     if (!camera) return;
     const pose = this.pose;
     if (this.points) {
-      catmullRom(this.points, t, pose.at);
-      catmullRom(this.points, Math.min(1, t + LOOK_AHEAD), this.ahead);
-      if (t + LOOK_AHEAD > 1) {
-        // At the end, keep looking the way the path went.
-        catmullRom(this.points, 1 - LOOK_AHEAD, pose.look);
-        this.ahead.set(2 * pose.at.x - pose.look.x, 2 * pose.at.y - pose.look.y, 2 * pose.at.z - pose.look.z);
-      }
-      pose.look.set(this.ahead.x, this.ahead.y, this.ahead.z);
+      splinePose(this.points, t, LOOK_AHEAD, pose.at, pose.look, this.ahead);
     } else {
       // The orbit: once around over the path's frames (bench=poses: the 8 poses are 8 points of it).
       const a = this.orbitStartAngle + t * Math.PI * 2;
@@ -250,14 +240,7 @@ export class BenchPathSystem implements ISystem {
       pose.at.set(c.x + Math.sin(a) * ORBIT_RADIUS, this.orbitHeight, c.z + Math.cos(a) * ORBIT_RADIUS);
       pose.look.set(c.x, c.y, c.z);
     }
-    const node = camera.node.transform!;
-    node.worldPosition = pose.at;
-    const dx = pose.look.x - pose.at.x, dy = pose.look.y - pose.at.y, dz = pose.look.z - pose.at.z;
-    const flat = Math.hypot(dx, dz);
-    // Forward is +Z: yaw about Y, then pitch about X (ZXY, Unity's order); positive X pitches the view down.
-    const yaw = Math.atan2(dx, dz);
-    const pitch = -Math.atan2(dy, flat || 1e-9);
-    node.worldRotation = node.worldRotation.setFromEuler(pitch, yaw, 0);
+    aimCamera(camera, pose.at, pose.look);
   }
 
   /** Content advances by FIXED_DT next frame (the scale applies to the real step the next frame gets). */
@@ -271,81 +254,6 @@ export class BenchPathSystem implements ISystem {
     if (this.overlay) this.overlay.textContent = `nightcity-bench · ${text}`;
     if (log) console.log(`[nightcity-bench] ${text}`);
   }
-}
-
-// --- Helpers --------------------------------------------------------------------------------------------------------
-
-/** The upscaling modes `Graphics.upscaling` takes (ADR 0780 §1.2, FSR 2's names). */
-type UpscaleMode = NonNullable<typeof Graphics.upscaling>;
-const UPSCALE_MODES: readonly UpscaleMode[] = ["nativeAA", "quality", "balanced", "performance", "ultraPerformance"];
-
-/**
- * Apply an upscaling mode through the player's setting (`Graphics.upscaling`, ADR 0780 §1.7); false for a name that isn't
- * one. "native" (the bench's first name for it, kept so earlier baselines still compare) is Native AA. A mode applies
- * only where the tier's anti-aliasing is TAA.
- */
-function applyMode(mode: string): boolean {
-  const m = mode === "native" ? "nativeAA" : (UPSCALE_MODES.find((x) => x === mode) ?? null);
-  if (m === null) return false;
-  Graphics.upscaling = m;
-  return true;
-}
-
-/** The control points of the scene's BenchPath node (its children's world positions), or null without one (or with fewer than 2). */
-function pathPoints(roots: readonly GameObject[]): Vector3[] | null {
-  const find = (nodes: readonly GameObject[]): GameObject | null => {
-    for (const n of nodes) {
-      if (n.name === PATH_NODE) return n;
-      const inner = find(n.children);
-      if (inner) return inner;
-    }
-    return null;
-  };
-  const path = find(roots);
-  if (!path) return null;
-  const points = path.children.filter((c) => c.transform).map((c) => c.transform!.worldPosition.clone());
-  return points.length >= 2 ? points : null;
-}
-
-/** The node's forward axis (+Z) in world space. */
-function forwardOf(node: GameObject): Vector3 {
-  const q = node.transform!.worldRotation;
-  // The third column of the rotation matrix.
-  return new Vector3(2 * (q.x * q.z + q.w * q.y), 2 * (q.y * q.z - q.w * q.x), 1 - 2 * (q.x * q.x + q.y * q.y));
-}
-
-/** The uniform Catmull-Rom spline through `p` at `t` (0..1 over the whole path), into `out`. */
-function catmullRom(p: readonly Vector3[], t: number, out: Vector3): void {
-  const segments = p.length - 1;
-  const x = Math.min(Math.max(t, 0), 1) * segments;
-  const i = Math.min(segments - 1, Math.floor(x));
-  const u = x - i;
-  const p0 = p[Math.max(0, i - 1)]!, p1 = p[i]!, p2 = p[i + 1]!, p3 = p[Math.min(segments, i + 2)]!;
-  const u2 = u * u, u3 = u2 * u;
-  const c = (a: number, b: number, c2: number, d: number) => 0.5 * (2 * b + (-a + c2) * u + (2 * a - 5 * b + 4 * c2 - d) * u2 + (-a + 3 * b - 3 * c2 + d) * u3);
-  out.set(c(p0.x, p1.x, p2.x, p3.x), c(p0.y, p1.y, p2.y, p3.y), c(p0.z, p1.z, p2.z, p3.z));
-}
-
-/** size=WxH: the game's container sized so its drawing buffer is W×H device pixels (best effort: the page's layout decides). */
-function applySize([w, h]: readonly [number, number]): void {
-  const canvas = document.querySelector("canvas");
-  const host = canvas?.parentElement;
-  if (!host) return;
-  const dpr = globalThis.devicePixelRatio || 1;
-  host.style.position = "fixed";
-  host.style.left = host.style.top = "0";
-  host.style.width = `${w / dpr}px`;
-  host.style.height = `${h / dpr}px`;
-}
-
-/** A small status line over the game, which becomes the report at the end (for a person running the bench by hand). */
-function makeOverlay(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
-  const el = document.createElement("div");
-  el.setAttribute("role", "status");
-  el.style.cssText = "position:fixed;left:8px;top:8px;z-index:10;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;padding:6px 10px;background:rgba(0,0,0,.72);color:#eee;font:12px/1.4 ui-monospace,monospace;border-radius:4px;pointer-events:auto;white-space:pre";
-  document.body.appendChild(el);
-  return el;
 }
 
 /** The report in the overlay: a line per mode, then the JSON (selectable, to copy). */

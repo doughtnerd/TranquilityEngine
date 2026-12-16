@@ -1,0 +1,9 @@
+{
+  "format": "myco.import@1",
+  "occluder": "none",
+  "clusters": {
+    "maxError": 0,
+    "attributes": true,
+    "minTriangles": 0
+  }
+}

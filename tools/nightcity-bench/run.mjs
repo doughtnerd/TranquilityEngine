@@ -25,8 +25,21 @@
 //    bench/<sample>/baseline-<adapter>.json). Exits 1 on a regression. `--update-baseline` writes the report as the
 //    baseline instead; `--no-compare` skips it.
 //
+// The cluster station (ADR 0781 §9), one command with a printed PASS or FAIL: `node tools/nightcity-bench/run.mjs --station
+// clusters` (suggested script: `npm run bench:nightcity -- --station clusters`). It runs the night-city sample's dense
+// district (a camera path through it, a still camera, a fast turn) in pairs, with clusters on and with them off, in a
+// real browser on this machine's GPU (`--open`, the default for a station; `--serve` to open it yourself, `--headless
+// --software` for the container's SwiftShader: WebGL2, where the two cluster gates are skipped with a printed reason).
+// It prints each view's times as mean ± spread over the pairs, then the gates (compare.mjs): the frame-time gate against
+// the baseline (bench/nightcity/baseline-clusters-<machine>.json, when there is one), clusters on not slower than off, and
+// the triangles drawn flat from the emptiest view to the densest. Exit 0 on PASS, 1 on FAIL, 2 when the report can't be
+// compared with the baseline. `--update-baseline` records the run as the baseline. Station flags: --pairs N (default 3),
+// --clusters ab|on|off (default ab), --still N, --turn N; --frames, --warmup, --settle, --size (default 1920x1080) and
+// --tier as below.
+//
 // Bench flags (passed to the page; see samples/nightcity/scripts/bench/benchFlags.ts): --bench path|poses,
-// --modes native[,…], --size WxH, --tier NAME, --dynamic 0|1, --warmup N, --frames N, --settle N, --samples N.
+// --modes native[,…], --size WxH, --tier NAME, --dynamic 0|1, --warmup N, --frames N, --settle N, --samples N,
+// --station clusters, --pairs N, --clusters ab|on|off, --still N, --turn N.
 // Other options: --sample NAME|DIR (default nightcity), --reuse (keep an existing export), --port N
 // (NIGHTCITY_BENCH_PORT), --timeout MINUTES (default 60).
 import { spawn, spawnSync } from "node:child_process";
@@ -35,14 +48,14 @@ import { createServer } from "node:http";
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
-import { compare, formatComparison, writeBaseline } from "./compare.mjs";
+import { compare, compareStation, formatComparison, formatStationComparison, formatStationReport, writeBaseline } from "./compare.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[nightcity-bench]";
 
 // --- Options ----------------------------------------------------------------------------------------------------------
 
-const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples"];
+const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn"];
 
 /** The command line as options. Throws on a bad one. */
 export function parseArgs(argv) {
@@ -75,10 +88,17 @@ export function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
   if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
+  if (o.page.station !== undefined && o.page.station !== "clusters") throw new Error("--station is clusters");
+  if (o.page.clusters !== undefined && !["ab", "on", "off"].includes(o.page.clusters)) throw new Error("--clusters is ab, on or off");
+  if (o.page.station === undefined && ["pairs", "clusters", "still", "turn"].some((k) => o.page[k] !== undefined)) throw new Error("--pairs, --clusters, --still and --turn belong to --station clusters");
+  if (o.page.station !== undefined && o.sample !== "nightcity") throw new Error("--station clusters is the night-city sample's: drop --sample");
+  for (const k of ["pairs", "still", "turn"]) if (o.page[k] !== undefined && !(Number.isInteger(Number(o.page[k])) && Number(o.page[k]) >= 1)) throw new Error(`--${k} is a whole number from 1`);
+  // A station runs on a real GPU unless told how (the spec's report shape is the upscaling station's).
+  if (o.page.station !== undefined && o.how === "spec") o.how = "open";
   // Defaults per way of running (ADR 0780 §3.4): the container's gate, or the owner's machine.
   // The container's gate measures the upscaling station: Native AA and Performance at a fixed scale (ADR 0780 §3.4).
   if (o.how === "spec") o.page = { bench: "poses", size: "640x360", modes: "nativeAA,performance", dynamic: "0", ...o.page };
-  else if (o.how === "open") o.page = { bench: "path", size: "2560x1440", ...o.page };
+  else if (o.how === "open") o.page = { bench: "path", size: o.page.station !== undefined ? "1920x1080" : "2560x1440", ...o.page };
   else o.page = { bench: "path", ...o.page };
   return o;
 }
@@ -317,6 +337,7 @@ function waitForPosted(url, onReport, o) {
 
 /** The report as a few lines for a terminal. */
 export function formatReport(r) {
+  if (r.bench === "clusters") return formatStationReport(r);
   const ms = (p) => (p ? `${p.p50.toFixed(2)} / ${p.p95.toFixed(2)} / ${p.p99.toFixed(2)}` : "n/a");
   const adapter = r.adapter.description || [r.adapter.vendor, r.adapter.architecture].filter(Boolean).join(" ") || r.adapter.webgl || "unknown";
   const lines = [`${PREFIX} ${r.bench} (${r.path}), tier ${r.tier}, ${r.backend}${r.software ? " (SOFTWARE rendering)" : ""}, adapter ${adapter}`, "  mode         size        cpu ms p50/p95/p99     gpu ms p50/p95/p99     frame ms p50/p95/p99   draws p50 (max)   triangles p50 (max)"];
@@ -331,7 +352,7 @@ export function formatReport(r) {
 export function defaultBaseline(sample, r) {
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "gpu";
   const machine = r.software ? "software" : slug(r.adapter.description || `${r.adapter.vendor} ${r.adapter.architecture}` || r.adapter.webgl);
-  return join(root, "bench", sample, `baseline-${machine}.json`);
+  return join(root, "bench", sample, `baseline-${r.bench === "clusters" ? "clusters-" : ""}${machine}.json`);
 }
 
 export async function main(argv) {
@@ -371,6 +392,14 @@ export async function main(argv) {
     writeBaseline(baseline, report);
     console.log(`${PREFIX} baseline written: ${baseline}`);
     return 0;
+  }
+  if (report.bench === "clusters") {
+    // The station's A/B and triangle gates need no baseline; its frame-time gate does (skipped, with its reason, without).
+    const base = existsSync(baseline) ? JSON.parse(readFileSync(baseline, "utf8")) : null;
+    const station = compareStation(report, base);
+    console.log(formatStationComparison(station));
+    if (!base) console.log(`${PREFIX} no baseline at ${baseline} yet: add --update-baseline to record this run as it.`);
+    return station.mismatch.length ? 2 : station.regressions.length ? 1 : 0;
   }
   if (!existsSync(baseline)) {
     console.log(`${PREFIX} no baseline at ${baseline} yet: add --update-baseline to record this run as it.`);

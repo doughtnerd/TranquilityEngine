@@ -45,6 +45,53 @@ Every count is a constant at the head of `tools/generate.mjs`.
   seconds when that is above 0. The benchmark sets `fixedStep = 1 / 60` so every run, at any frame rate, sees the same
   frames.
 
+## The cluster station
+
+The station of [ADR 0781](../../docs/decisions/0781-high-poly-meshes-draw-as-gpu-culled-clusters-with-a-continuous-lod-cut.md)
+(§9, "The benchmark"): a dense district of 3 × 3 blocks at x = 900 m, far from the city (the node **Cluster Station**,
+in its own scene, `scenes/station.scene.json`, which the bench loads for `?station=clusters`, so the city's scene and its stations are untouched).
+
+- **Content:** 90 detailed buildings (a facade box with a pilaster at every bay and a ledge on every floor, 8 to 40
+  floors, 10 meshes) and 711 props (street lamps, cars, benches, bins, bollards, hydrants, rooftop AC units; 14 part
+  meshes): about 400,000 source triangles in 800 instances. No lights beyond the moon: the station
+  measures geometry.
+- **Two twins from one placement:** **Clusters On** and **Clusters Off**. Their model files are the same bytes under
+  `models/station/on/` and `models/station/off/`; only the sidecar differs: the *on* models' `.meta.json` has
+  `"clusters": { "maxError": 0, "attributes": true, "minTriangles": 0 }` (every mesh qualifies), both have the same
+  `lod` levels (the classic fallback). Nothing baked is committed: the editor builds the clusters at import and the
+  export bakes the `.mycoclusters` files beside the models, like every other baked output. The bench switches one twin
+  on per run. (The player has no setting for clusters yet; when ADR 0781's tier settings land, a run switches that and
+  the *off* twin goes.)
+- **Views** (`ClusterPath`, `ClusterStill`, `ClusterTurn`): a camera path through the district's streets, then up over
+  its rooftops; a still camera down the west street; and a fast turn, one full turn at the middle crossing in 90 frames
+  (the worst case for occlusion).
+- **Regenerating:** `tools/station.mjs`, called by `tools/generate.mjs` after the city (with a random source of its own,
+  so the city's files don't change).
+
+### Running it
+
+One command, on the machine whose GPU is to be measured (Chrome or Edge, WebGPU on):
+
+```
+npm run bench:nightcity -- --station clusters
+```
+
+It builds the player when it is out of date, exports this sample, opens a browser window, runs the three views with
+clusters on and off in 3 pairs (the side that goes first alternates), and prints each view's times as mean ± spread
+over the pairs, then the gates, and a last line `[nightcity-bench] PASS` or `[nightcity-bench] FAIL` (exit 0, or 1;
+2 when the report can't be compared with the baseline):
+
+- the frame-time gate of ADR 0780 (CPU p50 ×1.25 in software, GPU p95 ×1.10 on a GPU) against
+  `bench/nightcity/baseline-clusters-<machine>.json`, which `--update-baseline` records (skipped, with its reason, until
+  there is one);
+- clusters on is not slower than clusters off, per view, within the pairs' spread (GPU time; frame time where the adapter
+  has no `timestamp-query`);
+- the triangles drawn stay within ×1.5 from the emptiest view to the densest.
+
+On WebGL2 (clusters are WebGPU's) the last two are skipped with a printed reason, not failed. Useful flags: `--pairs N`,
+`--clusters on|off` (one side only), `--size WxH` (default 1920x1080), `--tier NAME`, `--headless`, `--software`,
+`--serve` (print an address to open in any browser). `tools/nightcity-bench/run.mjs --help` lists them all.
+
 ## Regenerating
 
 The tools are run by hand and their output is committed:

@@ -9,6 +9,7 @@
 // below. The scene's node "BenchPath" holds the benchmark's camera path as waypoint children (in order: Catmull-Rom
 // control points), and "BenchPoses" its fixed poses; scripts/bench/ (ADR 0780 §3.2) drives the camera along them.
 import { C, ID, MeshBuilder, SCENE_FORMAT, T, inst, lookAngles, matRef, meshR, node, r3, rng, sceneText, viewQ, write, written, yawQ } from "./lib.mjs";
+import { buildStation } from "./station.mjs";
 import { PROPS, buildingMesh, markingsMesh, meshTriangles, propParts, roadMesh, sidewalkMesh } from "./models.mjs";
 import { FACADES, FLOOR_M, SIGN_SHAPES, facadeTextures, hologramTexture, rainTexture, signTexture } from "./textures.mjs";
 
@@ -701,6 +702,14 @@ const fog = node("fog", "Fog", null, [
 const scene = { format: SCENE_FORMAT, nodes: [camera, rain, moon, environment, fog, ...nodes] };
 write("scenes/main.scene.json", sceneText(scene), "the city (this generator)");
 
+// The cluster station (ADR 0781 §9) is a scene of its own, so the city's scene (and its benchmark) stays as it is: the
+// station's district built after everything above, from a random source of its own, under the city's camera, moon, sky
+// and fog. The bench loads it for `?station=clusters`.
+const stationNodes = [];
+const station = buildStation({ add: (n) => (stationNodes.push(n), n), paints: Object.keys(PAINTS) });
+const stationCamera = { ...camera, components: camera.components.map((c) => (c.type === "engine.Transform" ? T(PATH[0]) : c)) };
+write("scenes/station.scene.json", sceneText({ format: SCENE_FORMAT, nodes: [stationCamera, rain, moon, environment, fog, ...stationNodes] }), "the cluster station (this generator)");
+
 // Materials last (their files are listed with the rest).
 for (const [name, m] of materials) write(`materials/${name}.material.json`, m, m.texture?.includes("asphalt") || m.texture?.includes("concrete") ? "material: ambientCG maps, made wet by prepare-assets.mjs (see Third-party art)" : "material");
 
@@ -709,7 +718,7 @@ for (const [name, m] of materials) write(`materials/${name}.material.json`, m, m
 // =====================================================================================================================
 
 const propTotal = Object.values(counts.props).reduce((a, b) => a + b, 0);
-const summary = { ...counts, propTotal, nodes: scene.nodes.length, meshes: meshTriangles.size, materials: materials.size, stripes: stripes.length };
+const summary = { ...counts, propTotal, station, stationNodes: stationNodes.length, nodes: scene.nodes.length, meshes: meshTriangles.size, materials: materials.size, stripes: stripes.length };
 console.log(JSON.stringify(summary, null, 2));
 
 const THIRD_PARTY = [

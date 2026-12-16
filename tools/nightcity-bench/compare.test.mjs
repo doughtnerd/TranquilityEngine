@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compare, formatComparison, main, readReport, THRESHOLDS } from "./compare.mjs";
+import { compare, compareStation, formatComparison, formatStationComparison, formatStationReport, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
 
 /** A report with one mode, `over` replacing any of its numbers. */
 function report({ software = true, gpu = null, cpu = 10, draws = 400, tris = 100_000, modes, ...rest } = {}) {
@@ -194,4 +194,235 @@ test("formatComparison names each check with its change and limit", () => {
   assert.match(text, /FAIL native\s+drawCalls p50\s+400 -> 440 \(\+10\.0%, limit ±3%\)/);
   assert.match(text, /ok {3}native\s+cpuMs p50/);
   assert.match(text, /result: 1 regression/);
+});
+
+// --- The cluster station (ADR 0781 §9): its three gates ----------------------------------------------------------------
+
+/** One view's numbers: CPU p50 `cpu`, GPU p50/p95 from `gpu` (null: no timestamp-query), cluster triangles `[min, p50, max]` (null: no counters). */
+function view(cpu, { gpu = null, tris = null, frame = 16 } = {}) {
+  return {
+    samples: 90,
+    cpuMs: { p50: cpu, p95: cpu * 1.5, p99: cpu * 2 },
+    gpuMs: gpu === null ? null : { p50: gpu, p95: gpu * 1.25, p99: gpu * 1.5 },
+    gpuSamples: gpu === null ? 0 : 90,
+    frameMs: { p50: frame, p95: frame * 1.1, p99: frame * 1.2 },
+    drawCalls: { p50: 300, max: 320 },
+    triangles: { p50: 200_000, max: 250_000 },
+    internal: [1920, 1080],
+    output: [1920, 1080],
+    scale: 1,
+    clusters: tris === null ? null : { samples: 90, instances: { min: 80, p50: 90, max: 100 }, visible: { min: 10_000, p50: 12_000, max: 14_000 }, triangles: { min: tris[0], p50: tris[1], max: tris[2] } },
+    passMs: null,
+  };
+}
+/** A run of the three views, each from `v(viewIndex)`. */
+const runOf = (v) => ({ path: v(0), still: v(1), turn: v(2) });
+/**
+ * A cluster-station report: a pair per entry of `on` and `off` (CPU p50 in ms for every view, or a function of the view
+ * index), on WebGPU on a real GPU unless `over` says otherwise.
+ */
+function stationReport({ on = [8, 8, 8], off = [10, 10, 10], gpu = false, tris = [3_000_000, 3_300_000, 3_600_000], over = {} } = {}) {
+  const side = (cpu, k) => runOf(() => view(cpu, { gpu: gpu ? cpu * 0.5 : null, tris }));
+  return {
+    version: 1,
+    bench: "clusters",
+    path: "ClusterPath",
+    scene: "Main",
+    frames: 600,
+    stillFrames: 120,
+    turnFrames: 90,
+    warmup: 60,
+    tier: "Ultra",
+    upscaling: "nativeAA",
+    dynamic: false,
+    size: [1920, 1080],
+    backend: "webgpu",
+    adapter: { vendor: "x", architecture: "y", description: "A GPU", webgl: "", fallback: false },
+    software: false,
+    clusters: "ab",
+    pairs: on.map((cpu, k) => ({ order: k % 2 ? ["off", "on"] : ["on", "off"], on: side(cpu, k), off: side(off[k], k) })),
+    ...over,
+  };
+}
+const failed = (r) => r.regressions.map((c) => `${c.mode} ${c.metric}`);
+const skippedGates = (r) => r.skipped.map((s) => s.gate);
+
+test("station: clusters faster than off, triangles flat, and no baseline: passes, the frame-time gate skipped with its reason", () => {
+  const r = compareStation(stationReport({ gpu: true }), null);
+  assert.deepEqual(r.mismatch, []);
+  assert.deepEqual(r.regressions, []);
+  assert.deepEqual(r.checks.map((c) => `${c.mode} ${c.metric}`), ["path on vs off gpuMs p50", "still on vs off gpuMs p50", "turn on vs off gpuMs p50", "all triangles densest/emptiest"]);
+  assert.deepEqual(skippedGates(r), ["frame time"]);
+  assert.match(r.skipped[0].reason, /no baseline/);
+  const text = formatStationComparison(r);
+  assert.match(text, /skip frame time: no baseline/);
+  assert.match(text, /\n\[nightcity-bench\] PASS/);
+});
+
+test("station: clusters on slower than off by more than the spread fails that view", () => {
+  // Every pair 20 % slower with clusters on: the spread is 0, so the 3 % floor is what's allowed.
+  const r = compareStation(stationReport({ on: [12, 12, 12], off: [10, 10, 10] }), null, { profile: "software" });
+  assert.deepEqual(failed(r), ["path on vs off cpuMs p50", "still on vs off cpuMs p50", "turn on vs off cpuMs p50"]);
+  const c = r.checks[0];
+  assert.equal(c.delta, 2);
+  assert.equal(c.pairs, 3);
+  assert.match(formatStationComparison(r), /FAIL path\s+on vs off cpuMs p50\s+10 -> 12 .*\+2\.00 ± 0\.00 ms over 3 pair/);
+  assert.match(formatStationComparison(r), /\n\[nightcity-bench\] FAIL \(3 gate check\(s\) failed\)/);
+});
+
+test("station: a difference inside the paired spread is allowed, one outside it is not", () => {
+  // Deltas +1.5, -2.5, +3.5: mean +0.833, spread (sd) 3.05: inside.
+  const noisy = stationReport({ on: [11.5, 7.5, 13.5], off: [10, 10, 10] });
+  assert.deepEqual(failed(compareStation(noisy, null, { profile: "software" })), []);
+  // Deltas +3, +3.2, +2.8: mean +3, spread 0.2: outside.
+  const steady = stationReport({ on: [13, 13.2, 12.8], off: [10, 10, 10] });
+  assert.equal(failed(compareStation(steady, null, { profile: "software" })).length, 3);
+  // The allowance is the spread, not a looser threshold: the same mean with the spread of the first passes only through it.
+  const [path] = compareStation(noisy, null, { profile: "software" }).checks;
+  assert.ok(path.delta > 0 && path.delta <= path.spread);
+});
+
+test("station: with one pair there is no spread: the 3 % floor of the off time is allowed", () => {
+  assert.deepEqual(failed(compareStation(stationReport({ on: [10.3], off: [10] }), null, { profile: "software" })), []);
+  assert.equal(failed(compareStation(stationReport({ on: [10.5], off: [10] }), null, { profile: "software" })).length, 3);
+});
+
+test("station: a real GPU compares GPU time; without GPU time it compares frame time and says so", () => {
+  const withGpu = compareStation(stationReport({ gpu: true, on: [12, 12, 12] }), null);
+  assert.deepEqual(failed(withGpu), ["path on vs off gpuMs p50", "still on vs off gpuMs p50", "turn on vs off gpuMs p50"]);
+  // An adapter without timestamp-query: no GPU time, so the frame time (equal on both sides here) is what's compared; no failure.
+  const noGpu = compareStation(stationReport({ gpu: false, on: [12, 12, 12] }), null);
+  assert.deepEqual(failed(noGpu), []);
+  assert.ok(noGpu.checks.every((c) => !c.metric.includes("gpuMs")));
+  assert.deepEqual(noGpu.checks.slice(0, 3).map((c) => c.metric), ["on vs off frameMs p50", "on vs off frameMs p50", "on vs off frameMs p50"]);
+  assert.match(noGpu.notes.join("\n"), /no GPU time on some run \(an adapter without timestamp-query\)/);
+});
+
+test("station: the triangles drawn may differ x1.5 from the emptiest frame to the densest, not more", () => {
+  assert.equal(THRESHOLDS.trianglesSpread, 1.5);
+  const at = (hi) => compareStation(stationReport({ tris: [2_000_000, 2_500_000, hi] }), null);
+  assert.deepEqual(failed(at(3_000_000)), []); // exactly x1.5
+  const over = at(3_100_000);
+  assert.deepEqual(failed(over), ["all triangles densest/emptiest"]);
+  assert.match(formatStationComparison(over), /FAIL all\s+triangles densest\/emptiest\s+2000000 -> 3100000 \(limit ≤×1\.5 \(path to path\)/);
+});
+
+test("station: the emptiest and densest views are found across views and pairs", () => {
+  const report = stationReport();
+  report.pairs[1].on.still = view(8, { gpu: 4, tris: [1_000_000, 1_500_000, 2_000_000] }); // one view of one pair draws far less
+  const r = compareStation(report, null);
+  assert.deepEqual(failed(r), ["all triangles densest/emptiest"]);
+  assert.match(r.checks.at(-1).limit, /still to path/);
+});
+
+test("station: a view that drew no cluster triangle fails the triangles gate instead of passing on zeros", () => {
+  const dead = compareStation(stationReport({ tris: [0, 0, 0] }), null);
+  assert.deepEqual(failed(dead), ["all cluster triangles"]);
+  const hole = stationReport();
+  hole.pairs[0].on.turn = view(8, { gpu: 4, tris: [0, 3_000_000, 3_300_000] }); // a frame that drew nothing, between full ones
+  assert.deepEqual(failed(compareStation(hole, null)), ["all triangles densest/emptiest"]);
+  assert.equal(compareStation(hole, null).checks.at(-1).ratio, Infinity);
+});
+
+test("station: no cluster counters in the build's frame stats skips the triangles gate, with its reason", () => {
+  const r = compareStation(stationReport({ tris: null }), null);
+  assert.deepEqual(r.regressions, []);
+  assert.deepEqual(skippedGates(r), ["frame time", "triangles flat"]);
+  assert.match(r.skipped[1].reason, /no cluster counters/);
+  assert.match(formatStationComparison(r), /skip triangles flat: this build's frame stats carry no cluster counters/);
+  // The A/B gate doesn't need them.
+  assert.equal(r.checks.filter((c) => c.metric.startsWith("on vs off")).length, 3);
+});
+
+test("station: a WebGL2 run, where clusters are unavailable, skips both cluster gates with a printed reason and doesn't fail", () => {
+  // Both sides draw the classic levels, so the 'on' side is not slower by any measure: 20 % slower here must not even be looked at.
+  const r = compareStation(stationReport({ on: [12, 12, 12], tris: null, over: { backend: "webgl2" } }), null, { profile: "software" });
+  assert.deepEqual(r.regressions, []);
+  assert.deepEqual(r.checks, []);
+  assert.deepEqual(skippedGates(r), ["frame time", "clusters not slower", "triangles flat"]);
+  assert.match(r.skipped[1].reason, /clusters need WebGPU and this run drew with WEBGL2/);
+  const text = formatStationComparison(r);
+  assert.match(text, /skip clusters not slower: clusters need WebGPU and this run drew with WEBGL2: both sides drew the classic levels/);
+  assert.match(text, /skip triangles flat: clusters need WebGPU/);
+  assert.match(text, /\n\[nightcity-bench\] PASS \(3 gate\(s\) skipped, see above\)/);
+});
+
+test("station: only one side measured (clusters=on) skips the A/B gate, still gating the triangles", () => {
+  const report = stationReport({ over: { clusters: "on" } });
+  report.pairs = report.pairs.map((p) => ({ ...p, order: ["on"], off: null }));
+  const r = compareStation(report, null);
+  assert.deepEqual(r.regressions, []);
+  assert.match(r.skipped.find((s) => s.gate === "clusters not slower").reason, /only clusters on was measured/);
+  assert.deepEqual(r.checks.map((c) => c.metric), ["triangles densest/emptiest"]);
+});
+
+test("station: the frame-time gate holds M2's limits per side and view: software CPU p50 x1.25, a real GPU's GPU p95 x1.10", () => {
+  const soft = (o) => stationReport({ ...o, over: { software: true, backend: "webgl2", tris: null } });
+  const base = soft();
+  assert.deepEqual(failed(compareStation(soft({ on: [10, 10, 10], off: [12.5, 12.5, 12.5] }), base)), []); // off x1.25 of 10, on faster
+  const slow = compareStation(soft({ on: [8, 8, 8], off: [12.6, 12.6, 12.6] }), base);
+  assert.deepEqual(failed(slow), ["off path cpuMs p50", "off still cpuMs p50", "off turn cpuMs p50"]);
+  // The on side too (on a real GPU, GPU p95, x1.10).
+  const hw = (o) => stationReport({ gpu: true, ...o });
+  const hwBase = hw();
+  assert.deepEqual(failed(compareStation(hw({ on: [8.8, 8.8, 8.8] }), hwBase)), []); // 8 -> 8.8 is x1.10
+  assert.deepEqual(failed(compareStation(hw({ on: [8.9, 8.9, 8.9] }), hwBase)), ["on path gpuMs p95", "on still gpuMs p95", "on turn gpuMs p95"]);
+  assert.deepEqual(compareStation(hw({ on: [8.9, 8.9, 8.9] }), hwBase).checks.filter((c) => c.metric === "gpuMs p95").map((c) => c.mode), ["on path", "on still", "on turn", "off path", "off still", "off turn"]);
+});
+
+test("station: the frame-time gate with a missing GPU timing (no timestamp-query) is skipped with a reason, not failed", () => {
+  const hwBase = stationReport({ gpu: true });
+  const noGpu = compareStation(stationReport({ gpu: false, on: [9, 9, 9] }), hwBase);
+  assert.deepEqual(noGpu.regressions, []);
+  assert.ok(!noGpu.checks.some((c) => c.metric === "gpuMs p95"));
+  assert.match(noGpu.notes.join("\n"), /on path: no GPU time in the report, so GPU time isn't gated \(an adapter without timestamp-query\?\)/);
+  assert.match(noGpu.skipped.find((s) => s.gate === "frame time").reason, /no GPU time on either side/);
+  // The baseline without it is the same, the other way round.
+  assert.match(compareStation(stationReport({ gpu: true }), stationReport({ gpu: false })).notes.join("\n"), /no GPU time in the baseline/);
+});
+
+test("station: reports of another size, tier, backend, upscaling mode or frame count can't be compared", () => {
+  for (const [key, value] of [["size", [1280, 720]], ["tier", "Low"], ["backend", "webgl2"], ["upscaling", "performance"], ["frames", 300], ["stillFrames", 60], ["dynamic", true]]) {
+    const r = compareStation(stationReport({ over: { [key]: value } }), stationReport());
+    assert.match(r.mismatch.join("\n"), new RegExp(`^${key}:`), key);
+  }
+  assert.match(compareStation(stationReport({ on: [], off: [] }), null).mismatch.join("\n"), /no pairs/);
+});
+
+test("station: the summary and the report's lines give each view's time as mean ± spread over the pairs", () => {
+  const report = stationReport({ on: [8, 9, 10], off: [10, 10, 10] });
+  const s = summarizeStation(report);
+  assert.equal(s.path.on.pairs, 3);
+  assert.equal(s.path.on.cpuMs.mean, 9);
+  assert.equal(s.path.on.cpuMs.spread, 1);
+  assert.equal(s.path.off.cpuMs.spread, 0);
+  assert.equal(s.path.on.gpuMs, null);
+  assert.match(formatStationReport(report), /path\s+on\s+9\.00 ± 1\.00\s+n\/a/);
+});
+
+test("the command on a station report: PASS exits 0, FAIL exits 1, a different size 2; without a baseline the A/B gates still run", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nightcity-station-"));
+  const now = join(dir, "now.json");
+  const base = join(dir, "baseline.json");
+  const log = console.log;
+  const lines = [];
+  console.log = (...a) => lines.push(a.join(" "));
+  try {
+    writeFileSync(now, `[nightcity-bench] ${JSON.stringify(stationReport({ gpu: true }))}\n`);
+    assert.equal(main([now, base]), 0); // no baseline file
+    assert.match(lines.join("\n"), /skip frame time: no baseline/);
+    assert.match(lines.at(-1), /\[nightcity-bench\] PASS/);
+    writeFileSync(now, JSON.stringify(stationReport({ gpu: true, on: [14, 14, 14] })));
+    assert.equal(main([now, base]), 1); // no baseline file, A/B fails
+    assert.match(lines.at(-1), /\[nightcity-bench\] FAIL/);
+    writeFileSync(now, JSON.stringify(stationReport({ gpu: true })));
+    assert.equal(main([now, base, "--update-baseline"]), 0);
+    assert.equal(main([now, base]), 0);
+    assert.match(lines.join("\n"), /ok\s+on path\s+gpuMs p95/);
+    writeFileSync(now, JSON.stringify(stationReport({ gpu: true, over: { size: [1280, 720] } })));
+    assert.equal(main([now, base]), 2);
+    assert.match(lines.at(-1), /NOT COMPARABLE/);
+  } finally {
+    console.log = log;
+  }
 });
