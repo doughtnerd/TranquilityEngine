@@ -3,6 +3,7 @@
 // Lens Flare Create entries.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine } from "../engine";
+import { ASSET_FIELD_KINDS } from "../engine/core/registry";
 import { LENS_FLARE_FORMAT, parseLensFlare, type LensFlareAsset } from "../engine/scene/lensFlare";
 import { DIFFUSION_PROFILE_FORMAT, parseDiffusionProfile, type DiffusionProfileAsset } from "../engine/scene/diffusionProfile";
 import { materialsEditorPlugin } from "../plugins/materials/editor";
@@ -82,6 +83,10 @@ describe("the diffusion profile kind (ADR 0785 §5)", () => {
     expect(kind.referencedAs).toEqual(["diffusion"]);
     expect(kind.inspector).toBeTypeOf("function");
     expect(kindCreators().find((c) => c.kind === "diffusion")).toMatchObject({ label: "New Diffusion Profile", category: "Rendering" });
+  });
+
+  it("is one of the engine's known field kinds, as lensflare is", () => {
+    expect(ASSET_FIELD_KINDS).toEqual(expect.arrayContaining(["lensflare", "diffusion"]));
   });
 
   it("loads its Inspector view", async () => {
