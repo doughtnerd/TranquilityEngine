@@ -533,3 +533,22 @@
 - **Open:** probe copies of hologram materials rebuilt every other frame; ~20 KB of material-library allocation over 240
   frames; `afterPhase`'s `onDefaultLayer` scan; closures in `viewVisibility.apply`; a cache for `shadowDepthWrapper`;
   whole-group bundle replay (needs an ADR).
+
+### Owner's `--dirty-counts` run after CPU pass 3 (Ultra, laptop, 1280×720)
+
+- Steady frames (796–836), compared with the run before pass 3:
+  - `_prepareShadowDefines`: 168 → 0.
+  - `shadow.isReady`: 155 → 130.
+  - `pbr.isReadyForSubMesh`: 810 → 806–812. These are fast-path calls.
+- Light marks and light rebuilds: 0.
+- Define work: two first-time builds (`no-defines`) for the walker proxy bodies (`walker_wine` and `walker_olive`) at
+  frames 826 and 831. These are walkers' proxy LOD drawing for the first time; warm-up didn't cover them. The tool's
+  strict limit (`maxDefineWork 0`) reports `pass: false` because of them.
+- Warm-up: one foreground batch (155 items) at frame 16, then 309 background batches, one every ~2 frames, until frame
+  662. The earlier re-warm bursts (35–101 PBR rebuilds, up to 1,106 shadow define preparations) don't appear.
+- **Open:**
+  - Warm the walker proxy variants.
+  - Each frame still asks readiness of 130 shadow draws and ~810 PBR draws. Skipping those checks is the next CPU step
+    (whole-group bundle replay, needs an ADR).
+  - The warm-up's ~650-frame tail.
+- File: `bench/nightcity/runs/2026-12-16-amd-8060s-ultra-dirty-counts-cpu3.json`.
