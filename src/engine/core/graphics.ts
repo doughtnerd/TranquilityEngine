@@ -471,7 +471,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
         if (typeof t.anisotropy === "number" && Number.isInteger(t.anisotropy) && t.anisotropy >= 1 && t.anisotropy <= 16) tier.anisotropy = t.anisotropy;
         else bad("anisotropy", "a whole number from 1 to 16");
       }
-      const whole = (key: "lodFirstLevel" | "occluderBudget" | "occlusionViews" | "areaLights" | "parallaxSteps", max: number) => {
+      const whole = (key: "lodFirstLevel" | "occluderBudget" | "occlusionViews" | "areaLights" | "parallaxSteps" | "planarReflections" | "cookieLights", max: number) => {
         const v = t[key];
         if (v === undefined) return;
         if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max) tier[key] = v;
@@ -486,6 +486,13 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       whole("occlusionViews", 8);
       whole("areaLights", 16);
       whole("parallaxSteps", 64);
+      // ADR 0785 §8: the HDRP-gap fields (planar probes per camera, the cookie atlas and the forward cookie lights).
+      whole("planarReflections", 4);
+      whole("cookieLights", 64);
+      if (t.cookieAtlas !== undefined) {
+        if (COOKIE_ATLAS_SIZES.includes(t.cookieAtlas as CookieAtlasSize)) tier.cookieAtlas = t.cookieAtlas as CookieAtlasSize;
+        else bad("cookieAtlas", COOKIE_ATLAS_SIZES.join(", "));
+      }
       // ADR 0761 §6: terrain details' density share and distance scale.
       const ranged = (key: "detailDensity" | "detailDistance", min: number, max: number) => {
         const v = t[key];
@@ -495,6 +502,10 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       };
       ranged("detailDensity", 0, 1);
       ranged("detailDistance", 0.1, 4);
+      if (t.planarResolution !== undefined) {
+        if (typeof t.planarResolution === "number" && t.planarResolution >= 0 && t.planarResolution <= 1) tier.planarResolution = t.planarResolution;
+        else bad("planarResolution", "a number from 0 to 1");
+      }
       if (t.dynamicResolutionMin !== undefined) {
         if (typeof t.dynamicResolutionMin === "number" && t.dynamicResolutionMin >= 0.33 && t.dynamicResolutionMin <= 1) tier.dynamicResolutionMin = t.dynamicResolutionMin;
         else bad("dynamicResolutionMin", "a number from 0.33 to 1");
@@ -532,7 +543,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       // below its shader level (low: off, medium: low, high: medium), as the default tiers do.
       if (t.volumetricFog === undefined) tier.volumetricFog = sameNamed?.volumetricFog ?? VOLUMETRIC_FOG_BY_SHADER_LEVEL[tier.shaderLevel];
       else choice("volumetricFog", VOLUMETRIC_FOG_QUALITIES);
-      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles", "motionBlur", "softShadows", "contactShadows", "dynamicResolution"] as const) {
+      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles", "motionBlur", "softShadows", "contactShadows", "dynamicResolution", "screenSpaceLensFlare"] as const) {
         if (t[key] === undefined) continue;
         if (typeof t[key] === "boolean") tier[key] = t[key] as boolean;
         else bad(key, "true or false");

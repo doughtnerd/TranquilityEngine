@@ -307,6 +307,20 @@ describe("the Project panel's settings", () => {
       expect(setDefaultTier(d, "Nope")).toBe(d);
     });
 
+    it("sets the HDRP-gap tier fields (ADR 0785 §8) and reports bad ones", () => {
+      let d = readDraft({});
+      d = setTierValue(d, 2, "planarReflections", 3);
+      d = setTierValue(d, 2, "planarResolution", 0.6);
+      d = setTierValue(d, 2, "cookieAtlas", 4096);
+      d = setTierValue(d, 2, "cookieLights", 20);
+      d = setTierValue(d, 2, "screenSpaceLensFlare", true);
+      expect(graphicsOf(d).tiers[2]).toMatchObject({ planarReflections: 3, planarResolution: 0.6, cookieAtlas: 4096, cookieLights: 20, screenSpaceLensFlare: true });
+      expect(settingsProblems(d)).toEqual([]);
+      for (const [key, bad] of [["planarReflections", 9], ["planarResolution", 2], ["cookieAtlas", 100], ["cookieLights", 99], ["screenSpaceLensFlare", "on"]] as const) {
+        expect(settingsProblems(setTierValue(d, 2, key, bad)).length, key).toBeGreaterThan(0);
+      }
+    });
+
     it("reports bad values as problems for the graphics section", () => {
       const d = setTierValue(readDraft({}), 1, "renderScale", 5);
       expect(fields(d)).toEqual(["graphics"]);

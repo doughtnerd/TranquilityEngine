@@ -649,6 +649,28 @@ describe("the HDRP-gap tier fields (ADR 0785 §8)", () => {
     const tier = { name: "A", planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false };
     expect(parseGraphics({ defaultTier: "A", tiers: [tier] }).problems).toEqual([]);
   });
+  const one = (patch: Record<string, unknown>) => parseGraphics({ defaultTier: "A", tiers: [{ name: "A", ...patch }] });
+  it("read every value they offer", () => {
+    for (const v of [0, 1, 2, 3, 4]) expect(one({ planarReflections: v }).graphics.tiers[0].planarReflections).toBe(v);
+    for (const v of [0, 0.25, 0.5, 0.75, 1]) expect(one({ planarResolution: v }).graphics.tiers[0].planarResolution).toBe(v);
+    for (const v of [0, 1024, 2048, 4096]) expect(one({ cookieAtlas: v }).graphics.tiers[0].cookieAtlas).toBe(v);
+    for (const v of [0, 4, 8, 16, 32, 64]) expect(one({ cookieLights: v }).graphics.tiers[0].cookieLights).toBe(v);
+    for (const v of [true, false]) expect(one({ screenSpaceLensFlare: v }).graphics.tiers[0].screenSpaceLensFlare).toBe(v);
+    for (const patch of [{ planarReflections: 4 }, { planarResolution: 0.5 }, { cookieAtlas: 2048 }, { cookieLights: 64 }, { screenSpaceLensFlare: true }]) expect(one(patch).problems).toEqual([]);
+  });
+  it("report a bad value and keep the migrated default (none)", () => {
+    for (const patch of [{ planarReflections: 5 }, { planarReflections: 1.5 }, { planarReflections: "2" }, { planarResolution: 1.5 }, { planarResolution: -0.1 }, { planarResolution: "x" }, { cookieAtlas: 512 }, { cookieAtlas: "2048" }, { cookieLights: 65 }, { cookieLights: -1 }, { screenSpaceLensFlare: "yes" }]) {
+      const { graphics, problems } = one(patch);
+      expect(problems, JSON.stringify(patch)).toHaveLength(1);
+      expect([graphics.tiers[0].planarReflections, graphics.tiers[0].planarResolution, graphics.tiers[0].cookieAtlas, graphics.tiers[0].cookieLights, graphics.tiers[0].screenSpaceLensFlare]).toEqual([0, 0, 0, 0, false]);
+    }
+  });
+  it("round trip through a stored tier", () => {
+    const stored = JSON.parse(JSON.stringify(defaultGraphics()));
+    const { graphics, problems } = parseGraphics(stored);
+    expect(problems).toEqual([]);
+    expect(graphics.tiers).toEqual(defaultGraphics().tiers);
+  });
 });
 
 describe("textureMipBias (ADR 0780 §1.2)", () => {
