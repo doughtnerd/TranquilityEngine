@@ -51,9 +51,6 @@ export interface UpscalerShader {
   readonly targets: readonly string[];
 }
 
-/** The define that adds the output-size guides (ADR 0780 §1.6) to the accumulate pass: one more texture and target. */
-export const UPSCALER_GUIDES_DEFINE = "MYCO_UP_GUIDES";
-
 /**
  * RCAS strength from the camera's `sharpening` (0–1): FSR 2's remap (`ffx_fsr2.cpp:1004`, `-2·s + 2` stops) and
  * `FsrRcasCon` (`ffx_fsr1.h:673-685`, `exp2(-stops)`). The sharpen pass's `upSharpen.x`.
@@ -472,10 +469,6 @@ TEXTURE2D(upMasks);
 TEXTURE2D(upHistory);
 TEXTURE2D(upLockStatus);
 TEXTURE2D(upLumaHistory);
-#ifdef MYCO_UP_GUIDES
-TEXTURE2D(upDilatedDepth);
-TEXTURE2D(upBlurVelocity);
-#endif
 `,
   DECLARE_COMMON,
   VIEWPORT_SCALE_KSL,
@@ -488,11 +481,9 @@ GLOBAL(KV3, mycoUpBoxCenter);
 GLOBAL(KV3, mycoUpBoxVec);
 GLOBAL(KV3, mycoUpBoxMin);
 GLOBAL(KV3, mycoUpBoxMax);
-// The accumulate pass's other targets: lock status (guide velocity x, y; lifetime; temporal luma), luma history,
-// and with the guides the depth guide.
+// The accumulate pass's other targets: the lock status (lifetime, temporal luma) and the luma history.
 GLOBAL(KV4, mycoUpOutLock);
 GLOBAL(KV4, mycoUpOutLuma);
-GLOBAL(KF, mycoUpOutDepth);
 
 // The history colour at uv, by the TAA resolve's five-tap Catmull-Rom, each tap held to half-float range.
 FN(KV3, mycoUpHistoryAt, KV2 uv) {
@@ -597,7 +588,7 @@ FN(KV4, mycoUpAccumulate, KV2 uv) {
     VAR(KF, alpha) = KTEX(upHistory, reprojected).w;
     temporal = clamp(abs(alpha), 0.0, 1.0);
     inMotion = alpha < 0.0;
-    lock = KTEX(upLockStatus, reprojected).zw;
+    lock = KTEX(upLockStatus, reprojected).xy;
   }
 
   // New locks, gathered: the internal pixel whose jittered sample lies in this output pixel (ComputeLock,
@@ -647,13 +638,34 @@ FN(KV4, mycoUpAccumulate, KV2 uv) {
   } else {
     lifetime = max(0.0, lifetime - upsampled.w / (UNI(upJitter).w * (0.74 / 12.0)));
   }
-  VAR(KV2, guideVelocity) = KV2(0.0);
-#ifdef MYCO_UP_GUIDES
-  guideVelocity = KTEX(upBlurVelocity, mycoUpLrUv(nearestPixel)).xy;
-  mycoUpOutDepth = KTEX(upDilatedDepth, mycoUpLrUv(nearestPixel)).x;
-#endif
-  mycoUpOutLock = KV4(guideVelocity, lifetime, status.y);
+  mycoUpOutLock = KV4(lifetime, status.y, 0.0, 1.0);
   return KV4(min(max(colour / k, KV3(0.0)), KV3(65504.0)), mycoUpTemporalReactive(thisReactive, speed, depthClip, reactive, isNew));
+}
+`,
+);
+
+// ADR 0780 §1.6: the output-size guides depth of field and motion blur read in place of the internal textures, from the
+// internal texel nearest the output pixel (as FSR 2's ComputeHrPosFromLrPos pairs them, without the jitter). Babylon's
+// motion blur scales the velocity it decodes by the texture's alpha (the encoded velocity's coverage), so the velocity
+// guide is the encoded velocity whole, alpha included, in a target of its own.
+const GUIDES = shaderSource(
+  /* KSL */ `
+UNIFORM(KV4, upRender);
+TEXTURE2D(upDilatedDepth);
+TEXTURE2D(upBlurVelocity);
+`,
+  VIEWPORT_SCALE_KSL,
+  INTERNAL,
+  /* KSL */ `
+// The depth guide, left for the second target.
+GLOBAL(KF, mycoUpOutDepth);
+
+// One output pixel's guides: returns the motion-blur velocity (Babylon's encoding, its coverage in alpha).
+FN(KV4, mycoUpGuides, KV2 uv) {
+  VAR(KV2, nearestPixel) = floor(uv * UNI(upRender).xy);
+  VAR(KV2, at) = mycoUpLrUv(nearestPixel);
+  mycoUpOutDepth = KTEX(upDilatedDepth, at).x;
+  return KTEX(upBlurVelocity, at);
 }
 `,
 );
@@ -693,17 +705,26 @@ export const UPSCALER_PREPARE: UpscalerShader = {
   targets: ["dilatedDepth R16F", "dilatedVelocity RG16F", "lockLuma R16F", "masks RGBA8 (reactive, disocclusion, accumulation mask)"],
 };
 
-/**
- * Accumulate, at output resolution. With `UPSCALER_GUIDES_DEFINE` it also samples `upDilatedDepth` and
- * `upBlurVelocity` (Babylon's encoded velocity, its x and y) and writes the guides: the motion-blur velocity in the
- * lock status target's x, y and the depth guide target.
- */
+/** Accumulate, at output resolution. */
 export const UPSCALER_ACCUMULATE: UpscalerShader = {
   name: "mycoUpscaleAccumulate",
   source: ACCUMULATE,
   uniforms: [...COMMON_UNIFORMS, ...VIEWPORT_SCALE_UNIFORMS, "upJitter"],
   samplers: ["upColor", "upDilatedVelocity", "upLockLuma", "upMasks", "upHistory", "upLockStatus", "upLumaHistory", "upExposureSampler"],
-  targets: ["history RGBA16F (colour, temporal reactive)", "lockStatus RGBA16F (guide velocity, lifetime, temporal luma)", "lumaHistory RGBA8", "depthGuide R16F (guides only)"],
+  targets: ["history RGBA16F (colour, temporal reactive)", "lockStatus RG16F (lifetime, temporal luma)", "lumaHistory RGBA8"],
+};
+
+/**
+ * The output-size guides (ADR 0780 §1.6), at output resolution, when the plan has depth of field or motion blur: the
+ * encoded velocity of the nearest internal texel, alpha included (what motion blur reads), and the dilated depth there
+ * (what depth of field reads).
+ */
+export const UPSCALER_GUIDES: UpscalerShader = {
+  name: "mycoUpscaleGuides",
+  source: GUIDES,
+  uniforms: ["upRender", ...VIEWPORT_SCALE_UNIFORMS],
+  samplers: ["upDilatedDepth", "upBlurVelocity"],
+  targets: ["velocityGuide RGBA16F (Babylon's encoded velocity)", "depthGuide R16F (linear view depth)"],
 };
 
 /** Sharpen (RCAS), at output resolution. */
@@ -746,12 +767,16 @@ const ACCUMULATE_OUT = [
   ["mycoUpAccumulate(uv)", null],
   ["mycoUpOutLock", null],
   ["mycoUpOutLuma", null],
-  ["KV4(mycoUpOutDepth, 0.0, 0.0, 1.0)", UPSCALER_GUIDES_DEFINE],
+] as const;
+const GUIDES_OUT = [
+  ["mycoUpGuides(uv)", null],
+  ["KV4(mycoUpOutDepth, 0.0, 0.0, 1.0)", null],
 ] as const;
 
 for (const dialect of ["glsl", "wgsl"] as const) {
   const store = dialect === "glsl" ? ShaderStore.ShadersStore : ShaderStore.ShadersStoreWGSL;
   store[`${UPSCALER_PREPARE.name}PixelShader`] = fragment(dialect, PREPARE, PREPARE_OUT, "KV4 nearest = mycoUpNearest(uv)");
   store[`${UPSCALER_ACCUMULATE.name}PixelShader`] = fragment(dialect, ACCUMULATE, ACCUMULATE_OUT);
+  store[`${UPSCALER_GUIDES.name}PixelShader`] = fragment(dialect, GUIDES, GUIDES_OUT);
   store[`${UPSCALER_SHARPEN.name}PixelShader`] = fragment(dialect, SHARPEN, [["mycoUpSharpen(uv)", null]]);
 }

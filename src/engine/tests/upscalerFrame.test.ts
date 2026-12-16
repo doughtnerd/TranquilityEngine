@@ -126,6 +126,25 @@ describe("the temporal upscaler in the frame (ADR 0780)", () => {
     }
   });
 
+  it("hands motion blur the output-size velocity guide, a target of its own with the coverage in alpha (§1.6)", () => {
+    const s = setup("Ultra", "performance");
+    try {
+      s.view.effects = effects({ motionBlur: { intensity: 1, samples: 16 } });
+      s.frame.render([s.view], [], [], 1);
+      const upscale = s.named<FrameGraphMycoUpscaleTask>("upscale0");
+      const blur = s.named<{ velocityTexture: FrameGraphTextureHandle; sourceTexture: FrameGraphTextureHandle }>("motionBlur0");
+      expect(blur.sourceTexture).toBe(upscale.outputTexture);
+      expect(upscale.velocityGuideTexture).not.toBeNull();
+      expect(blur.velocityTexture).toBe(upscale.velocityGuideTexture);
+      expect(s.size(upscale.velocityGuideTexture!)).toEqual(OUTPUT);
+      const options = s.graph().textureManager.getTextureCreationOptions(upscale.velocityGuideTexture!).options;
+      expect(options.formats).toEqual([5]); // RGBA: motion blur scales the velocity by its alpha
+      expect(upscale.velocityGuideTexture).not.toBe(upscale.depthGuideTexture);
+    } finally {
+      s.dispose();
+    }
+  });
+
   it("allocates everything before the upscaler at the mode's internal size and everything after it at the output's (§2.1)", () => {
     for (const [mode, scale] of [["performance", 0.5], ["quality", 1 / 1.5], ["nativeAA", 1]] as const) {
       const s = setup("Ultra", mode);

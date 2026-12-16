@@ -7,9 +7,13 @@
  *    velocity, lock luma, and the masks (dilated reactive, disocclusion, accumulation). The dilated depth and velocity
  *    are history textures: this frame reads last frame's (the gather that stands in for FSR 2's scatter).
  * 2. **Accumulate** (output resolution): upsample, reproject, rectify, lock, blend; writes the colour history, the lock
- *    status and the luma history (each a history texture: this frame reads last frame's), and with `guides` the depth
- *    guide (ADR 0780 §1.6) that depth of field reads in place of the internal view depth.
+ *    status and the luma history (each a history texture: this frame reads last frame's).
  * 3. **Sharpen** (output resolution): RCAS (FSR 1's), into the task's output. With `sharpening` 0 it copies the history.
+ *
+ * With `guides` (the plan has depth of field or motion blur), a fourth pass at the output resolution writes the guides
+ * (ADR 0780 §1.6) those effects read in place of the internal textures: the depth guide and the velocity guide (Babylon's
+ * encoded velocity with its coverage in alpha, which its motion blur scales the velocity by). A pass of its own: the
+ * accumulate pass already writes three targets, and WebGL2 guarantees four.
  *
  * **Jitter** (ADR 0780 §1.5): Halton (2, 3) over `jitterPhaseCount(internal, output)` phases, stepping one phase a frame
  * when the count changes (`stepPhaseCount`, as FSR 2's `ffx_fsr2.cpp:916-930`), offset in internal pixels and put into
@@ -43,7 +47,7 @@ import { skippedDraws } from "./asyncPipelines";
 import type { AdaptedEv } from "./autoExposure";
 import { setMipBias } from "./mipBias";
 import { sceneJitter } from "./taaJitter";
-import { depthClipFovFactor, rcasSharpness, UPSCALER_ACCUMULATE, UPSCALER_GUIDES_DEFINE, UPSCALER_PREPARE, UPSCALER_SHARPEN, type UpscalerShader } from "./upscalerShaders";
+import { depthClipFovFactor, rcasSharpness, UPSCALER_ACCUMULATE, UPSCALER_GUIDES, UPSCALER_PREPARE, UPSCALER_SHARPEN, type UpscalerShader } from "./upscalerShaders";
 import type { ViewportScale } from "./viewportScale";
 
 /** What a full-screen pass's context offers beyond its typings: binding its target now (so a viewport set after holds). */
@@ -94,7 +98,7 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
   colorTexture: FrameGraphTextureHandle | undefined;
   depthTexture: FrameGraphTextureHandle | undefined;
   velocityTexture: FrameGraphTextureHandle | undefined;
-  /** With `guides`: Babylon's encoded velocity (the geometry pass's `blurVelocity`), which the accumulate pass samples. */
+  /** With `guides`: Babylon's encoded velocity (the geometry pass's `blurVelocity`), which the guides pass samples. */
   blurVelocityTexture: FrameGraphTextureHandle | undefined;
   reactiveTexture: FrameGraphTextureHandle | undefined;
   /** Automatic exposure's adapted EV, or null without it: the passes work on pre-exposed colour. Set before recording. */
@@ -103,12 +107,18 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
   readonly outputTexture: FrameGraphTextureHandle;
   /** With `guides`: linear view depth at the output size (ADR 0780 §1.6), for depth of field; else null. */
   readonly depthGuideTexture: FrameGraphTextureHandle | null;
+  /**
+   * With `guides`: Babylon's encoded velocity at the output size (ADR 0780 §1.6), its coverage in alpha, for motion blur;
+   * else null.
+   */
+  readonly velocityGuideTexture: FrameGraphTextureHandle | null;
 
   private readonly scene: Scene;
   private readonly jitter: Vector2;
   private readonly prepareFx: EffectWrapper;
   private readonly accumulateFx: EffectWrapper;
   private readonly sharpenFx: EffectWrapper;
+  private readonly guidesFx: EffectWrapper | null;
   // Prepare's targets (internal, max size) and accumulate's (output).
   private readonly dilatedDepth: FrameGraphTextureHandle;
   private readonly dilatedVelocity: FrameGraphTextureHandle;
@@ -173,9 +183,9 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
     this.scene = frameGraph.scene;
     this.jitter = sceneJitter(this.scene);
     this.prepareFx = effect(engine, UPSCALER_PREPARE, UPSCALER_PREPARE.samplers, null);
-    const accumulateSamplers = guides ? [...UPSCALER_ACCUMULATE.samplers, "upDilatedDepth", "upBlurVelocity"] : UPSCALER_ACCUMULATE.samplers;
-    this.accumulateFx = effect(engine, UPSCALER_ACCUMULATE, accumulateSamplers, guides ? `#define ${UPSCALER_GUIDES_DEFINE}\n` : null);
+    this.accumulateFx = effect(engine, UPSCALER_ACCUMULATE, UPSCALER_ACCUMULATE.samplers, null);
     this.sharpenFx = effect(engine, UPSCALER_SHARPEN, UPSCALER_SHARPEN.samplers, null);
+    this.guidesFx = guides ? effect(engine, UPSCALER_GUIDES, UPSCALER_GUIDES.samplers, null) : null;
 
     // ADR 0780 §2.1: the internal targets at the max scale, the output ones at the output size, allocated with the graph.
     const tm = frameGraph.textureManager;
@@ -190,9 +200,10 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
     this.lockLuma = target("lockLuma", internal, HALF, Constants.TEXTUREFORMAT_R, false);
     this.masks = target("masks", internal, BYTE, Constants.TEXTUREFORMAT_RGBA, false);
     this.history = target("history", output, HALF, Constants.TEXTUREFORMAT_RGBA, true);
-    this.lockStatus = target("lockStatus", output, HALF, Constants.TEXTUREFORMAT_RGBA, true);
+    this.lockStatus = target("lockStatus", output, HALF, Constants.TEXTUREFORMAT_RG, true);
     this.lumaHistory = target("lumaHistory", output, BYTE, Constants.TEXTUREFORMAT_RGBA, true);
     this.depthGuideTexture = guides ? target("depthGuide", output, HALF, Constants.TEXTUREFORMAT_R, false) : null;
+    this.velocityGuideTexture = guides ? target("velocityGuide", output, HALF, Constants.TEXTUREFORMAT_RGBA, false) : null;
     this.outputTexture = target("output", output, HALF, Constants.TEXTUREFORMAT_RGBA, false);
   }
 
@@ -201,7 +212,7 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
   }
 
   override isReady(): boolean {
-    return this.prepareFx.isReady() && this.accumulateFx.isReady() && this.sharpenFx.isReady();
+    return this.prepareFx.isReady() && this.accumulateFx.isReady() && this.sharpenFx.isReady() && (this.guidesFx?.isReady() ?? true);
   }
 
   /**
@@ -274,11 +285,8 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
     });
 
     const accumulate = g.addRenderPass(`${this.name}_accumulate`);
-    const targets = [this.history, this.lockStatus, this.lumaHistory];
-    if (this.depthGuideTexture !== null) targets.push(this.depthGuideTexture);
-    accumulate.setRenderTarget(targets);
+    accumulate.setRenderTarget([this.history, this.lockStatus, this.lumaHistory]);
     accumulate.addDependencies([color, this.dilatedDepth, this.dilatedVelocity, this.lockLuma, this.masks]);
-    if (blur !== undefined && this.guides) accumulate.addDependencies(blur);
     if (ev?.handle !== undefined) accumulate.addDependencies(ev.handle);
     const internalReads = [this.dilatedVelocity, this.lockLuma, this.masks];
     accumulate.setExecuteFunc((context) => {
@@ -293,6 +301,21 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
       // ADR 0762: the history starts again until an accumulate pass has drawn into it.
       if (drew && skippedDraws(engine) === skipped) this.reset = 0;
     });
+
+    // ADR 0780 §1.6: the output-size guides for depth of field and motion blur.
+    const guidesFx = this.guidesFx;
+    if (guidesFx && blur !== undefined && this.depthGuideTexture !== null && this.velocityGuideTexture !== null) {
+      const guides = g.addRenderPass(`${this.name}_guides`);
+      guides.setRenderTarget([this.velocityGuideTexture, this.depthGuideTexture]);
+      guides.addDependencies([this.dilatedDepth, blur]);
+      guides.setExecuteFunc((context) => {
+        if (!guidesFx.drawWrapper.effect) return;
+        this.context = context;
+        context.setTextureSamplingMode(this.dilatedDepth, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
+        context.setTextureSamplingMode(blur, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
+        context.applyFullScreenEffect(guidesFx.drawWrapper, this.bindGuides);
+      });
+    }
 
     const sharpen = g.addRenderPass(`${this.name}_sharpen`);
     sharpen.setRenderTarget(this.outputTexture);
@@ -361,10 +384,18 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
     context.bindTextureHandle(effect, "upHistory", this.history);
     context.bindTextureHandle(effect, "upLockStatus", this.lockStatus);
     context.bindTextureHandle(effect, "upLumaHistory", this.lumaHistory);
-    if (this.guides) {
-      context.bindTextureHandle(effect, "upDilatedDepth", this.dilatedDepth);
-      context.bindTextureHandle(effect, "upBlurVelocity", this.blurVelocityTexture!);
-    }
+    fx.bind();
+  };
+
+  private readonly bindGuides = (): void => {
+    const fx = this.guidesFx!;
+    const effect = fx.drawWrapper.effect!;
+    const context = this.context!;
+    const v = this.viewport;
+    effect.setFloat4("upRender", v.width, v.height, 1 / v.width, 1 / v.height);
+    v.bind(effect);
+    context.bindTextureHandle(effect, "upDilatedDepth", this.dilatedDepth);
+    context.bindTextureHandle(effect, "upBlurVelocity", this.blurVelocityTexture!);
     fx.bind();
   };
 
@@ -391,6 +422,7 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
     this.prepareFx.dispose();
     this.accumulateFx.dispose();
     this.sharpenFx.dispose();
+    this.guidesFx?.dispose();
     super.dispose();
   }
 }

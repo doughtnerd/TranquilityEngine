@@ -690,7 +690,7 @@ export class BabylonFrame implements SceneFrame {
         ? { camera, viewport, opaque: drawn.sceneColor.outputTexture, renderers: internalRenderers(graph, i, passes.depthDrawn, drawn) }
         : null;
     const screen = addScreenSpacePasses(graph, { index: i, plan, geometry, render: drawn.render, before: jittered(passes.depthDrawn, drawn), source, lighting, upscale });
-    const post = addPostChain(graph, scene, { index: i, view: v, plan, size: output, geometry, ao: ao?.task ?? null, source: screen.output, luts: this.luts, exposures: this.exposures, depthGuide: screen.upscale?.depthGuideTexture ?? null });
+    const post = addPostChain(graph, scene, { index: i, view: v, plan, size: output, geometry, ao: ao?.task ?? null, source: screen.output, luts: this.luts, exposures: this.exposures, depthGuide: screen.upscale?.depthGuideTexture ?? null, velocityGuide: screen.upscale?.velocityGuideTexture ?? null });
     // TAA resolves pre-exposed colour (ADR 0707) and SSGI holds what it gathers under the exposure (ADR 0762): automatic
     // exposure's adapted EV, metered after TAA (last frame's).
     setScreenSpaceExposure(screen, post.exposure?.adaptedEv() ?? null);
