@@ -6,6 +6,7 @@ import {
   ageBucket,
   bandAngle,
   bandExceeded,
+  COARSE_PAGES,
   coarseLevel,
   cubeFace,
   entryMip,
@@ -240,13 +241,22 @@ describe("VSM page math (ADR 0782 §1)", () => {
     }
   });
 
-  it("finds the coarse level: pages at least shadowDistance / 4 wide", () => {
+  it("finds the coarse level: 8 × 8 pages around the window's centre reach shadowDistance from the camera", () => {
     expect(coarseLevel(200, 2, 15)).toBe(12); // 64 m pages, 0.5 m texels
     expect(coarseLevel(50, 2, 15)).toBe(10); // 16 m pages
-    expect(coarseLevel(30, 2, 15)).toBe(9);
+    expect(coarseLevel(30, 2, 15)).toBe(10); // 8 m pages would reach only 28 m
     expect(coarseLevel(0.001, 2, 15)).toBe(2);
     expect(coarseLevel(1e7, 2, 15)).toBe(15);
-    for (const d of [30, 50, 120, 200]) expect(levelPageWidth(coarseLevel(d, 2, 15))).toBeGreaterThanOrEqual(d / 4);
+    for (const d of [10, 30, 50, 120, 200, 1000]) {
+      const level = coarseLevel(d, 2, 15);
+      const width = levelPageWidth(level);
+      // The camera is within half a page of the centre page's start; the block is pages origin − 4 … origin + 3.
+      for (const camera of [-0.5 * width + 1e-9, 0, 0.49 * width, 1234.5]) {
+        const origin = levelOrigin(camera, level);
+        expect(camera - (origin - COARSE_PAGES / 2) * width, `${d} m`).toBeGreaterThanOrEqual(d);
+        expect((origin + COARSE_PAGES / 2) * width - camera, `${d} m`).toBeGreaterThanOrEqual(d);
+      }
+    }
   });
 
   it("doubles the band a level may turn each level up (0.05° at the first)", () => {

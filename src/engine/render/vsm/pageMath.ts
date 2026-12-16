@@ -51,8 +51,12 @@ export const LAST_LEVEL = 15;
 export const EVICT_FRAMES = 30;
 /** The finest level's band: it keeps its light basis until the light turns past this many degrees (doubling a level). */
 export const BAND_DEGREES = 0.05;
-/** The coarse level is marked `COARSE_PAGES` × `COARSE_PAGES` around the camera (ADR 0782 §2 "Coarse pages"). */
+/**
+ * The coarse level is marked `COARSE_PAGES` × `COARSE_PAGES` around its window's centre (ADR 0782 §2 "Coarse pages"):
+ * at least `COARSE_REACH` pages from the camera on every side, so its pages are `shadowDistance / COARSE_REACH` wide.
+ */
 export const COARSE_PAGES = 8;
+export const COARSE_REACH = 3.5;
 /** A local map's mip m has render rank `LOCAL_RANK_BASE + m` (a sun level k has rank k). */
 export const LOCAL_RANK_BASE = 8;
 /** Render ranks (`layout.ts`'s `RANKS`). */
@@ -161,9 +165,13 @@ export function cubeFace(dx: number, dy: number, dz: number): number {
   return dz >= 0 ? 4 : 5;
 }
 
-/** The coarse level: the first whose pages are at least `shadowDistance / 4` wide, clamped to the levels. */
+/**
+ * The coarse level: the first whose pages are at least `shadowDistance / COARSE_REACH` wide, clamped to the levels, so
+ * the 8 × 8 pages around the window's centre reach `shadowDistance` from the camera (it is within half a page of the
+ * centre). ADR 0782 §2 asks for `shadowDistance / 4`, which an 8 × 8 block can't cover once the camera is off-centre.
+ */
 export function coarseLevel(shadowDistance: number, firstLevel: number, lastLevel: number): number {
-  const level = Math.ceil(LEVEL_PAGE_SHIFT + Math.log2(Math.max(shadowDistance, 1e-6) / 4));
+  const level = Math.ceil(LEVEL_PAGE_SHIFT + Math.log2(Math.max(shadowDistance, 1e-6) / COARSE_REACH));
   return Math.min(Math.max(level, firstLevel), lastLevel);
 }
 
