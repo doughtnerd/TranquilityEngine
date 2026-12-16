@@ -10,6 +10,8 @@ import { SSR_SETTINGS, ssrStepPixels } from "../render/ssr";
 type V = number[];
 const dot = (a: V, b: V) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 const close = (a: V, b: V, digits = 5) => a.forEach((x, i) => expect(x).toBeCloseTo(b[i]!, digits));
+/** The passes' viewport at full scale (ADR 0780 §2.2): the whole of every target, this frame and last. */
+const FULL = { mycoViewport: [1, 1, 1, 1], mycoViewportTexel: [1e-6, 1e-6, 1e6, 1e6], ssgiTexel: [1e-6, 1e-6, 0, 0] };
 
 describe("screen-space reflections' settings (ADR 0687 §2)", () => {
   it("trace low and medium at half resolution, high at full, with 32, 64 and 128 steps", () => {
@@ -110,7 +112,7 @@ describe("screen-space GI's passes (ADR 0687 §3)", () => {
    * The trace's uniforms: perspective, radius 5 m, far plane 1000 m, `thickness`; a 64 × 64 trace, near 0.1 m, gathering
    * (`gather` 1: last frame's colour is this view's); manual exposure `exposure`.
    */
-  const traceUniforms = (thickness: number, gather = 1, exposure = 1) => ({ ssgiProj: proj, ssgiInfo: [0, 5, 1000, thickness], ssgiFrame: [64, 64, 0.1, gather], ssgiSamples: [0.3, 0.6, 0.7, 0.2], ssgiExposure: [exposure, 0, 0, 0] });
+  const traceUniforms = (thickness: number, gather = 1, exposure = 1) => ({ ...FULL, ssgiProj: proj, ssgiInfo: [0, 5, 1000, thickness], ssgiFrame: [64, 64, 0.1, gather], ssgiSamples: [0.3, 0.6, 0.7, 0.2], ssgiExposure: [exposure, 0, 0, 0] });
   const noEv = () => [0, 0, 0, 0];
   const facing = () => [0, 0, -1, 1]; // view-space normal towards the camera
   const lit = () => [1, 0.5, 0.25, 1];
@@ -144,7 +146,7 @@ describe("screen-space GI's passes (ADR 0687 §3)", () => {
   it("accumulates over frames through the motion vectors, starting again off screen, on disocclusion and on a cut", () => {
     const current = () => [1, 1, 1, 10];
     const run = (weight: number, velocity: V, historyDepth = 10) =>
-      SSGI_PASSES.accumulate.source.js({ uniforms: { ssgiTemporal: [weight, 0.1, 0, 0] }, textures: { ssgiCurrent: current, ssgiHistory: () => [0, 0, 0, historyDepth], ssgiVelocity: () => velocity } }).fn("mycoSsgiAccumulate")([0.5, 0.5]) as V;
+      SSGI_PASSES.accumulate.source.js({ uniforms: { ...FULL, ssgiTemporal: [weight, 0.1, 0, 0] }, textures: { ssgiCurrent: current, ssgiHistory: () => [0, 0, 0, historyDepth], ssgiVelocity: () => velocity } }).fn("mycoSsgiAccumulate")([0.5, 0.5]) as V;
     close(run(0.9, [0.1, 0, 0, 0]), [0.1, 0.1, 0.1, 10]);
     close(run(0.9, [0.6, 0, 0, 0]), [1, 1, 1, 10]); // reprojected off screen
     close(run(0.9, [0, 0, 0, 0], 20), [1, 1, 1, 10]); // the history saw something else there
@@ -152,14 +154,14 @@ describe("screen-space GI's passes (ADR 0687 §3)", () => {
   });
 
   it("blurs across neighbours at the same depth and facing, not across a depth edge", () => {
-    const blur = (input: (uv: V) => V) => SSGI_PASSES.blur.source.js({ uniforms: { ssgiBlur: [0.01, 0, 0, 0] }, textures: { ssgiInput: input, ssgiNormal: facing } }).fn("mycoSsgiBlur")([0.5, 0.5]) as V;
+    const blur = (input: (uv: V) => V) => SSGI_PASSES.blur.source.js({ uniforms: { ...FULL, ssgiBlur: [0.01, 0, 0, 0] }, textures: { ssgiInput: input, ssgiNormal: facing } }).fn("mycoSsgiBlur")([0.5, 0.5]) as V;
     close(blur(() => [0.4, 0.4, 0.4, 7]), [0.4, 0.4, 0.4, 7]);
     // Right of the pixel is another surface twice as far, much brighter: it doesn't bleed in.
     close(blur((uv) => (uv[0]! > 0.5 + 1e-6 ? [9, 9, 9, 14] : [0.4, 0.4, 0.4, 7])), [0.4, 0.4, 0.4, 7]);
   });
 
   it("adds the bounced light times albedo times intensity to the colour, keeping its alpha", () => {
-    const composite = SSGI_PASSES.composite.source.js({ uniforms: { ssgiComposite: [2, 0, 0, 0] }, textures: { ssgiColor: () => [0.1, 0.2, 0.3, 0.5], ssgiResult: () => [1, 0.5, 0.25, 7], ssgiAlbedo: () => [0.5, 0.5, 1, 1] } }).fn("mycoSsgiComposite");
+    const composite = SSGI_PASSES.composite.source.js({ uniforms: { ...FULL, ssgiComposite: [2, 0, 0, 0] }, textures: { ssgiColor: () => [0.1, 0.2, 0.3, 0.5], ssgiResult: () => [1, 0.5, 0.25, 7], ssgiAlbedo: () => [0.5, 0.5, 1, 1] } }).fn("mycoSsgiComposite");
     close(composite([0.3, 0.3]) as V, [1.1, 0.7, 0.8, 0.5]);
   });
 
@@ -171,9 +173,9 @@ describe("screen-space GI's passes (ADR 0687 §3)", () => {
     const held = trace([0.5, 0.5]) as V;
     expect(held[0]! / held[1]!).toBeCloseTo(65000 / 2, 0);
     expect(0.2126 * held[0]! + 0.7152 * held[1]! + 0.0722 * held[2]!).toBeCloseTo(SSGI_MAX_GATHERED, 3);
-    const accumulate = SSGI_PASSES.accumulate.source.js({ uniforms: { ssgiTemporal: [0.9, 0.1, 0, 0] }, textures: { ssgiCurrent: () => [1, 1, 1, 10], ssgiHistory: () => [Infinity, 0, 0, 10], ssgiVelocity: still } }).fn("mycoSsgiAccumulate");
+    const accumulate = SSGI_PASSES.accumulate.source.js({ uniforms: { ...FULL, ssgiTemporal: [0.9, 0.1, 0, 0] }, textures: { ssgiCurrent: () => [1, 1, 1, 10], ssgiHistory: () => [Infinity, 0, 0, 10], ssgiVelocity: still } }).fn("mycoSsgiAccumulate");
     close(accumulate([0.5, 0.5]) as V, [58500.1, 0.1, 0.1, 10], 1);
-    const composite = SSGI_PASSES.composite.source.js({ uniforms: { ssgiComposite: [1, 0, 0, 0] }, textures: { ssgiColor: () => [64000, 0.2, 0.3, 1], ssgiResult: () => [Infinity, 0.5, 0.25, 7], ssgiAlbedo: () => [0.5, 0.5, 1, 1] } }).fn("mycoSsgiComposite");
+    const composite = SSGI_PASSES.composite.source.js({ uniforms: { ...FULL, ssgiComposite: [1, 0, 0, 0] }, textures: { ssgiColor: () => [64000, 0.2, 0.3, 1], ssgiResult: () => [Infinity, 0.5, 0.25, 7], ssgiAlbedo: () => [0.5, 0.5, 1, 1] } }).fn("mycoSsgiComposite");
     close(composite([0.3, 0.3]) as V, [65000, 0.45, 0.55, 1]);
   });
 
@@ -219,5 +221,76 @@ describe("screen-space GI's passes (ADR 0687 §3)", () => {
         expect(glsl).toContain(`uniform sampler2D ${s};`);
       }
     }
+  });
+});
+
+// ADR 0780 §2.2: below the max scale the passes draw into a sub-rectangle of their targets and read through it, clamped
+// half a texel inside, and the histories in last frame's. Targets: 200 × 100 (full), 100 × 50 (the trace's, ratio 0.5);
+// this frame's scale covers half of each axis, last frame's three quarters.
+describe("screen-space GI's passes below the max scale (ADR 0780 §2.2)", () => {
+  const VIEW = { mycoViewport: [0.5, 0.5, 0.75, 0.75], mycoViewportTexel: [1 / 200, 1 / 100, 200, 100], ssgiTexel: [1 / 100, 1 / 50, 0, 0] };
+  /** A texture that keeps the UVs it was read at. */
+  const recording = (value: V) => {
+    const at: V[] = [];
+    return { at, fn: (uv: V) => (at.push([uv[0]!, uv[1]!]), value) };
+  };
+  const facing = () => [0, 0, -1, 1];
+  const still = () => [0, 0, 0, 0];
+  const noEv = () => [0, 0, 0, 0];
+  const traceUniforms = { ...VIEW, ssgiProj: [1, 1, 0, 0], ssgiInfo: [0, 5, 1000, 100], ssgiFrame: [50, 25, 0.1, 1], ssgiSamples: [0.3, 0.6, 0.7, 0.2], ssgiExposure: [1, 0, 0, 0] };
+
+  it("trace the same picture in the sub-rectangle, gathering last frame's colour from last frame's", () => {
+    // The hole of the full-scale test, at the view's centre: in this frame's sub-rectangle, at (0.25, 0.25).
+    const depthAt: V[] = [];
+    const depth = (uv: V) => (depthAt.push(uv), [Math.abs(uv[0]! - 0.25) < 1e-6 && Math.abs(uv[1]! - 0.25) < 1e-6 ? 10 : 5, 0, 0, 1]);
+    const lit = recording([1, 0.5, 0.25, 1]);
+    const trace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms, textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit.fn, ssgiExposureSampler: noEv } }).fn("mycoSsgiTrace");
+    close(trace([0.5, 0.5]) as V, [1, 0.5, 0.25, 10], 4);
+    for (const [x, y] of depthAt) {
+      expect(x).toBeLessThanOrEqual(0.5 - 0.5 / 200 + 1e-9);
+      expect(y).toBeLessThanOrEqual(0.5 - 0.5 / 100 + 1e-9);
+    }
+    expect(lit.at.length).toBeGreaterThan(0);
+    // Where the ray hit (a whole-view UV near the centre), mapped into last frame's three quarters of the trace's target.
+    for (const [x, y] of lit.at) {
+      expect(x).toBeGreaterThan(0.5 * 0.75 - 0.2);
+      expect(x).toBeLessThanOrEqual(0.75 - 0.5 / 100 + 1e-9);
+      expect(y).toBeLessThanOrEqual(0.75 - 0.5 / 50 + 1e-9);
+    }
+  });
+
+  it("accumulate this frame's trace from this frame's sub-rectangle and the history from last frame's", () => {
+    const current = recording([1, 1, 1, 10]);
+    const history = recording([0, 0, 0, 10]);
+    const velocity = recording([0.1, 0, 0, 0]);
+    const out = SSGI_PASSES.accumulate.source.js({ uniforms: { ...VIEW, ssgiTemporal: [0.9, 0.1, 0, 0] }, textures: { ssgiCurrent: current.fn, ssgiHistory: history.fn, ssgiVelocity: velocity.fn } }).fn("mycoSsgiAccumulate")([0.5, 0.5]) as V;
+    close(out, [0.1, 0.1, 0.1, 10]);
+    close(current.at[0]!, [0.25, 0.25]);
+    close(velocity.at[0]!, [0.25, 0.25]);
+    close(history.at[0]!, [0.6 * 0.75, 0.5 * 0.75]); // last frame's place (uv + velocity), last frame's scale
+  });
+
+  it("blur with a step of one texel drawn, never reading past the sub-rectangle", () => {
+    const input = recording([0.4, 0.4, 0.4, 7]);
+    const normal = recording([0, 0, -1, 1]);
+    const blur = SSGI_PASSES.blur.source.js({ uniforms: { ...VIEW, ssgiBlur: [1 / 50, 0, 0, 0] }, textures: { ssgiInput: input.fn, ssgiNormal: normal.fn } }).fn("mycoSsgiBlur");
+    close(blur([0.99, 0.5]) as V, [0.4, 0.4, 0.4, 7]);
+    for (const [x] of input.at) expect(x).toBeLessThanOrEqual(0.5 - 0.5 / 100 + 1e-9);
+    for (const [x] of normal.at) expect(x).toBeLessThanOrEqual(0.5 - 0.5 / 200 + 1e-9);
+    expect(Math.max(...input.at.map((uv) => uv[0]!))).toBeCloseTo(0.5 - 0.5 / 100, 9); // the far taps, clamped
+  });
+
+  it("composite from this frame's sub-rectangle of the colour, the albedo and the blurred result", () => {
+    const color = recording([0.1, 0.2, 0.3, 0.5]);
+    const result = recording([1, 0.5, 0.25, 7]);
+    const albedo = recording([0.5, 0.5, 1, 1]);
+    const composite = SSGI_PASSES.composite.source.js({ uniforms: { ...VIEW, ssgiComposite: [2, 0, 0, 0] }, textures: { ssgiColor: color.fn, ssgiResult: result.fn, ssgiAlbedo: albedo.fn } }).fn("mycoSsgiComposite");
+    close(composite([0.3, 0.3]) as V, [1.1, 0.7, 0.8, 0.5]);
+    close(color.at[0]!, [0.15, 0.15]);
+    close(albedo.at[0]!, [0.15, 0.15]);
+    close(result.at[0]!, [0.15, 0.15]);
+    composite([1, 1]);
+    close(color.at[1]!, [0.5 - 0.5 / 200, 0.5 - 0.5 / 100]);
+    close(result.at[1]!, [0.5 - 0.5 / 100, 0.5 - 0.5 / 50]);
   });
 });

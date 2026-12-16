@@ -22,7 +22,8 @@ import { EffectPlayer, EffectResources, type EffectHost } from "../render/babylo
 import { BabylonFrame } from "../render/babylon/frameGraph";
 import { emptyFogGraphValues, setVolumetricFog } from "../render/babylon/volumetricFog";
 import { FogMediaBuilder } from "../render/babylon/fogMedia";
-import { LOW_RES_LINGER_FRAMES, drawAtHalfResolution, drawsAtHalfResolution, wantsLowResPass } from "../render/babylon/lowResTransparency";
+import { LOW_RES_LINGER_FRAMES, addLowResTasks, drawAtHalfResolution, drawsAtHalfResolution, wantsLowResPass } from "../render/babylon/lowResTransparency";
+import { ViewportScale } from "../render/babylon/viewportScale";
 import { LOW_RES_DEPTH } from "../render/lowResDepth";
 import type { PostEffects } from "../render/postEffects";
 import { defaultBlock } from "../scene/particleBlocks";
@@ -197,6 +198,69 @@ describe("a camera's half-res passes (ADR 0673)", () => {
     } finally {
       scene.dispose();
       engine.dispose();
+    }
+  });
+});
+
+// ADR 0780 §2.2: below the max scale the downsample and the composite draw the camera's sub-rectangle and tap inside it.
+describe("a camera's half-res passes in the internal viewport (ADR 0780 §2.2)", () => {
+  const make = (viewport?: ViewportScale) => {
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => []; // the half-res draw's depth peeling asks for it
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const graph = new FrameGraph(scene);
+    const target = (name: string) => graph.textureManager.createRenderTargetTexture(name, { size: { width: 401, height: 200 }, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [name] } });
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    let tasks: FrameGraphTask[] = [];
+    try {
+      addLowResTasks(graph, scene, { index: 0, camera, size: { width: 401, height: 200 }, objects: { meshes: [], particleSystems: [] }, sceneDepth: target("depth"), color: target("color"), shadowGenerators: [], viewport });
+      tasks = added.mock.calls.map(([t]) => t);
+    } finally {
+      added.mockRestore();
+    }
+    const task = (name: string) => tasks.find((t) => t.name === name) as FrameGraphPostProcessTask & { onApplyObservable: { notifyObservers(e: unknown): void } };
+    /** The `lowResScale` a task's apply step sets. */
+    const scale = (name: string) => {
+      let set: number[] = [];
+      task(name).onApplyObservable.notifyObservers({ setFloat4: (_: string, ...v: number[]) => void (set = v) });
+      return set;
+    };
+    return { task, scale, dispose: () => (graph.dispose(), scene.dispose(), engine.dispose()) };
+  };
+
+  it("draws and taps the whole of each target without a viewport (full scale)", () => {
+    const { task, scale, dispose } = make();
+    try {
+      for (const name of ["lowresDepth0", "lowresComposite0"]) expect([task(name).viewport?.width, task(name).viewport?.height]).toEqual([1, 1]);
+      expect(scale("lowresDepth0")).toEqual([401 / 201, 200 / 100, 400, 199]); // the full-size depth's last texel
+      expect(scale("lowresComposite0")).toEqual([201 / 401, 100 / 200, 200, 99]); // the half-size target's
+    } finally {
+      dispose();
+    }
+  });
+
+  it("draws this frame's sub-rectangle and taps only texels drawn in it, read live each frame", () => {
+    const viewport = new ViewportScale();
+    viewport.configure(401, 200, 1);
+    const { task, scale, dispose } = make(viewport);
+    try {
+      viewport.setScale(0.5);
+      const [w, h] = [viewport.width, viewport.height];
+      for (const name of ["lowresDepth0", "lowresComposite0"]) expect([task(name).viewport?.width, task(name).viewport?.height]).toEqual([w / 401, h / 200]);
+      expect(scale("lowresDepth0").slice(2)).toEqual([w - 1, h - 1]);
+      expect(scale("lowresComposite0").slice(2)).toEqual([Math.ceil(w / 2) - 1, Math.ceil(h / 2) - 1]);
+      viewport.setScale(1);
+      expect(scale("lowresDepth0").slice(2)).toEqual([400, 199]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("clamps its taps to them in both languages", () => {
+    for (const name of ["mycoLowResDepthPixelShader", "mycoLowResCompositePixelShader"]) {
+      expect(ShaderStore.ShadersStore[name]).toMatch(/ivec2 maxc = min\(textureSize\(\w+, 0\) - ivec2\(1\), ivec2\(lowResScale\.zw\)\);/);
+      expect(ShaderStore.ShadersStoreWGSL[name]).toMatch(/let maxc = min\(vec2i\(textureDimensions\(\w+\)\) - vec2i\(1\), vec2i\(uniforms\.lowResScale\.zw\)\);/);
     }
   });
 });

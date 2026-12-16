@@ -705,7 +705,9 @@ describe("the integrated lookup (ADR 0675)", () => {
 });
 
 describe("the apply-to-opaque pass (ADR 0675)", () => {
-  const apply = (cam: Camera, color: V, depth: number, heightFog: V = [0, 0, 1, 1], sky = 99.9) =>
+  /** The internal viewport at full scale (ADR 0780 §2.2): the whole target. */
+  const FULL = { mycoViewport: [1, 1, 1, 1], mycoViewportTexel: [1e-6, 1e-6, 1e6, 1e6] };
+  const applyAt = (cam: Camera, color: (uv: V) => V, depth: (uv: V) => V, heightFog: V = [0, 0, 1, 1], sky = 99.9, view: Record<string, V> = FULL) =>
     VOLUMETRIC_PASSES.apply.source.js({
       defines: ["MYCO_HEIGHT_FOG", "MYCO_FOG_VOLUMES"],
       uniforms: {
@@ -715,9 +717,11 @@ describe("the apply-to-opaque pass (ADR 0675)", () => {
         mycoFogVolumeInfo: [0, 0, 0, 0],
         mycoFogVolumes: Array.from({ length: FOG_VOLUME_MAX * FOG_VOLUME_VEC4S }, ZERO),
         mycoVolApply: [sky, 0, 0, 0],
+        ...view,
       },
-      textures: { mycoVolColor: () => color, mycoVolDepth: () => [depth, 0, 0, 0], mycoVolumetricFog: integratedAtlas().sample },
-    }).fn("mycoVolApplyAt")([0.5, 0.5]) as V;
+      textures: { mycoVolColor: color, mycoVolDepth: depth, mycoVolumetricFog: integratedAtlas().sample },
+    }).fn("mycoVolApplyAt");
+  const apply = (cam: Camera, color: V, depth: number, heightFog: V = [0, 0, 1, 1], sky = 99.9) => applyAt(cam, () => color, () => [depth, 0, 0, 0], heightFog, sky)([0.5, 0.5]) as V;
   const fogged = (c: V, s: V) => [c[0]! * s[3]! + s[0]!, c[1]! * s[3]! + s[1]!, c[2]! * s[3]! + s[2]!, c[3]!];
 
   it("fogs a pixel within the grid with the integrated value at its depth, keeping its alpha", () => {
@@ -741,6 +745,21 @@ describe("the apply-to-opaque pass (ADR 0675)", () => {
     const far = I(Z - 1);
     const composed = [far[0]! + far[3]! * rest[0]!, far[1]! + far[3]! * rest[1]!, far[2]! + far[3]! * rest[2]!, far[3]! * rest[3]!];
     close(apply(cam, [1, 0, 0, 1], 70, uniformFog(sigma, cam)), fogged([1, 0, 0, 1], composed), 4);
+  });
+
+  it("below the max scale, reads the colour and depth in this frame's sub-rectangle and the grid at the whole-view place (ADR 0780 §2.2)", () => {
+    const cam = camera();
+    const HALF = { mycoViewport: [0.5, 0.5, 1, 1], mycoViewportTexel: [1 / 400, 1 / 200, 400, 200] };
+    const read: V[] = [];
+    // The scene drawn in the bottom-left half of each axis; stale texels of another frame beyond it.
+    const inside = (uv: V) => uv[0]! <= 0.5 && uv[1]! <= 0.5;
+    const color = (uv: V) => (read.push(uv), inside(uv) ? [0.2, 0.4, 0.6, 0.7] : [9, 9, 9, 1]);
+    const depth = (uv: V) => [inside(uv) ? sliceDepth(3, Z, cam.start, cam.end) : 1, 0, 0, 0];
+    const at = applyAt(cam, color, depth, undefined, undefined, HALF);
+    close(at([0.5, 0.5]) as V, fogged([0.2, 0.4, 0.6, 0.7], I(2)), 6); // the same as at full scale
+    close(read[0]!, [0.25, 0.25]);
+    at([1, 1]); // the sub-rectangle's far corner: clamped half a texel inside it
+    close(read[1]!, [0.5 - 0.5 / 400, 0.5 - 0.5 / 200]);
   });
 });
 

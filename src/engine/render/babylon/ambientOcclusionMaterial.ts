@@ -13,6 +13,10 @@
  * - **The texture:** the camera's `ambientOcclusionMask` (`sceneDepthRegistry.ts`), fetched at each draw and read at the
  *   fragment's place on screen (it is smaller than the target: AO runs at a fraction of the resolution). A draw into a
  *   target of another size (a probe, a half-res pass) or a camera without the pass gets a white texture.
+ * - **The internal viewport** (ADR 0780 §2.2): under dynamic resolution the camera draws, and its occlusion is computed
+ *   in, the same sub-rectangle of their targets (`camera.viewport`), so the fragment's place over the target's size is
+ *   still its occlusion's UV; the read is held half an occlusion texel inside the sub-rectangle, off the stale texels
+ *   beyond it.
  *
  * Not public API (ADR 0010).
  */
@@ -85,7 +89,7 @@ fn mycoSpecularOcclusion(NdotV: f32, ao: f32, roughness: f32) -> f32 {
 #endif
 `;
 const WGSL_APPLY = `#ifdef MYCO_SSAO
-let mycoAO = textureSample(${TEX}, ${TEX}Sampler, fragmentInputs.position.xy * uniforms.mycoSSAOInfo.xy).r;
+let mycoAO = textureSample(${TEX}, ${TEX}Sampler, min(fragmentInputs.position.xy * uniforms.mycoSSAOInfo.xy, uniforms.mycoSSAOInfo.zw)).r;
 finalAmbient *= mycoAO;
 #if defined(REFLECTION) && !defined(UNLIT)
 finalIrradiance *= mycoAO;
@@ -101,7 +105,7 @@ float mycoSpecularOcclusion(float NdotV, float ao, float roughness) {
 #endif
 `;
 const GLSL_APPLY = `#ifdef MYCO_SSAO
-float mycoAO = texture2D(${TEX}, gl_FragCoord.xy * mycoSSAOInfo.xy).r;
+float mycoAO = texture2D(${TEX}, min(gl_FragCoord.xy * mycoSSAOInfo.xy, mycoSSAOInfo.zw)).r;
 finalAmbient *= mycoAO;
 #if defined(REFLECTION) && !defined(UNLIT)
 finalIrradiance *= mycoAO;
@@ -148,8 +152,16 @@ export class MycoAmbientOcclusionPlugin extends MycoMaterialPlugin {
     const mask = camera ? ambientOcclusionMask(scene, camera) : null;
     const w = engine.getRenderWidth(), h = engine.getRenderHeight();
     const fits = !!mask && mask.target.width === w && mask.target.height === h;
-    // The fragment's pixel over the target's size: the occlusion's UV (it's sampled bilinearly, at its own size).
-    ubo.updateFloat4("mycoSSAOInfo", 1 / Math.max(1, w), 1 / Math.max(1, h), 0, 0);
+    // The fragment's pixel over the target's size: the occlusion's UV (it's sampled bilinearly, at its own size), held
+    // half an occlusion texel inside the sub-rectangle the camera draws (its viewport, ADR 0780 §2.2).
+    let maxU = 1, maxV = 1;
+    if (fits && camera) {
+      const size = mask.texture.getSize();
+      const vp = camera.viewport;
+      maxU = Math.min(1, vp.x + vp.width) - 0.5 / Math.max(1, size.width);
+      maxV = Math.min(1, vp.y + vp.height) - 0.5 / Math.max(1, size.height);
+    }
+    ubo.updateFloat4("mycoSSAOInfo", 1 / Math.max(1, w), 1 / Math.max(1, h), maxU, maxV);
     ubo.setTexture(TEX, fits ? mask.texture : placeholder(scene, stateOf(scene)));
   }
 
