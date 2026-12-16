@@ -18,8 +18,11 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
-/** A host's `store` writing into `project()` (asked on every call, so it follows the open project). */
-export function lightmapUvStore(project: () => LightmapUvStoreProject | null): NonNullable<LightmapUvHost["store"]> {
+/**
+ * A host's `store` writing into `project()` (asked on every call, so it follows the open project). `what` names the
+ * stored data in the one warning a failed write gives (the mesh fields' `.sdf` companion uses this store too, ADR 0784 §1).
+ */
+export function lightmapUvStore(project: () => LightmapUvStoreProject | null, what = "lightmap UVs"): NonNullable<LightmapUvHost["store"]> {
   let warned = false;
   return async (path, bytes) => {
     const p = project();
@@ -35,10 +38,13 @@ export function lightmapUvStore(project: () => LightmapUvStoreProject | null): N
     } catch (err) {
       if (warned) return;
       warned = true;
-      console.warn(`[myco] couldn't store lightmap UVs in ${path}:`, err);
+      console.warn(`[myco] couldn't store ${what} in ${path}:`, err);
     }
   };
 }
 
 /** The editor's store: the open project. */
 export const projectLightmapUvStore = (): NonNullable<LightmapUvHost["store"]> => lightmapUvStore(() => currentProject.peek());
+
+/** The editor's store of mesh fields (`<model>.sdf`, ADR 0784 §1): the open project. */
+export const projectDistanceFieldStore = (): NonNullable<LightmapUvHost["store"]> => lightmapUvStore(() => currentProject.peek(), "mesh distance fields");

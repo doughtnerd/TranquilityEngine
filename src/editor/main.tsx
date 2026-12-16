@@ -19,9 +19,10 @@ import { setLodHost } from "../engine/models/lod/cache";
 import { workerImportGenerators } from "../engine/models/lod/workerGenerator";
 import { setLightmapUvHost } from "../engine/models/lightmapUv/cache";
 import { memoryClusterCache, setClusterHost } from "../engine/models/meshClusters";
+import { memoryDistanceFieldCache, setDistanceFieldHost } from "../engine/models/distanceField/cache";
 import { prefetchWhenIdle } from "./prefetch";
 import { projectLightmapUvCache, projectLodCache } from "./lodDiskCache";
-import { projectLightmapUvStore } from "./lightmapUvStore";
+import { projectDistanceFieldStore, projectLightmapUvStore } from "./lightmapUvStore";
 import { findSample } from "./samples";
 import { setStartActions, type StartActions } from "./startActions";
 import { installProjectTheme } from "./projectTheme";
@@ -42,6 +43,8 @@ const importGenerators = workerImportGenerators();
 setLodHost({ generate: importGenerators.lods, cache: projectLodCache() });
 setLightmapUvHost({ generate: importGenerators.lightmapUvs, cache: projectLightmapUvCache(), store: projectLightmapUvStore() });
 setClusterHost({ generate: importGenerators.clusters, cache: memoryClusterCache() });
+// Mesh distance fields (ADR 0784 §1): built in the same worker, stored beside each model as `<model>.sdf`.
+setDistanceFieldHost({ generate: importGenerators.distanceField, cache: memoryDistanceFieldCache(), store: projectDistanceFieldStore() });
 
 const session = () => import("./session");
 const opening = () => import("./editorOpening");
