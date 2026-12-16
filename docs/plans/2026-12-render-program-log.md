@@ -414,3 +414,4 @@
 
 - **Started:** M5 wave 2 (many-lights passes, screen traces) and M6 wave 2 (the global field, traces, debug views),
   in parallel with the CPU profiling agent and M3 wave 4. Both add a task to `frameGraph.ts`; the coordinator merges.
+- **e2e after W2-G and M6 wave 1** (chromium: assetbrowser, assets, hierarchy-create, inspector-fields, lod, projectsettings, graphics, shaderassets): 42 passed. Stories for the two new inspectors: 4 passed.
