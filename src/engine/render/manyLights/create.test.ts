@@ -1,0 +1,166 @@
+// ADR 0783 (T17): the ManyLights port on a recording device. Every quality builds; a view's frame records the chain,
+// the grid and lists, sampling, the trace, shading and both filters in that order into the caller's encoder; the
+// parameters it writes (tiles, tier settings, sample grid, the cut on the first frame and on a resize, last frame's size
+// otherwise); outputs and counters are the same objects every frame; a steady frame makes nothing on the device.
+import { describe, expect, it } from "vitest";
+import { MANY_LIGHTS_TIERS, type ManyLightsLevel } from "../lights/manyLightRules";
+import { createManyLights, LIGHT_THRESHOLD, NO_FAR_PLANE } from "./create";
+import { fakeGpu } from "./fakeGpu.testSupport";
+import type { ManyLightDescription, ManyLightsOptions, ManyLightsViewState } from "./index";
+import { PARAMS, VIEW_FLAGS } from "./layout";
+import { gridSize } from "./lightGrid";
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+function light(x: number): ManyLightDescription {
+  return { type: "point", position: [x, 1, 5], direction: [0, 0, 1], axisX: [1, 0, 0], axisY: [0, 1, 0], areaShape: "rectangle", width: 1, height: 1, range: 8, color: [10, 9, 8], spotAngle: 60, spotSoftness: 0.5, iesRow: -1, castShadows: true, sourceRadius: 0.05, shadowSoftness: 0.3, virtualMap: -1 };
+}
+
+function state(over: Partial<ManyLightsViewState> = {}): ManyLightsViewState {
+  return { view: IDENTITY, inverseView: IDENTITY, previousClip: IDENTITY, width: 1280, height: 720, near: 0.1, far: 500, projectX: 1.2, projectY: 0.7, jitterX: 0.1, jitterY: -0.2, exposure: 0.5, cut: false, ...over };
+}
+
+function setup(quality: ManyLightsLevel = "medium", views = 2) {
+  const gpu = fakeGpu();
+  const textures: string[] = [];
+  const options: ManyLightsOptions = {
+    quality,
+    maxWidth: 1920,
+    maxHeight: 1080,
+    views,
+    rg11b10: true,
+    textures: (w, h, label) => {
+      textures.push(`${label} ${w}x${h}`);
+      return { storage: { storage: label }, sampled: { sampled: label }, destroy() {} };
+    },
+  };
+  const ml = createManyLights(gpu.device, gpu.commands, options);
+  return { gpu, ml, textures };
+}
+
+const inputs = { depth: { t: "depth" }, normals: { t: "normals" }, reflectivity: { t: "refl" }, velocity: { t: "vel" }, version: 1 };
+
+/** The last params upload's words. */
+function params(gpu: ReturnType<typeof fakeGpu>): { u: (w: number) => number; f: (w: number) => number } {
+  const words = gpu.commands.writes.filter((w) => w.buffer.label === "many lights params").at(-1)!.words;
+  const f32 = new Float32Array(new Uint32Array(words).buffer);
+  return { u: (w) => words[w]!, f: (w) => f32[w]! };
+}
+
+describe("createManyLights", () => {
+  it("builds at every quality, with two rgba16float lighting textures per view at the largest size", () => {
+    for (const q of ["low", "medium", "high"] as ManyLightsLevel[]) {
+      const { ml, textures } = setup(q, 1);
+      const v = ml.addView()!;
+      expect(v).toBe(0);
+      expect(textures).toEqual(["many lights diffuse 1920x1080", "many lights specular 1920x1080"]);
+      expect(ml.outputs(v)).toEqual({ diffuse: { sampled: "many lights diffuse" }, specular: { sampled: "many lights specular" }, ratio: { sampled: "many lights diffuse" }, version: 1 });
+      ml.dispose();
+    }
+  });
+  it("hands out views until full", () => {
+    const { ml } = setup("low", 2);
+    expect([ml.addView(), ml.addView(), ml.addView()]).toEqual([0, 1, null]);
+    ml.removeView(0);
+    expect(ml.addView()).toBe(0);
+  });
+  it("records a view's passes in order into the caller's encoder", () => {
+    const { gpu, ml } = setup();
+    ml.setLights([light(0), light(2)], 2);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    const enc = gpu.encoder();
+    ml.encodeView(enc, v, inputs);
+    const pipelines = enc.log.filter((l) => l.startsWith("pipeline") || l.startsWith("clear"));
+    expect(pipelines).toEqual([
+      "pipeline main",
+      ...Array.from({ length: 5 }, (_, k) => `pipeline reduce${k + 1}`),
+      "clear many lights counters",
+      "pipeline coarse",
+      "pipeline grid0",
+      "pipeline grid1",
+      "pipeline grid2",
+      "pipeline grid3",
+      "pipeline lists",
+      "pipeline main",
+      "pipeline main",
+      "pipeline main",
+      "pipeline temporal",
+      "pipeline spatial",
+    ]);
+  });
+  it("writes the view's parameters: tiles, the tier, the sample grid, the cut on the first frame", () => {
+    for (const q of ["low", "medium", "high"] as ManyLightsLevel[]) {
+      const { gpu, ml } = setup(q);
+      ml.setLights([light(0), light(2), light(4)], 3);
+      const v = ml.addView()!;
+      ml.setView(v, state());
+      ml.encodeView(gpu.encoder(), v, inputs);
+      const p = params(gpu);
+      const t = MANY_LIGHTS_TIERS[q];
+      const g = gridSize(1280, 720);
+      expect([p.f(PARAMS.SIZE), p.f(PARAMS.SIZE + 1), p.f(PARAMS.FAR), p.f(PARAMS.EXPOSURE), p.f(PARAMS.THRESHOLD)]).toEqual([1280, 720, 500, 0.5, Math.fround(LIGHT_THRESHOLD)]);
+      expect([p.u(PARAMS.TILES_X), p.u(PARAMS.TILES_Y), p.u(PARAMS.LIST_TILES_X), p.u(PARAMS.LIGHT_COUNT)]).toEqual([g.tilesX, g.tilesY, g.listTilesX, 3]);
+      expect([p.u(PARAMS.SAMPLES), p.u(PARAMS.SAMPLE_STRIDE), p.u(PARAMS.SCREEN_STEPS), p.u(PARAMS.GRID_LIGHTS), p.u(PARAMS.LIST_LIGHTS), p.u(PARAMS.CELL_LIGHTS)]).toEqual([t.samples, t.sampleStride, t.screenSteps, t.gridLights, t.listLights, t.cellLights]);
+      expect([p.u(PARAMS.SAMPLE_WIDTH), p.u(PARAMS.SAMPLE_HEIGHT)]).toEqual([1280 / t.sampleStride, 720 / t.sampleStride]);
+      expect(p.u(PARAMS.FLAGS)).toBe(VIEW_FLAGS.CUT | VIEW_FLAGS.DEPTH_SKIP);
+    }
+  });
+  it("cuts on a camera cut and a resize, and otherwise reads last frame's size", () => {
+    const { gpu, ml } = setup();
+    const v = ml.addView()!;
+    const frame = (s: ManyLightsViewState) => {
+      ml.setView(v, s);
+      ml.encodeView(gpu.encoder(), v, inputs);
+      return params(gpu);
+    };
+    frame(state());
+    let p = frame(state());
+    expect(p.u(PARAMS.FLAGS) & VIEW_FLAGS.CUT).toBe(0);
+    expect(p.u(PARAMS.FRAME)).toBe(1);
+    expect(frame(state({ cut: true })).u(PARAMS.FLAGS) & VIEW_FLAGS.CUT).toBe(VIEW_FLAGS.CUT);
+    p = frame(state({ width: 1000, height: 600 }));
+    expect(p.u(PARAMS.FLAGS) & VIEW_FLAGS.CUT).toBe(VIEW_FLAGS.CUT);
+    expect([p.f(PARAMS.PREVIOUS_SIZE), p.f(PARAMS.PREVIOUS_SIZE + 1)]).toEqual([1000, 600]);
+    p = frame(state({ width: 1000, height: 600 }));
+    expect(p.u(PARAMS.FLAGS) & VIEW_FLAGS.CUT).toBe(0);
+    expect([p.f(PARAMS.PREVIOUS_SIZE), p.f(PARAMS.PREVIOUS_SIZE + 1)]).toEqual([1000, 600]);
+  });
+  it("gives a camera with no far plane the grid's default far", () => {
+    const { gpu, ml } = setup();
+    const v = ml.addView()!;
+    ml.setView(v, state({ far: 0 }));
+    ml.encodeView(gpu.encoder(), v, inputs);
+    expect(params(gpu).f(PARAMS.FAR)).toBe(NO_FAR_PLANE);
+  });
+  it("refuses a viewport past its largest", () => {
+    const { ml } = setup();
+    const v = ml.addView()!;
+    expect(() => ml.setView(v, state({ width: 2000 }))).toThrow(/passes/);
+  });
+  it("makes nothing on the device in a steady frame, and keeps its outputs and counters objects", () => {
+    const { gpu, ml } = setup("high");
+    const lights = [light(0), light(1), light(2)];
+    const v = ml.addView()!;
+    const outputs = ml.outputs(v);
+    const counters = ml.counters(v);
+    for (let f = 0; f < 2; f++) {
+      ml.setLights(lights, 3);
+      ml.setView(v, state());
+      ml.encodeView(gpu.encoder(), v, inputs);
+    }
+    const made = gpu.made.length;
+    for (let f = 0; f < 3; f++) {
+      ml.setLights(lights, 3);
+      ml.setView(v, state());
+      ml.encodeView(gpu.encoder(), v, inputs);
+    }
+    expect(gpu.made.slice(made)).toEqual([]);
+    expect(ml.outputs(v)).toBe(outputs);
+    expect(ml.counters(v)).toBe(counters);
+    // A new depth texture rebinds; nothing else is made.
+    ml.setView(v, state());
+    ml.encodeView(gpu.encoder(), v, { ...inputs, version: 2 });
+    expect(new Set(gpu.made.slice(made))).toEqual(new Set(["createBindGroup"]));
+  });
+});

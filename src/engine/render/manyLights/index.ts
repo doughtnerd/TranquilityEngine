@@ -82,9 +82,29 @@ export interface ManyLightsOptions {
   readonly maxHeight: number;
   /** Views at once (the camera, a scene view). */
   readonly views: number;
-  /** The adapter has `rg11b10ufloat-renderable`: lighting textures use it, else `rgba16float` (§5). */
+  /**
+   * The adapter has `rg11b10ufloat-renderable` (§5). Wave 2 writes both lighting textures as `rgba16float` whatever it
+   * says (storage textures; `rg11b10ufloat` storage needs a further feature, and the ratio rides in diffuse's alpha).
+   */
   readonly rg11b10: boolean;
+  /**
+   * Makes the lighting textures (wave 2): the renderer makes them so its materials can bind them. Without it the module
+   * makes plain WebGPU textures and hands out their views.
+   */
+  readonly textures?: ManyLightsTextureFactory;
 }
+
+/** A lighting texture: written by the module as an `rgba16float` storage texture, read by the materials. */
+export interface ManyLightsTexture {
+  /** The view the module binds as `texture_storage_2d<rgba16float, write>`. */
+  readonly storage: unknown;
+  /** What `outputs` hands the materials (the renderer's texture). */
+  readonly sampled: unknown;
+  destroy(): void;
+}
+
+/** Makes a `width × height` lighting texture (`rgba16float`, storage and sampled). */
+export type ManyLightsTextureFactory = (width: number, height: number, label: string) => ManyLightsTexture;
 
 /** A view registered with `addView`. */
 export type ManyLightsViewId = number;
@@ -131,13 +151,16 @@ export interface ManyLightsViewInputs {
   readonly version: number;
 }
 
-/** The lighting a view's opaque materials read (§1), at internal resolution, pre-exposed. */
+/**
+ * The lighting a view's opaque materials read (§1), at internal resolution from the texture's row 0 (the viewport's
+ * bottom), linear and not pre-exposed (wave 2: the scene's colour isn't, ADR 0707).
+ */
 export interface ManyLightsOutputs {
-  /** Shadowed diffuse irradiance of the local lights, without albedo (`rg11b10ufloat` or `rgba16float`). */
+  /** Shadowed diffuse irradiance of the local lights, without albedo, in rgb; the shadow ratio in alpha (`rgba16float`). */
   readonly diffuse: unknown;
-  /** Shadowed specular radiance (GGX with the pixel's roughness and specular colour). */
+  /** Shadowed specular radiance (GGX with the pixel's roughness and specular colour), in rgb (`rgba16float`). */
   readonly specular: unknown;
-  /** Shadowed over unshadowed luminance of the same samples (`r16float`), for lobes the pass can't shade. */
+  /** Shadowed over unshadowed luminance of the same samples, for lobes the pass can't shade: `diffuse`'s alpha (wave 2). */
   readonly ratio: unknown;
   /** Bumped whenever a texture above is replaced (a resize past the maximum, a lost device), so materials rebind. */
   readonly version: number;

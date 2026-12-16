@@ -1,0 +1,310 @@
+/**
+ * `createManyLights` (ADR 0783, T17): the `ManyLights` port composed from the light table, the blue noise and, per view,
+ * the depth chain, the light grid and lists, sampling, the trace, shading and the filters. Raw WebGPU, renderer-neutral.
+ * Internal.
+ *
+ * **A view's frame** (`encodeView`, one encoder, outside any pass), in order:
+ * 1. its parameters (`PARAMS`) and its counters' readback (last frame's counters, before the grid clears them) are
+ *    staged on `commands` (they land before the frame's encoder runs);
+ * 2. the depth chain, the grid and the visible lists (from last frame's samples, which sampling then overwrites, so one
+ *    samples buffer serves both frames), sampling, the trace, shading, the temporal and spatial filters.
+ * A cut, the first frame and a change of viewport size start the view over (`VIEW_FLAGS.CUT`: no lists, no history).
+ *
+ * **Memory a view holds** at its largest `W × H` internal viewport: the chain (`chainSize`, ≈ 11 B a pixel), the grid
+ * (`lightGrid.ts`), samples (`samples × 8` B a sample pixel), raw lighting (16 B a pixel), the histories (2 × 24 B a
+ * pixel) and the two output textures (2 × 8 B a pixel): about 95 B a pixel besides the grid, 156 MB at 1707 × 960.
+ *
+ * **Per frame** nothing is allocated: every record and dispatch list is made once per view, the parameter words are
+ * rewritten in place, and bind groups are made again only when a bound buffer or texture is replaced.
+ */
+import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
+import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
+import { MANY_LIGHTS_TIERS, type ManyLightsTier } from "../lights/manyLightRules";
+import { ManyLightsCounterReadback } from "./counters";
+import { Denoise, denoiseKernel } from "./denoise";
+import { CHAIN_LEVELS, DepthChain, DEPTH_CHAIN_KERNEL } from "./depthChain";
+import type { ManyLightDescription, ManyLights, ManyLightsCounters, ManyLightsOptions, ManyLightsOutputs, ManyLightsTexture, ManyLightsViewId, ManyLightsViewInputs, ManyLightsViewState } from "./index";
+import { PARAMS, SAMPLE, VIEW_FLAGS } from "./layout";
+import { gridSize, LIGHT_GRID_KERNEL, LightGrid } from "./lightGrid";
+import { LightTable } from "./lightTable";
+import { blueNoiseRanks } from "./noise";
+import { Sampling, sampleGrid, SAMPLING_KERNEL } from "./sampling";
+import { RAW_BYTES, Shade, SHADE_KERNEL } from "./shade";
+import { Trace, traceKernel } from "./trace";
+
+/** A light whose pre-exposed grey contribution at a pixel is under this isn't weighed (`PARAMS.THRESHOLD`). */
+export const LIGHT_THRESHOLD = 0.001;
+/** The grid's far plane for a camera with none (`maxZ` 0). */
+export const NO_FAR_PLANE = 10000;
+/** WebGPU `GPUTextureUsage`: TEXTURE_BINDING | STORAGE_BINDING. */
+const TEXTURE_USAGE = 0x04 | 0x08;
+
+interface MutableOutputs {
+  diffuse: unknown;
+  specular: unknown;
+  ratio: unknown;
+  version: number;
+}
+
+class View {
+  readonly params: GpuBuffer;
+  readonly words = new Uint32Array(PARAMS.WORDS);
+  readonly floats = new Float32Array(this.words.buffer);
+  readonly chain: DepthChain;
+  readonly grid: LightGrid;
+  readonly samples: GpuBuffer;
+  readonly raw: GpuBuffer;
+  readonly sampling: Sampling;
+  readonly trace: Trace;
+  readonly shade: Shade;
+  readonly denoise: Denoise;
+  readonly readback: ManyLightsCounterReadback;
+  readonly textures: [ManyLightsTexture, ManyLightsTexture];
+  readonly outputs: MutableOutputs;
+  width = 0;
+  height = 0;
+  far = 0;
+  cut = true;
+  previousWidth = -1;
+  previousHeight = -1;
+  frame = 0;
+  boundInputs = -1;
+  boundTable = -1;
+  bindVersion = 0;
+  // The kernels' inputs, rewritten in place when a bound resource changes.
+  readonly gridInputs: { params: GpuBuffer; lights: GpuBuffer; chain: GpuBuffer; samples: GpuBuffer; version: number };
+  readonly samplingInputs: Parameters<Sampling["encode"]>[1];
+  readonly traceInputs: Parameters<Trace["encode"]>[1];
+  readonly shadeInputs: Parameters<Shade["encode"]>[1];
+  readonly denoiseInputs: Parameters<Denoise["encode"]>[1];
+
+  constructor(
+    device: GpuDevice,
+    commands: GpuCommands,
+    readonly tier: ManyLightsTier,
+    options: ManyLightsOptions,
+    noise: GpuBuffer,
+    lights: GpuBuffer,
+    makeTexture: (w: number, h: number, label: string) => ManyLightsTexture,
+  ) {
+    const { maxWidth, maxHeight, quality } = options;
+    const storage = (label: string, bytes: number): GpuBuffer => device.createBuffer({ size: Math.max(16, bytes), usage: BUFFER.STORAGE | BUFFER.COPY_DST | BUFFER.COPY_SRC, label: `many lights ${label}` });
+    this.params = device.createBuffer({ size: PARAMS.WORDS * 4, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights params" });
+    this.chain = new DepthChain(device, commands, maxWidth, maxHeight);
+    this.grid = new LightGrid(device, maxWidth, maxHeight, tier);
+    const most = sampleGrid(maxWidth, maxHeight, tier);
+    this.samples = storage("samples", most.width * most.height * tier.samples * SAMPLE.WORDS * 4);
+    this.raw = storage("raw lighting", maxWidth * maxHeight * RAW_BYTES);
+    this.sampling = new Sampling(device);
+    this.trace = new Trace(device);
+    this.shade = new Shade(device);
+    this.denoise = new Denoise(device, quality, maxWidth, maxHeight);
+    this.readback = new ManyLightsCounterReadback(device, this.grid.poolCapacity);
+    this.textures = [makeTexture(maxWidth, maxHeight, "many lights diffuse"), makeTexture(maxWidth, maxHeight, "many lights specular")];
+    this.outputs = { diffuse: this.textures[0].sampled, specular: this.textures[1].sampled, ratio: this.textures[0].sampled, version: 1 };
+    const g = this.grid.buffers;
+    this.gridInputs = { params: this.params, lights, chain: this.chain.buffer, samples: this.samples, version: 0 };
+    this.samplingInputs = { params: this.params, lights, cells: g.cells, pool: g.pool, lists: g.lists, noise, samples: this.samples, counters: g.counters, depth: null, normals: null, reflectivity: null, version: 0 };
+    this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0 };
+    this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, version: 0 };
+    this.denoiseInputs = { params: this.params, raw: this.raw, counters: g.counters, depth: null, normals: null, reflectivity: null, velocity: null, diffuse: this.textures[0].storage, specular: this.textures[1].storage, version: 0 };
+  }
+
+  /** Point every kernel's inputs at this frame's textures and the table's buffer. */
+  rebind(inputs: ManyLightsViewInputs, lights: GpuBuffer): void {
+    const v = ++this.bindVersion;
+    this.gridInputs.lights = lights;
+    this.gridInputs.version = v;
+    const s = this.samplingInputs;
+    s.lights = lights;
+    s.depth = inputs.depth;
+    s.normals = inputs.normals;
+    s.reflectivity = inputs.reflectivity;
+    s.version = v;
+    const t = this.traceInputs;
+    t.lights = lights;
+    t.depth = inputs.depth;
+    t.normals = inputs.normals;
+    t.version = v;
+    const sh = this.shadeInputs;
+    sh.lights = lights;
+    sh.depth = inputs.depth;
+    sh.normals = inputs.normals;
+    sh.reflectivity = inputs.reflectivity;
+    sh.version = v;
+    const d = this.denoiseInputs;
+    d.depth = inputs.depth;
+    d.normals = inputs.normals;
+    d.reflectivity = inputs.reflectivity;
+    d.velocity = inputs.velocity;
+    d.version = v;
+  }
+
+  dispose(): void {
+    this.params.destroy();
+    this.chain.dispose();
+    this.grid.dispose();
+    this.samples.destroy();
+    this.raw.destroy();
+    this.sampling.dispose();
+    this.trace.dispose();
+    this.shade.dispose();
+    this.denoise.dispose();
+    this.readback.dispose();
+    for (const t of this.textures) t.destroy();
+  }
+}
+
+function copyMatrix(into: Float32Array, at: number, m: ArrayLike<number>): void {
+  for (let i = 0; i < 16; i++) into[at + i] = m[i] ?? 0;
+}
+
+/** A plain WebGPU lighting texture (no renderer): its view serves both as storage and as what materials bind. */
+function deviceTextures(device: GpuDevice): (w: number, h: number, label: string) => ManyLightsTexture {
+  return (width, height, label) => {
+    if (!device.createTexture) throw new Error("many lights: the device makes no textures; pass `textures`");
+    const texture = device.createTexture({ size: [width, height], format: "rgba16float", usage: TEXTURE_USAGE, label });
+    const view = texture.createView();
+    return { storage: view, sampled: view, destroy: () => texture.destroy() };
+  };
+}
+
+/** The `ManyLights` port on `device`, recording its uploads on `commands` (the frame's). */
+export function createManyLights(device: GpuDevice, commands: GpuCommands, options: ManyLightsOptions): ManyLights {
+  const tier = MANY_LIGHTS_TIERS[options.quality];
+  const table = new LightTable(device, commands, Math.max(64, tier.sizedForLights));
+  const noise = device.createBuffer({ size: blueNoiseRanks().byteLength, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights blue noise" });
+  commands.write(noise, 0, blueNoiseRanks());
+  const makeTexture = options.textures ?? deviceTextures(device);
+  const views: (View | null)[] = new Array(Math.max(1, options.views)).fill(null);
+  let lost = false;
+  device.lost?.then(() => {
+    lost = true;
+  });
+  // Compiled once per device (the views' kernels share these modules).
+  const probes = [DEPTH_CHAIN_KERNEL, LIGHT_GRID_KERNEL, SAMPLING_KERNEL, traceKernel(), SHADE_KERNEL, denoiseKernel(options.quality)].map((spec) => new GpuKernel(device, spec));
+  const compiled = Promise.all(probes.map((k) => k.ready)).then((all) => all.flat());
+
+  const viewOf = (id: ManyLightsViewId): View => {
+    const v = views[id];
+    if (!v) throw new Error(`many lights: no view ${id}`);
+    return v;
+  };
+
+  return {
+    compiled,
+    get lost() {
+      return lost;
+    },
+
+    setLights(lights: ArrayLike<ManyLightDescription>, count: number): void {
+      if (lost) return;
+      table.set(lights as readonly ManyLightDescription[], count);
+      for (const v of views) v?.readback.setLights(table.count);
+    },
+
+    addView(): ManyLightsViewId | null {
+      const id = views.indexOf(null);
+      if (id < 0) return null;
+      views[id] = new View(device, commands, tier, options, noise, table.buffer, makeTexture);
+      return id;
+    },
+
+    setView(id: ManyLightsViewId, state: ManyLightsViewState): void {
+      const v = viewOf(id);
+      if (state.width > options.maxWidth || state.height > options.maxHeight) throw new Error(`many lights: ${state.width} × ${state.height} passes ${options.maxWidth} × ${options.maxHeight}`);
+      const f = v.floats;
+      const w = v.words;
+      copyMatrix(f, PARAMS.VIEW, state.view);
+      copyMatrix(f, PARAMS.INVERSE_VIEW, state.inverseView);
+      copyMatrix(f, PARAMS.PREVIOUS_CLIP, state.previousClip);
+      const resized = state.width !== v.width || state.height !== v.height;
+      v.previousWidth = v.width;
+      v.previousHeight = v.height;
+      v.width = state.width;
+      v.height = state.height;
+      v.far = state.far;
+      v.cut = state.cut || resized || v.frame === 0;
+      f[PARAMS.SIZE] = state.width;
+      f[PARAMS.SIZE + 1] = state.height;
+      f[PARAMS.INVERSE_SIZE] = 1 / Math.max(1, state.width);
+      f[PARAMS.INVERSE_SIZE + 1] = 1 / Math.max(1, state.height);
+      f[PARAMS.NEAR] = state.near;
+      f[PARAMS.FAR] = state.far > 0 ? state.far : NO_FAR_PLANE;
+      f[PARAMS.PROJECT_X] = state.projectX;
+      f[PARAMS.PROJECT_Y] = state.projectY;
+      f[PARAMS.JITTER] = state.jitterX;
+      f[PARAMS.JITTER + 1] = state.jitterY;
+      f[PARAMS.EXPOSURE] = state.exposure;
+      f[PARAMS.THRESHOLD] = LIGHT_THRESHOLD;
+      const g = gridSize(state.width, state.height);
+      const s = sampleGrid(state.width, state.height, v.tier);
+      w[PARAMS.TILES_X] = g.tilesX;
+      w[PARAMS.TILES_Y] = g.tilesY;
+      w[PARAMS.COARSE_X] = g.coarseX;
+      w[PARAMS.COARSE_Y] = g.coarseY;
+      w[PARAMS.FRAME] = v.frame;
+      w[PARAMS.POOL_CAPACITY] = v.grid.poolCapacity;
+      w[PARAMS.CELL_LIGHTS] = v.tier.cellLights;
+      w[PARAMS.GRID_LIGHTS] = v.tier.gridLights;
+      w[PARAMS.LIST_LIGHTS] = v.tier.listLights;
+      w[PARAMS.SAMPLES] = v.tier.samples;
+      w[PARAMS.SAMPLE_STRIDE] = v.tier.sampleStride;
+      w[PARAMS.SCREEN_STEPS] = v.tier.screenSteps;
+      w[PARAMS.DEPTH_LEVELS] = CHAIN_LEVELS;
+      w[PARAMS.FLAGS] = VIEW_FLAGS.DEPTH_SKIP | (v.cut ? VIEW_FLAGS.CUT : 0);
+      w[PARAMS.LIST_TILES_X] = g.listTilesX;
+      w[PARAMS.SAMPLE_WIDTH] = s.width;
+      w[PARAMS.SAMPLE_HEIGHT] = s.height;
+      f[PARAMS.PREVIOUS_SIZE] = v.cut ? state.width : v.previousWidth;
+      f[PARAMS.PREVIOUS_SIZE + 1] = v.cut ? state.height : v.previousHeight;
+    },
+
+    removeView(id: ManyLightsViewId): void {
+      const v = views[id];
+      if (!v) return;
+      views[id] = null;
+      commands.submitted(() => v.dispose());
+    },
+
+    encodeView(encoder: GpuEncoder, id: ManyLightsViewId, inputs: ManyLightsViewInputs): void {
+      if (lost) return;
+      const v = viewOf(id);
+      if (v.width === 0 || v.height === 0) return;
+      v.words[PARAMS.LIGHT_COUNT] = table.count;
+      commands.write(v.params, 0, v.words);
+      v.readback.request(commands, v.grid.buffers.counters);
+      if (inputs.version !== v.boundInputs || table.version !== v.boundTable) {
+        v.boundInputs = inputs.version;
+        v.boundTable = table.version;
+        v.rebind(inputs, table.buffer);
+      }
+      const s = sampleGrid(v.width, v.height, v.tier);
+      v.chain.encode(encoder, inputs.depth, inputs.version, v.width, v.height, v.far);
+      v.grid.encode(encoder, v.gridInputs, v.width, v.height);
+      v.sampling.encode(encoder, v.samplingInputs, s.width, s.height);
+      v.trace.encode(encoder, v.traceInputs, s.width, s.height);
+      v.shade.encode(encoder, v.shadeInputs, v.width, v.height);
+      v.denoise.encode(encoder, v.denoiseInputs, v.width, v.height);
+      v.frame = (v.frame + 1) % 0x40000000;
+    },
+
+    outputs(id: ManyLightsViewId): ManyLightsOutputs {
+      return viewOf(id).outputs;
+    },
+
+    counters(id: ManyLightsViewId): ManyLightsCounters {
+      return viewOf(id).readback.counters;
+    },
+
+    dispose(): void {
+      for (let i = 0; i < views.length; i++) {
+        views[i]?.dispose();
+        views[i] = null;
+      }
+      for (const k of probes) k.dispose();
+      table.dispose();
+      noise.destroy();
+    },
+  };
+}
