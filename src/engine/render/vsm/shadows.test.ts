@@ -40,7 +40,7 @@ function fakeDevice() {
         bytes: new Uint8Array(size),
         destroy: () => {},
         mapAsync: async () => {},
-        getMappedRange: () => b.bytes.buffer.slice(0),
+        getMappedRange: () => (b.bytes.buffer as ArrayBuffer).slice(0),
         unmap: () => {},
       };
       buffers.push(b);

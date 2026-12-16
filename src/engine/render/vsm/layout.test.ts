@@ -222,6 +222,12 @@ describe("virtual shadow GPU records (ADR 0782)", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
+  it("names no field with a word WGSL reserves (the parser refuses the whole module)", () => {
+    // WGSL §15.2's reserved words a record field could plausibly take (`target` was one).
+    const reserved = new Set("target filter sample type handle module self set static use pass move from match mod ref".split(" "));
+    for (const r of RECORDS) for (const f of r.fields) expect(reserved.has(f.name), `${r.name}.${f.name}`).toBe(false);
+  });
+
   it("makes atomic forms of the records kernels update atomically, with atomic<u32> exactly there", () => {
     const atomic = RECORDS.filter((r) => r.fields.some((f) => f.atomic)).map((r) => r.name).sort();
     expect(atomic).toEqual(["VsmBin", "VsmBucket", "VsmCounters", "VsmList", "VsmPageEntry"]);

@@ -12,12 +12,15 @@
  * | `index.ts` (this) | M4 lead | The port: `VirtualShadows` and the shapes it takes. Contract; changes go through the lead |
  * | `layout.ts`, test | M4 lead, then T2 | Every GPU record's words and the WGSL generated from them. Contract |
  * | `pageMath.ts`, test | M4 lead (signatures), T1 | Pure page math in TypeScript and its KSL mirror for the kernels |
- * | `pool.ts`, `manage.ts`, tests | T3 | The pool's pages, free list, LRU, allocation and the render and compose lists |
- * | `marking.ts`, test | T4 | Marking from a view's depth, coarse pages, local lights' tile masks |
- * | `casters.ts`, `invalidate.ts`, tests | T5 | The caster table's uploads and the invalidation kernel |
- * | `cull.ts`, test | T6 | Pairs, bins and indirect arguments |
- * | `counters.ts`, test | T8 | Counter readback, the frame's stats |
- * | `shadows.ts` | M4 lead | `createVirtualShadows`: composes the above behind this port |
+ * | `rules.ts`, test | M4 lead, T3–T6 | Every kernel's decision rules in KSL (with `PAGE_MATH`), compiled into each kernel |
+ * | `kernel.ts` | M4 lead | Bindings by name, `vsmKernel`, shared WGSL helpers, pipelines |
+ * | `pool.ts`, `manage.ts`, test | T3 | The pool's layout and first contents; free stack, LRU, allocation, render and compose lists |
+ * | `maps.ts`, test | T3 | The map table: sun levels snapped and scrolled, local lights' rows, release |
+ * | `marking.ts` | T4 | Marking from a view's depth, coarse pages, local lights' tile masks |
+ * | `casters.ts`, `invalidate.ts`, test | T5 | The caster table's uploads, dirty boxes, and the invalidation kernel |
+ * | `cull.ts` | T6 | Pairs, bins and indirect arguments |
+ * | `counters.ts` | T8 | Counter readback |
+ * | `shadows.ts`, test | M4 lead | `createVirtualShadows`: composes the above behind this port (fake-device tests) |
  * | `raster.ts`, `project.ts`, `receiver.ts` | wave 2 (T11, T14, T15) | The raster, the projection, forward lookups |
  *
  * Elsewhere in wave 1: T7 `core/graphics.ts` (`virtualShadows`) and the tier inspector; T9
