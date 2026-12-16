@@ -107,7 +107,11 @@ export class WaterSurface extends Component {
    * scales with `waveScale`; buoyancy floats on it. 0: the waterline stays put.
    */
   @field(Number) swash = SWASH_HEIGHT;
-  /** Foam along the shore line, out to this many metres from it (ADR 0663 §2; 0: none). Needs `depthMap`. */
+  /**
+   * Foam along the shore line, out to this many metres from it (ADR 0663 §2; 0: none). Needs `depthMap`. With a
+   * run-up (`swash` above 0) it is the breaking waves' foam instead, coming in with each wave out to this many metres
+   * and riding up the beach with the sheet (ADR 0772).
+   */
   @field(Number) shoreFoam = 1.5;
   /**
    * Foam where things not in the shore map (hulls, moving bodies) meet the water, within this many metres of the
