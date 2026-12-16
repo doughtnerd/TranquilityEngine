@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// The night city's dirty-mark counter (CPU pass 3): `node tools/nightcity-bench/run.mjs --dirty-counts [options]`.
+//
+// Counts, per frame, the marks that make Babylon work a material's defines out again, in a real render (the frame graph
+// runs only in a browser; NullEngine can't): lights marking their meshes (`Light._markMeshesAsLightDirty`), meshes
+// marking their submeshes (`AbstractMesh._markSubMeshesAsLightDirty`), materials marking theirs (`Material.markAsDirty`,
+// `_markAllSubMeshesAsDirty`), defines marked dirty (`MaterialDefines.markAsLightDirty`, `markAllAsDirty`), and the PBR
+// readiness checks that find their light defines dirty and rebuild them (`PBRBaseMaterial.isReadyForSubMesh`), plus
+// shadow generators rebuilding a caster's defines (`ShadowGenerator._prepareShadowDefines`). Counts, not times.
+//
+// The counters are wrapped in the page from here (`page.evaluate`, on the prototypes reached from the running scene), so
+// nothing of them ships. It prints each frame's totals, then the steady frames' marks by light or mesh name and by the
+// caller's stack (a profiling player, `MYCO_PLAYER_PROFILE=1`, keeps the function names), and fails (exit 1) when a
+// steady frame rebuilds more light defines than `--max-light-rebuilds` (default 0) or marks more than `--max-marks`
+// (default 0).
+//
+// In a container, WebGPU needs a headed Chromium in a virtual display, its GPU watchdog off; software rendering takes
+// seconds a frame:
+//   xvfb-run -a -s "-screen 0 1920x1080x24" node tools/nightcity-bench/run.mjs --dirty-counts --browser chromium
+// Options: --count N (frames counted, default 40), --steady N (the last N of them are the steady ones, default 10),
+// --size WxH (default 1280x720), --tier NAME, --max-light-rebuilds N, --max-marks N, --stack N (stack frames kept, 8).
+import { existsSync } from "node:fs";
+
+const PREFIX = "[nightcity-bench]";
+
+/** The counters, installed in the page: everything here runs in the browser. */
+function install(stackDepth) {
+  const g = globalThis;
+  if (g.__dirtyCounts) return true;
+  const isScene = (o) => o && Array.isArray(o.meshes) && Array.isArray(o.lights) && Array.isArray(o.materials) && typeof o.getEngine === "function";
+  // The engine's Babylon scenes, found by walking the running Engine's objects (the player keeps it on `window.engine`).
+  const scenes = new Set();
+  const seen = new WeakSet();
+  const queue = [[g.engine, 0]];
+  while (queue.length) {
+    const [o, depth] = queue.shift();
+    if (!o || typeof o !== "object" || seen.has(o) || depth > 7) continue;
+    seen.add(o);
+    if (isScene(o)) {
+      scenes.add(o);
+      continue;
+    }
+    if (o instanceof Map) for (const v of o.values()) queue.push([v, depth + 1]);
+    else if (Array.isArray(o)) for (const v of o.slice(0, 50)) queue.push([v, depth + 1]);
+    else if (!ArrayBuffer.isView(o)) for (const k of Object.keys(o)) queue.push([o[k], depth + 1]);
+  }
+  const scene = [...scenes].sort((a, b) => b.meshes.length - a.meshes.length)[0];
+  if (!scene || scene.lights.length === 0 || scene.materials.length === 0) return false;
+  const engine = scene.getEngine();
+  const owner = (o, name) => {
+    for (let p = Object.getPrototypeOf(o); p; p = Object.getPrototypeOf(p)) if (Object.prototype.hasOwnProperty.call(p, name)) return p;
+    return null;
+  };
+  const frames = new Map(); // frameId -> Map<key, count>
+  const stacks = new Map(); // frameId -> Map<"kind | name | stack", count>
+  const bump = (map, frame, key) => {
+    let m = map.get(frame);
+    if (!m) map.set(frame, (m = new Map()));
+    m.set(key, (m.get(key) ?? 0) + 1);
+  };
+  const stackOf = () => {
+    const lines = new Error().stack.split("\n").slice(3, 3 + stackDepth);
+    return lines.map((l) => l.trim().replace(/^at /, "").replace(/\(?https?:\/\/[^/]+\//, "(").replace(/:\d+\)?$/, ")")).join(" < ");
+  };
+  const wrap = (proto, name, kind, label, withStack, before) => {
+    if (!proto) return `${kind}: not found`;
+    const original = proto[name];
+    proto[name] = function (...args) {
+      const frame = engine.frameId;
+      if (before) before.call(this, frame, args);
+      else {
+        bump(frames, frame, kind);
+        if (withStack) bump(stacks, frame, `${kind} | ${label(this, args)} | ${stackOf()}`);
+      }
+      return original.apply(this, args);
+    };
+    return `${kind}: wrapped`;
+  };
+  const nameOf = (o) => (o && (o.name || o.id)) || "?";
+  const notes = [];
+  const light = scene.lights[0];
+  const mesh = scene.meshes.find((m) => m.subMeshes?.length) ?? scene.meshes[0];
+  const material = scene.materials.find((m) => typeof m.isReadyForSubMesh === "function" && m.getClassName?.() === "PBRMaterial") ?? scene.materials[0];
+  notes.push(wrap(owner(light, "_markMeshesAsLightDirty"), "_markMeshesAsLightDirty", "light._markMeshesAsLightDirty", (l) => nameOf(l), true));
+  notes.push(wrap(owner(mesh, "_markSubMeshesAsLightDirty"), "_markSubMeshesAsLightDirty", "mesh._markSubMeshesAsLightDirty", (m) => nameOf(m), true));
+  notes.push(wrap(owner(material, "markAsDirty"), "markAsDirty", "material.markAsDirty", (m, a) => `${nameOf(m)} flag ${a[0]}`, true));
+  notes.push(wrap(owner(material, "_markAllSubMeshesAsDirty"), "_markAllSubMeshesAsDirty", "material._markAllSubMeshesAsDirty", (m) => nameOf(m), true));
+  // Defines: reached through a submesh that has some.
+  const withDefines = scene.meshes.flatMap((m) => m.subMeshes ?? []).find((s) => s.materialDefines);
+  if (withDefines) {
+    const defines = withDefines.materialDefines;
+    notes.push(wrap(owner(defines, "markAsLightDirty"), "markAsLightDirty", "defines.markAsLightDirty", () => "", true));
+    notes.push(wrap(owner(defines, "markAllAsDirty"), "markAllAsDirty", "defines.markAllAsDirty", () => "", true));
+  } else notes.push("defines: no submesh has defines yet");
+  // PBR readiness: a check that finds the light defines dirty (or no defines yet) works them out again.
+  const pbr = scene.materials.find((m) => m.getClassName?.() === "PBRMaterial");
+  if (pbr) {
+    notes.push(
+      wrap(owner(pbr, "isReadyForSubMesh"), "isReadyForSubMesh", "pbr.isReadyForSubMesh", null, false, function (frame, [m, subMesh]) {
+        bump(frames, frame, "pbr.isReadyForSubMesh");
+        const d = subMesh?.materialDefines;
+        const why = !d ? "pbr.rebuild:no-defines" : d._areLightsDirty ? "pbr.rebuild:lights-dirty" : d.isDirty ? "pbr.rebuild:other-dirty" : null;
+        if (why) {
+          bump(frames, frame, why);
+          bump(stacks, frame, `${why} | ${nameOf(m)} / ${nameOf(this)} | pass ${engine.currentRenderPassId}`);
+        }
+      }),
+    );
+  }
+  // Shadow generators: every readiness check builds the caster's defines.
+  const generator = scene.lights.map((l) => l.getShadowGenerator?.() ?? (l._shadowGenerators && [...l._shadowGenerators.values()][0])).find(Boolean);
+  if (generator) {
+    for (let p = Object.getPrototypeOf(generator); p; p = Object.getPrototypeOf(p)) {
+      if (Object.prototype.hasOwnProperty.call(p, "_prepareShadowDefines")) {
+        notes.push(wrap(p, "_prepareShadowDefines", "shadow._prepareShadowDefines", (gen, a) => `${nameOf(gen.getLight())} ${nameOf(a[0]?.getMesh())}`, false));
+        break;
+      }
+    }
+    notes.push(wrap(owner(generator, "isReady"), "isReady", "shadow.isReady", null, false));
+  } else notes.push("shadow generators: none yet");
+  g.__dirtyCounts = { frames, stacks, engine, notes };
+  return { meshes: scene.meshes.length, lights: scene.lights.length, materials: scene.materials.length, notes };
+}
+
+/** The counts as plain data: per frame, then the steady frames' keys. */
+function read(steadyFrom) {
+  const { frames, stacks, engine } = globalThis.__dirtyCounts;
+  const perFrame = [...frames.entries()].sort((a, b) => a[0] - b[0]).map(([f, m]) => [f, Object.fromEntries(m)]);
+  const steady = new Map();
+  for (const [f, m] of stacks) if (f >= steadyFrom) for (const [k, n] of m) steady.set(k, (steady.get(k) ?? 0) + n);
+  return { now: engine.frameId, perFrame, steady: [...steady.entries()].sort((a, b) => b[1] - a[1]) };
+}
+
+/** Parse this tool's own options (after run.mjs has taken its shared ones). */
+export function dirtyOptions(argv) {
+  const o = { frames: 40, steady: 10, maxLightRebuilds: 0, maxMarks: 0, stack: 8 };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const n = () => Number(argv[++i]);
+    if (a === "--count") o.frames = n();
+    else if (a === "--steady") o.steady = n();
+    else if (a === "--max-light-rebuilds") o.maxLightRebuilds = n();
+    else if (a === "--max-marks") o.maxMarks = n();
+    else if (a === "--stack") o.stack = n();
+  }
+  if (!(o.steady >= 1 && o.frames > o.steady)) throw new Error("--count must be more than --steady, which is at least 1");
+  return o;
+}
+
+/** The marks counted against `--max-marks`: those that make some material work its defines out again. */
+const MARKS = ["light._markMeshesAsLightDirty", "mesh._markSubMeshesAsLightDirty", "material._markAllSubMeshesAsDirty", "defines.markAsLightDirty", "defines.markAllAsDirty"];
+
+/** Run the counter on `url` (the served player) in `browser`'s new page; resolves to the exit code. */
+export async function countDirty(browser, url, d, size) {
+  const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  page.on("console", (msg) => {
+    if (msg.type() === "error") console.log(`  page: ${msg.text()}`);
+  });
+  page.on("pageerror", (err) => console.log(`  page error: ${err.message}`));
+  console.log(`${PREFIX} dirty counts: opening ${url}`);
+  await page.goto(url);
+  let installed = false;
+  for (let t = 0; !installed; t++) {
+    if (t > 600) throw new Error("the scene didn't load in 10 minutes");
+    await page.waitForTimeout(1000);
+    installed = await page.evaluate(install, d.stack).catch(() => false);
+  }
+  if (installed !== true) console.log(`${PREFIX} scene: ${installed.meshes} meshes, ${installed.lights} lights, ${installed.materials} materials; ${installed.notes.join("; ")}`);
+  const start = await page.evaluate(() => globalThis.__dirtyCounts.engine.frameId);
+  const end = start + d.frames;
+  const steadyFrom = end - d.steady;
+  let now = start;
+  while (now < end + 1) {
+    await page.waitForTimeout(2000);
+    const next = await page.evaluate(() => globalThis.__dirtyCounts.engine.frameId);
+    if (next !== now) console.log(`${PREFIX} frame ${next - start} / ${d.frames}`);
+    now = next;
+  }
+  const r = await page.evaluate(read, steadyFrom);
+  await context.close();
+  const keys = [...new Set(r.perFrame.flatMap(([, m]) => Object.keys(m)))].sort();
+  console.log(`\n${PREFIX} counts per frame (frames ${start}..${end}; steady from ${steadyFrom})`);
+  for (const [f, m] of r.perFrame) if (f >= start && f < end) console.log(`  ${String(f).padStart(6)}${f >= steadyFrom ? "*" : " "} ${keys.map((k) => `${k}=${m[k] ?? 0}`).join(" ")}`);
+  console.log(`\n${PREFIX} steady frames' marks by name and caller (total over ${d.steady} frames)`);
+  for (const [k, n] of r.steady.slice(0, 60)) console.log(`  ${String(n).padStart(6)}  ${k}`);
+  let worstRebuilds = 0;
+  let worstMarks = 0;
+  for (const [f, m] of r.perFrame) {
+    if (f < steadyFrom || f >= end) continue;
+    worstRebuilds = Math.max(worstRebuilds, m["pbr.rebuild:lights-dirty"] ?? 0);
+    worstMarks = Math.max(worstMarks, MARKS.reduce((s, k) => s + (m[k] ?? 0), 0));
+  }
+  const ok = worstRebuilds <= d.maxLightRebuilds && worstMarks <= d.maxMarks;
+  console.log(`\n${PREFIX} steady frames: at most ${worstRebuilds} light-define rebuilds (limit ${d.maxLightRebuilds}) and ${worstMarks} dirty marks (limit ${d.maxMarks}) a frame: ${ok ? "PASS" : "FAIL"}`);
+  return ok ? 0 : 1;
+}
+
+/** Whether Playwright's own Chromium is where the container keeps it. */
+export const containerChromium = () => (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
