@@ -121,6 +121,23 @@ for (const language of ["wgsl", "glsl"] as const) {
       if (!wgsl) expect(text.fragment.indexOf("vec3 mycoSkinPreintegrated(")).toBeLessThan(text.fragment.search(/lightingInfo computeClusteredLighting\(/));
     });
 
+    it("keeps the whole front diffuse with translucency, which only adds light from behind (no environment through the skin)", async () => {
+      for (const quality of ["High", "Low"] as const) {
+        Graphics._apply(quality);
+        const text = await skinText((m) => setSkin(m, { ...PARAMS, translucency: 0.7 }));
+        expect(defined(text.defines, "SS_TRANSLUCENCY")).toBe(true);
+        const lights = count(text.fragment, /aggShadow\s*\+=\s*shadow\s*;/g);
+        // Each light in both loops (GLSL's clustered function is written once) gets Babylon's undimmed diffuse back.
+        expect(count(text.fragment, /info\.diffuse = computeDiffuseLighting\(preInfo, lightColor\);/g)).toBe(lights + (wgsl ? lights : 1));
+        expect(text.fragment).not.toMatch(/info\.diffuse = info\.diffuse \* \(1\.0 - subSurfaceOut\.translucencyIntensity\)/);
+        // The environment's diffuse is left whole: Babylon's dimming and its transmitted irradiance are gone.
+        expect(defined(text.defines, "MYCO_SKIN")).toBe(true);
+        expect(text.fragment).toMatch(/finalIrradiance\*=\(mix\(1\.0 - subSurfaceOut\.translucencyIntensity, 1\.0, mycoSkinWhole\)\)\s*;/);
+        expect(text.fragment).toMatch(/finalIrradiance\+=\(subSurfaceOut\.refractionIrradiance \* \(1\.0 - mycoSkinWhole\)\)\s*;/);
+        expect(text.fragment).toMatch(/#ifdef MYCO_SKIN\s*mycoSkinWhole = 1\.0;/);
+      }
+    });
+
     it("samples the specular and curvature maps with the mesh's UVs", async () => {
       Graphics._apply("Low");
       const text = await skinText((m, scene) => {

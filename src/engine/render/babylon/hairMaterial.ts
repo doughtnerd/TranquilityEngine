@@ -8,7 +8,8 @@
  * - `CUSTOM_FRAGMENT_DEFINITIONS`: the KSL lobes in the material's language, the per-pixel globals the lighting reads
  *   (strand tangent, surface normal, shifts, roughness, transmission, rim tint, alpha cutoff) and the flow map;
  * - `CUSTOM_FRAGMENT_MAIN_BEGIN`: the alpha test's threshold (hashed from the world position and its screen
- *   derivative, salted per frame, or the cutoff), read where Babylon tests alpha (`alphaTestCutoff`);
+ *   derivative, salted per frame, and centred on the cutoff as cut-outs' is, `mycoHashedCut`; or the cutoff), read
+ *   where Babylon tests alpha (`alphaTestCutoff`);
  * - `CUSTOM_FRAGMENT_BEFORE_LIGHTS`: the strand tangent (the flow map's direction in tangent space, or the mesh
  *   tangent), made perpendicular to the final normal, and the lobe parameters. A hair shader graph (the `hair` target)
  *   writes the same globals after this, at the same point (its plugin's priority is higher);
@@ -131,7 +132,7 @@ const mainBegin = (language: PbrLanguage): string => {
     "#ifdef ALPHATEST",
     "mycoHairCut = ALPHATESTVALUE;",
     "#if defined(MYCO_HAIR) && defined(MYCO_HAIR_HASHED)",
-    `{\n${decl} = ${g.position};\nmycoHairCut = mycoHashedThreshold(hairP, ${g.derivative("hairP")}, ${g.uniform("mycoHairParams")}.z);\n}`,
+    `{\n${decl} = ${g.position};\nmycoHairCut = mycoHashedCut(mycoHashedThreshold(hairP, ${g.derivative("hairP")}, ${g.uniform("mycoHairParams")}.z), ALPHATESTVALUE);\n}`,
     "#endif",
     "#endif",
   ].join("\n");
@@ -307,12 +308,19 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
   private readonly hairs: HairScene;
   /** For `hardBindForSubMesh`, which Babylon calls on every draw (`bindForSubMesh` only when the material rebinds). */
   override registerForExtraEvents = true;
+  /** The engine's depth-write state a draw without depth writes put aside, which the material's unbind restores. */
+  private heldDepthWrite: boolean | null = null;
 
   constructor(material: Material) {
     super(material, HAIR_PLUGIN, 190, new HairDefines()); // before a hair graph's plugin (200), which overrides its globals
     this.hairs = hairScene(material.getScene());
     this.hairs.materials.add(material);
     this.register();
+    material.onUnBindObservable.add(() => {
+      if (this.heldDepthWrite === null) return;
+      material.getScene().getEngine().setDepthWrite(this.heldDepthWrite);
+      this.heldDepthWrite = null;
+    });
   }
 
   override getClassName(): string {
@@ -343,7 +351,6 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
     if (on) this.hairs.materials.add(this._material);
     else {
       this.hairs.materials.delete(this._material);
-      this._material.disableDepthWrite = false;
     }
     this.markAllDefinesAsDirty();
   }
@@ -397,9 +404,13 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
   /**
    * Every draw: records that hair drew, and does the depth prepass's part (ADR 0691 §3). A draw in the prepass marks its
    * submesh with the prepass's run; in the render pass that follows, a submesh so marked draws without writing depth
-   * (Babylon's `_afterBind` applies `disableDepthWrite` and `unbind` restores it): the prepass already wrote hair's depth,
-   * and with depth writes off the hardware can reject the hidden layers before shading them. Everywhere else (other
-   * cameras' passes, the geometry pass, probes, a frame without the prepass) hair writes depth as before.
+   * (the engine's depth writes go off here and the material's unbind puts them back): the prepass already wrote hair's
+   * depth, and with depth writes off the hardware can reject the hidden layers before shading them. Everywhere else
+   * (other cameras' passes, the geometry pass, probes, a frame without the prepass) hair writes depth as before.
+   *
+   * The material's own `disableDepthWrite` is never touched: other passes read it between draws (the geometry pass
+   * skips a material that doesn't write depth), and a flag left set by the render pass's last hair draw kept that hair
+   * out of the next frame's geometry pass, so volumetric fog, reading its depth, fogged the hair as sky.
    */
   override hardBindForSubMesh(_ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
     if (!this.on) return;
@@ -408,10 +419,12 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
     const pass = engine.currentRenderPassId;
     if (pass === h.prepassId) {
       h.drawn.set(subMesh, h.run);
-      this._material.disableDepthWrite = false;
       return;
     }
-    this._material.disableDepthWrite = pass === h.colourPass && h.prepassFrame === engine.frameId && h.drawn.get(subMesh) === h.run;
+    if (pass === h.colourPass && h.prepassFrame === engine.frameId && h.drawn.get(subMesh) === h.run && this.heldDepthWrite === null) {
+      this.heldDepthWrite = engine.getDepthWrite();
+      engine.setDepthWrite(false);
+    }
   }
 
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
@@ -484,6 +497,7 @@ export function setHair(m: PBRMaterial, params: HairParams | null): void {
     if (existing?.hair) {
       existing.hair = false;
       m.anisotropy.isEnabled = false;
+      m.isVertexOutputInvariant = false;
     }
     return;
   }
@@ -497,6 +511,11 @@ export function setHair(m: PBRMaterial, params: HairParams | null): void {
   m.roughness = params.primaryRoughness;
   m.anisotropy.isEnabled = true;
   m.anisotropy.intensity = 0;
+  // The render pass tests hair against the depth its prepass wrote (`DEPTHPREPASS`, another program): positions must
+  // come out bit for bit the same in both (WGSL `@invariant`, GLSL `invariant gl_Position`), or wherever the render pass
+  // lands a hair a hair's breadth behind its own prepass depth it fails the test and the sky shows through as a pale
+  // film, worst at grazing angles. Unreal's masked prepass does the same.
+  m.isVertexOutputInvariant = true;
 }
 
 /** @internal A hair material's flow map. */

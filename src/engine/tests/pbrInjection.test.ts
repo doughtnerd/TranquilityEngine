@@ -33,6 +33,8 @@ const LIGHTING: PbrPoint[] = ["directDiffuse", "directSpecular"];
 const MULTI: PbrPoint[] = ["alphaTestCutoff"];
 /** ADR 0761: the previous position of the motion vector, in `main` and in the prepass include. */
 const PREVIOUS: PbrPoint[] = ["previousPosition"];
+/** Expressions of Babylon's translucency, each replaced once with the code in parentheses. */
+const TRANSLUCENCY: PbrPoint[] = ["translucencyFront", "translucencyIrradiance"];
 
 /** `text` with `entries` applied as Babylon applies "!" keys: each match replaced, `$n` standing for its captures. */
 function patch(text: string, entries: { [key: string]: string }): string {
@@ -104,6 +106,17 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
             const patched = patch(source.fragment, pbrInjections(language, "fragment", { [point]: "CUT" }));
             expect(count(patched, /alpha\s*<\s*\(CUT\)/g)).toBe(2);
             expect(count(patched, /ALPHATESTVALUE/g)).toBe(count(source.fragment, /ALPHATESTVALUE/g) - 2);
+          });
+          continue;
+        }
+        if (TRANSLUCENCY.includes(point)) {
+          it(`${point} replaces its expression once, restating its statement with the ";"`, () => {
+            const [regex, replacement] = entry(language, point, "EXPR");
+            expect([...source.fragment.matchAll(regex)]).toHaveLength(1);
+            expect(replacement).toBe(point === "translucencyFront" ? "finalIrradiance*=(EXPR);" : "finalIrradiance+=(EXPR);");
+            const patched = patch(source.fragment, pbrInjections(language, "fragment", { [point]: "EXPR" }));
+            const statement = point === "translucencyFront" ? /finalIrradiance\s*\*=\s*\(EXPR\)\s*;/ : /finalIrradiance\s*\+=\s*\(EXPR\)\s*;/;
+            expect(patched).toMatch(statement);
           });
           continue;
         }

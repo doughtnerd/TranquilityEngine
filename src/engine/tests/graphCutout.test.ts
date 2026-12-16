@@ -58,7 +58,7 @@ describe("a shader graph's alpha clip is a cut-out edge (ADR 0760 §2)", () => {
     const hash = f.search(/mycoCutoutHash = mycoHashedThreshold\(cutoutP, max\(length\(dpdx\(cutoutP\)\)/);
     const alpha = f.indexOf(`alpha = ${c.fragment.alpha};`);
     const at = f.indexOf(`mycoCutoutAt = ${c.fragment.alphaClip};`);
-    const hashed = f.indexOf("mycoCutoutCut = mycoCutoutHashedCut(mycoCutoutHash, mycoCutoutAt);", at);
+    const hashed = f.indexOf("mycoCutoutCut = mycoHashedCut(mycoCutoutHash, mycoCutoutAt);", at);
     const clip = f.indexOf("if (alpha < mycoCutoutCut) { discard; }");
     expect(hash).toBeGreaterThan(0);
     expect(hash).toBeLessThan(alpha); // in uniform control flow, at the start of main

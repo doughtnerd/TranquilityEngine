@@ -127,7 +127,9 @@ describe("hair's depth prepass (ADR 0691 §3)", () => {
       // Each draw puts the state back: colour writes after the prepass, depth writes after the hair.
       expect(s.engine.getColorWrite()).toBe(true);
       expect(s.engine.getDepthWrite()).toBe(true);
-      expect(s.hairMaterial.disableDepthWrite).toBe(true); // what the last hair draw used; the next draw sets its own
+      // The material's own setting is untouched: a pass that reads it (the geometry pass skips materials that don't write
+      // depth) still draws the hair.
+      expect(s.hairMaterial.disableDepthWrite).toBe(false);
     } finally {
       s.dispose();
     }

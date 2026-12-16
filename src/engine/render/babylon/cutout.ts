@@ -84,13 +84,6 @@ FN(KF, mycoCutoutTest, KF a) {
   mycoCutoutAlpha = a;
   return mycoCutoutCut;
 }
-
-FN(KF, mycoCutoutHashedCut, KF h, KF cutoff) {
-  if (h < 0.5) {
-    return 2.0 * h * cutoff;
-  }
-  return cutoff + (2.0 * h - 1.0) * (1.0 - cutoff);
-}
 `,
 );
 
@@ -112,7 +105,7 @@ const thresholdCode = (language: PbrLanguage, cutoff: string): string =>
     `mycoCutoutAt = ${cutoff};`,
     "mycoCutoutCut = mycoCutoutAt;",
     "#ifdef MYCO_CUTOUT_HASHED",
-    "mycoCutoutCut = mycoCutoutHashedCut(mycoCutoutHash, mycoCutoutAt);",
+    "mycoCutoutCut = mycoHashedCut(mycoCutoutHash, mycoCutoutAt);",
     "#endif",
     "#ifdef MYCO_CUTOUT_A2C",
     `if (${GLUE[language].params}.y > 0.5) {\nmycoCutoutCut = 0.0;\n}`,

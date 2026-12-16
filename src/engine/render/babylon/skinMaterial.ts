@@ -18,8 +18,9 @@
  * - `CUSTOM_FRAGMENT_MAIN_END` (with the subsurface pass): `subsurfaceFragmentOutput` writes the pixel's diffuse light
  *   before albedo (Babylon's irradiance over the albedo) and its profile id into the render pass's diffuse target.
  *
- * Translucency is Babylon's (`subSurface.isTranslucencyEnabled`, `translucency` its intensity, the thickness map in
- * green, tinted by the scattering colour).
+ * Translucency is Babylon's diffuse transmission (`subSurface.isTranslucencyEnabled`, `translucency` its intensity, the
+ * thickness map in green, tinted by the scattering colour), as light from behind only: `directDiffuse` and
+ * `TRANSLUCENCY` keep the whole front diffuse and leave out the environment seen through the skin.
  *
  * **The frame's profiles and visibility** (`SkinScene`, one per Babylon scene): every live skin plugin registers
  * itself, and its profile goes in the scene's `SubsurfaceProfileTable` (rebuilt only when a profile changes), which
@@ -98,6 +99,7 @@ GLOBAL(KV3, mycoSkinD);
 GLOBAL(KV2, mycoSkinLobe);
 GLOBAL(KF, mycoSkinSpec);
 GLOBAL(KF, mycoSkinCurv);
+GLOBAL(KF, mycoSkinWhole);
 `);
 
 /** Language-specific spellings of the glue. */
@@ -176,7 +178,9 @@ function mainBegin(language: PbrLanguage): string {
     `mycoSkinD = ${g.vec3}(1.0);`,
     `mycoSkinLobe = ${g.vec2}(0.6, 0.0);`,
     "mycoSkinCurv = 0.0;",
+    "mycoSkinWhole = 0.0;",
     "#ifdef MYCO_SKIN",
+    "mycoSkinWhole = 1.0;",
     `mycoSkinD = ${g.uniform("mycoSkinScatter")}.xyz;`,
     `mycoSkinLobe = ${g.uniform("mycoSkinLobes")}.xy;`,
     "#ifdef MYCO_SKIN_SPECMAP",
@@ -193,23 +197,40 @@ function mainBegin(language: PbrLanguage): string {
   ].join("\n");
 }
 
-/** Each light's diffuse, pre-integrated: Babylon's own scaled on the lit side (keeping its terms), the wrap past the terminator. */
+/**
+ * Each light's diffuse. Skin's translucency only adds light from behind (Babylon's diffuse transmission, past the
+ * terminator), as Unreal's subsurface models do: Babylon's slab model also keeps only `1 − translucency` of the front's
+ * diffuse, which left a face lit at 0.3 and red, so the front is Babylon's whole diffuse again. Pre-integrated (without
+ * the subsurface pass): that diffuse scaled on the lit side (keeping its terms), the wrap past the terminator.
+ */
 function directDiffuse(language: PbrLanguage): string {
   const decl = language === "wgsl" ? "let skinPre: vec3f" : "vec3 skinPre";
   return [
+    "#if defined(MYCO_SKIN) && defined(SS_TRANSLUCENCY) && !defined(SS_TRANSLUCENCY_LEGACY)",
+    "info.diffuse = computeDiffuseLighting(preInfo, lightColor);",
+    "#endif",
     "#ifdef MYCO_SKIN_PREINTEGRATED",
     `${decl} = mycoSkinPreintegrated(preInfo.NdotLUnclamped, mycoSkinCurv);`,
     "if (preInfo.NdotLUnclamped > 0.0) {",
     "info.diffuse = info.diffuse * skinPre / max(preInfo.NdotL, 0.0001);",
     "} else {",
     "info.diffuse = lightColor * skinPre * preInfo.attenuation;",
-    "#ifdef SS_TRANSLUCENCY",
-    "info.diffuse = info.diffuse * (1.0 - subSurfaceOut.translucencyIntensity);",
-    "#endif",
     "}",
     "#endif",
   ].join("\n");
 }
+
+/**
+ * The environment's diffuse: the whole front, as the lights' (`directDiffuse`), and none of the environment seen
+ * through the skin (Babylon's `refractionIrradiance`, the sky behind a head tinted by the scattering colour, which
+ * reddened every face under an open sky). Translucency is the lights' back-light alone.
+ */
+// One line each, read through the `mycoSkinWhole` global (1 for skin): preprocessor lines inside Babylon's expression
+// broke the WGSL Babylon compiles.
+const TRANSLUCENCY = {
+  translucencyFront: "mix(1.0 - subSurfaceOut.translucencyIntensity, 1.0, mycoSkinWhole)",
+  translucencyIrradiance: "subSurfaceOut.refractionIrradiance * (1.0 - mycoSkinWhole)",
+};
 
 /** Each light's specular: the material's lobe and the second, mixed. */
 const DIRECT_SPECULAR = [
@@ -262,6 +283,7 @@ export function skinFragmentCode(language: PbrLanguage): { [point: string]: stri
     ...pbrInjections(language, "fragment", {
       reflectanceFactors: `${g.vec4}(${g.uniform("vMetallicReflectanceFactors")}.rgb, ${g.uniform("vMetallicReflectanceFactors")}.a * mycoSkinSpec)`,
       directDiffuse: directDiffuse(language),
+      ...TRANSLUCENCY,
       directSpecular: DIRECT_SPECULAR,
       finalDiffuse: environment(language),
     }),

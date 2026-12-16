@@ -75,6 +75,16 @@ export const PBR_POINTS = {
    */
   irradiance: "fragment",
   /**
+   * Fragment: the share of the environment's diffuse Babylon's translucency (`SS_TRANSLUCENCY`) keeps on the front,
+   * `1.0 - subSurfaceOut.translucencyIntensity` as shipped. The code is the float expression in its place.
+   */
+  translucencyFront: "fragment",
+  /**
+   * Fragment: what Babylon's translucency adds to the environment's diffuse, the environment seen through the surface
+   * (`subSurfaceOut.refractionIrradiance` as shipped). The code is the vec3 expression in its place.
+   */
+  translucencyIrradiance: "fragment",
+  /**
    * Fragment, once per light (ADR 0691): code that may set `info.diffuse`, the light's diffuse lighting (light colour ×
    * attenuation × the diffuse term × N·L; before albedo, which Babylon applies to the sum, and before `shadow`, which
    * Babylon multiplies in as it adds it). It runs where Babylon adds the light to its totals: in the unrolled loop
@@ -203,6 +213,19 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "after",
     wgsl: statement("!var\\s+finalIrradiance\\s*:\\s*vec3f\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;", "var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;"),
     glsl: statement("!vec3\\s+finalIrradiance\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;", "vec3 finalIrradiance = reflectionOut.environmentIrradiance;"),
+  },
+  // Babylon's translucency in the final lit components (pbrBlockFinalLitComponents), the same in both languages. Each
+  // statement is restated whole with its ";": Babylon puts a line break after plugin code, and Babylon's WGSL
+  // processing drops a ";" left at the start of the next line.
+  translucencyFront: {
+    kind: "value",
+    wgsl: { match: "!finalIrradiance\\s*\\*=\\s*\\(\\s*1\\.0\\s*-\\s*subSurfaceOut\\.translucencyIntensity\\s*\\)\\s*;", restate: "", head: "finalIrradiance*=(", tail: ");" },
+    glsl: { match: "!finalIrradiance\\s*\\*=\\s*\\(\\s*1\\.0\\s*-\\s*subSurfaceOut\\.translucencyIntensity\\s*\\)\\s*;", restate: "", head: "finalIrradiance*=(", tail: ");" },
+  },
+  translucencyIrradiance: {
+    kind: "value",
+    wgsl: { match: "!finalIrradiance\\s*\\+=\\s*subSurfaceOut\\.refractionIrradiance\\s*;", restate: "", head: "finalIrradiance+=(", tail: ");" },
+    glsl: { match: "!finalIrradiance\\s*\\+=\\s*subSurfaceOut\\.refractionIrradiance\\s*;", restate: "", head: "finalIrradiance+=(", tail: ");" },
   },
   // ADR 0691. Unrolled loop: the diffuse code goes where Babylon's default branch adds the light's diffuse (the
   // `SHADOWCSMDEBUG<index>` line, which carries the index), the specular code just before it adds the specular, a few

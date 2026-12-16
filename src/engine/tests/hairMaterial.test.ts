@@ -83,7 +83,7 @@ for (const language of ["wgsl", "glsl"] as const) {
       expect(defined(taa.defines, "ALPHATEST")).toBe(true);
       expect(defined(taa.defines, "MYCO_HAIR_HASHED")).toBe(true);
       expect(count(taa.fragment, /alpha\s*<\s*\(mycoHairCut\)/g)).toBe(2);
-      expect(taa.fragment).toMatch(/mycoHairCut = mycoHashedThreshold\(hairP, max\(length\((dpdx|dFdx)\(hairP\)\)/);
+      expect(taa.fragment).toMatch(/mycoHairCut = mycoHashedCut\(mycoHashedThreshold\(hairP, max\(length\((dpdx|dFdx)\(hairP\)\)[^;]*, ALPHATESTVALUE\);/);
       Graphics._apply("Low");
       const plain = await hairText();
       expect(defined(plain.defines, "MYCO_HAIR_HASHED")).toBe(false);
@@ -111,6 +111,7 @@ for (const language of ["wgsl", "glsl"] as const) {
       });
       expect(defined(off.defines, "MYCO_HAIR")).toBe(false);
       expect(defined(off.defines, "ANISOTROPIC")).toBe(false);
+      expect(defined(off.defines, "VERTEXOUTPUT_INVARIANT")).toBe(false);
       // No hair code (its uniforms stay declared): the alpha test is Babylon's own, or the cut-out plugin's (ADR 0760 §2).
       expect(off.fragment).not.toContain("mycoHairCut");
       expect(off.fragment).toMatch(/\balpha\s*<\s*ALPHATESTVALUE\b/);
@@ -125,11 +126,14 @@ for (const language of ["wgsl", "glsl"] as const) {
       const lit = await hairText();
       expect(defined(depth.defines, "DEPTHPREPASS")).toBe(true);
       expect(defined(lit.defines, "DEPTHPREPASS")).toBe(false);
+      // Positions invariant in both programs, so the render pass meets the prepass's depth exactly (no pale film).
+      expect(defined(depth.defines, "VERTEXOUTPUT_INVARIANT")).toBe(true);
+      expect(defined(lit.defines, "VERTEXOUTPUT_INVARIANT")).toBe(true);
       // Otherwise the same defines: the same hash, salted the same way, and the same cutoff.
       const others = (t: { defines: string }) => t.defines.split("\n").filter((d) => !/\bDEPTHPREPASS\b/.test(d));
       expect(others(depth)).toEqual(others(lit));
       const f = depth.fragment;
-      const threshold = f.search(/mycoHairCut = mycoHashedThreshold\(/);
+      const threshold = f.search(/mycoHairCut = mycoHashedCut\(mycoHashedThreshold\(/);
       const stop = f.search(/#ifdef DEPTHPREPASS\b/);
       expect(threshold).toBeGreaterThan(0);
       expect(stop).toBeGreaterThan(threshold); // the threshold is set before Babylon's depth-only stop…

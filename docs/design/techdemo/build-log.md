@@ -2,6 +2,20 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Skin and hair (2026-12-15)
+
+ADR 0767, amending 0691:
+
+- **Skin** was far too red: Babylon's translucency dims the front light by `1 − translucencyIntensity` and adds the
+  environment through the skin. Skin now keeps the whole front light and adds only lights' back-light (Unreal's
+  subsurface profile). Two new PBR points switch the environment part. Seen natural from the front and from behind.
+- **Hair's pale sheet** beyond the scalp was volumetric fog: the prepass left the material's `disableDepthWrite` set
+  after the render pass, so the next geometry pass skipped that hair and the fog read sky depth there. Depth writes now
+  go off on the engine per draw and come back on unbind. Hair's hashed threshold is centred on its cutoff, and hair
+  draws with invariant positions.
+
+Not checked: WebGL2. Seen but not changed: pale, mottled highlights on the top of the hair against the low sun.
+
 ## Bug round: glass, parallax, swash, signs, hair, bunting (2026-12-15)
 
 Ten reported bugs, five agents on disjoint files plus fixes here (ADR 0762 to 0766):

@@ -6,7 +6,12 @@
  * of p's screen derivatives, which is the caller's: KSL has none), blended between the two nearest power-of-two scales
  * so it neither swims nor pops as the surface moves, and remapped so the result is uniform over (0, 1]. A pixel draws
  * where its alpha is at least the threshold, so on average it covers as much as its alpha says; a per-frame `salt`
- * gives TAA new noise each frame to average into a soft edge. Not public API (ADR 0010).
+ * gives TAA new noise each frame to average into a soft edge.
+ *
+ * `mycoHashedCut(h, cutoff)` centres such a threshold on a material's cutoff (ADR 0760 §2): a pixel whose alpha is at
+ * the cutoff draws half the frames, one at 1 always, one at 0 never. Textures' mips keep their coverage at the cutoff
+ * (`coverageMips.ts`), so the edge a distant surface shows is the one its cutoff gives up close; a test hashed over the
+ * whole of (0, 1] would draw a far surface's mip-averaged alpha as a see-through film. Not public API (ADR 0010).
  */
 import { shaderSource, type ShaderSource } from "./shaderSource/shaderSource";
 
@@ -37,5 +42,12 @@ FN(KF, mycoHashedThreshold, KV3 p, KF maxDeriv, KF salt) {
     r = 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
   }
   return clamp(r, 0.000001, 1.0);
+}
+
+FN(KF, mycoHashedCut, KF h, KF cutoff) {
+  if (h < 0.5) {
+    return 2.0 * h * cutoff;
+  }
+  return cutoff + (2.0 * h - 1.0) * (1.0 - cutoff);
 }
 `);

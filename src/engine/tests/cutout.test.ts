@@ -63,7 +63,7 @@ for (const language of ["wgsl", "glsl"] as const) {
       expect(defined(taa.defines, "MYCO_CUTOUT_HASHED")).toBe(true);
       expect(defined(taa.defines, "MYCO_CUTOUT_A2C")).toBe(false);
       expect(taa.fragment).toMatch(/mycoCutoutHash = mycoHashedThreshold\(cutoutP, max\(length\((dpdx|dFdx)\(cutoutP\)\)/);
-      expect(taa.fragment.indexOf("mycoCutoutCut = mycoCutoutHashedCut(mycoCutoutHash, mycoCutoutAt);")).toBeGreaterThan(taa.fragment.search(/mycoCutoutHash = mycoHashedThreshold/));
+      expect(taa.fragment.indexOf("mycoCutoutCut = mycoHashedCut(mycoCutoutHash, mycoCutoutAt);")).toBeGreaterThan(taa.fragment.search(/mycoCutoutHash = mycoHashedThreshold/));
       for (const tier of ["Low", "Medium"]) {
         Graphics._apply(tier); // off, SMAA
         const plain = await text();
