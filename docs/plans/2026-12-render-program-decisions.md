@@ -173,4 +173,12 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
       planar reflections, cookies or lens flare), so the showcase would never show M7. Dynamic resolution is off so the
       bench measures a fixed cost per upscaling mode, as game benchmarks do.
     - *Revert:* `samples/nightcity/project.json`'s tier entries.
+25. **D25. The upscaler's reactive composition (G) is written in the geometry pass, not a separate depth-equal pass.**
+    - *Why:* the geometry pass already draws every opaque and cutout surface once with the same vertex code and depth;
+      writing `Surface.reactive` into its linear-velocity blue costs no extra draw, compile or variant (4 B/px more on
+      upscaling cameras, ≈6.5 MB at 1707×960). ADR 0780 §1.4 proposed the separate pass.
+    - *Revert:* `reactiveMask.ts`'s `compositionTexture` and the `linearVelocityBlue` point.
+26. **D26. M7's planar views run after the geometry pass and the DBuffer, before the render pass** (W2-F).
+    - *Why:* graph order; the views read none of the camera's targets.
+    - *Revert:* the slot order in `frameGraph.ts`.
 

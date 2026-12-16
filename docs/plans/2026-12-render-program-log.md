@@ -182,3 +182,27 @@
     with it off, but also with every M7 field off. The coordinator made its tiers explicit (D24).
   - Known gap: editor Play keeps the editor's quality, so the saved upscaling choice is tested only in an exported game.
 
+## 2026-12-16: M7 W2-F and M3 T14 merged
+
+- **M7 W2-F (frame integration):** eight inert pass slots driven by `FeatureRequest`; features plug in through
+  `framePasses.ts` providers (`planar`, `dbuffer`, `post`); per-draw geometry flags in the normal target's alpha
+  (`geometryFlags.ts`); the DBuffer resolve patches handles for later readers; PBR injection points `surfaceNormal`,
+  `areaLighting`, `geometryNormalAlpha`, `linearVelocityBlue` (WGSL and GLSL). With no provider, plans, keys and graphs
+  are unchanged. 29 new tests fail on the old source; 329 pass after the merge.
+  - **ADR 0780 §1.4's G channel** is written from `Surface.reactive` through the geometry pass's linear-velocity blue
+    instead of the ADR's depth-equal pass (D25). Transparent surfaces' `reactive` isn't applied yet.
+- **M3 T14:**
+  - M1's last ticket, LOD fade in shadow maps, is done: casters draw both fade levels with the main pass's dither in a
+    `mycoShadowMap` variant; fading casters count as movers in kept cascades. Godot has no dither in shadows (it
+    switches at a threshold); this follows Unreal's documented behaviour.
+  - Cluster shadow views per cascade and a merged depth-only draw (`clusters/depthDraw.ts`, `clusterShadows.ts`), wired
+    into `shadowPasses.ts` and `meshes.ts`, **not yet attached**: `clusterDraws.ts` must create `ClusterShadows`, give
+    instances shadow bins and a `setCasts` (task queued after the pyramid fix, which also edits that file).
+  - Follow-up: in-view cluster instances would then cast twice into cascades (clusters and classic) until the expander
+    and `shadowCulling.ts` leave them out. Cluster casters always count as still.
+  - Merge conflict in `clusterDraws.test.ts` (both sides added tests); T14's test awaited T13's now-async `settle`.
+- **e2e after T13 and W3-C:** 11 passed; `graphics` (a tier preview read Low's scale) and `lod` (Play didn't start)
+  failed at load 8.5; rerun with W2-F and T14 merged. Slow: upscaling (2) and the night-city bench pass.
+- **Running:** the depth pyramid under dynamic resolution; M7 W2-A (DBuffer decals), W2-B (cookies, area shapes),
+  W2-C (planar reflections).
+
