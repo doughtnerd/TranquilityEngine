@@ -50,6 +50,12 @@
 // Other options: --sample NAME|DIR (default nightcity), --reuse (keep an existing export), --port N
 // (NIGHTCITY_BENCH_PORT), --timeout MINUTES (default 60), --cpu-profile FILE (with --open: the measured
 // frames' CPU profile written to FILE, e.g. bench.cpuprofile, with its top functions and files printed; profile.mjs).
+//
+// The dirty counter (CPU pass 3), `--dirty-counts` (with or without `--open`; e.g. `--open --tier Ultra --dirty-counts`):
+// the night city held still in a real browser, its per-frame marks that make Babylon work defines out again counted by
+// light, mesh or material name and by caller (source-mapped), printed as tables and written to
+// test-results/nightcity-dirty-counts.json (`--out`), PASS or FAIL against a limit (dirtyCounts.mjs, whose header has
+// its options: --count, --steady, --max-light-rebuilds, --max-marks, --stack, --wait-warm).
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -59,12 +65,14 @@ import { isMainModule } from "../isMainModule.mjs";
 import { compare, compareStation, formatComparison, formatStationComparison, formatStationReport, writeBaseline } from "./compare.mjs";
 import { DEFAULT_AT, TOGGLES, parseSet, patchProject, runCapture } from "./capture.mjs";
 import { PROFILE_ENV, builtPlayerKind, markPlayerKind, recordCpuProfile, wantedPlayerKind } from "./profile.mjs";
+import { countDirty, dirtyOptions } from "./dirtyCounts.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[nightcity-bench]";
 
 // --- Options ----------------------------------------------------------------------------------------------------------
 
+const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--stack", "--wait-warm"];
 const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn"];
 
 /** The command line as options. Throws on a bad one. */
@@ -98,10 +106,20 @@ export function parseArgs(argv) {
     else if (a === "--set") o.captureSet = { ...(o.captureSet ?? {}), ...parseSet(value()) };
     else if (a === "--mip-bias0") o.captureMipBias0 = true;
     else if (name in TOGGLES) (o.captureToggles ??= []).push(name);
+    else if (a === "--dirty-counts") o.dirtyCounts = true; // dirtyCounts.mjs
+    else if (DIRTY_FLAGS.includes(a)) (o.dirtyArgs ??= []).push(a, value());
     else if (PAGE_FLAGS.includes(name)) o.page[name] = value();
     else if (a === "-h" || a === "--help") o.help = true;
     else throw new Error(`unknown option ${a}`);
   }
+  // The dirty counter runs in a browser this tool opens (`--open`, the default for it).
+  if (o.dirtyCounts) {
+    if (o.how === "serve") throw new Error("--dirty-counts opens its own browser: drop --serve");
+    if (o.cpuProfile) throw new Error("--dirty-counts and --cpu-profile are separate runs");
+    o.how = "dirty";
+    o.dirty = dirtyOptions(o.dirtyArgs ?? []);
+    if (!argv.includes("--out")) o.out = join(root, "test-results/nightcity-dirty-counts.json");
+  } else if (o.dirtyArgs) throw new Error(`${o.dirtyArgs[0]} belongs to --dirty-counts`);
   const captureOnly = ["captureAt", "captureWarm", "captureSet", "captureMipBias0", "captureToggles"].filter((k) => o[k] !== undefined);
   if (!o.capture && captureOnly.length) throw new Error("--at, --warm, --set, --mip-bias0 and the --…-off toggles belong to --capture DIR");
   if (o.capture) {
@@ -133,6 +151,8 @@ export function parseArgs(argv) {
   // The container's gate measures the upscaling station: Native AA and Performance at a fixed scale (ADR 0780 §3.4).
   if (o.how === "spec") o.page = { bench: "poses", size: "640x360", modes: "nativeAA,performance", dynamic: "0", ...o.page };
   else if (o.how === "open") o.page = { bench: "path", size: o.page.station !== undefined ? "1920x1080" : "2560x1440", ...o.page };
+  // The dirty counter holds the first pose (a still camera) for as long as it counts.
+  else if (o.how === "dirty") o.page = { bench: "poses", modes: "native", size: "1280x720", warmup: "0", settle: "100000", samples: "1", ...o.page };
   else o.page = { bench: "path", ...o.page };
   return o;
 }
@@ -322,25 +342,34 @@ function gpuArgs(software) {
   return args;
 }
 
-/** A browser on this machine's GPU (Playwright's `channel`: the installed Chrome or Edge, or `o.browser`). */
-async function launchBrowser(o) {
+/** A browser on this machine's GPU (Playwright's `channel`: the installed Chrome or Edge, or Playwright's Chromium). */
+async function launchBrowser(o, extraArgs = []) {
   const { chromium } = await import("playwright");
   const channels = o.browser ? [o.browser] : ["chrome", "msedge", "chromium"];
-  let browser = null;
   const tried = [];
   for (const ch of channels) {
     try {
       const own = ch === "chromium";
       const executablePath = own && !existsSync(chromium.executablePath()) && existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined;
-      browser = await chromium.launch({ ...(own ? (executablePath ? { executablePath } : {}) : { channel: ch }), headless: o.headless, args: gpuArgs(o.software) });
+      const browser = await chromium.launch({ ...(own ? (executablePath ? { executablePath } : {}) : { channel: ch }), headless: o.headless, args: [...gpuArgs(o.software), ...extraArgs] });
       console.log(`${PREFIX} browser: ${ch} ${browser.version()}${o.headless ? " (headless)" : ""}`);
-      break;
+      return browser;
     } catch (err) {
       tried.push(`${ch}: ${String(err.message).split("\n")[0]}`);
     }
   }
-  if (!browser) throw new Error(`no browser could start:\n  ${tried.join("\n  ")}\nInstall Chrome or Edge, or run with --serve and open the address in any browser.`);
-  return browser;
+  throw new Error(`no browser could start:\n  ${tried.join("\n  ")}\nInstall Chrome or Edge, or run with --serve and open the address in any browser.`);
+}
+
+/** The dirty counter (dirtyCounts.mjs) in a browser on this machine's GPU; resolves to its exit code. */
+async function runDirty(url, o, served) {
+  // Software WebGPU takes seconds a frame: without this the GPU process restarts and the device is lost.
+  const browser = await launchBrowser(o, process.platform === "linux" || o.software ? ["--disable-gpu-watchdog"] : []);
+  try {
+    return await countDirty(browser, url, o.dirty, o.page.size.split("x").map(Number), { out: o.out, mapDirs: [served, join(root, "dist/player")] });
+  } finally {
+    await browser.close();
+  }
 }
 
 /** The page's context options for `--size` (its drawing buffer in device pixels), or the window's own size. */
@@ -434,11 +463,20 @@ export async function main(argv) {
     console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\nimport ")[0].replace(/^#!.*\n/, "").replace(/^\/\/ ?/gm, ""));
     return 0;
   }
-  if (o.cpuProfile) process.env[PROFILE_ENV] = "1"; // an unminified player with source maps (profile.mjs)
+  // An unminified player with source maps (profile.mjs): the profile's and the dirty counter's function names.
+  if (o.cpuProfile || o.how === "dirty") process.env[PROFILE_ENV] = "1";
   const { dir: project, name } = stageProject(o.sample);
   const out = join(root, "test-results", name === "nightcity" ? "nightcity-player" : `${name}-bench-player`);
   exportBuild(project, out, o.reuse);
 
+  if (o.how === "dirty") {
+    const server = await serve(out, o.port);
+    try {
+      return await runDirty(`${server.url}index.html?${benchQuery(o.page)}`, o, out);
+    } finally {
+      await server.close();
+    }
+  }
   if (o.how === "capture") {
     let patch = { tier: {}, graphics: {} };
     const rewrite = (path, body) => (path === "/project/project.json" ? Buffer.from(patchProject(body.toString("utf8"), patch)) : body);
