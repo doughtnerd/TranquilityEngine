@@ -44,6 +44,15 @@ const ONE_WAY: readonly (readonly [string, string, string])[] = [
   ["plugins/", "projectCode/", "projectCode links project code against the plugins' runtime modules"],
 ];
 
+/**
+ * ADR 0784: the distance field and GI are renderer-neutral (no Babylon backend: it drives them through their ports),
+ * and the field is the lower layer: GI and 0783's many lights read it, it reads neither.
+ */
+const FOLDER_RULES: readonly (readonly [string, readonly string[]])[] = [
+  ["engine/render/distanceField/", ["engine/render/babylon/", "engine/render/gi/", "engine/render/manyLights/"]],
+  ["engine/render/gi/", ["engine/render/babylon/", "engine/render/manyLights/"]],
+];
+
 describe("engine domain imports (ADR 0511)", () => {
   it("finds the engine's files and their imports (the scan works)", () => {
     expect(engineFiles).toContain("engine/boot/Engine.ts");
@@ -55,6 +64,15 @@ describe("engine domain imports (ADR 0511)", () => {
       .filter((f) => f.split("/").length > 2 && !OVER_BOOT.has(domainOf(f)))
       .flatMap((f) => importsOf(f).filter((t) => t.startsWith("engine/boot/")).map((t) => `${f} -> ${t}`));
     expect(stray).toEqual([]);
+  });
+
+  it("keeps the distance field below GI and many lights, and both off the Babylon backend (ADR 0784)", () => {
+    const stray = FOLDER_RULES.flatMap(([from, banned]) =>
+      sources(from.replace(/\/$/, "")).flatMap((f) => importsOf(f).filter((t) => banned.some((b) => t.startsWith(b))).map((t) => `${f} -> ${t}`)),
+    );
+    expect(stray).toEqual([]);
+    expect(sources("engine/render/distanceField").length).toBeGreaterThan(5); // the scan sees the folders
+    expect(sources("engine/render/gi").length).toBeGreaterThan(3);
   });
 
   it("keeps the former cycles one way", () => {
