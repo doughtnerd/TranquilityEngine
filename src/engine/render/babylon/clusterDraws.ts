@@ -481,11 +481,12 @@ export class ClusterDraws {
   }
 
   /**
-   * Whether renderers may draw through clusters: the device is there and the culling hasn't failed to compile. Renderers
+   * Whether renderers may draw through clusters: the device is there, the culling hasn't failed to compile and the switch
+   * (`Graphics._clusters`, ADR 0781 §9's A/B) is on; off, renderers release their instances and draw classic. Renderers
    * that acquire instances draw them in views once it compiled (`useView`).
    */
   get ready(): boolean {
-    return !this.failed && !this.disposed && !(this.culling?.lost ?? false);
+    return Graphics._clusters && !this.failed && !this.disposed && !(this.culling?.lost ?? false);
   }
 
   /** The cluster scene, made the first time a renderer qualifies (its buffers are ≈20 MB at the default capacities). */
@@ -618,7 +619,8 @@ export class ClusterDraws {
 
   /**
    * `camera` draws clusters this frame, as `view` sees it (a game camera's view, ADR 0781 §7). False when the scene has no
-   * room for another view: the view draws classic.
+   * room for another view or `Graphics._clusters` is off: the view draws classic. `pixelError` is the LOD bias's factor
+   * (`1 / lodBias`); the threshold is it times the tier's `clusterPixelError`.
    */
   useView(camera: Camera, view: VisibilityView, pixelError: number): boolean {
     const culling = this.culling;
@@ -660,7 +662,7 @@ export class ClusterDraws {
     // Pixels per unit of error at distance 1 (`ClusterViewState.pixelScale`), at the internal resolution it draws at.
     const height = v.internalHeight > 0 ? v.internalHeight : view.heightPx;
     s.pixelScale = s.orthographic ? height / Math.max(2 * view.orthoHalfHeight, 1e-6) : (height * view.sy) / 2;
-    s.pixelError = pixelError;
+    s.pixelError = pixelError * Graphics.tier.clusterPixelError; // the tier's threshold over its LOD bias
     s.near = view.near;
     s.layers = camera.layerMask >>> 0;
     v.visibility = view;

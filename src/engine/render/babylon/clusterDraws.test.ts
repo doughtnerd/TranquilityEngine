@@ -402,6 +402,27 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     expect(carrier.isEnabled()).toBe(false);
   });
 
+  it("draws classic in every view while the clusters switch is off, and clusters again once it's back on (ADR 0781 §9's A/B)", async () => {
+    rock("a", 3);
+    const s = await service();
+    const drawing = await settle(() => [view(s, "game", "camera")]);
+    const carrier = listOf(drawing, 0)[0]!;
+    expect(isCarrier(carrier)).toBe(true);
+    try {
+      Graphics._clusters = false;
+      frame();
+      const off = feature.prepareViews([view(s, "game", "camera")], null);
+      expect(listOf(off, 0).length).toBeGreaterThan(0);
+      expect(listOf(off, 0).some(isCarrier)).toBe(false);
+    } finally {
+      Graphics._clusters = true;
+    }
+    frame();
+    const on = feature.prepareViews([view(s, "game", "camera")], null);
+    expect(listOf(on, 0).map(isCarrier)).toEqual([true]);
+    expect(carrier.isEnabled()).toBe(true);
+  });
+
   it("makes the cluster scene only when a renderer first qualifies", async () => {
     rock("glass", 3, GLASS); // blended: never draws from a bin
     const s = await service();
@@ -649,6 +670,17 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     expect(internal).not.toBe(1080);
     expect(gpu.wrote([internal / 2, 1])).toBe(true);
   });
+
+  for (const [tier, threshold] of [["Low", 2 / 0.6], ["Medium", 1.5 / 0.8], ["High", 1], ["Ultra", 1 / 1.5]] as const) {
+    it(`cuts at the ${tier} tier's cluster pixel error over its LOD bias (${threshold.toFixed(3)} px)`, async () => {
+      Graphics.quality = tier;
+      rock("a", 3);
+      const s = await service();
+      await settle(() => [view(s, "game", "camera")]);
+      // The view's row: pixels per unit of error (1080 px over 90°), then the threshold.
+      expect(gpu.wrote([540, threshold])).toBe(true);
+    });
+  }
 
   // --- Shadows (ADR 0781 §7) -----------------------------------------------------------------------------------------
 
