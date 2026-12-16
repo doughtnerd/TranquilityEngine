@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "bench": "poses",
+  "path": "BenchPath",
+  "scene": "main",
+  "frames": 120,
+  "warmup": 60,
+  "tier": "Low",
+  "dynamic": false,
+  "size": [
+    480,
+    270
+  ],
+  "backend": "webgl2",
+  "adapter": {
+    "vendor": "",
+    "architecture": "",
+    "description": "",
+    "webgl": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "fallback": false
+  },
+  "software": true,
+  "modes": {
+    "native": {
+      "samples": 120,
+      "cpuMs": {
+        "p50": 92.8,
+        "p95": 246.8,
+        "p99": 380.7
+      },
+      "gpuMs": null,
+      "gpuSamples": 0,
+      "frameMs": {
+        "p50": 573,
+        "p95": 1354.5,
+        "p99": 2020.8
+      },
+      "drawCalls": {
+        "p50": 1324,
+        "max": 2410
+      },
+      "triangles": {
+        "p50": 348430,
+        "max": 778034
+      },
+      "internal": [
+        480,
+        270
+      ],
+      "output": [
+        480,
+        270
+      ],
+      "scale": 1
+    }
+  },
+  "skippedModes": []
+}
