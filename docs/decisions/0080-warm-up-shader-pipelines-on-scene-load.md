@@ -1,6 +1,6 @@
 # 0080. Scene loads warm up the shader pipelines their content will need, derived from what they reference
 
-- **Status:** Accepted, amended by 0185 (a particle effect's warm item is an effect player's warm state) and 0698 (a loading and a background speed; on WebGPU a frame's draws wait for their pipelines)
+- **Status:** Accepted, amended by 0185 (a particle effect's warm item is an effect player's warm state) 0698 (a loading and a background speed; on WebGPU a frame's draws wait for their pipelines) and 0769 (features warm content they make after the load's warm-up)
 - **Date:** 2026-11-06
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

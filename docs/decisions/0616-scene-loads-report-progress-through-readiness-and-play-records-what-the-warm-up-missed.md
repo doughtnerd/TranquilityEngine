@@ -1,6 +1,6 @@
 # 0616. Scene loads report progress through to readiness, a match World loads behind the screen it replaces, and play records what the warm-up missed
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0769 (readiness also waits for content features warm late)
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
