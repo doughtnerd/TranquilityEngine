@@ -146,10 +146,9 @@ const STAGE = { VERTEX: 1, FRAGMENT: 2 } as const;
 const TEXTURE = { COPY_SRC: 0x01, TEXTURE_BINDING: 0x04, RENDER_ATTACHMENT: 0x10 } as const;
 /** `GPUMapMode.READ`. */
 const MAP_READ = 1;
-/** The id and depth targets' formats, and their bytes a pixel together. */
+/** The id and depth targets' formats (8 bytes a pixel together: 16.6 MB at 1920 × 1080). */
 const ID_FORMAT = "r32uint";
 const DEPTH_FORMAT = "depth32float";
-const BYTES_PER_PIXEL = 8;
 
 const ID_WGSL = /* wgsl */ `
 @group(1) @binding(0) var<uniform> clusterIdClip: mat4x4f;
@@ -294,12 +293,6 @@ export class ClusterIdPass {
     return ok(this.id) && (format === undefined || ok(this.resolves.get(format)));
   }
 
-  /** Bytes the targets hold now (the ids and their depth), 0 when none is allocated. */
-  get targetBytes(): number {
-    const t = this.target;
-    return t ? t.width * t.height * BYTES_PER_PIXEL : 0;
-  }
-
   /**
    * Record the id pass of `source` into `encoder` (outside any pass), into targets of `width` × `height` (made or remade
    * at that size). False, recording nothing, until the pipeline is made (`prepare`).
@@ -439,7 +432,7 @@ export class ClusterIdPass {
   }
 
   /** A render pipeline, made asynchronously; a compile error is warned once and keeps it from drawing. */
-  private make(descriptor: { label: string }): Made {
+  private make(descriptor: { label: string; [key: string]: unknown }): Made {
     const made: Made = { pipeline: null, error: null, done: false };
     this.device.createRenderPipelineAsync(descriptor).then(
       (pipeline) => {

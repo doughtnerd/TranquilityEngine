@@ -52,6 +52,8 @@
 .view-menu-debug { margin: 4px 0 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; display: grid; gap: 4px; }
 .view-menu-debug legend { color: var(--muted); padding: 0 2px; }
 .view-menu-draw { margin: 0 0 4px; }
+.view-menu-draw .unavailable { color: var(--muted); }
+.view-menu-note { margin: 0; max-width: 240px; color: var(--muted); font-size: 0.9em; }
 
 /* The overdraw view's legend (ADR 0674): the ramp's stops, top-left of the scene view. Swatches take the ramp's own colours (data, not theme). */
 .overdraw-legend {

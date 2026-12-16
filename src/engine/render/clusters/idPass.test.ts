@@ -120,7 +120,6 @@ describe("ClusterIdPass: on demand", () => {
     const gpu = fakeDevice();
     const ids = new ClusterIdPass(gpu.device);
     expect([gpu.buffers.length, gpu.textures.length, gpu.layouts.length, gpu.modules.length]).toEqual([0, 0, 0, 0]);
-    expect(ids.targetBytes).toBe(0);
     ids.prepare();
     expect(ids.ready()).toBe(false);
     const { encoder, calls } = fakeEncoder();
@@ -129,7 +128,6 @@ describe("ClusterIdPass: on demand", () => {
     await settle();
     expect(ids.ready()).toBe(true);
     expect(gpu.textures).toEqual([]);
-    expect(ids.targetBytes).toBe(0);
   });
 
   it("sizes its targets to the view, reuses them while the size holds, and drops them on release", async () => {
@@ -143,7 +141,6 @@ describe("ClusterIdPass: on demand", () => {
     ]);
     expect(gpu.textures[0]!.usage & 0x01).toBe(0x01); // COPY_SRC: a pixel can be read back
     expect(gpu.textures[0]!.usage & 0x04).toBe(0x04); // TEXTURE_BINDING: the resolve reads it
-    expect(ids.targetBytes).toBe(64 * 32 * 8);
     for (let i = 0; i < 5; i++) ids.encode(encoder, 64, 32, s);
     expect(gpu.textures).toHaveLength(2);
 
@@ -156,7 +153,6 @@ describe("ClusterIdPass: on demand", () => {
 
     ids.release();
     expect(gpu.textures.every((t) => t.destroyed)).toBe(true);
-    expect(ids.targetBytes).toBe(0);
     ids.encode(encoder, 100, 50, s);
     expect(gpu.textures).toHaveLength(6);
   });

@@ -40,8 +40,8 @@ export interface RenderPolicy {
   sceneVisibility: SceneVisibilityTools;
   /**
    * The scene view's draw mode (ADR 0674, its View menu): shaded ("none"), or the transparent overdraw view, where
-   * opaque geometry shows dark grey and each pixel's colour says how many transparent layers cover it, or a lightmap
-   * debug view (ADR 0690 §8, with `lightmapDebug`). Game views ignore it.
+   * opaque geometry shows dark grey and each pixel's colour says how many transparent layers cover it, a lightmap
+   * debug view (ADR 0690 §8, with `lightmapDebug`), or a cluster debug view (ADR 0781 §5). Game views ignore it.
    */
   debugView: DebugView;
   /**
@@ -57,10 +57,16 @@ export interface RenderPolicy {
 }
 
 /**
- * @internal The scene view's draw modes: shaded, the transparent overdraw view (ADR 0674), or a lightmap debug view
- * (ADR 0690 §8): texel density, atlas charts, or the baked lighting alone.
+ * @internal The scene view's draw modes: shaded, the transparent overdraw view (ADR 0674), a lightmap debug view
+ * (ADR 0690 §8): texel density, atlas charts, or the baked lighting alone; or a cluster debug view (ADR 0781 §5, the id
+ * pass, WebGPU only): a colour per cluster, per triangle of each cluster, or per cluster LOD level.
  */
-export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked";
+export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels";
+
+/** @internal Whether a draw mode is a cluster debug view (ADR 0781 §5). */
+export function isClusterDebugView(view: DebugView): boolean {
+  return view === "clusters" || view === "clusterTriangles" || view === "clusterLevels";
+}
 
 /** @internal The lightmap debug mode a draw mode stands for, or null. */
 export function lightmapDebugMode(view: DebugView): LightmapDebugMode | null {

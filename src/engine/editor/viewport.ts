@@ -12,6 +12,7 @@ export type { EditorColors, EditorGrid, EditorOverlay, EditorViewport, GizmoHand
 export type { RenderDiagnostics, RenderStats } from "../render/RenderSurface";
 export type { DebugView } from "../render/renderPolicy";
 export { OVERDRAW_RAMP, overdrawCss, type OverdrawStop } from "../render/overdraw";
+export { CLUSTER_LEVEL_RAMP } from "../render/clusters/idPass";
 export { atlasColor, DENSITY_RAMP, LIGHTMAP_DEBUG_COLORS, type DensityStop } from "../render/lightmaps/debugView";
 export { sceneLightmapSettings } from "../render/lightmaps/settings";
 
