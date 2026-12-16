@@ -79,12 +79,14 @@ function sphere(rings: number, segments: number, uv: boolean): LodSource {
   const uvs = new Float32Array(count * 2);
   for (let r = 0; r <= rings; r++) {
     const theta = (r / rings) * Math.PI;
+    // Exact poles (sin π isn't 0 in floating point), so each pole's vertices weld into one.
+    const sin = r === 0 || r === rings ? 0 : Math.sin(theta);
     for (let s = 0; s <= segments; s++) {
       const phi = (s / segments) * Math.PI * 2;
       const v = r * (segments + 1) + s;
       // The seam column (s = segments) repeats s = 0's position exactly, so without UVs the weld merges it.
       const p = s === segments ? 0 : phi;
-      const n = [Math.sin(theta) * Math.cos(p), Math.cos(theta), Math.sin(theta) * Math.sin(p)];
+      const n = [sin * Math.cos(p), Math.cos(theta), sin * Math.sin(p)];
       positions.set(n, v * 3);
       normals.set(n, v * 3);
       uvs.set([s / segments, r / rings], v * 2);
@@ -296,17 +298,29 @@ describe("buildClusterDag", () => {
     const dag = await buildClusterDag(sphere(32, 64, true), SETTINGS);
     expectInvariants(dag, NORMAL_UV);
     expect(dag.levels).toBeGreaterThan(2);
-    // A triangle joining a u ≈ 0 corner to a u ≈ 1 corner would stretch the whole texture across it.
+    // A triangle joining a u = 0 wedge to a u = 1 one would stretch the whole texture across it, mirrored: every
+    // triangle of the source winds one way in UV space, and so must every simplified one that touches the seam.
     const uvs = dag.vertexStreams.uvs!;
-    let across = 0;
+    let across = 0, mirrored = 0, triangles = 0, seamTriangles = 0;
     for (let c = 0; c < dag.clusters.count; c++) {
       const v0 = dag.clusters.vertexStart[c];
       for (let t = dag.clusters.triangleStart[c]; t < dag.clusters.triangleStart[c + 1]; t++) {
-        const u = [0, 1, 2].map((k) => uvs[dag.clusters.vertices[v0 + dag.clusters.triangles[t * 3 + k]] * 2]);
+        const [a, b, d] = [0, 1, 2].map((k) => dag.clusters.vertices[v0 + dag.clusters.triangles[t * 3 + k]] * 2);
+        const u = [uvs[a], uvs[b], uvs[d]];
         if (Math.max(...u) - Math.min(...u) > 0.5) across++;
+        const area = (uvs[b] - uvs[a]) * (uvs[d + 1] - uvs[a + 1]) - (uvs[b + 1] - uvs[a + 1]) * (uvs[d] - uvs[a]);
+        const onSeam = u.some((x) => x === 0 || x === 1);
+        if (onSeam) {
+          seamTriangles++;
+          if (area < 0) mirrored++;
+        }
+        triangles++;
       }
     }
+    expect(triangles).toBeGreaterThan(dag.sourceTriangles);
+    expect(seamTriangles).toBeGreaterThan(0);
     expect(across).toBe(0);
+    expect(mirrored).toBe(0);
   });
 
   it("carries vertex colours, with and without attribute weighting", async () => {
@@ -321,7 +335,7 @@ describe("buildClusterDag", () => {
 
   it("makes a group terminal when it won't drop below 85 %", async () => {
     // A checkerboard of two surfaces: every vertex is shared by both, so every vertex is locked and nothing simplifies.
-    const source = plane(48, { surfaces: (x, z, k) => (x + z + k) % 2 });
+    const source = plane(96, { surfaces: (x, z, k) => (x + z + k) % 2 });
     const dag = await buildClusterDag(source, SETTINGS);
     expectInvariants(dag, NORMAL_UV);
     expect(dag.levels).toBe(1);
