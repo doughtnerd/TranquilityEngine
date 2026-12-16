@@ -165,7 +165,7 @@ export async function parseModel(path: string, url: string, settings: ImportSett
   if (useBaked && Assets.has(path + BAKED_SUFFIX)) {
     try {
       const baked = decodeBakedModel(await fetchBytes(Assets.url(path + BAKED_SUFFIX)), settings, (p) => Assets.url(p));
-      if (baked) return withImpostor(path, baked, settings, fetchBytes, warnOnce);
+      if (baked) return withImpostor(path, baked, settings, warnOnce);
       warnOnce(`${path}${BAKED_SUFFIX} was baked with other import settings; loading ${path} instead.`);
     } catch (err) {
       warnOnce(`Couldn't read ${path}${BAKED_SUFFIX} (${(err as Error).message}); loading ${path} instead.`);
@@ -219,7 +219,7 @@ export async function parseModel(path: string, url: string, settings: ImportSett
 /** `data` with what the import generates: lightmap UVs first, so every LOD level shares LOD0's (ADR 0690 §2). */
 async function generated(path: string, data: ModelData, settings: ImportSettings, lods: LodHost | null, lightmapUvs: LightmapUvHost | null, generateUvs: boolean): Promise<ModelData> {
   const withLevels = await withLods(path, await withLightmapUvs(path, data, settings, lightmapUvs, generateUvs), settings, lods);
-  return withImpostor(path, withLevels, settings, fetchBytes, warnOnce); // ADR 0770: after the mesh levels, the last level
+  return withImpostor(path, withLevels, settings, warnOnce); // ADR 0770: after the mesh levels, the last level
 }
 
 /**

@@ -4,6 +4,7 @@
 // tracks it, as reading the signal would.
 import { computed, untracked } from "@preact/signals";
 import type { ImportSettings } from "../../engine/scene/importSettings";
+import { formatJson } from "../../engine/core/jsonText";
 import { IMPOSTOR_SUFFIX, impostorColorPath, impostorNormalPath, type ImpostorSettings } from "../../engine/scene/lod/types";
 import { bakeImpostor } from "../thumbnails";
 import type { SceneFile } from "../../engine/scene/SceneLoader";
@@ -255,7 +256,7 @@ export const assets: AssetsSurface = {
     await project.writeBinary(impostorColorPath(path), baked.color);
     await project.writeBinary(impostorNormalPath(path), baked.normal);
     // The description last: a model reloads when it changes, by then with both atlases in place.
-    await project.writeBinary(path + IMPOSTOR_SUFFIX, new TextEncoder().encode(JSON.stringify(baked.description, null, 2) + "\n"));
+    await project.writeBinary(path + IMPOSTOR_SUFFIX, new TextEncoder().encode(formatJson(baked.description, { inlineArrays: "numbers" })));
     docVersion.value++;
   },
 };

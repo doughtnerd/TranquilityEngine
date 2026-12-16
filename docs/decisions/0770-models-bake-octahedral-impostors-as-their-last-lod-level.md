@@ -1,6 +1,6 @@
 # 0770. Models bake octahedral impostors as their last LOD level
 
-- **Status:** Proposed
+- **Status:** Proposed (built, awaiting acceptance)
 - **Date:** 2026-12-15
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
@@ -52,14 +52,20 @@ applying settings that turn it on, or change it, bakes.
 - Each frame renders into a render target the size of a frame and is read back; the frames are assembled into two
   atlases, each frame's transparent texels take their neighbours' colour (`render/textures/dilate.ts`, ADR 0766), and
   the atlases are written as PNGs.
-- Roughness and metallic are not baked: the impostor uses the model's surfaces' area-weighted means, as Unreal's
-  impostor material takes constants unless extra maps are baked.
+- Roughness and metallic are not baked: the impostor takes constants from its description, as Unreal's impostor
+  material does unless extra maps are baked. The bake writes 0.8 and 0 (a matte, non-metal prop); the description can
+  be edited by hand.
+- The baker runs on the editor's thumbnail renderer (`render/babylon/previews/impostorBaker.ts`); the capture replaces
+  each slot material's final colour with a define-selected record (albedo in sRGB, or normal and depth), so no uniform
+  changes between frames. The import panel's "Generate impostor" rows hold the settings and a Bake Impostor button
+  (`assets.bakeImpostor` in the editor SDK writes the three files).
 
 **3. Where it is stored.** Beside the model, as its lightmap UVs are: `<model>.impostor.json` (layout, frames,
-bounding sphere, roughness, metallic, and a key of the settings and the model's bytes) and
+bounding sphere, roughness, metallic) and
 `<model>.impostor.color.png`, `<model>.impostor.normal.png`. They are project files, exported with the model. A model
-whose settings ask for an impostor that isn't baked or whose key is stale draws without one, with a warning in the
-editor.
+whose settings ask for an impostor that isn't baked, or was baked with other settings (layout, frames, resolution),
+draws without one, with a warning. A changed model doesn't mark its impostor stale yet (open question). A new
+description loads the model again.
 
 **4. The impostor is the model's last LOD level.** Loading a model with a baked impostor attaches it to its LOD data
 (`ModelLods.impostor`, `scene/lod/types.ts`); a model without generated levels gets LOD0 as its only mesh level. The
@@ -69,9 +75,12 @@ the object is about a frame's size on a 1080-line screen (`frames` px per frame 
 and the debug colouring count it as a level.
 
 At the impostor level a renderer draws one card for its whole model, not its meshes: a draw key with the card mesh and
-the impostor material (ADR 0542's draw keys already hold the material, so it batches and instances as levels do). The
-crossfade between the last mesh level and the card is the same dither (`lodFade.ts`). Casting: the card draws into the
-shadow maps through a `ShadowDepthWrapper` over its material, so the shadow has the impostor's shape.
+the impostor material (ADR 0542's draw keys already hold the material, so it batches and instances as levels do), at
+the renderer's matrix. The impostor's level is one past the most mesh levels any of the model's meshes has. A single
+part of a model drawn on its own (`model.glb#Part`) has no impostor (the card is the whole model's). The crossfade
+between the last mesh level and the card is the same dither (`lodFade.ts`). Casting: at the impostor level a renderer
+casts with its last mesh level, not the card: a card turned to the camera would cast a flat, wrongly turned shape
+(a light-facing card is an open question).
 
 **5. The card and its material.** The card is four vertices (two more, unreferenced, make its bounds the sphere's box)
 on the impostor's material: a PBR material with `MycoImpostorPlugin` (`render/babylon/impostorMaterial.ts`), its maths

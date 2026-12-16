@@ -79,7 +79,7 @@ function boundsOf(p: Float32Array): Bounds6 {
  * `data` with its baked impostor when its settings ask for one (ADR 0770 §3): read from `<model>.impostor.json`; one
  * that is missing, unreadable or baked with other settings leaves the model without it, saying so once.
  */
-export async function withImpostor(path: string, data: ModelData, settings: ImportSettings, fetchBytes: (url: string) => Promise<ArrayBuffer>, warn: (message: string) => void): Promise<ModelData> {
+export function withImpostor(path: string, data: ModelData, settings: ImportSettings, warn: (message: string) => void): ModelData {
   const wanted = settings.impostor;
   if (!wanted || !data.meshes.length) return data;
   const jsonPath = path + IMPOSTOR_SUFFIX;
@@ -89,7 +89,7 @@ export async function withImpostor(path: string, data: ModelData, settings: Impo
   }
   let description: ImpostorDescription | null = null;
   try {
-    description = parseImpostorDescription(JSON.parse(new TextDecoder().decode(await fetchBytes(Assets.url(jsonPath)))));
+    description = parseImpostorDescription(Assets.json(jsonPath));
   } catch {
     description = null;
   }

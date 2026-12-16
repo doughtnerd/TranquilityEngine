@@ -453,6 +453,9 @@ screen (M7) must name it.
 | `models/sand_rocks_small_01.glb.meta.json` | [Sand Rocks Small 01](https://polyhaven.com/a/sand_rocks_small_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
 | `models/island_tree_01.glb` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 138063 triangles (from 1599403), textures WebP ≤ 1024px |
 | `models/island_tree_01.glb.meta.json` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
+| `models/island_tree_01.glb.impostor.json` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | its octahedral impostor's description (baked in the editor, ADR 0770) |
+| `models/island_tree_01.glb.impostor.color.png` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | its impostor's base colour atlas, 16 × 16 views (ADR 0770) |
+| `models/island_tree_01.glb.impostor.normal.png` | [Island Tree 01](https://polyhaven.com/a/island_tree_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | its impostor's normal and depth atlas (ADR 0770) |
 | `models/grass_medium_01.glb` | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | LOD0 3002 triangles (from 24730), textures WebP ≤ 512px |
 | `models/grass_medium_01.glb.meta.json` | [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) (Poly Haven) | Rob Tuytel, Rico Cilliers | CC0 1.0 | import settings |
 | `models/flower_gazania.glb` | [Flower Gazania](https://polyhaven.com/a/flower_gazania) (Poly Haven) | James Ray Cock, Jenelle van Heerden | CC0 1.0 | LOD0 3619 triangles (from 14340), textures WebP ≤ 512px |

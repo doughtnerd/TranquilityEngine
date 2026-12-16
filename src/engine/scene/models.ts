@@ -273,8 +273,8 @@ interface CacheEntry {
   sidecar: object | undefined;
   /** The URL of the model's stored lightmap UVs (ADR 0695), "" without: a new file loads the model again. */
   storedUvs: string;
-  /** The URL of its baked impostor's description (ADR 0770), "" without: a new bake loads the model again. */
-  storedImpostor: string;
+  /** Its baked impostor's description (ADR 0770), as the project holds it (undefined without): a new bake loads the model again. */
+  storedImpostor: unknown;
   promise: Promise<ModelData>;
   data: ModelData | null;
   error: unknown;
@@ -324,7 +324,7 @@ export function loadModel(ref: string): Promise<ModelData> {
   const storedPath = path + LIGHTMAP_UV_SUFFIX;
   const storedUvs = Assets.has(storedPath) ? Assets.url(storedPath) : "";
   const impostorPath = path + IMPOSTOR_SUFFIX;
-  const storedImpostor = Assets.has(impostorPath) ? Assets.url(impostorPath) : "";
+  const storedImpostor = Assets.has(impostorPath) ? Assets.json(impostorPath) : undefined;
   const cached = cache.get(path);
   if (cached && cached.url === url && cached.sidecar === sidecar && cached.storedUvs === storedUvs && cached.storedImpostor === storedImpostor) return cached.promise;
   const entry: CacheEntry = { url, sidecar, storedUvs, storedImpostor, data: null, error: null, promise: null! };
