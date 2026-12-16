@@ -19,6 +19,7 @@ import { mipBiasOf } from "../render/babylon/mipBias";
 import type { FrameGraphReactiveMaskTask } from "../render/babylon/reactiveMask";
 import { sceneJitter } from "../render/babylon/taaJitter";
 import type { FrameGraphMycoUpscaleTask } from "../render/babylon/upscaler";
+import type { ViewportScale } from "../render/babylon/viewportScale";
 import "../render/babylon/viewValues";
 import { Graphics } from "../render/Graphics";
 import type { PostEffects } from "../render/postEffects";
@@ -226,6 +227,34 @@ describe("the temporal upscaler in the frame (ADR 0780)", () => {
     try {
       s.view.resetHistoryOnMove = true; // the scene view: Native AA, never dynamic
       s.view.upscaleScale = 0.5;
+      await s.draw();
+      expect(s.during(s.named<FrameGraphObjectRendererTask>("render0")).viewport).toEqual({ width: 1, height: 1 });
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it("hands the camera's internal viewport to its ambient occlusion and GI passes (ADR 0780 §2.2)", () => {
+    const s = setup("Ultra", "quality");
+    try {
+      s.view.effects = effects({ ambientOcclusion: { intensity: 1, radius: 1, quality: "high" }, ssgi: { intensity: 1, radius: 5, quality: "high" } });
+      s.frame.render([s.view], [], [], 1);
+      const ao = s.named<{ viewport: ViewportScale | null }>("ao0").viewport;
+      expect(ao).not.toBeNull();
+      expect(ao!.maxScale).toBeCloseTo(1 / 1.5, 9);
+      expect(ao!.outputWidth).toBe(OUTPUT.width);
+      expect(s.named<{ viewport: ViewportScale | null }>("ssgi0").viewport).toBe(ao);
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it("keeps the max scale with screen-space reflections, which don't draw a sub-rectangle yet", async () => {
+    const s = live("Ultra", "quality");
+    try {
+      s.view.effects = effects({ ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "high" } });
+      s.view.upscaleScale = 0.4;
+      await s.draw();
       await s.draw();
       expect(s.during(s.named<FrameGraphObjectRendererTask>("render0")).viewport).toEqual({ width: 1, height: 1 });
     } finally {

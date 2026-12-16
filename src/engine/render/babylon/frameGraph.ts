@@ -595,6 +595,7 @@ export class BabylonFrame implements SceneFrame {
     let ao: ViewTasks["ao"] = null;
     if (plan.aoRatio !== null && geometry) {
       const task = new FrameGraphAmbientOcclusionTask(`ao${i}`, graph, size, plan.aoRatio);
+      task.viewport = viewport; // ADR 0780 §2.2: draws this frame's sub-rectangle of its targets
       task.depthTexture = geometry.geometryViewDepthTexture;
       task.normalTexture = geometry.geometryViewNormalTexture;
       task.camera = camera;
@@ -616,7 +617,7 @@ export class BabylonFrame implements SceneFrame {
     // What the render pass's materials sample behind the graph's back: the scene depth (soft particles, decals; ADR 0109),
     // the depth behind written-back meshes (ADR 0663), the fog grid (ADR 0675) and the contact-shadow mask (ADR 0688).
     // ADR 0691 §2: the diffuse target the opaque pass writes for the subsurface pass, cleared before it.
-    const diffuse = plan.subsurface > 0 && geometry ? addSubsurfaceTarget(graph, withViewport({ index: i, size }, viewport)) : null;
+    const diffuse = plan.subsurface > 0 && geometry ? addSubsurfaceTarget(graph, { index: i, size }) : null;
     let subsurface: FrameGraphSubsurfaceTask | null = null;
     let lighting: ScreenSpaceLighting | null = null;
 
@@ -661,7 +662,7 @@ export class BabylonFrame implements SceneFrame {
               const lit = lighting?.output ?? opaque;
               // Back into the opaque target, which the transparent pass draws into (with its depth; multisampled or not):
               // the fog's apply writes it there, reading the lit image; without fog a copy does.
-              if (volumetric) volumetric.addApply(opaque, geometry.geometryViewDepthTexture, size, lit, complete);
+              if (volumetric) volumetric.addApply(opaque, geometry.geometryViewDepthTexture, size, lit, complete, viewport);
               else if (lit !== opaque) addLitCopyBack(graph, i, lit, opaque, complete);
             }
           : null,

@@ -79,7 +79,7 @@ export function hasScreenSpaceLighting(plan: CameraPassPlan): boolean {
  * `o.source`: its opaque image, before the transparent surfaces draw (ADR 0762). Each reads the geometry pass. Their
  * strengths, distances and steps are set in `updateScreenSpacePasses`.
  */
-export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask; source: FrameGraphTextureHandle }): ScreenSpaceLighting {
+export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask; source: FrameGraphTextureHandle; viewport?: ViewportScale }): ScreenSpaceLighting {
   const { index: i, camera, plan, geometry } = o;
   let source = o.source;
   let ssgi: FrameGraphSSGITask | null = null;
@@ -91,6 +91,7 @@ export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; ca
     ssgi.albedoTexture = geometry.geometryAlbedoTexture;
     ssgi.velocityTexture = geometry.geometryLinearVelocityTexture;
     ssgi.camera = camera;
+    ssgi.viewport = o.viewport ?? null; // ADR 0780 §2.2
     graph.addTask(ssgi);
     source = ssgi.outputTexture;
   }
