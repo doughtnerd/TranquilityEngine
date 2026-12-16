@@ -120,11 +120,11 @@ describe("cluster meshes of a model (ADR 0781 §1, §2)", () => {
     expect(warn.mock.calls.flat().filter((m) => /game-rock\.obj asks for cluster meshes/.test(String(m)))).toHaveLength(1);
   }, 60_000);
 
-  it("bake into a .mycoclusters beside a version 7 .mycomesh that names it, keyed as the editor keys them", async () => {
+  it("bake into a .mycoclusters beside a version 8 .mycomesh that names it, keyed as the editor keys them", async () => {
     use({ "models/baked-rock.obj": OBJ_URL, "models/baked-rock.obj.meta.json": SIDECAR });
     const { bytes, clusters } = await bakeModelFile("models/baked-rock.obj");
     const { version, json } = header(bytes);
-    expect(version).toBe(7);
+    expect(version).toBe(8);
     expect(json.settings.clusters).toEqual(CLUSTERS);
     expect(json.clusters).toMatchObject({ file: "baked-rock.obj.mycoclusters", bytes: clusters!.byteLength });
     const file = decodeClusterFile(clusters!.slice().buffer);

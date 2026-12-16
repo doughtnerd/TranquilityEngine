@@ -4,6 +4,7 @@
 import type { LoadingManager, Object3D } from "three";
 import { Assets, fetchAssetBytes, normalizeAssetPath } from "../scene/Assets";
 import { LIGHTMAP_UV_SUFFIX, splitSpriteRef, type ImportSettings } from "../scene/importSettings";
+import { DISTANCE_FIELD_SUFFIX } from "../scene/distanceField/types";
 import type { ModelData } from "../scene/models";
 import { fileName, folderOf, resolveRelative } from "../core/projectPath";
 import { finishAnimation } from "./animation";
@@ -18,6 +19,8 @@ import { withImpostor } from "./impostor";
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
 import { CLUSTERS_SUFFIX } from "./clusters/clusterFile";
 import { clusterHost, memoryClusterCache, withClusters, type ClusterHost } from "./meshClusters";
+import { distanceFieldHost, memoryDistanceFieldCache, type DistanceFieldHost } from "./distanceField/cache";
+import { withDistanceFields, type FieldStore } from "./distanceField/meshFields";
 import { setImageSource } from "./imageSources";
 import { texturePaths } from "./surfaces";
 import { lib, loadThree, warnOnce } from "./three";
@@ -162,7 +165,7 @@ async function materialLibraryRoot(text: string, loading: LoadingManager): Promi
  * A model file's data: its baked copy when `useBaked` and one matches `settings`, else the file itself, baked with them,
  * with lightmap UVs (through `lightmapUvs`) and then LOD levels (through `lods`) generated as its settings ask.
  */
-export async function parseModel(path: string, url: string, settings: ImportSettings, useBaked = true, lods: LodHost | null = lodHost(), lightmapUvs: LightmapUvHost | null = lightmapUvHost(), generateUvs = false, clusters: ClusterHost | null = clusterHost()): Promise<ModelData> {
+export async function parseModel(path: string, url: string, settings: ImportSettings, useBaked = true, lods: LodHost | null = lodHost(), lightmapUvs: LightmapUvHost | null = lightmapUvHost(), generateUvs = false, clusters: ClusterHost | null = clusterHost(), fields: DistanceFieldHost | null = distanceFieldHost()): Promise<ModelData> {
   // A game build's baked copy (ADR 0090), when it was baked with these import settings, and its cluster file (ADR 0781 §2).
   if (useBaked && Assets.has(path + BAKED_SUFFIX)) {
     try {
@@ -170,7 +173,8 @@ export async function parseModel(path: string, url: string, settings: ImportSett
       const clusterPath = path + CLUSTERS_SUFFIX;
       const clusterBytes = settings.clusters && Assets.has(clusterPath) ? await fetchBytes(Assets.url(clusterPath)).catch(() => null) : null;
       const baked = decodeBakedModel(bakedBytes, settings, (p) => Assets.url(p), { clusters: clusterBytes, warn: (m) => warnOnce(`${path}: ${m}`) });
-      if (baked) return withImpostor(path, baked, settings, warnOnce);
+      // ADR 0784 §1: a baked file from before mesh fields (version 7) reads them from the model's `.sdf`.
+      if (baked) return withImpostor(path, await withDistanceFields(baked, settings.distanceField, null, fieldStore(path)), settings, warnOnce);
       warnOnce(`${path}${BAKED_SUFFIX} was baked with other import settings; loading ${path} instead.`);
     } catch (err) {
       warnOnce(`Couldn't read ${path}${BAKED_SUFFIX} (${(err as Error).message}); loading ${path} instead.`);
@@ -186,7 +190,7 @@ export async function parseModel(path: string, url: string, settings: ImportSett
     if (gltf.ignored.length) warnOnce(`${path}: not imported yet: ${gltf.ignored.join(", ")}.`);
     const data = bakeMeshes(gltf.root, settings, { flipV: true, gltf: gltf.animation, warn: (m) => warnOnce(`${path}: ${m}`) });
     if (!data.meshes.length) warnOnce(`${path} has no meshes.`);
-    return generated(path, await finishAnimation(path, data, settings), settings, lods, lightmapUvs, generateUvs, clusters);
+    return generated(path, await finishAnimation(path, data, settings), settings, lods, lightmapUvs, generateUvs, clusters, fields);
   }
   const loading = manager(path);
   let root: Object3D;
@@ -218,16 +222,18 @@ export async function parseModel(path: string, url: string, settings: ImportSett
   await loading.settled();
   const data = bakeMeshes(root, settings, { warn: (m) => warnOnce(`${path}: ${m}`) });
   if (!data.meshes.length) warnOnce(`${path} has no meshes.`);
-  return generated(path, await finishAnimation(path, data, settings), settings, lods, lightmapUvs, generateUvs, clusters);
+  return generated(path, await finishAnimation(path, data, settings), settings, lods, lightmapUvs, generateUvs, clusters, fields);
 }
 
 /**
  * `data` with what the import generates: lightmap UVs first, so every LOD level shares LOD0's (ADR 0690 §2); cluster
  * meshes from LOD0 after the levels (ADR 0781 §1).
  */
-async function generated(path: string, data: ModelData, settings: ImportSettings, lods: LodHost | null, lightmapUvs: LightmapUvHost | null, generateUvs: boolean, clusters: ClusterHost | null): Promise<ModelData> {
+async function generated(path: string, data: ModelData, settings: ImportSettings, lods: LodHost | null, lightmapUvs: LightmapUvHost | null, generateUvs: boolean, clusters: ClusterHost | null, fields: DistanceFieldHost | null): Promise<ModelData> {
   const withLevels = await withLods(path, await withLightmapUvs(path, data, settings, lightmapUvs, generateUvs), settings, lods);
-  const withClusterMeshes = await withClusters(path, withLevels, settings.clusters, clusters, warnOnce);
+  // ADR 0784 §1: from LOD0, as the export's bake and a game key them.
+  const withFields = await withDistanceFields(withLevels, settings.distanceField, fields, fieldStore(path));
+  const withClusterMeshes = await withClusters(path, withFields, settings.clusters, clusters, warnOnce);
   return withImpostor(path, withClusterMeshes, settings, warnOnce); // ADR 0770: after the mesh levels, the last level
 }
 
@@ -336,6 +342,30 @@ function bakeLightmapUvHost(path: string): LightmapUvHost {
   };
 }
 
+/** Where a model's stored mesh fields are read (`<model>.sdf`, ADR 0784 §1). */
+function fieldStore(path: string): FieldStore {
+  const stored = path + DISTANCE_FIELD_SUFFIX;
+  return { path: stored, exists: Assets.has(stored), read: async () => new Uint8Array(await fetchBytes(Assets.url(stored))), warn: warnOnce };
+}
+
+/**
+ * The bake's own mesh field host when the editor installed none (the export CLI): built inline, cached for the session.
+ * The model's stored `.sdf` is read first, so this builds only meshes whose stored entry is missing or stale, and says
+ * so once per model: the editor stores them on import, and an export that builds them takes seconds a mesh.
+ */
+const inlineFieldCache = memoryDistanceFieldCache();
+function bakeDistanceFieldHost(path: string): DistanceFieldHost {
+  const installed = distanceFieldHost();
+  if (installed) return installed;
+  return {
+    cache: inlineFieldCache,
+    generate: async (source, setting) => {
+      warnOnce(`${path}: its stored distance fields are missing or out of date, so the build makes them again. Open the project in the editor to store them.`);
+      return (await import("./distanceField/build")).buildMeshField(source, setting);
+    },
+  };
+}
+
 /** The bake's own LOD host when the editor installed none (the export CLI): generation inline, cached for the session. */
 let inlineLodHost: LodHost | null = null;
 async function bakeLodHost(): Promise<LodHost> {
@@ -365,13 +395,14 @@ async function bakeClusterHost(): Promise<ClusterHost> {
  * earlier baked copy) with its import settings, then encoded. `dropped` lists textures that
  * couldn't be kept (neither a project file nor stored in the model). Its lightmap UVs (ADR 0690 §2: read from the
  * model's stored `.lightmapuv`, ADR 0695, generated again only where a stored file is stale), LOD levels (ADR 0542) and
- * cluster meshes (ADR 0781 §2: `clusters`, the bytes of `<model>.mycoclusters`, null when none was built) are generated
+ * cluster meshes (ADR 0781 §2: `clusters`, the bytes of `<model>.mycoclusters`, null when none was built) and mesh
+ * distance fields (ADR 0784 §1: read from the model's `.sdf`, built only where it is stale; stored in the baked file) are generated
  * here when its sidecar asks for them, so the game only reads them.
  */
 export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[]; clusters: Uint8Array | null }> {
   const path = splitSpriteRef(normalizeAssetPath(ref)).path;
   const settings = Assets.importSettings(path);
-  const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null, settings.lightmapUVs === "auto" ? bakeLightmapUvHost(path) : null, false, settings.clusters ? await bakeClusterHost() : null);
+  const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null, settings.lightmapUVs === "auto" ? bakeLightmapUvHost(path) : null, false, settings.clusters ? await bakeClusterHost() : null, settings.distanceField === "off" ? null : bakeDistanceFieldHost(path));
   try {
     return encodeBakedModel(data, settings, { clusterFile: fileName(path) + CLUSTERS_SUFFIX });
   } finally {
@@ -389,7 +420,7 @@ export async function storeModelLightmapUvs(path: string, url: string, settings:
   if (!host?.store) return false;
   let stored = false;
   const storing: LightmapUvHost = { ...host, store: async (p, bytes) => ((stored = true), host.store!(p, bytes)) };
-  disposeModel(await parseModel(path, url, settings, false, null, storing, true, null));
+  disposeModel(await parseModel(path, url, settings, false, null, storing, true, null, null));
   return stored;
 }
 
