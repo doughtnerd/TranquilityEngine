@@ -2,6 +2,8 @@
 // closure per frame from `forEach`, the cascade caches' settings text, the caster lists' size and view closures and a view
 // object, the changed-places list). Measured with V8's sampling heap profiler on Babylon's NullEngine: a cascaded
 // directional light followed by the camera (one view), a plain directional light that culls by caster size, and a point light.
+// CPU pass 4: the cascaded light's normal bias, handed to `biasCascadesByTexel` as a number, was boxed (16 bytes a frame)
+// whenever V8 didn't inline that call, which varies run to run; `node --max-inlined-bytecode-size=76` forces it.
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
@@ -48,7 +50,11 @@ describe("the shadow maps' per-frame update (CPU pass 3, zero allocation)", () =
     const tasks = shadows.map((s, i) => addShadowTask(graph, s, i, camera, casters));
     const expander = () => null;
     const frame = (): void => updateShadowTasks(tasks, shadows, expander, false, true);
-    for (let i = 0; i < 5000; i++) frame(); // the first frames make the lists and caches
+    // The first frames make the lists and caches, and bring the code to its steady (optimised) state. A helper called once
+    // a frame that V8 stops inlining into `updateShadowTasks` runs unoptimised (Sparkplug) until its own calls tier it up,
+    // a few thousand frames later (seen as late as frame 8300), and unoptimised code boxes every fractional number it
+    // reads: 5000 frames measured `sizeFor` mid-tier-up in about one run in ten (CPU pass 4).
+    for (let i = 0; i < 20000; i++) frame();
     const lists = tasks.map((t) => t.shadowGenerator?.getShadowMap()?.getCustomRenderList);
     expect(lists[0]).toBeTypeOf("function");
     expect(lists[1]).toBeTypeOf("function");
