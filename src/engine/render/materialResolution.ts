@@ -104,7 +104,10 @@ export function isStampCurrent(stamp: MaterialStamp, path: string, shaderLevel: 
   const graphPath = graphPathOf(path, raw);
   if ((graphPath ? read(graphPath) : undefined) !== stamp.graphRaw) return false;
   if (stamp.level !== undefined && stamp.level !== shaderLevel) return false;
-  return stamp.deps.every(([p, v]) => read(p) === v);
+  // A loop, not `every` with a closure: asked once a sync for each material asset drawn.
+  const deps = stamp.deps;
+  for (let i = 0; i < deps.length; i++) if (read(deps[i]![0]) !== deps[i]![1]) return false;
+  return true;
 }
 
 /**

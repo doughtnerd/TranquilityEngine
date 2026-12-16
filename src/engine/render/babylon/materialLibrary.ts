@@ -75,6 +75,26 @@ export interface MeshMaterials {
   of(src: ModelMesh): BabylonMaterial;
 }
 
+/** What renderers of one model and material, with nothing of their own, draw, and what it was worked out from. */
+interface PlainEntry {
+  /** The sync that last gave it out. */
+  sync: number;
+  materials: MeshMaterials | null;
+  /** The model's slots it was worked out for. */
+  slots: readonly MaterialSlot[] | null;
+  /** The material assets it read, and the build each gave: while each gives the same, so does it. */
+  read: string[];
+  built: (BabylonMaterial | null)[];
+}
+
+/** Whether two slot lists name the same surfaces (a model loaded again has new ones). */
+function sameSlots(a: readonly MaterialSlot[] | null, b: readonly MaterialSlot[]): boolean {
+  if (a === b) return true;
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i]!.surface !== b[i]!.surface) return false;
+  return true;
+}
+
 /** @internal Builds and caches a Babylon scene's materials and textures (ADR 0127). */
 export class BabylonMaterialLibrary {
   private defaultMade: PBRMaterial | null = null;
@@ -93,7 +113,9 @@ export class BabylonMaterialLibrary {
    * Each entry stamped with the sync that worked it out (`plainSync`; -1 between syncs): kept from sync to sync rather
    * than made or cleared each one, since a cleared Map allocates its table again and a sync runs every frame.
    */
-  private readonly plain = new Map<string, Map<string, { sync: number; materials: MeshMaterials | null }>>();
+  private readonly plain = new Map<string, Map<string, PlainEntry>>();
+  /** The plain entry being worked out: what `material` gives is noted on it. */
+  private reading: PlainEntry | null = null;
   private plainSync = -1;
   private syncs = 0;
 
@@ -141,7 +163,22 @@ export class BabylonMaterialLibrary {
     const m = this.assets.get(path);
     const shared = m && path && this.opts.scriptMaterials !== false ? EngineMaterial._sharedIfAny(path) : undefined;
     if (m && shared) this.scripts.applyShared(path, m, shared);
+    const reading = this.reading;
+    if (reading && path) {
+      reading.read.push(path);
+      reading.built.push(m);
+    }
     return m;
+  }
+
+  /**
+   * Whether every asset a plain entry read still gives the build it gave. Asked once a sync for each: each asset is
+   * checked for changes (stale, another shader level) and its shared script Material applied, as drawing it did.
+   */
+  private stillBuilt(entry: PlainEntry): boolean {
+    const { read, built } = entry;
+    for (let i = 0; i < read.length; i++) if (this.material(read[i]!) !== built[i]) return false;
+    return true;
   }
 
   /**
@@ -151,17 +188,36 @@ export class BabylonMaterialLibrary {
    * overrides), then the model's import settings, then the model's own material.
    */
   meshMaterials(r: MeshRenderer, slots: readonly MaterialSlot[], variant?: string): MeshMaterials {
-    // Renderers of one model and material, with nothing of their own, draw the same: worked out once a sync.
+    // Renderers of one model and material, with nothing of their own, draw the same: worked out once, and kept from sync
+    // to sync while the slots and the asset builds it read hold (CPU pass 3: a steady sync makes nothing).
     if (this.plainSync < 0 || variant || !r._plainMaterials) return this.ownMaterials(r, slots, variant);
     let byModel = this.plain.get(r.material);
     if (!byModel) this.plain.set(r.material, (byModel = new Map()));
     let entry = byModel.get(r.mesh);
-    if (!entry) byModel.set(r.mesh, (entry = { sync: -1, materials: null }));
-    if (entry.sync === this.plainSync) {
+    if (!entry) byModel.set(r.mesh, (entry = { sync: -1, materials: null, slots: null, read: [], built: [] }));
+    if (entry.sync === this.plainSync || (entry.materials && sameSlots(entry.slots, slots) && this.stillBuilt(entry))) {
+      entry.sync = this.plainSync;
       this.owners.release(r); // copies of overrides it had before
       return entry.materials!;
     }
-    const made = this.ownMaterials(r, slots);
+    return this.plainMaterials(r, slots, entry);
+  }
+
+  /**
+   * A plain entry worked out again. Its own method: the closure it makes would otherwise have `meshMaterials` allocate
+   * its context on every call, the kept answers included.
+   */
+  private plainMaterials(r: MeshRenderer, slots: readonly MaterialSlot[], entry: PlainEntry): MeshMaterials {
+    // What it reads through `material` is noted (`reading`), to be asked again each sync (`stillBuilt`).
+    entry.read.length = entry.built.length = 0;
+    entry.slots = slots;
+    this.reading = entry;
+    let made: MeshMaterials;
+    try {
+      made = this.ownMaterials(r, slots);
+    } finally {
+      this.reading = null;
+    }
     const drawn = new Map<ModelMesh, BabylonMaterial>();
     const shared: MeshMaterials = {
       material: made.material,
