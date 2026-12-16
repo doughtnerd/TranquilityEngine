@@ -1,6 +1,6 @@
 # 0786. Open worlds stream as a grid of cells the editor builds from the scene, far cells draw as merged HLOD proxies, positions are double precision with rendering relative to a snapped render origin, and crowds of thousands animate on the GPU from baked clip palettes
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; the f64 core positions are flagged for the owner, decision D12)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

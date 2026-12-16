@@ -2,8 +2,9 @@
 
 ## Summary for the owner
 
-- **Needs you:** nothing yet.
-- **Biggest calls so far:** D1–D11 below.
+- **Needs you:** D12's first point (double-precision core positions) is the one call that changes the engine's core
+  data; it is accepted but not built (M8 wave 1), so a "no" costs nothing yet.
+- **Biggest calls so far:** D1–D12 below.
 
 ## Decisions
 
@@ -56,3 +57,9 @@
    (HDRP ranks SSR first; a planar view is exact, so it should win where present); a DBuffer pre-pass for decals rather
    than Godot's clustered decals; additive decals become emissive; 8-bit sRGB cookie atlas; disc lights in real time;
    16 diffusion profiles. *Why:* reasons in each §; the DBuffer also closes audit #3. *Revert:* set 0785 to Proposed.
+12. **D12. ADR 0786 accepted as designed:** world partition (static rows that never become entities, actor
+   fragments, 128/320/256 m defaults, generated not committed), HLOD layers, **double-precision core positions**
+   (`tPos`/`tWorld` become `Float64Array`; public API unchanged) with a render origin snapped to 1,024 m,
+   single-precision physics within ±4 km, client-local crowds simulated in TypeScript.
+   *Why:* Unreal's Large World Coordinates are doubles too; an 8 km single-precision cap doesn't fit a Cyberpunk-scale
+   city. *Revert:* set 0786 to Proposed; nothing is built until M8 wave 1 (after M3 wave 3 and M4 wave 2).
