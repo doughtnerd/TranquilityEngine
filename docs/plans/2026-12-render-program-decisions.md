@@ -3,7 +3,7 @@
 ## Summary for the owner
 
 - **Needs you:** nothing yet.
-- **Biggest calls so far:** D1–D8 below.
+- **Biggest calls so far:** D1–D9 below.
 
 ## Decisions
 
@@ -38,3 +38,8 @@
    (MIT) is a reference, not a dependency. Default tiers: Low off, Medium to Ultra on.
    *Why:* Unreal's shape, with the texel argument for 16k levels made in the record; the cache generalises ADR 0741.
    *Revert:* set 0782 to Proposed; nothing is built yet.
+9. **D9. ADR 0783 accepted as designed** (on Fable): a light pre-pass of per-pixel stochastic samples with traced
+   visibility; visible light lists rather than ReSTIR reservoirs unless spike S4 says otherwise; unknown rays count as lit
+   before M6; new `Light.shadowMethod` and tier field `manyLights` (High `medium`, Ultra `high`); the sun stays on 0782.
+   *Why:* MegaLights' published shape and its case against ReSTIR; the forward clustered path stays for what can't be
+   screen-sampled. *Revert:* set 0783 to Proposed; nothing is built yet.

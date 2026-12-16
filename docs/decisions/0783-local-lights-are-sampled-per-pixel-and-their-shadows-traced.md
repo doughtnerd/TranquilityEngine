@@ -1,6 +1,6 @@
 # 0783. On WebGPU, local lights are sampled per pixel and their shadows traced: a few lights chosen by importance from a light grid and last frame's visible lights, traced through screen depth, virtual shadow pages and the global distance field, and denoised into lighting textures that opaque materials read; clustered lights stay for blended surfaces and WebGL2
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; budgets provisional until the wave-0 spikes; S4 decides visible lists vs ReSTIR)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (on WebGPU with the tier's `manyLights` on, it replaces 0079's clustered loop in opaque materials,
