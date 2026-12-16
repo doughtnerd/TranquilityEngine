@@ -18,11 +18,30 @@
  * be. A carrier drawn by a camera that has no cluster view this frame (a probe capture drawing the whole scene) gets
  * arguments of zero instances.
  *
- * **The culling** is recorded once a frame into Babylon's upload encoder (`encode`, after the mesh feature listed the
- * views), which is submitted before the frame's draws: instances, BVH, clusters and binning per view, one phase, against
- * the depth pyramid built from the view's geometry pass the frame before (`clusterViewDepthDrawn`; Bevy's meshlet
- * pipeline and Unreal's Nanite test against last frame's pyramid the same way: Bevy `cull_shared.wesl`, Karis, "Nanite: A
- * Deep Dive", 2021). Each view builds its own pyramid (`PYRAMID_KERNEL`, the same as the instance culling's, ADR 0740).
+ * **Two-phase occlusion** (ADR 0781 §4; Karis, Stubbe, Wihlidal, "Nanite: A Deep Dive", SIGGRAPH 2021; Bevy
+ * `visibility_buffer_raster_node.rs:106-200`), per view, all into the same per-view region of `visible` and arguments,
+ * each step after the draws that read the one before (GPU order):
+ * 1. **Early** (`encode`, once a frame into Babylon's upload encoder, submitted before the frame's draws): instances, BVH,
+ *    clusters and binning, against the pyramid holding last frame's depth. What is behind it, and only that, is deferred.
+ *    The geometry pass draws the bins.
+ * 2. **Late** (`clusterViewDepthDrawn`, after the geometry pass): the pyramid is rebuilt from the depth just drawn and the
+ *    deferred work tested against it; the late pass (`addClusterLatePass`, between the geometry pass and its write-back)
+ *    draws the bins again, now holding only what the late phase found, into the geometry pass's targets.
+ * 3. **Merge** (after the late pass): the pyramid is rebuilt once more, for next frame's early phase and the instance
+ *    culling's (ADR 0740), and each bin made to hold both phases' clusters, which the render pass draws once.
+ *
+ * **The pyramid** is the instance culling's (`GpuCulling.pyramid`) when that culling tests the same camera's view
+ * (`depthPyramidOf`): one pyramid of the view, built by `viewDepthDrawn` after the geometry pass and again here after the
+ * late pass. A view the instance culling doesn't test (a second camera) builds its own (`PYRAMID_KERNEL`, the same
+ * kernel). Occlusion follows the tier's `occlusionBuffer` and the view's own switch, as the instance culling's: off,
+ * clusters are culled by the planes and the error alone, in one phase.
+ *
+ * **The error's pixels** are the view's internal (render) resolution, which the upscaler draws below the output (ADR 0780;
+ * ADR 0781 §4.4): the height a carrier last drew at, measured as it draws (its camera's viewport on the target bound).
+ *
+ * **The cluster scene** (its ≈20 MB of per-view buffers and its kernels) is made when a renderer first qualifies
+ * (`acquire`), so a scene that never draws a cluster mesh (thumbnails, previews, WebGPU games without them) never makes
+ * it. Views draw clusters once its kernels compiled; until then, and wherever it can't, renderers draw classic.
  *
  * Shadows stay classic in wave 2: instances name no shadow bins, and casters draw their classic meshes.
  *
@@ -35,6 +54,8 @@ import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
+import { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
@@ -53,11 +74,13 @@ import { clusterStatsOf, gatherClusterStats } from "../clusters/counters";
 import { CLUSTER_DRAW_VERTICES } from "../clusters/layout";
 import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
+import { Graphics } from "../Graphics";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { PYRAMID_KERNEL } from "../visibility/gpuCulling";
 import { levelHeight, levelWidth, PYRAMID_FLOATS } from "../visibility/pyramid";
 import type { VisibilityView } from "../visibility/types";
 import { markClusterCarrier, type ClusterDrawStorage } from "./clusterVertexPull";
+import { depthPyramidOf } from "./gpuDraws";
 import { setMeshLayer } from "./layerMasks";
 import { markLightmapSource } from "./lightmapPlugin";
 
@@ -123,10 +146,41 @@ function keep(engine: Internals, buffer: object): void {
 
 /** Who wants each camera's depth. */
 const wanted = new WeakMap<Camera, ClusterDraws>();
+/** Each camera's late pass (`addClusterLatePass`). */
+const latePasses = new WeakMap<Camera, FrameGraphObjectRendererTask>();
+/** Each scene's carriers: the late passes' object list, and the cluster draws' list. */
+const carrierLists = new WeakMap<Scene, AbstractMesh[]>();
 
-/** The geometry pass of `camera` drew its linear depth into `depth`, and nothing wrote to it since (ADR 0781 §4). */
+function carriersOf(scene: Scene): AbstractMesh[] {
+  let list = carrierLists.get(scene);
+  if (!list) carrierLists.set(scene, (list = []));
+  return list;
+}
+
+/**
+ * The geometry pass of `camera` drew its linear depth into `depth`, after `viewDepthDrawn` (ADR 0740) saw it: the late
+ * phase of its cluster view, when its early phase tested a pyramid (ADR 0781 §4).
+ */
 export function clusterViewDepthDrawn(camera: Camera, depth: () => InternalTexture | null): void {
   wanted.get(camera)?.depthDrawn(camera, depth());
+}
+
+/**
+ * ADR 0781 §4: `task` is `camera`'s late pass, which draws the bins of its cluster view a second time into the geometry
+ * pass's targets, without clearing them, after `clusterViewDepthDrawn` (so between the geometry pass and anything that
+ * reads its depth). Its object list becomes the scene's carriers; it runs only in frames whose late phase was recorded,
+ * and after it runs the pyramid is rebuilt from `depth` and the phases merged. Made by the geometry passes on WebGPU.
+ */
+export function addClusterLatePass(scene: Scene, camera: Camera, task: FrameGraphObjectRendererTask, depth: () => InternalTexture | null): void {
+  const objects = new FrameGraphObjectList();
+  objects.meshes = carriersOf(scene);
+  objects.particleSystems = [];
+  task.objectList = objects;
+  task.disabled = true;
+  latePasses.set(camera, task);
+  task.onAfterTaskExecute.add(() => {
+    if (!task.disabled) wanted.get(camera)?.lateDrawn(camera, depth());
+  });
 }
 
 // --- Bins -------------------------------------------------------------------------------------------------------------
@@ -169,13 +223,22 @@ interface View {
   readonly camera: Camera;
   /** `ClusterViewState` as `setView` copies it, refilled each frame. */
   readonly state: { planes: Float32Array; clip: Float32Array; eye: Float32Array; orthographic: boolean; pixelScale: number; pixelError: number; near: number; minSize: number; layers: number; pyramid: ClusterPyramid | null };
-  /** Its pyramid (made with its first depth) and the clip it was drawn with. */
-  pyramid: GpuBuffer | null;
+  /** The pyramid the early phase tests this frame (`state.pyramid` when it tests one): the shared one or its own. */
   readonly pyramidState: { buffer: GpuBuffer; clip: Float32Array };
-  held: boolean;
-  /** The depth texture the pyramid's bind group reads. */
+  /** This frame's view, as `useView` got it; whether it tests depth (the tier and the view allow it). */
+  visibility: VisibilityView | null;
+  occlusion: boolean;
+  /** Its own pyramid, while the instance culling's holds no view of its camera; the clip it holds, once built. */
+  own: GpuBuffer | null;
+  readonly ownClip: Float32Array;
+  ownHeld: boolean;
+  /** The depth texture its own pyramid's bind group reads. */
   depth: unknown;
   readonly group: string;
+  /** The pyramid this frame's late phase tested (rebuilt again after the late pass), while it is to be drawn. */
+  late: GpuBuffer | null;
+  /** The internal height in pixels a carrier last drew this view at (0: none yet: the output's). */
+  internalHeight: number;
   /** The frame it was last used in, and whether this frame's culling was recorded for it. */
   usedAt: number;
   live: boolean;
@@ -275,19 +338,21 @@ export class ClusterDrawn {
 export class ClusterDraws {
   /** The frame (`encode` calls) so far. */
   frame = 0;
-  private readonly culling: ClusterScene;
+  /** The cluster scene, made by the first `acquire`; null before. */
+  private culling: ClusterScene | null = null;
   private readonly commands: FrameCommands;
-  private readonly pyramids: GpuKernel;
+  /** Builds the pyramids of views the instance culling doesn't hold (made with the scene). */
+  private pyramids: GpuKernel | null = null;
   private readonly wrappers = new Map<GpuBuffer, StorageBuffer>();
-  private storage: ClusterDrawStorage;
+  private storage: ClusterDrawStorage = { pool: null, clusters: null, instances: null, visible: null };
   private storageVersion = -1;
-  /** Arguments of no instances, for a carrier drawn by a camera without a cluster view. */
-  private readonly none: GpuBuffer;
+  /** Arguments of no instances, for a carrier drawn by a camera without a cluster view (made with the scene). */
+  private none: GpuBuffer | null = null;
   private readonly meshes = new Map<ClusterMesh, Registered>();
   private readonly bins = new Map<string, Bin>();
   private readonly carrierBins = new Map<AbstractMesh, Bin>();
-  /** Carriers, listed into each cluster view. */
-  private readonly carriers: Mesh[] = [];
+  /** Carriers, listed into each cluster view and the late passes (`carriersOf`). */
+  private readonly carriers: AbstractMesh[];
   private readonly views = new Map<Camera, View>();
   private readonly viewList: View[] = [];
   private readonly drawnViews: number[] = [];
@@ -297,13 +362,16 @@ export class ClusterDraws {
   private nextSettling: ClusterDrawn[] = [];
   private readonly noBins: number[] = [];
   private readonly camBins: number[] = [];
-  private isReady = false;
+  /** The scene's kernels compiled (views draw clusters from then on), or failed to (renderers stay classic). */
+  private compiled = false;
+  private failed = false;
   private drawing = true;
   private disposed = false;
 
   /**
    * The cluster draws of `scene`, or null where the engine can't (WebGL2, the null engine, a device without compute or
-   * `indirect-first-instance`). `ready` is called once the culling's shaders compiled: until then renderers draw classic.
+   * `indirect-first-instance`). Makes nothing on the device until a renderer qualifies (`acquire`). `ready` is called
+   * once the culling's shaders compiled: views draw classic until then.
    */
   static create(scene: Scene, ready: () => void): ClusterDraws | null {
     const engine = scene.getEngine();
@@ -315,14 +383,31 @@ export class ClusterDraws {
   private constructor(
     private readonly scene: Scene,
     private readonly device: NonNullable<Internals["_device"]>,
-    ready: () => void,
+    private readonly onReady: () => void,
   ) {
     const engine = scene.getEngine();
     const e = engine as unknown as Internals;
     this.commands = new FrameCommands(device, { encoder: () => e._uploadEncoder, afterFrame: (done) => void engine.onEndFrameObservable.addOnce(done) });
+    this.carriers = carriersOf(scene);
+  }
+
+  /**
+   * Whether renderers may draw through clusters: the device is there and the culling hasn't failed to compile. Renderers
+   * that acquire instances draw them in views once it compiled (`useView`).
+   */
+  get ready(): boolean {
+    return !this.failed && !this.disposed && !(this.culling?.lost ?? false);
+  }
+
+  /** The cluster scene, made the first time a renderer qualifies (its buffers are ≈20 MB at the default capacities). */
+  private sceneForDraws(): ClusterScene {
+    if (this.culling) return this.culling;
+    const engine = this.scene.getEngine();
+    const e = engine as unknown as Internals;
+    const device = this.device;
     const limits = device.limits;
     const poolBytes = Math.min(CAPACITIES.poolBytes, limits?.maxStorageBufferBindingSize ?? CAPACITIES.poolBytes, limits?.maxBufferSize ?? CAPACITIES.poolBytes);
-    this.culling = createClusterScene(device, this.commands, {
+    const culling = createClusterScene(device, this.commands, {
       capacities: { ...CAPACITIES, poolBytes },
       factory: (size, label) => {
         const sb = new StorageBuffer(engine as never, size, Constants.BUFFER_CREATIONFLAG_READWRITE, label);
@@ -331,25 +416,24 @@ export class ClusterDraws {
         return gpu;
       },
     });
-    this.storage = this.wrap();
-    this.pyramids = new GpuKernel(device, PYRAMID_KERNEL);
+    this.culling = culling;
+    this.storage = this.wrap(culling);
     this.none = device.createBuffer({ size: 16, usage: INDIRECT | BUFFER.COPY_DST, label: "cluster no draw" }); // zeros: no instance
-    keep(e, this.culling.buffers.args as object);
+    keep(e, culling.buffers.args as object);
     keep(e, this.none as object);
-    void Promise.all([this.culling.compiled, this.pyramids.ready]).then(([culling, pyramid]) => {
-      const errors = [...culling, ...pyramid];
+    const pyramids = (this.pyramids = new GpuKernel(device, PYRAMID_KERNEL));
+    void Promise.all([culling.compiled, pyramids.ready]).then(([a, b]) => {
+      const errors = [...a, ...b];
       if (this.disposed) return;
-      if (errors.length) console.warn(`[myco] cluster culling: its shaders didn't compile, so cluster meshes draw their classic levels:\n${errors.join("\n")}`);
-      else {
-        this.isReady = true;
-        ready();
+      if (errors.length) {
+        this.failed = true;
+        console.warn(`[myco] cluster culling: its shaders didn't compile, so cluster meshes draw their classic levels:\n${errors.join("\n")}`);
+      } else {
+        this.compiled = true;
+        this.onReady();
       }
     });
-  }
-
-  /** Whether renderers may draw through clusters: the culling compiled and the device is there. */
-  get ready(): boolean {
-    return this.isReady && !this.culling.lost;
+    return culling;
   }
 
   /**
@@ -357,13 +441,15 @@ export class ClusterDraws {
    * when the scene is full: the renderer draws classic.
    */
   acquire(mesh: ClusterMesh, materials: readonly Material[], look: ClusterLook, pose: NodePose | null): ClusterDrawn | null {
+    if (!this.ready) return null;
+    const culling = this.sceneForDraws();
     let registered = this.meshes.get(mesh);
     if (!registered) {
-      const id = this.culling.addMesh(mesh);
+      const id = culling.addMesh(mesh);
       if (id === null) return null;
       this.meshes.set(mesh, (registered = { id, refs: 0 }));
     }
-    const id = this.culling.addInstance(registered.id);
+    const id = culling.addInstance(registered.id);
     if (id === null) {
       if (registered.refs === 0) this.dropMesh(mesh, registered);
       return null;
@@ -392,7 +478,7 @@ export class ClusterDraws {
   release(drawn: ClusterDrawn): void {
     if (drawn.released) return;
     drawn.released = true;
-    this.culling.removeInstance(drawn.id);
+    this.culling!.removeInstance(drawn.id);
     for (const b of drawn.bins) if (b) this.unbin(b);
     for (const b of drawn.mirroredBins ?? []) if (b) this.unbin(b);
     if (--drawn.registered.refs === 0) this.dropMesh(drawn.mesh, drawn.registered);
@@ -420,13 +506,30 @@ export class ClusterDraws {
    * room for another view: the view draws classic.
    */
   useView(camera: Camera, view: VisibilityView, pixelError: number): boolean {
-    if (!this.ready) return false;
+    const culling = this.culling;
+    if (!this.ready || !this.compiled || !culling) return false;
     let v = this.views.get(camera);
     if (!v) {
-      const id = this.culling.addView("camera");
+      const id = culling.addView("camera");
       if (id === null) return false;
       const state = { planes: new Float32Array(24), clip: new Float32Array(16), eye: new Float32Array(3), orthographic: false, pixelScale: 1, pixelError: 1, near: 0.1, minSize: 0, layers: 0, pyramid: null };
-      v = { id, camera, state, pyramid: null, pyramidState: { buffer: null as unknown as GpuBuffer, clip: new Float32Array(16) }, held: false, depth: null, group: `view${id}`, usedAt: -1, live: false };
+      v = {
+        id,
+        camera,
+        state,
+        pyramidState: { buffer: null as unknown as GpuBuffer, clip: new Float32Array(16) },
+        visibility: null,
+        occlusion: false,
+        own: null,
+        ownClip: new Float32Array(16),
+        ownHeld: false,
+        depth: null,
+        group: `view${id}`,
+        late: null,
+        internalHeight: 0,
+        usedAt: -1,
+        live: false,
+      };
       this.views.set(camera, v);
       this.viewList.push(v);
       wanted.set(camera, this);
@@ -438,13 +541,17 @@ export class ClusterDraws {
     s.eye[1] = view.position[1];
     s.eye[2] = view.position[2];
     s.orthographic = view.projection === "orthographic";
-    // Pixels per unit of error at distance 1 (`ClusterViewState.pixelScale`).
-    s.pixelScale = s.orthographic ? view.heightPx / Math.max(2 * view.orthoHalfHeight, 1e-6) : (view.heightPx * view.sy) / 2;
+    // Pixels per unit of error at distance 1 (`ClusterViewState.pixelScale`), at the internal resolution it draws at.
+    const height = v.internalHeight > 0 ? v.internalHeight : view.heightPx;
+    s.pixelScale = s.orthographic ? height / Math.max(2 * view.orthoHalfHeight, 1e-6) : (height * view.sy) / 2;
     s.pixelError = pixelError;
     s.near = view.near;
     s.layers = camera.layerMask >>> 0;
-    s.pyramid = v.held && !s.orthographic ? v.pyramidState : null;
-    this.culling.setView(v.id, s as ClusterViewState);
+    v.visibility = view;
+    v.occlusion = !s.orthographic && view.occlusion && Graphics.tier.occlusionBuffer !== "off";
+    s.pyramid = v.occlusion ? this.pyramidOf(v) : null;
+    if (!v.occlusion) this.dropPyramid(v);
+    culling.setView(v.id, s as ClusterViewState);
     v.usedAt = this.frame;
     return true;
   }
@@ -454,7 +561,8 @@ export class ClusterDraws {
    * culled and binned into the upload encoder, submitted before the frame's draws.
    */
   encode(): void {
-    if (!this.ready) return;
+    const culling = this.culling;
+    if (!this.ready || !this.compiled || !culling) return;
     const frame = this.frame;
     // Moved last frame, still this one: last frame's matrix is this one's now (motion vectors settle).
     for (const d of this.settling) {
@@ -466,49 +574,84 @@ export class ClusterDraws {
     const next = this.nextSettling;
     for (const d of this.dirty) {
       if (d.released) continue;
-      this.culling.setInstance(d.id, d.state as ClusterInstanceState);
+      culling.setInstance(d.id, d.state as ClusterInstanceState);
       if (d.movedAt === frame) next.push(d);
     }
     this.dirty.length = 0;
     this.nextSettling = this.settling;
     this.settling = next;
-    this.culling.upload();
-    if (this.culling.buffers.version !== this.storageVersion) this.storage = this.wrap();
+    culling.upload();
+    if (culling.buffers.version !== this.storageVersion) this.storage = this.wrap(culling);
     const encoder = (this.scene.getEngine() as unknown as Internals)._uploadEncoder;
     const drawn = this.drawnViews;
     drawn.length = 0;
     for (let i = this.viewList.length - 1; i >= 0; i--) {
       const v = this.viewList[i]!;
       v.live = v.usedAt === frame;
+      if (v.late) this.endLate(v); // last frame's late pass never ran
       if (v.live) {
-        this.culling.encodeEarly(encoder, v.id);
+        culling.encodeEarly(encoder, v.id);
         drawn.push(v.id);
       } else if (frame - v.usedAt > VIEW_FRAMES) this.dropView(v, i);
     }
-    gatherClusterStats(this.culling, drawn, clusterStatsOf(this.scene));
+    gatherClusterStats(culling, drawn, clusterStatsOf(this.scene));
     this.frame++;
   }
 
-  /** `camera`'s geometry pass drew its linear depth into `depth`: its pyramid, tested against next frame. */
+  /**
+   * `camera`'s geometry pass drew its linear depth into `depth` (after `viewDepthDrawn`): its pyramid is rebuilt from it
+   * (the instance culling's, when that one was just built from this view, else its own), and when the early phase
+   * deferred work, the late phase tests it and the late pass is turned on.
+   */
   depthDrawn(camera: Camera, depth: InternalTexture | null): void {
     const v = this.views.get(camera);
+    const culling = this.culling;
     const texture = depth?._hardwareTexture as { underlyingResource: { createView(d?: object): unknown } | null } | null | undefined;
-    if (!v || !v.live || v.state.orthographic || !texture?.underlyingResource) return;
-    const resource = texture.underlyingResource;
-    if (!v.pyramid) {
-      v.pyramid = this.device.createBuffer({ size: PYRAMID_FLOATS * 4, usage: BUFFER.STORAGE, label: `cluster pyramid ${v.id}` });
-      (v.pyramidState as { buffer: GpuBuffer }).buffer = v.pyramid;
-    }
-    if (resource !== v.depth) {
-      v.depth = resource;
-      this.pyramids.invalidate();
-    }
+    if (!v || !v.live || !v.occlusion || !culling || !texture?.underlyingResource) return;
+    const pyramid = this.rebuild(v, depth!, texture.underlyingResource, false);
+    const late = latePasses.get(camera);
+    // The early phase tested a pyramid: what it deferred is tested against this one, and drawn by the late pass.
+    if (!v.state.pyramid || !late) return;
     const e = this.scene.getEngine() as unknown as Internals;
     e._endCurrentRenderPass();
-    const pyramid = v.pyramid;
-    this.pyramids.encode(e._renderEncoder, this.pyramids.group(v.group, () => [{ binding: 0, view: resource.createView() }, { binding: 1, buffer: pyramid }]), PYRAMID_DISPATCHES);
-    v.pyramidState.clip.set(v.state.clip);
-    v.held = true;
+    culling.encodeLate(e._renderEncoder, v.id, pyramid);
+    v.late = pyramid;
+    late.disabled = false;
+  }
+
+  /** `camera`'s late pass drew into `depth`: the pyramid is rebuilt for next frame, and both phases merged for the render pass. */
+  lateDrawn(camera: Camera, depth: InternalTexture | null): void {
+    const v = this.views.get(camera);
+    const culling = this.culling;
+    if (!v || !v.late || !culling) return;
+    const texture = depth?._hardwareTexture as { underlyingResource: { createView(d?: object): unknown } | null } | null | undefined;
+    if (texture?.underlyingResource) this.rebuild(v, depth!, texture.underlyingResource, true);
+    const e = this.scene.getEngine() as unknown as Internals;
+    e._endCurrentRenderPass();
+    culling.encodeMerge(e._renderEncoder, v.id);
+    this.endLate(v);
+  }
+
+  /**
+   * `v`'s pyramid, built from `depth` (`resource` its texture): the instance culling's when it was built from this
+   * frame's view (`viewDepthDrawn` built it after the geometry pass; after the late pass, `again`, it is built here),
+   * else its own.
+   */
+  private rebuild(v: View, depth: InternalTexture, resource: { createView(d?: object): unknown }, again: boolean): GpuBuffer {
+    const shared = depthPyramidOf(v.camera);
+    if (shared && shared.pyramidView(v.camera, "drawn") === v.visibility) {
+      this.dropPyramid(v);
+      if (again) shared.depthDrawn(depth);
+      return shared.pyramid;
+    }
+    return this.buildOwn(v, resource);
+  }
+
+  /** `v`'s late pass is done (or never ran): it is turned off. */
+  private endLate(v: View): void {
+    v.late = null;
+    const late = latePasses.get(v.camera);
+    if (late) late.disabled = true;
   }
 
   dispose(): void {
@@ -518,17 +661,67 @@ export class ClusterDraws {
     this.carrierBins.clear();
     this.bins.clear();
     for (let i = this.viewList.length - 1; i >= 0; i--) this.dropView(this.viewList[i]!, i);
-    this.culling.dispose();
-    this.pyramids.dispose();
-    this.commands.submitted(() => this.none.destroy());
+    this.culling?.dispose();
+    this.pyramids?.dispose();
+    const none = this.none;
+    if (none) this.commands.submitted(() => none.destroy());
     this.wrappers.clear();
   }
 
   // --- internals ------------------------------------------------------------------------------------------------------
 
+  /**
+   * The pyramid `v`'s early phase tests this frame, or null: the instance culling's when it holds the depth of this
+   * camera's view as last drawn (the same view's key), else the view's own once built.
+   */
+  private pyramidOf(v: View): ClusterPyramid | null {
+    const p = v.pyramidState as { buffer: GpuBuffer; clip: Float32Array };
+    const shared = depthPyramidOf(v.camera);
+    const held = shared?.pyramidView(v.camera, "held");
+    if (shared && held && held.projection === "perspective" && held.key === v.visibility!.key) {
+      p.buffer = shared.pyramid;
+      p.clip.set(held.viewProjection);
+      return p;
+    }
+    if (!v.own || !v.ownHeld) return null;
+    p.buffer = v.own;
+    p.clip.set(v.ownClip);
+    return p;
+  }
+
+  /** `v` no longer needs its own pyramid: it goes once the frames that may read it were submitted. */
+  private dropPyramid(v: View): void {
+    const own = v.own;
+    if (!own) return;
+    v.own = null;
+    v.ownHeld = false;
+    v.depth = null;
+    this.commands.submitted(() => own.destroy());
+  }
+
+  /** Build `v`'s own pyramid from `resource` (a depth texture), in the render encoder after the passes so far. */
+  private buildOwn(v: View, resource: { createView(d?: object): unknown }): GpuBuffer {
+    const e = this.scene.getEngine() as unknown as Internals;
+    if (!v.own) {
+      v.own = this.device.createBuffer({ size: PYRAMID_FLOATS * 4, usage: BUFFER.STORAGE, label: `cluster pyramid ${v.id}` });
+      v.depth = null;
+    }
+    const pyramids = this.pyramids!;
+    if (resource !== v.depth) {
+      v.depth = resource;
+      pyramids.invalidate();
+    }
+    e._endCurrentRenderPass();
+    const own = v.own;
+    pyramids.encode(e._renderEncoder, pyramids.group(v.group, () => [{ binding: 0, view: resource.createView() }, { binding: 1, buffer: own }]), PYRAMID_DISPATCHES);
+    v.ownClip.set(v.state.clip);
+    v.ownHeld = true;
+    return own;
+  }
+
   /** The scene's draw buffers as Babylon storage buffers; wrappers of buffers it replaced are forgotten. */
-  private wrap(): ClusterDrawStorage {
-    const b = this.culling.buffers;
+  private wrap(culling: ClusterScene): ClusterDrawStorage {
+    const b = culling.buffers;
     this.storageVersion = b.version;
     const of = (gpu: GpuBuffer) => this.wrappers.get(gpu) ?? null;
     const storage: ClusterDrawStorage = { pool: of(b.pool), clusters: of(b.clusters), instances: of(b.instances), visible: of(b.visible) };
@@ -545,7 +738,7 @@ export class ClusterDraws {
       cam[s] = bins[s]?.id ?? NO_BIN;
       none[s] = NO_BIN;
     }
-    this.culling.setInstanceBins(drawn.id, cam, none);
+    this.culling!.setInstanceBins(drawn.id, cam, none);
   }
 
   /** The bin of `material` in `look` and winding, made with its carrier the first time. Null when the scene is full. */
@@ -553,7 +746,7 @@ export class ClusterDraws {
     const key = `${idOf(material)}|${look.receiveShadows ? 1 : 0}|${look.applyFog ? 1 : 0}|${look.layer}|${idOf(look.lightmap)}|${mirrored ? 1 : 0}|${streams}`;
     let bin = this.bins.get(key);
     if (!bin) {
-      const id = this.culling.addBin();
+      const id = this.culling!.addBin();
       if (id === null) return null;
       bin = { key, id, carrier: this.carrier(material, look, mirrored, streams, key), refs: 0 };
       this.bins.set(key, bin);
@@ -570,7 +763,7 @@ export class ClusterDraws {
     this.carrierBins.delete(bin.carrier);
     const at = this.carriers.indexOf(bin.carrier);
     if (at >= 0) this.carriers.splice(at, 1);
-    this.culling.removeBin(bin.id);
+    this.culling!.removeBin(bin.id);
     bin.carrier.dispose();
   }
 
@@ -620,12 +813,15 @@ export class ClusterDraws {
     const e = this.scene.getEngine() as unknown as Internals;
     const context = e._currentDrawContext;
     const bin = this.carrierBins.get(carrier);
-    if (!context || !bin) return;
+    const culling = this.culling;
+    if (!context || !bin || !culling || !this.none) return;
     const camera = this.scene.activeCamera;
     const v = camera ? this.views.get(camera) : undefined;
     const live = !!v && v.live;
-    const args = (live ? this.culling.buffers.args : this.none) as object;
-    const offset = live ? this.culling.argsOffset(v!.id, bin.id) : 0;
+    // The height it draws at: its viewport on the target bound, the upscaler's internal one (ADR 0780).
+    if (live) v!.internalHeight = Math.round(camera!.viewport.height * this.scene.getEngine().getRenderHeight());
+    const args = (live ? culling.buffers.args : this.none) as object;
+    const offset = live ? culling.argsOffset(v!.id, bin.id) : 0;
     const own = context.indirectDrawBuffer;
     if (own !== args) {
       if (own && !kept.has(own)) e._bufferManager?.releaseBuffer(own); // Babylon's own, for its CPU-written arguments
@@ -642,15 +838,15 @@ export class ClusterDraws {
 
   private dropMesh(mesh: ClusterMesh, registered: Registered): void {
     this.meshes.delete(mesh);
-    this.culling.removeMesh(registered.id);
+    this.culling!.removeMesh(registered.id);
   }
 
   private dropView(v: View, at: number): void {
-    this.culling.removeView(v.id);
+    this.culling!.removeView(v.id);
     this.views.delete(v.camera);
     this.viewList.splice(at, 1);
     if (wanted.get(v.camera) === this) wanted.delete(v.camera);
-    const pyramid = v.pyramid;
-    if (pyramid) this.commands.submitted(() => pyramid.destroy());
+    if (v.late) this.endLate(v);
+    this.dropPyramid(v);
   }
 }

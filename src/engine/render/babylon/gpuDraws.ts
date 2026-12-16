@@ -7,7 +7,8 @@
  * graph runs are still culled in time.
  *
  * The depth a view's geometry pass drew (`viewDepthDrawn`) becomes the pyramid its instances are tested against the
- * frame after.
+ * frame after. The cluster draws of the same camera test that pyramid too, and rebuild it after their late phase drew
+ * into the same depth (`depthPyramidOf`, ADR 0781 §4), so one pyramid of the view is kept, not two.
  *
  * Relies on Babylon internals (`_uploadEncoder`, `_renderEncoder`, `flushFramebuffer`, `VertexBuffer` over a shared buffer, and
  * the `_mycoBase` and `indirectDrawOffset` of our patch): re-check on each Babylon upgrade. Not public API (ADR 0010).
@@ -20,7 +21,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { WebGPUDataBuffer } from "@babylonjs/core/Meshes/WebGPU/webgpuDataBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { GpuEncoder } from "../gpuKernels/commands";
-import type { GpuDevice } from "../gpuKernels/webgpu";
+import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { CULLED, GpuCulling, type CulledDraw, type SeenDepth } from "../visibility/gpuCulling";
 import type { VisibilityView } from "../visibility/types";
 import { indirectDraws } from "./drawBundles";
@@ -59,6 +60,14 @@ const wanted = new WeakMap<Camera, GpuDraws>();
 /** The geometry pass of `camera` drew its linear depth into `depth`, and nothing wrote to it since. */
 export function viewDepthDrawn(camera: Camera, depth: () => InternalTexture | null): void {
   wanted.get(camera)?.depthDrawn(depth());
+}
+
+/**
+ * The culled draws whose depth pyramid holds `camera`'s depth (the view whose instances are tested against it, ADR 0740),
+ * or null: the cluster draws test the same pyramid rather than build their own of the same view (ADR 0781 §4).
+ */
+export function depthPyramidOf(camera: Camera): GpuDraws | null {
+  return wanted.get(camera) ?? null;
 }
 
 /** The instances' attributes: kind, where in a culled record, floats. */
@@ -149,6 +158,10 @@ export class GpuDraws {
     return { clip: was.viewProjection, near: was.near, moved };
   }
 
+  /**
+   * The depth this frame's view was drawn into: the pyramid is built from it (in the render encoder, after the passes
+   * recorded so far). Called again when more was drawn into the same depth (the cluster draws' late phase, ADR 0781 §4).
+   */
   depthDrawn(depth: InternalTexture | null): void {
     const texture = depth?._hardwareTexture as { underlyingResource: { createView(d?: object): unknown } | null } | null | undefined;
     if (!texture?.underlyingResource || this.view?.projection !== "perspective") return;
@@ -156,6 +169,19 @@ export class GpuDraws {
     e._endCurrentRenderPass();
     this.culling.encodePyramid(e._renderEncoder, texture.underlyingResource, () => texture.underlyingResource!.createView());
     this.drawn = this.view;
+  }
+
+  /** The pyramid (`GpuCulling.pyramid`), shared with the cluster draws of the same camera (ADR 0781 §4). */
+  get pyramid(): GpuBuffer {
+    return this.culling.pyramid;
+  }
+
+  /**
+   * The view of `camera` the pyramid holds the depth of: `"drawn"`, as recorded so far (this frame's once `depthDrawn`
+   * ran), or `"held"`, as submitted (last frame's while this one is drawn). Null when it holds no view of `camera`.
+   */
+  pyramidView(camera: Camera, as: "drawn" | "held"): VisibilityView | null {
+    return camera === this.camera ? (as === "drawn" ? this.drawn : this.held) : null;
   }
 
   record(encoder: GpuEncoder): void {

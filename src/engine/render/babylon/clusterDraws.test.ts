@@ -12,7 +12,7 @@ import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Mat4 } from "../../core/mat4";
 import { _startWorldService } from "../../core/worldServices";
-import { Assets, Engine, GameObject, Material, SceneManager } from "../../index";
+import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
 import { buildClusterMesh } from "../../models/clusters/index";
 import { memoryClusterCache, setClusterHost } from "../../models/meshClusters";
 import { memoryLodCache, setLodHost } from "../../models/lod/cache";
@@ -111,13 +111,17 @@ function fakeGpu() {
     return b;
   };
   const made = () => ({});
+  /** Each compute step recorded: its pipeline's label, and the buffers of the bind groups set with it. */
+  const steps: { label: string; bound: FakeBuffer[] }[] = [];
+  let pipeline = "";
+  let bound: FakeBuffer[] = [];
   const device = {
     createBuffer,
     createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
     createBindGroupLayout: made,
     createPipelineLayout: made,
-    createComputePipeline: made,
-    createBindGroup: made,
+    createComputePipeline: ({ label }: { label?: string }) => ({ label: label ?? "" }),
+    createBindGroup: ({ entries }: { entries: { resource: { buffer?: FakeBuffer } }[] }) => ({ buffers: entries.map((e) => e.resource.buffer).filter((b): b is FakeBuffer => !!b) }),
     createCommandEncoder: () => encoder,
     queue: {
       writeBuffer: (_b: unknown, _o: number, data: ArrayBufferLike | ArrayBufferView, from = 0, size?: number) => {
@@ -130,19 +134,28 @@ function fakeGpu() {
     limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024, maxBufferSize: 256 * 1024 * 1024 },
   };
   let passes = 0;
-  const pass = { setPipeline: () => {}, setBindGroup: () => {}, dispatchWorkgroups: () => {}, dispatchWorkgroupsIndirect: () => {}, end: () => {} };
+  const step = () => steps.push({ label: pipeline, bound: [...bound] });
+  const pass = {
+    setPipeline: (p: { label: string }) => void (pipeline = p.label),
+    setBindGroup: (_i: number, g: { buffers?: FakeBuffer[] }) => void (bound = g.buffers ?? []),
+    dispatchWorkgroups: step,
+    dispatchWorkgroupsIndirect: step,
+    end: () => {},
+  };
   const encoder = { beginComputePass: () => (passes++, pass), copyBufferToBuffer: () => {}, clearBuffer: () => {}, copyBufferToTexture: () => {}, finish: made };
-  /** Whether some write holds `m` (16 floats) in a row. */
+  /** Whether some write holds `m` in a row. */
   const wrote = (m: ArrayLike<number>) =>
     writes.some((w) => {
-      for (let at = 0; at + 16 <= w.length; at++) {
+      for (let at = 0; at + m.length <= w.length; at++) {
         let i = 0;
-        while (i < 16 && Math.abs(w[at + i]! - m[i]!) < 1e-5) i++;
-        if (i === 16) return true;
+        while (i < m.length && Math.abs(w[at + i]! - m[i]!) < 1e-5) i++;
+        if (i === m.length) return true;
       }
       return false;
     });
-  return { device, encoder, buffers, wrote, passes: () => passes, labelled: (label: string) => buffers.filter((b) => b.label === label) };
+  /** The pipeline labels of the steps recorded since the last call. */
+  const recorded = () => steps.splice(0).map((s) => s.label);
+  return { device, encoder, buffers, wrote, steps, recorded, passes: () => passes, labelled: (label: string) => buffers.filter((b) => b.label === label) };
 }
 
 describe("cluster bins as draws (ADR 0781 §5)", () => {
@@ -193,6 +206,8 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); // the culling's shaders "compile"
   });
   afterEach(() => {
+    cameras.clear();
+    Graphics.quality = Graphics.defaultQuality;
     Material._resetShared();
     feature.dispose();
     lib.dispose();
@@ -214,10 +229,15 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     return GameObject.create(`${name}-mesh`, { parent: node }).addBehavior(MeshRenderer, { mesh: ROCK, ...(material ? { material } : {}) });
   };
   const service = async () => (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
-  /** A view of `kind` from the origin along +Z, drawn by a camera of its own. */
-  const view = (s: VisibilityService, key: string, kind: ViewKind): FeatureView => {
-    const visibility = makeView({ key, kind, position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
-    return { camera: new FreeCamera(key, Vector3.Zero(), scene), visibility, result: s.select(visibility) };
+  /** Each view key's camera (a view of the same key next frame is drawn by the same camera). */
+  const cameras = new Map<string, FreeCamera>();
+  /** A view of `kind` from the origin along +Z, drawn by a camera of its own; tested against depth with `occlusion`. */
+  const view = (s: VisibilityService, key: string, kind: ViewKind, o: { occlusion?: boolean; orthographic?: boolean } = {}): FeatureView => {
+    const projection = o.orthographic ? "orthographic" : "perspective";
+    const visibility = makeView({ key, kind, position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection, fovY: Math.PI / 2, orthoHalfHeight: 4, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: !!o.occlusion });
+    let camera = cameras.get(key);
+    if (!camera) cameras.set(key, (camera = new FreeCamera(key, Vector3.Zero(), scene)));
+    return { camera, visibility, result: s.select(visibility) };
   };
   const frame = () => {
     engine.step(1 / 60);
@@ -229,9 +249,18 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     return out;
   };
   const isCarrier = (m: AbstractMesh) => m.name.startsWith("clusters:");
-  /** Two frames: the first applies levels per view, the second draws through clusters. */
-  const settle = (views: () => FeatureView[]): ViewDrawing | null => {
+  const ticks = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+  /**
+   * Frames until views draw clusters: the first applies levels per view, the second makes the cluster scene (its
+   * renderers qualify), whose shaders then "compile"; the third draws through clusters.
+   */
+  const settle = async (views: () => FeatureView[]): Promise<ViewDrawing | null> => {
     frame();
+    feature.prepareViews(views(), null);
+    frame();
+    await ticks();
     feature.prepareViews(views(), null);
     frame();
     return feature.prepareViews(views(), null);
@@ -241,7 +270,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     rock("a", 3);
     const s = await service();
     let game!: FeatureView, sceneView!: FeatureView;
-    const drawing = settle(() => [(game = view(s, "game", "camera")), (sceneView = view(s, "scene", "sceneView"))]);
+    const drawing = await settle(() => [(game = view(s, "game", "camera")), (sceneView = view(s, "scene", "sceneView"))]);
     void sceneView;
     const inGame = listOf(drawing, 0), inScene = listOf(drawing, 1);
     expect(inGame.length).toBe(1);
@@ -262,7 +291,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   it("keeps a renderer classic when its material can't draw from a bin (blended)", async () => {
     rock("a", 3, GLASS);
     const s = await service();
-    const drawing = settle(() => [view(s, "game", "camera")]);
+    const drawing = await settle(() => [view(s, "game", "camera")]);
     const inGame = listOf(drawing, 0);
     expect(inGame.length).toBeGreaterThan(0);
     expect(inGame.some(isCarrier)).toBe(false);
@@ -272,7 +301,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     rock("a", 3);
     const s = await service();
     let game!: FeatureView, sceneView!: FeatureView;
-    const drawing = settle(() => [(game = view(s, "game", "camera")), (sceneView = view(s, "scene", "sceneView"))]);
+    const drawing = await settle(() => [(game = view(s, "game", "camera")), (sceneView = view(s, "scene", "sceneView"))]);
     const carrier = listOf(drawing, 0)[0] as Mesh;
     const [args] = gpu.labelled("cluster args");
     const [none] = gpu.labelled("cluster no draw");
@@ -313,7 +342,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     const r = rock("g", 3);
     r.mesh = part;
     const s = await service();
-    const drawing = settle(() => [view(s, "game", "camera")]);
+    const drawing = await settle(() => [view(s, "game", "camera")]);
     expect(listOf(drawing, 0).map(isCarrier)).toEqual([true]);
     // Its instance's matrix: the renderer's (a move to z = 3) times the pose's inverse, as the culling got it.
     const pose = new Float32Array(16), world = new Float32Array(16), expected = new Float32Array(16);
@@ -328,7 +357,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   it("switches carriers off while no view draws clusters", async () => {
     rock("a", 3);
     const s = await service();
-    const drawing = settle(() => [view(s, "game", "camera")]);
+    const drawing = await settle(() => [view(s, "game", "camera")]);
     const carrier = listOf(drawing, 0)[0]!;
     expect(isCarrier(carrier)).toBe(true);
     expect(carrier.isEnabled()).toBe(true);
