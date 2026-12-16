@@ -63,6 +63,8 @@ function texel(img: CookieImage, x: number, y: number, out: number[]): void {
   out[2] = TO_LINEAR[img.data[o + 2]!]! * a;
 }
 
+/** One image texel inside `bilinear` (its own: callers pass `tap` as `out`). */
+const corner = [0, 0, 0];
 const tap = [0, 0, 0];
 
 /** Bilinear read at image coordinates (px, py) in texels, rows top-down; `wrapX` wraps horizontally (a panorama's seam). */
@@ -75,11 +77,11 @@ function bilinear(img: CookieImage, px: number, py: number, wrapX: boolean, out:
     for (let i = 0; i < 2; i++) {
       let x = x0 + i;
       if (wrapX) x = ((x % img.width) + img.width) % img.width;
-      texel(img, x, y0 + j, tap);
+      texel(img, x, y0 + j, corner);
       const w = (i ? tx : 1 - tx) * (j ? ty : 1 - ty);
-      out[0] += tap[0]! * w;
-      out[1] += tap[1]! * w;
-      out[2] += tap[2]! * w;
+      out[0] += corner[0]! * w;
+      out[1] += corner[1]! * w;
+      out[2] += corner[2]! * w;
     }
   }
 }
