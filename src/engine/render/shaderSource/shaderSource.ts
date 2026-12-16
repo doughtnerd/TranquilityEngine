@@ -128,8 +128,14 @@ const GLSL_RESERVED = new Set(
   "attribute varying coherent volatile restrict readonly writeonly resource atomic_uint noperspective patch sample subroutine common partition active asm class union enum typedef template this goto inline noinline public static extern external interface long short double half fixed unsigned superp input output hvec2 hvec3 hvec4 dvec2 dvec3 dvec4 fvec2 fvec3 fvec4 sampler3DRect filter sizeof cast namespace using lowp mediump highp precision invariant centroid flat smooth layout uniform buffer shared in out inout discard".split(" "),
 );
 
+/** WGSL's keywords and reserved words (W3C WGSL §15.1–15.2) a KSL name could plausibly take. */
+const WGSL_RESERVED = new Set(
+  "alias const_assert continuing diagnostic enable fn let loop override requires var as async await become catch co_await co_return co_yield column_major compile concept constexpr constinit crate debugger decltype default delete demote do dynamic_cast explicit export extends fallthrough final finally friend from get handle impl implements import instanceof macro match meta mod module move mut mutable new nil noexcept nointerpolation non_coherent noncoherent null nullptr of operator package packoffset pass pixelfragment precise premerge priv protected pub ref regardless register reinterpret_cast require self set signed snorm static_assert static_cast std super target thread_local throw trait try type typeid typename typeof unless unorm unsafe unsized use virtual wgsl where with yield".split(" "),
+);
+
 function checkName(name: string): void {
   if (GLSL_RESERVED.has(name)) throw new Error(`KSL: "${name}" is a word GLSL ES 3.00 reserves; name it otherwise (it would compile in WGSL and fail on WebGL2)`);
+  if (WGSL_RESERVED.has(name)) throw new Error(`KSL: "${name}" is a word WGSL reserves; name it otherwise (it would compile in GLSL and fail on WebGPU)`);
 }
 
 /** A declaration of `name` with KSL type `t` (maybe an array), in `dialect`, before type words are mapped. */

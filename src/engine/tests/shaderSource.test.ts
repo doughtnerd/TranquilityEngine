@@ -117,6 +117,13 @@ FN(KI, modI, KI a, KI b) { return a % b; }
     expect(shaderSource("FN(KV2, f, KV2 t) { VAR(KV2, inset) = t * 0.5; return inset; }").text("glsl")).toContain("vec2 inset");
   });
 
+  it("refuses a name WGSL reserves (it compiles in GLSL and fails on WebGPU)", () => {
+    for (const ksl of ["FN(KV2, f, KV2 t) { VAR(KV2, from) = t; return from; }", "FN(KF, f, KF target) { return target; }", "CONST(KF, type) = 1.0;", "FN(KF, set) { return 1.0; }"]) {
+      expect(() => shaderSource(ksl).text("wgsl"), ksl).toThrow(/WGSL reserves/);
+      expect(() => shaderSource(ksl).text("glsl"), ksl).toThrow(/WGSL reserves/);
+    }
+  });
+
   it("runs only the preprocessor branches the defines select", () => {
     const fog = shaderSource(/* KSL */ `
 FN(KF, amount) {

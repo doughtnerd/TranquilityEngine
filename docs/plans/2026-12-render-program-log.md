@@ -270,3 +270,37 @@
 - **Lesson:** a NullEngine has no uniform buffers, so an injection pattern tested only there can miss the spelling
   real devices use. Shader tests force `supportsUniformBuffers` on (in the W2-E brief).
 - **Running:** M7 W2-D (post), W2-E (diffusion profiles); M3 T15 (id pass and debug views).
+
+## 2026-12-17: M3 T15 and T17, M7 W2-D merged; the owner's first GPU results
+
+- **Owner's first GPU results** (AMD 8060S; files in `bench/`): decisions D33–D40.
+  - The spike kit fits the High budget.
+  - The bench is CPU-bound: 60 ms main thread against 24 ms GPU at Ultra 1440p native.
+  - A CPU profiling task is running.
+- **M3 T15, cluster id pass and editor views:**
+  - `render/clusters/idPass.ts`: an r32uint target holding `slot << 7 | triangle`, with its own depth, drawn on
+    demand only (8 B/px while a view is on).
+  - A KSL resolve colours each cluster, each triangle, or each LOD level on a ramp.
+  - `readId` exposes one pixel's id, for wave 5's picking.
+  - The level lives in `CLUSTER.PACKED` bits 24–30.
+  - Three draw modes, disabled with a reason on WebGL2.
+  - Coordinator line in `meshes.ts`: the scene camera gets a cluster view while a cluster draw mode is on.
+  - Naga-validated; not run on a GPU.
+- **M3 T17, the cluster station:**
+  - `scenes/station.scene.json`, with On/Off twins (801 instances, about 400k source triangles each).
+  - `run.mjs --station clusters` prints PASS or FAIL; `compare.mjs` gates frame time, on not slower than off, and
+    triangles within 1.5×.
+  - The main scene is byte-identical to before.
+  - **Open, needing public API (proposal):** a clusters switch (T21), cluster counters and per-pass GPU time on
+    `FrameStats`. Until then the gates skip with a printed reason.
+- **M7 W2-D, post effects:**
+  - Panini (Catmull-Rom).
+  - Lens flares: `postFeatures.ts`; GPU occlusion before the upscaler; one instanced draw plus one per image texture.
+  - SSLF from bloom mip 1, composited inside the finish pass.
+  - Grain in the finish pass, at 7 hashes a pixel instead of 12.
+  - The `lensflare` asset kind.
+  - Conflict in `BabylonRenderer.ts` with W2-C's planar feature: both kept.
+- **Lesson:** a WGSL reserved word (`from`) passed every GLSL check. KSL now refuses WGSL's reserved words as well
+  (ground rule 12); no existing KSL name used one.
+- **Checks:** typecheck clean; 223 + 167 + 32 + 208 tests.
+- **Running:** W2-E (diffusion profiles), the CPU profiling task. Next: M4 wave 1.

@@ -46,5 +46,8 @@
 12. **WebGL2 is a target, not an afterthought.** Two merges broke every WebGL2 PBR or post shader while WGSL tests
     passed. Test the GLSL text too (`src/engine/tests/pbrShaderSource.ts` makes either language).
     - KSL refuses names GLSL ES 3.00 reserves (`half`, `sample`, `filter`, `input`, `output`…).
+    - KSL also refuses names WGSL reserves (`from`, `target`, `type`, `set`…): the other direction breaks WebGPU only.
+    - Shader tests force `supportsUniformBuffers` on as well as off: NullEngine has no uniform buffers, and real
+      devices spell light values `light{X}.vLightData`, not `vLightData{X}`.
     - Babylon's "!"-regex material-plugin injections end every replacement with a newline. Never leave a `;` alone on
       the next line: WebGL2's processing drops it (see `babylon/mipBias.ts`).
