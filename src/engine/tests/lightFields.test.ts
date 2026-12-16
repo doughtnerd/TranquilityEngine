@@ -25,12 +25,13 @@ describe("Light's ADR 0688 fields", () => {
       sourceRadius: 0.05,
       contactShadows: false,
       contactShadowLength: 0.3,
+      shadowMethod: "auto",
     });
   });
 
   it("load from a scene", async () => {
     Assets.clearSources();
-    const data = { type: "area", width: 3, height: 0.25, shadowQuality: "pcss", shadowBias: 0.002, iesProfile: "lamps/a.ies", contactShadows: true, contactShadowLength: 0.1 };
+    const data = { type: "area", width: 3, height: 0.25, shadowMethod: "traced", shadowQuality: "pcss", shadowBias: 0.002, iesProfile: "lamps/a.ies", contactShadows: true, contactShadowLength: 0.1 };
     Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [{ id: "panel", name: "Panel", components: [{ type: "engine.Light", data }] }] } }));
     engine = await Engine.create({ headless: true });
     await SceneManager.load("s.json");
@@ -53,5 +54,10 @@ describe("Light's ADR 0688 fields", () => {
     expect(shown("sourceRadius", { type: "spot", castShadows: true, shadowQuality: "pcss" })).toBe(true);
     expect(shown("contactShadows", { type: "ambient" })).toBe(false);
     expect(shown("contactShadowLength", { type: "point", contactShadows: true })).toBe(true);
+    // ADR 0783 §4: the shadow method of local lights that cast shadows.
+    for (const type of ["point", "spot", "area"]) expect(shown("shadowMethod", { type, castShadows: true })).toBe(true);
+    expect(shown("shadowMethod", { type: "spot", castShadows: false })).toBe(false);
+    expect(shown("shadowMethod", { type: "directional", castShadows: true })).toBe(false);
+    expect(getFields(Light).find((f) => f.name === "shadowMethod")!.options?.choices).toEqual(["auto", "shadowMap", "traced"]);
   });
 });
