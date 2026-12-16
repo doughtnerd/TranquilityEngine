@@ -15,6 +15,23 @@
   - Wave 1 launched with T1 (queue decisions and sorting) and T2 (the surface description).
   - The M2 design (ADR 0780: temporal upscaling, dynamic resolution, the night-city benchmark) runs alongside it.
 
+## Designs (all accepted 2026-12-16; decisions D4–D12)
+
+- 0780 upscaling and benchmark, 0781 clusters (Fable), 0782 virtual shadow maps, 0783 many lights (Fable),
+  0784 GI (Fable), 0785 HDRP gaps, 0786 world scale.
+
+## M2: benchmark (0780 §3)
+
+- 2026-12-16:
+  - Merged W1-E (the night-city sample: 616 buildings, 6,185 props, 536 lights, 300 signs, 250 walkers) and W1-D/F
+    (`Graphics.frameStats`, the bench harness, `npm run bench:nightcity`).
+  - The software baseline was recorded with Low, 480×270 and poses, in SwiftShader WebGL2. CPU p50 92.8 ms; frame p50
+    573 ms; draws 1,324 p50 (max 2,410); triangles 348k p50. These numbers catch regressions only.
+  - First look at High: [2026-12-nightcity-first-look.png](2026-12-nightcity-first-look.png). The street reads well
+    (wet SSR street, neon, rain, fog). **To tune:** the storefront lit panels are blown out to flat pale green and
+    white, so their emission should be lowered (generator constant).
+  - Open follow-up: GPU timing runs only while stats are read (given to the M2 wave 1 lead).
+
 ## Lessons
 
 (none yet)
