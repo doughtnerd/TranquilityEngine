@@ -181,6 +181,9 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
   { ...float("roughness", "Roughness", 0.5), litOnly: true },
   vec("vec3", "emission", "Emission", [0, 0, 0], { color: true, litOnly: true }),
   vec("vec3", "normal", "Normal (Tangent)", [0, 0, 1], { litOnly: true, optional: true }),
+  // ADR 0779 §2 step 8: connected, the surface is transmissive: it draws over the camera's scene colour copy, refracted
+  // by its IOR and thickness, and moved by this offset too (a share of the view's size, +x right, +y down the screen).
+  vec("vec2", "refraction", "Refraction", [0, 0], { optional: true }),
   // ADR 0415: what a Sprite Lit graph's blend styles read for their mask channel (the sprite's mask map's place).
   vec("vec4", "mask", "Mask", [1, 1, 1, 1], { spriteLitOnly: true, optional: true }),
   { ...float("clearcoat", "Clearcoat", 0), physicalOnly: true },
@@ -248,6 +251,7 @@ export function outputPorts(target: ShaderGraphTarget): PortDef[] {
     if (p.eyeOnly) return target === "eye";
     if (p.spriteLitOnly) return target === "sprite-lit";
     if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "eye" || target === "sprite-lit";
+    if (p.id === "refraction") return target === "lit" || target === "physical" || target === "unlit";
     if (p.id === "emission" && target === "hair") return true; // hair takes emission and the normal, not metalness or roughness
     if (p.litOnly) return target === "lit" || target === "physical" || target === "skin" || target === "eye";
     if (p.vertex && sprite) return false; // 2D draws have no vertex stage of their own to offset

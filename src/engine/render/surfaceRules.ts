@@ -50,18 +50,24 @@ export interface SurfaceInputs {
   readonly alpha: number;
   /** The base texture's alpha is in use (a texture the surface reads alpha from). */
   readonly textureAlpha?: boolean;
-  /** Thin glass (ADR 0764): blended whatever the rule says. */
+  /** Thin glass (ADR 0764): blended whatever the rule says, and transmissive (it refracts the scene colour behind it). */
   readonly glass?: boolean;
+  /**
+   * ADR 0779 §2 step 8: it reads the scene colour behind it (a graph's Refraction output): blended and transmissive
+   * whatever the rule says, as Godot 4 puts every material that reads `SCREEN_TEXTURE` in its alpha pass.
+   */
+  readonly transmissive?: boolean;
 }
 
 /** The surface a rule resolves to: `auto` blends when the alpha is below 1 or the texture's alpha is in use. */
 export function resolveSurface(rule: SurfaceRule, inputs: SurfaceInputs): Surface {
+  const through = !!inputs.glass || !!inputs.transmissive;
   let kind: SurfaceKind;
-  if (inputs.glass) kind = "transparent";
+  if (through) kind = "transparent";
   else if (rule.mode === "auto") kind = inputs.alpha < 1 || inputs.textureAlpha ? "transparent" : "opaque";
   else kind = rule.mode === "blend" ? "transparent" : rule.mode;
   // Thin glass blends with its alpha (the share of the background it lets through), whatever blend was asked for.
-  return surfaceOf(kind, inputs.glass ? "alpha" : rule.blend, rule.depthPrepass, rule.priority);
+  return surfaceOf(kind, inputs.glass ? "alpha" : rule.blend, rule.depthPrepass, rule.priority, through);
 }
 
 const rules = new Map<number, SurfaceRule>();

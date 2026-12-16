@@ -3,6 +3,7 @@
 // flat probe colour instead of the street). Material assets, model surfaces and renderers' copies alike.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Color } from "../core/math";
@@ -10,6 +11,7 @@ import { applyBuiltinSettings } from "../render/babylon/builtinMaterials";
 import { pbr } from "../render/babylon/enginePbr";
 import { applyBuiltinOverrides, applySlotOverrides } from "../render/babylon/materialOverrides";
 import { modelBaseMaterial } from "../render/babylon/modelMaterials";
+import { queueOfMaterial } from "../render/babylon/queues";
 import { defaultMaterialSettings, type MaterialSettings } from "../scene/material";
 import type { ModelMesh, SurfaceInfo } from "../scene/models";
 
@@ -40,6 +42,22 @@ describe("thin glass (ADR 0764)", () => {
     expect(m.useRadianceOverAlpha).toBe(true);
     expect(m.useSpecularOverAlpha).toBe(true);
     expect(m.indexOfRefraction).toBeCloseTo(1.5);
+  });
+
+  it("draws glass in the transmissive queue, compiled to refract the camera's scene colour copy (ADR 0779 §2 step 8)", () => {
+    const m = asset(TAVERN_GLASS);
+    expect(queueOfMaterial(m)).toBe("transmissive");
+    const mesh = CreateBox("window", {}, scene);
+    mesh.material = m;
+    const subMesh = mesh.subMeshes[0]!;
+    m.isReadyForSubMesh(mesh, subMesh);
+    expect((subMesh.materialDefines as unknown as Record<string, unknown>).MYCO_REFRACTION).toBe(true);
+    // Not glass: blended as before, nothing refracted.
+    const plain = asset(physical({ color: new Color(1, 1, 1, 0.5), transmission: 0 }));
+    expect(queueOfMaterial(plain)).toBe("transparent");
+    mesh.material = plain;
+    plain.isReadyForSubMesh(mesh, subMesh);
+    expect((subMesh.materialDefines as unknown as Record<string, unknown>).MYCO_REFRACTION).toBeFalsy();
   });
 
   it("lets through the transmission share of what the colour's alpha already lets through", () => {
