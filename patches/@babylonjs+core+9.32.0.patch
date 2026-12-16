@@ -537,7 +537,7 @@ index cc6717c..45aa57c 100644
      // GLSL types
      bool: 1,
 diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
-index 14056db..2be72e4 100644
+index 53b08a8..1fb65e8 100644
 --- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 @@ -6,6 +6,7 @@ import { RemoveComments, InjectStartingAndEndingCode } from "../../Misc/codeStri
@@ -584,7 +584,32 @@ index 14056db..2be72e4 100644
  /** @internal */
  export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
      constructor() {
-@@ -298,7 +328,18 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -65,6 +95,7 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         this._varyingsWGSL = [];
+         this._varyingNamesWGSL = [];
+         this._stridedUniformArrays = [];
++        this._mycoPulled = false; // Myco patch (ADR 0781)
+     }
+     preProcessShaderCode(code) {
+         // Same check as in webgpuShaderProcessorsGLSL to avoid same ubDelcaration to be injected twice.
+@@ -110,6 +141,16 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         if (match !== null) {
+             const attributeType = match[2];
+             const name = match[1];
++            const pull = WebGPUShaderProcessorWGSL.MycoClusterPull;
++            if (pull && "MYCO_CLUSTERS" in preProcessors) {
++                // Myco patch (ADR 0781 §5): a cluster draw has no vertex buffers. The input gets no location; it is a field of
++                // the private inputs, filled at the top of `main` from the cluster buffers, as Babylon fills converted inputs.
++                this._attributesWGSL.push(`${name} : ${attributeType},`);
++                this._attributesConversionCodeWGSL.push(pull.attribute(name, attributeType));
++                this._hasNonFloatAttribute = true;
++                this._mycoPulled = true;
++                return "";
++            }
+             const location = this._webgpuProcessingContext.getAttributeNextLocation(attributeType, this._getArraySize(name, attributeType, preProcessors)[2]);
+             this._webgpuProcessingContext.availableAttributes[name] = location;
+             this._webgpuProcessingContext.orderedAttributes[location] = name;
+@@ -298,9 +339,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          vertexCode = this._processCustomBuffers(vertexCode, true);
          fragmentCode = this._processCustomBuffers(fragmentCode, false);
          // Builds the leftover UBOs.
@@ -602,8 +627,18 @@ index 14056db..2be72e4 100644
 +        }
          vertexCode = leftOverUBO + vertexCode;
          fragmentCode = leftOverUBO + fragmentCode;
++        if (this._mycoPulled) {
++            // Myco patch (ADR 0781 §5, §8): the cluster buffers, read-only in the vertex stage, in a bind group of their own
++            // (`pull.group`), declared with the code that reads them (`pull.code`); `pull.main` runs first in `main`.
++            const pull = WebGPUShaderProcessorWGSL.MycoClusterPull;
++            pull.buffers.forEach((name, bindingIndex) => this._addBufferBindingDescription(name, { binding: { groupIndex: pull.group, bindingIndex } }, "read-only-storage" /* WebGPUConstants.BufferBindingType.ReadOnlyStorage */, true));
++            vertexCode = pull.code + vertexCode;
++            this._attributesConversionCodeWGSL.unshift(pull.main);
++        }
          // Vertex code
-@@ -477,10 +518,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         vertexCode = vertexCode.replace(/#define /g, "//#define ");
+         vertexCode = this._processStridedUniformArrays(vertexCode);
+@@ -477,10 +537,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          this._webgpuProcessingContext.vertexBufferKindToNumberOfComponents = {};
          return { vertexCode, fragmentCode };
      }
@@ -634,7 +669,7 @@ index 14056db..2be72e4 100644
              const type = leftOverUniform.type.replace(/^(.*?)(<.*>)?$/, "$1");
              const size = WebGPUShaderProcessor.UniformSizes[type];
              if (leftOverUniform.length > 0) {
-@@ -503,10 +562,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -503,10 +581,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          }
          ubo += "};\n";
          ubo = `${stridedArrays}\n${ubo}`;
@@ -647,6 +682,17 @@ index 14056db..2be72e4 100644
          const samplerRegexp = /var\s+(\w+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/gm;
          // eslint-disable-next-line no-constant-condition
          while (true) {
+@@ -596,4 +675,9 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         return code;
+     }
+ }
++/**
++ * Myco patch (ADR 0781 §5, §8): how a vertex stage whose defines have `MYCO_CLUSTERS` reads its inputs, set by
++ * `render/babylon/clusterVertexPull.ts`: `{ group, buffers, code, main, attribute(name, type) }`. Null: no pulling.
++ */
++WebGPUShaderProcessorWGSL.MycoClusterPull = null;
+ //# sourceMappingURL=webgpuShaderProcessorsWGSL.pure.js.map
+\ No newline at end of file
 diff --git a/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js b/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js
 index ec0fd88..7910a7d 100644
 --- a/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js
