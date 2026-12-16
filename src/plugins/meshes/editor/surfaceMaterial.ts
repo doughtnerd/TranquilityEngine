@@ -30,7 +30,9 @@ export function materialFromSurface(surface: SurfaceInfo, texture: (info: Textur
     if (info.uvSet) lost.push(`${label} (on the second UV set)`);
     return texture(info, role);
   };
-  const blended = surface.alphaMode ? surface.alphaMode === "blend" : surface.transparent && surface.opacity < 1;
+  // As the model draws it (ADR 0779 §3): an OBJ or FBX surface the model calls transparent blends, with its texture's alpha.
+  const modelBlends = !surface.alphaMode && surface.transparent && (surface.opacity < 1 || !!surface.map);
+  const blended = surface.alphaMode ? surface.alphaMode === "blend" : modelBlends;
   s.color = srgb(surface.color, blended ? surface.opacity : 1);
   s.metalness = Math.min(1, Math.max(0, surface.metalness));
   s.roughness = Math.min(1, Math.max(0, surface.roughness));
@@ -49,7 +51,8 @@ export function materialFromSurface(surface: SurfaceInfo, texture: (info: Textur
   s.occlusionMap = map(surface.occlusionMap, "Occlusion", "occlusion map");
   if (surface.occlusionStrength !== undefined) s.occlusionStrength = Math.min(1, Math.max(0, surface.occlusionStrength));
   if (surface.alphaMode) s.alphaMode = surface.alphaMode;
-  if (surface.alphaMode === "mask") s.alphaCutoff = surface.alphaCutoff ?? 0.5;
+  else if (modelBlends) s.alphaMode = "blend";
+  if (surface.alphaMode === "cutout") s.alphaCutoff = surface.alphaCutoff ?? 0.5;
   if (surface.unlit) s.shader = "unlit";
   else if (surface.physical) {
     const p = surface.physical;

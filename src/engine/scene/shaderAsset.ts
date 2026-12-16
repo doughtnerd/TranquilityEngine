@@ -7,7 +7,11 @@
  * {
  *   "format": "myco.shader@1",
  *   "target": "lit",                 // "lit" (default) | "unlit"
- *   "surface": "opaque",             // "opaque" (default) | "transparent"
+ *   "surface": "opaque",             // "opaque" (default) | "cutout" (alpha below alphaClip is cut out) | "transparent" (ADR 0779 §3)
+ *   "alphaClip": 0.5,                // cutout: the threshold, 0 … 1
+ *   "blendMode": "alpha",            // transparent: "alpha" (default) | "premultiplied" | "additive" | "multiply"
+ *   "depthPrepass": false,           // transparent: solid pixels draw into the geometry pass and the shadow maps
+ *   "renderPriority": 0,             // a whole number −128…127: sorts within the surface's queue (higher later)
  *   "doubleSided": false,
  *   "properties": [{ "name": "Tint", "type": "color", "value": "#ffffff" }], // as in shader graphs
  *   "keywords": [{ "name": "RIM" }, { "name": "QUALITY", "values": ["LOW", "HIGH"], "variants": "all" }],
@@ -20,7 +24,8 @@
  * `render/shaderGraph/shaderAsset.ts`, which compiles a shader asset for the material plugin.
  */
 import { formatJson } from "../core/jsonText";
-import { GRAPH_PROPERTY_TYPES, parseGraphProperties, type GraphProperty } from "./shaderGraph";
+import { DEFAULT_CUTOUT_CLIP, GRAPH_PROPERTY_TYPES, parseGraphProperties, SHADER_GRAPH_SURFACES, type GraphProperty, type ShaderGraphSurface } from "./shaderGraph";
+import { defaultSurfaceAuthoring, parseSurfaceAuthoring, writeSurfaceAuthoring, type SurfaceAuthoring } from "./surfaceSettings";
 import { keywordsJSON, parseKeywords, type ShaderKeyword } from "./shaderKeywords";
 import { checkFormat } from "../core/formatHeader";
 
@@ -33,9 +38,11 @@ export const isShaderAssetPath = (path: string): boolean => path.toLowerCase().e
 /** Code for one shading language: an asset path to a `.wgsl`/`.glsl` file, or inline text. */
 export type ShaderCode = { file: string } | { code: string };
 
-export interface ShaderAsset {
+export interface ShaderAsset extends SurfaceAuthoring {
   target: "lit" | "unlit";
-  surface: "opaque" | "transparent";
+  surface: ShaderGraphSurface;
+  /** `cutout`: alpha below this is cut out (0 … 1). */
+  alphaClip: number;
   doubleSided: boolean;
   properties: GraphProperty[];
   keywords: ShaderKeyword[];
@@ -45,7 +52,7 @@ export interface ShaderAsset {
   glsl: ShaderCode | null;
 }
 
-export const defaultShaderAsset = (): ShaderAsset => ({ target: "lit", surface: "opaque", doubleSided: false, properties: [], keywords: [], wgsl: null, glsl: null });
+export const defaultShaderAsset = (): ShaderAsset => ({ target: "lit", surface: "opaque", alphaClip: DEFAULT_CUTOUT_CLIP, ...defaultSurfaceAuthoring(), doubleSided: false, properties: [], keywords: [], wgsl: null, glsl: null });
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** Property names are the code's uniform names, so they must be identifiers. */
@@ -63,9 +70,14 @@ export function parseShaderAsset(input: unknown, where = "shader"): { shader: Sh
     else problems.push(`${where}: "target" should be "lit" or "unlit"; using "lit".`);
   }
   if (raw.surface !== undefined) {
-    if (raw.surface === "opaque" || raw.surface === "transparent") shader.surface = raw.surface;
-    else problems.push(`${where}: "surface" should be "opaque" or "transparent"; using "opaque".`);
+    if ((SHADER_GRAPH_SURFACES as readonly unknown[]).includes(raw.surface)) shader.surface = raw.surface as ShaderGraphSurface;
+    else problems.push(`${where}: "surface" should be "opaque", "cutout" or "transparent"; using "opaque".`);
   }
+  if (raw.alphaClip !== undefined) {
+    if (typeof raw.alphaClip === "number" && raw.alphaClip >= 0 && raw.alphaClip <= 1) shader.alphaClip = raw.alphaClip;
+    else problems.push(`${where}: "alphaClip" should be a number from 0 to 1; using ${DEFAULT_CUTOUT_CLIP}.`);
+  }
+  parseSurfaceAuthoring(raw, where, problems, shader);
   if (raw.doubleSided !== undefined) {
     if (typeof raw.doubleSided === "boolean") shader.doubleSided = raw.doubleSided;
     else problems.push(`${where}: "doubleSided" should be true or false.`);
@@ -96,6 +108,8 @@ export function shaderAssetJSON(shader: ShaderAsset): Record<string, unknown> {
   const out: Record<string, unknown> = { format: SHADER_ASSET_FORMAT };
   if (shader.target !== "lit") out.target = shader.target;
   if (shader.surface !== "opaque") out.surface = shader.surface;
+  if (shader.alphaClip !== DEFAULT_CUTOUT_CLIP) out.alphaClip = shader.alphaClip;
+  writeSurfaceAuthoring(shader, out);
   if (shader.doubleSided) out.doubleSided = true;
   out.properties = shader.properties.map((p) => ({ name: p.name, type: p.type, value: Array.isArray(p.value) ? [...p.value] : p.value }));
   if (shader.keywords.length) out.keywords = keywordsJSON(shader.keywords);

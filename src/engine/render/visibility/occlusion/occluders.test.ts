@@ -84,7 +84,7 @@ describe("occluder opacity", () => {
   it("without an asset, needs every model surface opaque", () => {
     expect(opaqueMaterial("", [mesh([{}, {}])])).toBe(true);
     expect(opaqueMaterial("", [mesh([{}, { transparent: true }])])).toBe(false);
-    expect(opaqueMaterial("", [mesh([{ alphaMode: "mask" }])])).toBe(false);
+    expect(opaqueMaterial("", [mesh([{ alphaMode: "cutout" }])])).toBe(false);
     expect(opaqueMaterial("", [mesh([{ opacity: 0.5, alphaMode: "opaque" }])])).toBe(false);
   });
 });

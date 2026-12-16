@@ -10,7 +10,8 @@
  */
 import type { ShaderLevel } from "../../core/graphics";
 import { keywordConstantsWgsl, type ShaderKeyword } from "../../scene/shaderKeywords";
-import { OUTPUT_NODE_TYPE, portRef, splitPortRef, type ShaderGraph } from "../../scene/shaderGraph";
+import { DEFAULT_CUTOUT_CLIP, OUTPUT_NODE_TYPE, portRef, splitPortRef, type ShaderGraph } from "../../scene/shaderGraph";
+import { defaultSurfaceAuthoring, writeSurfaceAuthoring, type SurfaceBlendMode } from "../../scene/surfaceSettings";
 import { OUTPUT_INPUTS, nodePorts, outputPorts, type ValueType } from "./nodes";
 import { HELPERS_WGSL, type HelperName } from "./wgslHelpers";
 import { BUILTINS_WGSL, FACE_NORMAL_WGSL, SHARED_UNIFORM_EXPR, sampleWgsl, textureDeclarationsWgsl, usedVaryings, varyingDeclarationsWgsl, varyingsWgsl, wgslType } from "./wgsl";
@@ -27,6 +28,10 @@ export const SHARED_UNIFORMS = { time: "uMycoTime", resolution: "uMycoResolution
 export interface CompiledShaderGraph {
   target: ShaderGraph["target"];
   surface: ShaderGraph["surface"];
+  /** ADR 0779 §3: the surface settings the graph or shader asset authors (absent: the defaults, `defaultSurfaceAuthoring`). */
+  blendMode?: SurfaceBlendMode;
+  depthPrepass?: boolean;
+  renderPriority?: number;
   doubleSided: boolean;
   vertex: {
     declarations: string;
@@ -300,6 +305,8 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     mask = spriteLit && connected("mask") ? fragment.surface(output, port("mask")) : null;
     const clipValue = output.inputs?.alphaClip;
     alphaClip = connected("alphaClip") || (typeof clipValue === "number" && clipValue > 0) ? fragment.surface(output, port("alphaClip")) : null;
+    // ADR 0779 §3: a cutout surface clips at its Alpha Clip port, at the default cutoff when that is left at 0.
+    if (!alphaClip && graph.surface === "cutout" && !graph.target.startsWith("sprite-")) alphaClip = String(DEFAULT_CUTOUT_CLIP);
     if (hairTarget) hair = Object.fromEntries(HAIR_INPUTS.map((id) => [id, fragment.surface(output, port(id))])) as Record<HairInput, string>;
     if (skinTarget) {
       const outputs = Object.fromEntries(SKIN_INPUTS.map((id) => [id, fragment.surface(output, port(id))])) as Record<SkinInput, string>;
@@ -366,13 +373,18 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const target = sub ? "unlit" : graph.target;
   const surface = sub ? "opaque" : graph.surface;
   const linearKey = uniforms.filter((u) => u.linear).map((u) => u.name).join(",");
-  const keyParts = [target, surface, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify([skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : ""];
+  // The surface settings (ADR 0779 §3), in the key only when not the defaults, so older graphs keep their keys.
+  const authoring: Record<string, unknown> = {};
+  if (!sub) writeSurfaceAuthoring(graph, authoring);
+  const authoringKey = Object.keys(authoring).length ? [JSON.stringify(authoring)] : [];
+  const keyParts = [target, surface, ...authoringKey, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify([skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : ""];
   const key = hash(keyParts.join("\u0000"));
   const reach = alphaReach([...(eye?.prelude.split("\n") ?? []), ...fragment.lines], alpha, alphaClip, uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name));
 
   return {
     target,
     surface,
+    ...(sub ? {} : { blendMode: graph.blendMode, depthPrepass: graph.depthPrepass, renderPriority: graph.renderPriority }),
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
     fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, alphaClipValue: reach.clipValue, alphaTextures: reach.textures, hair, skin, eye },
@@ -409,6 +421,7 @@ export function nodePreviewGraph(graph: ShaderGraph, nodeId: string): ShaderGrap
   return {
     target: "unlit",
     surface: "opaque",
+    ...defaultSurfaceAuthoring(),
     doubleSided: false,
     properties: graph.properties,
     nodes,

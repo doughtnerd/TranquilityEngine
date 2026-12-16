@@ -3,6 +3,7 @@ import { Color } from "../../../engine";
 import { compileShaderGraph } from "../../../engine/render/shaderGraph/compile";
 import { MATERIAL_MAPS, MATERIAL_PARALLAX_MODES, colorHex, materialGraph, withShader, type MaterialAlphaMode, type MaterialInstancing, type MaterialMapKey, type MaterialParallax, type MaterialSettings } from "../../../engine/scene/material";
 import { isShaderAssetPath, type ShaderAsset } from "../../../engine/scene/shaderAsset";
+import { RENDER_PRIORITY_MAX, RENDER_PRIORITY_MIN, wholePriority, type SurfaceBlendMode } from "../../../engine/scene/surfaceSettings";
 import { propertyOverride, type GraphProperty, type GraphValue, type ShaderGraph } from "../../../engine/scene/shaderGraph";
 import { formatHex } from "../../../engine/core/colorSpace";
 import type { ShaderKeyword } from "../../../engine/scene/shaderKeywords";
@@ -30,6 +31,8 @@ export function MaterialInspector(props: { path: string }) {
   const eye = settings.shader === "eye";
   const lit = settings.shader === "lit" || physical || skin || eye;
   const hair = settings.shader === "hair";
+  /** ADR 0779 §3: the blend settings apply to a surface that blends or may (`auto`); hair is always cut out. */
+  const mayBlend = !hair && (settings.alphaMode === "blend" || settings.alphaMode === "auto");
   const graphPath = materialGraph(settings);
   const graphFile = materialShaderFile(settings);
   const shaders = project.files.filter(isShaderAssetPath);
@@ -321,16 +324,49 @@ export function MaterialInspector(props: { path: string }) {
             {number("Scattering Radius (mm)", settings.scatteringRadius, (v) => set({ scatteringRadius: Math.max(0, v) }))}
           </>
         )}
-        <label class="import-row" title="Auto blends when the colour's alpha is below 1; Mask cuts out pixels whose alpha is below the cutoff">
+        <label class="import-row" title="Auto blends when the colour's alpha is below 1; Cutout cuts out pixels whose alpha is below the cutoff and stays opaque">
           <span>Alpha</span>
           <select aria-label="Alpha Mode" disabled={readOnly} value={settings.alphaMode} onChange={(e) => set({ alphaMode: (e.currentTarget as HTMLSelectElement).value as MaterialAlphaMode })}>
             <option value="auto">Auto</option>
             <option value="opaque">Opaque</option>
             <option value="blend">Blend</option>
-            <option value="mask">Mask</option>
+            <option value="cutout">Cutout</option>
           </select>
         </label>
-        {(settings.alphaMode === "mask" || hair) && number("Alpha Cutoff", settings.alphaCutoff, (v, drag) => set({ alphaCutoff: v }, drag), [0, 1])}
+        {mayBlend && (
+          <>
+            <label class="import-row" title="How a see-through surface combines with what is behind it">
+              <span>Blend Mode</span>
+              <select aria-label="Blend Mode" disabled={readOnly} value={settings.blendMode} onChange={(e) => set({ blendMode: (e.currentTarget as HTMLSelectElement).value as SurfaceBlendMode })}>
+                <option value="alpha">Alpha</option>
+                <option value="premultiplied">Premultiplied</option>
+                <option value="additive">Additive</option>
+                <option value="multiply">Multiply</option>
+              </select>
+            </label>
+            <label class="import-row" title="Pixels at or above the alpha cutoff also write depth and cast shadows, so they get ambient occlusion and fog like solid surfaces">
+              <span>Depth Prepass</span>
+              <input type="checkbox" aria-label="Depth Prepass" disabled={readOnly} checked={settings.depthPrepass} onChange={(e) => set({ depthPrepass: (e.currentTarget as HTMLInputElement).checked })} />
+            </label>
+          </>
+        )}
+        {(settings.alphaMode === "cutout" || hair || (mayBlend && settings.depthPrepass)) && number("Alpha Cutoff", settings.alphaCutoff, (v, drag) => set({ alphaCutoff: v }, drag), [0, 1])}
+        <label class="import-row" title="Sorts the material within its render queue before distance: higher draws later (-128 to 127)">
+          <span>Render Priority</span>
+          <input
+            type="number"
+            step={1}
+            min={RENDER_PRIORITY_MIN}
+            max={RENDER_PRIORITY_MAX}
+            aria-label="Render Priority"
+            disabled={readOnly}
+            value={settings.renderPriority}
+            onChange={(e) => {
+              const v = Number((e.currentTarget as HTMLInputElement).value);
+              if (Number.isFinite(v)) set({ renderPriority: wholePriority(v) });
+            }}
+          />
+        </label>
         <label class="import-row">
           <span>Double Sided</span>
           <input type="checkbox" aria-label="Double Sided" disabled={readOnly} checked={settings.doubleSided} onChange={(e) => set({ doubleSided: (e.currentTarget as HTMLInputElement).checked })} />

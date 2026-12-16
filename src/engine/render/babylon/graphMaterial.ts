@@ -71,6 +71,9 @@ import { useEngineLightFalloff, useSpecularAntiAliasing } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { setHair, type HairParams } from "./hairMaterial";
 import { cutoutClipCode, setCutout } from "./cutout";
+import { fixedRule, resolveSurface } from "../surfaceRules";
+import { stampSurface } from "./queues";
+import { applySurface, setSurfaceRule } from "./surfaceState";
 import { markShadowMoves } from "./movingShadows";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "./skinMaterial";
 import { DEFAULT_EYE_PARAMS, eyeResolveCode, setEye } from "./eyeMaterial";
@@ -413,7 +416,8 @@ function glslCustomCode(c: CompiledShaderGraph, shaderType: string, depth = fals
   const code: { [point: string]: string } = {
     CUSTOM_FRAGMENT_DEFINITIONS: f.declarations,
     CUSTOM_FRAGMENT_MAIN_BEGIN: f.body,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`].join("\n"),
+    // A cutout shader asset (ADR 0779 §3) clips at its `alphaClip`, the cut-out edge as a graph's (ADR 0760 §2).
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("glsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : ""].join("\n"),
   };
   if (c.target === "lit" || c.target === "physical") {
     const points: { [P in PbrPoint]?: PbrCode } = {};
@@ -586,6 +590,22 @@ function coverageCutoff(c: CompiledShaderGraph, texture: string, state: GraphSta
   return cutoff !== undefined && Number.isFinite(cutoff) && cutoff > 0 ? cutoff : undefined;
 }
 
+/**
+ * A graph's or shader asset's surface (ADR 0779 §3) on its material, stamped. A transparent one blends with its blend
+ * mode; a physical graph with transmission is thin glass (ADR 0764), transparent whatever its surface says. Opaque and
+ * cutout graphs keep Babylon's transparency mode unset: they clip in their own code (`clipsAsCutout`), and Babylon's
+ * alpha test would add a second test at its own cutoff. A hair graph is cut out whatever its surface says (ADR 0691 §3).
+ */
+function applyGraphSurface(material: PBRMaterial, c: CompiledShaderGraph): void {
+  const kind = c.target === "hair" ? "cutout" : c.surface;
+  const rule = fixedRule(kind, c.blendMode, c.depthPrepass, c.renderPriority);
+  setSurfaceRule(material, rule);
+  const glass = c.target === "physical" && !!c.fragment.physical?.transmission;
+  const surface = resolveSurface(rule, { alpha: 1, glass });
+  if (surface.kind === "transparent") applySurface(material, surface);
+  else stampSurface(material, surface);
+}
+
 const whiteCache = new WeakMap<Scene, RawTexture>();
 
 /** A 1×1 white texture: what an empty texture slot reads. */
@@ -613,7 +633,6 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   material.unlit = c.target === "unlit" || c.target.startsWith("sprite-"); // 2D draws light by the 2D light plugin (ADR 0415)
   material.backFaceCulling = !c.doubleSided;
   material.twoSidedLighting = c.doubleSided;
-  if (c.surface === "transparent") material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   if (c.target === "physical") enablePhysicalLayers(material, c.fragment.physical ?? {});
   // A hair graph is a hair material (ADR 0691 §3): the plugin at the hair shader's defaults, which the graph's outputs replace.
   if (c.target === "hair") setHair(material, HAIR_GRAPH);
@@ -623,6 +642,7 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   // An eye graph is an eye material too (ADR 0691 §4): its cornea and refraction from the output node's inline values.
   const eye = c.fragment.eye;
   if (c.target === "eye" && eye) setEye(material, { ...DEFAULT_EYE_PARAMS, irisDepth: eye.inline.irisDepth, corneaIOR: eye.inline.corneaIOR, limbalRingWidth: eye.inline.limbalRing });
+  applyGraphSurface(material, c); // after hair, which is cut out whatever the graph says
   const state: GraphState = { numbers: new Map(), textures: new Map(), defines: new Set() };
   // Babylon refuses a plugin for a language it can't draw: graphs on the WebGL2 fallback (and shader
   // assets without GLSL there, or without WGSL on WebGPU) draw plain PBR.

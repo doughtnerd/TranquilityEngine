@@ -25,7 +25,7 @@ describe("material asset maps (ADR 0118)", () => {
       clearcoatNormalMap: "asset:t/cn.png",
       anisotropyMap: "asset:t/a.png",
       emissionIntensity: 4,
-      alphaMode: "mask",
+      alphaMode: "cutout",
       alphaCutoff: 0.3,
       attenuationColor: "#ff0000",
       attenuationDistance: 2,
@@ -34,11 +34,11 @@ describe("material asset maps (ADR 0118)", () => {
     const { settings, problems } = parseMaterial(raw);
     expect(problems).toEqual([]);
     expect([settings.emissionMap, settings.clearcoatNormalMap, settings.anisotropyMap, settings.metalRoughMap]).toEqual(["asset:t/e.png", "asset:t/cn.png", "asset:t/a.png", ""]);
-    expect([settings.emissionIntensity, settings.alphaMode, settings.alphaCutoff, settings.attenuationDistance, settings.iridescenceThicknessMin, settings.iridescenceThicknessMax]).toEqual([4, "mask", 0.3, 2, 200, 400]);
+    expect([settings.emissionIntensity, settings.alphaMode, settings.alphaCutoff, settings.attenuationDistance, settings.iridescenceThicknessMin, settings.iridescenceThicknessMax]).toEqual([4, "cutout", 0.3, 2, 200, 400]);
     expect(materialJSON(settings)).toEqual(raw);
     expect(materialJSON(defaultMaterialSettings())).toEqual({ format: "myco.material@1" });
-    const bad = parseMaterial({ format: "myco.material@1", occlusionStrength: 3, alphaMode: "cutout", sheenColorMap: 4 }, "m");
-    expect(bad.problems).toEqual(['m: "sheenColorMap" should be an asset path; using the default.', 'm: "occlusionStrength" should be a number from 0 to 1; using the default.', 'm: "alphaMode" should be "auto", "opaque", "blend" or "mask"; using the default.']);
+    const bad = parseMaterial({ format: "myco.material@1", occlusionStrength: 3, alphaMode: "clip", sheenColorMap: 4 }, "m");
+    expect(bad.problems).toEqual(['m: "sheenColorMap" should be an asset path; using the default.', 'm: "occlusionStrength" should be a number from 0 to 1; using the default.', 'm: "alphaMode" should be "auto", "opaque", "blend" or "cutout"; using the default.']);
   });
 
   describe("on Babylon", () => {
@@ -83,7 +83,7 @@ describe("material asset maps (ADR 0118)", () => {
     it("applies alpha mode, emission intensity, attenuation and the iridescence thickness range", () => {
       const s = defaultMaterialSettings();
       s.shader = "physical";
-      s.alphaMode = "mask";
+      s.alphaMode = "cutout";
       s.alphaCutoff = 0.4;
       s.emission = new Color(1, 0, 0, 1);
       s.emissionIntensity = 3;
@@ -163,7 +163,7 @@ describe("a built-in material's alpha from its texture", () => {
     const scene = new Scene(engine);
     try {
       const cases: [Partial<MaterialSettings> & { shader?: string }, boolean][] = [
-        [{ alphaMode: "mask" }, true],
+        [{ alphaMode: "cutout" }, true],
         [{ shader: "hair" }, true],
         [{ alphaMode: "opaque" }, false],
         [{}, false],
@@ -188,7 +188,7 @@ describe("a built-in material's alpha from its texture", () => {
     const scene = new Scene(engine);
     try {
       const cases: [Partial<MaterialSettings>, string | undefined][] = [
-        [{ alphaMode: "mask", alphaCutoff: 0.4 }, "cutout@0.4"],
+        [{ alphaMode: "cutout", alphaCutoff: 0.4 }, "cutout@0.4"],
         [{ alphaMode: "blend" }, "blend"],
         [{ alphaMode: "opaque" }, undefined],
         [{}, undefined],

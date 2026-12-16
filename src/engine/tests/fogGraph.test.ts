@@ -5,6 +5,7 @@ import { NODES, nodePorts, nodeWorksIn, outputPorts } from "../render/shaderGrap
 import { HELPERS_WGSL } from "../render/shaderGraph/wgslHelpers";
 import { shaderSource } from "../render/shaderSource/shaderSource";
 import { formatShaderGraph, parseShaderGraph, type GraphNode, type ShaderGraph } from "../scene/shaderGraph";
+import { defaultSurfaceAuthoring } from "../scene/surfaceSettings";
 
 // Fog graphs (ADR 0676): a `fog` target graph compiles to one KSL function, run here as JavaScript through KSL's
 // runner (ADR 0250), the very code the froxel media pass compiles to WGSL and GLSL.
@@ -15,6 +16,7 @@ type V4 = [number, number, number, number];
 const fogGraph = (nodes: GraphNode[], edges: [string, string][], extra: Partial<ShaderGraph> = {}): ShaderGraph => ({
   target: "fog",
   surface: "opaque",
+  ...defaultSurfaceAuthoring(),
   doubleSided: false,
   properties: [],
   nodes: [{ id: "output", type: "output", position: [0, 0] }, ...nodes],
@@ -305,7 +307,7 @@ describe("Noise 3D", () => {
   it("works in every target: its WGSL helper is translated from the KSL", () => {
     expect(HELPERS_WGSL.noise3D).toContain("fn mycoNoise3D(p: vec3f, scale: f32, octaves: f32) -> f32 {");
     expect(HELPERS_WGSL.noise3D).not.toMatch(/\bK(F|V3|I)\b|\bVAR\(/);
-    const c = compileShaderGraph({ target: "unlit", surface: "opaque", doubleSided: false, properties: [], nodes: [{ id: "output", type: "output", position: [0, 0] }, node("n", "noise3D")], edges: [{ from: "n.out", to: "output.baseColor" }] });
+    const c = compileShaderGraph({ target: "unlit", surface: "opaque", ...defaultSurfaceAuthoring(), doubleSided: false, properties: [], nodes: [{ id: "output", type: "output", position: [0, 0] }, node("n", "noise3D")], edges: [{ from: "n.out", to: "output.baseColor" }] });
     expect(c.problems).toEqual([]);
     expect(c.fragment.declarations).toContain(HELPERS_WGSL.noise3D);
     expect(c.fragment.body).toContain("mycoNoise3D(fragmentInputs.vPositionW, 1.0, 3.0)");

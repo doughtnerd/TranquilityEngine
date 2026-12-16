@@ -25,6 +25,7 @@ import {
   parseShaderGraph,
 } from "../../../../engine/scene/shaderGraph";
 import { KEYWORD_NAME, keywordClash, type ShaderKeyword } from "../../../../engine/scene/shaderKeywords";
+import { wholePriority } from "../../../../engine/scene/surfaceSettings";
 import { freeId, graphDocument, pasteProperties, type GraphWiringEdits } from "../../../../editor/sdk";
 import { uniqueName, type Numbering } from "../../../../engine/core/uniqueName";
 
@@ -164,9 +165,13 @@ function dropInvalidEdges(g: ShaderGraph): ShaderGraph {
   return g;
 }
 
-/** Change the graph's settings: target, surface, double-sided. Lit-only inputs lose their connections when the graph turns unlit. */
-export function setGraphOptions(graph: ShaderGraph, patch: Partial<Pick<ShaderGraph, "target" | "surface" | "doubleSided">>): ShaderGraph {
+/**
+ * Change the graph's settings: target, surface and its blend, depth prepass and render priority (ADR 0779 §3, the
+ * priority kept whole in −128…127), double-sided. Lit-only inputs lose their connections when the graph turns unlit.
+ */
+export function setGraphOptions(graph: ShaderGraph, patch: Partial<Pick<ShaderGraph, "target" | "surface" | "blendMode" | "depthPrepass" | "renderPriority" | "doubleSided">>): ShaderGraph {
   const g = { ...clone(graph), ...patch };
+  if (patch.renderPriority !== undefined) g.renderPriority = wholePriority(patch.renderPriority);
   return dropInvalidEdges(g);
 }
 

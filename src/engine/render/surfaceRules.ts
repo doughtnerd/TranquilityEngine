@@ -1,0 +1,85 @@
+/**
+ * How every material source's authored surface resolves to one `Surface` (ADR 0779 §3), renderer-neutral. The mapping
+ * modules (built-ins, graphs, shader assets, models, water, glass, decals, particles, 2D) resolve here and stamp the
+ * result (`babylon/queues.ts`).
+ *
+ * Surfaces are shared frozen objects, one per distinct value: resolving one every frame (a script fading a colour)
+ * allocates nothing.
+ */
+import { clampPriority, PRIORITY_MIN, type Surface, type SurfaceBlend, type SurfaceKind } from "./renderQueue";
+
+const KINDS: readonly SurfaceKind[] = ["opaque", "cutout", "transparent"];
+const BLENDS: readonly SurfaceBlend[] = ["alpha", "premultiplied", "additive", "multiply"];
+const cache = new Map<number, Surface>();
+
+/**
+ * The shared surface with these values. Fields a kind doesn't use are dropped (an opaque or cutout surface has the
+ * `alpha` blend, no depth prepass and isn't transmissive), so equal surfaces are the same object; `priority` is clamped
+ * as stored (`clampPriority`).
+ */
+export function surfaceOf(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, transmissive = false): Surface {
+  const transparent = kind === "transparent";
+  const b = transparent ? blend : "alpha";
+  const prepass = transparent && depthPrepass;
+  const through = transparent && transmissive;
+  const p = clampPriority(priority);
+  const key = KINDS.indexOf(kind) | (BLENDS.indexOf(b) << 2) | (prepass ? 16 : 0) | (through ? 32 : 0) | ((p - PRIORITY_MIN) << 6);
+  let s = cache.get(key);
+  if (!s) {
+    s = Object.freeze({ kind, blend: b, depthPrepass: prepass, priority: p, transmissive: through });
+    cache.set(key, s);
+  }
+  return s;
+}
+
+/**
+ * How a material authored its surface: `auto` resolves from what it draws with (a see-through colour, a texture whose
+ * alpha it uses); the rest are fixed. This is what a renderer's copy keeps when a script changes its colour: runtime
+ * alpha changes the queue only of an `auto` surface (ADR 0779 §3, the slot rule).
+ */
+export interface SurfaceRule {
+  readonly mode: "auto" | "opaque" | "cutout" | "blend";
+  readonly blend: SurfaceBlend;
+  readonly depthPrepass: boolean;
+  readonly priority: number;
+}
+
+/** What an `auto` rule (and glass) resolves from, besides the rule. */
+export interface SurfaceInputs {
+  /** The colour's alpha (or opacity), as drawn now. */
+  readonly alpha: number;
+  /** The base texture's alpha is in use (a texture the surface reads alpha from). */
+  readonly textureAlpha?: boolean;
+  /** Thin glass (ADR 0764): blended whatever the rule says. */
+  readonly glass?: boolean;
+}
+
+/** The surface a rule resolves to: `auto` blends when the alpha is below 1 or the texture's alpha is in use. */
+export function resolveSurface(rule: SurfaceRule, inputs: SurfaceInputs): Surface {
+  let kind: SurfaceKind;
+  if (inputs.glass) kind = "transparent";
+  else if (rule.mode === "auto") kind = inputs.alpha < 1 || inputs.textureAlpha ? "transparent" : "opaque";
+  else kind = rule.mode === "blend" ? "transparent" : rule.mode;
+  // Thin glass blends with its alpha (the share of the background it lets through), whatever blend was asked for.
+  return surfaceOf(kind, inputs.glass ? "alpha" : rule.blend, rule.depthPrepass, rule.priority);
+}
+
+const rules = new Map<number, SurfaceRule>();
+const MODES: readonly SurfaceRule["mode"][] = ["auto", "opaque", "cutout", "blend"];
+
+/** The shared rule with these values (rules are kept per material; equal ones are one object). */
+export function surfaceRule(mode: SurfaceRule["mode"], blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0): SurfaceRule {
+  const p = clampPriority(priority);
+  const key = MODES.indexOf(mode) | (BLENDS.indexOf(blend) << 2) | (depthPrepass ? 16 : 0) | ((p - PRIORITY_MIN) << 5);
+  let r = rules.get(key);
+  if (!r) {
+    r = Object.freeze({ mode, blend, depthPrepass, priority: p });
+    rules.set(key, r);
+  }
+  return r;
+}
+
+/** The rule of a material whose surface is fixed by its kind (graphs, shader assets): no `auto`. */
+export function fixedRule(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0): SurfaceRule {
+  return surfaceRule(kind === "transparent" ? "blend" : kind, blend, depthPrepass, priority);
+}
