@@ -1,0 +1,248 @@
+// ADR 0782 §2–§4: the VSM kernels' rules, run as the JavaScript of the very KSL the kernels compile (`VSM_RULES.js()`),
+// against hand cases: marking at stride 1 and 2, the pixel's position, tiles against lights, coarse pages, what an entry
+// becomes at a frame's start, its list, allocation from the free stack then the oldest reclaimable pages (with the pool's
+// initial contents from `pool.ts`), the render order and cut, dispatch sizes, invalidation, and which casters a page takes.
+import { describe, expect, it } from "vitest";
+import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
+import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL, PHYSICAL } from "./layout";
+import { EVICT_FRAMES, LOCAL_ENTRIES, LOCAL_RANK_BASE, MIP_START, PAGES, slotPage } from "./pageMath";
+import { initialPages, initialPhysical, poolLayout } from "./pool";
+import { VSM_RULES } from "./rules";
+
+const ksl = VSM_RULES.js();
+const fn = (name: string) => ksl.fn(name) as (...a: unknown[]) => never;
+const { ALLOCATED, VALID, RENDERED, MOVER, MOVER_LAST } = ENTRY_FLAGS;
+
+describe("marking rules (ADR 0782 §2)", () => {
+  const marked = fn("vsmMarked") as (x: number, y: number, frame: number, stride: number) => boolean;
+
+  it("marks every pixel at stride 1", () => {
+    for (let frame = 0; frame < 4; frame++) for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) expect(marked(x, y, frame, 1)).toBe(true);
+  });
+
+  it("marks one pixel of each 2 × 2 cell at stride 2, every pixel of it once over 4 frames, in the order (0,0) (1,0) (1,1) (0,1)", () => {
+    const order: string[] = [];
+    for (let frame = 0; frame < 4; frame++) {
+      const hits: string[] = [];
+      for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) if (marked(x, y, frame, 2)) hits.push(`${x},${y}`);
+      expect(hits).toHaveLength(1);
+      order.push(hits[0]!);
+    }
+    expect(order).toEqual(["0,0", "1,0", "1,1", "0,1"]);
+    // The same in every cell, and the rotation repeats.
+    expect(marked(6, 10, 0, 2)).toBe(true);
+    expect(marked(7, 11, 2, 2)).toBe(true);
+    expect(marked(7, 11, 6, 2)).toBe(true);
+    expect(marked(7, 11, 5, 2)).toBe(false);
+  });
+
+  it("takes only depths in front of the far value as surfaces", () => {
+    const surface = fn("vsmIsSurface") as (z: number, far: number) => boolean;
+    expect(surface(10, 1000)).toBe(true);
+    expect(surface(0, 1000)).toBe(false);
+    expect(surface(1000, 1000)).toBe(false);
+  });
+
+  it("rebuilds a pixel's forward position as contactShadowMarch does (ndc from the viewport, y down the rows)", () => {
+    const ndc = fn("vsmPixelNdc") as (p: number, origin: number, size: number, down: boolean) => number;
+    expect(ndc(0, 0, 4, false)).toBe(-0.75);
+    expect(ndc(3, 0, 4, false)).toBe(0.75);
+    expect(ndc(0, 0, 4, true)).toBe(0.75);
+    expect(ndc(13, 10, 4, false)).toBe(0.75); // the viewport's origin
+    const forward = fn("vsmForward") as (z: number, n: number, k: number[]) => number;
+    // z (k0 + k1 n) + k2 + k3 n: a symmetric perspective (k1 = tan) at depth 10 and ndc 0.5.
+    expect(forward(10, 0.5, [0, 1, 0, 0])).toBe(5);
+    expect(forward(10, 0.5, [0.2, 1, 0.5, 2])).toBe(10 * 0.7 + 0.5 + 1);
+    expect(fn("vsmFootprint")(10, 0.002, 0.001)).toBeCloseTo(0.021, 9);
+  });
+
+  it("gives a tile a light when its rectangle and depth range meet the tile's", () => {
+    const hit = fn("vsmTileHit") as (rect: number[], tile: number[], near: number, far: number, dMin: number, dMax: number) => boolean;
+    const tile = [8, 8, 16, 16];
+    expect(hit([0, 0, 9, 9], tile, 5, 6, 0, 10)).toBe(true);
+    expect(hit([0, 0, 8, 100], tile, 5, 6, 0, 10)).toBe(false); // ends where the tile starts
+    expect(hit([16, 0, 30, 30], tile, 5, 6, 0, 10)).toBe(false);
+    expect(hit([0, 0, 30, 30], tile, 5, 6, 7, 10)).toBe(false); // the tile's surfaces are nearer than the light's range
+    expect(hit([0, 0, 30, 30], tile, 5, 6, 0, 4.9)).toBe(false);
+    expect(hit([0, 0, 30, 30], tile, 5, 6, 6, 9)).toBe(true);
+  });
+
+  it("marks the coarse level's 8 × 8 pages from −4 to +3 around the window's centre, one a lane", () => {
+    const off = fn("vsmCoarseOffset") as (lane: number, axis: number) => number;
+    const seen = new Set<string>();
+    for (let lane = 0; lane < 64; lane++) seen.add(`${off(lane, 0)},${off(lane, 1)}`);
+    expect(seen.size).toBe(64);
+    expect([off(0, 0), off(0, 1), off(63, 0), off(63, 1)]).toEqual([-4, -4, 3, 3]);
+  });
+
+  it("picks a spot's map, or the point face the direction lies in", () => {
+    const map = fn("vsmLocalMap") as (first: number, kind: number, d: number[]) => number;
+    expect(map(20, MAP_KIND.SPOT, [0, -1, 0])).toBe(20);
+    expect(map(20, MAP_KIND.POINT, [1, 0.1, 0])).toBe(20);
+    expect(map(20, MAP_KIND.POINT, [-1, 0.1, 0])).toBe(21);
+    expect(map(20, MAP_KIND.POINT, [0, -1, 0])).toBe(22);
+    expect(map(20, MAP_KIND.POINT, [0, 0, -1])).toBe(25);
+  });
+});
+
+describe("page management rules (ADR 0782 §3)", () => {
+  const after = fn("vsmAfterFrame") as (word: number, invalidate: boolean) => number;
+
+  it("starts a frame: drops RENDERED, shifts MOVER into MOVER_LAST, drops VALID only when the map is invalidated", () => {
+    const page = 7;
+    expect(after(ALLOCATED | VALID | RENDERED | page, false)).toBe(ALLOCATED | VALID | page);
+    expect(after(ALLOCATED | VALID | MOVER | page, false)).toBe(ALLOCATED | VALID | MOVER_LAST | page);
+    expect(after(ALLOCATED | VALID | MOVER_LAST | page, false)).toBe(ALLOCATED | VALID | page);
+    expect(after(ALLOCATED | VALID | page, true)).toBe(ALLOCATED | page);
+    expect(after(NO_PAGE, true)).toBe(NO_PAGE);
+  });
+
+  it("frees a sun level's slot when the window's scroll moved the page under it", () => {
+    const out = fn("vsmScrolledOut") as (slot: number, origin: number, previous: number) => boolean;
+    // Window origin 100 → 101: the slot of page 36 (100 − 64) now holds page 164.
+    const left = ((100 - 64) % PAGES + PAGES) % PAGES;
+    expect(slotPage(left, 101)).toBe(164);
+    expect(out(left, 101, 100)).toBe(true);
+    expect(out((left + 1) % PAGES, 101, 100)).toBe(false);
+    expect(out(5, 100, 100)).toBe(false);
+    // A jump of a whole window frees every slot.
+    for (let s = 0; s < PAGES; s += 17) expect(out(s, 300, 100)).toBe(true);
+  });
+
+  it("lists a requested entry: NEED without a page, DRAW when invalid and not drawn this frame, none when valid", () => {
+    const list = fn("vsmEntryList") as (word: number) => number;
+    expect(list(NO_PAGE)).toBe(LISTS.NEED);
+    expect(list(NO_PAGE | MOVER_LAST)).toBe(LISTS.NEED);
+    expect(list(ALLOCATED | 3)).toBe(LISTS.DRAW);
+    expect(list(ALLOCATED | VALID | 3)).toBe(-1);
+    expect(list(ALLOCATED | RENDERED | 3)).toBe(-1); // an earlier view drew it this frame
+    const composes = fn("vsmComposes") as (word: number) => boolean;
+    const composable = fn("vsmComposable") as (word: number) => boolean;
+    expect([composes(ALLOCATED | MOVER), composes(ALLOCATED | MOVER_LAST), composes(ALLOCATED | VALID)]).toEqual([true, true, false]);
+    expect([composable(ALLOCATED | VALID | MOVER), composable(ALLOCATED | MOVER), composable(NO_PAGE | VALID)]).toEqual([true, false, false]);
+  });
+
+  it("allocates keeping the movers' flags, and evicts keeping them too", () => {
+    expect(fn("vsmAllocated")(NO_PAGE | MOVER | VALID, 42)).toBe(ALLOCATED | MOVER | 42);
+    expect(fn("vsmEvicted")(ALLOCATED | VALID | MOVER_LAST | 42)).toBe(MOVER_LAST | NO_PAGE);
+    expect(fn("vsmFreeAfter")(10, 4)).toBe(6);
+    expect(fn("vsmFreeAfter")(3, 8)).toBe(0);
+  });
+
+  /**
+   * One view's allocation as the kernels run it, through the rules: ages into buckets (`AGE_*`), the reclaim list oldest
+   * first, then `ALLOCATE`'s item `i` from the free stack's top, then the reclaim list, then a failure.
+   */
+  function allocateView(state: { pages: Uint32Array; free: number; physical: Uint32Array; owners: Map<number, number> }, need: readonly number[], frame: number, staticPages: number) {
+    const age = fn("vsmAgeBucket") as (a: number, e: number) => number;
+    const takeFree = fn("vsmTakeFree") as (i: number, free: number) => number;
+    const takeReclaim = fn("vsmTakeReclaim") as (i: number, free: number, reclaim: number) => number;
+    const buckets: number[][] = Array.from({ length: 8 }, () => []);
+    for (let p = 0; p < staticPages; p++) {
+      if (state.physical[p * PHYSICAL.WORDS + PHYSICAL.OWNER] === NONE) continue;
+      const b = age(frame - state.physical[p * PHYSICAL.WORDS + PHYSICAL.USED]!, EVICT_FRAMES);
+      if (b >= 0) buckets[b]!.push(p);
+    }
+    const reclaim = buckets.flat();
+    const got: (number | null)[] = [];
+    for (let i = 0; i < need.length; i++) {
+      const f = takeFree(i, state.free);
+      let page: number;
+      if (f >= 0) page = state.pages[f]!;
+      else {
+        const r = takeReclaim(i, state.free, reclaim.length);
+        if (r < 0) {
+          got.push(null);
+          continue;
+        }
+        page = reclaim[r]!;
+        state.owners.delete(state.physical[page * PHYSICAL.WORDS + PHYSICAL.OWNER]!);
+      }
+      state.physical[page * PHYSICAL.WORDS + PHYSICAL.OWNER] = need[i]!;
+      state.physical[page * PHYSICAL.WORDS + PHYSICAL.USED] = frame;
+      state.owners.set(need[i]!, page);
+      got.push(page);
+    }
+    state.free = fn("vsmFreeAfter")(state.free, need.length);
+    return got;
+  }
+
+  it("allocates under pressure: the free pages first (page 0 first), then the least recently used reclaimable pages, else failures", () => {
+    const tier = { ...VIRTUAL_SHADOW_TIERS.medium, staticPages: 4 };
+    const layout = poolLayout(tier, { localLights: 0, casters: 1, dirty: 1, bins: 1, views: 1, tiles: 1 });
+    const state = { pages: initialPages(layout), free: layout.staticPages, physical: initialPhysical(layout), owners: new Map<number, number>() };
+    // Frame 1: six entries want pages; the pool has four.
+    expect(allocateView(state, [100, 101, 102, 103, 104, 105], 1, 4)).toEqual([0, 1, 2, 3, null, null]);
+    expect(state.free).toBe(0);
+    // Entry 102 and 103 are requested again at frame 60 (their pages touched); 100 and 101 are not.
+    for (const e of [102, 103]) state.physical[state.owners.get(e)! * PHYSICAL.WORDS + PHYSICAL.USED] = 60;
+    // Frame 70: 100 and 101's pages are 69 frames old (reclaimable), 102 and 103's 10 (not).
+    expect(allocateView(state, [200, 201, 202], 70, 4)).toEqual([0, 1, null]);
+    expect(state.owners.has(100)).toBe(false);
+    // Frame 100: 103 is 80 frames old, 102 40, 200 and 201 30: all reclaimable, the oldest first. Ages within one
+    // doubling of EVICT_FRAMES share a bucket (30–59 here), in any order on the GPU.
+    state.physical[state.owners.get(103)! * PHYSICAL.WORDS + PHYSICAL.USED] = 20;
+    const got = allocateView(state, [300, 301, 302, 303], 100, 4);
+    expect(got[0]).toBe(3);
+    expect(got.slice(1).sort()).toEqual([0, 1, 2]);
+  });
+
+  it("orders pages to draw coarsest first: a sun level by its level, a local mip from the local rank base", () => {
+    const rank = fn("vsmRenderRank") as (kind: number, base: number, index: number) => number;
+    expect(rank(MAP_KIND.SUN, 15, 1234)).toBe(15);
+    expect(rank(MAP_KIND.SUN, 2, 0)).toBe(2);
+    expect(rank(MAP_KIND.SPOT, LOCAL_RANK_BASE, 5)).toBe(LOCAL_RANK_BASE);
+    expect(rank(MAP_KIND.POINT, LOCAL_RANK_BASE, MIP_START[3]!)).toBe(LOCAL_RANK_BASE + 3);
+    expect(rank(MAP_KIND.POINT, LOCAL_RANK_BASE, LOCAL_ENTRIES - 1)).toBe(LOCAL_RANK_BASE + 7);
+    const taken = fn("vsmRenderTaken") as (at: number, ppf: number) => boolean;
+    expect([taken(63, 64), taken(64, 64)]).toEqual([true, false]);
+  });
+
+  it("sizes a list's dispatch: 64 items a workgroup, rows past 65535 workgroups, nothing for an empty list", () => {
+    const x = fn("vsmGroupsX") as (n: number) => number;
+    const y = fn("vsmGroupsY") as (n: number) => number;
+    expect([x(0), y(0)]).toEqual([0, 1]);
+    expect([x(1), y(1)]).toEqual([1, 1]);
+    expect([x(64), x(65), y(65)]).toEqual([1, 2, 1]);
+    expect([x(64 * 70000), y(64 * 70000)]).toEqual([65535, 2]);
+  });
+});
+
+describe("invalidation and culling rules (ADR 0782 §3–§4)", () => {
+  it("clears VALID under a still caster's box and sets MOVER under a mover's", () => {
+    const keep = fn("vsmDirtyKeep") as (kind: number) => number;
+    const add = fn("vsmDirtyAdd") as (kind: number) => number;
+    const word = ALLOCATED | VALID | 9;
+    expect(((word & keep(DIRTY_KIND.STILL)) | add(DIRTY_KIND.STILL)) >>> 0).toBe(ALLOCATED | 9);
+    expect(((word & keep(DIRTY_KIND.MOVER)) | add(DIRTY_KIND.MOVER)) >>> 0).toBe(ALLOCATED | VALID | MOVER | 9);
+  });
+
+  it("draws still casters into the static pool and movers into the composite pool; never hidden or non-casting ones", () => {
+    const takes = fn("vsmCasterTakes") as (flags: number, pool: number) => boolean;
+    const { LIVE, CASTS, MOVER: M, HIDDEN, CUTOUT } = CASTER_FLAGS;
+    expect(takes(LIVE | CASTS, PAIR_POOL.STATIC)).toBe(true);
+    expect(takes(LIVE | CASTS | CUTOUT, PAIR_POOL.STATIC)).toBe(true);
+    expect(takes(LIVE | CASTS, PAIR_POOL.COMPOSITE)).toBe(false);
+    expect(takes(LIVE | CASTS | M, PAIR_POOL.COMPOSITE)).toBe(true);
+    expect(takes(LIVE | CASTS | M, PAIR_POOL.STATIC)).toBe(false);
+    expect(takes(LIVE | CASTS | HIDDEN, PAIR_POOL.STATIC)).toBe(false);
+    expect(takes(LIVE, PAIR_POOL.STATIC)).toBe(false);
+    expect(takes(CASTS, PAIR_POOL.STATIC)).toBe(false);
+  });
+
+  it("skips casters smaller than minSize from the eye (ADR 0710), and none when it is 0", () => {
+    const big = fn("vsmBigEnough") as (lo: number[], hi: number[], eye: number[], min: number) => boolean;
+    // Half-diagonal √3 · 0.5 ≈ 0.87 at 100 m: 0.0087.
+    expect(big([99.5, -0.5, -0.5], [100.5, 0.5, 0.5], [0, 0, 0], 0.008)).toBe(true);
+    expect(big([99.5, -0.5, -0.5], [100.5, 0.5, 0.5], [0, 0, 0], 0.009)).toBe(false);
+    expect(big([99.5, -0.5, -0.5], [100.5, 0.5, 0.5], [0, 0, 0], 0)).toBe(true);
+  });
+
+  it("pairs a caster with a page its bounds overlap, not one they only touch", () => {
+    const over = fn("vsmOverlaps") as (a: number[], b: number[]) => boolean;
+    expect(over([0, 0, 2, 2], [1, 1, 3, 3])).toBe(true);
+    expect(over([0, 0, 1, 1], [1, 0, 2, 1])).toBe(false);
+    expect(over([0, 0, 4, 4], [1, 1, 2, 2])).toBe(true);
+    expect(over([5, 5, 6, 6], [1, 1, 2, 2])).toBe(false);
+  });
+});

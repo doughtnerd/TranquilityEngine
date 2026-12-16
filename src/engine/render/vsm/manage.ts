@@ -27,7 +27,6 @@
  * References: Sundial (MIT, `124a4fd`) `kernels.ts:41` (age before reclaim), `kernels.ts:300-420` (allocation from a
  * free list); Unreal's VSM documentation (cached pages, invalidation).
  */
-import { AGE_BUCKETS, RANKS } from "./layout";
 import { MAP_ENTRIES_WGSL, RESERVE_WGSL, vsmKernel, type VsmKernelSpec } from "./kernel";
 
 /** The map and its entry this invocation takes, in the 2D entry grid (entries across, maps down). */
@@ -100,9 +99,6 @@ fn main(@builtin(local_invocation_index) lane: u32) {
   if (lane < VSM_LISTS && lane != VSM_LIST_FREE) {
     atomicStore(&lists[lane].count, 0u);
     atomicStore(&lists[lane].dropped, 0u);
-    lists[lane].dispatchX = 0u;
-    lists[lane].dispatchY = 1u;
-    lists[lane].dispatchZ = 1u;
   }
   if (lane < VSM_RANKS + VSM_AGE_BUCKETS) {
     atomicStore(&buckets[lane].count, 0u);
@@ -222,27 +218,31 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
 
 /**
  * Each list's dispatch arguments from its count (`vsmGroupsX`/`Y`), and `CULL`'s: casters across, the render and
- * compose items down.
+ * compose items down. Written into `dispatch` (the lists' headers' twin): the indirect dispatches read it while their
+ * kernels bind `lists` read-write.
  */
 export const ARM_KERNEL: VsmKernelSpec = vsmKernel(
   "vsm arm",
-  [["lists", "storage"]],
+  [
+    ["lists", "read"],
+    ["dispatch", "storage"],
+  ],
   [],
   `
 @compute @workgroup_size(16)
 fn main(@builtin(local_invocation_index) lane: u32) {
   if (lane >= VSM_LISTS) { return; }
   if (lane == VSM_LIST_CULL) {
-    let rows = min(atomicLoad(&lists[VSM_LIST_RENDER].count), lists[VSM_LIST_RENDER].capacity) + min(atomicLoad(&lists[VSM_LIST_COMPOSE].count), lists[VSM_LIST_COMPOSE].capacity);
-    lists[lane].dispatchX = select(vsmGroupsX(params.casters), 0u, rows == 0u);
-    lists[lane].dispatchY = max(rows, 1u);
-    lists[lane].dispatchZ = 1u;
+    let rows = min(lists[VSM_LIST_RENDER].count, lists[VSM_LIST_RENDER].capacity) + min(lists[VSM_LIST_COMPOSE].count, lists[VSM_LIST_COMPOSE].capacity);
+    dispatch[lane].dispatchX = select(vsmGroupsX(params.casters), 0u, rows == 0u);
+    dispatch[lane].dispatchY = max(rows, 1u);
+    dispatch[lane].dispatchZ = 1u;
     return;
   }
-  let n = min(atomicLoad(&lists[lane].count), lists[lane].capacity);
-  lists[lane].dispatchX = vsmGroupsX(n);
-  lists[lane].dispatchY = vsmGroupsY(n);
-  lists[lane].dispatchZ = 1u;
+  let n = min(lists[lane].count, lists[lane].capacity);
+  dispatch[lane].dispatchX = vsmGroupsX(n);
+  dispatch[lane].dispatchY = vsmGroupsY(n);
+  dispatch[lane].dispatchZ = 1u;
 }
 `,
 );
@@ -428,6 +428,3 @@ fn main() {
 }
 `,
 );
-
-/** Buckets: `RANKS` render ranks, then `AGE_BUCKETS` ages. */
-export const BUCKETS = RANKS + AGE_BUCKETS;

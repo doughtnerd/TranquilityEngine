@@ -30,6 +30,7 @@ export type VsmResource =
   | "requests"
   | "physical"
   | "lists"
+  | "dispatch"
   | "items"
   | "pages"
   | "buckets"
@@ -52,6 +53,8 @@ const ELEMENT: Record<Exclude<VsmResource, "params">, { type: string; atomic?: b
   requests: { type: "u32", atomic: true },
   physical: { type: "VsmPhysical" },
   lists: { type: "VsmList" },
+  /** The lists' headers again, for their dispatch arguments: an indirect dispatch can't read a buffer it also binds read-write. */
+  dispatch: { type: "VsmList" },
   items: { type: "VsmItem" },
   pages: { type: "u32" },
   buckets: { type: "VsmBucket" },

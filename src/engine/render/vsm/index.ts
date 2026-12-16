@@ -131,7 +131,7 @@ export interface VsmMapsState {
   /** The shadowed local lights this frame (`localCount` of them), at most `capacities.localLights`. */
   readonly locals: ArrayLike<VsmLocalState>;
   readonly localCount: number;
-  /** `shadowDistance` (coarse pages: the level `shadowDistance / 4` wide, marked whole around the camera). */
+  /** `shadowDistance` (coarse pages: pages of the level `shadowDistance / 3.5` wide (`pageMath.ts`'s `coarseLevel`), marked whole around the camera). */
   readonly shadowDistance: number;
   /** The camera the sun's levels centre on (world position, 3). */
   readonly centre: ArrayLike<number>;
@@ -186,13 +186,15 @@ export interface VsmBuffers {
   readonly maps: GpuBuffer;
   /** `array<VsmCaster>`. */
   readonly casters: GpuBuffer;
-  /** `array<VsmList>` (`LISTS` order). */
+  /** `array<VsmList>` (`LISTS` order): each list's count and where its items start (`FIRST`). */
   readonly lists: GpuBuffer;
-  /** `array<VsmItem>`: the render list (pages cleared and drawn into the static pool), coarsest first. */
-  readonly render: GpuBuffer;
-  /** `array<VsmItem>`: the compose list (pages copied into the composite pool, movers drawn over). */
-  readonly compose: GpuBuffer;
-  /** `array<VsmPair>` in bin order. */
+  /**
+   * `array<VsmItem>`, every item list's region (`LIST.FIRST`): `RENDER` (pages cleared and drawn into the static pool,
+   * coarsest first; instance `i` of the clear quads is its item `i`) and `COMPOSE` (pages copied into the composite
+   * pool, movers drawn over; an entry's `COMPOSITE` is its index in that list).
+   */
+  readonly items: GpuBuffer;
+  /** `array<VsmPair>` in bin order (bin `b`'s from `bins[b].start`; its draw's instance `i` is pair `start + i`). */
   readonly pairs: GpuBuffer;
   /** `array<VsmBin>`. */
   readonly bins: GpuBuffer;

@@ -144,7 +144,7 @@ export const PHYSICAL = { WORDS: 2, OWNER: 0, USED: 1 } as const;
 
 /**
  * A list's header: its count (atomic; past `CAPACITY` items are counted in `DROPPED` and not written), the indirect
- * dispatch arguments of the pass that drains it (`DISPATCH_X/Y/Z`, byte offset 4, written by `ARM`), its capacity, and
+ * dispatch arguments of the pass that drains it (`DISPATCH_X/Y/Z`, byte offset 4, written by `ARM` into the `dispatch` buffer, the headers' twin that indirect dispatches read), its capacity, and
  * `FIRST`, where its items start in their buffer (item lists share `items`, page lists share `pages`).
  */
 export const LIST = { WORDS: 8, COUNT: 0, DISPATCH_X: 1, DISPATCH_Y: 2, DISPATCH_Z: 3, CAPACITY: 4, DROPPED: 5, FIRST: 6, PAD: 7 } as const;
