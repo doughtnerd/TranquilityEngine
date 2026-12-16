@@ -74,7 +74,6 @@ import { uvChartStats } from "../lightmaps/packing";
 import { LightmapDebugMaterials } from "./lightmapDebug";
 import { glassTransmission } from "./glass";
 import { ClusterDraws, type ClusterDrawn } from "./clusterDraws";
-import { clusterShadowsOf } from "./clusterShadows";
 import { queueOfMaterial } from "./queues";
 
 /** @internal What the mesh feature takes from the renderer. */
@@ -227,16 +226,6 @@ const NO_LIGHTMAP_ST: readonly number[] = [1, 1, 0, 0];
 /** The materials of a cluster mesh's surfaces, and what else picks its bins, refilled per renderer mesh (ADR 0781). */
 const clusterMaterials: BabylonMaterial[] = [];
 const clusterLook = { receiveShadows: true, applyFog: true, layer: 0, lightmap: null as LightmapSlot["atlas"] | null };
-
-/**
- * Whether a cluster instance casts into the shadow views this frame (its `casts`, uploaded when it changes). The cluster
- * draws keep no setter for it yet: this is `ClusterDrawn.setHidden`'s rule for `casts`.
- */
-function castThroughClusters(clusters: ClusterDraws, c: ClusterDrawn, casts: boolean): void {
-  if (c.state.casts === casts) return;
-  c.state.casts = casts;
-  clusters.changed(c);
-}
 
 /**
  * Whether a surface's material can draw from a cluster bin (ADR 0781 §1, "What qualifies"; §5): the cluster variant is
@@ -439,7 +428,6 @@ export class BabylonMeshes implements BabylonFeature {
       clusterViews[k] = !!clusters && !!v.camera && v.visibility.kind === "camera" && clusters.useView(v.camera, v.visibility, pixelError);
       anyClusters ||= clusterViews[k]!;
     }
-    const clusterShadows = anyClusters ? clusterShadowsOf(this.host.scene) : null;
     const touch = (ld: LevelDrawable): Drawable => {
       ld.used = this.now;
       ld.frame = frame;
@@ -484,7 +472,10 @@ export class BabylonMeshes implements BabylonFeature {
       e.shown.length = 0;
       const n = e.sources?.length ?? 0;
       if (!n || !r.isActiveAndEnabled) {
-        for (const c of e.clusters) c?.setHidden(true);
+        for (const c of e.clusters) {
+          c?.setHidden(true);
+          c?.setCasts(false);
+        }
         this.sweep(r, e, frame);
         e.chosen = { slot: NOWHERE, membership, occlusion: r.occlusion, values: [] };
         continue;
@@ -580,16 +571,10 @@ export class BabylonMeshes implements BabylonFeature {
       let casterLevel = r.castShadows ? 0 : LOD_CULLED;
       if (casters && slot >= 0 && slot < casters.casterLevels.length) casterLevel = casters.casterLevels[slot];
       // ADR 0781 §7: an instance a view draws through clusters casts through them into the sun's cascades too, culled per
-      // cascade (`clusterShadows.ts`); where it stands goes to the kept cascades (ADR 0741). Its classic caster stays in
-      // the casters pass: point, spot and plain directional maps draw it, and so do the cascades until the expander
-      // leaves cluster casters out of them (the depth is the same). One kept off screen (hidden in the camera views)
-      // casts classic only.
-      if (clusterShadows) for (const c of e.clusters) {
-        if (!c) continue;
-        const casts = casterLevel !== LOD_CULLED && c.drawnAt === frame;
-        castThroughClusters(clusters!, c, casts);
-        if (casts) clusterShadows.stand(c, c.mesh.bounds, c.state.world);
-      }
+      // cascade (`clusterShadows.ts`); the cluster draws settle it for the kept cascades (ADR 0741). Its classic caster
+      // stays in the casters pass, marked: point, spot and plain directional maps draw it, cascades that draw cluster
+      // casters leave it out (the expander). One kept off screen (hidden in the camera views) casts classic only.
+      for (const c of e.clusters) c?.setCasts(casterLevel !== LOD_CULLED && c.drawnAt === frame);
       // An impostor casts as its model's last mesh level (ADR 0770 §5): a card turned to the light would cast a flat shape.
       // During the main view's crossfade the casters draw both levels with its fade values, dithered in the shadow map as
       // on screen (`lodFadeShadows.ts`), so the shadow doesn't pop at the midpoint. Unreal's dithered LOD transition runs
@@ -599,6 +584,7 @@ export class BabylonMeshes implements BabylonFeature {
       const casterFade = casterLevel !== LOD_CULLED && casterFrom && slot >= 0 && slot < casters!.fade.length ? casters!.fade[slot] : 0;
       const casterIn = casterFade !== 0 ? casters!.levels[slot] : LOD_CULLED, casterOut = casterFade !== 0 ? casterFrom![slot] : LOD_CULLED;
       if (casterLevel !== LOD_CULLED) for (let i = 0; i < n; i++) {
+        const clustered = !!e.clusters[i]?.state.casts; // left out of cascades that draw cluster casters
         if (casterIn !== LOD_CULLED && casterOut !== LOD_CULLED && fadeable(e.keys[i])) {
           const into = meshLevel(e.sources!, i, casterIn, false), out = meshLevel(e.sources!, i, casterOut, false);
           if (into !== out) {
@@ -606,14 +592,14 @@ export class BabylonMeshes implements BabylonFeature {
             const pass = casters!.view.key;
             const din = touch(this.fadeDrawable(r, e, i, into, pass));
             din.setFade(casterFade);
-            this.batches.add(din, CASTERS_PASS, casterMeshes);
+            this.batches.add(din, CASTERS_PASS, casterMeshes, true, clustered);
             const dout = touch(this.fadeDrawable(r, e, i, out, pass));
             dout.setFade(outgoingOf(casterFade));
-            this.batches.add(dout, CASTERS_PASS, casterMeshes);
+            this.batches.add(dout, CASTERS_PASS, casterMeshes, true, clustered);
             continue;
           }
         }
-        this.batches.add(use(r, e, i, casterLevel, false)!, CASTERS_PASS, casterMeshes);
+        this.batches.add(use(r, e, i, casterLevel, false)!, CASTERS_PASS, casterMeshes, true, clustered);
       }
       this.sweep(r, e, frame);
       if (!tinting && slot >= 0 && e.keys.every((k) => k.mode === "thin")) e.chosen = { slot, membership, occlusion: r.occlusion, values: choice(slot, views, casters) };

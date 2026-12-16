@@ -45,7 +45,14 @@
  * (`acquire`), so a scene that never draws a cluster mesh (thumbnails, previews, WebGPU games without them) never makes
  * it. Views draw clusters once its kernels compiled; until then, and wherever it can't, renderers draw classic.
  *
- * Shadows stay classic in wave 2: instances name no shadow bins, and casters draw their classic meshes.
+ * **Shadows** (ADR 0781 §7, wave 3): the cluster scene comes with the scene's cluster shadows (`clusterShadows.ts`), which
+ * draw instances that cast (`ClusterDrawn.setCasts`) into the sun's cascades from their shadow bins (`shadowBin`). An
+ * instance can cast through clusters only when each surface has one (a cutout whose alpha reads the second UV set
+ * hasn't): else it casts its classic levels. Mirrored instances use the same shadow bins (the depth draw culls no face).
+ * Before each upload the casters are settled as kept cascades need them (ADR 0741, as `meshBatches.ts`'s `settle`): one
+ * that moved within its settle frames names the moving shadow bins and stands among the cache's movers; one that stands
+ * still names the still bins, and where it came or went is noted. While no view draws clusters the instances aren't
+ * uploaded, so the cluster shadows draw nothing and every caster casts classic.
  *
  * Relies on Babylon internals (`_device`, `_uploadEncoder`, `_renderEncoder`, `_endCurrentRenderPass`, the draw
  * context's indirect fields and `indirectDrawOffset` of our patch, the buffer manager's `releaseBuffer`): re-check on
@@ -71,16 +78,19 @@ import { Mat4 } from "../../core/mat4";
 import type { ClusterMesh } from "../../models/clusters/types";
 import { CLUSTER_STREAM } from "../../models/clusters/types";
 import type { NodePose } from "../../scene/models";
-import { createClusterScene, NO_BIN, type ClusterCapacities, type ClusterInstanceState, type ClusterPyramid, type ClusterScene, type ClusterViewState } from "../clusters";
+import { createClusterScene, NO_BIN, type ClusterBinId, type ClusterCapacities, type ClusterInstanceState, type ClusterPyramid, type ClusterScene, type ClusterViewState } from "../clusters";
 import { clusterStatsOf, gatherClusterStats } from "../clusters/counters";
 import { CLUSTER_DRAW_VERTICES } from "../clusters/layout";
 import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
+import { CASCADE_SETTLE_FRAMES, settleAgain } from "../lights/cachedCascade";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
+import { transformAabb } from "../visibility/bounds";
 import { PYRAMID_KERNEL, PyramidSource, type DepthRect } from "../visibility/gpuCulling";
 import { levelHeight, levelWidth, PYRAMID_FLOATS } from "../visibility/pyramid";
 import type { VisibilityView } from "../visibility/types";
+import { ClusterShadows, type ClusterShadowDevice } from "./clusterShadows";
 import { markClusterCarrier, type ClusterDrawStorage } from "./clusterVertexPull";
 import { depthPyramidOf, drawnRect, watchDrawnViewports } from "./gpuDraws";
 import { setMeshLayer } from "./layerMasks";
@@ -142,6 +152,11 @@ function keep(engine: Internals, buffer: object): void {
   manager.releaseBuffer = function (b: object) {
     return kept.has(b) ? false : release.call(this, b);
   };
+}
+
+function sameBox(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  for (let i = 0; i < 6; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 // --- Depth for the pyramids -----------------------------------------------------------------------------------------
@@ -260,10 +275,27 @@ export class ClusterDrawn {
   /** The bins of each surface, in both windings (the mirrored ones made the first time it mirrors). */
   readonly bins: (Bin | null)[];
   mirroredBins: (Bin | null)[] | null = null;
+  /**
+   * Each surface's shadow bins, for standing still and for moving (`ClusterShadows.shadowBin`): `NO_BIN` where it casts
+   * nothing, null where it can't cast from clusters (then the instance casts classic).
+   */
+  readonly shadowBins: (ClusterBinId | null)[];
+  readonly movingShadowBins: (ClusterBinId | null)[];
+  /** Whether every surface has its shadow bins: it can cast through clusters. */
+  castable = false;
   movedAt = -1;
   dirtyAt = -1;
   placed = false;
   released = false;
+  /** As kept cascades see it (ADR 0741): casting standing still, or moving, as last settled; null when it casts nothing. */
+  casting: "still" | "moving" | null = null;
+  /** Frames it has to stand still to count as still. */
+  settle = CASCADE_SETTLE_FRAMES;
+  /** Among the casters to settle. */
+  stirred = false;
+  /** Where it stood when it became still, and its world box when last settled. */
+  readonly stoodAt = new Float32Array(6);
+  readonly box = new Float32Array(6);
 
   constructor(
     private readonly owner: ClusterDraws,
@@ -276,6 +308,8 @@ export class ClusterDrawn {
   ) {
     this.state = { world: new Float32Array(16), previous: new Float32Array(16), scaleOffset: new Float32Array([1, 1, 0, 0]), casts: false, occludable: true, hidden: true, mirrored: false, layers: 1 << look.layer };
     this.bins = materials.map(() => null);
+    this.shadowBins = materials.map(() => null);
+    this.movingShadowBins = materials.map(() => null);
     if (pose) {
       const m = new Float32Array(16);
       Mat4.compose(m, 0, [...pose.position], 0, [...pose.rotation], 0, [...pose.scale], 0);
@@ -309,6 +343,19 @@ export class ClusterDrawn {
       this.owner.rebin(this);
     }
     if (moved) this.movedAt = this.owner.frame;
+    if (s.casts) this.owner.stir(this);
+    this.owner.changed(this);
+  }
+
+  /**
+   * Whether it casts through clusters into the sun's cascades this frame (ADR 0781 §7): refused where it can't
+   * (`castable`). While it does, its classic caster leaves the cascades that draw cluster casters.
+   */
+  setCasts(casts: boolean): void {
+    const c = casts && this.placed && this.castable;
+    if (this.state.casts === c) return;
+    this.state.casts = c;
+    this.owner.stir(this);
     this.owner.changed(this);
   }
 
@@ -346,6 +393,10 @@ export class ClusterDraws {
   frame = 0;
   /** The cluster scene, made by the first `acquire`; null before. */
   private culling: ClusterScene | null = null;
+  /** Its casters in the sun's cascades, made with it. */
+  private shadows: ClusterShadows | null = null;
+  /** Casters to settle (`ClusterDrawn.stirred`): ones whose casting, place or movement changed, until they stand still. */
+  private readonly stirred: ClusterDrawn[] = [];
   private readonly commands: FrameCommands;
   /** Builds the pyramids of views the instance culling doesn't hold (made with the scene). */
   private pyramids: GpuKernel | null = null;
@@ -368,7 +419,7 @@ export class ClusterDraws {
   private dirty: ClusterDrawn[] = [];
   private settling: ClusterDrawn[] = [];
   private nextSettling: ClusterDrawn[] = [];
-  private readonly noBins: number[] = [];
+  private readonly casterBins: number[] = [];
   private readonly camBins: number[] = [];
   /** The scene's kernels compiled (views draw clusters from then on), or failed to (renderers stay classic). */
   private compiled = false;
@@ -426,6 +477,8 @@ export class ClusterDraws {
       },
     });
     this.culling = culling;
+    this.shadows = ClusterShadows.attach(this.scene, culling, device as unknown as ClusterShadowDevice);
+    this.shadows.setActive(this.drawing);
     this.storage = this.wrap(culling);
     this.none = device.createBuffer({ size: 16, usage: INDIRECT | BUFFER.COPY_DST, label: "cluster no draw" }); // zeros: no instance
     keep(e, culling.buffers.args as object);
@@ -465,7 +518,15 @@ export class ClusterDraws {
     }
     registered.refs++;
     const drawn = new ClusterDrawn(this, mesh, registered, id, materials, look, pose);
-    for (let s = 0; s < materials.length; s++) drawn.bins[s] = this.bin(materials[s]!, look, false, mesh.streams);
+    const shadows = this.shadows!;
+    let castable = true;
+    for (let s = 0; s < materials.length; s++) {
+      drawn.bins[s] = this.bin(materials[s]!, look, false, mesh.streams);
+      const still = (drawn.shadowBins[s] = shadows.shadowBin(materials[s]!));
+      const moving = (drawn.movingShadowBins[s] = shadows.shadowBin(materials[s]!, true));
+      castable &&= still !== null && moving !== null;
+    }
+    drawn.castable = castable;
     this.setBins(drawn);
     this.changed(drawn);
     return drawn;
@@ -487,10 +548,25 @@ export class ClusterDraws {
   release(drawn: ClusterDrawn): void {
     if (drawn.released) return;
     drawn.released = true;
+    // Gone from the kept cascades: its classic caster may cast there again.
+    if (drawn.casting) this.shadows!.note(drawn.casting === "still" ? drawn.stoodAt : drawn.box);
+    drawn.casting = null;
     this.culling!.removeInstance(drawn.id);
     for (const b of drawn.bins) if (b) this.unbin(b);
     for (const b of drawn.mirroredBins ?? []) if (b) this.unbin(b);
+    for (let s = 0; s < drawn.materials.length; s++) {
+      const still = drawn.shadowBins[s], moving = drawn.movingShadowBins[s];
+      if (still !== null && still !== NO_BIN) this.shadows!.releaseShadowBin(drawn.materials[s]!);
+      if (moving !== null && moving !== NO_BIN) this.shadows!.releaseShadowBin(drawn.materials[s]!, true);
+    }
     if (--drawn.registered.refs === 0) this.dropMesh(drawn.mesh, drawn.registered);
+  }
+
+  /** `drawn`'s casting or place changed: it is settled before the next upload. */
+  stir(drawn: ClusterDrawn): void {
+    if (drawn.stirred) return;
+    drawn.stirred = true;
+    this.stirred.push(drawn);
   }
 
   /** Whether `mesh` is a carrier: views list carriers only where they draw clusters. */
@@ -508,6 +584,7 @@ export class ClusterDraws {
     if (this.drawing === drawing) return;
     this.drawing = drawing;
     for (const c of this.carriers) c.setEnabled(drawing);
+    this.shadows?.setActive(drawing); // its instances are uploaded only while some view draws clusters
   }
 
   /**
@@ -581,6 +658,7 @@ export class ClusterDraws {
       this.changed(d);
     }
     this.settling.length = 0;
+    this.settleCasters();
     const next = this.nextSettling;
     for (const d of this.dirty) {
       if (d.released) continue;
@@ -671,6 +749,8 @@ export class ClusterDraws {
     this.carrierBins.clear();
     this.bins.clear();
     for (let i = this.viewList.length - 1; i >= 0; i--) this.dropView(this.viewList[i]!, i);
+    this.shadows?.dispose();
+    this.stirred.length = 0;
     this.culling?.dispose();
     this.pyramids?.dispose();
     const none = this.none;
@@ -750,16 +830,60 @@ export class ClusterDraws {
     return storage;
   }
 
+  /**
+   * Settle the stirred casters before the upload (ADR 0741; `meshBatches.ts`'s `settle`, `cascadeCache.ts`'s
+   * `CasterWatch`): one that moved within its settle frames is a mover, whose place this frame goes to the cluster
+   * shadows' movers; one that stands still is noted where it came, and where it went. One that starts or stops casting is
+   * noted where it stands: its classic caster leaves or comes back. A change of kind changes its shadow bins.
+   */
+  private settleCasters(): void {
+    const shadows = this.shadows;
+    if (!shadows) return;
+    shadows.clearMovers();
+    const frame = this.frame, list = this.stirred;
+    let kept = 0;
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i]!;
+      if (d.released) {
+        d.stirred = false;
+        continue;
+      }
+      const s = d.state;
+      const restless = d.movedAt >= 0 && frame - d.movedAt < d.settle;
+      const casting = !s.casts ? null : restless ? "moving" : "still";
+      const was = d.casting;
+      transformAabb(d.mesh.bounds, s.world, 0, d.box);
+      if (casting === "moving") {
+        shadows.mover(d.box);
+        list[kept++] = d; // until it stands still
+      } else d.stirred = false;
+      if (was === casting && (casting !== "still" || sameBox(d.stoodAt, d.box))) continue;
+      shadows.note(was === "still" ? d.stoodAt : d.box);
+      if (was === "still" && casting === "moving") d.settle = settleAgain(d.settle);
+      if (casting === "still") {
+        if (was === "still") shadows.note(d.box);
+        d.stoodAt.set(d.box);
+      }
+      if (was === casting) continue;
+      d.casting = casting;
+      this.setBins(d);
+      this.changed(d);
+    }
+    list.length = kept;
+  }
+
   private setBins(drawn: ClusterDrawn): void {
     const bins = drawn.state.mirrored && drawn.mirroredBins ? drawn.mirroredBins : drawn.bins;
+    // The depth draw culls no face: mirrored or not, the same shadow bins.
+    const shadow = drawn.casting === "moving" ? drawn.movingShadowBins : drawn.shadowBins;
     const n = drawn.mesh.surfaces;
-    const cam = this.camBins, none = this.noBins;
-    cam.length = none.length = n;
+    const cam = this.camBins, caster = this.casterBins;
+    cam.length = caster.length = n;
     for (let s = 0; s < n; s++) {
       cam[s] = bins[s]?.id ?? NO_BIN;
-      none[s] = NO_BIN;
+      caster[s] = shadow[s] ?? NO_BIN;
     }
-    this.culling!.setInstanceBins(drawn.id, cam, none);
+    this.culling!.setInstanceBins(drawn.id, cam, caster);
   }
 
   /** The bin of `material` in `look` and winding, made with its carrier the first time. Null when the scene is full. */

@@ -41,6 +41,9 @@ interface Target {
   _renderToTarget(face: number, postProcess: boolean, dump: boolean, layer?: number): void;
 }
 
+/** No movers, no casters. */
+const NONE: never[] = [];
+
 /** A caster with a mesh of its own, as last seen. */
 interface Seen {
   flag: number;
@@ -132,6 +135,12 @@ export class CascadeCache {
   whole = false;
   /** Where the movers listed last stand, six numbers each. */
   private readonly movers: number[] = [];
+  /**
+   * Movers drawn into the map by something other than its casters list (the cluster casters, `clusterShadows.ts`): appends
+   * the boxes of those reaching cascade `layer` to `out`. A cascade they reach gets its movers pass even with no classic
+   * mover, and where they stood is taken away the next frame, as a classic mover's.
+   */
+  moreMovers: ((layer: number, out: number[]) => void) | null = null;
 
   /** Whether `engine` can keep cascades. */
   static supported(engine: AbstractEngine): boolean {
@@ -238,11 +247,14 @@ export class CascadeCache {
     this.which = "moving";
     this.movers.length = 0;
     const list = map.renderList ? (map.getCustomRenderList?.(layer, map.renderList, map.renderList.length) as AbstractMesh[] | null) : null;
-    const { save, restore } = c.movers(list?.length ? this.movers : []);
+    const listed = this.movers.length;
+    this.moreMovers?.(layer, this.movers);
+    const any = !!list?.length || this.movers.length > listed;
+    const { save, restore } = c.movers(any ? this.movers : NONE);
     if (save) copy!.save(layer);
     else if (restore.length) copy!.restore(layer, restore);
-    if (list?.length) {
-      this.given = list;
+    if (any) {
+      this.given = list ?? NONE;
       this.cleared = false;
       try {
         draw();

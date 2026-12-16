@@ -252,6 +252,8 @@ class ThinDrawable implements Drawable {
   stoodAt: Float32Array | null = null;
   /** Frames it has to stand still to count as still. */
   settle = CASCADE_SETTLE_FRAMES;
+  /** Its instance casts through clusters into the sun's cascades (ADR 0781 §7): cascades that draw them leave it out. */
+  clustered = false;
   private placed = false;
   readonly matrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   /** Its world AABB, for per-cascade compaction. */
@@ -473,7 +475,9 @@ export class MeshBatches implements CascadeExpander {
   /** What `expand` fills now (`begin`). */
   private readonly planes: number[] = [];
   private readonly items: number[] = [];
-  private cascade: { readonly pass: PassKey; readonly which: Casters; readonly answer: CasterAnswer } | null = null;
+  private cascade: { readonly pass: PassKey; readonly which: Casters; readonly answer: CasterAnswer; readonly clustered: boolean } | null = null;
+  /** Mesh drawables' meshes whose instances cast through clusters (`add`'s `clustered`), left out of cascades that draw them. */
+  private readonly clusteredMeshes = new WeakSet<AbstractMesh>();
   private sweptAt = -Infinity;
   private passMode = false;
   /** Passes whose list, or something in it, changed since they were last uploaded. */
@@ -730,15 +734,27 @@ export class MeshBatches implements CascadeExpander {
   /**
    * Draw `d` in pass `pass`: a thin drawable goes into its batch's source for the pass, a mesh drawable's own mesh
    * into `meshes` (what the caller lists for the pass). With `seen` false the view doesn't see it now: a pass the GPU
-   * culls lists it all the same, so that nothing is uploaded when the camera turns to it.
+   * culls lists it all the same, so that nothing is uploaded when the camera turns to it. In `CASTERS_PASS`, `clustered`
+   * says its renderer mesh casts through clusters into the sun's cascades (ADR 0781 §7): cascades that draw them leave it
+   * out (`begin`), every other shadow map draws it.
    */
-  add(d: Drawable, pass: PassKey, meshes: AbstractMesh[], seen = true): void {
+  add(d: Drawable, pass: PassKey, meshes: AbstractMesh[], seen = true, clustered = false): void {
     if (!seen && !(d instanceof ThinDrawable && d.batch.passes.get(pass)?.draw)) return;
     if (!(d instanceof ThinDrawable)) {
-      if (d.mesh) meshes.push(d.mesh);
+      if (!d.mesh) return;
+      meshes.push(d.mesh);
+      if (pass !== CASTERS_PASS) return;
+      if (clustered) this.clusteredMeshes.add(d.mesh);
+      else this.clusteredMeshes.delete(d.mesh);
       return;
     }
     if (pass === CASTERS_PASS && !d.batch.castShadows) return;
+    if (pass === CASTERS_PASS && d.clustered !== clustered) {
+      d.clustered = clustered;
+      // Cascades list their casters again; kept ones redraw where it stands, which the cluster draws note.
+      d.batch.listed++;
+      d.batch.casters++;
+    }
     const p = this.pass(d.batch, pass, false);
     if (d.passes.includes(p)) return;
     p.list.splice(placeOf(p.list, d.id), 0, d);
@@ -869,8 +885,9 @@ export class MeshBatches implements CascadeExpander {
    * `CascadeExpander`: find, for every batch at once, the casters whose world AABB reaches cascade `layer` of caster list
    * `list` (`planes`) and is big enough for `size` (ADR 0710, 0739).
    */
-  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null): void {
-    const pass: PassKey = `cascade:${list}:${layer}:${which}`;
+  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null, clustered = false): void {
+    // Its own source while it leaves out casters drawn through clusters (ADR 0781 §7): they start and stop doing so rarely.
+    const pass: PassKey = `cascade:${list}:${layer}:${which}${clustered ? ":clusters" : ""}`;
     let q = this.queries.get(pass);
     if (!q) {
       const taken = new Set([...this.queries.values()].map((o) => o.query));
@@ -882,9 +899,9 @@ export class MeshBatches implements CascadeExpander {
     this.planes.length = 0;
     for (const p of planes) this.planes.push(p.normal.x, p.normal.y, p.normal.z, p.d);
     const answer = this.casters.cull(q.query, this.planes, size);
-    this.cascade = { pass, which, answer };
+    this.cascade = { pass, which, answer, clustered };
     if (which === "moving") {
-      if (boxes) for (const d of this.movers) if (answer.inside[d.caster]) boxes.push(...d.box);
+      if (boxes) for (const d of this.movers) if (answer.inside[d.caster] && !(clustered && d.clustered)) boxes.push(...d.box);
       return; // few: drawn as the CPU finds them
     }
     if (!this.gpu || !this.culls) return;
@@ -898,14 +915,17 @@ export class MeshBatches implements CascadeExpander {
   /**
    * A thin batch's casters source becomes its source for the cascade `begin` named, holding only the casters that reach
    * it; nothing when none does. One whose casters are as they were, and the same ones reach the cascade, draws what it holds.
+   * When the cascade draws cluster casters, those whose instances cast through them are left out (ADR 0781 §7), and a mesh
+   * drawable's mesh that does is taken, with nothing in its place.
    */
   expand(mesh: AbstractMesh, out: AbstractMesh[]): boolean {
+    if (!this.cascade) return false;
+    const { pass, which, answer, clustered } = this.cascade;
     const b = this.casterOwner.get(mesh);
-    if (!b || !this.cascade) return false;
-    const { pass, which, answer } = this.cascade;
+    if (!b) return clustered && this.clusteredMeshes.has(mesh);
     if (which === "moving" && b.movers === 0) return true;
     if (!answer.counts[b.owner] && !b.passes.has(pass)) return true; // nothing to draw: no source made for it
-    const wanted = (d: ThinDrawable): boolean => which === "all" || d.casting === which;
+    const wanted = (d: ThinDrawable): boolean => !(clustered && d.clustered) && (which === "all" || d.casting === which);
     const p = this.pass(b, pass, true);
     if (p.draw) {
       if (p.filled !== b.listed) {
