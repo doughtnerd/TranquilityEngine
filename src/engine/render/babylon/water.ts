@@ -46,8 +46,10 @@
  * position (`mycoSwashAt`: the shore site read there, three depth map reads), so the water near shores rises over the
  * beach and drains back with the dominant wave's crests; the grid already spans the land, under the terrain. The
  * fragment works out the same level per pixel: the shallow fade and opacity follow the sheet's thickness, foam rides
- * its leading edge, and the 0663 swash band (which only stood in for a run-up) is left out. `mycoRunup` is all zeros
- * without a map.
+ * its leading edge, and the 0663 swash band (which only stood in for a run-up) is left out. The shore foam is then the
+ * swash's (ADR 0772, `mycoSwashFoam`): the breaking wave's foam rises with each run-up and decays to lace behind it,
+ * its pattern (`mycoSwashGrain`: two scrolling, warped noise samples) carried up and back with the sheet, instead of
+ * a band fixed to the still shore line. `mycoRunup` is all zeros without a map.
  *
  * Waves are packed into vec4 uniforms (UBO arrays are avoided, `waveUniforms`): `mycoWave0..7` hold
  * (direction x, direction z, wave number, amplitude) per wave and `mycoPhase0/1` the eight phases
@@ -74,7 +76,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import { Graphics } from "../Graphics";
-import { shaderSource, type ShaderDialect } from "../shaderSource/shaderSource";
+import { fl, shaderSource, type ShaderDialect } from "../shaderSource/shaderSource";
 import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, PHASE_UNIFORMS, WAVE_UNIFORMS, maxAmplitude, maxCurvature, waveUniforms } from "../water/gerstner";
 import { WaterGrid, type WaterGridView } from "../water/waterGrid";
 import { DEEP_WATER_DEPTH, FAR_FROM_SHORE, surfaceDepthMap, type WaterDepthMap } from "../water/depthMap";
@@ -175,6 +177,20 @@ FN(KV2, mycoShallowFoam, KV4 w, KF facing, KF r1x) {
   VAR(KF, threshold) = 1.0 - amount;
   return KV2(shallow, select(0.0, smoothstep(threshold, threshold + 0.35, fold), amount > 0.0));
 }
+FN(KF, mycoSwashGrain, KV2 rest, KV2 seaward, KF theta) {
+  // The swash foam's grain (0–1, ADR 0772): two samples of the foam noise at different scales and angles, each
+  // scrolling on the water clock, read where the foam here was before the sheet carried it (mycoSwashDrift) and
+  // warped by a slow noise so the cells don't read as a grid. The foam rides up the beach and back with the water and
+  // its pattern keeps changing.
+  VAR(KF, time) = UNI(mycoWake).z;
+  VAR(KV2, p) = rest - seaward * mycoSwashDrift(theta);
+  VAR(KV2, warp) = KV2(mycoWakeNoise(p * 0.23), mycoWakeNoise(p * 0.23 + KV2(37.0, 11.0))) - KV2(0.5);
+  VAR(KV2, q) = p + warp * 2.5;
+  VAR(KF, a) = mycoWakeGrain(q * 1.1, time);
+  VAR(KF, b) = mycoWakeGrain(KV2(q.y * 0.6 - q.x * 0.8, q.x * 0.6 + q.y * 0.8) * 0.75 + KV2(23.0, 61.0), time);
+  // The mean of two samples bunches about 0.5: stretch it back out to the single sample's spread.
+  return clamp((a + b - 1.0) * 1.4 + 0.5, 0.0, 1.0);
+}
 FN(KV2, mycoWhiteWaterAt, KV4 w, KF breaking, KV2 slope, KV2 world, KV2 frag, KF viewDepth, KF rayScale) {
   // mycoWhiteWater's (foam, shallow fade) for a pixel. w: vMycoW; breaking: the vertex's breaking amount; slope: the
   // waves' local height gradient; world: world xz; frag: the pixel; viewDepth and rayScale: see mycoSceneGap.
@@ -185,15 +201,20 @@ FN(KV2, mycoWhiteWaterAt, KV4 w, KF breaking, KV2 slope, KV2 world, KV2 frag, KF
   VAR(KF, noise) = mycoWakeGrain(world * 0.9, UNI(mycoWake).z);
   if (UNI(mycoRunup).x > 0.0) {
     // The run-up (ADR 0765): the water is level + depth deep here (the shallow fade follows the sheet), foam rides its
-    // leading edge, and the foam band below (which stands in for a run-up) is left out. The shore-line foam fades up the
-    // beach as it does out to sea (distance from the still shore line either way): on the whole sheet inland it was a
-    // white plate; the sheet's edge has the lace.
-    VAR(KF, level) = mycoSwashLevel(KV2(w.x, w.y), site);
-    VAR(KF, theta) = mycoSwashTheta(KV2(w.x, w.y), site.y, KV2(site.z, site.w));
-    VAR(KV4, wet) = KV4(site.x + level, abs(site.y), site.z, site.w);
-    VAR(KV2, white) = mycoWhiteWater(wet, breaking, dot(slope, KV2(site.z, site.w)), crest, phase, 0.0, mycoSceneGap(frag, viewDepth, rayScale), noise);
-    VAR(KF, edge) = mycoFoamBreakup(mycoSwashFoamCover(wet.x, level, theta), noise);
-    return KV2(max(white.x, edge), white.y);
+    // leading edge, and the foam band below (which stands in for a run-up) is left out. The shore foam is the swash's
+    // own (ADR 0772): the breaking wave's foam, born as the bore and then the sheet's edge pass and decaying behind
+    // them, out to shoreFoam m out to sea; the still shore line gets none of its own (a far shore distance), so no
+    // band stands still while the water runs up and down. Its pattern is mycoSwashGrain's, carried with the sheet.
+    VAR(KV2, rest) = KV2(w.x, w.y);
+    VAR(KV2, seaward) = KV2(site.z, site.w);
+    VAR(KF, level) = mycoSwashLevel(rest, site);
+    VAR(KF, theta) = mycoSwashTheta(rest, site.y, seaward);
+    VAR(KV4, wet) = KV4(site.x + level, ${fl(FAR_FROM_SHORE)}, site.z, site.w);
+    VAR(KV2, white) = mycoWhiteWater(wet, breaking, dot(slope, seaward), crest, phase, 0.0, mycoSceneGap(frag, viewDepth, rayScale), noise);
+    VAR(KF, cover) = max(mycoSwashFoamCover(wet.x, level, theta), mycoSwashFoam(rest, site, theta, UNI(mycoShoreFoam).x));
+    VAR(KF, foam) = 0.0;
+    if (cover > 0.0) { foam = mycoFoamBreakup(cover, mycoSwashGrain(rest, seaward, theta)); }
+    return KV2(max(white.x, foam), white.y);
   }
   if (maxH > 0.0 && site.y < mycoSwashRunup(maxH) * 3.0) {
     // Near the shore the swash band follows the open-sea waves' phase: the shoaled height dies away at the shore line.

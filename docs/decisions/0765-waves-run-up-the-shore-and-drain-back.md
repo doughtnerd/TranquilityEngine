@@ -1,6 +1,6 @@
 # 0765. Waves run up the shore and drain back
 
-- **Status:** Proposed (built, awaiting acceptance); amended by 0768 (the sheet's foam)
+- **Status:** Proposed (built, awaiting acceptance); amended by 0768 (the sheet's foam), amended by 0772 (shore foam follows the swash; the timing wobbles along the shore)
 - **Date:** 2026-12-15
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

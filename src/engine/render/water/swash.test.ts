@@ -7,7 +7,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { buildWaterDepthMap, sampleDepthMap, sampleShoreSite, setSurfaceDepthMap } from "./depthMap";
 import { GERSTNER_SHADER, WATER_PRESET, gerstner, packWaves, waveUniforms, type PackedWaves } from "./gerstner";
 import { SHORE_SHADER } from "./shoreShader";
-import { SWASH_HEIGHT, SWASH_SHADER, SWASH_UPRUSH, swashLevel, swashReach, swashUniform } from "./swash";
+import { SWASH_DRIFT_PER_METRE, SWASH_FOAM_DECAY, SWASH_HEIGHT, SWASH_JITTER, SWASH_SHADER, SWASH_UPRUSH, swashLevel, swashReach, swashUniform } from "./swash";
 import { sampleSurface, waterTime } from "./WaterSurface";
 
 function rng(seed: number): () => number {
@@ -95,9 +95,23 @@ describe("the run-up's shape (ADR 0765)", () => {
     }
     const { theta } = fn(crestAt);
     const at = theta([20, 4], 0, [-1, 0]);
-    expect(Math.min(at, 1 - at)).toBeLessThan(0.002);
+    // Give or take the along-shore wobble (ADR 0772).
+    expect(Math.min(at, 1 - at)).toBeLessThan(SWASH_JITTER + 0.002);
     expect(theta([25, 4], -5, [-1, 0])).toBeCloseTo(at, 9);
     expect(theta([12, 4], 8, [-1, 0])).toBeCloseTo(at, 9);
+  });
+
+  it("wobbles its timing slowly along the shore, so the run-up never moves as one straight line (ADR 0772)", () => {
+    // A wave square on to a straight beach: without the wobble every foot along it would share one timing.
+    const p = packWaves(ONSHORE, 1, 0);
+    const theta = shader(p, swashUniform(p, 0.2, 1))("mycoSwashTheta");
+    const along = Array.from({ length: 81 }, (_, i) => theta([20, -200 + i * 5], 0, [-1, 0]));
+    const offsets = along.map((t) => ((t - along[0] + 1.5) % 1) - 0.5);
+    const spread = Math.max(...offsets) - Math.min(...offsets);
+    expect(spread).toBeGreaterThan(SWASH_JITTER * 0.8);
+    expect(spread).toBeLessThanOrEqual(SWASH_JITTER * 2 + 1e-9);
+    // Slowly: under a sixtieth of a cycle a metre along the shore.
+    for (let i = 1; i < offsets.length; i++) expect(Math.abs(offsets[i] - offsets[i - 1]) / 5).toBeLessThan(1 / 60);
   });
 });
 
@@ -168,6 +182,92 @@ describe("the run-up on the CPU and in the shader (ADR 0765)", () => {
     expect(shader(packWaves(ONSHORE, 1, 0), [0, 0, 0, 0])("mycoSwashFoamCover")(0, 0.15, 0.2)).toBe(0);
   });
 });
+
+describe("the breaking wave's foam follows the swash (ADR 0772)", () => {
+  const packed = packWaves(ONSHORE, 1, 0);
+  /** The run-up's functions for a 0.2 m run-up with a 14 m reach. */
+  const fn = shader(packed, [0.2, 0, 14, 1]);
+  const foam = fn("mycoSwashFoam");
+  /** A point on a 1:25 beach (dry land from x = 20) at shore distance s: its rest position and site. */
+  const at = (s: number) => ({ rest: [20 - s, 0], site: [s * 0.04, s, -1, 0] });
+  /** The foam at shore distance s at swash cycle theta, 2.5 m of it out to sea. */
+  const cover = (s: number, theta: number) => {
+    const { rest, site } = at(s);
+    return foam(rest, site, theta, 2.5);
+  };
+
+  it("rises up the beach with the run-up, full just behind the edge and thinner further back", () => {
+    // 2 m up the beach (0.08 m above the rest level) the edge arrives part way through the uprush.
+    const arrive = (Math.asin(0.08 / 0.2) / (Math.PI / 2)) * SWASH_UPRUSH;
+    expect(cover(-2, arrive + 1e-6)).toBeCloseTo(1, 4);
+    expect(cover(-2, arrive - 0.01)).toBeLessThan(0.06); // not there yet: last cycle's foam, nearly gone
+    // At the top of the run-up the foam just reached is fresh, the foam at the shore line older.
+    expect(cover(-4.9, SWASH_UPRUSH)).toBeGreaterThan(cover(-2, SWASH_UPRUSH) as number);
+    expect(cover(-2, SWASH_UPRUSH)).toBeGreaterThan(cover(0, SWASH_UPRUSH) as number);
+    // Above the run-up's reach, none.
+    expect(cover(-5.2, SWASH_UPRUSH)).toBe(0);
+  });
+
+  it("lingers and thins to lace as the sheet drains, over the cycle", () => {
+    let last = Infinity;
+    for (let t = 0.05; t < 1; t += 0.05) {
+      const c = cover(-1, t);
+      expect(c).toBeLessThanOrEqual(last);
+      last = c;
+    }
+    // A third of a cycle after it was made, about a third is left; by the next run-up almost none.
+    const made = (Math.asin(0.04 / 0.2) / (Math.PI / 2)) * SWASH_UPRUSH;
+    expect(cover(-1, made + 1 / SWASH_FOAM_DECAY)).toBeCloseTo(Math.exp(-1), 6);
+    expect(cover(-1, 0.999)).toBeLessThan(0.1);
+  });
+
+  it("comes in with the bore out to sea, out to its width, and meets the sheet's foam at the shore line", () => {
+    // Out to sea the foam is made as the open-sea crest passes the point itself (with the wobble of its foot), a
+    // little before the run-up starts at the shore line.
+    const theta = fn("mycoSwashTheta"), cycle = fn("mycoSwashCycle"), jitter = fn("mycoSwashJitter");
+    for (const s of [0.5, 1.5]) {
+      const { rest, site } = at(s);
+      const c = cycle(rest) + jitter([20, 0]);
+      const age = c - Math.floor(c);
+      const fresh = 1 - smoothstep(0, 2.5, s);
+      expect(foam(rest, site, theta(rest, s, [-1, 0]), 2.5)).toBeCloseTo(fresh * Math.exp(-age * SWASH_FOAM_DECAY), 6);
+      // The bore reached here s / wavelength of a cycle before the shore line: this point is that far ahead in its cycle.
+      const atShore = cycle([20, 0]) + jitter([20, 0]);
+      expect((((c - atShore) % 1) + 1) % 1).toBeCloseTo(s / 20, 6);
+    }
+    expect(cover(2.5, 0.01)).toBe(0);
+    expect(cover(10, 0.01)).toBe(0);
+    expect(foam(at(1).rest, at(1).site, 0.01, 0)).toBe(0); // no width: none out to sea
+    // Either side of the still shore line the foam is the same: no line where it changes.
+    for (const time of [0.3, 1.1, 2.6, 3.4]) {
+      const later = shader(packWaves(ONSHORE, 1, time), [0.2, 0, 14, 1]);
+      const side = (s: number) => {
+        const { rest, site } = at(s);
+        return later("mycoSwashFoam")(rest, site, later("mycoSwashTheta")(rest, s, [-1, 0]), 2.5);
+      };
+      expect(side(-0.001)).toBeCloseTo(side(0.001), 2);
+    }
+  });
+
+  it("is nothing with the run-up off", () => {
+    const off = shader(packed, [0, 0, 0, 0])("mycoSwashFoam");
+    expect(off([18, 0], [-0.08, -2, -1, 0], 0.2, 2.5)).toBe(0);
+  });
+
+  it("carries the foam's pattern up the beach with the sheet and back", () => {
+    const drift = fn("mycoSwashDrift");
+    expect(drift(0)).toBeCloseTo(0, 9);
+    expect(drift(SWASH_UPRUSH)).toBeCloseTo(0.2 * SWASH_DRIFT_PER_METRE, 9);
+    expect(drift(0.15)).toBeGreaterThan(0);
+    expect(drift(0.15)).toBeLessThan(drift(SWASH_UPRUSH) as number);
+    expect(drift(0.8)).toBeLessThan(drift(0.5) as number);
+  });
+});
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+  return t * t * (3 - 2 * t);
+}
 
 describe("sampleSurface runs up the beach (ADR 0765)", () => {
   afterEach(() => Assets.clearSources());

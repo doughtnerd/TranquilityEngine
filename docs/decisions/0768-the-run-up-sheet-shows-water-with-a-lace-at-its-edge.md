@@ -1,6 +1,6 @@
 # 0768. The run-up sheet shows water with a lace at its edge
 
-- **Status:** Proposed (built, awaiting acceptance)
+- **Status:** Proposed (built, awaiting acceptance); amended by 0772 (shore foam under the run-up follows the swash, the still-line band is gone)
 - **Date:** 2026-12-15
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
