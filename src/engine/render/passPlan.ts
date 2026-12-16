@@ -28,7 +28,8 @@ import type { FroxelGrid } from "./volumetricGrid";
  *
  * ADR 0783 adds `manyLights`: local lights sampled, traced, shaded and denoised into the lighting textures, after the
  * geometry pass (and the DBuffer's resolve, whose targets it reads) and before the render pass, whose opaque materials
- * read them. Planned by T17 (wave 2); no plan has it yet.
+ * read them. Planned by T17 (wave 2) from `features.manyLights`: it forces the geometry pass with normals, reflectivity and
+ * linear motion, and runs right after the DBuffer's resolve (or the geometry pass).
  */
 export type PassKind =
   | "clear"
@@ -85,6 +86,11 @@ export interface FeatureRequest {
   readonly sslf?: boolean;
   /** §4.4: Panini projection (the camera asks, with a strength above 0). */
   readonly panini?: boolean;
+  /**
+   * ADR 0783 §1: the light pre-pass, or null: the camera's `manyLightsLevel` (WebGPU, the tier's `manyLights` on, `taa`,
+   * an eligible camera) resolved by its task (`babylon/manyLightsTask.ts`).
+   */
+  readonly manyLights?: ManyLightsPlan | null;
 }
 
 /** ADR 0785 §1.5: a camera's planar views: how many and their size, never which probes. */
@@ -230,7 +236,7 @@ export interface CameraPassPlan {
   readonly dbuffer: DBufferRequest | null;
   /**
    * ADR 0783 §1: the light pre-pass (`manyLights`), or null without it. The key holds its quality and texture format;
-   * lights, their count and the light table are per-frame data. Always null until T17 plans it.
+   * lights, their count and the light table are per-frame data. Only on a `taa` camera (the upscaler finishes its noise).
    */
   readonly manyLights: ManyLightsPlan | null;
   /**
@@ -388,11 +394,13 @@ export function planCameraPasses(
   const planar: PlanarPlan | null = planarViews > 0 ? { views: planarViews, scale: features!.planar!.scale, view: planPlanarView({ msaa: features!.planar!.msaa }) } : null;
   const dbuffer = features?.dbuffer ? { tint: features.dbuffer.tint } : null;
   const flares = !!features?.lensFlares;
-  const geometry = sss > 0 || depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0 || !!dbuffer || flares;
+  const manyLights: ManyLightsPlan | null = taa && features?.manyLights ? { quality: features.manyLights.quality, rg11b10: features.manyLights.rg11b10 } : null;
+  const geometry = !!manyLights || sss > 0 || depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0 || !!dbuffer || flares;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
   if (dbuffer) passes.push("dbuffer", "decalResolve"); // ADR 0785 §6.3 step 2a
+  if (manyLights) passes.push("manyLights"); // ADR 0783 §1: reads the (resolved) geometry targets, written for the render pass
   if (planar) passes.push("planar"); // ADR 0785 §1: its own views, which read none of the camera's targets
   if (contact > 0) passes.push("contactShadows");
   const lit = lights2D && lights2D.batches.length > 0 ? lights2D : null;
@@ -427,7 +435,7 @@ export function planCameraPasses(
   if (fxaa) passes.push("fxaa");
   const plan = {
     passes,
-    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi || !!dbuffer, velocity, blurVelocity: motionBlur, reflectivity: !!ssr, albedo: !!ssgi || sss > 0, reactive: upscaling && velocity } : null,
+    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi || !!dbuffer || !!manyLights, velocity, blurVelocity: motionBlur, reflectivity: !!ssr || !!manyLights, albedo: !!ssgi || sss > 0, reactive: upscaling && velocity } : null,
     multisample: !ao && !taa && sss === 0,
     aoRatio: ao ? AO_SETTINGS[ao.quality].ratio : null,
     ssrRatio: ssr ? SSR_SETTINGS[ssr.quality].ratio : null,
@@ -444,7 +452,7 @@ export function planCameraPasses(
     transmissive,
     planar,
     dbuffer,
-    manyLights: null,
+    manyLights,
     gi: null,
   };
   return { ...plan, key: layoutKey(plan) };
@@ -498,6 +506,8 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
           return `planar(${p.planar!.views}@${p.planar!.scale}${p.planar!.view.multisample ? ",msaa" : ""})`;
         case "dbuffer":
           return p.dbuffer!.tint ? "dbuffer(tint)" : "dbuffer";
+        case "manyLights":
+          return `manyLights(${p.manyLights!.quality}${p.manyLights!.rg11b10 ? ",rg11b10" : ""})`;
         case "render":
           return p.multisample ? "render(msaa)" : "render";
         case "ao":

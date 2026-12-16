@@ -3,7 +3,9 @@
  * answers *blocked* (0–1, soft) and whether it *knows*. The first source that knows decides; a ray none knows is lit (so
  * no pixel is worse than without the pass, as contact shadows, ADR 0688). Renderer-neutral, no Babylon. Internal.
  *
- * - `traceScreen(origin, goal)` (T14, wave 2): the hierarchical march through the depth chain (D35).
+ * - `traceScreen(origin, goal)` (T14, wave 2): the hierarchical march through the depth chain (D35). Built in `trace.ts`
+ *   (`SCREEN_SOURCE`, with `WAVE2_SOURCES`: it needs the chain's march, which imports this file); `SCREEN_STUB` below stays
+ *   for kernels and tests without the chain.
  * - `traceVirtualShadow(light, origin, goal)` (T20, wave 3): the light's virtual shadow map pages (0782).
  * - `traceDistanceField(origin, goal, coneTan)` (T31, wave 5): M6's global distance field, a sphere trace whose
  *   blocked value is the cone approximation (smallest `distance / travelled`, Unreal's distance field shadows).
@@ -43,7 +45,7 @@ const TRACE_STRUCT = `struct MlTrace {
   known: bool,
 }`;
 
-/** The screen tracer until T14 builds it: it knows nothing. */
+/** A screen tracer that knows nothing (the real one is `trace.ts`'s `SCREEN_SOURCE`). */
 export const SCREEN_STUB: VisibilitySource = {
   name: "screen",
   bindings: [],

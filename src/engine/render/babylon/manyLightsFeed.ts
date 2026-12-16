@@ -1,0 +1,123 @@
+/**
+ * The many-lights feed (ADR 0783 §2, T18): which of a scene's Lights the many-lights pass holds, and their descriptions
+ * for its light table (`render/manyLights/`'s `ManyLightDescription`), refilled each frame by the lighting rig
+ * (`lighting.ts`, the only writer) and read by the pass's task (`manyLightsTask.ts`). Not public API (ADR 0010).
+ *
+ * **When the pass runs at all** (`manyLightsRunning`): the tier's `manyLights` is on, the engine is WebGPU with compute
+ * shaders and the tier anti-aliases with `taa` (`manyLightsLevel`, §1, §6; each camera's own eligibility is the task's).
+ * While it runs, the rig puts every point and spot Light the clustered container can hold in it, shadow-casting and
+ * contact-shadowed ones too (their shadows are traced, so they take no shadow map), and feeds each lit one here. The
+ * clustered container still lights what the pass doesn't: blended draws, cameras without the pass, materials it can't
+ * shade (`manyLightsMaterial.ts`).
+ *
+ * **Wave 2 holds** points and spots of every layer, without an IES profile or a cookie (`feedsLight`): area lights, IES
+ * spots and cookie lights stay forward lights (their shading in the pass is wave 4's T30).
+ *
+ * **Per frame** nothing is allocated once the feed has seen the most lights: one description object a slot, rewritten in
+ * place (the table compares rows and uploads only what changed).
+ */
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import type { PointLight } from "@babylonjs/core/Lights/pointLight.js";
+import type { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import type { QualityTier } from "../../core/graphics";
+import type { Light } from "../components";
+import type { ManyLightDescription } from "../manyLights/index";
+import { manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
+
+/** A description the feed rewrites in place. */
+interface FedLight {
+  type: "point" | "spot";
+  readonly position: number[];
+  readonly direction: number[];
+  readonly axisX: readonly number[];
+  readonly axisY: readonly number[];
+  readonly areaShape: "rectangle";
+  readonly width: number;
+  readonly height: number;
+  range: number;
+  readonly color: number[];
+  spotAngle: number;
+  spotSoftness: number;
+  readonly iesRow: number;
+  castShadows: boolean;
+  sourceRadius: number;
+  shadowSoftness: number;
+  readonly virtualMap: number;
+}
+
+const X = [1, 0, 0] as const;
+const Y = [0, 1, 0] as const;
+
+/** The scene-wide part of `manyLightsLevel`: the tier's quality where the engine and the tier allow the pass, else null. */
+export function manyLightsRunning(engine: AbstractEngine, tier: Pick<QualityTier, "manyLights" | "antialias">): ManyLightsLevel | null {
+  const webgpu = engine.isWebGPU && engine.getCaps().supportComputeShaders && !!(engine as unknown as { _device?: unknown })._device;
+  return manyLightsLevel({ quality: tier.manyLights, antialias: tier.antialias, webgpu, eligibleCamera: true });
+}
+
+/** Whether the pass holds `l` this wave (a point or spot Light of every layer, without IES profile or cookie). */
+export function feedsLight(l: Pick<Light, "type" | "iesProfile" | "cookie">): boolean {
+  if (l.type !== "point" && l.type !== "spot") return false;
+  return !(l.type === "spot" && l.iesProfile) && !l.cookie;
+}
+
+/** One scene's fed lights this frame: the first `count` of `lights`. */
+export class ManyLightsFeed {
+  private readonly slots: FedLight[] = [];
+  /** The descriptions (`ManyLightsLights.setLights` reads the first `count`). */
+  readonly lights: readonly ManyLightDescription[] = this.slots;
+  count = 0;
+  /** Bumped by every `begin`: the task skips a frame the rig didn't feed. */
+  frame = 0;
+
+  /** Start this frame's list. */
+  begin(): void {
+    this.count = 0;
+    this.frame++;
+  }
+
+  /**
+   * Feed `l`, lit by the Babylon `light` the rig posed (its position, direction, linear colour and intensity this frame).
+   * `castShadows`: whether its samples trace (the Light casts and the tier has shadows).
+   */
+  add(l: Light, light: PointLight | SpotLight, castShadows: boolean): void {
+    let s = this.slots[this.count];
+    if (!s) {
+      s = { type: "point", position: [0, 0, 0], direction: [0, 0, 1], axisX: X, axisY: Y, areaShape: "rectangle", width: 0, height: 0, range: 0, color: [0, 0, 0], spotAngle: 60, spotSoftness: 0, iesRow: -1, castShadows: false, sourceRadius: 0, shadowSoftness: 0, virtualMap: -1 };
+      this.slots.push(s);
+    }
+    this.count++;
+    s.type = l.type === "spot" ? "spot" : "point";
+    const p = light.position;
+    s.position[0] = p.x;
+    s.position[1] = p.y;
+    s.position[2] = p.z;
+    if (s.type === "spot") {
+      const d = (light as SpotLight).direction;
+      const len = Math.hypot(d.x, d.y, d.z) || 1;
+      s.direction[0] = d.x / len;
+      s.direction[1] = d.y / len;
+      s.direction[2] = d.z / len;
+    }
+    s.range = l.range > 0 ? l.range : 0;
+    const c = light.diffuse;
+    const k = light.getScaledIntensity(); // the photometric scale too, as Babylon uploads `vLightDiffuse`
+    s.color[0] = c.r * k;
+    s.color[1] = c.g * k;
+    s.color[2] = c.b * k;
+    s.spotAngle = l.spotAngle;
+    s.spotSoftness = l.spotSoftness;
+    s.castShadows = castShadows;
+    s.sourceRadius = Math.max(0, l.sourceRadius);
+    s.shadowSoftness = Math.max(0, l.shadowSoftness);
+  }
+}
+
+const feeds = new WeakMap<Scene, ManyLightsFeed>();
+
+/** `scene`'s feed (made on first use). */
+export function manyLightsFeed(scene: Scene): ManyLightsFeed {
+  let f = feeds.get(scene);
+  if (!f) feeds.set(scene, (f = new ManyLightsFeed()));
+  return f;
+}

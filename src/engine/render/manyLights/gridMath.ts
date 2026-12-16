@@ -5,8 +5,13 @@
  * - **Slices** (`mlSliceDepth`, `mlDepthSlice`): `GRID_SLICES` slices between near and far, exponential in view depth
  *   (the froxel grid's spacing, ADR 0771): slice `k` starts at `near × (far / near)^(k / 32)`.
  * - **A cell's box** (`mlCellBoxMin`, `mlCellBoxMax`): the view-space box around the frustum piece of a screen rectangle
- *   (pixels `[x0, x1) × [y0, y1)` of the internal viewport, y down) between two view depths. View space is left-handed,
- *   +Z forward, +Y up.
+ *   (pixels `[x0, x1) × [y0, y1)` of the internal viewport) between two view depths. View space is left-handed, +Z
+ *   forward, +Y up. **Rows count up from the texture's row 0, which is the bottom of the view** (NDC y = −1): Babylon's
+ *   WebGPU render targets store the image that way (the geometry pass's view depth, the cluster pyramid's rows,
+ *   `clusters/kernels/shared.ts`'s `occluded`, and the viewport's bottom-left sub-rectangle, `babylon/viewportScale.ts`),
+ *   and a fragment's `position.y` is that row. Wave 2 found wave 1 had rows running down from the top, which flipped the
+ *   grid's boxes against the pixels that read them.
+ * - **Pixels** (`mlPixelPosition`, `mlViewPixel`): a pixel's centre at a view depth as a view-space point, and back.
  * - **Tests**, each conservative (a light that reaches any point of the box passes):
  *   - `mlSphereHitsBox`: the light's range sphere against the box (point lights, IES spots, tubes);
  *   - `mlConeHitsBox`: a spot's cone against the box's bounding sphere (Wronski, "Cull that cone", 2016), after the
@@ -39,7 +44,16 @@ FN(KU, mlDepthSlice, KF z, KF near, KF far) {
 }
 
 FN(KV3, mlViewRay, KF px, KF py, KV2 size, KF projectX, KF projectY) {
-  return KV3((px / size.x * 2.0 - 1.0) * projectX, (1.0 - py / size.y * 2.0) * projectY, 1.0);
+  return KV3((px / size.x * 2.0 - 1.0) * projectX, (py / size.y * 2.0 - 1.0) * projectY, 1.0);
+}
+
+FN(KV3, mlPixelPosition, KV2 pixel, KF depth, KV2 size, KF projectX, KF projectY) {
+  return mlViewRay(pixel.x + 0.5, pixel.y + 0.5, size, projectX, projectY) * depth;
+}
+
+FN(KV2, mlViewPixel, KV3 p, KV2 size, KF projectX, KF projectY) {
+  VAR(KF, z) = max(p.z, 1e-6);
+  return KV2((p.x / (z * projectX) * 0.5 + 0.5) * size.x, (p.y / (z * projectY) * 0.5 + 0.5) * size.y);
 }
 
 FN(KV3, mlCellBoxMin, KV2 p0, KV2 p1, KF z0, KF z1, KV2 size, KF projectX, KF projectY) {

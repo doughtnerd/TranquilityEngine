@@ -466,6 +466,9 @@ describe("the volumetricFog tier field (ADR 0675)", () => {
     const high = { name: "High", ...HIGH };
     expect(pipelineTierKey({ ...high, volumetricFog: "off" })).not.toBe(pipelineTierKey(high));
     expect(pipelineTierKey({ ...high, volumetricFog: "high" })).toBe(pipelineTierKey(high));
+    // ADR 0783: many lights compiles container lights out of PBR, so on and off key apart; its quality is kernels only.
+    expect(pipelineTierKey({ ...high, manyLights: "medium" })).not.toBe(pipelineTierKey({ ...high, manyLights: "off" }));
+    expect(pipelineTierKey({ ...high, manyLights: "low" })).toBe(pipelineTierKey({ ...high, manyLights: "high" }));
   });
 });
 

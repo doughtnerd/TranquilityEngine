@@ -26,6 +26,8 @@
  * - "perLight": the code goes in once per light of Babylon's unrolled light loop, `{X}` in it standing for that
  *   light's index (its place in the mesh's `lightSources`);
  * - "perLightAfter" (ADR 0785): as "perLight", after Babylon's matched lines instead of before them;
+ * - "perLightCondition" (ADR 0783): the code is a preprocessor condition joined with `||` to one of Babylon's per-light
+ *   `#if` lines, `{X}` standing for the light's index;
  * - "lighting" (ADR 0691): the code goes in once per light wherever Babylon adds a light's diffuse or specular to its
  *   totals: in the unrolled loop (each light Babylon computes in `main`) and in the clustered-light loop (ADR 0079,
  *   each light of a cluster, inside `computeClusteredLighting`). The module wraps the code in a block that names the
@@ -79,6 +81,22 @@ export const PBR_POINTS = {
    * without a shadow map), before it adds it to its totals and multiplies the light's contribution by it.
    */
   lightShadow: "fragment",
+  /**
+   * Fragment, once per light (ADR 0783 §1): a preprocessor condition under which light `{X}` adds nothing at all. It is
+   * joined with `||` to the `#if` that opens the light's body in Babylon's light loop (`lightFragment`: shadow-only
+   * materials and lights excluded from a lightmap take its empty branch), so the whole body compiles out (its colour,
+   * shadow, totals and every plugin's per-light code), while the light's uniforms and samplers stay declared and bound
+   * (Babylon's lists of them stop at the first light that isn't defined, so turning `LIGHT{X}` off is no way out). The
+   * code is `defined(…)` terms joined by `&&` (which binds before the `||`), e.g. `defined(CLUSTLIGHT{X}) && defined(MINE)`.
+   */
+  lightSkip: "fragment",
+  /**
+   * Fragment (ADR 0783 §1): statements once every light is summed, before the final lit components read the totals
+   * (`aggShadow=aggShadow/numLights;`, the head of `pbrBlockFinalLitComponents`). Code here may add to `diffuseBase`
+   * (lighting before albedo) and, inside `#ifdef SPECULARTERM`, `specularBase`. In scope: `normalW`, `viewDirectionW`,
+   * `surfaceAlbedo`, `reflectivityOut` and the fragment's coordinate. The many-lights pass's textures go in here.
+   */
+  lightTotals: "fragment",
   /**
    * Fragment, once per light (ADR 0785 §3.2): statements right after Babylon computes area light `{X}`'s LTC result
    * (`computeAreaPreLightingInfo`, textured or not), inside that light's area-light branch, before its diffuse and
@@ -192,6 +210,7 @@ type Definition =
   | { kind: "read"; wgsl: string }
   | { kind: "perLight"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
   | { kind: "perLightAfter"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
+  | { kind: "perLightCondition"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
   | { kind: "lighting"; unrolled: Around & { index: number }; clustered: Around }
   | { kind: "replace"; wgsl: Spelling; glsl: Spelling };
 
@@ -251,6 +270,19 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "perLight",
     wgsl: { match: "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))", restate: "aggShadow+=shadow;$1", index: 2 },
     glsl: { match: "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))", restate: "aggShadow+=shadow;$1", index: 2 },
+  },
+  // ADR 0783 §1: the `#if` opening each light's body in `lightFragment` (its `#else` holds the body), which carries the
+  // light's index; the condition is restated with the code joined by `||`.
+  lightSkip: {
+    kind: "perLightCondition",
+    wgsl: { match: "!#if\\s+defined\\(SHADOWONLY\\)\\s*\\|\\|\\s*defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\)\\s*&&\\s*defined\\(LIGHTMAPNOSPECULAR\\1\\)", restate: "#if defined(SHADOWONLY) || defined(LIGHTMAP) && defined(LIGHTMAPEXCLUDED$1) && defined(LIGHTMAPNOSPECULAR$1)", index: 1 },
+    glsl: { match: "!#if\\s+defined\\(SHADOWONLY\\)\\s*\\|\\|\\s*defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\)\\s*&&\\s*defined\\(LIGHTMAPNOSPECULAR\\1\\)", restate: "#if defined(SHADOWONLY) || defined(LIGHTMAP) && defined(LIGHTMAPEXCLUDED$1) && defined(LIGHTMAPNOSPECULAR$1)", index: 1 },
+  },
+  // ADR 0783 §1: the head of the final lit components, once every light is summed (the same in both languages).
+  lightTotals: {
+    kind: "statement",
+    wgsl: statement("!aggShadow\\s*=\\s*aggShadow\\s*/\\s*numLights\\s*;", "aggShadow=aggShadow/numLights;"),
+    glsl: statement("!aggShadow\\s*=\\s*aggShadow\\s*/\\s*numLights\\s*;", "aggShadow=aggShadow/numLights;"),
   },
   // ADR 0785 §3.2: the PBR branch's untextured area call (one per light; its light data carries the index) through the
   // `#endif` closing the textured/untextured choice, so the code runs after either. Babylon's non-PBR branch
@@ -421,6 +453,10 @@ export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: {
       case "perLightAfter":
         if (before?.includes("$")) throw new Error(`PBR point "${name}" takes no "$" in its code`);
         entries[def[language].match] = join(def[language].restate, before?.replace(/\{X\}/g, `$${def[language].index}`));
+        break;
+      case "perLightCondition":
+        if (!before || before.includes("$") || before.includes("\n")) throw new Error(`PBR point "${name}" takes a one-line condition with no "$"`);
+        entries[def[language].match] = `${def[language].restate} || ${before.replace(/\{X\}/g, `$${def[language].index}`)}`;
         break;
     }
   }

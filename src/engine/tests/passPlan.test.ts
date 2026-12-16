@@ -26,7 +26,7 @@ const dof = { focusDistance: 10, focusRange: 5, bokehScale: 2 };
 const key = (e: PostEffects | null, depth = false) => planCameraPasses(e, depth).key;
 
 describe("a camera's passes", () => {
-  it("hold no many-lights pass until the many-lights pass is wired (ADR 0783 T17)", () => {
+  it("hold no many-lights pass unless its task asks for one (ADR 0783 T17)", () => {
     expect(planCameraPasses(null).manyLights).toBeNull();
     expect(planCameraPasses(effects({ antialias: "taa" }), true).manyLights).toBeNull();
     expect(planPlanarView({ msaa: false }).manyLights).toBeNull();
@@ -498,5 +498,50 @@ describe("the HDRP-gap passes' slots (ADR 0785 §8)", () => {
     const taa = planCameraPasses(effects({ antialias: "taa" }));
     expect(taa.geometry).toMatchObject({ velocity: true, reactive: false });
     expect(taa.key).not.toContain("reactive)");
+  });
+});
+
+describe("the many-lights pass (ADR 0783 §1, T17)", () => {
+  const taa = effects({ antialias: "taa" });
+  const plan = (e: PostEffects | null, manyLights: FeatureRequest["manyLights"], o: { dbuffer?: boolean; upscale?: boolean; contact?: number } = {}) =>
+    planCameraPasses(e, false, null, false, null, o.contact ?? 0, 0, false, false, false, o.upscale ? { mode: "quality", dynamic: false } : null, { manyLights, dbuffer: o.dbuffer ? { tint: false } : null });
+
+  it("runs after the geometry pass, which it forces with normals, reflectivity and motion, before the render pass", () => {
+    for (const quality of ["low", "medium", "high"] as const) {
+      const p = plan(taa, { quality, rg11b10: false });
+      expect(p.passes.slice(0, 4)).toEqual(["clear", "geometry", "manyLights", "render"]);
+      expect(p.geometry).toMatchObject({ normals: true, reflectivity: true, velocity: true });
+      expect(p.manyLights).toEqual({ quality, rg11b10: false });
+    }
+  });
+  it("runs after the DBuffer's resolve, whose patched targets it reads, and before contact shadows", () => {
+    expect(plan(taa, { quality: "medium", rg11b10: true }, { dbuffer: true, contact: 2 }).passes.slice(0, 6)).toEqual(["clear", "geometry", "dbuffer", "decalResolve", "manyLights", "contactShadows"]);
+  });
+  it("needs TAA: without it the camera keeps the clustered loop", () => {
+    for (const e of [null, effects({ antialias: "fxaa" }), effects({ antialias: "off" })]) {
+      const p = plan(e, { quality: "high", rg11b10: false });
+      expect(p.manyLights).toBeNull();
+      expect(p.passes).not.toContain("manyLights");
+      expect(p.key).toBe(planCameraPasses(e).key);
+    }
+  });
+  it("is off (no pass, the key as before) when its task asks for none", () => {
+    for (const m of [null, undefined]) {
+      const p = plan(taa, m, { upscale: true });
+      expect(p.passes).toEqual(planCameraPasses(taa, false, null, false, null, 0, 0, false, false, false, { mode: "quality", dynamic: false }).passes);
+      expect(p.key).toBe(planCameraPasses(taa, false, null, false, null, 0, 0, false, false, false, { mode: "quality", dynamic: false }).key);
+    }
+  });
+  it("keys on its quality and texture format: every quality builds its own graph", () => {
+    const keys = new Set(["low", "medium", "high"].map((quality) => plan(taa, { quality: quality as "low", rg11b10: false }).key));
+    expect(keys.size).toBe(3);
+    expect(plan(taa, { quality: "low", rg11b10: false }).key).toContain("manyLights(low)");
+    expect(plan(taa, { quality: "low", rg11b10: true }).key).toContain("manyLights(low,rg11b10)");
+    expect(keys.has(plan(taa, null).key)).toBe(false);
+  });
+  it("runs before an upscaling camera's passes, which it doesn't change", () => {
+    const p = plan(taa, { quality: "medium", rg11b10: false }, { upscale: true });
+    expect(p.passes).toContain("upscale");
+    expect(p.passes.indexOf("manyLights")).toBeLessThan(p.passes.indexOf("render"));
   });
 });

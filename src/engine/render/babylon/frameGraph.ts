@@ -92,6 +92,7 @@ import { refillIfChanged } from "../changeDetection";
 import { Graphics } from "../Graphics";
 import { planCameraPasses, type CameraPassPlan, type FeatureRequest, type UpscaleRequest } from "../passPlan";
 import { framePassProviders, type FramePassProviders, type FramePassTasks } from "./framePasses";
+import { provideManyLights } from "./manyLightsTask";
 import { registerGeometryFlags } from "./geometryFlags";
 import { resolveUpscale } from "../postEffects";
 import { internalSize, upscaleScale } from "../upscaling";
@@ -156,6 +157,7 @@ function internalViewSize(output: Size, request: UpscaleRequest | null): Size {
 interface Features {
   planar: FeatureRequest["planar"];
   dbuffer: FeatureRequest["dbuffer"];
+  manyLights: FeatureRequest["manyLights"];
   lensFlares: boolean;
   sslf: boolean;
   panini: boolean;
@@ -167,9 +169,10 @@ interface Features {
  */
 function featuresOf(providers: Readonly<FramePassProviders> | null, v: CameraView, i: number, kept: Features[]): FeatureRequest | null {
   if (!providers || v.overdraw) return null;
-  const f = (kept[i] ??= { planar: null, dbuffer: null, lensFlares: false, sslf: false, panini: false });
+  const f = (kept[i] ??= { planar: null, dbuffer: null, manyLights: null, lensFlares: false, sslf: false, panini: false });
   f.planar = providers.planar?.request(v, i) ?? null;
   f.dbuffer = providers.dbuffer?.request(v, i) ?? null;
+  f.manyLights = providers.manyLights?.request(v, i) ?? null; // ADR 0783 §1
   const post = providers.post?.request(v, i) ?? null;
   f.lensFlares = !!post?.lensFlares;
   f.sslf = !!post?.sslf;
@@ -342,6 +345,7 @@ export class BabylonFrame implements SceneFrame {
     this.luts = new BabylonLuts(scene);
     registerMipBias(); // ADR 0780 §1.5: materials made from now on sample with the upscaler's mip bias
     registerGeometryFlags(); // ADR 0785 §6.6, ADR 0780 §1.4: their geometry pass writes the flags and the reactive value
+    provideManyLights(scene); // ADR 0783 §1: the many-lights pass's provider (asks for nothing off WebGPU or below its tiers)
     // A lost WebGL context (a GPU reset, the browser reclaiming memory): Babylon remakes textures, buffers and effects
     // when it comes back, but not a frame graph's resources, so the graph is built again (as Unreal recreates its
     // render targets after a device loss).
@@ -646,6 +650,8 @@ export class BabylonFrame implements SceneFrame {
     const surface = passes.surface;
     // §1: the planar views, before the passes that light the camera's image (they read none of its targets).
     if (plan.planar && providers?.planar) added(providers.planar.add(graph, scene, { ...context, planar: plan.planar, objects: passes.objects }));
+    // ADR 0783 §1: the many-lights pass, reading the (patched) geometry targets, before the render pass that reads its lighting.
+    if (plan.manyLights && providers?.manyLights && surface) added(providers.manyLights.add(graph, scene, { ...context, manyLights: plan.manyLights, geometry: surface }));
 
     // The 2D light textures (ADR 0399): drawn before the render pass, which samples them in the lit 2D material.
     const lights2D = plan.lights2D && this.lights2D ? addLights2DPass(graph, this.lights2D, { index: i, camera, size, plan: plan.lights2D }) : null;

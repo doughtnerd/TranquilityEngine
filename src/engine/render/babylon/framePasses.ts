@@ -15,6 +15,7 @@
  * | `planar` | W2-C, `planarReflections.ts` | the camera's mirrored views, after its geometry pass and DBuffer, before its contact shadows and render pass |
  * | `dbuffer` | W2-A, `decalBuffer.ts` | the DBuffer and its resolve, right after the geometry pass and its write-back |
  * | `post` | W2-D, `postChain.ts` and the flare modules | `lensFlareOcclusion` before the upscaler; Panini, flares and SSLF are in the post chain, which reads the plan |
+ * | `manyLights` | ADR 0783 T17, `manyLightsTask.ts` | the many-lights pass, after the geometry pass and DBuffer, before the render pass |
  *
  * Not public API (ADR 0010).
  */
@@ -25,7 +26,7 @@ import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGr
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import type { CameraPassPlan, DBufferRequest, PlanarPlan, PlanarRequest } from "../passPlan";
+import type { CameraPassPlan, DBufferRequest, ManyLightsPlan, PlanarPlan, PlanarRequest } from "../passPlan";
 import type { CameraView } from "./cameraView";
 import type { GeometryHandles, PatchedGeometry } from "./geometryPasses";
 import type { ViewportScale } from "./viewportScale";
@@ -103,11 +104,23 @@ export interface PostFeatureRequest {
   readonly panini: boolean;
 }
 
+/** ADR 0783 §1: the many-lights pass (sampling, tracing, shading and denoising a camera's local lights). */
+export interface ManyLightsFramePasses {
+  /** The pass's settings for this camera (`ManyLightsPlan`), or null: the camera keeps the clustered lights. */
+  request(view: CameraView, index: number): ManyLightsPlan | null;
+  /**
+   * Adds the pass after the geometry pass (`geometry`: its targets, patched by the DBuffer's resolve) and before the
+   * render pass, whose opaque materials read its lighting behind the graph's back (`manyLightsMaterial.ts`).
+   */
+  add(graph: FrameGraph, scene: Scene, o: FramePassContext & { manyLights: ManyLightsPlan; geometry: Readonly<GeometryHandles> }): FramePassTasks;
+}
+
 /** A scene's providers, one per slot. */
 export interface FramePassProviders {
   planar?: PlanarFramePasses;
   dbuffer?: DBufferFramePasses;
   post?: PostFramePasses;
+  manyLights?: ManyLightsFramePasses;
 }
 
 const providers = new WeakMap<Scene, FramePassProviders>();
@@ -128,5 +141,5 @@ export function provideFramePasses<S extends keyof FramePassProviders>(scene: Sc
 /** @internal The providers of `scene` (the frame graph reads them each frame), or null: none. */
 export function framePassProviders(scene: Scene): Readonly<FramePassProviders> | null {
   const p = providers.get(scene);
-  return p && (p.planar || p.dbuffer || p.post) ? p : null;
+  return p && (p.planar || p.dbuffer || p.post || p.manyLights) ? p : null;
 }

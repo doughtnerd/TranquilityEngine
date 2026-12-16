@@ -185,6 +185,62 @@ describe("the planar and post slots (§1, §4)", () => {
   });
 });
 
+describe("the many-lights slot (ADR 0783 §1)", () => {
+  it("is empty off WebGPU: no task, even on Ultra with TAA", async () => {
+    const s = setup(effects({ antialias: "taa" }));
+    await s.draw();
+    expect(s.names()).toContain("render0");
+    expect(s.names().some((n) => n.startsWith("manyLights"))).toBe(false);
+  });
+
+  it("adds the pass after the geometry pass and the DBuffer, with the patched targets, before the render pass that keeps them", async () => {
+    const s = setup(effects({ antialias: "taa" }));
+    const patched: { normal?: FrameGraphTextureHandle } = {};
+    provideFramePasses(s.scene, "dbuffer", {
+      request: () => ({ tint: false }),
+      add: (graph) => {
+        patched.normal = target(graph, "dbNormal");
+        return { reads: [], patched };
+      },
+    });
+    const plan = Object.freeze({ quality: "high" as const, rg11b10: false });
+    let names: string[] = [];
+    let seen: { geometry: Record<string, FrameGraphTextureHandle>; manyLights: unknown } | null = null;
+    const update = vi.fn();
+    const add = vi.fn((graph: FrameGraph, _scene: Scene, o: { geometry: Readonly<Record<string, FrameGraphTextureHandle>>; manyLights: unknown }) => {
+      names = s.names();
+      seen = { geometry: { ...o.geometry }, manyLights: o.manyLights };
+      return { reads: [o.geometry.geometryViewNormalTexture!, o.geometry.geometryReflectivityTexture!], update };
+    });
+    provideFramePasses(s.scene, "manyLights", { request: () => plan, add });
+    await s.draw();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(names).toContain("geometry0");
+    expect(names).not.toContain("render0");
+    const geometry = s.named<FrameGraphGeometryRendererTask>("geometry0");
+    expect(seen!.manyLights).toEqual(plan);
+    expect(seen!.geometry.geometryViewNormalTexture).toBe(patched.normal);
+    expect(seen!.geometry.geometryViewDepthTexture).toBe(geometry.geometryViewDepthTexture);
+    expect(seen!.geometry.geometryLinearVelocityTexture).toBe(geometry.geometryLinearVelocityTexture);
+    // The plan gives the pass its surface: normals, reflectivity and motion.
+    const types = geometry.textureDescriptions.map((d) => d.type);
+    for (const t of [Constants.PREPASS_NORMAL_TEXTURE_TYPE, Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE]) expect(types).toContain(t);
+    const reads = s.named<{ reads: FrameGraphTextureHandle[] }>("render0").reads;
+    expect(reads).toContain(patched.normal);
+    expect(reads).toContain(geometry.geometryReflectivityTexture);
+    await s.draw();
+    expect(update).toHaveBeenCalledWith(s.view);
+  });
+
+  it("isn't added without TAA (the pass's noise needs it)", async () => {
+    const s = setup(effects());
+    const add = vi.fn();
+    provideFramePasses(s.scene, "manyLights", { request: () => ({ quality: "medium", rg11b10: false }), add });
+    await s.draw();
+    expect(add).not.toHaveBeenCalled();
+  });
+});
+
 describe("the reactive mask's composition channel (ADR 0780 §1.4)", () => {
   it("reads the materials' reactive from an RGBA linear motion target on an upscaling camera", async () => {
     const s = setup(effects({ antialias: "taa" }), "Ultra", "quality");

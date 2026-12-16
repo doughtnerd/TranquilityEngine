@@ -51,6 +51,7 @@ import { onceWarner } from "../../core/onceWarnings";
 import { worldLightmaps } from "../lightmaps/worldLightmaps";
 import { EVERYTHING } from "../../core/layers";
 import { setLightLayers } from "./layerMasks";
+import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpBack = new Vector3();
@@ -259,6 +260,8 @@ export class BabylonLighting implements LightingContributions {
    */
   private cluster: ClusteredLightContainer | null = null;
   private clusterless = false;
+  /** ADR 0783: the many-lights pass runs this frame (`manyLightsRunning`): set at the start of `syncLights`. */
+  private manyLights = false;
   /** Clustered lights whose Light went away: dark, near zero range, for the next Light of their type. */
   private readonly clusterParked: LightEntry[] = [];
   private readonly defaults: BabylonLight[];
@@ -387,6 +390,10 @@ export class BabylonLighting implements LightingContributions {
     this.cascading = false;
     this.cascadedCount = 0;
     const shadows: ShadowRequest[] = [];
+    // ADR 0783 (T18): while the many-lights pass runs, the clustered point and spot lights are fed to it too.
+    this.manyLights = manyLightsRunning(this.scene.getEngine(), tier) !== null;
+    const feed = this.manyLights ? manyLightsFeed(this.scene) : null;
+    feed?.begin();
     let main: BabylonLight | null = null;
     const sun = this.sunLight(world);
     this.selectAreaLights(world, camera, tier.areaLights);
@@ -397,6 +404,7 @@ export class BabylonLighting implements LightingContributions {
       if (!slotted && !this.lights.has(l)) continue;
       const on = this.syncLight(world, l, slotted);
       const entry = this.lights.get(l)!;
+      if (feed && on && entry.clustered) feed.add(l, entry.light as PointLight | SpotLight, l.castShadows && !!mapSize);
       if (on && l.type === "area" && (l.areaShape ?? "rectangle") !== "rectangle") this.shapedAreas = true;
       if (on && l === sun) {
         if (this.resolved.sun) this.applySun(entry.light);
@@ -404,7 +412,8 @@ export class BabylonLighting implements LightingContributions {
       }
       // ADR 0699: a shadow-casting Light keeps its shadow map while it's off, undrawn, as it keeps its light (see `parked`):
       // otherwise turning it on (a lantern lit at dusk, a station's lights) recompiled every material it lights.
-      const casts = l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize && slotted;
+      // ADR 0783: a clustered light has no shadow map (under the many-lights pass a shadow-casting one is traced instead).
+      const casts = l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize && slotted && !entry.clustered;
       setShadowEnabled(entry.light, casts);
       if (on) any = true;
       if (!casts) {
@@ -503,6 +512,7 @@ export class BabylonLighting implements LightingContributions {
     if (enabled) {
       for (const l of world._componentsOfType(Light)) {
         if (!l.contactShadows || !l.isActiveAndEnabled || l.type === "ambient" || !this.lights.has(l)) continue;
+        if (this.lights.get(l)!.clustered) continue; // ADR 0783: in the container (the many-lights pass traces it): no index of its own
         if (l.type === "area" && !this.areaLit.has(l)) continue;
         const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
         if (l === sun) sunIndex = candidates.length;
@@ -751,10 +761,13 @@ export class BabylonLighting implements LightingContributions {
   private wantsCluster(l: Light): boolean {
     if (l.type !== "point" && l.type !== "spot") return false;
     if ((l.cullingMask | 0) !== EVERYTHING) return false; // ADR 0696: the container's shader lights every mesh
-    if (l.castShadows && SHADOW_MAP_SIZE[Graphics.tier.shadows]) return false;
+    // ADR 0783 (T18): while the many-lights pass runs, it traces the shadows (and contact shadows) of the lights it holds,
+    // so a shadow-casting point or spot light it holds goes in the container too, with no shadow map.
+    const traced = this.manyLights && feedsLight(l);
+    if (!traced && l.castShadows && SHADOW_MAP_SIZE[Graphics.tier.shadows]) return false;
     if (l.type === "spot" && l.iesProfile) return false; // the container's shader has no IES profiles (ADR 0688)
     // ADR 0688: contact shadows multiply a light's own shadow by its index in the material; the container's lights have none.
-    if (l.contactShadows && Graphics.tier.contactShadows) return false;
+    if (!traced && l.contactShadows && Graphics.tier.contactShadows) return false;
     // ADR 0785 §2.4: a cookie is read by the light's index in the material; the container's lights have none. While the
     // tier draws cookies at all, a Light with one stays a scene light even past the cap, so the cap moving recompiles nothing.
     if (l.cookie && (Graphics.tier.cookieAtlas ?? 0) > 0 && (Graphics.tier.cookieLights ?? 0) > 0) return false;
