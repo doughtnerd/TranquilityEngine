@@ -37,9 +37,9 @@ const PY = Math.tan((70 * Math.PI) / 360);
 const NEAR = 0.1;
 const FAR = 500;
 
-/** The view-space point of pixel (x, y) at depth z (the convention `mlCellBoxMin` documents: y down on screen). */
+/** The view-space point of pixel (x, y) at depth z (the convention `mlCellBoxMin` documents: rows up from the bottom). */
 function unproject(x: number, y: number, z: number): V {
-  return [(x / SIZE[0]! * 2 - 1) * PX * z, (1 - (y / SIZE[1]!) * 2) * PY * z, z];
+  return [(x / SIZE[0]! * 2 - 1) * PX * z, ((y / SIZE[1]!) * 2 - 1) * PY * z, z];
 }
 
 const inside = (p: V, lo: V, hi: V, eps = 1e-4) => p.every((v, i) => v >= lo[i]! - eps * Math.max(1, Math.abs(v)) && v <= hi[i]! + eps * Math.max(1, Math.abs(v)));
@@ -94,11 +94,21 @@ describe("cell boxes", () => {
     expect(lo[1]).toBeCloseTo(-PY * 10, 8);
     expect(hi[1]).toBeCloseTo(PY * 10, 8);
   });
-  it("put the screen's top rows at +Y (y down on screen, up in view space)", () => {
+  it("put row 0 at the bottom of the view (−Y), as Babylon's WebGPU targets store it", () => {
     const hi = boxMax([0, 0], [SIZE[0]!, 32], 10, 10, SIZE, PX, PY);
     const lo = boxMin([0, 0], [SIZE[0]!, 32], 10, 10, SIZE, PX, PY);
-    expect(lo[1]).toBeGreaterThan(0);
-    expect(hi[1]).toBeCloseTo(PY * 10, 8);
+    expect(hi[1]).toBeLessThan(0);
+    expect(lo[1]).toBeCloseTo(-PY * 10, 8);
+  });
+  it("a pixel's centre goes to view space and back", () => {
+    const at = js.fn("mlPixelPosition") as F as (p: V, z: number, size: V, px: number, py: number) => V;
+    const back = js.fn("mlViewPixel") as F as (p: V, size: V, px: number, py: number) => V;
+    const p = at([10, 700], 7, SIZE, PX, PY);
+    expect(p[2]).toBeCloseTo(7, 9);
+    expect(p[1]).toBeGreaterThan(0); // row 700 of 960 is above the middle
+    const px = back(p, SIZE, PX, PY);
+    expect(px[0]).toBeCloseTo(10.5, 6);
+    expect(px[1]).toBeCloseTo(700.5, 6);
   });
 });
 

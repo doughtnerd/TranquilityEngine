@@ -9,9 +9,12 @@
  * (farthest), which no reduction picks. Level `k` is `(W >> k) × (H >> k)` `vec2f` (nearest, farthest), row-major, at
  * `mlChainOffset(k, W, H)` floats-pairs into the buffer.
  *
- * **Sky.** A pixel with no depth (0 or less: nothing drawn) is empty as a texel past the viewport is: nothing blocks a
- * ray over it, and a tile of sky only skips every cell. Wave 2 must check the geometry pass writes 0 there (an
- * assumption; ADR 0783 G0's integration half didn't run).
+ * **Sky.** A pixel where nothing was drawn is empty as a texel past the viewport is: nothing blocks a ray over it, and a
+ * tile of sky skips every cell. The engine doesn't reverse depth (`engine.useReverseDepthBuffer` is never set), and the
+ * geometry pass clears its view depth to the camera's far plane (`maxZ`, the engine's patch of Babylon's
+ * `geometryRendererTask`, ADR 0075: "MaxViewZ" textures), so sky reads as the far plane; a camera with no far plane
+ * (`maxZ` 0) clears to 0. Both are sky (`mlChainSeed`: at or past 0.9999 × far, or 0 and less). Wave 1 took only ≤ 0,
+ * which holds only under reversed depth: every sky pixel was a surface at the far plane, so no sky tile skipped a cell.
  *
  * **Per frame**: `encode` records one compute pass of `CHAIN_LEVELS` dispatches (the spike's 0.06 ms at 1707 × 960,
  * D35) and allocates nothing; its parameters are written only when the viewport's size changes, its bind group only
@@ -40,11 +43,21 @@ FN(KU, mlChainOffset, KU level, KU width, KU height) {
   return at;
 }
 
-FN(KV2, mlChainSeed, KF depth, KB inside) {
+FN(KB, mlIsSky, KF depth, KF far) {
+  if (depth <= 0.0) {
+    return true;
+  }
+  if (far > 0.0) {
+    return depth >= far * 0.9999;
+  }
+  return false;
+}
+
+FN(KV2, mlChainSeed, KF depth, KB inside, KF far) {
   if (!inside) {
     return KV2(ML_CHAIN_EMPTY, 0.0);
   }
-  if (depth <= 0.0) {
+  if (mlIsSky(depth, far)) {
     return KV2(ML_CHAIN_EMPTY, 0.0);
   }
   return KV2(depth, depth);
@@ -71,8 +84,8 @@ export function chainSize(width: number, height: number): ChainSize {
   return { width: w, height: h, texels };
 }
 
-/** Words of the chain's parameter buffer: level 0's size and the viewport's. */
-const CHAIN_PARAMS = { WIDTH: 0, HEIGHT: 1, VIEW_WIDTH: 2, VIEW_HEIGHT: 3, WORDS: 4 } as const;
+/** Words of the chain's parameter buffer: level 0's size, the viewport's, and the camera's far plane (f32; sky). */
+const CHAIN_PARAMS = { WIDTH: 0, HEIGHT: 1, VIEW_WIDTH: 2, VIEW_HEIGHT: 3, FAR: 4, WORDS: 8 } as const;
 const WORKGROUP = 64;
 
 function reduceEntry(level: number): string {
@@ -103,7 +116,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   if (inside) {
     d = textureLoad(depth, vec2i(p), 0).r;
   }
-  chain[i] = mlChainSeed(d, inside);
+  chain[i] = mlChainSeed(d, inside, bitcast<f32>(chainParams[${CHAIN_PARAMS.FAR}]));
 }
 
 fn reduceLevel(level: u32, i: u32) {
@@ -142,6 +155,8 @@ export class DepthChain {
   private readonly params: GpuBuffer;
   private readonly kernel: GpuKernel;
   private readonly words = new Uint32Array(CHAIN_PARAMS.WORDS);
+  private readonly floats = new Float32Array(this.words.buffer);
+  private far = -1;
   private readonly dispatches: { entry: string; items: number }[];
   private size: ChainSize = { width: 0, height: 0, texels: 0 };
   private viewWidth = -1;
@@ -175,18 +190,21 @@ export class DepthChain {
 
   /**
    * Record the chain of `depth` (a view of the view's linear depth, `version` changing when the texture is replaced)
-   * for a `width` × `height` viewport (at most the chain's largest).
+   * for a `width` × `height` viewport (at most the chain's largest), whose camera's far plane is `far` (what the geometry
+   * pass clears sky to; 0 for none).
    */
-  encode(encoder: GpuEncoder, depth: unknown, version: number, width: number, height: number): void {
+  encode(encoder: GpuEncoder, depth: unknown, version: number, width: number, height: number, far: number): void {
     if (width > this.maxWidth || height > this.maxHeight) throw new Error(`many lights depth chain: ${width} × ${height} passes ${this.maxWidth} × ${this.maxHeight}`);
-    if (width !== this.viewWidth || height !== this.viewHeight) {
+    if (width !== this.viewWidth || height !== this.viewHeight || far !== this.far) {
       this.viewWidth = width;
       this.viewHeight = height;
+      this.far = far;
       this.size = chainSize(width, height);
       this.words[CHAIN_PARAMS.WIDTH] = this.size.width;
       this.words[CHAIN_PARAMS.HEIGHT] = this.size.height;
       this.words[CHAIN_PARAMS.VIEW_WIDTH] = width;
       this.words[CHAIN_PARAMS.VIEW_HEIGHT] = height;
+      this.floats[CHAIN_PARAMS.FAR] = far;
       this.commands.write(this.params, 0, this.words);
       for (let k = 0; k < CHAIN_LEVELS; k++) this.dispatches[k]!.items = (this.size.width >> k) * (this.size.height >> k);
     }

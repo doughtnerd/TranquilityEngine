@@ -10,7 +10,7 @@ import { GRID_TILE } from "./layout";
 const js = CHAIN_MATH.js();
 type F = (...a: (number | boolean | number[])[]) => unknown;
 const offset = js.fn("mlChainOffset") as F as (level: number, w: number, h: number) => number;
-const seed = js.fn("mlChainSeed") as F as (depth: number, inside: boolean) => number[];
+const seed = js.fn("mlChainSeed") as F as (depth: number, inside: boolean, far: number) => number[];
 const reduce = js.fn("mlChainReduce") as F as (a: number[], b: number[], c: number[], d: number[]) => number[];
 
 /** Builds the chain of `depth` (row-major, `width` × `height`) as the kernels do, with the KSL functions. */
@@ -20,7 +20,7 @@ function build(depth: Float32Array, width: number, height: number): { chain: num
   for (let y = 0; y < size.height; y++) {
     for (let x = 0; x < size.width; x++) {
       const inside = x < width && y < height;
-      chain[y * size.width + x] = seed(inside ? depth[y * width + x]! : 0, inside);
+      chain[y * size.width + x] = seed(inside ? depth[y * width + x]! : 0, inside, 1e4);
     }
   }
   for (let k = 1; k < CHAIN_LEVELS; k++) {
@@ -60,9 +60,17 @@ describe("the chain's layout", () => {
 
 describe("the chain's texels", () => {
   it("seed a pixel with its depth, and sky or a texel past the viewport as empty", () => {
-    expect(seed(12.5, true)).toEqual([12.5, 12.5]);
-    expect(seed(0, true)).toEqual([CHAIN_EMPTY, 0]);
-    expect(seed(5, false)).toEqual([CHAIN_EMPTY, 0]);
+    expect(seed(12.5, true, 500)).toEqual([12.5, 12.5]);
+    expect(seed(0, true, 500)).toEqual([CHAIN_EMPTY, 0]);
+    expect(seed(5, false, 500)).toEqual([CHAIN_EMPTY, 0]);
+  });
+  it("take the far plane as sky: the geometry pass clears view depth to the camera's maxZ (depth isn't reversed)", () => {
+    expect(seed(500, true, 500)).toEqual([CHAIN_EMPTY, 0]);
+    expect(seed(499.99, true, 500)).toEqual([CHAIN_EMPTY, 0]);
+    expect(seed(499, true, 500)).toEqual([499, 499]);
+    // A camera with no far plane (maxZ 0) clears to 0, which is sky as well.
+    expect(seed(0, true, 0)).toEqual([CHAIN_EMPTY, 0]);
+    expect(seed(1e6, true, 0)).toEqual([1e6, 1e6]);
   });
   it("reduce to the nearest and the farthest, ignoring empty texels", () => {
     expect(reduce([3, 3], [7, 7], [CHAIN_EMPTY, 0], [5, 5])).toEqual([3, 7]);
@@ -104,7 +112,7 @@ describe("DepthChain on a device", () => {
     const gpu = fakeGpu();
     const chain = new DepthChain(gpu.device, gpu.commands, 1920, 1080);
     const enc = gpu.encoder();
-    chain.encode(enc, "depth view", 1, 1707, 960);
+    chain.encode(enc, "depth view", 1, 1707, 960, 500);
     const dispatches = enc.log.filter((l) => l.startsWith("dispatch"));
     expect(dispatches).toHaveLength(CHAIN_LEVELS);
     expect(enc.log.filter((l) => l.startsWith("pipeline"))).toEqual(DEPTH_CHAIN_KERNEL.entryPoints.map((e) => `pipeline ${e}`));
@@ -122,23 +130,26 @@ describe("DepthChain on a device", () => {
     const gpu = fakeGpu();
     const chain = new DepthChain(gpu.device, gpu.commands, 1920, 1080);
     expect(chain.buffer).toMatchObject({ size: chainSize(1920, 1080).texels * 8 });
-    expect(() => chain.encode(gpu.encoder(), "d", 1, 1921, 1080)).toThrow(/passes/);
+    expect(() => chain.encode(gpu.encoder(), "d", 1, 1921, 1080, 500)).toThrow(/passes/);
   });
   it("writes its parameters on a resize only, and binds a new depth texture only when it changes", () => {
     const gpu = fakeGpu();
     const chain = new DepthChain(gpu.device, gpu.commands, 1920, 1080);
-    chain.encode(gpu.encoder(), "depth A", 1, 1280, 720);
+    chain.encode(gpu.encoder(), "depth A", 1, 1280, 720, 500);
     expect(gpu.commands.writes).toHaveLength(1);
-    expect(gpu.commands.writes[0]!.words).toEqual([1280, 736, 1280, 720]);
+    expect(gpu.commands.writes[0]!.words.slice(0, 4)).toEqual([1280, 736, 1280, 720]);
+    expect(new Float32Array(new Uint32Array(gpu.commands.writes[0]!.words).buffer)[4]).toBe(500);
     const made = gpu.made.length;
-    for (let f = 0; f < 5; f++) chain.encode(gpu.encoder(), "depth A", 1, 1280, 720);
+    for (let f = 0; f < 5; f++) chain.encode(gpu.encoder(), "depth A", 1, 1280, 720, 500);
     expect(gpu.made.length).toBe(made);
     expect(gpu.commands.writes).toHaveLength(1);
-    chain.encode(gpu.encoder(), "depth B", 2, 1280, 720);
+    chain.encode(gpu.encoder(), "depth B", 2, 1280, 720, 500);
     expect(gpu.made.slice(made)).toEqual(["createBindGroup"]);
     expect(gpu.groups.at(-1)!.entries[1]!.resource).toBe("depth B");
-    chain.encode(gpu.encoder(), "depth B", 2, 1707, 960);
+    chain.encode(gpu.encoder(), "depth B", 2, 1707, 960, 500);
     expect(gpu.commands.writes).toHaveLength(2);
+    chain.encode(gpu.encoder(), "depth B", 2, 1707, 960, 800); // a new far plane: sky moves with it
+    expect(gpu.commands.writes).toHaveLength(3);
     expect(chain.levelSize).toMatchObject({ width: 1728, height: 960 });
   });
   it("frees its buffers", () => {
