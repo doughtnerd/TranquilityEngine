@@ -72,6 +72,11 @@ export function sceneHasQueue(scene: Scene, queue: BuiltQueue): boolean {
 export function stampSurface(material: Material, surface: Surface): void {
   surfaces.set(material, surface);
   track(material, "transmissive", surface.kind === "transparent" && surface.transmissive);
+  // ADR 0779 §3, §4: a transparent surface with `depthPrepass` (Godot's `depth_prepass_alpha`) draws a depth-only pass
+  // before its colour in the colour pass (`blendedDepthPrepass`, Babylon's sorted render and the replayed one alike);
+  // it is in the geometry pass and casts shadows too (`depthPrepassAlpha.ts`, `shadowPasses.ts`).
+  const prepass = surface.kind === "transparent" && surface.depthPrepass;
+  if (material.needDepthPrePass !== prepass) material.needDepthPrePass = prepass;
 }
 
 /**

@@ -23,6 +23,7 @@ import { Material } from "@babylonjs/core/Materials/material.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { CameraPassPlan } from "../passPlan";
+import { drawDepthPrepassTransparents } from "./depthPrepassAlpha";
 import { drawGeometryOnly } from "./geometryOnly";
 import { viewDepthDrawn } from "./gpuDraws";
 import { keptOutOfSceneDepth, writtenBack, type SceneDepth } from "./sceneDepthRegistry";
@@ -161,6 +162,8 @@ export function addGeometryPasses(
     // (ready while pre-warming, so they don't hold the pass back).
     const renderer = geometry.objectRenderer;
     drawGeometryOnly(renderer, scene); // ADR 0732: no lighting for a colour nothing keeps
+    // ADR 0779 §4: of the transparent draws, only those with `depthPrepass`, solid where alpha reaches the threshold.
+    drawDepthPrepassTransparents(renderer);
     const ready = renderer.customIsReadyFunction;
     renderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (keptOutOfSceneDepth(mesh) ? !!preWarm : ready ? ready(mesh, refreshRate, preWarm) : mesh.isReady(!!preWarm || refreshRate === 0));
     graph.addTask(geometry);
