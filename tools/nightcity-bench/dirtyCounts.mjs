@@ -18,7 +18,8 @@
 // seconds a frame:
 //   xvfb-run -a -s "-screen 0 1920x1080x24" node tools/nightcity-bench/run.mjs --dirty-counts --browser chromium
 // Options: --count N (frames counted, default 40), --steady N (the last N of them are the steady ones, default 10),
-// --size WxH (default 1280x720), --tier NAME, --max-light-rebuilds N, --max-marks N, --stack N (stack frames kept, 8).
+// --size WxH (default 1280x720), --tier NAME, --max-light-rebuilds N, --max-marks N, --stack N (stack frames kept, 8),
+// --wait-warm MINUTES (counting starts once no warm-up mesh is left, or after this long; default 90, 0: at once).
 import { existsSync } from "node:fs";
 
 const PREFIX = "[nightcity-bench]";
@@ -46,6 +47,16 @@ function install(stackDepth) {
   }
   const scene = [...scenes].sort((a, b) => b.meshes.length - a.meshes.length)[0];
   if (!scene || scene.lights.length === 0 || scene.materials.length === 0) return false;
+  // Defines: reached through a submesh that has some (each pass keeps its own, in the submesh's draw wrappers).
+  let defines = null;
+  for (const m of scene.meshes) {
+    for (const s of m.subMeshes ?? []) {
+      for (const w of s._drawWrappers ?? []) if (w?.defines && typeof w.defines === "object" && typeof w.defines.markAsLightDirty === "function") defines = w.defines;
+      if (defines) break;
+    }
+    if (defines) break;
+  }
+  if (!defines) return false; // nothing drawn yet: try again
   const engine = scene.getEngine();
   const owner = (o, name) => {
     for (let p = Object.getPrototypeOf(o); p; p = Object.getPrototypeOf(p)) if (Object.prototype.hasOwnProperty.call(p, name)) return p;
@@ -85,13 +96,8 @@ function install(stackDepth) {
   notes.push(wrap(owner(mesh, "_markSubMeshesAsLightDirty"), "_markSubMeshesAsLightDirty", "mesh._markSubMeshesAsLightDirty", (m) => nameOf(m), true));
   notes.push(wrap(owner(material, "markAsDirty"), "markAsDirty", "material.markAsDirty", (m, a) => `${nameOf(m)} flag ${a[0]}`, true));
   notes.push(wrap(owner(material, "_markAllSubMeshesAsDirty"), "_markAllSubMeshesAsDirty", "material._markAllSubMeshesAsDirty", (m) => nameOf(m), true));
-  // Defines: reached through a submesh that has some.
-  const withDefines = scene.meshes.flatMap((m) => m.subMeshes ?? []).find((s) => s.materialDefines);
-  if (withDefines) {
-    const defines = withDefines.materialDefines;
-    notes.push(wrap(owner(defines, "markAsLightDirty"), "markAsLightDirty", "defines.markAsLightDirty", () => "", true));
-    notes.push(wrap(owner(defines, "markAllAsDirty"), "markAllAsDirty", "defines.markAllAsDirty", () => "", true));
-  } else notes.push("defines: no submesh has defines yet");
+  notes.push(wrap(owner(defines, "markAsLightDirty"), "markAsLightDirty", "defines.markAsLightDirty", () => "", true));
+  notes.push(wrap(owner(defines, "markAllAsDirty"), "markAllAsDirty", "defines.markAllAsDirty", () => "", true));
   // PBR readiness: a check that finds the light defines dirty (or no defines yet) works them out again.
   const pbr = scene.materials.find((m) => m.getClassName?.() === "PBRMaterial");
   if (pbr) {
@@ -118,7 +124,7 @@ function install(stackDepth) {
     }
     notes.push(wrap(owner(generator, "isReady"), "isReady", "shadow.isReady", null, false));
   } else notes.push("shadow generators: none yet");
-  g.__dirtyCounts = { frames, stacks, engine, notes };
+  g.__dirtyCounts = { frames, stacks, engine, scene, notes };
   return { meshes: scene.meshes.length, lights: scene.lights.length, materials: scene.materials.length, notes };
 }
 
@@ -133,7 +139,7 @@ function read(steadyFrom) {
 
 /** Parse this tool's own options (after run.mjs has taken its shared ones). */
 export function dirtyOptions(argv) {
-  const o = { frames: 40, steady: 10, maxLightRebuilds: 0, maxMarks: 0, stack: 8 };
+  const o = { frames: 40, steady: 10, maxLightRebuilds: 0, maxMarks: 0, stack: 8, waitWarm: 90 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const n = () => Number(argv[++i]);
@@ -142,6 +148,7 @@ export function dirtyOptions(argv) {
     else if (a === "--max-light-rebuilds") o.maxLightRebuilds = n();
     else if (a === "--max-marks") o.maxMarks = n();
     else if (a === "--stack") o.stack = n();
+    else if (a === "--wait-warm") o.waitWarm = n();
   }
   if (!(o.steady >= 1 && o.frames > o.steady)) throw new Error("--count must be more than --steady, which is at least 1");
   return o;
@@ -167,6 +174,21 @@ export async function countDirty(browser, url, d, size) {
     installed = await page.evaluate(install, d.stack).catch(() => false);
   }
   if (installed !== true) console.log(`${PREFIX} scene: ${installed.meshes} meshes, ${installed.lights} lights, ${installed.materials} materials; ${installed.notes.join("; ")}`);
+  // Steady frames come after the warm-up (ADR 0080): its meshes (`myco.warm:…`) are new draws every batch.
+  const warmth = () => page.evaluate(() => ({ frame: globalThis.__dirtyCounts.engine.frameId, warm: globalThis.__dirtyCounts.scene.meshes.filter((m) => m.name.startsWith("myco.warm:")).length }));
+  const waitUntil = Date.now() + d.waitWarm * 60_000;
+  for (let quiet = 0, last = -1; d.waitWarm > 0 && quiet < 3; ) {
+    if (Date.now() > waitUntil) {
+      console.log(`${PREFIX} the warm-up still runs after ${d.waitWarm} minutes: counting anyway`);
+      break;
+    }
+    await page.waitForTimeout(3000);
+    const w = await warmth();
+    if (w.frame === last) continue;
+    last = w.frame;
+    quiet = w.warm ? 0 : quiet + 1;
+    console.log(`${PREFIX} frame ${w.frame}: ${w.warm ? `${w.warm} warm-up meshes` : "no warm-up meshes"}`);
+  }
   const start = await page.evaluate(() => globalThis.__dirtyCounts.engine.frameId);
   const end = start + d.frames;
   const steadyFrom = end - d.steady;

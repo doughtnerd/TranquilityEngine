@@ -22,6 +22,7 @@ import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import { CascadeCache, CasterWatch } from "./cascadeCache";
 import { clusterShadowsOf, type ClusterShadowCascades } from "./clusterShadows";
 import "./cascadesGuard";
+import "./shadowReadiness"; // a caster's shadow draw that is the same as last frame's skips Babylon's define rebuild
 import { LocalCasters, localShadowFrame } from "./localShadows";
 import { fadeShadows } from "./lodFadeShadows";
 import { drawTakesPart } from "./queues";
