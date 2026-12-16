@@ -385,3 +385,29 @@
   - a dirty-box overflow invalidates every map;
   - the band rule leaves levels 11 and up unredrawn on light turns.
 - **Started:** M3 wave 4 (streaming, range fetches, vertex compression, tier settings and the public clusters switch).
+
+### M6 wave 1: mesh distance fields and GI foundations (ADR 0784)
+
+- **Landed:** the mesh distance-field builder (Rust in `native/meshsdf/`, compiled to wasm; `npm run build:meshsdf`),
+  the `.sdf` companion file and baked model format v8, the GI tier fields `globalIllumination` and `tracedReflections`
+  (`GI_BEFORE` migration), `passPlan` `gi`, and the GI rules' renderer-neutral modules.
+- **Lightbake wasm** rebuilt after the shared `bvh.rs` change: 116,364 B of the 131 KB gate.
+- **Merge:** conflicts with M4 and M5 in the tier fields, migrations, `OTHER_KEYS`, `TierValueKey`, the tier
+  inspector and `passPlan`; resolved key by key. 354 tests in 28 files pass; typecheck clean.
+- **Gated (D47):** builds at import are off until wave 3 reads the fields.
+- **Budget corrections for the ADR:** a camera cut costs about 1.8 ms spread over ~2 frames; the High field is about
+  32 MB at 192³; builds take 4–8 s per 100k-triangle mesh at 64³ (a threaded or native build is a follow-up).
+- **Follow-ups:** the export ships a redundant `.sdf` beside baked v8; faster builds.
+
+### M7 W2-G: editor tools (ADR 0785)
+
+- **Landed:** the planar probe gizmo, the `diffusion` asset kind, the lens-flare and diffusion-profile asset editors
+  (with stories), and Create-menu entries for both assets and the probe.
+- **Checks:** 18 files, 179 tests (its tests, the guards and the editor tests); typecheck and `check:filenames`
+  clean. e2e and stories run after merge (below).
+
+### Lesson
+
+- **Never `git stash` during an uncommitted merge:** it drops `MERGE_HEAD`, and the commit becomes a plain commit.
+  It happened twice. Check fails-before in a scratch worktree instead. Recovery: `git rev-parse <branch> >
+  .git/MERGE_HEAD`, then commit.

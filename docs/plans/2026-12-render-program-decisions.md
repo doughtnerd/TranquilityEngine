@@ -284,3 +284,8 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
     - **Why:** each is the simplest rule that keeps the shadow correct; budgets get tuned on the bench.
     - *Revert:* the constants in `vsm/rules.ts` and `pageMath.ts`.
 
+47. **D47. Mesh distance fields aren't built at model import until GI reads them** (`BUILD_MESH_FIELDS = false` in
+    `models/distanceField/cache.ts`; M6 wave 1). The builder, the `.sdf` format and baked v8 are merged and tested.
+    - *Why:* a build takes 4–8 s per 100k-triangle mesh at 64³, and model loading waits for it; nothing reads the
+      fields until M6 wave 3.
+    - *Revert:* set `BUILD_MESH_FIELDS` to `true` (M6 wave 3 does).
