@@ -1,7 +1,10 @@
 // The owner's zero-allocation goal (CPU pass 2): a steady frame of the mesh feature, nothing moving and every view choosing
 // what it chose last frame, allocates nothing in `meshes.ts` or `meshBatches.ts` (the night city's profile: `prepareViews`
 // about 0.8 MB and `unchanged` 0.5 MB a frame, from the views' lists, closures, Map entries and iterators). Measured with
-// V8's sampling heap profiler; the same frames still draw what they drew.
+// V8's sampling heap profiler; the same frames still draw what they drew. Before the fix these 240 frames allocated about
+// 4.9 MB here (prepareViews 3.6 MB, unchanged 0.95 MB, passMeshes, endPasses, sync, flush). Rules it found: no `for…of`
+// over a Map or Set in code run once a frame (V8's earlier tiers keep the iterator; `forEach` with a callback made once
+// doesn't), no `length = 0` then refill (the backing store goes; `Refill` keeps it), no Map `clear` a frame (a new table).
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -20,6 +23,7 @@ import { cameraView, makeView } from "../visibility/views";
 import type { FeatureView } from "./feature";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
+import { Refill } from "./refill";
 
 /** A small sphere as an OBJ (latitude-longitude grid), so the import makes LOD levels. */
 function sphereObj(rows = 12, columns = 16): string {
@@ -45,7 +49,7 @@ function sphereObj(rows = 12, columns = 16): string {
 const ROCK = "asset:models/rock.obj";
 const THIN = "asset:materials/thin.material.json";
 /** Files whose functions a steady frame must not allocate in. */
-const MESH_FEATURE = /render\/babylon\/(meshes|meshBatches)\.ts/;
+const MESH_FEATURE = /render\/babylon\/(meshes|meshBatches|viewChoices|refill)\.ts/;
 
 describe("a steady frame of the mesh feature (CPU pass 2, zero allocation)", () => {
   let engine: Engine;
@@ -101,12 +105,15 @@ describe("a steady frame of the mesh feature (CPU pass 2, zero allocation)", () 
     const s = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
     const main = cameraView(camera, 1080, 1080);
     const side = makeView({ key: "side/camera", kind: "camera", position: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 540, heightPx: 540, persistent: true, occlusion: false });
-    const views: FeatureView[] = [
+    const views: { camera: null; visibility: typeof main; result: FeatureView["result"] }[] = [
       { camera: null, visibility: main, result: null },
       { camera: null, visibility: side, result: null },
     ];
-    const casters: AbstractMesh[] = [];
-    const lists: AbstractMesh[][] = [[], []];
+    // Filled the way the renderer fills its lists (`Refill`, as `ViewObjectLists` does): kept, never truncated and regrown.
+    const casterFill = new Refill<AbstractMesh>();
+    const fills = [new Refill<AbstractMesh>(), new Refill<AbstractMesh>()];
+    const lists = fills.map((f) => f.items);
+    const casters = casterFill.items;
     /** One frame as the renderer runs it: the World, the sync, each view's visibility, the lists, the casters. */
     const frame = (): void => {
       engine.step(1 / 60);
@@ -115,20 +122,22 @@ describe("a steady frame of the mesh feature (CPU pass 2, zero allocation)", () 
       views[1]!.result = s.select(side);
       const drawing = feature.prepareViews(views, s.main)!;
       for (let k = 0; k < 2; k++) {
-        lists[k]!.length = 0;
-        drawing.meshes(k, lists[k]!);
+        fills[k]!.begin();
+        drawing.meshes(k, fills[k]!);
+        fills[k]!.end();
       }
-      casters.length = 0;
-      feature.casters(casters);
+      casterFill.begin();
+      feature.casters(casterFill);
+      casterFill.end();
     };
     const drawn = () => lists.map((l) => l.map((m) => (m as Mesh).thinInstanceCount).sort((a, b) => a - b).join(",")).join(" | ") + ` | casters ${casters.length}`;
-    for (let i = 0; i < 30; i++) frame(); // levels apply, pools and lists grow to their size, the code is optimised
+    for (let i = 0; i < 6000; i++) frame(); // levels apply, pools and lists grow; once-a-frame code reaches V8's optimising tier (earlier tiers box values and iterators)
     const before = drawn();
     expect(lists[0]!.length).toBeGreaterThan(0);
     expect(casters.length).toBeGreaterThan(0);
 
     const allocated = await allocationsIn(MESH_FEATURE, () => {
-      for (let i = 0; i < 60; i++) frame();
+      for (let i = 0; i < 240; i++) frame();
     });
     expect(allocated).toEqual([]);
     expect(drawn()).toBe(before);

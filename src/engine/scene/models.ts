@@ -377,15 +377,24 @@ export function meshesIfLoaded(ref: string): readonly ModelMesh[] | null {
   if (lookupDepth > 0) {
     // In a lookup pass (`beginMeshLookups`): each reference resolves once for the whole pass.
     let found = lookups.get(ref);
-    if (found === undefined) lookups.set(ref, (found = resolveMeshes(ref)));
-    return found;
+    if (found === undefined) lookups.set(ref, (found = { pass: -1, meshes: null }));
+    if (found.pass !== lookupPass) {
+      found.pass = lookupPass;
+      found.meshes = resolveMeshes(ref);
+    }
+    return found.meshes;
   }
   return resolveMeshes(ref);
 }
 
 /** Open `beginMeshLookups` calls, and what each reference resolved to since the outermost one. */
 let lookupDepth = 0;
-const lookups = new Map<string, readonly ModelMesh[] | null>();
+/**
+ * Each reference's answer, stamped with the pass that resolved it: kept from pass to pass rather than cleared, since a
+ * cleared Map allocates its table again (a pass runs every frame).
+ */
+const lookups = new Map<string, { pass: number; meshes: readonly ModelMesh[] | null }>();
+let lookupPass = 0;
 
 /**
  * @internal Start a pass over many renderers (a renderer's sync, the visibility stage's gather): until the matching
@@ -393,12 +402,12 @@ const lookups = new Map<string, readonly ModelMesh[] | null>();
  * instead of reading the asset sources again for each of thousands of renderers. Passes nest.
  */
 export function beginMeshLookups(): void {
-  lookupDepth++;
+  if (lookupDepth++ === 0) lookupPass++;
 }
 
 /** @internal End a pass `beginMeshLookups` started; the outermost forgets what it resolved. */
 export function endMeshLookups(): void {
-  if (lookupDepth > 0 && --lookupDepth === 0) lookups.clear();
+  if (lookupDepth > 0 && --lookupDepth === 0 && lookups.size > 4096) lookups.clear(); // references no longer drawn
 }
 
 function resolveMeshes(ref: string): readonly ModelMesh[] | null {

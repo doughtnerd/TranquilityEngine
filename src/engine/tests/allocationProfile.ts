@@ -3,7 +3,8 @@
 // allocates nothing, which a test shows as no sampled bytes in that system's functions.
 //
 // Sampled, not exact: each sample stands for about `interval` bytes. Code that allocates on every run of `run` shows over
-// a few dozen runs; code that allocates nothing shows nothing.
+// a few dozen runs; code that allocates nothing shows nothing. V8 names the outermost function of an optimised frame: what
+// a function inlines from another file (a Map's `clear`, a helper) counts as its own.
 import { Session } from "node:inspector/promises";
 
 interface ProfileNode {
@@ -13,8 +14,8 @@ interface ProfileNode {
 }
 
 /**
- * Runs `run` while sampling allocations; returns the sampled bytes per function (`file:function:line`) whose script URL
- * matches `files`, largest first. Run the code a few times first, so one-time allocations (caches, feedback) are done.
+ * Runs `run` while sampling allocations; returns the sampled bytes per function (`file:function:line <- caller`) whose script URL
+ * matches `files` (with its caller), largest first. Run the code a few times first, so one-time allocations (caches, feedback) are done.
  */
 export async function allocationsIn(files: RegExp, run: () => void, interval = 32): Promise<[string, number][]> {
   const session = new Session();
@@ -25,15 +26,16 @@ export async function allocationsIn(files: RegExp, run: () => void, interval = 3
     run();
     const { profile } = (await session.post("HeapProfiler.stopSampling")) as unknown as { profile: { head: ProfileNode } };
     const by = new Map<string, number>();
-    const walk = (n: ProfileNode): void => {
+    const name = (f: ProfileNode["callFrame"]): string => `${f.url.replace(/^.*\//, "").replace(/\?.*$/, "")}:${f.functionName || "(anonymous)"}:${f.lineNumber + 1}`;
+    const walk = (n: ProfileNode, caller: ProfileNode | null): void => {
       const f = n.callFrame;
       if (n.selfSize > 0 && files.test(f.url)) {
-        const key = `${f.url.replace(/^.*\//, "").replace(/\?.*$/, "")}:${f.functionName || "(anonymous)"}:${f.lineNumber + 1}`;
+        const key = caller ? `${name(f)} <- ${name(caller.callFrame)}` : name(f);
         by.set(key, (by.get(key) ?? 0) + n.selfSize);
       }
-      for (const c of n.children) walk(c);
+      for (const c of n.children) walk(c, n);
     };
-    walk(profile.head);
+    walk(profile.head, null);
     return [...by].sort((a, b) => b[1] - a[1]);
   } finally {
     await session.post("HeapProfiler.disable").catch(() => {});

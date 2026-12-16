@@ -76,12 +76,18 @@ export class ScriptMaterials {
 
   /** Start a sync: instances not drawn by its end are freed. */
   beginSync(): void {
-    for (const e of this.instances.values()) e.seen = false;
+    // `forEach` with callbacks made once: a sync a frame allocates no entries or iterators.
+    if (this.instances.size) this.instances.forEach(unsee);
   }
 
   endSync(): void {
-    for (const [m, e] of this.instances) if (!e.seen) this.dispose(m);
+    // Disposing deletes from `instances` while `forEach` walks it, which Map defines.
+    if (this.instances.size) this.instances.forEach(this.disposeUnseen);
   }
+
+  private readonly disposeUnseen = (e: InstanceEntry, m: EngineMaterial): void => {
+    if (!e.seen) this.dispose(m);
+  };
 
   /** Free the instance copies whose material `names` a replaced render texture (made again on their next draw). */
   dropUsing(names: (m: BabylonMaterial, graph: BabylonGraphMaterial | undefined) => boolean): void {
@@ -113,4 +119,8 @@ export class ScriptMaterials {
     }
     this.deps.copies.bump(target);
   }
+}
+
+function unsee(e: { seen: boolean }): void {
+  e.seen = false;
 }

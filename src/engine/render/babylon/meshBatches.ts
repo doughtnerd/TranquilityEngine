@@ -36,6 +36,7 @@ import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Sink } from "./refill";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -216,6 +217,19 @@ interface ThinBatch {
 /** Numbers the contents of thin drawables: no two drawables, nor one before and after a change, share one. */
 let contentsMade = 0;
 let drawablesMade = 0;
+
+/** Whether a cascade drawing `which` casters (leaving out those drawn through clusters when `clustered`) draws `d`. */
+function wanted(d: ThinDrawable, clustered: boolean, which: Casters): boolean {
+  return !(clustered && d.clustered) && (which === "all" || d.casting === which);
+}
+
+/** Each cascade's pass key (`MeshBatches.begin`), made once: list, layer, which, clustered. */
+const cascadePasses: string[] = [];
+const WHICH: readonly Casters[] = ["all", "still", "moving"];
+function cascadePass(list: number, layer: number, which: Casters, clustered: boolean): PassKey {
+  const at = ((list * 64 + layer) * WHICH.length + WHICH.indexOf(which)) * 2 + (clustered ? 1 : 0);
+  return (cascadePasses[at] ??= `cascade:${list}:${layer}:${which}${clustered ? ":clusters" : ""}`);
+}
 
 /** Where `id` is, or would go, in a pass's list. */
 function placeOf(list: readonly ThinDrawable[], id: number): number {
@@ -475,7 +489,9 @@ export class MeshBatches implements CascadeExpander {
   /** What `expand` fills now (`begin`). */
   private readonly planes: number[] = [];
   private readonly items: number[] = [];
-  private cascade: { readonly pass: PassKey; readonly which: Casters; readonly answer: CasterAnswer; readonly clustered: boolean } | null = null;
+  private cascade: { pass: PassKey; which: Casters; answer: CasterAnswer; clustered: boolean } | null = null;
+  /** The planes and caster size a cascade's GPU view culls by (`begin`), refilled each time. */
+  private readonly seenBy: number[] = [];
   /** Mesh drawables' meshes whose instances cast through clusters (`add`'s `clustered`), left out of cascades that draw them. */
   private readonly clusteredMeshes = new WeakSet<AbstractMesh>();
   private sweptAt = -Infinity;
@@ -502,7 +518,10 @@ export class MeshBatches implements CascadeExpander {
    * disposes every pass source, so the batches' own sources draw again for every view and shadow map.
    */
   setPassMode(on: boolean): void {
-    if (on === this.passMode) return;
+    if (on !== this.passMode) this.changePassMode(on);
+  }
+
+  private changePassMode(on: boolean): void {
     this.passMode = on;
     for (const b of this.batches.values()) {
       if (b.kind !== "thin") continue;
@@ -688,7 +707,8 @@ export class MeshBatches implements CascadeExpander {
         b.freedAt.splice(0, n);
       }
     }
-    for (const b of [...this.batches.values()]) {
+    for (const b of this.batches.values()) {
+      // (a Map's iteration goes on past the entry `disposeBatch` deletes)
       if (b.members === 0 && b.reserved === 0 && b.emptySince >= 0 && this.now - b.emptySince > BATCH_RETAIN_SECONDS) this.disposeBatch(b);
     }
     for (const b of this.batches.values()) {
@@ -738,7 +758,7 @@ export class MeshBatches implements CascadeExpander {
    * says its renderer mesh casts through clusters into the sun's cascades (ADR 0781 §7): cascades that draw them leave it
    * out (`begin`), every other shadow map draws it.
    */
-  add(d: Drawable, pass: PassKey, meshes: AbstractMesh[], seen = true, clustered = false): void {
+  add(d: Drawable, pass: PassKey, meshes: Sink<AbstractMesh>, seen = true, clustered = false): void {
     if (!seen && !(d instanceof ThinDrawable && d.batch.passes.get(pass)?.draw)) return;
     if (!(d instanceof ThinDrawable)) {
       if (!d.mesh) return;
@@ -779,46 +799,74 @@ export class MeshBatches implements CascadeExpander {
       this.velocity = velocity;
       for (const b of this.batches.values()) if (b.kind === "thin") for (const p of b.passes.values()) if (!p.deferred) touched.add(p);
     }
-    for (const p of moving) touched.add(p);
-    moving.clear();
-    this.writeInstances();
-    for (const p of touched) {
-      const drew = p.count > 0;
-      if (this.upload(p, p.list)) moving.add(p);
-      const casters = this.casterOwner.get(p.source);
-      if (casters) casters.casters++;
-      if (drew !== p.count > 0) {
-        this.drawing = null;
-        p.used = this.now;
-      }
+    // `forEach` with callbacks made once, not `for…of`: a function run once a frame can stay in a tier that doesn't
+    // remove the Set's iterator, which then costs an allocation a loop a frame (the steady-frame allocation test).
+    if (moving.size) {
+      moving.forEach(this.touch);
+      moving.clear();
     }
-    touched.clear();
+    this.writeInstances();
+    if (touched.size) {
+      touched.forEach(this.uploadPass);
+      touched.clear();
+    }
     this.settle();
     if (this.now - this.sweptAt < SWEEP_SECONDS) return;
     this.sweptAt = this.now;
-    for (const b of this.batches.values()) {
-      if (b.kind !== "thin") continue;
-      for (const [key, p] of b.passes) {
-        // A cascade's source is filled while its shadow map draws (`expand`), which marks it used.
-        if ((!p.deferred && p.count > 0) || this.now - p.used <= (p.deferred ? CASCADE_RETAIN_SECONDS : PASS_RETAIN_SECONDS)) continue;
-        this.disposePass(p);
-        b.passes.delete(key);
-      }
+    // `forEach` with callbacks made once: the sweep runs twice a second, too seldom for V8 to optimise away a `for…of`
+    // iterator, and over every batch (deleting while `forEach` walks a Map is defined: the entry isn't visited again).
+    this.batches.forEach(this.sweepBatch);
+    this.queries.forEach(this.sweepQuery);
+    this.cullViews.forEach(this.sweepCullView);
+  }
+
+  private readonly sweepBatch = (b: InstanceBatch | ThinBatch): void => {
+    if (b.kind === "thin") b.passes.forEach(this.sweepPass);
+  };
+
+  private readonly sweepPass = (p: ThinPass, key: PassKey, passes: Map<PassKey, ThinPass>): void => {
+    // A cascade's source is filled while its shadow map draws (`expand`), which marks it used.
+    if ((!p.deferred && p.count > 0) || this.now - p.used <= (p.deferred ? CASCADE_RETAIN_SECONDS : PASS_RETAIN_SECONDS)) return;
+    this.disposePass(p);
+    passes.delete(key);
+  };
+
+  private readonly sweepQuery = (q: { readonly used: number; readonly view: CullView | null }, key: PassKey, queries: Map<PassKey, unknown>): void => {
+    if (this.now - q.used <= CASCADE_RETAIN_SECONDS) return;
+    if (q.view) this.gpu?.culling.removeView(q.view.index);
+    queries.delete(key);
+  };
+
+  private readonly sweepCullView = (v: CullView, key: PassKey, views: Map<PassKey, CullView>): void => {
+    if (this.now - v.used <= PASS_RETAIN_SECONDS || this.anyPass(key)) return;
+    this.gpu?.culling.removeView(v.index);
+    views.delete(key);
+  };
+
+  private readonly touch = (p: ThinPass): void => {
+    this.touched.add(p);
+  };
+
+  private readonly uploadPass = (p: ThinPass): void => {
+    const drew = p.count > 0;
+    if (this.upload(p, p.list)) this.moving.add(p);
+    const casters = this.casterOwner.get(p.source);
+    if (casters) casters.casters++;
+    if (drew !== p.count > 0) {
+      this.drawing = null;
+      p.used = this.now;
     }
-    for (const [key, q] of this.queries) {
-      if (this.now - q.used <= CASCADE_RETAIN_SECONDS) continue;
-      if (q.view) this.gpu?.culling.removeView(q.view.index);
-      this.queries.delete(key);
-    }
-    for (const [key, v] of this.cullViews) {
-      if (this.now - v.used <= PASS_RETAIN_SECONDS || [...this.batches.values()].some((b) => b.kind === "thin" && b.passes.has(key))) continue;
-      this.gpu?.culling.removeView(v.index);
-      this.cullViews.delete(key);
-    }
+  };
+
+  /** Whether some thin batch has a source for `pass`. */
+  private anyPass(pass: PassKey): boolean {
+    for (const b of this.batches.values()) if (b.kind === "thin" && b.passes.has(pass)) return true;
+    return false;
   }
 
   /** Sort the casters that stirred into still and moving ones, and note where still ones aren't as they were. */
   private settle(): void {
+    if (!this.stirred.size) return;
     for (const d of this.stirred) {
       const restless = d.movedAt >= 0 && this.frame - d.movedAt < d.settle;
       // A fade batch's casters change their dither every frame (ADR 0542 §4): cached cascades draw them as movers.
@@ -865,7 +913,7 @@ export class MeshBatches implements CascadeExpander {
   }
 
   /** Append the source meshes that draw something in `pass` (after `endPasses`). */
-  passMeshes(pass: PassKey, out: AbstractMesh[]): void {
+  passMeshes(pass: PassKey, out: Sink<AbstractMesh>): void {
     if (!this.drawing) {
       this.drawing = new Map();
       for (const b of this.batches.values()) {
@@ -878,7 +926,8 @@ export class MeshBatches implements CascadeExpander {
         }
       }
     }
-    for (const m of this.drawing.get(pass) ?? []) out.push(m);
+    const list = this.drawing.get(pass);
+    if (list) for (let i = 0; i < list.length; i++) out.push(list[i]!);
   }
 
   /**
@@ -887,7 +936,7 @@ export class MeshBatches implements CascadeExpander {
    */
   begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null, clustered = false): void {
     // Its own source while it leaves out casters drawn through clusters (ADR 0781 §7): they start and stop doing so rarely.
-    const pass: PassKey = `cascade:${list}:${layer}:${which}${clustered ? ":clusters" : ""}`;
+    const pass = cascadePass(list, layer, which, clustered);
     let q = this.queries.get(pass);
     if (!q) {
       const taken = new Set([...this.queries.values()].map((o) => o.query));
@@ -899,13 +948,23 @@ export class MeshBatches implements CascadeExpander {
     this.planes.length = 0;
     for (const p of planes) this.planes.push(p.normal.x, p.normal.y, p.normal.z, p.d);
     const answer = this.casters.cull(q.query, this.planes, size);
-    this.cascade = { pass, which, answer, clustered };
+    const c = (this.cascade ??= { pass, which, answer, clustered });
+    c.pass = pass;
+    c.which = which;
+    c.answer = answer;
+    c.clustered = clustered;
     if (which === "moving") {
       if (boxes) for (const d of this.movers) if (answer.inside[d.caster] && !(clustered && d.clustered)) boxes.push(...d.box);
       return; // few: drawn as the CPU finds them
     }
     if (!this.gpu || !this.culls) return;
-    const seenBy = size ? [...this.planes, size.x, size.y, size.z, size.threshold] : this.planes;
+    let seenBy = this.planes;
+    if (size) {
+      seenBy = this.seenBy;
+      seenBy.length = 0;
+      for (let i = 0; i < this.planes.length; i++) seenBy.push(this.planes[i]!);
+      seenBy.push(size.x, size.y, size.z, size.threshold);
+    }
     if (!q.view) q.view = { index: this.gpu.culling.addView(), planes: [], used: 0 };
     else if (sameNumbers(q.view.planes, seenBy)) return;
     q.view.planes = [...seenBy];
@@ -925,12 +984,11 @@ export class MeshBatches implements CascadeExpander {
     if (!b) return clustered && this.clusteredMeshes.has(mesh);
     if (which === "moving" && b.movers === 0) return true;
     if (!answer.counts[b.owner] && !b.passes.has(pass)) return true; // nothing to draw: no source made for it
-    const wanted = (d: ThinDrawable): boolean => !(clustered && d.clustered) && (which === "all" || d.casting === which);
     const p = this.pass(b, pass, true);
     if (p.draw) {
       if (p.filled !== b.listed) {
         p.filled = b.listed;
-        const casters = (b.passes.get(CASTERS_PASS)?.list ?? []).filter(wanted);
+        const casters = (b.passes.get(CASTERS_PASS)?.list ?? []).filter((d) => wanted(d, clustered, which));
         for (const d of casters) this.onGpu(d);
         this.writeInstances();
         this.setItems(p, casters);
@@ -945,7 +1003,7 @@ export class MeshBatches implements CascadeExpander {
       p.filled = b.casters;
       p.answered = answered;
       p.list.length = 0;
-      for (const d of b.passes.get(CASTERS_PASS)?.list ?? []) if (answer.inside[d.caster] && wanted(d)) p.list.push(d);
+      for (const d of b.passes.get(CASTERS_PASS)?.list ?? []) if (answer.inside[d.caster] && wanted(d, clustered, which)) p.list.push(d);
       this.upload(p, p.list);
     }
     p.used = this.now;

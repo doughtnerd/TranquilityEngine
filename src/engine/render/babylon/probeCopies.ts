@@ -29,14 +29,24 @@ export class ProbeCopies {
 
   beginSync(): void {
     this.syncing = true;
-    for (const m of this.synced.keys()) this.synced.set(m, false);
+    // `forEach` with callbacks made once: a sync a frame allocates no entries, iterators or snapshot.
+    if (this.synced.size) this.synced.forEach(this.unsee);
   }
 
   /** Free the blended copies no renderer drew since {@link beginSync}. */
   endSync(): void {
     this.syncing = false;
-    for (const [m, seen] of [...this.synced]) if (!seen) this.copies.free(m);
+    // Freeing deletes from `synced` while `forEach` walks it, which Map defines (the rest are still visited once).
+    if (this.synced.size) this.synced.forEach(this.freeUnseen);
   }
+
+  private readonly unsee = (_seen: boolean, m: PBRMaterial): void => {
+    this.synced.set(m, false);
+  };
+
+  private readonly freeUnseen = (seen: boolean, m: PBRMaterial): void => {
+    if (!seen) this.copies.free(m);
+  };
 
   /** `base` reflecting `hit`'s map (and its blend), made on first use. */
   copy(base: PBRMaterial, hit: ProbeHit): PBRMaterial {
