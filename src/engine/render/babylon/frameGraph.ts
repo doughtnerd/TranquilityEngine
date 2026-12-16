@@ -101,6 +101,7 @@ import type { BabylonAutoExposure } from "./autoExposure";
 import { viewSize, type CameraView } from "./cameraView";
 import { FrameGraphDrawTask, FrameGraphOverlayTask } from "./canvasLayerTasks";
 import { addContactShadowPass, type ContactShadowPass } from "./contactShadowPass";
+import { addDistanceFieldTask } from "./distanceFieldTask";
 import { FrameGraphAmbientOcclusionTask } from "./ambientOcclusionPass";
 import { setScreenAmbientOcclusion } from "./ambientOcclusionMaterial";
 import { addGeometryPasses, addViewTargets, patchGeometryHandles, wrapSceneDepth, type GeometryPasses, type ViewTargets } from "./geometryPasses";
@@ -586,6 +587,8 @@ export class BabylonFrame implements SceneFrame {
       viewport.configure(output.width, output.height, plans[i].upscale?.maxScale ?? 1);
       return viewport;
     });
+    // ADR 0784 §2: the global distance field's update, before every camera's passes (it runs only when the tier wants it).
+    addDistanceFieldTask(graph, this.scene, views[0].camera);
     const targets = views.map((v, i) => addViewTargets(graph, { index: i, size: { width: viewports[i].allocatedWidth, height: viewports[i].allocatedHeight }, plan: plans[i], samples, depth: v.target?.depth !== false, overdraw: !!v.overdraw }));
     this.shadowTasks = shadows.map((s, i) => addShadowTask(graph, s, i, views[0].camera, this.casterList));
     this.buildShadows = shadows;

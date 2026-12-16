@@ -61,7 +61,16 @@ export interface RenderPolicy {
  * (ADR 0690 §8): texel density, atlas charts, or the baked lighting alone; or a cluster debug view (ADR 0781 §5, the id
  * pass, WebGPU only): a colour per cluster, per triangle of each cluster, or per cluster LOD level.
  */
-export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels";
+export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate";
+
+/**
+ * @internal Whether a draw mode is a distance field debug view (ADR 0784 §11, named after Unreal's): `fieldDistance` the
+ * global field ray-marched and shaded by its normal, `fieldMeshes` each instance's hashed colour (no field: red),
+ * `fieldUpdate` the bricks merged this frame, stashed, and not yet valid.
+ */
+export function isFieldDebugView(view: DebugView): view is "fieldDistance" | "fieldMeshes" | "fieldUpdate" {
+  return view === "fieldDistance" || view === "fieldMeshes" || view === "fieldUpdate";
+}
 
 /** @internal Whether a draw mode is a cluster debug view (ADR 0781 §5). */
 export function isClusterDebugView(view: DebugView): boolean {

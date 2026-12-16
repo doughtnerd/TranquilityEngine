@@ -162,8 +162,11 @@ fn mergeInstanceDistance(row: u32, p: vec3f, voxel: f32, cap: f32) -> f32 {
   let index = inst.source & FIELD_SOURCE_INDEX_MASK;
   var d = MERGE_FAR;
   if (kind == FIELD_SOURCE_MESH) {
-    let entry = entries[index];
-    d = mergeMeshLocal(entry, local, fieldUseMeshMip(params.clipmap, entry.flags));
+    // An instance whose mesh has no field (FIELD_SOURCE_INDEX_MASK, the feed's) is in the table for the views only.
+    if (index < arrayLength(&entries)) {
+      let entry = entries[index];
+      d = mergeMeshLocal(entry, local, fieldUseMeshMip(params.clipmap, entry.flags));
+    }
   } else if (kind == FIELD_SOURCE_HEIGHTMAP) {
     d = mergeHeightmap(heightmaps[index], local);
   } else if (kind != FIELD_SOURCE_NONE) {

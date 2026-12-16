@@ -1,7 +1,8 @@
 /**
  * The global distance field's feed (ADR 0784 §2, T18): the world's mesh renderers as rows of the field's instance
  * table, each frame. Built-in meshes are analytic shapes; model meshes with a mesh field (an `.sdf` companion or a baked
- * v8 model; builds at import stay gated off, D47) read it from the atlas; meshes without one are counted and left out.
+ * v8 model; builds at import stay gated off, D47) read it from the atlas; meshes without one are rows that merge
+ * nothing (`INSTANCE_SOURCE.INDEX_MASK` as their mesh), counted, and shown red by the `fieldMeshes` view.
  * Terrain comes in through `setTerrain` (the terrain plugin's hook, not yet called by the plugin). No Babylon: it reads
  * the scene through the same module interfaces the mesh sync does (`meshesIfLoaded`, the world's matrices and
  * transform versions), never `meshes.ts`. Internal: not public API.
@@ -185,16 +186,15 @@ export class DistanceFieldFeed {
       const twin = single ? (meshesIfLoaded(ref + MODEL_SPACE_SUFFIX)?.[0] ?? null) : null;
       for (const mesh of meshes) {
         const stored = (twin ?? mesh).distanceField?.field ?? null;
-        if (!stored) {
-          entry.withoutField++;
-          continue;
-        }
-        const number = this.meshFor(stored);
-        if (number < 0) {
-          entry.withoutField++;
-          continue;
-        }
+        const number = stored ? this.meshFor(stored) : -1;
         const unpose = twin && twin.data !== mesh.data ? inversePose(twin) : null;
+        if (!stored || number < 0) {
+          // In the table with no field (it merges nothing), so the views can show it in red and the counters count it.
+          entry.withoutField++;
+          this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | INSTANCE_SOURCE.INDEX_MASK, positionBox(twin ?? mesh), 0);
+          entry.parts.push({ row: this.table.add(this.instanceMatrix(m, e * 16, unpose), this.desc), mesh: -1, unpose });
+          continue;
+        }
         const f = stored;
         this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | number, [f.min[0], f.min[1], f.min[2], f.min[0] + f.dims[0] * f.voxel, f.min[1] + f.dims[1] * f.voxel, f.min[2] + f.dims[2] * f.voxel], 0);
         entry.parts.push({ row: this.table.add(this.instanceMatrix(m, e * 16, unpose), this.desc), mesh: number, unpose });
@@ -257,6 +257,18 @@ export class DistanceFieldFeed {
     else for (let i = 0; i < 16; i++) this.matrix[i] = m[o + i]!;
     return this.matrix;
   }
+}
+
+/** A mesh's model-space box from its positions. */
+function positionBox(mesh: ModelMesh): number[] {
+  const p = mesh.data.positions;
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3)
+    for (let a = 0; a < 3; a++) {
+      box[a] = Math.min(box[a]!, p[i + a]!);
+      box[a + 3] = Math.max(box[a + 3]!, p[i + a]!);
+    }
+  return p.length ? box : [0, 0, 0, 0, 0, 0];
 }
 
 /** The inverse of a mesh's node pose (model space to node space). */
