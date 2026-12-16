@@ -11,7 +11,12 @@
  * can start again from them (`unglazed`), and a material can stop being glass.
  * Not public API (ADR 0010).
  */
+import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import type { Surface } from "../renderQueue";
+import { resolveSurface, surfaceOf, type SurfaceRule } from "../surfaceRules";
+import { stampSurface } from "./queues";
+import { surfaceRuleOf } from "./surfaceState";
 
 /** A glass material's transmission and the opacity and blend it has without the glass. */
 interface Glass {
@@ -62,6 +67,14 @@ export function setGlass(m: PBRMaterial, transmission: number): void {
   const through = Math.min(transmission, 1) * volumeTransmittance(m);
   m.alpha = own.alpha * (1 - through);
   m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  m.alphaMode = Constants.ALPHA_COMBINE;
   m.useRadianceOverAlpha = true;
   m.useSpecularOverAlpha = true;
+  // ADR 0779 §3: glass is a transparent surface with the material's priority. Not transmissive yet: it reads no scene
+  // colour (thick glass with refraction is the transmissive queue's, a later wave).
+  stampSurface(m, glassSurface(surfaceRuleOf(m)));
 }
+
+/** The surface of glass made from a material authored with `rule` (none: priority 0). */
+const glassSurface = (rule: SurfaceRule | undefined): Surface =>
+  rule ? resolveSurface(rule, { alpha: 1, glass: true }) : surfaceOf("transparent");

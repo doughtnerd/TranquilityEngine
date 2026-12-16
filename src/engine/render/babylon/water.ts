@@ -93,6 +93,8 @@ import { keepOutOfSceneDepth, requestSceneDepth, sceneDepthBehind } from "./scen
 import { useEngineLightFalloff, useSpecularAntiAliasing } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
+import { surfaceOf } from "../surfaceRules";
+import { stampSurface } from "./queues";
 
 /** A reflection probe's map and strength (ADR 0054), or null for the scene's environment only. */
 export type BabylonWaterProbe = (x: number, y: number, z: number) => { texture: BaseTexture; intensity: number } | null;
@@ -761,6 +763,7 @@ export class BabylonWater {
     m.alpha = opacity;
     const mode = opacity < 1 ? PBRMaterial.PBRMATERIAL_ALPHABLEND : PBRMaterial.PBRMATERIAL_OPAQUE;
     if (m.transparencyMode !== mode) m.transparencyMode = mode;
+    stampSurface(m, surfaceOf(opacity < 1 ? "transparent" : "opaque")); // ADR 0779 §3 (shared surfaces: no allocation)
     // A reflection probe whose box holds the surface's centre (ADR 0054).
     const p = entry.mesh.getAbsolutePosition();
     const probe = this.probeAt(p.x, p.y, p.z);

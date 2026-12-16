@@ -110,7 +110,7 @@ material("lamp_post", { color: "#2d2a26", roughness: 0.55, metalness: 0.8 });
 material("lantern_flame", { color: "#ffe2b0", roughness: 1, emission: "#ffb060", emissionIntensity: 12000 });
 // Lines take lit materials: the built-in line material is unlit, about one nit, which draws black in this physically lit scene.
 material("rope_line", { color: "#c8c0b4", roughness: 0.95, texture: "asset:textures/generated/rope.png", doubleSided: true });
-material("bunting_line", { roughness: 0.8, texture: "asset:textures/generated/bunting.png", alphaMode: "mask", alphaCutoff: 0.5, doubleSided: true });
+material("bunting_line", { roughness: 0.8, texture: "asset:textures/generated/bunting.png", alphaMode: "cutout", alphaCutoff: 0.5, doubleSided: true });
 const ROPE_LINE = "asset:materials/rope_line.material.json";
 material("gull_body", { color: "#f4f1ea", roughness: 0.7 });
 material("gull_wing", { color: "#9aa0a6", roughness: 0.7 });

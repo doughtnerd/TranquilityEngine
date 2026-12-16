@@ -1,0 +1,67 @@
+/**
+ * The surface settings every material source authors (ADR 0779 §3): material assets, shader graphs and shader assets
+ * write the same three fields beside their surface (`alphaMode` / `surface`), read and written here so each format
+ * parses them alike.
+ *
+ * ```jsonc
+ * "blendMode": "alpha",     // transparent only: "alpha" (default) | "premultiplied" | "additive" | "multiply"
+ * "depthPrepass": false,    // transparent only (Godot's depth_prepass_alpha): solid pixels get scene depth and shadows
+ * "renderPriority": 0       // Godot's render_priority: a whole number −128…127, higher draws later in its queue
+ * ```
+ *
+ * The render side's vocabulary (`render/renderQueue.ts`: `SurfaceBlend`, `clampPriority`) is the same; it lives there
+ * because render reads it, and the scene, which render depends on, can't import it back.
+ */
+
+/** How a transparent surface combines with what is behind it (`SurfaceBlend` in `render/renderQueue.ts`). */
+export type SurfaceBlendMode = "alpha" | "premultiplied" | "additive" | "multiply";
+export const SURFACE_BLEND_MODES: readonly SurfaceBlendMode[] = ["alpha", "premultiplied", "additive", "multiply"];
+
+export const RENDER_PRIORITY_MIN = -128;
+export const RENDER_PRIORITY_MAX = 127;
+
+/** A render priority as stored: a whole number in −128…127 (as `clampPriority`; NaN reads as 0). */
+export function wholePriority(priority: number): number {
+  if (!Number.isFinite(priority)) return priority > 0 ? RENDER_PRIORITY_MAX : priority < 0 ? RENDER_PRIORITY_MIN : 0;
+  const p = Math.round(priority);
+  return p < RENDER_PRIORITY_MIN ? RENDER_PRIORITY_MIN : p > RENDER_PRIORITY_MAX ? RENDER_PRIORITY_MAX : p === 0 ? 0 : p;
+}
+
+/** The surface settings a material source authors beside its surface kind. */
+export interface SurfaceAuthoring {
+  /** Transparent only: how it combines with what is behind it. */
+  blendMode: SurfaceBlendMode;
+  /** Transparent only: pixels at or above the cutoff draw into the geometry pass and the shadow maps. */
+  depthPrepass: boolean;
+  /** Sorts within its queue before distance; higher draws later. Whole, −128…127. */
+  renderPriority: number;
+}
+
+export const defaultSurfaceAuthoring = (): SurfaceAuthoring => ({ blendMode: "alpha", depthPrepass: false, renderPriority: 0 });
+
+/**
+ * Read the surface settings from a file's fields into `into`; bad values keep the default and are listed in `problems`.
+ * A priority outside −128…127 or with a fraction is clamped and rounded (no problem: it still says what was meant).
+ */
+export function parseSurfaceAuthoring(raw: Record<string, unknown>, where: string, problems: string[], into: SurfaceAuthoring): void {
+  if (raw.blendMode !== undefined) {
+    if ((SURFACE_BLEND_MODES as readonly unknown[]).includes(raw.blendMode)) into.blendMode = raw.blendMode as SurfaceBlendMode;
+    else problems.push(`${where}: "blendMode" should be "alpha", "premultiplied", "additive" or "multiply"; using "alpha".`);
+  }
+  if (raw.depthPrepass !== undefined) {
+    if (typeof raw.depthPrepass === "boolean") into.depthPrepass = raw.depthPrepass;
+    else problems.push(`${where}: "depthPrepass" should be true or false.`);
+  }
+  if (raw.renderPriority !== undefined) {
+    if (typeof raw.renderPriority === "number" && !Number.isNaN(raw.renderPriority)) into.renderPriority = wholePriority(raw.renderPriority);
+    else problems.push(`${where}: "renderPriority" should be a whole number from -128 to 127; using 0.`);
+  }
+}
+
+/** Write the surface settings that differ from the defaults into a file's JSON. */
+export function writeSurfaceAuthoring(s: SurfaceAuthoring, out: Record<string, unknown>): void {
+  if (s.blendMode !== "alpha") out.blendMode = s.blendMode;
+  if (s.depthPrepass) out.depthPrepass = true;
+  const priority = wholePriority(s.renderPriority);
+  if (priority !== 0) out.renderPriority = priority;
+}

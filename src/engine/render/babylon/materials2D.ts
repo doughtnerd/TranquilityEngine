@@ -31,6 +31,11 @@ import type { SpriteGraph } from "./assetMaterials";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { spriteGraphKey, spriteGraphMaterial } from "./spriteGraphMaterial";
 import { normalizeAssetPath } from "../../scene/assetPath";
+import { surfaceOf } from "../surfaceRules";
+import { stampSurface } from "./queues";
+
+/** An additive 2D draw's surface (ADR 0779 §3). */
+const ADDITIVE_2D = surfaceOf("transparent", "additive");
 
 /** An sRGB tint and opacity, 0..1. */
 export interface Tint2D {
@@ -184,13 +189,19 @@ export class BabylonMaterials2D {
       const library = this.deps.library;
       const g: BabylonGraphMaterial = spriteGraphMaterial((n, graph, overrides) => library.spriteGraphMaterial!(n, graph, overrides), name, r.graph, request.texture, r.lit);
       const m = g.material as PBRMaterial;
-      if (request.blend === "additive") m.alphaMode = Constants.ALPHA_ADD;
+      if (request.blend === "additive") {
+        m.alphaMode = Constants.ALPHA_ADD;
+        stampSurface(m, ADDITIVE_2D); // ADR 0779 §3
+      }
       tint(m, request.tint);
       return { material: m, dispose: () => g.dispose(), mask: null };
     }
     const m = layeredQuadMaterial(name, this.deps.scene, null);
     if (request.instanced) batchedSpriteMaterial(m);
-    if (request.blend === "additive") m.alphaMode = Constants.ALPHA_ADD;
+    if (request.blend === "additive") {
+      m.alphaMode = Constants.ALPHA_ADD;
+      stampSurface(m, ADDITIVE_2D); // ADR 0779 §3
+    }
     if (!request.instanced) tint(m, request.tint);
     let gone = false;
     const image = normalizeAssetPath(request.texture);

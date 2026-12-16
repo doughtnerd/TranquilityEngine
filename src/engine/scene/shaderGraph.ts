@@ -6,7 +6,10 @@
  * {
  *   "format": "myco.shadergraph@1",
  *   "target": "lit",                 // "lit" (default) | "unlit" | "physical" | "hair" | "skin" | "eye" (ADR 0691) | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" (ADR 0415) | "fog" (ADR 0676)
- *   "surface": "opaque",             // "opaque" (default) | "transparent"
+ *   "surface": "opaque",             // "opaque" (default) | "cutout" (clips at the Alpha Clip port, 0.5 when unset) | "transparent" (ADR 0779 §3)
+ *   "blendMode": "alpha",            // transparent: "alpha" (default) | "premultiplied" | "additive" | "multiply"
+ *   "depthPrepass": false,           // transparent: solid pixels draw into the geometry pass and the shadow maps
+ *   "renderPriority": 0,             // a whole number −128…127: sorts within the surface's queue (higher later)
  *   "doubleSided": false,
  *   "properties": [{ "name": "Tint", "type": "color", "value": "#ff8800" }],
  *   "nodes": [{ "id": "output", "type": "output", "position": [300, 0] }],
@@ -20,6 +23,7 @@
  */
 import { keywordsJSON, parseKeywords, type ShaderKeyword } from "./shaderKeywords";
 import { checkFormat } from "../core/formatHeader";
+import { defaultSurfaceAuthoring, parseSurfaceAuthoring, writeSurfaceAuthoring, type SurfaceAuthoring } from "./surfaceSettings";
 
 export const SHADER_GRAPH_FORMAT = "myco.shadergraph@1";
 export const SHADER_GRAPH_SUFFIX = ".shadergraph.json";
@@ -36,7 +40,11 @@ export type ShaderGraphTarget = "lit" | "unlit" | "physical" | "hair" | "skin" |
 export const SHADER_GRAPH_TARGETS: readonly ShaderGraphTarget[] = ["lit", "unlit", "physical", "hair", "skin", "eye", "sprite-lit", "sprite-unlit", "sprite-custom-lit", "fog"];
 /** A graph target 2D draws take (ADR 0415): a material shaded by one is a 2D material (sprites, tiles, 2D decals and lines). */
 export const isSpriteGraphTarget = (t: ShaderGraphTarget): t is "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" => t.startsWith("sprite-");
-export type ShaderGraphSurface = "opaque" | "transparent";
+/** A graph's surface (ADR 0779 §3): `cutout` clips below the Alpha Clip port and stays opaque in every pass. */
+export type ShaderGraphSurface = "opaque" | "cutout" | "transparent";
+export const SHADER_GRAPH_SURFACES: readonly ShaderGraphSurface[] = ["opaque", "cutout", "transparent"];
+/** The alpha clip a `cutout` graph uses when its Alpha Clip port is left at 0 (as a material's `alphaCutoff`). */
+export const DEFAULT_CUTOUT_CLIP = 0.5;
 export type GraphPropertyType = "float" | "vector2" | "vector3" | "vector4" | "color" | "texture";
 export const GRAPH_PROPERTY_TYPES: readonly GraphPropertyType[] = ["float", "vector2", "vector3", "vector4", "color", "texture"];
 
@@ -132,7 +140,7 @@ export interface GraphEdge {
   to: string;
 }
 
-export interface ShaderGraph {
+export interface ShaderGraph extends SurfaceAuthoring {
   target: ShaderGraphTarget;
   surface: ShaderGraphSurface;
   doubleSided: boolean;
@@ -157,6 +165,7 @@ export const OUTPUT_NODE_TYPE = "output";
 export const defaultShaderGraph = (): ShaderGraph => ({
   target: "lit",
   surface: "opaque",
+  ...defaultSurfaceAuthoring(),
   doubleSided: false,
   properties: [],
   nodes: [{ id: "output", type: OUTPUT_NODE_TYPE, position: [0, 0] }],
@@ -288,9 +297,10 @@ export function parseShaderGraph(input: unknown, where = "shader graph"): { grap
     else problems.push(`${where}: "target" should be one of ${SHADER_GRAPH_TARGETS.map((t) => `"${t}"`).join(", ")}; using "lit".`);
   }
   if (raw.surface !== undefined) {
-    if (raw.surface === "opaque" || raw.surface === "transparent") graph.surface = raw.surface;
-    else problems.push(`${where}: "surface" should be "opaque" or "transparent"; using "opaque".`);
+    if ((SHADER_GRAPH_SURFACES as readonly unknown[]).includes(raw.surface)) graph.surface = raw.surface as ShaderGraphSurface;
+    else problems.push(`${where}: "surface" should be "opaque", "cutout" or "transparent"; using "opaque".`);
   }
+  parseSurfaceAuthoring(raw, where, problems, graph);
   if (raw.doubleSided !== undefined) {
     if (typeof raw.doubleSided === "boolean") graph.doubleSided = raw.doubleSided;
     else problems.push(`${where}: "doubleSided" should be true or false.`);
@@ -407,6 +417,7 @@ function shaderGraphJSON(graph: ShaderGraph): Record<string, unknown> {
   else {
     if (graph.target !== "lit") out.target = graph.target;
     if (graph.surface !== "opaque") out.surface = graph.surface;
+    writeSurfaceAuthoring(graph, out);
     if (graph.doubleSided) out.doubleSided = true;
   }
   out.properties = graph.properties.map((p) => ({ name: p.name, type: p.type, value: Array.isArray(p.value) ? [...p.value] : p.value }));

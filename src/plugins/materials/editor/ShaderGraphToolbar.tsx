@@ -2,6 +2,7 @@
 // the panel's buttons. It renders its props and calls the graph edits it's given.
 import type { GraphNode, NodePreviewShape, ShaderGraph } from "../../../engine/scene/shaderGraph";
 import { NODE_PREVIEW_SHAPES } from "../../../engine/scene/shaderGraph";
+import { RENDER_PRIORITY_MAX, RENDER_PRIORITY_MIN, type SurfaceBlendMode } from "../../../engine/scene/surfaceSettings";
 import { editor } from "../../../editor/sdk";
 import { setGraphOptions, setGraphPreviewShape, setNodePreviewShape } from "./shaderGraph/graphEdit";
 import { createMaterialForGraph } from "./shaderGraphAssets";
@@ -62,8 +63,42 @@ export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
       Surface{" "}
       <select aria-label="Surface" disabled={readOnly} value={graph.surface} onChange={(e) => commit(setGraphOptions(graph, { surface: (e.currentTarget as HTMLSelectElement).value as ShaderGraph["surface"] }))}>
         <option value="opaque">Opaque</option>
+        <option value="cutout">Cutout</option>
         <option value="transparent">Transparent</option>
       </select>
+    </label>
+    {graph.surface === "transparent" && (
+      <>
+    <label title="How the surface combines with what is behind it">
+      Blend{" "}
+      <select aria-label="Blend Mode" disabled={readOnly} value={graph.blendMode} onChange={(e) => commit(setGraphOptions(graph, { blendMode: (e.currentTarget as HTMLSelectElement).value as SurfaceBlendMode }))}>
+        <option value="alpha">Alpha</option>
+        <option value="premultiplied">Premultiplied</option>
+        <option value="additive">Additive</option>
+        <option value="multiply">Multiply</option>
+      </select>
+    </label>
+    <label title="Pixels at or above the Alpha Clip also write depth and cast shadows">
+      <input type="checkbox" aria-label="Depth Prepass" disabled={readOnly} checked={graph.depthPrepass} onChange={(e) => commit(setGraphOptions(graph, { depthPrepass: (e.currentTarget as HTMLInputElement).checked }))} /> Depth Prepass
+    </label>
+      </>
+    )}
+    <label title="Sorts the surface within its render queue before distance: higher draws later (-128 to 127)">
+      Priority{" "}
+      <input
+        type="number"
+        style={{ width: "4.5em" }}
+        step={1}
+        min={RENDER_PRIORITY_MIN}
+        max={RENDER_PRIORITY_MAX}
+        aria-label="Render Priority"
+        disabled={readOnly}
+        value={graph.renderPriority}
+        onChange={(e) => {
+          const v = Number((e.currentTarget as HTMLInputElement).value);
+          if (Number.isFinite(v)) commit(setGraphOptions(graph, { renderPriority: v }));
+        }}
+      />
     </label>
     <label>
       <input type="checkbox" aria-label="Double Sided" disabled={readOnly} checked={graph.doubleSided} onChange={(e) => commit(setGraphOptions(graph, { doubleSided: (e.currentTarget as HTMLInputElement).checked }))} /> Double Sided

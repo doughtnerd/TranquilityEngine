@@ -29,6 +29,8 @@ import type { LitQuadSetup } from "./lights2DMaterial";
 import { MycoSoftParticlePlugin } from "./softParticles";
 import { LiveDraw } from "./liveDraws";
 import { outputCutout, outputHalfRes } from "../../scene/particleGraph";
+import { surfaceOf } from "../surfaceRules";
+import { stampSurface } from "./queues";
 
 /** One drawing of a kernel output on the Babylon backend, made by `createDraw`. */
 export interface Draw {
@@ -165,6 +167,8 @@ function litQuadDraw(res: DrawResources, name: string, s: SystemRun, k: number, 
   texture.hasAlpha = true;
   if (blending === "additive") m.alphaMode = Constants.ALPHA_ADD;
   else if (blending === "premultiplied") m.alphaMode = Constants.ALPHA_PREMULTIPLIED;
+  // ADR 0779 §3: a 2D layered quad blended as the system says (its layer orders it, ADR 0657).
+  stampSurface(m, surfaceOf("transparent", blending === "additive" || blending === "premultiplied" ? blending : "alpha"));
   lightLayeredQuads(m, lit);
   const run = s.run as BabylonRun;
   const source = { textures: (sorted: boolean, trail: boolean) => run.textures(sorted, trail), sortFor: () => sortRunOnce(res.scene, run) };

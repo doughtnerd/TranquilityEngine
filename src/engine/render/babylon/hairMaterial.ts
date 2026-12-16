@@ -47,6 +47,8 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { Graphics } from "../Graphics";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections, type PbrLanguage } from "./pbrInjection";
+import { surfaceOf } from "../surfaceRules";
+import { stampSurface } from "./queues";
 
 /** A hair material's values (ADR 0691 §3), as the shader takes them: the rim tint linear. */
 export interface HairParams {
@@ -486,6 +488,9 @@ export function hairPlugin(m: Material): MycoHairPlugin | null {
   return p instanceof MycoHairPlugin && p.hair ? p : null;
 }
 
+/** Hair's surface (ADR 0779 §3): cut out, as Godot's alpha scissor and Unreal's masked hair cards. */
+const HAIR_SURFACE = surfaceOf("cutout");
+
 /**
  * @internal Make `m` a hair material with `params` (adding the plugin the first time), or plain PBR again (null): the
  * PBR settings hair needs (alpha tested, from the albedo's alpha; dielectric; Babylon's anisotropy at strength 0 for its
@@ -505,6 +510,7 @@ export function setHair(m: PBRMaterial, params: HairParams | null): void {
   plugin.hair = true;
   plugin.values = params;
   m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+  stampSurface(m, HAIR_SURFACE); // ADR 0779 §3: hair is cut out (its material's priority is stamped over it by the caller)
   m.alphaCutOff = params.alphaCutoff;
   m.useAlphaFromAlbedoTexture = true;
   m.metallic = 0;

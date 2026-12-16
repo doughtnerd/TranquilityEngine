@@ -17,7 +17,10 @@ import { setParallax } from "./parallax";
 import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
 import { cutoutUse, type TextureUse } from "../materialResolution";
 import { setCutout } from "./cutout";
-import { setGlass } from "./glass";
+import { glassTransmission, setGlass } from "./glass";
+import { stampSurface } from "./queues";
+import { applySurface, setSurfaceRule } from "./surfaceState";
+import { resolveSurface, surfaceRule, type SurfaceRule } from "../surfaceRules";
 
 /** A built-in shader's name. */
 type BuiltinShader = (typeof BUILTIN_SHADERS)[number];
@@ -109,19 +112,18 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
   m.albedoColor = linearColor3(settings.color);
   m.backFaceCulling = !settings.doubleSided;
   m.twoSidedLighting = settings.doubleSided;
-  // Alpha (ADR 0118): "auto" blends when the colour's alpha is below 1 (ADR 0043).
-  const mode = settings.alphaMode === "auto" ? (settings.color.a < 1 ? "blend" : null) : settings.alphaMode;
-  if (mode === "blend") {
-    m.alpha = settings.color.a;
-    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    m.useAlphaFromAlbedoTexture = settings.alphaMode === "blend";
-  } else if (mode === "mask") {
-    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-    m.alphaCutOff = settings.alphaCutoff;
-    m.useAlphaFromAlbedoTexture = true;
-  } else if (mode === "opaque") m.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+  // The surface (ADR 0779 §3, 0118): "auto" blends when the colour's alpha is below 1 (ADR 0043); hair is always cut out.
+  const rule = builtinSurfaceRule(settings);
+  setSurfaceRule(m, rule);
+  const surface = resolveSurface(rule, { alpha: settings.color.a });
+  const blended = surface.kind === "transparent";
+  m.alpha = blended ? settings.color.a : 1;
+  // A blended or cut-out surface reads its texture's alpha, an "auto" one that blends too (audit #11: it used to ignore it).
+  m.useAlphaFromAlbedoTexture = surface.kind !== "opaque";
+  m.alphaCutOff = settings.alphaCutoff; // the cutout's test, and a blended surface's depth prepass threshold
+  applySurface(m, surface);
   // ADR 0760 §2: a cutout's edge follows the anti-aliasing mode (hair has its own test).
-  setCutout(m, mode === "mask" && settings.shader !== "hair");
+  setCutout(m, surface.kind === "cutout" && settings.shader !== "hair");
   if (isUnlitShader(settings.shader)) {
     m.unlit = true;
   } else {
@@ -136,6 +138,16 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
   shaderDraw(settings.shader).apply?.(m, settings);
   // ADR 0764: the physical shader's transmission is thin glass, over the alpha set above (hair's is its glow).
   setGlass(m, settings.shader === "physical" ? settings.transmission : 0);
+  // Hair's own setup stamps a plain cutout; glass, a blended surface: the material's priority and glass go on last.
+  stampSurface(m, resolveSurface(rule, { alpha: settings.color.a, glass: glassTransmission(m) > 0 }));
+}
+
+/**
+ * The surface rule a built-in material asset authors (ADR 0779 §3): its `alphaMode` with its blend, depth prepass and
+ * priority; hair is always `cutout` (ADR 0691 §3), whatever `alphaMode` says.
+ */
+function builtinSurfaceRule(settings: MaterialSettings): SurfaceRule {
+  return surfaceRule(settings.shader === "hair" ? "cutout" : settings.alphaMode, settings.blendMode, settings.depthPrepass, settings.renderPriority);
 }
 
 /**

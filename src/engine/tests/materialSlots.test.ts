@@ -96,7 +96,7 @@ describe("material slots (ADR 0089)", () => {
         doubleSided: true,
         map: null,
         emissive: [2, 1, 0],
-        alphaMode: "mask",
+        alphaMode: "cutout",
         alphaCutoff: 0.4,
         unlit: false,
         physical: { clearcoat: 0.5, clearcoatRoughness: 0.2, sheen: 1, sheenColor: [1, 0, 0], sheenRoughness: 0.3, transmission: 0.8, thickness: 0.1, ior: 1.4, specularIntensity: 0.9, specularColor: [1, 1, 1], iridescence: 0, iridescenceIOR: 1.3 },

@@ -107,9 +107,7 @@ export class ScriptMaterials {
       graph.setProperties(v.properties);
       graph.setKeywords(v.keywords);
     } else if (target instanceof PBRMaterial && v.settings) {
-      target.alpha = 1; // applyBuiltinSettings only sets these for see-through colours
-      target.transparencyMode = null;
-      applyBuiltinSettings(target, v.settings);
+      applyBuiltinSettings(target, v.settings); // sets the alpha, the transparency mode and the surface every time (ADR 0779)
       applyBuiltinOverrides(target, target, v.values);
       if (typeof v.values.texture === "string") this.deps.textures.apply(target, target, v.values);
     }
