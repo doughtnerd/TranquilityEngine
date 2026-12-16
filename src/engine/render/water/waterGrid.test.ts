@@ -8,30 +8,35 @@ const triangles = (g: WaterGrid): Uint32Array => {
   return out.subarray(0, g.write(out));
 };
 
-/** Twice the area (in cells) the triangles cover, each checked to wind the same way. */
-function doubleArea(t: Uint32Array, n: number): number {
-  let sum = 0;
+/** Twice the area (in cells) the triangles cover, and how many triangles wind the wrong way (one `expect` per grid, not
+ * per triangle: this runs over hundreds of thousands of triangles). */
+function doubleArea(t: Uint32Array, n: number): { area: number; backwards: number } {
+  let area = 0;
+  let backwards = 0;
   for (let k = 0; k < t.length; k += 3) {
-    const [a, b, c] = [t[k]!, t[k + 1]!, t[k + 2]!];
-    const area = ((b % n) - (a % n)) * (Math.floor(c / n) - Math.floor(a / n)) - ((c % n) - (a % n)) * (Math.floor(b / n) - Math.floor(a / n));
-    expect(area).toBeGreaterThanOrEqual(0);
-    sum += area;
+    const a = t[k]!, b = t[k + 1]!, c = t[k + 2]!;
+    const twice = ((b % n) - (a % n)) * (Math.floor(c / n) - Math.floor(a / n)) - ((c % n) - (a % n)) * (Math.floor(b / n) - Math.floor(a / n));
+    if (twice < 0) backwards++;
+    area += twice;
   }
-  return sum;
+  return { area, backwards };
 }
 
 /** Edges used by one triangle only, in cells: the grid's outline when there is no crack. */
 function openLength(t: Uint32Array, n: number): number {
-  const edges = new Map<string, number>();
+  const count = n * n;
+  const edges = new Map<number, number>();
   for (let k = 0; k < t.length; k += 3) {
     for (let e = 0; e < 3; e++) {
       const a = t[k + e]!, b = t[k + ((e + 1) % 3)]!;
-      const back = `${b},${a}`;
+      const back = b * count + a;
       if (edges.has(back)) edges.delete(back);
-      else edges.set(`${a},${b}`, Math.abs((a % n) - (b % n)) + Math.abs(Math.floor(a / n) - Math.floor(b / n)));
+      else edges.set(a * count + b, Math.abs((a % n) - (b % n)) + Math.abs(Math.floor(a / n) - Math.floor(b / n)));
     }
   }
-  return [...edges.values()].reduce((s, l) => s + l, 0);
+  let sum = 0;
+  for (const l of edges.values()) sum += l;
+  return sum;
 }
 
 const view = (o: Partial<WaterGridView> = {}): WaterGridView => ({ x: 0, y: 5, z: 0, pixelsPerUnit: 1000, orthographic: false, ...o });
@@ -50,7 +55,7 @@ describe("a water surface's grid", () => {
         g.select(v, 0.05);
         const t = triangles(g);
         expect(t.length).toBeLessThanOrEqual((n - 1) ** 2 * 6);
-        expect(doubleArea(t, n)).toBe(2 * (n - 1) ** 2);
+        expect(doubleArea(t, n)).toEqual({ area: 2 * (n - 1) ** 2, backwards: 0 });
         expect(openLength(t, n)).toBe(4 * (n - 1));
       }
     }
