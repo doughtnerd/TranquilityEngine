@@ -17,7 +17,8 @@
  * levels in fade batches (`DrawKey.fade`): the incoming level with the result's value, the outgoing one with its
  * complement. Fade drawables are kept per view, as each instance carries that view's value, and pooled like levels.
  * A renderer whose material can't fade (or that draws `off`) shows whichever level shows more instead. Renderers in a
- * crossfading group reserve their fade batches ahead of the first fade, so it doesn't make Babylon meshes.
+ * crossfading group reserve their fade batches ahead of the first fade, so it doesn't make Babylon meshes. The casters
+ * pass draws the main view's two fade drawables too, and shadow maps dither them as the view does (`lodFadeShadows.ts`).
  *
  * **Only what changed (ADR 0738).** Each renderer keeps what it was last synced from (`Synced`): the same components,
  * node version, model, materials and probes mean the same drawables, so a sync compares those and goes on. Each view's
@@ -259,7 +260,7 @@ const NOWHERE = -2;
 function choice(slot: number, views: readonly FeatureView[], casters: VisibilityResult | null): number[] {
   const values: number[] = [];
   for (const { result: v } of views) values.push(v?.hidden[slot] ?? 0, v?.levels[slot] ?? 0, v?.fade[slot] ?? 0);
-  values.push(casters?.casterLevels[slot] ?? 0);
+  values.push(casters?.casterLevels[slot] ?? 0, casters?.fade[slot] ?? 0);
   return values;
 }
 
@@ -273,7 +274,7 @@ function sameChoice(c: Chosen, views: readonly FeatureView[], casters: Visibilit
     const v = views[k]!.result;
     if ((v?.hidden[slot] ?? 0) !== values[i++] || (v?.levels[slot] ?? 0) !== values[i++] || (v?.fade[slot] ?? 0) !== values[i++]) return false;
   }
-  return (casters?.casterLevels[slot] ?? 0) === values[i];
+  return (casters?.casterLevels[slot] ?? 0) === values[i] && (casters?.fade[slot] ?? 0) === values[i + 1];
 }
 
 /**
@@ -438,6 +439,8 @@ export class BabylonMeshes implements BabylonFeature {
     };
     // Each view's outgoing levels during fades (ADR 0542 §4).
     const fadeFrom = views.map((v) => (v.result ? service.fadeLevels(v.result) : null));
+    // The casters' outgoing levels during the main view's fades (ADR 0542 §4: shadows fade with it).
+    const casterFrom = casters ? service.fadeLevels(casters) : null;
     // The scene view's debug tints (ADR 0542 §7, 0543 §6): only views of kind "sceneView" use them.
     const tools = this.host.sceneVisibility?.() ?? null;
     const tinting = tools && (tools.debug !== "none" || tools.validator) ? views.map((v) => v.visibility.kind === "sceneView") : null;
@@ -565,7 +568,30 @@ export class BabylonMeshes implements BabylonFeature {
       let casterLevel = r.castShadows ? 0 : LOD_CULLED;
       if (casters && slot >= 0 && slot < casters.casterLevels.length) casterLevel = casters.casterLevels[slot];
       // An impostor casts as its model's last mesh level (ADR 0770 §5): a card turned to the light would cast a flat shape.
-      if (casterLevel !== LOD_CULLED) for (let i = 0; i < n; i++) this.batches.add(use(r, e, i, casterLevel, false)!, CASTERS_PASS, casterMeshes);
+      // During the main view's crossfade the casters draw both levels with its fade values, dithered in the shadow map as
+      // on screen (`lodFadeShadows.ts`), so the shadow doesn't pop at the midpoint. Unreal's dithered LOD transition runs
+      // in its shadow depth passes the same way (docs, ideas only). Godot has no dither here: its depth and shadow passes
+      // discard a fading instance below `opaque_prepass_threshold` (`scene_forward_clustered.glsl:1430-1436`, master
+      // 2026-12-16, MIT), so its shadow switches at a threshold.
+      const casterFade = casterLevel !== LOD_CULLED && casterFrom && slot >= 0 && slot < casters!.fade.length ? casters!.fade[slot] : 0;
+      const casterIn = casterFade !== 0 ? casters!.levels[slot] : LOD_CULLED, casterOut = casterFade !== 0 ? casterFrom![slot] : LOD_CULLED;
+      if (casterLevel !== LOD_CULLED) for (let i = 0; i < n; i++) {
+        if (casterIn !== LOD_CULLED && casterOut !== LOD_CULLED && fadeable(e.keys[i])) {
+          const into = meshLevel(e.sources!, i, casterIn, false), out = meshLevel(e.sources!, i, casterOut, false);
+          if (into !== out) {
+            // The main view's own fade drawables: one instance each, the same value in both passes.
+            const pass = casters!.view.key;
+            const din = touch(this.fadeDrawable(r, e, i, into, pass));
+            din.setFade(casterFade);
+            this.batches.add(din, CASTERS_PASS, casterMeshes);
+            const dout = touch(this.fadeDrawable(r, e, i, out, pass));
+            dout.setFade(outgoingOf(casterFade));
+            this.batches.add(dout, CASTERS_PASS, casterMeshes);
+            continue;
+          }
+        }
+        this.batches.add(use(r, e, i, casterLevel, false)!, CASTERS_PASS, casterMeshes);
+      }
       this.sweep(r, e, frame);
       if (!tinting && slot >= 0 && e.keys.every((k) => k.mode === "thin")) e.chosen = { slot, membership, occlusion: r.occlusion, values: choice(slot, views, casters) };
     }
