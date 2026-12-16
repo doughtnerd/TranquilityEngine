@@ -1,0 +1,42 @@
+{
+  "buffers": [
+    {
+      "vertexIsGPUBuffer": true,
+      "vertexUsage": 168,
+      "indexIsGPUBuffer": true,
+      "indexUsage": 152,
+      "stride": 12,
+      "offset": 0,
+      "is32": false,
+      "indexCount": 36
+    },
+    {
+      "vertexIsGPUBuffer": true,
+      "vertexUsage": 168,
+      "indexIsGPUBuffer": true,
+      "indexUsage": 152,
+      "stride": 12,
+      "offset": 0,
+      "is32": true,
+      "indexCount": 540000
+    }
+  ],
+  "validation": null,
+  "adapter": "",
+  "clipDistances": true,
+  "clipDiffers": 0,
+  "checks": {
+    "page0Inside": true,
+    "page0Outside": true,
+    "page0Edge": true,
+    "page1Whole": true,
+    "page2Ground": true,
+    "page3Empty": true
+  },
+  "wrongTexels": 0,
+  "replay": {
+    "page0Inside": true,
+    "page1Cleared": true,
+    "page2Cleared": true
+  }
+}
