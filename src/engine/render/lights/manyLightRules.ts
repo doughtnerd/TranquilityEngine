@@ -26,7 +26,7 @@ export interface ManyLightsTier {
   readonly sampleStride: 1 | 2;
   /** Samples each sample pixel picks. */
   readonly samples: number;
-  /** Whether a ray is shared with neighbours (below one ray per pixel, the talk's p. 31). */
+  /** Whether pixels share their neighbours' rays (below one ray per pixel, the talk's p. 31). */
   readonly sharedRays: boolean;
   /** Hierarchical screen-trace steps before M6's distance field (the whole ray; D35). */
   readonly screenSteps: number;
@@ -46,7 +46,7 @@ export interface ManyLightsTier {
   readonly sizedForLights: number;
   /** The most lights one grid cell keeps (D37): past it a cell's list is cut and counted. */
   readonly cellLights: number;
-  /** Index-pool entries per grid cell (average over the view), so the pool is `cells × poolPerCell` (D37). */
+  /** Index-pool entries per grid cell (average over the view): the pool is the view's cells × this (D37, `lightGrid.ts`). */
   readonly poolPerCell: number;
 }
 
@@ -74,4 +74,46 @@ export function holdsLight(c: ManyLightCandidate): boolean {
   if (c.type !== "point" && c.type !== "spot" && c.type !== "area") return false;
   if ((c.cullingMask | 0) !== -1) return false;
   return !(c.bakeMode === "baked" && c.lightmapsActive);
+}
+
+/**
+ * Each quality's settings (ADR 0783 §9 as corrected by the owner's GPU results, decisions D35 and D37):
+ * - Screen traces are hierarchical (D35: 0.33 ms for 1.6 M rays at 16 steps against 1.18 ms linear, 12 % unresolved
+ *   against 52 %). `medium` runs the measured 16 steps (the record's 24 and 32 were set before D35).
+ * - The grid caps each cell's list (D37: at 4,000 lights 32k cells overflowed a 1 M pool and the grid took 1.06 ms).
+ *   `medium` (High's default) is sized for 1,000 lights, `high` (Ultra's) for 2,000: the measured mean was 11 lights a
+ *   cell at 520 lights and 16.4 at 1,000, so the pool holds about 1.5 × that per cell.
+ */
+export const MANY_LIGHTS_TIERS: Readonly<Record<ManyLightsLevel, ManyLightsTier>> = Object.freeze({
+  low: Object.freeze({ sampleStride: 2, samples: 2, sharedRays: true, screenSteps: 12, screenStepsWithField: 8, listLights: 8, gridLights: 8, spatialTaps: 8, fog: "nearest", volumeSamples: 0, sizedForLights: 500, cellLights: 32, poolPerCell: 16 }),
+  medium: Object.freeze({ sampleStride: 2, samples: 4, sharedRays: false, screenSteps: 16, screenStepsWithField: 8, listLights: 16, gridLights: 16, spatialTaps: 8, fog: "sampled", volumeSamples: 1, sizedForLights: 1000, cellLights: 64, poolPerCell: 24 }),
+  high: Object.freeze({ sampleStride: 1, samples: 2, sharedRays: false, screenSteps: 24, screenStepsWithField: 12, listLights: 16, gridLights: 32, spatialTaps: 12, fog: "sampled", volumeSamples: 2, sizedForLights: 2000, cellLights: 128, poolPerCell: 48 }),
+} as const satisfies Record<ManyLightsLevel, ManyLightsTier>);
+
+/** The settings of a tier's `manyLights` quality, or null at `off`. */
+export function manyLightsTier(quality: ScreenEffectQuality): ManyLightsTier | null {
+  return quality === "off" ? null : MANY_LIGHTS_TIERS[quality];
+}
+
+/** Rays per internal pixel a quality traces: samples ÷ the pixels each sample pixel serves (§9). */
+export function raysPerPixel(t: ManyLightsTier): number {
+  return t.samples / (t.sampleStride * t.sampleStride);
+}
+
+/** What decides whether a camera runs the pass (§1, §6). */
+export interface ManyLightsContext {
+  /** The tier's `manyLights`. */
+  readonly quality: ScreenEffectQuality;
+  /** The tier's `antialias`: the pass needs the upscaler's `taa` to finish its noise. */
+  readonly antialias: string;
+  /** The renderer is WebGPU, not in compatibility mode. */
+  readonly webgpu: boolean;
+  /** The camera is perspective, not multisampled, and renders at the camera's own size (not a probe or render texture). */
+  readonly eligibleCamera: boolean;
+}
+
+/** The quality a camera runs the pass at, or null when it keeps the clustered loop (WebGL2, off, no TAA, other cameras). */
+export function manyLightsLevel(c: ManyLightsContext): ManyLightsLevel | null {
+  if (c.quality === "off" || !c.webgpu || c.antialias !== "taa" || !c.eligibleCamera) return null;
+  return c.quality;
 }
