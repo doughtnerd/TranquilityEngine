@@ -38,7 +38,7 @@ import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGr
 import type { DrawWrapper } from "@babylonjs/core/Materials/drawWrapper.js";
 import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
-import type { Vector2 } from "@babylonjs/core/Maths/math.vector.js";
+import { Matrix, type Vector2 } from "@babylonjs/core/Maths/math.vector.js";
 import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import type { ObjectRenderer } from "@babylonjs/core/Rendering/objectRenderer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
@@ -53,6 +53,11 @@ import type { ViewportScale } from "./viewportScale";
 /** What a full-screen pass's context offers beyond its typings: binding its target now (so a viewport set after holds). */
 interface ContextInternals {
   _applyRenderTarget(): void;
+}
+
+/** What a camera offers beyond its typings: whether its projection is frozen (`freezeProjectionMatrix`). */
+interface CameraInternals {
+  _doNotComputeProjectionMatrix: boolean;
 }
 
 /** The sub-rectangle `drawInViewport` draws into, reused. */
@@ -148,6 +153,8 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
   /** The camera's sub-rectangle while its internal passes draw, and the viewport it had before. */
   private readonly sub = new Viewport(0, 0, 1, 1);
   private saved: Viewport | null = null;
+  /** The camera's projection is frozen at the output's aspect while one of its internal passes draws. */
+  private frozen = false;
   private readonly observed: ObjectRenderer[] = [];
   /** The context of the pass being run (its bindings read it: no closure a frame). */
   private context: FrameGraphRenderContext | null = null;
@@ -161,6 +168,7 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
       this.saved = c.viewport;
       c.viewport = this.sub;
     }
+    this.freezeProjection();
   };
   private readonly end = (): void => {
     this.jitter.set(0, 0);
@@ -169,7 +177,37 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
       this.camera.viewport = this.saved;
       this.saved = null;
     }
+    if (this.frozen) {
+      this.camera.unfreezeProjectionMatrix();
+      this.frozen = false;
+    }
   };
+
+  /**
+   * Every internal pass draws with the projection of the camera's output: the same frustum the upscaler maps to it, so
+   * internal pixels are as wide as the output's aspect makes them. Babylon's object renderer computes the projection
+   * (`initRender`, `objectRenderer.js:482-495`) before the frame graph binds the pass's target
+   * (`frameGraphRenderContext.js:256-266`), from the size of whatever target is still bound (`getAspectRatio`): the
+   * output after an object renderer, the internal target after a full-screen pass, so the geometry pass and the render
+   * pass drew a perspective camera with two aspects (2560 × 1440 against 1706 × 960 at Quality) and the render pass's
+   * less-or-equal test against the geometry pass's depth (ADR 0743) failed in stripes across the ground. The matrix is
+   * Babylon's own (`camera.js:726-751`) with the output's aspect, written into the camera's matrix and frozen while the
+   * pass draws. Allocates nothing.
+   */
+  private freezeProjection(): void {
+    const c = this.camera;
+    if (c.mode !== 0 || (c as unknown as CameraInternals)._doNotComputeProjectionMatrix) return; // PERSPECTIVE_CAMERA is 0; one frozen elsewhere is kept
+    const engine = this.scene.getEngine();
+    const reverse = engine.useReverseDepthBuffer;
+    const maxZ = c.ignoreCameraMaxZ ? 0 : c.maxZ;
+    if (c.minZ <= 0) c.minZ = 0.1;
+    const aspect = this.viewport.outputWidth / this.viewport.outputHeight;
+    const out = c.getProjectionMatrix();
+    const perspective = this.scene.useRightHandedSystem ? Matrix.PerspectiveFovRHToRef : Matrix.PerspectiveFovLHToRef;
+    perspective(c.fov, aspect, reverse ? maxZ : c.minZ, reverse ? c.minZ : maxZ, out, c.fovMode === 0, engine.isNDCHalfZRange, c.projectionPlaneTilt, reverse); // FOVMODE_VERTICAL_FIXED is 0
+    c.freezeProjectionMatrix();
+    this.frozen = true;
+  }
 
   constructor(
     name: string,
@@ -256,7 +294,7 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
     this.sub.height = v.viewportHeight;
     const c = this.camera;
     this.far = c.maxZ > 0 ? c.maxZ : 1e6;
-    const aspect = w / h;
+    const aspect = v.outputWidth / v.outputHeight; // the internal passes' projection (`freezeProjection`)
     const fovY = c.fovMode === 0 ? c.fov : 2 * Math.atan(Math.tan(c.fov / 2) / aspect); // FOVMODE_VERTICAL_FIXED is 0
     this.kfov = depthClipFovFactor(fovY, aspect);
   }
