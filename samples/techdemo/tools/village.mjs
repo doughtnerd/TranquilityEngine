@@ -335,14 +335,20 @@ function houseNodes(key, spec, { shop = false } = {}) {
     T([lx, PLINTH + 2.12 + 0.2, w / 2 + 0.34]),
     C("engine.Light", { type: "point", unit: "lumen", intensity: 220, color: [1, 0.72, 0.42, 1], range: 7, castShadows: false, volumetricIntensity: 0.6 }),
   ]);
-  // Dirt streaks under the front eaves and above the back windows (DecalProjector, projecting into the wall: -Z).
+  // Dirt streaks under the front eaves and above the back windows (DecalProjector, projecting into the wall: -Z). The
+  // node is 0.25 m out from the wall and the box 0.5 deep centred 0.25 in (pivot z 0.25): the wall runs through the
+  // box's middle. (A pivot of 0.5 put the wall exactly on the box's face, so the in-box test flipped the whole stain on
+  // and off with the view.) Stains darken what is under them (multiply), so they read as grime on pale plaster and dark
+  // timber alike, in the eaves' shadow too (an alpha decal is lit without shadows); they fade raggedly down the wall and
+  // in at the sides (ADR 0775) rather than ending along the box's edges.
+  const dirt = { texture: "asset:textures/decals/Leaking012A.webp", pivot: [0, 0, 0.25], uvScale: [w / 3, 1], blend: "multiply", edgeFade: [0.08, 0.7, 0.04], drawDistance: 120, fadeRange: 30 };
   part("dirt-front", "Dirt Streaks (front)", [
     T([0, top - 1.0, w / 2 + 0.25], yawQ(180)),
-    C("engine.DecalProjector", { texture: "asset:textures/decals/Leaking012A.webp", size: [w * 0.95, 2.0, 0.5], pivot: [0, 0, 0.5], uvScale: [w / 3, 1], opacity: 0.75, drawDistance: 120, fadeRange: 30 }),
+    C("engine.DecalProjector", { ...dirt, size: [w * 0.95, 2.0, 0.5], opacity: 0.6 }),
   ]);
   part("dirt-back", "Dirt Streaks (back)", [
     T([0, top - 1.1, -w / 2 - 0.25]),
-    C("engine.DecalProjector", { texture: "asset:textures/decals/Leaking012A.webp", size: [w * 0.95, 2.2, 0.5], pivot: [0, 0, 0.5], uvScale: [w / 3, 1.1], opacity: 0.85, drawDistance: 120, fadeRange: 30 }),
+    C("engine.DecalProjector", { ...dirt, size: [w * 0.95, 2.2, 0.5], opacity: 0.65 }),
   ]);
   // Lightmaps (M8, ADR 0690): a house's built-in shapes bake (bounce light and sky occlusion, the sun being mixed) at a
   // quarter of the scene's texel density; the plinth, mostly underground, lower still. The curio shop's shell doesn't.
@@ -891,7 +897,8 @@ for (let k = 0; k < 7; k++) {
   const y = (nearSquare ? Math.max(hi, sqTop) : hi) - 0.05 + PLINTH + 1.55;
   add(n(`v-poster-${k}`, `Poster (${poster})`, "v-village", [
     T([x + o[0], y, z + o[2]], qMul(q, yawQ(180 + (k % 2 ? 3 : -4)))),
-    C("engine.DecalProjector", { texture: `asset:textures/generated/poster_${poster}.png`, size: [0.62, 0.88, 0.5], opacity: 0.95, drawDistance: 60, fadeRange: 15 }),
+    // Pivot z 0.25: the wall, 0.25 m behind the node, runs through the box's middle rather than along its face.
+    C("engine.DecalProjector", { texture: `asset:textures/generated/poster_${poster}.png`, size: [0.62, 0.88, 0.5], pivot: [0, 0, 0.25], opacity: 0.95, drawDistance: 60, fadeRange: 15 }),
   ]));
 });
 

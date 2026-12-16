@@ -43,6 +43,8 @@ export interface DecalProjectOptions {
   readonly uvOffset?: Vec2Input;
   /** Radians: full strength below x, gone past y. Default π/3, π/2. */
   readonly angleFade?: Vec2Input;
+  /** Soft, ragged edges (ADR 0775), as fractions of the box: x at each side, y from the bottom, z from the top. Default none. */
+  readonly edgeFade?: Vec3Input;
   /** Seconds of World time it lives before fading out. Default: until removed. */
   readonly lifetime?: number;
   /** Seconds its fade-out takes. Default 0.5. */
@@ -96,6 +98,8 @@ export class PooledDecal implements DecalHandle {
     opacity: number,
     readonly uv: readonly [number, number, number, number],
     readonly angles: readonly [number, number],
+    /** The edge fade: sides, bottom, top (fractions of the box). */
+    readonly edges: readonly [number, number, number],
     /** 2D: an explicit size, or null for the sprite's. */
     readonly size2D: readonly [number, number] | null,
     readonly parent: GameObject | null,
@@ -220,6 +224,12 @@ const toVec2 = (v: Vec2Input | undefined, fallback: [number, number]): [number, 
   return [p.x, p.y];
 };
 
+const edgeFadeOf = (v: Vec3Input | undefined): [number, number, number] => {
+  if (v === undefined) return [0, 0, 0];
+  const p = Vector3.from(v);
+  return [p.x, p.y, p.z];
+};
+
 /** Spawned decals in the current World (see the file comment). */
 export class Decals {
   private constructor() {}
@@ -240,6 +250,7 @@ export class Decals {
       clamp01(options.opacity ?? 1),
       [sx, sy, ox, oy],
       [Math.cos(a0), Math.cos(a1)],
+      edgeFadeOf(options.edgeFade),
       null,
       options.parent ?? null,
       null,
@@ -266,6 +277,7 @@ export class Decals {
       clamp01(options.opacity ?? 1),
       [1, 1, 0, 0],
       [1, 0],
+      [0, 0, 0],
       size,
       null,
       options.clip ?? null,

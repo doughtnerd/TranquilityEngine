@@ -1,6 +1,6 @@
 # 0395. Decals are a plugin: 3D decal projectors shade what the scene depth shows inside a box, and 2D decals are layered quads masked by the sprite they sit on
 
-- **Status:** Accepted (proposed as 0381; renumbered when merging, as master had used that number)
+- **Status:** Accepted (proposed as 0381; renumbered when merging, as master had used that number); amended by 0775 (a projector's edge fade)
 - **Date:** 2026-11-24
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

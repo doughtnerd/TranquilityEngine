@@ -44,7 +44,11 @@ import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 
-/** The per-instance attributes beside Babylon's `matrix` and `instanceColor`: the box's inverse (rows 0..2), UV scale and offset, angle fade. */
+/**
+ * The per-instance attributes beside Babylon's `matrix` and `instanceColor`: the box's inverse (rows 0..2), UV scale and
+ * offset, and the fades: the angle fade's two cosines, the side edge fade, and the bottom and top edge fades packed in
+ * one float (`packEdges`, ADR 0775: a sixth attribute would pass WebGPU's 16 a pipeline with velocity on).
+ */
 const ATTR = { r0: "mycoDecalR0", r1: "mycoDecalR1", r2: "mycoDecalR2", uv: "mycoDecalUv", ang: "mycoDecalAng" } as const;
 /**
  * The five sit interleaved in one instanced buffer, 4 floats each in this order (the order the plugin lists them), so
@@ -96,6 +100,20 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
           ].join("\n"),
         };
   }
+  // The edge fade (ADR 0775): 0 at the box's edge, full strength `band` in (as a fraction of the box), the line where it
+  // reaches full strength wavering by value noise along the edge (in texture repeats), so stains end raggedly as real
+  // ones do rather than along the box's straight edge. Full strength between half the band and the band.
+  const edgeFns = wgsl
+    ? [
+        "fn mycoDecalHash(i: f32) -> f32 { return fract(sin(i * 12.9898) * 43758.5453); }",
+        "fn mycoDecalNoise(x: f32) -> f32 { let i = floor(x); var f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mycoDecalHash(i), mycoDecalHash(i + 1.0), f); }",
+        "fn mycoDecalEdge(t: f32, band: f32, along: f32) -> f32 { if (band < 1e-4) { return 1.0; } let n = 0.65 * mycoDecalNoise(along) + 0.35 * mycoDecalNoise(along * 2.7 + 5.3); return smoothstep(0.0, band, t * (1.0 + n)); }",
+      ]
+    : [
+        "float mycoDecalHash(float i) { return fract(sin(i * 12.9898) * 43758.5453); }",
+        "float mycoDecalNoise(float x) { float i = floor(x); float f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mycoDecalHash(i), mycoDecalHash(i + 1.0), f); }",
+        "float mycoDecalEdge(float t, float band, float along) { if (band < 1e-4) { return 1.0; } float n = 0.65 * mycoDecalNoise(along) + 0.35 * mycoDecalNoise(along * 2.7 + 5.3); return smoothstep(0.0, band, t * (1.0 + n)); }",
+      ];
   // Multiply: towards white as the decal fades (Babylon's multiply blend ignores alpha); else alpha fades.
   const fade = (v4: string, v3: string): string =>
     ["#ifdef MYCO_DECAL_MULTIPLY", `finalColor = ${v4}(mix(${v3}(1.0), finalColor.rgb, clamp(finalColor.a * mycoDecalFade, 0.0, 1.0)), 1.0);`, "#else", `finalColor = ${v4}(finalColor.rgb, finalColor.a * mycoDecalFade);`, "#endif"].join("\n");
@@ -109,6 +127,7 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
         "var<private> mycoDecalNormal: vec3f = vec3f(0.0, 0.0, 1.0);",
         "var<private> mycoDecalUV: vec2f;",
         "var<private> mycoDecalFade: f32 = 1.0;",
+        ...edgeFns,
       ].join("\n"),
       CUSTOM_FRAGMENT_MAIN_BEGIN: `{
   let mycoDims = vec2f(textureDimensions(mycoDecalDepth));
@@ -124,11 +143,18 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
   let mycoP4 = vec4f(mycoW, 1.0);
   let mycoL = vec3f(dot(fragmentInputs.vMycoR0, mycoP4), dot(fragmentInputs.vMycoR1, mycoP4), dot(fragmentInputs.vMycoR2, mycoP4));
   let mycoFacing = dot(mycoN, -normalize(fragmentInputs.vMycoR2.xyz));
-  mycoDecalFade = smoothstep(fragmentInputs.vMycoAng.y, fragmentInputs.vMycoAng.x, mycoFacing);
+  let mycoT = mycoL.xy + vec2f(0.5);
+  let mycoUV = mycoT * fragmentInputs.vMycoUvT.xy + fragmentInputs.vMycoUvT.zw;
+  let mycoEw = floor(fragmentInputs.vMycoAng.w + 0.5);
+  let mycoEb = floor(mycoEw / 1024.0);
+  let mycoSide = fragmentInputs.vMycoAng.z;
+  mycoDecalFade = smoothstep(fragmentInputs.vMycoAng.y, fragmentInputs.vMycoAng.x, mycoFacing)
+    * mycoDecalEdge(mycoT.x, mycoSide, mycoUV.y * 5.0) * mycoDecalEdge(1.0 - mycoT.x, mycoSide, mycoUV.y * 5.0 + 17.0)
+    * mycoDecalEdge(mycoT.y, mycoEb / 1023.0, mycoUV.x * 5.0) * mycoDecalEdge(1.0 - mycoT.y, (mycoEw - mycoEb * 1024.0) / 1023.0, mycoUV.x * 5.0 + 31.0);
   if (uniforms.mycoDecal.x < 0.5 || mycoD == 0.0 || any(abs(mycoL) > vec3f(0.5)) || mycoDecalFade <= 0.0) { discard; }
   mycoDecalPos = mycoW;
   mycoDecalNormal = mycoN;
-  mycoDecalUV = (mycoL.xy + vec2f(0.5)) * fragmentInputs.vMycoUvT.xy + fragmentInputs.vMycoUvT.zw;
+  mycoDecalUV = mycoUV;
 }`,
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: fade("vec4f", "vec3f"),
       "!fragmentInputs\\.vPositionW\\b": "mycoDecalPos",
@@ -142,6 +168,7 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
     CUSTOM_FRAGMENT_DEFINITIONS: [
       "varying vec3 vMycoBox;", "varying vec4 vMycoR0;", "varying vec4 vMycoR1;", "varying vec4 vMycoR2;", "varying vec4 vMycoUvT;", "varying vec4 vMycoAng;",
       "uniform sampler2D mycoDecalDepth;",
+      ...edgeFns,
     ].join("\n"),
     CUSTOM_FRAGMENT_MAIN_BEGIN: `{
   mycoDecalFade = 1.0;
@@ -156,11 +183,18 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
   vec4 mycoP4 = vec4(mycoW, 1.0);
   vec3 mycoL = vec3(dot(vMycoR0, mycoP4), dot(vMycoR1, mycoP4), dot(vMycoR2, mycoP4));
   float mycoFacing = dot(mycoN, -normalize(vMycoR2.xyz));
-  mycoDecalFade = smoothstep(vMycoAng.y, vMycoAng.x, mycoFacing);
+  vec2 mycoT = mycoL.xy + vec2(0.5);
+  vec2 mycoUV = mycoT * vMycoUvT.xy + vMycoUvT.zw;
+  float mycoEw = floor(vMycoAng.w + 0.5);
+  float mycoEb = floor(mycoEw / 1024.0);
+  float mycoSide = vMycoAng.z;
+  mycoDecalFade = smoothstep(vMycoAng.y, vMycoAng.x, mycoFacing)
+    * mycoDecalEdge(mycoT.x, mycoSide, mycoUV.y * 5.0) * mycoDecalEdge(1.0 - mycoT.x, mycoSide, mycoUV.y * 5.0 + 17.0)
+    * mycoDecalEdge(mycoT.y, mycoEb / 1023.0, mycoUV.x * 5.0) * mycoDecalEdge(1.0 - mycoT.y, (mycoEw - mycoEb * 1024.0) / 1023.0, mycoUV.x * 5.0 + 31.0);
   if (mycoDecal.x < 0.5 || mycoD == 0.0 || any(greaterThan(abs(mycoL), vec3(0.5))) || mycoDecalFade <= 0.0) { discard; }
   mycoDecalPos = mycoW;
   mycoDecalNormal = mycoN;
-  mycoDecalUV = (mycoL.xy + vec2(0.5)) * vMycoUvT.xy + vMycoUvT.zw;
+  mycoDecalUV = mycoUV;
 }`,
     CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: fade("vec4", "vec3"),
     [`!${notDeclared("vec3")}\\bvPositionW\\b`]: "mycoDecalPos",
@@ -361,7 +395,7 @@ class BabylonDecalBatch implements DecalBatch {
     this.shared = shared;
   }
 
-  setInstances(count: number, matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array): void {
+  setInstances(count: number, matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array, edges: Float32Array = NO_EDGES): void {
     if (this.disposed) return;
     this.count = count;
     if (count > 0 && !this.mesh) {
@@ -379,7 +413,7 @@ class BabylonDecalBatch implements DecalBatch {
     }
     const mesh = this.mesh;
     if (mesh) {
-      this.fill(mesh, count, [matrices, colors, uvs, angles]);
+      this.fill(mesh, count, [matrices, colors, uvs, angles, edges]);
       mesh.thinInstanceCount = count;
       this.owner.refresh(this.key);
       if (this.shared.material && mesh.material !== this.shared.material) mesh.material = this.shared.material;
@@ -389,11 +423,11 @@ class BabylonDecalBatch implements DecalBatch {
   }
 
   /** Writes the decals to the GPU, unless it has them. */
-  private fill(mesh: Mesh, count: number, given: [matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array]): void {
+  private fill(mesh: Mesh, count: number, given: [matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array, edges: Float32Array]): void {
     if (count === 0 || (count <= this.filled && given.every((values, i) => same(values, this.given[i])))) return;
     this.filled = count;
     this.given = given.map((values) => values.slice());
-    const [matrices, colors, uvs, angles] = given;
+    const [matrices, colors, uvs, angles, edges] = given;
     if (count > this.capacity) {
       this.capacity = Math.max(8, count * 2);
       const n = this.capacity;
@@ -423,6 +457,8 @@ class BabylonDecalBatch implements DecalBatch {
       const start = angles[i * 2]!;
       x[o + 16] = start;
       x[o + 17] = Math.min(angles[i * 2 + 1]!, start - 1e-4);
+      x[o + 18] = Math.min(0.5, Math.max(0, edges[i * 3] ?? 0));
+      x[o + 19] = packEdges(edges[i * 3 + 1] ?? 0, edges[i * 3 + 2] ?? 0);
     }
     mesh.thinInstanceCount = count;
     mesh.thinInstanceBufferUpdated("matrix");
@@ -459,3 +495,10 @@ class BabylonDecalBatch implements DecalBatch {
 
 const tmp = new Matrix();
 const inv = new Matrix();
+const NO_EDGES = new Float32Array(0);
+
+/** The bottom and top edge fades (0..1 each) in one float: 10 bits each, whole numbers a 32-bit float holds exactly. */
+function packEdges(bottom: number, top: number): number {
+  const q = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 1023);
+  return q(bottom) * 1024 + q(top);
+}

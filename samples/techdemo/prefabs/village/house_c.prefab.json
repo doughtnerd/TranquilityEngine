@@ -1764,23 +1764,29 @@
           "type": "engine.DecalProjector",
           "data": {
             "texture": "asset:textures/decals/Leaking012A.webp",
-            "size": [
-              7.6,
-              2,
-              0.5
-            ],
             "pivot": [
               0,
               0,
-              0.5
+              0.25
             ],
             "uvScale": [
               2.6666666666666665,
               1
             ],
-            "opacity": 0.75,
+            "blend": "multiply",
+            "edgeFade": [
+              0.08,
+              0.7,
+              0.04
+            ],
             "drawDistance": 120,
-            "fadeRange": 30
+            "fadeRange": 30,
+            "size": [
+              7.6,
+              2,
+              0.5
+            ],
+            "opacity": 0.6
           }
         }
       ]
@@ -1810,23 +1816,29 @@
           "type": "engine.DecalProjector",
           "data": {
             "texture": "asset:textures/decals/Leaking012A.webp",
+            "pivot": [
+              0,
+              0,
+              0.25
+            ],
+            "uvScale": [
+              2.6666666666666665,
+              1
+            ],
+            "blend": "multiply",
+            "edgeFade": [
+              0.08,
+              0.7,
+              0.04
+            ],
+            "drawDistance": 120,
+            "fadeRange": 30,
             "size": [
               7.6,
               2.2,
               0.5
             ],
-            "pivot": [
-              0,
-              0,
-              0.5
-            ],
-            "uvScale": [
-              2.6666666666666665,
-              1.1
-            ],
-            "opacity": 0.85,
-            "drawDistance": 120,
-            "fadeRange": 30
+            "opacity": 0.65
           }
         }
       ]

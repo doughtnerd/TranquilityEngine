@@ -115,7 +115,7 @@ describe("decal volumes on Babylon (ADR 0395)", () => {
       writes.push({ buffer, data: data as Float32Array });
       write(buffer, data, ...rest);
     };
-    batch.setInstances(2, m, new Float32Array(8).fill(1), new Float32Array([1, 1, 0, 0, 2, 3, 0.25, 0.5]), new Float32Array([0.5, 0.2, 0.9, 0.1]));
+    batch.setInstances(2, m, new Float32Array(8).fill(1), new Float32Array([1, 1, 0, 0, 2, 3, 0.25, 0.5]), new Float32Array([0.5, 0.2, 0.9, 0.1]), new Float32Array([0, 0, 0, 0.1, 0.6, 0.05]));
     const mesh = scene.meshes.find((x) => x.name.startsWith("decals:")) as Mesh;
     const kinds = ["mycoDecalR0", "mycoDecalR1", "mycoDecalR2", "mycoDecalUv", "mycoDecalAng"];
     const views = kinds.map((k) => mesh.getVertexBuffer(k)!);
@@ -130,7 +130,25 @@ describe("decal volumes on Babylon (ADR 0395)", () => {
     expect(second.slice(12, 16)).toEqual([2, 3, 0.25, 0.5]);
     expect(second[16]).toBeCloseTo(0.9, 6);
     expect(second[17]).toBeCloseTo(0.1, 6);
+    // ADR 0775: the edge fade rides in the angle fade's spare two floats: the sides' band, then bottom and top packed
+    // as whole numbers (10 bits each, in 1023ths), which a 32-bit float holds exactly.
+    expect(second[18]).toBeCloseTo(0.1, 6);
+    expect(second[19]).toBe(Math.round(0.6 * 1023) * 1024 + Math.round(0.05 * 1023));
+    expect(Array.from(data.slice(18, 20))).toEqual([0, 0]); // the first: no edge fade
   });
+
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`fades by the box's edges, raggedly, inside the decal's fade (ADR 0775, ${language})`, async () => {
+      const scene = sceneOf(language);
+      const m = pbr("d", scene);
+      asDecalMaterial(m, "multiply");
+      const text = await shaderText(m);
+      // The four edges each multiply the fade, with the bands unpacked from the angle attribute's z and w.
+      expect(text.fragment.match(/mycoDecalEdge\(/g)!.length).toBeGreaterThanOrEqual(5); // its definition and four calls
+      expect(text.fragment).toMatch(/mycoEw\s*\/\s*1024\.0/);
+      expect(text.fragment).toMatch(/mycoDecalNoise\(/);
+    });
+  }
 
   it("writes decals to the GPU only when they changed", () => {
     const scene = sceneOf();
