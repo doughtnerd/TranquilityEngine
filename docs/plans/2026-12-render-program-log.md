@@ -502,3 +502,11 @@
 - **Not found:** the night city's ~270 light-define recomputes a frame (needs the frame graph, which NullEngine can't
   run). Open: cross-sync look caching, cached shadow-generator readiness, `owns`, `shadowPasses` allocations,
   `refillCasters`; whole-group bundle replay needs an ADR.
+
+### Owner's `--dirty-counts` run (Ultra, laptop, before CPU pass 3)
+
+- Steady frames mark no lights dirty, but every frame re-checks readiness: `pbr.isReadyForSubMesh` 810, `shadow.isReady`
+  155, `_prepareShadowDefines` 168. That repeated checking is the cost, not define rebuilds.
+- Warm-up keeps re-warming the cars' probe, fade and blend variants (`car_glass`, `rubber`, `headlight`) in bursts every
+  ~7–12 frames, each with 35–101 PBR define rebuilds and up to 1,106 shadow define preparations.
+- File: `bench/nightcity/runs/2026-12-16-amd-8060s-ultra-dirty-counts.json`. Sent to CPU pass 3.

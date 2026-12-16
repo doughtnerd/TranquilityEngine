@@ -1,0 +1,979 @@
+{
+  "url": "http://127.0.0.1:54419/index.html?bench=poses&modes=native&size=1280x720&tier=Ultra&warmup=0&settle=100000&samples=1",
+  "scene": {
+    "meshes": 5417,
+    "lights": 20,
+    "materials": 188,
+    "notes": [
+      "light._markMeshesAsLightDirty: wrapped",
+      "mesh._markSubMeshesAsLightDirty: wrapped",
+      "material.markAsDirty: wrapped",
+      "material._markAllSubMeshesAsDirty: wrapped",
+      "defines.markAsLightDirty: wrapped",
+      "defines.markAllAsDirty: wrapped",
+      "pbr.isReadyForSubMesh: wrapped",
+      "shadow._prepareShadowDefines: wrapped",
+      "shadow.isReady: wrapped"
+    ]
+  },
+  "frames": {
+    "start": 292,
+    "end": 332,
+    "steadyFrom": 322
+  },
+  "perFrame": [
+    [
+      292,
+      {
+        "pbr.isReadyForSubMesh": 860,
+        "pbr.rebuild:no-defines": 52,
+        "shadow._prepareShadowDefines": 797,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      293,
+      {
+        "pbr.isReadyForSubMesh": 826,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1106,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 54,
+        "material._markAllSubMeshesAsDirty": 13,
+        "material.markAsDirty": 1
+      }
+    ],
+    [
+      294,
+      {
+        "pbr.isReadyForSubMesh": 860,
+        "pbr.rebuild:no-defines": 52,
+        "shadow._prepareShadowDefines": 798,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      295,
+      {
+        "pbr.isReadyForSubMesh": 826,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1106,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 54,
+        "material._markAllSubMeshesAsDirty": 13,
+        "material.markAsDirty": 1
+      }
+    ],
+    [
+      296,
+      {
+        "pbr.isReadyForSubMesh": 860,
+        "pbr.rebuild:no-defines": 52,
+        "shadow._prepareShadowDefines": 798,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      297,
+      {
+        "pbr.isReadyForSubMesh": 826,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1107,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 54,
+        "material._markAllSubMeshesAsDirty": 13,
+        "material.markAsDirty": 1
+      }
+    ],
+    [
+      298,
+      {
+        "pbr.isReadyForSubMesh": 860,
+        "pbr.rebuild:no-defines": 52,
+        "shadow._prepareShadowDefines": 799,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      299,
+      {
+        "pbr.isReadyForSubMesh": 826,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1107,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 54,
+        "material._markAllSubMeshesAsDirty": 13,
+        "material.markAsDirty": 1
+      }
+    ],
+    [
+      300,
+      {
+        "pbr.isReadyForSubMesh": 860,
+        "pbr.rebuild:no-defines": 52,
+        "shadow._prepareShadowDefines": 799,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      301,
+      {
+        "pbr.isReadyForSubMesh": 826,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1107,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 54,
+        "material._markAllSubMeshesAsDirty": 13
+      }
+    ],
+    [
+      302,
+      {
+        "pbr.isReadyForSubMesh": 826,
+        "pbr.rebuild:no-defines": 18,
+        "shadow._prepareShadowDefines": 799,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      303,
+      {
+        "pbr.isReadyForSubMesh": 826,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1107,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 54,
+        "material._markAllSubMeshesAsDirty": 15,
+        "material.markAsDirty": 1
+      }
+    ],
+    [
+      304,
+      {
+        "pbr.isReadyForSubMesh": 860,
+        "pbr.rebuild:no-defines": 52,
+        "shadow._prepareShadowDefines": 799,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      305,
+      {
+        "pbr.isReadyForSubMesh": 826,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1108,
+        "shadow.isReady": 731
+      }
+    ],
+    [
+      306,
+      {
+        "shadow._prepareShadowDefines": 169,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 808
+      }
+    ],
+    [
+      307,
+      {
+        "shadow._prepareShadowDefines": 169,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 808
+      }
+    ],
+    [
+      308,
+      {
+        "shadow._prepareShadowDefines": 169,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810,
+        "pbr.rebuild:no-defines": 2
+      }
+    ],
+    [
+      309,
+      {
+        "shadow._prepareShadowDefines": 169,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      310,
+      {
+        "shadow._prepareShadowDefines": 169,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      311,
+      {
+        "mesh._markSubMeshesAsLightDirty": 54,
+        "material._markAllSubMeshesAsDirty": 13,
+        "material.markAsDirty": 1,
+        "shadow._prepareShadowDefines": 477,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      312,
+      {
+        "pbr.isReadyForSubMesh": 862,
+        "pbr.rebuild:no-defines": 52,
+        "shadow._prepareShadowDefines": 799,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      313,
+      {
+        "pbr.isReadyForSubMesh": 828,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1107,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 54,
+        "material._markAllSubMeshesAsDirty": 14,
+        "material.markAsDirty": 1
+      }
+    ],
+    [
+      314,
+      {
+        "pbr.isReadyForSubMesh": 862,
+        "pbr.rebuild:no-defines": 52,
+        "shadow._prepareShadowDefines": 798,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 18,
+        "defines.markAsLightDirty": 18
+      }
+    ],
+    [
+      315,
+      {
+        "pbr.isReadyForSubMesh": 828,
+        "pbr.rebuild:lights-dirty": 18,
+        "shadow._prepareShadowDefines": 1107,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 105,
+        "material._markAllSubMeshesAsDirty": 15,
+        "material.markAsDirty": 1
+      }
+    ],
+    [
+      316,
+      {
+        "pbr.isReadyForSubMesh": 911,
+        "pbr.rebuild:no-defines": 101,
+        "shadow._prepareShadowDefines": 798,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 35,
+        "defines.markAsLightDirty": 35
+      }
+    ],
+    [
+      317,
+      {
+        "pbr.isReadyForSubMesh": 845,
+        "pbr.rebuild:lights-dirty": 35,
+        "shadow._prepareShadowDefines": 1106,
+        "shadow.isReady": 731
+      }
+    ],
+    [
+      318,
+      {
+        "shadow._prepareShadowDefines": 167,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      319,
+      {
+        "shadow._prepareShadowDefines": 167,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      320,
+      {
+        "shadow._prepareShadowDefines": 168,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      321,
+      {
+        "shadow._prepareShadowDefines": 168,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      322,
+      {
+        "shadow._prepareShadowDefines": 168,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      323,
+      {
+        "shadow._prepareShadowDefines": 168,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      324,
+      {
+        "mesh._markSubMeshesAsLightDirty": 105,
+        "material._markAllSubMeshesAsDirty": 13,
+        "material.markAsDirty": 1,
+        "shadow._prepareShadowDefines": 476,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      325,
+      {
+        "pbr.isReadyForSubMesh": 911,
+        "pbr.rebuild:no-defines": 101,
+        "shadow._prepareShadowDefines": 799,
+        "shadow.isReady": 731,
+        "mesh._markSubMeshesAsLightDirty": 35,
+        "defines.markAsLightDirty": 35
+      }
+    ],
+    [
+      326,
+      {
+        "pbr.isReadyForSubMesh": 845,
+        "pbr.rebuild:lights-dirty": 35,
+        "shadow._prepareShadowDefines": 1106,
+        "shadow.isReady": 731
+      }
+    ],
+    [
+      327,
+      {
+        "shadow._prepareShadowDefines": 168,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      328,
+      {
+        "shadow._prepareShadowDefines": 169,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      329,
+      {
+        "shadow._prepareShadowDefines": 168,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      330,
+      {
+        "shadow._prepareShadowDefines": 168,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ],
+    [
+      331,
+      {
+        "shadow._prepareShadowDefines": 168,
+        "shadow.isReady": 155,
+        "pbr.isReadyForSubMesh": 810
+      }
+    ]
+  ],
+  "byName": [
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin",
+      72
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels",
+      72
+    ],
+    [
+      "defines.markAsLightDirty | ",
+      70
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin:fade",
+      68
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels:fade",
+      68
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights",
+      54
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights:fade",
+      51
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / material:materials/car_glass.material.json:probe",
+      48
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin:fade / material:materials/car_glass.material.json:probe",
+      48
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / material:materials/rubber.material.json:probe",
+      48
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels:fade / material:materials/rubber.material.json:probe",
+      48
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin / material:materials/car_glass.material.json:probe",
+      16
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin:fade / material:materials/car_glass.material.json:probe",
+      16
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels / material:materials/rubber.material.json:probe",
+      16
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels:fade / material:materials/rubber.material.json:probe",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights / material:materials/headlight.material.json:probe",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights:fade / material:materials/headlight.material.json:probe",
+      16
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend",
+      13
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend",
+      13
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend",
+      13
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / material:materials/car_glass.material.json",
+      3
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / material:materials/rubber.material.json",
+      3
+    ],
+    [
+      "material.markAsDirty | myco.warm:material:materials/car_glass.material.json:blend flag 48",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / myco.warm:material:materials/car_glass.material.json:blend",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin:fade / myco.warm:material:materials/car_glass.material.json:blend",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin / material:materials/car_glass.material.json",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin / myco.warm:material:materials/car_glass.material.json:blend",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin:fade / myco.warm:material:materials/car_glass.material.json:blend",
+      1
+    ],
+    [
+      "material.markAsDirty | myco.warm:material:materials/rubber.material.json:blend flag 48",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / myco.warm:material:materials/rubber.material.json:blend",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels:fade / myco.warm:material:materials/rubber.material.json:blend",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels / material:materials/rubber.material.json",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels / myco.warm:material:materials/rubber.material.json:blend",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels:fade / myco.warm:material:materials/rubber.material.json:blend",
+      1
+    ],
+    [
+      "material.markAsDirty | myco.warm:material:materials/headlight.material.json:blend flag 48",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights / material:materials/headlight.material.json",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights / myco.warm:material:materials/headlight.material.json:blend",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights:fade / myco.warm:material:materials/headlight.material.json:blend",
+      1
+    ]
+  ],
+  "byCaller": [
+    [
+      "defines.markAsLightDirty |  | (anonymous) (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1061) < Mesh._markSubMeshesAsDirty (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1053) < Mesh._markSubMeshesAsLightDirty (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1061) < proto.<computed> (eval at evaluate (:370:30), <anonymous>:63) < Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < set layerMask (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:631) < onDefaultLayer (src/engine/render/babylon/layerMasks.ts:57) < BabylonRenderer.afterPhase (src/engine/render/babylon/BabylonRenderer.ts:522)",
+      70
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < set layerMask (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:631) < onDefaultLayer (src/engine/render/babylon/layerMasks.ts:57) < BabylonRenderer.afterPhase (src/engine/render/babylon/BabylonRenderer.ts:522) < BabylonRenderer.sync (src/engine/render/babylon/BabylonRenderer.ts:491) < BabylonSurface.sync (src/engine/render/babylon/BabylonSurface.ts:150) < World.step (src/engine/core/World.ts:659) < Engine.stepWorld (src/engine/boot/Engine.ts:558)",
+      18
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < set layerMask (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:631) < onDefaultLayer (src/engine/render/babylon/layerMasks.ts:57) < BabylonRenderer.afterPhase (src/engine/render/babylon/BabylonRenderer.ts:522) < BabylonRenderer.sync (src/engine/render/babylon/BabylonRenderer.ts:491) < BabylonSurface.sync (src/engine/render/babylon/BabylonSurface.ts:150) < World.step (src/engine/core/World.ts:659) < Engine.stepWorld (src/engine/boot/Engine.ts:558)",
+      18
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin:fade | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin:fade | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin:fade | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin:fade | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < set layerMask (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:631) < onDefaultLayer (src/engine/render/babylon/layerMasks.ts:57) < BabylonRenderer.afterPhase (src/engine/render/babylon/BabylonRenderer.ts:522) < BabylonRenderer.sync (src/engine/render/babylon/BabylonRenderer.ts:491) < BabylonSurface.sync (src/engine/render/babylon/BabylonSurface.ts:150) < World.step (src/engine/core/World.ts:659) < Engine.stepWorld (src/engine/boot/Engine.ts:558)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels:fade | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels:fade | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels:fade | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels:fade | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < set layerMask (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:631) < onDefaultLayer (src/engine/render/babylon/layerMasks.ts:57) < BabylonRenderer.afterPhase (src/engine/render/babylon/BabylonRenderer.ts:522) < BabylonRenderer.sync (src/engine/render/babylon/BabylonRenderer.ts:491) < BabylonSurface.sync (src/engine/render/babylon/BabylonSurface.ts:150) < World.step (src/engine/core/World.ts:659) < Engine.stepWorld (src/engine/boot/Engine.ts:558)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:566) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights:fade | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights:fade | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      17
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights:fade | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:567) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      17
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / material:materials/car_glass.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin:fade / material:materials/car_glass.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / material:materials/car_glass.material.json:probe | pass 125",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin:fade / material:materials/car_glass.material.json:probe | pass 125",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / material:materials/car_glass.material.json:probe | pass 139",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin:fade / material:materials/car_glass.material.json:probe | pass 139",
+      16
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin / material:materials/car_glass.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin:fade / material:materials/car_glass.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / material:materials/rubber.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels:fade / material:materials/rubber.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / material:materials/rubber.material.json:probe | pass 125",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels:fade / material:materials/rubber.material.json:probe | pass 125",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / material:materials/rubber.material.json:probe | pass 139",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels:fade / material:materials/rubber.material.json:probe | pass 139",
+      16
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels / material:materials/rubber.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels:fade / material:materials/rubber.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights / material:materials/headlight.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights:fade / material:materials/headlight.material.json:probe | pass 0",
+      16
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      5
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      5
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      5
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:537) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      1
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:537) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      1
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_cabin | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:539) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsAllDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1435) < TAAJitterMaterialPlugin._updateMaterial (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:37) < set manager (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:24) < TAAMaterialManager._getPlugin (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:158) < (anonymous) (src/engine/render/babylon/taaJitter.ts:40) < Observer.callback (node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js:394) < Observable.notifyObservers (node_modules/@babylonjs/core/Misc/observable.pure.js:318) < new Material (node_modules/@babylonjs/core/Materials/material.pure.js:757)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:51) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < set usePhysicalLightFalloff (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:550) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < set useGLTFLightFalloff (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:573) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsLightsDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1465) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < set transparencyMode (node_modules/@babylonjs/core/Materials/material.pure.js:897) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material.markAsDirty | myco.warm:material:materials/car_glass.material.json:blend flag 48 | set alpha (node_modules/@babylonjs/core/Materials/material.pure.js:150) < (anonymous) (src/engine/render/babylon/warmUp.ts:520) < unmarked (src/engine/render/babylon/materialDirty.ts:19) < extrasOf (src/engine/render/babylon/warmUp.ts:519) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:565) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/car_glass.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < set transparencyMode (node_modules/@babylonjs/core/Materials/material.pure.js:897) < (anonymous) (src/engine/render/babylon/warmUp.ts:521) < unmarked (src/engine/render/babylon/materialDirty.ts:19) < extrasOf (src/engine/render/babylon/warmUp.ts:519) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:565) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / material:materials/car_glass.material.json | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / myco.warm:material:materials/car_glass.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin:fade / myco.warm:material:materials/car_glass.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / material:materials/car_glass.material.json | pass 125",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_cabin / material:materials/car_glass.material.json | pass 139",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin / material:materials/car_glass.material.json | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin / myco.warm:material:materials/car_glass.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_cabin:fade / myco.warm:material:materials/car_glass.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:537) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      1
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:537) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      1
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_wheels | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:539) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsAllDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1435) < TAAJitterMaterialPlugin._updateMaterial (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:37) < set manager (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:24) < TAAMaterialManager._getPlugin (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:158) < (anonymous) (src/engine/render/babylon/taaJitter.ts:40) < Observer.callback (node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js:394) < Observable.notifyObservers (node_modules/@babylonjs/core/Misc/observable.pure.js:318) < new Material (node_modules/@babylonjs/core/Materials/material.pure.js:757)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:51) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < set usePhysicalLightFalloff (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:550) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < set useGLTFLightFalloff (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:573) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsLightsDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1465) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < set transparencyMode (node_modules/@babylonjs/core/Materials/material.pure.js:897) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material.markAsDirty | myco.warm:material:materials/rubber.material.json:blend flag 48 | set alpha (node_modules/@babylonjs/core/Materials/material.pure.js:150) < (anonymous) (src/engine/render/babylon/warmUp.ts:520) < unmarked (src/engine/render/babylon/materialDirty.ts:19) < extrasOf (src/engine/render/babylon/warmUp.ts:519) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:565) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/rubber.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < set transparencyMode (node_modules/@babylonjs/core/Materials/material.pure.js:897) < (anonymous) (src/engine/render/babylon/warmUp.ts:521) < unmarked (src/engine/render/babylon/materialDirty.ts:19) < extrasOf (src/engine/render/babylon/warmUp.ts:519) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:565) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / material:materials/rubber.material.json | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / myco.warm:material:materials/rubber.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels:fade / myco.warm:material:materials/rubber.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / material:materials/rubber.material.json | pass 125",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_wheels / material:materials/rubber.material.json | pass 139",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels / material:materials/rubber.material.json | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels / myco.warm:material:materials/rubber.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:lights-dirty | myco.warm:car_wheels:fade / myco.warm:material:materials/rubber.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < Scene.addMesh (node_modules/@babylonjs/core/scene.pure.js:2333) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:876) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:537) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      1
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights | Mesh._resyncLightSources (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:1002) < new AbstractMesh (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:877) < new Mesh (node_modules/@babylonjs/core/Meshes/mesh.pure.js:516) < meshOf (src/engine/render/babylon/modelVertices.ts:102) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:537) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      1
+    ],
+    [
+      "mesh._markSubMeshesAsLightDirty | myco.warm:car_headlights | set receiveShadows (node_modules/@babylonjs/core/Meshes/abstractMesh.pure.js:548) < place (src/engine/render/babylon/warmUp.ts:475) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:539) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649) < BabylonSurface.render (src/engine/render/babylon/BabylonSurface.ts:166) < World.step (src/engine/core/World.ts:660)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsAllDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1435) < TAAJitterMaterialPlugin._updateMaterial (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:37) < set manager (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:24) < TAAMaterialManager._getPlugin (node_modules/@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.pure.js:158) < (anonymous) (src/engine/render/babylon/taaJitter.ts:40) < Observer.callback (node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js:394) < Observable.notifyObservers (node_modules/@babylonjs/core/Misc/observable.pure.js:318) < new Material (node_modules/@babylonjs/core/Materials/material.pure.js:757)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:51) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < set usePhysicalLightFalloff (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:550) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1447) < set useGLTFLightFalloff (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:573) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsLightsDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1465) < PBRMaterial.set (node_modules/@babylonjs/core/Misc/decorators.js:39) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < set transparencyMode (node_modules/@babylonjs/core/Materials/material.pure.js:897) < CopySource (node_modules/@babylonjs/core/Misc/decorators.serialization.js:30) < SerializationHelper.Clone (node_modules/@babylonjs/core/Misc/decorators.serialization.js:248) < PBRMaterial.clone (node_modules/@babylonjs/core/Materials/PBR/pbrMaterial.pure.js:786) < (anonymous) (src/engine/render/babylon/materialClone.ts:28) < keepPlugins (src/engine/render/babylon/materialClone.ts:63) < (anonymous) (src/engine/render/babylon/materialClone.ts:28)",
+      1
+    ],
+    [
+      "material.markAsDirty | myco.warm:material:materials/headlight.material.json:blend flag 48 | set alpha (node_modules/@babylonjs/core/Materials/material.pure.js:150) < (anonymous) (src/engine/render/babylon/warmUp.ts:520) < unmarked (src/engine/render/babylon/materialDirty.ts:19) < extrasOf (src/engine/render/babylon/warmUp.ts:519) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:565) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257) < BabylonRenderer.render (src/engine/render/babylon/BabylonRenderer.ts:649)",
+      1
+    ],
+    [
+      "material._markAllSubMeshesAsDirty | myco.warm:material:materials/headlight.material.json:blend | PBRMaterial._markAllSubMeshesAsTexturesAndMiscDirty (node_modules/@babylonjs/core/Materials/material.pure.js:1489) < set transparencyMode (node_modules/@babylonjs/core/Materials/material.pure.js:897) < (anonymous) (src/engine/render/babylon/warmUp.ts:521) < unmarked (src/engine/render/babylon/materialDirty.ts:19) < extrasOf (src/engine/render/babylon/warmUp.ts:519) < PipelineWarmer.build (src/engine/render/babylon/warmUp.ts:565) < PipelineWarmer.beforeRender (src/engine/render/babylon/warmUp.ts:337) < PipelineReadiness.beforeFrame (src/engine/render/babylon/pipelineReadiness.ts:257)",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights / material:materials/headlight.material.json | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights / myco.warm:material:materials/headlight.material.json:blend | pass 0",
+      1
+    ],
+    [
+      "pbr.rebuild:no-defines | myco.warm:car_headlights:fade / myco.warm:material:materials/headlight.material.json:blend | pass 0",
+      1
+    ]
+  ],
+  "worstRebuilds": 35,
+  "worstMarks": 118,
+  "limits": {
+    "maxLightRebuilds": 0,
+    "maxMarks": 0
+  },
+  "pass": false
+}
