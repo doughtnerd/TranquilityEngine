@@ -1,6 +1,6 @@
 # 0689. Skies get ray-marched volumetric clouds, and a terrain plugin draws heightmap terrain with splat layers
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [0774](0774-a-volumetric-layers-coverage-is-the-share-of-its-shell-holding-cloud.md) (the base shape is spread evenly before coverage cuts it, so coverage is the share of the shell holding cloud; density is no longer multiplied by coverage)
 - **Date:** 2026-12-06
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

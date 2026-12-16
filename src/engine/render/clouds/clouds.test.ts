@@ -187,6 +187,39 @@ describe("the cloud march (KSL)", () => {
   });
 });
 
+describe("cloud coverage over the generated noise (KSL)", () => {
+  /** An atlas the generator kernel writes, read texel by texel (nearest) and kept once computed. */
+  const generated = (kernel: "noiseBase" | "noiseDetail", layout: (typeof CLOUD_NOISE)[keyof typeof CLOUD_NOISE]) => {
+    const write = CLOUD_KERNELS[kernel].source.js().fn(CLOUD_KERNELS[kernel].entry);
+    const [w, h] = cloudAtlasSize(layout);
+    const texels = new Map<number, number[]>();
+    return (uv: KslValue) => {
+      const [u, v] = vec(uv);
+      const x = Math.min(w - 1, Math.max(0, Math.floor(u! * w))), y = Math.min(h - 1, Math.max(0, Math.floor(v! * h)));
+      let t = texels.get(y * w + x);
+      if (!t) texels.set(y * w + x, (t = vec(write([(x + 0.5) / w, (y + 0.5) / h]))));
+      return t;
+    };
+  };
+  const textures = { cloudBase: generated("noiseBase", CLOUD_NOISE.base), cloudDetail: generated("noiseDetail", CLOUD_NOISE.detail) };
+  const density = CLOUD_VOLUME.js({ uniforms: uniformsOf(new Float32Array(CLOUD_UNIFORMS.length * 4)), textures }).fn("cvDensity");
+
+  it("is about the share of the shell holding cloud (ADR 0774): a fifth of it at 0.2, most of it at 0.7", () => {
+    // Points across one noise period at the middle of a cumulus shell, where the height gradient is 1.
+    const period = 12000;
+    const shape = [1 / period, 8 / period, 1, 1];
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const points = Array.from({ length: 400 }, () => [rnd() * period, 2750, rnd() * period]);
+    const share = (coverage: number) => points.filter((p) => num(density(p, [1500, 4000, coverage, 0.02], shape, false)) > 0).length / points.length;
+    expect(share(0)).toBe(0);
+    for (const coverage of [0.2, 0.45, 0.7]) expect(Math.abs(share(coverage) - coverage)).toBeLessThan(0.1);
+    // How dense a cloud's core is follows the layer's density, not its coverage.
+    const core = (coverage: number) => Math.max(...points.map((p) => num(density(p, [1500, 4000, coverage, 0.02], shape, false))));
+    expect(core(0.2)).toBeGreaterThan(0.5 * core(0.7));
+  }, 30000);
+});
+
 describe("cloud kernels' shader texts", () => {
   it("bind exactly the uniforms and textures each kernel declares, in WGSL and GLSL", () => {
     for (const k of Object.values(CLOUD_KERNELS)) {

@@ -17,7 +17,7 @@
  * Heights are metres above the ground, on a planet of Earth's radius (the shells curve down to the horizon).
  */
 import { fl, shaderSource } from "../shaderSource/shaderSource";
-import { CLOUD_NOISE, CLOUD_UNIFORMS, cloudAtlasSize, type CloudNoiseLayout } from "./cloudFrame";
+import { CLOUD_BASE_RANGE, CLOUD_NOISE, CLOUD_UNIFORMS, cloudAtlasSize, type CloudNoiseLayout } from "./cloudFrame";
 
 const atlas = (name: string, n: CloudNoiseLayout) => {
   const [w, h] = cloudAtlasSize(n);
@@ -148,9 +148,14 @@ FN(KF, cvDensity, KV3 pos, KV4 shell, KV4 shape, KB detail) {
   if (h < 0.0 || h > 1.0) { return 0.0; }
   VAR(KV4, n) = cvBaseNoise(KV3(pos.x, pos.z, pos.y) * shape.x);
   VAR(KF, low) = n.y * 0.625 + n.z * 0.25 + n.w * 0.125;
-  VAR(KF, base) = clamp(cvRemap(n.x, low - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0) * cvHeightGradient(h, shape.z);
+  VAR(KF, shaped) = cvRemap(n.x, low - 1.0, 1.0, 0.0, 1.0);
+  // ADR 0774: spread evenly over 0-1 (smoothstep standing in for the shape's cumulative distribution), so coverage is
+  // about the share of the shell holding cloud.
+  VAR(KF, base) = smoothstep(${fl(CLOUD_BASE_RANGE[0])}, ${fl(CLOUD_BASE_RANGE[1])}, shaped) * cvHeightGradient(h, shape.z);
   VAR(KF, cov) = shell.z;
-  VAR(KF, c) = clamp(cvRemap(base, 1.0 - cov, 1.0, 0.0, 1.0), 0.0, 1.0) * cov;
+  if (cov <= 0.0) { return 0.0; }
+  // 0 at a cloud's edge, rising towards its core; how dense the core is is the layer's density, not its coverage.
+  VAR(KF, c) = clamp(cvRemap(base, 1.0 - cov, 1.0, 0.0, 1.0), 0.0, 1.0);
   if (c <= 0.0) { return 0.0; }
   if (detail) {
     VAR(KV4, d) = cvDetailNoise(KV3(pos.x, pos.z, pos.y) * shape.y);
