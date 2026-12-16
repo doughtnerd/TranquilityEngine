@@ -1,6 +1,6 @@
 # 0118. Model parts keep their node pivots, glTF lights and cameras become engine nodes, material assets and physical graphs gain every glTF material feature, and material variants are picked on the MeshRenderer
 
-- **Status:** Proposed
+- **Status:** Proposed; amended by 0776 (a node-space mesh carries its LOD levels, bounds and occluder stand-in, and its tangents, into node space)
 - **Date:** 2026-11-07
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

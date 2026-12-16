@@ -22,7 +22,7 @@ import { Assets, normalizeAssetPath, sidecarValue } from "./Assets";
 import { BUILTIN_MESHES, builtinMeshData, type BuiltinMesh } from "./builtinMeshes";
 import { Mat4 } from "../core/math";
 import { LIGHTMAP_UV_SUFFIX, splitSpriteRef, type ImportSettings } from "./importSettings";
-import type { ModelLods } from "./lod/types";
+import type { Bounds6, ModelLods } from "./lod/types";
 import { onceWarner } from "../core/onceWarnings";
 
 /** @internal True for a model file the engine imports. */
@@ -449,7 +449,9 @@ const nodeSpace = new WeakMap<ModelMesh, ModelMesh>();
 
 /**
  * A model-space mesh in its node's space (ADR 0118): its vertices through the inverse of its
- * pose, made once per mesh. The mesh itself when its pose is the identity.
+ * pose, made once per mesh. The mesh itself when its pose is the identity. Its generated levels,
+ * bounds and occluder stand-in (ADR 0542, 0543) move with it (ADR 0776): every level shares the
+ * node-space vertices, so a level switch never draws or culls the part at its model-space place.
  */
 function nodeSpaceMesh(mesh: ModelMesh): ModelMesh {
   const pose = mesh.pose;
@@ -468,13 +470,14 @@ function nodeSpaceMesh(mesh: ModelMesh): ModelMesh {
     positions[i + 1] = y;
     positions[i + 2] = z;
   }
+  const [qx, qy, qz, qw] = pose.rotation;
+  const conj = new Float64Array(16);
+  Mat4.compose(conj, 0, [0, 0, 0], 0, [-qx, -qy, -qz, qw], 0, [1, 1, 1], 0);
+  const [sx, sy, sz] = pose.scale;
+  const mirrored = sx * sy * sz < 0;
   let normals: Float32Array | null = null;
   if (d.normals) {
     // Normals go through the inverse transpose of the inverse's linear part: scale · rotation⁻¹.
-    const [qx, qy, qz, qw] = pose.rotation;
-    const conj = new Float64Array(16);
-    Mat4.compose(conj, 0, [0, 0, 0], 0, [-qx, -qy, -qz, qw], 0, [1, 1, 1], 0);
-    const [sx, sy, sz] = pose.scale;
     normals = new Float32Array(d.normals.length);
     for (let i = 0; i < normals.length; i += 3) {
       let [x, y, z] = Mat4.transformPoint(conj, 0, d.normals[i], d.normals[i + 1], d.normals[i + 2]);
@@ -487,12 +490,69 @@ function nodeSpaceMesh(mesh: ModelMesh): ModelMesh {
       normals[i + 2] = z / len;
     }
   }
-  let indices = d.indices;
-  if (pose.scale[0] * pose.scale[1] * pose.scale[2] < 0) {
-    indices = Uint32Array.from(d.indices);
-    for (let i = 0; i + 2 < indices.length; i += 3) [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
+  let tangents = mesh.tangents;
+  if (tangents) {
+    // Tangents are directions: through the inverse's linear part, rotation⁻¹ then 1 / scale; a mirror flips handedness.
+    const src = tangents;
+    const t = new Float32Array(src.length);
+    for (let i = 0; i < t.length; i += 4) {
+      let [x, y, z] = Mat4.transformPoint(conj, 0, src[i], src[i + 1], src[i + 2]);
+      x /= sx;
+      y /= sy;
+      z /= sz;
+      const len = Math.hypot(x, y, z) || 1;
+      t[i] = x / len;
+      t[i + 1] = y / len;
+      t[i + 2] = z / len;
+      t[i + 3] = mirrored ? -src[i + 3] : src[i + 3];
+    }
+    tangents = t;
   }
-  out = { ...mesh, data: { ...d, positions, normals, indices }, pose: undefined };
+  const flipped = (src: Uint32Array): Uint32Array => {
+    if (!mirrored) return src;
+    const out = Uint32Array.from(src);
+    for (let i = 0; i + 2 < out.length; i += 3) [out[i + 1], out[i + 2]] = [out[i + 2], out[i + 1]];
+    return out;
+  };
+  const nodeMesh = (m: ModelMesh): ModelMesh => ({ ...m, data: { ...m.data, positions, normals, indices: flipped(m.data.indices) }, ...(tangents !== undefined ? { tangents } : {}), pose: undefined });
+  const result = nodeMesh(mesh) as { -readonly [K in keyof ModelMesh]: ModelMesh[K] };
+  const lods = mesh.lods;
+  if (lods) {
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
+    }
+    const bounds: Bounds6 = positions.length ? [x0, y0, z0, x1, y1, z1] : lods.bounds;
+    // Errors are fractions of the bounds' diagonal; a turned box's diagonal differs, so each keeps its length in node units.
+    const diagonal = (b: Bounds6) => Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+    const meanScale = Math.cbrt(Math.abs(sx * sy * sz)) || 1;
+    const k = diagonal(bounds) > 0 ? diagonal(lods.bounds) / (diagonal(bounds) * meanScale) : 1;
+    const rescale = Math.abs(k - 1) > 1e-6;
+    let occluder = lods.occluder;
+    if (occluder && (mirrored || rescale)) {
+      let neighbors = occluder.neighbors;
+      if (mirrored) {
+        // Swapping a triangle's last two corners turns its edges (0-1, 1-2, 2-0) into (0-2, 2-1, 1-0): neighbours reverse.
+        neighbors = Uint32Array.from(neighbors);
+        for (let i = 0; i + 2 < neighbors.length; i += 3) [neighbors[i], neighbors[i + 2]] = [neighbors[i + 2], neighbors[i]];
+      }
+      const triangleErrors = rescale ? occluder.triangleErrors.map((e) => e * k) : occluder.triangleErrors;
+      occluder = { ...occluder, indices: flipped(occluder.indices), neighbors, error: occluder.error * k, triangleErrors };
+    }
+    result.lods = {
+      ...lods,
+      levels: lods.levels.map((l) => ({ ...l, error: l.error * k, drawError: l.drawError * k, mesh: l.mesh === mesh ? result : nodeMesh(l.mesh) })),
+      occluder,
+      bounds,
+    };
+  }
+  out = result;
   nodeSpace.set(mesh, out);
   return out;
 }

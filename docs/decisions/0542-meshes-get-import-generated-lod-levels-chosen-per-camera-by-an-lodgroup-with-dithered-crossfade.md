@@ -1,6 +1,6 @@
 # 0542. Meshes get LOD levels generated at import, chosen per camera by an `LODGroup`, with dithered crossfade
 
-- **Status:** Accepted (owner, 2026-11-28, after the RFC round); amended by 0544 (auto batches draw through per-pass thin buffers while levels are applied)
+- **Status:** Accepted (owner, 2026-11-28, after the RFC round); amended by 0544 (auto batches draw through per-pass thin buffers while levels are applied), 0776 (a node-space mesh's levels, bounds and errors move into node space with it)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
