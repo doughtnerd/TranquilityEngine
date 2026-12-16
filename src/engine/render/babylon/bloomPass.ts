@@ -15,7 +15,9 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { BLOOM_KERNELS, BLOOM_UNIFORMS, bloomLevelSizes, bloomScatter } from "../bloomShaders";
+import { SSLF_DEFAULTS } from "../postEffects";
 import { FrameGraphExposedPostProcessTask, type BabylonAutoExposure } from "./autoExposure";
+import { BabylonScreenSpaceLensFlare } from "./screenSpaceLensFlare";
 
 type Kernel = keyof typeof BLOOM_KERNELS;
 
@@ -39,12 +41,19 @@ export interface BloomPassOptions {
   exposure: BabylonAutoExposure | null;
   /** Any texture, bound where the prefilter's exposure sampler is unread (no automatic exposure). */
   placeholder: () => BaseTexture;
+  /** ADR 0785 §4.3: add the screen-space lens flare pass, from the level at mip bias 1 (the plan's `sslf`). */
+  sslf?: boolean;
 }
 
 /** One camera's bloom passes. */
 export class BabylonBloom {
   /** The bloom at half the camera's size, for the finish pass to composite. */
   readonly output: FrameGraphTextureHandle;
+  /**
+   * ADR 0785 §4.3: the screen-space lens flare, read from the chain's level at mip bias 1 after the downsamples, whose
+   * output the finish pass adds to `output`; null without it.
+   */
+  readonly sslf: BabylonScreenSpaceLensFlare | null = null;
   /** The prefilter's `bloomShape` (threshold, exposure, automatic exposure on) and the upsamples' scatter. */
   private readonly shape: [number, number, number, number] = [0.9, 1, 0, 0];
   private scatter = bloomScatter(0.85);
@@ -90,6 +99,10 @@ export class BabylonBloom {
     down.push(prefilter.outputTexture);
     for (let k = 1; k < sizes.length; k++) {
       down.push(pass("downsample", `bloomDown${i}_${k}`, down[k - 1]!, sizes[k - 1]!, target(`bloomDown${i}_${k}`, sizes[k]!)).outputTexture);
+    }
+    if (o.sslf) {
+      const level = Math.min(SSLF_DEFAULTS.bloomMipBias, down.length - 1);
+      this.sslf = new BabylonScreenSpaceLensFlare(graph, scene, { index: i, source: down[level]!, size: sizes[level]!, exposure: o.exposure, placeholder: o.placeholder, aspect: o.size.width / Math.max(1, o.size.height) });
     }
     let up = down[down.length - 1]!;
     for (let k = sizes.length - 2; k >= 0; k--) {

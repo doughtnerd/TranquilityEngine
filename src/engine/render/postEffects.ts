@@ -4,6 +4,7 @@
  */
 import { UPSCALE_MODES, type QualityTier, type UpscaleMode } from "../core/graphics";
 import type { PostProcessing } from "./components";
+import { FILM_GRAIN_DEFAULT_INTENSITY, FILM_GRAIN_DEFAULT_RESPONSE } from "./filmGrain";
 import type { UpscaleRequest } from "./passPlan";
 import { ev100FromCamera, exposureFromEv100, type MeteringMode } from "./exposure";
 import type { SSGIQuality } from "./ssgi";
@@ -51,7 +52,57 @@ export interface PostEffects {
    * upscaled image unsharpened. Absent reads as the default.
    */
   sharpening?: number;
+  /**
+   * ADR 0785 §4.4: Panini projection (HDRP's Distance and Crop to Fit, each 0–1), after the upscaler, DoF and motion blur.
+   * Null or absent: off. The pass still skips itself below a 60° horizontal field of view (`paniniActive`).
+   */
+  panini?: { distance: number; cropToFit: number } | null;
+  /**
+   * ADR 0785 §4.5: film grain in the finish pass, after tone mapping: a procedural size or a custom tileable texture,
+   * its intensity and response (each 0–1). Null or absent: off.
+   */
+  filmGrain?: FilmGrain | null;
+  /** ADR 0785 §4.3: screen-space lens flare, from bloom's mip (so only with `bloom`). Null or absent: off. */
+  sslf?: ScreenSpaceLensFlare | null;
 }
+
+/** ADR 0785 §4.5: the grain a camera adds (`PostEffects.filmGrain`), its values held to their ranges. */
+export interface FilmGrain {
+  /** A built-in size, or `custom` (`texture`). */
+  type: "fine" | "medium" | "large" | "custom";
+  /** `custom` only: the tileable greyscale texture (asset path). */
+  texture: string;
+  intensity: number;
+  response: number;
+}
+
+/**
+ * ADR 0785 §4.3: screen-space lens flare (HDRP's), its fields held to their ranges. `tint` is linear RGB. The advanced
+ * settings keep HDRP's defaults inside the effect (`SSLF_DEFAULTS`).
+ */
+export interface ScreenSpaceLensFlare {
+  intensity: number;
+  tint: readonly [number, number, number];
+  regular: number;
+  reversed: number;
+  warped: number;
+  streaks: number;
+  /** 0–1. */
+  streakLength: number;
+  /** Degrees, 0 horizontal. */
+  streakAngle: number;
+  /** 0–1. */
+  streakThreshold: number;
+  /** 0–1. */
+  chromaticAberration: number;
+}
+
+/**
+ * ADR 0785 §4.3: HDRP's Screen Space Lens Flare advanced settings, kept inside the effect: the bloom mip it reads (bias
+ * 1: quarter of the output, bloom's second level), where the regular ghosts start and how much each further sample
+ * scales, the samples per kind, and the vignette weight that fades samples near the screen's edge.
+ */
+export const SSLF_DEFAULTS = Object.freeze({ bloomMipBias: 1, startingPosition: 1.25, scale: 1.5, samples: 1, vignette: 1 });
 
 /** ADR 0780 §1.7: the RCAS sharpening a camera's settings don't set (the ADR's default, an open question there). */
 export const DEFAULT_SHARPENING = 0.25;
@@ -134,7 +185,29 @@ export type PostSettings = Pick<
 > &
   ExposureSettings &
   Partial<Pick<PostProcessing, "temperature" | "tint">> & // ADR 0722's white balance, optional as ADR 0686's fields
-  { sharpening?: number }; // ADR 0780 §1.7, optional likewise
+  { sharpening?: number } & // ADR 0780 §1.7, optional likewise
+  Partial<Pick<PostProcessing, PostFeatureField>>; // ADR 0785 §4, optional likewise
+
+/** ADR 0785 §4.3–4.5's `PostProcessing` fields: Panini, film grain and screen-space lens flare. */
+type PostFeatureField =
+  | "panini"
+  | "paniniDistance"
+  | "paniniCropToFit"
+  | "filmGrain"
+  | "filmGrainTexture"
+  | "filmGrainIntensity"
+  | "filmGrainResponse"
+  | "screenSpaceLensFlare"
+  | "sslfIntensity"
+  | "sslfTint"
+  | "sslfRegular"
+  | "sslfReversed"
+  | "sslfWarped"
+  | "sslfStreaks"
+  | "sslfStreakLength"
+  | "sslfStreakAngle"
+  | "sslfStreakThreshold"
+  | "sslfChromaticAberration";
 
 export interface ResolvedPost {
   /** The composer's effects, or null to render directly (no composer). Automatic exposure always has them (ADR 0686). */
@@ -176,8 +249,13 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
     ssr: post && tier.ssr !== "off" && s!.screenSpaceReflections && s!.ssrIntensity > 0 ? { intensity: s!.ssrIntensity, maxDistance: positive(s!.ssrMaxDistance, 50), thickness: positive(s!.ssrThickness, 0.5), quality: tier.ssr } : null,
     ssgi: post && tier.ssgi !== "off" && s!.screenSpaceGI && s!.ssgiIntensity > 0 ? { intensity: s!.ssgiIntensity, radius: positive(s!.ssgiRadius, 5), quality: tier.ssgi } : null,
     sharpening: on ? Math.min(1, Math.max(0, finiteOr(s!.sharpening, DEFAULT_SHARPENING))) : DEFAULT_SHARPENING,
+    panini: post ? paniniOf(s!) : null,
+    filmGrain: post ? filmGrainOf(s!) : null,
+    sslf: null,
   };
-  const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur || effects.ssr || effects.ssgi);
+  // ADR 0785 §4.3: written into bloom, so only where bloom runs and the tier allows it.
+  effects.sslf = post && effects.bloom && tier.screenSpaceLensFlare ? sslfOf(s!) : null;
+  const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur || effects.ssr || effects.ssgi || effects.panini || effects.filmGrain);
   const needsComposer = (post && anyEffect) || !!autoExposure || effects.antialias === "smaa" || effects.antialias === "fxaa" || effects.antialias === "taa";
   return { composer: needsComposer ? effects : null, toneMapping, exposure };
 }
@@ -210,6 +288,57 @@ function autoExposureOf(s: PostSettings): AutoExposure {
     speedUp: Math.max(0, num(s.adaptationSpeedUp, 3)),
     speedDown: Math.max(0, num(s.adaptationSpeedDown, 1)),
     metering: s.autoExposureMetering === "average" ? "average" : "centerWeighted",
+  };
+}
+
+/** A finite number held to 0–1, else `fallback`. */
+function unit(n: number | undefined, fallback: number): number {
+  return Math.min(1, Math.max(0, finiteOr(n, fallback)));
+}
+
+/** A finite multiplier of at least 0, else `fallback`. */
+function multiplier(n: number | undefined, fallback: number): number {
+  return Math.max(0, finiteOr(n, fallback));
+}
+
+/** ADR 0785 §4.4: Panini when asked, with a strength above 0 (HDRP's Distance; 0 is no change). */
+function paniniOf(s: PostSettings): PostEffects["panini"] {
+  if (!s.panini) return null;
+  const distance = unit(s.paniniDistance, 1);
+  return distance > 0 ? { distance, cropToFit: unit(s.paniniCropToFit, 1) } : null;
+}
+
+/** ADR 0785 §4.5: grain when a type is picked with an intensity above 0; `custom` also needs its texture. */
+function filmGrainOf(s: PostSettings): PostEffects["filmGrain"] {
+  const type = s.filmGrain;
+  if (type !== "fine" && type !== "medium" && type !== "large" && type !== "custom") return null;
+  const texture = s.filmGrainTexture ?? "";
+  if (type === "custom" && !texture) return null;
+  const intensity = unit(s.filmGrainIntensity, FILM_GRAIN_DEFAULT_INTENSITY);
+  if (intensity <= 0) return null;
+  return { type, texture: type === "custom" ? texture : "", intensity, response: unit(s.filmGrainResponse, FILM_GRAIN_DEFAULT_RESPONSE) };
+}
+
+/** sRGB (0–1) to linear by the backend's 2.2 gamma (Babylon's `ToLinearSpace`, as the materials' colours). */
+const toLinear = (c: number | undefined): number => Math.pow(Math.max(0, finiteOr(c, 1)), 2.2);
+
+/** ADR 0785 §4.3: screen-space lens flare when asked with an intensity above 0. */
+function sslfOf(s: PostSettings): PostEffects["sslf"] {
+  if (!s.screenSpaceLensFlare) return null;
+  const intensity = multiplier(s.sslfIntensity, 1);
+  if (intensity <= 0) return null;
+  const t = s.sslfTint;
+  return {
+    intensity,
+    tint: [toLinear(t?.r), toLinear(t?.g), toLinear(t?.b)],
+    regular: multiplier(s.sslfRegular, 1),
+    reversed: multiplier(s.sslfReversed, 1),
+    warped: multiplier(s.sslfWarped, 1),
+    streaks: multiplier(s.sslfStreaks, 1),
+    streakLength: unit(s.sslfStreakLength, 0.5),
+    streakAngle: finiteOr(s.sslfStreakAngle, 0),
+    streakThreshold: unit(s.sslfStreakThreshold, 0.25),
+    chromaticAberration: unit(s.sslfChromaticAberration, 0),
   };
 }
 
