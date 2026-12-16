@@ -1,0 +1,10 @@
+[package]
+name = "msdf-core"
+description = "Myco mesh distance fields (ADR 0784 §1): closest distances over lb-core's BVH, the sign by back-face rays, the narrow band, the mip, the packed result."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lb-core.workspace = true

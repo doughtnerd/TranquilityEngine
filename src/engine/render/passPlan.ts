@@ -59,7 +59,10 @@ export type PassKind =
   | "sslf"
   | "ca"
   | "finish"
-  | "fxaa";
+  | "fxaa"
+  // ADR 0784 §8: dynamic GI's gather, then its traced reflections, per camera before its render pass (bodies in T40).
+  | "gi"
+  | "giReflections";
 
 /**
  * ADR 0785: what a camera asks of the HDRP-gap passes, each part resolved by the task that owns the feature (the frame
@@ -220,8 +223,19 @@ export interface CameraPassPlan {
    * is `decalEmissive`.
    */
   readonly dbuffer: DBufferRequest | null;
+  /**
+   * ADR 0784 §6–§8: dynamic GI's screen gather (`gi`) and traced reflections (`giReflections`) for this camera, before
+   * its render pass, or null without (GI off or `low`, WebGL2, cameras without the pass). Filled by T40.
+   */
+  readonly gi: GiPassPlan | null;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
+}
+
+/** ADR 0784: what a camera's GI passes are built with (the gather's mode and reflections' ray rate). */
+export interface GiPassPlan {
+  readonly gather: "screenProbes" | "adaptiveProbes";
+  readonly reflections: "off" | "quarter" | "full";
 }
 
 /** The geometry pass's textures beside view depth (see `CameraPassPlan.geometry`). */
@@ -409,6 +423,7 @@ export function planCameraPasses(
     transmissive,
     planar,
     dbuffer,
+    gi: null,
   };
   return { ...plan, key: layoutKey(plan) };
 }
@@ -441,6 +456,7 @@ export function planPlanarView(o: { msaa: boolean }): CameraPassPlan {
     upscale: null,
     planar: null,
     dbuffer: null,
+    gi: null,
   };
   return { ...plan, key: `mirror:${layoutKey(plan)}` };
 }

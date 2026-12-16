@@ -1,0 +1,18 @@
+[package]
+name = "msdf-wasm"
+description = "Myco mesh distance fields (ADR 0784 §1): the editor's and export's module. Never loaded by games."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+msdf-core.workspace = true
+wasm-bindgen.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
