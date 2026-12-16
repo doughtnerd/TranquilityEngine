@@ -1,0 +1,75 @@
+/**
+ * The queue kernels (ADR 0781 §4): `CLEAR` empties a view's queues, bins and counters before its culling; `ARM` closes a
+ * queue before the pass that drains it: its count clamped to its capacity, the drain's indirect dispatch arguments
+ * written, and the queue the drain fills emptied (the BVH's two queues swap each level).
+ *
+ * The arguments go into the `dispatch` buffer (`ClusterQueue` records, at the same header index and `DISPATCH_X`
+ * word), not into the queue headers themselves: a dispatch may not read its indirect arguments from a buffer it also
+ * binds read-write (WebGPU usage scopes), and every drain fills a queue. Bevy counts its dispatches as it pushes
+ * (`cull_instances.wesl:71-73`); a pass of one invocation instead clamps to the capacity and spreads a large count over
+ * two dimensions, as `gpuKernels/layout.ts`'s `dispatchGroups`. Internal: not public API.
+ */
+import { clusterKernel, WORKGROUP } from "./shared";
+
+export const CLEAR_KERNEL = clusterKernel(
+  "mycoClusterClear",
+  [
+    ["queues", "storage"],
+    ["bins", "storage"],
+    ["counters", "storage"],
+  ],
+  false,
+  [],
+  `
+@compute @workgroup_size(${WORKGROUP})
+fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid: vec3u) {
+  let t = itemOf(id, grid);
+  if (t < params.bins) {
+    let at = params.firstBin + t;
+    atomicStore(&bins[at].count, 0u);
+    atomicStore(&bins[at].cursor, 0u);
+  }
+  if (t < QUEUES_PER_VIEW) {
+    let h = params.firstQueue + t;
+    atomicStore(&queues[h].count, 0u);
+    atomicStore(&queues[h].dropped, 0u);
+  }
+  if (t == 0u) {
+    let v = params.view;
+    atomicStore(&counters[v].visibleInstances, 0u);
+    atomicStore(&counters[v].visibleClusters, 0u);
+    atomicStore(&counters[v].triangles, 0u);
+    atomicStore(&counters[v].testedClusters, 0u);
+    atomicStore(&counters[v].droppedNodes, 0u);
+    atomicStore(&counters[v].droppedClusters, 0u);
+    atomicStore(&counters[v].droppedVisible, 0u);
+  }
+}
+`,
+);
+
+export const ARM_KERNEL = clusterKernel(
+  "mycoClusterArm",
+  [
+    ["queues", "storage"],
+    ["dispatch", "storage"],
+  ],
+  false,
+  [],
+  `
+@compute @workgroup_size(1)
+fn main() {
+  let h = params.firstQueue + params.read;
+  let count = min(atomicLoad(&queues[h].count), queues[h].capacity);
+  atomicStore(&queues[h].count, count);
+  let groups = (count * params.lanes + WORKGROUP - 1u) / WORKGROUP;
+  let x = min(groups, 65535u);
+  dispatch[h].dispatchX = x;
+  dispatch[h].dispatchY = select(1u, (groups + x - 1u) / max(x, 1u), x > 0u);
+  dispatch[h].dispatchZ = 1u;
+  if (params.write != CLUSTER_NONE) {
+    atomicStore(&queues[params.firstQueue + params.write].count, 0u);
+  }
+}
+`,
+);
