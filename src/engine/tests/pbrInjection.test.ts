@@ -36,7 +36,7 @@ const PREVIOUS: PbrPoint[] = ["previousPosition"];
 /** Expressions of Babylon's translucency, each replaced once with the code in parentheses. */
 const TRANSLUCENCY: PbrPoint[] = ["translucencyFront", "translucencyIrradiance"];
 /** ADR 0785, 0780 §1.4: points tested one by one below (their restatements are captures). */
-const OWN_TESTS: PbrPoint[] = ["surfaceNormal", "areaLighting", "geometryNormalAlpha", "linearVelocityBlue"];
+const OWN_TESTS: PbrPoint[] = ["surfaceNormal", "areaLighting", "geometryNormalAlpha", "linearVelocityBlue", "lightSkip"];
 /** Lines holding nothing but ";": WebGL2's processing drops them, so a replacement must never leave one (ground rule 12). */
 const LONE_SEMICOLONS = /^\s*;\s*$/gm;
 
@@ -97,6 +97,26 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
         for (const re of [/computeAreaPreLightingInfoWithTexture\(/g, /preInfo\s*=\s*computeAreaPreLightingInfo\(/g, /info\s*=\s*computeAreaLighting\(/g]) expect(count(patched, re)).toBe(count(source.fragment, re));
         expect(count(patched, LONE_SEMICOLONS)).toBe(count(source.fragment, LONE_SEMICOLONS));
         expect(() => pbrInjections(language, "fragment", { areaLighting: "a$1" })).toThrow(/"\$"/);
+      });
+
+      it("lightSkip joins its condition, with the light's index, to the #if opening each light's body, which compiles it all out", () => {
+        const entries = pbrInjections(language, "fragment", { lightSkip: "defined(CLUSTLIGHT{X}) && defined(SKIP)" });
+        const [key] = Object.keys(entries);
+        const matches = [...source.fragment.matchAll(new RegExp(key!.slice(1), "g"))];
+        const lights = count(source.fragment, /aggShadow\s*\+=\s*shadow\s*;/g);
+        expect(lights).toBeGreaterThan(1);
+        expect(matches).toHaveLength(lights);
+        expect(matches.map((m) => m[1])).toEqual(matches.map((_, i) => String(i)));
+        const patched = patch(source.fragment, entries);
+        for (let i = 0; i < lights; i++) {
+          // The light's `#ifdef`, then its condition with the code joined, then the empty branch, then the body (its colour first).
+          const lightDiffuse = `(?:light${i}\\.vLightDiffuse|vLightDiffuse${i})`; // with uniform buffers, and without (NullEngine)
+          expect(patched).toMatch(new RegExp(`#ifdef LIGHT${i}\\s*#if defined\\(SHADOWONLY\\) \\|\\| defined\\(LIGHTMAP\\) && defined\\(LIGHTMAPEXCLUDED${i}\\) && defined\\(LIGHTMAPNOSPECULAR${i}\\) \\|\\| defined\\(CLUSTLIGHT${i}\\) && defined\\(SKIP\\)\\s*#else\\s*(?:var|vec4)\\s+diffuse${i}\\b[^;]*${lightDiffuse}`));
+        }
+        expect(count(patched, /defined\(SKIP\)/g)).toBe(lights);
+        expect(count(patched, LONE_SEMICOLONS)).toBe(count(source.fragment, LONE_SEMICOLONS));
+        expect(() => pbrInjections(language, "fragment", { lightSkip: "a$1" })).toThrow(/"\$"/);
+        expect(() => pbrInjections(language, "fragment", { lightSkip: "a\nb" })).toThrow(/one-line/);
       });
 
       it("geometryNormalAlpha replaces the alpha of both geometry-pass normal writes, keeping each statement whole", () => {

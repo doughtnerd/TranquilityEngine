@@ -101,7 +101,7 @@ export class ManyLightsFeed {
     }
     s.range = l.range > 0 ? l.range : 0;
     const c = light.diffuse;
-    const k = light.intensity;
+    const k = light.getScaledIntensity(); // the photometric scale too, as Babylon uploads `vLightDiffuse`
     s.color[0] = c.r * k;
     s.color[1] = c.g * k;
     s.color[2] = c.b * k;
