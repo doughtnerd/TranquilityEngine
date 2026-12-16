@@ -136,7 +136,7 @@ function propPrefab(rel, prop, { swap = {}, extra = [] } = {}) {
   return prefab(rel, nodes, `prefab: ${prop}`);
 }
 
-for (const prop of ["bin", "bollard", "vending", "hydrant", "ac_unit", "pipe", "water_tank", "antenna", "bench", "bus_shelter", "streetlamp"]) propPrefab(`props/${prop}`, prop);
+for (const prop of ["flood_pole", "bin", "bollard", "vending", "hydrant", "ac_unit", "pipe", "water_tank", "antenna", "bench", "bus_shelter", "streetlamp"]) propPrefab(`props/${prop}`, prop);
 const LAMP_COLOURS = { sodium: [1, 0.72, 0.42, 1], led: [0.82, 0.9, 1, 1] };
 for (const [k, c] of Object.entries(LAMP_COLOURS)) propPrefab(`props/streetlamp_lit_${k}`, "streetlamp", { extra: [node("light", "Lamp Light", "root", [T([0, 5.8, 1.45]), pointLight(c, 30, 12)])] });
 propPrefab("props/vending_lit", "vending", { extra: [node("light", "Screen Glow", "root", [T([0, 1.2, 0.9]), pointLight([0.6, 0.9, 1, 1], 4, 5)])] });
@@ -360,7 +360,7 @@ for (const bld of buildings) {
 const signSlots = [];
 for (const bld of buildings) {
   signSlots.push({ bld, shape: "banner", along: rand.range(-0.5, 0.5), out: 0.25, y: 3.95 });
-  for (let k = 0; k < 2; k++) signSlots.push({ bld, shape: "blade", along: (k ? 1 : -1) * (bld.w / 2 - 1.2), out: 0.8, y: rand.range(5, 4 + Math.min(bld.floors, 5) * FLOOR_M * 0.6) });
+  for (let k = 0; k < 2; k++) signSlots.push({ bld, shape: "blade", along: (k ? 1 : -1) * (bld.w / 2 - 1.2), out: 0.1, y: rand.range(5, Math.max(5, Math.min(4 + Math.min(bld.floors, 5) * FLOOR_M * 0.6, bld.floors * FLOOR_M - 2.2))) });
   if (bld.floors >= 6) signSlots.push({ bld, shape: "emblem", along: rand.range(-bld.w / 4, bld.w / 4), out: 0.1, y: rand.range(8, Math.min(bld.floors * FLOOR_M - 2, 30)) });
 }
 const chosenSigns = choose(signSlots.filter((s) => s.shape !== "banner" || s.bld.w >= 7), NEON_SIGNS, (s) => facePoint(s.bld, s.along, s.out, s.y));
@@ -495,12 +495,16 @@ for (let k = 0; k < SHADOW_SPOTS; k++) {
   } else {
     const t = k - 8;
     const sx = t % 2 ? 1 : -1;
-    pos = [sx * (STREET / 2 + SIDEWALK - 0.6), CURB + 8, -half + 40 + t * 34];
+    pos = [sx * (STREET / 2 + 0.9), CURB + 9, -half + 40 + t * 34];
     target = [-sx * 2, 0, pos[2] + 6];
   }
   const { yaw, pitch } = lookAngles(pos, target);
   counts.shadowSpots++;
-  add(node(`flood${k}`, `Floodlight ${k + 1}`, "lights", [T(pos, viewQ(yaw, pitch)), spotLight([0.85, 0.92, 1, 1], 120, 36, 60, { castShadows: true, shadowQuality: "pcf", shadowSoftness: 0.3, volumetricIntensity: 1.5 })]));
+  prop("flood_pole", "props/flood_pole", "lights", [pos[0], CURB, pos[2]], yawQ(yaw));
+  // The light sits half a metre in front of the lamp head, so the pole's own parts don't shadow it.
+  const ahead = [Math.sin(yaw * Math.PI / 180) * Math.cos(pitch * Math.PI / 180), Math.sin(pitch * Math.PI / 180), Math.cos(yaw * Math.PI / 180) * Math.cos(pitch * Math.PI / 180)];
+  const at = pos.map((v, c) => v + ahead[c] * 0.6);
+  add(node(`flood${k}`, `Floodlight ${k + 1}`, "lights", [T(at, viewQ(yaw, pitch)), spotLight([0.85, 0.92, 1, 1], 120, 36, 60, { castShadows: true, shadowQuality: "pcf", shadowSoftness: 0.3, volumetricIntensity: 1.5 })]));
 }
 
 // --- Crowd --------------------------------------------------------------------------------------------------------------
@@ -664,7 +668,7 @@ const camera = node("camera", "Main Camera", null, [
 const rain = node("rain", "Rain", "camera", [T([0, 22, 6]), C("engine.ParticleSystem", { effect: "asset:effects/rain.particles.json" })]);
 const moon = node("moon", "Moon", null, [
   T([0, 200, 0], viewQ(-40, -35)),
-  C("engine.Light", { type: "directional", color: [0.62, 0.7, 1, 1], intensity: 0.12, sun: true, castShadows: true, shadowArea: 200, shadowQuality: "pcf", shadowSoftness: 0.4, volumetricIntensity: 1 }),
+  C("engine.Light", { type: "directional", color: [0.62, 0.7, 1, 1], intensity: 0.12, sun: false, castShadows: true, shadowArea: 200, shadowQuality: "pcf", shadowSoftness: 0.4, volumetricIntensity: 1 }),
 ]);
 const environment = node("environment", "Sky and Environment", null, [T(), C("engine.Environment", { map: "asset:skies/night-city.sky.json", intensity: 0.35, skybox: true })]);
 const fog = node("fog", "Fog", null, [

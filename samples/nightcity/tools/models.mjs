@@ -77,6 +77,13 @@ export const PROPS = {
     levels: [0.05, 0.012],
     lod: [[0.5, 0.02]],
   },
+  flood_pole: {
+    parts: {
+      pole: ["metal_dark", (mb) => mb.cylinder(0, 4.4, 0, 0.12, 8.8, { seg: 10 }).box(0, 0.3, 0, 0.4, 0.6, 0.4)],
+      lamp: ["headlight", (mb) => mb.box(0, 9, 0.15, 0.5, 0.35, 0.3, { skip: [] })],
+    },
+    levels: [0.02],
+  },
   bin: {
     parts: {
       body: ["bin_green", (mb) => mb.cylinder(0, 0.45, 0, 0.3, 0.9, { seg: 12 })],

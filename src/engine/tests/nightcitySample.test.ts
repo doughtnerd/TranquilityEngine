@@ -119,7 +119,7 @@ describe("night city sample", () => {
     expect(spots.filter((l) => l.castShadows).length).toBe(16);
     expect(spots.every((l) => l.range > 0)).toBe(true);
     const moon = lights.filter((l) => l.type === "directional");
-    expect(moon.map((l) => [l.sun, l.castShadows])).toEqual([[true, true]]);
+    expect(moon.map((l) => [l.sun, l.castShadows])).toEqual([[false, true]]); // not the sky's sun: that would put a daytime sun where the moonlight comes from
 
     const signs = allOf(NeonSign);
     expect(signs.length).toBe(100); // a third of the 300 signs

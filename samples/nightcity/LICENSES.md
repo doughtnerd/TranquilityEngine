@@ -196,6 +196,10 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `models/car_taillights.glb.meta.json` | import settings |
 | `models/car_wheels.glb` | generated prop part (car: wheels) |
 | `models/car_wheels.glb.meta.json` | import settings |
+| `models/flood_pole_lamp.glb` | generated prop part (flood_pole: lamp) |
+| `models/flood_pole_lamp.glb.meta.json` | import settings |
+| `models/flood_pole_pole.glb` | generated prop part (flood_pole: pole) |
+| `models/flood_pole_pole.glb.meta.json` | import settings |
 | `models/ground_road.glb` | generated road plane (8 m asphalt tile) |
 | `models/ground_road.glb.meta.json` | import settings |
 | `models/hologram.glb` | generated sign panel (hologram) |
@@ -246,6 +250,7 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `prefabs/props/car_white.prefab.json` | prefab: car |
 | `prefabs/props/car_yellow_lit.prefab.json` | prefab: car |
 | `prefabs/props/car_yellow.prefab.json` | prefab: car |
+| `prefabs/props/flood_pole.prefab.json` | prefab: flood_pole |
 | `prefabs/props/hydrant.prefab.json` | prefab: hydrant |
 | `prefabs/props/pipe.prefab.json` | prefab: pipe |
 | `prefabs/props/streetlamp_lit_led.prefab.json` | prefab: streetlamp |
