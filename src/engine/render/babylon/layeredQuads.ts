@@ -17,10 +17,9 @@
  *     only with sprites of the same material at the same height (further runs at one place step by `Y_SORTED_RUN_STEP`);
  *   - a 3D decal volume (`placeDecal`, ADR 0395) sits in a band below every 2D draw order and particle value, by
  *     its decal order: decals draw first among transparent meshes, right after the opaque scene they land on;
- *   - a particle mesh (`placeParticles`) sits by its emitter's `renderOrder`: 0 at Babylon's default
- *     (`Number.MAX_VALUE`, sorted by distance with the scene's other transparent meshes, after all 2D
- *     content), a negative one at that value (among the 2D content of the first sorting layer), a
- *     positive one at +Infinity, after everything (two positive orders then sort by distance, not order);
+ *   - a particle mesh (`placeParticles`) sits in the 3D band (`BAND_3D`, Babylon's default `Number.MAX_VALUE`) with the
+ *     scene's other transparent meshes, after all 2D content; its emitter's `renderOrder` is its priority there
+ *     (ADR 0779 §5, `queues.ts`): lower orders draw first, one order sorts back to front;
  * - the lit variant (ADR 0399, `lightLayeredQuads`): the same material with the 2D light plugin
  *   (`lights2DMaterial.ts`), reading its layer batch's light textures; lit and unlit draws sort alike;
  * - sprite batching (ADR 0108): sprites are sorted by draw order and, within one order, grouped by
@@ -48,6 +47,8 @@ import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { Light2DPlugin, type LitQuadSetup } from "./lights2DMaterial";
 import { setMeshLayer } from "./layerMasks";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
+import { setDrawPriority } from "./queues";
+import { BAND_3D, clampPriority } from "../renderQueue";
 
 // --- the material ----------------------------------------------------------------------------------
 
@@ -88,21 +89,24 @@ export function placeInLayer(mesh: AbstractMesh, order: number): void {
   mesh.alphaIndex = order;
 }
 
-/** Where the decal band starts: far below any sorting layer's order (`sortingOrder`, ADR 0612) or negative particle order. */
+/** Where the decal band starts: far below any sorting layer's order (`sortingOrder`, ADR 0612). */
 const DECAL_BAND = -1e15;
 /** How far apart decal orders sit (decal orders are whole or fractional numbers well inside ±1e9). */
 const DECAL_STEP = 1e3;
 
-/** Put a 3D decal volume at decal order `order` (ADR 0395: below every 2D layer and particle, higher orders on top). */
+/** Put a 3D decal volume at decal order `order` (ADR 0395: below every 2D layer and 3D transparent, higher orders on top). */
 export function placeDecal(mesh: AbstractMesh, order: number): void {
   const o = Number.isFinite(order) ? Math.max(-1e9, Math.min(1e9, order)) : 0;
   mesh.alphaIndex = DECAL_BAND + o * DECAL_STEP;
 }
 
-/** Put a mesh drawing particles at its emitter's `renderOrder` (see the file comment). */
+/**
+ * Put a mesh drawing particles in the 3D band at its emitter's `renderOrder` (see the file comment): the order is its
+ * priority (ADR 0779 §5), rounded and clamped to −128…127; a non-finite one is 0.
+ */
 export function placeParticles(mesh: AbstractMesh, renderOrder: number): void {
-  if (renderOrder === 0 || !Number.isFinite(renderOrder)) mesh.alphaIndex = Number.MAX_VALUE;
-  else mesh.alphaIndex = renderOrder > 0 ? Number.POSITIVE_INFINITY : renderOrder;
+  mesh.alphaIndex = BAND_3D;
+  setDrawPriority(mesh, Number.isFinite(renderOrder) ? clampPriority(renderOrder) : 0);
 }
 
 // --- masks (ADR 0395) ------------------------------------------------------------------------------

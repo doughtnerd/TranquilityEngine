@@ -3,12 +3,29 @@
  * stamped here by the module that maps it (built-ins, graphs, models, water, glass, decals, particles, 2D); everything
  * that decides behaviour by a draw's queue (the split passes, SSAO, contact shadows, fog, culling, the overdraw view…)
  * asks this module instead of reading `needAlphaBlendingForMesh` or `transparencyMode` itself. A guard test keeps those
- * reads here.
+ * reads here (`renderQueueDecisions.test.ts`).
+ *
+ * Whether a draw blends is Babylon's answer (`needAlphaBlendingForMesh`): that is what Babylon's rendering group puts it
+ * in the transparent list by, and a mesh's `visibility` below 1 or its vertex alpha blends any material. The stamp adds
+ * what Babylon doesn't know: priority, the depth prepass, the transmissive queue, the blend. When the two disagree (an
+ * opaque material on a fading mesh), the draw is in the queue Babylon draws it in, with a plain surface of that kind.
+ *
+ * Sorting (ADR 0779 §5) is installed per renderer with `sortByQueues`: opaque and cutout draws by priority, then
+ * Babylon's material grouping (`PainterSortCompare`); blended draws by band, priority, then back to front by distance
+ * minus the mesh's sorting offset, as Godot's `render_forward_clustered.h:742-752` (`sort_by_depth` on
+ * `GeometryInstanceSurfaceDataCache::sort.priority` and `depth - sorting_offset`). Nothing here allocates per draw.
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
-import { OPAQUE_SURFACE, type Surface } from "../renderQueue";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
+import { RenderingGroup } from "@babylonjs/core/Rendering/renderingGroup.js";
+// A material nothing stamped (or a draw Babylon blends or tests against its stamp) gets these shared surfaces: never a new object.
+import { CUTOUT_SURFACE, TRANSPARENT_SURFACE } from "../authoredSurfaces";
+import { compareBlended, isBlendedQueue, OPAQUE_SURFACE, queueOf, takesPart, type BlendedSortKey, type QueueEffect, type RenderQueue, type Surface } from "../renderQueue";
 
 const surfaces = new WeakMap<Material, Surface>();
+
 
 /** Record a material's resolved surface. The mapping module calls this whenever it (re)applies the material's settings. */
 export function stampSurface(material: Material, surface: Surface): void {
@@ -22,7 +39,169 @@ export function stampSurface(material: Material, surface: Surface): void {
 export function surfaceOfMaterial(material: Material): Surface {
   const stamped = surfaces.get(material);
   if (stamped) return stamped;
-  if (material.needAlphaBlending()) return { ...OPAQUE_SURFACE, kind: "transparent" };
-  if (material.needAlphaTesting()) return { ...OPAQUE_SURFACE, kind: "cutout" };
+  if (material.needAlphaBlending()) return TRANSPARENT_SURFACE;
+  if (material.needAlphaTesting()) return CUTOUT_SURFACE;
   return OPAQUE_SURFACE;
+}
+
+/** The mesh Babylon draws `mesh` with: an instance's source (its submeshes and their materials). */
+function drawnMesh(mesh: AbstractMesh): AbstractMesh {
+  return mesh.isAnInstance ? (mesh as InstancedMesh).sourceMesh : mesh;
+}
+
+/**
+ * `surface`, or a plain one of the kind Babylon draws it as when they disagree on blending (`mesh` null: the material's
+ * own tests, its mesh aside).
+ */
+function reconciled(surface: Surface, blends: boolean, material: Material, mesh: AbstractMesh | null): Surface {
+  if (blends) return surface.kind === "transparent" ? surface : TRANSPARENT_SURFACE;
+  if (surface.kind !== "transparent") return surface;
+  const tests = mesh ? material.needAlphaTestingForMesh(mesh) : material.needAlphaTesting();
+  return tests ? CUTOUT_SURFACE : OPAQUE_SURFACE;
+}
+
+/** The surface a draw of `material` on `mesh` has (an instance: its source mesh's draw). */
+export function surfaceOfDraw(mesh: AbstractMesh, material: Material): Surface {
+  const drawn = drawnMesh(mesh);
+  return reconciled(surfaceOfMaterial(material), material.needAlphaBlendingForMesh(drawn), material, drawn);
+}
+
+/** The queue a draw of `material` on `mesh` is in (an instance: its source mesh's draw). */
+export function queueOfDraw(mesh: AbstractMesh, material: Material): RenderQueue {
+  return queueOf(surfaceOfDraw(mesh, material));
+}
+
+/** Whether a draw of `material` on `mesh` takes part in `effect` (ADR 0779 §4). */
+export function drawTakesPart(mesh: AbstractMesh, material: Material, effect: QueueEffect): boolean {
+  const s = surfaceOfDraw(mesh, material);
+  return takesPart(queueOf(s), effect, s.depthPrepass);
+}
+
+/** Whether a draw of `material` on `mesh` is in a blended queue (transmissive or transparent): sorted back to front, drawn over the opaque image. */
+export function drawBlends(mesh: AbstractMesh, material: Material): boolean {
+  return isBlendedQueue(queueOfDraw(mesh, material));
+}
+
+/** Whether any of a mesh's submeshes draws in a blended queue (an instance: its source's, which it draws with). */
+export function meshBlends(mesh: AbstractMesh): boolean {
+  const drawn = drawnMesh(mesh);
+  const subMeshes = drawn.subMeshes;
+  if (!subMeshes) return false;
+  for (let i = 0; i < subMeshes.length; i++) {
+    const m = subMeshes[i]!.getMaterial();
+    if (m && drawBlends(drawn, m)) return true;
+  }
+  return false;
+}
+
+/**
+ * The surface of a material whose mesh isn't known (a batch's material, a custom shader): as `surfaceOfDraw`, by the
+ * material's own blending (a mesh's visibility and vertex alpha aside).
+ */
+export function surfaceOfMaterialDraw(material: Material): Surface {
+  return reconciled(surfaceOfMaterial(material), material.needAlphaBlending(), material, null);
+}
+
+/** The queue a material draws in, its mesh aside (see `surfaceOfMaterialDraw`). */
+export function queueOfMaterial(material: Material): RenderQueue {
+  return queueOf(surfaceOfMaterialDraw(material));
+}
+
+/** Whether a material's draws take part in `effect`, its mesh aside (see `surfaceOfMaterialDraw`). */
+export function materialTakesPart(material: Material, effect: QueueEffect): boolean {
+  const s = surfaceOfMaterialDraw(material);
+  return takesPart(queueOf(s), effect, s.depthPrepass);
+}
+
+/**
+ * Whether a blended submesh draws a depth-only pass first (Godot's `depth_prepass_alpha`): Babylon's `needDepthPrePass`,
+ * which Babylon's own sorted render reads too, so the replayed path (`replayedDraws.ts`) and Babylon's agree.
+ */
+export function blendedDepthPrepass(subMesh: SubMesh): boolean {
+  return !!subMesh.getMaterial()?.needDepthPrePass;
+}
+
+// --- sorting (ADR 0779 §5) ------------------------------------------------------------------------------------------
+
+/** A mesh's own sort values. */
+interface MeshOrder {
+  /** Set for a mesh whose priority isn't its material's (a particle mesh: its emitter's `renderOrder`). */
+  ownPriority: boolean;
+  priority: number;
+  /** Metres taken off its distance to the camera (Godot's `sorting_offset`): positive draws it as if nearer. */
+  offset: number;
+}
+
+const orders = new WeakMap<AbstractMesh, MeshOrder>();
+
+function orderOf(mesh: AbstractMesh): MeshOrder {
+  let o = orders.get(mesh);
+  if (!o) orders.set(mesh, (o = { ownPriority: false, priority: 0, offset: 0 }));
+  return o;
+}
+
+/** Sort `mesh` at `priority` (−128…127, already clamped) instead of its material's: a particle mesh, by its emitter's render order. */
+export function setDrawPriority(mesh: AbstractMesh, priority: number): void {
+  const o = orderOf(mesh);
+  o.ownPriority = true;
+  o.priority = priority;
+}
+
+/** Sort `mesh`'s blended draws as if `metres` nearer the camera (`MeshRenderer.sortingOffset`). Writes only on a change. */
+export function setSortingOffset(mesh: AbstractMesh, metres: number): void {
+  const offset = Number.isFinite(metres) ? metres : 0;
+  const o = orders.get(mesh);
+  if (o) o.offset = offset;
+  else if (offset !== 0) orderOf(mesh).offset = offset;
+}
+
+/** A submesh's priority: its mesh's own, else its material's surface's. */
+function priorityOf(subMesh: SubMesh): number {
+  const o = orders.get(subMesh.getMesh());
+  if (o?.ownPriority) return o.priority;
+  const m = subMesh.getMaterial();
+  return m ? surfaceOfMaterial(m).priority : 0;
+}
+
+/** Babylon's per-sort values on a submesh, set by `RenderingGroup._RenderSorted` before it sorts a blended list. */
+interface SortedSubMesh extends SubMesh {
+  _alphaIndex: number;
+  _distanceToCamera: number;
+}
+
+// Two keys reused by every compare: sorting allocates nothing.
+const keyA: BlendedSortKey = { band: 0, priority: 0, distance: 0 };
+const keyB: BlendedSortKey = { band: 0, priority: 0, distance: 0 };
+
+function fillKey(key: BlendedSortKey, s: SortedSubMesh): void {
+  // The band is the mesh's `alphaIndex`: a 2D draw order or decal band (`layeredQuads.ts`), or Babylon's default
+  // `Number.MAX_VALUE`, which is `BAND_3D`.
+  key.band = s._alphaIndex;
+  key.priority = priorityOf(s);
+  key.distance = s._distanceToCamera - (orders.get(s.getMesh())?.offset ?? 0);
+}
+
+/** Blended draws (transmissive, transparent): band, priority, then back to front by distance minus sorting offset. */
+function compareBlendedDraws(a: SubMesh, b: SubMesh): number {
+  fillKey(keyA, a as SortedSubMesh);
+  fillKey(keyB, b as SortedSubMesh);
+  return compareBlended(keyA, keyB);
+}
+
+/** Opaque and cutout draws: priority (higher later), then Babylon's grouping by material. */
+function compareOpaqueDraws(a: SubMesh, b: SubMesh): number {
+  const pa = priorityOf(a);
+  const pb = priorityOf(b);
+  if (pa !== pb) return pa - pb;
+  return RenderingGroup.PainterSortCompare(a, b);
+}
+
+/** Anything Babylon renders through rendering groups: a scene, an object renderer (a frame graph pass's), a render target. */
+export interface SortedRenderer {
+  setRenderingOrder(renderingGroupId: number, opaqueSortCompareFn?: ((a: SubMesh, b: SubMesh) => number) | null, alphaTestSortCompareFn?: ((a: SubMesh, b: SubMesh) => number) | null, transparentSortCompareFn?: ((a: SubMesh, b: SubMesh) => number) | null): void;
+}
+
+/** Sort `renderer`'s draws by the queues' rules (ADR 0779 §5), in rendering group 0, where every engine draw is. */
+export function sortByQueues(renderer: SortedRenderer): void {
+  renderer.setRenderingOrder(0, compareOpaqueDraws, compareOpaqueDraws, compareBlendedDraws);
 }

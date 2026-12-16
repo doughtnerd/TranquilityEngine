@@ -18,12 +18,14 @@
 import { encodePng, type PngImage } from "../../../engine/core/png";
 import type { GameObject } from "../../../engine/core/GameObject";
 import type { World } from "../../../engine/core/World";
+import { authoredSurface } from "../../../engine/render/authoredSurfaces";
 import type { MeshRenderer } from "../../../engine/render/components";
 import { encodeDirections } from "../../../engine/render/lightmaps/directional";
 import { directionTextureName, formatLightmaps, LIGHTMAPS_FILE, lightTextureName, parseLightmaps, type LightmapAtlasEntry, type LightmapEntry, type LightmapPlacement, type LightmapsFile } from "../../../engine/render/lightmaps/format";
 import { applyScaleOffset, packCharts, uvChartStats, type LightmapChart } from "../../../engine/render/lightmaps/packing";
 import { decodeRGBD, encodeRGBD, rgbdScaleFor } from "../../../engine/render/lightmaps/rgbd";
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
+import { queueOf } from "../../../engine/render/renderQueue";
 import { _reloadLightmaps } from "../../../engine/render/lightmaps/worldLightmaps";
 import { primeProbeVolumeFile, probeVolumeBakePath } from "../../../engine/render/probeVolume/files";
 import { probeGrid, probePosition } from "../../../engine/render/probeVolume/grid";
@@ -133,11 +135,11 @@ class MaterialTable {
     if (settings) {
       const { albedo, emission } = materialColors(settings);
       m.splice(0, 7, ...albedo, ...emission);
-      m[7] = settings.alphaMode === "mask" ? settings.alphaCutoff : 0;
+      m[7] = queueOf(authoredSurface(settings.alphaMode, settings.color.a)) === "cutout" ? settings.alphaCutoff : 0;
       m[8] = settings.doubleSided ? 1 : 0;
     } else {
       m.splice(0, 7, ...surface.color, surface.opacity, ...(surface.emissive ?? [0, 0, 0]));
-      m[7] = surface.alphaMode === "mask" ? (surface.alphaCutoff ?? 0.5) : 0;
+      m[7] = queueOf(authoredSurface(surface.alphaMode ?? "opaque", surface.opacity)) === "cutout" ? (surface.alphaCutoff ?? 0.5) : 0;
       m[8] = surface.doubleSided ? 1 : 0;
     }
     const i = this.values.length / MATERIAL_FLOATS;

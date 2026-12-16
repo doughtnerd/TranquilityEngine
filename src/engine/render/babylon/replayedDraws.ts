@@ -30,6 +30,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { type DrawStamp, stampDraw } from "./drawStamps";
 import { follow, type Kept, keptDraw, useOwnValues } from "./steadyMaterials";
 import { feedInstances, readyWith, stillReady, thinVersion } from "./steadyDraws";
+import { blendedDepthPrepass } from "./queues";
 import { type DrawContext, type Gpu, type MaterialContext, viewHolds, type View } from "./viewValues";
 
 // --- Babylon's internals --------------------------------------------------------------------------------------------
@@ -274,7 +275,7 @@ if (!renderEach.replays) {
     if (compare) list.sort(compare);
     readPass(scene, engine);
     for (const subMesh of list) {
-      if (transparent && !disableDepthPrePass && subMesh.getMaterial()?.needDepthPrePass) {
+      if (transparent && !disableDepthPrePass && blendedDepthPrepass(subMesh)) {
         engine.setColorWrite(false);
         engine.setAlphaMode(0);
         subMesh.render(false);

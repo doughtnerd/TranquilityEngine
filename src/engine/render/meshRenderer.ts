@@ -62,6 +62,13 @@ export class MeshRenderer extends Component implements LodMember {
   /** ADR 0690 §1: how many lightmap texels it gets, relative to the scene's texels per unit (1). */
   @field(Number, { description: "Its share of lightmap texels, times the scene's texels per unit: 2 is twice as sharp, 0.5 half.", shownWhen: (t) => t.contributeGI === true })
   lightmapScale = 1;
+  /**
+   * ADR 0779 §5 (Godot's `sorting_offset`): metres taken off its distance to the camera when transparent draws sort back
+   * to front. Positive draws it as if nearer (over the transparents just in front of it), negative as if farther. Opaque
+   * draws ignore it.
+   */
+  @field(Number, { description: "Metres taken off its distance to the camera when transparent surfaces sort back to front: positive draws it as if nearer, over transparents just in front; negative as if farther. Opaque surfaces ignore it." })
+  sortingOffset = 0;
 
   /** @internal The LOD0 model meshes it draws (ADR 0542 §2: what an `LODGroup` controls), or null while its model loads. */
   lodMeshes(): readonly ModelMesh[] | null {
