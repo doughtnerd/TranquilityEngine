@@ -118,6 +118,7 @@ import { hasWriteBacks, registerSceneFrame, type AmbientOcclusionMask, type Scen
 import type { ScreenLayersHook } from "./screenLayers";
 import { sceneHasQueue } from "./queues";
 import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
+import { addVirtualShadowView } from "./virtualShadowTask";
 import { addSubsurfacePass, addSubsurfaceTarget, type FrameGraphSubsurfaceTask } from "./subsurfacePasses";
 import type { SubsurfaceFrameInput } from "../subsurface";
 import type { CascadeExpander } from "./shadowCulling";
@@ -657,6 +658,8 @@ export class BabylonFrame implements SceneFrame {
       const pass = addContactShadowPass(graph, scene, withViewport({ index: i, camera, size, depth: geometry.geometryViewDepthTexture, lights: () => this.contactShadows }, viewport));
       contact = { pass, mask: null };
     }
+    // ADR 0782: the sun's virtual shadow maps (WebGPU), marked from the same depth, drawn and projected before the render pass.
+    if (geometry) addVirtualShadowView(graph, scene, { index: i, camera, depth: geometry.geometryViewDepthTexture, casters: this.casterMeshes, viewport });
 
     // ADR 0719: ambient occlusion from the finished scene depth and normals, before the render pass, whose lit materials
     // darken their ambient and environment light with it (behind the graph's back, so the render pass names it as a read).

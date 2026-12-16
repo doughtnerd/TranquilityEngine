@@ -45,7 +45,7 @@ function fakeShadows() {
     addCaster: () => nextCaster++,
     setCaster: (id, state) => {
       sets++;
-      rows.set(id, { ...state, world: [...state.world], boxMin: [...state.boxMin], boxMax: [...state.boxMax], sets: (rows.get(id)?.sets ?? 0) + 1 });
+      rows.set(id, { ...state, world: Array.from(state.world), boxMin: Array.from(state.boxMin), boxMax: Array.from(state.boxMax), sets: (rows.get(id)?.sets ?? 0) + 1 });
     },
     removeCaster: (id) => void rows.delete(id),
     addBin: (draw) => (bins.set(nextBin, draw), nextBin++),
@@ -83,9 +83,9 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     expect(rows.size).toBe(1);
     const row = [...rows.values()][0]!;
     expect([row.casts, row.cutout, row.mover, row.hidden, row.mirrored]).toEqual([true, false, false, false, false]);
-    expect([...row.boxMin]).toEqual([9, -1, -1]);
-    expect([...row.boxMax]).toEqual([11, 1, 1]);
-    expect(row.world.slice(12, 15)).toEqual([10, 0, 0]);
+    expect(Array.from(row.boxMin)).toEqual([9, -1, -1]);
+    expect(Array.from(row.boxMax)).toEqual([11, 1, 1]);
+    expect(Array.from(row.world).slice(12, 15)).toEqual([10, 0, 0]);
     expect(bins.get(row.bin)).toEqual({ indexCount: 36, firstIndex: 0, baseVertex: 0 });
     const draw = raster.get(row.bin)!;
     expect([draw.pool, draw.kind, draw.position.stride, draw.position.offset, draw.position.format, draw.index.format]).toEqual(["static", "opaque", 12, 0, "float32x3", "uint16"]);
@@ -106,7 +106,7 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     let row = [...rows.values()][0]!;
     expect(row.mover).toBe(true);
     expect(raster.get(row.bin)!.pool).toBe("composite");
-    expect(row.world.slice(12, 15)).toEqual([3, 0, 0]);
+    expect(Array.from(row.world).slice(12, 15)).toEqual([3, 0, 0]);
     for (let f = 1; f < CASCADE_SETTLE_FRAMES; f++) feed.update([box]);
     expect([...rows.values()][0]!.mover).toBe(true);
     feed.update([box]);
@@ -151,7 +151,7 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     row = [...rows.values()][0]!;
     expect(row.hidden).toBe(false);
     const draw = raster.get(row.bin)!;
-    expect([draw.kind, label(draw.alpha!.view), label(draw.alpha!.sampler), draw.alpha!.channel, draw.alpha!.cutoff, [...draw.alpha!.transform]]).toEqual(["cutout", "albedo view", "sampler", 3, 0.3, [2, 1, 0, 0]]);
+    expect([draw.kind, label(draw.alpha!.view), label(draw.alpha!.sampler), draw.alpha!.channel, draw.alpha!.cutoff, Array.from(draw.alpha!.transform)]).toEqual(["cutout", "albedo view", "sampler", 3, 0.3, [2, 1, 0, 0]]);
     expect(draw.uv!.format).toBe("float32x2");
     // Another opaque mesh of the same geometry shape shares no bin with it.
     const plain = CreateBox("plain", { size: 1 }, scene);
@@ -172,8 +172,8 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     expect(all).toHaveLength(2);
     expect(new Set(all.map((r) => r.bin)).size).toBe(1);
     expect(bins.size).toBe(1);
-    expect(all[0]!.world.slice(12, 15)).toEqual([5, 1, 0]);
-    expect([...all[0]!.boxMin]).toEqual([4.5, 0.5, -0.5]);
+    expect(Array.from(all[0]!.world).slice(12, 15)).toEqual([5, 1, 0]);
+    expect(Array.from(all[0]!.boxMin)).toEqual([4.5, 0.5, -0.5]);
     expect([all[0]!.mirrored, all[1]!.mirrored]).toEqual([false, true]);
   });
 
