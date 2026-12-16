@@ -1,0 +1,103 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "root",
+      "name": "bin",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.02
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "body",
+      "name": "body",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/station/off/bin_body.glb",
+            "material": "asset:materials/bin_green.material.json",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lid",
+      "name": "lid",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/station/off/bin_lid.glb",
+            "material": "asset:materials/metal_dark.material.json",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    }
+  ]
+}

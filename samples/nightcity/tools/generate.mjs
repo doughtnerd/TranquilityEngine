@@ -9,6 +9,7 @@
 // below. The scene's node "BenchPath" holds the benchmark's camera path as waypoint children (in order: Catmull-Rom
 // control points), and "BenchPoses" its fixed poses; scripts/bench/ (ADR 0780 §3.2) drives the camera along them.
 import { C, ID, MeshBuilder, SCENE_FORMAT, T, inst, lookAngles, matRef, meshR, node, r3, rng, sceneText, viewQ, write, written, yawQ } from "./lib.mjs";
+import { buildStation } from "./station.mjs";
 import { PROPS, buildingMesh, markingsMesh, meshTriangles, propParts, roadMesh, sidewalkMesh } from "./models.mjs";
 import { FACADES, FLOOR_M, SIGN_SHAPES, facadeTextures, hologramTexture, rainTexture, signTexture } from "./textures.mjs";
 
@@ -698,6 +699,10 @@ const fog = node("fog", "Fog", null, [
   }),
 ]);
 
+// The cluster station (ADR 0781 §9): a district far from the city, inactive until the bench switches it on; built after
+// everything above, from a random source of its own, so the city's files stay as they were.
+const station = buildStation({ add, paints: Object.keys(PAINTS) });
+
 const scene = { format: SCENE_FORMAT, nodes: [camera, rain, moon, environment, fog, ...nodes] };
 write("scenes/main.scene.json", sceneText(scene), "the city (this generator)");
 
@@ -709,7 +714,7 @@ for (const [name, m] of materials) write(`materials/${name}.material.json`, m, m
 // =====================================================================================================================
 
 const propTotal = Object.values(counts.props).reduce((a, b) => a + b, 0);
-const summary = { ...counts, propTotal, nodes: scene.nodes.length, meshes: meshTriangles.size, materials: materials.size, stripes: stripes.length };
+const summary = { ...counts, propTotal, station, nodes: scene.nodes.length, meshes: meshTriangles.size, materials: materials.size, stripes: stripes.length };
 console.log(JSON.stringify(summary, null, 2));
 
 const THIRD_PARTY = [
