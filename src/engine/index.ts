@@ -63,7 +63,7 @@ export {
 export { PredictedSimulationSystemGroup } from "./net/predictedGroup";
 export { defineWorldService, worldService, type WorldServiceKey } from "./core/worldServices";
 export type { InputJoinPolicy, ProjectSettings, ProjectSettingsInput, ScaleMode } from "./core/settings";
-export type { AntialiasMode, GraphicsSettings, OcclusionBufferQuality, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality, WaterQuality, WaterQualityLimits } from "./core/graphics";
+export type { AntialiasMode, GraphicsSettings, OcclusionBufferQuality, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality, UpscaleMode, WaterQuality, WaterQualityLimits } from "./core/graphics";
 export { Graphics } from "./render/Graphics";
 
 export { GameObject, type InstantiateOptions } from "./core/GameObject";
