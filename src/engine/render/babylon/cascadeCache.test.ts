@@ -9,7 +9,9 @@ import { Skeleton } from "@babylonjs/core/Bones/skeleton.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
-import { CasterWatch } from "./cascadeCache";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
+import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
+import { CascadeCache, CasterWatch } from "./cascadeCache";
 import { markFadeSource } from "./lodFade";
 import { markShadowMoves } from "./movingShadows";
 import { cascadeCasterList, type CascadeExpander, type Casters } from "./shadowCulling";
@@ -77,6 +79,53 @@ describe("casters a kept cascade follows (ADR 0741)", () => {
     const many = box("many", 0), one = box("one", 5);
     const expander: CascadeExpander = { begin: () => {}, expand: () => false, claims: (m) => m === many, changes: () => {} };
     expect(frame([many, one], expander)).toEqual([4.5]);
+  });
+
+  it("draws a kept cascade's movers pass for movers drawn by others (cluster casters), with none of its own (ADR 0781 §7)", async () => {
+    // The null engine with a WebGPU device's parts, a cascaded generator on it, and its map's textures as copyable GPU ones.
+    const pass = { setPipeline: () => {}, setBindGroup: () => {}, draw: () => {}, end: () => {} };
+    const texture = { format: "depth32float", usage: 0x01, sampleCount: 1, createView: () => ({}), destroy: () => {} };
+    Object.assign(engine, {
+      _device: {
+        createShaderModule: () => ({}),
+        createRenderPipelineAsync: async () => ({ getBindGroupLayout: () => ({}) }),
+        createTexture: () => ({ ...texture }),
+        createBuffer: () => ({ destroy: () => {} }),
+        createBindGroup: () => ({}),
+        queue: { writeBuffer: () => {} },
+      },
+      _renderEncoder: { copyTextureToTexture: () => {}, beginRenderPass: () => pass },
+      _endCurrentRenderPass: () => {},
+      // The null engine has no depth textures (a WebGL call): the map's depth is the device's.
+      createDepthStencilTexture: () => ({ _hardwareTexture: { underlyingResource: texture }, dispose: () => {}, incrementReferences: () => {} }),
+    });
+    (engine as unknown as { _features: { supportCSM: boolean } })._features.supportCSM = true;
+    const light = new DirectionalLight("sun", new Vector3(0, -1, 0), scene);
+    const generator = new CascadedShadowGenerator(256, light);
+    const map = generator.getShadowMap()!;
+    map.getInternalTexture()!._hardwareTexture = { underlyingResource: { ...texture, format: "rgba16float" } } as never;
+    map.renderList = [];
+    // What Babylon draws each time the cache has it draw the layer, and which casters that pass lists.
+    const drawn: Casters[] = [];
+    const target = map as unknown as { _renderToTarget(face: number, postProcess: boolean, dump: boolean, layer?: number): void };
+    const cache = new CascadeCache(generator);
+    target._renderToTarget = () => void drawn.push(cache.wanted());
+    cache.update([], "settings");
+    const layer = () => {
+      drawn.length = 0;
+      target._renderToTarget(0, false, false, 0);
+      return [...drawn];
+    };
+    expect(layer()).toEqual(["all"]); // its copy isn't ready yet: drawn whole
+    await new Promise((r) => setTimeout(r, 0));
+    expect(layer()).toEqual(["still"]); // no mover: nothing more
+    // A cluster mover reaches it: a movers pass, though no classic caster moves.
+    const box = [-1, -1, -1, 1, 1, 1];
+    cache.moreMovers = (l, out) => void (l === 0 && out.push(...box));
+    cache.update([], "settings");
+    expect(layer()).toEqual(["moving"]);
+    cache.moreMovers = () => {};
+    expect(layer()).toEqual([]); // gone: what it drew is put back, nothing is drawn
   });
 
   it("lists still and moving casters apart, with the moving ones' boxes", () => {

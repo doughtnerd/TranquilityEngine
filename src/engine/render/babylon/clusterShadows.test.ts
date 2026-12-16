@@ -301,20 +301,40 @@ describe("ClusterShadows", () => {
     expect(leafValues.floats[16]).toBe(Math.fround(0.3));
   });
 
-  it("draws nothing in a kept cascade's movers pass, and its bins in the others", async () => {
+  /** A kept cascaded map's side, as `cascadeCache.ts` has it. */
+  const keptCascades = () => {
+    const kept = { pass: "all" as "all" | "still" | "moving", moreMovers: null as ((layer: number, out: number[]) => void) | null, wanted: () => kept.pass };
+    return kept;
+  };
+  const drawnBins = (p: (typeof fake.passes)[number]) => p.calls.filter((c) => c[0] === "draw").map((c) => ((c[2] as number) % 1000) / 16);
+
+  it("bins still and moving casters apart: still bins in a kept cascade's still pass, movers' in its movers pass, both otherwise", async () => {
     const g = fakeGenerator(mapScene);
-    shadows.shadowBin(opaque("a"));
-    let pass: "all" | "still" | "moving" = "moving";
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, () => pass);
+    const a = opaque("a"), leaf = cutout("leaf");
+    uploaded(leaf, "leaf view");
+    const still = shadows.shadowBin(a)!, moving = shadows.shadowBin(a, true)!;
+    const leafStill = shadows.shadowBin(leaf)!, leafMoving = shadows.shadowBin(leaf, true)!;
+    expect(new Set([still, moving, leafStill, leafMoving]).size).toBe(4);
+    expect(shadows.shadowBin(opaque("b"), true)).toBe(moving); // movers of every opaque material share one too
+    expect(shadows.shadowBin(blended("glass"), true)).toBe(NO_BIN);
+    expect(shadows.shadowBin(cutout("decal", 1), true)).toBeNull();
+    const kept = keptCascades();
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, kept);
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     await settle();
-    g.map.onAfterRenderObservable.notifyObservers(0);
-    expect(fake.passes).toHaveLength(0);
-    pass = "still";
-    g.map.onAfterRenderObservable.notifyObservers(0);
-    pass = "all";
-    g.map.onAfterRenderObservable.notifyObservers(0);
-    expect(fake.passes).toHaveLength(2);
+    fake.engine.frameId++;
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    for (const pass of ["still", "moving", "all"] as const) {
+      kept.pass = pass;
+      g.map.onAfterRenderObservable.notifyObservers(0);
+    }
+    expect(fake.passes.map(drawnBins)).toEqual([[still, leafStill], [moving, leafMoving], [still, moving, leafStill, leafMoving]]);
+
+    // Released: the moving opaque bin goes with its last surface, the still one stays.
+    shadows.releaseShadowBin(a, true);
+    expect(port.calls.some((c) => c[0] === "removeBin")).toBe(false);
+    shadows.releaseShadowBin(opaque("b"), true);
+    expect(port.calls.filter((c) => c[0] === "removeBin").map((c) => c[1])).toEqual([moving]);
   });
 
   it("redraws every kept cascade once its pipelines are made, or after a pass it couldn't draw", async () => {
@@ -341,28 +361,92 @@ describe("ClusterShadows", () => {
     expect(out).toHaveLength(6);
   });
 
-  it("notes where cluster casters came, moved and went, for the kept cascades", () => {
-    const key = {}, bounds = [-1, -1, -1, 1, 1, 1];
-    const world = Matrix.Translation(10, 0, 0).m;
+  /** A new frame: the map followed (as `shadowPasses.ts` does each frame) and bound, so this frame's culling runs. */
+  const bind = (g: ReturnType<typeof fakeGenerator>, kept: ReturnType<typeof keptCascades> | null = null) => {
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, kept);
+    fake.engine.frameId++;
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+  };
+  const EVERYWHERE = [-1e30, -1e30, -1e30, 1e30, 1e30, 1e30];
+
+  it("hands the kept cascades where still casters came or went, and the movers reaching each cascade", async () => {
+    const g = fakeGenerator(mapScene);
+    shadows.shadowBin(opaque("a"));
+    const kept = keptCascades();
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, kept);
     const out: number[] = [];
-    shadows.stand(key, bounds, world);
+    shadows.note([9, -1, -1, 11, 1, 1]);
     shadows.changes(out);
     expect(out).toEqual([9, -1, -1, 11, 1, 1]);
     out.length = 0;
-    shadows.stand(key, bounds, world);
     shadows.changes(out);
     expect(out).toEqual([]);
-    // Turned and scaled: its world box grows.
-    shadows.stand(key, bounds, Matrix.Scaling(2, 1, 1).multiply(Matrix.RotationY(Math.PI / 2)).multiply(Matrix.Translation(10, 0, 0)).m);
-    shadows.changes(out);
-    expect(out.slice(0, 6)).toEqual([9, -1, -1, 11, 1, 1]);
-    expect(out.slice(6).map((n) => Math.round(n * 1e5) / 1e5)).toEqual([9, -1, -2, 11, 1, 2]);
+
+    // Movers this frame: one in the near cascade (x and z within 10), one only in the far one (within 40).
+    shadows.clearMovers();
+    shadows.mover([-1, -1, -1, 1, 1, 1]);
+    shadows.mover([20, -1, -1, 22, 1, 1]);
+    const movers = (layer: number) => {
+      const o: number[] = [];
+      kept.moreMovers!(layer, o);
+      return o;
+    };
+    // Not drawn into the map yet (its pipelines are being made): the classic casters cast, no cluster mover.
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    expect(movers(0)).toEqual([]);
+    await settle();
+    bind(g, kept);
+    expect(movers(0)).toEqual([-1, -1, -1, 1, 1, 1]);
+    expect(movers(1)).toEqual([-1, -1, -1, 1, 1, 1, 20, -1, -1, 22, 1, 1]);
+    shadows.clearMovers();
+    expect(movers(1)).toEqual([]);
+
+    // More than it tells apart: everywhere.
+    shadows.changes(out); // the redraw when they started being drawn
     out.length = 0;
-    shadows.changes(out); // not cast this frame: where it was
-    expect(out.map((n) => Math.round(n * 1e5) / 1e5)).toEqual([9, -1, -2, 11, 1, 2]);
+    for (let i = 0; i < 300; i++) shadows.note([0, 0, 0, 1, 1, 1]);
+    shadows.changes(out);
+    expect(out).toEqual(EVERYWHERE);
+    // A map no longer followed takes its movers back.
+    shadows.unfollow(g as unknown as ClusterShadowCascades);
+    expect(kept.moreMovers).toBeNull();
+  });
+
+  it("draws nothing while no view draws clusters, and redraws every kept cascade when it stops and starts", async () => {
+    const g = fakeGenerator(mapScene);
+    shadows.shadowBin(opaque("a"));
+    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, keptCascades());
+    g.map.onBeforeBindObservable.notifyObservers(g.map);
+    await settle();
+    bind(g);
+    expect(shadows.drawsInto(g as unknown as ClusterShadowCascades)).toBe(true);
+    expect(shadows.drawsInto(fakeGenerator(mapScene) as unknown as ClusterShadowCascades)).toBe(false); // not followed
+    const out: number[] = [];
+    shadows.changes(out);
+    expect(out).toEqual(EVERYWHERE); // started: the classic casters of cluster instances leave the cascades
+
+    shadows.setActive(false);
+    expect(shadows.drawsInto(g as unknown as ClusterShadowCascades)).toBe(false);
+    const culled = port.calls.filter((c) => c[0] === "encodeEarly").length;
+    bind(g);
+    g.map.onAfterRenderObservable.notifyObservers(0);
+    expect(port.calls.filter((c) => c[0] === "encodeEarly")).toHaveLength(culled);
+    expect(fake.passes).toHaveLength(0);
+    out.length = 0;
+    shadows.changes(out);
+    expect(out).toEqual(EVERYWHERE); // stopped: they come back
+    bind(g);
     out.length = 0;
     shadows.changes(out);
     expect(out).toEqual([]);
+
+    shadows.setActive(true);
+    bind(g);
+    expect(shadows.drawsInto(g as unknown as ClusterShadowCascades)).toBe(true);
+    shadows.changes(out);
+    expect(out).toEqual(EVERYWHERE);
+    g.map.onAfterRenderObservable.notifyObservers(0);
+    expect(fake.passes).toHaveLength(1);
   });
 
   it("lets a map's views go once it's no longer followed, and hooks a generator's new map", () => {
