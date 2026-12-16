@@ -584,7 +584,7 @@ export class ClusterDraws {
     data.applyToMesh(mesh);
     mesh.isUnIndexed = true;
     mesh.subMeshes = [];
-    new SubMesh(0, 0, CLUSTER_DRAW_VERTICES, 0, 0, mesh);
+    new SubMesh(0, 0, CLUSTER_DRAW_VERTICES, 0, 0, mesh, undefined, false); // no bounds: it has no such vertices
     mesh.material = material;
     mesh.receiveShadows = look.receiveShadows;
     mesh.applyFog = look.applyFog;
