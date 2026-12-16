@@ -11,6 +11,7 @@ import { batchedSpriteMaterial, layeredQuadMaterial, placeInLayer, placeParticle
 import { BabylonQuadBatches } from "../render/babylon/quadBatches";
 import { BabylonMaterials2D } from "../render/babylon/materials2D";
 import { sortingOrder } from "../render/sortOrder";
+import { BAND_3D } from "../render/renderQueue";
 
 const LAYERS = ["Back", "Default"];
 const order = (layer: string, inLayer: number) => sortingOrder(LAYERS, layer, inLayer);
@@ -68,12 +69,12 @@ describe("layered 2D quads (ADR 0014, 0108, 0136, 0186)", () => {
     particles("fx-front", 5);
     const names = drawOrder();
     // The two runs of Back 1 (two textures) come first among 2D content, then Back 2 (tiles and the lone
-    // sprite share it), then Default 0. A negative particle order sits before them; 0 sits with the
-    // scene's other transparent meshes, after all 2D content; a positive one after everything.
-    expect(names[0]).toBe("fx-behind");
-    expect(names.slice(1, 3)).toEqual(["sprites:0", "sprites:1"]);
-    expect(names.slice(3, 5).sort()).toEqual(["lone", "tiles"]);
-    expect(names.slice(5)).toEqual(["sprites:2", "fx-default", "fx-front"]);
+    // sprite share it), then Default 0. Particle meshes sit with the scene's other transparent meshes, after all 2D
+    // content, whatever their render order: that is their priority there (ADR 0779 §5, `renderQueueSort.test.ts`).
+    expect(names.slice(0, 2)).toEqual(["sprites:0", "sprites:1"]);
+    expect(names.slice(2, 4).sort()).toEqual(["lone", "tiles"]);
+    expect(names.slice(4, 5)).toEqual(["sprites:2"]);
+    expect(names.slice(5).sort()).toEqual(["fx-behind", "fx-default", "fx-front"]);
     // Runs of one order stay below the next whole order.
     const alpha = Object.fromEntries(scene.meshes.map((m) => [m.name, m.alphaIndex]));
     expect(alpha["sprites:0"]).toBe(1);
@@ -82,10 +83,10 @@ describe("layered 2D quads (ADR 0014, 0108, 0136, 0186)", () => {
     expect(alpha.tiles).toBe(2);
     expect(alpha.lone).toBe(2);
     expect(alpha["sprites:2"]).toBe(order("Default", 0));
-    expect(alpha["fx-default"]).toBe(Number.MAX_VALUE); // Babylon's default: where the scene's other meshes sit
+    for (const fx of ["fx-behind", "fx-default", "fx-front"]) expect(alpha[fx]).toBe(BAND_3D); // Babylon's default: where the scene's other meshes sit
     // A tile layer moved to another order follows.
     batch.setOrder("Default", 1);
-    expect(drawOrder().slice(4)).toEqual(["sprites:2", "tiles", "fx-default", "fx-front"]);
+    expect(drawOrder().slice(3, 5)).toEqual(["sprites:2", "tiles"]);
     batcher.dispose();
     quads.dispose();
   });
