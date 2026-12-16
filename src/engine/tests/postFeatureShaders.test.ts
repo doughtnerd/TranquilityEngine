@@ -349,7 +349,7 @@ describe("the Panini pass (paniniPass.ts)", () => {
     PANINI_PASS_SOURCE.js({ uniforms: { paniniParams: [d, scale, extents[0]!, extents[1]!], paniniTexel: [1 / 640, 1 / 360, 0, 0] }, textures: { mycoPaniniInput: (uv) => [uv[0]!, uv[1]!, 0, 1] } }).fn(PANINI_SHADER.entry);
 
   it("is the identity at distance 0, and pulls the edges in at distance 1 (vertical lines kept)", () => {
-    const e = [Math.tan(Math.PI / 3), Math.tan(Math.PI / 3) / (16 / 9)];
+    const e: [number, number] = [Math.tan(Math.PI / 3), Math.tan(Math.PI / 3) / (16 / 9)];
     const id = kernel(0, 1, e);
     for (const uv of [[0.5, 0.5], [0.3, 0.7], [0.9, 0.2]]) {
       const c = id(uv) as number[];
