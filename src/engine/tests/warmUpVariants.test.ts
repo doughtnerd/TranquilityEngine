@@ -281,6 +281,10 @@ describe("warming world-space UI (ADR 0080)", () => {
     expect(m.albedoTexture).toBeTruthy();
     expect(m.useAlphaFromAlbedoTexture).toBe(true); // the GUI's texture, blended by its alpha
     expect(m.needAlphaBlending()).toBe(true);
+    // ADR 0777: biased towards the camera in depth steps and by slope (part of the pipeline the canvases draw with), so
+    // a canvas keeps in front of the board it sits on at any distance.
+    expect(m.zOffsetUnits).toBeLessThanOrEqual(-1);
+    expect(m.zOffset).toBeLessThanOrEqual(-1);
     expect(mesh.getWorldMatrix().getTranslation().asArray()).toEqual([4, 5, 6]);
     parts.dispose();
     expect(scene.meshes).toHaveLength(0);
