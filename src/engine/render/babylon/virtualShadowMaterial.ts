@@ -1,0 +1,191 @@
+/**
+ * Virtual shadow maps in lit materials on the Babylon backend (ADR 0782 §5, wave-2 tasks T14 and T15): the sun's VSM
+ * shadow multiplies its light's `shadow` at `lightShadow`, read from the camera's projection mask (opaque draws into the
+ * camera's own size) or looked up in the maps (`vsm/receiver.ts`: blended draws, and opaque draws into a target of
+ * another size). WebGPU only: the WebGL2 path keeps cascades, so GLSL never gets this code.
+ *
+ * The code rides in the contact-shadow plugin (`contactShadowMaterial.ts`), the one plugin at the `lightShadow` point;
+ * this module holds the scene's state, the defines' rule, the WGSL and the per-draw binding.
+ *
+ * - **`MYCO_VSM`** (the mask): opaque draws that take part in screen-space shadows (the mask is projected from the
+ *   opaque depth, as contact shadows' is).
+ * - **`MYCO_VSM_DIRECT`** (the lookup): every draw that receives shadows. An opaque draw has both, and chooses per draw
+ *   (`mycoVsm.y`): the mask when it draws into a target of the mask's size, else the lookup.
+ * - **Which light:** the sun's index in the mesh's `lightSources` (`mycoVsm.x`, −1 for none), written at every draw as
+ *   contact shadows' table is. Its Babylon light has no shadow generator on this path, so its `shadow` is 1 before.
+ * - **Bound per draw:** the mask (a texture, no sampler), the page table, maps, lists and items (storage buffers), and
+ *   both pools (`texture_depth_2d`), with the camera's footprint and the biases as three `vec4` uniforms.
+ *
+ * Relies on Babylon internals: `WebGPUEngine.setStorageBuffer` binding by name on the current draw, and a wrapped
+ * texture's hardware view (`_hardwareTexture.view`). Re-check on each Babylon upgrade. Not public API (ADR 0010).
+ */
+import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import type { Material } from "@babylonjs/core/Materials/material.js";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import type { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
+import type { DataBuffer } from "@babylonjs/core/Buffers/dataBuffer.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import { VSM_RECEIVER_BINDINGS, VSM_RECEIVER_DECLARATIONS, VSM_RECEIVER_FUNCTIONS } from "../vsm/receiver";
+import { drawsGeometryOnly } from "./geometryOnly";
+import { drawTakesPart } from "./queues";
+
+/** A buffer the draw context binds (`StorageBuffer`, or a wrapped `GPUBuffer`). */
+export interface VsmStorage {
+  getBuffer(): DataBuffer;
+}
+
+/** A camera's mask this frame. */
+export interface VsmMaterialMask {
+  readonly texture: ThinTexture;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** What the scene's materials read (the virtual-shadow task's, `virtualShadowTask.ts`). */
+export interface VsmMaterialState {
+  /** The sun's Babylon light. */
+  readonly sun: unknown;
+  readonly pageTable: VsmStorage;
+  readonly maps: VsmStorage;
+  readonly lists: VsmStorage;
+  readonly items: VsmStorage;
+  readonly staticPool: ThinTexture;
+  readonly compositePool: ThinTexture;
+  /** `receiver.ts`'s `p1` but the bias: sun levels, static and composite pool columns. */
+  readonly levels: number;
+  readonly staticColumns: number;
+  readonly compositeColumns: number;
+  /** The tier's sun level bias; the normal bias in texels; the Light's `shadowNormalBias`, metres. */
+  readonly sunBias: number;
+  readonly normalBias: number;
+  readonly lightBias: number;
+  /** `camera`'s mask this frame, or null (it has no projection, or it hasn't run). */
+  mask(camera: TargetCamera): VsmMaterialMask | null;
+  /** `camera`'s footprint: metres a pixel spans per metre of distance, then at distance 0. */
+  footprint(camera: TargetCamera, out: [number, number]): void;
+}
+
+const states = new WeakMap<Scene, VsmMaterialState>();
+
+/**
+ * @internal The virtual-shadow task: the scene's VSM sun and what its materials bind, or null when the sun is back on
+ * cascades. Turning it on or off marks the scene's materials dirty so they compile it in or out.
+ */
+export function setVirtualShadowMaterials(scene: Scene, state: VsmMaterialState | null): void {
+  const was = states.has(scene);
+  if (state) states.set(scene, state);
+  else states.delete(scene);
+  if (was !== !!state) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/** The defines a draw compiles with. */
+export interface VsmDefines {
+  MYCO_VSM: boolean;
+  MYCO_VSM_DIRECT: boolean;
+}
+
+/** Sets `defines` for a draw of `material` on `mesh` (see the head of this file). */
+export function virtualShadowDefines(defines: VsmDefines, scene: Scene, mesh: AbstractMesh, material: Material): void {
+  const on = material.shaderLanguage === ShaderLanguage.WGSL && states.has(scene) && mesh.receiveShadows && !drawsGeometryOnly(scene);
+  defines.MYCO_VSM = on && drawTakesPart(mesh, material, "contactShadows");
+  defines.MYCO_VSM_DIRECT = on;
+}
+
+/** Textures a draw with `defines` binds: the mask, and both pools for the lookup. */
+export function virtualShadowTextures(defines: VsmDefines): number {
+  return (defines.MYCO_VSM ? 1 : 0) + (defines.MYCO_VSM_DIRECT ? 2 : 0);
+}
+
+/** The uniforms (vec4 each). */
+export const VSM_UNIFORMS = ["mycoVsm", "mycoVsmView", "mycoVsmPools"] as const;
+const MASK = "mycoVsmMask";
+const ON = "#if defined(MYCO_VSM) || defined(MYCO_VSM_DIRECT)";
+
+/** WGSL: the declarations and functions. */
+export const VSM_WGSL_DEFINITIONS = `#ifdef MYCO_VSM
+var ${MASK}: texture_2d<f32>;
+#endif
+#ifdef MYCO_VSM_DIRECT
+${VSM_RECEIVER_DECLARATIONS}${VSM_RECEIVER_FUNCTIONS}#endif
+`;
+
+/** WGSL, once before the lights: the sun's factor at this fragment. */
+export const VSM_WGSL_BEFORE_LIGHTS = `${ON}
+var mycoVsmFactor = 1.0;
+#ifdef MYCO_VSM
+if (uniforms.mycoVsm.y > 0.5) {
+  let mycoVsmDims = vec2f(textureDimensions(${MASK}));
+  mycoVsmFactor = textureLoad(${MASK}, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), mycoVsmDims - 1.0)), 0).r;
+}
+#endif
+#ifdef MYCO_VSM_DIRECT
+if (uniforms.mycoVsm.y < 0.5 && uniforms.mycoVsm.x >= 0.0) {
+  mycoVsmFactor = mycoVsmSun(fragmentInputs.vPositionW, geometricNormalW, distance(scene.vEyePosition.xyz, fragmentInputs.vPositionW), uniforms.mycoVsmView, uniforms.mycoVsmPools);
+}
+#endif
+#endif
+`;
+
+/** WGSL, at light `{X}`'s `lightShadow`. */
+export const VSM_WGSL_SHADOW = `${ON}\nif (abs(f32({X}) - uniforms.mycoVsm.x) < 0.5) { shadow *= mycoVsmFactor; }\n#endif`;
+
+/** An engine that binds a storage buffer on the current draw (`WebGPUEngine`). */
+interface StorageBinding {
+  setStorageBuffer(name: string, buffer: VsmStorage | null): void;
+}
+
+const footprint: [number, number] = [0, 0];
+const placeholders = new WeakMap<Scene, RawTexture>();
+
+/** A white texel, bound as the mask by draws that read the lookup instead. */
+function placeholder(scene: Scene): RawTexture {
+  let t = placeholders.get(scene);
+  if (!t) {
+    t = RawTexture.CreateRGBATexture(new Uint8Array([255, 255, 255, 255]), 1, 1, scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
+    t.name = "myco.vsmMaskNone";
+    placeholders.set(scene, t);
+  }
+  return t;
+}
+
+/**
+ * Every draw with `MYCO_VSM` or `MYCO_VSM_DIRECT`: which of the mesh's lights is the sun, the mask or the lookup, and
+ * the lookup's resources and uniforms.
+ */
+export function bindVirtualShadows(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh, defines: VsmDefines): void {
+  if (!defines.MYCO_VSM && !defines.MYCO_VSM_DIRECT) return;
+  const s = states.get(scene);
+  const camera = scene.activeCamera as TargetCamera | null;
+  let index = -1;
+  if (s) {
+    const sources = subMesh.getMesh().lightSources;
+    for (let i = 0; i < sources.length; i++) if (sources[i] === s.sun) index = i;
+  }
+  const mask = s && camera && defines.MYCO_VSM ? s.mask(camera) : null;
+  const fits = !!mask && mask.width === engine.getRenderWidth() && mask.height === engine.getRenderHeight();
+  // Neither the mask nor the lookup: lit (no sun index).
+  if (!fits && !defines.MYCO_VSM_DIRECT) index = -1;
+  ubo.updateFloat4("mycoVsm", index, fits ? 1 : 0, 0, 0);
+  if (s && camera) s.footprint(camera, footprint);
+  else footprint[0] = footprint[1] = 0;
+  ubo.updateFloat4("mycoVsmView", footprint[0], footprint[1], s?.sunBias ?? 0, s?.normalBias ?? 0);
+  ubo.updateFloat4("mycoVsmPools", s?.lightBias ?? 0, s ? s.levels : 0, s?.staticColumns ?? 1, s?.compositeColumns ?? 1);
+  if (defines.MYCO_VSM) ubo.setTexture(MASK, fits ? mask.texture : placeholder(scene));
+  if (defines.MYCO_VSM_DIRECT && s) {
+    ubo.setTexture(VSM_RECEIVER_BINDINGS.staticPool, s.staticPool);
+    ubo.setTexture(VSM_RECEIVER_BINDINGS.compositePool, s.compositePool);
+    if ("setStorageBuffer" in engine) {
+      const b = engine as unknown as StorageBinding;
+      b.setStorageBuffer(VSM_RECEIVER_BINDINGS.pageTable, s.pageTable);
+      b.setStorageBuffer(VSM_RECEIVER_BINDINGS.maps, s.maps);
+      b.setStorageBuffer(VSM_RECEIVER_BINDINGS.lists, s.lists);
+      b.setStorageBuffer(VSM_RECEIVER_BINDINGS.items, s.items);
+    }
+  }
+}

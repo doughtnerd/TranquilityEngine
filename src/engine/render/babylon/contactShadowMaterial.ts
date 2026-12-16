@@ -43,6 +43,7 @@ import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 import { drawTakesPart } from "./queues";
+import { bindVirtualShadows, virtualShadowDefines, virtualShadowTextures, VSM_UNIFORMS, VSM_WGSL_BEFORE_LIGHTS, VSM_WGSL_DEFINITIONS, VSM_WGSL_SHADOW } from "./virtualShadowMaterial";
 
 /** A scene's contact-shadow lights: each channel's Babylon light (the first `count`). */
 interface ContactState {
@@ -83,6 +84,9 @@ function placeholder(scene: Scene, s: ContactState): RawTexture {
 
 class ContactShadowDefines extends MaterialDefines {
   MYCO_CONTACT_SHADOWS = false;
+  // ADR 0782 §5: the sun's virtual shadow maps (`virtualShadowMaterial.ts`), WGSL only.
+  MYCO_VSM = false;
+  MYCO_VSM_DIRECT = false;
 }
 
 const MASK = "mycoContactMask";
@@ -136,23 +140,30 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
     // Opaque draws only, as Unreal's screen-space contact shadows: the mask is marched from the opaque depth, so a
     // blended surface in front of it (water over the seabed) took the shadow of what lies behind it.
     defines.MYCO_CONTACT_SHADOWS = !drawsGeometryOnly(scene) && (states.get(scene)?.count ?? 0) > 0 && mesh.receiveShadows && drawTakesPart(mesh, this._material, "contactShadows");
+    virtualShadowDefines(defines, scene, mesh, this._material);
   }
 
   override fragmentTextures(defines: MaterialDefines): number {
-    return (defines as unknown as Record<string, unknown>).MYCO_CONTACT_SHADOWS ? 1 : 0;
+    const d = defines as unknown as ContactShadowDefines;
+    return (d.MYCO_CONTACT_SHADOWS ? 1 : 0) + virtualShadowTextures(d);
   }
 
   override getSamplers(samplers: string[]): void {
     samplers.push(MASK);
   }
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: [{ name: "mycoContactLights", size: 4, type: "vec4" }], fragment: "" };
+  override getUniforms(shaderLanguage?: ShaderLanguage): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
+    const ubo = [{ name: "mycoContactLights", size: 4, type: "vec4" }];
+    // ADR 0782 §5: the virtual shadow maps' uniforms, WGSL only (GLSL keeps cascades).
+    if (shaderLanguage === ShaderLanguage.WGSL) for (const name of VSM_UNIFORMS) ubo.push({ name, size: 4, type: "vec4" });
+    return { ubo, fragment: "" };
   }
 
   /** Every draw: the camera's mask, and which of this mesh's light indices each channel's light holds. */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
-    if (!(subMesh?.materialDefines as ContactShadowDefines | null)?.MYCO_CONTACT_SHADOWS) return;
+    const defines = subMesh?.materialDefines as ContactShadowDefines | null;
+    if (defines) bindVirtualShadows(ubo, scene, engine, subMesh, defines);
+    if (!defines?.MYCO_CONTACT_SHADOWS) return;
     const s = stateOf(scene);
     const camera = scene.activeCamera as TargetCamera | null;
     const mask = camera ? contactShadowMask(scene, camera) : null;
@@ -175,14 +186,17 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
     if (shaderType !== "fragment") return null;
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+    // ADR 0782 §5: the sun's virtual shadow maps are WebGPU only (WebGL2 keeps cascades), so GLSL gets none of their code.
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
-      CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? WGSL_BEFORE_LIGHTS : GLSL_BEFORE_LIGHTS,
+      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? `${WGSL_DEFINITIONS}${VSM_WGSL_DEFINITIONS}` : GLSL_DEFINITIONS,
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? `${WGSL_BEFORE_LIGHTS}${VSM_WGSL_BEFORE_LIGHTS}` : GLSL_BEFORE_LIGHTS,
       // The one plugin at the `lightShadow` point: Babylon would join a second plugin's code for the same pattern into a
-      // duplicated light loop, so the cookies' statement (ADR 0785 §2.4, first: it scales the lighting, not the shadow)
-      // and the cloud shadows' (ADR 0723) ride here.
+      // duplicated light loop, so the cookies' statement (ADR 0785 §2.4, first: it scales the lighting, not the shadow),
+      // the virtual shadow maps' (ADR 0782 §5) and the cloud shadows' (ADR 0723) ride here.
       ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", {
-        lightShadow: `${cookiePerLight(wgsl ? "wgsl" : "glsl")}\n${wgsl ? WGSL_SHADOW : GLSL_SHADOW}\n${cloudShadowPerLight(wgsl ? "wgsl" : "glsl")}`,
+        lightShadow: wgsl
+          ? `${cookiePerLight("wgsl")}\n${VSM_WGSL_SHADOW}\n${WGSL_SHADOW}\n${cloudShadowPerLight("wgsl")}`
+          : `${cookiePerLight("glsl")}\n${GLSL_SHADOW}\n${cloudShadowPerLight("glsl")}`,
       }),
     };
   }
