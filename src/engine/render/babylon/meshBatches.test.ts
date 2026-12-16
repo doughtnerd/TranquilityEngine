@@ -342,6 +342,54 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect(cascade(0, 10, "still")).toHaveLength(0);
   });
 
+  it("leaves casters drawn through clusters out of cascades that draw cluster casters, and only those (ADR 0781 §7)", () => {
+    const src = sphereWithLevel();
+    const near = batches.acquire(key(src, "thin"), "near");
+    const clustered = batches.acquire(key(src, "thin"), "clustered");
+    const own = batches.acquire(key(src, "auto"), "own"); // a mesh drawable: its own Babylon instance
+    const mover = batches.acquire(key(src, "thin"), "mover");
+    at(near, 0, 0, 0);
+    at(clustered, 2, 0, 0);
+    at(own, 4, 0, 0);
+    at(mover, 0, 0, 0);
+    batches.setPassMode(true);
+    const list = (clusters: boolean) => {
+      batches.setTime(0);
+      batches.beginPasses();
+      batches.add(near, CASTERS_PASS, []);
+      batches.add(clustered, CASTERS_PASS, [], true, clusters);
+      batches.add(own, CASTERS_PASS, [], true, clusters);
+      batches.add(mover, CASTERS_PASS, [], true, clusters);
+      batches.endPasses();
+    };
+    list(true);
+    at(mover, 1, 0, 0); // it moves: a mover in kept cascades
+    batches.endPasses();
+    const casters: AbstractMesh[] = [];
+    batches.passMeshes(CASTERS_PASS, casters);
+    const planes = [new Plane(1, 0, 0, 10), new Plane(-1, 0, 0, 10)];
+    const cascade = (drawsClusters: boolean, which: Casters = "all", boxes: number[] | null = null) => {
+      const out: AbstractMesh[] = [];
+      batches.begin(1, 0, which, planes, null, boxes, drawsClusters);
+      for (const c of [...casters, own.mesh!]) if (!batches.expand(c, out)) out.push(c);
+      return out;
+    };
+    const xs = (out: AbstractMesh[]) => out.flatMap((m) => (m === own.mesh ? [4] : (m as Mesh).thinInstanceGetWorldMatrices().slice(0, (m as Mesh).thinInstanceCount).map((w) => w.m[12]))).sort();
+    // A cascade the cluster casters are drawn into: only the classic caster that doesn't cast through them.
+    expect(xs(cascade(true))).toEqual([0]);
+    const boxes: number[] = [];
+    expect(cascade(true, "moving", boxes)).toEqual([]);
+    expect(boxes).toEqual([]); // the cluster side takes its place away
+    // One they aren't (a plain directional map's list, or cluster casters not drawn this frame): all of them.
+    expect(xs(cascade(false))).toEqual([0, 1, 2, 4]);
+    expect(xs(cascade(false, "moving", boxes))).toEqual([1, 4]); // the mesh drawable's left to the box test, which splits it
+
+    expect(boxes).toHaveLength(6);
+    // Listed again without clusters: every cascade has them all again.
+    list(false);
+    expect(cascade(true).map((m) => (m === own.mesh ? "own" : (m as Mesh).thinInstanceCount))).toEqual([3, "own"]);
+  });
+
   describe("fade batches (ADR 0542 §4)", () => {
     const fadeKey = (src: ModelMesh, mode: DrawKey["mode"] = "auto"): DrawKey => ({ ...key(src, mode), fade: true });
 

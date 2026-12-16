@@ -134,7 +134,7 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
         // The error at one shadow texel, over the tier's LOD bias as the camera views' (`meshes.ts`); ADR 0710's threshold
         // from the camera, as the classic casters'.
         const pixelError = 1 / Math.max(Graphics.tier.lodBias, 1e-3);
-        clusterShadows.follow(generator as unknown as ClusterShadowCascades, eye ? eyeAt : null, s.casterThreshold, pixelError, cache?.wanted ?? null);
+        clusterShadows.follow(generator as unknown as ClusterShadowCascades, eye ? eyeAt : null, s.casterThreshold, pixelError, cache);
       }
     } else if (task?.shadowGenerator && s.light.getTypeID() === LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT) {
       cullDirectional(task.shadowGenerator as ShadowGenerator, expander, sizeFor(task, s));
@@ -205,7 +205,9 @@ const cascadeLists = new WeakMap<ShadowGenerator, { list: CustomRenderList; size
 function cullCascades(generator: CascadedShadowGenerator, casters: readonly AbstractMesh[], cache: CascadeCache | null, expander: () => CascadeExpander | null, size: CasterSize | null, camera: Camera | null): void {
   const split = cache && { wanted: cache.wanted, standing: cache.standing, moves: (mesh: AbstractMesh) => watchOf(casters).moves(mesh) };
   const make: ListMaker = (...args) => {
-    const list = cascadeCasterList(...args, split);
+    // ADR 0781 §7: while the scene's cluster casters are drawn into these cascades, their instances' classic casters aren't.
+    const scene = generator.getLight().getScene();
+    const list = cascadeCasterList(...args, split, () => clusterShadowsOf(scene)?.drawsInto(generator as unknown as ClusterShadowCascades) ?? false);
     return cache?.wrap(list) ?? list;
   };
   useCasterList(generator, (layer) => generator.getCascadeTransformMatrix(layer), expander, size, camera && { camera, direction: generator.getLight().getShadowDirection() }, make);

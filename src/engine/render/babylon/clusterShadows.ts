@@ -13,15 +13,20 @@
  * **Bins.** `shadowBin` gives each surface its shadow bin: one shared by every opaque surface (the depth is the same
  * whatever the material), one per cutout material, whose draw runs that material's alpha clip at its `alphaCutOff` (the
  * plain threshold, ADR 0779 §3), as Babylon's shadow pass does with `getAlphaTestTexture()`. A cutout whose alpha comes
- * from a second UV set can't (the cluster vertex has one): null, and the instance casts its classic level.
+ * from a second UV set can't (the cluster vertex has one): null, and the instance casts its classic level. Each comes
+ * twice: for still casters and for moving ones.
  *
- * **Kept cascades (ADR 0741).** Cluster casters count as still casters: they're drawn in a cascade's "all" and "still"
- * passes, never in its "moving" one. Where a cluster caster came, went or moved goes into the cache's changes (`stand`,
- * `changes`), so a cascade it moved in is drawn again. A pass that couldn't draw its bins (pipelines not made yet, a
- * texture loading) redraws every cascade the next frame.
+ * **Kept cascades (ADR 0741).** As classic casters (`cascadeCache.ts`'s `CasterWatch`, `meshBatches.ts`'s `settle`), a
+ * cluster caster that moved within its settle frames is a mover: its instance names the moving bins, drawn in a kept
+ * cascade's "moving" pass (and "all"), and where it stands this frame goes to the cache's movers (`mover`,
+ * `ClusterKeptCascades.moreMovers`) so it is taken away again next frame. A still one names the still bins, drawn in the
+ * "still" and "all" passes; where a still one came or went goes into the cache's changes (`note`, `changes`). The
+ * cluster draws decide which is which, before they upload. When the cluster casters start or stop being drawn into a map
+ * (pipelines made, the views stop drawing clusters), every cascade redraws the next frame.
  *
- * **Who casts.** The scene's cluster draws attach the culling (`ClusterShadows.attach`) and bin each surface with
- * `shadowBin`; the mesh feature marks which instances cast and where they stand. Plain directional maps, point and spot
+ * **Who casts.** The scene's cluster draws attach the culling (`ClusterShadows.attach`), bin each surface with
+ * `shadowBin`, mark which instances cast and settle them. While `drawsInto` a map, the classic casters of instances that
+ * cast through clusters leave its cascades (`shadowCulling.ts`, `meshBatches.ts`); plain directional maps, point and spot
  * lights draw the instances' classic levels, as before.
  *
  * Relies on Babylon 9.32 internals (`_renderEncoder`, `_endCurrentRenderPass`, a texture's `_hardwareTexture`, the cascaded
@@ -100,13 +105,21 @@ const FOLLOW_FRAMES = 2;
 const ALL_LAYERS = 0xffffffff;
 /** A box holding everything: every kept cascade redraws. */
 const EVERYWHERE = [-1e30, -1e30, -1e30, 1e30, 1e30, 1e30] as const;
+/** Changed places told apart before they're asked for (as `meshBatches.ts`'s). */
+const MOST_CHANGES = 256;
 
-/** Which of a kept cascade's passes is being drawn (`cascadeCache.ts`'s `wanted`). */
-export type ClusterCastersWanted = () => "all" | "still" | "moving";
+/** A kept cascaded map's side (ADR 0741, `cascadeCache.ts`): which pass is drawn, and who else has movers in a cascade. */
+export interface ClusterKeptCascades {
+  /** Which of a kept cascade's passes is being drawn. */
+  readonly wanted: () => "all" | "still" | "moving";
+  /** Appends to `out` the boxes of other movers (six numbers each) that reach cascade `layer`; set by the follower. */
+  moreMovers: ((layer: number, out: number[]) => void) | null;
+}
 
-/** A surface's shadow bin: the opaque one, or a cutout material's. */
+/** A surface's shadow bin: the opaque one, or a cutout material's; for still casters or moving ones. */
 interface ShadowBin {
   readonly id: ClusterBinId;
+  readonly moving: boolean;
   refs: number;
   /** The cutout's material, texture and what the draw binds (null: opaque). */
   readonly material: Material | null;
@@ -122,8 +135,8 @@ interface Followed {
   readonly views: ClusterViewId[];
   /** Each cascade's `ClusterViewState`; `planes` is `six` or its first five planes (`five`). */
   readonly states: { planes: Float32Array; six: Float32Array; five: Float32Array; clip: Float32Array; eye: Float32Array; orthographic: true; pixelScale: number; pixelError: number; near: number; minSize: number; layers: number; pyramid: null }[];
-  /** Its depth pipelines were ready at the last culling. */
-  ready: boolean;
+  /** Cluster casters were drawn into it at the last culling (`drawsInto`). */
+  drawing: boolean;
   /** The engine frame its culling was last recorded in (a readiness check binds the map too). */
   culledAt: number;
   /** The `changes` frame it was last followed in. */
@@ -135,7 +148,9 @@ interface Followed {
   render: Observer<number> | null;
   /** The culling was recorded for this frame's binding. */
   live: boolean;
-  wanted: ClusterCastersWanted | null;
+  kept: ClusterKeptCascades | null;
+  /** `ClusterKeptCascades.moreMovers` for this map: the cluster movers reaching a cascade. */
+  readonly movers: (layer: number, out: number[]) => void;
   readonly eye: Float32Array;
   minSize: number;
   pixelError: number;
@@ -148,25 +163,22 @@ export function clusterShadowsOf(scene: Scene | null): ClusterShadows | null {
   return (scene && attached.get(scene)) ?? null;
 }
 
-/** Where a cluster caster stands, as last seen. */
-interface Stood {
-  readonly box: Float32Array;
-  at: number;
-}
-
 /** @internal One scene's cluster casters in its cascaded shadow maps. */
 export class ClusterShadows {
   private readonly depth: ClusterDepthDraw;
-  private opaque: ShadowBin | null = null;
-  private readonly cutouts = new Map<Material, ShadowBin>();
+  /** The opaque bins and each cutout material's, still ([0]) and moving ([1]). */
+  private readonly opaque: (ShadowBin | null)[] = [null, null];
+  private readonly cutouts = [new Map<Material, ShadowBin>(), new Map<Material, ShadowBin>()];
   private readonly bins: ShadowBin[] = [];
   private readonly followed: Followed[] = [];
   private readonly samplers: unknown[] = [];
   private readonly state = { viewProjection: null as unknown as ArrayLike<number>, lightDirection: new Float32Array(3), bias: 0, normalBias: 0, depthValues: new Float32Array(2) };
-  private readonly stood = new Map<object, Stood>();
+  /** Where still cluster casters came or went since `changes`; where moving ones stand this frame (six numbers each). */
   private readonly changed: number[] = [];
+  private readonly moverBoxes: number[] = [];
   private frame = 0;
   private missed = false;
+  private active = true;
   private disposed = false;
 
   /** Attach `culling` (on `device`) to `scene`'s cascaded maps; the cluster draws call this once they have the culling. */
@@ -190,27 +202,46 @@ export class ClusterShadows {
    * While false, instances cast their classic levels everywhere.
    */
   get casting(): boolean {
-    for (const f of this.followed) if (f.live && this.depth.ready(f.target)) return true;
+    for (const f of this.followed) if (this.draws(f)) return true;
     return false;
   }
 
   /**
-   * The shadow bin of a surface drawn with `material` (counted: `releaseShadowBin` each). `NO_BIN` when it casts no
-   * shadow (blended), null when its clip can't be drawn from clusters (the instance casts classic), or when full.
+   * Whether cluster casters are drawn into `generator`'s cascades this frame (known once its map bound): then the classic
+   * casters of instances that cast through clusters leave them.
    */
-  shadowBin(material: Material): ClusterBinId | null {
+  drawsInto(generator: ClusterShadowCascades): boolean {
+    for (const f of this.followed) if (f.generator === generator) return this.draws(f);
+    return false;
+  }
+
+  /**
+   * Whether the cluster draws upload their instances each frame (some view draws clusters). While not, nothing is drawn
+   * into the maps: what the instances last uploaded may be stale.
+   */
+  setActive(active: boolean): void {
+    this.active = active;
+  }
+
+  /**
+   * The shadow bin of a surface drawn with `material`, by casters standing still or by `moving` ones (counted:
+   * `releaseShadowBin` each). `NO_BIN` when it casts no shadow (blended), null when its clip can't be drawn from
+   * clusters (the instance casts classic), or when full.
+   */
+  shadowBin(material: Material, moving = false): ClusterBinId | null {
     const queue = queueOfMaterial(material);
     if (queue !== "opaque" && queue !== "cutout") return NO_BIN;
     const texture = queue === "cutout" ? material.getAlphaTestTexture() : null;
     if (texture && texture.coordinatesIndex !== 0) return null;
-    let bin = texture ? this.cutouts.get(material) : this.opaque;
+    const k = moving ? 1 : 0;
+    let bin = texture ? this.cutouts[k]!.get(material) : this.opaque[k];
     if (!bin) {
       const id = this.culling.addBin();
       if (id === null) return null;
       const cutout = texture ? { view: null, sampler: null, uvMatrix: texture.getTextureMatrix().m, cutoff: 0 } : null;
-      bin = { id, refs: 0, material: texture ? material : null, texture, cutout };
-      if (texture) this.cutouts.set(material, bin);
-      else this.opaque = bin;
+      bin = { id, moving, refs: 0, material: texture ? material : null, texture, cutout };
+      if (texture) this.cutouts[k]!.set(material, bin);
+      else this.opaque[k] = bin;
       this.bins.push(bin);
     }
     bin.refs++;
@@ -218,47 +249,49 @@ export class ClusterShadows {
   }
 
   /** A surface drawn with `material`, which `shadowBin` gave a bin (not `NO_BIN` or null), no longer casts from it. */
-  releaseShadowBin(material: Material): void {
-    const bin = this.cutouts.get(material) ?? this.opaque;
+  releaseShadowBin(material: Material, moving = false): void {
+    const k = moving ? 1 : 0;
+    const bin = this.cutouts[k]!.get(material) ?? this.opaque[k];
     if (!bin || --bin.refs > 0) return;
     this.culling.removeBin(bin.id);
     this.bins.splice(this.bins.indexOf(bin), 1);
     if (bin.material) {
-      this.cutouts.delete(bin.material);
-      this.depth.forget(bin.material);
-    } else this.opaque = null;
+      this.cutouts[k]!.delete(bin.material);
+      if (!this.cutouts[1 - k]!.has(bin.material)) this.depth.forget(bin.material);
+    } else this.opaque[k] = null;
+  }
+
+  /** A still cluster caster came or went at world box `box` (six numbers from `o`): the kept cascades it reaches redraw. */
+  note(box: ArrayLike<number>, o = 0): void {
+    const c = this.changed;
+    if (c.length && c[0] === EVERYWHERE[0]) return;
+    // Past that many (or with no kept cascade asking), the box that holds everything.
+    if (c.length >= MOST_CHANGES * 6) {
+      c.length = 0;
+      for (const n of EVERYWHERE) c.push(n);
+      return;
+    }
+    for (let i = 0; i < 6; i++) c.push(box[o + i]!);
+  }
+
+  /** The cluster movers are noted anew (`mover`), once a frame before the maps draw. */
+  clearMovers(): void {
+    this.moverBoxes.length = 0;
+  }
+
+  /** A moving cluster caster stands at world box `box` this frame: drawn in kept cascades' movers passes, and taken away next frame. */
+  mover(box: ArrayLike<number>): void {
+    for (let i = 0; i < 6; i++) this.moverBoxes.push(box[i]!);
   }
 
   /**
-   * Cluster caster `key` casts this frame from model box `bounds` (min x, y, z, max x, y, z) placed by `world` (16,
-   * column-major): where it moved, came or went goes into `changes`.
-   */
-  stand(key: object, bounds: ArrayLike<number>, world: ArrayLike<number>): void {
-    let s = this.stood.get(key);
-    const fresh = !s;
-    if (!s) this.stood.set(key, (s = { box: new Float32Array(6), at: 0 }));
-    s.at = this.frame;
-    const b = s.box;
-    const was0 = b[0]!, was1 = b[1]!, was2 = b[2]!, was3 = b[3]!, was4 = b[4]!, was5 = b[5]!;
-    worldBox(bounds, world, b);
-    if (!fresh && was0 === b[0] && was1 === b[1] && was2 === b[2] && was3 === b[3] && was4 === b[4] && was5 === b[5]) return;
-    if (!fresh) this.changed.push(was0, was1, was2, was3, was4, was5);
-    for (let i = 0; i < 6; i++) this.changed.push(b[i]!);
-  }
-
-  /**
-   * Add to `out` the boxes where cluster casters came, went or moved since the last call (ADR 0741). Once a frame; a map
+   * Add to `out` the boxes where still cluster casters came or went since the last call (ADR 0741). Once a frame; a map
    * no longer followed (its generator was made anew) lets its views and slots go.
    */
   changes(out: number[]): void {
     for (let i = this.followed.length - 1; i >= 0; i--) {
       const f = this.followed[i]!;
       if (this.frame - f.usedAt > FOLLOW_FRAMES) this.unfollow(f.generator);
-    }
-    for (const [key, s] of this.stood) {
-      if (s.at === this.frame) continue;
-      for (let i = 0; i < 6; i++) this.changed.push(s.box[i]!);
-      this.stood.delete(key);
     }
     if (this.missed) {
       this.missed = false;
@@ -271,10 +304,11 @@ export class ClusterShadows {
 
   /**
    * Each frame, for each cascaded map: draw cluster casters into its cascades, culled with the error at `pixelError`
-   * shadow texels and, where `minSize` > 0, only those big enough from `eye` (ADR 0710). `wanted` says which pass of a
-   * kept cascade is drawn (null: every pass draws whole). False when the scene has no room for its views.
+   * shadow texels and, where `minSize` > 0, only those big enough from `eye` (ADR 0710). `kept` says which pass of a kept
+   * cascade is drawn and takes the cluster movers (null: every pass draws whole). False when the scene has no room for its
+   * views.
    */
-  follow(generator: ClusterShadowCascades, eye: ArrayLike<number> | null, minSize: number, pixelError: number, wanted: ClusterCastersWanted | null): boolean {
+  follow(generator: ClusterShadowCascades, eye: ArrayLike<number> | null, minSize: number, pixelError: number, kept: ClusterKeptCascades | null): boolean {
     if (this.disposed || this.culling.lost) return false;
     let f: Followed | undefined;
     for (const g of this.followed) if (g.generator === generator) f = g;
@@ -299,7 +333,8 @@ export class ClusterShadows {
     }
     f.minSize = eye ? minSize : 0;
     f.pixelError = pixelError;
-    f.wanted = wanted;
+    f.kept = kept;
+    if (kept && kept.moreMovers !== f.movers) kept.moreMovers = f.movers;
     f.usedAt = this.frame;
     this.hook(f);
     return true;
@@ -311,6 +346,7 @@ export class ClusterShadows {
     if (i < 0) return;
     const f = this.followed[i]!;
     this.unhook(f);
+    if (f.kept?.moreMovers === f.movers) f.kept.moreMovers = null;
     for (const v of f.views) this.culling.removeView(v);
     this.followed.splice(i, 1);
   }
@@ -322,8 +358,8 @@ export class ClusterShadows {
     for (const f of [...this.followed]) this.unfollow(f.generator);
     for (const b of this.bins) this.culling.removeBin(b.id);
     this.bins.length = 0;
-    this.cutouts.clear();
-    this.opaque = null;
+    for (const c of this.cutouts) c.clear();
+    this.opaque[0] = this.opaque[1] = null;
     this.depth.dispose();
   }
 
@@ -333,6 +369,7 @@ export class ClusterShadows {
     while (used.has(slot)) slot += 4;
     if (slot + generator.numCascades > SLOTS) return null;
     const f: Followed = {
+      movers: (layer, out) => this.moversInto(f, layer, out),
       generator,
       map: null,
       slot,
@@ -344,10 +381,10 @@ export class ClusterShadows {
       bind: null,
       render: null,
       live: false,
-      ready: false,
+      drawing: false,
       culledAt: -1,
       usedAt: this.frame,
-      wanted: null,
+      kept: null,
       eye: new Float32Array(3),
       minSize: 0,
       pixelError: 1,
@@ -379,14 +416,19 @@ export class ClusterShadows {
 
   /** Each cascade's view for this frame, and its culling recorded before the map's passes. */
   private cull(f: Followed): void {
-    const g = f.generator, map = f.map;
-    const engine = map?.getScene()?.getEngine() as (AbstractEngine & EngineInternals) | undefined;
+    const engine = f.map?.getScene()?.getEngine() as (AbstractEngine & EngineInternals) | undefined;
     if (engine && f.culledAt === engine.frameId && f.live) return; // bound again this frame: culled already
-    f.live = false;
     if (engine) f.culledAt = engine.frameId;
+    this.record(f, engine);
+    this.culled(f);
+  }
+
+  private record(f: Followed, engine: (AbstractEngine & EngineInternals) | undefined): void {
+    const g = f.generator, map = f.map;
+    f.live = false;
     const texture = (map?.depthStencilTexture?._hardwareTexture as { underlyingResource?: { format: string; createView(d: object): unknown } | null } | null | undefined)?.underlyingResource;
     // Only the filters that read the depth attachment (the engine's sun uses PCF or PCSS, ADR 0688).
-    if (!engine || !texture || this.culling.lost || (g.filter !== FILTER_PCF && g.filter !== FILTER_PCSS)) return;
+    if (!this.active || !engine || !texture || this.culling.lost || (g.filter !== FILTER_PCF && g.filter !== FILTER_PCSS)) return;
     const t = f.target;
     t.format = texture.format;
     t.depthClamp = g.depthClamp && g.filter !== FILTER_PCSS;
@@ -414,24 +456,48 @@ export class ClusterShadows {
     }
     engine._endCurrentRenderPass();
     for (let i = 0; i < n; i++) this.culling.encodeEarly(engine._renderEncoder as unknown as GpuEncoder, f.views[i]!);
-    f.live = true;
-    // Its pipelines were made since a kept cascade was drawn without its cluster casters: every cascade redraws.
-    const ready = this.depth.ready(t);
-    if (ready && !f.ready && this.bins.length) this.missed = true;
-    f.ready = ready;
+    f.live = n === g.numCascades;
   }
 
-  /** Draw the bins of the layer Babylon just drew, unless it was a kept cascade's movers. */
+  /** Whether cluster casters are drawn into `f` this frame: culled for every cascade, with its pipelines made. */
+  private draws(f: Followed): boolean {
+    return this.active && f.live && this.depth.ready(f.target);
+  }
+
+  /**
+   * After a culling: cluster casters start or stop being drawn into `f` (pipelines made, the views stop drawing
+   * clusters), so the classic casters of their instances come back or go: every kept cascade redraws.
+   */
+  private culled(f: Followed): void {
+    const drawing = this.draws(f);
+    if (drawing !== f.drawing && this.bins.length) this.missed = true;
+    f.drawing = drawing;
+  }
+
+  /** The cluster movers' boxes that reach cascade `layer` of `f` (its planes as culled this frame) into `out`. */
+  private moversInto(f: Followed, layer: number, out: number[]): void {
+    if (!this.draws(f) || layer >= f.states.length) return;
+    const planes = f.states[layer]!.planes, boxes = this.moverBoxes;
+    for (let o = 0; o < boxes.length; o += 6) {
+      if (!boxInPlanes(boxes, o, planes)) continue;
+      for (let i = 0; i < 6; i++) out.push(boxes[o + i]!);
+    }
+  }
+
+  /**
+   * Draw the bins of the layer Babylon just drew: in a kept cascade's "still" pass the still casters' bins, in its
+   * "moving" pass the movers', otherwise both.
+   */
   private draw(f: Followed): void {
     const map = f.map as (ClusterShadowMap & { _currentLayer?: number }) | null;
-    if (!map || this.bins.length === 0 || f.wanted?.() === "moving") return;
+    if (!map || this.bins.length === 0 || !this.draws(f)) return; // the classic casters cast instead
     const layer = map._currentLayer ?? 0;
     const target = f.target;
-    if (!this.depth.ready(target)) return; // redrawn when they're made (`cull`)
-    if (!f.live || layer >= f.views.length) {
+    if (layer >= f.views.length) {
       this.missed = true; // a kept cascade drawn without them: drawn again next frame
       return;
     }
+    const wanted = f.kept?.wanted() ?? "all";
     const g = f.generator, internals = g as unknown as CascadeInternals;
     const engine = map.getScene()!.getEngine() as unknown as EngineInternals;
     const transform = g.getCascadeTransformMatrix(layer);
@@ -454,6 +520,7 @@ export class ClusterShadows {
     const pass = engine._renderEncoder.beginRenderPass(f.passes[layer]!);
     const view = f.views[layer]!, buffers = this.culling.buffers;
     for (const bin of this.bins) {
+      if (wanted !== "all" && bin.moving !== (wanted === "moving")) continue;
       const cutout = bin.cutout ? this.cutoutOf(bin) : null;
       if (bin.cutout && !cutout) {
         this.missed = true; // its texture is loading: drawn when it's there
@@ -524,17 +591,12 @@ function cascadePlanes(m: ArrayLike<number>, clamped: boolean, reversed: boolean
   return n;
 }
 
-/** The world AABB of model box `b` placed by `w` (column-major), into `out`. */
-function worldBox(b: ArrayLike<number>, w: ArrayLike<number>, out: Float32Array): void {
-  for (let r = 0; r < 3; r++) {
-    let lo = w[12 + r]!, hi = lo;
-    for (let c = 0; c < 3; c++) {
-      const k = w[c * 4 + r]!;
-      const a = k * b[c]!, z = k * b[c + 3]!;
-      lo += Math.min(a, z);
-      hi += Math.max(a, z);
-    }
-    out[r] = lo;
-    out[r + 3] = hi;
+/** Whether the world AABB at `box[o]` reaches the inside of every plane (4 numbers each): its furthest corner along each. */
+function boxInPlanes(box: ArrayLike<number>, o: number, planes: ArrayLike<number>): boolean {
+  for (let p = 0; p < planes.length; p += 4) {
+    const a = planes[p]!, b = planes[p + 1]!, c = planes[p + 2]!;
+    const x = a >= 0 ? box[o + 3]! : box[o]!, y = b >= 0 ? box[o + 4]! : box[o + 1]!, z = c >= 0 ? box[o + 5]! : box[o + 2]!;
+    if (a * x + b * y + c * z + planes[p + 3]! < 0) return false;
   }
+  return true;
 }

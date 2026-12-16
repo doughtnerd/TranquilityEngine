@@ -33,12 +33,13 @@ export type Casters = "all" | "still" | "moving";
 /**
  * Casters that stand for many (ADR 0542 §3). `begin` says which cascade `layer` of which caster list `list` is drawn next,
  * which casters it wants, and what reaches it: the inside of `planes`, big enough for `size`; the boxes of the moving ones
- * that do (min x, y, z, max x, y, z) are added to `boxes`. `expand` then gets each of the shadow map's
- * casters: when it's one of its own it appends what the cascade draws instead (nothing when no instance reaches it) and
- * returns true; false leaves the caster to the box test.
+ * that do (min x, y, z, max x, y, z) are added to `boxes`. With `clustered`, the scene's cluster casters are drawn into the
+ * map (ADR 0781 §7, `clusterShadows.ts`): casters whose instance casts through clusters are left out. `expand` then gets
+ * each of the shadow map's casters: when it's one of its own it appends what the cascade draws instead (nothing when no
+ * instance reaches it, or when it casts through clusters) and returns true; false leaves the caster to the box test.
  */
 export interface CascadeExpander {
-  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null): void;
+  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null, clustered: boolean): void;
   expand(mesh: AbstractMesh, out: AbstractMesh[]): boolean;
   /** Whether `expand` would take `mesh`. */
   claims(mesh: AbstractMesh): boolean;
@@ -113,9 +114,11 @@ let lists = 0;
  * Casters the expander (when given, read each call) claims are replaced by its per-cascade meshes; casters too small
  * for `size` (read each call; null: none are) are left out, and those that can't shadow what `view` sees (read each
  * call; null: more than one camera reads the map). `split` (ADR 0741) says which casters the list is for, which meshes
- * move, and where the boxes of the moving ones it lists go.
+ * move, and where the boxes of the moving ones it lists go. `clustered` (read each call; ADR 0781 §7) says whether the
+ * scene's cluster casters are drawn into this map, whose instances' classic casters the expander then leaves out: only
+ * a cascaded map's, never a plain directional one's.
  */
-export function cascadeCasterList(transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null = () => null, size: () => CasterSize | null = () => null, view: () => ShadowedView | null = () => null, split: CasterSplit | null = null): CustomRenderList {
+export function cascadeCasterList(transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null = () => null, size: () => CasterSize | null = () => null, view: () => ShadowedView | null = () => null, split: CasterSplit | null = null, clustered: (() => boolean) | null = null): CustomRenderList {
   const id = ++lists;
   const planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
   // The near plane replaced by one every point is in front of (0·p + 1 ≥ 0).
@@ -138,7 +141,7 @@ export function cascadeCasterList(transformOf: (layer: number) => Matrix | null,
     casters.length = 0;
     const many = expander();
     const small = size();
-    many?.begin(id, layer, which, tested, small, boxes);
+    many?.begin(id, layer, which, tested, small, boxes, clustered?.() ?? false);
     for (let i = 0; i < length; i++) {
       const mesh = list[i];
       if (!mesh) continue;

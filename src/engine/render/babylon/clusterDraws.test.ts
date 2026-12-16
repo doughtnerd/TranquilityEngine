@@ -8,7 +8,9 @@ import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture.js";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import { Observable } from "@babylonjs/core/Misc/observable.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -30,10 +32,12 @@ import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/ser
 import { makeView } from "../visibility/views";
 import type { ViewKind } from "../visibility/types";
 import type { FeatureView, ViewDrawing } from "./feature";
-import { addClusterLatePass, clusterViewDepthDrawn } from "./clusterDraws";
+import { addClusterLatePass, ClusterDraws, clusterViewDepthDrawn } from "./clusterDraws";
 import { viewDepthDrawn } from "./gpuDraws";
-import type { ClusterScene } from "../clusters/index";
-import { ClusterShadows, type ClusterShadowDevice } from "./clusterShadows";
+import { NO_BIN } from "../clusters/index";
+import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
+import { clusterShadowsOf } from "./clusterShadows";
+import { cascadeCasterList } from "./shadowCulling";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 
@@ -117,6 +121,17 @@ function fakeGpu() {
   const writes: Float32Array[] = [];
   /** What each buffer was last written from its start, as words. */
   const contents = new Map<unknown, Uint32Array>();
+  /** Each buffer's bytes as the queue's writes and the encoder's copies left them. */
+  const mirrors = new Map<unknown, Uint8Array>();
+  const mirror = (b: unknown, size: number): Uint8Array => {
+    let m = mirrors.get(b);
+    if (!m || m.length < size) {
+      const grown = new Uint8Array(Math.max(size, 64));
+      if (m) grown.set(m);
+      mirrors.set(b, (m = grown));
+    }
+    return m;
+  };
   const createBuffer = ({ size, usage, label }: { size: number; usage: number; label?: string }): FakeBuffer => {
     const b: FakeBuffer = { label: label ?? "", size, usage, destroyed: false, destroy: () => void (b.destroyed = true) };
     buffers.push(b);
@@ -140,6 +155,7 @@ function fakeGpu() {
         const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data, from, size);
         if (bytes.byteLength % 4 === 0) writes.push(new Float32Array(bytes.slice().buffer));
         if (offset === 0 && bytes.byteLength % 4 === 0) contents.set(b, new Uint32Array(bytes.slice().buffer));
+        mirror(b, offset + bytes.byteLength).set(bytes, offset);
       },
       submit: () => {},
     },
@@ -155,7 +171,8 @@ function fakeGpu() {
     dispatchWorkgroupsIndirect: step,
     end: () => void (bound.length = 0),
   };
-  const encoder = { beginComputePass: () => (passes++, pass), copyBufferToBuffer: () => {}, clearBuffer: () => {}, copyBufferToTexture: () => {}, finish: made };
+  const copyBufferToBuffer = (src: unknown, from: number, dst: unknown, to: number, n: number) => void mirror(dst, to + n).set(mirror(src, from + n).subarray(from, from + n), to);
+  const encoder = { beginComputePass: () => (passes++, pass), copyBufferToBuffer, clearBuffer: () => {}, copyBufferToTexture: () => {}, finish: made };
   /** Whether some write holds `m` in a row. */
   const wrote = (m: ArrayLike<number>) =>
     writes.some((w) => {
@@ -170,7 +187,9 @@ function fakeGpu() {
   const recorded = () => steps.splice(0).map((s) => s.label);
   /** The words last written to the start of `b`, or null. */
   const words = (b: FakeBuffer) => (contents.has(b) ? [...contents.get(b)!] : null);
-  return { device, encoder, buffers, wrote, words, steps, recorded, passes: () => passes, labelled: (label: string) => buffers.filter((b) => b.label === label) };
+  /** `b`'s first `count` words as written and copied into it so far. */
+  const held = (b: FakeBuffer, count: number) => [...new Uint32Array(mirror(b, count * 4).slice(0, count * 4).buffer)];
+  return { device, encoder, buffers, wrote, words, held, steps, recorded, passes: () => passes, labelled: (label: string) => buffers.filter((b) => b.label === label) };
 }
 
 describe("cluster bins as draws (ADR 0781 §5)", () => {
@@ -631,24 +650,156 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     expect(gpu.wrote([internal / 2, 1])).toBe(true);
   });
 
-  it("tells the cluster shadows where the instances a view draws through clusters cast from (ADR 0781 §7)", async () => {
-    // The cascades' culling isn't asked anything here: only where casters stand (`clusterShadows.test.ts` has the rest).
-    const shadows = ClusterShadows.attach(scene, {} as ClusterScene, gpu.device as unknown as ClusterShadowDevice);
+  // --- Shadows (ADR 0781 §7) -----------------------------------------------------------------------------------------
+
+  /** One cascade holding everything: a light above looking down, x and z in -50..50. */
+  const everywhere = Matrix.LookAtLH(new Vector3(0, 60, 0), Vector3.Zero(), new Vector3(0, 0, 1)).multiply(Matrix.OrthoOffCenterLH(-50, 50, -50, 50, 1, 200));
+  /** The casters every shadow map gets, and what a cascade lists of them while it draws cluster casters or not. */
+  const shadowLists = (drawing: ViewDrawing | null, clustered: boolean) => {
+    const casters: AbstractMesh[] = [];
+    feature.casters(casters);
+    const list = cascadeCasterList(() => everywhere, () => drawing?.cascades ?? null, () => null, () => null, null, () => clustered);
+    return { casters, cascade: [...(list(0, casters, casters.length) ?? [])] };
+  };
+
+  it("casts an instance a view draws through clusters into the cascades that draw them, and its classic caster everywhere else", async () => {
     rock("a", 3);
     rock("quiet", 6).castShadows = false;
     const s = await service();
-    await settle(() => [view(s, "game", "camera")]);
+    const drawing = await settle(() => [view(s, "game", "camera")]);
+    // The scene's cluster draws made its cluster shadows with the cluster scene.
+    const shadows = clusterShadowsOf(scene)!;
+    expect(shadows).not.toBeNull();
     const out: number[] = [];
     shadows.changes(out);
-    expect(out).toHaveLength(6); // the rock that casts, not the one that doesn't
+    expect(out).toHaveLength(6); // where the rock that casts came, not the one that doesn't
     const [x0, , z0, x1, , z1] = out;
     expect([x0! < 0 && x1! > 0, z0! > 2 && z0! < 3 && z1! > 3 && z1! < 4]).toEqual([true, true]);
-    // In the scene view it draws classic, and casts classic: it goes from the cluster casters.
+
+    // Its classic caster stays among the casters (point, spot and plain directional maps draw it), but a cascade that
+    // draws cluster casters leaves it out: it would cast twice.
+    const drawn = shadowLists(drawing, true);
+    expect(drawn.casters.length).toBeGreaterThan(0);
+    expect(drawn.cascade).toEqual([]);
+    // Elsewhere it casts (its batch's source for the cascade, holding it).
+    expect(shadowLists(drawing, false).cascade).toHaveLength(drawn.casters.length);
+
+    // In the scene view it draws classic, and casts classic: its classic caster comes back to the cascades (no view
+    // draws clusters, so the cluster shadows draw nothing and the maps redraw whole, `clusterShadows.test.ts`).
     frame();
-    feature.prepareViews([view(s, "scene", "sceneView")], null);
+    const classic = feature.prepareViews([view(s, "scene", "sceneView")], null);
+    const back = shadowLists(classic, true);
+    expect(back.cascade).toHaveLength(back.casters.length);
+    expect(back.casters.length).toBeGreaterThan(0);
+  });
+
+  /** The scene's cluster draws driven through their own interface, with the rock's cluster mesh. */
+  const direct = async () => {
+    const [model] = await loadMeshes(ROCK);
+    const mesh = model!.lods!.clusters!.mesh;
+    const draws = ClusterDraws.create(scene, () => {})!;
+    return { draws, mesh };
+  };
+  const look = { receiveShadows: true, applyFog: true, layer: 0, lightmap: null };
+  const cutout = (name: string, uvSet: number) => {
+    const m = new PBRMaterial(name, scene);
+    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+    const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+    t.coordinatesIndex = uvSet;
+    t.hasAlpha = true;
+    m.albedoTexture = t;
+    return m;
+  };
+  const blended = (name: string) => {
+    const m = new PBRMaterial(name, scene);
+    m.alpha = 0.5;
+    return m;
+  };
+  /** The bin map's first entries as uploaded: each instance surface's camera bin, then its shadow bin. */
+  const binMap = () => gpu.held(gpu.labelled("cluster bin map").at(-1)!, 10);
+  const placed = (x: number, z: number, mirrored = false) => new Float32Array((mirrored ? Matrix.Scaling(-1, 1, 1) : Matrix.Identity()).multiply(Matrix.Translation(x, 0, z)).m);
+
+  it("names each surface's shadow bin: shared by opaque ones, mirrored or not, a cutout's own, none for blended; a UV2 cutout casts classic", async () => {
+    const { draws, mesh } = await direct();
+    const make = (m: PBRMaterial, z: number, mirrored = false) => {
+      const d = draws.acquire(mesh, [m], look, null)!;
+      d.setMatrix(placed(0, z, mirrored), 0);
+      d.setCasts(true);
+      return d;
+    };
+    const a = make(new PBRMaterial("a", scene), 3);
+    const b = make(new PBRMaterial("b", scene), 5, true);
+    const glass = make(blended("glass"), 7);
+    const decal = make(cutout("decal", 1), 9);
+    const leaf = make(cutout("leaf", 0), 11);
+    await ticks(); // compiled
+    draws.encode();
+    const words = binMap();
+    const cam = (i: number) => words[i * 2]!, shadow = (i: number) => words[i * 2 + 1]!;
+    expect([a, b, glass, leaf].map((d) => d.state.casts)).toEqual([true, true, true, true]);
+    expect(cam(1)).not.toBe(cam(0)); // the mirrored winding's carrier
+    expect(shadow(1)).toBe(shadow(0)); // the depth draw culls no face
+    expect(shadow(0)).not.toBe(NO_BIN);
+    expect(shadow(2)).toBe(NO_BIN); // blended casts no shadow
+    expect(shadow(4)).not.toBe(shadow(0)); // a cutout's alpha clip
+    expect(shadow(4)).not.toBe(NO_BIN);
+    // Its alpha from the second UV set, which clusters haven't: it can't cast through them, and casts classic.
+    expect(decal.castable).toBe(false);
+    expect(decal.state.casts).toBe(false);
+    expect(shadow(3)).toBe(NO_BIN);
+    draws.dispose();
+  });
+
+  it("casts a mover from the moving bins without redrawing kept cascades each frame, and notes it where it settles (ADR 0741)", async () => {
+    const { draws, mesh } = await direct();
+    const a = draws.acquire(mesh, [new PBRMaterial("a", scene)], look, null)!;
+    a.setMatrix(placed(0, 3), 0);
+    a.setCasts(true);
+    await ticks();
+    draws.encode();
+    const shadows = clusterShadowsOf(scene)!;
+    const out: number[] = [];
+    shadows.changes(out);
+    expect(out).toHaveLength(6); // it came, standing still
+    const still = binMap()[1]!;
+
+    // It moves each frame: where it stood goes once, then nothing more until it stands still.
+    for (let i = 1; i <= 5; i++) {
+      a.setMatrix(placed(i, 3), 0);
+      draws.encode();
+      out.length = 0;
+      shadows.changes(out);
+      expect(out).toHaveLength(i === 1 ? 6 : 0);
+      if (i === 1) expect(out[0]! < 0 && out[3]! > 0).toBe(true); // at x = 0
+      expect(binMap()[1]).not.toBe(still);
+      expect(binMap()[1]).not.toBe(NO_BIN);
+    }
+    // Still for its settle frames (twice the first's: it moved after standing still): back in the still bin, noted
+    // where it stands now.
+    let noted: number[] = [];
+    for (let i = 0; i < 2 * CASCADE_SETTLE_FRAMES; i++) {
+      if (i === CASCADE_SETTLE_FRAMES) expect(binMap()[1]).not.toBe(still);
+      draws.encode();
+      out.length = 0;
+      shadows.changes(out);
+      if (out.length) noted = [...out];
+    }
+    expect(binMap()[1]).toBe(still);
+    expect(noted).toHaveLength(6);
+    expect(noted[0]! > 4 && noted[3]! < 6).toBe(true); // at x = 5
+
+    // It stops casting through clusters: where it stood goes, and so does it when it's released.
+    a.setCasts(false);
+    draws.encode();
     out.length = 0;
     shadows.changes(out);
     expect(out).toHaveLength(6);
-    shadows.dispose();
+    a.setCasts(true);
+    draws.encode();
+    a.release();
+    out.length = 0;
+    shadows.changes(out);
+    expect(out).toHaveLength(12);
+    draws.dispose();
   });
 });
