@@ -1,9 +1,9 @@
 /**
- * Skin's subsurface scattering (ADR 0691 §2), renderer-neutral: Christensen–Burley normalised diffusion, the disk
- * samples the screen-space `subsurface` pass blurs with, the per-frame rotation TAA resolves, the table of at most 8
- * profiles a frame draws with, and the pre-integrated (Penner) lookup the tier without the pass uses. The Babylon pass
- * (`render/babylon/subsurfacePasses.ts`) uploads what these produce; its shader (`subsurfaceShaders.ts`) evaluates the
- * same profile per sample in KSL.
+ * Subsurface scattering (ADR 0691 §2, ADR 0785 §5), renderer-neutral: Christensen–Burley normalised diffusion, the
+ * per-frame rotation TAA resolves, the table of at most 16 diffusion profiles a frame draws with, Golubev's adaptive
+ * sample count, and the pre-integrated (Penner) lookup the tier without the pass uses. The Babylon pass
+ * (`render/babylon/subsurfacePasses.ts`) uploads what these produce; its shader (`subsurfaceShaders.ts`) draws the disk
+ * samples and evaluates the same profile per sample in KSL.
  *
  * **The profile.** Burley's normalised diffusion for a surface of albedo 1 and shape distance `d` (mm):
  * `R(r) = (e^(-r/d) + e^(-r/3d)) / (8π d r)`, which integrates to 1 over the plane. Each channel has its own `d`: a
@@ -14,19 +14,18 @@
  * **Sampling.** The radial density `p(r) = 2πr R(r) = (e^(-r/d) + e^(-r/3d)) / 4d` has the CDF
  * `1 - e^(-r/d)/4 - 3e^(-r/3d)/4`, a function of `r/d` alone, so one set of unit radii (stratified by the CDF of the
  * widest channel, `d = 1`) serves every profile, scaled by its widest distance. Angles follow the golden angle; the
- * whole disk turns each frame (`subsurfaceRotation`).
+ * whole disk turns each frame (`subsurfaceRotation`). The CDF inverts in closed form: with `y = e^(-x/3)` it is the
+ * cubic `y³ + 3y = 4(1 − u)`, whose one real root (Cardano) is `y = A − 1/A`, `A = ∛(2v + √(4v² + 1))`, `v = 1 − u`;
+ * the shader takes each sample's radius from it, for however many samples the pixel takes.
  */
 import type { SubsurfaceQuality } from "../core/graphics";
 import { onceWarner, type WarnOnce } from "../core/onceWarnings";
 import type { Color } from "../core/color";
 import { srgbToLinear } from "../core/colorSpace";
-import { defaultDiffusionProfile, type DiffusionTexturingMode, type DiffusionTransmission } from "../scene/diffusionProfile";
+import { defaultDiffusionProfile, type DiffusionProfileAsset, type DiffusionTexturingMode, type DiffusionTransmission } from "../scene/diffusionProfile";
 
 /** Disk samples per pixel for each tier quality (0: no pass; skin uses the pre-integrated lookup). */
 export const SUBSURFACE_SAMPLES: Readonly<Record<SubsurfaceQuality, number>> = { off: 0, low: 11, medium: 21, high: 32 };
-
-/** The most samples any quality takes (the sample uniform's length). */
-export const SUBSURFACE_MAX_SAMPLES = 32;
 
 /**
  * Distinct profiles a frame draws with (ADR 0785 §5.3: HDRP's 15 plus a default, up from ADR 0691's 8). The id is a
@@ -35,10 +34,18 @@ export const SUBSURFACE_MAX_SAMPLES = 32;
 export const SUBSURFACE_MAX_PROFILES = 16;
 
 /**
- * The diffuse target's alpha for a skin pixel is this plus its profile id (0–15). Babylon's PBR writes 0 or 1 there
- * for every other surface (its geometry coverage), so `alpha >= SUBSURFACE_ID_BASE - 0.5` marks skin.
+ * The diffuse target's alpha for a subsurface pixel is this plus its profile id (0–15), plus
+ * `SUBSURFACE_MASK_RANGE × (1 − mask)` for a pixel the subsurface mask scales down (ADR 0785 §5.2): a whole number
+ * for skin (mask 1), as ADR 0691 wrote it. Babylon's PBR writes 0 or 1 there for every other surface (its geometry
+ * coverage), so `alpha >= SUBSURFACE_ID_BASE - 0.5` marks a subsurface pixel.
  */
 export const SUBSURFACE_ID_BASE = 2;
+
+/**
+ * How much of the alpha's fraction the subsurface mask takes (`SUBSURFACE_ID_BASE`): below 1 with room to spare, so
+ * the id rounds down to itself from any mask (a half float near 17 steps by 1/64: the mask keeps about 1/48 steps).
+ */
+export const SUBSURFACE_MASK_RANGE = 0.75;
 
 /** The share of a profile's energy its filter radius holds (HDRP's 99.7%). */
 export const SUBSURFACE_ENERGY = 0.997;
@@ -100,24 +107,6 @@ export function burleyDistances(profile: SubsurfaceProfile, out: Float32Array | 
   return widest;
 }
 
-const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
-
-/**
- * The pass's `n` disk samples for a profile whose widest distance is 1, four numbers each written to `out` at `4i`:
- * the offset's x and y and its radius (all in units of the widest distance), and 0. Radii stratify the widest
- * channel's CDF (`(i + ½)/n`), so each sample stands for an equal share of its energy; angles step by the golden angle.
- */
-export function subsurfaceDiskSamples(n: number, out: Float32Array | number[]): void {
-  for (let i = 0; i < n; i++) {
-    const r = burleyRadius((i + 0.5) / n, 1);
-    const a = i * GOLDEN_ANGLE;
-    out[4 * i] = r * Math.cos(a);
-    out[4 * i + 1] = r * Math.sin(a);
-    out[4 * i + 2] = r;
-    out[4 * i + 3] = 0;
-  }
-}
-
 /** The frames after which the rotation sequence repeats (keeps the index small enough for exact float maths). */
 const PERIOD = 4096;
 
@@ -129,74 +118,6 @@ export function subsurfaceRotation(frame: number): number {
   const n = ((Math.floor(frame) % PERIOD) + PERIOD) % PERIOD;
   const f = n * 0.6180339887498949;
   return 2 * Math.PI * (f - Math.floor(f));
-}
-
-/**
- * The frame's profiles (ADR 0691 §2): at most `SUBSURFACE_MAX_PROFILES` distinct ones, each a profile id the skin
- * material writes into the diffuse target and the pass looks up. Equal profiles share an id; past the limit a profile
- * takes the nearest one's id, with a warning (once per table). `data` is the pass's uniform: per id, the red, green
- * and blue shape distances and the widest, in millimetres. Adding a profile already in the table allocates nothing.
- */
-export class SubsurfaceProfileTable {
-  /** Per id: d red, d green, d blue, widest (mm); zero past `count`. */
-  readonly data = new Float32Array(SUBSURFACE_MAX_PROFILES * 4);
-  private n = 0;
-  private changes = 0;
-  private readonly scratch = new Float32Array(3);
-  private readonly warn: WarnOnce;
-
-  constructor(warn: WarnOnce = onceWarner({ prefix: "[myco] " })) {
-    this.warn = warn;
-  }
-
-  /** Profiles in the table. */
-  get count(): number {
-    return this.n;
-  }
-
-  /** Counts every change to `data` (a new profile, a clear), so its uploader can skip unchanged frames. */
-  get version(): number {
-    return this.changes;
-  }
-
-  /** The id (0–15) `profile` draws with: an equal profile's, a new one, or past the limit the nearest one's. */
-  add(profile: SubsurfaceProfile): number {
-    const d = this.scratch;
-    const widest = burleyDistances(profile, d);
-    let nearest = 0;
-    let best = Infinity;
-    for (let id = 0; id < this.n; id++) {
-      const o = id * 4;
-      const dr = this.data[o] - d[0];
-      const dg = this.data[o + 1] - d[1];
-      const db = this.data[o + 2] - d[2];
-      const dist = dr * dr + dg * dg + db * db;
-      if (dist <= 1e-10 * widest * widest) return id;
-      if (dist < best) {
-        best = dist;
-        nearest = id;
-      }
-    }
-    if (this.n < SUBSURFACE_MAX_PROFILES) {
-      const o = this.n * 4;
-      this.data[o] = d[0];
-      this.data[o + 1] = d[1];
-      this.data[o + 2] = d[2];
-      this.data[o + 3] = widest;
-      this.changes++;
-      return this.n++;
-    }
-    this.warn("subsurface-profiles", `more than ${SUBSURFACE_MAX_PROFILES} distinct skin scattering profiles are drawn: the rest draw with the nearest one's (ADR 0691).`);
-    return nearest;
-  }
-
-  /** Empties the table (ids handed out before are no longer valid). */
-  clear(): void {
-    if (this.n === 0) return;
-    this.data.fill(0);
-    this.n = 0;
-    this.changes++;
-  }
 }
 
 /**
@@ -299,6 +220,102 @@ export function packDiffusionProfileRow(profile: DiffusionProfile, out: Float32A
   out[offset + 14] = profile.diffuseShadingPower;
   out[offset + 15] = 0;
   return widest;
+}
+
+/** A profile asset (`scene/diffusionProfile.ts`, colours sRGB) as the frame's table takes it: colours linear. */
+export function diffusionProfileOf(asset: DiffusionProfileAsset): DiffusionProfile {
+  const linear = (c: Color): [number, number, number] => [srgbToLinear(c.r), srgbToLinear(c.g), srgbToLinear(c.b)];
+  return {
+    color: linear(asset.scatteringColor),
+    multiplier: asset.multiplier,
+    worldScale: asset.worldScale,
+    texturingMode: asset.texturingMode,
+    diffuseShadingPower: asset.diffuseShadingPower,
+    borderColor: linear(asset.borderColor),
+    transmission: asset.transmission,
+    transmissionTint: linear(asset.transmissionTint),
+    thicknessRange: [asset.thicknessRange[0], asset.thicknessRange[1]],
+  };
+}
+
+/**
+ * The dielectric F0 of index of refraction `ior` against air (Schlick's `((n − 1)/(n + 1))²`): 0.04 at 1.5, 0.028 at
+ * skin's 1.4. ADR 0785 §5.1: a profile's `ior` sets the F0 of the materials using it, unless they set
+ * `specularIntensity` themselves.
+ */
+export function iorF0(ior: number): number {
+  const n = Number.isFinite(ior) ? Math.max(1, ior) : 1.5;
+  const r = (n - 1) / (n + 1);
+  return r * r;
+}
+
+/**
+ * The frame's profiles (ADR 0691 §2, ADR 0785 §5.3): at most `SUBSURFACE_MAX_PROFILES` distinct ones, each a profile id
+ * a subsurface material writes into the diffuse target and the pass looks up. Equal profiles (equal rows) share an
+ * id; past the limit a profile takes the nearest one's id (by its shape distances), with a warning (once per table).
+ * `data` is the pass's uniform: per id, a row of `SUBSURFACE_PROFILE_ROW_FLOATS` (`packDiffusionProfileRow`). Adding a
+ * profile already in the table allocates nothing.
+ */
+export class SubsurfaceProfileTable {
+  /** Per id, its row (`SUBSURFACE_PROFILE_ROW_FLOATS` floats); zero past `count`. */
+  readonly data = new Float32Array(SUBSURFACE_MAX_PROFILES * SUBSURFACE_PROFILE_ROW_FLOATS);
+  private n = 0;
+  private changes = 0;
+  private readonly scratch = new Float32Array(SUBSURFACE_PROFILE_ROW_FLOATS);
+  private readonly warn: WarnOnce;
+
+  constructor(warn: WarnOnce = onceWarner({ prefix: "[myco] " })) {
+    this.warn = warn;
+  }
+
+  /** Profiles in the table. */
+  get count(): number {
+    return this.n;
+  }
+
+  /** Counts every change to `data` (a new profile, a clear), so its uploader can skip unchanged frames. */
+  get version(): number {
+    return this.changes;
+  }
+
+  /** The id (0–15) `profile` draws with: an equal profile's, a new one, or past the limit the nearest one's. */
+  add(profile: DiffusionProfile): number {
+    const row = this.scratch;
+    const widest = packDiffusionProfileRow(profile, row, 0);
+    const same = 1e-10 * widest * widest;
+    let nearest = 0;
+    let best = Infinity;
+    for (let id = 0; id < this.n; id++) {
+      const o = id * SUBSURFACE_PROFILE_ROW_FLOATS;
+      const dr = this.data[o] - row[0];
+      const dg = this.data[o + 1] - row[1];
+      const db = this.data[o + 2] - row[2];
+      const dist = dr * dr + dg * dg + db * db;
+      if (dist < best) {
+        best = dist;
+        nearest = id;
+      }
+      if (dist > same) continue;
+      let equal = true;
+      for (let k = 3; k < SUBSURFACE_PROFILE_ROW_FLOATS && equal; k++) equal = Math.abs(this.data[o + k] - row[k]) <= 1e-6 * Math.max(1, Math.abs(row[k]));
+      if (equal) return id;
+    }
+    if (this.n < SUBSURFACE_MAX_PROFILES) {
+      this.data.set(row, this.n * SUBSURFACE_PROFILE_ROW_FLOATS);
+      this.changes++;
+      return this.n++;
+    }
+    this.warn("subsurface-profiles", `more than ${SUBSURFACE_MAX_PROFILES} distinct diffusion profiles are drawn: the rest draw with the nearest one's (ADR 0785).`);
+    return nearest;
+  }
+
+  /** Empties the table (ids handed out before are no longer valid). */
+  clear(): void {
+    if (this.n === 0) return;
+    this.data.fill(0);
+    this.n = 0;
+    this.changes++;
+  }
 }
 
 /** HDRP's pixels per disk sample (`SSS_PIXELS_PER_SAMPLE`): the adaptive count is the filter's area over this. */

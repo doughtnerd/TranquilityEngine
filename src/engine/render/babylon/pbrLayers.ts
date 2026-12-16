@@ -10,6 +10,7 @@ import { MATERIAL_MAPS, type MaterialMapKey } from "../../scene/material";
 import { setEyeIrisTexture, setEyeScleraTexture } from "./eyeMaterial";
 import { setHairFlowMap } from "./hairMaterial";
 import { setSkinCurvatureMap, setSkinSpecularMap } from "./skinMaterial";
+import { setSubsurfaceMaskMap } from "./subsurfaceMaterial";
 
 /** The colour (sRGB) texture slots; the others are data. */
 const SRGB_MAPS: ReadonlySet<string> = new Set(MATERIAL_MAPS.filter((m) => m.srgb).map((m) => m.key));
@@ -44,6 +45,9 @@ export function setMaterialMap(m: PBRMaterial, key: MaterialMapKey, tex: BaseTex
       break;
     case "scleraTexture":
       setEyeScleraTexture(m, tex);
+      break;
+    case "subsurfaceMaskMap":
+      setSubsurfaceMaskMap(m, tex); // ADR 0785 §5.2: the subsurface shader's mask
       break;
     case "metalRoughMap":
       m.metallicTexture = tex;

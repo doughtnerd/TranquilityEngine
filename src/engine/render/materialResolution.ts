@@ -28,6 +28,7 @@ import type { ShaderLevel } from "../core/graphics";
 import type { Material } from "./Material";
 import type { MaterialPropertyValue } from "./components";
 import { compileShaderGraph, type CompiledShaderGraph } from "./shaderGraph/compile";
+import { diffusionProfileFile } from "./diffusionProfiles";
 import { compileShaderAsset, type ShaderAssetSources } from "./shaderGraph/shaderAsset";
 
 /** A warning to show once: `key` dedupes it. */
@@ -200,6 +201,9 @@ export function resolveMaterial(path: string, opts: { shaderLevel: ShaderLevel; 
       for (const p of problems) out.warnings.push({ key: `${path}|${p}`, message: p });
       out.settings = settings;
       out.kind = "builtin";
+      // ADR 0785 §5.2: a diffusion profile file the material reads; editing it rebuilds the material.
+      const profile = diffusionProfileFile(settings.diffusionProfile);
+      if (profile) out.stamp = { ...out.stamp, deps: [[profile, read(profile)]] };
     } catch (err) {
       out.warnings.push({ key: `bad|${path}`, message: `${(err as Error).message} Using the default material.` });
     }
