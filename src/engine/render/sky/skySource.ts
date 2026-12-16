@@ -47,6 +47,9 @@ export const SKY_UNIFORMS = [
   "cloudVol", // 1 if volumetric clouds draw (from `cloudTex`, or marched inline in the bake), -, -, -
   "groundAlb", // rgb the ground's albedo (atmosphere mode: lit by the sky from above, ADR 0705), w -
   "atmosPhys", // ADR 0727: multiple scattering (0/1, from `msLut`), ozone layer scale, -, - (both on with physical units)
+  // ADR 0779 M1 wave 3: where the sky's own height fog starts, as a view depth (0: at the eye; the drawing camera's
+  // volumetric grid's end while one runs, whose apply fogs the sky up to it), and the camera's view-z axis (xyz of `yzw`)
+  "fogStart",
 ] as const;
 
 export type SkyUniform = (typeof SKY_UNIFORMS)[number];
@@ -311,10 +314,15 @@ FN(KV3, skyColor, KV3 dir) {
   VAR(KF, fogged) = select(1.0, smoothstep(-0.03, 0.0, up), UNI(moonDir).w > 0.5);
   col = mix(col, UNI(fogCol).rgb, clamp(hb, 0.0, 1.0) * fogged);
   // ADR 0729: with height fog, its optical depth to the sky's distance along dir (thin overhead, thick at the horizon).
+  // ADR 0779 M1 wave 3: from fogStart on. While volumetric fog runs, its apply pass fogs the sky with the grid's far
+  // slice, which holds the height fog up to the grid's end (view depth fogStart.x, at fogStart.x / dot(dir, view z)
+  // along dir), and the sky adds only what lies beyond, or the first metres were fogged twice.
   VAR(KF, skyFog) = UNI(fogShape).y;
   if (UNI(fogShape).z > 0.0) {
     VAR(KF, kf) = UNI(fogShape).w * max(dir.y, 0.0);
-    VAR(KF, tau) = UNI(fogShape).z * select(${SKY_FOG_DISTANCE}.0, (1.0 - exp(-kf * ${SKY_FOG_DISTANCE}.0)) / max(kf, 1e-9), kf > 1e-6);
+    VAR(KF, s0) = 0.0;
+    if (UNI(fogStart).x > 0.0) { s0 = min(UNI(fogStart).x / max(dot(dir, UNI(fogStart).yzw), 1e-3), ${SKY_FOG_DISTANCE}.0); }
+    VAR(KF, tau) = UNI(fogShape).z * select(${SKY_FOG_DISTANCE}.0 - s0, (exp(-kf * s0) - exp(-kf * ${SKY_FOG_DISTANCE}.0)) / max(kf, 1e-9), kf > 1e-6);
     skyFog = skyFog * (1.0 - exp(-tau));
   }
   col = mix(col, UNI(fogCol).rgb, skyFog * fogged);

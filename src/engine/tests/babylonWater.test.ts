@@ -13,6 +13,9 @@ import type { World } from "../core/World";
 import { Assets, Engine, GameObject, Graphics, SceneManager } from "../index";
 import { WaterSurface } from "../render/water/WaterSurface";
 import { BabylonWater } from "../render/babylon/water";
+import { WaterFeature } from "../render/babylon/waterFeature";
+import { drawTakesPart } from "../render/babylon/queues";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, MAX_WAVES, gerstner } from "../render/water/gerstner";
 import { buildWaterDepthMap, sampleDepthMap, setSurfaceDepthMap, type WaterDepthMap } from "../render/water/depthMap";
 import { SHORE_SHADER } from "../render/water/shoreShader";
@@ -209,6 +212,29 @@ describe("water surfaces on Babylon (ADR 0075 stage 6)", () => {
     water.sync(world(), [w]);
     expect(m.reflectionTexture).toBeNull();
     expect(m.environmentIntensity).toBe(1);
+  });
+
+  // ADR 0779 M1 wave 3 (the audit's "water shadows"): water receives shadows in both modes and casts none in either.
+  // Transparent water casts none by the queue rule (§4, Godot's); opaque water is an opaque surface that Godot would let
+  // cast, but its waves are made in its vertex shader (a caster would need a depth shader of its own), what lies under
+  // opaque water can't be seen, and the moving waves would redraw the cached cascades every frame (ADR 0741). So the
+  // water's draw is cast_shadow off, as a Godot GeometryInstance3D can be.
+  it("receives shadows and casts none, opaque or transparent: the renderer is never handed its mesh as a caster", () => {
+    const feature = new WaterFeature(scene, () => null);
+    const w = surface({ resolution: 4 });
+    for (const opacity of [1, 0.5]) {
+      w.opacity = opacity;
+      feature.sync(world());
+      const drawn = [...feature.drawn()].flatMap((d) => (d.shape?.kind === "meshes" ? d.shape.meshes : []));
+      expect(drawn.length).toBe(1);
+      const mesh = drawn[0]!;
+      expect(mesh.receiveShadows).toBe(true);
+      expect(drawTakesPart(mesh, mesh.material!, "receiveLighting")).toBe(true);
+      const casters: AbstractMesh[] = [];
+      feature.casters?.(casters);
+      expect(casters).toEqual([]);
+    }
+    feature.dispose();
   });
 
   it("releases a surface's mesh and material, and what the World no longer lists", () => {

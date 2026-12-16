@@ -195,3 +195,33 @@ describe("volumetric fog's atlas on a transparent PBR material (ADR 0675)", () =
     }
   });
 });
+
+// ADR 0779 M1 wave 3: the sky's own height fog starts where the drawing camera's grid ends (`skySource.ts`'s `fogStart`).
+describe("where a camera's volumetric grid ends", () => {
+  it("is its lookup's end while volumetric fog runs and the camera has a grid, else 0", async () => {
+    const { FreeCamera } = await import("@babylonjs/core/Cameras/freeCamera.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { setVolumetricFogOn, setVolumetricView, volumetricFogEnd, VOLUMETRIC_VIEW_FLOATS } = await import("../render/babylon/heightFog");
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const view = new FreeCamera("view", Vector3.Zero(), scene);
+    const probe = new FreeCamera("probe", Vector3.Zero(), scene);
+    try {
+      const data = new Float32Array(VOLUMETRIC_VIEW_FLOATS);
+      data.set([1, 64, 0.1, 120]);
+      expect(volumetricFogEnd(scene, view)).toBe(0);
+      setVolumetricFogOn(scene, true);
+      setVolumetricView(scene, view, { texture: null as never, data });
+      expect(volumetricFogEnd(scene, view)).toBeCloseTo(120, 5);
+      expect(volumetricFogEnd(scene, probe)).toBe(0); // no grid: its sky fogs from the eye
+      expect(volumetricFogEnd(scene, null)).toBe(0);
+      setVolumetricFogOn(scene, false);
+      expect(volumetricFogEnd(scene, view)).toBe(0);
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});

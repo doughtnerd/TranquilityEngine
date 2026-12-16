@@ -149,6 +149,8 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   set("fogCol", fogColor[0]! * fogScale, fogColor[1]! * fogScale, fogColor[2]! * fogScale, s.horizon.fogBlend);
   const hf = f.fog?.height;
   set("fogShape", Math.sin((Math.max(0.5, s.horizon.height) * Math.PI) / 180), f.fog ? Math.min(1, Math.max(0, f.fog.amount)) : 0, hf ? Math.max(0, hf.density) : 0, hf ? Math.max(1e-4, hf.falloff) : 1);
+  // ADR 0779 M1 wave 3: the sky's height fog starts at the eye; the drawn sky moves it to the drawing camera's volumetric grid's end.
+  set("fogStart", 0);
 
   const moonLit = s.moon.enabled ? 0.5 * (1 - Math.cos(2 * Math.PI * moonPhase(s))) : 0;
   const night = (1 - day) * (1 + 2 * moonLit);

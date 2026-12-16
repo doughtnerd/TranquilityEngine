@@ -58,6 +58,7 @@ import { fogLight } from "../fogLight";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { EVERY_LAYER } from "../layerMasks";
 import { stampDrawRole } from "../queues";
+import { volumetricFogEnd } from "../heightFog";
 
 /** Samples per texel when prefiltering a bake: a sky is smooth, so far fewer than a photo's 4096. */
 const PREFILTER_QUALITY = 256;
@@ -123,6 +124,17 @@ class SkyDrawable {
     this.material.setTexture("msLut", this.placeholder);
     this.mesh.material = this.material;
     useOverdraw(this.material, scene, "opaque"); // ADR 0674: grey in the scene view's overdraw view
+    // ADR 0779 M1 wave 3: the sky's height fog starts where the drawing camera's volumetric grid ends (the apply pass fogs
+    // the sky with the grid's far slice up to there), so no metre is fogged twice. At each draw: per camera, this frame's
+    // grid. Without one the packed value stands (0: from the eye), bound just before this.
+    this.material.onBindObservable.add(() => {
+      const effect = this.material.getEffect();
+      const camera = scene.activeCamera;
+      const end = volumetricFogEnd(scene, camera);
+      if (!effect || !camera || !(end > 0)) return;
+      const m = camera.getViewMatrix().m; // the view-z axis (Babylon's left-handed view): what the grid's depth is along
+      effect.setFloat4("fogStart", end, m[2]!, m[6]!, m[10]!);
+    });
   }
 
   /** A loaded image texture for an asset path, or null while loading / when missing. */
