@@ -49,7 +49,7 @@ Every count is a constant at the head of `tools/generate.mjs`.
 
 The station of [ADR 0781](../../docs/decisions/0781-high-poly-meshes-draw-as-gpu-culled-clusters-with-a-continuous-lod-cut.md)
 (§9, "The benchmark"): a dense district of 3 × 3 blocks at x = 900 m, far from the city (the node **Cluster Station**,
-inactive in the scene, so the city and its stations play and measure as they always did).
+in its own scene, `scenes/station.scene.json`, which the bench loads for `?station=clusters`, so the city's scene and its stations are untouched).
 
 - **Content:** 90 detailed buildings (a facade box with a pilaster at every bay and a ledge on every floor, 8 to 40
   floors, 10 meshes) and 711 props (street lamps, cars, benches, bins, bollards, hydrants, rooftop AC units; 14 part

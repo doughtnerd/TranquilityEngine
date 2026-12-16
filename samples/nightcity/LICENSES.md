@@ -388,6 +388,7 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `prefabs/station/on/hydrant.prefab.json` | prefab: a station prop |
 | `prefabs/station/on/streetlamp.prefab.json` | prefab: a station prop |
 | `scenes/main.scene.json` | the city (this generator) |
+| `scenes/station.scene.json` | the cluster station (this generator) |
 | `skies/night-city.sky.json` | the night sky (moon, clouds lit by the city, few stars) |
 | `textures/facade_neon_albedo.png` | generated facade (neon): window grid, procedural |
 | `textures/facade_neon_arm.png` | generated facade (neon): window grid, procedural, occlusion/roughness/metalness |

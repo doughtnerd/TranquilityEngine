@@ -1,5 +1,5 @@
-// The night-city bench's cluster station (ADR 0781 §9, "The benchmark"): with `?bench=path&station=clusters` it switches
-// the city off and the cluster station's district on (the node "Cluster Station", inactive in the scene), then measures
+// The night-city bench's cluster station (ADR 0781 §9, "The benchmark"): with `?bench=path&station=clusters` it loads
+// the station's own scene (scenes/station.scene.json) and switches the cluster station's district on (the node "Cluster Station", inactive in the scene), then measures
 // three views of it, each by frame index so every run sees the same frames at any frame rate:
 //
 //   path   the camera along the scene's `ClusterPath` through the district's dense blocks (`frames` frames)
@@ -38,7 +38,9 @@ let claimed = false;
 type Side = "on" | "off";
 type View = "path" | "still" | "turn";
 const VIEWS: readonly View[] = ["path", "still", "turn"];
-type Phase = "start" | "warmup" | "measure" | "done";
+type Phase = "start" | "loading" | "found" | "warmup" | "measure" | "done";
+/** The station's own scene (the city's stays as it is, so the main bench is unchanged by it). */
+const STATION_SCENE = "scenes/station.scene.json";
 
 /** A fixed view: where the camera is and which way it looks (radians). */
 interface FixedView {
@@ -87,6 +89,10 @@ export class ClusterStationSystem implements ISystem {
     if (!this.active || !flags) return;
     switch (this.phase) {
       case "start":
+        return this.load();
+      case "loading":
+        return;
+      case "found":
         return this.start(state, flags);
       case "warmup":
         return this.warmupFrame(flags);
@@ -103,14 +109,27 @@ export class ClusterStationSystem implements ISystem {
 
   // --- Phases ---------------------------------------------------------------------------------------------------------
 
-  private start(state: SystemState, f: BenchFlags): void {
+  /** The first World with a main camera takes the bench and swaps the city's scene for the station's. */
+  private load(): void {
     if (claimed) {
       this.active = false;
       return;
     }
+    if (!Camera.main) return;
+    claimed = true;
+    this.phase = "loading";
+    SceneManager.load(STATION_SCENE).then(
+      () => (this.phase = "found"),
+      (err: unknown) => {
+        console.warn(`${PREFIX} couldn't load ${STATION_SCENE}: nothing to measure.`, err);
+        this.phase = "done";
+      },
+    );
+  }
+
+  private start(state: SystemState, f: BenchFlags): void {
     const camera = Camera.main;
     if (!camera) return;
-    claimed = true;
     this.camera = camera;
     const roots = state.world.sceneNodes;
     this.station = findNode(roots, "Cluster Station");
@@ -120,7 +139,7 @@ export class ClusterStationSystem implements ISystem {
     const still = viewOf(findNode(roots, "ClusterStill")?.children[0]);
     const turn = viewOf(findNode(roots, "ClusterTurn")?.children[0]);
     if (!this.station || !points || !still || !turn || !this.twins.on || !this.twins.off) {
-      console.warn(`${PREFIX} this scene has no cluster station (the night-city sample has: "Cluster Station", "ClusterPath", "ClusterStill", "ClusterTurn"). Nothing to measure.`);
+      console.warn(`${PREFIX} this scene has no cluster station (the night-city sample's station scene has: "Cluster Station", "ClusterPath", "ClusterStill", "ClusterTurn"). Nothing to measure.`);
       this.phase = "done";
       return;
     }
