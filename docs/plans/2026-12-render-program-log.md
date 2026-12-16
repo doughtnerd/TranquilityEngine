@@ -351,3 +351,37 @@
   - Lists read last frame's samples without reprojection.
   - T17 writes the grid params and keys `pipelineTierKey` on `manyLights`.
   - `wgslStruct` should move from `clusters/layout` to a shared kernels module.
+
+## 2026-12-17: M4 wave 1 merged (virtual shadow maps, renderer-neutral core)
+
+- **Contracts:** `vsm/layout.ts`, `index.ts`, `pageMath.ts` and `virtualShadowRules.ts`, plus the tier field
+  `virtualShadows` (Low off, Medium to Ultra on; tiers stored before it read off).
+  - Renames: `PAIR.POOL` (WGSL reserves `target`), `LISTS.CULL`, one `items` buffer, and a separate `dispatch` buffer
+    for indirect arguments.
+- **Rules:** every kernel decision is KSL in `vsm/rules.ts`, compiled into 19 kernels (naga-validated); the tests run
+  the same text as JS.
+  - Page management: 13 kernels (LRU reclaim, free stack, render cut at `pagesPerFrame`).
+  - Marking: stride 2, per D34.
+  - Caster table and invalidation; pair culling and binning; counters.
+  - 6 indirect dispatches per view, and no allocation on steady frames.
+- **Proofs:** 28 of 28 rule mutations caught; reverting the migration fails its tests.
+- **Merge:** conflicts with M5 in the tier field, its migration, `OTHER_KEYS`, `TierValueKey`, the tier inspector and
+  their tests; both sides kept. 482 tests pass; typecheck clean.
+- **Memory:**
+  - The static pool is 16, 64 and 128 MB on Medium, High and Ultra.
+  - The page table is 18.6 MB.
+  - Caster rows are 112 B each.
+- **For wave 2:**
+  - Reading Babylon's vertex and index `GPUBuffer`s per bin (`underlyingResource`) is unverified: G0's S1 and the
+    Babylon half of S2/S3 never ran. Check it first.
+  - Marking expects linear view depth.
+  - Point faces are in Babylon's order.
+  - `pipelineTierKey` needs `virtualShadows`.
+  - The night city's tiers lack the field (D24), so they read as off.
+- **Open for the owner** (deviations from the ADR, logged as D46):
+  - `floor` for the sun level;
+  - coarse pages `shadowDistance/3.5`;
+  - `pagesPerFrame` per view;
+  - a dirty-box overflow invalidates every map;
+  - the band rule leaves levels 11 and up unredrawn on light turns.
+- **Started:** M3 wave 4 (streaming, range fetches, vertex compression, tier settings and the public clusters switch).

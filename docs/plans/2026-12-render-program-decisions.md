@@ -274,4 +274,13 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
 45. **D45. Many lights is off on Low and Medium by default, `medium` on High, `high` on Ultra.** It needs TAA or the
     upscaler.
     - *Revert:* the tier defaults in `core/graphics.ts`.
+46. **D46. VSM page placement, as built in M4 wave 1.**
+    - **Placement:**
+      - The sun's level uses `floor`, so a texel is ½–1 of the pixel footprint: sharper, at more pages.
+      - Coarse pages are `shadowDistance / 3.5` wide, so 8×8 pages reach `shadowDistance` from an off-centre camera.
+    - **Per frame:**
+      - `pagesPerFrame` applies per view.
+      - A dirty-box overflow invalidates every map, which is safe but costly once.
+    - **Why:** each is the simplest rule that keeps the shadow correct; budgets get tuned on the bench.
+    - *Revert:* the constants in `vsm/rules.ts` and `pageMath.ts`.
 
