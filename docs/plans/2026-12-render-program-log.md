@@ -436,3 +436,4 @@
   works by budget from memory; the public `Graphics.clusters` (proposal below); page fetches allocate a promise each.
 - **Agent hygiene:** it edited with heredoc and `sed` scripts against rule 3; committed content unaffected.
 - **Started:** M4 wave 2 (VSM raster, task, casters, projection, forward lookups); `lighting.ts` lines wait for M5's merge.
+- **e2e after M3 wave 4:** chromium (projectsettings, graphics, lod, playstats) 17 passed; chromium-slow (nightcity-bench, export) 13 passed.
