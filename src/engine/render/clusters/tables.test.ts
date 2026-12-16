@@ -82,6 +82,8 @@ function fakeGpu() {
 const u32 = (b: GpuBuffer): Uint32Array => new Uint32Array((b as FakeBuffer).bytes.buffer);
 const f32 = (b: GpuBuffer): Float32Array => new Float32Array((b as FakeBuffer).bytes.buffer);
 const f = (x: number): number => Math.fround(x);
+/** `CLUSTER.PACKED`'s level bits of a level-1 cluster (cluster 3 of `makeMesh`). */
+const L1 = 1 << CLUSTER_PACKED.LEVEL_SHIFT;
 
 /**
  * A mesh built by hand: 4 clusters in 3 groups on 2 pages, a 2-node BVH.
@@ -223,7 +225,9 @@ describe("ClusterTables: packing meshes", () => {
     expect([0, 1, 2].map((i) => cf(5, CLUSTER.BOX_MAX + i))).toEqual([1009, 1010, 1011]);
     expect(cf(7, CLUSTER.ERROR)).toBe(1000.5);
     expect(cw(5, CLUSTER.PACKED)).toBe(5 | (1 << CLUSTER_PACKED.SURFACE_SHIFT));
-    expect(cw(7, CLUSTER.PACKED)).toBe(7);
+    expect(cw(7, CLUSTER.PACKED)).toBe(7 | (1 << CLUSTER_PACKED.LEVEL_SHIFT)); // its group's depth: level 1
+    expect(cw(3, CLUSTER.PACKED) >>> CLUSTER_PACKED.LEVEL_SHIFT).toBe(1); // mesh A's
+    expect(cw(4, CLUSTER.PACKED) >>> CLUSTER_PACKED.LEVEL_SHIFT).toBe(0);
     expect(cw(7, CLUSTER.REFINED)).toBe(3);
     expect(cw(4, CLUSTER.REFINED)).toBe(NONE);
     expect(cw(3, CLUSTER.REFINED)).toBe(0); // mesh A's
@@ -258,10 +262,10 @@ describe("ClusterTables: residency", () => {
     expect([cluster(s, 6, CLUSTER.VERTEX), cluster(s, 6, CLUSTER.COLOR), cluster(s, 6, CLUSTER.INDEX)]).toEqual([156, 187, 805]);
     expect([group(s, 3, GROUP.FLAGS), group(s, 4, GROUP.FLAGS), group(s, 5, GROUP.FLAGS)]).toEqual([GROUP_FLAGS.RESIDENT, GROUP_FLAGS.RESIDENT, 0]);
     // Cluster 7 was simplified from group 3, now resident; its own page isn't.
-    expect(cluster(s, 7, CLUSTER.PACKED)).toBe((7 | CLUSTER_PACKED.FINER_RESIDENT) >>> 0);
+    expect(cluster(s, 7, CLUSTER.PACKED)).toBe((7 | L1 | CLUSTER_PACKED.FINER_RESIDENT) >>> 0);
     expect(cluster(s, 7, CLUSTER.VERTEX)).toBe(NONE);
     // Mesh A is untouched.
-    expect(cluster(s, 3, CLUSTER.PACKED)).toBe(7);
+    expect(cluster(s, 3, CLUSTER.PACKED)).toBe(7 | L1);
     expect(group(s, 0, GROUP.FLAGS)).toBe(0);
 
     // Mesh A (no colours), page 1 at word 500: 5 vertices, indices from byte (500 + 40) × 4.
@@ -269,7 +273,7 @@ describe("ClusterTables: residency", () => {
     s.tables.setPage(b, 1, { word: 300, words: 50 });
     s.tables.upload(s.gpu.commands);
     expect([cluster(s, 3, CLUSTER.VERTEX), cluster(s, 3, CLUSTER.COLOR), cluster(s, 3, CLUSTER.INDEX)]).toEqual([500, NONE, 2160]);
-    expect(cluster(s, 3, CLUSTER.PACKED)).toBe(7); // its finer group (A's page 0) isn't resident
+    expect(cluster(s, 3, CLUSTER.PACKED)).toBe(7 | L1); // its finer group (A's page 0) isn't resident
     expect(group(s, 2, GROUP.FLAGS)).toBe(GROUP_FLAGS.RESIDENT);
     expect([cluster(s, 7, CLUSTER.VERTEX), cluster(s, 7, CLUSTER.COLOR), cluster(s, 7, CLUSTER.INDEX)]).toEqual([300, 340, 1380]);
 
@@ -278,7 +282,7 @@ describe("ClusterTables: residency", () => {
     s.tables.upload(s.gpu.commands);
     for (const c of [4, 5, 6]) expect([cluster(s, c, CLUSTER.VERTEX), cluster(s, c, CLUSTER.COLOR), cluster(s, c, CLUSTER.INDEX)]).toEqual([NONE, NONE, NONE]);
     expect([group(s, 3, GROUP.FLAGS), group(s, 4, GROUP.FLAGS), group(s, 5, GROUP.FLAGS)]).toEqual([0, 0, GROUP_FLAGS.RESIDENT]);
-    expect(cluster(s, 7, CLUSTER.PACKED)).toBe(7);
+    expect(cluster(s, 7, CLUSTER.PACKED)).toBe(7 | L1);
     expect(cluster(s, 7, CLUSTER.VERTEX)).toBe(300);
     expect(cluster(s, 5, CLUSTER.PACKED)).toBe(5 | (1 << CLUSTER_PACKED.SURFACE_SHIFT));
   });

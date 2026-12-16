@@ -68,7 +68,8 @@ export const GROUP_FLAGS = { RESIDENT: 1 } as const;
  * A cluster.
  * - `SPHERE` (vec4f), `ERROR` (f32): its own error sphere and error, model space (`ClusterMesh.clusters`).
  * - `BOX_MIN`, `BOX_MAX` (vec3f): its box, model space.
- * - `PACKED` (u32): triangles (bits 0–7, 1–128), surface slot (bits 8–23), `FINER_RESIDENT` (bit 31).
+ * - `PACKED` (u32): triangles (bits 0–7, 1–128), surface slot (bits 8–23), DAG level (bits 24–30, its group's `depth`,
+ *   0 finest, clamped to 127; the id pass's level view reads it), `FINER_RESIDENT` (bit 31).
  * - `VERTEX` (u32): the pool word of its first vertex record.
  * - `INDEX` (u32): the pool byte of its first index.
  * - `COLOR` (u32): the pool word of its first colour, `NONE` without colours.
@@ -80,6 +81,9 @@ export const CLUSTER_PACKED = {
   TRIANGLES_MASK: 0xff,
   SURFACE_SHIFT: 8,
   SURFACE_MASK: 0xffff,
+  /** Its DAG level (its group's `depth`, 0 finest), clamped to `LEVEL_MASK`. */
+  LEVEL_SHIFT: 24,
+  LEVEL_MASK: 0x7f,
   /** Its finer group (`REFINED`) is resident, so a cluster whose own error is too large leaves the drawing to it. */
   FINER_RESIDENT: 0x80000000,
 } as const;
@@ -326,6 +330,8 @@ const CONSTANTS: readonly (readonly [string, number, "u32" | "f32"])[] = [
   ["CLUSTER_TRIANGLES_MASK", CLUSTER_PACKED.TRIANGLES_MASK, "u32"],
   ["CLUSTER_SURFACE_SHIFT", CLUSTER_PACKED.SURFACE_SHIFT, "u32"],
   ["CLUSTER_SURFACE_MASK", CLUSTER_PACKED.SURFACE_MASK, "u32"],
+  ["CLUSTER_LEVEL_SHIFT", CLUSTER_PACKED.LEVEL_SHIFT, "u32"],
+  ["CLUSTER_LEVEL_MASK", CLUSTER_PACKED.LEVEL_MASK, "u32"],
   ["CLUSTER_FINER_RESIDENT", CLUSTER_PACKED.FINER_RESIDENT, "u32"],
   ["CLUSTER_INSTANCE_CASTS", INSTANCE_FLAGS.CASTS, "u32"],
   ["CLUSTER_INSTANCE_OCCLUDABLE", INSTANCE_FLAGS.OCCLUDABLE, "u32"],
