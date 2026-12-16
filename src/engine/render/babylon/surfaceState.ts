@@ -8,7 +8,7 @@ import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { Material } from "@babylonjs/core/Materials/material.js";
 import type { Surface, SurfaceBlend } from "../renderQueue";
 import type { SurfaceRule } from "../surfaceRules";
-import { stampSurface } from "./queues";
+import { stampSurface, surfaceOfMaterial } from "./queues";
 
 /** Babylon's blend equation for a surface blend. */
 export function blendAlphaMode(blend: SurfaceBlend): number {
@@ -47,3 +47,14 @@ export function setSurfaceRule(m: Material, rule: SurfaceRule): void {
 
 /** The rule `m`'s surface was authored with, or undefined for a material nothing set one on. */
 export const surfaceRuleOf = (m: Material): SurfaceRule | undefined => rules.get(m);
+
+/**
+ * A copy of `base` (Babylon's `clone`, which knows nothing of the stamp) draws as `base` does: its rule and resolved
+ * surface come along. A base nothing authored keeps the copy unstamped too, so its surface is read from its state.
+ */
+export function copySurface(base: Material, copy: Material): void {
+  const rule = rules.get(base);
+  if (!rule) return;
+  rules.set(copy, rule);
+  stampSurface(copy, surfaceOfMaterial(base));
+}

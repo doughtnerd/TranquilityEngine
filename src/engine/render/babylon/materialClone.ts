@@ -11,6 +11,7 @@ import type { Observable } from "@babylonjs/core/Misc/observable.js";
 import { GetClass } from "@babylonjs/core/Misc/typeStore.js";
 import { unmarked } from "./materialDirty";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { copySurface } from "./surfaceState";
 
 /**
  * A clone of a material that frees what Babylon made for it, with the engine's plugins. `Material.clone` copies each of the
@@ -26,6 +27,7 @@ export function cloneMaterial<T extends Material>(base: T, name: string): { mate
   const copied = unmarked(scene, () => {
     const material = keepPlugins(base, () => base.clone(name) as T | null);
     if (!material) return null;
+    copySurface(base, material); // ADR 0779: the copy's surface (rule, blend, priority) is its base's
     const made = shareUncopiable(base, material, scene.textures.slice(before));
     // A tiled texture's first matrix marks every material using it dirty (`Texture.getTextureMatrix`): worked out here,
     // where the copies' textures are used by nothing else yet.
