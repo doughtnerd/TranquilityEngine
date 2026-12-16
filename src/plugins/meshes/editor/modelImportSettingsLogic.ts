@@ -4,6 +4,7 @@ import { DEFAULT_IMPOSTOR_SETTINGS, DEFAULT_LOD_SETTINGS, IMPOSTOR_FRAMES_MAX, I
 import type { ModelMesh } from "../../../engine/scene/models";
 import { CLUSTER_MAX_ERROR_MAX, CLUSTER_MAX_ERROR_MIN, CLUSTER_MIN_TRIANGLES_MAX, CLUSTER_MIN_TRIANGLES_MIN, DEFAULT_CLUSTER_SETTINGS, type ClusterSettings } from "../../../engine/scene/clusters/types";
 import { clusterIneligibility, type ClusterIneligibility } from "../../../engine/models/meshClusters";
+import { DEFAULT_DISTANCE_FIELD, DISTANCE_FIELD_RESOLUTION_MAX, DISTANCE_FIELD_RESOLUTION_MIN, type DistanceFieldBuild, type DistanceFieldSetting } from "../../../engine/scene/distanceField/types";
 
 /** Levels a model can have beyond LOD0 in the panel (ADR 0542 §1: add and remove up to four). */
 export const MAX_LOD_LEVELS = 4;
@@ -184,4 +185,16 @@ export function clusterProblems(meshes: readonly ModelMesh[]): ClusterProblem[] 
     if (reason) out.push({ mesh: m.name, reason, text: `${m.name} ${INELIGIBLE[reason]}: it stays classic.` });
   }
   return out;
+}
+
+/**
+ * The "Distance field" rows (ADR 0784 §1) as state: `on` false is `"off"`, true the defaults (or the build it had);
+ * `resolution` whole and kept in range; `twoSided` as given.
+ */
+export function editDistanceField(current: DistanceFieldSetting, change: { readonly on?: boolean } & Partial<DistanceFieldBuild>): DistanceFieldSetting {
+  if (change.on === false) return "off";
+  const base = current === "off" ? DEFAULT_DISTANCE_FIELD : current;
+  const resolution = change.resolution !== undefined && Number.isFinite(change.resolution) ? Math.min(DISTANCE_FIELD_RESOLUTION_MAX, Math.max(DISTANCE_FIELD_RESOLUTION_MIN, Math.round(change.resolution))) : base.resolution;
+  const twoSided = change.twoSided ?? base.twoSided;
+  return resolution === DEFAULT_DISTANCE_FIELD.resolution && twoSided === DEFAULT_DISTANCE_FIELD.twoSided ? DEFAULT_DISTANCE_FIELD : { resolution, twoSided };
 }

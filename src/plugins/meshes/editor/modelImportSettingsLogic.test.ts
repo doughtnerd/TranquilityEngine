@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defaultImportSettings, formatImportSettings, parseImportSettings } from "../../../engine/scene/importSettings";
 import { DEFAULT_LOD_SETTINGS, type LodSettings } from "../../../engine/scene/lod/types";
 import type { ModelMesh } from "../../../engine/scene/models";
+import { editDistanceField } from "./modelImportSettingsLogic";
 import { addLevel, canAddLevel, editLevel, levelReports, MAX_LOD_LEVELS, modelTriangles, removeLevel, setGenerate, setPixelError, shortWarning, suggestsLods } from "./modelImportSettingsLogic";
 import { clusterProblems, editClusters, setClusters } from "./modelImportSettingsLogic";
 import { DEFAULT_CLUSTER_SETTINGS, type ClusterSettings } from "../../../engine/scene/clusters/types";
@@ -221,5 +222,25 @@ describe("the meshes that stay classic (ADR 0781 §1, 'What qualifies')", () => 
     ]);
     expect(problems[0].text).toBe("Body is skinned: it stays classic.");
     expect(clusterProblems([named("Rock")])).toEqual([]);
+  });
+});
+
+describe("the Distance field rows (ADR 0784 §1)", () => {
+  const D = { resolution: 64, twoSided: false };
+
+  it("switches off, and on again to the defaults", () => {
+    expect(editDistanceField(D, { on: false })).toBe("off");
+    expect(editDistanceField("off", { on: true })).toEqual(D);
+  });
+
+  it("keeps the resolution whole and in range", () => {
+    expect(editDistanceField(D, { resolution: 96.4 })).toEqual({ resolution: 96, twoSided: false });
+    expect(editDistanceField(D, { resolution: 4 })).toEqual({ resolution: 16, twoSided: false });
+    expect(editDistanceField(D, { resolution: 1000 })).toEqual({ resolution: 128, twoSided: false });
+    expect(editDistanceField(D, { resolution: Number.NaN })).toEqual(D);
+  });
+
+  it("sets two-sided, keeping the resolution", () => {
+    expect(editDistanceField({ resolution: 32, twoSided: false }, { twoSided: true })).toEqual({ resolution: 32, twoSided: true });
   });
 });
