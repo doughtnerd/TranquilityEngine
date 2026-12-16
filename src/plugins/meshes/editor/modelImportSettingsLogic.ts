@@ -1,7 +1,9 @@
 // The model import panel's LOD section as pure state (ADR 0542 §1, §7): the draft's `lod` edited as the rows change,
-// and what the loaded model reports about each level it generated.
+// and what the loaded model reports about each level it generated; the impostor and cluster (ADR 0781 §1) switches.
 import { DEFAULT_IMPOSTOR_SETTINGS, DEFAULT_LOD_SETTINGS, IMPOSTOR_FRAMES_MAX, IMPOSTOR_FRAMES_MIN, IMPOSTOR_RESOLUTION_MAX, IMPOSTOR_RESOLUTION_MIN, type ImpostorSettings, type LodLevelSettings, type LodSettings } from "../../../engine/scene/lod/types";
 import type { ModelMesh } from "../../../engine/scene/models";
+import { CLUSTER_MAX_ERROR_MAX, CLUSTER_MAX_ERROR_MIN, CLUSTER_MIN_TRIANGLES_MAX, CLUSTER_MIN_TRIANGLES_MIN, DEFAULT_CLUSTER_SETTINGS, type ClusterSettings } from "../../../engine/scene/clusters/types";
+import { clusterIneligibility, type ClusterIneligibility } from "../../../engine/models/meshClusters";
 
 /** Levels a model can have beyond LOD0 in the panel (ADR 0542 §1: add and remove up to four). */
 export const MAX_LOD_LEVELS = 4;
@@ -132,4 +134,54 @@ export function editImpostor(current: ImpostorSettings, change: Partial<Impostor
     frames: whole(change.frames, IMPOSTOR_FRAMES_MIN, IMPOSTOR_FRAMES_MAX, current.frames),
     resolution: whole(change.resolution, IMPOSTOR_RESOLUTION_MIN, IMPOSTOR_RESOLUTION_MAX, current.resolution),
   };
+}
+
+/** ADR 0781 §1: the draft's `clusters` and `lod` together, as the Clusters switch changes them. */
+export interface ClusterDraft {
+  readonly clusters: ClusterSettings | null;
+  readonly lod: LodSettings | null;
+}
+
+/**
+ * The Clusters switch: on fills in the defaults and turns `lod` on with it (the classic levels are the fallback, ADR 0781
+ * §1 and §7); off removes `clusters` and leaves `lod` as it is.
+ */
+export function setClusters(draft: ClusterDraft, on: boolean): ClusterDraft {
+  if (!on) return { clusters: null, lod: draft.lod };
+  return { clusters: draft.clusters ?? { ...DEFAULT_CLUSTER_SETTINGS }, lod: setGenerate(draft.lod, true) };
+}
+
+/** The cluster settings with `change` applied: `maxError` kept in 0–1, `minTriangles` whole and in range. */
+export function editClusters(current: ClusterSettings, change: Partial<ClusterSettings>): ClusterSettings {
+  const ok = (v: number | undefined): v is number => v !== undefined && Number.isFinite(v);
+  return {
+    maxError: ok(change.maxError) ? Math.min(CLUSTER_MAX_ERROR_MAX, Math.max(CLUSTER_MAX_ERROR_MIN, change.maxError)) : current.maxError,
+    attributes: change.attributes ?? current.attributes,
+    minTriangles: ok(change.minTriangles) ? Math.min(CLUSTER_MIN_TRIANGLES_MAX, Math.max(CLUSTER_MIN_TRIANGLES_MIN, Math.round(change.minTriangles))) : current.minTriangles,
+  };
+}
+
+const INELIGIBLE: Readonly<Record<ClusterIneligibility, string>> = {
+  skinned: "is skinned",
+  morphs: "has morph targets",
+  blended: "has a blended or transmissive surface",
+};
+
+/** One mesh that can't be a cluster mesh, and why (ADR 0781 §1, "What qualifies"). */
+export interface ClusterProblem {
+  readonly mesh: string;
+  readonly reason: ClusterIneligibility;
+  /** The line the panel shows. */
+  readonly text: string;
+}
+
+/** The loaded model's meshes that can't be cluster meshes: they stay classic whatever the switch says. */
+export function clusterProblems(meshes: readonly ModelMesh[]): ClusterProblem[] {
+  const out: ClusterProblem[] = [];
+  for (const m of meshes) {
+    if (m.data.indices.length < 3) continue;
+    const reason = clusterIneligibility(m);
+    if (reason) out.push({ mesh: m.name, reason, text: `${m.name} ${INELIGIBLE[reason]}: it stays classic.` });
+  }
+  return out;
 }

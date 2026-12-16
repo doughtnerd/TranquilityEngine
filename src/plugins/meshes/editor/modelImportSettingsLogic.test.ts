@@ -3,6 +3,9 @@ import { defaultImportSettings, formatImportSettings, parseImportSettings } from
 import { DEFAULT_LOD_SETTINGS, type LodSettings } from "../../../engine/scene/lod/types";
 import type { ModelMesh } from "../../../engine/scene/models";
 import { addLevel, canAddLevel, editLevel, levelReports, MAX_LOD_LEVELS, modelTriangles, removeLevel, setGenerate, setPixelError, shortWarning, suggestsLods } from "./modelImportSettingsLogic";
+import { clusterProblems, editClusters, setClusters } from "./modelImportSettingsLogic";
+import { DEFAULT_CLUSTER_SETTINGS, type ClusterSettings } from "../../../engine/scene/clusters/types";
+import { DEFAULT_SLOT, type SurfaceInfo } from "../../../engine/scene/models";
 
 /** A mesh with `triangles` at LOD0 and the given triangle counts and errors for its generated levels. */
 function mesh(triangles: number, levels: { triangles: number; error: number }[] = []): ModelMesh {
@@ -150,5 +153,73 @@ describe("what the generated levels reached", () => {
     expect(reports[0].short).toBe(false);
     expect(shortWarning(reports, lod)).toBeNull();
     expect(shortWarning(null, lod)).toBeNull();
+  });
+});
+
+/** The sidecar the import settings would write for `clusters` and `lod`, read back. */
+const sidecarClusters = (draft: { clusters: ClusterSettings | null; lod: LodSettings | null }) => {
+  const { clusters, lod } = parseImportSettings(JSON.parse(formatImportSettings({ ...defaultImportSettings(), ...draft }))).settings;
+  return { clusters, lod };
+};
+
+describe("the Clusters switch (ADR 0781 §1)", () => {
+  it("on fills in the defaults and turns Generate LODs on with it, in the sidecar too", () => {
+    const on = setClusters({ clusters: null, lod: null }, true);
+    expect(on).toEqual({ clusters: DEFAULT_CLUSTER_SETTINGS, lod: DEFAULT_LOD_SETTINGS });
+    expect(on.clusters).not.toBe(DEFAULT_CLUSTER_SETTINGS);
+    expect(sidecarClusters(on)).toEqual(on);
+  });
+
+  it("keeps levels and cluster settings already edited when turned on", () => {
+    const lod = editLevel(DEFAULT_LOD_SETTINGS, 0, { ratio: 0.4 });
+    const clusters = { ...DEFAULT_CLUSTER_SETTINGS, minTriangles: 5000 };
+    const on = setClusters({ clusters, lod }, true);
+    expect(on.lod).toBe(lod);
+    expect(on.clusters).toBe(clusters);
+  });
+
+  it("off removes clusters and leaves the levels on", () => {
+    const off = setClusters({ clusters: DEFAULT_CLUSTER_SETTINGS, lod: DEFAULT_LOD_SETTINGS }, false);
+    expect(off).toEqual({ clusters: null, lod: DEFAULT_LOD_SETTINGS });
+    expect(sidecarClusters(off)).toEqual(off);
+  });
+
+  it("keeps each field in range: max error in 0–1, min triangles whole, attributes either way", () => {
+    const c = DEFAULT_CLUSTER_SETTINGS;
+    expect(editClusters(c, { maxError: 0.02 }).maxError).toBe(0.02);
+    expect(editClusters(c, { maxError: -1 }).maxError).toBe(0);
+    expect(editClusters(c, { maxError: 3 }).maxError).toBe(1);
+    expect(editClusters(c, { maxError: Number.NaN }).maxError).toBe(c.maxError);
+    expect(editClusters(c, { attributes: false }).attributes).toBe(false);
+    expect(editClusters({ ...c, attributes: false }, { attributes: true }).attributes).toBe(true);
+    expect(editClusters(c, { minTriangles: 1234.6 }).minTriangles).toBe(1235);
+    expect(editClusters(c, { minTriangles: -5 }).minTriangles).toBe(0);
+    expect(editClusters(c, { minTriangles: 1e12 }).minTriangles).toBe(100_000_000);
+    expect(editClusters(c, { minTriangles: Number.NaN }).minTriangles).toBe(c.minTriangles);
+    for (const edited of [editClusters(c, { maxError: 0.5, attributes: false, minTriangles: 0 })]) expect(sidecarClusters({ clusters: edited, lod: DEFAULT_LOD_SETTINGS }).clusters).toEqual(edited);
+  });
+});
+
+describe("the meshes that stay classic (ADR 0781 §1, 'What qualifies')", () => {
+  const named = (name: string, extra: Partial<ModelMesh> = {}, surfaces: SurfaceInfo[] = [DEFAULT_SLOT]): ModelMesh => ({ ...mesh(100), name, surfaces, ...extra });
+
+  it("lists skinned meshes, morph targets and blended or transmissive surfaces, and nothing else", () => {
+    const problems = clusterProblems([
+      named("Rock"),
+      named("Leaf", {}, [{ ...DEFAULT_SLOT, alphaMode: "cutout" }]),
+      named("Body", { skin: { influences: 4, joints: new Uint16Array(4), weights: new Float32Array(4) } }),
+      named("Face", { morphTargets: [{ name: "Smile", positions: null, normals: null }] }),
+      named("Glass", {}, [DEFAULT_SLOT, { ...DEFAULT_SLOT, transparent: true }]),
+      named("Lens", {}, [{ ...DEFAULT_SLOT, physical: { transmission: 1 } as NonNullable<SurfaceInfo["physical"]> }]),
+      named("Empty", { data: { ...mesh(0).data } }),
+    ]);
+    expect(problems.map((p) => [p.mesh, p.reason])).toEqual([
+      ["Body", "skinned"],
+      ["Face", "morphs"],
+      ["Glass", "blended"],
+      ["Lens", "blended"],
+    ]);
+    expect(problems[0].text).toBe("Body is skinned: it stays classic.");
+    expect(clusterProblems([named("Rock")])).toEqual([]);
   });
 });

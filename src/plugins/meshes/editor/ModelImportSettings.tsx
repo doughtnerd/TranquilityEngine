@@ -12,6 +12,8 @@ import "./modelImportSettings.css";
 import { editImpostor, setImpostor } from "./modelImportSettingsLogic";
 import type { ImpostorSettings } from "../../../engine/scene/lod/types";
 import { addLevel, canAddLevel, editLevel, levelReports, modelTriangles, removeLevel, setGenerate, setPixelError, shortWarning, suggestsLods, MAX_LOD_LEVELS } from "./modelImportSettingsLogic";
+import { clusterProblems, editClusters, setClusters, type ClusterDraft } from "./modelImportSettingsLogic";
+import type { ClusterSettings } from "../../../engine/scene/clusters/types";
 
 /** The Import Settings card's rows for a model. */
 export function ModelImportSettings(props: ImportSettingsViewProps) {
@@ -62,6 +64,7 @@ export function ModelImportSettings(props: ImportSettingsViewProps) {
           </select>
         </label>
         <ModelLodRows path={path} lod={draft.lod} occluder={draft.occluder} dirty={dirty} readOnly={readOnly} onLod={(lod) => set({ lod })} onOccluder={(occluder) => set({ occluder })} />
+        <ModelClusterRows path={path} clusters={draft.clusters} lod={draft.lod} readOnly={readOnly} onChange={(next) => set(next)} />
         <ModelImpostorRows path={path} impostor={draft.impostor} dirty={dirty} readOnly={readOnly} onChange={(impostor) => set({ impostor })} />
         <label class="import-row" title="The second UV set baked lighting is stored in (ADR 0690)">
           <span>Lightmap UVs</span>
@@ -262,6 +265,60 @@ function ModelLodRows(props: { path: string; lod: LodSettings | null; occluder: 
           ))}
         </select>
       </label>
+    </>
+  );
+}
+
+/**
+ * Cluster meshes (ADR 0781 §1): the "Clusters" switch (which turns "Generate LODs" on with it), its settings, and, once
+ * the model has loaded, the meshes that don't qualify and stay classic.
+ */
+function ModelClusterRows(props: { path: string; clusters: ClusterSettings | null; lod: LodSettings | null; readOnly: string | null; onChange: (next: ClusterDraft) => void }) {
+  const { path, clusters } = props;
+  const [meshes, setMeshes] = useState<readonly ModelMesh[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    setMeshes(null);
+    loadMeshes(`asset:${path}`)
+      .then((m) => live && setMeshes(m))
+      .catch(() => live && setMeshes([]));
+    return () => {
+      live = false;
+    };
+  }, [path, editor.project.version]);
+  const locked = !!props.readOnly;
+  const num = (e: Event) => Number((e.currentTarget as HTMLInputElement).value);
+  const edit = (change: Partial<ClusterSettings>) => props.onChange({ clusters: editClusters(clusters!, change), lod: props.lod });
+  const problems = clusters && meshes ? clusterProblems(meshes) : [];
+  return (
+    <>
+      <label class="import-row" title="Build high-poly meshes into clusters that the GPU culls and simplifies per cluster, on WebGPU (ADR 0781). Turns on Generate LODs: the levels draw where clusters can't">
+        <span>Clusters</span>
+        <input type="checkbox" aria-label="Clusters" checked={clusters !== null} disabled={locked} onChange={(e) => props.onChange(setClusters({ clusters, lod: props.lod }, (e.currentTarget as HTMLInputElement).checked))} />
+      </label>
+      {clusters && (
+        <>
+          <label class="import-row" title="The largest simplification error, as a fraction of the model's size; 0: no limit">
+            <span>Max error</span>
+            <input type="number" min={0} max={1} step={0.001} aria-label="Cluster max error" value={clusters.maxError} disabled={locked} onChange={(e) => edit({ maxError: num(e) })} />
+          </label>
+          <label class="import-row" title="Weigh normals, UVs and vertex colours while simplifying (off: positions only)">
+            <span>Attributes</span>
+            <input type="checkbox" aria-label="Cluster attributes" checked={clusters.attributes} disabled={locked} onChange={(e) => edit({ attributes: (e.currentTarget as HTMLInputElement).checked })} />
+          </label>
+          <label class="import-row" title="A mesh with fewer triangles stays classic: clusters aren't worth it on it">
+            <span>Min triangles</span>
+            <input type="number" min={0} step={1000} aria-label="Cluster min triangles" value={clusters.minTriangles} disabled={locked} onChange={(e) => edit({ minTriangles: num(e) })} />
+          </label>
+          {problems.length > 0 && (
+            <ul class="cluster-import-problems" aria-label="Meshes that stay classic">
+              {problems.map((p) => (
+                <li key={p.mesh}>{p.text}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
     </>
   );
 }
