@@ -1,0 +1,818 @@
+/**
+ * Planar reflection probes on the Babylon backend (ADR 0785 §1.2, §1.5): each camera renders the probes it sees best
+ * (`rankProbes`, at most the tier's `planarReflections`) as mirrored views, before its own render pass, into one
+ * texture of its own, the *atlas*, which its receivers read (`planarReceiver.ts`, `render/planarSample.ts`).
+ *
+ * A lazy render feature (`PlanarReflectionProbe` loads it) and the frame graph's `planar` slot (`framePasses.ts`):
+ *
+ * - **request** (every frame, per camera): how many views (the tier's count, at most the live probes: a probe walking
+ *   out of view doesn't rebuild the graph), their scale (the largest any live probe asks: `tier` is the tier's
+ *   `planarResolution`, else the probe's fixed share) and MSAA (4× where the tier's `shaderLevel` is high: High and
+ *   Ultra). None without probes, or at a tier with `planarReflections` 0.
+ * - **add** (when the graph builds): per view slot, a camera of its own (`PlanarCamera`), colour (`rgba16float`) and
+ *   depth targets at the slot's size, a clear to transparent black, a cull of the camera's object list through the
+ *   mirrored frustum, and the reduced plan's one render pass (`addScenePasses`, every queue, unsplit, linear HDR); then
+ *   one pass that copies the slots drawn this frame into the atlas and builds its mip chain. The atlas is the camera's
+ *   own texture, outside the graph (imported into it), so a view kept from an earlier frame stays.
+ * - **update** (every frame, before the graph runs): rank the probes, give each ranked probe a slot (a probe keeps the
+ *   slot it has while ranked), choose which slots draw this frame (refresh), set their cameras, switch the tasks of the
+ *   others off, and hand the receivers their uniforms.
+ *
+ * **The mirrored view** (§1.2): `view' = M · V` (the camera's view reflected in the plane), its projection the camera's
+ * (or rebuilt with the probe's `far`) with the near plane moved onto the plane lowered by `clipOffset`
+ * (`obliqueProjectionFor`, both depth conventions), the winding flipped (Babylon's `_mirroredCameraPosition`, which
+ * materials read to swap the cull face, as its `MirrorTexture` does) and the eye at the mirrored position (the camera's
+ * own, from its inverted view). Its layers are the camera's and the probe's `cullingMask`; the editor's never.
+ *
+ * **Refresh** (§1.1, HDRP's Realtime Mode): `everyFrame` draws every frame for the first `PLANAR_EVERY_FRAME` ranks,
+ * every other frame after (`planarRendersOnFrame`); `onEnable` once each time the probe turns on; `onDemand` when
+ * `capture()` is called. A probe newly given a slot draws at once (it has no image there yet). A kept view is read
+ * through the view-projection it was drawn with, so it stays on the mirror while the camera moves.
+ *
+ * **The atlas**: one slot per view, one sampler for every probe, so receivers stay inside WebGL2's sixteen. One or two
+ * columns (three and four views make a 2 × 2 grid: four full-size 4K views fit in 8192); each slot padded to a multiple
+ * of its coarsest mip's texel, so a mip never averages two slots; transparent black outside what was drawn. Mips are
+ * the GPU's box chain (`generateMipmaps`), not §1.2's separable Gaussian: see the build log.
+ *
+ * Nothing is allocated per frame once the probes and cameras are known.
+ *
+ * Not public API (ADR 0010).
+ */
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGraphRenderContext.js";
+import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
+import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
+import { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
+import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
+import { Color4 } from "@babylonjs/core/Maths/math.color.js";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import type { Component } from "../../core/Component";
+import { LAYER_BITS } from "../../core/layers";
+import type { World } from "../../core/World";
+import { PlanarReflectionProbe } from "../components";
+import { GEOMETRY_FLAG_PLANAR_RECEIVER } from "../geometryFlags";
+import { Graphics } from "../Graphics";
+import type { PlanarPlan, PlanarRequest } from "../passPlan";
+import {
+  mirrorMatrix,
+  obliqueProjectionFor,
+  PLANAR_RESOLUTION_SCALE,
+  planarMipCount,
+  planarMipK,
+  planarRendersOnFrame,
+  planarViewSize,
+  rankProbes,
+  takesProbe,
+  type PlanarCandidate,
+  type PlanarSlab,
+  type Plane,
+} from "../planarReflection";
+import { packPlanarProbe, PLANAR_MAX_VIEWS, type PlanarProbeUniforms } from "../planarSample";
+import type { CameraView } from "./cameraView";
+import type { BabylonFeature } from "./feature";
+import { provideFramePasses, type FramePassContext, type FramePassTasks, type PlanarFramePasses } from "./framePasses";
+import { setMeshGeometryFlag } from "./geometryFlags";
+import { dropPlanarReceiverView, drawsInPlanarViews, planarReceiverView, setPlanarReceivers, type PlanarReceiverView } from "./planarReceiver";
+import { addScenePasses } from "./scenePasses";
+
+/** Frames a retired atlas is kept before it is disposed (a graph built before may still draw into it). */
+const RETIRE_FRAMES = 3;
+/** Task indices of the views: past any camera's (`render${i}` names stay unique; none is the main object renderer). */
+const VIEW_INDEX_BASE = 1000;
+
+const FULL_VIEWPORT = new Viewport(0, 0, 1, 1);
+const TRANSPARENT = new Color4(0, 0, 0, 0);
+
+/**
+ * A mirrored view's camera: its view and projection are set from outside each frame (`set`), never computed. Not in the
+ * scene's camera list (nothing else draws or updates it).
+ */
+class PlanarCamera extends TargetCamera {
+  private readonly planarView = new Matrix();
+  private readonly planarProjection = new Matrix();
+  private planarSynced = false;
+
+  constructor(name: string, scene: Scene) {
+    super(name, Vector3.Zero(), scene, false);
+    scene.removeCamera(this);
+    this.freezeProjectionMatrix(this.planarProjection);
+  }
+
+  override _isSynchronizedViewMatrix(): boolean {
+    return this.planarSynced;
+  }
+
+  override _getViewMatrix(): Matrix {
+    this.planarSynced = true;
+    return this.planarView;
+  }
+
+  /** Take `view` and `projection` (16 numbers each, `Matrix.m` order); the frustum and eye follow. */
+  aim(view: ArrayLike<number>, projection: ArrayLike<number>): void {
+    Matrix.FromArrayToRef(view, 0, this.planarView);
+    Matrix.FromArrayToRef(projection, 0, this.planarProjection);
+    this.planarSynced = false;
+    this.getViewMatrix(true); // world matrix, eye and frustum from the new matrices
+    this.position.copyFrom(this.globalPosition);
+  }
+}
+
+/** One `PlanarReflectionProbe` as the views read it, refreshed each sync. */
+interface ProbeState {
+  readonly component: PlanarReflectionProbe;
+  live: boolean;
+  /** Bumped each time it turns on (`onEnable` draws once per bump). */
+  enables: number;
+  readonly worldToLocal: Float32Array;
+  /** Its surface plane, world space (the mirror). */
+  readonly plane: [number, number, number, number];
+  /** Its rectangle's corners, world space (x, y, z × 4). */
+  readonly corners: Float32Array;
+  readonly slab: { worldToLocal: Float32Array; halfWidth: number; halfHeight: number; influenceDepth: number };
+}
+
+/** A view slot of one camera: its tasks and what it holds. */
+interface Slot {
+  readonly index: number;
+  readonly camera: PlanarCamera;
+  probe: ProbeState | null;
+  /** Its texels in the atlas hold the probe's view (drawn at least once since it was given the slot). */
+  valid: boolean;
+  /** `probe.enables` and `_captureRequests` when it was last drawn. */
+  drawnEnables: number;
+  drawnRequests: number;
+  /** Ranked this frame, at `rank`. */
+  ranked: boolean;
+  rank: number;
+  /** Draws this frame. */
+  draws: boolean;
+  /** Where it sits in the atlas, as a viewport (fractions, from the bottom left). */
+  readonly rect: Viewport;
+  /** What the receivers read of it (the view-projection it was drawn with, its slot…), packed each frame. */
+  readonly uniforms: PlanarProbeUniforms & { viewProjection: Float32Array; slot: number[]; plane: number[]; worldToLocal: Float32Array };
+  clear: FrameGraphClearTextureTask | null;
+  cull: FrameGraphPlanarCullTask | null;
+  render: FrameGraphObjectRendererTask | null;
+  color: FrameGraphTextureHandle | null;
+}
+
+/** One camera's planar views: its atlas, slots and ranking scratch. */
+interface CameraPlanar {
+  readonly camera: TargetCamera;
+  readonly slots: Slot[];
+  views: number;
+  atlas: RenderTargetTexture | null;
+  /** The slot's size in pixels and the atlas's mips. */
+  width: number;
+  height: number;
+  mips: number;
+  compose: FrameGraphPlanarComposeTask | null;
+  readonly candidates: { inView: boolean; facesCamera: boolean; screenArea: number; receiverShare: number }[];
+  readonly rank: number[];
+  receiver: PlanarReceiverView;
+  /** The frame it was last asked for views (a camera not asked any more is dropped). */
+  asked: number;
+}
+
+/** What a camera asks (`PlanarRequest`), kept per camera. */
+interface Request {
+  views: number;
+  scale: number;
+  msaa: boolean;
+}
+
+// --- per-frame scratch (single-threaded, module level) ---------------------------------------------------------------
+const MIRROR = new Float32Array(16);
+const MIRROR_M = new Matrix();
+const VIEW = new Matrix();
+const VIEW_INV = new Matrix();
+const PROJ = new Matrix();
+const OBLIQUE = new Float32Array(16);
+const CLIP_PLANE: [number, number, number, number] = [0, 0, 1, 0];
+const BOX_MIN: [number, number, number] = [0, 0, 0];
+const BOX_MAX: [number, number, number] = [0, 0, 0];
+const SIZE = [0, 0];
+
+/**
+ * The cull of a mirrored view (Babylon's `FrameGraphCullObjectsTask`, into a list kept from frame to frame): what the
+ * camera's object list holds that is enabled, visible, on the view's layers and in its frustum (the oblique near plane
+ * leaves out what is behind the mirror), less what never draws in a planar view (`drawsInPlanarViews`: water).
+ */
+class FrameGraphPlanarCullTask extends FrameGraphTask {
+  objectList!: FrameGraphObjectList;
+  camera!: PlanarCamera;
+  private readonly meshes: AbstractMesh[] = [];
+  readonly outputObjectList: FrameGraphObjectList = { meshes: this.meshes, particleSystems: null, spriteManagers: null };
+
+  constructor(
+    name: string,
+    graph: FrameGraph,
+    private readonly scene: Scene,
+  ) {
+    super(name, graph);
+  }
+
+  override getClassName(): string {
+    return "FrameGraphPlanarCullTask";
+  }
+
+  override record(): void {
+    const pass = this._frameGraph.addObjectListPass(this.name);
+    pass.setObjectList(this.outputObjectList);
+    pass.setExecuteFunc(() => {
+      const out = this.meshes;
+      out.length = 0;
+      this.outputObjectList.particleSystems = this.objectList.particleSystems;
+      this.outputObjectList.spriteManagers = this.objectList.spriteManagers;
+      const camera = this.camera;
+      camera._updateFrustumPlanes();
+      const planes = camera._frustumPlanes;
+      const meshes = this.objectList.meshes ?? this.scene.meshes;
+      for (let i = 0; i < meshes.length; i++) {
+        const mesh = meshes[i];
+        if (mesh.isBlocked || !mesh.isReady() || !mesh.isEnabled() || mesh.scaling.hasAZeroComponent) continue;
+        if (!mesh.isVisible || mesh.visibility <= 0 || (mesh.layerMask & camera.layerMask) === 0 || !drawsInPlanarViews(mesh)) continue;
+        if (this.scene.skipFrustumClipping || mesh.alwaysSelectAsActiveMesh || mesh.isInFrustum(planes)) out.push(mesh);
+      }
+    });
+    const disabled = this._frameGraph.addObjectListPass(`${this.name}_disabled`, true);
+    disabled.setObjectList(this.outputObjectList);
+    disabled.setExecuteFunc(() => {
+      this.meshes.length = 0;
+    });
+  }
+}
+
+/**
+ * Copies the slots drawn this frame into the camera's atlas (each into its rectangle), then builds the atlas's mips when
+ * a drawn probe has `roughReflections`. Clears the whole atlas to transparent black the first time.
+ */
+class FrameGraphPlanarComposeTask extends FrameGraphTask {
+  atlas!: FrameGraphTextureHandle;
+  readonly sources: FrameGraphTextureHandle[] = [];
+  readonly slots: Slot[] = [];
+  /** Build the mips this frame. */
+  mips = false;
+  /** The atlas is new: clear it before the first copy. */
+  fresh = true;
+
+  override getClassName(): string {
+    return "FrameGraphPlanarComposeTask";
+  }
+
+  override record(): void {
+    const pass = this._frameGraph.addRenderPass(this.name);
+    pass.setRenderTarget(this.atlas);
+    pass.addDependencies(this.sources);
+    pass.setExecuteFunc((context) => this.compose(context));
+    const disabled = this._frameGraph.addRenderPass(`${this.name}_disabled`, true);
+    disabled.setRenderTarget(this.atlas);
+    disabled.addDependencies(this.sources);
+    disabled.setExecuteFunc(() => {});
+  }
+
+  private compose(context: FrameGraphRenderContext): void {
+    (context as unknown as { _applyRenderTarget(): void })._applyRenderTarget();
+    if (this.fresh) {
+      context.setViewport(FULL_VIEWPORT);
+      context.clear(TRANSPARENT, true, false, false);
+      this.fresh = false;
+    }
+    for (let k = 0; k < this.slots.length; k++) {
+      const slot = this.slots[k];
+      if (!slot.draws) continue;
+      context.setViewport(slot.rect);
+      context.copyTexture(this.sources[k], false, true);
+      slot.valid = true;
+    }
+    context.setViewport(FULL_VIEWPORT);
+    if (this.mips) context.generateMipMaps();
+  }
+}
+
+/** @internal Planar reflection probes (ADR 0785 §1): the feature, and the frame graph's `planar` slot. */
+export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePasses {
+  private readonly probes = new Map<PlanarReflectionProbe, ProbeState>();
+  /** The live probes, in the World's order (kept). */
+  private readonly live: ProbeState[] = [];
+  private readonly cameras = new Map<TargetCamera, CameraPlanar>();
+  private readonly requests: Request[] = [];
+  /** Atlases and view cameras a graph built before may still use: disposed a few frames on. */
+  private readonly retiring: { thing: { dispose(): void }; frames: number }[] = [];
+  /** Meshes whose planar-receiver flag is on. */
+  private readonly flagged = new Set<AbstractMesh>();
+  private readonly unprovide: () => void;
+  private frame = 0;
+
+  constructor(private readonly scene: Scene) {
+    this.unprovide = provideFramePasses(scene, "planar", this);
+  }
+
+  // --- the feature ---------------------------------------------------------------------------------------------------
+
+  sync(world: World): void {
+    this.frame++;
+    for (let i = this.retiring.length - 1; i >= 0; i--) {
+      const r = this.retiring[i];
+      if (--r.frames > 0) continue;
+      r.thing.dispose();
+      this.retiring.splice(i, 1);
+    }
+    this.live.length = 0;
+    for (const p of world._componentsOfType(PlanarReflectionProbe)) {
+      let s = this.probes.get(p);
+      if (!s) {
+        const worldToLocal = new Float32Array(16);
+        s = { component: p, live: false, enables: 0, worldToLocal, plane: [0, 0, 1, 0], corners: new Float32Array(12), slab: { worldToLocal, halfWidth: 0, halfHeight: 0, influenceDepth: 0 } };
+        this.probes.set(p, s);
+      }
+      const live = p.isActiveAndEnabled && p.size.x > 0 && p.size.y > 0;
+      if (live && !s.live) s.enables++;
+      s.live = live;
+      if (!live) continue;
+      this.place(s, world.worldMatrix(p.node.entity), p.node.entity * 16);
+      this.live.push(s);
+    }
+    setPlanarReceivers(this.scene, this.live.length > 0);
+    this.flagReceivers();
+    // A camera not asked for views since the last sync has no planar views any more.
+    for (const c of this.cameras.values()) if (c.asked < this.frame - 1) this.dropCamera(c);
+  }
+
+  release(c: Component): void {
+    if (c instanceof PlanarReflectionProbe) this.probes.delete(c);
+  }
+
+  dispose(): void {
+    this.unprovide();
+    for (const c of [...this.cameras.values()]) this.dropCamera(c);
+    for (const r of this.retiring) r.thing.dispose();
+    this.retiring.length = 0;
+    for (const mesh of this.flagged) setMeshGeometryFlag(mesh, GEOMETRY_FLAG_PLANAR_RECEIVER, false);
+    this.flagged.clear();
+    setPlanarReceivers(this.scene, false);
+  }
+
+  /** The probe's rigid frame (unit axes, so `size` is metres whatever the node's scale), plane and corners. */
+  private place(s: ProbeState, m: Float32Array, o: number): void {
+    const p = s.component;
+    const ax = unit(m[o], m[o + 1], m[o + 2], 1, 0, 0);
+    const ax0 = ax[0], ax1 = ax[1], ax2 = ax[2];
+    const ay = unit(m[o + 4], m[o + 5], m[o + 6], 0, 1, 0);
+    const ay0 = ay[0], ay1 = ay[1], ay2 = ay[2];
+    const az = unit(m[o + 8], m[o + 9], m[o + 10], 0, 0, 1);
+    const cx = m[o + 12], cy = m[o + 13], cz = m[o + 14];
+    const w = s.worldToLocal;
+    w[0] = ax0; w[1] = ay0; w[2] = az[0]; w[3] = 0;
+    w[4] = ax1; w[5] = ay1; w[6] = az[1]; w[7] = 0;
+    w[8] = ax2; w[9] = ay2; w[10] = az[2]; w[11] = 0;
+    w[12] = -(cx * ax0 + cy * ax1 + cz * ax2);
+    w[13] = -(cx * ay0 + cy * ay1 + cz * ay2);
+    w[14] = -(cx * az[0] + cy * az[1] + cz * az[2]);
+    w[15] = 1;
+    s.plane[0] = az[0];
+    s.plane[1] = az[1];
+    s.plane[2] = az[2];
+    s.plane[3] = -(cx * az[0] + cy * az[1] + cz * az[2]);
+    const hw = Math.abs(p.size.x) * 0.5;
+    const hh = Math.abs(p.size.y) * 0.5;
+    s.slab.halfWidth = hw;
+    s.slab.halfHeight = hh;
+    s.slab.influenceDepth = Math.max(0, p.influenceDepth);
+    for (let k = 0; k < 4; k++) {
+      const sx = k & 1 ? hw : -hw;
+      const sy = k & 2 ? hh : -hh;
+      s.corners[k * 3] = cx + ax0 * sx + ay0 * sy;
+      s.corners[k * 3 + 1] = cy + ax1 * sx + ay1 * sy;
+      s.corners[k * 3 + 2] = cz + ax2 * sx + ay2 * sy;
+    }
+  }
+
+  /** §6.6: the planar-receiver geometry flag on each mesh whose bounds meet a live probe's slab. */
+  private flagReceivers(): void {
+    if (this.live.length === 0 && this.flagged.size === 0) return;
+    const meshes = this.scene.meshes;
+    for (let i = 0; i < meshes.length; i++) {
+      const mesh = meshes[i];
+      let takes = false;
+      if (this.live.length > 0) {
+        const box = mesh.getBoundingInfo().boundingBox;
+        BOX_MIN[0] = box.minimumWorld.x;
+        BOX_MIN[1] = box.minimumWorld.y;
+        BOX_MIN[2] = box.minimumWorld.z;
+        BOX_MAX[0] = box.maximumWorld.x;
+        BOX_MAX[1] = box.maximumWorld.y;
+        BOX_MAX[2] = box.maximumWorld.z;
+        for (let j = 0; j < this.live.length && !takes; j++) takes = takesProbe(this.live[j].slab as PlanarSlab, BOX_MIN, BOX_MAX);
+      }
+      if (takes === this.flagged.has(mesh)) continue;
+      setMeshGeometryFlag(mesh, GEOMETRY_FLAG_PLANAR_RECEIVER, takes);
+      if (takes) this.flagged.add(mesh);
+      else this.flagged.delete(mesh);
+    }
+  }
+
+  // --- the frame graph's slot ----------------------------------------------------------------------------------------
+
+  request(view: CameraView, index: number): PlanarRequest | null {
+    const tier = Graphics.tier;
+    const views = Math.min(tier.planarReflections | 0, this.live.length, PLANAR_MAX_VIEWS);
+    if (views <= 0) return null;
+    let scale = 0;
+    for (let i = 0; i < this.live.length; i++) {
+      const r = this.live[i].component.resolution;
+      const s = r === "tier" ? tier.planarResolution : PLANAR_RESOLUTION_SCALE[r];
+      if (s > scale) scale = s;
+    }
+    if (!(scale > 0)) return null;
+    const camera = this.cameras.get(view.camera);
+    if (camera) camera.asked = this.frame;
+    const req = (this.requests[index] ??= { views: 0, scale: 0, msaa: false });
+    req.views = views;
+    req.scale = scale;
+    req.msaa = tier.shaderLevel === "high";
+    return req;
+  }
+
+  add(graph: FrameGraph, scene: Scene, o: FramePassContext & { planar: PlanarPlan; objects: FrameGraphObjectList }): FramePassTasks {
+    const c = this.cameraFor(o.camera);
+    c.asked = this.frame;
+    const views = o.planar.views;
+    const samples = o.planar.view.multisample ? 4 : 1;
+    planarViewSize(o.size.width, o.size.height, "tier", o.planar.scale, SIZE);
+    const width = SIZE[0];
+    const height = SIZE[1];
+    const mips = planarMipCount(width, height);
+    this.atlasFor(c, views, width, height, mips);
+    const tm = graph.textureManager;
+    const atlas = tm.importTexture(`planarAtlas${o.index}`, c.atlas!.getInternalTexture()!);
+    const compose = new FrameGraphPlanarComposeTask(`planarCompose${o.index}`, graph);
+    compose.atlas = atlas;
+    compose.fresh = c.compose === null || c.compose.fresh || c.views !== views;
+    for (let k = 0; k < views; k++) {
+      const slot = this.slotFor(c, k);
+      const name = `planar${o.index}_${k}`;
+      const target = (kind: string, type: number, format: number): FrameGraphTextureHandle =>
+        tm.createRenderTargetTexture(`${name}${kind}`, { size: { width, height }, sizeIsPercentage: false, options: { createMipMaps: false, samples, types: [type], formats: [format], useSRGBBuffers: [false], labels: [`${name}${kind}`] } });
+      const clear = new FrameGraphClearTextureTask(`${name}Clear`, graph);
+      clear.targetTexture = target("Color", Constants.TEXTURETYPE_HALF_FLOAT, Constants.TEXTUREFORMAT_RGBA);
+      clear.depthTexture = target("Depth", Constants.TEXTURETYPE_FLOAT, Constants.TEXTUREFORMAT_DEPTH32_FLOAT);
+      clear.color = TRANSPARENT;
+      clear.clearColor = true;
+      clear.clearDepth = true;
+      clear.clearStencil = false;
+      graph.addTask(clear);
+      const cull = new FrameGraphPlanarCullTask(`${name}Cull`, graph, scene);
+      cull.objectList = o.objects;
+      cull.camera = slot.camera;
+      graph.addTask(cull);
+      const passes = addScenePasses(graph, scene, {
+        index: VIEW_INDEX_BASE + o.index * PLANAR_MAX_VIEWS + k,
+        camera: slot.camera,
+        clear,
+        objects: cull.outputObjectList,
+        shadowGenerators: [...o.shadowGenerators],
+        depth: clear.outputDepthTexture,
+        reads: [],
+        beforeDraw: noop,
+        splitTransparent: null,
+        diffuse: null,
+        prepass: null,
+      });
+      const renderer = passes.render.objectRenderer;
+      // §1.2: the winding flips and the eye is the mirrored one while the view draws (its readiness check too).
+      renderer.onInitRenderingObservable.add(() => (scene._mirroredCameraPosition = slot.camera.globalPosition));
+      renderer.onFinishRenderingObservable.add(() => (scene._mirroredCameraPosition = null));
+      slot.clear = clear;
+      slot.cull = cull;
+      slot.render = passes.render;
+      slot.color = passes.output;
+      compose.sources.push(passes.output);
+      compose.slots.push(slot);
+    }
+    graph.addTask(compose);
+    c.compose = compose;
+    c.views = views;
+    const receiver = (c.receiver = planarReceiverView(scene, o.camera)); // the scene's receivers may have been switched off since
+
+    receiver.texture = c.atlas;
+    receiver.width = c.atlas!.getSize().width;
+    receiver.height = c.atlas!.getSize().height;
+    receiver.count = 0;
+    return { reads: [atlas], update: (view) => this.update(c, view) };
+  }
+
+  /** Every frame before the graph runs: rank, give slots, choose what draws, set the views, fill the receivers. */
+  private update(c: CameraPlanar, view: CameraView): void {
+    c.asked = this.frame;
+    const camera = view.camera;
+    const live = this.live;
+    const slots = c.slots;
+    const views = c.views;
+    const frame = this.frame;
+    const engine = this.scene.getEngine();
+    camera.getViewMatrix();
+    camera.getProjectionMatrix();
+    const vp = camera.getTransformationMatrix().m;
+    const eye = camera.globalPosition;
+
+    // §1.5: the candidates as this camera sees them.
+    const cands = c.candidates;
+    while (cands.length < live.length) cands.push({ inView: false, facesCamera: false, screenArea: 0, receiverShare: 1 });
+    for (let j = 0; j < live.length; j++) see(live[j], vp, eye, cands[j]);
+    for (let j = live.length; j < cands.length; j++) cands[j].inView = false; // probes gone since: never ranked
+    const ranked = rankProbes(cands as readonly PlanarCandidate[], views, c.rank);
+
+    // Slots: a ranked probe keeps the slot it holds; the others take a slot no ranked probe holds.
+    for (let k = 0; k < views; k++) {
+      slots[k].ranked = false;
+      slots[k].draws = false;
+    }
+    for (let r = 0; r < ranked; r++) {
+      const probe = live[c.rank[r]];
+      for (let k = 0; k < views; k++) {
+        if (slots[k].probe === probe) {
+          slots[k].ranked = true;
+          slots[k].rank = r;
+          break;
+        }
+      }
+    }
+    for (let r = 0; r < ranked; r++) {
+      const probe = live[c.rank[r]];
+      let held = false;
+      for (let k = 0; k < views && !held; k++) held = slots[k].probe === probe && slots[k].ranked;
+      if (held) continue;
+      let free = -1;
+      for (let k = 0; k < views; k++) {
+        if (slots[k].ranked) continue;
+        if (free < 0 || (slots[free].probe !== null && slots[k].probe === null)) free = k;
+      }
+      if (free < 0) break;
+      const slot = slots[free];
+      slot.probe = probe;
+      slot.valid = false;
+      slot.ranked = true;
+      slot.rank = r;
+    }
+
+    // Refresh: which slots draw this frame; their views.
+    let count = 0;
+    let mips = false;
+    const receiver = c.receiver;
+    for (let k = 0; k < views; k++) {
+      const slot = slots[k];
+      const probe = slot.probe;
+      if (slot.ranked && probe) {
+        const p = probe.component;
+        slot.draws =
+          !slot.valid ||
+          (p.refresh === "everyFrame" ? planarRendersOnFrame(slot.rank, frame) : p.refresh === "onEnable" ? slot.drawnEnables !== probe.enables : slot.drawnRequests !== p._captureRequests);
+        if (slot.draws) {
+          this.aim(slot, probe, camera, engine.isNDCHalfZRange, engine.useReverseDepthBuffer, c);
+          slot.drawnEnables = probe.enables;
+          slot.drawnRequests = p._captureRequests;
+          if (p.roughReflections && c.mips > 1) mips = true;
+        }
+        const u = slot.uniforms;
+        u.intensity = p.intensity;
+        u.maxRoughness = p.maxRoughness;
+        u.influenceDepth = probe.slab.influenceDepth;
+        u.halfWidth = probe.slab.halfWidth;
+        u.halfHeight = probe.slab.halfHeight;
+        u.maxMip = p.roughReflections ? c.mips - 1 : 0;
+        for (let i = 0; i < 16; i++) u.worldToLocal[i] = probe.worldToLocal[i];
+        for (let i = 0; i < 4; i++) u.plane[i] = probe.plane[i];
+        packPlanarProbe(receiver.data, count++, u);
+      }
+      if (slot.clear) slot.clear.disabled = !slot.draws;
+      if (slot.cull) slot.cull.disabled = !slot.draws;
+      if (slot.render) slot.render.disabled = !slot.draws;
+    }
+    receiver.count = count;
+    if (c.compose) {
+      c.compose.mips = mips;
+      let any = c.compose.fresh;
+      for (let k = 0; k < views && !any; k++) any = slots[k].draws;
+      c.compose.disabled = !any;
+    }
+  }
+
+  /** Slot `slot`'s view of `probe` from `camera` this frame: its camera, and the view-projection the receivers read. */
+  private aim(slot: Slot, probe: ProbeState, camera: TargetCamera, halfZ: boolean, reversed: boolean, c: CameraPlanar): void {
+    const p = probe.component;
+    // view' = M · V (the camera's view reflected in the surface plane).
+    mirrorMatrix(probe.plane as Plane, MIRROR);
+    Matrix.FromArrayToRef(MIRROR, 0, MIRROR_M);
+    MIRROR_M.multiplyToRef(camera.getViewMatrix(), VIEW);
+    // The clip plane is the surface lowered by clipOffset, in the mirrored view's space: π_view = (view')⁻¹ π.
+    VIEW.invertToRef(VIEW_INV);
+    const w = VIEW_INV.m;
+    const pa = probe.plane[0], pb = probe.plane[1], pc = probe.plane[2], pd = probe.plane[3] + Math.max(0, p.clipOffset);
+    for (let i = 0; i < 4; i++) CLIP_PLANE[i] = w[i * 4] * pa + w[i * 4 + 1] * pb + w[i * 4 + 2] * pc + w[i * 4 + 3] * pd;
+    // The projection: the camera's, or rebuilt with the probe's far distance.
+    const source = camera.getProjectionMatrix();
+    const fovY = 2 * Math.atan(1 / Math.abs(source.m[5] || 1));
+    if (p.far > 0 && camera.mode === BabylonCamera.PERSPECTIVE_CAMERA) {
+      const aspect = Math.abs(source.m[5] / (source.m[0] || 1));
+      const near = camera.minZ > 0 ? camera.minZ : 0.1;
+      const far = Math.max(p.far, near * 2);
+      const build = this.scene.useRightHandedSystem ? Matrix.PerspectiveFovRHToRef : Matrix.PerspectiveFovLHToRef;
+      build(fovY, aspect, reversed ? far : near, reversed ? near : far, PROJ, true, halfZ, 0, reversed);
+    } else {
+      PROJ.copyFrom(source);
+    }
+    obliqueProjectionFor(PROJ.m, CLIP_PLANE, halfZ, reversed, OBLIQUE);
+    slot.camera.aim(VIEW.m, OBLIQUE);
+    slot.camera.layerMask = camera.layerMask & LAYER_BITS & p.cullingMask;
+    slot.camera.minZ = camera.minZ;
+    slot.camera.maxZ = p.far > 0 ? p.far : camera.maxZ;
+    slot.camera.fov = fovY;
+    // The view-projection the receivers read this slot through, until it draws again.
+    Matrix.FromArrayToRef(OBLIQUE, 0, PROJ);
+    VIEW.multiplyToArray(PROJ, slot.uniforms.viewProjection, 0);
+    slot.uniforms.mipK = planarMipK(c.height, fovY);
+  }
+
+  private cameraFor(camera: TargetCamera): CameraPlanar {
+    let c = this.cameras.get(camera);
+    if (!c) {
+      c = { camera, slots: [], views: 0, atlas: null, width: 0, height: 0, mips: 1, compose: null, candidates: [], rank: [], receiver: planarReceiverView(this.scene, camera), asked: this.frame };
+      this.cameras.set(camera, c);
+    }
+    return c;
+  }
+
+  private slotFor(c: CameraPlanar, k: number): Slot {
+    let slot = c.slots[k];
+    if (!slot) {
+      slot = {
+        index: k,
+        camera: new PlanarCamera(`planar:${c.camera.name}:${k}`, this.scene),
+        probe: null,
+        valid: false,
+        drawnEnables: -1,
+        drawnRequests: -1,
+        ranked: false,
+        rank: 0,
+        draws: false,
+        rect: new Viewport(0, 0, 1, 1),
+        uniforms: {
+          plane: [0, 0, 1, 0],
+          worldToLocal: new Float32Array(16),
+          halfWidth: 0,
+          halfHeight: 0,
+          influenceDepth: 0,
+          intensity: 1,
+          viewProjection: new Float32Array(16),
+          slot: [0, 0, 1, 1],
+          maxRoughness: 0,
+          mipK: 1,
+          maxMip: 0,
+        },
+        clear: null,
+        cull: null,
+        render: null,
+        color: null,
+      };
+      c.slots[k] = slot;
+    }
+    return slot;
+  }
+
+  /**
+   * The camera's atlas for `views` slots of `width × height` with `mips` levels: one or two columns, each slot padded to
+   * a multiple of its coarsest mip's texel. A new size retires the old atlas and empties the slots.
+   */
+  private atlasFor(c: CameraPlanar, views: number, width: number, height: number, mips: number): void {
+    const cols = views > 2 ? 2 : 1;
+    const rows = Math.ceil(views / cols);
+    const pad = 2 ** (mips - 1);
+    const slotW = Math.ceil(width / pad) * pad;
+    const slotH = Math.ceil(height / pad) * pad;
+    const atlasW = cols * slotW;
+    const atlasH = rows * slotH;
+    const size = c.atlas?.getSize();
+    if (!c.atlas || size!.width !== atlasW || size!.height !== atlasH || c.mips !== mips) {
+      if (c.atlas) this.retiring.push({ thing: c.atlas, frames: RETIRE_FRAMES });
+      c.atlas = new RenderTargetTexture(`myco.planarAtlas:${c.camera.name}`, { width: atlasW, height: atlasH }, this.scene, {
+        generateMipMaps: true,
+        type: Constants.TEXTURETYPE_HALF_FLOAT,
+        format: Constants.TEXTUREFORMAT_RGBA,
+        samplingMode: Constants.TEXTURE_TRILINEAR_SAMPLINGMODE,
+        generateDepthBuffer: false,
+        generateStencilBuffer: false,
+      });
+      c.atlas.wrapU = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+      c.atlas.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+      c.compose = null; // cleared again before its first copy
+      for (const slot of c.slots) slot.valid = false;
+    }
+    c.width = width;
+    c.height = height;
+    c.mips = mips;
+    for (let k = 0; k < views; k++) {
+      const slot = this.slotFor(c, k);
+      const x = (k % cols) * slotW;
+      const y = Math.floor(k / cols) * slotH;
+      slot.rect.x = x / atlasW;
+      slot.rect.y = y / atlasH;
+      slot.rect.width = width / atlasW;
+      slot.rect.height = height / atlasH;
+      const s = slot.uniforms.slot;
+      s[0] = slot.rect.x;
+      s[1] = slot.rect.y;
+      s[2] = slot.rect.width;
+      s[3] = slot.rect.height;
+    }
+    // Slots past the new count hold nothing.
+    for (let k = views; k < c.slots.length; k++) {
+      c.slots[k].probe = null;
+      c.slots[k].valid = false;
+      c.slots[k].clear = c.slots[k].cull = null;
+      c.slots[k].render = null;
+    }
+  }
+
+  private dropCamera(c: CameraPlanar): void {
+    this.cameras.delete(c.camera);
+    dropPlanarReceiverView(this.scene, c.camera);
+    if (c.atlas) this.retiring.push({ thing: c.atlas, frames: RETIRE_FRAMES });
+    c.atlas = null;
+    for (const slot of c.slots) this.retiring.push({ thing: slot.camera, frames: RETIRE_FRAMES });
+    c.slots.length = 0;
+  }
+}
+
+const noop = (): void => {};
+
+/** Scratch for `unit`. */
+const AXIS: [number, number, number] = [0, 0, 0];
+
+/** `(x, y, z)` normalised, or the fallback for a zero axis (a node scaled to 0 on it). Returns shared scratch. */
+function unit(x: number, y: number, z: number, fx: number, fy: number, fz: number): [number, number, number] {
+  const l = Math.hypot(x, y, z);
+  if (l > 1e-12) {
+    AXIS[0] = x / l;
+    AXIS[1] = y / l;
+    AXIS[2] = z / l;
+  } else {
+    AXIS[0] = fx;
+    AXIS[1] = fy;
+    AXIS[2] = fz;
+  }
+  return AXIS;
+}
+
+/**
+ * How `camera` (its view-projection `vp`, eye `eye`) sees `probe` (§1.5): in view unless every corner of the rectangle is
+ * past one side of the frustum; facing when the eye is in front of the mirror; its area the share of the screen its
+ * corners' box covers (all of it when a corner is behind the eye). The receivers' share isn't measured: 1.
+ */
+function see(probe: ProbeState, vp: ArrayLike<number>, eye: { x: number; y: number; z: number }, out: { inView: boolean; facesCamera: boolean; screenArea: number; receiverShare: number }): void {
+  const pl = probe.plane;
+  out.facesCamera = pl[0] * eye.x + pl[1] * eye.y + pl[2] * eye.z + pl[3] > 0;
+  out.receiverShare = 1;
+  let left = 0, right = 0, below = 0, above = 0, behind = 0;
+  let minX = 1, maxX = -1, minY = 1, maxY = -1;
+  const k = probe.corners;
+  for (let i = 0; i < 4; i++) {
+    const x = k[i * 3], y = k[i * 3 + 1], z = k[i * 3 + 2];
+    const cx = x * vp[0] + y * vp[4] + z * vp[8] + vp[12];
+    const cy = x * vp[1] + y * vp[5] + z * vp[9] + vp[13];
+    const cw = x * vp[3] + y * vp[7] + z * vp[11] + vp[15];
+    if (cx < -cw) left++;
+    if (cx > cw) right++;
+    if (cy < -cw) below++;
+    if (cy > cw) above++;
+    if (cw <= 1e-6) {
+      behind++;
+      continue;
+    }
+    const nx = cx / cw, ny = cy / cw;
+    if (nx < minX) minX = nx;
+    if (nx > maxX) maxX = nx;
+    if (ny < minY) minY = ny;
+    if (ny > maxY) maxY = ny;
+  }
+  out.inView = left < 4 && right < 4 && below < 4 && above < 4 && behind < 4;
+  if (!out.inView) {
+    out.screenArea = 0;
+    return;
+  }
+  if (behind > 0) {
+    out.screenArea = 1;
+    return;
+  }
+  const w = Math.min(maxX, 1) - Math.max(minX, -1);
+  const h = Math.min(maxY, 1) - Math.max(minY, -1);
+  out.screenArea = w > 0 && h > 0 ? (w * h) / 4 : 0;
+}

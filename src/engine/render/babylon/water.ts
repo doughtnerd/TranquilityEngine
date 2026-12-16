@@ -93,6 +93,7 @@ import { keepOutOfSceneDepth, requestSceneDepth, sceneDepthBehind } from "./scen
 import { useEngineLightFalloff, useSpecularAntiAliasing } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
+import { leaveOutOfPlanarViews } from "./planarReceiver";
 import { surfaceOf } from "../surfaceRules";
 import { stampSurface } from "./queues";
 
@@ -700,6 +701,9 @@ export class BabylonWater {
     mesh.alwaysSelectAsActiveMesh = true;
     mesh.receiveShadows = true;
     mesh.isPickable = false;
+    // ADR 0785 §1.3: water takes a planar probe that covers it like any receiver (its ripples bend the read), but its
+    // own waves never draw in the mirrored views, where their crests would reflect into the surface.
+    leaveOutOfPlanarViews(mesh);
     return mesh;
   }
 

@@ -37,12 +37,21 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { PlanarReflectionProbe } from "../components";
 import { PLANAR_ATLAS, PLANAR_INFO_UNIFORM, PLANAR_MAX_VIEWS, PLANAR_PROBES_UNIFORM, PLANAR_SAMPLE_KSL, PLANAR_VEC4S } from "../planarSample";
+import type { RenderFeatureSpec } from "../renderFeatures";
 import { compiledWith } from "./effectDefines";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 import { drawTakesPart, queueOfDraw } from "./queues";
+
+/**
+ * @internal The planar views' render feature (`planarReflections.ts`, lazy: loaded once the World has a
+ * `PlanarReflectionProbe`). Here, beside the receivers every PBR material carries, so the renderer names it without
+ * loading the views.
+ */
+export const PLANAR_SPEC: RenderFeatureSpec = { name: "planarReflections", phase: "capture", types: [PlanarReflectionProbe], lazy: true };
 
 /** @internal What a camera's receivers read this frame (kept and refilled: nothing allocated per frame). */
 export interface PlanarReceiverView {
