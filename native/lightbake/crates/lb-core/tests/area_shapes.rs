@@ -158,14 +158,20 @@ fn disc_patches(
     }
 }
 
-/// Bakes `light` onto `ground(2)` at 8 × 8 and checks every texel against `reference`.
-fn check_plane(light: [f32; LIGHT_FLOATS], radiance: f32, patches: &[([f32; 3], [f32; 3], f32)]) {
+/// Bakes `light` onto `ground(2)` at 8 × 8 with `samples` per texel and checks every texel against the form factor of
+/// `patches`.
+fn check_plane(
+    light: [f32; LIGHT_FLOATS],
+    radiance: f32,
+    patches: &[([f32; 3], [f32; 3], f32)],
+    samples: u32,
+) {
     let (h, n) = (2.0, 8usize);
     let mut s = Builder::new();
     let m = s.add_material(material([0.5; 3], [0.0; 3], false));
     s.ground(h, m);
     s.light(light);
-    let r = bake(&s.scene(), 0, n as u32, 4096);
+    let r = bake(&s.scene(), 0, n as u32, samples);
     for y in 0..n {
         for x in 0..n {
             let (px, pz) = ground_texel(h, n, x, y);
@@ -204,6 +210,7 @@ fn a_disc_light_matches_the_integrated_form_factor() {
         area_light(DISC, radiance, c, dir, ex, w, hgt),
         radiance,
         &patches,
+        4096,
     );
 }
 
@@ -236,5 +243,7 @@ fn a_tube_light_matches_the_integrated_form_factor() {
         area_light(TUBE, radiance, c, v, t, len, diam),
         radiance,
         &patches,
+        // Uniform area sampling sends about half the tube's samples to its far side: more of them for the same noise.
+        16384,
     );
 }
