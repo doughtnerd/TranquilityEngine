@@ -1,0 +1,156 @@
+// ADR 0783 §4 (T14, D35/D43): the screen march, run as the JavaScript twin of the KSL the trace kernel compiles, over a
+// depth chain built with the chain's own KSL; then the kernel's WGSL (the contract filled, the sources' bindings) and its
+// CPU side on a recording device.
+import { describe, expect, it } from "vitest";
+import { MANY_LIGHTS_TIERS } from "../lights/manyLightRules";
+import { CHAIN_LEVELS, CHAIN_MATH, chainSize } from "./depthChain";
+import { fakeGpu } from "./fakeGpu.testSupport";
+import { GOAL_SHORTEN, MARCH, SCREEN_MARCH, SCREEN_SOURCE, Trace, traceKernel, type TraceInputs } from "./trace";
+
+type F = (...a: (number | boolean | number[])[]) => unknown;
+const chainJs = CHAIN_MATH.js();
+const offset = chainJs.fn("mlChainOffset") as F as (level: number, w: number, h: number) => number;
+const seed = chainJs.fn("mlChainSeed") as F as (depth: number, inside: boolean, far: number) => number[];
+const reduce = chainJs.fn("mlChainReduce") as F as (a: number[], b: number[], c: number[], d: number[]) => number[];
+const js = SCREEN_MARCH.js();
+const start = js.fn("mlMarchStart") as F as (d: number[]) => number[];
+const texelOf = js.fn("mlMarchTexel") as F as (p0: number[], d: number[], s: number, level: number) => number[];
+const step = js.fn("mlMarchStep") as F as (state: number[], texel: number[], p0: number[], d: number[], iz0: number, iz1: number, size: number[], maxLevel: number) => number[];
+const spherePoint = js.fn("mlSpherePoint") as F as (u1: number, u2: number) => number[];
+const shorten = js.fn("mlShortenGoal") as F as (o: number[], g: number[], by: number) => number[];
+
+const W = 256;
+const H = 128;
+const FAR = 1000;
+
+/** A depth image (`fill` everywhere, then `boxes` of [x0, x1, y0, y1, depth]) and its chain, as the kernels build it. */
+function scene(fill: number, boxes: number[][] = []): { chain: number[][]; w0: number; h0: number } {
+  const depth = new Float32Array(W * H).fill(fill);
+  for (const [x0, x1, y0, y1, z] of boxes) for (let y = y0!; y < y1!; y++) for (let x = x0!; x < x1!; x++) depth[y * W + x] = z!;
+  const size = chainSize(W, H);
+  const chain: number[][] = new Array(size.texels);
+  for (let y = 0; y < size.height; y++) for (let x = 0; x < size.width; x++) chain[y * size.width + x] = seed(x < W && y < H ? depth[y * W + x]! : 0, x < W && y < H, FAR);
+  for (let k = 1; k < CHAIN_LEVELS; k++) {
+    const w = size.width >> k;
+    const pw = size.width >> (k - 1);
+    const below = offset(k - 1, size.width, size.height);
+    for (let y = 0; y < size.height >> k; y++) {
+      for (let x = 0; x < w; x++) {
+        const a = below + 2 * y * pw + 2 * x;
+        chain[offset(k, size.width, size.height) + y * w + x] = reduce(chain[a]!, chain[a + 1]!, chain[a + pw]!, chain[a + pw + 1]!);
+      }
+    }
+  }
+  return { chain, w0: size.width, h0: size.height };
+}
+
+/** The kernel's loop (`traceScreen`), in JavaScript over the KSL steps: the final state. */
+function march(s: ReturnType<typeof scene>, p0: number[], p1: number[], z0: number, z1: number, steps: number): number[] {
+  const d = [p1[0]! - p0[0]!, p1[1]! - p0[1]!];
+  let state = start(d);
+  for (let i = 0; i < steps; i++) {
+    const level = state[1]!;
+    const t = texelOf(p0, d, state[0]!, level);
+    const lw = s.w0 >> level;
+    const inside = t[0]! >= 0 && t[1]! >= 0 && t[0]! < lw && t[1]! < s.h0 >> level;
+    const texel = inside ? s.chain[offset(level, s.w0, s.h0) + t[1]! * lw + t[0]!]! : [3e38, 0];
+    state = step(state, texel, p0, d, 1 / z0, 1 / z1, [W, H], CHAIN_LEVELS - 1);
+    if (state[2] !== MARCH.MARCHING) break;
+  }
+  return state;
+}
+
+describe("the hierarchical screen march (D35)", () => {
+  const steps = MANY_LIGHTS_TIERS.medium.screenSteps;
+  it("finds a long clear ray clear in few steps, climbing the chain", () => {
+    const s = scene(20);
+    const end = march(s, [10.5, 64.5], [240.5, 70.5], 5, 6, steps);
+    expect(end[2]).toBe(MARCH.CLEAR);
+    // 230 pixels: a linear march of one step a pixel would need 230.
+    expect(end[3]).toBeLessThanOrEqual(steps);
+    expect(end[3]).toBeLessThan(20);
+  });
+  it("is blocked by a surface the ray passes just behind", () => {
+    // At x = 110 the ray (5 → 6 m in 1/z) is at ≈ 5.42 m; the box sits at 5.4 m, thinner than the 5–25 cm assumed.
+    const s = scene(20, [[100, 120, 0, H, 5.4]]);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24)[2]).toBe(MARCH.BLOCKED);
+  });
+  it("passes behind a surface far in front of it (thicker than assumed)", () => {
+    const s = scene(20, [[100, 120, 0, H, 3]]);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24)[2]).toBe(MARCH.CLEAR);
+  });
+  it("answers unknown when the ray leaves the screen", () => {
+    const s = scene(20);
+    expect(march(s, [10.5, 64.5], [400.5, 64.5], 5, 6, 64)[2]).toBe(MARCH.UNKNOWN);
+    expect(march(s, [10.5, 64.5], [10.5, -50], 5, 6, 64)[2]).toBe(MARCH.UNKNOWN);
+  });
+  it("is still marching (unknown to the kernel) when its steps run out", () => {
+    const s = scene(20, [[60, 62, 0, H, 5.2], [130, 132, 0, H, 5.5]]);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 3)[2]).toBe(MARCH.MARCHING);
+  });
+  it("crosses sky as clear: the chain holds the far plane as empty", () => {
+    const s = scene(FAR);
+    expect(march(s, [10.5, 10.5], [200.5, 100.5], 50, 900, steps)[2]).toBe(MARCH.CLEAR);
+  });
+  it("finds an occluder a tile and a half wide within medium's 16 steps (low's 12 leave this one unknown: lit)", () => {
+    const s = scene(20, [[90, 140, 40, 90, 5.4]]);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, MANY_LIGHTS_TIERS.medium.screenSteps)[2]).toBe(MARCH.BLOCKED);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, MANY_LIGHTS_TIERS.low.screenSteps)[2]).toBe(MARCH.MARCHING);
+  });
+});
+
+describe("the ray's ends", () => {
+  it("picks points on the unit sphere", () => {
+    for (const [u1, u2] of [
+      [0.1, 0.2],
+      [0.5, 0.9],
+      [0.99, 0.01],
+    ]) {
+      const p = spherePoint(u1!, u2!);
+      expect(Math.hypot(p[0]!, p[1]!, p[2]!)).toBeCloseTo(1, 6);
+    }
+    expect(spherePoint(0, 0)[2]).toBeCloseTo(1, 6);
+    expect(spherePoint(1, 0)[2]).toBeCloseTo(-1, 6);
+  });
+  it("stops short of the light, and halfway on a very short ray", () => {
+    const g = shorten([0, 0, 0], [0, 0, 10], GOAL_SHORTEN);
+    expect(g[2]).toBeCloseTo(10 - GOAL_SHORTEN, 6);
+    expect(shorten([0, 0, 0], [0, 0, 0.06], GOAL_SHORTEN)[2]).toBeCloseTo(0.03, 6);
+  });
+});
+
+describe("the trace kernel", () => {
+  it("fills the contract's traceScreen with the march over the depth chain, the next sources still stubs", () => {
+    const k = traceKernel();
+    expect(k.code).toContain("fn traceScreen(origin: vec3f, goal: vec3f) -> MlTrace");
+    expect(k.code).toContain("var<storage, read> screenChain: array<vec2f>");
+    expect(k.code).toContain("fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {\n  return MlTrace(0.0, false);");
+    expect(k.code).toContain("fn traceDistanceField(origin: vec3f, goal: vec3f, coneTan: f32) -> MlTrace {\n  return MlTrace(0.0, false);");
+    expect(k.code).toContain("for (var i = 0u; i < params.screenSteps;");
+    expect(SCREEN_SOURCE.bindings).toEqual([{ offset: 0, kind: "read" }]);
+    expect(k.bindings).toEqual([
+      { binding: 0, kind: "read" },
+      { binding: 1, kind: "read" },
+      { binding: 2, kind: "storage" },
+      { binding: 3, kind: "storage" },
+      { binding: 4, kind: "texture" },
+      { binding: 5, kind: "texture" },
+      { binding: 6, kind: "read" },
+    ]);
+  });
+  it("records one dispatch over the sample pixels and makes nothing on a steady frame", () => {
+    const gpu = fakeGpu();
+    const trace = new Trace(gpu.device);
+    const b = (label: string) => ({ label, destroy() {} });
+    const inputs: TraceInputs = { params: b("params"), lights: b("lights"), samples: b("samples"), counters: b("counters"), depth: {}, normals: {}, chain: b("chain"), version: 1 };
+    trace.encode(gpu.encoder(), inputs, 854, 480);
+    const made = gpu.made.length;
+    const enc = gpu.encoder();
+    trace.encode(enc, inputs, 854, 480);
+    expect(gpu.made.length).toBe(made);
+    expect(enc.log).toEqual(["begin", "pipeline main", "group", `dispatch ${Math.ceil((854 * 480) / 64)} 1`, "end"]);
+    expect(gpu.groups.at(-1)!.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    trace.encode(gpu.encoder(), { ...inputs, version: 2 }, 854, 480);
+    expect(gpu.made.slice(made)).toEqual(["createBindGroup"]);
+  });
+});

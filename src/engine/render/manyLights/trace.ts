@@ -1,0 +1,362 @@
+/**
+ * The screen tracer and the ray dispatch (ADR 0783 §4, T14, D35/D43). Each sample whose light casts shadows traces one
+ * ray from its sample pixel's surface to a point on the light, through the visibility contract (`visibility.ts`): the
+ * screen first (this file's `SCREEN_SOURCE`, filling the contract's `traceScreen`), the virtual map and the distance
+ * field after (stubs until waves 3 and 5). The answer is written into the sample (`SAMPLE_PACKED`'s source and blocked
+ * bits) and counted by source. Internal.
+ *
+ * **The screen march** (`SCREEN_MARCH`, KSL, so `trace.test.ts` runs the very steps on a JavaScript depth chain): the
+ * ray's ends are projected to pixels and its depth interpolated as `1 / z` (perspective-correct). Each step reads one
+ * texel of the depth chain (`depthChain.ts`: nearest and farthest depth under it) at the current level:
+ * - the whole ray segment across the texel is nearer than the texel's nearest: nothing there blocks it; it jumps to the
+ *   texel's edge and climbs a level (sky texels hold `ML_CHAIN_EMPTY`, so they always pass);
+ * - else, above level 0, it descends a level without moving;
+ * - at level 0 it is *blocked* when the segment passes behind the depth by less than the surface's assumed thickness
+ *   (5 cm at the origin to 25 cm at the light, before M6's distance field), else it passes behind and goes on.
+ * Reaching the goal is *clear*; leaving the screen, starting behind the camera, a goal clipped at the near plane or
+ * running out of steps (`SCREEN_STEPS`, 12/16/24, D43) is *unknown*, which the next sources answer (lit while they are
+ * stubs, as contact shadows, ADR 0688). The hierarchy is Uludag's Hi-Z trace ("Hi-Z Screen-Space Cone-Traced
+ * Reflections", GPU Pro 5, 2014), the ray in screen space as McGuire and Mara's ("Efficient GPU Screen-Space Ray
+ * Tracing", JCGT 2014): ideas only.
+ *
+ * **The ray** (`trace` kernel, one thread per sample pixel, its samples in turn): from the sample pixel's view position,
+ * offset off the surface along its normal by 1.5 pixel footprints, to a point on the light's source sphere
+ * (`mlSpherePoint`, `SOURCE_RADIUS`; the light's centre for a hard light), stopped 5 cm short of it so the lamp's own
+ * geometry doesn't block it. Two samples of a hard light at one pixel share the first one's ray (`RAYS_DUPLICATE`); a
+ * light that casts no shadows is not traced (`UNTRACED`). The contract takes world space: the kernel moves the ends by
+ * `PARAMS.INVERSE_VIEW` and the screen source back by `PARAMS.VIEW`.
+ *
+ * **Bindings** (group 0): params, lights (read), samples (read-write), counters, the depth and normal textures, then the
+ * sources' own (the screen's: the depth chain).
+ */
+import type { GpuEncoder } from "../gpuKernels/commands";
+import { GpuKernel, type GpuBinding, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
+import { shaderSource } from "../shaderSource/shaderSource";
+import { CHAIN_LEVELS } from "./depthChain";
+import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
+import { DISTANCE_FIELD_STUB, VIRTUAL_MAP_STUB, visibilityWgsl, type VisibilitySource, type VisibilitySources } from "./visibility";
+
+/** A march's state's `z` (`KV4(s, level, status, steps)`). */
+export const MARCH = { MARCHING: 0, BLOCKED: 1, CLEAR: 2, UNKNOWN: 3 } as const;
+/** The surface thickness the march assumes at the ray's origin and at its goal, metres (§4, before M6). */
+export const THICKNESS_NEAR = 0.05;
+export const THICKNESS_FAR = 0.25;
+/** How far short of the light's point a ray stops, metres. */
+export const GOAL_SHORTEN = 0.05;
+
+/** The march (KSL). `P0`, `d`: the ray's start pixel and its pixel offset to the goal; `invZ0`, `invZ1`: 1 / view depth at the ends. */
+export const SCREEN_MARCH = shaderSource(/* KSL */ `
+CONST(KF, ML_MARCH_MARCHING) = 0.0;
+CONST(KF, ML_MARCH_BLOCKED) = 1.0;
+CONST(KF, ML_MARCH_CLEAR) = 2.0;
+CONST(KF, ML_MARCH_UNKNOWN) = 3.0;
+CONST(KF, ML_THICKNESS_NEAR) = ${THICKNESS_NEAR};
+CONST(KF, ML_THICKNESS_FAR) = ${THICKNESS_FAR};
+
+FN(KF, mlMarchDepth, KF s, KF invZ0, KF invZ1) {
+  return 1.0 / max(invZ0 + (invZ1 - invZ0) * s, 1e-12);
+}
+
+FN(KV2, mlMarchTexel, KV2 P0, KV2 d, KF s, KF level) {
+  VAR(KF, c) = exp2(level);
+  return floor((P0 + d * s) * (1.0 / c));
+}
+
+FN(KF, mlMarchExit, KV2 P0, KV2 d, KF s, KF level) {
+  VAR(KF, c) = exp2(level);
+  VAR(KV2, cell) = mlMarchTexel(P0, d, s, level);
+  VAR(KF, sx) = 1e30;
+  if (d.x > 1e-6) {
+    sx = ((cell.x + 1.0) * c - P0.x) / d.x;
+  }
+  if (d.x < -1e-6) {
+    sx = (cell.x * c - P0.x) / d.x;
+  }
+  VAR(KF, sy) = 1e30;
+  if (d.y > 1e-6) {
+    sy = ((cell.y + 1.0) * c - P0.y) / d.y;
+  }
+  if (d.y < -1e-6) {
+    sy = (cell.y * c - P0.y) / d.y;
+  }
+  return max(min(sx, sy), s) + 0.01 / max(length(d), 1e-6);
+}
+
+FN(KV4, mlMarchStart, KV2 d) {
+  return KV4(min(1.0, 1.0 / max(length(d), 1e-6)), 0.0, ML_MARCH_MARCHING, 0.0);
+}
+
+FN(KV4, mlMarchStep, KV4 state, KV2 texel, KV2 P0, KV2 d, KF invZ0, KF invZ1, KV2 size, KF maxLevel) {
+  VAR(KF, s) = state.x;
+  VAR(KF, level) = state.y;
+  VAR(KF, steps) = state.w + 1.0;
+  VAR(KV2, p) = P0 + d * s;
+  if (p.x < 0.0 || p.y < 0.0 || p.x >= size.x || p.y >= size.y) {
+    return KV4(s, level, ML_MARCH_UNKNOWN, steps);
+  }
+  VAR(KF, exitAt) = min(mlMarchExit(P0, d, s, level), 1.0);
+  VAR(KF, zA) = mlMarchDepth(s, invZ0, invZ1);
+  VAR(KF, zB) = mlMarchDepth(exitAt, invZ0, invZ1);
+  VAR(KF, zNear) = min(zA, zB);
+  VAR(KF, zFar) = max(zA, zB);
+  if (zFar < texel.x || zNear > texel.y + ML_THICKNESS_FAR) {
+    if (exitAt >= 1.0) {
+      return KV4(1.0, level, ML_MARCH_CLEAR, steps);
+    }
+    return KV4(exitAt, min(level + 1.0, maxLevel), ML_MARCH_MARCHING, steps);
+  }
+  if (level > 0.5) {
+    return KV4(s, level - 1.0, ML_MARCH_MARCHING, steps);
+  }
+  VAR(KF, thickness) = ML_THICKNESS_NEAR + (ML_THICKNESS_FAR - ML_THICKNESS_NEAR) * s;
+  if (zNear < texel.x + thickness) {
+    return KV4(s, 0.0, ML_MARCH_BLOCKED, steps);
+  }
+  if (exitAt >= 1.0) {
+    return KV4(1.0, 0.0, ML_MARCH_CLEAR, steps);
+  }
+  return KV4(exitAt, 0.0, ML_MARCH_MARCHING, steps);
+}
+
+FN(KV3, mlSpherePoint, KF u1, KF u2) {
+  VAR(KF, z) = 1.0 - 2.0 * u1;
+  VAR(KF, r) = sqrt(max(1.0 - z * z, 0.0));
+  VAR(KF, phi) = 6.28318530718 * u2;
+  return KV3(r * cos(phi), r * sin(phi), z);
+}
+
+FN(KV3, mlShortenGoal, KV3 origin, KV3 goal, KF by) {
+  VAR(KV3, d) = goal - origin;
+  VAR(KF, len) = length(d);
+  if (len <= by * 2.0) {
+    return origin + d * 0.5;
+  }
+  return origin + d * ((len - by) / len);
+}
+`);
+
+/**
+ * The screen source (`traceScreen`): binds the depth chain (`vec2f` texels, read) at its first binding. It reads the
+ * including kernel's `params` (`MlParams`): the view, the viewport, near plane, projection and `SCREEN_STEPS`.
+ */
+export const SCREEN_SOURCE: VisibilitySource = {
+  name: "screen",
+  bindings: [{ offset: 0, kind: "read" }],
+  wgsl: (group, first) => /* wgsl */ `
+@group(${group}) @binding(${first}) var<storage, read> screenChain: array<vec2f>;
+
+${SCREEN_MARCH.text("wgsl")}
+
+fn traceScreen(origin: vec3f, goal: vec3f) -> MlTrace {
+  let near = max(params.near, 1e-3);
+  let o = (params.view * vec4f(origin, 1.0)).xyz;
+  var g = (params.view * vec4f(goal, 1.0)).xyz;
+  if (o.z < near) {
+    return MlTrace(0.0, false);
+  }
+  var clipped = false;
+  if (g.z < near) {
+    g = o + (g - o) * ((near - o.z) / (g.z - o.z));
+    clipped = true;
+  }
+  let P0 = mlViewPixel(o, params.size, params.projectX, params.projectY);
+  let P1 = mlViewPixel(g, params.size, params.projectX, params.projectY);
+  let d = P1 - P0;
+  let w0 = params.tilesX * ML_GRID_TILE;
+  let h0 = params.tilesY * ML_GRID_TILE;
+  var state = mlMarchStart(d);
+  for (var i = 0u; i < params.screenSteps; i = i + 1u) {
+    let level = u32(state.y);
+    let t = vec2u(mlMarchTexel(P0, d, state.x, state.y));
+    var texel = vec2f(${"3.0e38"}, 0.0);
+    if (t.x < (w0 >> level) && t.y < (h0 >> level)) {
+      texel = screenChain[mlChainOffset(level, w0, h0) + t.y * (w0 >> level) + t.x];
+    }
+    state = mlMarchStep(state, texel, P0, d, 1.0 / o.z, 1.0 / g.z, params.size, ${CHAIN_LEVELS - 1}.0);
+    if (state.z != ML_MARCH_MARCHING) {
+      break;
+    }
+  }
+  if (state.z == ML_MARCH_BLOCKED) {
+    return MlTrace(1.0, true);
+  }
+  if (state.z == ML_MARCH_CLEAR && !clipped) {
+    return MlTrace(0.0, true);
+  }
+  return MlTrace(0.0, false);
+}`,
+};
+
+/** The sources wave 2 traces through: the screen, then the stubs. */
+export const WAVE2_SOURCES: VisibilitySources = { screen: SCREEN_SOURCE, virtualMap: VIRTUAL_MAP_STUB, distanceField: DISTANCE_FIELD_STUB };
+
+const WORKGROUP = 64;
+/** The trace kernel's own bindings; the sources' follow from here. */
+const FIRST_SOURCE_BINDING = 6;
+
+function traceWgsl(sources: VisibilitySources): { code: string; bindings: GpuBinding[] } {
+  const visibility = visibilityWgsl(sources, 0, FIRST_SOURCE_BINDING);
+  const code = /* wgsl */ `
+${manyLightsMathWgsl()}
+
+@group(0) @binding(0) var<storage, read> params: MlParams;
+@group(0) @binding(1) var<storage, read> lights: array<MlLight>;
+@group(0) @binding(2) var<storage, read_write> samples: array<MlSample>;
+@group(0) @binding(3) var<storage, read_write> counters: MlCountersAtomic;
+@group(0) @binding(4) var depthTex: texture_2d<f32>;
+@group(0) @binding(5) var normalTex: texture_2d<f32>;
+
+${visibility.code}
+
+@compute @workgroup_size(${WORKGROUP})
+fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+  let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
+  let sw = params.sampleWidth;
+  let sh = params.sampleHeight;
+  if (i >= sw * sh) {
+    return;
+  }
+  let cell = vec2u(i % sw, i / sw);
+  let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
+  let n = min(params.samples, ${MAX_SAMPLES}u);
+  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  if (mlIsSky(d, params.far)) {
+    return;
+  }
+  let position = mlPixelPosition(vec2f(px), d, params.size, params.projectX, params.projectY);
+  let nv = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let normal = nv / max(length(nv), 1e-6);
+  let footprint = d * 2.0 * params.projectY / params.size.y;
+  let origin = (params.inverseView * vec4f(position + normal * (1.5 * footprint), 1.0)).xyz;
+  var traced: array<u32, ${MAX_SAMPLES}>;
+  for (var k = 0u; k < n; k = k + 1u) {
+    let at = mlSampleIndex(cell.x, cell.y, k, sw, sh);
+    var s = samples[at];
+    traced[k] = ML_NONE;
+    if (s.light == ML_NONE) {
+      continue;
+    }
+    let index = s.light & ML_SAMPLE_INDEX_MASK;
+    let light = lights[index];
+    s.light = s.light & ~((ML_SAMPLE_SOURCE_MASK << ML_SAMPLE_SOURCE_SHIFT) | ML_SAMPLE_BLOCKED);
+    if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) == 0u) {
+      samples[at] = s;
+      continue;
+    }
+    var answer = ML_NONE;
+    if (light.sourceRadius <= 0.0) {
+      for (var j = 0u; j < k; j = j + 1u) {
+        if (traced[j] != ML_NONE && (traced[j] & ML_SAMPLE_INDEX_MASK) == index) {
+          answer = traced[j];
+        }
+      }
+    }
+    if (answer != ML_NONE) {
+      atomicAdd(&counters.raysDuplicate, 1u);
+    } else {
+      var goal = light.position;
+      if (light.sourceRadius > 0.0) {
+        goal = goal + mlSpherePoint(mlHashNumber(px.x, px.y, k + 16u, params.frame), mlHashNumber(px.x, px.y, k + 32u, params.frame)) * light.sourceRadius;
+      }
+      let v = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, origin, mlShortenGoal(origin, goal, ${GOAL_SHORTEN}), 0.0);
+      let source = u32(v.y);
+      answer = index | (source << ML_SAMPLE_SOURCE_SHIFT);
+      if (v.x < 0.5) {
+        answer = answer | ML_SAMPLE_BLOCKED;
+      }
+      if (source == ML_SOURCE_SCREEN) {
+        if (v.x < 0.5) {
+          atomicAdd(&counters.raysScreenBlocked, 1u);
+        } else {
+          atomicAdd(&counters.raysScreenClear, 1u);
+        }
+      } else if (source == ML_SOURCE_VIRTUAL_MAP) {
+        atomicAdd(&counters.raysVirtualMap, 1u);
+      } else if (source == ML_SOURCE_DISTANCE_FIELD) {
+        atomicAdd(&counters.raysDistanceField, 1u);
+      } else {
+        atomicAdd(&counters.raysUnknown, 1u);
+      }
+    }
+    traced[k] = answer;
+    s.light = s.light | (answer & ((ML_SAMPLE_SOURCE_MASK << ML_SAMPLE_SOURCE_SHIFT) | ML_SAMPLE_BLOCKED));
+    samples[at] = s;
+  }
+}
+`;
+  const bindings: GpuBinding[] = [
+    { binding: 0, kind: "read" },
+    { binding: 1, kind: "read" },
+    { binding: 2, kind: "storage" },
+    { binding: 3, kind: "storage" },
+    { binding: 4, kind: "texture" },
+    { binding: 5, kind: "texture" },
+  ];
+  for (const b of visibility.bindings) {
+    if (b.kind !== "read" && b.kind !== "texture") throw new Error(`many lights trace: a source's ${b.kind} binding isn't supported yet`);
+    bindings.push({ binding: b.binding, kind: b.kind });
+  }
+  return { code, bindings };
+}
+
+/** The trace kernel through `sources` (wave 2: the screen, then stubs). */
+export function traceKernel(sources: VisibilitySources = WAVE2_SOURCES): GpuKernelSpec {
+  const { code, bindings } = traceWgsl(sources);
+  return { label: "many lights trace", code, entryPoints: ["main"], bindings, workgroup: WORKGROUP };
+}
+
+/** What the trace reads and writes. `sourceResources` are the sources' bindings in order (wave 2: the depth chain). */
+export interface TraceInputs {
+  params: GpuBuffer;
+  lights: GpuBuffer;
+  samples: GpuBuffer;
+  counters: GpuBuffer;
+  depth: unknown;
+  normals: unknown;
+  chain: GpuBuffer;
+  version: number;
+}
+
+/** One view's ray dispatch. */
+export class Trace {
+  private readonly kernel: GpuKernel;
+  private readonly dispatches = [{ entry: "main", items: 0 }];
+  private boundVersion = -1;
+  private group: unknown = null;
+  private bound: TraceInputs | null = null;
+  private readonly resources = (): { binding: number; buffer?: GpuBuffer; view?: unknown }[] => {
+    const b = this.bound!;
+    return [
+      { binding: 0, buffer: b.params },
+      { binding: 1, buffer: b.lights },
+      { binding: 2, buffer: b.samples },
+      { binding: 3, buffer: b.counters },
+      { binding: 4, view: b.depth },
+      { binding: 5, view: b.normals },
+      { binding: FIRST_SOURCE_BINDING, buffer: b.chain },
+    ];
+  };
+
+  constructor(device: GpuDevice) {
+    this.kernel = new GpuKernel(device, traceKernel());
+  }
+
+  get ready(): Promise<string[]> {
+    return this.kernel.ready;
+  }
+
+  encode(encoder: GpuEncoder, inputs: TraceInputs, sampleWidth: number, sampleHeight: number): void {
+    if (inputs.version !== this.boundVersion || this.group === null) {
+      this.boundVersion = inputs.version;
+      this.bound = inputs;
+      this.kernel.invalidate();
+      this.group = this.kernel.group("trace", this.resources);
+    }
+    this.dispatches[0]!.items = sampleWidth * sampleHeight;
+    this.kernel.encode(encoder, this.group, this.dispatches);
+  }
+
+  dispose(): void {
+    this.kernel.dispose();
+  }
+}
