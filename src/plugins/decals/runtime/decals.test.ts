@@ -60,7 +60,8 @@ describe("decal drawing (ADR 0395)", () => {
     decals.sync(engine.world);
     expect(boxes).toHaveLength(1);
     const b = boxes[0]!;
-    expect(b.look).toEqual({ material: "", texture: "scorch.png", blend: "alpha" });
+    // ADR 0785 §6.7: an alpha decal's look carries the channels it changes, every one by default.
+    expect(b.look).toEqual({ material: "", texture: "scorch.png", blend: "alpha", affects: { albedo: true, normal: true, mask: true }, normalBlend: 1, normalMap: "", maskMap: "", roughness: 1, metallic: 0 });
     expect(b.order).toBe(3);
     expect(b.count).toBe(1);
     // Column-major: x axis × 2, y × 4, z × 6; the centre is the node plus the pivot (0, 0, 0.5), which size doesn't scale (as Unity's).
@@ -75,6 +76,19 @@ describe("decal drawing (ADR 0395)", () => {
     expect(drawn).toHaveLength(1);
     expect(drawn[0]!.shape?.kind).toBe("box");
     expect(drawn[0]!.pickable).toBe(false); // a click on the wall selects the wall
+  });
+
+  it("gives an alpha projector's channels, maps and normal blend to its look, splitting batches by them; multiply and additive looks stay bare (ADR 0785 §6.7)", async () => {
+    const engine = await headless();
+    const { host, boxes } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    GameObject.create("plain").addBehavior(DecalProjector, { texture: "scorch.png" });
+    GameObject.create("bumpy").addBehavior(DecalProjector, { texture: "scorch.png", affectsAlbedo: false, normalBlend: 2, normalMap: "dents.png", maskMap: "mask.png", roughness: 0.25, metallic: 0.75 });
+    GameObject.create("tinted").addBehavior(DecalProjector, { texture: "scorch.png", blend: "multiply", affectsNormal: false, normalMap: "dents.png" });
+    decals.sync(engine.world);
+    expect(boxes).toHaveLength(3);
+    expect(boxes[1]!.look).toEqual({ material: "", texture: "scorch.png", blend: "alpha", affects: { albedo: false, normal: true, mask: true }, normalBlend: 1, normalMap: "dents.png", maskMap: "mask.png", roughness: 0.25, metallic: 0.75 });
+    expect(boxes[2]!.look).toEqual({ material: "", texture: "scorch.png", blend: "multiply" });
   });
 
   it("hands each decal's edge fade over, a side's band at most half the box and the bottom's and top's at most all of it (ADR 0775)", async () => {

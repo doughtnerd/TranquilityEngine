@@ -11,7 +11,7 @@ import { Mat4 } from "../../../engine/core/math";
 import type { World } from "../../../engine/core/World";
 import type { BabylonFeature, BabylonFeatureFactory, DrawnNode, FeatureSyncContext } from "../../../engine/render/babylon/feature";
 import { type Camera, SpriteRenderer } from "../../../engine/render/components";
-import type { DecalBatch, DecalHost, DecalLook } from "../../../engine/render/decals";
+import { DECAL_AFFECTS_ALL, type DecalBatch, type DecalHost, type DecalLook } from "../../../engine/render/decals";
 import type { QuadBatch, QuadBatchHost, QuadMask } from "../../../engine/render/quadBatches";
 import { spriteFrame, type SpriteFrame } from "../../../engine/render/spriteFrame";
 import { Assets } from "../../../engine/scene/Assets";
@@ -115,7 +115,7 @@ export class DecalRenderer implements BabylonFeature {
       this.drawnNow.push({ component: p, kind: "box", matrix: Float32Array.from(box) });
       projectors++;
       if (alpha <= 0) continue;
-      addInstance(instances, { material: p.material, texture: p.texture, blend: p.blend }, p.order, box, p.color, alpha, [p.uvScale.x, p.uvScale.y, p.uvOffset.x, p.uvOffset.y], [Math.cos(p.angleFade.x), Math.cos(p.angleFade.y)], [p.edgeFade.x, p.edgeFade.y, p.edgeFade.z]);
+      addInstance(instances, projectorLook(p), p.order, box, p.color, alpha, [p.uvScale.x, p.uvScale.y, p.uvOffset.x, p.uvOffset.y], [Math.cos(p.angleFade.x), Math.cos(p.angleFade.y)], [p.edgeFade.x, p.edgeFade.y, p.edgeFade.z]);
     }
     for (const d of pool?.decals3D ?? []) {
       if (!d.alive) continue;
@@ -330,6 +330,33 @@ function distanceFade(m: Float64Array, eye: readonly [number, number, number] | 
   return range > 0 ? Math.min(1, (far - d) / range) : 1;
 }
 
+/**
+ * A projector's look (ADR 0785 §6.7). Only alpha decals change the surface's channels in the DBuffer, so the channel
+ * fields join the look (and split batches) for alpha decals alone; a multiply or additive decal's look is as before.
+ */
+function projectorLook(p: DecalProjector): DecalLook {
+  if (p.blend !== "alpha") return { material: p.material, texture: p.texture, blend: p.blend };
+  return {
+    material: p.material,
+    texture: p.texture,
+    blend: p.blend,
+    affects: { albedo: p.affectsAlbedo, normal: p.affectsNormal, mask: p.affectsMask },
+    normalBlend: clamp01(p.normalBlend),
+    normalMap: p.normalMap,
+    maskMap: p.maskMap,
+    roughness: clamp01(p.roughness),
+    metallic: clamp01(p.metallic),
+  };
+}
+
+/** Everything that makes two looks draw differently, as text: decals with one key (and order) share a batch. */
+function lookKey(look: DecalLook): string {
+  const base = `${look.material}|${look.texture}|${look.blend}`;
+  if (look.blend !== "alpha" || (!look.affects && look.normalBlend === undefined && !look.normalMap && !look.maskMap && look.roughness === undefined && look.metallic === undefined)) return base;
+  const a = look.affects ?? DECAL_AFFECTS_ALL;
+  return `${base}|${a.albedo ? "a" : ""}${a.normal ? "n" : ""}${a.mask ? "m" : ""}|${look.normalBlend ?? 1}|${look.normalMap ?? ""}|${look.maskMap ?? ""}|${look.roughness ?? 1}|${look.metallic ?? 0}`;
+}
+
 function addInstance(
   map: Map<string, Instances>,
   look: DecalLook,
@@ -343,7 +370,7 @@ function addInstance(
 ): void {
   // A flat box (a size or scale of 0, a zero rotation) has no inverse for the shader to project through: nothing to draw.
   if (!Mat4.invert(inv, 0, m, 0)) return;
-  const key = `${look.material}|${look.texture}|${look.blend}|${order}`;
+  const key = `${lookKey(look)}|${order}`;
   let inst = map.get(key);
   if (!inst) map.set(key, (inst = { look, order, count: 0, matrices: [], colors: [], uvs: [], angles: [], edges: [] }));
   for (let i = 0; i < 16; i++) inst.matrices.push(m[i]!);

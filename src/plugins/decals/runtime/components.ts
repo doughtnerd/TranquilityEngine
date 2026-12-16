@@ -13,6 +13,9 @@ export type { DecalBlend } from "../../../engine/render/decals";
 /** Where a 2D decal draws: everywhere its quad covers, or only where the parent node's sprite is opaque. */
 export type Decal2DClip = "none" | "parentSprite";
 
+/** The fields only alpha decals use (ADR 0785 §6.7): multiply and additive decals don't change the surface's channels. */
+const alphaOnly = (p: Readonly<Record<string, unknown>>): boolean => p.blend === "alpha";
+
 /**
  * A box that projects a material along its node's +Z (forward) onto whatever opaque, depth-tested surface is inside it:
  * meshes and models, moving and skinned ones too. Layered 2D content, water, particles and other transparent meshes
@@ -51,6 +54,23 @@ export class DecalProjector extends Component {
       "Soft, ragged edges (ADR 0775), as fractions of the box: x the width faded in at each side (up to 0.5), y the height faded in from the bottom, z from the top. 0: a hard edge.",
   })
   edgeFade = new Vector3(0, 0, 0);
+  // ADR 0785 §6.7: an alpha decal changes the surface before it's lit (the DBuffer, HDRP's Affect BaseColor, Normal, Mask).
+  @field(Boolean, { description: "alpha: changes the surface's colour.", shownWhen: alphaOnly })
+  affectsAlbedo = true;
+  @field(Boolean, { description: "alpha: changes the surface's normal (its bumps), so the decal is lit with its own relief.", shownWhen: alphaOnly })
+  affectsNormal = true;
+  @field(Boolean, { description: "alpha: changes the surface's metalness, roughness and ambient occlusion.", shownWhen: alphaOnly })
+  affectsMask = true;
+  @field(Number, { description: "0 to 1: how much of the decal's normal replaces the surface's.", shownWhen: alphaOnly })
+  normalBlend = 1;
+  @field(AssetRef, { kind: "texture", description: "The built-in decal material's normal map (tangent space). Ignored with a material.", shownWhen: alphaOnly })
+  normalMap = "";
+  @field(AssetRef, { kind: "texture", description: "The built-in decal material's mask map: R ambient occlusion, G roughness, B metalness. Ignored with a material.", shownWhen: alphaOnly })
+  maskMap = "";
+  @field(Number, { description: "0 to 1: the built-in decal material's roughness (times the mask map's G). Ignored with a material.", shownWhen: alphaOnly })
+  roughness = 1;
+  @field(Number, { description: "0 to 1: the built-in decal material's metalness (times the mask map's B). Ignored with a material.", shownWhen: alphaOnly })
+  metallic = 0;
 
   override _onDetach(): void {
     this._world.render?.release(this);
