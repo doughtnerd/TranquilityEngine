@@ -64,9 +64,9 @@ describe("eye shader graphs (ADR 0691 §4)", () => {
     expect(graphResolve).toBeGreaterThan(plugin);
     expect(src.indexOf(`var eyeUv: vec2f = ${e.eyeIrisUv};`)).toBeLessThan(graphResolve);
     // The base colour's texture reads the refracted UV, after the resolve.
-    const sample = src.search(/textureSample\([^;]*mycoEyeUv/);
+    const sample = src.search(/(?:textureSample|mycoGraphSample)\([^;]*mycoEyeUv/);
     expect(sample).toBeGreaterThan(graphResolve);
-    expect(src.slice(graphResolve)).not.toMatch(/textureSample\([^;]*fragmentInputs\.vMycoUv/);
+    expect(src.slice(graphResolve)).not.toMatch(/(?:textureSample|mycoGraphSample)\([^;]*fragmentInputs\.vMycoUv/);
     expect(src).toMatch(/info\.diffuse = info\.diffuse \* mycoEyeCaustic\(/);
   });
 });

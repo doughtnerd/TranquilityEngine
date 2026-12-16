@@ -67,9 +67,9 @@ FN(KU, clusterVertexWord, KU first, KU local) {
   return first + (local * ${VERTEX.WORDS}u);
 }
 
-FN(KF, clusterSnorm16, KU half) {
-  VAR(KF, v) = KF(half);
-  if (half >= 32768u) {
+FN(KF, clusterSnorm16, KU bits) {
+  VAR(KF, v) = KF(bits);
+  if (bits >= 32768u) {
     v = v - 65536.0;
   }
   return max(v / 32767.0, -1.0);
