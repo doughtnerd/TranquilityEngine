@@ -76,6 +76,16 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
     expect(row(t, rowOf7).flags).toBe(MAP_FLAGS.LIVE);
   });
 
+  it("gives a light that changes kind new rows, releasing the old ones rather than reusing them in the same frame", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    t.update(state([0, 0, 0], [local(7, "point")]));
+    const old = t.firstMap(7);
+    t.update(state([0, 0, 0], [local(7, "spot")]));
+    expect(t.kindOf(7)).toBe(MAP_KIND.SPOT);
+    expect(t.firstMap(7)).not.toBe(old);
+    expect(row(t, old).flags).toBe(MAP_FLAGS.RELEASE);
+  });
+
   it("refuses a light past the local rows (it reads no virtual map), and the sun's levels release when it goes", () => {
     const t = new VsmMapTable(layout, tier.firstLevel);
     // 4 local lights: 24 rows; four points fill them.
