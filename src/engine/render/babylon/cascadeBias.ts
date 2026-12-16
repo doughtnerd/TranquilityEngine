@@ -25,11 +25,22 @@ interface CascadeBias {
 /** Per shadow map (a generator makes a new one when it rebuilds, dropping the old one's observers). */
 const hooked = new WeakMap<RenderTargetTexture, CascadeBias>();
 
+/** Where the Light's normal bias and map size are read from (a shadow request). */
+export interface CascadeBiasSource {
+  readonly normalBias: number;
+  readonly mapSize: number;
+}
+
 /**
  * Keeps the generator's cascades biased by their texel size from the Light's `normalBias`, the PCF kernel and the map
  * size. Call it each frame (it hooks a shadow map once, then only updates the values); allocates nothing after that.
+ *
+ * Takes the object that holds the numbers, not the numbers: a fractional number read from an object's field and handed
+ * to a call V8 doesn't inline is boxed (a 16-byte heap number per call). Whether the caller's optimised code inlines this
+ * depends on its inlining budget and call feedback, which vary run to run (the CPU pass 4 allocation flake).
  */
-export function biasCascadesByTexel(generator: CascadedGenerator, normalBias: number, kernel: ShadowKernel, mapSize: number): void {
+export function biasCascadesByTexel(generator: CascadedGenerator, light: CascadeBiasSource, kernel: ShadowKernel): void {
+  const normalBias = light.normalBias, mapSize = light.mapSize;
   const map = generator.getShadowMap();
   if (!map) return;
   const bias = hooked.get(map) ?? hook(generator, map, normalBias, kernel, mapSize);

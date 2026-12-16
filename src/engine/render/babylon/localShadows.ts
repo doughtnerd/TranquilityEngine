@@ -261,14 +261,17 @@ export class LocalCasters {
   /** Per mesh: its sphere's centre and radius, its id, matrix flag and instance version, and whether it is animated. */
   numbers = new Float64Array(CASTER_NUMBERS * 64);
 
-  /** Read this frame's `casters`, dropping hidden ones. */
+  /**
+   * Read this frame's `casters`, dropping hidden ones. `meshes` is written by index and cut once at the end: emptied with
+   * `length = 0` and pushed again, V8 gave its storage back and grew a new one every frame (CPU pass 4, `refill.ts`).
+   */
   read(casters: readonly AbstractMesh[]): this {
     const meshes = this.meshes;
-    meshes.length = 0;
     if (this.numbers.length < casters.length * CASTER_NUMBERS) this.numbers = new Float64Array(casters.length * CASTER_NUMBERS * 2);
     const n = this.numbers;
-    let o = 0;
-    for (const mesh of casters) {
+    let o = 0, kept = 0;
+    for (let i = 0; i < casters.length; i++) {
+      const mesh = casters[i]!;
       if (!mesh.isEnabled() || !mesh.isVisible) continue;
       mesh.computeWorldMatrix(); // cached unless it moved
       const sphere = mesh.getBoundingInfo().boundingSphere;
@@ -282,8 +285,11 @@ export class LocalCasters {
       n[o + 6] = thinInstancesVersion(mesh);
       n[o + 7] = mesh.skeleton || mesh.morphTargetManager ? 1 : 0;
       o += CASTER_NUMBERS;
-      meshes.push(mesh);
+      if (kept < meshes.length) meshes[kept] = mesh;
+      else meshes.push(mesh);
+      kept++;
     }
+    if (meshes.length !== kept) meshes.length = kept;
     return this;
   }
 }

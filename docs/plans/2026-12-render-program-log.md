@@ -584,3 +584,33 @@
   reflections at 250 have jagged edges (planar reflections at half resolution), not stripes. The same mismatch could
   reach native where a full-screen pass at another aspect runs right before an object renderer; none was seen.
 - **Not done:** `postprocessing.spec.ts:40` (the pirates scene view under fog) fails at HEAD as well, before this change.
+
+## 2026-12-16: CPU pass 4 merged (the shadow-passes flake, lighting's steady frame)
+
+- **The flake had two causes.**
+  - (a) `biasCascadesByTexel` received the cascaded light's normal bias as a number. Whenever V8 didn't inline that
+    call, the number was boxed: 16 B a frame. It now reads the request object.
+  - (b) The test's 5,000-frame warm-up sometimes measured `sizeFor` while it was still unoptimised. The warm-up is now
+    20,000 frames.
+  - Green 20/20 and 30/30. `--execArgv=--max-inlined-bytecode-size=76` makes the old code fail every run (checked
+    3/3 at merge).
+- **Lighting:**
+  - `syncLights` keeps one `ShadowRequest` per light entry and updates it in place.
+  - The request, cascade and virtual-shadow lists are refilled.
+  - Also gone: Map and array iterators, the `Set.clear` table, the volumetric sun object, the environment's frame
+    object, three-argument `Math.hypot` boxing, and setter calls for unchanged spot and point values.
+  - `lightingSteadyFrame.test.ts`: about 1.4 KB a frame before, 0 after.
+- **Local shadows:** `LocalCasters.read` refills by index (about 152 B a frame before).
+- **Checks:** typecheck clean; 18 files, 169 tests green.
+- **Lessons** (Node 22, V8 12): in hot code,
+  - don't pass fractional numbers to a call that may not be inlined: pass the object, or compare before setting;
+  - no three-argument `Math.hypot` (about 48 B a call);
+  - no `for…of`;
+  - a once-a-frame function can stay unoptimised for thousands of frames: allocation tests warm up about 20k frames;
+  - the inlining flags make such flakes reproduce every run.
+- **Open:**
+  - `cascadeCache.test.ts` flakes about 4 runs in 12 (`cascadeCache.ts:read`, about 500 B a frame).
+  - `localShadowFrame` allocates about 1.9 KB a frame (`length = 0`, then pushes, per face).
+  - In `lighting.ts`: `fitShadowArea` arrays (about 320 B per plain-map sun), `cascadeNormalBias` arguments, `Math.hypot`
+    in `unitColumn`/contact shadows/`lightDirection`, and the virtual-shadow request object.
+  - `clusterShadows.follow` passes fractional numbers to a call that isn't inlined.
