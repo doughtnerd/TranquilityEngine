@@ -805,7 +805,8 @@ export class MeshBatches implements CascadeExpander {
   private settle(): void {
     for (const d of this.stirred) {
       const restless = d.movedAt >= 0 && this.frame - d.movedAt < d.settle;
-      const casting = d.caster < 0 ? null : restless || shadowMoves(d.draw.material) ? "moving" : "still";
+      // A fade batch's casters change their dither every frame (ADR 0542 §4): cached cascades draw them as movers.
+      const casting = d.caster < 0 ? null : restless || d.draw.fade || shadowMoves(d.draw.material) ? "moving" : "still";
       if (d.caster < 0 || !restless) this.stirred.delete(d);
       const was = d.casting;
       if (was === casting && (casting !== "still" || sameNumbers(d.stoodAt!, d.box))) continue;

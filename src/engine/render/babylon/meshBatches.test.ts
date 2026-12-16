@@ -399,6 +399,33 @@ describe("mesh batches (ADR 0108, 0542)", () => {
       expect(values[18]).toBeCloseTo(0.18, 6);
     });
 
+    it("lists a fade batch's casters as movers for kept cascades: their dither changes every frame (ADR 0741)", () => {
+      const d = batches.acquire(fadeKey(sphereWithLevel(), "thin"), "f");
+      at(d, 0, 0, 0);
+      d.setFade(-0.25);
+      batches.setPassMode(true);
+      const frame = () => {
+        batches.setTime(0);
+        batches.beginPasses();
+        batches.add(d, CASTERS_PASS, []);
+        batches.endPasses();
+      };
+      frame();
+      const casters: AbstractMesh[] = [];
+      batches.passMeshes(CASTERS_PASS, casters);
+      const planes = [new Plane(1, 0, 0, 10), new Plane(-1, 0, 0, 10)];
+      const cascade = (which: Casters) => {
+        const out: AbstractMesh[] = [];
+        batches.begin(1, 0, which, planes, null, null);
+        batches.expand(casters[0], out);
+        return out as Mesh[];
+      };
+      // It never moved, and still isn't a still caster however long it stands.
+      for (let i = 0; i < 2 * CASCADE_SETTLE_FRAMES; i++) frame();
+      expect(cascade("still")).toHaveLength(0);
+      expect(cascade("moving")[0]!.thinInstanceCount).toBe(1);
+    });
+
     it("gives a lightmapped key a batch of its own per atlas, whose instances and pass sources carry each scale-offset (ADR 0690 §7)", () => {
       const src = sphereWithLevel();
       const atlas = (index: number): LightmapAtlas => ({ scene: "s.scene.json", index, width: 64, height: 64, lightUrl: `light-${index}.png`, directionUrl: null, filtering: "bilinear", scale: 1, generation: 0 });

@@ -20,6 +20,7 @@ import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import { CascadeCache, CasterWatch } from "./cascadeCache";
 import "./cascadesGuard";
 import { LocalCasters, localShadowFrame } from "./localShadows";
+import { fadeShadows } from "./lodFadeShadows";
 import { drawTakesPart } from "./queues";
 import { cascadeCasterList, type CascadeExpander, type CasterSize, type CustomRenderList, type ShadowedView } from "./shadowCulling";
 
@@ -103,6 +104,8 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
     // The generator is built when its task records (again when its map changes): it draws only the draws that cast.
     const generator = task?.shadowGenerator as ShadowGenerator | undefined;
     if (generator && generator.customAllowRendering !== castsShadow) generator.customAllowRendering = castsShadow;
+    // ADR 0542 §4: casters in a crossfade dither as on screen (once per generator).
+    if (generator) fadeShadows(generator);
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
       task.shadowMaxZ = s.shadowMaxZ;
       const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
