@@ -14,23 +14,30 @@
  * slices by hand (no 3D textures on WebGL2).
  */
 import { shaderSource } from "../shaderSource/shaderSource";
+import { DEPTH_DISTRIBUTION_SCALE } from "../volumetricGrid";
 
 /** The uniforms the lookup declares, in the order `FROXEL_LOOKUP_VEC4S` packs them. */
 export const FROXEL_LOOKUP_UNIFORMS = ["mycoVolInfo", "mycoVolGrid", "mycoVolView", "mycoVolProj", "mycoVolProj2"] as const;
 /** The integrated atlas's sampler name. */
 export const FROXEL_ATLAS = "mycoVolumetricFog";
 
-/** The slice maths and the camera transforms, over any slice range and projection (the passes reuse them for the previous frame). */
+/**
+ * The slice maths and the camera transforms, over any slice range and projection (the passes reuse them for the previous
+ * frame). Slices follow Unreal's distribution (ADR 0771; `sliceDepth`, `sliceOf` and `DEPTH_DISTRIBUTION_SCALE` in
+ * `volumetricGrid.ts`): depth `start + (2^(w / S) − 1) / B`, B = `(2^(Z / S) − 1) / (end − start)`.
+ */
 export const FROXEL_MATH = shaderSource(/* KSL */ `
+FN(KF, mycoFroxelScale, KV4 info) {
+  VAR(KF, s) = max(info.z, 1e-4);
+  VAR(KF, e) = max(info.w, s * 1.0001);
+  return (exp2(info.y / ${DEPTH_DISTRIBUTION_SCALE}.0) - 1.0) / (e - s);
+}
 FN(KF, mycoFroxelSliceOf, KF z, KV4 info) {
   VAR(KF, s) = max(info.z, 1e-4);
-  VAR(KF, e) = max(info.w, s * 1.0001);
-  return info.y * log(max(z, 1e-6) / s) / log(e / s);
+  return ${DEPTH_DISTRIBUTION_SCALE}.0 * log2(max(1.0 + mycoFroxelScale(info) * (z - s), 1e-6));
 }
 FN(KF, mycoFroxelDepth, KF w, KV4 info) {
-  VAR(KF, s) = max(info.z, 1e-4);
-  VAR(KF, e) = max(info.w, s * 1.0001);
-  return s * pow(e / s, w / info.y);
+  return max(info.z, 1e-4) + (exp2(w / ${DEPTH_DISTRIBUTION_SCALE}.0) - 1.0) / mycoFroxelScale(info);
 }
 FN(KV3, mycoFroxelToView, KV3 p, KV4 r0, KV4 r1, KV4 r2) {
   return KV3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);

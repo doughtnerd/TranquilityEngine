@@ -1,27 +1,66 @@
 /**
  * Volumetric fog's froxel grid (ADR 0675), renderer-neutral: how a camera's view frustum is cut into froxels (frustum-
- * aligned voxels) and laid out as tiles of a 2D atlas, where the depth slices lie, the per-frame jitter along view
- * depth, a camera's matrices packed the way the froxel shaders read them, and the binning of fog particle spheres into
+ * aligned voxels; ADR 0771: as many as the view's render size and the quality's froxel size make) and laid out as tiles
+ * of a 2D atlas, where the depth slices lie, the per-frame jitter within a froxel, a camera's matrices packed the way the froxel shaders read them, and the binning of fog particle spheres into
  * the grid's screen tiles. Pure maths; the Babylon module (`babylon/volumetricFog.ts`) calls it and runs the passes.
  *
  * Conventions (the shaders, `babylon/froxelLookup.ts` and `babylon/froxelPasses.ts`, use the same):
  * - A camera is a world-to-view matrix (left-handed, +Z forward: view depth is `z`) and a projection whose clip
  *   position is `x_c = P0·x + P8·z + P12`, `y_c = P5·y + P9·z + P13`, `w_c = P11·z + P15` (Babylon's matrices, perspective
  *   or orthographic, centred or not); `uv = (x_c, y_c) / w_c · 0.5 + 0.5`.
- * - Depth slices are exponential between `start` (the camera's near plane, at least `SLICE_START_MIN`) and `end` (the
- *   Fog's `volumetricDistance`, at most the far plane): slice coordinate `w` (0 at start, Z at end) is at depth
- *   `start · (end / start)^(w / Z)`. Slice k spans `[k, k + 1]`.
+ * - Depth slices lie between `start` (the camera's near plane, at least `SLICE_START_MIN`) and `end` (the Fog's
+ *   `volumetricDistance`, at most the far plane) in Unreal's distribution (ADR 0771, `r.VolumetricFog.DepthDistributionScale`):
+ *   slice coordinate `w` (0 at start, Z at end) is at depth `start + (2^(w / S) − 1) / B`, with S =
+ *   `DEPTH_DISTRIBUTION_SCALE` and B = `(2^(Z / S) − 1) / (end − start)`: nearly even close to the camera, each slice
+ *   deeper than the last further away. Slice k spans `[k, k + 1]`.
  * - Slice k is the atlas tile `(k mod tilesX, ⌊k / tilesX⌋)`; froxel (i, j, k) is texel `(tx·X + i, ty·Y + j)`.
  */
 import type { VolumetricFogQuality } from "../core/graphics";
-import { VOLUMETRIC_FOG_GRID } from "../core/graphics";
+import { VOLUMETRIC_FOG_FROXELS } from "../core/graphics";
 
 /** A froxel grid: columns, rows and depth slices. */
 export type FroxelGrid = readonly [number, number, number];
 
-/** The grid for a quality, or null when it's off. */
-export function froxelGrid(quality: VolumetricFogQuality): FroxelGrid | null {
-  return VOLUMETRIC_FOG_GRID[quality] ?? null;
+/** How fine a quality's froxels are (ADR 0771): a froxel column's side in render pixels, and the depth slices. */
+export interface FroxelQuality {
+  readonly pixels: number;
+  readonly slices: number;
+}
+
+/** A quality's froxels, or null when it's off. */
+export function froxelQuality(quality: VolumetricFogQuality): FroxelQuality | null {
+  return VOLUMETRIC_FOG_FROXELS[quality] ?? null;
+}
+
+/** The largest texture side the grid's textures may have, whatever the GPU allows (WebGL2 guarantees less; most allow this). */
+export const FROXEL_TEXTURE_MAX = 8192;
+
+/**
+ * The grid of a view `size` render pixels big (ADR 0771, as Unreal's `GridPixelSize`): a column per `pixels` × `pixels`
+ * (rounded up, so the grid covers the view), `slices` deep. Where the textures the grid sizes (the atlas, the sphere tile
+ * list, the GPU particle cells) wouldn't fit within `maxTexture` texels a side (at most `FROXEL_TEXTURE_MAX`), the froxels
+ * grow a pixel at a time until they do.
+ */
+export function froxelGridFor(size: { readonly width: number; readonly height: number }, froxels: FroxelQuality, maxTexture = FROXEL_TEXTURE_MAX): FroxelGrid {
+  const width = Math.max(1, Math.round(size.width)), height = Math.max(1, Math.round(size.height));
+  const z = Math.max(1, Math.round(froxels.slices));
+  const limit = maxTexture >= 1 ? Math.min(FROXEL_TEXTURE_MAX, Math.floor(maxTexture)) : FROXEL_TEXTURE_MAX;
+  const { tilesX, tilesY } = froxelAtlas([1, 1, z]);
+  // The smallest froxel the atlas could take, then a pixel at a time until every texture fits.
+  let px = Math.max(1, Math.round(froxels.pixels), Math.ceil((width * tilesX) / limit), Math.ceil((height * tilesY) / limit));
+  for (;;) {
+    const grid: FroxelGrid = [Math.ceil(width / px), Math.ceil(height / px), z];
+    if (froxelTexturesFit(grid, limit) || (grid[0] === 1 && grid[1] === 1)) return grid;
+    px++;
+  }
+}
+
+/** Whether every texture a grid sizes fits within `limit` texels a side. */
+function froxelTexturesFit(grid: FroxelGrid, limit: number): boolean {
+  const atlas = froxelAtlas(grid);
+  const [tx, ty] = tileCounts(grid);
+  const cells = gpuCellsSize(grid);
+  return atlas.width <= limit && atlas.height <= limit && tx * ty <= limit && cells.width <= limit && cells.height <= limit;
 }
 
 /** How a grid's slices tile a 2D atlas: tiles across and down, and the atlas's size in texels. */
@@ -55,14 +94,25 @@ export function sliceRange(near: number, far: number, distance: number): { start
   return { start, end };
 }
 
-/** The view depth at slice coordinate `w` (0 at `start`, `slices` at `end`). */
+/**
+ * Unreal's `r.VolumetricFog.DepthDistributionScale` (ADR 0771): slices are nearly even over the first `(end − start) /
+ * (2^(Z / S) − 1)` metres, and every S slices beyond twice as deep. Larger is more even.
+ */
+export const DEPTH_DISTRIBUTION_SCALE = 32;
+
+/** B of the slice distribution: `(2^(Z / S) − 1) / (end − start)`. */
+function sliceScale(slices: number, start: number, end: number): number {
+  return (2 ** (slices / DEPTH_DISTRIBUTION_SCALE) - 1) / Math.max(end - start, 1e-6);
+}
+
+/** The view depth at slice coordinate `w` (0 at `start`, `slices` at `end`; Unreal's distribution, ADR 0771). */
 export function sliceDepth(w: number, slices: number, start: number, end: number): number {
-  return start * Math.pow(end / start, w / slices);
+  return start + (2 ** (w / DEPTH_DISTRIBUTION_SCALE) - 1) / sliceScale(slices, start, end);
 }
 
 /** The slice coordinate of view depth `z` (the inverse of `sliceDepth`; negative before `start`, past `slices` beyond `end`). */
 export function sliceOf(z: number, slices: number, start: number, end: number): number {
-  return (slices * Math.log(Math.max(z, 1e-6) / start)) / Math.log(end / start);
+  return DEPTH_DISTRIBUTION_SCALE * Math.log2(Math.max(1 + sliceScale(slices, start, end) * (z - start), 1e-6));
 }
 
 /** The radical inverse of `index` in `base` (the Halton sequence): 1 → ½, 2 → ¼, 3 → ¾, 4 → ⅛ … in base 2. */
@@ -88,6 +138,24 @@ export const JITTER_STEPS = 8;
 export function sliceJitter(frame: number, temporal: boolean): number {
   if (!temporal) return 0.5;
   return halton(((Math.floor(frame) % JITTER_STEPS) + JITTER_STEPS) % JITTER_STEPS, 2) + 0.5 / JITTER_STEPS;
+}
+
+/**
+ * Where in its column a froxel samples the fog on frame `frame` (ADR 0771, as Unreal's `r.VolumetricFog.Jitter`), as
+ * the media pass's `mycoVolJitter` (x and y, 0 to 1 across the froxel): when temporal, the same offset for every froxel,
+ * the base-2 steps `sliceJitter` takes across and the base-3 Halton points 1 … 8 down (both averaging to the middle over
+ * the `JITTER_STEPS` frames), so the blend with earlier frames averages each froxel over its whole column and shadow
+ * edges come out smooth rather than stepped; the middle otherwise.
+ */
+export function cellJitter(frame: number, temporal: boolean, out: Float32Array | number[] = new Float32Array(2)): Float32Array | number[] {
+  if (!temporal) {
+    out[0] = out[1] = 0.5;
+    return out;
+  }
+  const i = ((Math.floor(frame) % JITTER_STEPS) + JITTER_STEPS) % JITTER_STEPS;
+  out[0] = sliceJitter(i, true);
+  out[1] = halton(i + 1, 3);
+  return out;
 }
 
 /**
@@ -223,6 +291,23 @@ export const TILE_TEXELS = 1 + TILE_SPHERES / 4;
 export const CELL_SLICES = 8;
 /** GPU sphere slots one texel of the cell texture covers: a bit each, eight to a channel. */
 export const CELL_TEXEL_SLOTS = 32;
+
+/** The most GPU-executor particle systems the media pass reads a frame. */
+export const VOLUMETRIC_GPU_SYSTEMS = 4;
+/** The most slots of one GPU-executor system the media pass reads. */
+export const VOLUMETRIC_GPU_SLOTS = 256;
+/** Texels of the cell texture per system and cell: a bit for each of its slots. */
+export const GPU_CELL_TEXELS = Math.ceil(VOLUMETRIC_GPU_SLOTS / CELL_TEXEL_SLOTS);
+
+/**
+ * The size of the cell texture (ADR 0750) for a grid: a screen tile's `GPU_CELL_TEXELS` texels side by side across, a
+ * row per tile row, depth cell (`CELL_SLICES` slices) and system down: tile (tx, ty)'s cell c of system s starts at texel
+ * `(tx · GPU_CELL_TEXELS, (s · cells + c) · tilesY + ty)`. (ADR 0771: two-dimensional, so a view-sized grid's tiles fit.)
+ */
+export function gpuCellsSize(grid: FroxelGrid): { width: number; height: number } {
+  const [tilesX, tilesY] = tileCounts(grid);
+  return { width: tilesX * GPU_CELL_TEXELS, height: tilesY * Math.ceil(grid[2] / CELL_SLICES) * VOLUMETRIC_GPU_SYSTEMS };
+}
 
 /** A grid's screen tiles across and down. */
 export function tileCounts(grid: FroxelGrid): [number, number] {

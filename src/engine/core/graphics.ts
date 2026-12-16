@@ -137,17 +137,20 @@ export const WATER_QUALITY: Record<WaterQuality, WaterQualityLimits> = {
 };
 
 /**
- * Volumetric fog quality (ADR 0675): off (fog is analytic, ADRs 0071, 0110, 0672), or the froxel grid a camera
- * lights its fog in (`VOLUMETRIC_FOG_GRID`). A Fog component turns volumetric fog on with `volumetric`.
+ * Volumetric fog quality (ADR 0675): off (fog is analytic, ADRs 0071, 0110, 0672), or how finely a camera's froxel grid
+ * cuts its view (`VOLUMETRIC_FOG_FROXELS`). A Fog component turns volumetric fog on with `volumetric`.
  */
 export type VolumetricFogQuality = "off" | "low" | "medium" | "high";
 export const VOLUMETRIC_FOG_QUALITIES: readonly VolumetricFogQuality[] = ["off", "low", "medium", "high"];
-/** The froxel grid (columns, rows, depth slices) of each volumetric fog quality; null: off. */
-export const VOLUMETRIC_FOG_GRID: Record<VolumetricFogQuality, readonly [number, number, number] | null> = {
+/**
+ * Each volumetric fog quality's froxels (ADR 0771, as Unreal's `r.VolumetricFog.GridPixelSize` and `GridSizeZ`): a froxel
+ * column is `pixels` × `pixels` of the camera's render size, and the view's depth is cut into `slices`; null: off.
+ */
+export const VOLUMETRIC_FOG_FROXELS: Record<VolumetricFogQuality, { readonly pixels: number; readonly slices: number } | null> = {
   off: null,
-  low: [96, 54, 32],
-  medium: [128, 72, 48],
-  high: [160, 90, 64],
+  low: { pixels: 16, slices: 64 },
+  medium: { pixels: 12, slices: 96 },
+  high: { pixels: 8, slices: 128 },
 };
 
 /** One quality tier. */
@@ -203,8 +206,8 @@ export interface QualityTier {
   /** The most detailed LOD level this tier draws (ADR 0542 §5; a whole number, 0–7): 1 never draws LOD0. */
   lodFirstLevel: number;
   /**
-   * Volumetric fog (ADR 0675): off, or the froxel grid a Fog with `volumetric` lights its fog in (`VOLUMETRIC_FOG_GRID`:
-   * low 96×54×32, medium 128×72×48, high 160×90×64).
+   * Volumetric fog (ADR 0675): off, or how fine the froxel grid a Fog with `volumetric` lights its fog in is
+   * (`VOLUMETRIC_FOG_FROXELS`, ADR 0771: low 16 px froxels and 64 slices, medium 12 px and 96, high 8 px and 128).
    */
   volumetricFog: VolumetricFogQuality;
   /** Whether `LODGroup`s with `fade: "crossfade"` crossfade between levels (ADR 0542 §4); off, they switch at once. */

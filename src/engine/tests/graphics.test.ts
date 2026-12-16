@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultGraphics, defaultTier, detectPlatform, PARTICLE_SCALE, parseGraphics, pipelineTierKey, SHADOW_MAP_SIZE, VOLUMETRIC_FOG_GRID, WATER_QUALITY, type QualityTier } from "../core/graphics";
+import { defaultGraphics, defaultTier, detectPlatform, PARTICLE_SCALE, parseGraphics, pipelineTierKey, SHADOW_MAP_SIZE, VOLUMETRIC_FOG_FROXELS, WATER_QUALITY, type QualityTier } from "../core/graphics";
 import { resolveSettings } from "../core/settings";
 import { Graphics, QUALITY_KEY } from "../render/Graphics";
 import { MemoryStorage, Storage } from "../platform/Storage";
@@ -403,8 +403,8 @@ describe("the volumetricFog tier field (ADR 0675)", () => {
     expect(problems).toEqual(['graphics.tiers[3] ("D"): volumetricFog should be "off", "low", "medium", "high"; using "medium".']);
   });
 
-  it("each quality sizes the froxel grid (ADR 0675's table), and turning it on or off changes the pipeline key, not the grid size", () => {
-    expect(VOLUMETRIC_FOG_GRID).toEqual({ off: null, low: [96, 54, 32], medium: [128, 72, 48], high: [160, 90, 64] });
+  it("each quality sizes the froxels (ADR 0771), and turning it on or off changes the pipeline key, not the grid size", () => {
+    expect(VOLUMETRIC_FOG_FROXELS).toEqual({ off: null, low: { pixels: 16, slices: 64 }, medium: { pixels: 12, slices: 96 }, high: { pixels: 8, slices: 128 } });
     const high = { name: "High", ...HIGH };
     expect(pipelineTierKey({ ...high, volumetricFog: "off" })).not.toBe(pipelineTierKey(high));
     expect(pipelineTierKey({ ...high, volumetricFog: "high" })).toBe(pipelineTierKey(high));
