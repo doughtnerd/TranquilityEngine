@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#202428",
+  "roughness": 0.2,
+  "emission": "#9fe8ff",
+  "emissionIntensity": 4
+}

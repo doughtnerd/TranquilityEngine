@@ -1,0 +1,12 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#ffffff",
+  "texture": "asset:textures/hologram_1.png",
+  "alphaMode": "blend",
+  "doubleSided": true,
+  "roughness": 1,
+  "emissionMap": "asset:textures/hologram_1.png",
+  "emission": "#26e0ff",
+  "emissionIntensity": 4
+}

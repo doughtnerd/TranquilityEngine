@@ -1,0 +1,10 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "texture": "asset:textures/concrete_damp_color.jpg",
+  "normalMap": "asset:textures/concrete_damp_normal.jpg",
+  "metalRoughMap": "asset:textures/concrete_damp_arm.jpg",
+  "roughness": 1,
+  "metalness": 1,
+  "normalScale": 0.8
+}

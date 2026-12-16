@@ -1,0 +1,91 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "figure",
+      "name": "Walker",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/RiggedFigure.glb#Skeleton"
+          }
+        },
+        {
+          "type": "engine.Animator",
+          "data": {
+            "graph": "asset:graphs/walker.animgraph.json",
+            "cullingMode": "always",
+            "lodMetric": "distance",
+            "lodEvery2": 30,
+            "lodEvery4": 60,
+            "rigCullDistance": 90
+          }
+        },
+        {
+          "type": "nightcity.SidewalkWalker",
+          "data": {
+            "centerX": 0,
+            "centerZ": 0,
+            "half": 27,
+            "speed": 1.3,
+            "phase": 0,
+            "clockwise": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "body",
+      "name": "Body",
+      "parent": "figure",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.1,
+              1.1,
+              1.1
+            ]
+          }
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/RiggedFigure.glb",
+            "material": "asset:materials/walker_olive.material.json",
+            "castShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

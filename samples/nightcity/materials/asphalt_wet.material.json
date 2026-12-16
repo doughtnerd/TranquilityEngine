@@ -1,0 +1,10 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "texture": "asset:textures/asphalt_wet_color.jpg",
+  "normalMap": "asset:textures/asphalt_wet_normal.jpg",
+  "metalRoughMap": "asset:textures/asphalt_wet_arm.jpg",
+  "roughness": 1,
+  "metalness": 1,
+  "normalScale": 0.6
+}
