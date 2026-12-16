@@ -4,6 +4,7 @@ import { Assets } from "../index";
 import { compileShaderGraph, type CompiledShaderGraph } from "../render/shaderGraph/compile";
 import { NODES, nodePorts } from "../render/shaderGraph/nodes";
 import { HELPERS_WGSL } from "../render/shaderGraph/wgslHelpers";
+import { MIP_BIAS_UNIFORM } from "../render/babylon/mipBias";
 import { defaultShaderGraph, parseShaderGraph, type GraphNode, type ShaderGraph } from "../scene/shaderGraph";
 
 // The WGSL output of the shader graph compiler (ADR 0075; its only output since ADR 0081), written for
@@ -165,9 +166,9 @@ describe("WGSL output of the shader graph compiler", () => {
       expect(decl.split(`var ${u.name}: texture_2d<f32>;`).length - 1, u.name).toBe(1);
       expect(decl.split(`var ${u.name}Sampler: sampler;`).length - 1, u.name).toBe(1);
     }
-    expect(c.fragment.body).toContain("textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv)");
-    expect(c.fragment.body).toContain("textureSample(uP0_T, uP0_TSampler, fragmentInputs.vMycoUv)");
-    expect(c.fragment.body).toContain("(textureSample(uTex1, uTex1Sampler, fragmentInputs.vMycoUv).rgb * 2.0 - 1.0)");
+    expect(c.fragment.body).toContain("mycoGraphSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv)");
+    expect(c.fragment.body).toContain("mycoGraphSample(uP0_T, uP0_TSampler, fragmentInputs.vMycoUv)");
+    expect(c.fragment.body).toContain("(mycoGraphSample(uTex1, uTex1Sampler, fragmentInputs.vMycoUv).rgb * 2.0 - 1.0)");
     expect(c.uniforms.find((u) => u.name === "uTex1")?.linear).toBe(true);
     expect(c.vertex.declarations).not.toContain("texture_2d");
   });
@@ -181,6 +182,19 @@ describe("WGSL output of the shader graph compiler", () => {
     expect(c.vertex.declarations).toContain("var uTex0Sampler: sampler;");
     expect(c.fragment.declarations).toContain("var uTex0: texture_2d<f32>;");
     expect(c.vertex.offset).toBe("mOut_vertexOffset");
+    expect(c.vertex.declarations).not.toContain("mycoGraphSample"); // the vertex stage isn't biased
+    expect(c.fragment.declarations).not.toContain("mycoGraphSample"); // nor declared where the fragment samples nothing
+  });
+
+  it("biases fragment samples by the upscaler's mip bias, under the mip-bias plugin's define (ADR 0780 §1.5)", () => {
+    const c = wgsl(graph([node("a", "sampleTexture", { settings: { texture: "asset:a.png" } })], [["a.rgb", "output.baseColor"]]));
+    expect(c.problems).toEqual([]);
+    expect(c.fragment.body).toContain("mycoGraphSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv)");
+    const decl = c.fragment.declarations.split("\n");
+    const at = decl.indexOf("fn mycoGraphSample(t: texture_2d<f32>, s: sampler, uv: vec2f) -> vec4f {");
+    expect(at).toBeGreaterThan(-1);
+    expect(decl.slice(at + 1, at + 7)).toEqual(["#ifdef MYCO_MIP_BIAS", `  return textureSampleBias(t, s, uv, uniforms.${MIP_BIAS_UNIFORM});`, "#else", "  return textureSample(t, s, uv);", "#endif", "}"]);
+    expect(c.fragment.body).not.toMatch(/\btextureSample\(/);
   });
 
   it("emits no varyings for a graph the fragment stage reads none for", () => {
@@ -285,7 +299,7 @@ describe("WGSL output of the shader graph compiler", () => {
     const { graph: tex } = parseShaderGraph({ format: "myco.shadersubgraph@1", outputs: [{ name: "T", type: "texture" }], nodes: [{ id: "output", type: "output", position: [0, 0] }, { id: "a", type: "textureAsset", position: [0, 0], settings: { texture: "x.png" } }], edges: [{ from: "a.out", to: "output.T" }] });
     const c = wgsl(tex);
     expect(c.problems).toEqual([]);
-    expect(c.fragment.body).toContain("var mPreviewColor: vec3f = textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
+    expect(c.fragment.body).toContain("var mPreviewColor: vec3f = mycoGraphSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
   });
 
   it("expands a sub-graph whose Custom Function has WGSL code (the ripple sample)", () => {

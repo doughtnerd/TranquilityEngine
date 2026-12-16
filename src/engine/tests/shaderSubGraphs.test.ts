@@ -144,16 +144,16 @@ describe("shader sub-graphs", () => {
     expect(c.problems).toEqual([]);
     const uniform = (value: string) => c.uniforms.find((u) => u.value === value)!;
     const own = uniform("asset:images/a.png").name;
-    expect(c.fragment.body).toContain(`textureSample(${own}, ${own}Sampler, fragmentInputs.vMycoUv)`); // the sub-graph's own texture
+    expect(c.fragment.body).toContain(`mycoGraphSample(${own}, ${own}Sampler, fragmentInputs.vMycoUv)`); // the sub-graph's own texture
     expect(uniform("asset:images/default.png").linear).toBe(true); // an unconnected input reads the property's default, here as a normal map
-    expect(c.fragment.body).toContain("textureSample(uP0_Mine, uP0_MineSampler, fragmentInputs.vMycoUv)"); // a connected input passes the graph's property through
+    expect(c.fragment.body).toContain("mycoGraphSample(uP0_Mine, uP0_MineSampler, fragmentInputs.vMycoUv)"); // a connected input passes the graph's property through
   });
 
   it("preview a first texture output as the texture", () => {
     const { graph: sub } = parseShaderGraph({ format: "myco.shadersubgraph@1", outputs: [{ name: "T", type: "texture" }], nodes: [{ id: "output", type: "output", position: [0, 0] }, { id: "a", type: "textureAsset", position: [0, 0], settings: { texture: "x.png" } }], edges: [{ from: "a.out", to: "output.T" }] });
     const c = compileShaderGraph(sub);
     expect(c.problems).toEqual([]);
-    expect(c.fragment.body).toContain("var mPreviewColor: vec3f = textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
+    expect(c.fragment.body).toContain("var mPreviewColor: vec3f = mycoGraphSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
   });
 
   it("compile on their own as their first output, unlit", () => {
@@ -209,7 +209,7 @@ describe("normal maps", () => {
   it("sample linear data and unpack it", () => {
     const c = compileShaderGraph(graph([node("s", "sampleTexture", { settings: { texture: "asset:n.png", type: "normal" } })], [["s.rgb", "output.normal"]]));
     expect(c.uniforms).toEqual([{ name: "uTex0", type: "sampler2D", value: "asset:n.png", linear: true }]);
-    expect(c.fragment.body).toContain("(textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb * 2.0 - 1.0)");
+    expect(c.fragment.body).toContain("(mycoGraphSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb * 2.0 - 1.0)");
   });
 
   it("report a texture property sampled both ways, which reads as colour", () => {
