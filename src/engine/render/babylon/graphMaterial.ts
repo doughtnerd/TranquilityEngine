@@ -384,7 +384,7 @@ function physicalPoints(p: Partial<Record<PhysicalInput, string>>): { [P in PbrP
 /**
  * Whether a graph's alpha shapes its shadow (ADR 0779 §3, §4): it clips (a cut-out, hair, or a transparent graph's own
  * clip), or it is transparent with `depthPrepass` (cast dithered by its alpha). Godot's shadow and depth passes run the
- * material's own shader, alpha scissor included (`scene_forward_clustered.glsl:1263-1436`; the surface flags at
+ * material's own shader, alpha scissor included (`scene_forward_clustered.glsl:1348-1360`, every mode but material capture; surface flags
  * `render_forward_clustered.cpp:4331-4341`), so the shadow has the holes the surface has. Babylon's own shadow shader reads only an albedo texture's alpha, which a graph
  * doesn't set, so such a graph draws its shadow with its own alpha code (`graphShadowDepth`). Not sprites (2D art casts
  * no shadow) or eyes (their UVs come from the eye plugin, which the shadow material doesn't have).

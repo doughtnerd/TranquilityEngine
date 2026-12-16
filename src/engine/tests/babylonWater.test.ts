@@ -14,6 +14,7 @@ import { Assets, Engine, GameObject, Graphics, SceneManager } from "../index";
 import { WaterSurface } from "../render/water/WaterSurface";
 import { BabylonWater } from "../render/babylon/water";
 import { WaterFeature } from "../render/babylon/waterFeature";
+import type { BabylonFeature } from "../render/babylon/feature";
 import { drawTakesPart } from "../render/babylon/queues";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, MAX_WAVES, gerstner } from "../render/water/gerstner";
@@ -231,7 +232,7 @@ describe("water surfaces on Babylon (ADR 0075 stage 6)", () => {
       expect(mesh.receiveShadows).toBe(true);
       expect(drawTakesPart(mesh, mesh.material!, "receiveLighting")).toBe(true);
       const casters: AbstractMesh[] = [];
-      feature.casters?.(casters);
+      (feature as BabylonFeature).casters?.(casters); // the renderer's caster hook (ADR 0276), which water leaves out
       expect(casters).toEqual([]);
     }
     feature.dispose();

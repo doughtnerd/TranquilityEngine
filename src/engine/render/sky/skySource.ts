@@ -316,7 +316,8 @@ FN(KV3, skyColor, KV3 dir) {
   // ADR 0729: with height fog, its optical depth to the sky's distance along dir (thin overhead, thick at the horizon).
   // ADR 0779 M1 wave 3: from fogStart on. While volumetric fog runs, its apply pass fogs the sky with the grid's far
   // slice, which holds the height fog up to the grid's end (view depth fogStart.x, at fogStart.x / dot(dir, view z)
-  // along dir), and the sky adds only what lies beyond, or the first metres were fogged twice.
+  // along dir), and the sky adds only what lies beyond, or the first metres were fogged twice. Godot 4 fogs its sky the
+  // same way round: its own fog first, then the volumetric fog's far value over it (sky.glsl:283-295).
   VAR(KF, skyFog) = UNI(fogShape).y;
   if (UNI(fogShape).z > 0.0) {
     VAR(KF, kf) = UNI(fogShape).w * max(dir.y, 0.0);
