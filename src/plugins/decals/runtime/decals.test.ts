@@ -10,7 +10,7 @@ import { Decal2D, DecalProjector } from "./components";
 import { DecalRenderer } from "./decalRenderer";
 import { Decals } from "./Decals";
 
-type FakeDecalBatch = DecalBatch & { look: DecalLook; count: number; matrices: Float32Array; colors: Float32Array; uvs: Float32Array; angles: Float32Array; order: number; disposed: boolean };
+type FakeDecalBatch = DecalBatch & { look: DecalLook; count: number; matrices: Float32Array; colors: Float32Array; uvs: Float32Array; angles: Float32Array; edges: Float32Array | undefined; order: number; disposed: boolean };
 
 /** Fake hosts; `view` is the view camera distance fades are measured from (none by default). */
 function fakeHosts(view: () => Camera | null = () => null) {
@@ -18,8 +18,8 @@ function fakeHosts(view: () => Camera | null = () => null) {
   const decals: DecalHost = {
     createBatch(_name, look) {
       const b: FakeDecalBatch = {
-        look, count: 0, matrices: new Float32Array(), colors: new Float32Array(), uvs: new Float32Array(), angles: new Float32Array(), order: 0, disposed: false,
-        setInstances(count, m, c, u, a) { Object.assign(b, { count, matrices: m, colors: c, uvs: u, angles: a }); },
+        look, count: 0, matrices: new Float32Array(), colors: new Float32Array(), uvs: new Float32Array(), angles: new Float32Array(), edges: undefined, order: 0, disposed: false,
+        setInstances(count, m, c, u, a, e) { Object.assign(b, { count, matrices: m, colors: c, uvs: u, angles: a, edges: e }); },
         setOrder(o) { b.order = o; },
         setVisible() {},
         loaded: () => true,
@@ -70,10 +70,27 @@ describe("decal drawing (ADR 0395)", () => {
     expect(Array.from(b.uvs)).toEqual([2, 1, 0, 0]);
     expect(b.angles[0]).toBeCloseTo(Math.cos(Math.PI / 3));
     expect(b.angles[1]).toBeCloseTo(0);
+    expect(Array.from(b.edges!)).toEqual([0, 0, 0]); // no edge fade by default: hard edges, as before ADR 0775
     const drawn = [...decals.drawn()];
     expect(drawn).toHaveLength(1);
     expect(drawn[0]!.shape?.kind).toBe("box");
     expect(drawn[0]!.pickable).toBe(false); // a click on the wall selects the wall
+  });
+
+  it("hands each decal's edge fade over, a side's band at most half the box and the bottom's and top's at most all of it (ADR 0775)", async () => {
+    const engine = await headless();
+    const { host, boxes } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    GameObject.create("stain").addBehavior(DecalProjector, { texture: "leak.png", blend: "multiply", edgeFade: new Vector3(0.1, 0.6, 0.05) });
+    GameObject.create("wide").addBehavior(DecalProjector, { texture: "leak.png", blend: "multiply", edgeFade: new Vector3(0.9, 2, -1) });
+    decals.sync(engine.world);
+    const b = boxes[0]!;
+    expect(b.count).toBe(2);
+    expect(Array.from(b.edges!).map((v) => +v.toFixed(5))).toEqual([0.1, 0.6, 0.05, 0.5, 1, 0]);
+    // Spawned decals take one too.
+    Decals.project({ position: [0, 0, 0], texture: "leak.png", blend: "multiply", edgeFade: [0.2, 0.3, 0] });
+    decals.sync(engine.world);
+    expect(Array.from(boxes[0]!.edges!).slice(6).map((v) => +v.toFixed(5))).toEqual([0.2, 0.3, 0]);
   });
 
   it("fades a projector out over fadeRange before drawDistance, and drops its batch once nothing uses it", async () => {

@@ -29,6 +29,12 @@ scorch.addBehavior(DecalProjector, { texture: "textures/scorch.png", size: new V
 | `order` | Where two decals overlap, the higher order draws on top. |
 | `drawDistance`, `fadeRange` | Beyond `drawDistance` metres from the camera the decal isn't drawn; it fades out over the last `fadeRange` metres. |
 | `angleFade` | In radians, between a surface's normal and the projection: full strength below x, gone past y. Stops a decal smearing down the sides of things it hits at a grazing angle. |
+| `edgeFade` | Soft, ragged edges, as fractions of the box: x fades it in at each side (up to 0.5), y up from the bottom, z down from the top. The line where it reaches full strength wavers with noise, so a stain or a puddle doesn't show its box's straight edge. 0 is a hard edge. |
+
+Place the box so the surface runs through its middle, not along one of its faces: a surface on the box's face is in
+and out of the box by rounding, and the decal flickers on and off with the view. The box's centre is `pivot` from the
+node, whatever its size (0.5 along its projection by default): put the node that far in front of the surface, or set
+`pivot` z to the node's distance from it.
 
 ### Editing the box
 

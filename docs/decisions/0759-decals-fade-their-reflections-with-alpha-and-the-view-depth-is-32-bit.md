@@ -1,6 +1,6 @@
 # 0759. Decals fade their reflections with their alpha, and the view depth is 32-bit float
 
-- **Status:** Proposed (built, awaiting acceptance)
+- **Status:** Proposed (built, awaiting acceptance); amended by 0775 (the eaves' flicker was the wall lying on the decal box's face)
 - **Date:** 2026-12-15
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

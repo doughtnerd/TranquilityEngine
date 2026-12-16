@@ -44,6 +44,7 @@ interface Instances {
   colors: number[];
   uvs: number[];
   angles: number[];
+  edges: number[];
 }
 
 interface Quads {
@@ -114,14 +115,14 @@ export class DecalRenderer implements BabylonFeature {
       this.drawnNow.push({ component: p, kind: "box", matrix: Float32Array.from(box) });
       projectors++;
       if (alpha <= 0) continue;
-      addInstance(instances, { material: p.material, texture: p.texture, blend: p.blend }, p.order, box, p.color, alpha, [p.uvScale.x, p.uvScale.y, p.uvOffset.x, p.uvOffset.y], [Math.cos(p.angleFade.x), Math.cos(p.angleFade.y)]);
+      addInstance(instances, { material: p.material, texture: p.texture, blend: p.blend }, p.order, box, p.color, alpha, [p.uvScale.x, p.uvScale.y, p.uvOffset.x, p.uvOffset.y], [Math.cos(p.angleFade.x), Math.cos(p.angleFade.y)], [p.edgeFade.x, p.edgeFade.y, p.edgeFade.z]);
     }
     for (const d of pool?.decals3D ?? []) {
       if (!d.alive) continue;
       if (!placeOf(world, d, box)) continue;
       const alpha = d.color.a * clamp01(d.opacity) * d.fade();
       if (alpha <= 0) continue;
-      addInstance(instances, { material: d.look.material, texture: d.look.texture, blend: d.look.blend }, d.look.order, box, d.color, alpha, d.uv, d.angles);
+      addInstance(instances, { material: d.look.material, texture: d.look.texture, blend: d.look.blend }, d.look.order, box, d.color, alpha, d.uv, d.angles, d.edges);
     }
 
     // --- 2D -----------------------------------------------------------------------------------------
@@ -148,7 +149,7 @@ export class DecalRenderer implements BabylonFeature {
       let batch = this.boxes.get(key);
       if (!batch) this.boxes.set(key, (batch = this.host.decals.createBatch(key, inst.look)));
       batch.setOrder(inst.order);
-      batch.setInstances(inst.count, new Float32Array(inst.matrices), new Float32Array(inst.colors), new Float32Array(inst.uvs), new Float32Array(inst.angles));
+      batch.setInstances(inst.count, new Float32Array(inst.matrices), new Float32Array(inst.colors), new Float32Array(inst.uvs), new Float32Array(inst.angles), new Float32Array(inst.edges));
       batch.setVisible(true);
       if (!batch.loaded()) this.ready = false;
     }
@@ -338,15 +339,18 @@ function addInstance(
   alpha: number,
   uv: readonly number[],
   angles: readonly number[],
+  edges: readonly number[],
 ): void {
   // A flat box (a size or scale of 0, a zero rotation) has no inverse for the shader to project through: nothing to draw.
   if (!Mat4.invert(inv, 0, m, 0)) return;
   const key = `${look.material}|${look.texture}|${look.blend}|${order}`;
   let inst = map.get(key);
-  if (!inst) map.set(key, (inst = { look, order, count: 0, matrices: [], colors: [], uvs: [], angles: [] }));
+  if (!inst) map.set(key, (inst = { look, order, count: 0, matrices: [], colors: [], uvs: [], angles: [], edges: [] }));
   for (let i = 0; i < 16; i++) inst.matrices.push(m[i]!);
   inst.colors.push(color.r, color.g, color.b, alpha);
   inst.uvs.push(uv[0]!, uv[1]!, uv[2]!, uv[3]!);
   inst.angles.push(angles[0]!, angles[1]!);
+  // The edge fade (ADR 0775): a side's band is at most half the width, the bottom's and top's at most the height.
+  inst.edges.push(Math.min(0.5, Math.max(0, edges[0]!)), clamp01(edges[1]!), clamp01(edges[2]!));
   inst.count++;
 }

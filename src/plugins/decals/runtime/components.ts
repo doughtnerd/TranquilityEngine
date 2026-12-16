@@ -46,6 +46,11 @@ export class DecalProjector extends Component {
   fadeRange = 10;
   @field(Vector2, { description: "Radians between the surface's normal and the projection: full strength below x, gone past y." })
   angleFade = new Vector2(Math.PI / 3, Math.PI / 2);
+  @field(Vector3, {
+    description:
+      "Soft, ragged edges (ADR 0775), as fractions of the box: x the width faded in at each side (up to 0.5), y the height faded in from the bottom, z from the top. 0: a hard edge.",
+  })
+  edgeFade = new Vector3(0, 0, 0);
 
   override _onDetach(): void {
     this._world.render?.release(this);

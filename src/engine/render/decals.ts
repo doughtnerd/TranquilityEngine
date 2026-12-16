@@ -29,9 +29,11 @@ export interface DecalBatch {
    * Replace the instances, `count` of them. Per instance: `matrices` 16 floats (column-major box-to-world, the unit
    * cube's -0.5..0.5 to the decal's box), `colors` 4 (0..1 sRGB colour, then alpha: opacity and fades), `uvs` 4 (UV
    * scale xy, offset zw) and `angles` 2 (the cosines of the angle fade's start and end: full strength while the
-   * surface faces the projector closer than the start, gone past the end).
+   * surface faces the projector closer than the start, gone past the end). `edges`, when given, 3 (the edge fade, ADR
+   * 0775: the fractions of the box's width faded in at each side, and of its height at its bottom and its top; absent:
+   * none).
    */
-  setInstances(count: number, matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array): void;
+  setInstances(count: number, matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array, edges?: Float32Array): void;
   /** Draw order among decals: higher on top. */
   setOrder(order: number): void;
   setVisible(visible: boolean): void;
