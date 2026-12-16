@@ -1,0 +1,132 @@
+/**
+ * The ports through which ADR 0785's features put passes into a camera's frame graph (`frameGraph.ts`), so the frame
+ * graph depends on these types only, never on the features' modules (decals and lens flares are lazy features, planar
+ * reflections a component): the owner of each feature registers a provider for the scene while the scene has the
+ * feature (`provideFramePasses`), and takes it away after. A slot with no provider is not in any camera's plan: it adds
+ * no task, allocates nothing and changes no capture.
+ *
+ * Each provider is asked, every frame and for every camera, what the camera needs (its `request`, the part of the pass
+ * plan's key it decides: `render/passPlan.ts`'s `FeatureRequest`), and, when the graph is built, to add its tasks. A
+ * changed request rebuilds the graph; nothing else does. A `request` is called every frame, so it must not allocate:
+ * return a kept object (or null).
+ *
+ * | Slot | Owner | Built |
+ * |---|---|---|
+ * | `planar` | W2-C, `planarReflections.ts` | the camera's mirrored views, after its geometry pass and DBuffer, before its contact shadows and render pass |
+ * | `dbuffer` | W2-A, `decalBuffer.ts` | the DBuffer and its resolve, right after the geometry pass and its write-back |
+ * | `post` | W2-D, `postChain.ts` and the flare modules | `lensFlareOcclusion` before the upscaler; Panini, flares and SSLF are in the post chain, which reads the plan |
+ *
+ * Not public API (ADR 0010).
+ */
+import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
+import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import type { CameraPassPlan, DBufferRequest, PlanarPlan, PlanarRequest } from "../passPlan";
+import type { CameraView } from "./cameraView";
+import type { GeometryHandles, PatchedGeometry } from "./geometryPasses";
+import type { ViewportScale } from "./viewportScale";
+
+type Size = { width: number; height: number };
+
+/** What every slot's tasks are handed: one camera of the graph being built. */
+export interface FramePassContext {
+  /** The camera's place in the frame (task names end with it). */
+  readonly index: number;
+  readonly camera: TargetCamera;
+  /** The camera's internal size: its targets before the upscaler are allocated at it (ADR 0780 §2.1). */
+  readonly size: Size;
+  /** This frame's sub-rectangle of those targets (ADR 0780 §2.2); draw in it and read through it. */
+  readonly viewport: ViewportScale;
+  readonly plan: CameraPassPlan;
+  /** The shared shadow maps, drawn before (a pass whose materials are lit names them, as the render pass does). */
+  readonly shadowGenerators: readonly FrameGraphShadowGeneratorTask[];
+  /** The frame's MSAA sample count (the camera's own targets are multisampled only where `plan.multisample`). */
+  readonly samples: number;
+}
+
+/** What a slot added: textures the render pass's materials sample behind the graph's back, and a per-frame update. */
+export interface FramePassTasks {
+  /** Named as reads of the camera's render passes (opaque and blended), so the graph keeps them until those have run. */
+  readonly reads: readonly FrameGraphTextureHandle[];
+  /** Called every frame before the graph runs, with the camera's view (must not allocate). */
+  update?(view: CameraView): void;
+  /**
+   * Object renderer tasks that draw at the camera's internal resolution and sample its depth (the DBuffer's decal draw):
+   * TAA and the upscaler jitter them with the render pass, and the upscaler fits them to its sub-rectangle (ADR 0780).
+   */
+  readonly jittered?: readonly FrameGraphObjectRendererTask[];
+}
+
+/** ADR 0785 §1: planar reflection views. */
+export interface PlanarFramePasses {
+  /** The camera's planar views this frame (`PlanarRequest`), or null: none. */
+  request(view: CameraView, index: number): PlanarRequest | null;
+  /**
+   * Adds the camera's views (`plan.planar.views` of them, each drawn with `plan.planar.view`, `planPlanarView`'s plan)
+   * after its clear. `objects` is the scene's mesh list (each view culls its own, ADR 0542 §3).
+   */
+  add(graph: FrameGraph, scene: Scene, o: FramePassContext & { planar: PlanarPlan; objects: FrameGraphObjectList }): FramePassTasks;
+}
+
+/** ADR 0785 §6: the DBuffer and its resolve. */
+export interface DBufferFramePasses {
+  /** The DBuffer's layout for this camera (`DBufferRequest`: the tint plane where `dbufferTintPlane`), or null: none. */
+  request(view: CameraView, index: number): DBufferRequest | null;
+  /**
+   * Adds the decal draw into the DBuffer and the resolve, after the geometry pass (`geometry`: its targets, the normal's
+   * alpha carrying the flags) and before every pass that reads it. Returns the patched targets the later passes read
+   * (`patchGeometryHandles`) and, in `reads`, the packed texture the materials load.
+   */
+  add(graph: FrameGraph, scene: Scene, o: FramePassContext & { geometry: Readonly<GeometryHandles>; objects: FrameGraphObjectList }): FramePassTasks & { patched: PatchedGeometry };
+}
+
+/** ADR 0785 §4: what a camera's post chain adds (Panini, lens flares, SSLF), and the flares' occlusion pass. */
+export interface PostFramePasses {
+  /** Whether the camera has data-driven lens flares, Panini and SSLF this frame (a kept object), or null: none of them. */
+  request(view: CameraView, index: number): PostFeatureRequest | null;
+  /**
+   * Adds the flares' occlusion pass (`lensFlareOcclusion`), after the render pass and the half-res composite, before the
+   * upscaler, reading the geometry pass's view depth at internal resolution. Its texture goes in `reads`; the post chain
+   * (`postChain.ts`) finds it there for the flare draw.
+   */
+  addOcclusion?(graph: FrameGraph, scene: Scene, o: FramePassContext & { depth: FrameGraphTextureHandle }): FramePassTasks;
+}
+
+/** ADR 0785 §4: the post features a camera has (`FeatureRequest`'s `lensFlares`, `sslf`, `panini`). */
+export interface PostFeatureRequest {
+  readonly lensFlares: boolean;
+  readonly sslf: boolean;
+  readonly panini: boolean;
+}
+
+/** A scene's providers, one per slot. */
+export interface FramePassProviders {
+  planar?: PlanarFramePasses;
+  dbuffer?: DBufferFramePasses;
+  post?: PostFramePasses;
+}
+
+const providers = new WeakMap<Scene, FramePassProviders>();
+
+/**
+ * Put `provider` in `scene`'s `slot` (replacing the one there), until the returned function is called. The scene's frame
+ * graph asks it from its next frame; its cameras' plans change, so the graph rebuilds once.
+ */
+export function provideFramePasses<S extends keyof FramePassProviders>(scene: Scene, slot: S, provider: NonNullable<FramePassProviders[S]>): () => void {
+  let p = providers.get(scene);
+  if (!p) providers.set(scene, (p = {}));
+  p[slot] = provider;
+  return () => {
+    if (p![slot] === provider) delete p![slot];
+  };
+}
+
+/** @internal The providers of `scene` (the frame graph reads them each frame), or null: none. */
+export function framePassProviders(scene: Scene): Readonly<FramePassProviders> | null {
+  const p = providers.get(scene);
+  return p && (p.planar || p.dbuffer || p.post) ? p : null;
+}

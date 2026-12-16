@@ -90,7 +90,9 @@ import { FrameBackoff } from "../../core/frameBackoff";
 import { onceWarner } from "../../core/onceWarnings";
 import { refillIfChanged } from "../changeDetection";
 import { Graphics } from "../Graphics";
-import { planCameraPasses, type CameraPassPlan, type UpscaleRequest } from "../passPlan";
+import { planCameraPasses, type CameraPassPlan, type FeatureRequest, type UpscaleRequest } from "../passPlan";
+import { framePassProviders, type FramePassProviders, type FramePassTasks } from "./framePasses";
+import { registerGeometryFlags } from "./geometryFlags";
 import { resolveUpscale } from "../postEffects";
 import { internalSize, upscaleScale } from "../upscaling";
 import type { ContactShadowLights } from "../lights/contactShadowMarch";
@@ -101,7 +103,7 @@ import { FrameGraphDrawTask, FrameGraphOverlayTask } from "./canvasLayerTasks";
 import { addContactShadowPass, type ContactShadowPass } from "./contactShadowPass";
 import { FrameGraphAmbientOcclusionTask } from "./ambientOcclusionPass";
 import { setScreenAmbientOcclusion } from "./ambientOcclusionMaterial";
-import { addGeometryPasses, addViewTargets, wrapSceneDepth, type GeometryPasses, type ViewTargets } from "./geometryPasses";
+import { addGeometryPasses, addViewTargets, patchGeometryHandles, wrapSceneDepth, type GeometryPasses, type ViewTargets } from "./geometryPasses";
 import type { HairPrepass } from "./hairMaterial";
 import { addHairPrepass } from "./hairPrepass";
 import type { BabylonLights2D } from "./lights2D";
@@ -150,9 +152,36 @@ function internalViewSize(output: Size, request: UpscaleRequest | null): Size {
 }
 
 
+/** ADR 0785: a camera's `FeatureRequest`, kept per view index and refilled each frame (nothing allocated per frame). */
+interface Features {
+  planar: FeatureRequest["planar"];
+  dbuffer: FeatureRequest["dbuffer"];
+  lensFlares: boolean;
+  sslf: boolean;
+  panini: boolean;
+}
+
+/**
+ * ADR 0785: what `providers` ask for view `v` (index `i`) this frame, in `kept` (refilled), or null: no provider. The
+ * overdraw view (ADR 0674) counts the camera's own layers: none of them.
+ */
+function featuresOf(providers: Readonly<FramePassProviders> | null, v: CameraView, i: number, kept: Features[]): FeatureRequest | null {
+  if (!providers || v.overdraw) return null;
+  const f = (kept[i] ??= { planar: null, dbuffer: null, lensFlares: false, sslf: false, panini: false });
+  f.planar = providers.planar?.request(v, i) ?? null;
+  f.dbuffer = providers.dbuffer?.request(v, i) ?? null;
+  const post = providers.post?.request(v, i) ?? null;
+  f.lensFlares = !!post?.lensFlares;
+  f.sslf = !!post?.sslf;
+  f.panini = !!post?.panini;
+  return f;
+}
+
 /** One camera's tasks in the built graph. */
 interface ViewTasks {
   camera: TargetCamera;
+  /** ADR 0785: what the feature slots added for the camera (`framePasses.ts`), updated each frame. */
+  features: FramePassTasks[];
   clear: FrameGraphClearTextureTask;
   /** Its cull task's object list (ADR 0542 §3), geometry pass and depth write-back. */
   geometry: GeometryPasses;
@@ -192,8 +221,9 @@ interface ViewTasks {
  * its write-back, hair's prepass, the render pass, the decal pass, the blended queues' pass and the half-res draw (found
  * by its task's name: `lowResTransparency.ts` keeps it to itself).
  */
-function internalRenderers(graph: FrameGraph, i: number, depthDrawn: FrameGraphObjectRendererTask[], drawn: ScenePasses): ObjectRenderer[] {
+function internalRenderers(graph: FrameGraph, i: number, depthDrawn: FrameGraphObjectRendererTask[], drawn: ScenePasses, features: readonly FramePassTasks[]): ObjectRenderer[] {
   const tasks: FrameGraphObjectRendererTask[] = [...depthDrawn];
+  for (const f of features) if (f.jittered) tasks.push(...f.jittered); // ADR 0785: the DBuffer's decal draw
   for (const t of [drawn.prepass, drawn.render, drawn.decals, drawn.transparent]) if (t) tasks.push(t);
   const halfRes = graph.tasks.find((t) => t.name === `lowresDraw${i}`);
   if (halfRes instanceof FrameGraphObjectRendererTask) tasks.push(halfRes);
@@ -204,8 +234,9 @@ function internalRenderers(graph: FrameGraph, i: number, depthDrawn: FrameGraphO
  * The passes TAA jitters with the render pass (ADR 0685): those that drew depth before it (the geometry pass and its
  * write-back, hair's prepass) and the decals drawn on its image after it, which sample its (jittered) scene depth.
  */
-function jittered(depthDrawn: FrameGraphObjectRendererTask[], drawn: ScenePasses): FrameGraphObjectRendererTask[] {
+function jittered(depthDrawn: FrameGraphObjectRendererTask[], drawn: ScenePasses, features: readonly FramePassTasks[]): FrameGraphObjectRendererTask[] {
   const before = drawn.prepass ? [...depthDrawn, drawn.prepass] : [...depthDrawn];
+  for (const f of features) if (f.jittered) before.push(...f.jittered); // ADR 0785: the DBuffer's decal draw samples the jittered depth
   if (drawn.decals) before.push(drawn.decals);
   return before;
 }
@@ -297,6 +328,12 @@ export class BabylonFrame implements SceneFrame {
   upscaledViewport: ViewportScale | null = null;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
+  /** ADR 0785: each view's feature request, refilled each frame (`featuresOf`). */
+  private readonly features: Features[] = [];
+  /** ADR 0785: the scene's feature providers this frame (`framePassProviders`), or null. */
+  private providers: Readonly<FramePassProviders> | null = null;
+  /** The frame's MSAA sample count, for the graph being built. */
+  private buildSamples = 1;
 
   constructor(private readonly scene: Scene) {
     this.casterList.meshes = this.casterMeshes;
@@ -304,6 +341,7 @@ export class BabylonFrame implements SceneFrame {
     registerSceneFrame(scene, this);
     this.luts = new BabylonLuts(scene);
     registerMipBias(); // ADR 0780 §1.5: materials made from now on sample with the upscaler's mip bias
+    registerGeometryFlags(); // ADR 0785 §6.6, ADR 0780 §1.4: their geometry pass writes the flags and the reactive value
     // A lost WebGL context (a GPU reset, the browser reclaiming memory): Babylon remakes textures, buffers and effects
     // when it comes back, but not a frame graph's resources, so the graph is built again (as Unreal recreates its
     // render targets after a device loss).
@@ -447,7 +485,9 @@ export class BabylonFrame implements SceneFrame {
     // them (not whether a camera sees them, which changes every frame); the overdraw view counts layers, unrefracted.
     const decals = sceneHasQueue(this.scene, "decal");
     const transmissive = sceneHasQueue(this.scene, "transmissive");
-    const plans = views.map((v, i) => planCameraPasses(v.effects, depth, layout, lowRes, volumetric(v, i), this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none", decals, transmissive && !v.overdraw, requests[i]));
+    // ADR 0785: what each camera asks of the feature slots (planar views, the DBuffer, the post features).
+    const providers = (this.providers = framePassProviders(this.scene));
+    const plans = views.map((v, i) => planCameraPasses(v.effects, depth, layout, lowRes, volumetric(v, i), this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none", decals, transmissive && !v.overdraw, requests[i], featuresOf(providers, v, i, this.features)));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
@@ -549,6 +589,7 @@ export class BabylonFrame implements SceneFrame {
     const targets = views.map((v, i) => addViewTargets(graph, { index: i, size: { width: viewports[i].allocatedWidth, height: viewports[i].allocatedHeight }, plan: plans[i], samples, depth: v.target?.depth !== false, overdraw: !!v.overdraw }));
     this.shadowTasks = shadows.map((s, i) => addShadowTask(graph, s, i, views[0].camera, this.casterList));
     this.buildShadows = shadows;
+    this.buildSamples = samples;
     this.views = views.map((v, i) => {
       const tasks = this.viewTasks(graph, v, plans[i], i, targets[i], writeBacks[i], viewports[i]);
       if (v.overlay && this.overlay && !this.overlayTask) {
@@ -585,6 +626,26 @@ export class BabylonFrame implements SceneFrame {
     const shadowGenerators = this.shadowTasks;
     const passes = addGeometryPasses(graph, scene, { index: i, camera, size, plan, geometryDepth, shadowGenerators, writeBack });
     const { geometry, behind } = passes;
+    // ADR 0785: the feature slots' tasks (`framePasses.ts`), and what the render passes' materials sample of them.
+    const features: FramePassTasks[] = [];
+    const featureReads: FrameGraphTextureHandle[] = [];
+    const context = { index: i, camera, size, viewport, plan, shadowGenerators, samples: this.buildSamples };
+    const added = (tasks: FramePassTasks): FramePassTasks => {
+      features.push(tasks);
+      featureReads.push(...tasks.reads);
+      return tasks;
+    };
+    const providers = this.providers;
+    // §6.3 step 2a: the DBuffer and its resolve, after the geometry pass and its write-back and before every pass that
+    // reads them; the later passes read the resolve's patched targets (`passes.surface`).
+    if (plan.dbuffer && providers?.dbuffer && passes.surface) {
+      const tasks = providers.dbuffer.add(graph, scene, { ...context, geometry: Object.freeze({ ...passes.surface }), objects: passes.culled }); // the unpatched targets, kept
+      patchGeometryHandles(passes, tasks.patched);
+      added(tasks);
+    }
+    const surface = passes.surface;
+    // §1: the planar views, before the passes that light the camera's image (they read none of its targets).
+    if (plan.planar && providers?.planar) added(providers.planar.add(graph, scene, { ...context, planar: plan.planar, objects: passes.objects }));
 
     // The 2D light textures (ADR 0399): drawn before the render pass, which samples them in the lit 2D material.
     const lights2D = plan.lights2D && this.lights2D ? addLights2DPass(graph, this.lights2D, { index: i, camera, size, plan: plan.lights2D }) : null;
@@ -604,7 +665,7 @@ export class BabylonFrame implements SceneFrame {
       const task = new FrameGraphAmbientOcclusionTask(`ao${i}`, graph, size, plan.aoRatio);
       task.viewport = viewport; // ADR 0780 §2.2: draws this frame's sub-rectangle of its targets
       task.depthTexture = geometry.geometryViewDepthTexture;
-      task.normalTexture = geometry.geometryViewNormalTexture;
+      task.normalTexture = surface!.geometryViewNormalTexture; // ADR 0785 §6.3: the decals' normals, once the resolve patched them
       task.camera = camera;
       graph.addTask(task);
       ao = { task, size, mask: null };
@@ -643,6 +704,7 @@ export class BabylonFrame implements SceneFrame {
     if (volumetric) reads.push(volumetric.integrated);
     if (contact) reads.push(contact.pass.mask);
     if (ao) reads.push(ao.task.outputTexture);
+    reads.push(...featureReads);
     const drawn = addScenePasses(graph, scene, {
       index: i,
       camera,
@@ -664,8 +726,8 @@ export class BabylonFrame implements SceneFrame {
               let skipped = 0;
               render.objectRenderer.onFinishRenderingObservable.add(() => (skipped = skippedDraws(engine)));
               const complete = () => skippedDraws(engine) === skipped;
-              if (diffuse) subsurface = addSubsurfacePass(graph, withViewport({ index: i, camera, samples: plan.subsurface, color: opaque, diffuse, depth: geometry.geometryViewDepthTexture, albedo: geometry.geometryAlbedoTexture }, viewport));
-              if (hasScreenSpaceLighting(plan)) lighting = addScreenSpaceLighting(graph, withViewport({ index: i, camera, plan, geometry, source: opaque }, viewport));
+              if (diffuse) subsurface = addSubsurfacePass(graph, withViewport({ index: i, camera, samples: plan.subsurface, color: opaque, diffuse, depth: geometry.geometryViewDepthTexture, albedo: surface!.geometryAlbedoTexture }, viewport));
+              if (hasScreenSpaceLighting(plan)) lighting = addScreenSpaceLighting(graph, withViewport({ index: i, camera, plan, geometry: surface!, source: opaque }, viewport));
               const lit = lighting?.output ?? opaque;
               // Back into the opaque target, which the transparent pass draws into (with its depth; multisampled or not):
               // the fog's apply writes it there, reading the lit image; without fog a copy does.
@@ -690,18 +752,21 @@ export class BabylonFrame implements SceneFrame {
       source = lowres.output;
     }
 
+    // ADR 0785 §4.2: the lens flares' occlusion, from the finished view depth at the internal resolution, before the upscaler.
+    if (plan.passes.includes("lensFlareOcclusion") && geometry && providers?.post?.addOcclusion) added(providers.post.addOcclusion(graph, scene, { ...context, depth: geometry.geometryViewDepthTexture }));
+
     // ADR 0780: every pass drawing the camera's meshes at the internal resolution, which the upscaler jitters and fits
     // into the sub-rectangle: the depth passes, hair's prepass, the render pass, the passes over its image, the half-res draw.
     const upscale =
       plan.upscale && drawn.sceneColor
-        ? { camera, viewport, opaque: drawn.sceneColor.outputTexture, renderers: internalRenderers(graph, i, passes.depthDrawn, drawn) }
+        ? { camera, viewport, opaque: drawn.sceneColor.outputTexture, renderers: internalRenderers(graph, i, passes.depthDrawn, drawn, features) }
         : null;
-    const screen = addScreenSpacePasses(graph, { index: i, plan, geometry, render: drawn.render, before: jittered(passes.depthDrawn, drawn), source, lighting, upscale });
+    const screen = addScreenSpacePasses(graph, { index: i, plan, geometry, render: drawn.render, before: jittered(passes.depthDrawn, drawn, features), source, lighting, upscale });
     const post = addPostChain(graph, scene, { index: i, view: v, plan, size: output, geometry, ao: ao?.task ?? null, source: screen.output, luts: this.luts, exposures: this.exposures, depthGuide: screen.upscale?.depthGuideTexture ?? null, velocityGuide: screen.upscale?.velocityGuideTexture ?? null });
     // TAA resolves pre-exposed colour (ADR 0707) and SSGI holds what it gathers under the exposure (ADR 0762): automatic
     // exposure's adapted EV, metered after TAA (last frame's).
     setScreenSpaceExposure(screen, post.exposure?.adaptedEv() ?? null);
-    return { camera, clear, geometry: passes, lights2D, contact, ao, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null, color: null, viewport, dynamic: !!plan.upscale?.dynamic };
+    return { camera, clear, geometry: passes, lights2D, contact, ao, volumetric, scene: drawn, subsurface, hairPrepass: drawn.prepass, lowres, screen, post, depth: null, depthBehind: null, color: null, viewport, dynamic: !!plan.upscale?.dynamic, features };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -721,6 +786,7 @@ export class BabylonFrame implements SceneFrame {
       if (t.subsurface && this.subsurface) t.subsurface.prepare(this.subsurface.drawn ? this.subsurface.profiles : null);
       if (t.hairPrepass) t.hairPrepass.disabled = this.hairPrepass !== "run";
       if (v.overlay && this.overlayTask) this.overlayTask.view = v;
+      for (let k = 0; k < t.features.length; k++) t.features[k].update?.(v); // ADR 0785: the feature slots' tasks
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));
       // ADR 0780 §2.1: this frame's internal scale (dynamic resolution's, within the max; else the max), no rebuild.

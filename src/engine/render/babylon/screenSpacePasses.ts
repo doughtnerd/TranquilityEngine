@@ -29,6 +29,7 @@ import { FrameGraphViewportSSRTask } from "./ssrViewport";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import type { AdaptedEv } from "./autoExposure";
 import type { CameraView } from "./cameraView";
+import type { GeometryHandles } from "./geometryPasses";
 import { FrameGraphSSGITask } from "./ssgiPasses";
 import { FrameGraphReactiveMaskTask } from "./reactiveMask";
 import { FrameGraphMycoTAATask } from "./temporalAA";
@@ -80,7 +81,7 @@ export function hasScreenSpaceLighting(plan: CameraPassPlan): boolean {
  * `o.source`: its opaque image, before the transparent surfaces draw (ADR 0762). Each reads the geometry pass. Their
  * strengths, distances and steps are set in `updateScreenSpacePasses`.
  */
-export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask; source: FrameGraphTextureHandle; viewport?: ViewportScale }): ScreenSpaceLighting {
+export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: Readonly<GeometryHandles>; source: FrameGraphTextureHandle; viewport?: ViewportScale }): ScreenSpaceLighting {
   const { index: i, camera, plan, geometry } = o;
   let source = o.source;
   let ssgi: FrameGraphSSGITask | null = null;
@@ -182,6 +183,9 @@ export function addScreenSpacePasses(
     reactive = new FrameGraphReactiveMaskTask(`reactive${i}`, graph, up.viewport);
     reactive.colorTexture = source;
     reactive.opaqueTexture = up.opaque;
+    // ADR 0780 §1.4: the materials' own reactive values (`Surface.reactive`), which the geometry pass wrote in the linear
+    // velocity target's blue (`plan.geometry.reactive`, `geometryFlags.ts`).
+    if (plan.geometry?.reactive) reactive.compositionTexture = geometry.geometryLinearVelocityTexture;
     graph.addTask(reactive);
     upscale = new FrameGraphMycoUpscaleTask(`upscale${i}`, graph, up.camera, up.viewport, plan.upscale.guides);
     upscale.colorTexture = source;

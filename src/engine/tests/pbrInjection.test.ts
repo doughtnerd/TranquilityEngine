@@ -35,6 +35,10 @@ const MULTI: PbrPoint[] = ["alphaTestCutoff"];
 const PREVIOUS: PbrPoint[] = ["previousPosition"];
 /** Expressions of Babylon's translucency, each replaced once with the code in parentheses. */
 const TRANSLUCENCY: PbrPoint[] = ["translucencyFront", "translucencyIrradiance"];
+/** ADR 0785, 0780 §1.4: points tested one by one below (their restatements are captures). */
+const OWN_TESTS: PbrPoint[] = ["surfaceNormal", "areaLighting", "geometryNormalAlpha", "linearVelocityBlue"];
+/** Lines holding nothing but ";": WebGL2's processing drops them, so a replacement must never leave one (ground rule 12). */
+const LONE_SEMICOLONS = /^\s*;\s*$/gm;
 
 /** `text` with `entries` applied as Babylon applies "!" keys: each match replaced, `$n` standing for its captures. */
 function patch(text: string, entries: { [key: string]: string }): string {
@@ -61,7 +65,68 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
         ({ vertex: source.vertex, fragment: source.fragment } = await expanded(language));
       });
 
+      it("surfaceNormal goes once, after the final normal's two-sided flip and before the albedo block, and restates the flip", () => {
+        const entries = pbrInjections(language, "fragment", { surfaceNormal: "NORMAL_CODE;" });
+        const [key] = Object.keys(entries);
+        expect([...source.fragment.matchAll(new RegExp(key!.slice(1), "g"))]).toHaveLength(1);
+        const patched = patch(source.fragment, entries);
+        expect(count(patched, /NORMAL_CODE;/g)).toBe(1);
+        const albedo = language === "wgsl" ? "var\\s+albedoOpacityOut\\s*:" : "albedoOpacityOutParams\\s+albedoOpacityOut\\s*;";
+        expect(patched).toMatch(new RegExp(`#if\\s+defined\\(MIRRORED\\)\\s*normalW\\s*=[^;]*;\\s*#else\\s*normalW\\s*=[^;]*;\\s*#endif\\s*#endif\\s*NORMAL_CODE;\\s*${albedo}`));
+        // After every normal-map read: nothing assigns normalW between the code and the albedo block.
+        const at = patched.indexOf("NORMAL_CODE;");
+        expect(patched.slice(0, at).lastIndexOf("perturbNormal")).toBeGreaterThan(0);
+        expect(count(patched, /#if\s+defined\(TWOSIDEDLIGHTING\)\s*&&\s*defined\(NORMAL\)/g)).toBe(count(source.fragment, /#if\s+defined\(TWOSIDEDLIGHTING\)\s*&&\s*defined\(NORMAL\)/g));
+        expect(count(patched, LONE_SEMICOLONS)).toBe(count(source.fragment, LONE_SEMICOLONS));
+      });
+
+      it("areaLighting goes once per light, inside its area branch after the LTC result (textured or not), with the light's index", () => {
+        const entries = pbrInjections(language, "fragment", { areaLighting: "AREA({X});" });
+        const [key] = Object.keys(entries);
+        const matches = [...source.fragment.matchAll(new RegExp(key!.slice(1), "g"))];
+        const lights = count(source.fragment, /aggShadow\s*\+=\s*shadow\s*;/g);
+        expect(lights).toBeGreaterThan(1);
+        expect(matches).toHaveLength(lights);
+        expect(matches.map((m) => m[2])).toEqual(matches.map((_, i) => String(i)));
+        const patched = patch(source.fragment, entries);
+        for (let i = 0; i < lights; i++) {
+          // After the untextured call and the `#endif` closing the textured/untextured choice, before the branch's own `#endif`.
+          expect(patched).toMatch(new RegExp(`preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*\\bvLightData${i}\\b[^;]*;\\s*#endif\\s*AREA\\(${i}\\);\\s*#endif\\s*preInfo\\.NdotV`));
+        }
+        expect(count(patched, /AREA\(\d\);/g)).toBe(lights);
+        for (const re of [/computeAreaPreLightingInfoWithTexture\(/g, /preInfo\s*=\s*computeAreaPreLightingInfo\(/g, /info\s*=\s*computeAreaLighting\(/g]) expect(count(patched, re)).toBe(count(source.fragment, re));
+        expect(count(patched, LONE_SEMICOLONS)).toBe(count(source.fragment, LONE_SEMICOLONS));
+        expect(() => pbrInjections(language, "fragment", { areaLighting: "a$1" })).toThrow(/"\$"/);
+      });
+
+      it("geometryNormalAlpha replaces the alpha of both geometry-pass normal writes, keeping each statement whole", () => {
+        const entries = pbrInjections(language, "fragment", { geometryNormalAlpha: "writeGeometryInfo*FLAGS" });
+        const [key] = Object.keys(entries);
+        expect([...source.fragment.matchAll(new RegExp(key!.slice(1), "g"))]).toHaveLength(2);
+        const patched = patch(source.fragment, entries);
+        const write = language === "wgsl" ? "fragData\\[PREPASS_NORMAL_INDEX\\]\\s*=\\s*vec4f\\(" : "WRITE_GEOMETRY_FRAGMENT_OUTPUT\\(PREPASS_NORMAL_INDEX,vec4\\(";
+        const close = language === "wgsl" ? "\\);" : "\\)\\);";
+        expect(count(patched, new RegExp(`${write}normalW,writeGeometryInfo\\*FLAGS${close}`, "g"))).toBe(1);
+        expect(count(patched, new RegExp(`${write}normalize\\(\\(${language === "wgsl" ? "scene\\." : ""}view\\*vec4f?\\(normalW,0\\.0\\)\\)\\.rgb\\),writeGeometryInfo\\*FLAGS${close}`, "g"))).toBe(1);
+        expect(count(patched, new RegExp(`${write}[^\\n]*,writeGeometryInfo\\)`, "g"))).toBe(0);
+        // The world-normal write (a target of its own the engine doesn't use) and the other targets keep Babylon's alpha.
+        expect(patched).toMatch(/PREPASS_WORLD_NORMAL_INDEX\]?,?\s*=?\s*vec4f?\(normalW\*0\.5\+0\.5,writeGeometryInfo\)/);
+        expect(count(patched, LONE_SEMICOLONS)).toBe(count(source.fragment, LONE_SEMICOLONS));
+      });
+
+      it("linearVelocityBlue replaces the blue of the linear motion write, keeping the statement whole", () => {
+        const entries = pbrInjections(language, "fragment", { linearVelocityBlue: "REACT" });
+        const [key] = Object.keys(entries);
+        expect([...source.fragment.matchAll(new RegExp(key!.slice(1), "g"))]).toHaveLength(1);
+        const patched = patch(source.fragment, entries);
+        expect(patched).toContain(language === "wgsl" ? "fragData[PREPASS_VELOCITY_LINEAR_INDEX]=vec4f(velocity,REACT,writeGeometryInfo);" : "WRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_VELOCITY_LINEAR_INDEX,vec4(velocity,REACT,writeGeometryInfo));");
+        // Babylon's encoded motion (motion blur's) keeps its 0.
+        expect(patched).toMatch(/PREPASS_VELOCITY_INDEX[^\n]*vec4f?\(velocity,0\.0,writeGeometryInfo\)/);
+        expect(count(patched, LONE_SEMICOLONS)).toBe(count(source.fragment, LONE_SEMICOLONS));
+      });
+
       for (const point of points) {
+        if (OWN_TESTS.includes(point)) continue;
         if (LIGHTING.includes(point)) {
           it(`${point} goes in once per light of the unrolled loop (guarded to lights Babylon computes there) and once per clustered loop, and leaves Babylon's statements as they were`, () => {
             const entries = pbrInjections(language, "fragment", { [point]: "CODE;" });

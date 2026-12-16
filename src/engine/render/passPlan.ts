@@ -15,8 +15,96 @@ import type { FroxelGrid } from "./volumetricGrid";
 /**
  * One kind of pass in a camera's part of the frame. ADR 0780: `upscale` (the temporal upscaler) takes `taa`'s place when
  * the camera upscales, and `reactive` (the upscaler's reactive and composition mask) runs right before it.
+ *
+ * ADR 0785 §8 adds eight:
+ * - `planar`: the camera's planar reflection views (§1), drawn before the passes that light its image (after its geometry
+ *   pass and DBuffer, whose targets they don't read), each planned by `planPlanarView`;
+ * - `dbuffer` and `decalResolve`: decals drawn into the DBuffer after the geometry pass, then the resolve that patches the
+ *   geometry pass's targets and packs the DBuffer for the materials (§6.2–6.4);
+ * - `decalEmissive`: additive decals and graph Emission outputs over the opaque image (§6.8), in the `decals` pass's place
+ *   when the DBuffer is on;
+ * - `lensFlareOcclusion`: the flares' visibility from the geometry pass's depth, before the upscaler (§4.2);
+ * - `panini`, `lensFlare`, `sslf`: after motion blur, in HDRP's order (§4.1); `sslf` inside bloom.
  */
-export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "hairPrepass" | "render" | "decals" | "subsurface" | "volumetricApply" | "sceneColor" | "lowres" | "ssgi" | "ssr" | "taa" | "reactive" | "upscale" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
+export type PassKind =
+  | "clear"
+  | "planar"
+  | "geometry"
+  | "dbuffer"
+  | "decalResolve"
+  | "contactShadows"
+  | "lights2d"
+  | "volumetric"
+  | "hairPrepass"
+  | "render"
+  | "decals"
+  | "decalEmissive"
+  | "subsurface"
+  | "volumetricApply"
+  | "sceneColor"
+  | "lowres"
+  | "lensFlareOcclusion"
+  | "ssgi"
+  | "ssr"
+  | "taa"
+  | "reactive"
+  | "upscale"
+  | "exposure"
+  | "ao"
+  | "dof"
+  | "motionBlur"
+  | "panini"
+  | "lensFlare"
+  | "bloom"
+  | "sslf"
+  | "ca"
+  | "finish"
+  | "fxaa";
+
+/**
+ * ADR 0785: what a camera asks of the HDRP-gap passes, each part resolved by the task that owns the feature (the frame
+ * graph gathers it from their providers, `babylon/framePasses.ts`). Only what decides which passes and targets exist is
+ * here; everything else (which probes, which decals, flare positions, Panini's strength) is per-frame data.
+ */
+export interface FeatureRequest {
+  /** §1.5: planar reflection views for this camera, or null (none: no probe in view, or the tier allows none). */
+  readonly planar?: PlanarRequest | null;
+  /** §6: the DBuffer, while the World has decals, or null. */
+  readonly dbuffer?: DBufferRequest | null;
+  /** §4.2: the scene has data-driven lens flares (`LensFlare` components): occlusion before the upscaler, the draw after Panini. */
+  readonly lensFlares?: boolean;
+  /** §4.3: screen-space lens flare (the camera asks and the tier allows; it also needs bloom). */
+  readonly sslf?: boolean;
+  /** §4.4: Panini projection (the camera asks, with a strength above 0). */
+  readonly panini?: boolean;
+}
+
+/** ADR 0785 §1.5: a camera's planar views: how many and their size, never which probes. */
+export interface PlanarRequest {
+  /** How many views (the tier's `planarReflections`, at most the probes in view); 0 is none. */
+  readonly views: number;
+  /** Their share of the camera's internal size (the tier's `planarResolution`, or the probe's fixed fraction). */
+  readonly scale: number;
+  /** 4× MSAA (High and Ultra, §1.2). */
+  readonly msaa: boolean;
+}
+
+/** ADR 0785 §6.2: the DBuffer's layout. */
+export interface DBufferRequest {
+  /**
+   * Whether the tint plane (`db3`, multiply decals) is allocated: per-target blending is available (WebGPU, or WebGL2 with
+   * `OES_draw_buffers_indexed`; `dbufferTintPlane` in `babylon/geometryPasses.ts`). Without it multiply decals darken in grey.
+   */
+  readonly tint: boolean;
+}
+
+/** ADR 0785 §1.2: a camera's planar views in its plan: their count and size, and the plan each view draws with. */
+export interface PlanarPlan {
+  readonly views: number;
+  readonly scale: number;
+  /** The reduced plan of one mirrored view (`planPlanarView`). */
+  readonly view: CameraPassPlan;
+}
 
 /** What a camera asks of the upscaler (ADR 0780 §1.7): its mode (tier, player override and camera resolved) and dynamic resolution. */
 export interface UpscaleRequest {
@@ -121,6 +209,17 @@ export interface CameraPassPlan {
    * `maxScale` and `guides`, never the current scale, so dynamic resolution never rebuilds the graph.
    */
   readonly upscale: UpscalePlan | null;
+  /**
+   * ADR 0785 §1: the camera's planar reflection views (`planar` pass), or null without. The key holds their count, size
+   * and MSAA, never which probes they show.
+   */
+  readonly planar: PlanarPlan | null;
+  /**
+   * ADR 0785 §6: the DBuffer (`dbuffer` and `decalResolve` passes after the geometry pass, which then always writes
+   * normals, whose alpha carries the receive flag), or null without. With it the decal-queue pass after the render pass
+   * is `decalEmissive`.
+   */
+  readonly dbuffer: DBufferRequest | null;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
 }
@@ -134,6 +233,11 @@ export interface GeometryTextures {
   readonly reflectivity: boolean;
   /** Surface albedo, which screen-space GI's bounced light is multiplied by (ADR 0687). */
   readonly albedo: boolean;
+  /**
+   * ADR 0780 §1.4: the linear motion target is RGBA, its blue holding the material's `reactive` (opaque and cutout draws),
+   * which the upscaler's reactive mask copies into its G (composition) channel. Only when the camera upscales.
+   */
+  readonly reactive: boolean;
 }
 
 /**
@@ -208,9 +312,34 @@ export interface VolumetricLayout {
  * mask pass, which follows the half-res composite (FSR 2's autogen reactivity reads the finished internal image against
  * the opaque one: so the render pass splits and the `sceneColor` copy is made, with or without a transmissive material). Without
  * `upscale` (or off `taa`) nothing changes. Everything before it draws at the internal resolution, everything after it at
- * the output's.
+ * the output's. Its linear motion target then carries each opaque draw's `reactive` (`geometry.reactive`), for the mask's
+ * G channel.
+ *
+ * ADR 0785 (`features`, each part from the task that owns it; see `PassKind`):
+ * - `planar` views draw after the geometry pass and the DBuffer (the shared shadow maps before them) and before the
+ *   passes that light the camera's image, each with `planPlanarView`'s plan;
+ * - the DBuffer (`dbuffer`, `decalResolve`) runs right after the geometry pass (which it forces, with normals for the
+ *   receive flag) and before everything that reads it (contact shadows, ambient occlusion, the fog grid, the render
+ *   pass's materials), HDRP's DBuffer in its depth prepass stage; its decal-queue pass after the render pass is then
+ *   `decalEmissive` (HDRP's emissive decals, after forward opaques, before subsurface scattering);
+ * - `lensFlareOcclusion` runs after the half-res composite at internal resolution (it reads the geometry pass's depth,
+ *   which it forces), `panini` and then `lensFlare` after motion blur, `sslf` right after `bloom` (only with bloom).
+ * Without `features` nothing changes.
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0, subsurface = 0, hairPrepass = false, decals = false, transmissive = false, upscale: UpscaleRequest | null = null): CameraPassPlan {
+export function planCameraPasses(
+  effects: PostEffects | null,
+  depth = false,
+  lights2D: Light2DLayout | null = null,
+  lowRes = false,
+  volumetric: VolumetricLayout | null = null,
+  contactShadows = 0,
+  subsurface = 0,
+  hairPrepass = false,
+  decals = false,
+  transmissive = false,
+  upscale: UpscaleRequest | null = null,
+  features: FeatureRequest | null = null,
+): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
   const taa = effects?.antialias === "taa";
   const upscaling = taa && upscale !== null;
@@ -220,10 +349,16 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   const ssr = effects?.ssr ?? null;
   const ssgi = effects?.ssgi ?? null;
   const sss = Math.max(0, Math.floor(subsurface));
-  const geometry = sss > 0 || depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0;
+  const planarViews = Math.max(0, Math.floor(features?.planar?.views ?? 0));
+  const planar: PlanarPlan | null = planarViews > 0 ? { views: planarViews, scale: features!.planar!.scale, view: planPlanarView({ msaa: features!.planar!.msaa }) } : null;
+  const dbuffer = features?.dbuffer ? { tint: features.dbuffer.tint } : null;
+  const flares = !!features?.lensFlares;
+  const geometry = sss > 0 || depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0 || !!dbuffer || flares;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
+  if (dbuffer) passes.push("dbuffer", "decalResolve"); // ADR 0785 §6.3 step 2a
+  if (planar) passes.push("planar"); // ADR 0785 §1: its own views, which read none of the camera's targets
   if (contact > 0) passes.push("contactShadows");
   const lit = lights2D && lights2D.batches.length > 0 ? lights2D : null;
   if (lit) passes.push("lights2d");
@@ -233,26 +368,31 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   // ADR 0780 §1.4: the upscaler's reactive mask compares the final image with the opaque one, so an upscaling camera
   // always splits and always copies the finished opaque image.
   const split = sss > 0 || !!ssgi || !!ssr || !!volumetric || transmissive || upscaling;
-  if (split && decals) passes.push("decals"); // ADR 0779 §2 step 5: on the opaque image, before anything finishes it
+  // ADR 0779 §2 step 5: on the opaque image, before anything finishes it; ADR 0785 §6.8: with the DBuffer, emissive decals only.
+  if (split && decals) passes.push(dbuffer ? "decalEmissive" : "decals");
   if (sss > 0) passes.push("subsurface");
   if (ssgi) passes.push("ssgi"); // ADR 0762: on the opaque image, before the transparent surfaces draw
   if (ssr) passes.push("ssr");
   if (volumetric) passes.push("volumetricApply");
   if (transmissive || upscaling) passes.push("sceneColor"); // ADR 0779 §2 step 7: the finished opaque image, for the transmissive queue (and ADR 0780 §1.4's reactive mask)
   if (lowRes) passes.push("lowres");
+  if (flares) passes.push("lensFlareOcclusion"); // ADR 0785 §4.2: the geometry pass's depth at internal resolution
   if (upscaling) passes.push("reactive", "upscale");
   else if (taa) passes.push("taa");
   if (effects?.autoExposure) passes.push("exposure"); // ADR 0686: metered on the anti-aliased image, before the effects
   if (ao) passes.push("ao");
   if (effects?.depthOfField) passes.push("dof");
   if (motionBlur) passes.push("motionBlur");
+  if (features?.panini) passes.push("panini"); // ADR 0785 §4.1: after the passes that read rectilinear motion and depth
+  if (flares) passes.push("lensFlare"); // after Panini, whose forward map moves them; before bloom, so they bloom
   if (effects?.bloom) passes.push("bloom");
+  if (effects?.bloom && features?.sslf) passes.push("sslf"); // ADR 0785 §4.3: from bloom's mip, written for the finish pass
   if (effects?.chromaticAberration) passes.push("ca");
   passes.push("finish");
   if (fxaa) passes.push("fxaa");
   const plan = {
     passes,
-    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi, velocity, blurVelocity: motionBlur, reflectivity: !!ssr, albedo: !!ssgi || sss > 0 } : null,
+    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi || !!dbuffer, velocity, blurVelocity: motionBlur, reflectivity: !!ssr, albedo: !!ssgi || sss > 0, reactive: upscaling && velocity } : null,
     multisample: !ao && !taa && sss === 0,
     aoRatio: ao ? AO_SETTINGS[ao.quality].ratio : null,
     ssrRatio: ssr ? SSR_SETTINGS[ssr.quality].ratio : null,
@@ -267,8 +407,42 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
     split,
     decals: split && decals,
     transmissive,
+    planar,
+    dbuffer,
   };
   return { ...plan, key: layoutKey(plan) };
+}
+
+/**
+ * ADR 0785 §1.2: the reduced plan of a planar reflection view, a camera mirrored in the probe's plane with an oblique near
+ * plane. One render pass draws every queue (opaque, cutout, the sky, transmissive, transparent; unsplit) into an
+ * `rgba16float` target, pre-exposed, multisampled where `msaa` (High and Ultra). Shadows, clustered lights, reflection
+ * probes and in-material distance and height fog work through the materials. Nothing rebuilds view position from depth
+ * (the oblique projection breaks that), so there is no geometry pass, and with it no SSAO, contact shadows, SSR, SSGI,
+ * subsurface, DBuffer, volumetric apply; and no upscaler, TAA or post: the receivers read the linear image.
+ */
+export function planPlanarView(o: { msaa: boolean }): CameraPassPlan {
+  const plan: Omit<CameraPassPlan, "key"> = {
+    passes: ["clear", "render"],
+    geometry: null,
+    multisample: o.msaa,
+    aoRatio: null,
+    ssrRatio: null,
+    ssgi: null,
+    finishToLdr: false,
+    lights2D: null,
+    volumetric: null,
+    contactShadows: 0,
+    subsurface: 0,
+    hairPrepass: false,
+    split: false,
+    decals: false,
+    transmissive: false,
+    upscale: null,
+    planar: null,
+    dbuffer: null,
+  };
+  return { ...plan, key: `mirror:${layoutKey(plan)}` };
 }
 
 /** Each pass with the texture choices it was built with: the multisample count itself is the frame's, not the camera's. */
@@ -278,8 +452,13 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
       switch (pass) {
         case "geometry": {
           const g = p.geometry!;
-          return `geometry(depth${g.normals ? ",normals" : ""}${g.velocity ? ",velocity" : ""}${g.blurVelocity ? ",blurVelocity" : ""}${g.reflectivity ? ",reflectivity" : ""}${g.albedo ? ",albedo" : ""})`;
+          return `geometry(depth${g.normals ? ",normals" : ""}${g.velocity ? (g.reactive ? ",velocity+reactive" : ",velocity") : ""}${g.blurVelocity ? ",blurVelocity" : ""}${g.reflectivity ? ",reflectivity" : ""}${g.albedo ? ",albedo" : ""})`;
         }
+        case "planar":
+          // ADR 0785 §8: the views' count and size (and MSAA), never which probes.
+          return `planar(${p.planar!.views}@${p.planar!.scale}${p.planar!.view.multisample ? ",msaa" : ""})`;
+        case "dbuffer":
+          return p.dbuffer!.tint ? "dbuffer(tint)" : "dbuffer";
         case "render":
           return p.multisample ? "render(msaa)" : "render";
         case "ao":

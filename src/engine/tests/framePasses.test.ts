@@ -1,0 +1,206 @@
+// ADR 0785 §8: the feature slots in the Babylon frame graph (`framePasses.ts`), without a GPU: an empty slot changes no
+// camera's graph; a provider is asked each frame and its tasks are added where the plan puts them; the DBuffer's patched
+// targets reach the passes after it; and ADR 0780 §1.4's composition channel reads the geometry pass's linear motion.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import type { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
+import type { FrameGraphAmbientOcclusionTask } from "../render/babylon/ambientOcclusionPass";
+import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
+import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
+import { Color4 } from "@babylonjs/core/Maths/math.color.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import type { CameraView } from "../render/babylon/cameraView";
+import { BabylonFrame } from "../render/babylon/frameGraph";
+import { provideFramePasses, type DBufferFramePasses, type PlanarFramePasses, type PostFramePasses } from "../render/babylon/framePasses";
+import type { FrameGraphReactiveMaskTask } from "../render/babylon/reactiveMask";
+import { sceneJitter } from "../render/babylon/taaJitter";
+import "../render/babylon/viewValues";
+import { Graphics } from "../render/Graphics";
+import type { DBufferRequest, PlanarRequest } from "../render/passPlan";
+import type { PostEffects } from "../render/postEffects";
+
+const effects = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null, ...over });
+const ssr = { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" as const };
+const ao = { intensity: 1, radius: 1, quality: "medium" as const };
+
+let cleanup: (() => void) | null = null;
+afterEach(() => {
+  cleanup?.();
+  cleanup = null;
+});
+
+/** A frame on a NullEngine with one camera; the graph's tasks are seen as they are added (its GPU build fails there). */
+function setup(e: PostEffects, tier = "Ultra", upscaling: typeof Graphics.upscaling = null) {
+  const engine = new NullEngine({ renderWidth: 640, renderHeight: 360, textureSize: 512, deterministicLockstep: false, lockstepMaxSteps: 1 });
+  (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+  const scene = new Scene(engine);
+  const camera = new TargetCamera("c", Vector3.Zero(), scene);
+  const frame = new BabylonFrame(scene);
+  const view: CameraView = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects: e, toneMapping: "agx", exposure: 1 };
+  const before = { tier: Graphics.quality, mode: Graphics.upscaling };
+  Graphics._apply(tier);
+  Graphics.upscaling = upscaling;
+  const added = vi.spyOn(FrameGraph.prototype, "addTask");
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const names = () => added.mock.calls.map(([t]) => t.name);
+  const named = <T = FrameGraphTask>(name: string): T => added.mock.calls.map(([t]) => t).find((t) => t.name === name) as T;
+  const graph = () => added.mock.contexts.at(-1) as FrameGraph;
+  // A NullEngine can't build the graph's textures or run its passes: the graph goes live without them.
+  const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.resolve());
+  const run = vi.spyOn(scene, "render").mockImplementation(() => {});
+  const draw = async () => {
+    frame.render([view], [], [], 1);
+    await vi.waitFor(() => expect(frame.ready).toBe(true));
+  };
+  /** The jitter and viewport the camera's passes draw with while `task`'s pass draws. */
+  const during = (task: FrameGraphObjectRendererTask) => {
+    const r = task.objectRenderer;
+    r.onInitRenderingObservable.notifyObservers(r);
+    const seen = { jitter: sceneJitter(scene).asArray(), viewport: { width: camera.viewport.width, height: camera.viewport.height } };
+    r.onFinishRenderingObservable.notifyObservers(r);
+    return seen;
+  };
+  cleanup = () => {
+    build.mockRestore();
+    run.mockRestore();
+    added.mockRestore();
+    logged.mockRestore();
+    frame.dispose();
+    scene.dispose();
+    engine.dispose();
+    Graphics._apply(before.tier);
+    Graphics.upscaling = before.mode;
+  };
+  return { engine, scene, camera, view, added, names, named, graph, draw, during };
+}
+
+/** A texture of the graph being built, standing in for one a feature's task writes. */
+const target = (graph: FrameGraph, name: string): FrameGraphTextureHandle =>
+  graph.textureManager.createRenderTargetTexture(name, { size: { width: 4, height: 4 }, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_UNSIGNED_BYTE], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [name] } });
+
+describe("an empty feature slot", () => {
+  it("changes no camera's graph: the same tasks, and no rebuild once a provider asks for nothing", async () => {
+    const plain = setup(effects({ ssr, ambientOcclusion: ao }));
+    await plain.draw();
+    const expected = plain.names();
+    cleanup!();
+    const s = setup(effects({ ssr, ambientOcclusion: ao }));
+    const none: DBufferFramePasses = { request: vi.fn(() => null), add: vi.fn() };
+    const remove = provideFramePasses(s.scene, "dbuffer", none);
+    await s.draw();
+    expect(s.names()).toEqual(expected);
+    expect(none.request).toHaveBeenCalledTimes(1);
+    expect(none.add).not.toHaveBeenCalled();
+    const built = s.added.mock.calls.length;
+    await s.draw();
+    remove();
+    await s.draw();
+    expect(s.added.mock.calls.length).toBe(built); // the same plan's key both times: no task added again
+  });
+});
+
+describe("the DBuffer's slot (§6)", () => {
+  it("adds its tasks after the geometry pass with the unpatched targets, and every later reader takes the patched ones", async () => {
+    const s = setup(effects({ ssr, ambientOcclusion: ao }));
+    const request: DBufferRequest = { tint: true };
+    let seen: Record<string, FrameGraphTextureHandle> | null = null;
+    let names: string[] = [];
+    const patched: { normal?: FrameGraphTextureHandle; reflectivity?: FrameGraphTextureHandle; albedo?: FrameGraphTextureHandle } = {};
+    const update = vi.fn();
+    provideFramePasses(s.scene, "dbuffer", {
+      request: () => request,
+      add: (graph, _scene, o) => {
+        names = s.names();
+        seen = { ...o.geometry };
+        expect(Object.isFrozen(o.geometry)).toBe(true);
+        expect(o.plan.dbuffer).toEqual({ tint: true });
+        patched.normal = target(graph, "dbNormal");
+        patched.reflectivity = target(graph, "dbReflectivity");
+        return { reads: [patched.normal], patched, update };
+      },
+    });
+    await s.draw();
+    const geometry = s.named<FrameGraphGeometryRendererTask>("geometry0");
+    expect(names.at(-1)).toBe("geometry0");
+    expect(seen!.geometryViewNormalTexture).toBe(geometry.geometryViewNormalTexture);
+    expect(seen!.geometryViewDepthTexture).toBe(geometry.geometryViewDepthTexture);
+    expect(s.named<FrameGraphAmbientOcclusionTask>("ao0").normalTexture).toBe(patched.normal);
+    const reflections = s.named<{ normalTexture: FrameGraphTextureHandle; reflectivityTexture: FrameGraphTextureHandle; depthTexture: FrameGraphTextureHandle }>("ssr0");
+    expect(reflections.normalTexture).toBe(patched.normal);
+    expect(reflections.reflectivityTexture).toBe(patched.reflectivity);
+    expect(reflections.depthTexture).toBe(geometry.geometryViewDepthTexture);
+    expect(s.named<{ reads: FrameGraphTextureHandle[] }>("render0").reads).toContain(patched.normal);
+    expect(update).not.toHaveBeenCalled(); // the frame that built the graph draws nothing
+    await s.draw();
+    expect(update).toHaveBeenCalledWith(s.view);
+    await s.draw();
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it("jitters its decal draw with the render pass, and fits it to the upscaler's sub-rectangle (ADR 0780)", async () => {
+    const s = setup(effects({ antialias: "taa" }), "Ultra", "performance");
+    let draw: FrameGraphObjectRendererTask | null = null;
+    provideFramePasses(s.scene, "dbuffer", {
+      request: () => ({ tint: false }),
+      add: (graph, scene) => {
+        draw = new FrameGraphObjectRendererTask("dbuffer0", graph, scene);
+        return { reads: [], patched: {}, jittered: [draw] };
+      },
+    });
+    await s.draw();
+    await s.draw();
+    const decals = s.during(draw!);
+    const render = s.during(s.named<FrameGraphObjectRendererTask>("render0"));
+    expect(render.jitter.some((x) => x !== 0)).toBe(true);
+    expect(decals).toEqual(render);
+  });
+});
+
+describe("the planar and post slots (§1, §4)", () => {
+  it("adds the planar views with their plan, and the flares' occlusion from the view depth before the upscaler", async () => {
+    const s = setup(effects({ antialias: "taa", bloom: { intensity: 1, threshold: 0.9, radius: 0.85 } }), "Ultra", "quality");
+    const planar: PlanarRequest = { views: 2, scale: 0.5, msaa: true };
+    const views: PlanarFramePasses = { request: () => planar, add: vi.fn(() => ({ reads: [] })) };
+    const occlusion = vi.fn((graph: FrameGraph) => ({ reads: [target(graph, "flareOcclusion")] }));
+    const flares = { lensFlares: true, sslf: true, panini: false };
+    const post: PostFramePasses = { request: () => flares, addOcclusion: (graph, _scene, o) => {
+      expect(o.depth).toBe(s.named<FrameGraphGeometryRendererTask>("geometry0").geometryViewDepthTexture);
+      expect(s.names()).not.toContain("upscale0");
+      return occlusion(graph);
+    } };
+    provideFramePasses(s.scene, "planar", views);
+    provideFramePasses(s.scene, "post", post);
+    await s.draw();
+    expect(views.add).toHaveBeenCalledTimes(1);
+    const o = (views.add as ReturnType<typeof vi.fn>).mock.calls[0][2];
+    expect(o.planar).toMatchObject({ views: 2, scale: 0.5 });
+    expect(o.planar.view.passes).toEqual(["clear", "render"]);
+    expect(occlusion).toHaveBeenCalledTimes(1);
+    expect(s.names()).toContain("upscale0");
+  });
+});
+
+describe("the reactive mask's composition channel (ADR 0780 §1.4)", () => {
+  it("reads the materials' reactive from an RGBA linear motion target on an upscaling camera", async () => {
+    const s = setup(effects({ antialias: "taa" }), "Ultra", "quality");
+    await s.draw();
+    const geometry = s.named<FrameGraphGeometryRendererTask>("geometry0");
+    expect(s.named<FrameGraphReactiveMaskTask>("reactive0").compositionTexture).toBe(geometry.geometryLinearVelocityTexture);
+    const linear = geometry.textureDescriptions.find((d) => d.type === Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE);
+    expect(linear?.textureFormat).toBe(Constants.TEXTUREFORMAT_RGBA);
+  });
+
+  it("leaves the linear motion target two channels on a camera that doesn't upscale (TAA alone)", async () => {
+    const s = setup(effects({ antialias: "taa" }));
+    s.view.backdrop = new Color4(0, 0, 0, 0); // composited over a backdrop: TAA, never the upscaler (ADR 0780 §1.7)
+    await s.draw();
+    expect(s.names()).toContain("taa0");
+    const linear = s.named<FrameGraphGeometryRendererTask>("geometry0").textureDescriptions.find((d) => d.type === Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE);
+    expect(linear?.textureFormat).toBe(Constants.TEXTUREFORMAT_RG);
+  });
+});
