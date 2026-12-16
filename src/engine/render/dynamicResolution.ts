@@ -16,6 +16,12 @@
  *   at once and clear the history.
  * - **CPU-bound.** Without GPU time, a frame whose renderer CPU time is over 90 % of its frame time is CPU-bound: fewer
  *   pixels can't help, so it holds the scale and its time isn't taken (Unreal's `CPUBoundScreenPercentage` idea).
+ * - **Vsync, without GPU time** (ours: Unreal always has GPU timings). A browser frame starts on the display's refresh,
+ *   so a frame that met a 60 Hz budget measures the budget whatever it spared: such a frame (between the target and 10 %
+ *   over the budget) counts as on target, so the scale holds instead of creeping down to the floor. What a frame spares
+ *   can't be seen, so after 120 steady frames below the max the scale tries one step up (0.05); a try that is dropped
+ *   again within the next 120 frames doubles the wait before the next, up to 32 times (no stutter every two seconds on
+ *   a scene that sits between two steps).
  *
  * The scale is continuous; the internal size rounds it to even pixels (`internalSize`, `babylon/viewportScale.ts`).
  */
@@ -51,6 +57,11 @@ const PANIC_DROP = 0.1;
 const CPU_BOUND_SHARE = 0.9;
 /** Below this the scale counts as at its floor. */
 const EPSILON = 1e-6;
+/** Without GPU time: a frame time from the target up to this share of the budget met the budget (vsync). */
+const VSYNC_SHARE = 1.1;
+/** Without GPU time: steady frames below the max before trying a step up, and the most that wait doubles to. */
+const PROBE_FRAMES = 120;
+const PROBE_MAX_FRAMES = PROBE_FRAMES * 32;
 
 /** One controller per renderer: every upscaling canvas camera draws at its scale. */
 export class DynamicResolution {
@@ -67,6 +78,10 @@ export class DynamicResolution {
   /** Frames since the last change (or reset). */
   private sinceChange = 0;
   private overBudget = 0;
+  /** Without GPU time: steady frames since the last change, the wait before a try up, and frames since the last try. */
+  private steady = 0;
+  private probeWait = PROBE_FRAMES;
+  private sinceProbe = Number.POSITIVE_INFINITY;
 
   constructor(options: DynamicResolutionOptions) {
     this.configure(options);
@@ -101,12 +116,25 @@ export class DynamicResolution {
    */
   step(gpuMs: number, cpuMs: number, frameMs: number): number {
     this.sinceChange++;
+    this.sinceProbe++;
     const gpu = Number.isFinite(gpuMs) && gpuMs > 0;
-    const ms = gpu ? gpuMs : frameMs;
+    let ms = gpu ? gpuMs : frameMs;
     if (!(ms > 0) || !Number.isFinite(ms)) return this.current;
-    if (!gpu && cpuMs > CPU_BOUND_SHARE * ms) {
-      this.overBudget = 0;
-      return this.current; // CPU-bound: fewer pixels can't help
+    const target = this.budget * (1 - HEADROOM);
+    if (!gpu) {
+      if (cpuMs > CPU_BOUND_SHARE * ms) {
+        this.overBudget = 0;
+        return this.current; // CPU-bound: fewer pixels can't help
+      }
+      // Vsync: a frame that met the budget measures it, whatever it spared.
+      if (ms >= target && ms <= VSYNC_SHARE * this.budget) {
+        ms = target;
+        if (++this.steady >= this.probeWait && this.current < this.max - EPSILON && this.sinceChange >= CHANGE_PERIOD) {
+          this.change(Math.min(this.max, this.current + MAX_UP_STEP));
+          this.sinceProbe = 0;
+          return this.current;
+        }
+      } else if (ms > target) this.steady = 0;
     }
     if (ms > PANIC_FACTOR * this.budget) {
       if (++this.overBudget >= PANIC_FRAMES) {
@@ -116,7 +144,6 @@ export class DynamicResolution {
     } else this.overBudget = 0;
     if (this.sinceChange > LATENCY) this.push(ms);
     if (this.sinceChange < CHANGE_PERIOD || this.count < HISTORY) return this.current;
-    const target = this.budget * (1 - HEADROOM);
     let wanted = this.current * Math.sqrt(target / this.median());
     wanted = Math.min(this.max, Math.max(this.min, wanted));
     if (wanted > this.current) wanted = Math.min(wanted, this.current + MAX_UP_STEP);
@@ -128,10 +155,14 @@ export class DynamicResolution {
   /** Forget the history and start again at the max (a tier or mode change, a cut in a benchmark). */
   reset(): void {
     this.current = this.max;
+    this.probeWait = PROBE_FRAMES;
+    this.sinceProbe = Number.POSITIVE_INFINITY;
     this.clear();
   }
 
   private change(scale: number): void {
+    // A try up that didn't hold: wait longer before the next.
+    if (scale < this.current && this.sinceProbe <= this.probeWait) this.probeWait = Math.min(PROBE_MAX_FRAMES, this.probeWait * 2);
     this.current = scale;
     this.clear();
   }
@@ -141,6 +172,7 @@ export class DynamicResolution {
     this.next = 0;
     this.sinceChange = 0;
     this.overBudget = 0;
+    this.steady = 0;
   }
 
   private push(ms: number): void {
@@ -161,5 +193,66 @@ export class DynamicResolution {
     }
     const mid = n >> 1;
     return n % 2 === 1 ? s[mid]! : 0.5 * (s[mid - 1]! + s[mid]!);
+  }
+}
+
+/** The bounds the feed hands its controller, rewritten in place each frame. */
+interface Bounds {
+  targetFrameRate: number;
+  min: number;
+  max: number;
+}
+
+/**
+ * Dynamic resolution as a renderer runs it (ADR 0780 §2.3, wave 3): one per renderer, fed once a frame after the frame
+ * is submitted, with what the frame drew and how long it took. Renderer-neutral and allocation-free.
+ *
+ * - **On while a camera resolves dynamically.** The frame says the largest max scale among its cameras whose plan moves
+ *   the scale (`upscale.dynamic`: a canvas camera that upscales on a tier with `dynamicResolution`); 0 for none. The
+ *   controller starts at that max when it turns on, and again when the max changes (a mode or tier change); `min` is the
+ *   tier's `dynamicResolutionMin`.
+ * - **Off:** the scale is 1 (each camera clamps it to its own max) and GPU time isn't wanted.
+ * - `atFloor` feeds automatic quality (ADR 0322): resolution goes first, tiers second. With nothing resolving dynamically
+ *   it is true, so automatic quality steps tiers as it always did.
+ */
+export class DynamicResolutionFeed {
+  private readonly bounds: Bounds = { targetFrameRate: 60, min: 1, max: 1 };
+  private readonly controller = new DynamicResolution(this.bounds);
+  private on = false;
+
+  /** The scale the cameras that resolve dynamically draw at next frame (internal ÷ output per axis; 1 while off). */
+  get scale(): number {
+    return this.on ? this.controller.scale : 1;
+  }
+
+  /** Whether a camera resolved dynamically last frame: the renderer times the GPU while it does. */
+  get active(): boolean {
+    return this.on;
+  }
+
+  /** Whether automatic quality may step a tier down: the scale sits at its floor, or nothing resolves dynamically. */
+  get atFloor(): boolean {
+    return !this.on || this.controller.atFloor;
+  }
+
+  /**
+   * One submitted frame: the largest max scale among its dynamic cameras (0 for none), the tier's
+   * `dynamicResolutionMin`, the project's target frame rate, and the frame's GPU time (NaN when unavailable: the frame
+   * time is used), renderer CPU time and frame time, in ms. Returns the next frame's scale.
+   */
+  frame(maxScale: number, min: number, targetFrameRate: number, gpuMs: number, cpuMs: number, frameMs: number): number {
+    if (!(maxScale > 0)) {
+      this.on = false;
+      return 1;
+    }
+    const b = this.bounds;
+    const restart = !this.on || b.max !== maxScale;
+    b.max = maxScale;
+    b.min = min;
+    b.targetFrameRate = targetFrameRate;
+    this.controller.configure(b);
+    if (restart) this.controller.reset();
+    this.on = true;
+    return this.controller.step(gpuMs, cpuMs, frameMs);
   }
 }

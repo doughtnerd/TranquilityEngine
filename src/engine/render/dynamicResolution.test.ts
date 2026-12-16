@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DynamicResolution, type DynamicResolutionOptions } from "./dynamicResolution";
+import { DynamicResolution, DynamicResolutionFeed, type DynamicResolutionOptions } from "./dynamicResolution";
 
 // ADR 0780 §2.3: every rule of the controller, fed timings.
 const AT_60: DynamicResolutionOptions = { targetFrameRate: 60, min: 0.5, max: 1 };
@@ -135,10 +135,55 @@ describe("DynamicResolution: panic", () => {
 });
 
 describe("DynamicResolution: without GPU time", () => {
-  it("uses frame time", () => {
+  it("uses frame time: frames that miss the budget lower the scale", () => {
     const d = new DynamicResolution(AT_60);
-    for (let i = 0; i < 40; i++) d.step(Number.NaN, 4, 18);
+    for (let i = 0; i < 40; i++) d.step(Number.NaN, 4, 19);
     expect(d.scale).toBeLessThan(1);
+  });
+
+  it("holds on vsync: frames that meet a 60 Hz budget measure it whatever they spare, and don't creep to the floor", () => {
+    const d = new DynamicResolution(AT_60);
+    for (let i = 0; i < 2000; i++) d.step(Number.NaN, 4, 16.7 + (i % 3) * 0.4);
+    expect(d.scale).toBe(1);
+    // After a drop (missed frames), frames on budget hold the lower scale for the probe's wait.
+    for (let i = 0; i < 3; i++) d.step(Number.NaN, 4, 33.3);
+    expect(d.scale).toBeCloseTo(0.9, 9);
+    for (let i = 0; i < 100; i++) d.step(Number.NaN, 4, 16.7);
+    expect(d.scale).toBeCloseTo(0.9, 9);
+  });
+
+  it("frame times under the target are headroom (a faster display), so the scale rises", () => {
+    const d = new DynamicResolution(AT_60);
+    for (let i = 0; i < 3; i++) d.step(Number.NaN, 2, 33.3);
+    expect(d.scale).toBeCloseTo(0.9, 9);
+    for (let i = 0; i < 40; i++) d.step(Number.NaN, 2, 8.3); // 120 Hz
+    expect(d.scale).toBe(1);
+  });
+
+  it("tries a step up after 120 steady frames below the max, and waits twice as long after a try that didn't hold", () => {
+    const d = new DynamicResolution(AT_60);
+    for (let i = 0; i < 3; i++) d.step(Number.NaN, 4, 33.3); // to 0.9
+    const ups = (frames: number, missAbove: number) => {
+      const at: number[] = [];
+      for (let i = 0; i < frames; i++) {
+        const before = d.scale;
+        // A display at 60 Hz: the frame makes it below `missAbove`, else takes two refreshes.
+        d.step(Number.NaN, 4, d.scale > missAbove + 1e-9 ? 33.3 : 16.7);
+        if (d.scale > before) at.push(i);
+      }
+      return at;
+    };
+    // Every scale fits: one step up per 120 frames, to the max.
+    expect(ups(300, 1)).toEqual([119, 239]);
+    expect(d.scale).toBe(1);
+    // Now only 0.9 fits: the last try (to 1) is dropped again within its wait, so the wait doubles (240), and doubles
+    // again after each try above 0.9 that drops (0.95 → 0.85 by the panic): three tries in 1200 frames, not ten.
+    for (let i = 0; i < 3; i++) d.step(Number.NaN, 4, 33.3);
+    expect(d.scale).toBeCloseTo(0.9, 9);
+    const tries = ups(1200, 0.9);
+    expect(tries[0]).toBeGreaterThanOrEqual(239);
+    expect(tries[1]! - tries[0]!).toBeGreaterThanOrEqual(480);
+    expect(tries.length).toBeLessThanOrEqual(3);
   });
 
   it("holds the scale on CPU-bound frames (renderer CPU over 90 % of the frame), panic included", () => {
@@ -173,5 +218,82 @@ describe("DynamicResolution: the floor and reset", () => {
     expect(d.scale).toBe(1);
     // A fresh history: no change before the latency and 6 timings again.
     expect(feed(d, 8, 18)).toEqual(Array(8).fill(1));
+  });
+});
+
+describe("DynamicResolutionFeed: the renderer's loop (tier setting off, on, and its bounds)", () => {
+  /** `frames` frames of a GPU whose time scales with pixels (`full` ms at scale 1), at max `max` and floor `min`. */
+  const run = (f: DynamicResolutionFeed, frames: number, full: number, max: number, min: number, fps = 60) => {
+    for (let i = 0; i < frames; i++) f.frame(max, min, fps, full * f.scale * f.scale, 2, 16.7);
+    return f.scale;
+  };
+
+  it("off (no camera resolves dynamically): scale 1, no GPU timing wanted, at its floor for automatic quality", () => {
+    const f = new DynamicResolutionFeed();
+    expect(f.scale).toBe(1);
+    expect(f.active).toBe(false);
+    expect(f.atFloor).toBe(true);
+    for (let i = 0; i < 100; i++) expect(f.frame(0, 0.5, 60, 40, 2, 40)).toBe(1);
+    expect(f.active).toBe(false);
+    expect(f.atFloor).toBe(true);
+  });
+
+  it("on: starts at the camera's max (the mode's scale) and moves with GPU time inside [min, max]", () => {
+    const f = new DynamicResolutionFeed();
+    f.frame(2 / 3, 0.5, 60, 10, 2, 16.7);
+    expect(f.active).toBe(true);
+    expect(f.scale).toBeCloseTo(2 / 3, 12);
+    expect(f.atFloor).toBe(false);
+    // 30 ms at full scale is 13.3 ms at 2/3: fits, holds at the max.
+    expect(run(f, 100, 30, 2 / 3, 0.5)).toBeCloseTo(2 / 3, 12);
+    // 45 ms at full scale: settles where it fits the 15 ms target, above the floor.
+    const settled = run(f, 300, 45, 2 / 3, 0.5);
+    expect(settled).toBeLessThan(2 / 3);
+    expect(settled).toBeCloseTo(Math.sqrt(15 / 45), 1);
+    expect(f.atFloor).toBe(false);
+  });
+
+  it("its bounds: never below the tier's dynamicResolutionMin, never above the mode's scale", () => {
+    for (const min of [0.33, 0.5, 1]) {
+      const f = new DynamicResolutionFeed();
+      expect(run(f, 400, 500, 1, min)).toBeCloseTo(min, 9); // far too slow: to the floor
+      expect(f.atFloor).toBe(true);
+      expect(run(f, 600, 1, 1, min)).toBe(1); // far too fast: back to the max, no further
+    }
+    // A min above the max is held to the max (Ultra Performance's 1/3 with a floor of 0.5).
+    const f = new DynamicResolutionFeed();
+    expect(run(f, 400, 500, 1 / 3, 0.5)).toBeCloseTo(1 / 3, 9);
+  });
+
+  it("starts again at the new max when the mode changes, and turns off and on again cleanly", () => {
+    const f = new DynamicResolutionFeed();
+    run(f, 300, 60, 1, 0.33);
+    expect(f.scale).toBeLessThan(0.9);
+    f.frame(0.5, 0.33, 60, 10, 2, 16.7); // Performance mode
+    expect(f.scale).toBe(0.5);
+    run(f, 300, 200, 0.5, 0.33);
+    expect(f.scale).toBeLessThan(0.5);
+    f.frame(0, 0.33, 60, 10, 2, 16.7);
+    expect(f.scale).toBe(1);
+    f.frame(0.5, 0.33, 60, 10, 2, 16.7);
+    expect(f.scale).toBe(0.5);
+  });
+
+  it("follows the project's target frame rate", () => {
+    const at60 = new DynamicResolutionFeed();
+    const at30 = new DynamicResolutionFeed();
+    expect(run(at60, 300, 25, 1, 0.5)).toBeLessThan(1);
+    expect(run(at30, 300, 25, 1, 0.5, 30)).toBe(1);
+  });
+
+  it("allocates nothing per frame", () => {
+    const f = new DynamicResolutionFeed();
+    run(f, 50, 30, 1, 0.5);
+    const gc = globalThis as { gc?: () => void };
+    if (!gc.gc) return; // the heap check needs --expose-gc
+    gc.gc();
+    const before = process.memoryUsage().heapUsed;
+    run(f, 100000, 30, 1, 0.5);
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(256 * 1024);
   });
 });

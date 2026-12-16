@@ -88,6 +88,7 @@ import { setOverdrawView } from "./overdrawView";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import { takeGpuMsRead } from "../frameStats";
+import { DynamicResolutionFeed } from "../dynamicResolution";
 
 /**
  * How long GPU timing keeps running after the last read of `Graphics.frameStats.gpuMs` (ms): longer than the Stats view's
@@ -170,6 +171,8 @@ export class BabylonRenderer {
   private gpuTime: GpuPassTimer | null = null;
   /** Until when (performance.now, ms) the GPU is timed: `GPU_TIMING_LINGER_MS` after the last read of `frameStats.gpuMs`. */
   private gpuWantedUntil = -1;
+  /** ADR 0780 §2.3: dynamic resolution, fed after each of the game's frames; its scale goes to the next frame's cameras. */
+  private readonly resolution = new DynamicResolutionFeed();
   /** When this frame's renderer work began (its sync), and when the previous frame's did; -1 for none (ms). */
   private frameBegan = -1;
   private lastFrameBegan = -1;
@@ -583,9 +586,14 @@ export class BabylonRenderer {
     const views: CameraView[] = [];
     const planned: PlannedView[] = [];
     let previewShown = false, composedCameras = 0;
+    // ADR 0780 §2.3: dynamic resolution's scale for this frame (the frame applies it only where a camera's plan is dynamic,
+    // within that camera's max), and the project's mip bias offset (§1.2).
+    const scale = this.resolution.scale;
+    this.frame.textureMipBias = this.settings.graphics?.textureMipBias ?? 0;
     for (const v of plan) {
       const view = this.cameras.view(v);
       if (!view) continue;
+      view.upscaleScale = scale;
       views.push(view);
       planned.push(v);
       if (v.output.kind === "preview") previewShown = true;
@@ -635,14 +643,15 @@ export class BabylonRenderer {
     if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
     engine.endFrame();
     if (views.length && this.frame.ready) readiness?.afterFrame();
-    if (!this.policy.sceneView) this.writeFrameStats();
+    if (!this.policy.sceneView) this.writeFrameStats(views.length > 0 && this.frame.ready && !held);
   }
 
   /**
    * ADR 0780 §3.3: `Graphics.frameStats` from the frame just submitted. The game's frames only: the editor's scene view
-   * and thumbnails (which never draw through `render`) leave it alone. Allocates nothing.
+   * and thumbnails (which never draw through `render`) leave it alone. Dynamic resolution takes the timings of frames
+   * that drew (`drew`: not a held first frame, a graph build or a frame without cameras). Allocates nothing.
    */
-  private writeFrameStats(): void {
+  private writeFrameStats(drew: boolean): void {
     const engine = this.engine;
     const now = performance.now();
     const began = this.frameBegan >= 0 ? this.frameBegan : now;
@@ -651,18 +660,30 @@ export class BabylonRenderer {
       this.gpuTime.attach(engine as unknown as TimedEngine);
     }
     const s = Graphics._frameStats;
-    // GPU timing costs a read-back per pass: it runs only while someone reads the GPU time (the Stats view, a benchmark).
+    const cpuMs = now - began;
+    const frameMs = this.lastFrameBegan >= 0 ? began - this.lastFrameBegan : 0;
+    const gpuMs = this.gpuTime.ms;
+    // ADR 0780 §2.3: dynamic resolution, from this frame's timings, gives the next frame's scale; automatic quality
+    // (ADR 0322) steps tiers only once it sits at its floor.
+    const resolution = this.resolution;
+    if (drew) resolution.frame(this.frame.dynamicMaxScale, Graphics.tier.dynamicResolutionMin, this.settings.graphics?.targetFrameRate ?? 60, gpuMs, cpuMs, frameMs);
+    Graphics._resolution = resolution;
+    // GPU timing costs a read-back per pass: it runs only while someone reads the GPU time (the Stats view, a benchmark)
+    // or dynamic resolution steers by it.
     if (takeGpuMsRead(s)) this.gpuWantedUntil = now + GPU_TIMING_LINGER_MS;
-    this.gpuTime.active = now < this.gpuWantedUntil;
-    s.cpuMs = now - began;
-    s.gpuMs = this.gpuTime.ms;
-    s.frameMs = this.lastFrameBegan >= 0 ? began - this.lastFrameBegan : 0;
+    this.gpuTime.active = now < this.gpuWantedUntil || resolution.active;
+    s.cpuMs = cpuMs;
+    s.gpuMs = gpuMs;
+    s.frameMs = frameMs;
     s.drawCalls = engine._drawCalls?.current ?? 0;
     s.triangles = this.draws.frameTriangles;
-    // No upscaling yet (ADR 0780 Part 1 lands in wave 2): the internal size is the drawing buffer's, and so is the output.
-    s.internalWidth = s.outputWidth = engine.getRenderWidth();
-    s.internalHeight = s.outputHeight = engine.getRenderHeight();
-    s.scale = 1;
+    // ADR 0780: the first camera's internal and output sizes when it upscales; else the drawing buffer's, both.
+    const v = this.frame.upscaledViewport;
+    s.internalWidth = v ? v.width : engine.getRenderWidth();
+    s.internalHeight = v ? v.height : engine.getRenderHeight();
+    s.outputWidth = v ? v.outputWidth : engine.getRenderWidth();
+    s.outputHeight = v ? v.outputHeight : engine.getRenderHeight();
+    s.scale = v ? v.scale : 1;
     s.backend = engine.isWebGPU ? "webgpu" : (engine as unknown as { _gl?: unknown })._gl ? "webgl2" : "none";
     this.lastFrameBegan = began;
     this.frameBegan = -1;
@@ -688,6 +709,7 @@ export class BabylonRenderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (Graphics._resolution === this.resolution) Graphics._resolution = null;
     this.readiness?.dispose();
     this.tools?.dispose();
     this.frame.overlay = null;

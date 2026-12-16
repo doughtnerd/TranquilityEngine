@@ -144,6 +144,12 @@ export class Graphics {
     return frameStats;
   }
 
+  /**
+   * @internal The game renderer's dynamic resolution (ADR 0780 §2.3), set by the renderer as it draws, or null: automatic
+   * quality (ADR 0322) steps a tier down only while it sits at its floor (`atFloor`), so resolution goes first.
+   */
+  static _resolution: { readonly atFloor: boolean } | null = null;
+
   /** The active tier's settings. */
   static get tier(): Readonly<QualityTier> {
     return current;

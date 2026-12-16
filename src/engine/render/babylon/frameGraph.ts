@@ -288,6 +288,13 @@ export class BabylonFrame implements SceneFrame {
   shadowsReadElsewhere = false;
   /** ADR 0780 §1.2: the project's `graphics.textureMipBias` (−2…2), added to the upscaler's mip bias. Set by the renderer. */
   textureMipBias = 0;
+  /**
+   * ADR 0780 §2.3: after a frame, the largest max scale among its cameras whose scale dynamic resolution moves (their
+   * `CameraView.upscaleScale`), or 0 for none: what the renderer's controller is bounded by.
+   */
+  dynamicMaxScale = 0;
+  /** ADR 0780 §3.3: after a frame, the first camera's internal viewport when it upscales (its sizes and scale), else null. */
+  upscaledViewport: ViewportScale | null = null;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
 
@@ -702,9 +709,13 @@ export class BabylonFrame implements SceneFrame {
     this.current = views;
     updateShadowTasks(this.shadowTasks, shadows, this.expander, this.drawUndrawnShadows, views.length === 1 && !this.shadowsReadElsewhere);
     const engine = this.scene.getEngine();
+    this.dynamicMaxScale = 0;
+    this.upscaledViewport = null;
     views.forEach((v, i) => {
       const t = this.views[i];
       if (!t) return;
+      if (t.dynamic) this.dynamicMaxScale = Math.max(this.dynamicMaxScale, t.viewport.maxScale);
+      if (i === 0 && t.screen.upscale) this.upscaledViewport = t.viewport;
       t.geometry.objects.meshes = (v.objects as AbstractMesh[] | undefined) ?? this.scene.meshes;
       t.volumetric?.prepare(this.volumetricSun);
       if (t.subsurface && this.subsurface) t.subsurface.prepare(this.subsurface.drawn ? this.subsurface.profiles : null);
