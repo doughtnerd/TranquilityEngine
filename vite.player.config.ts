@@ -10,6 +10,10 @@ import { CAPTURE_CODEC, DEBUG_LINK, lazyOnly, playerFileList, typescriptTranspil
 // ADR 0425: the player carries no Svelte. A game's UI bundle (Svelte and the renderer) imports the engine pieces the
 // renderer uses from this fixed-name entry, myco-ui-host.js, sharing the engine instance with myco.js.
 const uiHost = uiHostEntry();
+// A player built for a CPU profile (tools/nightcity-bench/profile.mjs, `run.mjs --cpu-profile`): unminified, so the
+// profile keeps every function's name, with source maps (beside the chunks in dist/player/; exports don't copy them),
+// which map its samples back to the TypeScript and Babylon sources.
+const profiling = process.env.MYCO_PLAYER_PROFILE === "1";
 
 export default defineConfig({
   plugins: [
@@ -24,7 +28,8 @@ export default defineConfig({
   build: {
     outDir: "dist/player",
     emptyOutDir: true,
-    sourcemap: false,
+    sourcemap: profiling,
+    minify: !profiling,
     chunkSizeWarningLimit: 5 * 1024, // the engine chunk: three.js, and Rapier with its WebAssembly inlined
     rollupOptions: {
       input: {

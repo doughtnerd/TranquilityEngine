@@ -27,6 +27,10 @@ describe("the mip-bias plugin's shader (guard)", () => {
         // Babylon ends each "!"-pattern replacement with a newline; the read's statement must end before it, as a line
         // holding only ";" is dropped on WebGL2 and the next declaration fails to compile ("'albedoOpacityOut' : syntax error").
         expect(raw).not.toMatch(/mycoMipBias\)\s*\n\s*;/);
+        // A read inside a call (`perturbNormal(TBN,TEXRD(bumpSampler,…).xyz,…)`) has no statement end in its match: Babylon
+        // writes an unmatched group as "undefined", which broke every bump-mapped PBR shader in both languages.
+        expect(raw).not.toContain("undefined");
+        expect(text).toContain(language === "glsl" ? "perturbNormal(TBN,texture(bumpSampler,vBumpUV+uvOffset,mycoMipBias).xyz" : "perturbNormal(TBN,textureSampleBias(bumpSampler,bumpSamplerSampler,fragmentInputs.vBumpUV+uvOffset,uniforms.mycoMipBias).xyz");
         const plain = language === "glsl" ? /\b(?:TEXRD|texture2D)\((\w+Sampler),/g : /\b(?:TEXRD|textureSample)\((\w+Sampler),/g;
         const biased = language === "glsl" ? /\btexture\((\w+Sampler),[^;()]+,mycoMipBias\)/g : /\btextureSampleBias\((\w+Sampler),\w+,[^;()]+,uniforms\.mycoMipBias\)/g;
         const plainNames = new Set([...text.matchAll(plain)].map((x) => x[1]!));
