@@ -16,23 +16,43 @@ const cache = new Map<number, Surface>();
  * The shared surface with these values. Fields a kind doesn't use are dropped (an opaque or cutout surface has the
  * `alpha` blend, no depth prepass and isn't transmissive), so equal surfaces are the same object; `priority` is clamped
  * as stored (`clampPriority`); `reactive` (ADR 0780 §1.4) is held to 0–1 and kept to the upscaler mask's 8 bits
- * (`reactiveLevel`), so it is part of the key.
+ * (`reactiveLevel`), so it is part of the key. `backThenFront` (ADR 0785 §7) is kept only where `keepsBackThenFront`
+ * says.
  */
-export function surfaceOf(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, transmissive = false, reactive = 0): Surface {
+export function surfaceOf(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, transmissive = false, reactive = 0, backThenFront = false): Surface {
   const transparent = kind === "transparent";
   const b = transparent ? blend : "alpha";
   const prepass = transparent && depthPrepass;
   const through = transparent && transmissive;
+  const twoPass = backThenFront && keepsBackThenFront(kind, depthPrepass);
   const p = clampPriority(priority);
   const level = reactiveLevel(reactive);
-  // Bits: kind 0–1, blend 2–3, prepass 4, transmissive 5, priority 6–13, reactive 14–21.
-  const key = KINDS.indexOf(kind) | (BLENDS.indexOf(b) << 2) | (prepass ? 16 : 0) | (through ? 32 : 0) | ((p - PRIORITY_MIN) << 6) | (level << 14);
+  // Bits: kind 0–1, blend 2–3, prepass 4, transmissive 5, priority 6–13, reactive 14–21, back then front 22.
+  const key = KINDS.indexOf(kind) | (BLENDS.indexOf(b) << 2) | (prepass ? 16 : 0) | (through ? 32 : 0) | ((p - PRIORITY_MIN) << 6) | (level << 14) | (twoPass ? 1 << 22 : 0);
   let s = cache.get(key);
   if (!s) {
-    s = Object.freeze({ kind, blend: b, depthPrepass: prepass, priority: p, transmissive: through, reactive: level / 255 });
+    s = Object.freeze({ kind, blend: b, depthPrepass: prepass, priority: p, transmissive: through, reactive: level / 255, backThenFront: twoPass });
     cache.set(key, s);
   }
   return s;
+}
+
+/**
+ * ADR 0785 §7: whether a surface of `kind` keeps an authored `backThenFront`. Only a transparent (or transmissive)
+ * surface draws its back faces first, and not with `depthPrepass`: the prepass writes the front faces' depth, which would
+ * hide the back faces, so the flag is cleared at resolve (HDRP's Back Then Front with its depth prepass off).
+ */
+export function keepsBackThenFront(kind: SurfaceKind, depthPrepass: boolean): boolean {
+  return kind === "transparent" && !depthPrepass;
+}
+
+/**
+ * ADR 0785 §7: whether resolving clears an authored `backThenFront` because of `depthPrepass` (a transparent surface
+ * asked for both). The mapping module warns once when this is true; on an opaque or cutout surface the flag simply
+ * doesn't apply and nothing is reported.
+ */
+export function backThenFrontCleared(kind: SurfaceKind, depthPrepass: boolean, backThenFront: boolean): boolean {
+  return backThenFront && kind === "transparent" && depthPrepass;
 }
 
 /** A reactive value (ADR 0780 §1.4) as the mask stores it: 0–255 (NaN reads as 0). */
@@ -51,6 +71,8 @@ export interface SurfaceRule {
   readonly blend: SurfaceBlend;
   readonly depthPrepass: boolean;
   readonly priority: number;
+  /** ADR 0785 §7: back faces, then front faces (kept only where `keepsBackThenFront` says). */
+  readonly backThenFront: boolean;
 }
 
 /** What an `auto` rule (and glass) resolves from, besides the rule. */
@@ -70,25 +92,26 @@ export function resolveSurface(rule: SurfaceRule, inputs: SurfaceInputs): Surfac
   else if (rule.mode === "auto") kind = inputs.alpha < 1 || inputs.textureAlpha ? "transparent" : "opaque";
   else kind = rule.mode === "blend" ? "transparent" : rule.mode;
   // Thin glass blends with its alpha (the share of the background it lets through), whatever blend was asked for.
-  return surfaceOf(kind, inputs.glass ? "alpha" : rule.blend, rule.depthPrepass, rule.priority);
+  return surfaceOf(kind, inputs.glass ? "alpha" : rule.blend, rule.depthPrepass, rule.priority, false, 0, rule.backThenFront);
 }
 
 const rules = new Map<number, SurfaceRule>();
 const MODES: readonly SurfaceRule["mode"][] = ["auto", "opaque", "cutout", "blend"];
 
 /** The shared rule with these values (rules are kept per material; equal ones are one object). */
-export function surfaceRule(mode: SurfaceRule["mode"], blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0): SurfaceRule {
+export function surfaceRule(mode: SurfaceRule["mode"], blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, backThenFront = false): SurfaceRule {
   const p = clampPriority(priority);
-  const key = MODES.indexOf(mode) | (BLENDS.indexOf(blend) << 2) | (depthPrepass ? 16 : 0) | ((p - PRIORITY_MIN) << 5);
+  // Bits: mode 0–1, blend 2–3, prepass 4, priority 5–12, back then front 13.
+  const key = MODES.indexOf(mode) | (BLENDS.indexOf(blend) << 2) | (depthPrepass ? 16 : 0) | ((p - PRIORITY_MIN) << 5) | (backThenFront ? 1 << 13 : 0);
   let r = rules.get(key);
   if (!r) {
-    r = Object.freeze({ mode, blend, depthPrepass, priority: p });
+    r = Object.freeze({ mode, blend, depthPrepass, priority: p, backThenFront });
     rules.set(key, r);
   }
   return r;
 }
 
 /** The rule of a material whose surface is fixed by its kind (graphs, shader assets): no `auto`. */
-export function fixedRule(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0): SurfaceRule {
-  return surfaceRule(kind === "transparent" ? "blend" : kind, blend, depthPrepass, priority);
+export function fixedRule(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, backThenFront = false): SurfaceRule {
+  return surfaceRule(kind === "transparent" ? "blend" : kind, blend, depthPrepass, priority, backThenFront);
 }
