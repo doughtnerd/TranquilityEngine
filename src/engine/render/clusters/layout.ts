@@ -14,7 +14,7 @@
  * References: Bevy `crates/bevy_pbr/src/meshlet/` (MIT/Apache-2.0, `79896718`): `asset.rs:66-108`, `cull_shared.wesl`;
  * meshoptimizer `demo/clusterlod.h:102-116` (the error projection).
  */
-import { BVH_CHILDREN, BVH_EMPTY, BVH_LEAF, CLUSTER_MAX_TRIANGLES, CLUSTER_NONE, CLUSTER_VERTEX, TANGENT_SIGN_BIT, TERMINAL_ERROR } from "../../models/clusters/types";
+import { BVH_CHILDREN, BVH_EMPTY, BVH_LEAF, CLUSTER_MAX_TRIANGLES, CLUSTER_NONE, CLUSTER_STREAM, QUANTIZED, TANGENT_SIGN_BIT, TERMINAL_ERROR } from "../../models/clusters/types";
 
 /** The WGSL types a record's field can have (storage address space). */
 export type WgslType = "f32" | "u32" | "i32" | "vec2f" | "vec2u" | "vec3f" | "vec3u" | "vec4f" | "vec4u" | "mat4x4f" | `array<${"f32" | "u32" | "vec4f" | "vec4u"}, ${number}>`;
@@ -36,10 +36,14 @@ export interface GpuRecord {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Geometry pool (one `array<u32>`; ADR 0781 §3 "Geometry pool"). Pages sit in it byte for byte (`pageByteLength`).
+// Geometry pool (one `array<u32>`; ADR 0781 §3 "Geometry pool"). Pages sit in it byte for byte, in the version-2 layout.
 
-/** A vertex record in the pool: `CLUSTER_VERTEX` of `models/clusters/types.ts`, the page format. */
-export const VERTEX = CLUSTER_VERTEX;
+/**
+ * A cluster's vertex block in the pool: `QUANTIZED` of `models/clusters/types.ts` (a header, then records whose fields
+ * depend on the mesh's `CLUSTER_STREAM` bits). The pool is `array<u32>`, so the block is read word by word through the
+ * `CLUSTER_BLOCK_*` and `CLUSTER_STREAM_*` constants rather than a struct.
+ */
+export const BLOCK = QUANTIZED;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Cull data (per mesh, uploaded when a mesh loads; residency bits with pages).
@@ -70,12 +74,13 @@ export const GROUP_FLAGS = { RESIDENT: 1 } as const;
  * - `BOX_MIN`, `BOX_MAX` (vec3f): its box, model space.
  * - `PACKED` (u32): triangles (bits 0–7, 1–128), surface slot (bits 8–23), DAG level (bits 24–30, its group's `depth`,
  *   0 finest, clamped to 127; the id pass's level view reads it), `FINER_RESIDENT` (bit 31).
- * - `VERTEX` (u32): the pool word of its first vertex record.
+ * - `VERTEX` (u32): the pool word of its vertex block's header (`QUANTIZED`, version 2).
  * - `INDEX` (u32): the pool byte of its first index.
- * - `COLOR` (u32): the pool word of its first colour, `NONE` without colours.
+ * - `GROUP` (u32): the global group it belongs to (the drawn mark streaming reads back; its colours are in its vertex
+ *   records since the version-2 layout).
  * - `REFINED` (u32): the global group it was simplified from, `NONE` at level 0 (streaming marks it wanted).
  */
-export const CLUSTER = { WORDS: 16, SPHERE: 0, BOX_MIN: 4, ERROR: 7, BOX_MAX: 8, PACKED: 11, VERTEX: 12, INDEX: 13, COLOR: 14, REFINED: 15 } as const;
+export const CLUSTER = { WORDS: 16, SPHERE: 0, BOX_MIN: 4, ERROR: 7, BOX_MAX: 8, PACKED: 11, VERTEX: 12, INDEX: 13, GROUP: 14, REFINED: 15 } as const;
 /** Fields of `CLUSTER.PACKED`. */
 export const CLUSTER_PACKED = {
   TRIANGLES_MASK: 0xff,
@@ -205,17 +210,6 @@ const u32 = (name: string, word: number, atomic = false): RecordField => ({ name
 /** Every record, as its WGSL struct is generated. */
 export const RECORDS: readonly GpuRecord[] = [
   {
-    name: "ClusterVertex",
-    words: VERTEX.WORDS,
-    fields: [
-      { name: "position", word: VERTEX.POSITION, type: "vec3f" },
-      u32("normal", VERTEX.NORMAL),
-      { name: "uv", word: VERTEX.UV, type: "vec2f" },
-      u32("tangent", VERTEX.TANGENT),
-      u32("lightmapUv", VERTEX.LIGHTMAP_UV),
-    ],
-  },
-  {
     name: "ClusterMeshRecord",
     words: MESH.WORDS,
     fields: [u32("firstNode", MESH.FIRST_NODE), u32("firstGroup", MESH.FIRST_GROUP), u32("firstCluster", MESH.FIRST_CLUSTER), u32("firstPage", MESH.FIRST_PAGE), u32("nodes", MESH.NODES), u32("groups", MESH.GROUPS), u32("clusters", MESH.CLUSTERS), u32("surfaces", MESH.SURFACES)],
@@ -247,7 +241,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("packed", CLUSTER.PACKED),
       u32("vertex", CLUSTER.VERTEX),
       u32("index", CLUSTER.INDEX),
-      u32("color", CLUSTER.COLOR),
+      u32("group", CLUSTER.GROUP),
       u32("refined", CLUSTER.REFINED),
     ],
   },
@@ -346,6 +340,17 @@ const CONSTANTS: readonly (readonly [string, number, "u32" | "f32"])[] = [
   ["CLUSTER_ID_TRIANGLE_BITS", ID_TRIANGLE_BITS, "u32"],
   ["CLUSTER_TANGENT_SIGN_BIT", TANGENT_SIGN_BIT, "u32"],
   ["CLUSTER_TERMINAL_ERROR", TERMINAL_ERROR, "f32"],
+  ["CLUSTER_BLOCK_HEADER_WORDS", BLOCK.HEADER_WORDS, "u32"],
+  ["CLUSTER_BLOCK_STREAMS", BLOCK.STREAMS, "u32"],
+  ["CLUSTER_BLOCK_ORIGIN", BLOCK.ORIGIN, "u32"],
+  ["CLUSTER_BLOCK_STEP", BLOCK.STEP, "u32"],
+  ["CLUSTER_BLOCK_UV_ORIGIN", BLOCK.UV_ORIGIN, "u32"],
+  ["CLUSTER_BLOCK_UV_STEP", BLOCK.UV_STEP, "u32"],
+  ["CLUSTER_STREAM_NORMAL", CLUSTER_STREAM.NORMAL, "u32"],
+  ["CLUSTER_STREAM_TANGENT", CLUSTER_STREAM.TANGENT, "u32"],
+  ["CLUSTER_STREAM_UV", CLUSTER_STREAM.UV, "u32"],
+  ["CLUSTER_STREAM_LIGHTMAP_UV", CLUSTER_STREAM.LIGHTMAP_UV, "u32"],
+  ["CLUSTER_STREAM_COLOR", CLUSTER_STREAM.COLOR, "u32"],
 ];
 
 /** Size and alignment in bytes of each WGSL type a field can have (WGSL §"Memory layout", storage address space). */

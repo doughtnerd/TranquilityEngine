@@ -7,8 +7,9 @@
  *
  * Packing a cluster mesh: each `ClusterMesh` table goes to its GPU record (`MESH`, `NODE_SLOT`, `GROUP`, `CLUSTER`) with
  * the mesh's bases added to node, group, cluster and page indices. A cluster's pool addresses come from its group's
- * page (`setPage`): `VERTEX = page.word + vertexOffset × 8`, `COLOR = page.word + vertices × 8 + vertexOffset` (or
- * `NONE`), `INDEX = (page.word + vertices × (8 + colours)) × 4 + indexOffset`. `FINER_RESIDENT` is set on a cluster when
+ * page (`setPage`), in the version-2 quantised layout (`QUANTIZED`): `VERTEX = page.word + vertexOffset` (the cluster's
+ * block header word) and `INDEX = page.word × 4 + indexOffset` (a byte address). `CLUSTER.GROUP` is the cluster's own
+ * global group, for streaming's drawn marks. `FINER_RESIDENT` is set on a cluster when
  * its `refined` group's page is resident, `GROUP_FLAGS.RESIDENT` on a group when its own is. An instance's world box and
  * `ERROR_SCALE` are computed from its matrix and its mesh's bounds.
  *
@@ -18,7 +19,7 @@
  *
  * Reference: the box through a matrix is Arvo's, "Transforming Axis-Aligned Bounding Boxes" (Graphics Gems, 1990).
  */
-import { CLUSTER_STREAM, type ClusterMesh } from "../../models/clusters/types";
+import type { ClusterMesh } from "../../models/clusters/types";
 import type { GpuCommands } from "../gpuKernels/commands";
 import { RangeAllocator, type Range } from "../gpuKernels/rangeAllocator";
 import { BUFFER, type BufferFactory, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
@@ -181,7 +182,6 @@ interface MeshEntry {
   readonly groups: Range;
   readonly clusters: Range;
   readonly pages: Range;
-  readonly colors: boolean;
   /** The clusters simplified from each local group (CSR: `refinedStart` has `groups + 1` entries), local indices. */
   readonly refinedStart: Uint32Array;
   readonly refinedBy: Uint32Array;
@@ -316,7 +316,7 @@ export class ClusterTables {
     const fill = refinedStart.slice(0, groupCount);
     for (let i = 0; i < c.count; i++) if (c.refined[i] !== NONE) refinedBy[fill[c.refined[i]]++] = i;
 
-    const entry: MeshEntry = { mesh, nodes, groups, clusters, pages, colors: (mesh.streams & CLUSTER_STREAM.COLOR) !== 0, refinedStart, refinedBy };
+    const entry: MeshEntry = { mesh, nodes, groups, clusters, pages, refinedStart, refinedBy };
     this.meshes[handle] = entry;
     this.writeMesh(handle, entry);
     return handle;
@@ -332,8 +332,6 @@ export class ClusterTables {
     const m = e.mesh, c = m.clusters;
     const groupT = this.groupTable, clusterT = this.clusterTable;
     const firstGroup = m.pages.firstGroup[page], groupEnd = firstGroup + m.pages.groupCount[page];
-    const vertices = m.pages.vertices[page];
-    const colors = e.colors ? 1 : 0;
     const gBase = e.groups.offset, cBase = e.clusters.offset;
     for (let g = firstGroup; g < groupEnd; g++) {
       const gr = (gBase + g) * GROUP.WORDS;
@@ -342,15 +340,9 @@ export class ClusterTables {
       const first = m.groups.firstCluster[g], end = first + m.groups.clusterCount[g];
       for (let i = first; i < end; i++) {
         const r = (cBase + i) * CLUSTER.WORDS;
-        if (at) {
-          clusterT.u32[r + CLUSTER.VERTEX] = at.word + c.vertexOffset[i] * 8;
-          clusterT.u32[r + CLUSTER.COLOR] = colors ? at.word + vertices * 8 + c.vertexOffset[i] : NONE;
-          clusterT.u32[r + CLUSTER.INDEX] = (at.word + vertices * (8 + colors)) * 4 + c.indexOffset[i];
-        } else {
-          clusterT.u32[r + CLUSTER.VERTEX] = NONE;
-          clusterT.u32[r + CLUSTER.COLOR] = NONE;
-          clusterT.u32[r + CLUSTER.INDEX] = NONE;
-        }
+        // Version 2 (`QUANTIZED`): the block's header word and the first index byte, each from the page's start.
+        clusterT.u32[r + CLUSTER.VERTEX] = at ? at.word + c.vertexOffset[i] : NONE;
+        clusterT.u32[r + CLUSTER.INDEX] = at ? at.word * 4 + c.indexOffset[i] : NONE;
       }
       clusterT.changed(cBase + first, end - first);
       for (let k = e.refinedStart[g]; k < e.refinedStart[g + 1]; k++) {
@@ -602,7 +594,7 @@ export class ClusterTables {
       ct.u32[at + CLUSTER.PACKED] = (c.triangleCount[i] & CLUSTER_PACKED.TRIANGLES_MASK) | ((c.surface[i] & CLUSTER_PACKED.SURFACE_MASK) << CLUSTER_PACKED.SURFACE_SHIFT) | (level << CLUSTER_PACKED.LEVEL_SHIFT);
       ct.u32[at + CLUSTER.VERTEX] = NONE;
       ct.u32[at + CLUSTER.INDEX] = NONE;
-      ct.u32[at + CLUSTER.COLOR] = NONE;
+      ct.u32[at + CLUSTER.GROUP] = c.group[i] + gBase; // its own group, for streaming's drawn marks
       ct.u32[at + CLUSTER.REFINED] = c.refined[i] === NONE ? NONE : c.refined[i] + gBase;
     }
     ct.changed(cBase, c.count);

@@ -89,7 +89,7 @@ export async function cachedLods(host: LodHost, source: LodSource, settings: Lod
  * What the cluster builder makes, beyond its input: bumped whenever the same input would give another cluster mesh (the
  * DAG builder, the page split, the BVH, the file layout), so a `.mycoclusters` entry made by an older builder is never hit.
  */
-const CLUSTER_BUILDER_VERSION = 1;
+const CLUSTER_BUILDER_VERSION = 2; // 2: quantised pages (`.mycoclusters` version 2, ADR 0781 wave 4)
 
 /** The cache key of `source` built into clusters with `settings`: what `ClusterFileMeshJson.key` stores. */
 export function clusterCacheKey(source: LodSource, settings: ClusterSettings): string {
