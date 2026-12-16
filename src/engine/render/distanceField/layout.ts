@@ -183,6 +183,21 @@ export const BRICK_COORD = {
  */
 export const STASH = { WORDS: 4, COORD: 0, SLOT: 1, MOVERS: 2, IDLE_FRAMES: 3 } as const;
 
+/**
+ * A stash slot's content in the stash pool (`array<u32>`, one slot after another): a brick's still bytes at each level,
+ * four to a word, x fastest: level 0's 8³ (`MIP0`, 128 words), level 1's 4³ (`MIP1`, 16 words), level 2's 2³ (`MIP2`,
+ * 2 words).
+ */
+export const STASH_BRICK = { WORDS: 146, MIP0: 0, MIP1: 128, MIP2: 144 } as const;
+
+/**
+ * A terrain heightmap in the field (`INSTANCE_SOURCE.HEIGHTMAP`; wave 2). Its instance's local space has the heightmap's
+ * first sample at (0, ·, 0), x along columns and z along rows, heights in y.
+ * - `FIRST` (u32): its first height in the heights buffer (`array<f32>`, row-major, x fastest).
+ * - `COLUMNS`, `ROWS` (u32): samples per row and rows (2 at least each). `CELL` (f32): the spacing, local units.
+ */
+export const HEIGHTMAP = { WORDS: 4, FIRST: 0, COLUMNS: 1, ROWS: 2, CELL: 3 } as const;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // GPU counters (atomic u32, reset each frame, read back late by `counters.ts`)
 
@@ -253,6 +268,11 @@ export const RECORDS: readonly GpuRecord[] = [
     fields: [field("coord", BRICK.COORD, "u32"), field("firstPair", BRICK.FIRST_PAIR, "u32"), field("pairs", BRICK.PAIRS, "u32"), field("stash", BRICK.STASH, "u32")],
   },
   {
+    name: "FieldHeightmap",
+    words: HEIGHTMAP.WORDS,
+    fields: [field("first", HEIGHTMAP.FIRST, "u32"), field("columns", HEIGHTMAP.COLUMNS, "u32"), field("rows", HEIGHTMAP.ROWS, "u32"), field("cell", HEIGHTMAP.CELL, "f32")],
+  },
+  {
     name: "FieldStash",
     words: STASH.WORDS,
     fields: [field("coord", STASH.COORD, "u32"), field("slot", STASH.SLOT, "u32"), field("movers", STASH.MOVERS, "u32"), field("idleFrames", STASH.IDLE_FRAMES, "u32")],
@@ -297,6 +317,10 @@ const CONSTANTS: readonly WgslConstant[] = [
   ["FIELD_CLIPMAP0_EXTENT", CLIPMAP0_EXTENT, "f32"],
   ["FIELD_MAX_ATLAS_PAGES", MAX_ATLAS_PAGES, "u32"],
   ["FIELD_NONE", NONE, "u32"],
+  ["FIELD_STASH_BRICK_WORDS", STASH_BRICK.WORDS, "u32"],
+  ["FIELD_STASH_MIP1", STASH_BRICK.MIP1, "u32"],
+  ["FIELD_STASH_MIP2", STASH_BRICK.MIP2, "u32"],
+  ["FIELD_ATLAS_PAGE_SIZE", ATLAS_PAGE_SIZE, "u32"],
   ...(Object.keys(INSTANCE_SOURCE) as (keyof typeof INSTANCE_SOURCE)[]).map((k): WgslConstant => [`FIELD_SOURCE_${k}`, INSTANCE_SOURCE[k], "u32"]),
   ...(Object.keys(INSTANCE_FLAGS) as (keyof typeof INSTANCE_FLAGS)[]).map((k): WgslConstant => [`FIELD_INSTANCE_FLAG_${k}`, INSTANCE_FLAGS[k], "u32"]),
   ...(Object.keys(FIELD_ENTRY_FLAGS) as (keyof typeof FIELD_ENTRY_FLAGS)[]).map((k): WgslConstant => [`FIELD_ENTRY_FLAG_${k}`, FIELD_ENTRY_FLAGS[k], "u32"]),
