@@ -31,6 +31,15 @@ export const cloudAtlasSize = (n: CloudNoiseLayout): [number, number] => [n.colu
 /** Metres one period of the base noise spans at a layer's `scale` 1; the detail noise repeats 8 times in it. */
 export const CLOUD_BASE_TILE = 12000;
 export const CLOUD_DETAIL_RATIO = 8;
+/**
+ * ADR 0774: the edges of the smoothstep that spreads the base noise's shape (Perlin-Worley remapped by its Worley
+ * octaves, Schneider's `base_cloud`) evenly over 0–1 before `coverage` cuts it. The generated shape is about normal,
+ * mean 0.831 and standard deviation 0.036 (almost all of it within 0.75–0.90), so `coverage` taken straight against it
+ * drew nothing below about 0.25 and only wisps below 0.4. A smoothstep over the mean ± 1.88 deviations has the normal
+ * distribution's slope at its middle and stands in for its cumulative distribution: with it, `coverage` is about the
+ * share of the shell's area holding cloud, as the sky format says it is.
+ */
+export const CLOUD_BASE_RANGE: readonly [number, number] = [0.763, 0.899];
 /** Extinction per metre of the densest cloud at a layer's `density` 1. */
 export const CLOUD_EXTINCTION = 0.02;
 /** Metres of march along a view ray at most; clouds fade into the sky over its second half. */
