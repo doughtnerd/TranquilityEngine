@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { actionSetsOf, addActionSet, addLayer, canAddLayer, layersOf, removeLayer, renameLayer, moveActionSetTo, removeActionSet, addAutoload, addSortingLayer, autoloadsOf, removeAutoload, sortingLayersOf, addTier, graphicsOf, isYSortedLayer, removeSortingLayer, renameSortingLayer, setYSortedLayer, moveTier, removeTier, renameTier, setPlatformDefault, setAutoDetect, setDefaultTier, setTargetFrameRate, setTierValue, moveAutoload, moveSortingLayer, setName, settingsKeys, settingsProblems, settingsWarnings, setValue, withSettings, type SettingsDraft } from "./projectSettingsModel";
+import { actionSetsOf, addActionSet, addLayer, canAddLayer, layersOf, removeLayer, renameLayer, moveActionSetTo, removeActionSet, addAutoload, addSortingLayer, autoloadsOf, removeAutoload, sortingLayersOf, addTier, graphicsOf, isYSortedLayer, removeSortingLayer, renameSortingLayer, setYSortedLayer, moveTier, removeTier, renameTier, setPlatformDefault, setAutoDetect, setDefaultTier, setTargetFrameRate, setTextureMipBias, setTierValue, moveAutoload, moveSortingLayer, setName, settingsKeys, settingsProblems, settingsWarnings, setValue, withSettings, type SettingsDraft } from "./projectSettingsModel";
 import { raw, readDraft } from "./testing";
+import { UPSCALE_MODES } from "../engine/core/graphics";
 
 const FLAPPY = raw["../../samples/flappy/project.json"];
 const flappy = () => readDraft(JSON.parse(FLAPPY));
@@ -244,6 +245,45 @@ describe("the Project panel's settings", () => {
       expect(settingsProblems(setTierValue(readDraft({}), 0, "lodFirstLevel", 1.5)).length).toBeGreaterThan(0);
       expect(settingsProblems(setTierValue(readDraft({}), 0, "occlusionBuffer", "huge")).length).toBeGreaterThan(0);
       expect(settingsProblems(setTierValue(readDraft({}), 0, "occlusionViews", 99)).length).toBeGreaterThan(0);
+    });
+
+    it("sets a tier's upscaling, dynamic resolution and its minimum (ADR 0780 §1.7), reporting bad values", () => {
+      for (const mode of UPSCALE_MODES) {
+        const d = setTierValue(readDraft({}), 2, "upscaling", mode);
+        expect(graphicsOf(d).tiers[2].upscaling).toBe(mode);
+        expect(settingsProblems(d)).toEqual([]);
+        expect(JSON.parse(withSettings("{}", d, {})).graphics.tiers[2].upscaling).toBe(mode);
+      }
+      for (const on of [true, false]) {
+        const d = setTierValue(readDraft({}), 1, "dynamicResolution", on);
+        expect(graphicsOf(d).tiers[1].dynamicResolution).toBe(on);
+        expect(settingsProblems(d)).toEqual([]);
+      }
+      for (const min of [0.33, 0.5, 0.75, 1]) {
+        const d = setTierValue(readDraft({}), 3, "dynamicResolutionMin", min);
+        expect(graphicsOf(d).tiers[3].dynamicResolutionMin).toBe(min);
+        expect(settingsProblems(d)).toEqual([]);
+      }
+      const bad = (key: "upscaling" | "dynamicResolution" | "dynamicResolutionMin", v: unknown) => messages(setTierValue(readDraft({}), 2, key, v));
+      expect(bad("upscaling", "fsr3")).toEqual([expect.stringContaining("upscaling")]);
+      expect(bad("dynamicResolution", "yes")).toEqual([expect.stringContaining("dynamicResolution")]);
+      expect(bad("dynamicResolutionMin", 0.2)).toEqual([expect.stringContaining("dynamicResolutionMin")]);
+      expect(bad("dynamicResolutionMin", 1.5)).toEqual([expect.stringContaining("dynamicResolutionMin")]);
+    });
+
+    it("sets the project's texture mip bias (ADR 0780 §1.7), writing nothing at 0 and reporting one out of range", () => {
+      for (const bias of [-2, -0.5, 1, 2]) {
+        const d = setTextureMipBias(readDraft({}), bias);
+        expect(graphicsOf(d).textureMipBias).toBe(bias);
+        expect(settingsProblems(d)).toEqual([]);
+        expect(JSON.parse(withSettings("{}", d, {})).graphics.textureMipBias).toBe(bias);
+      }
+      const cleared = setTextureMipBias(setTextureMipBias(readDraft({}), 1), 0);
+      expect(cleared.graphics).not.toHaveProperty("textureMipBias");
+      expect(graphicsOf(cleared).textureMipBias).toBeUndefined();
+      // Changing a tier keeps it.
+      expect(graphicsOf(setTierValue(setTextureMipBias(readDraft({}), -1), 0, "bloom", true)).textureMipBias).toBe(-1);
+      expect(messages(setTextureMipBias(readDraft({}), 3))).toEqual([expect.stringContaining("textureMipBias")]);
     });
 
     it("reorders tiers within bounds", () => {
