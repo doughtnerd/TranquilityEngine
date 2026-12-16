@@ -7,7 +7,7 @@
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { describe, expect, it } from "vitest";
 import type { KslValue } from "../shaderSource/kslJs";
-import { depthClipFovFactor, rcasSharpness, UPSCALER_ACCUMULATE, UPSCALER_GUIDES_DEFINE, UPSCALER_PREPARE, UPSCALER_SHARPEN } from "./upscalerShaders";
+import { depthClipFovFactor, rcasSharpness, UPSCALER_ACCUMULATE, UPSCALER_GUIDES, UPSCALER_PREPARE, UPSCALER_SHARPEN } from "./upscalerShaders";
 
 type V = number[];
 type Tex = (uv: number[]) => number[];
@@ -246,7 +246,7 @@ describe("accumulate", () => {
   };
   const run = (uv: V, textures: Record<string, Tex> = {}, jitter?: V, defines?: string[]) => {
     const p = UPSCALER_ACCUMULATE.source.js({ uniforms: uniforms(jitter), textures: { ...base, ...textures }, defines });
-    return { out: p.fn("mycoUpAccumulate")(uv) as V, lock: p.global("mycoUpOutLock") as V, luma: p.global("mycoUpOutLuma") as V, depth: p.global("mycoUpOutDepth") as number };
+    return { out: p.fn("mycoUpAccumulate")(uv) as V, lock: p.global("mycoUpOutLock") as V, luma: p.global("mycoUpOutLuma") as V };
   };
 
   it("a still, flat scene stays put; a cut restarts from the frame (reactive 1)", () => {
@@ -272,13 +272,18 @@ describe("accumulate", () => {
     // No jitter, 2×: internal pixel (100, 100)'s sample lands in output pixel (201, 201), not 200 in either axis.
     const fresh = { upLockLuma: line, upHistory: constant([...colour.slice(0, 3), 0]) };
     const at = (x: number, y = 201) => run(outputUv(x, y), fresh, [0, 0, 0, 8]).lock;
-    expect(at(201)[2]).toBeGreaterThan(0.5);
-    expect(at(201)[3]).toBeGreaterThan(0);
-    expect(at(200)[2]).toBe(0);
-    expect(at(201, 200)[2]).toBe(0);
+    // The lock status target: lifetime, temporal luma (RG16F).
+    expect(at(201)[0]).toBeGreaterThan(0.5);
+    expect(at(201)[1]).toBeGreaterThan(0);
+    expect(at(200)[0]).toBe(0);
+    expect(at(201, 200)[0]).toBe(0);
     // Jittered by +0.5 pixel in x the sample sits at 100.0 internal, output 200.
-    expect(run(outputUv(200, 201), fresh, [0.5, 0, 0, 8]).lock[2]).toBeGreaterThan(0.5);
-    expect(run(outputUv(201, 201), fresh, [0.5, 0, 0, 8]).lock[2]).toBe(0);
+    expect(run(outputUv(200, 201), fresh, [0.5, 0, 0, 8]).lock[0]).toBeGreaterThan(0.5);
+    expect(run(outputUv(201, 201), fresh, [0.5, 0, 0, 8]).lock[0]).toBe(0);
+    // Last frame's lock is read from the same channels it was written to.
+    const kept = run(outputUv(300, 200), { upLockStatus: constant([1, 0.5, 0, 1]) }, [0, 0, 0, 8]).lock;
+    expect(kept[0]).toBeGreaterThan(0);
+    expect(kept[1]).toBe(0.5);
   });
 
   it("the luma history shifts by one frame", () => {
@@ -287,11 +292,34 @@ describe("accumulate", () => {
     close(r.luma, [Math.round((y / (1 + y)) * 255) / 255, 0.1, 0.2, 0.3]);
   });
 
-  it("with the guides, writes the nearest internal texel's blur velocity and dilated depth", () => {
-    const r = run(outputUv(300, 200), { upBlurVelocity: constant([0.6, 0.4, 0, 1]), upDilatedDepth: constant([7, 0, 0, 1]) }, undefined, [UPSCALER_GUIDES_DEFINE]);
-    close(r.lock.slice(0, 2), [0.6, 0.4]);
-    expect(r.depth).toBe(7);
-    expect(run(outputUv(300, 200)).lock.slice(0, 2)).toEqual([0, 0]);
+});
+
+describe("guides (ADR 0780 §1.6)", () => {
+  /** Babylon's object motion blur (motionBlur.fragment, OBJECT_BASED): the velocity it decodes from a texel. */
+  const blurVelocity = (t: V) => [0, 1].map((i) => Math.sign(t[i] * 2 - 1) * Math.abs(t[i] * 2 - 1) ** 3 * t[3]);
+
+  it("writes the nearest internal texel's encoded velocity whole, its coverage in alpha, and its dilated depth", () => {
+    const encoded = (uv: number[]): number[] => {
+      const [x, y] = pixelOf(uv);
+      return x === 150 && y === 100 ? [0.8, 0.3, 0, 0.5] : [0.5, 0.5, 0, 1];
+    };
+    const p = UPSCALER_GUIDES.source.js({ uniforms: uniforms(), textures: { upBlurVelocity: encoded, upDilatedDepth: (uv) => [pixelOf(uv)[0] === 150 ? 7 : 3, 0, 0, 1] } });
+    // Output pixel (300, 200) at 2×: internal (150, 100).
+    const guide = p.fn("mycoUpGuides")(outputUv(300, 200)) as V;
+    expect(guide).toEqual([0.8, 0.3, 0, 0.5]);
+    expect(p.global("mycoUpOutDepth")).toBe(7);
+    // What motion blur reads from it is what it would read from the internal velocity there: coverage included.
+    close(blurVelocity(guide), blurVelocity([0.8, 0.3, 0, 0.5]));
+    expect(p.fn("mycoUpGuides")(outputUv(301, 201))).toEqual([0.8, 0.3, 0, 0.5]);
+    expect(p.fn("mycoUpGuides")(outputUv(302, 200))).toEqual([0.5, 0.5, 0, 1]);
+  });
+
+  it("reads through the internal viewport: a smaller sub-rectangle of the max-size target", () => {
+    // Dynamic resolution at half the max: 480×270 drawn in the 960×540 target.
+    const sub = { ...uniforms(), upRender: [480, 270, 1 / 480, 1 / 270], mycoViewport: [0.5, 0.5, 0.5, 0.5] };
+    const p = UPSCALER_GUIDES.source.js({ uniforms: sub, textures: { upBlurVelocity: (uv) => [...pixelOf(uv), 0, 1], upDilatedDepth: () => [1, 0, 0, 1] } });
+    // Output pixel (1900, 1000) is internal (475, 250) of the 480×270 view: that texel of the target.
+    expect((p.fn("mycoUpGuides")(outputUv(1900, 1000)) as V).slice(0, 2)).toEqual([475, 250]);
   });
 });
 
@@ -308,13 +336,20 @@ describe("sharpen", () => {
 });
 
 describe("registration", () => {
-  it("registers prepare, accumulate and sharpen in both languages, with MRT outputs", () => {
-    for (const s of [UPSCALER_PREPARE, UPSCALER_ACCUMULATE, UPSCALER_SHARPEN]) {
-      expect(ShaderStore.ShadersStore[`${s.name}PixelShader`]).toContain("void main(void)");
-      expect(ShaderStore.ShadersStoreWGSL[`${s.name}PixelShader`]).toContain("@fragment");
+  it("registers prepare, accumulate, the guides and sharpen in both languages, with MRT outputs (at most four: WebGL2's guarantee)", () => {
+    for (const s of [UPSCALER_PREPARE, UPSCALER_ACCUMULATE, UPSCALER_GUIDES, UPSCALER_SHARPEN]) {
+      const glsl = ShaderStore.ShadersStore[`${s.name}PixelShader`]!;
+      const wgsl = ShaderStore.ShadersStoreWGSL[`${s.name}PixelShader`]!;
+      expect(glsl).toContain("void main(void)");
+      expect(wgsl).toContain("@fragment");
+      expect(glsl).not.toContain("layout(location = 4)");
+      expect(wgsl).not.toContain("fragData4");
     }
     expect(ShaderStore.ShadersStore[`${UPSCALER_PREPARE.name}PixelShader`]).toContain("layout(location = 3) out vec4 mycoOut3;");
     expect(ShaderStore.ShadersStoreWGSL[`${UPSCALER_PREPARE.name}PixelShader`]).toContain("fragmentOutputs.fragData3 = mycoUpMasks(uv, nearest);");
-    expect(ShaderStore.ShadersStoreWGSL[`${UPSCALER_ACCUMULATE.name}PixelShader`]).toMatch(/#ifdef MYCO_UP_GUIDES\n {2}fragmentOutputs\.fragData3/);
+    expect(ShaderStore.ShadersStoreWGSL[`${UPSCALER_ACCUMULATE.name}PixelShader`]).toContain("fragmentOutputs.fragData2 = mycoUpOutLuma;");
+    expect(ShaderStore.ShadersStoreWGSL[`${UPSCALER_ACCUMULATE.name}PixelShader`]).not.toContain("fragData3");
+    expect(ShaderStore.ShadersStore[`${UPSCALER_GUIDES.name}PixelShader`]).toContain("mycoOut0 = mycoUpGuides(uv);");
+    expect(ShaderStore.ShadersStoreWGSL[`${UPSCALER_GUIDES.name}PixelShader`]).toContain("fragmentOutputs.fragData1 = vec4f(mycoUpOutDepth, 0.0, 0.0, 1.0);");
   });
 });

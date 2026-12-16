@@ -92,7 +92,9 @@ class Watch implements AutoQuality {
     if (!Graphics.autoDetected) return this.stop(); // the player chose a tier meanwhile
     const verdict = this.monitor.frame(dt);
     if (verdict === "done") return this.stop();
-    if (verdict === "stepDown") {
+    // ADR 0780 §2.3: while dynamic resolution can still lower the resolution, it goes first; the tier steps only once
+    // the scale sits at its floor (the slow frames that got it there still count then).
+    if (verdict === "stepDown" && (Graphics._resolution?.atFloor ?? true)) {
       const tiers = Graphics.tiers;
       const i = tiers.indexOf(Graphics.quality);
       if (i > 0) {

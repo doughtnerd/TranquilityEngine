@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { defaultGraphics, type GraphicsSettings } from "../core/graphics";
 import { MemoryStorage, Storage } from "../platform/Storage";
 import { AUTO_QUALITY_KEY, startAutoQuality, type AutoQuality } from "../render/autoQuality";
+import { DynamicResolutionFeed } from "../render/dynamicResolution";
 import { Graphics } from "../render/Graphics";
 
 // Automatic quality (ADR 0055, 0322): whether to detect, the first pick, step-down from frame times and the saved
@@ -150,6 +151,49 @@ describe("stepping down from frame times", () => {
     // 29 load hitches would otherwise count as slow time; then fast frames only.
     feed(aq, 29, 0.2);
     expect(feed(aq, 2000, FAST).changes).toEqual([]);
+  });
+
+  it("lets dynamic resolution go first: no step while its scale is above the floor, then steps (ADR 0780 §2.3)", () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const resolution = { atFloor: false };
+    Graphics._resolution = resolution;
+    try {
+      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      expect(feed(aq, 200, SLOW).changes).toEqual([]); // 8.5 s of slow frames, inside the 10 s it watches
+      resolution.atFloor = true;
+      // The slow frames that brought it to the floor count: the step comes at once.
+      expect(feed(aq, 1, SLOW).changes.map((c) => c.tier)).toEqual(["High"]);
+    } finally {
+      Graphics._resolution = null;
+      info.mockRestore();
+    }
+  });
+
+  it("with the renderer's controller: steps only once slow GPU frames have taken the scale to its floor", () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const dynamic = new DynamicResolutionFeed();
+    Graphics._resolution = dynamic;
+    try {
+      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      let floorAt = -1;
+      let stepAt = -1;
+      for (let i = 1; i <= 400 && stepAt < 0; i++) {
+        // Quality mode (max 2/3), floor 0.5; a GPU over budget at every scale (17 ms at the floor: no panic).
+        const scale = dynamic.scale;
+        dynamic.frame(2 / 3, 0.5, 60, 68 * scale * scale, 2, 50);
+        if (floorAt < 0 && dynamic.atFloor) floorAt = i;
+        if (feed(aq, 1, SLOW).changes.length) stepAt = i;
+      }
+      expect(floorAt).toBeGreaterThan(0);
+      expect(stepAt).toBeGreaterThanOrEqual(floorAt);
+      expect(Graphics.quality).toBe("High");
+      // Nothing resolves dynamically: tiers step as before.
+      dynamic.frame(0, 0.5, 60, Number.NaN, 2, 50);
+      expect(dynamic.atFloor).toBe(true);
+    } finally {
+      Graphics._resolution = null;
+      info.mockRestore();
+    }
   });
 
   it("stops as soon as the player picks a tier", async () => {

@@ -14,6 +14,7 @@
  * Allocates nothing per frame: `setScale` and `bindViewportScale` write numbers.
  */
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import type { IViewportLike } from "@babylonjs/core/Maths/math.like.js";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { internalSize } from "../upscaling";
 
@@ -148,6 +149,23 @@ export class ViewportScale {
     this.w = this.current >= this.max ? this.allocW : Math.min(this.allocW, internalSize(this.outW, this.current));
     this.h = this.current >= this.max ? this.allocH : Math.min(this.allocH, internalSize(this.outH, this.current));
   }
+}
+
+/**
+ * `viewport`'s sub-rectangle as Babylon's relative viewport (a post-process task's `viewport`), read live when the pass
+ * draws: made once, it allocates nothing per frame.
+ */
+export function relativeViewport(viewport: ViewportScale): IViewportLike {
+  return {
+    x: 0,
+    y: 0,
+    get width() {
+      return viewport.viewportWidth;
+    },
+    get height() {
+      return viewport.viewportHeight;
+    },
+  };
 }
 
 /** Set `effect`'s viewport uniforms from `viewport` (ADR 0780 §2.2): call in the pass's bind callback. */

@@ -364,10 +364,11 @@ describe("the temporal upscaler (ADR 0780)", () => {
     expect(mb.key).toContain("upscale@0.6666666666666666+guides");
   });
 
-  it("is dynamic when asked, except with screen-space reflections (not yet viewport-aware); dynamic never changes the key", () => {
+  it("is dynamic when asked, screen-space reflections included (viewport-aware); dynamic never changes the key", () => {
     expect(plan(effects({ antialias: "taa" }), "quality", true).upscale!.dynamic).toBe(true);
     expect(plan(effects({ antialias: "taa" }), "quality", false).upscale!.dynamic).toBe(false);
-    expect(plan(effects({ antialias: "taa", ssr: ssrOn }), "quality", true).upscale!.dynamic).toBe(false);
+    expect(plan(effects({ antialias: "taa", ssr: ssrOn }), "quality", true).upscale!.dynamic).toBe(true);
+    expect(plan(effects({ antialias: "taa", ssr: ssrOn }), "quality", false).upscale!.dynamic).toBe(false);
     expect(plan(effects({ antialias: "taa" }), "quality", true).key).toBe(plan(effects({ antialias: "taa" }), "quality", false).key);
   });
 });

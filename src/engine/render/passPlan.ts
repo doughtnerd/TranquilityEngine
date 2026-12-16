@@ -34,8 +34,8 @@ export interface UpscalePlan {
    */
   readonly maxScale: number;
   /**
-   * Whether dynamic resolution moves the scale below `maxScale`. Off when a pass before the upscaler isn't viewport-aware
-   * (ADR 0780 §2.2: today screen-space reflections, Babylon's task): the camera then draws at `maxScale` alone.
+   * Whether dynamic resolution moves the scale below `maxScale`: the camera asks for it. Every pass before the upscaler
+   * draws in the camera's internal viewport (ADR 0780 §2.2; screen-space reflections too, `ssrViewport.ts`).
    */
   readonly dynamic: boolean;
   /** Whether the accumulate pass writes output-size depth and motion-blur velocity (ADR 0780 §1.6): with DoF or motion blur. */
@@ -263,7 +263,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
     contactShadows: contact,
     subsurface: sss,
     hairPrepass,
-    upscale: upscaling ? { mode: upscale.mode, maxScale: upscaleScale(upscale.mode), dynamic: upscale.dynamic && !ssr, guides: !!effects?.depthOfField || motionBlur } : null,
+    upscale: upscaling ? { mode: upscale.mode, maxScale: upscaleScale(upscale.mode), dynamic: upscale.dynamic, guides: !!effects?.depthOfField || motionBlur } : null,
     split,
     decals: split && decals,
     transmissive,
