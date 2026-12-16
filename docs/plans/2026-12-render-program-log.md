@@ -324,3 +324,30 @@
 - **Started:** M4 wave 1 (VSM core), M5 wave 1 (many lights core) and M6 wave 1 (mesh SDFs and GI foundations),
   each lead briefed with the spike numbers (D34–D37) as requirements. `core/graphics.ts` and `passPlan.ts` have three
   writers adding separate fields; the coordinator merges them.
+
+## 2026-12-17: M5 wave 1 merged (many lights, renderer-neutral core)
+
+- **Contracts:** the layout with generated WGSL, the `ManyLights` port, and visibility stubs that answer unknown.
+- **T1–T12:**
+  - the light table (96 B rows, only the changed span uploaded);
+  - the light grid: coarse pass, near-first depth slabs with depth skip, a per-cell cap plus an index pool, and
+    visible lists;
+  - the depth chain, a 6-level buffer;
+  - sampling maths (reservoirs, the 20% clamp) and light evaluation, both in KSL and tested against Babylon's formulas;
+  - void-and-cluster blue noise (a generator and its data);
+  - the tier field, its migration and inspector;
+  - rules, counters, the IES atlas, `Light.shadowMethod`.
+- **Checks:** naga accepts every kernel. 22 of 22 rule mutations are caught; reverting `graphics.ts`, `passPlan.ts`
+  or `components.ts` fails their tests. 439 tests pass after the merge; typecheck clean.
+- **Budget corrections (8060S, 1707×960):**
+  - grid, sampling and lists: 0.43–0.55 ms;
+  - depth chain: 0.06 ms (budget 0.15);
+  - medium traces: 0.33 ms (budget 0.8);
+  - field rays: 1.4 ms at 192³ (budget 1.2).
+  - Memory at 960p: chain 17.7 MB, pool 5 MB, lists about 3.5 MB.
+- **For wave 2:**
+  - Check the depth chain's sky convention against the engine's depth direction: it treats depth ≤ 0 as sky, which
+    holds only under reversed depth.
+  - Lists read last frame's samples without reprojection.
+  - T17 writes the grid params and keys `pipelineTierKey` on `manyLights`.
+  - `wgslStruct` should move from `clusters/layout` to a shared kernels module.

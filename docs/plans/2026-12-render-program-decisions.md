@@ -263,4 +263,15 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
 42. **D42. `thick` transmission reads the thickness map until shadow maps carry thickness** (W2-E). Babylon's PCF
     maps on WebGL2 can't be read as depth; the VSM pools (M4) can.
     - *Revert:* none needed; it is the fallback the ADR names.
+43. **D43. Many lights' screen traces take 12/16/24 hierarchical steps at low/medium/high** (8/8/12 alongside the
+    distance field), not the ADR's 16/24/32 (M5 wave 1, from D35).
+    - *Why:* hierarchical traces resolve more in fewer steps; 16 steps cost 0.33 ms at 960p.
+    - *Revert:* the step counts in `manyLightRules.ts`.
+44. **D44. Grid overflow: each cell keeps its first N lights, and cells draw from an index pool of cells × N/2–N
+    entries (low 16, medium 24, high 48), filled nearest slab first, so far cells lose lights first** (M5 wave 1).
+    - *Why:* a global cap would starve near cells, where errors show; far cells are coarse and dim.
+    - *Revert:* `gridMath.ts`'s pool rule.
+45. **D45. Many lights is off on Low and Medium by default, `medium` on High, `high` on Ultra.** It needs TAA or the
+    upscaler.
+    - *Revert:* the tier defaults in `core/graphics.ts`.
 
