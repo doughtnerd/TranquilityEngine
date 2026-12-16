@@ -461,7 +461,9 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
       expect((tasks[at("clear0")] as unknown as { depthTexture: unknown }).depthTexture).toBeUndefined();
       const blur = tasks[at("motionBlur0")] as FrameGraphMotionBlurTask;
       expect(blur.sourceTexture).toBe(upscale.outputTexture);
-      expect(blur.velocityTexture).toBe(geometry.geometryVelocityTexture);
+      // ADR 0780 §1.6: at the output size, so it reads the upscaler's velocity guide (Babylon's encoding, from the geometry pass's).
+      expect(blur.velocityTexture).toBe(upscale.velocityGuideTexture);
+      expect(upscale.blurVelocityTexture).toBe(geometry.geometryVelocityTexture);
       // The finish pass reads what motion blur wrote.
       expect((tasks[at("finish0")] as unknown as { sourceTexture: unknown }).sourceTexture).toBe(blur.outputTexture);
     } finally {
