@@ -1,0 +1,78 @@
+// ADR 0784 §8–§9 (sizes per D36): what each tier's GI settings come to, on WebGPU and WebGL2, with and without many
+// lights and a baked scene.
+import { describe, expect, it } from "vitest";
+import { defaultGraphics } from "../../core/graphics";
+import { giRules, type GiContext, type GiSetting } from "./giRules";
+
+const WEBGPU: GiContext = { webgpu: true, manyLights: false, indirectLighting: "auto" };
+const MB = 1024 * 1024;
+
+describe("giRules", () => {
+  it("gives each default tier its table row", () => {
+    const rows = defaultGraphics().tiers.map((t) => {
+      const r = giRules(t.globalIllumination, t.tracedReflections, WEBGPU);
+      return [t.name, r.field?.fieldSize ?? null, r.field ? r.field.atlasBytes / MB : null, r.field?.steps ?? null, r.world?.voxelSize ?? null, r.world ? [...r.world.probeGrid] : null, r.world?.probesPerFrame ?? null, r.world?.probeRays ?? null, r.gather?.mode ?? null, r.gather?.directionShare ?? null, r.reflections?.rays ?? null];
+    });
+    expect(rows).toEqual([
+      ["Low", null, null, null, null, null, null, null, null, null, null],
+      ["Medium", 128, 32, 32, 48, [24, 12, 24], 1024, 32, null, null, null],
+      ["High", 192, 64, 64, 64, [32, 16, 32], 2048, 32, "screenProbes", 0.5, "quarter"],
+      ["Ultra", 256, 96, 64, 80, [32, 16, 32], 4096, 64, "adaptiveProbes", 1, "full"],
+    ]);
+  });
+
+  it("turns baked lighting and SSGI off where the table says, and SSR with traced reflections", () => {
+    const flags = (gi: GiSetting, refl: GiSetting) => {
+      const r = giRules(gi, refl, WEBGPU);
+      return [r.bakedLightingInactive, r.ssgiReplaced, r.ssrReplaced];
+    };
+    expect(flags("off", "off")).toEqual([false, false, false]);
+    expect(flags("low", "off")).toEqual([true, false, false]);
+    expect(flags("medium", "off")).toEqual([true, true, false]);
+    expect(flags("high", "high")).toEqual([true, true, true]);
+  });
+
+  it("reads both settings off on WebGL2, with nothing running, many lights or not", () => {
+    for (const manyLights of [false, true]) {
+      const r = giRules("high", "high", { ...WEBGPU, webgpu: false, manyLights });
+      expect(r).toMatchObject({ globalIllumination: "off", tracedReflections: "off", field: null, world: null, gather: null, reflections: null, bakedLightingInactive: false, ssgiReplaced: false, ssrReplaced: false });
+    }
+  });
+
+  it("turns GI off for a baked scene, keeping the field for many lights", () => {
+    const r = giRules("high", "high", { ...WEBGPU, indirectLighting: "baked" });
+    expect(r).toMatchObject({ globalIllumination: "off", tracedReflections: "off", field: null, world: null, bakedLightingInactive: false });
+    const lit = giRules("high", "high", { webgpu: true, manyLights: true, indirectLighting: "baked" });
+    expect(lit.field?.fieldSize).toBe(128);
+    expect(lit.world).toBeNull();
+  });
+
+  it("gives many lights alone a 128³ field at full steps and no lighting", () => {
+    const r = giRules("off", "off", { ...WEBGPU, manyLights: true });
+    expect(r.field).toMatchObject({ fieldSize: 128, steps: 64, atlasBytes: 32 * MB });
+    expect([r.world, r.gather, r.reflections]).toEqual([null, null, null]);
+    expect(r.bakedLightingInactive).toBe(false);
+  });
+
+  it("needs GI on for traced reflections; low traces them without a gather", () => {
+    expect(giRules("off", "high", WEBGPU).reflections).toBeNull();
+    expect(giRules("off", "high", WEBGPU).tracedReflections).toBe("off");
+    const low = giRules("low", "medium", WEBGPU);
+    expect(low.reflections?.rays).toBe("quarter");
+    expect(low.gather).toBeNull();
+    expect(low.reflections?.maxRoughnessToTrace).toBe(0.4);
+  });
+
+  it("rebuilds a cut in two frames: half the field's bricks a frame", () => {
+    expect(giRules("high", "off", WEBGPU).field?.bricksPerFrame).toBe((4 * 32 ** 3) / 2);
+    expect(giRules("medium", "off", WEBGPU).field?.bricksPerFrame).toBe((4 * 24 ** 3) / 2);
+    expect(giRules("low", "off", WEBGPU).field?.bricksPerFrame).toBe((4 * 16 ** 3) / 2);
+  });
+
+  it("answers with one shared frozen object per input", () => {
+    const a = giRules("medium", "medium", WEBGPU);
+    expect(giRules("medium", "medium", { ...WEBGPU })).toBe(a);
+    expect(Object.isFrozen(a)).toBe(true);
+    expect(giRules("medium", "high", WEBGPU)).not.toBe(a);
+  });
+});
