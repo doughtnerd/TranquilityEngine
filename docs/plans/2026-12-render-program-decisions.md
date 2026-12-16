@@ -3,7 +3,7 @@
 ## Summary for the owner
 
 - **Needs you:** nothing yet.
-- **Biggest calls so far:** D1–D7 below.
+- **Biggest calls so far:** D1–D8 below.
 
 ## Decisions
 
@@ -33,3 +33,8 @@
    meshoptimizer file, `indirect-first-instance` required, skinning and morphs out of scope, uncompressed vertices first.
    *Why:* each one is measured or reasoned in the record and has a gate to revisit it (wave-0 spikes, G0).
    *Revert:* set 0781 to Proposed; nothing is built yet.
+8. **D8. ADR 0782 accepted as designed:** virtual shadow maps on WebGPU (16k levels in 128² pages, one cached pool,
+   SMRT soft shadows replacing PCSS there, up to 16 shadowed local lights per camera), cascades kept on WebGL2; Sundial
+   (MIT) is a reference, not a dependency. Default tiers: Low off, Medium to Ultra on.
+   *Why:* Unreal's shape, with the texel argument for 16k levels made in the record; the cache generalises ADR 0741.
+   *Revert:* set 0782 to Proposed; nothing is built yet.
