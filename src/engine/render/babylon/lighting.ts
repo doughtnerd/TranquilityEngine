@@ -313,6 +313,8 @@ export class BabylonLighting implements LightingContributions {
   private readonly cookies: BabylonCookieAtlas;
   /** Counts syncs: the atlas evicts the cookies seen least recently. */
   private cookieFrame = 0;
+  /** The `cookieLights` cap last warned about (−1: none). */
+  private cookieCapWarned = -1;
   /** ADR 0785 §2.4: scratch for choosing this frame's cookie lights (reused), their Babylon lights and table rows. */
   private readonly cookieCandidates: Light[] = [];
   private readonly cookieDistances: number[] = [];
@@ -553,7 +555,7 @@ export class BabylonLighting implements LightingContributions {
         const kind = cookieKind(l.type, l.areaShape ?? "rectangle");
         if (kind === "none") continue;
         if (l.type === "area") {
-          this.warnOnce(`cookie|area|${l.node.name}`, `area light "${l.node.name}" has a cookie; textured area lights aren't drawn yet, so it lights without it.`);
+          this.warnOnce("cookie|area", "an area light has a cookie; textured area lights aren't drawn yet, so it lights without it.");
           continue;
         }
         const entry = this.lights.get(l);
@@ -564,7 +566,8 @@ export class BabylonLighting implements LightingContributions {
       }
     }
     selectNearest(distances, candidates.length, max, chosen);
-    if (candidates.length > chosen.length) {
+    if (candidates.length > chosen.length && this.cookieCapWarned !== max) {
+      this.cookieCapWarned = max; // the message is built once a cap, not each frame
       this.warnOnce(`cookie|cap|${max}`, `${candidates.length} lights have cookies, more than this quality tier draws (cookieLights ${max}); the farthest light without their cookies.`);
     }
     if (this.cookieRows.length < chosen.length * COOKIE_ROW_FLOATS) this.cookieRows = new Float32Array(chosen.length * 2 * COOKIE_ROW_FLOATS);
