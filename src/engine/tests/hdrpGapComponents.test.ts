@@ -72,8 +72,8 @@ describe("LensFlare (ADR 0785 §4.2)", () => {
   });
   it("loads every field from a scene, both boolean values included", async () => {
     for (const on of [true, false]) {
-      const l = await load(LensFlare, "engine.LensFlare", { flare: "asset:sun.lensflare.json", intensity: 2, scale: 3, attenuationByLightShape: on, distanceFade: [10, 50], scaleByDistance: [1, 0.5], screenEdgeFade: 0.3, occlusion: on, occlusionRadius: 0.4, occlusionSamples: 32, occlusionOffset: 0.2, allowOffScreen: on });
-      expect([l.flare, l.intensity, l.scale, l.attenuationByLightShape, l.screenEdgeFade, l.occlusion, l.occlusionRadius, l.occlusionSamples, l.occlusionOffset, l.allowOffScreen]).toEqual(["asset:sun.lensflare.json", 2, 3, on, 0.3, on, 0.4, 32, 0.2, on]);
+      const l = await load(LensFlare, "engine.LensFlare", { flare: "sun.lensflare.json", intensity: 2, scale: 3, attenuationByLightShape: on, distanceFade: [10, 50], scaleByDistance: [1, 0.5], screenEdgeFade: 0.3, occlusion: on, occlusionRadius: 0.4, occlusionSamples: 32, occlusionOffset: 0.2, allowOffScreen: on });
+      expect([l.flare, l.intensity, l.scale, l.attenuationByLightShape, l.screenEdgeFade, l.occlusion, l.occlusionRadius, l.occlusionSamples, l.occlusionOffset, l.allowOffScreen]).toEqual(["sun.lensflare.json", 2, 3, on, 0.3, on, 0.4, 32, 0.2, on]);
       expect([l.distanceFade.x, l.distanceFade.y, l.scaleByDistance.x, l.scaleByDistance.y]).toEqual([10, 50, 1, 0.5]);
     }
   });
@@ -100,8 +100,8 @@ describe("Light cookie and area shape (ADR 0785 §2.1, §3.1)", () => {
   it("loads every area shape and the cookie fields from a scene", async () => {
     expect(choicesOf(Light, "areaShape")).toEqual(["rectangle", "disc", "tube"]);
     for (const areaShape of ["rectangle", "disc", "tube"]) expect((await load(Light, "engine.Light", { type: "area", areaShape })).areaShape).toBe(areaShape);
-    const l = await load(Light, "engine.Light", { type: "directional", cookie: "asset:clouds.png", cookieSize: [30, 20], cookieOffset: [1, -2] });
-    expect([l.cookie, l.cookieSize.x, l.cookieSize.y, l.cookieOffset.x, l.cookieOffset.y]).toEqual(["asset:clouds.png", 30, 20, 1, -2]);
+    const l = await load(Light, "engine.Light", { type: "directional", cookie: "clouds.png", cookieSize: [30, 20], cookieOffset: [1, -2] });
+    expect([l.cookie, l.cookieSize.x, l.cookieSize.y, l.cookieOffset.x, l.cookieOffset.y]).toEqual(["clouds.png", 30, 20, 1, -2]);
   });
   it("takes a texture or a render texture", () => {
     expect(fieldOf(Light, "cookie").options?.kind).toEqual(["texture", "rendertexture"]);
@@ -147,11 +147,11 @@ describe("PostProcessing Panini, film grain and screen-space lens flare (ADR 078
   it("loads the Panini, grain and flare values from a scene", async () => {
     const p = await load(PostProcessing, "engine.PostProcessing", {
       panini: true, paniniDistance: 0.4, paniniCropToFit: 0.2,
-      filmGrain: "custom", filmGrainTexture: "asset:grain.png", filmGrainIntensity: 0.7, filmGrainResponse: 0.1,
+      filmGrain: "custom", filmGrainTexture: "grain.png", filmGrainIntensity: 0.7, filmGrainResponse: 0.1,
       screenSpaceLensFlare: true, sslfIntensity: 2, sslfTint: [1, 0.5, 0.25, 1], sslfRegular: 0.5, sslfReversed: 0.6, sslfWarped: 0.7, sslfStreaks: 0.8, sslfStreakLength: 0.9, sslfStreakAngle: 45, sslfStreakThreshold: 0.5, sslfChromaticAberration: 0.3,
     });
     expect([p.panini, p.paniniDistance, p.paniniCropToFit]).toEqual([true, 0.4, 0.2]);
-    expect([p.filmGrain, p.filmGrainTexture, p.filmGrainIntensity, p.filmGrainResponse]).toEqual(["custom", "asset:grain.png", 0.7, 0.1]);
+    expect([p.filmGrain, p.filmGrainTexture, p.filmGrainIntensity, p.filmGrainResponse]).toEqual(["custom", "grain.png", 0.7, 0.1]);
     expect([p.screenSpaceLensFlare, p.sslfIntensity, p.sslfRegular, p.sslfReversed, p.sslfWarped, p.sslfStreaks, p.sslfStreakLength, p.sslfStreakAngle, p.sslfStreakThreshold, p.sslfChromaticAberration]).toEqual([true, 2, 0.5, 0.6, 0.7, 0.8, 0.9, 45, 0.5, 0.3]);
     expect([p.sslfTint.r, p.sslfTint.g, p.sslfTint.b]).toEqual([1, 0.5, 0.25]);
   });
