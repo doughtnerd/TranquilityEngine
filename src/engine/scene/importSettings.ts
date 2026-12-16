@@ -80,6 +80,7 @@ import { normalizeAssetPath } from "./assetPath";
 import { checkFormat } from "../core/formatHeader";
 import { deepEqual } from "../core/deepEqual";
 import { formatJson } from "../core/jsonText";
+import { CLUSTER_MAX_ERROR_MAX, CLUSTER_MAX_ERROR_MIN, CLUSTER_MIN_TRIANGLES_MAX, CLUSTER_MIN_TRIANGLES_MIN, DEFAULT_CLUSTER_SETTINGS, type ClusterSettings } from "./clusters/types";
 import { DEFAULT_IMPOSTOR_SETTINGS, IMPOSTOR_FRAMES_MAX, IMPOSTOR_FRAMES_MIN, IMPOSTOR_RESOLUTION_MAX, IMPOSTOR_RESOLUTION_MIN, DEFAULT_LOD_SETTINGS, type ImpostorSettings, type LodLevelSettings, type LodSettings, type OccluderSetting } from "./lod/types";
 
 export const IMPORT_FORMAT = "myco.import@1";
@@ -276,6 +277,8 @@ export interface ImportSettings {
   lightmapUVs: LightmapUvSetting;
   /** Models (ADR 0770 §1): the octahedral impostor baked as the last LOD level; null (absent) for none. */
   impostor: ImpostorSettings | null;
+  /** Models (ADR 0781 §1): meshes built into a cluster DAG and drawn by the GPU-culled cluster pipeline; null (absent) for none. */
+  clusters: ClusterSettings | null;
   /**
    * Top-level keys this engine doesn't know (a newer engine's, a tool's), kept as written so rewriting the sidecar
    * doesn't lose them (ADR 0574); written back after the known keys. Absent when there are none.
@@ -316,6 +319,7 @@ const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSe
   occluder: "auto",
   lightmapUVs: "auto",
   impostor: null,
+  clusters: null,
 });
 
 /** The top-level sidecar keys this engine reads: every setting's, and the format header. */
@@ -527,6 +531,7 @@ export function parseImportSettings(input: unknown, where = "import settings"): 
     else bad("occluder", '"auto", "lod" or "none"');
   }
   if (raw.impostor !== undefined && raw.impostor !== null) settings.impostor = parseImpostorSettings(raw.impostor, `${where}: impostor`, problems);
+  if (raw.clusters !== undefined && raw.clusters !== null) settings.clusters = parseClusterSettings(raw.clusters, `${where}: clusters`, problems);
   if (raw.lightmapUVs !== undefined) {
     if (raw.lightmapUVs === "auto" || raw.lightmapUVs === "keep" || raw.lightmapUVs === "off") settings.lightmapUVs = raw.lightmapUVs;
     else bad("lightmapUVs", '"auto", "keep" or "off"');
@@ -661,6 +666,33 @@ function parseImpostorSettings(raw: unknown, where: string, problems: string[]):
   return { layout, frames: int("frames", IMPOSTOR_FRAMES_MIN, IMPOSTOR_FRAMES_MAX), resolution: int("resolution", IMPOSTOR_RESOLUTION_MIN, IMPOSTOR_RESOLUTION_MAX) };
 }
 
+/** The sidecar's `clusters` (ADR 0781 §1): each key checked against its range, a bad one replaced by its default. */
+function parseClusterSettings(raw: unknown, where: string, problems: string[]): ClusterSettings | null {
+  if (!isObject(raw)) {
+    problems.push(`${where} should be an object; no clusters.`);
+    return null;
+  }
+  const d = DEFAULT_CLUSTER_SETTINGS;
+  let maxError = d.maxError;
+  if (raw.maxError !== undefined) {
+    const v = raw.maxError;
+    if (typeof v === "number" && Number.isFinite(v) && v >= CLUSTER_MAX_ERROR_MIN && v <= CLUSTER_MAX_ERROR_MAX) maxError = v;
+    else problems.push(`${where}.maxError should be a number from ${CLUSTER_MAX_ERROR_MIN} to ${CLUSTER_MAX_ERROR_MAX}; using ${d.maxError}.`);
+  }
+  let attributes = d.attributes;
+  if (raw.attributes !== undefined) {
+    if (typeof raw.attributes === "boolean") attributes = raw.attributes;
+    else problems.push(`${where}.attributes should be true or false; using ${d.attributes}.`);
+  }
+  let minTriangles = d.minTriangles;
+  if (raw.minTriangles !== undefined) {
+    const v = raw.minTriangles;
+    if (typeof v === "number" && Number.isInteger(v) && v >= CLUSTER_MIN_TRIANGLES_MIN && v <= CLUSTER_MIN_TRIANGLES_MAX) minTriangles = v;
+    else problems.push(`${where}.minTriangles should be a whole number from ${CLUSTER_MIN_TRIANGLES_MIN} to ${CLUSTER_MIN_TRIANGLES_MAX}; using ${d.minTriangles}.`);
+  }
+  return { maxError, attributes, minTriangles };
+}
+
 /** The sidecar JSON of `lod`: every key written, so the file says what it generates. */
 function lodSettingsToJson(lod: LodSettings): Record<string, unknown> {
   return { levels: lod.levels.map((l) => ({ ratio: l.ratio, error: l.error })), attributes: lod.attributes, permissive: lod.permissive, lockBorders: lod.lockBorders, pixelError: lod.pixelError };
@@ -764,6 +796,7 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
   if (settings.occluder !== d.occluder) out.occluder = settings.occluder;
   if (settings.lightmapUVs !== d.lightmapUVs) out.lightmapUVs = settings.lightmapUVs;
   if (settings.impostor) out.impostor = { layout: settings.impostor.layout, frames: settings.impostor.frames, resolution: settings.impostor.resolution };
+  if (settings.clusters) out.clusters = { maxError: settings.clusters.maxError, attributes: settings.clusters.attributes, minTriangles: settings.clusters.minTriangles };
   if (settings.sprites.length > 0) {
     out.sprites = settings.sprites.map((s) => ({ name: s.name, rect: [...s.rect], pivot: [...s.pivot], ...(s.border && s.border.some((b) => b !== 0) ? { border: [...s.border] } : {}), ...(s.fill === "tile" ? { fill: "tile" } : {}), ...(s.skin ? { skin: sectionJson("skin", s.skin) } : {}), ...(s.outline && s.outline.length ? { outline: s.outline.map((poly) => poly.map((p) => [p[0], p[1]])) } : {}) }));
   }

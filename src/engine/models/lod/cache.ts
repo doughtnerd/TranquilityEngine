@@ -10,12 +10,17 @@
  * Keying by the mesh rather than the file's bytes alone also covers the sidecar's other settings (scale, axes, normals)
  * that change the mesh. The in-memory cache is the default; the editor can swap in one that persists to disk (T6).
  */
+import type { ClusterSettings } from "../../scene/clusters/types";
+import type { ClusterMesh } from "../clusters/types";
 import type { LodSettings, OccluderSetting } from "../../scene/lod/types";
 import type { GeneratedLods, LodSource } from "./generate";
 import { hashArrays, streamArrays } from "./streams";
 
 /** Generates a mesh's levels (`generate.ts`'s `generateLods`, inline or through a worker). */
 export type LodGenerator = (source: LodSource, settings: LodSettings, occluder: OccluderSetting) => Promise<GeneratedLods>;
+
+/** Builds a mesh's cluster mesh (`clusters/index.ts`'s `buildClusterMesh`, inline or through a worker); null when it stays classic. */
+export type ClusterGenerator = (source: LodSource, settings: ClusterSettings) => Promise<ClusterMesh | null>;
 
 /** Generated levels by key. `get` resolves undefined for a miss. */
 export interface LodCache {
@@ -78,4 +83,24 @@ export async function cachedLods(host: LodHost, source: LodSource, settings: Lod
   const generated = await host.generate(source, settings, occluder);
   await host.cache.set(key, generated);
   return generated;
+}
+
+/**
+ * What the cluster builder makes, beyond its input: bumped whenever the same input would give another cluster mesh (the
+ * DAG builder, the page split, the BVH, the file layout), so a `.mycoclusters` entry made by an older builder is never hit.
+ */
+const CLUSTER_BUILDER_VERSION = 1;
+
+/** The cache key of `source` built into clusters with `settings`: what `ClusterFileMeshJson.key` stores. */
+export function clusterCacheKey(source: LodSource, settings: ClusterSettings): string {
+  const s = source.streams;
+  const shape = JSON.stringify({
+    streams: [s.normals, s.uvs, s.uvs2, s.colors, s.tangents, s.joints, s.weights].map((a) => (a ? a.length : 0)),
+    influences: s.influences,
+    morphs: s.morphs.map((m) => [m.positions?.length ?? 0, m.normals?.length ?? 0, m.tangents?.length ?? 0]),
+    groups: source.groups,
+    clusters: [settings.maxError, settings.attributes, settings.minTriangles],
+    builder: CLUSTER_BUILDER_VERSION,
+  });
+  return `${hashArrays([...streamArrays(s), source.indices, new TextEncoder().encode(shape)])}:${s.positions.length / 3}:${source.indices.length}`;
 }

@@ -8,19 +8,23 @@
  */
 import type { LodSettings, OccluderSetting } from "../../scene/lod/types";
 import { generateLods, type GeneratedLods, type LodSource } from "./generate";
-import type { LodGenerator } from "./cache";
+import type { ClusterGenerator, LodGenerator } from "./cache";
+import type { ClusterSettings } from "../../scene/clusters/types";
+import { buildClusterMesh } from "../clusters/index";
+import type { ClusterMesh } from "../clusters/types";
 import { streamArrays } from "./streams";
 import { lightmapUvsFor } from "../lightmapUv/generate";
 import type { LightmapUvResult, LightmapUvSource } from "../lightmapUv/layout";
 import type { LightmapUvGenerator } from "../lightmapUv/cache";
 
-/** A request to the worker: one mesh's levels, or its lightmap UVs. */
+/** A request to the worker: one mesh's levels, its lightmap UVs, or its cluster mesh. */
 type ImportRequest =
   | { readonly id: number; readonly kind: "lods"; readonly source: LodSource; readonly settings: LodSettings; readonly occluder: OccluderSetting }
-  | { readonly id: number; readonly kind: "lightmapUvs"; readonly source: LightmapUvSource };
+  | { readonly id: number; readonly kind: "lightmapUvs"; readonly source: LightmapUvSource }
+  | { readonly id: number; readonly kind: "clusters"; readonly source: LodSource; readonly settings: ClusterSettings };
 
 /** The worker's reply: the result, or why it failed. */
-type ImportReply = { readonly id: number; readonly result: GeneratedLods | LightmapUvResult } | { readonly id: number; readonly error: string };
+type ImportReply = { readonly id: number; readonly result: GeneratedLods | LightmapUvResult | ClusterMesh | null } | { readonly id: number; readonly error: string };
 
 /** One end of a message channel (a Worker, the worker's own scope, or a `MessagePort`). */
 export interface LodPort {
@@ -48,21 +52,31 @@ function lodTransferList(lods: GeneratedLods): Transferable[] {
 /** The buffers of a lightmap UV result. */
 const lightmapTransferList = (result: LightmapUvResult): Transferable[] => (result.kind === "generated" ? [result.uvs.buffer, result.source.buffer, result.indices.buffer] : []) as Transferable[];
 
-/** The worker's side: answers every request on `port` with `generateLods` or `lightmapUvsFor`. */
+/** Every typed array of a cluster mesh (its four tables and `pageBytes`), each buffer once. */
+function clusterTransferList(mesh: ClusterMesh): Transferable[] {
+  const buffers = new Set<ArrayBufferLike>();
+  for (const table of [mesh.clusters, mesh.groups, mesh.bvh, mesh.pages]) for (const v of Object.values(table)) if (ArrayBuffer.isView(v)) buffers.add(v.buffer);
+  if (mesh.pageBytes) buffers.add(mesh.pageBytes.buffer);
+  return [...buffers] as Transferable[];
+}
+
+/** The worker's side: answers every request on `port` with `generateLods`, `lightmapUvsFor` or `buildClusterMesh`. */
 export function serveImportGeneration(port: LodPort): void {
   port.addEventListener("message", (event) => {
     const request = event.data as ImportRequest;
-    const reply = (result: GeneratedLods | LightmapUvResult, transfer: Transferable[]) => port.postMessage({ id: request.id, result } satisfies ImportReply, transfer);
+    const reply = (result: GeneratedLods | LightmapUvResult | ClusterMesh | null, transfer: Transferable[]) => port.postMessage({ id: request.id, result } satisfies ImportReply, transfer);
     const fail = (err: unknown) => port.postMessage({ id: request.id, error: (err as Error)?.message ?? String(err) } satisfies ImportReply);
     if (request.kind === "lightmapUvs") lightmapUvsFor(request.source).then((r) => reply(r, lightmapTransferList(r)), fail);
+    else if (request.kind === "clusters") buildClusterMesh(request.source, request.settings).then((m) => reply(m, m ? clusterTransferList(m) : []), fail);
     else generateLods(request.source, request.settings, request.occluder).then((lods) => reply(lods, lodTransferList(lods)), fail);
   });
 }
 
-/** Both kinds of generation over one port. */
+/** The kinds of generation over one port. */
 export interface ImportGenerators {
   readonly lods: LodGenerator;
   readonly lightmapUvs: LightmapUvGenerator;
+  readonly clusters: ClusterGenerator;
 }
 
 /**
@@ -98,6 +112,7 @@ export function importGeneratorsOver(port: LodPort): ImportGenerators {
   return {
     lods: (source, settings, occluder) => send<GeneratedLods>({ kind: "lods", source, settings, occluder }),
     lightmapUvs: (source) => send<LightmapUvResult>({ kind: "lightmapUvs", source }),
+    clusters: (source, settings) => send<ClusterMesh | null>({ kind: "clusters", source, settings }),
   };
 }
 
@@ -119,5 +134,6 @@ export function workerImportGenerators(): ImportGenerators {
   return {
     lods: (source, settings, occluder) => generators().lods(source, settings, occluder),
     lightmapUvs: (source) => generators().lightmapUvs(source),
+    clusters: (source, settings) => generators().clusters(source, settings),
   };
 }
