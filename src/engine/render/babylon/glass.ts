@@ -23,11 +23,11 @@ import { stampSurface } from "./queues";
 import { attachRefraction } from "./refraction";
 import { surfaceRuleOf } from "./surfaceState";
 
-/** A glass material's transmission and the opacity and blend it has without the glass. */
+/** A glass material's transmission and the opacity and blend it has without the glass (one record per material, set in place). */
 interface Glass {
-  readonly transmission: number;
-  readonly alpha: number;
-  readonly transparencyMode: number | null;
+  transmission: number;
+  alpha: number;
+  transparencyMode: number | null;
 }
 
 const glasses = new WeakMap<PBRMaterial, Glass>();
@@ -55,22 +55,30 @@ function volumeTransmittance(m: PBRMaterial): number {
 }
 
 /**
- * Makes `m` thin glass with `transmission` (above 0), or stops it being glass (0). `m.alpha` and `m.transparencyMode`
- * are taken as the material's own opacity and blend, so set them first (from `unglazed` of the material a copy is
- * made from); the thickness and attenuation are read from Babylon's sub-surface fields, where the physical layers keep
- * them (`setPhysicalLayers`, `setPhysicalExtras`), so set those first too. Glass blends: it sorts with the transparent
- * surfaces, writes no depth and casts no shadow (Babylon's shadow maps leave blended surfaces out).
+ * Makes `m` thin glass with `transmission` (above 0), or stops it being glass (0). `alpha` and `transparencyMode` are the
+ * material's own opacity and blend (default: `m`'s now, so set them first, from `unglazed` of the material a copy is made
+ * from); `m` gets them, or the glass's over them, once: a copy whose overrides are applied again every frame then changes
+ * no state, and no submesh drawn with it goes dirty. The thickness and attenuation are read from Babylon's sub-surface
+ * fields, where the physical layers keep them (`setPhysicalLayers`, `setPhysicalExtras`), so set those first too. Glass
+ * blends: it sorts with the transparent surfaces, writes no depth and casts no shadow (Babylon's shadow maps leave
+ * blended surfaces out).
  */
-export function setGlass(m: PBRMaterial, transmission: number): void {
+export function setGlass(m: PBRMaterial, transmission: number, alpha = m.alpha, transparencyMode: number | null = m.transparencyMode): void {
   m.subSurface.isRefractionEnabled = false;
   if (!(transmission > 0)) {
     glasses.delete(m);
+    m.alpha = alpha;
+    m.transparencyMode = transparencyMode;
     return;
   }
-  const own: Glass = { transmission, alpha: m.alpha, transparencyMode: m.transparencyMode };
-  glasses.set(m, own);
+  let own = glasses.get(m);
+  if (own) {
+    own.transmission = transmission;
+    own.alpha = alpha;
+    own.transparencyMode = transparencyMode;
+  } else glasses.set(m, (own = { transmission, alpha, transparencyMode }));
   const through = Math.min(transmission, 1) * volumeTransmittance(m);
-  m.alpha = own.alpha * (1 - through);
+  m.alpha = alpha * (1 - through);
   m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   m.alphaMode = Constants.ALPHA_COMBINE;
   m.useRadianceOverAlpha = true;
