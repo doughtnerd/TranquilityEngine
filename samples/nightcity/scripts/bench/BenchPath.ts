@@ -144,7 +144,7 @@ export class BenchPathSystem implements ISystem {
     this.measuredLast = false;
     this.samples = new ModeSamples(f.bench === "path" ? f.frames : POSE_COUNT * f.samples);
     this.place(0);
-    this.status(`${this.modes[this.mode]}: warming up`);
+    this.status(`${this.modes[this.mode]}: warming up`, true);
   }
 
   private warmupFrame(f: BenchFlags): void {
@@ -153,7 +153,7 @@ export class BenchPathSystem implements ISystem {
     // The warm-up counts from the first frame that drew the scene: a World's first frames are held (the clear colour,
     // and the UI) while its content loads and its pipelines compile, which takes minutes with software rendering.
     if (this.frame === 0 && !this.sceneDrawn()) {
-      if (++this.waited % 300 === 0) this.status(`${this.modes[this.mode]}: waiting for the scene to draw (${this.waited} frames)`);
+      if (++this.waited % 300 === 0) this.status(`${this.modes[this.mode]}: waiting for the scene to draw (${this.waited} frames)`, true);
       if (this.waited < MAX_WAIT) return;
       console.warn(`[nightcity-bench] the scene hasn't drawn after ${MAX_WAIT} frames: warming up anyway.`);
     }
@@ -183,7 +183,7 @@ export class BenchPathSystem implements ISystem {
       this.place(pose / POSE_COUNT);
       this.measuredLast = this.frame % per >= f.settle;
     }
-    if (this.frame % 30 === 0) this.status(`${this.modes[this.mode]}: frame ${this.frame} / ${total}`);
+    if (this.frame % 30 === 0) this.status(`${this.modes[this.mode]}: frame ${this.frame} / ${total}`, this.frame % 300 === 0);
     this.frame++;
   }
 
@@ -266,8 +266,10 @@ export class BenchPathSystem implements ISystem {
     Time.timeScale = real > 1e-4 ? Math.min(100, FIXED_DT / real) : 1;
   }
 
-  private status(text: string): void {
+  /** Progress in the overlay; `log`: on the console too (`[nightcity-bench] …`, which run.mjs prints), now and then. */
+  private status(text: string, log = false): void {
     if (this.overlay) this.overlay.textContent = `nightcity-bench · ${text}`;
+    if (log) console.log(`[nightcity-bench] ${text}`);
   }
 }
 

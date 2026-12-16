@@ -228,9 +228,31 @@ async function runSpec(url, o) {
   const env = { ...process.env, NIGHTCITY_BENCH_URL: url, NIGHTCITY_BENCH_REPORT: o.out, NIGHTCITY_BENCH_TIMEOUT_MIN: String(o.timeoutMin) };
   // The config's editor server needs a port of its own when another run (or a checkout) has the default.
   env.E2E_PORT ??= String(4300 + Math.floor(Math.random() * 600));
+  await prebuildEditor(env);
   const status = await new Promise((done) => spawn(process.execPath, args, { cwd: root, env, stdio: "inherit" }).on("exit", (code) => done(code)));
   if (status !== 0) throw new Error(`the bench spec failed (exit ${status})`);
   return JSON.parse(readFileSync(o.out, "utf8"));
+}
+
+/**
+ * The Playwright config starts the editor's e2e server for every run, and gives it 2 minutes to start; when the editor's
+ * sources changed it builds the editor first, which can take longer. So that server is run here once first, without a
+ * limit: it builds when it needs to and is stopped once it serves. The config's own start then only serves.
+ */
+async function prebuildEditor(env) {
+  const child = spawn(process.execPath, [join(root, "scripts/e2e-server.mjs")], { cwd: root, env, stdio: ["ignore", "ignore", "inherit"] });
+  const exited = new Promise((done) => child.once("exit", (code) => done(code)));
+  try {
+    for (;;) {
+      const done = await Promise.race([exited, new Promise((r) => setTimeout(() => r("wait"), 2000))]);
+      if (done !== "wait") throw new Error(`the editor's e2e server stopped (exit ${done})`);
+      const ok = await fetch(`http://localhost:${env.E2E_PORT}/editor.html`).then((r) => r.ok, () => false);
+      if (ok) return;
+    }
+  } finally {
+    child.kill();
+    await exited;
+  }
 }
 
 /** GPU flags for a real browser on this machine (`software`: SwiftShader's WebGL2 instead, as the container's gate draws). */
