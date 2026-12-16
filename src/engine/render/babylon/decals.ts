@@ -13,9 +13,15 @@
  * own varyings. So the scene's lights, image-based lighting, fog and height fog shade the decal where it lands, and a
  * shader graph's nodes see the surface's UV.
  *
- * Shadow maps are not applied (Babylon works their coordinates out per vertex, from the box): the decal mesh doesn't
- * receive shadows. While a camera has no scene depth yet the material binds a 1×1 stand-in and discards everything,
- * so it is always ready and never holds a World's first frames. `multiply` and `additive` decals are unlit: multiply darkens what is lit there, additive adds light.
+ * ADR 0785 §6 changes where `alpha` and `multiply` decals go: into the DBuffer (`decalBuffer.ts`), drawn in Babylon's
+ * geometry configuration with the surface's normal and receive flag read from the geometry pass, writing premultiplied
+ * planes in place of colour (`dbufferOutputs`); the opaque materials then mix the resolved planes into their surface
+ * before lighting (`decalSurface.ts`), so these decals take the surface's shadows, GI and fog. Their boxes are on no
+ * layer, so only the DBuffer draws them. `additive` decals stay in the decal queue as above: emissive, unlit, unfogged.
+ *
+ * Shadow maps are not applied to a decal box itself (Babylon works their coordinates out per vertex, from the box): the
+ * decal mesh doesn't receive shadows. While a camera has no scene depth yet the material binds a 1×1 stand-in and
+ * discards everything, so it is always ready and never holds a World's first frames.
  *
  * Materials: the built-in decal material (lit, rough, the texture's colour and alpha) per (texture, blend), or one copy
  * of a material asset or shader graph per (asset, blend) from the material library (ADR 0127), never the asset.
@@ -37,7 +43,12 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import type { DecalBatch, DecalBlend, DecalHost, DecalLook } from "../decals";
+import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import { DECAL_AFFECTS_ALL, type DecalAffects, type DecalBatch, type DecalBlend, type DecalHost, type DecalLook } from "../decals";
+import { DBufferDecals, dbufferDrawing } from "./decalBuffer";
+import { readDecalsOn, stopReadingDecalsOn } from "./decalSurface";
+import { dbufferBlendParameters } from "./geometryPasses";
 import { requestSceneDepth, sceneDepth } from "./sceneDepthRegistry";
 import { placeDecal } from "./layeredQuads";
 import { linearRgba } from "./linearColor";
@@ -65,7 +76,99 @@ const EXTRA_STRIDE = 4 * EXTRA.length;
 class DecalDefines extends MaterialDefines {
   MYCO_DECAL = true;
   MYCO_DECAL_MULTIPLY = false;
+  /** ADR 0785 §6.2: an alpha or multiply decal, drawn into the DBuffer (its geometry configuration writes the planes). */
+  MYCO_DECAL_DBUFFER = false;
+  /** ADR 0785 §6.7: the channels it changes, and how much of its normal blends in (a number: one program per value). */
+  MYCO_DECAL_ALBEDO = true;
+  MYCO_DECAL_NORMAL = true;
+  MYCO_DECAL_MASK = true;
+  MYCO_DECAL_NORMAL_BLEND = 1;
 }
+
+/**
+ * ADR 0785 §6.2: the DBuffer planes a decal writes at the end of `main`, in Babylon's geometry configuration, where the
+ * draw's attachments are the planes (`decalBuffer.ts`: the albedo, world-normal, reflectivity and local-position slots
+ * hold `db0`–`db3`; the last only with the tint plane). Premultiplied by the decal's alpha times its fades; a channel it
+ * doesn't change writes 0 with alpha 0 (left as it is). A multiply decal writes only its tint: into `db3`, or, without
+ * the tint plane, its luminance into `db0`'s weight. The normal is written only with a normal map (`BUMP`): without
+ * one the decal's normal is the surface's, and writing it would flatten the surface's own bumps (HDRP writes it; Godot
+ * blends no normal without a normal texture, `scene_forward_clustered.glsl:1620-1630`).
+ */
+function dbufferOutputs(wgsl: boolean): string {
+  const v4 = wgsl ? "vec4f" : "vec4";
+  const v3 = wgsl ? "vec3f" : "vec3";
+  const f = wgsl ? "f32" : "float";
+  const write = (slot: string, value: string): string => (wgsl ? `fragData[PREPASS_${slot}_INDEX] = ${value};` : `WRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_${slot}_INDEX, ${value});`);
+  const local = (name: string, value: string): string => (wgsl ? `var ${name} = ${value};` : `${name.startsWith("mycoDbV") ? "vec3" : "float"} ${name} = ${value};`);
+  return [
+    "#if defined(MYCO_DECAL_DBUFFER) && defined(PREPASS)",
+    "{",
+    local("mycoDbA", "clamp(alpha * mycoDecalFade, 0.0, 1.0)"),
+    "#ifdef MYCO_DECAL_MULTIPLY",
+    local("mycoDbVTint", `mix(${v3}(1.0), mycoDecalAlbedo, mycoDbA)`),
+    write("WORLD_NORMAL", `${v4}(0.0)`),
+    write("REFLECTIVITY", `${v4}(0.0)`),
+    "#ifdef PREPASS_LOCAL_POSITION",
+    write("ALBEDO", `${v4}(0.0)`),
+    write("LOCAL_POSITION", `${v4}(mycoDbVTint, 1.0)`),
+    "#else",
+    write("ALBEDO", `${v4}(0.0, 0.0, 0.0, 1.0 - dot(mycoDbVTint, ${v3}(0.2126, 0.7152, 0.0722)))`),
+    "#endif",
+    "#else",
+    local("mycoDbAa", "0.0"),
+    local("mycoDbAn", "0.0"),
+    local("mycoDbAm", "0.0"),
+    "#ifdef MYCO_DECAL_ALBEDO",
+    "mycoDbAa = mycoDbA;",
+    "#endif",
+    "#if defined(MYCO_DECAL_NORMAL) && defined(BUMP)",
+    `mycoDbAn = mycoDbA * ${f}(MYCO_DECAL_NORMAL_BLEND);`,
+    "#endif",
+    "#ifdef MYCO_DECAL_MASK",
+    "mycoDbAm = mycoDbA;",
+    "#endif",
+    local("mycoDbMetal", "0.0"),
+    local("mycoDbRough", "1.0"),
+    local("mycoDbAO", "1.0"),
+    "#ifndef UNLIT",
+    "#ifdef METALLICWORKFLOW",
+    "mycoDbMetal = reflectivityOut.metallic;",
+    "#endif",
+    "mycoDbRough = roughness;",
+    "mycoDbAO = aoOut.ambientOcclusionColor.r;",
+    "#endif",
+    write("ALBEDO", `${v4}(mycoDecalAlbedo * mycoDbAa, mycoDbAa)`),
+    write("WORLD_NORMAL", `${v4}((normalW * 0.5 + 0.5) * mycoDbAn, mycoDbAn)`),
+    write("REFLECTIVITY", `${v4}(${v3}(mycoDbMetal, mycoDbAO, mycoDbRough) * mycoDbAm, mycoDbAm)`),
+    "#ifdef PREPASS_LOCAL_POSITION",
+    write("LOCAL_POSITION", `${v4}(1.0)`),
+    "#endif",
+    "#endif",
+    "}",
+    "#endif",
+  ].join("\n");
+}
+
+/**
+ * ADR 0785 §6.2: in the DBuffer draw, the surface's normal is the geometry pass's (view space, the flags in its alpha),
+ * and a pixel whose surface doesn't receive decals (flag bit 0, `render/geometryFlags.ts`) is discarded.
+ */
+const dbufferSurface = (wgsl: boolean): string =>
+  wgsl
+    ? [
+        "#if defined(MYCO_DECAL_DBUFFER) && defined(PREPASS)",
+        "  let mycoG = textureLoad(mycoDecalSurface, vec2i(fragmentInputs.position.xy), 0);",
+        "  if ((i32(mycoG.a + 0.5) & 1) == 0) { discard; }",
+        "  mycoN = normalize((uniforms.mycoDecalInvView * vec4f(mycoG.xyz, 0.0)).xyz);",
+        "#endif",
+      ].join("\n")
+    : [
+        "#if defined(MYCO_DECAL_DBUFFER) && defined(PREPASS)",
+        "  vec4 mycoG = texelFetch(mycoDecalSurface, ivec2(gl_FragCoord.xy), 0);",
+        "  if ((int(mycoG.a + 0.5) & 1) == 0) { discard; }",
+        "  mycoN = normalize((mycoDecalInvView * vec4(mycoG.xyz, 0.0)).xyz);",
+        "#endif",
+      ].join("\n");
 
 /** GLSL: a varying's declaration isn't a read (`varying vec3 vPositionW;`), nor is a `#define`'s name. */
 const notDeclared = (type: string): string => `(?<!(?:varying|in)\\s+(?:(?:highp|mediump|lowp)\\s+)?${type}\\s+)(?<!#define\\s+)`;
@@ -127,6 +230,8 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
         "varying vMycoBox: vec3f;", "varying vMycoR0: vec4f;", "varying vMycoR1: vec4f;", "varying vMycoR2: vec4f;", "varying vMycoUvT: vec4f;", "varying vMycoAng: vec4f;",
         "var mycoDecalDepth: texture_2d<f32>;",
         "var mycoDecalDepthSampler: sampler;",
+        "var mycoDecalSurface: texture_2d<f32>;",
+        "var<private> mycoDecalAlbedo: vec3f;",
         "var<private> mycoDecalPos: vec3f;",
         "var<private> mycoDecalNormal: vec3f = vec3f(0.0, 0.0, 1.0);",
         "var<private> mycoDecalUV: vec2f;",
@@ -144,6 +249,7 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
   var mycoN = cross(dpdx(mycoW), dpdy(mycoW));
   mycoN = mycoN / max(length(mycoN), 1e-12);
   if (dot(mycoN, scene.vEyePosition.xyz - mycoW) < 0.0) { mycoN = -mycoN; }
+${dbufferSurface(true)}
   let mycoP4 = vec4f(mycoW, 1.0);
   let mycoL = vec3f(dot(fragmentInputs.vMycoR0, mycoP4), dot(fragmentInputs.vMycoR1, mycoP4), dot(fragmentInputs.vMycoR2, mycoP4));
   let mycoFacing = dot(mycoN, -normalize(fragmentInputs.vMycoR2.xyz));
@@ -160,7 +266,9 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
   mycoDecalNormal = mycoN;
   mycoDecalUV = mycoUV;
 }`,
+      CUSTOM_FRAGMENT_UPDATE_ALPHA: "mycoDecalAlbedo = surfaceAlbedo;",
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: fade("vec4f", "vec3f"),
+      CUSTOM_FRAGMENT_MAIN_END: dbufferOutputs(true),
       "!fragmentInputs\\.vPositionW\\b": "mycoDecalPos",
       "!fragmentInputs\\.vNormalW\\b": "mycoDecalNormal",
       [`!fragmentInputs\\.${UV_NAMES}\\b`]: "mycoDecalUV",
@@ -168,10 +276,11 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
   }
   return {
     // Before `precision highp float`, so with explicit precision; before every function that may read them.
-    CUSTOM_FRAGMENT_BEGIN: "highp vec3 mycoDecalPos;\nhighp vec3 mycoDecalNormal;\nhighp vec2 mycoDecalUV;\nhighp float mycoDecalFade;",
+    CUSTOM_FRAGMENT_BEGIN: "highp vec3 mycoDecalPos;\nhighp vec3 mycoDecalNormal;\nhighp vec2 mycoDecalUV;\nhighp float mycoDecalFade;\nhighp vec3 mycoDecalAlbedo;",
     CUSTOM_FRAGMENT_DEFINITIONS: [
       "varying vec3 vMycoBox;", "varying vec4 vMycoR0;", "varying vec4 vMycoR1;", "varying vec4 vMycoR2;", "varying vec4 vMycoUvT;", "varying vec4 vMycoAng;",
       "uniform sampler2D mycoDecalDepth;",
+      "uniform sampler2D mycoDecalSurface;",
       ...edgeFns,
     ].join("\n"),
     CUSTOM_FRAGMENT_MAIN_BEGIN: `{
@@ -184,6 +293,7 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
   vec3 mycoN = cross(dFdx(mycoW), dFdy(mycoW));
   mycoN = mycoN / max(length(mycoN), 1e-12);
   if (dot(mycoN, vEyePosition.xyz - mycoW) < 0.0) { mycoN = -mycoN; }
+${dbufferSurface(false)}
   vec4 mycoP4 = vec4(mycoW, 1.0);
   vec3 mycoL = vec3(dot(vMycoR0, mycoP4), dot(vMycoR1, mycoP4), dot(vMycoR2, mycoP4));
   float mycoFacing = dot(mycoN, -normalize(vMycoR2.xyz));
@@ -200,7 +310,9 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
   mycoDecalNormal = mycoN;
   mycoDecalUV = mycoUV;
 }`,
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: "mycoDecalAlbedo = surfaceAlbedo;",
     CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: fade("vec4", "vec3"),
+    CUSTOM_FRAGMENT_MAIN_END: dbufferOutputs(false),
     [`!${notDeclared("vec3")}\\bvPositionW\\b`]: "mycoDecalPos",
     [`!${notDeclared("vec3")}\\bvNormalW\\b`]: "mycoDecalNormal",
     [`!${notDeclared("vec2")}\\b${UV_NAMES}\\b`]: "mycoDecalUV",
@@ -210,6 +322,10 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
 /** @internal A decal on one (unshared) PBR material (see the file comment). */
 export class MycoDecalPlugin extends MycoMaterialPlugin {
   private readonly invView = new Matrix();
+  /** ADR 0785 §6.2: an alpha or multiply decal, drawn into the DBuffer. */
+  private readonly dbuffer: boolean;
+  private readonly affects: DecalAffects;
+  private readonly normalBlend: number;
 
   constructor(
     material: Material,
@@ -220,8 +336,14 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
      * (ADR 0120) waiting for the depth those frames make.
      */
     private readonly fallback: (() => BaseTexture | null) | null = null,
+    look: Pick<DecalLook, "affects" | "normalBlend"> = {},
   ) {
     super(material, "MycoDecal", 240, new DecalDefines());
+    this.dbuffer = blend !== "additive";
+    this.affects = look.affects ?? DECAL_AFFECTS_ALL;
+    // Three decimals: one program per value a project uses, not one per float.
+    this.normalBlend = Math.round(Math.min(1, Math.max(0, look.normalBlend ?? 1)) * 1000) / 1000;
+    this.registerForExtraEvents = true; // `hardBindForSubMesh`: the DBuffer's blend, at every draw
     this.register();
   }
 
@@ -235,6 +357,11 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
   override prepareDefines(defines: DecalDefines): void {
     defines.MYCO_DECAL = true;
     defines.MYCO_DECAL_MULTIPLY = this.blend === "multiply";
+    defines.MYCO_DECAL_DBUFFER = this.dbuffer;
+    defines.MYCO_DECAL_ALBEDO = this.affects.albedo;
+    defines.MYCO_DECAL_NORMAL = this.affects.normal;
+    defines.MYCO_DECAL_MASK = this.affects.mask;
+    defines.MYCO_DECAL_NORMAL_BLEND = this.normalBlend;
   }
 
   override getAttributes(attributes: string[]): void {
@@ -242,7 +369,25 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
   }
 
   override getSamplers(samplers: string[]): void {
-    samplers.push("mycoDecalDepth");
+    samplers.push("mycoDecalDepth", "mycoDecalSurface");
+  }
+
+  /**
+   * ADR 0785 §6.2: in the DBuffer draw, each attachment's blend (`dbufferBlendParameters`), after Babylon set the
+   * material's alpha mode on the first. The draw resets them when it ends (`decalBuffer.ts`).
+   */
+  override hardBindForSubMesh(_ubo: UniformBuffer, scene: Scene, engine: AbstractEngine): void {
+    if (!this.dbuffer) return;
+    const draw = dbufferDrawing(scene);
+    if (!draw) return;
+    const blends = dbufferBlendParameters(draw.tint);
+    const state = engine.alphaState;
+    for (let i = 0; i < blends.length; i++) {
+      const b = blends[i]!;
+      state.setAlphaBlendFunctionParameters(b[0], b[1], b[2], b[3], i);
+      state.setAlphaEquationParameters(Constants.GL_ALPHA_EQUATION_ADD, Constants.GL_ALPHA_EQUATION_ADD, i);
+      state.setAlphaBlend(true, i);
+    }
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
@@ -255,13 +400,20 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
     if (!camera || !depth) {
       ubo.updateFloat4("mycoDecal", 0, 1, 1, 0); // discard everything this frame
       const stand = this.fallback?.();
-      if (stand) ubo.setTexture("mycoDecalDepth", stand);
+      if (stand) {
+        ubo.setTexture("mycoDecalDepth", stand);
+        ubo.setTexture("mycoDecalSurface", stand);
+      }
       return;
     }
     camera.getViewMatrix().invertToRef(this.invView);
     ubo.updateFloat4("mycoDecal", 1, depth.width, depth.height, 0);
     ubo.updateMatrix("mycoDecalInvView", this.invView);
     ubo.setTexture("mycoDecalDepth", depth.texture);
+    // ADR 0785 §6.2: the geometry pass's normals and flags, while the DBuffer draw runs (the stand-in otherwise: unread).
+    const surface = this.dbuffer ? dbufferDrawing(scene)?.surface() : null;
+    const stand = surface ?? this.fallback?.();
+    if (stand) ubo.setTexture("mycoDecalSurface", stand);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
@@ -269,8 +421,11 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
   }
 }
 
-/** Set a decal material's draw state: back faces, no depth test or write, blended by `blend` (unlit unless `alpha`). */
-export function asDecalMaterial(m: Material, blend: DecalBlend, fallback: (() => BaseTexture | null) | null = null): void {
+/**
+ * Set a decal material's draw state: back faces, no depth test or write, blended by `blend` (unlit unless `alpha`).
+ * `look` gives a DBuffer decal's channels and normal blend (ADR 0785 §6.7).
+ */
+export function asDecalMaterial(m: Material, blend: DecalBlend, fallback: (() => BaseTexture | null) | null = null, look: Pick<DecalLook, "affects" | "normalBlend"> = {}): void {
   m.backFaceCulling = true;
   m.cullBackFaces = false; // the box's back faces: it draws with the camera inside it too
   m.disableDepthWrite = true; // also keeps it out of the geometry pass (it skips materials that don't write depth)
@@ -288,8 +443,10 @@ export function asDecalMaterial(m: Material, blend: DecalBlend, fallback: (() =>
   // draws of a single render pass, and a pass of their own, after the opaque pass and before the passes that finish the
   // opaque image (SSR, SSGI, the fog's apply), when the render pass splits (`scenePasses.ts`).
   stampSurface(m, surfaceOf("transparent", blend));
-  stampDrawRole(m, "decal");
-  new MycoDecalPlugin(m, blend, fallback);
+  // ADR 0785 §6.7: only additive decals stay in the decal queue (emissive, after the opaque pass); alpha and multiply
+  // ones draw in the DBuffer, which no queue holds.
+  if (blend === "additive") stampDrawRole(m, "decal");
+  new MycoDecalPlugin(m, blend, fallback, look);
 }
 
 /** What the decals borrow from the renderer. */
@@ -303,19 +460,44 @@ export interface BabylonDecalDeps {
 export class BabylonDecals implements DecalHost {
   private readonly looks: SharedLooks;
   private readonly batches = new Set<BabylonDecalBatch>();
+  /** The alpha and multiply batches (ADR 0785 §6.2), in a list the DBuffer walks each frame. */
+  private readonly dbufferBatches: BabylonDecalBatch[] = [];
   /** While any batch has decals, every camera keeps a depth pass (ADR 0109); this releases it. */
   private releaseDepth: (() => void) | null = null;
   /** A 1×1 texture the decal materials bind while a camera has no scene depth yet (made on first use). */
   private standIn: BaseTexture | null = null;
   private readonly fallback = (): BaseTexture => (this.standIn ??= RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, this.deps.scene, false));
+  /** ADR 0785 §6.2: the alpha and multiply decal boxes, which the DBuffer draws (changed in place, never per frame). */
+  private readonly dbufferMeshes: AbstractMesh[] = [];
+  private readonly dbuffer: DBufferDecals;
 
   constructor(private readonly deps: BabylonDecalDeps) {
     this.looks = new SharedLooks(deps);
+    // ADR 0785 §6.4: with the decals feature loaded, the scene's opaque materials read the DBuffer (compiled in once).
+    readDecalsOn(deps.scene);
+    this.dbuffer = new DBufferDecals(deps.scene, {
+      meshes: this.dbufferMeshes,
+      // Asked once a frame: indexed, so nothing is allocated (a Set's iterator would be).
+      drawing: () => {
+        const list = this.dbufferBatches;
+        for (let i = 0; i < list.length; i++) if (list[i]!.drawsInDBuffer()) return true;
+        return false;
+      },
+      warnOnce: (key, message) => deps.warnOnce(key, message),
+    });
+  }
+
+  /** @internal A DBuffer decal box made (`add`) or gone. */
+  dbufferMesh(mesh: AbstractMesh, add: boolean): void {
+    const at = this.dbufferMeshes.indexOf(mesh);
+    if (add && at < 0) this.dbufferMeshes.push(mesh);
+    else if (!add && at >= 0) this.dbufferMeshes.splice(at, 1);
   }
 
   createBatch(name: string, look: DecalLook): DecalBatch {
     const b = new BabylonDecalBatch(this, name, look);
     this.batches.add(b);
+    if (look.blend !== "additive") this.dbufferBatches.push(b);
     return b;
   }
 
@@ -337,15 +519,20 @@ export class BabylonDecals implements DecalHost {
 
   /** @internal The shared material for `look`, made (or retried, while its asset loads) now. */
   acquire(look: DecalLook): { key: string; look: SharedLook } {
-    const key = `${look.material}|${look.texture}|${look.blend}`;
+    const surface = look.blend === "alpha" ? surfaceKey(look) : "";
+    const key = `${look.material}|${look.texture}|${look.blend}${surface}`;
     const fallback = this.fallback;
+    const materials = this.deps.materials;
     const shared = this.looks.acquire(key, {
       asset: look.material,
       texture: look.texture,
       name: look.material ? `decal:${look.material}:${look.blend}` : `decal:${look.texture || "plain"}:${look.blend}`,
       missing: { key: `decal-material|${look.material}`, message: `decal material "${look.material}" couldn't be loaded; the decal doesn't draw.` },
-      adapt: (m) => asDecalMaterial(m, look.blend, fallback),
-      configure: (m) => asDecalMaterial(m, look.blend, fallback),
+      adapt: (m) => asDecalMaterial(m, look.blend, fallback, look),
+      configure: (m) => {
+        asDecalMaterial(m, look.blend, fallback, look);
+        if (look.blend === "alpha") builtInSurface(m, look, materials);
+      },
     });
     return { key, look: shared };
   }
@@ -363,11 +550,15 @@ export class BabylonDecals implements DecalHost {
   /** @internal */
   forget(b: BabylonDecalBatch): void {
     this.batches.delete(b);
+    const at = this.dbufferBatches.indexOf(b);
+    if (at >= 0) this.dbufferBatches.splice(at, 1);
     this.updateDepth();
   }
 
   dispose(): void {
     for (const b of [...this.batches]) b.dispose();
+    this.dbuffer.dispose();
+    stopReadingDecalsOn(this.deps.scene);
     this.looks.dispose();
     this.releaseDepth?.();
     this.releaseDepth = null;
@@ -411,11 +602,15 @@ class BabylonDecalBatch implements DecalBatch {
       const mesh = CreateBox(`decals:${this.name}`, { size: 1 }, this.owner.scene);
       mesh.isPickable = false;
       mesh.receiveShadows = false;
-      // A multiply decal's colour is a factor and an additive one's is light added over the fogged surface: height fog
-      // added to either (its in-scattered light, in nits) turned the market's wet patches into white splotches. Only an
-      // alpha decal, which replaces the surface's colour, is fogged.
-      mesh.applyFog = this.look.blend === "alpha";
+      // ADR 0785 §6.8: no decal draw is fogged. Alpha and multiply decals are part of the surface (the DBuffer), which
+      // its own fog covers; an additive decal's light is not fogged yet (the transmittance-only fog is still to come).
+      mesh.applyFog = false;
       mesh.alwaysSelectAsActiveMesh = true; // thin instances anywhere: no box culling
+      if (this.look.blend !== "additive") {
+        // ADR 0785 §6.2: drawn by the DBuffer alone, from its own list: on no layer, so no camera's culling picks it.
+        mesh.layerMask = 0;
+        this.owner.dbufferMesh(mesh, true);
+      }
       placeDecal(mesh, this.order);
       mesh.setEnabled(this.visible);
       this.mesh = mesh;
@@ -489,9 +684,15 @@ class BabylonDecalBatch implements DecalBatch {
     return this.shared.ready && !!this.shared.material;
   }
 
+  /** @internal Whether it draws DBuffer decals now (ADR 0785 §6.2). */
+  drawsInDBuffer(): boolean {
+    return this.look.blend !== "additive" && this.visible && this.count > 0 && !!this.mesh && !!this.shared.material;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.mesh) this.owner.dbufferMesh(this.mesh, false);
     this.mesh?.dispose(false, false);
     this.mesh = null;
     this.extra?.dispose();
@@ -505,6 +706,37 @@ class BabylonDecalBatch implements DecalBatch {
 const tmp = new Matrix();
 const inv = new Matrix();
 const NO_EDGES = new Float32Array(0);
+
+/** What makes an alpha decal's material differ beyond its asset and texture (ADR 0785 §6.7), as text. */
+function surfaceKey(look: DecalLook): string {
+  const a = look.affects ?? DECAL_AFFECTS_ALL;
+  return `|${a.albedo ? "a" : ""}${a.normal ? "n" : ""}${a.mask ? "m" : ""}|${look.normalBlend ?? 1}|${look.normalMap ?? ""}|${look.maskMap ?? ""}|${look.roughness ?? 1}|${look.metallic ?? 0}`;
+}
+
+/**
+ * ADR 0785 §6.7: the built-in decal material's surface: its roughness and metalness, its normal map, and its mask map in
+ * glTF order (R occlusion, G roughness, B metalness, Babylon's metallic texture read that way), both as data (linear).
+ */
+function builtInSurface(m: PBRMaterial, look: DecalLook, materials: BabylonMaterialLibrary): void {
+  m.roughness = look.roughness ?? 1;
+  m.metallic = look.metallic ?? 0;
+  if (look.normalMap) {
+    const apply = (t: Texture | null): void => {
+      if (t) m.bumpTexture = t;
+    };
+    apply(materials.texture(look.normalMap, "graphData", apply));
+  }
+  if (look.maskMap) {
+    m.useAmbientOcclusionFromMetallicTextureRed = true;
+    m.useRoughnessFromMetallicTextureGreen = true;
+    m.useMetallnessFromMetallicTextureBlue = true;
+    m.useRoughnessFromMetallicTextureAlpha = false;
+    const apply = (t: Texture | null): void => {
+      if (t) m.metallicTexture = t;
+    };
+    apply(materials.texture(look.maskMap, "graphData", apply));
+  }
+}
 
 /** The bottom and top edge fades (0..1 each) in one float: 10 bits each, whole numbers a 32-bit float holds exactly. */
 function packEdges(bottom: number, top: number): number {
