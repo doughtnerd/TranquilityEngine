@@ -20,6 +20,7 @@ describe("the New… menu's file entries (ADR 0149)", () => {
     expect(kindCreators().map((c) => [c.kind, c.label])).toEqual([
       ["scene", "New Scene"],
       ["rendertexture", "New Render Texture"],
+      ["lensflare", "New Lens Flare"], // ADR 0785 §4.2
       ["strings", "New String Table"], // ADR 0356: string tables are a core kind
       ["inputContext", "New Input Context"],
       ["actionSet", "New Action Set"], // ADR 0433
@@ -28,14 +29,16 @@ describe("the New… menu's file entries (ADR 0149)", () => {
 
   it("include an active plugin's creates after the core ones, and drop them when it is disabled", () => {
     const labels = kindCreators().map((c) => c.label);
-    expect(labels.slice(0, 2)).toEqual(["New Scene", "New Render Texture"]);
+    expect(labels.slice(0, 3)).toEqual(["New Scene", "New Render Texture", "New Lens Flare"]);
     expect(labels).not.toContain("New UI Document"); // retired with UI documents (ADR 0423 wave D)
     expect(labels).toContain("New Svelte Component"); // ADR 0423
     expect(labels).toContain("New Material");
+    expect(labels).toContain("New Diffusion Profile"); // ADR 0785 §5: the Materials plugin's
     halves.off();
     expect(kindCreators().map((c) => c.label)).not.toContain("New Svelte Component");
 
     expect(kindCreators().map((c) => c.label)).not.toContain("New Material");
+    expect(kindCreators().map((c) => c.label)).not.toContain("New Diffusion Profile");
   });
 });
 

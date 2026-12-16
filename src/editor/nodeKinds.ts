@@ -9,7 +9,7 @@ import { WATER_PRESET } from "../engine/render/water/gerstner";
 import { OTHER_CATEGORY } from "./menuCategories";
 
 /** The editor's own node kinds. */
-export type NewNodeKind = "empty" | "sprite" | "camera" | Shape3D | `${LightKind}-light` | "fog" | "fog-volume" | "reflection-probe" | "water" | "ui-view";
+export type NewNodeKind = "empty" | "sprite" | "camera" | Shape3D | `${LightKind}-light` | "fog" | "fog-volume" | "reflection-probe" | "planar-reflection-probe" | "lens-flare" | "water" | "ui-view";
 /** A built-in node kind, or the id of a plugin's Hierarchy create entry (ADR 0146). */
 export type NodeKind = NewNodeKind | (string & {});
 type Shape3D = "cube" | "sphere" | "capsule" | "cylinder" | "plane";
@@ -46,6 +46,8 @@ const NEW_NODE_KINDS: readonly (CreatableKind & { kind: NewNodeKind })[] = [
   { kind: "fog", label: "Fog", name: "Fog", category: "Effects" },
   { kind: "fog-volume", label: "Fog Volume", name: "Fog Volume", category: "Effects" },
   { kind: "reflection-probe", label: "Reflection Probe", name: "Reflection Probe", category: "Light" },
+  { kind: "planar-reflection-probe", label: "Planar Reflection Probe", name: "Planar Reflection Probe", category: "Light" }, // ADR 0785 §1
+  { kind: "lens-flare", label: "Lens Flare", name: "Lens Flare", category: "Light" }, // ADR 0785 §4.2
   { kind: "water", label: "Water", name: "Water", category: "Effects" },
   { kind: "ui-view", label: "UI View", name: "UI View", category: "UI" },
 ];
@@ -123,6 +125,19 @@ export function kindTemplate(kind: NodeKind, position: Vec3, topLevel: boolean, 
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.FogVolume", data: {} }] };
     case "reflection-probe":
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.ReflectionProbe", data: {} }] };
+    case "planar-reflection-probe":
+      // The mirror faces the node's +Z (ADR 0785 §1.1); rotate the node to aim it (a floor mirror faces up).
+      return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.PlanarReflectionProbe", data: {} }] };
+    case "lens-flare":
+      // A point light with the flare on it (the flare usually belongs to a light); `asset` is the new `.lensflare.json` written first (`kindAssetCreator`), or empty.
+      return {
+        name,
+        components: [
+          { type: "engine.Transform", data: { position: at } },
+          { type: "engine.Light", data: { type: "point" } },
+          { type: "engine.LensFlare", data: asset ? { flare: asset } : {} },
+        ],
+      };
     case "water":
       // A WaterSurface with the four-wave preset written out, so the inspector's wave list shows it (ADR 0072).
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.WaterSurface", data: { waves: WATER_PRESET.map((w) => ({ ...w })) } }] };
@@ -149,12 +164,13 @@ export function kindTemplate(kind: NodeKind, position: Vec3, topLevel: boolean, 
 /**
  * The asset a new node of `kind` needs written first, if any (ADR 0146, 0246): a contributed kind's `createAsset`
  * (a Particle System's effect), or for UI View a new component from the `svelte` asset kind's `create`
- * (ADR 0149, 0423) when the UI plugin registers one. Resolves to the new file's path, or null when it couldn't
+ * (ADR 0149, 0423) when the UI plugin registers one, or for Lens Flare a new `lensflare` asset. Resolves to the new file's path, or null when it couldn't
  * write one (it said why in the status).
  */
 export function kindAssetCreator(kind: NodeKind): (() => Promise<string | null>) | undefined {
   const contributed = contributedKind(kind);
   if (contributed) return contributed.createAsset && (() => contributed.createAsset!());
   if (kind === "ui-view" && registeredKind("svelte")?.create) return () => createAsset("svelte");
+  if (kind === "lens-flare" && registeredKind("lensflare")?.create) return () => createAsset("lensflare"); // ADR 0785 §4.2: the flare's own asset, written first
   return undefined;
 }

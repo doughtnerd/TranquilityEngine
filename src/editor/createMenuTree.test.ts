@@ -24,7 +24,7 @@ describe("the node Create tree (ADR 0383)", () => {
       "2D: Sprite",
       "3D Object: Capsule, Cube, Cylinder, Plane, Sphere",
       "Effects: Fog, Fog Volume, Water",
-      "Light: Ambient Light, Area Light, Directional Light, Point Light, Reflection Probe, Spot Light",
+      "Light: Ambient Light, Area Light, Directional Light, Lens Flare, Planar Reflection Probe, Point Light, Reflection Probe, Spot Light", // ADR 0785
       "UI: UI View",
     ]);
   });
@@ -45,5 +45,7 @@ describe("the node Create tree (ADR 0383)", () => {
     nodeCreateTree((k, label) => (made.push(`${k.kind}=${label}`), { label }));
     expect(made).toContain("ui-view=UI View");
     expect(made).toContain("directional-light=Directional Light");
+    expect(made).toContain("planar-reflection-probe=Planar Reflection Probe"); // ADR 0785 §1
+    expect(made).toContain("lens-flare=Lens Flare"); // ADR 0785 §4.2
   });
 });

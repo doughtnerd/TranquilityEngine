@@ -10,6 +10,7 @@
 import "./corePanels"; // first: the built-in panels (ADR 0182), before any plugin's and before the layout store loads
 import "./plugins/editorBoot"; // then the plugins' contributions, before the layout store loads (ADR 0133)
 import { registerCoreAssetKinds } from "./assetKinds.builtin";
+import { registerCoreViewportTools } from "./viewportTools.builtin";
 import { render } from "preact";
 import { isTauri } from "../engine/platform/FileSystem";
 import { installCloseGuard } from "./dialogs";
@@ -36,6 +37,8 @@ import { forEachChildWindow } from "./windows/editorWindows";
 
 // The core asset kinds (ADR 0143): every per-kind question is answered from the registered kinds.
 registerCoreAssetKinds();
+// The core viewport tools (ADR 0138): the scene view's tools for the engine's own Components (the planar reflection probe's mirror).
+registerCoreViewportTools();
 // Generated LOD levels (ADR 0542) and lightmap UVs (ADR 0690 §2): the editor generates them in one worker; lightmap UVs
 // are also stored beside each model as `<model>.lightmapuv` (ADR 0695), which games, the export and tools read. Games
 // never generate either. Cluster meshes (ADR 0781 §1) are built in the same worker and kept for the session.
