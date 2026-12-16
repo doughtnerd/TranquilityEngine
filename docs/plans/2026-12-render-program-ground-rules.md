@@ -13,9 +13,14 @@
 4. **Commit early and often** (WIP is fine). Containers restart.
 5. **Checks:**
    - `npm run typecheck`
-   - `npx vitest related <changed files> --run`, plus your new or edited test files
+   - `npx vitest run <test files>`: your new or edited test files and the tests of the modules you changed, named
+     explicitly. Never `vitest related` (it walks the whole graph and takes the machine). On ENOTEMPTY at start-up,
+     wait 20 s and rerun.
+   - Before `npm run typecheck`, set `NODE_OPTIONS=--max-old-space-size=6144`.
    - the guard tests: `src/engine/tests/babylonImports.test.ts`, `src/engine/tests/domainImports.test.ts`,
      `src/engine/tests/coreImports.test.ts`, and any guard your brief names
+   - **Never `git stash` during a merge** (it drops the merge). To prove a test fails before, revert the source file
+     alone with `git show <base>:<path>`, run, restore.
    - **Never Playwright**, never the full Vitest suite, never `test:e2e`.
 6. **Tests go through the real interface** (CLAUDE.md): no test-only exports, members, flags or hooks.
    - A bug fix or new behaviour gets a test, and you prove it fails without the change (revert the source, run it,
