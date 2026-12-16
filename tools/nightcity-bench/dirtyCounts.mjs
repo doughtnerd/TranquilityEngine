@@ -42,11 +42,16 @@ function install(stackDepth) {
   const scenes = new Set();
   let warmer = null;
   const seen = new WeakSet();
+  // Breadth first, bounded (a page holds millions of objects: an unbounded walk ran the page out of memory), each
+  // Map and array looked at its first 50 entries.
   const queue = [[g.engine, 0]];
-  while (queue.length) {
-    const [o, depth] = queue.shift();
-    if (!o || typeof o !== "object" || seen.has(o) || depth > 9) continue;
+  let visited = 0;
+  for (let at = 0; at < queue.length && visited < 200_000; at++) {
+    const [o, depth] = queue[at];
+    queue[at] = null;
+    if (!o || typeof o !== "object" || seen.has(o) || depth > 9 || (typeof Node !== "undefined" && o instanceof Node)) continue;
     seen.add(o);
+    visited++;
     if (isScene(o)) {
       scenes.add(o);
       continue;
@@ -55,7 +60,11 @@ function install(stackDepth) {
       warmer ??= o;
       continue;
     }
-    if (o instanceof Map) for (const v of o.values()) queue.push([v, depth + 1]);
+    if (o instanceof Map) {
+      let n = 0;
+      for (const v of o.values()) if (n++ < 50) queue.push([v, depth + 1]);
+      else break;
+    }
     else if (Array.isArray(o)) for (const v of o.slice(0, 50)) queue.push([v, depth + 1]);
     else if (!ArrayBuffer.isView(o)) for (const k of Object.keys(o)) queue.push([o[k], depth + 1]);
   }
