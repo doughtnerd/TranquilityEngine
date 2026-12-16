@@ -411,3 +411,6 @@
 - **Never `git stash` during an uncommitted merge:** it drops `MERGE_HEAD`, and the commit becomes a plain commit.
   It happened twice. Check fails-before in a scratch worktree instead. Recovery: `git rev-parse <branch> >
   .git/MERGE_HEAD`, then commit.
+
+- **Started:** M5 wave 2 (many-lights passes, screen traces) and M6 wave 2 (the global field, traces, debug views),
+  in parallel with the CPU profiling agent and M3 wave 4. Both add a task to `frameGraph.ts`; the coordinator merges.
