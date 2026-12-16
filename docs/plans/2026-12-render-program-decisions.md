@@ -77,6 +77,9 @@ virtual shadow pages, light grids, screen traces, distance-field writes and rays
 and GI designs (ADRs 0781–0784) fit the High tier's 8 ms (D10). If it reopens with a window, keep that window in
 front. For Safari or Firefox, use `--serve`, open the printed address, and press "Copy report JSON".
 
+- **Proposal (public API, needs a yes):** `Graphics.clusters: boolean` (get/set, default true), the A/B switch for cluster
+  meshes. Built as internal `Graphics._clusters`; making it public needs an ADR line in 0781.
+
 ## Decisions
 
 1. **D1. ADR 0779 accepted by the coordinator** (2026-12-16), under the owner's "build it all … I trust you to make
@@ -289,3 +292,15 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
     - *Why:* a build takes 4–8 s per 100k-triangle mesh at 64³, and model loading waits for it; nothing reads the
       fields until M6 wave 3.
     - *Revert:* set `BUILD_MESH_FIELDS` to `true` (M6 wave 3 does).
+48. **D48. Cluster tier defaults: pixel error 2/1.5/1/1 and pool budget 256/256/512/1024 MB** (M3 wave 4). Pool
+    capacity grows lazily up to 4 GB, capped by the device; the tier's MB is the budget, and a mesh is refused only when
+    its root pages don't fit.
+    - *Why:* Nanite's default is 1 px; lower tiers trade detail for draw and memory; budgets fit the 8060S's shared memory.
+    - *Revert:* the tier rows in `core/graphics.ts`.
+49. **D49. Quantised cluster vertices: one 21-bit position grid per mesh, 16-bit UVs per cluster** (M3 wave 4).
+    Position error ≈ 9.5 µm over 20 m; a UV two clusters share may differ by half a step (below a texel while a
+    cluster's UVs span under 64 repeats of a 2048² texture).
+    - *Why:* 37% smaller vertex data, crack-free positions.
+    - *Revert:* per-mesh UV ranges in `models/clusters/quantize.ts`, or write v1 (still read).
+50. **D50. A mesh opened by range draws nothing until its root pages land**, rather than drawing classic meanwhile.
+    - *Revert:* draw classic until `streaming` reports the roots resident.

@@ -415,3 +415,23 @@
 - **Started:** M5 wave 2 (many-lights passes, screen traces) and M6 wave 2 (the global field, traces, debug views),
   in parallel with the CPU profiling agent and M3 wave 4. Both add a task to `frameGraph.ts`; the coordinator merges.
 - **e2e after W2-G and M6 wave 1** (chromium: assetbrowser, assets, hierarchy-create, inspector-fields, lod, projectsettings, graphics, shaderassets): 42 passed. Stories for the two new inspectors: 4 passed.
+
+## 2026-12-17: M3 wave 4 merged (cluster streaming and memory, ADR 0781 §6)
+
+- **T18 residency:** the cluster pass marks DRAWN and WANTED groups after its counters (read back 2–3 frames late,
+  `GRACE = 4`); `render/clusters/streaming.ts` loads top-down, pins roots, evicts least-recently-drawn and finest first
+  within the tier's budget; a page with no room is dropped and the coarser cluster keeps drawing (no holes).
+  - The cluster pass was at WebGPU's 8 storage buffers, so `counters` became raw `array<atomic<u32>>` read through
+    `counterWord`; the marks live after them. Any future cluster kernel uses `counterWord`.
+- **T19 range fetches:** `models/clusters/pageSource.ts` (HTTP Range, Blob, memory); `serve.mjs` already answered
+  ranges with 206, now under test.
+- **T20 `.mycoclusters` v2:** positions on a 21-bit per-mesh grid (crack-free), UVs 16-bit per cluster: 20 B a vertex
+  with normals, tangents and UVs against 32; a test grid's file is 0.685 of v1. v1 still read. `CLUSTER.COLOR` became
+  `CLUSTER.GROUP`; `CLUSTER_BUILDER_VERSION` 2.
+- **T21:** tier fields `clusterPixelError` (2/1.5/1/1) and `clusterMemory` (256/256/512/1024 MB, `CLUSTERS_BEFORE`
+  1 px and 256 MB); the switch is internal `Graphics._clusters` until a public form is accepted.
+- **Merge:** tier-field conflicts with M6 resolved key by key. 409 tests in 32 files; both typechecks clean.
+  Fails-before spot-check: the old `clusterDraws.ts` fails 7 of its tests.
+- **Open:** loaders don't yet open `.mycoclusters` by range (`openClusterFile` → `addMesh(mesh, source)`), so streaming
+  works by budget from memory; the public `Graphics.clusters` (proposal below); page fetches allocate a promise each.
+- **Agent hygiene:** it edited with heredoc and `sed` scripts against rule 3; committed content unaffected.
