@@ -26,6 +26,11 @@ const dof = { focusDistance: 10, focusRange: 5, bokehScale: 2 };
 const key = (e: PostEffects | null, depth = false) => planCameraPasses(e, depth).key;
 
 describe("a camera's passes", () => {
+  it("hold no many-lights pass until the many-lights pass is wired (ADR 0783 T17)", () => {
+    expect(planCameraPasses(null).manyLights).toBeNull();
+    expect(planCameraPasses(effects({ antialias: "taa" }), true).manyLights).toBeNull();
+    expect(planPlanarView({ msaa: false }).manyLights).toBeNull();
+  });
   it("are clear, render and finish without effects", () => {
     expect(planCameraPasses(null).passes).toEqual(["clear", "render", "finish"]);
     // Grading, the vignette, the LUT and tone mapping happen in the finish pass.
