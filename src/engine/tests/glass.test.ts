@@ -12,6 +12,7 @@ import { pbr } from "../render/babylon/enginePbr";
 import { applyBuiltinOverrides, applySlotOverrides } from "../render/babylon/materialOverrides";
 import { modelBaseMaterial } from "../render/babylon/modelMaterials";
 import { queueOfMaterial } from "../render/babylon/queues";
+import { nullEngine, shaderText } from "./pbrShaderSource";
 import { defaultMaterialSettings, type MaterialSettings } from "../scene/material";
 import type { ModelMesh, SurfaceInfo } from "../scene/models";
 
@@ -59,6 +60,28 @@ describe("thin glass (ADR 0764)", () => {
     plain.isReadyForSubMesh(mesh, subMesh);
     expect((subMesh.materialDefines as unknown as Record<string, unknown>).MYCO_REFRACTION).toBeFalsy();
   });
+
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`composites glass over the refracted copy after its fog, before it is written out (${language})`, async () => {
+      const e = nullEngine(language);
+      try {
+        const s = new Scene(e);
+        const m = pbr("material:glass", s);
+        applyBuiltinSettings(m, TAVERN_GLASS);
+        const { fragment, defines } = await shaderText(m);
+        expect(defines).toContain("MYCO_REFRACTION");
+        const sample = fragment.indexOf(language === "wgsl" ? "textureSampleLevel(mycoSceneColor" : "textureLod(mycoSceneColor");
+        const out = fragment.indexOf(language === "wgsl" ? "fragmentOutputs.color=finalColor" : "gl_FragColor=finalColor");
+        expect(sample).toBeGreaterThan(fragment.lastIndexOf("mycoApplyHeightFog(finalColor.rgb")); // fogged first
+        expect(sample).toBeGreaterThan(0);
+        expect(sample).toBeLessThan(out);
+        // The projected offset's derivatives come before the branch on whether a copy is bound (WGSL's uniformity rule).
+        expect(fragment.indexOf(language === "wgsl" ? "dpdx(mycoN0.x)" : "dFdx(mycoN0.x)")).toBeLessThan(fragment.indexOf("mycoSceneColorInfo.z > 0.5"));
+      } finally {
+        e.dispose();
+      }
+    });
+  }
 
   it("lets through the transmission share of what the colour's alpha already lets through", () => {
     expect(asset(physical({ color: new Color(1, 1, 1, 0.5), transmission: 0.5 })).alpha).toBeCloseTo(0.25, 6);
