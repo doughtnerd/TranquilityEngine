@@ -58,6 +58,8 @@ import type { Casters, CascadeExpander } from "./shadowCulling";
 import { setMeshLayer } from "./layerMasks";
 import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
+import { queueOfMaterial, setSortingOffset } from "./queues";
+import { isBlendedQueue } from "../renderQueue";
 
 /** What a drawable is drawn with: the batch it joins. */
 export interface DrawKey {
@@ -74,6 +76,11 @@ export interface DrawKey {
   lightmap?: LightmapAtlas | null;
   /** Its node's layer (ADR 0696): its meshes' Babylon layer mask is that bit. Absent: 0, Default. */
   layer?: number;
+  /**
+   * `MeshRenderer.sortingOffset` (ADR 0779 §5), in metres: Babylon sorts a batch's draws as one, so renderers with
+   * another offset draw in another batch. Absent: 0.
+   */
+  sortingOffset?: number;
 }
 
 /** One renderer mesh in a batch. */
@@ -128,10 +135,10 @@ const idOf = (o: object): number => {
 
 /** Whether two keys name the same batch (as `drawKey` would, without allocating). */
 export const sameDraw = (a: DrawKey, b: DrawKey): boolean =>
-  a.mode === b.mode && a.src.data === b.src.data && a.material === b.material && a.receiveShadows === b.receiveShadows && a.applyFog === b.applyFog && (a.mode !== "thin" || a.castShadows === b.castShadows) && !a.fade === !b.fade && (a.lightmap ?? null) === (b.lightmap ?? null) && (a.layer ?? 0) === (b.layer ?? 0);
+  a.mode === b.mode && a.src.data === b.src.data && a.material === b.material && a.receiveShadows === b.receiveShadows && a.applyFog === b.applyFog && (a.mode !== "thin" || a.castShadows === b.castShadows) && !a.fade === !b.fade && (a.lightmap ?? null) === (b.lightmap ?? null) && (a.layer ?? 0) === (b.layer ?? 0) && (a.sortingOffset ?? 0) === (b.sortingOffset ?? 0);
 
 /** A drawable's batch key. */
-export const drawKey = (k: DrawKey): string => `${k.mode}|${idOf(k.src.data)}|${k.material.uniqueId}|${k.receiveShadows ? 1 : 0}|${k.mode === "thin" && k.castShadows ? 1 : 0}|${k.applyFog ? 1 : 0}${k.fade ? "|fade" : ""}${k.lightmap ? `|lm${idOf(k.lightmap)}` : ""}${k.layer ? `|L${k.layer}` : ""}`;
+export const drawKey = (k: DrawKey): string => `${k.mode}|${idOf(k.src.data)}|${k.material.uniqueId}|${k.receiveShadows ? 1 : 0}|${k.mode === "thin" && k.castShadows ? 1 : 0}|${k.applyFog ? 1 : 0}${k.fade ? "|fade" : ""}${k.lightmap ? `|lm${idOf(k.lightmap)}` : ""}${k.layer ? `|L${k.layer}` : ""}${k.sortingOffset ? `|S${k.sortingOffset}` : ""}`;
 
 interface InstanceBatch {
   kind: "auto";
@@ -954,7 +961,7 @@ export class MeshBatches implements CascadeExpander {
     if (sts) markLightmapSource(source, b.draw.lightmap!, sts);
     source.thinInstanceCount = 0;
     source.setEnabled(false);
-    const view = this.culls && !b.draw.material.needAlphaBlending() ? (deferred ? this.queries.get(key)?.view : this.cullViews.get(key)) : undefined;
+    const view = this.culls && !isBlendedQueue(queueOfMaterial(b.draw.material)) ? (deferred ? this.queries.get(key)?.view : this.cullViews.get(key)) : undefined;
     let draw: CulledDraw | null = null;
     if (view) {
       // Babylon draws it as one instance, whose values are then the GPU's.
@@ -1113,6 +1120,7 @@ export class MeshBatches implements CascadeExpander {
     mesh.receiveShadows = k.receiveShadows;
     mesh.applyFog = k.applyFog;
     setMeshLayer(mesh, k.layer ?? 0); // ADR 0696: the batch's layer
+    setSortingOffset(mesh, k.sortingOffset ?? 0); // ADR 0779 §5: the batch's sorting offset
     this.made.add(mesh);
     return mesh;
   }

@@ -26,11 +26,10 @@ import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/R
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
-import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
-import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { reclusterForNextCamera } from "./lighting";
 import { unmarked } from "./materialDirty";
+import { meshBlends, sortByQueues } from "./queues";
 
 /** The camera's render pass, which also declares the textures its objects sample behind the graph's back. */
 class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
@@ -150,6 +149,9 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   // material to mark dirty (ADR 0698 §3).
   unmarked(scene, () => (render.disableImageProcessing = true));
   render.resolveMSAAColors = true; // the passes after it sample the resolved colours
+  // ADR 0779 §5: the queues' sort (priority, band, sorting offset), here and in a scene.render() without a frame graph.
+  sortByQueues(render.objectRenderer);
+  sortByQueues(scene);
   graph.addTask(render);
   if (!o.splitTransparent) return { render, transparent: null, output: render.outputTexture, prepass: before };
 
@@ -174,6 +176,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   transparent.renderDepthOnlyMeshes = false;
   transparent.renderOpaqueMeshes = false;
   transparent.renderAlphaTestMeshes = false;
+  sortByQueues(transparent.objectRenderer);
   releaseUndrawn(transparent);
   graph.addTask(transparent);
   return { render, transparent, output: transparent.outputTexture, prepass: before };
@@ -186,7 +189,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
 function blendedOf(objects: FrameGraphObjectList): FrameGraphObjectList {
   return {
     get meshes() {
-      return objects.meshes?.filter(blends) ?? null;
+      return objects.meshes?.filter(meshBlends) ?? null;
     },
     get particleSystems() {
       return objects.particleSystems;
@@ -197,12 +200,6 @@ function blendedOf(objects: FrameGraphObjectList): FrameGraphObjectList {
   } as FrameGraphObjectList;
 }
 
-/** Whether Babylon would sort one of the mesh's submeshes as transparent (an instance: its source's, which it draws with). */
-function blends(mesh: AbstractMesh): boolean {
-  const drawn = mesh.isAnInstance ? (mesh as InstancedMesh).sourceMesh : mesh;
-  for (const s of drawn.subMeshes ?? []) if (s.getMaterial()?.needAlphaBlendingForMesh(drawn)) return true;
-  return false;
-}
 
 /**
  * After a render pass that skips some of the submeshes it sorts (ADR 0675's split opaque and transparent passes), clear

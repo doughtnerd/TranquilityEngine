@@ -34,6 +34,7 @@ import { ambientOcclusionMask } from "./sceneDepthRegistry";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
+import { drawTakesPart } from "./queues";
 
 interface AOState {
   on: boolean;
@@ -125,7 +126,7 @@ export class MycoAmbientOcclusionPlugin extends MycoMaterialPlugin {
   override keptValues(): void {}
 
   override prepareDefines(defines: AODefines, scene: Scene, mesh: AbstractMesh): void {
-    defines.MYCO_SSAO = !drawsGeometryOnly(scene) && !!states.get(scene)?.on && !this._material.needAlphaBlendingForMesh(mesh);
+    defines.MYCO_SSAO = !drawsGeometryOnly(scene) && !!states.get(scene)?.on && drawTakesPart(mesh, this._material, "ssao");
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

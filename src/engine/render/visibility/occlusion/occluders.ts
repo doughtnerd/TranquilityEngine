@@ -4,7 +4,7 @@
  * - **Geometry:** a model mesh's trimmed stand-in from import (`ModelLods.occluder`, with per-triangle errors and edge
  *   neighbours), else, for a mesh of at most 512 triangles, the mesh itself (error 0, neighbours computed here once).
  *   A mesh with neither doesn't occlude.
- * - **Opacity:** only an opaque material occludes: a material asset whose `alphaMode` is `"opaque"`, or `"auto"` with
+ * - **Opacity:** only a material in the opaque queue occludes (ADR 0779): a material asset whose `alphaMode` is `"opaque"`, or `"auto"` with
  *   a fully opaque colour (cut-outs and blends don't); without an asset, the model's own surfaces, all opaque. Anything
  *   else (a shader graph named directly, a file that doesn't parse) doesn't occlude.
  * - **Winding:** triangles go to the core as engine meshes wind them (`scene/winding.ts`, ADR 0546), with their edge
@@ -17,6 +17,8 @@
 import { Assets } from "../../../scene/Assets";
 import { parseMaterial } from "../../../scene/material";
 import type { ModelMesh } from "../../../scene/models";
+import { queueOf } from "../../renderQueue";
+import { resolveSurface, surfaceRule } from "../../surfaceRules";
 import { maxScale } from "../bounds";
 import { edgeNeighbors, NO_NEIGHBOR } from "./neighbors";
 
@@ -71,7 +73,7 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
     let opaque = false;
     try {
       const { settings } = parseMaterial(raw, path);
-      opaque = settings.alphaMode === "opaque" || (settings.alphaMode === "auto" && settings.color.a >= 1);
+      opaque = queueOf(resolveSurface(surfaceRule(settings.alphaMode), { alpha: settings.color.a })) === "opaque";
     } catch {
       opaque = false;
     }
@@ -80,8 +82,8 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
   }
   for (const m of meshes) {
     for (const s of m.surfaces) {
-      const mode = s.alphaMode ?? (s.transparent ? "blend" : "opaque");
-      if (mode !== "opaque" || s.opacity < 1) return false;
+      // Its opacity below 1 keeps it out even when it says opaque: what shows through it mustn't be hidden.
+      if (queueOf(resolveSurface(surfaceRule(s.alphaMode ?? (s.transparent ? "blend" : "opaque")), { alpha: s.opacity })) !== "opaque" || s.opacity < 1) return false;
     }
   }
   return true;

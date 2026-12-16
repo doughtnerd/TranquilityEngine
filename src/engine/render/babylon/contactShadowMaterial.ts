@@ -41,6 +41,7 @@ import { cloudShadowPerLight } from "./cloudShadowMaterial";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
+import { drawTakesPart } from "./queues";
 
 /** A scene's contact-shadow lights: each channel's Babylon light (the first `count`). */
 interface ContactState {
@@ -133,7 +134,7 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
   override prepareDefines(defines: ContactShadowDefines, scene: Scene, mesh: AbstractMesh): void {
     // Opaque draws only, as Unreal's screen-space contact shadows: the mask is marched from the opaque depth, so a
     // blended surface in front of it (water over the seabed) took the shadow of what lies behind it.
-    defines.MYCO_CONTACT_SHADOWS = !drawsGeometryOnly(scene) && (states.get(scene)?.count ?? 0) > 0 && mesh.receiveShadows && !this._material.needAlphaBlendingForMesh(mesh);
+    defines.MYCO_CONTACT_SHADOWS = !drawsGeometryOnly(scene) && (states.get(scene)?.count ?? 0) > 0 && mesh.receiveShadows && drawTakesPart(mesh, this._material, "contactShadows");
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

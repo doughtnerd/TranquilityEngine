@@ -48,6 +48,7 @@ import { FROXEL_ATLAS, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS } from "./froxelLoo
 import { compiledWith } from "./effectDefines";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { drawTakesPart, materialTakesPart } from "./queues";
 
 /** A scene's height fog: off, or its values (colour linear). */
 export interface HeightFogState {
@@ -382,7 +383,7 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
   override prepareDefines(defines: HeightFogDefines, scene: Scene, mesh: AbstractMesh): void {
     const fogged = mesh.applyFog && !drawsGeometryOnly(scene);
     const volumetric = fogged && volumetricFogOn(scene);
-    const skip = volumetric && !this._material.needAlphaBlendingForMesh(mesh);
+    const skip = volumetric && drawTakesPart(mesh, this._material, "fogApply");
     defines.MYCO_HEIGHT_FOG = !skip && !!states.get(scene)?.on && fogged;
     defines.MYCO_FOG_VOLUMES = !skip && fogVolumesCompiled(scene) && fogged;
     defines.MYCO_VOLUMETRIC_FOG = volumetric && !skip;
@@ -591,7 +592,7 @@ function syncDefines(m: ShaderMaterial, scene: Scene): void {
   // ADR 0675: while volumetric fog runs, an opaque draw (the render pass's opaque queue) is fogged by the apply pass, so
   // it compiles no fog of its own; a transparent one reads the grid.
   const on = volumetricFogOn(scene);
-  const skip = on && !m.needAlphaBlending();
+  const skip = on && materialTakesPart(m, "fogApply");
   // In one order whatever order they came on in: the defines are part of the shader's cache key, so another order is
   // another compile, and a variant the warm-up made (ADR 0080) wasn't found when a fog effect first drew in play.
   const want = FOG_DEFINES.filter((d) => (d === HEIGHT_DEFINE ? heightFogOn(scene) : d === VOLUMES_DEFINE ? fogVolumesCompiled(scene) : on) && !skip);

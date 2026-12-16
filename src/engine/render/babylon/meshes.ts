@@ -148,6 +148,7 @@ interface Synced {
   castShadows: boolean;
   receiveShadows: boolean;
   contributeGI: boolean;
+  sortingOffset: number;
   lightmapped: boolean;
 }
 
@@ -215,7 +216,7 @@ const tmpMatrix = new Matrix();
 /** A renderer mesh's fade and tint drawables when it has none (most, always). */
 const NO_FADES: LevelDrawable[] = [];
 /** The batch a renderer mesh wants this frame, refilled per mesh (ADR 0108). */
-const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null, layer: 0 };
+const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null, layer: 0, sortingOffset: 0 };
 
 /** A Babylon material in the engine's material terms (diagnostics, ADR 0128). */
 function drawnMaterial(m: BabylonMaterial): DrawnMaterial {
@@ -780,7 +781,7 @@ export class BabylonMeshes implements BabylonFeature {
   /** Whether `r` still is what `entry` was synced from; one that only moved takes its new place. */
   private unchanged(world: World, r: MeshRenderer, e: MeshEntry, lightmaps: WorldLightmaps): boolean {
     const s = e.synced;
-    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.contributeGI !== s.contributeGI || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainMaterials) return false;
+    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.contributeGI !== s.contributeGI || r.sortingOffset !== s.sortingOffset || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainMaterials) return false;
     const look = this.lookOf(r);
     if (look !== s.look || look.version !== s.version) return false;
     const version = world.tVersion[s.entity];
@@ -960,6 +961,7 @@ export class BabylonMeshes implements BabylonFeature {
       key.mode = mode;
       key.applyFog = !materials.fogless(base);
       key.layer = r.node.layer; // ADR 0696: another layer is another batch
+      key.sortingOffset = Number.isFinite(r.sortingOffset) ? r.sortingOffset : 0; // ADR 0779 §5: so is another sorting offset
       const slot = lightmap?.slot(i) ?? null;
       key.lightmap = slot && canLightmap(drawn) ? slot.atlas : null;
       entry!.lightmaps[i] = key.lightmap ? slot : null;
@@ -1012,7 +1014,7 @@ export class BabylonMeshes implements BabylonFeature {
     entry.casts = r.castShadows;
     if (!sources || debug || variant || r.variant || !r._plainMaterials) return;
     const look = this.lookOf(r);
-    entry.synced = { look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, contributeGI: r.contributeGI, lightmapped: !!lightmap };
+    entry.synced = { look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
   }
 
   /**

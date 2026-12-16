@@ -34,6 +34,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { OVERDRAW_OUTPUT } from "../overdraw";
 import type { ShaderSource } from "../shaderSource/shaderSource";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { drawBlends } from "./queues";
 
 /** The camera each scene shows the overdraw view for (absent: off). */
 const viewCameras = new WeakMap<Scene, Camera>();
@@ -91,7 +92,7 @@ export class MycoOverdrawPlugin extends MycoMaterialPlugin {
   override prepareDefines(defines: OverdrawDefines, scene: Scene, mesh: AbstractMesh): void {
     const on = overdrawOn(scene);
     defines.MYCO_OVERDRAW = on;
-    defines.MYCO_OVERDRAW_TRANSPARENT = on && this._material.needAlphaBlendingForMesh(mesh);
+    defines.MYCO_OVERDRAW_TRANSPARENT = on && drawBlends(mesh, this._material);
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
@@ -104,7 +105,7 @@ export class MycoOverdrawPlugin extends MycoMaterialPlugin {
 
   override hardBindForSubMesh(_ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
     // Babylon sets the material's blend just before binding it, on every draw: additive replaces it here.
-    if (drawingOverdraw(scene) && this._material.needAlphaBlendingForMesh(subMesh.getMesh())) engine.setAlphaMode(Constants.ALPHA_ONEONE, true);
+    if (drawingOverdraw(scene) && drawBlends(subMesh.getMesh(), this._material)) engine.setAlphaMode(Constants.ALPHA_ONEONE, true);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {

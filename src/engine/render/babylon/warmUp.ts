@@ -48,6 +48,7 @@ import { canLightmap, markLightmapSource, setLightmapST, warmLightmapAtlas } fro
 import { meshOf } from "./modelVertices";
 import { impostorMaterial } from "./impostorMaterial";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
+import { drawBlends } from "./queues";
 import type { MaterialInstancing } from "../../scene/material";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
 import { normalizeAssetPath } from "../../scene/assetPath";
@@ -672,7 +673,7 @@ export class VariantReport {
     if (described.warm) {
       const w = described.warm;
       // A script fading the renderer blends its material: warm the blended variant too.
-      const blended = !!drawnWith && drawnWith.needAlphaBlendingForMesh(drawn);
+      const blended = !!drawnWith && drawBlends(drawn, drawnWith);
       this.recorder()?.miss("mesh" in w ? { mesh: { ...w.mesh, blended: w.mesh.blended || blended } } : w);
     }
     const change = prev === undefined ? "not warmed up" : definesChange(prev, effect.defines);

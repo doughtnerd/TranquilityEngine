@@ -24,6 +24,8 @@ import { directionTextureName, formatLightmaps, LIGHTMAPS_FILE, lightTextureName
 import { applyScaleOffset, packCharts, uvChartStats, type LightmapChart } from "../../../engine/render/lightmaps/packing";
 import { decodeRGBD, encodeRGBD, rgbdScaleFor } from "../../../engine/render/lightmaps/rgbd";
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
+import { queueOf } from "../../../engine/render/renderQueue";
+import { resolveSurface, surfaceRule } from "../../../engine/render/surfaceRules";
 import { _reloadLightmaps } from "../../../engine/render/lightmaps/worldLightmaps";
 import { primeProbeVolumeFile, probeVolumeBakePath } from "../../../engine/render/probeVolume/files";
 import { probeGrid, probePosition } from "../../../engine/render/probeVolume/grid";
@@ -133,11 +135,11 @@ class MaterialTable {
     if (settings) {
       const { albedo, emission } = materialColors(settings);
       m.splice(0, 7, ...albedo, ...emission);
-      m[7] = settings.alphaMode === "cutout" ? settings.alphaCutoff : 0;
+      m[7] = queueOf(resolveSurface(surfaceRule(settings.alphaMode), { alpha: settings.color.a })) === "cutout" ? settings.alphaCutoff : 0;
       m[8] = settings.doubleSided ? 1 : 0;
     } else {
       m.splice(0, 7, ...surface.color, surface.opacity, ...(surface.emissive ?? [0, 0, 0]));
-      m[7] = surface.alphaMode === "cutout" ? (surface.alphaCutoff ?? 0.5) : 0;
+      m[7] = queueOf(resolveSurface(surfaceRule(surface.alphaMode ?? "opaque"), { alpha: surface.opacity })) === "cutout" ? (surface.alphaCutoff ?? 0.5) : 0;
       m[8] = surface.doubleSided ? 1 : 0;
     }
     const i = this.values.length / MATERIAL_FLOATS;
