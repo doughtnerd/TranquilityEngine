@@ -153,3 +153,15 @@
 - **Running:** M2 W3-A, M3 T13 (two-phase), M3 T14 (shadows and LOD fade). M7 wave 2 starts when W3-A frees
   `frameGraph.ts` (W2-F lands its plan first).
 
+## 2026-12-16: M2 W3-A merged
+
+- Dynamic resolution on (`DynamicResolutionFeed` in `BabylonRenderer`: GPU time, or frame time without GPU timing,
+  with a vsync hold and a probe-and-back-off; bounds the tier's `dynamicResolutionMin` and the mode's scale). Auto
+  quality steps the tier down only at the controller's floor. `graphics.textureMipBias` reaches the frame. Motion blur
+  reads an output-size velocity guide from a fourth upscaler pass (lock status RG16F). SSR draws in the internal
+  viewport (`ssrViewport.ts`, guarded patch), so dynamic resolution stays on with SSR. Terrain gradients follow the bias.
+- Checks: typecheck; 135 tests in the touched areas.
+- **Not done:** the reactive mask's G (composition) — given to M7 W2-F, which owns `scenePasses.ts`.
+- **Gap:** no renderer-level test fails if `BabylonRenderer` stops passing `textureMipBias` (e2e only).
+- Decisions D22, D23.
+

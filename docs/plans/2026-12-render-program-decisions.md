@@ -160,3 +160,12 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
     - *Why:* its waves move in the vertex shader and a caster would redraw cached cascades every frame (ADR 0741);
       nothing is visible under opaque water. Godot's rule is the same with `cast_shadow` off.
     - *Revert:* `waterFeature.ts`'s caster flag, and its test in `babylonWater.test.ts`.
+22. **D22. The dynamic-resolution controller keeps W3-A's vsync hold and probe-with-back-off** when no GPU timer exists.
+    - *Why:* without GPU time, a vsync-capped frame looks GPU-bound at every scale. Probing a step up and backing off on
+      a miss is feedback, not a model, so it adapts to fast machines (the project's rule).
+    - *Revert:* the hold and probe branches in `render/dynamicResolution.ts`.
+23. **D23. Auto quality must also step down when the CPU alone misses the budget** (to build in M2 W3-C).
+    - *Why:* W3-A steps the tier down only at the resolution floor. A CPU-bound game keeps GPU time low, so the scale
+      never reaches the floor and the tier never drops, though a lower tier (draw distance, LOD bias) cuts CPU work.
+    - *Revert:* keep W3-A's floor-only rule.
+
