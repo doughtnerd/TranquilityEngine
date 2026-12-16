@@ -9,7 +9,7 @@ import type { Component } from "../../../engine/core/Component";
 import type { GameObject } from "../../../engine/core/GameObject";
 import type { World } from "../../../engine/core/World";
 import { srgbToLinear } from "../../../engine/core/colorSpace";
-import { Environment, Light, MeshRenderer, ReflectionProbe } from "../../../engine/render/components";
+import { Environment, Light, MeshRenderer, ReflectionProbe, type LightAreaShape } from "../../../engine/render/components";
 import { lightIntensityScale } from "../../../engine/render/exposure";
 import { hashBakeInputs, lightInput, rendererInput, type HashedInput, type HashedMaterial } from "../../../engine/render/lightmaps/inputHash";
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
@@ -104,15 +104,20 @@ function axis(m: ArrayLike<number>, o: number, fallback: readonly [number, numbe
   return l > 1e-12 && Number.isFinite(l) ? [x / l, y / l, z / l] : [fallback[0], fallback[1], fallback[2]];
 }
 
+/** The bake core's type code of each `Light.areaShape` (ADR 0785 §3.4). */
+const AREA_TYPES: Readonly<Record<LightAreaShape, number>> = { rectangle: LightType.rect, disc: LightType.disc, tube: LightType.tube };
+
 /**
- * A light's record for the bake core (`bakeCore.ts`'s layout): its colour (linear) times its intensity in the shader's
- * scale (ADR 0686's units; an IES profile's peak isn't applied), its node's position, +Z (where it shines) and +X (an
- * area light's width), range, emitter size (a point or spot light's `sourceRadius`, a directional light's `lightSize`
- * as an angular radius), spot cone, area size, and float 19 = 1 for a `mixed` light (bounces only). Null for an
- * ambient light, which the bake doesn't trace.
+ * A light's record for the bake core (`bakeCore.ts`'s layout): its type (an area light's by its `areaShape`), its
+ * colour (linear) times its intensity in the shader's scale (ADR 0686's units, the same radiance the real-time area
+ * shading uses for every shape; an IES profile's peak isn't applied), its node's position, +Z (where it shines) and +X
+ * (an area light's width, a tube's axis), range, emitter size (a point or spot light's `sourceRadius`, a directional
+ * light's `lightSize` as an angular radius), spot cone, area size (`width`, `height`: a disc's axes, a tube's length
+ * and diameter), and float 19 = 1 for a `mixed` light (bounces only). Null for an ambient light, which the bake doesn't
+ * trace.
  */
 export function lightRecord(l: Light, m: ArrayLike<number>, o: number): Float32Array | null {
-  const type = l.type === "directional" ? LightType.directional : l.type === "point" ? LightType.point : l.type === "spot" ? LightType.spot : l.type === "area" ? LightType.rect : null;
+  const type = l.type === "directional" ? LightType.directional : l.type === "point" ? LightType.point : l.type === "spot" ? LightType.spot : l.type === "area" ? (AREA_TYPES[l.areaShape] ?? LightType.rect) : null;
   if (type === null) return null;
   const f = new Float32Array(LIGHT_FLOATS);
   const scale = Math.max(0, l.intensity) * lightIntensityScale(l.type, l.unit ?? "legacy", l.width, l.height);

@@ -117,32 +117,99 @@ impl Scene {
                 let q = pos
                     + half_x * (2.0 * ctx.rng.next_f32() - 1.0)
                     + half_y * (2.0 * ctx.rng.next_f32() - 1.0);
-                let w = q - p;
-                let d2 = w.length_squared();
-                if d2 <= 0.0 {
+                self.sample_area(color, q, dir, area, p, ng, ctx)
+            }
+            Light::Disc {
+                color,
+                pos,
+                dir,
+                half_x,
+                half_y,
+                area,
+            } => {
+                if area <= 0.0 {
                     return None;
                 }
-                let d = d2.sqrt();
-                let l = w / d;
-                let cos_l = -l.dot(dir);
-                if cos_l <= 0.0 {
+                // Uniform on the unit disk (PBRT 3rd ed. §13.6.2, UniformSampleDisk), stretched to the ellipse: a
+                // linear map, so still uniform by area.
+                let (x, y) = uniform_disk(ctx.rng.next_f32(), ctx.rng.next_f32());
+                let q = pos + half_x * x + half_y * y;
+                self.sample_area(color, q, dir, area, p, ng, ctx)
+            }
+            Light::Tube {
+                color,
+                pos,
+                half_len,
+                radius,
+                side_area,
+                area,
+            } => {
+                if area <= 0.0 {
                     return None;
                 }
-                let o = if ng == Vec3::ZERO {
-                    p
+                // Uniform by area over the whole surface: the side or an end, chosen by their areas; on the side a
+                // uniform height and angle (PBRT 3rd ed. §6.2, Cylinder::Sample, whose area element r dz dφ is
+                // constant), on an end a uniform point of its disc (§13.6.2).
+                let axis = half_len.normalize();
+                let (t, b) = axis.frame();
+                let pick = ctx.rng.next_f32() * area;
+                let (u1, u2) = (ctx.rng.next_f32(), ctx.rng.next_f32());
+                let (q, n) = if pick < side_area {
+                    let phi = 2.0 * PI * u2;
+                    let n = t * phi.cos() + b * phi.sin();
+                    (pos + half_len * (2.0 * u1 - 1.0) + n * radius, n)
                 } else {
-                    self.offset(p, ng, l)
+                    let end = if pick < side_area + (area - side_area) * 0.5 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    let (x, y) = uniform_disk(u1, u2);
+                    (pos + half_len * end + (t * x + b * y) * radius, axis * end)
                 };
-                ctx.rays += 1;
-                if !self.unoccluded(o, l, d * (1.0 - 1e-4)) {
-                    return None;
-                }
-                Some(LightSample {
-                    dir: l,
-                    value: color * (area * cos_l / (PI * d2)),
-                })
+                self.sample_area(color, q, n, area, p, ng, ctx)
             }
         }
+    }
+
+    /// An area light's sample: the point `q` on its surface, emitting radiance `color` toward the side of its unit
+    /// normal `n`, drawn uniformly over the emitter's `area`, so the estimate of the form factor is
+    /// `area · cos θ_light / (π d²)` (the caller's cosine completes it).
+    #[allow(clippy::too_many_arguments)]
+    fn sample_area(
+        &self,
+        color: Vec3,
+        q: Vec3,
+        n: Vec3,
+        area: f32,
+        p: Vec3,
+        ng: Vec3,
+        ctx: &mut Ctx,
+    ) -> Option<LightSample> {
+        let w = q - p;
+        let d2 = w.length_squared();
+        if d2 <= 0.0 {
+            return None;
+        }
+        let d = d2.sqrt();
+        let l = w / d;
+        let cos_l = -l.dot(n);
+        if cos_l <= 0.0 {
+            return None;
+        }
+        let o = if ng == Vec3::ZERO {
+            p
+        } else {
+            self.offset(p, ng, l)
+        };
+        ctx.rays += 1;
+        if !self.unoccluded(o, l, d * (1.0 - 1e-4)) {
+            return None;
+        }
+        Some(LightSample {
+            dir: l,
+            value: color * (area * cos_l / (PI * d2)),
+        })
     }
 
     /// A point or spot light: a sample on the disc of radius `radius` facing `p` (its silhouette), the glTF distance

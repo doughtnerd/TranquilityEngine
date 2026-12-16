@@ -42,6 +42,10 @@ pub const LIGHT_DIRECTIONAL: u32 = 0;
 pub const LIGHT_POINT: u32 = 1;
 pub const LIGHT_SPOT: u32 = 2;
 pub const LIGHT_RECT: u32 = 3;
+/// An elliptical disc area light (ADR 0785 §3.1).
+pub const LIGHT_DISC: u32 = 4;
+/// A tube area light: a cylinder with flat ends (ADR 0785 §3.1).
+pub const LIGHT_TUBE: u32 = 5;
 
 /// A material's constants.
 #[derive(Clone, Copy, Debug)]
@@ -57,16 +61,16 @@ pub struct Material {
 ///
 /// | float | field |
 /// |---|---|
-/// | 0 | type: 0 directional, 1 point, 2 spot, 3 rectangle |
+/// | 0 | type: 0 directional, 1 point, 2 spot, 3 rectangle, 4 disc, 5 tube |
 /// | 1–3 | colour × intensity (linear RGB) |
-/// | 4–6 | position (point, spot, rectangle's centre) |
-/// | 7–9 | direction the light shines (directional, spot, the rectangle's facing: the node's +Z) |
-/// | 10–12 | rectangle: its width axis (the node's +X) |
+/// | 4–6 | position (point, spot, an area light's centre) |
+/// | 7–9 | direction the light shines (directional, spot, a rectangle's or disc's facing: the node's +Z) |
+/// | 10–12 | area light: its width axis (the node's +X; a tube's axis) |
 /// | 13 | range in metres, 0 = unlimited (point, spot) |
 /// | 14 | point, spot: the emitter's radius in metres; directional: its angular radius in radians |
 /// | 15 | spot: cosine of the cone's outer half-angle |
 /// | 16 | spot: cosine of the inner half-angle (where the soft edge starts) |
-/// | 17, 18 | rectangle: width and height in metres |
+/// | 17, 18 | area light: width and height in metres (a disc's axes; a tube's length and diameter) |
 /// | 19 | 1: bounces only (a `mixed` light, ADR 0690 §1); 0: direct and bounced (a `baked` light) |
 ///
 /// A bounces-only light is left out of the direct light at lightmap texels and probes (it draws that in real time) but
@@ -75,8 +79,13 @@ pub struct Material {
 /// Units follow the engine's lights (`Light` and Babylon with glTF falloff): what the core computes is irradiance
 /// over π, the radiance a white Lambertian surface reflects (the quantity `probeVolume/sh.ts` stores). A directional
 /// light of intensity `I` gives `I · cos θ`; a point or spot light `I · cos θ / d²` times the glTF range window
-/// `saturate(1 − (d/range)⁴)²` and, for a spot, the cone's `saturate((cos − cosOuter) / (cosInner − cosOuter))²`; a
-/// rectangle emits radiance `I` from its front face (`I` times its form factor).
+/// `saturate(1 − (d/range)⁴)²` and, for a spot, the cone's `saturate((cos − cosOuter) / (cosInner − cosOuter))²`; an
+/// area light emits radiance `I` from its surface (`I` times its form factor), as the real-time shading's LTC form
+/// factors do (`render/lights/areaShapes.ts`, ADR 0785 §3.2).
+///
+/// The shapes (ADR 0785 §3.1, `areaShapes.ts`'s): a rectangle `width × height` and a disc (an ellipse with axes `width`
+/// and `height`) facing +Z, one-sided; a tube along the node's X, a cylinder `width` long and `height` across with flat
+/// ends, emitting outward from its whole surface.
 #[derive(Clone, Copy, Debug)]
 pub enum Light {
     Directional {
@@ -105,6 +114,25 @@ pub enum Light {
         dir: Vec3,
         half_x: Vec3,
         half_y: Vec3,
+        area: f32,
+    },
+    /// An ellipse with half-axes `half_x`, `half_y` (each its axis times its half-size), facing `dir`.
+    Disc {
+        color: Vec3,
+        pos: Vec3,
+        dir: Vec3,
+        half_x: Vec3,
+        half_y: Vec3,
+        area: f32,
+    },
+    /// A cylinder from `pos − half_len` to `pos + half_len` (`half_len` its axis times half its length), radius
+    /// `radius`, with flat ends; `side_area` is its lateral area, `area` the whole surface's.
+    Tube {
+        color: Vec3,
+        pos: Vec3,
+        half_len: Vec3,
+        radius: f32,
+        side_area: f32,
         area: f32,
     },
 }
@@ -203,7 +231,7 @@ impl core::fmt::Display for BakeError {
             BakeError::NotFinite(b) => write!(f, "a value in {b} is not finite"),
             BakeError::LightType(t) => write!(
                 f,
-                "light type {t} is unknown (0 directional, 1 point, 2 spot, 3 rectangle)"
+                "light type {t} is unknown (0 directional, 1 point, 2 spot, 3 rectangle, 4 disc, 5 tube)"
             ),
             BakeError::Setting(s) => write!(f, "the setting {s} is out of range"),
         }
@@ -566,19 +594,49 @@ fn decode_light(f: &[f32]) -> Result<Light, BakeError> {
                 cone_scale: 1.0 / (cos_inner - cos_outer).max(0.001),
             }
         }
-        LIGHT_RECT => {
+        LIGHT_RECT | LIGHT_DISC => {
             let ax = Vec3::new(f[10], f[11], f[12]);
             // The width axis, made perpendicular to the facing; the height axis completes the frame.
             let ax = (ax - dir * ax.dot(dir)).normalize();
             let ay = dir.cross(ax).normalize();
             let (w, h) = (f[17].max(0.0), f[18].max(0.0));
-            Light::Rect {
+            let (half_x, half_y) = (ax * (w * 0.5), ay * (h * 0.5));
+            if f[0] as u32 == LIGHT_RECT {
+                Light::Rect {
+                    color,
+                    pos,
+                    dir,
+                    half_x,
+                    half_y,
+                    area: w * h,
+                }
+            } else {
+                Light::Disc {
+                    color,
+                    pos,
+                    dir,
+                    half_x,
+                    half_y,
+                    area: PI * w * h * 0.25,
+                }
+            }
+        }
+        LIGHT_TUBE => {
+            let ax = Vec3::new(f[10], f[11], f[12]).normalize();
+            let ax = if ax == Vec3::ZERO {
+                Vec3::new(1.0, 0.0, 0.0)
+            } else {
+                ax
+            };
+            let (len, radius) = (f[17].max(0.0), f[18].max(0.0) * 0.5);
+            let side_area = 2.0 * PI * radius * len;
+            Light::Tube {
                 color,
                 pos,
-                dir,
-                half_x: ax * (w * 0.5),
-                half_y: ay * (h * 0.5),
-                area: w * h,
+                half_len: ax * (len * 0.5),
+                radius,
+                side_area,
+                area: side_area + 2.0 * PI * radius * radius,
             }
         }
         t => return Err(BakeError::LightType(t)),
