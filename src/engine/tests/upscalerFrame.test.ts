@@ -305,14 +305,20 @@ describe("the temporal upscaler in the frame (ADR 0780)", () => {
     }
   });
 
-  it("keeps the max scale with screen-space reflections, which don't draw a sub-rectangle yet", async () => {
+  it("moves the sub-rectangle with screen-space reflections on, their passes drawing in it (§2.2)", async () => {
     const s = live("Ultra", "quality");
     try {
       s.view.effects = effects({ ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "high" } });
       s.view.upscaleScale = 0.4;
       await s.draw();
       await s.draw();
-      expect(s.during(s.named<FrameGraphObjectRendererTask>("render0")).viewport).toEqual({ width: 1, height: 1 });
+      const max = 1 / 1.5;
+      const alloc = { width: internalSize(OUTPUT.width, max), height: internalSize(OUTPUT.height, max) };
+      const drawn = { width: internalSize(OUTPUT.width, 0.4) / alloc.width, height: internalSize(OUTPUT.height, 0.4) / alloc.height };
+      expect(s.during(s.named<FrameGraphObjectRendererTask>("render0")).viewport).toEqual(drawn);
+      // The reflections draw (and read) in the camera's viewport, at this frame's scale (`ssrViewport.test.ts`).
+      const ssr = s.named<{ viewport: ViewportScale }>("ssr0").viewport;
+      expect({ scale: ssr.scale, width: ssr.viewportWidth, height: ssr.viewportHeight }).toEqual({ scale: 0.4, ...drawn });
     } finally {
       s.dispose();
     }

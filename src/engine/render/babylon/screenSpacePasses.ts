@@ -25,6 +25,7 @@ import type { CameraPassPlan } from "../passPlan";
 import { DEFAULT_SHARPENING } from "../postEffects";
 import { SSR_SETTINGS, ssrStepPixels } from "../ssr";
 import "./ssrShaders";
+import { FrameGraphViewportSSRTask } from "./ssrViewport";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import type { AdaptedEv } from "./autoExposure";
 import type { CameraView } from "./cameraView";
@@ -97,7 +98,8 @@ export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; ca
   }
   let ssr: FrameGraphSSRRenderingPipelineTask | null = null;
   if (plan.ssrRatio !== null) {
-    ssr = new FrameGraphSSRRenderingPipelineTask(`ssr${i}`, graph, Constants.TEXTURETYPE_HALF_FLOAT);
+    // ADR 0780 §2.2: in the camera's internal viewport when it upscales, so dynamic resolution keeps moving with SSR on.
+    ssr = o.viewport ? FrameGraphViewportSSRTask.create(`ssr${i}`, graph, Constants.TEXTURETYPE_HALF_FLOAT, o.viewport) : new FrameGraphSSRRenderingPipelineTask(`ssr${i}`, graph, Constants.TEXTURETYPE_HALF_FLOAT);
     const r = ssr.ssr;
     r.ssrDownsample = plan.ssrRatio < 1 ? Math.round(1 / plan.ssrRatio) - 1 : 0; // Babylon's: 0 full size, 1 half
     r.inputTextureColorIsInGammaSpace = false; // linear HDR in and out; the finish pass tone maps

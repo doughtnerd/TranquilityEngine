@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
-import { bindViewportScale, VIEWPORT_SCALE_KSL, VIEWPORT_SCALE_UNIFORMS, ViewportScale } from "./viewportScale";
+import { bindViewportScale, relativeViewport, VIEWPORT_SCALE_KSL, VIEWPORT_SCALE_UNIFORMS, ViewportScale } from "./viewportScale";
 
 /** An effect that keeps the float4 uniforms set on it. */
 function effect() {
@@ -43,6 +43,16 @@ describe("ViewportScale", () => {
     expect(set.mycoViewport).toEqual([0.5, 0.5, 1, 1]);
     expect(set.mycoViewportTexel).toEqual([1 / 1000, 1 / 500, 1000, 500]);
     expect(VIEWPORT_SCALE_UNIFORMS).toEqual(Object.keys(set));
+  });
+
+  it("gives Babylon's passes the sub-rectangle as a relative viewport, read live", () => {
+    const v = new ViewportScale();
+    v.configure(1920, 1080, 1);
+    const rect = relativeViewport(v);
+    v.setScale(0.5);
+    expect({ ...rect }).toEqual({ x: 0, y: 0, width: 0.5, height: 0.5 });
+    v.setScale(0.75);
+    expect([rect.width, rect.height]).toEqual([0.75, 0.75]);
   });
 
   it("starts its history again when configured (a graph build)", () => {
