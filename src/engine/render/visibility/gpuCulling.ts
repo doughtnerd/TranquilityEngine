@@ -44,6 +44,13 @@ export const CULLED = { STRIDE: 160, WORLD: 0, PREVIOUS: 64, SCALE_OFFSET: 128, 
 /**
  * Builds the pyramid in `levels` from a view's linear depth (`depth`, metres from the camera's plane): each texel the
  * farthest of those it covers. Row 0 is the texture's row 0.
+ *
+ * Only the texels the view was drawn into this frame (`drawn`: x, y, width, height) are read, so the finest level spans
+ * exactly the view: with dynamic resolution (ADR 0780 §2.1) that is the bottom-left `scale / maxScale` of a texture
+ * allocated at the max scale, whose other texels hold older frames' depth. The occlusion tests map the view's clip space
+ * onto the whole pyramid (`behind` here, `OCCLUSION_WGSL` in `clusters/kernels/shared.ts`), which this keeps true at
+ * every scale; the levels' sizes never change, so a scale change remakes nothing. Unreal's HZB likewise reduces only the
+ * view's `ViewRect` of a scene depth that may be larger (dynamic resolution, "Screen Percentage" docs).
  */
 export const PYRAMID_KERNEL: GpuKernelSpec = {
   label: "mycoDepthPyramid",
@@ -52,18 +59,20 @@ export const PYRAMID_KERNEL: GpuKernelSpec = {
   bindings: [
     { binding: 0, kind: "texture" },
     { binding: 1, kind: "storage" },
+    { binding: 2, kind: "read" },
   ],
   code: `
 @group(0) @binding(0) var depth: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> levels: array<f32>;
+@group(0) @binding(2) var<storage, read> drawn: vec4u;
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= ${PYRAMID_WIDTH * PYRAMID_HEIGHT}u) { return; }
   let at = vec2u(id.x % ${PYRAMID_WIDTH}u, id.x / ${PYRAMID_WIDTH}u);
-  let size = textureDimensions(depth);
+  let size = max(drawn.zw, vec2u(1u));
   let base = vec2u(${PYRAMID_WIDTH}u, ${PYRAMID_HEIGHT}u);
-  let lo = at * size / base;
-  let hi = max(lo + 1u, ((at + 1u) * size + base - 1u) / base);
+  let lo = drawn.xy + at * size / base;
+  let hi = max(lo + 1u, drawn.xy + ((at + 1u) * size + base - 1u) / base);
   var far = 0.0;
   for (var y = lo.y; y < hi.y; y++) {
     for (var x = lo.x; x < hi.x; x++) { far = max(far, textureLoad(depth, vec2u(x, y), 0).r); }
@@ -82,6 +91,46 @@ fn level${l}(@builtin(global_invocation_id) id: vec3u) {
 `,
 };
 const PYRAMID_DISPATCHES = PYRAMID_KERNEL.entryPoints.map((entry, l) => ({ entry, items: levelWidth(l) * levelHeight(l) }));
+
+/** The texels of a depth texture a view was drawn into: from (`x`, `y`), `width` × `height`; row 0 is the texture's. */
+export interface DepthRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where in its depth texture a pyramid is built from (`PYRAMID_KERNEL`'s `drawn`, binding 2): one per pyramid buffer, so
+ * pyramids of views drawn at different sizes in one submission don't share it. Written only when the rectangle changes.
+ */
+export class PyramidSource {
+  readonly buffer: GpuBuffer;
+  private readonly rect = new Uint32Array(4);
+  private written = false;
+
+  constructor(
+    private readonly device: GpuDevice,
+    label: string,
+  ) {
+    this.buffer = device.createBuffer({ size: 16, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label });
+  }
+
+  /**
+   * Build from `rect` from now on: a queue write, which every build recorded but not yet submitted reads, so a pyramid is
+   * built from one rectangle a submission (a view's builds in a frame all share its viewport).
+   */
+  set(rect: DepthRect): void {
+    const r = this.rect;
+    if (this.written && r[0] === rect.x && r[1] === rect.y && r[2] === rect.width && r[3] === rect.height) return;
+    r[0] = rect.x;
+    r[1] = rect.y;
+    r[2] = rect.width;
+    r[3] = rect.height;
+    this.written = true;
+    this.device.queue.writeBuffer(this.buffer, 0, r);
+  }
+}
 
 const CULL_KERNEL: GpuKernelSpec = {
   label: "mycoCull",
@@ -144,6 +193,8 @@ fn behind(lo: vec3f, hi: vec3f, view: u32) -> bool {
     nearest = min(nearest, p.w);
   }
   if (any(least < vec2f(-1.0)) || any(most > vec2f(1.0))) { return false; }
+  // Clip space onto the whole pyramid: its finest level spans the texels the view was drawn into (\`PYRAMID_KERNEL\`), the
+  // upscaler's sub-rectangle at any scale (ADR 0780 §2.1).
   let size = vec2f(${PYRAMID_WIDTH}.0, ${PYRAMID_HEIGHT}.0);
   let start = (least * 0.5 + 0.5) * size;
   let end = (most * 0.5 + 0.5) * size;
@@ -299,6 +350,7 @@ export class GpuCulling {
   private readonly draws = new Table(words, DRAW_WORDS, 0, "culling draws");
   private readonly views = new Table(floats, VIEW_FLOATS, 0, "culling views");
   private readonly pyramidBuffer: GpuBuffer;
+  private readonly pyramidSource: PyramidSource;
   private argsBuffer!: GpuBuffer;
   private argsRoom = 0;
   private culledBuffer!: GpuBuffer;
@@ -324,6 +376,7 @@ export class GpuCulling {
     this.pyramidKernel = new GpuKernel(device, PYRAMID_KERNEL);
     this.compiled = Promise.all([this.kernel.ready, this.pyramidKernel.ready]).then((e) => e.flat());
     this.pyramidBuffer = device.createBuffer({ size: PYRAMID_FLOATS * 4, usage: BUFFER.STORAGE, label: "depth pyramid" });
+    this.pyramidSource = new PyramidSource(device, "depth pyramid source");
     this.roomForArgs(256);
     this.roomForCulled(1024);
   }
@@ -494,19 +547,28 @@ export class GpuCulling {
     ]);
   }
 
-  /** Record the pyramid's making from `depth` (a texture, and its view) on `encoder`, after the pass that drew it. */
-  encodePyramid(encoder: GpuEncoder, depth: unknown, view: () => unknown): void {
+  /**
+   * Record the pyramid's making from `depth` (a texture, and its view) on `encoder`, after the pass that drew it into
+   * `drawn`, its texels the view covers (ADR 0780 §2.1: a sub-rectangle while dynamic resolution draws below the max).
+   */
+  encodePyramid(encoder: GpuEncoder, depth: unknown, view: () => unknown, drawn: DepthRect): void {
     if (depth !== this.depthTexture) {
       this.depthTexture = depth;
       this.pyramidKernel.invalidate();
     }
-    this.pyramidKernel.encode(encoder, this.pyramidKernel.group("", () => [{ binding: 0, view: view() }, { binding: 1, buffer: this.pyramidBuffer }]), PYRAMID_DISPATCHES);
+    this.pyramidSource.set(drawn);
+    const group = this.pyramidKernel.group("", () => [
+      { binding: 0, view: view() },
+      { binding: 1, buffer: this.pyramidBuffer },
+      { binding: 2, buffer: this.pyramidSource.buffer },
+    ]);
+    this.pyramidKernel.encode(encoder, group, PYRAMID_DISPATCHES);
   }
 
   dispose(): void {
     this.kernel.dispose();
     this.pyramidKernel.dispose();
-    const buffers = [this.instances.gpu, this.items.gpu, this.draws.gpu, this.views.gpu, this.pyramidBuffer, this.argsBuffer, this.culledBuffer];
+    const buffers = [this.instances.gpu, this.items.gpu, this.draws.gpu, this.views.gpu, this.pyramidBuffer, this.pyramidSource.buffer, this.argsBuffer, this.culledBuffer];
     this.later(() => {
       for (const b of buffers) b?.destroy();
     });

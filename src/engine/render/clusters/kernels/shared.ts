@@ -276,6 +276,8 @@ fn occluded(v: u32, b: Box) -> bool {
     nearest = min(nearest, p.w);
   }
   if (any(least < vec2f(-1.0)) || any(most > vec2f(1.0))) { return false; }
+  // Clip space onto the whole pyramid: its finest level spans the texels the view was drawn into (\`PYRAMID_KERNEL\`), the
+  // upscaler's sub-rectangle at any scale (ADR 0780 §2.1).
   let size = vec2f(${PYRAMID_WIDTH}.0, ${PYRAMID_HEIGHT}.0);
   let start = (least * 0.5 + 0.5) * size;
   let end = (most * 0.5 + 0.5) * size;
