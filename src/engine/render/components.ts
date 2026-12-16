@@ -413,6 +413,13 @@ export class PostProcessing extends Component {
   @field(Number) ssgiIntensity = 1;
   /** How far the bounce rays reach, in metres. */
   @field(Number) ssgiRadius = 5;
+
+  /**
+   * ADR 0780 §1.7: how strongly the temporal upscaler sharpens its output (FSR's RCAS), 0 to 1 (0.25 = default; 0 turns
+   * the sharpen pass off). Artistic and per camera; it applies where the camera's tier anti-aliases with TAA, which
+   * upscales (or reconstructs at native resolution with Native AA).
+   */
+  @field(Number, { description: "How strongly the temporal upscaler sharpens the image, 0 to 1 (0 = off). Applies on quality tiers whose anti-aliasing is TAA." }) sharpening = 0.25;
 }
 
 /**
