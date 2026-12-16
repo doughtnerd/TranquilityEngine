@@ -26,8 +26,8 @@ export interface ProjectContextParts {
   readonly storage?: StorageBackend;
   /** The mixer's buses (ADR 0097); listeners of `onAudioConfigured` hear them. */
   readonly audio?: AudioSettings;
-  /** The graphics tiers (ADR 0050), with the player's saved tier and the one detection chose (ADR 0055). */
-  readonly graphics?: { readonly settings: GraphicsSettings; readonly saved?: unknown; readonly auto?: unknown };
+  /** The graphics tiers (ADR 0050), with the player's saved tier, the one detection chose (ADR 0055) and the saved upscaling choice (ADR 0780 §1.7). */
+  readonly graphics?: { readonly settings: GraphicsSettings; readonly saved?: unknown; readonly auto?: unknown; readonly upscaling?: unknown };
 }
 
 export interface ProjectContext {
@@ -56,7 +56,10 @@ export function acquireProjectContext(parts: ProjectContextParts): ProjectContex
     // Listeners (the audio core's page host) remap live voices to the new buses.
     notifyAudioConfigured(parts.audio);
   }
-  if (parts.graphics) Graphics._configure(parts.graphics.settings, parts.graphics.saved, parts.graphics.auto);
+  if (parts.graphics) {
+    Graphics._configure(parts.graphics.settings, parts.graphics.saved, parts.graphics.auto);
+    Graphics._configureUpscaling(parts.graphics.upscaling); // ADR 0780 §1.7: the player's override, or the tier's
+  }
 
   let released = false;
   return {

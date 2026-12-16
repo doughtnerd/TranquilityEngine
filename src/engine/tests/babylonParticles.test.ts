@@ -28,6 +28,8 @@ import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
 import { loadPluginFeatures } from "../render/babylon/featureSet";
 import { drawPlace, sortingOrder } from "../render/sortOrder";
 import { BAND_3D } from "../render/renderQueue";
+import { surfaceOfMaterial } from "../render/babylon/queues";
+import { PARTICLE_REACTIVE } from "../render/surfaceRules";
 import { defaultEmitter, defaultRenderer, defaultShape, type ParticleEffect, type ParticleEmitterSettings, type ParticleRenderer, PARTICLES_FORMAT } from "../scene/particles";
 
 /** An effect as its `myco.particles@1` file's JSON object. */
@@ -384,6 +386,15 @@ describe("particles on the Babylon backend (ADR 0075 stage 5)", () => {
     // With the scene's other transparent meshes, after all 2D content: the render order is the draw's priority there
     // (ADR 0779 §5; the order they draw in is `renderQueueSort.test.ts`'s).
     expect(drawn().map((m) => m.alphaIndex)).toEqual([BAND_3D, BAND_3D, BAND_3D, BAND_3D, BAND_3D]);
+  });
+
+  it("stamps every 3D draw's surface with the particles' reactive value, whatever its blending (ADR 0780 §1.4)", () => {
+    const p = make();
+    const c = fakeSystem({ emitters: [still("Alpha", { blending: "alpha" }), still("Add", { blending: "additive" }), still("Pre", { blending: "premultiplied" }), still("Mesh", { mode: "mesh" }), still("Trail", { mode: "trail" })] });
+    frames(p, c, 2);
+    const surfaces = drawn().map((m) => surfaceOfMaterial(m.material!));
+    expect(surfaces).toHaveLength(5);
+    for (const s of surfaces) expect(s).toMatchObject({ kind: "transparent", reactive: expect.closeTo(PARTICLE_REACTIVE, 2) });
   });
 
   it("draws a 2D system at its sorting layer's order, lit by 2D lights through the 2D quad material (ADR 0415)", async () => {

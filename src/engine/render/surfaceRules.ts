@@ -55,6 +55,14 @@ export function backThenFrontCleared(kind: SurfaceKind, depthPrepass: boolean, b
   return backThenFront && kind === "transparent" && depthPrepass;
 }
 
+/**
+ * ADR 0780 §1.4: the reactive value 3D particles are stamped with. They write no velocity, and the automatic value
+ * (`5 × |final − opaque|`, at most 0.9) misses faint, low-contrast ones (smoke, rain, dust), which then trail; 0.5 halves
+ * the history's weight under them, below the automatic cap, so bright particles still go by their own change (FSR 2's
+ * README: reactive values for particles, "Providing a reactive mask").
+ */
+export const PARTICLE_REACTIVE = 0.5;
+
 /** A reactive value (ADR 0780 §1.4) as the mask stores it: 0–255 (NaN reads as 0). */
 function reactiveLevel(reactive: number): number {
   if (!(reactive > 0)) return 0;
@@ -73,6 +81,8 @@ export interface SurfaceRule {
   readonly priority: number;
   /** ADR 0785 §7: back faces, then front faces (kept only where `keepsBackThenFront` says). */
   readonly backThenFront: boolean;
+  /** ADR 0780 §1.4: the authored reactive value, 0–1, kept to the mask's 8 bits (`Surface.reactive`). */
+  readonly reactive: number;
 }
 
 /** What an `auto` rule (and glass) resolves from, besides the rule. */
@@ -98,26 +108,27 @@ export function resolveSurface(rule: SurfaceRule, inputs: SurfaceInputs): Surfac
   else if (rule.mode === "auto") kind = inputs.alpha < 1 || inputs.textureAlpha ? "transparent" : "opaque";
   else kind = rule.mode === "blend" ? "transparent" : rule.mode;
   // Thin glass blends with its alpha (the share of the background it lets through), whatever blend was asked for.
-  return surfaceOf(kind, inputs.glass ? "alpha" : rule.blend, rule.depthPrepass, rule.priority, through, 0, rule.backThenFront);
+  return surfaceOf(kind, inputs.glass ? "alpha" : rule.blend, rule.depthPrepass, rule.priority, through, rule.reactive, rule.backThenFront);
 }
 
 const rules = new Map<number, SurfaceRule>();
 const MODES: readonly SurfaceRule["mode"][] = ["auto", "opaque", "cutout", "blend"];
 
-/** The shared rule with these values (rules are kept per material; equal ones are one object). */
-export function surfaceRule(mode: SurfaceRule["mode"], blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, backThenFront = false): SurfaceRule {
+/** The shared rule with these values (rules are kept per material; equal ones are one object). `reactive` is kept as `surfaceOf` keeps it. */
+export function surfaceRule(mode: SurfaceRule["mode"], blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, backThenFront = false, reactive = 0): SurfaceRule {
   const p = clampPriority(priority);
-  // Bits: mode 0–1, blend 2–3, prepass 4, priority 5–12, back then front 13.
-  const key = MODES.indexOf(mode) | (BLENDS.indexOf(blend) << 2) | (depthPrepass ? 16 : 0) | ((p - PRIORITY_MIN) << 5) | (backThenFront ? 1 << 13 : 0);
+  const level = reactiveLevel(reactive);
+  // Bits: mode 0–1, blend 2–3, prepass 4, priority 5–12, back then front 13, reactive 14–21.
+  const key = MODES.indexOf(mode) | (BLENDS.indexOf(blend) << 2) | (depthPrepass ? 16 : 0) | ((p - PRIORITY_MIN) << 5) | (backThenFront ? 1 << 13 : 0) | (level << 14);
   let r = rules.get(key);
   if (!r) {
-    r = Object.freeze({ mode, blend, depthPrepass, priority: p, backThenFront });
+    r = Object.freeze({ mode, blend, depthPrepass, priority: p, backThenFront, reactive: level / 255 });
     rules.set(key, r);
   }
   return r;
 }
 
 /** The rule of a material whose surface is fixed by its kind (graphs, shader assets): no `auto`. */
-export function fixedRule(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, backThenFront = false): SurfaceRule {
-  return surfaceRule(kind === "transparent" ? "blend" : kind, blend, depthPrepass, priority, backThenFront);
+export function fixedRule(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, backThenFront = false, reactive = 0): SurfaceRule {
+  return surfaceRule(kind === "transparent" ? "blend" : kind, blend, depthPrepass, priority, backThenFront, reactive);
 }

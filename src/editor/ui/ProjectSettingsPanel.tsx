@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useDraftText } from "../widgets/draftText";
 import { ANTIALIAS_MODES, HAIR_QUALITIES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, SUBSURFACE_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
+import { UPSCALE_MODES, UPSCALE_RATIOS } from "../../engine/render/upscaling";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
 import { inputActionSets } from "../../engine/editor";
 import { allPluginManifests } from "../plugins/thirdPartyEditor";
@@ -38,6 +39,7 @@ import {
   setDefaultTier,
   setPlatformDefault,
   setTargetFrameRate,
+  setTextureMipBias,
   setName,
   setTierValue,
   settingsWarnings,
@@ -577,6 +579,13 @@ const PLATFORM_LABELS = { desktop: "Desktop", web: "Web", mobile: "Mobile" } as 
 const CASCADE_COUNTS = [1, 2, 3, 4];
 const CASCADE_LABELS: Record<string, string> = { 1: "1 (off)" };
 const AO_OPTIONS = ["off", "low", "medium", "high", "ultra"] as const;
+/** ADR 0780 §1.7: the upscaling modes by FSR 2's names and ratios, as games show them in their options menus. */
+const UPSCALE_NAMES: Record<string, string> = { nativeAA: "Native AA", quality: "Quality", balanced: "Balanced", performance: "Performance", ultraPerformance: "Ultra Performance" };
+const UPSCALE_LABELS: Record<string, string> = Object.fromEntries(UPSCALE_MODES.map((m) => [m, m === "nativeAA" ? `${UPSCALE_NAMES[m]} (1×)` : `${UPSCALE_NAMES[m]} (${UPSCALE_RATIOS[m]}×)`]));
+/** How render scale and upscaling differ (ADR 0780 §1.7), shown under the tiers and on both fields. */
+const RENDER_SCALE_HINT = "Render scale sizes the whole canvas, the UI and overlay included (0.75 draws everything at three quarters of the screen's pixels, then stretches it).";
+const UPSCALING_HINT =
+  "Upscaling draws only the 3D scene at a lower internal resolution and rebuilds the full output from several jittered frames (FSR 2's method), so the UI stays sharp. It applies to tiers whose anti-aliasing is TAA; Native AA draws every pixel. A tier that upscales should keep its render scale at 1.";
 
 /** The graphics quality tiers (ADR 0050), lowest first, as compact cards. */
 function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem[]; set: (label: string, next: SettingsDraft) => void }) {
@@ -619,7 +628,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
       }}
     />
   );
-  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles" | "motionBlur" | "softShadows" | "contactShadows", label: string, disabled = false) => (
+  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles" | "motionBlur" | "softShadows" | "contactShadows" | "dynamicResolution", label: string, disabled = false) => (
     <input
       type="checkbox"
       aria-label={`${g.tiers[i].name} ${label}`}
@@ -679,6 +688,24 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
         />
       </Row>
       <p class="project-settings-hint">Without a saved player choice, the game guesses a tier from the GPU and steps down if it can't keep this frame rate.</p>
+      <Row label="Texture mip bias" problems={[]}>
+        <input
+          type="number"
+          min={-2}
+          max={2}
+          step={0.25}
+          aria-label="Texture mip bias"
+          title="Added to the mip bias upscaling applies to material textures, -2 to 2: below 0 sharper (and more shimmer), above 0 softer"
+          value={g.textureMipBias ?? 0}
+          onChange={(e) => {
+            const n = (e.currentTarget as HTMLInputElement).valueAsNumber;
+            if (Number.isFinite(n)) set("Set texture mip bias", setTextureMipBias(draft, n));
+          }}
+        />
+      </Row>
+      <p class="project-settings-hint">
+        {RENDER_SCALE_HINT} {UPSCALING_HINT}
+      </p>
       {g.tiers.map((t, i) => (
         <div key={i} class="tier-card" data-tier={t.name}>
           <div class="tier-card-head">
@@ -696,7 +723,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             </span>
           </div>
           <div class="tier-fields">
-            <label>
+            <label title={RENDER_SCALE_HINT}>
               <span class="tier-label">Render scale</span>
               <input
                 type="number"
@@ -714,6 +741,18 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label>
               <span class="tier-label">Anti-aliasing</span>
               {choice(i, "antialias", "anti-aliasing", ANTIALIAS_MODES)}
+            </label>
+            <label class={t.antialias === "taa" ? "" : "disabled"} title={UPSCALING_HINT}>
+              <span class="tier-label">Upscaling</span>
+              {choice(i, "upscaling", "upscaling", UPSCALE_MODES, t.antialias !== "taa", UPSCALE_LABELS)}
+            </label>
+            <label class={t.antialias === "taa" ? "" : "disabled"} title="Lowers the upscaler's internal resolution when the GPU runs over its frame-time budget, and raises it again when there is room (ADR 0780)">
+              <span class="tier-label">Dynamic resolution</span>
+              {toggle(i, "dynamicResolution", "dynamic resolution", t.antialias !== "taa")}
+            </label>
+            <label class={t.antialias === "taa" && t.dynamicResolution ? "" : "disabled"} title="The lowest share of the output's width and height dynamic resolution may draw at, 0.33 to 1">
+              <span class="tier-label">Dynamic resolution min</span>
+              {tierNumber(i, "dynamicResolutionMin", "dynamic resolution min", 0.33, 1, 0.01, t.antialias !== "taa" || !t.dynamicResolution)}
             </label>
             <label>
               <span class="tier-label">Shadows</span>

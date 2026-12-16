@@ -94,7 +94,8 @@ for (let v = 0; v < SIGN_VARIANTS; v++)
     material(`acrylic_${v}_${colour}`, { shader: "physical", color: NEON[colour], roughness: 0.18, transmission: 0.6, thickness: 0.05, ior: 1.49, emissionMap: `asset:${signMaps[`emblem_${v}`]}`, emission: NEON[colour], emissionIntensity: ACRYLIC_INTENSITY });
 holoMaps.forEach((tex, v) => {
   for (const colour of ["cyan", "violet"])
-    material(`holo_${v}_${colour}`, { color: "#ffffff", texture: `asset:${tex}`, alphaMode: "blend", doubleSided: true, roughness: 1, emissionMap: `asset:${tex}`, emission: NEON[colour], emissionIntensity: HOLO_INTENSITY });
+    // ADR 0780 §1.4: blended, animated and velocity-less: a reactive floor so the upscaler keeps no hologram trails.
+    material(`holo_${v}_${colour}`, { color: "#ffffff", texture: `asset:${tex}`, alphaMode: "blend", reactive: 0.5, doubleSided: true, roughness: 1, emissionMap: `asset:${tex}`, emission: NEON[colour], emissionIntensity: HOLO_INTENSITY });
 });
 
 // Props.

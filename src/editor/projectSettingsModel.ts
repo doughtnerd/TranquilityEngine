@@ -223,7 +223,7 @@ export function moveTier(draft: SettingsDraft, index: number, by: number): Setti
   return withGraphics(draft, moved(g.tiers, index, by), g.defaultTier);
 }
 
-export type TierValueKey = "renderScale" | "antialias" | "shadows" | "shadowCascades" | "cascadedLights" | "shadowDistance" | "anisotropy" | "shaderLevel" | "postProcessing" | "bloom" | "ambientOcclusion" | "depthOfField" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "lodBias" | "lodFirstLevel" | "lodCrossfade" | "occlusionBuffer" | "occluderBudget" | "occlusionViews" | "halfResParticles" | "motionBlur" | "ssr" | "ssgi" | "softShadows" | "contactShadows" | "areaLights" | "volumetricClouds" | "terrainDetail" | "subsurface" | "parallaxSteps" | "hairQuality" | "detailDensity" | "detailDistance";
+export type TierValueKey = "renderScale" | "antialias" | "shadows" | "shadowCascades" | "cascadedLights" | "shadowDistance" | "anisotropy" | "shaderLevel" | "postProcessing" | "bloom" | "ambientOcclusion" | "depthOfField" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "lodBias" | "lodFirstLevel" | "lodCrossfade" | "occlusionBuffer" | "occluderBudget" | "occlusionViews" | "halfResParticles" | "motionBlur" | "ssr" | "ssgi" | "softShadows" | "contactShadows" | "areaLights" | "volumetricClouds" | "terrainDetail" | "subsurface" | "parallaxSteps" | "hairQuality" | "detailDensity" | "detailDistance" | "upscaling" | "dynamicResolution" | "dynamicResolutionMin";
 
 /** Set one value of a tier (as given: a bad one is reported by `settingsProblems`). */
 export function setTierValue(draft: SettingsDraft, index: number, key: TierValueKey, value: unknown): SettingsDraft {
@@ -255,6 +255,18 @@ export function setAutoDetect(draft: SettingsDraft, on: boolean): SettingsDraft 
 export function setTargetFrameRate(draft: SettingsDraft, fps: number): SettingsDraft {
   const g = graphicsOf(draft);
   return { ...draft, graphics: { ...withGraphics(draft, g.tiers, g.defaultTier).graphics, targetFrameRate: fps } };
+}
+
+/**
+ * Set the project's texture mip bias offset (ADR 0780 §1.7, `graphics.textureMipBias`, -2 to 2), added to the upscaler's
+ * own bias (as given: a bad one is reported by `settingsProblems`); 0 removes the key.
+ */
+export function setTextureMipBias(draft: SettingsDraft, bias: number): SettingsDraft {
+  const g = graphicsOf(draft);
+  const graphics = { ...withGraphics(draft, g.tiers, g.defaultTier).graphics };
+  if (bias === 0) delete graphics.textureMipBias;
+  else graphics.textureMipBias = bias;
+  return { ...draft, graphics };
 }
 
 export function setDefaultTier(draft: SettingsDraft, name: string): SettingsDraft {

@@ -19,6 +19,7 @@
  *   "blendMode": "alpha",               // blended surfaces: "alpha" (default) | "premultiplied" | "additive" | "multiply"
  *   "depthPrepass": false,              // blended surfaces: pixels at or above alphaCutoff get scene depth, SSAO and shadows
  *   "renderPriority": 0,                // a whole number −128…127: sorts within the surface's queue before distance (higher later)
+ *   "reactive": 0,                      // 0 … 1 (ADR 0780 §1.4): how much the temporal upscaler trusts this frame here (animated textures)
  *   "metalness": 0,                     // lit: 0 (default) … 1
  *   "roughness": 0.5,                   // lit: 0 (mirror) … 1 (default 0.5)
  *   "emission": "#000000",              // lit: light the surface gives off (default none)

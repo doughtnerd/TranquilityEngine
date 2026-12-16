@@ -11,6 +11,9 @@ import { createGraphMaterial, type GraphShared } from "../render/babylon/graphMa
 import { cloneMaterial } from "../render/babylon/materialClone";
 import { graphCode, graphPlugins, graphShaders } from "./graphPluginCode";
 import { nullEngine, shaderText } from "./pbrShaderSource";
+import { MIP_BIAS_UNIFORM, registerMipBias, unregisterMipBias } from "../render/babylon/mipBias";
+import { compileShaderGraph } from "../render/shaderGraph/compile";
+import { defaultShaderGraph } from "../scene/shaderGraph";
 import type { CompiledShaderGraph } from "../render/shaderGraph/compile";
 
 function compiled(overrides: Partial<CompiledShaderGraph> = {}): CompiledShaderGraph {
@@ -98,6 +101,27 @@ describe("shader graph materials on Babylon (ADR 0075 stage 4)", () => {
     const code = graphCode(compiled({ target: "unlit" }), "fragment");
     expect((await graphShaders(compiled({ target: "unlit" }))).main.fragment).not.toContain("vec4f(0.25, 0.75, uniforms.vReflectivityColor.zw)");
     expect(code.CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION).toBeUndefined();
+  });
+
+  it("biases its fragment samples with the mip-bias plugin's define and uniform, and samples plainly without it (ADR 0780 §1.5)", async () => {
+    const textured = compileShaderGraph({
+      ...defaultShaderGraph(),
+      nodes: [...defaultShaderGraph().nodes, { id: "a", type: "sampleTexture", position: [0, 0], settings: { texture: "asset:a.png" } }],
+      edges: [{ from: "a.rgb", to: "output.baseColor" }],
+    });
+    expect(textured.problems).toEqual([]);
+    registerMipBias();
+    try {
+      const { fragment, defines } = (await graphShaders(textured)).main;
+      expect(defines).toMatch(/#define MYCO_MIP_BIAS\b/);
+      expect(fragment).toContain(`textureSampleBias(t, s, uv, uniforms.${MIP_BIAS_UNIFORM})`);
+      expect(fragment).toMatch(new RegExp(`\\b${MIP_BIAS_UNIFORM}\\s*:\\s*f32`)); // the plugin's uniform is declared beside it
+      expect(fragment).toContain("mycoGraphSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv)");
+    } finally {
+      unregisterMipBias();
+    }
+    // Without the plugin (a material made before it, or a host that never registers it) the define is off: a plain sample.
+    expect((await graphShaders(textured)).main.defines).not.toMatch(/MYCO_MIP_BIAS/);
   });
 
   it("leaves the plugin off a GLSL material (the WebGL2 fallback draws plain PBR) instead of throwing", () => {

@@ -32,6 +32,21 @@ describe("surfaceOf's reactive value", () => {
     expect(seen.size).toBe(4 * 5 * 4);
   });
 
+  it("a rule carries it to the surface it resolves to, for every mode, as part of the shared rule", () => {
+    for (const mode of ["auto", "opaque", "cutout", "blend"] as const) {
+      const rule = surfaceRule(mode, "additive", true, 5, true, 0.6);
+      expect(rule.reactive).toBe(0.6);
+      expect(surfaceRule(mode, "additive", true, 5, true, 0.6)).toBe(rule);
+      expect(surfaceRule(mode, "additive", true, 5, true, 0.2)).not.toBe(rule);
+      expect(surfaceRule(mode, "additive", true, 5, true)).not.toBe(rule);
+      expect(resolveSurface(rule, { alpha: 0.5 }).reactive).toBe(0.6);
+      expect(resolveSurface(rule, { alpha: 1, glass: true })).toMatchObject({ transmissive: true, reactive: 0.6 });
+    }
+    expect(fixedRule("transparent", "alpha", false, 0, false, 1).reactive).toBe(1);
+    expect(surfaceRule("opaque", "alpha", false, 0, false, 7).reactive).toBe(1);
+    expect(surfaceRule("opaque", "alpha", false, 0, false, Number.NaN)).toBe(surfaceRule("opaque"));
+  });
+
   it("is held to 0–1 in 1/255 steps (NaN reads 0)", () => {
     expect(surfaceOf("opaque", "alpha", false, 0, false, -1).reactive).toBe(0);
     expect(surfaceOf("opaque", "alpha", false, 0, false, Number.NaN)).toBe(surfaceOf("opaque"));

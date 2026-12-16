@@ -32,6 +32,8 @@ export interface CompiledShaderGraph {
   blendMode?: SurfaceBlendMode;
   depthPrepass?: boolean;
   renderPriority?: number;
+  /** ADR 0780 §1.4: the authored reactive value, 0–1 (absent: 0). */
+  reactive?: number;
   doubleSided: boolean;
   vertex: {
     declarations: string;
@@ -158,6 +160,24 @@ export type EyeInput = "eyeIrisUv" | "irisDepth" | "corneaIOR" | "limbalRing";
 
 const EYE_INPUTS: readonly EyeInput[] = ["eyeIrisUv", "irisDepth", "corneaIOR", "limbalRing"];
 
+/**
+ * ADR 0780 §1.5: a graph's fragment texture samples go through this function, biased by the temporal upscaler's mip bias
+ * (FSR 2's README, "Mipmap biasing"): a camera drawing at an internal resolution below its output reads its textures at a
+ * finer mip. The bias is the mip-bias material plugin's (`babylon/mipBias.ts`, on every PBR material once registered):
+ * its define and its per-view uniform, `mycoMipBias`. Without the plugin the sample is a plain one. The vertex stage
+ * samples level 0 (`sampleWgsl`), unbiased.
+ */
+const GRAPH_SAMPLE_FN = "mycoGraphSample";
+const GRAPH_SAMPLE_WGSL = [
+  `fn ${GRAPH_SAMPLE_FN}(t: texture_2d<f32>, s: sampler, uv: vec2f) -> vec4f {`,
+  "#ifdef MYCO_MIP_BIAS",
+  "  return textureSampleBias(t, s, uv, uniforms.mycoMipBias);",
+  "#else",
+  "  return textureSample(t, s, uv);",
+  "#endif",
+  "}",
+].join("\n");
+
 /** Surfaces are WGSL (ADR 0081): Babylon's dialect, inside its PBR material through a material plugin. */
 const WGSL_LANGUAGE: GraphLanguage = {
   id: "wgsl",
@@ -166,7 +186,7 @@ const WGSL_LANGUAGE: GraphLanguage = {
   builtin: (stage, b) => (b === "time" ? SHARED_UNIFORM_EXPR.time : b === "resolution" ? SHARED_UNIFORM_EXPR.resolution : BUILTINS_WGSL[stage][b]),
   uniformName: (index, property) => `uP${index}_${ident(property)}`,
   readUniform: (name) => `uniforms.${name}`,
-  sample: sampleWgsl,
+  sample: (texture, uv, stage) => (stage === "fragment" ? `${GRAPH_SAMPLE_FN}(${texture}, ${texture}Sampler, ${uv})` : sampleWgsl(texture, uv, stage)),
   hasHelper: () => true,
   limitedIn: "WGSL",
 };
@@ -372,6 +392,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     ...textureLines(uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name)),
     ...varyingDeclarationsWgsl(usedV),
     FACE_NORMAL_WGSL,
+    ...(fragment.textures.size ? [GRAPH_SAMPLE_WGSL] : []),
     ...helperText(fragment),
   ].join("\n");
   const varyings = varyingsWgsl(offset, usedV);
@@ -391,7 +412,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   return {
     target,
     surface,
-    ...(sub ? {} : { blendMode: graph.blendMode, depthPrepass: graph.depthPrepass, renderPriority: graph.renderPriority }),
+    ...(sub ? {} : { blendMode: graph.blendMode, depthPrepass: graph.depthPrepass, renderPriority: graph.renderPriority, reactive: graph.reactive }),
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
     fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, alphaClipValue: reach.clipValue, alphaTextures: reach.textures, hair, skin, eye, refraction },

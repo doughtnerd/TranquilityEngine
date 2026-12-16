@@ -138,6 +138,11 @@ describe("shader graph edits", () => {
     expect(g.surface).toBe("transparent");
   });
 
+  it("sets the reactive value (ADR 0780 §1.4), held to 0–1", () => {
+    for (const [given, kept] of [[0.4, 0.4], [1, 1], [0, 0], [3, 1], [-2, 0], [Number.NaN, 0]]) expect(setGraphOptions(sample(), { reactive: given }).reactive).toBe(kept);
+    expect(setGraphOptions({ ...sample(), reactive: 0.7 }, { surface: "cutout" }).reactive).toBe(0.7); // other changes keep it
+  });
+
   it("renames, retypes and removes properties with the Property nodes reading them", () => {
     let g = edits.addProperty(defaultShaderGraph(), "color").graph;
     g = edits.addProperty(g, "color").graph;

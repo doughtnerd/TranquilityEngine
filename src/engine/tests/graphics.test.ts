@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultGraphics, defaultTier, detectPlatform, PARTICLE_SCALE, parseGraphics, UPSCALE_MODES, pipelineTierKey, SHADOW_MAP_SIZE, VOLUMETRIC_FOG_FROXELS, WATER_QUALITY, type QualityTier } from "../core/graphics";
 import { resolveSettings } from "../core/settings";
-import { Graphics, QUALITY_KEY } from "../render/Graphics";
+import { Graphics, QUALITY_KEY, UPSCALING_KEY } from "../render/Graphics";
+import { bootProject } from "../boot/projectBoot";
 import { MemoryStorage, Storage } from "../platform/Storage";
 
 // Graphics quality tiers (ADR 0050): the lenient project.json parser, the settings resolver and the
@@ -307,6 +308,62 @@ describe("Graphics", () => {
     expect(Graphics.quality).toBe("Medium");
     await new Promise((r) => setTimeout(r, 0));
     expect(await Storage.load(QUALITY_KEY, "settings")).toBe("Medium");
+  });
+});
+
+// ADR 0780 §1.7: the player's upscaling override, saved like the quality; null follows the tier.
+describe("Graphics.upscaling", () => {
+  afterEach(() => Graphics._configureUpscaling(undefined));
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it("follows the tier (null) until set", () => {
+    Graphics._configureUpscaling(undefined);
+    expect(Graphics.upscaling).toBeNull();
+  });
+
+  it("takes every mode, applies it at once (the version moves) and saves it; null forgets the choice", async () => {
+    Storage.use(new MemoryStorage());
+    for (const mode of UPSCALE_MODES) {
+      const before = Graphics._version;
+      Graphics.upscaling = mode;
+      expect(Graphics.upscaling).toBe(mode);
+      expect(Graphics._version).toBeGreaterThan(before);
+      await settle();
+      expect(await Storage.load(UPSCALING_KEY, "settings")).toBe(mode);
+    }
+    const same = Graphics._version;
+    Graphics.upscaling = "ultraPerformance"; // already: nothing changes
+    expect(Graphics._version).toBe(same);
+    Graphics.upscaling = null;
+    expect(Graphics.upscaling).toBeNull();
+    expect(Graphics._version).toBeGreaterThan(same);
+    await settle();
+    expect(await Storage.load(UPSCALING_KEY, "settings")).toBeUndefined();
+  });
+
+  it("ignores an unknown mode with a warning", () => {
+    Graphics.upscaling = "quality";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      Graphics.upscaling = "fsr3" as never;
+      expect(Graphics.upscaling).toBe("quality");
+      expect(warn.mock.calls[0]?.[0]).toContain('no upscaling mode "fsr3"');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("boots with the player's saved choice, and with none when what's saved isn't a mode", async () => {
+    for (const [stored, expected] of [["balanced", "balanced"], ["performance", "performance"], ["fsr3", null], [undefined, null]] as const) {
+      const backend = new MemoryStorage();
+      if (stored !== undefined) await backend.save("settings", UPSCALING_KEY, stored);
+      const booted = await bootProject(resolveSettings({}), { storage: backend, draws: false, kind: "runtime", quality: "player" });
+      try {
+        expect(Graphics.upscaling).toBe(expected);
+      } finally {
+        booted.context.release();
+      }
+    }
   });
 });
 

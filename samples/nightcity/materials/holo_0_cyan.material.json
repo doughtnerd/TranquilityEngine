@@ -4,6 +4,7 @@
   "color": "#ffffff",
   "texture": "asset:textures/hologram_0.png",
   "alphaMode": "blend",
+  "reactive": 0.5,
   "doubleSided": true,
   "roughness": 1,
   "emissionMap": "asset:textures/hologram_0.png",

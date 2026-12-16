@@ -1,12 +1,15 @@
 /**
- * The surface settings every material source authors (ADR 0779 §3): material assets, shader graphs and shader assets
- * write the same three fields beside their surface (`alphaMode` / `surface`), read and written here so each format
- * parses them alike.
+ * The surface settings every material source authors (ADR 0779 §3, ADR 0780 §1.4): material assets, shader graphs and
+ * shader assets write the same fields beside their surface (`alphaMode` / `surface`), read and written here so each
+ * format parses them alike.
  *
  * ```jsonc
  * "blendMode": "alpha",     // transparent only: "alpha" (default) | "premultiplied" | "additive" | "multiply"
  * "depthPrepass": false,    // transparent only (Godot's depth_prepass_alpha): solid pixels get scene depth and shadows
- * "renderPriority": 0       // Godot's render_priority: a whole number −128…127, higher draws later in its queue
+ * "renderPriority": 0,      // Godot's render_priority: a whole number −128…127, higher draws later in its queue
+ * "reactive": 0             // 0 … 1 (ADR 0780 §1.4): how much the temporal upscaler trusts this frame over its history
+ *                           // here: animated textures on solid surfaces (scrolling signs, video screens), or a blended
+ *                           // surface's floor above the automatic reactive value (holograms, effects)
  * ```
  *
  * The render side's vocabulary (`render/renderQueue.ts`: `SurfaceBlend`, `clampPriority`) is the same; it lives there
@@ -35,9 +38,14 @@ export interface SurfaceAuthoring {
   depthPrepass: boolean;
   /** Sorts within its queue before distance; higher draws later. Whole, −128…127. */
   renderPriority: number;
+  /**
+   * ADR 0780 §1.4, 0–1: how much the temporal upscaler trusts this frame over its history where the surface draws
+   * (`Surface.reactive`). 0, the default, leaves it to the upscaler.
+   */
+  reactive: number;
 }
 
-export const defaultSurfaceAuthoring = (): SurfaceAuthoring => ({ blendMode: "alpha", depthPrepass: false, renderPriority: 0 });
+export const defaultSurfaceAuthoring = (): SurfaceAuthoring => ({ blendMode: "alpha", depthPrepass: false, renderPriority: 0, reactive: 0 });
 
 /**
  * Read the surface settings from a file's fields into `into`; bad values keep the default and are listed in `problems`.
@@ -56,6 +64,10 @@ export function parseSurfaceAuthoring(raw: Record<string, unknown>, where: strin
     if (typeof raw.renderPriority === "number" && !Number.isNaN(raw.renderPriority)) into.renderPriority = wholePriority(raw.renderPriority);
     else problems.push(`${where}: "renderPriority" should be a whole number from -128 to 127; using 0.`);
   }
+  if (raw.reactive !== undefined) {
+    if (typeof raw.reactive === "number" && raw.reactive >= 0 && raw.reactive <= 1) into.reactive = raw.reactive;
+    else problems.push(`${where}: "reactive" should be a number from 0 to 1; using 0.`);
+  }
 }
 
 /** Write the surface settings that differ from the defaults into a file's JSON. */
@@ -64,4 +76,5 @@ export function writeSurfaceAuthoring(s: SurfaceAuthoring, out: Record<string, u
   if (s.depthPrepass) out.depthPrepass = true;
   const priority = wholePriority(s.renderPriority);
   if (priority !== 0) out.renderPriority = priority;
+  if (s.reactive > 0) out.reactive = Math.min(1, s.reactive);
 }

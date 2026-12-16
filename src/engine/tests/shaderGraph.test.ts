@@ -171,7 +171,7 @@ describe("compiling shader graphs to WGSL", () => {
     );
     const c = compileShaderGraph(g);
     expect(c.uniforms).toEqual([{ name: "uTex0", type: "sampler2D", value: "asset:images/a.png" }]);
-    expect(c.fragment.body).toContain("var m1_rgb: vec3f = textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
+    expect(c.fragment.body).toContain("var m1_rgb: vec3f = mycoGraphSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
   });
 
   it("computes the vertex offset in the vertex stage and refuses per-pixel nodes there", () => {

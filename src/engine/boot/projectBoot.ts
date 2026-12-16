@@ -3,7 +3,7 @@ import { bootLocale } from "../localisation/runtime/boot";
 import { MemoryStorage, type StorageBackend } from "../platform/Storage";
 import { openStorage } from "../platform/storageScope";
 import { AUTO_QUALITY_KEY, startAutoQuality, type AutoQuality } from "../render/autoQuality";
-import { QUALITY_KEY } from "../render/Graphics";
+import { QUALITY_KEY, UPSCALING_KEY } from "../render/Graphics";
 import type { AssetSource } from "../scene/Assets";
 import { acquireProjectContext, type ProjectContext } from "./projectContext";
 import { settingsIssues, type ProjectSettings, type ProjectSettingsInput } from "../core/settings";
@@ -47,8 +47,9 @@ export async function bootProject(settings: ProjectSettings, options: ProjectBoo
   const read = (key: string) => Promise.resolve().then(() => storage.load("settings", key)).catch(() => undefined);
   const saved = player ? await read(QUALITY_KEY) : undefined;
   const auto = player && graphics.autoDetect ? await read(AUTO_QUALITY_KEY) : undefined;
+  const upscaling = player ? await read(UPSCALING_KEY) : undefined; // ADR 0780 §1.7: the player's override
   // Audio (ADR 0097): the project's mixer buses; one shared mixer, like the one audio context.
-  const context = acquireProjectContext({ assets: options.assets, storage, audio: settings.audio, ...(player ? { graphics: { settings: graphics, saved, auto } } : {}) });
+  const context = acquireProjectContext({ assets: options.assets, storage, audio: settings.audio, ...(player ? { graphics: { settings: graphics, saved, auto, upscaling } } : {}) });
   // Action set assets (ADR 0433), in the listed order, before the bootstrap so every World's players get them. Lenient.
   bootActionSets(settings.input.actionSets);
   // Text localisation (ADR 0356 §6): the project's languages and strings, and the start language's strings and fonts,
