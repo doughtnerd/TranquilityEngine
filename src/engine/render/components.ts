@@ -12,6 +12,7 @@ import { EVERYTHING } from "../core/layers";
 import { sampleLights2D } from "./lights2D/sample";
 import type { LightUnit, MeteringMode } from "./exposure";
 import type { FilmGrainType } from "./filmGrain";
+import { LIGHT_SHADOW_METHODS, type LightShadowMethod } from "./lights/manyLightRules";
 import type { PlanarRefresh, PlanarResolution } from "./planarReflection";
 
 export type { LightUnit } from "./exposure";
@@ -286,6 +287,17 @@ export class Light extends Component {
   /** Spot, PCSS: the emitter's radius in metres. */
   @field(Number, { description: "The emitter's radius in metres, which sizes PCSS penumbrae.", shownWhen: (t) => t.type === "spot" && castsShadowMaps(t) && t.shadowQuality === "pcss" })
   sourceRadius = 0.05;
+  /**
+   * ADR 0783 §4 (Unreal's per-light Shadow Method): point, spot and area lights under many lights (WebGPU). `auto` follows
+   * the virtual shadow maps' nearest-first rule, `shadowMap` puts it first in line for a map, `traced` never takes one
+   * (its shadows are traced). No effect on WebGL2.
+   */
+  @field(String, {
+    choices: LIGHT_SHADOW_METHODS,
+    description: "How its shadows are made where Many Lights is on (WebGPU). Auto: the nearest lights get a shadow map, the rest are traced. Shadow Map: first in line for a map. Traced: always traced. No effect on WebGL2.",
+    shownWhen: (t) => (t.type === "point" || t.type === "spot" || t.type === "area") && t.castShadows === true,
+  })
+  shadowMethod: LightShadowMethod = "auto";
   /**
    * ADR 0688: short screen-space shadows toward the light, for contact detail below the shadow map's texel size.
    * Saved and shown; not drawn yet (a later wave builds the pass).
