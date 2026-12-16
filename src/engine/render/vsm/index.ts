@@ -1,0 +1,276 @@
+/**
+ * Virtual shadow maps (ADR 0782): the renderer-neutral core, raw WebGPU, no Babylon. Its port is `VirtualShadows`: the
+ * Babylon side (`render/babylon/virtualShadowTask.ts`, `virtualShadowCasters.ts`, wave 2) gives it the frame's maps
+ * (the sun's levels, the shadowed local lights), its casters and bins, and each view's depth; it records the marking,
+ * the page management and the pair culling into the renderer's encoder, and leaves page lists, pairs and indirect
+ * arguments in buffers for the raster and the projection (`raster.ts`, `project.ts`, wave 2). Internal: not public API.
+ *
+ * README — who owns which file (ADR 0782, Build plan; one writer each):
+ *
+ * | File | Owner | What |
+ * |---|---|---|
+ * | `index.ts` (this) | M4 lead | The port: `VirtualShadows` and the shapes it takes. Contract; changes go through the lead |
+ * | `layout.ts`, test | M4 lead, then T2 | Every GPU record's words and the WGSL generated from them. Contract |
+ * | `pageMath.ts`, test | M4 lead (signatures), T1 | Pure page math in TypeScript and its KSL mirror for the kernels |
+ * | `pool.ts`, `manage.ts`, tests | T3 | The pool's pages, free list, LRU, allocation and the render and compose lists |
+ * | `marking.ts`, test | T4 | Marking from a view's depth, coarse pages, local lights' tile masks |
+ * | `casters.ts`, `invalidate.ts`, tests | T5 | The caster table's uploads and the invalidation kernel |
+ * | `cull.ts`, test | T6 | Pairs, bins and indirect arguments |
+ * | `counters.ts`, test | T8 | Counter readback, the frame's stats |
+ * | `shadows.ts` | M4 lead | `createVirtualShadows`: composes the above behind this port |
+ * | `raster.ts`, `project.ts`, `receiver.ts` | wave 2 (T11, T14, T15) | The raster, the projection, forward lookups |
+ *
+ * Elsewhere in wave 1: T7 `core/graphics.ts` (`virtualShadows`) and the tier inspector; T9
+ * `render/lights/virtualShadowRules.ts` (the tier table and the slot rule).
+ *
+ * Handles (casters, bins, views) are plain numbers the port hands out and reuses once released, so a frame allocates
+ * nothing. Every `set…` copies what it's given; callers may reuse their arrays and state objects.
+ *
+ * **A frame**, in the renderer's encoder: `setMaps` (the CPU's map rows), then `encodeFrame` once (uploads, the request
+ * mask and counters cleared, invalidation, coarse pages), then per view after its geometry pass: `markView`, then
+ * `encodeView` (allocation, render and compose lists, pairs, bins, arguments), then wave 2's raster and projection read
+ * `buffers`. A later view's `encodeView` lists only pages no earlier view drew this frame.
+ */
+import type { GpuEncoder } from "../gpuKernels/commands";
+import type { BufferFactory, GpuBuffer } from "../gpuKernels/webgpu";
+import type { VirtualShadowTier } from "../lights/virtualShadowRules";
+
+export { createVirtualShadows } from "./shadows";
+
+/** Fixed capacities beside the tier's (ADR 0782 §3–§4). Nothing grows past them: what doesn't fit is refused or counted. */
+export interface VsmCapacities {
+  /** Local lights with maps at once (each camera's slots together; a point light takes 6 maps). */
+  readonly localLights: number;
+  /** Caster rows. */
+  readonly casters: number;
+  /** Invalidation boxes a frame (two per still caster that changed, one per mover); past it the frame invalidates its maps whole. */
+  readonly dirty: number;
+  /** Bins (geometry, and material for cutouts). */
+  readonly bins: number;
+  /** Views a frame (cameras, the editor's scene view, probes). */
+  readonly views: number;
+  /** 8 × 8 tiles of the largest view's depth (its local lights' masks). */
+  readonly tiles: number;
+}
+
+/** What `createVirtualShadows` takes. */
+export interface VirtualShadowsOptions {
+  /** The tier's settings (`virtualShadowTier`): pool sizes, pages a frame, pairs, stride, levels. */
+  readonly tier: VirtualShadowTier;
+  readonly capacities: VsmCapacities;
+  /** Makes the buffers wave 2's draws bind (Babylon wraps them); default plain storage buffers on the device. */
+  readonly factory?: BufferFactory;
+}
+
+/** A caster registered with `addCaster`. */
+export type VsmCasterId = number;
+/** A bin registered with `addBin`. */
+export type VsmBinId = number;
+/** A view registered with `addView`. */
+export type VsmViewId = number;
+
+/** A caster's state, as `setCaster` copies it (ADR 0782 §4's caster row). Matrices are column-major 4 × 4, model to world. */
+export interface VsmCasterState {
+  readonly world: ArrayLike<number>;
+  /** Its world box (3 numbers each). */
+  readonly boxMin: ArrayLike<number>;
+  readonly boxMax: ArrayLike<number>;
+  /** The bin its pairs go to. */
+  readonly bin: VsmBinId;
+  readonly casts: boolean;
+  /** Drawn with its material's alpha test. */
+  readonly cutout: boolean;
+  /** 0741's mover rule (`render/lights/casterMotion.ts`, T10): drawn over cached pages each frame, never cached. */
+  readonly mover: boolean;
+  readonly mirrored: boolean;
+  /** Not drawn this frame (a cutout whose material isn't ready). */
+  readonly hidden: boolean;
+  /** The feed's ids, for the raster (wave 2). A `material`/`version` change of a still caster invalidates its pages. */
+  readonly geometry: number;
+  readonly material: number;
+  readonly version: number;
+}
+
+/** A bin's draw: the geometry's indexed range (wave 2 binds the geometry's buffers by bin). */
+export interface VsmBinDraw {
+  readonly indexCount: number;
+  readonly firstIndex: number;
+  readonly baseVertex: number;
+}
+
+/** The sun, as `setMaps` takes it each frame. */
+export interface VsmSunState {
+  /** World to light space (16, column-major): x and y in metres across the light, z in metres along it. */
+  readonly toLight: ArrayLike<number>;
+  /** The light-space z range every caster lies in (ADR 0782 §1 "Depth range"). */
+  readonly depthNear: number;
+  readonly depthFar: number;
+  /** The light turned past a band, jumped, or its depth range changed: every level is drawn again. */
+  readonly invalidate: boolean;
+}
+
+/** A shadowed local light (a slot of some camera), as `setMaps` takes it each frame. */
+export interface VsmLocalState {
+  /** The renderer's light id (its page tables are kept by id while it stays in `setMaps`). */
+  readonly id: number;
+  readonly kind: "spot" | "point";
+  /** World position (3) and range. */
+  readonly position: ArrayLike<number>;
+  readonly range: number;
+  /** World to clip of its map (16) or of each face in `cubeFace` order (96), column-major. */
+  readonly toClip: ArrayLike<number>;
+  /** Mip 0's texel per metre of clip w: `2 tan(angle / 2) / VIRTUAL_TEXELS` (a point face's angle is 90°). */
+  readonly texel: number;
+  /** The light moved, turned, or changed range or angle: every page of its maps is drawn again. */
+  readonly invalidate: boolean;
+}
+
+/** The frame's virtual maps. */
+export interface VsmMapsState {
+  readonly sun: VsmSunState | null;
+  /** The shadowed local lights this frame (`localCount` of them), at most `capacities.localLights`. */
+  readonly locals: ArrayLike<VsmLocalState>;
+  readonly localCount: number;
+  /** `shadowDistance` (coarse pages: the level `shadowDistance / 4` wide, marked whole around the camera). */
+  readonly shadowDistance: number;
+  /** The camera the sun's levels centre on (world position, 3). */
+  readonly centre: ArrayLike<number>;
+}
+
+/** A local light in a view's slot, as `markView` takes it. */
+export interface VsmViewSlot {
+  /** Its light's id in this frame's `setMaps`. */
+  readonly light: number;
+  /** Its screen rectangle in the view's depth texels: x0, y0, x1, y1 (exclusive). */
+  readonly rect: ArrayLike<number>;
+  /** Its view-depth range. */
+  readonly depthMin: number;
+  readonly depthMax: number;
+}
+
+/** A texture view the marking reads (the geometry pass's linear view depth, `r32float`/`r16float`, `textureLoad`). */
+export type VsmTextureView = unknown;
+
+/** A view's state, as `markView` takes it each frame. */
+export interface VsmViewState {
+  /** The geometry pass's linear view depth (ADR 0109, 0759). */
+  readonly depth: VsmTextureView;
+  readonly depthWidth: number;
+  readonly depthHeight: number;
+  /** The internal viewport in depth texels: x, y, width, height (ADR 0780 §2.2). */
+  readonly viewport: ArrayLike<number>;
+  /** Forward space (view space, z the linear depth) to world (16, column-major). */
+  readonly toWorld: ArrayLike<number>;
+  /** Forward-space x and y from depth and ndc (4 each; `contactShadowMarch.ts`'s `csRayX`/`csRayY`). */
+  readonly rayX: ArrayLike<number>;
+  readonly rayY: ArrayLike<number>;
+  /** The eye's world position (3). */
+  readonly eye: ArrayLike<number>;
+  /** A pixel's footprint is `z × footprint + footprintBase` (the upscaling mode's scale, ADR 0782 §2). */
+  readonly footprint: number;
+  readonly footprintBase: number;
+  /** A depth at or past it is no surface. */
+  readonly far: number;
+  /** ADR 0710's smallest caster (radius over distance), 0 for none. */
+  readonly minSize: number;
+  /** The view's local lights by slot (`slotCount` of them, ≤ 16). */
+  readonly slots: ArrayLike<VsmViewSlot>;
+  readonly slotCount: number;
+}
+
+/** The buffers wave 2's raster and projection bind (`layout.ts`'s records). */
+export interface VsmBuffers {
+  /** `array<VsmPageEntry>`. */
+  readonly pageTable: GpuBuffer;
+  /** `array<VsmMap>`. */
+  readonly maps: GpuBuffer;
+  /** `array<VsmCaster>`. */
+  readonly casters: GpuBuffer;
+  /** `array<VsmList>` (`LISTS` order). */
+  readonly lists: GpuBuffer;
+  /** `array<VsmItem>`: the render list (pages cleared and drawn into the static pool), coarsest first. */
+  readonly render: GpuBuffer;
+  /** `array<VsmItem>`: the compose list (pages copied into the composite pool, movers drawn over). */
+  readonly compose: GpuBuffer;
+  /** `array<VsmPair>` in bin order. */
+  readonly pairs: GpuBuffer;
+  /** `array<VsmBin>`. */
+  readonly bins: GpuBuffer;
+  /** `array<VsmDrawArgs>`, one per bin (INDIRECT). */
+  readonly drawArgs: GpuBuffer;
+  /** `array<VsmQuadArgs>` (`QUADS` order: clear, compose; INDIRECT). */
+  readonly quadArgs: GpuBuffer;
+  /** `array<u32>`: each 8 × 8 tile's local-light slot mask, the last marked view's. */
+  readonly tileMasks: GpuBuffer;
+  /** `array<VsmLight>`: each view's slots (`view × 16 + slot`). */
+  readonly lights: GpuBuffer;
+}
+
+/** The frame's counters (ADR 0782 §8), read back a few frames late (zeros until they arrive). */
+export interface VsmCounters {
+  /** Page-table entries requested by marking, summed over the frame's views. */
+  readonly requested: number;
+  /** Static pages owned. */
+  readonly resident: number;
+  /** Pages given a static page this frame. */
+  readonly allocated: number;
+  /** Pages drawn into the static pool. */
+  readonly drawn: number;
+  /** Pages composed (copied and movers drawn). */
+  readonly composed: number;
+  /** Valid pages invalidated by boxes or maps. */
+  readonly invalidated: number;
+  /** Pages released: reclaimed by LRU or scrolled out of a level. */
+  readonly evicted: number;
+  /** Requested pages given no page (they read coarser). */
+  readonly failures: number;
+  readonly pairs: number;
+  readonly pairsDropped: number;
+  /** Pages to draw left for a later frame by `pagesPerFrame`. */
+  readonly pending: number;
+  /** The pool-pressure `lodBias` offset (wave 3). */
+  readonly lodBias: number;
+}
+
+/**
+ * One device's virtual shadow maps (ADR 0782): the port the Babylon side calls. The ADR's `setCasters` is the caster
+ * handles below (`addCaster`, `setCaster`, `removeCaster`), so a still scene uploads nothing.
+ */
+export interface VirtualShadows {
+  /** The kernels' compile errors, once compiled (empty when they compiled). */
+  readonly compiled: Promise<string[]>;
+  /** The device was lost: every call does nothing and the owner builds a new one. */
+  readonly lost: boolean;
+
+  /** A caster row (not casting until set). Null when the table is full. */
+  addCaster(): VsmCasterId | null;
+  /** Copies `state` into the caster's row; a still caster's change invalidates the pages under its old and new boxes. */
+  setCaster(caster: VsmCasterId, state: VsmCasterState): void;
+  /** Releases a caster; the pages under its box are invalidated. */
+  removeCaster(caster: VsmCasterId): void;
+
+  /** A bin drawing `draw`. Null when full. */
+  addBin(draw: VsmBinDraw): VsmBinId | null;
+  removeBin(bin: VsmBinId): void;
+
+  /** A view. Null when full. */
+  addView(): VsmViewId | null;
+  removeView(view: VsmViewId): void;
+
+  /** The frame's maps (before `encodeFrame`). Lights missing from it lose their page tables. */
+  setMaps(state: VsmMapsState): void;
+  /** Once a frame before any view: uploads, request mask and counters cleared, invalidation, coarse pages. */
+  encodeFrame(encoder: GpuEncoder): void;
+  /** Records `view`'s marking from its depth (after its geometry pass). */
+  markView(encoder: GpuEncoder, view: VsmViewId, state: VsmViewState): void;
+  /** Records the page management and pair culling for what `view` (and earlier views) marked. */
+  encodeView(encoder: GpuEncoder, view: VsmViewId): void;
+
+  readonly buffers: VsmBuffers;
+  /** The byte offset in `buffers.drawArgs` of `bin`'s arguments. */
+  argsOffset(bin: VsmBinId): number;
+  /** The frame's latest counters (one object, updated in place). */
+  counters(): VsmCounters;
+
+  dispose(): void;
+}
