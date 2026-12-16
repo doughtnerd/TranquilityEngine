@@ -226,3 +226,47 @@
   casting starts or stops; a cutout whose texture is loading casts neither way until it loads.
 - Lesson: `npm run typecheck` was OOM-killed at 6 GB while four agents ran; `npx tsc` per config passes.
 
+
+## 2026-12-17: M7 W2-A, W2-B and W2-C merged
+
+- **W2-B, cookies and disc/tube lights:**
+  - `render/lights/cookieTexels.ts` builds each cookie's slot and mips.
+  - `babylon/cookieAtlas.ts` is one sRGB atlas with mips, sized by the tier's `cookieAtlas`; it evicts the least
+    recently used cookie.
+  - `babylon/cookieLights.ts` applies cookies forward at `lightShadow`, with an explicit mip level. The tier's
+    `cookieLights` caps them: directional first, then nearest. Cookie lights stay out of the cluster.
+  - `babylon/areaLightShapes.ts` shades disc and tube at `areaLighting`, picked by `vLightData.w`.
+  - Fog lights carry their cookie rows; the froxel read is T22.
+  - **Coordinator fix:** W2-F's `areaLighting` pattern matched only `vLightData{X}`, Babylon's spelling without
+    uniform buffers. Every real device spells it `light{X}.vLightData`, so disc and tube lights would never have
+    drawn. The pattern now takes both spellings, and the two uniform-buffer tests run as ordinary tests.
+  - Spot-check: the fog test fails on the old `fog.ts`.
+- **W2-A, DBuffer decals:**
+  - `babylon/decalBuffer.ts`: the DBuffer provider, the decal draw in the geometry configuration, an MRT resolve and
+    a packed `rgba32uint`.
+  - `babylon/decalSurface.ts`: PBR materials read albedo, normal, metal and roughness, and AO.
+  - Projector channels, maps and normal blend; `MeshRenderer.receiveDecals` sets the mesh's decal bit. A renderer
+    that refuses decals doesn't instance and draws classic, not in clusters.
+  - Spot-check: `receiveDecals` fails on the old `meshes.ts`.
+- **W2-C, planar reflections:**
+  - `babylon/planarReflections.ts` fills the `planar` slot: up to the tier's count of ranked probes render as
+    mirrored oblique views (`obliqueProjectionFor`, both depth conventions) into a per-camera atlas with mips.
+  - Receivers are a global plugin (`babylon/planarReceiver.ts`) running KSL `render/planarSample.ts`.
+  - Water is left out of the views.
+- **Checks:** typecheck clean; 65 + 164 + 263 tests across the merges. e2e after W2-B (Chromium): lighting, graphics,
+  lod, occlusion 13 passed; rendering-features (slow) passed. (A first run also launched WebKit, which isn't
+  installed here; always pass `--project`.)
+- **Follow-ups:**
+  - `viewValues.ts`: list `mycoCookies` and `mycoCookieAtlas`.
+  - Name a `pbrInjection.ts` point after the reflectivity AO, in place of W2-A's `NdotVUnclamped` regex.
+  - `DrawKey.receiveDecals`, so renderers that refuse decals can instance together.
+  - Transmittance-only fog for additive decals.
+  - The graph `decal` target and its Emission output.
+  - `Decals.project` options.
+  - Planar: a Gaussian mip blur (box mips now), the receiver-share term, a planar visibility view, the skybox at the
+    mirrored eye, and SSR deferring to planar (reads `GEOMETRY_FLAG_PLANAR_RECEIVER`).
+  - The water graph target waits on ADR 0664 (Proposed).
+  - Render-texture cookies and area-light cookies are not built.
+- **Lesson:** a NullEngine has no uniform buffers, so an injection pattern tested only there can miss the spelling
+  real devices use. Shader tests force `supportsUniformBuffers` on (in the W2-E brief).
+- **Running:** M7 W2-D (post), W2-E (diffusion profiles); M3 T15 (id pass and debug views).

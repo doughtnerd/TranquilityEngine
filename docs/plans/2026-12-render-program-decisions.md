@@ -29,8 +29,16 @@ milestone is in the plan (`2026-12-render-program.md`) and the build log (`-log.
   - M3 wave 2: clusters draw in the game view on WebGPU (not yet run on a real GPU).
   - M7 wave 1 complete: settings, components, the baker's disc and tube lights; lumen area lights now give their
     stated power for every shape.
-- **Running:** M2 wave 3 (dynamic resolution on), M3 wave 3 (two-phase occlusion; cluster shadows and LOD fade in
-  shadows). Next: M7 wave 2 (the forward renderer for decals, cookies, planar reflections, lens effects).
+  - M2 wave 3: dynamic resolution on, auto quality, the upscaling e2e spec. M3 wave 3 so far: two-phase occlusion,
+    LOD fade in shadows, cluster shadows in the sun's cascades.
+  - M7 wave 2 so far: frame contracts, light cookies, disc and tube area lights, DBuffer decals (decals change
+    albedo, normal, roughness and AO before lighting), planar reflections. All unit-tested in both shader languages;
+    none run on a real GPU yet. One real-device bug was caught at merge: disc and tube lights' shader hook matched only
+    the spelling used without uniform buffers (fixed, log).
+- **Running:** M7 post effects (Panini, lens flares, screen-space flares, grain) and diffusion profiles; M3's cluster
+  debug views (cluster, triangle and LOD-level colours in the editor).
+- **Decisions to glance at:** D28–D32 (point-cookie panorama, cookie priority, decal normals only with a normal map,
+  DBuffer only while decals draw, planar views' shared scale and box mips).
 - **Needs you:**
   1. **The laptop benchmark and the GPU spike kit** (both below). It decides the High tier's budget (D10) and gives the first real-GPU baseline.
   2. D12's first point (double-precision core positions) is the one call that changes the engine's core data. It's
@@ -185,4 +193,23 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
     - *Why:* a caster that starts moving never needs a bin mid-frame, so nothing allocates per frame. A bin is a few
       words of arguments per view, so doubling them is cheap next to the cluster buffers.
     - *Revert:* allocate moving bins on demand in `ClusterDraws.acquire`/`settleCasters`.
+28. **D28. Point-light cookies from a 2D image are read as an equirectangular panorama** (longitude around +Y from +Z),
+    converted to the octahedral atlas layout (W2-B).
+    - *Why:* the `cookie` field takes 2D textures only; a panorama is the common authoring form for point gobos.
+    - *Revert:* the point branch in `render/lights/cookieTexels.ts`.
+29. **D29. Cookie lights over the tier cap keep directional lights first, then the nearest to the camera** (W2-B; the
+    ADR says only "nearest first").
+    - *Why:* a directional cookie (cloud shadows, a canopy) covers the whole view; dropping it is the most visible loss.
+    - *Revert:* the sort in `lighting.ts`'s cookie pick.
+30. **D30. A decal writes normals only when it has a normal map** (W2-A).
+    - *Why:* otherwise a decal flattens the surface's own bumps; Godot blends no normal without a texture.
+    - *Revert:* the `affectsNormal` define in `babylon/decals.ts`.
+31. **D31. The DBuffer is allocated only while alpha or multiply decals draw, plus 120 frames** (W2-A). Starting or
+    stopping decals rebuilds the frame graph once.
+    - *Why:* no memory or bandwidth cost in scenes without decals; the hold stops flicker-rebuilds.
+    - *Revert:* `DBufferDecals.request` returns the tint whenever the decals feature is loaded.
+32. **D32. Planar views render at the largest live probe's scale for all of a camera's views, ignore dynamic
+    resolution, and mip with the GPU's box chain** (W2-C; the ADR asks for a Gaussian blur).
+    - *Why:* one atlas, one sampler (WebGL2's 16-sampler limit); Gaussian blur is a follow-up.
+    - *Revert:* per-probe scale in `planarReflections.ts`'s `request`.
 
