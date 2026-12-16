@@ -465,3 +465,14 @@
   kind for `fieldVisibilitySource`. M4: a stale composite index in `vsm/manage.ts` (guarded downstream); the y
   convention and Babylon internals are unchecked on a GPU; the night city's tiers don't set `manyLights` or
   `virtualShadows`. CPU: warm-up during measured frames, `prepareViews` allocates ~0.9 MB a frame.
+
+## 2026-12-16: owner's run after the CPU fix (AMD 8060S, WebGPU, High, 2560×1440)
+
+| Mode | CPU p50/p95 | GPU p50 | Frame p50/p95 | Draws p50 |
+|---|---|---|---|---|
+| native | 36.1 / 63.6 ms | 17.3 ms | 44.1 / 73.3 ms | 820 |
+| quality (1706×960) | 35.3 / 51.1 ms | 8.4 ms | 43.3 / 60.4 ms | 830 |
+
+- Still CPU-bound: upscaling halves GPU time and leaves the frame unchanged. About 43 µs of main-thread time per draw.
+- Not a clean before/after: the first run was Ultra (CPU 60.2 ms), this one High. The CPU profile wasn't uploaded yet.
+- File: `bench/nightcity/runs/2026-12-16-amd-8060s-high-1440p-native-quality-cpufix.json`.
