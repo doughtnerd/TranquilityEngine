@@ -144,7 +144,7 @@ interface Slot {
   readonly index: number;
   readonly camera: PlanarCamera;
   probe: ProbeState | null;
-  /** Its texels in the atlas hold the probe's view (drawn at least once since it was given the slot). */
+  /** Its texels in the atlas hold the probe's view (drawn at least once since it was given the slot or the atlas was made). */
   valid: boolean;
   /** `probe.enables` and `_captureRequests` when it was last drawn. */
   drawnEnables: number;
@@ -291,7 +291,6 @@ class FrameGraphPlanarComposeTask extends FrameGraphTask {
       if (!slot.draws) continue;
       context.setViewport(slot.rect);
       context.copyTexture(this.sources[k], false, true);
-      slot.valid = true;
     }
     context.setViewport(FULL_VIEWPORT);
     if (this.mips) context.generateMipMaps();
@@ -580,6 +579,9 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
           this.aim(slot, probe, camera, engine.isNDCHalfZRange, engine.useReverseDepthBuffer, c);
           slot.drawnEnables = probe.enables;
           slot.drawnRequests = p._captureRequests;
+          // Held from now on: the graph runs this frame once it is asked to update (a frame it skips, while it builds,
+          // never reaches here).
+          slot.valid = true;
           if (p.roughReflections && c.mips > 1) mips = true;
         }
         const u = slot.uniforms;
