@@ -40,6 +40,13 @@
 // Bench flags (passed to the page; see samples/nightcity/scripts/bench/benchFlags.ts): --bench path|poses,
 // --modes native[,…], --size WxH, --tier NAME, --dynamic 0|1, --warmup N, --frames N, --settle N, --samples N,
 // --station clusters, --pairs N, --clusters ab|on|off, --still N, --turn N.
+// Capture mode (images for correctness, never timing; capture.mjs): `--capture DIR` writes PNGs of the path at fixed
+// frames, a pair each (frame F and F + 1), in a browser on this machine's GPU as --open does, with features turned off one
+// at a time: --at F1,F2,… (path frames of --frames, default 1800), --warm N (frames driven along the path before each,
+// default 30), --settle N (frames held at the start while pipelines compile, default 120), --ssr-off, --shadows-off,
+// --planar-off, --fog-off, --mip-bias0, --set key=value,… (tier fields); --modes (default native,quality), --tier
+// (default High), --size (default 2560x1440). Example: `npm run bench:nightcity -- --capture captures/base`, then
+// `npm run bench:nightcity -- --capture captures/ssr-off --ssr-off --reuse`.
 // Other options: --sample NAME|DIR (default nightcity), --reuse (keep an existing export), --port N
 // (NIGHTCITY_BENCH_PORT), --timeout MINUTES (default 60), --cpu-profile FILE (with --open: the measured
 // frames' CPU profile written to FILE, e.g. bench.cpuprofile, with its top functions and files printed; profile.mjs).
@@ -50,6 +57,7 @@ import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
 import { compare, compareStation, formatComparison, formatStationComparison, formatStationReport, writeBaseline } from "./compare.mjs";
+import { DEFAULT_AT, TOGGLES, parseSet, patchProject, runCapture } from "./capture.mjs";
 import { PROFILE_ENV, builtPlayerKind, markPlayerKind, recordCpuProfile, wantedPlayerKind } from "./profile.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -84,9 +92,31 @@ export function parseArgs(argv) {
     else if (a === "--no-compare") o.compare = false;
     else if (a === "--timeout") o.timeoutMin = Number(value());
     else if (a === "--cpu-profile") o.cpuProfile = resolve(value()); // profile.mjs
+    else if (a === "--capture") o.capture = { ...(o.capture ?? {}), dir: resolve(value()) }; // capture.mjs
+    else if (a === "--at") o.captureAt = value();
+    else if (a === "--warm") o.captureWarm = Number(value());
+    else if (a === "--set") o.captureSet = { ...(o.captureSet ?? {}), ...parseSet(value()) };
+    else if (a === "--mip-bias0") o.captureMipBias0 = true;
+    else if (name in TOGGLES) (o.captureToggles ??= []).push(name);
     else if (PAGE_FLAGS.includes(name)) o.page[name] = value();
     else if (a === "-h" || a === "--help") o.help = true;
     else throw new Error(`unknown option ${a}`);
+  }
+  const captureOnly = ["captureAt", "captureWarm", "captureSet", "captureMipBias0", "captureToggles"].filter((k) => o[k] !== undefined);
+  if (!o.capture && captureOnly.length) throw new Error("--at, --warm, --set, --mip-bias0 and the --…-off toggles belong to --capture DIR");
+  if (o.capture) {
+    const at = o.captureAt === undefined ? DEFAULT_AT : String(o.captureAt).split(",").map(Number);
+    if (!at.length || at.some((f) => !Number.isInteger(f) || f < 0)) throw new Error("--at is a list of whole path frames, such as 300,900");
+    const count = (v, d, what) => {
+      if (v === undefined) return d;
+      if (!Number.isInteger(v) || v < 0) throw new Error(`${what} is a whole number`);
+      return v;
+    };
+    o.capture = { dir: o.capture.dir, at, warm: count(o.captureWarm, 30, "--warm"), settle: count(o.page.settle === undefined ? undefined : Number(o.page.settle), 120, "--settle"), set: o.captureSet ?? {}, mipBias0: !!o.captureMipBias0, toggles: o.captureToggles ?? [] };
+    if (o.page.station !== undefined || o.page.bench !== undefined) throw new Error("--capture drives the path itself: drop --bench and --station");
+    o.how = "capture";
+    o.page = { tier: "High", modes: "native,quality", size: "2560x1440", frames: "1800", ...o.page };
+    return o;
   }
   if (o.cpuProfile && o.how !== "open") throw new Error("--cpu-profile needs --open (the browser is driven over the DevTools protocol)");
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
@@ -217,7 +247,7 @@ const TYPES = {
  * Serve `dir` on `port` (0: a free one), on this machine only. A POST of a report to /nightcity-bench/report calls
  * `onReport` with it (the page's `report=post`). Resolves to the server's base URL and a close function.
  */
-export function serve(dir, port, onReport) {
+export function serve(dir, port, onReport, rewrite = null) {
   const base = normalize(dir.endsWith(sep) ? dir : dir + sep);
   const server = createServer(async (req, res) => {
     try {
@@ -234,7 +264,8 @@ export function serve(dir, port, onReport) {
       const file = normalize(join(base, path));
       if (!file.startsWith(base) || !statSync(file).isFile()) throw new Error("not found");
       res.writeHead(200, { "Content-Type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
-      res.end(readFileSync(file));
+      const body = readFileSync(file);
+      res.end(rewrite ? rewrite(path, body) : body); // --capture's project patch (capture.mjs)
     } catch {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Not found");
     }
@@ -287,12 +318,12 @@ function gpuArgs(software) {
   if (software) return ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"];
   const args = ["--ignore-gpu-blocklist", "--enable-gpu", "--enable-webgpu-developer-features", "--autoplay-policy=no-user-gesture-required"];
   // Linux: WebGPU is behind a flag in Chrome, and wants Vulkan.
-  if (process.platform === "linux") args.push("--enable-unsafe-webgpu", "--enable-features=Vulkan");
+  if (process.platform === "linux") args.push("--enable-unsafe-webgpu", "--enable-features=Vulkan", "--disable-gpu-watchdog");
   return args;
 }
 
-/** A browser on this machine's GPU (Playwright's `channel`: the installed Chrome or Edge), opened on the bench; resolves to the report. */
-async function runOpen(url, o) {
+/** A browser on this machine's GPU (Playwright's `channel`: the installed Chrome or Edge, or `o.browser`). */
+async function launchBrowser(o) {
   const { chromium } = await import("playwright");
   const channels = o.browser ? [o.browser] : ["chrome", "msedge", "chromium"];
   let browser = null;
@@ -309,8 +340,36 @@ async function runOpen(url, o) {
     }
   }
   if (!browser) throw new Error(`no browser could start:\n  ${tried.join("\n  ")}\nInstall Chrome or Edge, or run with --serve and open the address in any browser.`);
+  return browser;
+}
+
+/** The page's context options for `--size` (its drawing buffer in device pixels), or the window's own size. */
+function contextOptions(o) {
   const size = /^(\d+)x(\d+)$/i.exec(o.page.size ?? "");
-  const context = await browser.newContext(size ? { viewport: { width: Number(size[1]), height: Number(size[2]) }, deviceScaleFactor: 1 } : { viewport: null });
+  return size ? { viewport: { width: Number(size[1]), height: Number(size[2]) }, deviceScaleFactor: 1 } : { viewport: null };
+}
+
+/** --capture (capture.mjs): PNGs of the path's frames, in a browser on this machine's GPU. Resolves to the files written. */
+async function runCaptureMode(baseUrl, setPatch, sceneFile, o) {
+  const browser = await launchBrowser(o);
+  try {
+    const context = await browser.newContext(contextOptions(o));
+    const openPage = async () => {
+      const page = await context.newPage();
+      page.on("pageerror", (err) => console.log(`  page error: ${err.message}`));
+      page.on("console", (msg) => msg.type() === "error" && console.log(`  page: ${msg.text()}`));
+      return page;
+    };
+    return await runCapture({ openPage, baseUrl, setPatch, sceneFile, o, log: (line) => console.log(`${PREFIX} ${line}`) });
+  } finally {
+    await browser.close();
+  }
+}
+
+/** A browser on this machine's GPU, opened on the bench; resolves to the report. */
+async function runOpen(url, o) {
+  const browser = await launchBrowser(o);
+  const context = await browser.newContext(contextOptions(o));
   const page = await context.newPage();
   const profile = o.cpuProfile ? recordCpuProfile(page, o.cpuProfile, { mapDirs: [join(root, "dist/player")] }) : null;
   const report = new Promise((ok) => {
@@ -380,6 +439,19 @@ export async function main(argv) {
   const out = join(root, "test-results", name === "nightcity" ? "nightcity-player" : `${name}-bench-player`);
   exportBuild(project, out, o.reuse);
 
+  if (o.how === "capture") {
+    let patch = { tier: {}, graphics: {} };
+    const rewrite = (path, body) => (path === "/project/project.json" ? Buffer.from(patchProject(body.toString("utf8"), patch)) : body);
+    const server = await serve(out, o.port, null, rewrite);
+    try {
+      const game = JSON.parse(readFileSync(join(out, "game.json"), "utf8"));
+      const files = await runCaptureMode(`${server.url}index.html`, (p) => (patch = p), join(out, "project", game.mainScene), o);
+      console.log(`${PREFIX} ${files.length} images written to ${o.capture.dir}`);
+      return 0;
+    } finally {
+      await server.close();
+    }
+  }
   const posted = { current: null };
   const server = await serve(out, o.port, (r) => posted.current?.(r));
   const url = `${server.url}index.html?${benchQuery(o.page, { post: o.how === "serve" })}`;
