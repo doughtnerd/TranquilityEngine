@@ -14,6 +14,8 @@ import type { ImpostorSettings } from "../../../engine/scene/lod/types";
 import { addLevel, canAddLevel, editLevel, levelReports, modelTriangles, removeLevel, setGenerate, setPixelError, shortWarning, suggestsLods, MAX_LOD_LEVELS } from "./modelImportSettingsLogic";
 import { clusterProblems, editClusters, setClusters, type ClusterDraft } from "./modelImportSettingsLogic";
 import type { ClusterSettings } from "../../../engine/scene/clusters/types";
+import { editDistanceField } from "./modelImportSettingsLogic";
+import { DISTANCE_FIELD_RESOLUTION_MAX, DISTANCE_FIELD_RESOLUTION_MIN, type DistanceFieldSetting } from "../../../engine/scene/distanceField/types";
 
 /** The Import Settings card's rows for a model. */
 export function ModelImportSettings(props: ImportSettingsViewProps) {
@@ -74,6 +76,7 @@ export function ModelImportSettings(props: ImportSettingsViewProps) {
             <option value="off" title="None: this model isn't lightmapped">Off</option>
           </select>
         </label>
+        <ModelDistanceFieldRows field={draft.distanceField} readOnly={readOnly} onChange={(distanceField) => set({ distanceField })} />
         <ModelMaterialRows path={path} materials={draft.materials} dirty={dirty} readOnly={readOnly} onChange={(materials) => set({ materials })} />
     </>
   );
@@ -265,6 +268,35 @@ function ModelLodRows(props: { path: string; lod: LodSettings | null; occluder: 
           ))}
         </select>
       </label>
+    </>
+  );
+}
+
+/**
+ * Mesh distance fields (ADR 0784 §1): the "Distance field" switch (on by default), its resolution and two-sided build.
+ * The fields are built in the import worker and saved beside the model (`.sdf`).
+ */
+function ModelDistanceFieldRows(props: { field: DistanceFieldSetting; readOnly: string | null; onChange: (field: DistanceFieldSetting) => void }) {
+  const { field } = props;
+  const locked = !!props.readOnly;
+  return (
+    <>
+      <label class="import-row" title="Build a distance field of each static mesh, saved beside the model (.sdf), so dynamic global illumination and traced reflections see it (ADR 0784). Off: light passes through this model's meshes">
+        <span>Distance field</span>
+        <input type="checkbox" aria-label="Distance field" checked={field !== "off"} disabled={locked} onChange={(e) => props.onChange(editDistanceField(field, { on: (e.currentTarget as HTMLInputElement).checked }))} />
+      </label>
+      {field !== "off" && (
+        <>
+          <label class="import-row" title={`Voxels along the mesh's longest side (${DISTANCE_FIELD_RESOLUTION_MIN} to ${DISTANCE_FIELD_RESOLUTION_MAX}); a voxel is never under 5 cm. Walls and boxes are exact at any resolution; fine detail needs more`}>
+            <span>Resolution</span>
+            <input type="number" min={DISTANCE_FIELD_RESOLUTION_MIN} max={DISTANCE_FIELD_RESOLUTION_MAX} step={8} aria-label="Distance field resolution" value={field.resolution} disabled={locked} onChange={(e) => props.onChange(editDistanceField(field, { resolution: Number((e.currentTarget as HTMLInputElement).value) }))} />
+          </label>
+          <label class="import-row" title="Every face is a thin sheet with no inside: for leaves, cloth and signs">
+            <span>Two-sided</span>
+            <input type="checkbox" aria-label="Distance field two-sided" checked={field.twoSided} disabled={locked} onChange={(e) => props.onChange(editDistanceField(field, { twoSided: (e.currentTarget as HTMLInputElement).checked }))} />
+          </label>
+        </>
+      )}
     </>
   );
 }

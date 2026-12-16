@@ -46,8 +46,10 @@
  *     "attributes": true, "permissive": false, "lockBorders": false, "pixelError": 1
  *   },
  *   "occluder": "none",           // models: the occluder stand-in (ADR 0543 §3), "auto" (default) | "lod" | "none"
- *   "lightmapUVs": "keep"         // models: the second UV set lightmaps use (ADR 0690 §2), "auto" (default: the
+ *   "lightmapUVs": "keep",        // models: the second UV set lightmaps use (ADR 0690 §2), "auto" (default: the
  *                                 //   model's own when it can hold a lightmap, else generated) | "keep" | "off"
+ *   "distanceField": "off"        // models: mesh distance fields (ADR 0784 §1), { "resolution": 16…128,
+ *                                 //   "twoSided": bool } (default: { 64, false }) | "off"
  * }
  * ```
  *
@@ -81,6 +83,7 @@ import { checkFormat } from "../core/formatHeader";
 import { deepEqual } from "../core/deepEqual";
 import { formatJson } from "../core/jsonText";
 import { CLUSTER_MAX_ERROR_MAX, CLUSTER_MAX_ERROR_MIN, CLUSTER_MIN_TRIANGLES_MAX, CLUSTER_MIN_TRIANGLES_MIN, DEFAULT_CLUSTER_SETTINGS, type ClusterSettings } from "./clusters/types";
+import { DEFAULT_DISTANCE_FIELD, DISTANCE_FIELD_RESOLUTION_MAX, DISTANCE_FIELD_RESOLUTION_MIN, DISTANCE_FIELD_SUFFIX, type DistanceFieldSetting } from "./distanceField/types";
 import { DEFAULT_IMPOSTOR_SETTINGS, IMPOSTOR_FRAMES_MAX, IMPOSTOR_FRAMES_MIN, IMPOSTOR_RESOLUTION_MAX, IMPOSTOR_RESOLUTION_MIN, DEFAULT_LOD_SETTINGS, type ImpostorSettings, type LodLevelSettings, type LodSettings, type OccluderSetting } from "./lod/types";
 
 export const IMPORT_FORMAT = "myco.import@1";
@@ -279,6 +282,8 @@ export interface ImportSettings {
   impostor: ImpostorSettings | null;
   /** Models (ADR 0781 §1): meshes built into a cluster DAG and drawn by the GPU-culled cluster pipeline; null (absent) for none. */
   clusters: ClusterSettings | null;
+  /** Models (ADR 0784 §1): how each static mesh's distance field is built, or `"off"` (the meshes stay out of the field). */
+  distanceField: DistanceFieldSetting;
   /**
    * Top-level keys this engine doesn't know (a newer engine's, a tool's), kept as written so rewriting the sidecar
    * doesn't lose them (ADR 0574); written back after the known keys. Absent when there are none.
@@ -320,6 +325,7 @@ const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSe
   lightmapUVs: "auto",
   impostor: null,
   clusters: null,
+  distanceField: DEFAULT_DISTANCE_FIELD,
 });
 
 /** The top-level sidecar keys this engine reads: every setting's, and the format header. */
@@ -339,13 +345,19 @@ export const sidecarAsset = (path: string): string => path.slice(0, -SIDECAR_SUF
 export const LIGHTMAP_UV_SUFFIX = ".lightmapuv";
 /**
  * Files the import keeps beside an asset, which follow it (moved, copied and deleted with it) and aren't listed as
- * assets: its import settings sidecar (ADR 0040) and a model's stored lightmap UVs (ADR 0695).
+ * assets: its import settings sidecar (ADR 0040), a model's stored lightmap UVs (ADR 0695) and its mesh distance fields
+ * (ADR 0784 §1).
  */
-export const importCompanionPaths = (assetPath: string): readonly string[] => [sidecarPath(assetPath), `${assetPath}${LIGHTMAP_UV_SUFFIX}`];
-/** True for a file {@link importCompanionPaths} names: a sidecar or stored lightmap UVs. */
-export const isImportCompanionPath = (path: string): boolean => isSidecarPath(path) || path.toLowerCase().endsWith(LIGHTMAP_UV_SUFFIX);
+export const importCompanionPaths = (assetPath: string): readonly string[] => [sidecarPath(assetPath), `${assetPath}${LIGHTMAP_UV_SUFFIX}`, `${assetPath}${DISTANCE_FIELD_SUFFIX}`];
+/** The suffix of a companion that isn't a sidecar, or null. */
+const companionSuffix = (path: string): string | null => {
+  const lower = path.toLowerCase();
+  return lower.endsWith(LIGHTMAP_UV_SUFFIX) ? LIGHTMAP_UV_SUFFIX : lower.endsWith(DISTANCE_FIELD_SUFFIX) ? DISTANCE_FIELD_SUFFIX : null;
+};
+/** True for a file {@link importCompanionPaths} names: a sidecar, stored lightmap UVs or stored mesh fields. */
+export const isImportCompanionPath = (path: string): boolean => isSidecarPath(path) || companionSuffix(path) !== null;
 /** The asset a companion file belongs to: `models/a.glb.lightmapuv` → `models/a.glb`. */
-export const importCompanionAsset = (path: string): string => (isSidecarPath(path) ? sidecarAsset(path) : path.slice(0, -LIGHTMAP_UV_SUFFIX.length));
+export const importCompanionAsset = (path: string): string => (isSidecarPath(path) ? sidecarAsset(path) : path.slice(0, -(companionSuffix(path)?.length ?? 0) || undefined));
 
 /** `splitSpriteRef`'s answers by reference: renderers resolve the same few references every frame. */
 const splitRefs = new Map<string, { readonly path: string; readonly slice: string | null }>();
@@ -532,6 +544,7 @@ export function parseImportSettings(input: unknown, where = "import settings"): 
   }
   if (raw.impostor !== undefined && raw.impostor !== null) settings.impostor = parseImpostorSettings(raw.impostor, `${where}: impostor`, problems);
   if (raw.clusters !== undefined && raw.clusters !== null) settings.clusters = parseClusterSettings(raw.clusters, `${where}: clusters`, problems);
+  if (raw.distanceField !== undefined) settings.distanceField = parseDistanceField(raw.distanceField, `${where}: distanceField`, problems);
   if (raw.lightmapUVs !== undefined) {
     if (raw.lightmapUVs === "auto" || raw.lightmapUVs === "keep" || raw.lightmapUVs === "off") settings.lightmapUVs = raw.lightmapUVs;
     else bad("lightmapUVs", '"auto", "keep" or "off"');
@@ -693,6 +706,28 @@ function parseClusterSettings(raw: unknown, where: string, problems: string[]): 
   return { maxError, attributes, minTriangles };
 }
 
+/** The sidecar's `distanceField` (ADR 0784 §1): `"off"` or the build, a bad key replaced by its default. */
+function parseDistanceField(raw: unknown, where: string, problems: string[]): DistanceFieldSetting {
+  const d = DEFAULT_DISTANCE_FIELD;
+  if (raw === "off") return "off";
+  if (!isObject(raw)) {
+    problems.push(`${where} should be "off" or an object; using the default.`);
+    return d;
+  }
+  let resolution = d.resolution;
+  if (raw.resolution !== undefined) {
+    const v = raw.resolution;
+    if (typeof v === "number" && Number.isInteger(v) && v >= DISTANCE_FIELD_RESOLUTION_MIN && v <= DISTANCE_FIELD_RESOLUTION_MAX) resolution = v;
+    else problems.push(`${where}.resolution should be a whole number from ${DISTANCE_FIELD_RESOLUTION_MIN} to ${DISTANCE_FIELD_RESOLUTION_MAX}; using ${d.resolution}.`);
+  }
+  let twoSided = d.twoSided;
+  if (raw.twoSided !== undefined) {
+    if (typeof raw.twoSided === "boolean") twoSided = raw.twoSided;
+    else problems.push(`${where}.twoSided should be true or false; using ${d.twoSided}.`);
+  }
+  return resolution === d.resolution && twoSided === d.twoSided ? d : { resolution, twoSided };
+}
+
 /** The sidecar JSON of `lod`: every key written, so the file says what it generates. */
 function lodSettingsToJson(lod: LodSettings): Record<string, unknown> {
   return { levels: lod.levels.map((l) => ({ ratio: l.ratio, error: l.error })), attributes: lod.attributes, permissive: lod.permissive, lockBorders: lod.lockBorders, pixelError: lod.pixelError };
@@ -797,6 +832,9 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
   if (settings.lightmapUVs !== d.lightmapUVs) out.lightmapUVs = settings.lightmapUVs;
   if (settings.impostor) out.impostor = { layout: settings.impostor.layout, frames: settings.impostor.frames, resolution: settings.impostor.resolution };
   if (settings.clusters) out.clusters = { maxError: settings.clusters.maxError, attributes: settings.clusters.attributes, minTriangles: settings.clusters.minTriangles };
+  const field = settings.distanceField;
+  if (field === "off") out.distanceField = "off";
+  else if (field.resolution !== DEFAULT_DISTANCE_FIELD.resolution || field.twoSided !== DEFAULT_DISTANCE_FIELD.twoSided) out.distanceField = { resolution: field.resolution, twoSided: field.twoSided };
   if (settings.sprites.length > 0) {
     out.sprites = settings.sprites.map((s) => ({ name: s.name, rect: [...s.rect], pivot: [...s.pivot], ...(s.border && s.border.some((b) => b !== 0) ? { border: [...s.border] } : {}), ...(s.fill === "tile" ? { fill: "tile" } : {}), ...(s.skin ? { skin: sectionJson("skin", s.skin) } : {}), ...(s.outline && s.outline.length ? { outline: s.outline.map((poly) => poly.map((p) => [p[0], p[1]])) } : {}) }));
   }

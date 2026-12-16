@@ -861,6 +861,14 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">Screen-space lens flare</span>
               {toggle(i, "screenSpaceLensFlare", "screen-space lens flare", !t.postProcessing || !t.bloom)}
             </label>
+            <label title="Dynamic global illumination on WebGPU, traced against a distance field of the scene: low lights from world probes only; medium and high gather screen probes (ADR 0784). On, lightmaps, baked probe volumes and SSGI aren't used. Off on WebGL2">
+              <span class="tier-label">Global illumination</span>
+              {choice(i, "globalIllumination", "global illumination", SCREEN_EFFECT_QUALITIES)}
+            </label>
+            <label class={t.globalIllumination === "off" ? "disabled" : ""} title="Reflections traced against the distance field in place of SSR: medium one ray per 2 × 2 pixels, high one a pixel (ADR 0784). Needs global illumination; off on WebGL2">
+              <span class="tier-label">Traced reflections</span>
+              {choice(i, "tracedReflections", "traced reflections", SCREEN_EFFECT_QUALITIES, t.globalIllumination === "off")}
+            </label>
             <label title="Volumetric cloud layers: off draws them flat; low/medium/high march 48/64/96 steps (ADR 0689)">
               <span class="tier-label">Volumetric clouds</span>
               {choice(i, "volumetricClouds", "volumetric clouds", VOLUMETRIC_CLOUD_QUALITIES)}

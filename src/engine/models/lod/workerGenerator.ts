@@ -16,15 +16,20 @@ import { streamArrays } from "./streams";
 import { lightmapUvsFor } from "../lightmapUv/generate";
 import type { LightmapUvResult, LightmapUvSource } from "../lightmapUv/layout";
 import type { LightmapUvGenerator } from "../lightmapUv/cache";
+import type { DistanceFieldBuild } from "../../scene/distanceField/types";
+import { buildMeshField, type MeshFieldSource } from "../distanceField/build";
+import type { DistanceFieldGenerator } from "../distanceField/cache";
+import type { MeshField } from "../distanceField/format";
 
-/** A request to the worker: one mesh's levels, its lightmap UVs, or its cluster mesh. */
+/** A request to the worker: one mesh's levels, its lightmap UVs, its cluster mesh, or its distance field (ADR 0784 §1). */
 type ImportRequest =
   | { readonly id: number; readonly kind: "lods"; readonly source: LodSource; readonly settings: LodSettings; readonly occluder: OccluderSetting }
   | { readonly id: number; readonly kind: "lightmapUvs"; readonly source: LightmapUvSource }
-  | { readonly id: number; readonly kind: "clusters"; readonly source: LodSource; readonly settings: ClusterSettings };
+  | { readonly id: number; readonly kind: "clusters"; readonly source: LodSource; readonly settings: ClusterSettings }
+  | { readonly id: number; readonly kind: "distanceField"; readonly source: MeshFieldSource; readonly setting: DistanceFieldBuild };
 
 /** The worker's reply: the result, or why it failed. */
-type ImportReply = { readonly id: number; readonly result: GeneratedLods | LightmapUvResult | ClusterMesh | null } | { readonly id: number; readonly error: string };
+type ImportReply = { readonly id: number; readonly result: GeneratedLods | LightmapUvResult | ClusterMesh | MeshField | null } | { readonly id: number; readonly error: string };
 
 /** One end of a message channel (a Worker, the worker's own scope, or a `MessagePort`). */
 export interface LodPort {
@@ -60,14 +65,18 @@ function clusterTransferList(mesh: ClusterMesh): Transferable[] {
   return [...buffers] as Transferable[];
 }
 
-/** The worker's side: answers every request on `port` with `generateLods`, `lightmapUvsFor` or `buildClusterMesh`. */
+/** A mesh field's one buffer (its voxels and mip view the packed result). */
+const fieldTransferList = (field: MeshField): Transferable[] => [...new Set([field.voxels.buffer, field.mip.buffer])] as Transferable[];
+
+/** The worker's side: answers every request on `port` with `generateLods`, `lightmapUvsFor`, `buildClusterMesh` or `buildMeshField`. */
 export function serveImportGeneration(port: LodPort): void {
   port.addEventListener("message", (event) => {
     const request = event.data as ImportRequest;
-    const reply = (result: GeneratedLods | LightmapUvResult | ClusterMesh | null, transfer: Transferable[]) => port.postMessage({ id: request.id, result } satisfies ImportReply, transfer);
+    const reply = (result: GeneratedLods | LightmapUvResult | ClusterMesh | MeshField | null, transfer: Transferable[]) => port.postMessage({ id: request.id, result } satisfies ImportReply, transfer);
     const fail = (err: unknown) => port.postMessage({ id: request.id, error: (err as Error)?.message ?? String(err) } satisfies ImportReply);
     if (request.kind === "lightmapUvs") lightmapUvsFor(request.source).then((r) => reply(r, lightmapTransferList(r)), fail);
     else if (request.kind === "clusters") buildClusterMesh(request.source, request.settings).then((m) => reply(m, m ? clusterTransferList(m) : []), fail);
+    else if (request.kind === "distanceField") buildMeshField(request.source, request.setting).then((f) => reply(f, fieldTransferList(f)), fail);
     else generateLods(request.source, request.settings, request.occluder).then((lods) => reply(lods, lodTransferList(lods)), fail);
   });
 }
@@ -77,6 +86,7 @@ export interface ImportGenerators {
   readonly lods: LodGenerator;
   readonly lightmapUvs: LightmapUvGenerator;
   readonly clusters: ClusterGenerator;
+  readonly distanceField: DistanceFieldGenerator;
 }
 
 /**
@@ -113,6 +123,7 @@ export function importGeneratorsOver(port: LodPort): ImportGenerators {
     lods: (source, settings, occluder) => send<GeneratedLods>({ kind: "lods", source, settings, occluder }),
     lightmapUvs: (source) => send<LightmapUvResult>({ kind: "lightmapUvs", source }),
     clusters: (source, settings) => send<ClusterMesh | null>({ kind: "clusters", source, settings }),
+    distanceField: (source, setting) => send<MeshField>({ kind: "distanceField", source, setting }),
   };
 }
 
@@ -135,5 +146,6 @@ export function workerImportGenerators(): ImportGenerators {
     lods: (source, settings, occluder) => generators().lods(source, settings, occluder),
     lightmapUvs: (source) => generators().lightmapUvs(source),
     clusters: (source, settings) => generators().clusters(source, settings),
+    distanceField: (source, setting) => generators().distanceField(source, setting),
   };
 }

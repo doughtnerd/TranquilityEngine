@@ -4,6 +4,9 @@ import { sidecarValue } from "../scene/Assets";
 import {
   defaultImportSettings,
   formatImportSettings,
+  importCompanionAsset,
+  importCompanionPaths,
+  isImportCompanionPath,
   isSidecarPath,
   parseImportSettings,
   sidecarAsset,
@@ -250,5 +253,59 @@ describe("the clusters import setting (ADR 0781 §1)", () => {
     expect(importSettingsJSON(settings).clusters).toEqual({ maxError: 0.125, attributes: false, minTriangles: 5000 });
     expect(importSettingsJSON({ ...defaultImportSettings(), clusters: defaults }).clusters).toEqual(defaults);
     expect(parseImportSettings(importSettingsJSON(settings))).toMatchObject({ settings: { clusters: settings.clusters }, problems: [] });
+  });
+});
+
+describe("the distanceField import setting (ADR 0784 §1)", () => {
+  const parse = (distanceField: unknown) => parseImportSettings({ format: "myco.import@1", distanceField });
+
+  it("is on by default, at 64 one-sided, and left out of the sidecar", () => {
+    expect(defaultImportSettings().distanceField).toEqual({ resolution: 64, twoSided: false });
+    expect(parseImportSettings({ format: "myco.import@1" }).settings.distanceField).toEqual({ resolution: 64, twoSided: false });
+    expect("distanceField" in importSettingsJSON(defaultImportSettings())).toBe(false);
+    expect("distanceField" in importSettingsJSON({ ...defaultImportSettings(), distanceField: { resolution: 64, twoSided: false } })).toBe(false);
+  });
+
+  it("reads off, and a build with each key in range", () => {
+    expect(parse("off")).toMatchObject({ settings: { distanceField: "off" }, problems: [] });
+    expect(parse({ resolution: 16, twoSided: true })).toMatchObject({ settings: { distanceField: { resolution: 16, twoSided: true } }, problems: [] });
+    expect(parse({ resolution: 128 }).settings.distanceField).toEqual({ resolution: 128, twoSided: false });
+    expect(parse({})).toMatchObject({ settings: { distanceField: { resolution: 64, twoSided: false } }, problems: [] });
+  });
+
+  it.each([
+    [{ resolution: 15 }, "resolution"],
+    [{ resolution: 129 }, "resolution"],
+    [{ resolution: 32.5 }, "resolution"],
+    [{ twoSided: "yes" }, "twoSided"],
+  ])("replaces a bad key with its default, with a problem: %j", (raw, key) => {
+    const { settings, problems } = parse(raw);
+    expect(settings.distanceField).toEqual({ resolution: 64, twoSided: false });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`distanceField.${key}`);
+  });
+
+  it("reads anything else as the default, with a problem", () => {
+    const { settings, problems } = parse("on");
+    expect(settings.distanceField).toEqual({ resolution: 64, twoSided: false });
+    expect(problems).toHaveLength(1);
+  });
+
+  it("writes off and a changed build, and reads them back", () => {
+    for (const distanceField of ["off", { resolution: 96, twoSided: false }, { resolution: 64, twoSided: true }] as const) {
+      const json = importSettingsJSON({ ...defaultImportSettings(), distanceField });
+      expect(json.distanceField).toEqual(distanceField);
+      expect(parseImportSettings(json)).toMatchObject({ settings: { distanceField }, problems: [] });
+    }
+  });
+
+  it("keeps a model's .sdf as an import companion", () => {
+    expect(importCompanionPaths("models/a.glb")).toContain("models/a.glb.sdf");
+    expect(isImportCompanionPath("models/a.glb.sdf")).toBe(true);
+    expect(isImportCompanionPath("models/A.GLB.SDF")).toBe(true);
+    expect(importCompanionAsset("models/a.glb.sdf")).toBe("models/a.glb");
+    expect(importCompanionAsset("models/a.glb.lightmapuv")).toBe("models/a.glb");
+    expect(importCompanionAsset("models/a.glb.meta.json")).toBe("models/a.glb");
+    expect(isImportCompanionPath("models/a.glb")).toBe(false);
   });
 });

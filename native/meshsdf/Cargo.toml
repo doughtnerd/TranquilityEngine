@@ -1,0 +1,38 @@
+# Myco's mesh distance-field builder (ADR 0784 §1): the signed distance field of one mesh, built at import. Built by
+# `npm run build:meshsdf` (native/meshsdf/build.mjs) into src/engine/models/distanceField/wasm/, which is committed, so
+# the editor builds without Rust. Editor and export only: games never load the builder (they read the stored fields).
+# Its own workspace; it shares no code with native/nav/ (frozen). It uses the lightmap baker's BVH (lb-core, by path):
+# ADR 0784 §1 "Why Rust here", one closest-point function added to lb-core/src/bvh.rs.
+#
+# Crates:
+#   msdf-core   pure Rust, no wasm dependencies: voxel placement, closest distances, the sign (rays counting back
+#               faces), virtual surfaces behind open faces, the narrow band, the half-resolution mip, the packed result.
+#   msdf-wasm   the editor's module (wasm-bindgen; the import worker and the export; never shipped in games).
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+msdf-core = { path = "crates/msdf-core" }
+lb-core = { path = "../lightbake/crates/lb-core" }
+# The boundary's glue; build.mjs checks wasm-bindgen-cli against this pin (the same pin as the other cores).
+wasm-bindgen = "=0.2.130"
+# The embedded source hash (msdf-wasm's build script only).
+sha2 = { version = "0.10", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# The tests build fields of a few thousand voxels with 64 rays each; unoptimised they are slow.
+[profile.dev]
+opt-level = 2

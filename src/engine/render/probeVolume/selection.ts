@@ -75,3 +75,32 @@ export function writeVolumeUniforms(out: Float32Array, slot: number, box: Volume
   out[o + 7] = Math.max(0, normalBias);
   out[o + 11] = Math.max(0, intensity);
 }
+
+/**
+ * ADR 0784 §5: where the probe volumes a view samples come from. `baked`: the scene's `LightProbeVolume` components,
+ * as today. `dynamic`: dynamic GI's world-probe clipmaps (at most `PROBE_VOLUMES_PER_VIEW`, one per clipmap), each
+ * publishing its SH in 0687's packed layout, so every reader of probe volumes (blended surfaces, water, particles, fog)
+ * reads dynamic light with no new shader code. Contract written by the M6 lead before wave 1; the readers switch on it
+ * in wave 3 (T28).
+ */
+export type ProbeVolumeSourceKind = "baked" | "dynamic";
+
+/** One volume a source publishes: its box, lattice and lookup values (what `writeVolumeUniforms` takes), and its texture. */
+export interface ProbeVolumeEntry<Texture = unknown> {
+  readonly box: VolumeBox;
+  readonly counts: Vec3;
+  readonly blendDistance: number;
+  readonly normalBias: number;
+  readonly intensity: number;
+  /** The packed SH texture (`pack.ts`'s layout, RGBA16F 3D): the renderer's or the device's own object. */
+  readonly texture: Texture;
+}
+
+/** The port the probe-volume readers take (T28): the volumes in force and a version that changes with them. */
+export interface ProbeVolumeSource<Texture = unknown> {
+  readonly kind: ProbeVolumeSourceKind;
+  /** The volumes a view chooses from (`chooseProbeVolumes` over their boxes). */
+  readonly volumes: readonly ProbeVolumeEntry<Texture>[];
+  /** Bumped when a volume is added, removed, moved or its texture replaced (not when its probes relight). */
+  readonly version: number;
+}
