@@ -28,8 +28,8 @@ describe("parseGraphics", () => {
     const raw = {
       defaultTier: "Only",
       tiers: [
-        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 4, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "performance", dynamicResolution: true, dynamicResolutionMin: 0.33, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false },
-        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 64, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "ultraPerformance", dynamicResolution: false, dynamicResolutionMin: 1, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false },
+        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 4, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "performance", dynamicResolution: true, dynamicResolutionMin: 0.33, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, globalIllumination: "off", tracedReflections: "off" },
+        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 64, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "ultraPerformance", dynamicResolution: false, dynamicResolutionMin: 1, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, globalIllumination: "high", tracedReflections: "medium" },
       ],
     };
     const { graphics, problems } = parseGraphics(raw);
@@ -670,6 +670,42 @@ describe("the HDRP-gap tier fields (ADR 0785 §8)", () => {
     const { graphics, problems } = parseGraphics(stored);
     expect(problems).toEqual([]);
     expect(graphics.tiers).toEqual(defaultGraphics().tiers);
+  });
+});
+
+describe("the GI tier fields (ADR 0784 §9)", () => {
+  it("default per tier as the record's table says", () => {
+    expect(defaultGraphics().tiers.map((t) => [t.name, t.globalIllumination, t.tracedReflections])).toEqual([
+      ["Low", "off", "off"],
+      ["Medium", "low", "off"],
+      ["High", "medium", "medium"],
+      ["Ultra", "high", "high"],
+    ]);
+  });
+  it("a tier written before them reads off for both, whatever its name, so stored projects look as they did", () => {
+    const { graphics, problems } = parseGraphics({ defaultTier: "High", tiers: [{ name: "Low" }, { name: "Medium" }, { name: "High" }, { name: "Ultra" }, { name: "Mine" }] });
+    expect(problems).toEqual([]);
+    for (const t of graphics.tiers) expect([t.globalIllumination, t.tracedReflections]).toEqual(["off", "off"]);
+  });
+  const one = (patch: Record<string, unknown>) => parseGraphics({ defaultTier: "A", tiers: [{ name: "A", ...patch }] });
+  it("are tier settings that read every value they offer", () => {
+    for (const v of ["off", "low", "medium", "high"] as const) {
+      const g = one({ globalIllumination: v, tracedReflections: v });
+      expect(g.problems).toEqual([]);
+      expect([g.graphics.tiers[0].globalIllumination, g.graphics.tiers[0].tracedReflections]).toEqual([v, v]);
+    }
+  });
+  it("report a bad value and keep the migrated default (off)", () => {
+    for (const patch of [{ globalIllumination: "ultra" }, { globalIllumination: true }, { tracedReflections: "on" }, { tracedReflections: 2 }]) {
+      const { graphics, problems } = one(patch);
+      expect(problems, JSON.stringify(patch)).toHaveLength(1);
+      expect([graphics.tiers[0].globalIllumination, graphics.tiers[0].tracedReflections]).toEqual(["off", "off"]);
+    }
+  });
+  it("round trip through a stored tier", () => {
+    const { graphics, problems } = parseGraphics(JSON.parse(JSON.stringify(defaultGraphics())));
+    expect(problems).toEqual([]);
+    expect(graphics.tiers.map((t) => [t.globalIllumination, t.tracedReflections])).toEqual(defaultGraphics().tiers.map((t) => [t.globalIllumination, t.tracedReflections]));
   });
 });
 

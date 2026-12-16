@@ -409,7 +409,7 @@ const HDRP_GAPS_BEFORE: Pick<QualityTier, "planarReflections" | "planarResolutio
 const GI_BEFORE: Pick<QualityTier, "globalIllumination" | "tracedReflections"> = { globalIllumination: "off", tracedReflections: "off" };
 
 /** Tier settings besides `RENDERING_KEYS` that a tier may carry (`hairQuality`, the upscaling and the HDRP-gap fields have their own default rules). */
-const OTHER_KEYS = ["hairQuality", "upscaling", "dynamicResolution", "dynamicResolutionMin", "planarReflections", "planarResolution", "cookieAtlas", "cookieLights", "screenSpaceLensFlare"] as const;
+const OTHER_KEYS = ["hairQuality", "upscaling", "dynamicResolution", "dynamicResolutionMin", "planarReflections", "planarResolution", "cookieAtlas", "cookieLights", "screenSpaceLensFlare", "globalIllumination", "tracedReflections"] as const;
 
 /**
  * The tier settings that change the pipelines draws need (ADR 0080), as a key: the sample count, the
@@ -527,7 +527,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
         if (typeof t.dynamicResolutionMin === "number" && t.dynamicResolutionMin >= 0.33 && t.dynamicResolutionMin <= 1) tier.dynamicResolutionMin = t.dynamicResolutionMin;
         else bad("dynamicResolutionMin", "a number from 0.33 to 1");
       }
-      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "occlusionBuffer" | "ssr" | "ssgi" | "volumetricClouds" | "terrainDetail" | "subsurface" | "hairQuality" | "upscaling">(key: K, options: readonly QualityTier[K][]) => {
+      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "occlusionBuffer" | "ssr" | "ssgi" | "volumetricClouds" | "terrainDetail" | "subsurface" | "hairQuality" | "upscaling" | "globalIllumination" | "tracedReflections">(key: K, options: readonly QualityTier[K][]) => {
         const v = t[key];
         if (v === undefined) return;
         if (options.includes(v as QualityTier[K])) tier[key] = v as QualityTier[K];
@@ -546,6 +546,8 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       choice("terrainDetail", TERRAIN_DETAILS);
       choice("subsurface", SUBSURFACE_QUALITIES);
       choice("upscaling", UPSCALE_MODES);
+      choice("globalIllumination", SCREEN_EFFECT_QUALITIES);
+      choice("tracedReflections", SCREEN_EFFECT_QUALITIES);
       // ADR 0691 §3: a tier written before hair quality existed follows its shader level, as the prepass did (low: none).
       if (t.hairQuality === undefined) tier.hairQuality = tier.shaderLevel === "low" ? "low" : "high";
       else choice("hairQuality", HAIR_QUALITIES);
