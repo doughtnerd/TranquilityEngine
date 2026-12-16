@@ -435,7 +435,8 @@ export class ViewportHandle implements EditorViewport {
   }
 
   clusterViewsUnavailable(): string | null {
-    return this.live(false)?.clusterViewsUnavailable() ?? "The renderer hasn't started yet.";
+    const a = this.live(false);
+    return a ? a.clusterViewsUnavailable() : "The renderer hasn't started yet.";
   }
 
   // --- Queries -----------------------------------------------------------------------------------
