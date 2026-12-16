@@ -33,8 +33,9 @@ export function summarize(samples: readonly number[]): Summary | null {
 /** Rounds to a number of significant digits (keeps small GPU times readable in JSON). */
 export function sig(x: number, digits = 4): number {
   if (!Number.isFinite(x) || x === 0) return x;
-  const scale = 10 ** (digits - 1 - Math.floor(Math.log10(Math.abs(x))));
-  return Math.round(x * scale) / scale;
+  const e = Math.floor(Math.log10(Math.abs(x))) - digits + 1;
+  // Multiply or divide by an exact power of ten, never by a fraction like 1e-4 (120000.00000000001).
+  return e >= 0 ? Math.round(x / 10 ** e) * 10 ** e : Math.round(x * 10 ** -e) / 10 ** -e;
 }
 
 /** A summary with every field rounded to `digits` significant digits. */

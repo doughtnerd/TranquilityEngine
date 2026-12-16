@@ -136,6 +136,6 @@ export const caps: Spike = {
     ctx.fact("multiDrawIndirectMethod", typeof pass?.prototype?.multiDrawIndirect === "function");
     ctx.fact("wgslLanguageFeatures", [...(navigator.gpu.wgslLanguageFeatures ?? [])].sort());
     ctx.fact("preferredCanvasFormat", navigator.gpu.getPreferredCanvasFormat());
-    ctx.note("Features and limits are what this browser exposes with the flags it was started with; run.mjs records a no-flags run too (caps-default).");
+    ctx.note("Features and limits are what this browser exposes with the flags it was started with; run.mjs also records the browser started without flags (report.defaultFlags).");
   },
 };

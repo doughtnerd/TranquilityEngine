@@ -58,6 +58,24 @@ export interface Report {
   needsIntegration: { adr: string; spike: string; why: string }[];
   totalMs: number;
   error?: string;
+  /** Added by tools/g0-spikes/run.mjs: the browser and flags it launched. */
+  runner?: { browser: string; version: string; headless: boolean; flags: string[] };
+  /** Added by run.mjs: what the same browser exposes started without any flags (the shipped default). */
+  defaultFlags?: { adapter: string | null; features: string[]; facts: Record<string, unknown>; error?: string };
+}
+
+/**
+ * A spike's status from its cases: `error` when it threw or every case failed, `partial` when some case failed or a
+ * set-up error was noted, `skipped` when every case was skipped (a feature the adapter lacks), else `ok`. A skipped
+ * case beside measured ones is an answer ("not exposed"), not a failure.
+ */
+export function spikeStatus(r: Pick<SpikeResult, "status" | "cases" | "notes">): SpikeResult["status"] {
+  if (r.status === "error") return "error";
+  const errors = r.cases.filter((c) => c.error).length;
+  if (r.cases.length > 0 && errors === r.cases.length) return "error";
+  if (errors > 0 || r.status === "partial") return "partial";
+  if (r.cases.length > 0 && r.cases.every((c) => c.skipped)) return "skipped";
+  return "ok";
 }
 
 /** Work done per iteration, turned into a rate against the GPU (else CPU) median. */
@@ -111,6 +129,8 @@ export function formatTable(report: Report): string {
   out.push(`Myco G0 spike kit — ${report.date} — profile ${report.profile} — timing ${report.timing}`);
   out.push(a ? `Adapter: ${[a.vendor, a.architecture, a.device, a.description].filter(Boolean).join(" / ")}${a.isFallbackAdapter ? " (fallback)" : ""}` : "Adapter: none");
   out.push(`Browser: ${report.userAgent}`);
+  if (report.runner) out.push(`Runner: ${report.runner.browser} ${report.runner.version}${report.runner.headless ? " headless" : " headed"} ${report.runner.flags.join(" ")}`);
+  if (report.defaultFlags) out.push(`Without flags: ${report.defaultFlags.error ?? `${report.defaultFlags.adapter}; ${report.defaultFlags.features.length} features: ${report.defaultFlags.features.join(", ")}`}`);
   if (report.error) out.push(`ERROR: ${report.error}`);
   out.push("");
   const rows: string[][] = [["spike", "case", "params", "GPU p50", "GPU p95", "CPU p50", "derived"]];

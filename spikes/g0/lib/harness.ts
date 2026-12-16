@@ -1,7 +1,7 @@
 // Runs one spike: its cases with warm-up and timed iterations, GPU timestamps per pass where the adapter has
 // `timestamp-query`, else the CPU time from submit to onSubmittedWorkDone. Every spike and case is bounded in time.
 import { PassTimer } from "./gpu.ts";
-import { rate, type CaseResult, type Profile, type SpikeResult, type Value, type Work } from "./report.ts";
+import { rate, spikeStatus, type CaseResult, type Profile, type SpikeResult, type Value, type Work } from "./report.ts";
 import { roundSummary, sig, summarize } from "./stats.ts";
 
 export interface CaseSpec {
@@ -14,7 +14,7 @@ export interface CaseSpec {
   /** Read-backs after the last iteration (counters, checksums), merged into `derived`. */
   check?(): Promise<Record<string, Value>>;
   /** Extra derived values worked out from the GPU median and per-pass medians. */
-  derive?(gpuMs: number | undefined, passes: Record<string, number>): Record<string, Value>;
+  derive?(gpuMs: number | undefined, passes: Record<string, number>): Record<string, Value | undefined>;
 }
 
 export interface SpikeContext {
@@ -171,7 +171,7 @@ export async function runSpike(spike: Spike, o: HarnessOptions): Promise<SpikeRe
         const ms = caseResult.gpuMs?.median ?? caseResult.cpuMs?.median;
         const derived: Record<string, Value> = { ...rate(spec.work, ms) };
         if (spec.work && caseResult.gpuMs === null) derived.rateFrom = "cpu";
-        if (spec.derive) Object.assign(derived, spec.derive(caseResult.gpuMs?.median, passes));
+        if (spec.derive) for (const [k, v] of Object.entries(spec.derive(caseResult.gpuMs?.median, passes))) if (v !== undefined) derived[k] = typeof v === "number" ? sig(v, 4) : v;
         if (spec.check) Object.assign(derived, await spec.check());
         if (Object.keys(derived).length > 0) caseResult.derived = derived;
       } catch (e) {
@@ -181,17 +181,21 @@ export async function runSpike(spike: Spike, o: HarnessOptions): Promise<SpikeRe
     },
   };
 
+  // Set-up outside measure() (buffers, pipelines, fills) runs inside its own validation scope, so an error there is
+  // the spike's, not an uncaptured one.
+  device.pushErrorScope("validation");
   try {
     await spike.run(ctx);
   } catch (e) {
     result.status = "error";
     result.error = String((e as Error).message ?? e).slice(0, 300);
   }
-  if (result.status === "ok") {
-    const bad = result.cases.filter((c) => c.error || c.skipped).length;
-    if (bad > 0) result.status = bad === result.cases.length ? "skipped" : "partial";
+  const setupError = await device.popErrorScope();
+  if (setupError) {
+    result.notes.push(`set-up validation error: ${setupError.message.split("\n")[0].slice(0, 300)}`);
+    if (result.status === "ok") result.status = "partial";
   }
-  if (result.cases.some((c) => c.error) && result.status === "skipped") result.status = "error";
+  result.status = spikeStatus(result);
   timer.querySet?.destroy();
   resolve?.destroy();
   read?.destroy();

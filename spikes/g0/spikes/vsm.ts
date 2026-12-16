@@ -88,7 +88,7 @@ struct VOut {
   o.local = local;
   return o;
 }
-@fragment fn fs_discard(i: VOut) { if (any(abs(i.local) > vec2f(1.0))) { discard; } }`;
+${clip ? "" : "@fragment fn fs_discard(i: VOut) { if (any(abs(i.local) > vec2f(1.0))) { discard; } }"}`;
 
 const PAGE_QUAD_WGSL = /* wgsl */ `
 @group(0) @binding(0) var<storage, read> slots: array<u32>;
@@ -115,8 +115,8 @@ fn corner(v: u32) -> vec2f { return array<vec2f, 6>(vec2f(0, 0), vec2f(1, 0), ve
 @fragment fn fs_compose(i: VOut) -> @builtin(frag_depth) f32 {
   // Composite page = min(static page, its movers): the static half read from the other pool.
   let inPage = vec2u(i.pos.xy) % ${PAGE}u;
-  let from = vec2u(i.fromSlot % ${PAGES_A_SIDE}u, i.fromSlot / ${PAGES_A_SIDE}u) * ${PAGE}u + inPage;
-  return textureLoad(src, from, 0);
+  let srcPx = vec2u(i.fromSlot % ${PAGES_A_SIDE}u, i.fromSlot / ${PAGES_A_SIDE}u) * ${PAGE}u + inPage;
+  return textureLoad(src, srcPx, 0);
 }`;
 
 const ARGS_WGSL = /* wgsl */ `

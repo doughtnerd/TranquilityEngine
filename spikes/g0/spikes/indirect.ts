@@ -3,6 +3,7 @@
 // the number is the per-command overhead 0781 pays per bin.
 import { buffer, INDIRECT, shader } from "../lib/gpu.ts";
 import type { Spike } from "../lib/harness.ts";
+import type { Value } from "../lib/report.ts";
 
 const WGSL = /* wgsl */ `
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) inst: u32) -> @builtin(position) vec4f {
@@ -59,7 +60,7 @@ export const indirect: Spike = {
     ctx.fact("indirectFirstInstance", firstInstance);
 
     const counts = ctx.pick([100, 1000, 4000, 8192], [100, 1000]);
-    const perDraw = (n: number) => (gpu: number | undefined) => (gpu ? { "µs/command": (gpu * 1000) / n } : {});
+    const perDraw = (n: number) => (gpu: number | undefined): Record<string, Value> => (gpu ? { "µs/command": (gpu * 1000) / n } : {});
     const renderPass = (enc: GPUCommandEncoder, label: string, t: { next(l: string): GPUComputePassTimestampWrites | undefined }) => {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }], timestampWrites: t.next(label) });
       pass.setPipeline(pipeline);

@@ -1,0 +1,9 @@
+{
+  "name": "myco-g0-spikes",
+  "private": true,
+  "type": "module",
+  "description": "G0 spike kit for ADRs 0781-0785: standalone WebGPU micro-benchmarks. Not part of the engine. Run with node tools/g0-spikes/run.mjs from the repository root.",
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74"
+  }
+}

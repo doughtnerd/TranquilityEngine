@@ -32,9 +32,9 @@ export async function shader(device: GPUDevice, code: string, label: string): Pr
   return module;
 }
 
-/** A buffer, optionally filled at creation. Sizes round up to 4 bytes. */
+/** A buffer, optionally filled at creation; always COPY_DST so it can be rewritten. Sizes round up to 4 bytes. */
 export function buffer(device: GPUDevice, size: number, usage: GPUBufferUsageFlags, data?: ArrayBufferView, label?: string): GPUBuffer {
-  const b = device.createBuffer({ size: Math.max(4, Math.ceil(size / 4) * 4), usage, mappedAtCreation: !!data, label });
+  const b = device.createBuffer({ size: Math.max(4, Math.ceil(size / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST, mappedAtCreation: !!data, label });
   if (data) {
     new Uint8Array(b.getMappedRange()).set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
     b.unmap();
