@@ -190,6 +190,17 @@ export const COUNTERS = {
   PAD: 7,
 } as const;
 
+/**
+ * Streaming's marks (ADR 0781 §6), in the counters buffer after every view's `COUNTERS`: for each 32 global groups,
+ * `PER_32` words, `WANTED` then `DRAWN`, bit `group & 31` in each. The cluster pass sets `DRAWN` for a drawn cluster's own
+ * group (`CLUSTER.GROUP`) and `WANTED` for its `REFINED` group when that isn't resident and its own error is perceptible
+ * (it is drawn coarser than wanted). Read back with the counters a few frames late and cleared once copied, so a frame
+ * whose copy is skipped keeps its marks for the next.
+ */
+export const MARKS = { PER_32: 2, WANTED: 0, DRAWN: 1 } as const;
+/** The marks' words for `groups` global groups. */
+export const marksWords = (groups: number): number => Math.ceil(groups / 32) * MARKS.PER_32;
+
 /** "No index" in any record. */
 export const NONE = CLUSTER_NONE;
 /** A bin map entry for a surface a view kind doesn't draw (`ClusterScene.setInstanceBins`). */

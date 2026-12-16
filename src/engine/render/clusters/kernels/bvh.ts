@@ -36,7 +36,7 @@ export const BVH_KERNEL = clusterKernel(
 fn pushNode(v: u32, q: u32, instance: u32, node: u32) {
   let room = reserve(params.firstQueue + q, 1u);
   if (room.y == 0u) {
-    atomicAdd(&counters[v].droppedNodes, 1u);
+    atomicAdd(&counters[counterWord(v, CLUSTER_COUNTERS_DROPPED_NODES)], 1u);
     return;
   }
   items[room.x] = ClusterWorkItem(instance, node);
@@ -48,7 +48,7 @@ fn pushGroup(v: u32, q: u32, instance: u32, g: u32) {
   if ((group.flags & CLUSTER_GROUP_RESIDENT) == 0u) { return; }
   let room = reserve(params.firstQueue + q, group.clusters);
   for (var k = 0u; k < room.y; k++) { items[room.x + k] = ClusterWorkItem(instance, group.firstCluster + k); }
-  if (room.y < group.clusters) { atomicAdd(&counters[v].droppedClusters, group.clusters - room.y); }
+  if (room.y < group.clusters) { atomicAdd(&counters[counterWord(v, CLUSTER_COUNTERS_DROPPED_CLUSTERS)], group.clusters - room.y); }
 }
 
 @compute @workgroup_size(${WORKGROUP})

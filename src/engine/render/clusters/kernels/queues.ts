@@ -61,13 +61,13 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
   }
   if (t == 0u) {
     let v = params.view;
-    atomicStore(&counters[v].visibleInstances, 0u);
-    atomicStore(&counters[v].visibleClusters, 0u);
-    atomicStore(&counters[v].triangles, 0u);
-    atomicStore(&counters[v].testedClusters, 0u);
-    atomicStore(&counters[v].droppedNodes, 0u);
-    atomicStore(&counters[v].droppedClusters, 0u);
-    atomicStore(&counters[v].droppedVisible, 0u);
+    atomicStore(&counters[counterWord(v, CLUSTER_COUNTERS_VISIBLE_INSTANCES)], 0u);
+    atomicStore(&counters[counterWord(v, CLUSTER_COUNTERS_VISIBLE_CLUSTERS)], 0u);
+    atomicStore(&counters[counterWord(v, CLUSTER_COUNTERS_TRIANGLES)], 0u);
+    atomicStore(&counters[counterWord(v, CLUSTER_COUNTERS_TESTED_CLUSTERS)], 0u);
+    atomicStore(&counters[counterWord(v, CLUSTER_COUNTERS_DROPPED_NODES)], 0u);
+    atomicStore(&counters[counterWord(v, CLUSTER_COUNTERS_DROPPED_CLUSTERS)], 0u);
+    atomicStore(&counters[counterWord(v, CLUSTER_COUNTERS_DROPPED_VISIBLE)], 0u);
   }
 }
 `,

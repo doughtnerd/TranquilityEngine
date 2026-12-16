@@ -322,6 +322,11 @@ export class ClusterTables {
     return handle;
   }
 
+  /** The global index of `mesh`'s first group (its groups are global `groupBase … + groups.count − 1`). */
+  groupBase(mesh: number): number {
+    return this.meshes[mesh]!.groups.offset;
+  }
+
   /**
    * Page `page` of `mesh` is now at `at` in the pool, or not resident (null): rewrites its clusters' addresses, its
    * groups' `RESIDENT` flag and the `FINER_RESIDENT` bit of the clusters refined from its groups.

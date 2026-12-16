@@ -40,7 +40,7 @@ fn still(i: u32) -> bool {
 fn pushNode(v: u32, q: u32, item: ClusterWorkItem) {
   let room = reserve(params.firstQueue + q, 1u);
   if (room.y == 0u) {
-    atomicAdd(&counters[v].droppedNodes, 1u);
+    atomicAdd(&counters[counterWord(v, CLUSTER_COUNTERS_DROPPED_NODES)], 1u);
     return;
   }
   items[room.x] = item;
@@ -72,7 +72,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
     if (!late) { pushNode(v, QUEUE_LATE_INSTANCES, root); }
     return;
   }
-  atomicAdd(&counters[v].visibleInstances, 1u);
+  atomicAdd(&counters[counterWord(v, CLUSTER_COUNTERS_VISIBLE_INSTANCES)], 1u);
   pushNode(v, select(QUEUE_NODES_A, QUEUE_LATE_NODES, late), root);
 }
 `,

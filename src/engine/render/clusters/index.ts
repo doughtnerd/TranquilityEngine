@@ -25,6 +25,7 @@
  * Handles (meshes, instances, bins, views) are plain numbers the scene hands out and reuses once released, so a frame
  * allocates nothing. Every `set…` copies what it's given; callers may reuse their arrays and state objects.
  */
+import type { ClusterPageSource } from "../../models/clusters/pageSource";
 import type { ClusterMesh } from "../../models/clusters/types";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { BufferFactory, GpuBuffer } from "../gpuKernels/webgpu";
@@ -62,6 +63,8 @@ export interface ClusterCapacities {
 /** What `createClusterScene` (in `culling.ts`) takes. */
 export interface ClusterSceneOptions {
   readonly capacities: ClusterCapacities;
+  /** Resident page bytes to stay under (the tier's `clusterMemory`; default `capacities.poolBytes`). `setMemoryBudget` changes it. */
+  readonly budgetBytes?: number;
   /**
    * Makes the buffers a draw binds (`ClusterDrawBuffers`), so the renderer can wrap them (Babylon `StorageBuffer`s).
    * Default: plain storage buffers on the device.
@@ -177,10 +180,13 @@ export interface ClusterScene {
   readonly lost: boolean;
 
   /**
-   * Registers `mesh`: its cull data goes into the tables and (version 1) all its pages into the pool. Null when it
-   * doesn't fit the capacities or the pool: the caller draws it classically.
+   * Registers `mesh`: its cull data goes into the tables, its pages into the pool by need and budget
+   * (`streaming.ts`, ADR 0781 §6). Pages come from `pages` (a range-read file, `models/clusters/pageSource.ts`) or, by
+   * default, from `mesh.pageBytes`; with those in memory its root pages are placed now and as many more as the budget
+   * has room for. Null when it doesn't fit the capacities or its roots don't fit the pool: the caller draws it
+   * classically.
    */
-  addMesh(mesh: ClusterMesh): ClusterMeshId | null;
+  addMesh(mesh: ClusterMesh, pages?: ClusterPageSource): ClusterMeshId | null;
   /** Releases a mesh and its pages. Its instances must have been removed. */
   removeMesh(mesh: ClusterMeshId): void;
 
@@ -206,7 +212,13 @@ export interface ClusterScene {
   setView(view: ClusterViewId, state: ClusterViewState): void;
   removeView(view: ClusterViewId): void;
 
-  /** Writes what changed since the last call (tables, pages) through the device's queue. Once a frame, before any encode. */
+  /** Resident page bytes to stay under from now on (pages over it are evicted as marks allow). */
+  setMemoryBudget(bytes: number): void;
+
+  /**
+   * Writes what changed since the last call (tables, pages) through the device's queue, after streaming has taken the
+   * latest marks and placed the pages that arrived. Once a frame, before any encode.
+   */
   upload(): void;
   /**
    * Records `view`'s culling and binning into `encoder` (outside a pass): instances, BVH levels, clusters against the

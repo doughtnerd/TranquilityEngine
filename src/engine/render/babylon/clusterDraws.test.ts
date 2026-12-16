@@ -17,7 +17,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { RenderingGroupInfo } from "@babylonjs/core/Rendering/renderingManager.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Mat4 } from "../../core/mat4";
 import { _startWorldService } from "../../core/worldServices";
 import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
@@ -40,6 +40,25 @@ import { clusterShadowsOf } from "./clusterShadows";
 import { cascadeCasterList } from "./shadowCulling";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
+
+/** The memory budgets the cluster scene is made with and given (ADR 0781 §6), through its own interface. */
+const budgets = vi.hoisted(() => [] as (number | undefined)[]);
+vi.mock("../clusters/index", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../clusters/index")>();
+  return {
+    ...real,
+    createClusterScene: (...args: Parameters<typeof real.createClusterScene>) => {
+      budgets.push(args[2].budgetBytes);
+      const scene = real.createClusterScene(...args);
+      const set = scene.setMemoryBudget.bind(scene);
+      scene.setMemoryBudget = (bytes) => {
+        budgets.push(bytes);
+        set(bytes);
+      };
+      return scene;
+    },
+  };
+});
 
 /** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs), as `meshes.test.ts`'s. */
 function bumpyObj(rows = 16, columns = 24): string {
@@ -679,6 +698,23 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
       await settle(() => [view(s, "game", "camera")]);
       // The view's row: pixels per unit of error (1080 px over 90°), then the threshold.
       expect(gpu.wrote([540, threshold])).toBe(true);
+    });
+  }
+
+  for (const tier of ["Low", "Medium", "High", "Ultra"] as const) {
+    it(`gives the cluster scene the ${tier} tier's cluster memory as its budget, and a new tier's from the next frame`, async () => {
+      Graphics.quality = tier;
+      budgets.length = 0;
+      rock("a", 3);
+      const s = await service();
+      await settle(() => [view(s, "game", "camera")]);
+      const mb = Graphics.tier.clusterMemory;
+      expect(mb).toBe({ Low: 256, Medium: 256, High: 512, Ultra: 1024 }[tier]);
+      expect(budgets[0]).toBe(mb * 1024 * 1024); // made with it
+      expect(budgets.at(-1)).toBe(mb * 1024 * 1024); // and given it each frame
+      Graphics.quality = tier === "Ultra" ? "Low" : "Ultra";
+      await settle(() => [view(s, "game", "camera")]);
+      expect(budgets.at(-1)).toBe(Graphics.tier.clusterMemory * 1024 * 1024);
     });
   }
 

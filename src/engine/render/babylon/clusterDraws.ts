@@ -99,7 +99,10 @@ import { markLightmapSource } from "./lightmapPlugin";
 /** GPUBufferUsage.INDIRECT. */
 const INDIRECT = 0x100;
 
-/** The default capacities (ADR 0781 §3, the High tier's); the pool is capped by the device's binding size. */
+/**
+ * The default capacities (ADR 0781 §3, the High tier's). The pool may grow to the largest tier's memory, capped by the
+ * device's binding size; how much of it holds pages is the tier's `clusterMemory` (streaming's budget, ADR 0781 §6).
+ */
 const CAPACITIES: ClusterCapacities = {
   instances: 262_144,
   clusters: 2_097_152,
@@ -110,8 +113,10 @@ const CAPACITIES: ClusterCapacities = {
   views: 4,
   visibleClusters: 131_072,
   queueItems: 131_072,
-  poolBytes: 256 * 1024 * 1024,
+  poolBytes: 4096 * 1024 * 1024,
 };
+
+const MB = 1024 * 1024;
 
 /** Frames a camera's cluster view is kept while no frame uses it. */
 const VIEW_FRAMES = 60;
@@ -499,6 +504,7 @@ export class ClusterDraws {
     const poolBytes = Math.min(CAPACITIES.poolBytes, limits?.maxStorageBufferBindingSize ?? CAPACITIES.poolBytes, limits?.maxBufferSize ?? CAPACITIES.poolBytes);
     const culling = createClusterScene(device, this.commands, {
       capacities: { ...CAPACITIES, poolBytes },
+      budgetBytes: Graphics.tier.clusterMemory * MB,
       factory: (size, label) => {
         const sb = new StorageBuffer(engine as never, size, Constants.BUFFER_CREATIONFLAG_READWRITE, label);
         const gpu = sb.getBuffer().underlyingResource as GpuBuffer;
@@ -699,6 +705,8 @@ export class ClusterDraws {
     this.dirty.length = 0;
     this.nextSettling = this.settling;
     this.settling = next;
+    // The tier's cluster memory, streaming's budget (ADR 0781 §6): a tier change takes effect from this frame.
+    culling.setMemoryBudget(Graphics.tier.clusterMemory * MB);
     culling.upload();
     if (culling.buffers.version !== this.storageVersion) this.storage = this.wrap(culling);
     const encoder = (this.scene.getEngine() as unknown as Internals)._uploadEncoder;

@@ -51,6 +51,9 @@ const fakes = vi.hoisted(() => {
     addMesh(): number | null {
       return state.refuseMesh ? null : this.meshes++;
     }
+    groupBase(mesh: number): number {
+      return mesh;
+    }
     setPage(mesh: number, page: number, at: { word: number } | null): void {
       this.calls.push(`setPage ${mesh} ${page} ${at ? at.word : "none"}`);
     }
@@ -191,7 +194,9 @@ function mesh(depth: number, pages = 2, pageBytes = 64): ClusterMesh {
   }
   return {
     bvh: { count: depth, children, boxes: new Float32Array(depth * 48), spheres: new Float32Array(depth * 32), errors: new Float32Array(depth * 8) },
-    pages: { count: pages, byteOffset: Uint32Array.from({ length: pages }, (_, i) => i * pageBytes), byteLength: new Uint32Array(pages).fill(pageBytes) },
+    // Every page a root (no dependencies), so all are placed at once.
+    pages: { count: pages, byteOffset: Uint32Array.from({ length: pages }, (_, i) => i * pageBytes), byteLength: new Uint32Array(pages).fill(pageBytes), level: new Uint8Array(pages), dependencyStart: new Uint32Array(pages + 1), dependencies: new Uint32Array(0) },
+    groups: { count: 1, page: new Uint32Array(1) },
     pageBytes: new Uint8Array(pages * pageBytes),
   } as unknown as ClusterMesh;
 }
@@ -273,7 +278,7 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
         else expect(label.split(" ")[1]).toBe(b.name);
         // The WGSL declares it at that number.
         expect(kernel!.code).toContain(`@group(${b.group}) @binding(${b.binding}) var<${b.kind === "uniform" ? "uniform" : `storage, ${b.kind === "read" ? "read" : "read_write"}`}> ${b.name}:`);
-        if (b.kind === "uniform") expect(entry.resource.size).toBe(32);
+        if (b.kind === "uniform") expect(entry.resource.size).toBe(36); // `PARAMS.WORDS` × 4: eight words and the marks' first
       }
     }
     expect([...seen].sort()).toEqual(KERNELS.map((k) => k.label).sort());
@@ -298,6 +303,8 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
     expect(s.own("params").size).toBe(views * VIEW_SLOTS);
     for (let v = 0; v < views; v++) {
       const row = (slot: number) => [...params.slice((v * VIEW_SLOTS + slot * SLOT) / 4, (v * VIEW_SLOTS + slot * SLOT) / 4 + 8)];
+      // Every slot's marks word: the marks follow every view's counters.
+      for (let slot = 0; slot <= 10; slot++) expect(params[(v * VIEW_SLOTS + slot * SLOT) / 4 + 8]).toBe(views * COUNTERS.WORDS);
       const none = 0xffffffff, first = v * PER_VIEW;
       // view, first queue, read, write, lanes, bins, first bin, phase (early 0, late 1, merge 2)
       expect(row(0)).toEqual([v, first, Q.NODES_A, Q.NODES_B, 8, bins, v * bins, 0]);
@@ -325,7 +332,8 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
     expect(s.own("candidates").size).toBe(views * visibleClusters * VISIBLE.WORDS * 4);
     expect(s.own("visible").size).toBe(views * visibleClusters * VISIBLE.WORDS * 4);
     expect(s.own("bins").size).toBe(views * bins * BIN.WORDS * 4);
-    expect(s.own("counters").size).toBe(views * COUNTERS.WORDS * 4);
+    // Each view's counters, then the streaming marks: two words for each 32 groups (100 groups: 4 × 2).
+    expect(s.own("counters").size).toBe((views * COUNTERS.WORDS + 8) * 4);
   });
 
   it("puts each view's and bin's draw arguments at argsOffset, in a buffer draws can read indirectly", () => {
@@ -530,6 +538,33 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
     expect(s.scene.addMesh(mesh(1))).toBeNull();
   });
 
+  it("streams pages (T18): a range-read mesh's roots land at an upload; an in-memory mesh fills only the budget", async () => {
+    const s = setup();
+    // A mesh read by range: its root page is fetched and placed at the first upload after it lands.
+    let land: (bytes: Uint8Array) => void = () => {};
+    const ranged = { ...mesh(1, 1, 64), pageBytes: null } as ClusterMesh;
+    const id = s.scene.addMesh(ranged, { read: () => new Promise<Uint8Array>((resolve) => (land = resolve)) })!;
+    s.scene.upload();
+    expect(s.tables.calls.filter((c) => c.startsWith("setPage"))).toEqual([]);
+    land(new Uint8Array(64));
+    await Promise.resolve();
+    s.scene.upload();
+    expect(s.tables.calls.filter((c) => c.startsWith("setPage"))).toEqual([`setPage ${id} 0 0`]);
+
+    // An in-memory mesh whose page 1 refines page 0, under a 100-byte budget: only the root goes in.
+    const t = setup();
+    const scene = createClusterScene(t.device, t.commands, { capacities: CAPACITIES, budgetBytes: 100 });
+    const tables = fakes.state.tables.at(-1)!;
+    const two = mesh(1, 2, 64);
+    const pages = { ...two.pages, level: Uint8Array.of(1, 0), dependencyStart: Uint32Array.of(0, 0, 1), dependencies: Uint32Array.of(0) };
+    scene.addMesh({ ...two, pages } as ClusterMesh);
+    expect(tables.calls.filter((c) => c.startsWith("setPage"))).toEqual(["setPage 0 0 0"]);
+    // A larger budget lets streaming fetch it when wanted; the budget alone loads nothing.
+    scene.setMemoryBudget(1 << 20);
+    scene.upload();
+    expect(tables.calls.filter((c) => c.startsWith("setPage"))).toEqual(["setPage 0 0 0"]);
+  });
+
   it("rebuilds the kernels' bind groups only when the tables' buffers change", () => {
     const s = setup();
     s.scene.addInstance(s.scene.addMesh(mesh(2))!);
@@ -585,7 +620,7 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
   });
 
   it("declares each kernel's parameters in the words the scene writes them", () => {
-    const fields = ["view", "firstQueue", "read", "write", "lanes", "bins", "firstBin", "phase"];
+    const fields = ["view", "firstQueue", "read", "write", "lanes", "bins", "firstBin", "phase", "marks"];
     for (const k of KERNELS) {
       const struct = /struct ClusterParams \{([^}]*)\}/.exec(k.code)![1]!;
       expect(struct.split(",").map((f) => f.split(":")[0]!.trim()).filter(Boolean)).toEqual(fields);

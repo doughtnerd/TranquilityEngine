@@ -48,8 +48,9 @@ export const PHASES = { EARLY: 0, LATE: 1, MERGE: 2 } as const;
  * - `VIEW`: the view's row; `FIRST_QUEUE`: its first queue header; `FIRST_BIN`: its first bin and argument record.
  * - `READ`, `WRITE`: the queues (of `QUEUES`) the step drains and fills (`NONE`: none); `LANES`: invocations an item.
  * - `BINS`: bins a view; `PHASE`: `PHASES`.
+ * - `MARKS`: the streaming marks' first word in the counters buffer (`layout.ts`'s `MARKS`), after every view's counters.
  */
-export const PARAMS = { WORDS: 8, SLOT_BYTES: 256, VIEW: 0, FIRST_QUEUE: 1, READ: 2, WRITE: 3, LANES: 4, BINS: 5, FIRST_BIN: 6, PHASE: 7 } as const;
+export const PARAMS = { WORDS: 9, SLOT_BYTES: 256, VIEW: 0, FIRST_QUEUE: 1, READ: 2, WRITE: 3, LANES: 4, BINS: 5, FIRST_BIN: 6, PHASE: 7, MARKS: 8 } as const;
 /**
  * The slots a view has, by step.
  * - Early phase: `NODES_A` (clear, instances, and the BVH levels that read queue A), `NODES_B` (levels that read B),
@@ -128,6 +129,8 @@ const hasAtomics = new Set(RECORDS.filter((r) => r.fields.some((f) => f.atomic))
 function declaration(b: ClusterBinding): string {
   const at = `@group(${b.group}) @binding(${b.binding})`;
   if (b.kind === "uniform") return `${at} var<uniform> ${b.name}: ${RECORD_OF[b.name]};`;
+  // The counters buffer is raw words: each view's \`ClusterCounters\` record (\`counterWord\`), then the streaming marks.
+  if (b.name === "counters") return `${at} var<storage, ${b.kind === "read" ? "read" : "read_write"}> counters: array<${b.kind === "read" ? "u32" : "atomic<u32>"}>;`;
   const record = RECORD_OF[b.name];
   const element = b.kind === "storage" && hasAtomics.has(record) ? `${record}Atomic` : record;
   return `${at} var<storage, ${b.kind === "read" ? "read" : "read_write"}> ${b.name}: array<${element}>;`;
@@ -143,6 +146,7 @@ struct ClusterParams {
   bins: u32,
   firstBin: u32,
   phase: u32,
+  marks: u32,
 }
 
 const WORKGROUP: u32 = ${WORKGROUP}u;
@@ -162,6 +166,11 @@ const PHASE_MERGE: u32 = ${PHASES.MERGE}u;
 /** The item an invocation takes in a dispatch of (x, y) workgroups (\`gpuKernels/layout.ts\`'s \`dispatchGroups\`). */
 fn itemOf(id: vec3u, grid: vec3u) -> u32 {
   return id.x + id.y * grid.x * WORKGROUP;
+}
+
+/** The word of view \`v\`'s counter \`field\` (a \`CLUSTER_COUNTERS_…\` constant) in the raw counters buffer. */
+fn counterWord(v: u32, field: u32) -> u32 {
+  return v * CLUSTER_COUNTERS_WORDS + field;
 }
 
 /** This dispatch is of the late phase: it tests what the early one deferred, against this frame's depth. */
