@@ -13,8 +13,13 @@ milestone is in the plan (`2026-12-render-program.md`) and the build log (`-log.
     it there); Godot's queue sort.
   - The night-city sample (`samples/nightcity`) and its benchmark: frame stats (`Graphics.frameStats`), the in-game
     stats overlay, the bench scripts, the runner and the comparer; a software baseline.
-- **Running or next:** M1 wave 2 (pass order: decals, sky, the transmissive queue with refraction), M2 (the FSR 2
-  upscaler and dynamic resolution), with the wave-0 spike kit for M3–M6 merged and waiting on your GPU.
+- **Also merged:**
+  - M1 wave 2, the pass order. Sky last, decals in their own pass, a scene-colour copy and a transmissive queue: glass
+    and graph Refraction outputs refract. Transparents that ask for it draw a depth prepass. Affected e2e specs pass.
+  - M2 wave 1: the FSR 2.2 port, the dynamic-resolution controller, GPU timing on demand, mip bias.
+  - M3 wave 1, GPU clusters: builder, pages and BVH, file format, GPU pool and tables, culling kernels, import setting.
+  - M7 contracts.
+- **Running:** M2 wave 2 (the upscaler wired into the frame) and five of M7's renderer-neutral modules.
 - **Needs you:**
   1. **The laptop benchmark and the GPU spike kit** (both below). It decides the High tier's budget (D10) and gives the first real-GPU baseline.
   2. D12's first point (double-precision core positions) is the one call that changes the engine's core data. It's

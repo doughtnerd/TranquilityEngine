@@ -13,15 +13,22 @@
  *   with the profile; the weights are normalised by their sum.
  * - **Output.** `(blurred − diffuse) × albedo`, added (blend one, one) to the image, which already holds
  *   `diffuse × albedo + specular`: skin pixels end with the blurred diffuse and their sharp specular. Elsewhere 0.
+ * - **Internal viewport** (ADR 0780 §2.2). The pass draws into this frame's sub-rectangle of the image (dynamic
+ *   resolution); its UVs are whole-view UVs, and every texture is read through `mycoViewUv` (`viewportScale.ts`), so
+ *   a sample near the sub-rectangle's edge never reads the stale texels beyond it.
  *
  * The functions are plain KSL, so tests run them as JavaScript (`shaderSource(...).js`).
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { SUBSURFACE_ID_BASE, SUBSURFACE_MAX_PROFILES, SUBSURFACE_MAX_SAMPLES, SUBSURFACE_SAMPLES } from "../subsurface";
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+import { VIEWPORT_SCALE_KSL } from "./viewportScale";
 
-/** The pass's uniforms: `sssProj` and `sssFrame` vec4s, the sample and profile tables vec4 arrays. */
-export const SUBSURFACE_UNIFORMS = ["sssProj", "sssFrame", "sssSamples", "sssProfiles"] as const;
+/**
+ * The pass's uniforms: `sssProj` and `sssFrame` vec4s, the sample and profile tables vec4 arrays, and the internal
+ * viewport's (`VIEWPORT_SCALE_UNIFORMS`, vec4s).
+ */
+export const SUBSURFACE_UNIFORMS = ["sssProj", "sssFrame", "sssSamples", "sssProfiles", "mycoViewport", "mycoViewportTexel"] as const;
 /** The pass's textures. */
 export const SUBSURFACE_SAMPLERS = ["sssDiffuse", "sssDepth", "sssAlbedo"] as const;
 
@@ -61,10 +68,11 @@ export interface SubsurfacePassShader {
 function blurPass(samples: number): SubsurfacePassShader {
   const source = shaderSource(
     SUBSURFACE_COMMON,
+    VIEWPORT_SCALE_KSL,
     /* KSL */ `
 // sssProj: the projection's P00 and P11, orthographic (0/1), metres per millimetre (0.001)
 UNIFORM(KV4, sssProj);
-// sssFrame: cos and sin of the frame's rotation, the target's width and height (texels)
+// sssFrame: cos and sin of the frame's rotation, the target's width and height drawn this frame (texels)
 UNIFORM(KV4, sssFrame);
 // sssSamples: per sample, its offset x and y and radius in units of the profile's widest distance, -
 UNIFORM(KV4[${SUBSURFACE_MAX_SAMPLES}], sssSamples);
@@ -75,11 +83,12 @@ TEXTURE2D(sssDepth);
 TEXTURE2D(sssAlbedo);
 
 FN(KV4, mycoSubsurface, KV2 uv) {
-  VAR(KV4, c) = KTEX(sssDiffuse, uv);
+  VAR(KV2, here) = mycoViewUv(uv);
+  VAR(KV4, c) = KTEX(sssDiffuse, here);
   VAR(KI, id) = mycoSssProfileId(c.w);
   if (id < 0) { return KV4(0.0); }
   VAR(KV4, prof) = UNI(sssProfiles)[id];
-  VAR(KF, z) = abs(KTEX(sssDepth, uv).x);
+  VAR(KF, z) = abs(KTEX(sssDepth, here).x);
   if (z <= 0.0 || prof.w <= 0.0) { return KV4(0.0); }
   // UV per unit of offset: the widest distance in metres, projected at the pixel's depth.
   VAR(KF, w) = mix(z, 1.0, UNI(sssProj).z);
@@ -93,7 +102,7 @@ FN(KV4, mycoSubsurface, KV2 uv) {
   VAR(KV3, total) = KV3(0.0);
   for (VAR(KI, i) = 0; i < ${samples}; i++) {
     VAR(KV4, s) = UNI(sssSamples)[i];
-    VAR(KV2, at) = uv + KV2(s.x * cr - s.y * sr, s.x * sr + s.y * cr) * scale;
+    VAR(KV2, at) = mycoViewUv(uv + KV2(s.x * cr - s.y * sr, s.x * sr + s.y * cr) * scale);
     VAR(KV4, t) = KTEX(sssDiffuse, at);
     if (mycoSssProfileId(t.w) >= 0) {
       VAR(KF, dz) = (abs(KTEX(sssDepth, at).x) - z) / UNI(sssProj).w;
@@ -104,7 +113,7 @@ FN(KV4, mycoSubsurface, KV2 uv) {
     }
   }
   if (total.x <= 0.0) { return KV4(0.0); }
-  return KV4((sum / total - c.xyz) * KTEX(sssAlbedo, uv).xyz, 0.0);
+  return KV4((sum / total - c.xyz) * KTEX(sssAlbedo, here).xyz, 0.0);
 }
 `,
   );

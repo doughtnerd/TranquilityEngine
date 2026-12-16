@@ -63,6 +63,7 @@ import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
+import type { IViewportLike } from "@babylonjs/core/Maths/math.like.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { VolumetricLayout } from "../passPlan";
@@ -91,6 +92,7 @@ import { ambientRadiance } from "./fogLight";
 import { sceneProbeVolumes } from "./probeVolumePlugin";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
 import { FROXEL_ATLAS } from "./froxelLookup";
+import { ViewportScale } from "./viewportScale";
 import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_GPU_SAMPLERS, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_PROBE_SAMPLERS, gpuCellsSize, mediaPass, type PassShader } from "./froxelPasses";
 import type { FogMedia } from "./fogMedia";
 import type { VolumetricSampling } from "../components";
@@ -393,10 +395,15 @@ export class BabylonVolumetricView {
    * GI and reflections), that is what is fogged into `color`, with no copy. The pass draws only in frames `complete`
    * says every pass before it drew: one skipped while its pipeline compiled (ADR 0698 §5) left its target as it was, and
    * written back into `color` that showed an old frame under the new transparent surfaces.
+   *
+   * ADR 0780 §2.2: with `viewport` (the camera's internal viewport, `size` then its allocated size) the pass draws and
+   * reads the sub-rectangle it covers each frame; without it, the whole of `color`.
    */
-  addApply(color: FrameGraphTextureHandle, depth: FrameGraphTextureHandle, size: { width: number; height: number }, source: FrameGraphTextureHandle = color, complete: () => boolean = () => true): void {
+  addApply(color: FrameGraphTextureHandle, depth: FrameGraphTextureHandle, size: { width: number; height: number }, source: FrameGraphTextureHandle = color, complete: () => boolean = () => true, viewport?: ViewportScale): void {
+    const view = viewport ?? new ViewportScale();
+    if (!viewport) view.configure(size.width, size.height, 1);
     if (source !== color) {
-      this.graph.addTask(new VolumetricApplyTask(`volumetricApply${this.index}`, this.graph, this, source, depth, color, complete));
+      this.graph.addTask(new VolumetricApplyTask(`volumetricApply${this.index}`, this.graph, this, source, depth, color, complete, view));
       return;
     }
     const copy = new FrameGraphCopyToTextureTask(`volumetricOpaque${this.index}`, this.graph);
@@ -407,7 +414,7 @@ export class BabylonVolumetricView {
       options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`volumetricOpaque${this.index}`] },
     });
     this.graph.addTask(copy);
-    this.graph.addTask(new VolumetricApplyTask(`volumetricApply${this.index}`, this.graph, this, copy.outputTexture, depth, color, complete));
+    this.graph.addTask(new VolumetricApplyTask(`volumetricApply${this.index}`, this.graph, this, copy.outputTexture, depth, color, complete, view));
   }
 
   /**
@@ -557,18 +564,36 @@ function bindCamera(effect: Effect, v: Readonly<FrameValues>): void {
   effect.setFloatArray4("mycoVolInvView", v.inverse);
 }
 
-/** Draw a full-screen pass into `target`, reading `inputs`, binding with `bind`, in the frames `wanted` says. */
-function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void, wanted: () => boolean = () => true): void {
+/**
+ * Draw a full-screen pass into `target`, reading `inputs`, binding with `bind`, in the frames `wanted` says; with
+ * `viewport`, into the sub-rectangle of `target` it covers this frame (ADR 0780 §2.2), its helpers' uniforms bound.
+ */
+function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void, wanted: () => boolean = () => true, viewport: ViewportScale | null = null): void {
   const pass = graph.addRenderPass(name);
   pass.setRenderTarget(target);
   if (inputs.length) pass.addDependencies(inputs);
+  const rect: IViewportLike = { x: 0, y: 0, width: 1, height: 1 };
   pass.setExecuteFunc((context) => {
     const effect = wrapper.drawWrapper.effect;
     if (!effect || !wanted()) return;
-    context.applyFullScreenEffect(wrapper.drawWrapper, () => {
-      bind(context, effect);
-      wrapper.bind();
-    });
+    if (viewport) {
+      rect.width = viewport.viewportWidth;
+      rect.height = viewport.viewportHeight;
+      context.setViewport(rect);
+    }
+    context.applyFullScreenEffect(
+      wrapper.drawWrapper,
+      () => {
+        bind(context, effect);
+        if (viewport) viewport.bind(effect);
+        wrapper.bind();
+      },
+      undefined,
+      false,
+      false,
+      false,
+      !!viewport, // the viewport set above
+    );
   });
 }
 
@@ -753,6 +778,8 @@ class VolumetricApplyTask extends FrameGraphTask {
     readonly outputTexture: FrameGraphTextureHandle,
     /** Whether this frame's source is complete (every pass that made it drew). */
     private readonly complete: () => boolean,
+    /** The camera's internal viewport (ADR 0780 §2.2). */
+    private readonly viewport: ViewportScale,
   ) {
     super(name, graph);
     this.apply = passEffect(graph.scene, VOLUMETRIC_PASSES.apply, MEDIA_DEFINES);
@@ -777,7 +804,7 @@ class VolumetricApplyTask extends FrameGraphTask {
       context.bindTextureHandle(effect, "mycoVolColor", this.source);
       context.bindTextureHandle(effect, "mycoVolDepth", this.depth);
       context.bindTextureHandle(effect, FROXEL_ATLAS, view.integrated);
-    }, this.complete);
+    }, this.complete, this.viewport);
   }
 
   override dispose(): void {

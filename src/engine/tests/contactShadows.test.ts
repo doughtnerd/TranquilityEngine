@@ -11,7 +11,9 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it, vi } from "vitest";
-import { CONTACT_SHADOW_PASS } from "../render/babylon/contactShadowPass";
+import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import { addContactShadowPass, CONTACT_SHADOW_PASS } from "../render/babylon/contactShadowPass";
+import { ViewportScale } from "../render/babylon/viewportScale";
 import { setContactShadowLights } from "../render/babylon/contactShadowMaterial";
 import { CONTACT_SHADOW_UNIFORMS, contactShadowLights } from "../render/lights/contactShadowMarch";
 import { nullEngine, shaderText } from "./pbrShaderSource";
@@ -28,6 +30,64 @@ describe("the contact-shadow pass's shader (ADR 0688)", () => {
     expect(glsl).toContain("uniform sampler2D textureSampler;");
     expect(wgsl).toContain("fragmentOutputs.color = contactShadows(input.vUV);");
     expect(glsl).toContain("gl_FragColor = contactShadows(vUV);");
+  });
+
+  it("reads the depth through this frame's sub-rectangle (ADR 0780 §2.2)", () => {
+    const wgsl = ShaderStore.ShadersStoreWGSL[`${CONTACT_SHADOW_PASS}PixelShader`]!;
+    const glsl = ShaderStore.ShadersStore[`${CONTACT_SHADOW_PASS}PixelShader`]!;
+    for (const u of ["mycoViewport", "mycoViewportTexel"]) {
+      expect(wgsl).toContain(`uniform ${u}: vec4f;`);
+      expect(glsl).toContain(`uniform vec4 ${u};`);
+    }
+    expect(glsl).toContain("textureLod(textureSampler, mycoViewUv(centre), 0.0)");
+    expect(wgsl).toContain("textureSampleLevel(textureSampler, textureSamplerSampler, mycoViewUv(centre), 0.0)");
+  });
+});
+
+describe("the contact-shadow pass in the internal viewport (ADR 0780 §2.2)", () => {
+  /** The pass's task, made on a null engine, and the vec4s its apply step sets. */
+  const make = async (viewport?: ViewportScale) => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const graph = new FrameGraph(scene);
+    const depth = graph.textureManager.createRenderTargetTexture("depth", { size: { width: 400, height: 200 }, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [0], formats: [5], useSRGBBuffers: [false], labels: ["depth"] } });
+    const { task } = addContactShadowPass(graph, scene, { index: 0, camera, size: { width: 400, height: 200 }, depth, lights: () => null, viewport });
+    const set: Record<string, number[]> = {};
+    const effect = { setFloat4: (name: string, ...v: number[]) => void (set[name] = v) } as unknown as Effect;
+    const apply = () => task.onApplyObservable.notifyObservers(effect);
+    return { task, set, apply, dispose: () => (graph.dispose(), scene.dispose(), engine.dispose()) };
+  };
+
+  it("draws the whole mask, a texel a pixel, without a viewport (full scale)", async () => {
+    const { task, set, apply, dispose } = await make();
+    try {
+      expect([task.viewport?.x, task.viewport?.y, task.viewport?.width, task.viewport?.height]).toEqual([0, 0, 1, 1]);
+      apply();
+      expect(set.csTexel!.slice(0, 2)).toEqual([Math.fround(1 / 400), Math.fround(1 / 200)]);
+      expect(set.mycoViewport).toEqual([1, 1, 1, 1]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("draws this frame's sub-rectangle and marches a texel a pixel drawn", async () => {
+    const viewport = new ViewportScale();
+    viewport.configure(400, 200, 1);
+    const { task, set, apply, dispose } = await make(viewport);
+    try {
+      viewport.setScale(0.5);
+      expect([task.viewport?.width, task.viewport?.height]).toEqual([0.5, 0.5]);
+      apply();
+      expect(set.csTexel!.slice(0, 2)).toEqual([Math.fround(1 / 200), Math.fround(1 / 100)]);
+      expect(set.mycoViewport).toEqual([0.5, 0.5, 1, 1]);
+      viewport.setScale(0.75); // read live each frame: no rebuild
+      expect([task.viewport?.width, task.viewport?.height]).toEqual([0.75, 0.75]);
+    } finally {
+      dispose();
+    }
   });
 });
 

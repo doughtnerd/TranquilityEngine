@@ -12,22 +12,26 @@ import { describe, expect, it, vi } from "vitest";
 import { SUBSURFACE_COMMON, SUBSURFACE_PASSES, SUBSURFACE_SAMPLERS, SUBSURFACE_UNIFORMS, subsurfacePass } from "../render/babylon/subsurfaceShaders";
 import { SUBSURFACE_DEFINE, subsurfaceFragmentOutput } from "../render/babylon/subsurfaceOutput";
 import {
+  anonymousDiffusionProfile,
   bakePreintegratedSkin,
   burleyCdf,
   burleyDistances,
   burleyFilterRadius,
   burleyProfile,
   burleyRadius,
+  packDiffusionProfileRow,
   PREINTEGRATED_MAX_CURVATURE,
   preintegratedSkin,
   SUBSURFACE_ENERGY,
   SUBSURFACE_ID_BASE,
   SUBSURFACE_MAX_PROFILES,
   SUBSURFACE_MAX_SAMPLES,
+  SUBSURFACE_PROFILE_ROW_FLOATS,
   SUBSURFACE_SAMPLES,
   subsurfaceDiskSamples,
   SubsurfaceProfileTable,
   subsurfaceRotation,
+  subsurfaceSampleCount,
   type SubsurfaceProfile,
 } from "../render/subsurface";
 import type { PbrLanguage } from "../render/babylon/pbrInjection";
@@ -201,6 +205,72 @@ describe("the frame's profile table (ADR 0691 §2)", () => {
   });
 });
 
+describe("diffusion profile rows and adaptive sampling (ADR 0785 §5.3)", () => {
+  it("anonymousDiffusionProfile keeps a skin material's inline colour and radius, with skin's defaults for the rest", () => {
+    const p = anonymousDiffusionProfile(SKIN);
+    expect(p).toEqual({
+      color: SKIN.color,
+      multiplier: 3,
+      worldScale: 1,
+      texturingMode: "postScatter",
+      diffuseShadingPower: 1,
+      borderColor: [0, 0, 0],
+      transmission: "thick",
+      transmissionTint: [1, 1, 1],
+      thicknessRange: [0.2, 5],
+    });
+    // Its distances are the ones ADR 0691's table lays out, so a skin material without a profile renders as before.
+    const row = new Float32Array(SUBSURFACE_PROFILE_ROW_FLOATS);
+    const d = [0, 0, 0];
+    const widest = burleyDistances(SKIN, d);
+    expect(packDiffusionProfileRow(p, row, 0)).toBeCloseTo(widest, 6);
+    for (let c = 0; c < 3; c++) expect(row[c]).toBeCloseTo(d[c], 6);
+  });
+
+  it("packs a row as the layout says: distances × multiplier ÷ world scale and the filter radius; border and texturing; tint and transmission; thickness and power", () => {
+    const base = { color: [1, 0.5, 0.25] as const, multiplier: 2, worldScale: 0.5, diffuseShadingPower: 1.5, borderColor: [0.1, 0.2, 0.3] as const, transmissionTint: [0.9, 0.8, 0.7] as const, thicknessRange: [0.4, 6] as const };
+    const out = new Float32Array(3 * SUBSURFACE_PROFILE_ROW_FLOATS).fill(-1);
+    const modes = [
+      ["postScatter", "none", 0, 0],
+      ["prePostScatter", "thin", 1, 1],
+      ["postScatter", "thick", 0, 2],
+    ] as const;
+    modes.forEach(([texturingMode, transmission], i) => {
+      const widest = packDiffusionProfileRow({ ...base, texturingMode, transmission }, out, i * SUBSURFACE_PROFILE_ROW_FLOATS);
+      expect(widest).toBeCloseTo(4, 6); // 2 mm × 1 ÷ 0.5
+    });
+    modes.forEach(([, , texturing, transmission], i) => {
+      const row = Array.from(out.subarray(i * SUBSURFACE_PROFILE_ROW_FLOATS, (i + 1) * SUBSURFACE_PROFILE_ROW_FLOATS));
+      const expected = [4, 2, 1, burleyFilterRadius(4), 0.1, 0.2, 0.3, texturing, 0.9, 0.8, 0.7, transmission, 0.4, 6, 1.5, 0];
+      row.forEach((v, k) => expect(v).toBeCloseTo(expected[k]!, 5));
+    });
+    // A black channel still gets the shortest distance (never zero); the row is written only where asked.
+    const one = new Float32Array(SUBSURFACE_PROFILE_ROW_FLOATS + 2).fill(-1);
+    packDiffusionProfileRow({ ...base, color: [1, 0, 0], texturingMode: "postScatter", transmission: "none" }, one, 1);
+    expect(one[0]).toBe(-1);
+    expect(one[SUBSURFACE_PROFILE_ROW_FLOATS + 1]).toBe(-1);
+    expect(one[2]).toBeGreaterThan(0);
+  });
+
+  it("subsurfaceSampleCount: none under one pixel; grows with the radius's area (a sample per four pixels); never past the tier's ceiling", () => {
+    expect(subsurfaceSampleCount(0, 32)).toBe(0);
+    expect(subsurfaceSampleCount(0.99, 32)).toBe(0);
+    expect(subsurfaceSampleCount(1, 32)).toBe(1);
+    expect(subsurfaceSampleCount(4, 32)).toBe(12); // π·16 / 4
+    expect(subsurfaceSampleCount(4, SUBSURFACE_SAMPLES.low)).toBe(11);
+    expect(subsurfaceSampleCount(1000, SUBSURFACE_SAMPLES.medium)).toBe(21);
+    expect(subsurfaceSampleCount(1000, SUBSURFACE_SAMPLES.high)).toBe(32);
+    expect(subsurfaceSampleCount(50, SUBSURFACE_SAMPLES.off)).toBe(0);
+    let last = 0;
+    for (let r = 0; r < 20; r += 0.25) {
+      const n = subsurfaceSampleCount(r, SUBSURFACE_MAX_SAMPLES);
+      expect(n).toBeGreaterThanOrEqual(last);
+      expect(Number.isInteger(n)).toBe(true);
+      last = n;
+    }
+  });
+});
+
 describe("pre-integrated skin (ADR 0691 §2, the tier without the pass)", () => {
   const d = [0, 0, 0];
   burleyDistances(SKIN, d);
@@ -252,11 +322,13 @@ describe("the subsurface pass's shader (ADR 0691 §2)", () => {
   const table = new SubsurfaceProfileTable(() => {});
   const id = table.add(SKIN);
   const profiles = Array.from({ length: SUBSURFACE_MAX_PROFILES }, (_, k) => Array.from(table.data.slice(4 * k, 4 * k + 4)));
+  /** The internal viewport at full scale (ADR 0780 §2.2): the whole target. */
+  const FULL: Record<string, V> = { mycoViewport: [1, 1, 1, 1], mycoViewportTexel: [1e-6, 1e-6, 1e6, 1e6] };
   /** The pass at `uv` over a scene 1 m away, a 90° view (P00 = P11 = 1), 1024 texels square. */
-  const run = (diffuse: (uv: V) => V, depth: (uv: V) => V = () => [1, 0, 0, 1], uv: V = [0.5, 0.5]) =>
+  const run =(diffuse: (uv: V) => V, depth: (uv: V) => V = () => [1, 0, 0, 1], uv: V = [0.5, 0.5], view: Record<string, V> = FULL) =>
     subsurfacePass(n)
       .source.js({
-        uniforms: { sssProj: [1, 1, 0, 0.001], sssFrame: [1, 0, 1024, 1024], sssSamples: samples, sssProfiles: profiles },
+        uniforms: { sssProj: [1, 1, 0, 0.001], sssFrame: [1, 0, 1024, 1024], sssSamples: samples, sssProfiles: profiles, ...view },
         textures: { sssDiffuse: diffuse, sssDepth: depth, sssAlbedo: () => [0.5, 0.5, 0.5, 1] },
       })
       .fn("mycoSubsurface")(uv) as V;
@@ -293,6 +365,29 @@ describe("the subsurface pass's shader (ADR 0691 §2)", () => {
     for (let c = 0; c < 3; c++) expect(Math.abs(notSkin[c]!)).toBeLessThan(1e-9);
   });
 
+  // ADR 0780 §2.2: at half scale the pass draws the bottom-left half of each axis of a 2048-texel target and reads it there.
+  const HALF: Record<string, V> = { mycoViewport: [0.5, 0.5, 1, 1], mycoViewportTexel: [1 / 2048, 1 / 2048, 2048, 2048] };
+
+  it("below the max scale, blurs the same picture in this frame's sub-rectangle", () => {
+    const edge = (uv: V): V => (uv[0]! < 0.5 ? [1, 1, 1, skin] : [0, 0, 0, skin]);
+    const halfEdge = (uv: V): V => (uv[0]! < 0.25 ? [1, 1, 1, skin] : [0, 0, 0, skin]); // the same edge, in the sub-rectangle
+    const full = run(edge, undefined, [0.5005, 0.5]);
+    const half = run(halfEdge, undefined, [0.5005, 0.5], HALF);
+    for (let c = 0; c < 4; c++) expect(half[c]!).toBeCloseTo(full[c]!, 9);
+  });
+
+  it("below the max scale, never reads past the sub-rectangle", () => {
+    const read: V[] = [];
+    // Skin lit evenly inside the sub-rectangle; beyond it, stale texels of a brighter frame.
+    const diffuse = (uv: V): V => (read.push(uv), uv[0]! > 0.5 || uv[1]! > 0.5 ? [9, 9, 9, skin] : [0.4, 0.4, 0.4, skin]);
+    const out = run(diffuse, undefined, [0.9995, 0.9995], HALF);
+    for (let c = 0; c < 3; c++) expect(Math.abs(out[c]!)).toBeLessThan(1e-9);
+    for (const [x, y] of read) {
+      expect(x).toBeLessThanOrEqual(0.5 - 0.5 / 2048 + 1e-12);
+      expect(y).toBeLessThanOrEqual(0.5 - 0.5 / 2048 + 1e-12);
+    }
+  });
+
   it("registers a variant per sample count in WGSL and GLSL, declaring its uniforms and textures", () => {
     expect([...SUBSURFACE_PASSES.keys()].sort((a, b) => a - b)).toEqual([11, 21, 32]);
     expect(subsurfacePass(21).samples).toBe(21);
@@ -319,7 +414,7 @@ describe("the subsurface pass's shader (ADR 0691 §2)", () => {
       expect(wgsl).not.toMatch(/\b(VAR|FN|UNI|KTEX|KV[234]|KF)\b/);
       expect(glsl).not.toMatch(/\b(VAR|FN|UNI|KTEX|KV[234]|KF)\b/);
     }
-    expect(SUBSURFACE_UNIFORMS).toEqual(["sssProj", "sssFrame", "sssSamples", "sssProfiles"]);
+    expect(SUBSURFACE_UNIFORMS).toEqual(["sssProj", "sssFrame", "sssSamples", "sssProfiles", "mycoViewport", "mycoViewportTexel"]);
   });
 });
 

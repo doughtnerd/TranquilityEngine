@@ -63,3 +63,12 @@
   - The shared `node_modules/.vitest-cache` gives ENOTEMPTY at Vitest startup when runs overlap; rerun.
   - Under load (load average 16), `bloomShaders`, `wakeFieldKernels` and `waterGrid` time out. All three pass alone.
   - Cap: at most 4 agents at once.
+
+## 2026-12-16: M7 wave 1, neutral modules (T1, T5, T6, T7, T9) merged
+
+- Planar maths, lens flare asset and layout, Panini (HDRP crop, Sharpless form), film grain, DBuffer pack: 123 tests.
+- **Requirement for W2-A (the decal draw):** `db1` is written premultiplied, `rgb = Σ (n·0.5+0.5)·α`, so it composes
+  with the zero clear and `ONE, ONE_MINUS_SRC_ALPHA`. See `decalPacking.ts`.
+- KSL contracts changed: there is no `KU4`, so the DBuffer pack and unpack work per word; Panini's Catmull-Rom reads
+  `mycoPaniniInput`. `obliqueProjection` assumes standard depth (not reversed).
+- `myco.lensflare@1` has no row in `core/formatHeader.ts`, so its format is strict. That's intended for now.

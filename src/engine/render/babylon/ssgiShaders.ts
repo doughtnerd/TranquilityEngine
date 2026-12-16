@@ -18,11 +18,17 @@
  *
  * Every colour a pass reads or writes is held finite, in half-float range (`mycoSsgiFinite`).
  *
+ * ADR 0780 §2.2: the passes draw into this frame's sub-rectangle of their targets (dynamic resolution) and take every
+ * UV as a whole-view UV, reading through `SSGI_VIEW` (`viewportScale.ts`'s helpers): full-size textures (the geometry
+ * pass's, the colour) in this frame's sub-rectangle, trace-size ones in theirs, and the two histories (the
+ * accumulation, the lit colour) in last frame's. At full scale they read what they read before.
+ *
  * The functions are plain KSL, so tests run them as JavaScript (`shaderSource(...).js`).
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { SSGI_MAX_GATHERED, SSGI_STEPS } from "../ssgi";
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+import { VIEWPORT_SCALE_KSL, VIEWPORT_SCALE_UNIFORMS } from "./viewportScale";
 
 /** One SSGI pass's shader: its name in the store, its KSL, its entry function, uniforms and textures. */
 export interface SSGIPassShader {
@@ -88,8 +94,27 @@ FN(KF, mycoSsgiDepthWeight, KF a, KF b) {
 }
 `);
 
+/**
+ * Where each pass reads (ADR 0780 §2.2): a whole-view UV into this frame's sub-rectangle of a full-size texture
+ * (`mycoSsgiFull`), of a trace-size one (`mycoSsgiLow`), and into last frame's of a trace-size history
+ * (`mycoSsgiLowPrev`), each held half a texel inside it.
+ */
+const SSGI_VIEW = shaderSource(
+  VIEWPORT_SCALE_KSL,
+  /* KSL */ `
+// ssgiTexel: one texel of the trace-size targets (as allocated) in UV, -, -
+UNIFORM(KV4, ssgiTexel);
+FN(KV2, mycoSsgiFull, KV2 uv) { return mycoViewUv(uv); }
+FN(KV2, mycoSsgiLow, KV2 uv) { return mycoViewUvAt(uv, UNI(ssgiTexel).xy); }
+FN(KV2, mycoSsgiLowPrev, KV2 uv) { return mycoPrevViewUvAt(uv, UNI(ssgiTexel).xy); }
+`,
+);
+
+/** The uniforms every pass reads through `SSGI_VIEW` (vec4s), set from the camera's `ViewportScale`. */
+const SSGI_VIEW_UNIFORMS: readonly string[] = [...VIEWPORT_SCALE_UNIFORMS, "ssgiTexel"];
+
 /** The trace pass's uniforms (vec4s). */
-const TRACE_UNIFORMS = ["ssgiProj", "ssgiInfo", "ssgiFrame", "ssgiSamples", "ssgiExposure"] as const;
+const TRACE_UNIFORMS = ["ssgiProj", "ssgiInfo", "ssgiFrame", "ssgiSamples", "ssgiExposure", ...SSGI_VIEW_UNIFORMS];
 
 /** The trace pass for `rays` rays per pixel (1 or 2): each count is its own shader. */
 function tracePass(rays: number): SSGIPassShader {
@@ -100,12 +125,13 @@ function tracePass(rays: number): SSGIPassShader {
   }).join("");
   const source = shaderSource(
     SSGI_COMMON,
+    SSGI_VIEW,
     /* KSL */ `
 // ssgiProj: the projection's P00, P11 and centre offsets (see mycoSsgiViewPos)
 UNIFORM(KV4, ssgiProj);
 // ssgiInfo: orthographic (0/1), radius (m), far plane (m), hit thickness (m)
 UNIFORM(KV4, ssgiInfo);
-// ssgiFrame: the trace's width and height (texels), near plane (m), 1 when the lit colour is last frame's of this view
+// ssgiFrame: the trace's width and height this frame (texels drawn), near plane (m), 1 when the lit colour is last frame's of this view
 // (0 after a cut or in a new graph's first frame: gather nothing)
 UNIFORM(KV4, ssgiFrame);
 // ssgiSamples: this frame's samples (render/ssgi.ts): ray 0's (u1, u2), ray 1's (u1, u2)
@@ -141,19 +167,19 @@ FN(KV3, mycoSsgiMarch, KV3 origin, KV3 dir, KF jitter, KF limit) {
     if (q.z <= UNI(ssgiFrame).z) { break; }
     VAR(KV2, uv) = mycoSsgiScreenUv(q, UNI(ssgiProj), UNI(ssgiInfo).x);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { break; }
-    VAR(KF, behind) = q.z - abs(KTEX(ssgiDepth, uv).x);
+    VAR(KF, behind) = q.z - abs(KTEX(ssgiDepth, mycoSsgiFull(uv)).x);
     if (behind > 0.0 && behind < UNI(ssgiInfo).w) {
-      VAR(KV2, prev) = uv + KTEX(ssgiVelocity, uv).xy;
-      return mycoSsgiHold(mycoSsgiFinite(KTEX(ssgiLit, prev).xyz), limit) * (mycoSsgiEdgeFade(uv) * mycoSsgiEdgeFade(prev));
+      VAR(KV2, prev) = uv + KTEX(ssgiVelocity, mycoSsgiFull(uv)).xy;
+      return mycoSsgiHold(mycoSsgiFinite(KTEX(ssgiLit, mycoSsgiLowPrev(prev)).xyz), limit) * (mycoSsgiEdgeFade(uv) * mycoSsgiEdgeFade(prev));
     }
   }
   return KV3(0.0);
 }
 
 FN(KV4, mycoSsgiTrace, KV2 uv) {
-  VAR(KF, d) = abs(KTEX(ssgiDepth, uv).x);
+  VAR(KF, d) = abs(KTEX(ssgiDepth, mycoSsgiFull(uv)).x);
   if (d <= 0.0 || d >= UNI(ssgiInfo).z * 0.999) { return KV4(0.0, 0.0, 0.0, d); }
-  VAR(KV3, n) = normalize(KTEX(ssgiNormal, uv).xyz);
+  VAR(KV3, n) = normalize(KTEX(ssgiNormal, mycoSsgiFull(uv)).xyz);
   // Lifted off the surface along its normal, more with distance, so rays don't hit the surface they start on.
   VAR(KV3, p) = mycoSsgiViewPos(uv, d, UNI(ssgiProj), UNI(ssgiInfo).x) + n * (0.01 + 0.002 * d);
   VAR(KF, noise) = mycoSsgiNoise(floor(uv * UNI(ssgiFrame).xy));
@@ -169,6 +195,7 @@ ${gather}  return KV4(sum * (UNI(ssgiFrame).w / ${fl(rays)}), d);
 
 const ACCUMULATE = shaderSource(
   SSGI_COMMON,
+  SSGI_VIEW,
   /* KSL */ `
 // ssgiTemporal: how much history to keep (0: start again), the depth difference that rejects it (a share of depth), -, -
 UNIFORM(KV4, ssgiTemporal);
@@ -177,9 +204,10 @@ TEXTURE2D(ssgiHistory);
 TEXTURE2D(ssgiVelocity);
 
 FN(KV4, mycoSsgiAccumulate, KV2 uv) {
-  VAR(KV4, cur) = KTEX(ssgiCurrent, uv);
-  VAR(KV2, prev) = uv + KTEX(ssgiVelocity, uv).xy;
-  VAR(KV4, hist) = KTEX(ssgiHistory, prev);
+  VAR(KV4, cur) = KTEX(ssgiCurrent, mycoSsgiLow(uv));
+  VAR(KV2, prev) = uv + KTEX(ssgiVelocity, mycoSsgiFull(uv)).xy;
+  // Last frame's accumulation, in last frame's sub-rectangle (ADR 0780 §2.2).
+  VAR(KV4, hist) = KTEX(ssgiHistory, mycoSsgiLowPrev(prev));
   VAR(KF, w) = UNI(ssgiTemporal).x;
   if (prev.x < 0.0 || prev.x > 1.0 || prev.y < 0.0 || prev.y > 1.0) { w = 0.0; }
   if (abs(hist.w - cur.w) > UNI(ssgiTemporal).y * max(cur.w, 0.0001)) { w = 0.0; }
@@ -190,22 +218,23 @@ FN(KV4, mycoSsgiAccumulate, KV2 uv) {
 
 const BLUR = shaderSource(
   SSGI_COMMON,
+  SSGI_VIEW,
   /* KSL */ `
-// ssgiBlur: the step between taps (UV: one texel across or down), -, -
+// ssgiBlur: the step between taps (whole-view UV: one texel drawn this frame, across or down), -, -
 UNIFORM(KV4, ssgiBlur);
 TEXTURE2D(ssgiInput);
 TEXTURE2D(ssgiNormal);
 
 FN(KV4, mycoSsgiBlur, KV2 uv) {
-  VAR(KV4, c) = KTEX(ssgiInput, uv);
-  VAR(KV3, n) = KTEX(ssgiNormal, uv).xyz;
+  VAR(KV4, c) = KTEX(ssgiInput, mycoSsgiLow(uv));
+  VAR(KV3, n) = KTEX(ssgiNormal, mycoSsgiFull(uv)).xyz;
   VAR(KV3, sum) = c.xyz;
   VAR(KF, total) = 1.0;
   for (VAR(KI, k) = -3; k <= 3; k++) {
     if (k != 0) {
       VAR(KV2, o) = uv + UNI(ssgiBlur).xy * KF(k);
-      VAR(KV4, s) = KTEX(ssgiInput, o);
-      VAR(KF, w) = exp(-0.15 * KF(k * k)) * mycoSsgiDepthWeight(c.w, s.w) * pow(max(dot(n, KTEX(ssgiNormal, o).xyz), 0.0), 8.0);
+      VAR(KV4, s) = KTEX(ssgiInput, mycoSsgiLow(o));
+      VAR(KF, w) = exp(-0.15 * KF(k * k)) * mycoSsgiDepthWeight(c.w, s.w) * pow(max(dot(n, KTEX(ssgiNormal, mycoSsgiFull(o)).xyz), 0.0), 8.0);
       sum = sum + s.xyz * w;
       total = total + w;
     }
@@ -217,6 +246,7 @@ FN(KV4, mycoSsgiBlur, KV2 uv) {
 
 const COMPOSITE = shaderSource(
   SSGI_COMMON,
+  SSGI_VIEW,
   /* KSL */ `
 // ssgiComposite: intensity, -, -, -
 UNIFORM(KV4, ssgiComposite);
@@ -225,8 +255,9 @@ TEXTURE2D(ssgiResult);
 TEXTURE2D(ssgiAlbedo);
 
 FN(KV4, mycoSsgiComposite, KV2 uv) {
-  VAR(KV4, c) = KTEX(ssgiColor, uv);
-  return KV4(mycoSsgiFinite(c.xyz + mycoSsgiFinite(KTEX(ssgiResult, uv).xyz) * KTEX(ssgiAlbedo, uv).xyz * UNI(ssgiComposite).x), c.w);
+  VAR(KV2, at) = mycoSsgiFull(uv);
+  VAR(KV4, c) = KTEX(ssgiColor, at);
+  return KV4(mycoSsgiFinite(c.xyz + mycoSsgiFinite(KTEX(ssgiResult, mycoSsgiLow(uv)).xyz) * KTEX(ssgiAlbedo, at).xyz * UNI(ssgiComposite).x), c.w);
 }
 `,
 );
@@ -235,9 +266,9 @@ FN(KV4, mycoSsgiComposite, KV2 uv) {
 export const SSGI_PASSES = {
   trace1: tracePass(1),
   trace2: tracePass(2),
-  accumulate: { name: "mycoSsgiAccumulate", source: ACCUMULATE, entry: "mycoSsgiAccumulate", uniforms: ["ssgiTemporal"], samplers: ["ssgiCurrent", "ssgiHistory", "ssgiVelocity"] },
-  blur: { name: "mycoSsgiBlur", source: BLUR, entry: "mycoSsgiBlur", uniforms: ["ssgiBlur"], samplers: ["ssgiInput", "ssgiNormal"] },
-  composite: { name: "mycoSsgiComposite", source: COMPOSITE, entry: "mycoSsgiComposite", uniforms: ["ssgiComposite"], samplers: ["ssgiColor", "ssgiResult", "ssgiAlbedo"] },
+  accumulate: { name: "mycoSsgiAccumulate", source: ACCUMULATE, entry: "mycoSsgiAccumulate", uniforms: ["ssgiTemporal", ...SSGI_VIEW_UNIFORMS], samplers: ["ssgiCurrent", "ssgiHistory", "ssgiVelocity"] },
+  blur: { name: "mycoSsgiBlur", source: BLUR, entry: "mycoSsgiBlur", uniforms: ["ssgiBlur", ...SSGI_VIEW_UNIFORMS], samplers: ["ssgiInput", "ssgiNormal"] },
+  composite: { name: "mycoSsgiComposite", source: COMPOSITE, entry: "mycoSsgiComposite", uniforms: ["ssgiComposite", ...SSGI_VIEW_UNIFORMS], samplers: ["ssgiColor", "ssgiResult", "ssgiAlbedo"] },
 } as const satisfies Record<string, SSGIPassShader>;
 
 /** The trace pass for a ray count (1 or 2). */
