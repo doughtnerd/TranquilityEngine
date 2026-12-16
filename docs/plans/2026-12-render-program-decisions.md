@@ -14,9 +14,9 @@ milestone is in the plan (`2026-12-render-program.md`) and the build log (`-log.
   - The night-city sample (`samples/nightcity`) and its benchmark: frame stats (`Graphics.frameStats`), the in-game
     stats overlay, the bench scripts, the runner and the comparer; a software baseline.
 - **Running or next:** M1 wave 2 (pass order: decals, sky, the transmissive queue with refraction), M2 (the FSR 2
-  upscaler and dynamic resolution), and the wave-0 spike kit for M3–M6.
+  upscaler and dynamic resolution), with the wave-0 spike kit for M3–M6 merged and waiting on your GPU.
 - **Needs you:**
-  1. **The laptop benchmark** (below). It decides the High tier's budget (D10) and gives the first real-GPU baseline.
+  1. **The laptop benchmark and the GPU spike kit** (both below). It decides the High tier's budget (D10) and gives the first real-GPU baseline.
   2. D12's first point (double-precision core positions) is the one call that changes the engine's core data. It's
      accepted but not built (M8 wave 1), so a "no" costs nothing yet.
 - **Biggest calls so far:** D1–D12 below.
@@ -38,6 +38,15 @@ From the repository root on this branch, after `npm ci`:
    triangles.
 
 In the editor, the Stats toggle on the play bar shows the same numbers live during Play.
+
+### Running the GPU spike kit on your laptop (3–5 minutes)
+
+`npm run spikes:g0` (or `node tools/g0-spikes/run.mjs`). It opens Chrome with WebGPU (Edge, then Playwright's
+Chromium if Chrome is missing) and runs 11 micro-benchmarks: indirect draws, cluster draws, overshading, depth pyramid,
+virtual shadow pages, light grids, screen traces, distance-field writes and rays, and post effects. Then it writes
+`spikes/g0/results/<date>-<GPU>.json`. **Send that file back:** it decides whether the GPU-culling, shadow, lighting
+and GI designs (ADRs 0781–0784) fit the High tier's 8 ms (D10). If it reopens with a window, keep that window in
+front. For Safari or Firefox, use `--serve`, open the printed address, and press "Copy report JSON".
 
 ## Decisions
 

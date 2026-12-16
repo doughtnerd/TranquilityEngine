@@ -45,6 +45,8 @@
     "test:e2e:slow": "playwright test --project=chromium-slow",
     "bench:nightcity": "node tools/nightcity-bench/run.mjs",
     "bench:nightcity:open": "node tools/nightcity-bench/run.mjs --open",
+    "spikes:g0": "node tools/g0-spikes/run.mjs",
+    "test:spikes:g0": "vitest run --config spikes/g0/vitest.config.mts",
     "test:e2e:chromium": "playwright test --project=chromium --project=chromium-slow",
     "test:e2e:webkit": "playwright test --project=webkit --project=webkit-slow",
     "test:e2e:all": "playwright test",
