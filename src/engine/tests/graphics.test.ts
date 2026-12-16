@@ -28,8 +28,8 @@ describe("parseGraphics", () => {
     const raw = {
       defaultTier: "Only",
       tiers: [
-        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 4, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "performance", dynamicResolution: true, dynamicResolutionMin: 0.33, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false },
-        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 64, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "ultraPerformance", dynamicResolution: false, dynamicResolutionMin: 1, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false },
+        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 4, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "performance", dynamicResolution: true, dynamicResolutionMin: 0.33, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, virtualShadows: false },
+        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 64, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "ultraPerformance", dynamicResolution: false, dynamicResolutionMin: 1, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, virtualShadows: true },
       ],
     };
     const { graphics, problems } = parseGraphics(raw);
@@ -687,5 +687,41 @@ describe("textureMipBias (ADR 0780 §1.2)", () => {
       expect(problems[0]).toContain("textureMipBias");
       expect(graphics.textureMipBias).toBeUndefined();
     }
+  });
+});
+
+describe("the virtual shadows tier field (ADR 0782 §9)", () => {
+  it("defaults to off on Low and on from Medium to Ultra", () => {
+    expect(defaultGraphics().tiers.map((t) => [t.name, t.virtualShadows])).toEqual([
+      ["Low", false],
+      ["Medium", true],
+      ["High", true],
+      ["Ultra", true],
+    ]);
+  });
+  it("a tier written before it keeps cascades, whatever its name, so stored projects look as they did", () => {
+    const { graphics, problems } = parseGraphics({ defaultTier: "High", tiers: [{ name: "Low" }, { name: "Medium" }, { name: "High" }, { name: "Ultra" }, { name: "Mine" }] });
+    expect(problems).toEqual([]);
+    expect(graphics.tiers.map((t) => t.virtualShadows)).toEqual([false, false, false, false, false]);
+  });
+  const one = (patch: Record<string, unknown>) => parseGraphics({ defaultTier: "A", tiers: [{ name: "A", ...patch }] });
+  it("reads both values it offers, as a tier setting", () => {
+    for (const v of [true, false]) {
+      const { graphics, problems } = one({ virtualShadows: v });
+      expect(problems).toEqual([]);
+      expect(graphics.tiers[0].virtualShadows).toBe(v);
+    }
+  });
+  it("reports a bad value and keeps the migrated default (off)", () => {
+    for (const v of ["yes", 1, null]) {
+      const { graphics, problems } = one({ virtualShadows: v });
+      expect(problems).toEqual([`graphics.tiers[0] ("A"): virtualShadows should be true or false; using false.`]);
+      expect(graphics.tiers[0].virtualShadows).toBe(false);
+    }
+  });
+  it("round trips through a stored tier", () => {
+    const { graphics, problems } = parseGraphics(JSON.parse(JSON.stringify(defaultGraphics())));
+    expect(problems).toEqual([]);
+    expect(graphics.tiers.map((t) => t.virtualShadows)).toEqual([false, true, true, true]);
   });
 });

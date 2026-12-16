@@ -398,8 +398,14 @@ const UPSCALING_BEFORE: Pick<QualityTier, "upscaling" | "dynamicResolution" | "d
  */
 const HDRP_GAPS_BEFORE: Pick<QualityTier, "planarReflections" | "planarResolution" | "cookieAtlas" | "cookieLights" | "screenSpaceLensFlare"> = { planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false };
 
-/** Tier settings besides `RENDERING_KEYS` that a tier may carry (`hairQuality`, the upscaling and the HDRP-gap fields have their own default rules). */
-const OTHER_KEYS = ["hairQuality", "upscaling", "dynamicResolution", "dynamicResolutionMin", "planarReflections", "planarResolution", "cookieAtlas", "cookieLights", "screenSpaceLensFlare"] as const;
+/**
+ * ADR 0782 §9: virtual shadow maps. A tier written before them keeps today's cascades whatever its name. Not
+ * `RENDERING_KEYS`, whose same-named default would turn them on in a stored Medium, High or Ultra.
+ */
+const VIRTUAL_SHADOWS_BEFORE: Pick<QualityTier, "virtualShadows"> = { virtualShadows: false };
+
+/** Tier settings besides `RENDERING_KEYS` that a tier may carry (`hairQuality`, the upscaling, HDRP-gap and virtual shadow fields have their own default rules). */
+const OTHER_KEYS = ["hairQuality", "upscaling", "dynamicResolution", "dynamicResolutionMin", "planarReflections", "planarResolution", "cookieAtlas", "cookieLights", "screenSpaceLensFlare", "virtualShadows"] as const;
 
 /**
  * The tier settings that change the pipelines draws need (ADR 0080), as a key: the sample count, the
@@ -455,6 +461,8 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       Object.assign(tier, UPSCALING_BEFORE);
       // ADR 0785 §8: without the HDRP-gap fields, none of them (as before them).
       Object.assign(tier, HDRP_GAPS_BEFORE);
+      // ADR 0782 §9: without the virtual shadows field, cascades (as before it).
+      Object.assign(tier, VIRTUAL_SHADOWS_BEFORE);
       for (const key of Object.keys(t)) if (!TIER_KEYS.includes(key)) problems.push(`${at} ("${t.name}"): unknown setting "${key}".`);
       const bad = (key: string, expected: string) => problems.push(`${at} ("${t.name}"): ${key} should be ${expected}; using ${JSON.stringify(tier[key as keyof QualityTier])}.`);
       if (t.renderScale !== undefined) {
@@ -549,7 +557,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       // below its shader level (low: off, medium: low, high: medium), as the default tiers do.
       if (t.volumetricFog === undefined) tier.volumetricFog = sameNamed?.volumetricFog ?? VOLUMETRIC_FOG_BY_SHADER_LEVEL[tier.shaderLevel];
       else choice("volumetricFog", VOLUMETRIC_FOG_QUALITIES);
-      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles", "motionBlur", "softShadows", "contactShadows", "dynamicResolution", "screenSpaceLensFlare"] as const) {
+      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles", "motionBlur", "softShadows", "contactShadows", "dynamicResolution", "screenSpaceLensFlare", "virtualShadows"] as const) {
         if (t[key] === undefined) continue;
         if (typeof t[key] === "boolean") tier[key] = t[key] as boolean;
         else bad(key, "true or false");
