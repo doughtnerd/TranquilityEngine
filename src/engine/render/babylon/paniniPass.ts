@@ -42,9 +42,10 @@ UNIFORM(KV4, paniniTexel);
 
 FN(KV4, mycoPaniniKernel, KV2 uv) {
   VAR(KV2, ndc) = uv * 2.0 - KV2(1.0, 1.0);
-  VAR(KV2, from) = mycoPaniniInverse(ndc, UNI(paniniParams).zw, UNI(paniniParams).x, UNI(paniniParams).y);
-  if (max(abs(from.x), abs(from.y)) > 1.0) { return KV4(0.0, 0.0, 0.0, 1.0); }
-  return mycoCatmullRom(from * 0.5 + KV2(0.5, 0.5), UNI(paniniTexel).xy);
+  // The rectilinear point this output pixel shows ("from" is a WGSL reserved word).
+  VAR(KV2, rect) = mycoPaniniInverse(ndc, UNI(paniniParams).zw, UNI(paniniParams).x, UNI(paniniParams).y);
+  if (max(abs(rect.x), abs(rect.y)) > 1.0) { return KV4(0.0, 0.0, 0.0, 1.0); }
+  return mycoCatmullRom(rect * 0.5 + KV2(0.5, 0.5), UNI(paniniTexel).xy);
 }
 `,
 );

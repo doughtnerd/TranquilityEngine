@@ -3,6 +3,8 @@
 // occlusion, collapse, placement) against the layout `LensFlareView` writes, the screen-space lens flare and Panini.
 import { describe, expect, it } from "vitest";
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
+import { FINISH_SHADER } from "../render/babylon/finishShader";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -12,6 +14,7 @@ import { PANINI_PASS_SOURCE, PANINI_SHADER } from "../render/babylon/paniniPass"
 import { SSLF_SHADER, SSLF_SOURCE } from "../render/babylon/screenSpaceLensFlare";
 import { LensFlare } from "../render/components";
 import { LENS_FLARE_MAX_PER_CAMERA, LENS_FLARE_SHAPE_CODE, LENS_FLARE_SHAPES_SOURCE } from "../render/lensFlare";
+import { paniniCropScale } from "../render/panini";
 import { defaultLensFlareElement, type LensFlareAsset } from "../scene/lensFlare";
 
 type Rgba = number[];
@@ -341,7 +344,49 @@ describe("the screen-space lens flare (screenSpaceLensFlare.ts)", () => {
 });
 
 describe("the Panini pass (paniniPass.ts)", () => {
+  /** The kernel over an input whose red is its u and green its v (a linear ramp, which Catmull-Rom reproduces). */
+  const kernel = (d: number, scale: number, extents: number[]) =>
+    PANINI_PASS_SOURCE.js({ uniforms: { paniniParams: [d, scale, extents[0]!, extents[1]!], paniniTexel: [1 / 640, 1 / 360, 0, 0] }, textures: { mycoPaniniInput: (uv) => [uv[0]!, uv[1]!, 0, 1] } }).fn(PANINI_SHADER.entry);
+
+  it("is the identity at distance 0, and pulls the edges in at distance 1 (vertical lines kept)", () => {
+    const e = [Math.tan(Math.PI / 3), Math.tan(Math.PI / 3) / (16 / 9)];
+    const id = kernel(0, 1, e);
+    for (const uv of [[0.5, 0.5], [0.3, 0.7], [0.9, 0.2]]) {
+      const c = id(uv) as number[];
+      expect(c[0]).toBeCloseTo(uv[0]!, 6);
+      expect(c[1]).toBeCloseTo(uv[1]!, 6);
+    }
+    // Cropped to fit, the output's horizontal edge shows the image's edge, the centre stays, and a column keeps its u.
+    const warped = kernel(1, paniniCropScale(1, 1, e), e);
+    expect((warped([0.5, 0.5]) as number[])[0]).toBeCloseTo(0.5, 9);
+    const edge = warped([0.9999, 0.5]) as number[];
+    expect(edge[0]).toBeGreaterThan(0.99);
+    expect(edge[3]).toBeCloseTo(1, 9);
+    const column = (warped([0.8, 0.5]) as number[])[0]!;
+    expect(column).not.toBeCloseTo(0.8, 3); // warped
+    expect((warped([0.8, 0.52]) as number[])[0]).toBeCloseTo(column, 6);
+    // Uncropped, the output's edge reaches past the image: black.
+    expect(kernel(1, 1, e)([0.9999, 0.5])).toEqual([0, 0, 0, 1]);
+  });
+
+  it("is black where the warp reaches past the image (crop 0)", () => {
+    const e = [Math.tan((75 * Math.PI) / 180), Math.tan((75 * Math.PI) / 180) / 2];
+    expect(kernel(1, 1.6, e)([0.999, 0.999])).toEqual([0, 0, 0, 1]);
+  });
+
   it("translates to both languages", () => {
     for (const l of LANGUAGES) expect(PANINI_PASS_SOURCE.text(l)).toContain(PANINI_SHADER.entry);
+  });
+});
+
+describe("every §4 shader's WGSL", () => {
+  // WGSL reserves words GLSL doesn't (KSL refuses only GLSL's): a local named like one fails to compile on WebGPU alone.
+  const RESERVED = new Set("from target type self set get match mod move use with of final filter meta module new null pass ref require std super this where yield macro impl do demote unless regardless".split(" "));
+  it("names no local or parameter with a WGSL reserved word", () => {
+    const finish = ShaderStore.ShadersStoreWGSL[`${FINISH_SHADER}PixelShader`]!;
+    for (const text of [...[LENS_FLARE_SHAPES_SOURCE, LENS_FLARE_OCCLUSION_SOURCE, LENS_FLARE_VERTEX_SOURCE, LENS_FLARE_FRAGMENT_SOURCE, SSLF_SOURCE, PANINI_PASS_SOURCE].map((s) => s.text("wgsl")), finish]) {
+      const names = [...text.matchAll(/\b(?:let|var)\s+(\w+)/g), ...text.matchAll(/[(,]\s*(\w+)\s*:/g)].map((m) => m[1]!);
+      expect(names.filter((n) => RESERVED.has(n))).toEqual([]);
+    }
   });
 });
