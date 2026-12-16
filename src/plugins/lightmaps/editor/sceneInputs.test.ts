@@ -14,7 +14,7 @@ import { sceneInputs } from "./sceneInputs";
 const SCENE = "scenes/lamps.scene.json";
 const DOWN = [Math.SQRT1_2, 0, 0, Math.SQRT1_2]; // +Z turned to −Y: X stays +X, Y becomes +Z
 const CENTER: [number, number, number] = [0.3, 1, -0.2];
-const SIZES: Record<AreaShape, [number, number]> = { rectangle: [1.2, 0.8], disc: [1.4, 0.8], tube: [1.5, 0.4] };
+const SIZES: Record<AreaShape, [number, number]> = { rectangle: [1.2, 0.8], disc: [1.4, 0.8], tube: [1.5, 0.2] };
 
 /** A scene of one baked area light of `shape`, 1 m above the ground, facing down. */
 function scene(shape: AreaShape) {
@@ -116,7 +116,7 @@ describe("area light shapes in the bake's inputs (ADR 0785 §3.4)", () => {
       const core = await loadWasmBakeCore();
       const loaded = await core.loadScene(ground(f));
       const n = 8;
-      const r = await loaded.bakeAtlas({ atlas: 0, width: n, height: n, samples: shape === "tube" ? 16384 : 4096, bounces: 0, directional: false, denoise: false, seed: 3 });
+      const r = await loaded.bakeAtlas({ atlas: 0, width: n, height: n, samples: shape === "tube" ? 65536 : 16384, bounces: 0, directional: false, denoise: false, seed: 3 });
       loaded.dispose();
       const [width, height] = SIZES[shape];
       // The real-time frame: the texel at the origin, its normal (+Y) as +Z; world (x, y, z) → (x, −z, y), right-handed.
@@ -138,7 +138,8 @@ describe("area light shapes in the bake's inputs (ADR 0785 §3.4)", () => {
           );
           const expected = 2 * form;
           const got = r.irradiance[(y * n + x) * 3]!;
-          // Monte Carlo noise; a tube's side is a thin cylinder in real time, a few per cent off a wide one.
+          // Monte Carlo noise, plus, for the tube, the real-time side's thin-cylinder approximation: about 4 % under the
+          // exact integral beneath this 0.2 m tube (the baker matches the exact one, lb-core's area_shapes tests).
           const rel = shape === "tube" ? 0.06 : 0.04;
           expect(Math.abs(got - expected), `${shape} texel (${x}, ${y}): ${got} vs ${expected}`).toBeLessThanOrEqual(rel * expected + 2e-3);
         }
