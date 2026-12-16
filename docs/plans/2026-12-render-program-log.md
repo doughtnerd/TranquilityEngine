@@ -510,3 +510,26 @@
 - Warm-up keeps re-warming the cars' probe, fade and blend variants (`car_glass`, `rubber`, `headlight`) in bursts every
   ~7–12 frames, each with 35–101 PBR define rebuilds and up to 1,106 shadow define preparations.
 - File: `bench/nightcity/runs/2026-12-16-amd-8060s-ultra-dirty-counts.json`. Sent to CPU pass 3.
+
+## 2026-12-16: CPU pass 3 merged (`4d616cbe4`)
+
+- **Shadow readiness** is kept per draw and generator until its define inputs change (`shadowReadiness.ts`). This targets
+  the laptop's 155 `shadow.isReady` calls and 168 `_prepareShadowDefines` calls a frame.
+- **Warm-up** moves meshes onto the Default layer before they draw. Before, each batch was marked light-dirty and rebuilt
+  a batch later.
+- **View object lists** keep the meshes no view owns until the scene loses a mesh or the drawings change.
+- **Shadow passes and casters** have no per-frame closures, lists or keys.
+- **Material library:** plain renderers keep their materials from one sync to the next.
+- **`--dirty-counts`** counts define work, lists the warm-up batches, waits on the warmer, and walks the page's objects
+  with a bound (the deeper walk ran the page out of memory).
+- **Checks:** 866 of 867 tests in the merge's set pass; both typechecks are clean; 49 node tests pass.
+- **Known flake:** `shadowPasses.test.ts` (zero allocation) fails in about 6 of 10 runs, on the branch alone too.
+  - About 16 bytes a frame show in `sizeFor` or `updateShadowTasks`.
+  - With `--trace-opt`, every run passes.
+  - Ruled out: the stores in `sizeFor` (number-typed initial fields, comparing before storing) and the `shadowFilter`
+    reads.
+  - Not tried: keying on the request object. `lighting.ts` rebuilds every `ShadowRequest` each frame, so it would help
+    only the test. Those per-frame request objects are themselves an allocation to remove.
+- **Open:** probe copies of hologram materials rebuilt every other frame; ~20 KB of material-library allocation over 240
+  frames; `afterPhase`'s `onDefaultLayer` scan; closures in `viewVisibility.apply`; a cache for `shadowDepthWrapper`;
+  whole-group bundle replay (needs an ADR).
