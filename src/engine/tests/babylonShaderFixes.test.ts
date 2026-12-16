@@ -84,7 +84,7 @@ describe("Babylon PBR shader fixes", () => {
   }
 
   for (const language of ["wgsl", "glsl"] as const) {
-    it(`${language}: a blended surface keeps its alpha and adds its reflections over the see-through (ADR 0770)`, async () => {
+    it(`${language}: a blended surface keeps its alpha and adds its reflections over the see-through (ADR 0778)`, async () => {
       const engine = nullEngine(language);
       const scene = new Scene(engine);
       try {

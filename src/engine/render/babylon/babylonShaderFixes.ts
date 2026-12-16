@@ -27,7 +27,7 @@
  *   32 filter samples even when its blocker search found no blocker, then returned 1. It returns right after the search,
  *   as Babylon's PCSS for a single map does (in WGSL the filter's samples then name their mip, the map's only one: an
  *   implicit one isn't allowed after a return that depends on the pixel).
- * - **Reflections over a blended surface (ADR 0770, Babylon 9.32, GLSL and WGSL).** `pbrBlockFinalLitComponents` raises a
+ * - **Reflections over a blended surface (ADR 0778, Babylon 9.32, GLSL and WGSL).** `pbrBlockFinalLitComponents` raises a
  *   blended pixel's alpha by its reflections' luminance squared, which in nits makes any reflecting glass opaque. The
  *   reflections are added over the see-through instead (`OVER_ALPHA` below).
  *
@@ -77,7 +77,7 @@ const OUTPUT_CLAMP = "!(?<=clamp\\(finalColor\\.rgb,(?:vec3f\\()?0\\.\\)?,(?:vec
 const OUTPUT_CLAMP_FIXED = `${HDR_OUTPUT_MAX}.0`;
 
 /**
- * Reflections over a blended surface (ADR 0770). Babylon raises a blended pixel's alpha by the square of its reflections'
+ * Reflections over a blended surface (ADR 0778). Babylon raises a blended pixel's alpha by the square of its reflections'
  * luminance (`alpha=saturate(alpha+luminanceOverAlpha*luminanceOverAlpha)`), a rule for display-referred colour; in nits
  * any reflection at all makes the pixel opaque, so glass drew as a flat mirror of the probe. Instead the surface keeps its
  * own alpha and its reflections and highlights are divided by it, so the blend (src × alpha) adds them whole over the

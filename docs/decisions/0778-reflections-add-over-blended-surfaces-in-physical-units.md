@@ -1,4 +1,4 @@
-# 0770. Reflections add over blended surfaces in physical units; the curio shop gets a shopfront
+# 0778. Reflections add over blended surfaces in physical units; the curio shop gets a shopfront
 
 - **Status:** Proposed (built, awaiting acceptance)
 - **Date:** 2026-12-15
