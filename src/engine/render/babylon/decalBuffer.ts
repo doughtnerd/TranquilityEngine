@@ -141,7 +141,9 @@ class DBufferDrawTask extends FrameGraphGeometryRendererTask {
     this.forceLayerMaskCheck = false; // the boxes are on no layer, so no other pass draws them (`decals.ts`)
     this.depthTest = false;
     this.depthWrite = false;
-    this.disableShadows = true;
+    // Shadows stay as they are: the boxes draw without lights (`drawGeometryOnly`), and Babylon's object renderer sets
+    // each shadow-capable light's `shadowEnabled` to "in `shadowGenerators`, unless `disableShadows`" before it draws and
+    // back after, each flip marking every mesh the light lights for new defines. `add` gives it the frame's shadow maps.
     this.renderParticles = false;
     this.renderSprites = false;
     this.textureDescriptions = (tint ? DB_TYPES : DB_TYPES.slice(0, 3)).map((type) => ({ type, textureType: Constants.TEXTURETYPE_UNSIGNED_BYTE, textureFormat: Constants.TEXTUREFORMAT_RGBA }));
@@ -424,6 +426,7 @@ export class DBufferDecals implements DBufferFramePasses {
     const tint = !!o.plan.dbuffer?.tint;
     if (!tint) this.source.warnOnce("dbuffer-tint", "This GPU blends one way for every target (WebGL2 without OES_draw_buffers_indexed): multiply decals darken in grey.");
     const draw = new DBufferDrawTask(`dbuffer${o.index}`, graph, scene, tint, this.source.meshes, o.geometry);
+    draw.shadowGenerators = [...o.shadowGenerators]; // so it doesn't switch the lights' shadows (see the task)
     draw.camera = o.camera;
     draw.size = { ...o.size };
     draw.sizeIsPercentage = false;
