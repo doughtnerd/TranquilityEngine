@@ -69,14 +69,116 @@ export function fieldBoxSize(field: MeshField, out: [number, number, number]): [
   return out;
 }
 
-/** `entries` as a `.sdf` file (T4). */
-export async function encodeMeshFields(entries: readonly StoredMeshField[]): Promise<Uint8Array> {
-  void entries;
-  throw new Error("encodeMeshFields: T4");
+const MAGIC = 0x4644534d; // "MSDF" read little-endian
+
+/** A header entry: the field's measures and where its two coded streams sit in the payload. */
+interface HeaderEntry {
+  key: string;
+  dims: [number, number, number];
+  mipDims: [number, number, number];
+  min: [number, number, number];
+  voxel: number;
+  flags: number;
+  triangles: number;
+  offset: number;
+  /** The coded lengths of level 0 and the mip. */
+  bytes: [number, number];
 }
 
-/** The entries of a `.sdf` file by key, or null for bytes that aren't one (or are cut short or corrupt) (T4). */
+/** Elements of 4 bytes covering `n` voxels (the codec's element size; the tail is zero-padded). */
+const elements = (n: number): number => Math.ceil(n / 4);
+
+/** `voxels` padded to whole 4-byte elements. */
+function padded(voxels: Uint8Array): Uint8Array {
+  if (voxels.length % 4 === 0) return voxels;
+  const out = new Uint8Array(elements(voxels.length) * 4);
+  out.set(voxels);
+  return out;
+}
+
+/** `entries` as a `.sdf` file. */
+export async function encodeMeshFields(entries: readonly StoredMeshField[]): Promise<Uint8Array> {
+  const encoder = entries.length ? (await import("meshoptimizer/encoder")).MeshoptEncoder : null;
+  await encoder?.ready;
+  let offset = 0;
+  const streams: Uint8Array[] = [];
+  const header: HeaderEntry[] = entries.map(({ key, field: f }) => {
+    const coded = [f.voxels, f.mip].map((v) => encoder!.encodeVertexBuffer(padded(v), elements(v.length), 4));
+    const entry: HeaderEntry = { key, dims: [...f.dims], mipDims: [...f.mipDims], min: [...f.min], voxel: f.voxel, flags: f.flags, triangles: f.triangles, offset, bytes: [coded[0]!.length, coded[1]!.length] };
+    for (const c of coded) {
+      streams.push(c);
+      offset += c.length;
+    }
+    return entry;
+  });
+  const json = new TextEncoder().encode(JSON.stringify({ format: MESH_FIELD_FORMAT, meshes: header }));
+  const payloadStart = Math.ceil((8 + json.length) / 4) * 4;
+  const out = new Uint8Array(payloadStart + offset);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, MAGIC, true);
+  view.setUint32(4, json.length, true);
+  out.set(json, 8);
+  let at = payloadStart;
+  for (const s of streams) {
+    out.set(s, at);
+    at += s.length;
+  }
+  return out;
+}
+
+const whole = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0;
+const triple = (a: unknown, ok: (n: unknown) => boolean): a is [number, number, number] => Array.isArray(a) && a.length === 3 && a.every(ok);
+const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+/**
+ * The entries of a `.sdf` file by key, or null for bytes that aren't one (or are cut short or corrupt). Each field's
+ * level 0 and mip view one buffer of their own.
+ */
 export async function decodeMeshFields(bytes: Uint8Array): Promise<Map<string, MeshField> | null> {
-  void bytes;
-  throw new Error("decodeMeshFields: T4");
+  if (bytes.length < 8) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== MAGIC) return null;
+  const jsonLength = view.getUint32(4, true);
+  if (8 + jsonLength > bytes.length) return null;
+  let header: { format?: unknown; meshes?: unknown };
+  try {
+    header = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + jsonLength))) as typeof header;
+  } catch {
+    return null;
+  }
+  if (header.format !== MESH_FIELD_FORMAT || !Array.isArray(header.meshes)) return null;
+  const entries = header.meshes as HeaderEntry[];
+  const decoder = entries.length ? (await import("meshoptimizer/decoder")).MeshoptDecoder : null;
+  await decoder?.ready;
+  const payloadStart = Math.ceil((8 + jsonLength) / 4) * 4;
+  const out = new Map<string, MeshField>();
+  try {
+    for (const e of entries) {
+      if (typeof e?.key !== "string" || !triple(e.dims, whole) || !triple(e.mipDims, whole) || !triple(e.min, finite) || !finite(e.voxel) || !(e.voxel > 0)) return null;
+      if (!whole(e.flags) || !whole(e.triangles) || !whole(e.offset) || !Array.isArray(e.bytes) || e.bytes.length !== 2 || !e.bytes.every(whole)) return null;
+      if (e.mipDims.some((m, a) => m !== Math.ceil(e.dims[a]! / 2))) return null;
+      const n = e.dims[0] * e.dims[1] * e.dims[2];
+      const m = e.mipDims[0] * e.mipDims[1] * e.mipDims[2];
+      let at = payloadStart + e.offset;
+      if (at + e.bytes[0] + e.bytes[1] > bytes.length) return null;
+      // One buffer for both levels, each padded to whole elements while decoding, then viewed at their true lengths.
+      const levelBytes = elements(n) * 4;
+      const buffer = new ArrayBuffer(levelBytes + elements(m) * 4);
+      decoder!.decodeVertexBuffer(new Uint8Array(buffer, 0, levelBytes), elements(n), 4, bytes.subarray(at, (at += e.bytes[0])));
+      decoder!.decodeVertexBuffer(new Uint8Array(buffer, levelBytes), elements(m), 4, bytes.subarray(at, (at += e.bytes[1])));
+      out.set(e.key, {
+        dims: e.dims,
+        mipDims: e.mipDims,
+        min: e.min,
+        voxel: e.voxel,
+        flags: e.flags,
+        triangles: e.triangles,
+        voxels: new Uint8Array(buffer, 0, n),
+        mip: new Uint8Array(buffer, levelBytes, m),
+      });
+    }
+  } catch {
+    return null; // a stream the codec rejects
+  }
+  return out;
 }
