@@ -16,7 +16,7 @@ import { Graphics } from "../render/Graphics";
 import { applyBuiltinSettings, builtinTextureSlots } from "../render/babylon/builtinMaterials";
 import { cloneMaterial } from "../render/babylon/materialClone";
 import { applyBuiltinOverrides } from "../render/babylon/materialOverrides";
-import { DEFAULT_SKIN_PARAMS, setSkin, setSkinCurvatureMap, setSkinSpecularMap, skinPlugin, skinScene, subsurfaceFrame, type SkinParams } from "../render/babylon/skinMaterial";
+import { DEFAULT_SKIN_PARAMS, setSkin, setSkinCurvatureMap, setSkinSpecularMap, skinPlugin, subsurfaceScene, subsurfaceFrame, type SkinParams } from "../render/babylon/skinMaterial";
 import { SUBSURFACE_DEFINE } from "../render/babylon/subsurfaceOutput";
 import { SKIN_SHADING } from "../render/skinShading";
 import { defaultMaterialSettings } from "../scene/material";
@@ -205,12 +205,12 @@ describe("the scene's skin: profiles and the subsurface pass (ADR 0691 §2)", ()
       setSkin(a, PARAMS);
       setSkin(b, { ...PARAMS, lobeMix: 0.4 }); // the same profile
       setSkin(c, { ...PARAMS, scatteringRadius: 6 });
-      const skin = skinScene(scene);
+      const skin = subsurfaceScene(scene);
       subsurfaceFrame(scene, "medium", true);
       expect(skin.profiles.count).toBe(2);
       expect([skinPlugin(a)!.profileId, skinPlugin(b)!.profileId, skinPlugin(c)!.profileId]).toEqual([0, 0, 1]);
       const data = skin.profiles.data;
-      expect(data[4 + 3]).toBeCloseTo(2 * data[3], 5); // twice the radius, twice the widest distance
+      expect(data[16 + 3]).toBeCloseTo(2 * data[3], 4); // twice the radius, twice the filter radius (a row is 16 floats)
       const version = skin.profiles.version;
       subsurfaceFrame(scene, "medium", true);
       expect(skin.profiles.version).toBe(version); // unchanged: no rebuild
@@ -247,7 +247,7 @@ describe("the scene's skin: profiles and the subsurface pass (ADR 0691 §2)", ()
       scene.render();
       const input = subsurfaceFrame(scene, "medium");
       expect(input).toMatchObject({ samples: 21, drawn: true });
-      expect(input?.profiles).toBe(skinScene(scene).profiles);
+      expect(input?.profiles).toBe(subsurfaceScene(scene).profiles);
       expect(subsurfaceFrame(scene, "low")?.samples).toBe(11);
       expect(subsurfaceFrame(scene, "off")).toBeNull(); // the pre-integrated tier runs no pass
       // A frame the graph skipped (a rebuild: no scene render) keeps the answer.
@@ -310,18 +310,18 @@ describe("skin material settings on Babylon (ADR 0691 §2)", () => {
       const p = skinPlugin(copy.material)!;
       expect(p).not.toBeNull();
       expect(p.values).toEqual(skinPlugin(base)!.values);
-      expect(skinScene(scene).size).toBe(2);
+      expect(subsurfaceScene(scene).size).toBe(2);
       applyBuiltinOverrides(copy.material, base, { scatteringColor: "#00ff00", scatteringRadius: 2, translucency: 0.5, lobeMix: 0.3, secondaryRoughness: 0.8, specularIntensity: 0.9 });
       expect(p.values).toMatchObject({ scatteringColor: [0, 1, 0], scatteringRadius: 2, translucency: 0.5, lobeMix: 0.3, secondaryRoughness: 0.8 });
       expect(copy.material.metallicF0Factor).toBe(0.9);
       expect(copy.material.subSurface.isTranslucencyEnabled).toBe(true);
-      expect(p.profile).toEqual({ color: [0, 1, 0], radius: 2 });
+      expect(p.profile).toMatchObject({ color: [0, 1, 0], multiplier: 2 });
       // Overrides taken back: the base's values again.
       applyBuiltinOverrides(copy.material, base, {});
       expect(p.values).toEqual(skinPlugin(base)!.values);
       expect(copy.material.subSurface.isTranslucencyEnabled).toBe(false);
       copy.dispose();
-      expect(skinScene(scene).size).toBe(1);
+      expect(subsurfaceScene(scene).size).toBe(1);
     } finally {
       scene.dispose();
       engine.dispose();

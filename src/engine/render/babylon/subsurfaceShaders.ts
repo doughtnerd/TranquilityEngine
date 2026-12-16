@@ -1,18 +1,26 @@
 /**
- * The subsurface pass's shader (ADR 0691 §2), written once in KSL (ADR 0250) and registered in Babylon's shader store
- * in WGSL and GLSL, one variant per sample count (`SUBSURFACE_SAMPLES`). A full-screen pass over a camera's opaque
- * image, run where the diffuse target marks skin:
+ * The subsurface pass's shader (ADR 0691 §2, ADR 0785 §5.3), written once in KSL (ADR 0250) and registered in Babylon's
+ * shader store in WGSL and GLSL, one variant per tier sample count (`SUBSURFACE_SAMPLES`, the ceiling). A full-screen
+ * pass over a camera's opaque image, run where the diffuse target marks a subsurface pixel:
  *
- * - **Inputs.** The diffuse target (rgb: the skin's diffuse light before albedo, as the skin material writes it; a:
- *   `SUBSURFACE_ID_BASE` + its profile id, below that for every other surface), the geometry pass's linear view depth
- *   and albedo, the profile table and the frame's disk samples (`render/subsurface.ts`).
- * - **Blur.** Each sample's offset (in units of the profile's widest distance) is turned by the frame's rotation and a
- *   per-pixel one (interleaved gradient noise), scaled to the screen by the pixel's depth and the projection, and read
- *   back. Samples that aren't skin are dropped. A sample's weight is the profile at its true distance (its offset and
- *   its depth difference) over the density it was drawn with, per channel, so samples across a depth jump fade out
- *   with the profile; the weights are normalised by their sum.
- * - **Output.** `(blurred − diffuse) × albedo`, added (blend one, one) to the image, which already holds
- *   `diffuse × albedo + specular`: skin pixels end with the blurred diffuse and their sharp specular. Elsewhere 0.
+ * - **Inputs.** The diffuse target (rgb: the pixel's diffuse light before albedo, or before √albedo for a
+ *   `prePostScatter` profile, as the material writes it; a: `SUBSURFACE_ID_BASE` + its profile id + the subsurface
+ *   mask's share, below that for every other surface), the geometry pass's linear view depth and albedo, and the profile
+ *   table (`render/subsurface.ts`, four vec4s a profile).
+ * - **Sample count** (Golubev 2018, HDRP's `SubsurfaceScattering.compute`): the profile's filter radius projected at the
+ *   pixel's depth, in pixels: under one pixel the blur is skipped (HDRP's Max Radius rule), else one sample per four
+ *   pixels of its disk, at most the tier's count. Distant characters and foliage then cost almost nothing.
+ * - **Samples.** Radii stratify the widest channel's CDF for the pixel's count (`(i + ½)/n`), each inverted in closed
+ *   form (`mycoSssRadius`); angles step by the golden angle, the disk turned by the frame's rotation and a per-pixel one
+ *   (interleaved gradient noise), scaled to the screen by the pixel's depth and the projection.
+ * - **Weights.** A sample's weight is the profile at its true distance (its offset and its depth difference) over the
+ *   density it was drawn with, per channel, so samples across a depth jump fade out with the profile; normalised by
+ *   their sum. A sample on another profile's pixel (or on a surface without one) counts as the centre's own light times
+ *   the profile's border colour, with that weight (HDRP's border attenuation colour): it never brightens the centre, and
+ *   black drops it (ADR 0691's rule).
+ * - **Output.** `(blurred − diffuse) × albedo × mask` (`× √albedo` for `prePostScatter`: the texturing mode at the
+ *   composite), added (blend one, one) to the image, which already holds `diffuse × albedo + specular`: subsurface
+ *   pixels end with the blurred diffuse and their sharp specular. Elsewhere 0.
  * - **Internal viewport** (ADR 0780 §2.2). The pass draws into this frame's sub-rectangle of the image (dynamic
  *   resolution); its UVs are whole-view UVs, and every texture is read through `mycoViewUv` (`viewportScale.ts`), so
  *   a sample near the sub-rectangle's edge never reads the stale texels beyond it.
@@ -20,24 +28,49 @@
  * The functions are plain KSL, so tests run them as JavaScript (`shaderSource(...).js`).
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
-import { SUBSURFACE_ID_BASE, SUBSURFACE_MAX_PROFILES, SUBSURFACE_MAX_SAMPLES, SUBSURFACE_SAMPLES } from "../subsurface";
+import { SUBSURFACE_ID_BASE, SUBSURFACE_MASK_RANGE, SUBSURFACE_MAX_PROFILES, SUBSURFACE_PROFILE_ROW_FLOATS, SUBSURFACE_SAMPLES } from "../subsurface";
 import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { VIEWPORT_SCALE_KSL } from "./viewportScale";
 
+/** vec4s per profile row in `sssProfiles`. */
+const ROW = SUBSURFACE_PROFILE_ROW_FLOATS / 4;
+
 /**
- * The pass's uniforms: `sssProj` and `sssFrame` vec4s, the sample and profile tables vec4 arrays, and the internal
- * viewport's (`VIEWPORT_SCALE_UNIFORMS`, vec4s).
+ * The pass's uniforms: `sssProj` and `sssFrame` vec4s, the profile table (a vec4 array, `SUBSURFACE_PROFILE_ROW_FLOATS`
+ * / 4 a profile), and the internal viewport's (`VIEWPORT_SCALE_UNIFORMS`, vec4s).
  */
-export const SUBSURFACE_UNIFORMS = ["sssProj", "sssFrame", "sssSamples", "sssProfiles", "mycoViewport", "mycoViewportTexel"] as const;
+export const SUBSURFACE_UNIFORMS = ["sssProj", "sssFrame", "sssProfiles", "mycoViewport", "mycoViewportTexel"] as const;
 /** The pass's textures. */
 export const SUBSURFACE_SAMPLERS = ["sssDiffuse", "sssDepth", "sssAlbedo"] as const;
 
-/** The per-pixel maths: which profile a diffuse texel holds, a sample's weight and the per-pixel turn. */
+/** The per-pixel maths: which profile a diffuse texel holds, its mask, a sample's radius, count and weight, the turn. */
 export const SUBSURFACE_COMMON = shaderSource(/* KSL */ `
-// The profile id a diffuse texel's alpha holds, or -1 where it isn't skin (Babylon writes 0 or 1 there).
+// The profile id a diffuse texel's alpha holds, or -1 where it isn't a subsurface pixel (Babylon writes 0 or 1 there).
+// The mask's share sits in the alpha's fraction, below 1.
 FN(KI, mycoSssProfileId, KF a) {
   if (a < ${fl(SUBSURFACE_ID_BASE - 0.5)}) { return -1; }
-  return min(max(KI(floor(a - ${fl(SUBSURFACE_ID_BASE - 0.5)})), 0), ${SUBSURFACE_MAX_PROFILES - 1});
+  return min(max(KI(floor(a - ${fl(SUBSURFACE_ID_BASE - 0.125)})), 0), ${SUBSURFACE_MAX_PROFILES - 1});
+}
+
+// The subsurface mask (0-1) a diffuse texel's alpha holds for profile \`id\`: 1 at the whole number.
+FN(KF, mycoSssMask, KF a, KI id) {
+  return clamp(1.0 - (a - ${fl(SUBSURFACE_ID_BASE)} - KF(id)) * ${fl(1 / SUBSURFACE_MASK_RANGE)}, 0.0, 1.0);
+}
+
+// The radius (in shape distances) within which share \`u\` of Burley's profile's energy lands: the CDF
+// 1 - e^-x/4 - 3e^(-x/3)/4 inverted in closed form. With y = e^(-x/3) it is y^3 + 3y = 4v (v = 1 - u), whose real root
+// is y = A - 1/A, A = cbrt(2v + sqrt(4v^2 + 1)) (Cardano).
+FN(KF, mycoSssRadius, KF u) {
+  VAR(KF, v) = clamp(1.0 - u, 0.000000001, 1.0);
+  VAR(KF, big) = pow(2.0 * v + sqrt(4.0 * v * v + 1.0), ${fl(1 / 3)});
+  return -3.0 * log(max(big - 1.0 / big, 0.000000001));
+}
+
+// Golubev's adaptive count: 0 under one pixel of filter radius, else a sample per four pixels of its disk, at most the
+// tier's \`ceiling\`.
+FN(KI, mycoSssCount, KF radiusPixels, KI ceiling) {
+  if (radiusPixels < 1.0) { return 0; }
+  return min(ceiling, max(1, KI(floor(3.14159265 * radiusPixels * radiusPixels * 0.25))));
 }
 
 // A sample's weight per channel: Burley's profile (shape distances \`d\`, mm) at its true distance \`r3\` (mm) over the
@@ -62,6 +95,7 @@ export interface SubsurfacePassShader {
   readonly name: string;
   readonly source: ShaderSource;
   readonly entry: string;
+  /** The tier's count: the most samples a pixel takes (fewer where its filter radius is small). */
   readonly samples: number;
 }
 
@@ -74,10 +108,10 @@ function blurPass(samples: number): SubsurfacePassShader {
 UNIFORM(KV4, sssProj);
 // sssFrame: cos and sin of the frame's rotation, the target's width and height drawn this frame (texels)
 UNIFORM(KV4, sssFrame);
-// sssSamples: per sample, its offset x and y and radius in units of the profile's widest distance, -
-UNIFORM(KV4[${SUBSURFACE_MAX_SAMPLES}], sssSamples);
-// sssProfiles: per profile id, the red, green and blue shape distances and the widest (mm)
-UNIFORM(KV4[${SUBSURFACE_MAX_PROFILES}], sssProfiles);
+// sssProfiles: per profile id, ${ROW} vec4s (render/subsurface.ts, packDiffusionProfileRow): the shape distances (mm)
+// and the filter radius; the border colour and the texturing mode; the transmission tint and mode; the thickness
+// range, the diffuse shading power
+UNIFORM(KV4[${SUBSURFACE_MAX_PROFILES * ROW}], sssProfiles);
 TEXTURE2D(sssDiffuse);
 TEXTURE2D(sssDepth);
 TEXTURE2D(sssAlbedo);
@@ -87,33 +121,48 @@ FN(KV4, mycoSubsurface, KV2 uv) {
   VAR(KV4, c) = KTEX(sssDiffuse, here);
   VAR(KI, id) = mycoSssProfileId(c.w);
   if (id < 0) { return KV4(0.0); }
-  VAR(KV4, prof) = UNI(sssProfiles)[id];
+  VAR(KV4, shape) = UNI(sssProfiles)[id * ${ROW}];
+  VAR(KV4, edge) = UNI(sssProfiles)[id * ${ROW} + 1];
   VAR(KF, z) = abs(KTEX(sssDepth, here).x);
-  if (z <= 0.0 || prof.w <= 0.0) { return KV4(0.0); }
-  // UV per unit of offset: the widest distance in metres, projected at the pixel's depth.
+  VAR(KF, widest) = max(shape.x, max(shape.y, shape.z));
+  if (z <= 0.0 || widest <= 0.0) { return KV4(0.0); }
+  // UV per millimetre at the pixel's depth, and the filter radius in this frame's pixels.
   VAR(KF, w) = mix(z, 1.0, UNI(sssProj).z);
-  VAR(KV2, scale) = KV2(UNI(sssProj).x, UNI(sssProj).y) * (0.5 * prof.w * UNI(sssProj).w / w);
+  VAR(KV2, mm) = KV2(UNI(sssProj).x, UNI(sssProj).y) * (0.5 * UNI(sssProj).w / w);
+  VAR(KI, count) = mycoSssCount(shape.w * mm.x * UNI(sssFrame).z, ${samples});
+  if (count == 0) { return KV4(0.0); }
   VAR(KF, a) = 6.28318531 * mycoSssNoise(floor(uv * UNI(sssFrame).zw));
   VAR(KF, ca) = cos(a);
   VAR(KF, sa) = sin(a);
   VAR(KF, cr) = UNI(sssFrame).x * ca - UNI(sssFrame).y * sa;
   VAR(KF, sr) = UNI(sssFrame).y * ca + UNI(sssFrame).x * sa;
+  VAR(KF, inv) = 1.0 / KF(count);
   VAR(KV3, sum) = KV3(0.0);
   VAR(KV3, total) = KV3(0.0);
   for (VAR(KI, i) = 0; i < ${samples}; i++) {
-    VAR(KV4, s) = UNI(sssSamples)[i];
-    VAR(KV2, at) = mycoViewUv(uv + KV2(s.x * cr - s.y * sr, s.x * sr + s.y * cr) * scale);
+    if (i >= count) { break; }
+    VAR(KF, rp) = mycoSssRadius((KF(i) + 0.5) * inv) * widest;
+    VAR(KF, ang) = KF(i) * 2.39996323;
+    VAR(KF, ox) = rp * cos(ang);
+    VAR(KF, oy) = rp * sin(ang);
+    VAR(KV2, at) = mycoViewUv(uv + KV2(ox * cr - oy * sr, ox * sr + oy * cr) * mm);
     VAR(KV4, t) = KTEX(sssDiffuse, at);
-    if (mycoSssProfileId(t.w) >= 0) {
-      VAR(KF, dz) = (abs(KTEX(sssDepth, at).x) - z) / UNI(sssProj).w;
-      VAR(KF, rp) = s.z * prof.w;
-      VAR(KV3, wt) = mycoSssWeight(sqrt(rp * rp + dz * dz), rp, prof.xyz, prof.w);
+    VAR(KF, dz) = (abs(KTEX(sssDepth, at).x) - z) / UNI(sssProj).w;
+    VAR(KV3, wt) = mycoSssWeight(sqrt(rp * rp + dz * dz), rp, shape.xyz, widest);
+    if (mycoSssProfileId(t.w) == id) {
       sum = sum + t.xyz * wt;
       total = total + wt;
+    } else {
+      sum = sum + c.xyz * edge.xyz * wt;
+      total = total + edge.xyz * wt;
     }
   }
-  if (total.x <= 0.0) { return KV4(0.0); }
-  return KV4((sum / total - c.xyz) * KTEX(sssAlbedo, here).xyz, 0.0);
+  // A channel no sample counted for keeps the centre's light.
+  VAR(KV3, counted) = step(KV3(0.000000000000000000000000000001), total);
+  VAR(KV3, blurred) = mix(c.xyz, sum / max(total, KV3(0.000000000000000000000000000001)), counted);
+  VAR(KV3, albedo) = KTEX(sssAlbedo, here).xyz;
+  VAR(KV3, tex) = mix(albedo, sqrt(max(albedo, KV3(0.0))), edge.w);
+  return KV4((blurred - c.xyz) * tex * mycoSssMask(c.w, id), 0.0);
 }
 `,
   );

@@ -31,6 +31,13 @@
  *   ring width per pixel), and every UV read of the rest of the graph reads the refracted UV inside the cornea
  *   (`mycoEyeUv`): its textures refract with the view. The eye plugin then mixes the limbal ring into the base colour,
  *   adds the caustic per light and keeps the iris out of the subsurface pass.
+ * - diffusion profiles (ADR 0785 §5.2): a skin or eye graph whose output node names a Diffusion Profile draws with the
+ *   profile (its distances per material, its texturing, transmission and shading power) in place of the inline
+ *   scattering; the graph's Scattering Color and Radius then no longer set the pre-integrated distances.
+ * - subsurface graphs (ADR 0785 §5.2): the material is a `subsurface` material (`setSubsurface`: the skin plugin without
+ *   the dual lobe) with the output node's profile (the built-in Skin profile without one) and mode; a connected
+ *   Subsurface Mask sets the mask per pixel, a connected Thickness scales the profile's thickness range. The profile's
+ *   `ior` sets F0 (its factor on Babylon's 0.04), as the built-in shader does.
  *
  * The alpha clip (ADR 0760 §2) is a cut-out edge, as a mask material's alpha test is: the material has the cut-out plugin
  * in `clip` mode (`cutout.ts`), and the clip is its `cutoutClipCode` at the graph's threshold (which can vary per pixel):
@@ -78,6 +85,12 @@ import { attachRefraction } from "./refraction";
 import { applySurface, setSurfaceRule } from "./surfaceState";
 import { markShadowMoves } from "./movingShadows";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "./skinMaterial";
+import { setSubsurface } from "./subsurfaceMaterial";
+import { resolveDiffusionProfile } from "../diffusionProfiles";
+import { readAsset } from "../materialResolution";
+import { iorF0 } from "../subsurface";
+import { SKIN_DIFFUSION_PROFILE } from "../../scene/diffusionProfile";
+import { onceWarner } from "../../core/onceWarnings";
 import { DEFAULT_EYE_PARAMS, eyeResolveCode, setEye } from "./eyeMaterial";
 import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
 import { DEFAULT_RIG, DEFAULT_SUN_TOWARD } from "./defaultRig";
@@ -234,8 +247,9 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
     CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("wgsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : "", graphGlass(f.physical?.transmission), graphRefraction(f.refraction)].join("\n"),
   };
   if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
-  if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs);
-  if (c.target === "lit" || c.target === "physical" || c.target === "hair" || c.target === "skin" || c.target === "eye") {
+  if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs, !!f.skin.diffusionProfile);
+  if (f.subsurface?.mask) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = `mycoSssMaskValue = clamp(${f.subsurface.mask}, 0.0, 1.0);`;
+  if (c.target === "lit" || c.target === "physical" || c.target === "hair" || c.target === "skin" || c.target === "eye" || c.target === "subsurface") {
     const points: { [P in PbrPoint]?: PbrCode } = {};
     const ior = f.physical?.ior;
     if (f.metalness || f.roughness || ior) {
@@ -250,8 +264,10 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
     if (f.skin?.translucent) {
       // Babylon's translucency intensity (y) and, with no thickness map, its thickness (the parameters' y).
       points.subSurfaceIntensity = `vec3f(uniforms.vSubSurfaceIntensity.x, ${f.skin.outputs.translucency}, uniforms.vSubSurfaceIntensity.z)`;
-      points.thicknessParam = `vec2f(0.0, ${f.skin.outputs.skinThickness})`;
+      // With a profile (ADR 0785 §5.3), the Thickness is a share of its thickness range (Babylon's minimum and range).
+      points.thicknessParam = f.skin.diffusionProfile ? profileThickness(f.skin.outputs.skinThickness) : `vec2f(0.0, ${f.skin.outputs.skinThickness})`;
     }
+    if (f.subsurface?.thickness) points.thicknessParam = profileThickness(f.subsurface.thickness);
     Object.assign(code, pbrInjections("wgsl", "fragment", points));
   }
   return code;
@@ -285,14 +301,20 @@ function hairGraphCode(h: Record<HairInput, string>): string {
 /**
  * A skin graph's values (ADR 0691 §2), over the skin plugin's just before the lights: the per-channel shape distances
  * (the scattering colour times the radius, in mm) the pre-integrated shading reads, the second lobe's roughness and
- * share, and the specular strength (F0's factor; the graph material's own factor is 1).
+ * share, and the specular strength (F0's factor; the graph material's own factor is 1). With a diffusion profile
+ * (`profiled`, ADR 0785 §5.2) the distances are the profile's, which the plugin binds: the graph leaves them.
  */
-function skinGraphCode(s: Record<SkinInput, string>): string {
+function skinGraphCode(s: Record<SkinInput, string>, profiled: boolean): string {
   return [
-    `mycoSkinD = max((${s.scatteringColor}) * max(${s.scatteringRadius}, 0.0), vec3f(0.0001));`,
+    ...(profiled ? [] : [`mycoSkinD = max((${s.scatteringColor}) * max(${s.scatteringRadius}, 0.0), vec3f(0.0001));`]),
     `mycoSkinLobe = vec2f(${s.skinSecondaryRoughness}, ${s.lobeMix});`,
     `mycoSkinSpec = ${s.skinSpecular};`,
   ].join("\n");
+}
+
+/** A graph's Thickness as a share of its profile's thickness range (ADR 0785 §5.3): Babylon's minimum plus the range times it. */
+function profileThickness(thickness: string): string {
+  return `vec2f(uniforms.vThicknessParam.x, uniforms.vThicknessParam.x + uniforms.vThicknessParam.y * (${thickness}))`;
 }
 
 /** How a graph reads the mesh's UV (the walker's `uv` built-in): an eye graph's body reads the refracted UV in its place. */
@@ -667,6 +689,20 @@ function white(scene: Scene): RawTexture {
   return t;
 }
 
+/** Problems with graphs' diffusion profiles, shown once each. */
+const warnProfile = onceWarner({ prefix: "[myco] " });
+
+/**
+ * A graph's Diffusion Profile (ADR 0785 §5.2) resolved through the project's files (the compiled graph lists the file
+ * as a dependency, so an edit rebuilds the material); with `fallback`, the built-in Skin profile when it names none or
+ * one that can't be used, else null.
+ */
+function graphProfile(ref: string, where: string, fallback: boolean) {
+  const { resolved, problems } = resolveDiffusionProfile(ref, readAsset, where);
+  for (const p of problems) warnProfile(p, p);
+  return resolved ?? (fallback ? resolveDiffusionProfile(SKIN_DIFFUSION_PROFILE, readAsset).resolved : null);
+}
+
 /**
  * A Babylon material for a graph compiled to WGSL. `overrides` are a material's property values;
  * `loadTexture` fetches texture assets (slots read white until they load).
@@ -687,7 +723,18 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   if (c.target === "hair") setHair(material, HAIR_GRAPH);
   // A skin graph is a skin material (ADR 0691 §2): its profile from the graph's inline scattering, its values replaced by the graph's.
   const skin = c.fragment.skin;
-  if ((c.target === "skin" || c.target === "eye") && skin) setSkin(material, { ...DEFAULT_SKIN_PARAMS, scatteringColor: skin.profile.color, scatteringRadius: skin.profile.radius, translucency: skin.translucent ? 1 : 0 });
+  // With a Diffusion Profile (ADR 0785 §5.2), the profile's in place of the inline scattering.
+  if ((c.target === "skin" || c.target === "eye") && skin) {
+    const profile = graphProfile(skin.diffusionProfile ?? "", name, false);
+    setSkin(material, { ...DEFAULT_SKIN_PARAMS, scatteringColor: skin.profile.color, scatteringRadius: skin.profile.radius, translucency: skin.translucent ? 1 : 0, profile: profile?.profile ?? null });
+  }
+  // A subsurface graph is a `subsurface` material (ADR 0785 §5.2): its profile (Skin's without one), mode and mask; F0 from the profile's ior.
+  const subsurface = c.fragment.subsurface;
+  if (c.target === "subsurface" && subsurface) {
+    const profile = graphProfile(subsurface.diffusionProfile, name, true)!;
+    setSubsurface(material, { profile: profile.profile, mask: subsurface.mask ? 1 : subsurface.maskValue, mode: subsurface.mode, perPixel: !!subsurface.mask });
+    material.metallicF0Factor = iorF0(profile.asset.ior) / iorF0(material.indexOfRefraction);
+  }
   // An eye graph is an eye material too (ADR 0691 §4): its cornea and refraction from the output node's inline values.
   const eye = c.fragment.eye;
   if (c.target === "eye" && eye) setEye(material, { ...DEFAULT_EYE_PARAMS, irisDepth: eye.inline.irisDepth, corneaIOR: eye.inline.corneaIOR, limbalRingWidth: eye.inline.limbalRing });

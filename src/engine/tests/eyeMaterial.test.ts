@@ -18,7 +18,7 @@ import { applyBuiltinSettings, builtinTextureSlots } from "../render/babylon/bui
 import { DEFAULT_EYE_PARAMS, eyePlugin, setEye, setEyeIrisTexture, setEyeScleraTexture, type EyeParams } from "../render/babylon/eyeMaterial";
 import { cloneMaterial } from "../render/babylon/materialClone";
 import { applyBuiltinOverrides } from "../render/babylon/materialOverrides";
-import { DEFAULT_SKIN_PARAMS, setSkin, skinPlugin, skinScene, subsurfaceFrame } from "../render/babylon/skinMaterial";
+import { DEFAULT_SKIN_PARAMS, setSkin, skinPlugin, subsurfaceScene, subsurfaceFrame } from "../render/babylon/skinMaterial";
 import { SUBSURFACE_DEFINE } from "../render/babylon/subsurfaceOutput";
 import { defaultMaterialSettings } from "../scene/material";
 import { nullEngine, shaderText } from "./pbrShaderSource";
@@ -154,8 +154,8 @@ describe("the eye's sclera in the scene's skin (ADR 0691 §4)", () => {
       const m = new PBRMaterial("eye", scene);
       applyBuiltinSettings(m, defaultMaterialSettings("eye"));
       ball.material = m;
-      expect(skinScene(scene).size).toBe(1);
-      expect(skinPlugin(m)!.profile.radius).toBe(1);
+      expect(subsurfaceScene(scene).size).toBe(1);
+      expect(skinPlugin(m)!.profile.multiplier).toBe(1);
       for (let tries = 0; !m.isReadyForSubMesh(ball, ball.subMeshes[0]); tries++) {
         if (tries > 200) throw new Error("never ready");
         await new Promise((r) => setTimeout(r, 5));

@@ -9,6 +9,7 @@ export const GRAPH_TARGET_LABELS: Readonly<Record<ShaderGraphTarget, string>> = 
   hair: "Hair",
   skin: "Skin",
   eye: "Eye",
+  subsurface: "Subsurface",
   unlit: "Unlit",
   "sprite-lit": "Sprite Lit",
   "sprite-unlit": "Sprite Unlit",

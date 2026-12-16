@@ -5,7 +5,7 @@
  * ```jsonc
  * {
  *   "format": "myco.material@1",
- *   "shader": "lit",                    // "lit" (default) | "unlit" | "physical" (ADR 0052) | "hair" | "skin" | "eye" (ADR 0691) | "sprite-lit" | "sprite-unlit" (ADR 0399) | a shader graph's path (ADR 0047)
+ *   "shader": "lit",                    // "lit" (default) | "unlit" | "physical" (ADR 0052) | "hair" | "skin" | "eye" (ADR 0691) | "subsurface" (ADR 0785) | "sprite-lit" | "sprite-unlit" (ADR 0399) | a shader graph's path (ADR 0047)
  *   "color": "#ffffffff",               // base colour, #rrggbb or #rrggbbaa; alpha < 1 is see-through
  *   "texture": "asset:textures/a.png",  // base colour texture, multiplied by color (default none)
  *   "tiling": [1, 1],                   // how often the textures repeat across the mesh (default once)
@@ -49,6 +49,10 @@
  *   "pupilScale": 1, "corneaIOR": 1.376, "corneaRoughness": 0.02, // eye: > 1 widens the pupil; the cornea's index of refraction and roughness
  *   "limbalRingWidth": 0.1, "limbalRingColor": "#1f1712", // eye: the dark band at the iris's edge, in iris radii either side, and its colour
  *                                       // eye: the sclera scatters as skin does, with eye defaults "scatteringColor": "#e6b0a0", "scatteringRadius": 1
+ *   "diffusionProfile": "",             // skin, eye (the sclera) and subsurface (ADR 0785 §5.2): a profile asset (*.diffusion.json) or
+ *                                       // "builtin:diffusion/skin" | "…/foliage" | "…/wax"; empty: skin's inline scattering, subsurface's the Skin profile
+ *   "subsurfaceMask": 1, "subsurfaceMaskMap": "", // subsurface only: how much of the blur applies, 0 … 1, times the map's red
+ *   "subsurfaceMode": "scatter",        // subsurface only: "scatter" (blurred, with the profile's transmission) | "transmission" (no blur)
  *   "doubleSided": false,               // draw back faces too (default false)
  *   "fog": true,                        // take the World's Fog (default true; false for glows, ADR 0071)
  *   "properties": { "Tint": "#ff0000" }, // shader graph and shader asset materials: values for the shader's properties
@@ -78,10 +82,21 @@ export const isMaterialPath = (path: string): boolean => path.toLowerCase().ends
  * `lit`, `unlit`, `physical`, the 2D sprite shaders `sprite-lit` and `sprite-unlit` (ADR 0399: for layered 2D draws;
  * a mesh draws them unlit), or the path of a shader graph or shader asset (`asset:shaders/water.shadergraph.json`, `asset:shaders/rim.shader.json`).
  */
-export type MaterialShader = "lit" | "unlit" | "physical" | "hair" | "skin" | "eye" | "sprite-lit" | "sprite-unlit" | (string & {});
+export type MaterialShader = "lit" | "unlit" | "physical" | "hair" | "skin" | "eye" | "subsurface" | "sprite-lit" | "sprite-unlit" | (string & {});
 
 /** The built-in shaders (everything but a shader graph or shader asset path). */
-export const BUILTIN_SHADERS = ["lit", "unlit", "physical", "hair", "skin", "eye", "sprite-lit", "sprite-unlit"] as const;
+export const BUILTIN_SHADERS = ["lit", "unlit", "physical", "hair", "skin", "eye", "subsurface", "sprite-lit", "sprite-unlit"] as const;
+
+/**
+ * How a `subsurface` material's light goes under its surface (ADR 0785 §5.2): `scatter` blurs it by its diffusion
+ * profile (marble, wax, jade) and transmits light as the profile says; `transmission` only transmits (HDRP's Translucent
+ * material: leaves, ears, candles' thin parts), with no blur, so it costs nothing in the subsurface pass.
+ */
+export type SubsurfaceMode = "scatter" | "transmission";
+export const SUBSURFACE_MODES: readonly SubsurfaceMode[] = ["scatter", "transmission"];
+
+/** The built-in shaders that take a diffusion profile (ADR 0785 §5.2): skin, the eye's sclera, and `subsurface`. */
+export const takesDiffusionProfile = (shader: string): boolean => shader === "skin" || shader === "eye" || shader === "subsurface";
 
 /** Whether a shader is one of the 2D sprite shaders (ADR 0399). */
 export const isSpriteShader = (shader: string): shader is "sprite-lit" | "sprite-unlit" => shader === "sprite-lit" || shader === "sprite-unlit";
@@ -139,7 +154,8 @@ export const MATERIAL_MAPS = [
   { key: "heightMap", label: "Height Map", shader: "lit", group: "Parallax", srgb: false },
   { key: "irisTexture", label: "Iris Texture", shader: "eye", group: "Eye", srgb: true },
   { key: "scleraTexture", label: "Sclera Texture", shader: "eye", group: "Eye", srgb: true },
-] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical" | "hair" | "skin" | "eye"; group?: string; srgb: boolean }[];
+  { key: "subsurfaceMaskMap", label: "Subsurface Mask Map", shader: "subsurface", group: "Subsurface", srgb: false },
+] as const satisfies readonly { key: string; label: string; shader: "lit" | "physical" | "hair" | "skin" | "eye" | "subsurface"; group?: string; srgb: boolean }[];
 export type MaterialMapKey = (typeof MATERIAL_MAPS)[number]["key"];
 
 /**
@@ -241,6 +257,17 @@ export interface MaterialSettings extends Record<MaterialMapKey, string>, Surfac
   translucency: number;
   /** Skin only: the second specular lobe's share, 0–1 (Unreal's dual-lobe skin specular). */
   lobeMix: number;
+  /**
+   * Skin, eye (its sclera) and subsurface (ADR 0785 §5.2): the diffusion profile asset (`*.diffusion.json`, or a built-in
+   * `builtin:diffusion/…`). Empty: a skin or eye material scatters by its inline `scatteringColor` and
+   * `scatteringRadius` (an anonymous profile, as before profiles); a subsurface material by the built-in Skin profile.
+   * A profile's `ior` sets the material's F0 unless `specularIntensity` is away from the shader's default.
+   */
+  diffusionProfile: string;
+  /** Subsurface only: how much of the blur applies, 0–1 (times `subsurfaceMaskMap`'s red). */
+  subsurfaceMask: number;
+  /** Subsurface only: scattered and transmitted, or transmitted only. */
+  subsurfaceMode: SubsurfaceMode;
   /**
    * Eye only (ADR 0691 §4): the iris's radius in UV units around the pupil (UV 0.5, 0.5), 0–0.5; the depth of the iris
    * plane behind the cornea's apex in millimetres (the view refracts onto it); the pupil's scale (> 1 wider); the
@@ -354,6 +381,9 @@ const commonDefaults = (): MaterialSettings => ({
   scatteringRadius: 3,
   translucency: 0,
   lobeMix: 0.15,
+  diffusionProfile: "",
+  subsurfaceMask: 1,
+  subsurfaceMode: "scatter",
   irisRadius: 0.15,
   irisDepth: 2.5,
   pupilScale: 1,
@@ -454,7 +484,7 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
   };
   if (raw.shader !== undefined) {
     if ((BUILTIN_SHADERS as readonly unknown[]).includes(raw.shader) || (typeof raw.shader === "string" && (isShaderGraphPath(raw.shader) || isShaderAssetPath(raw.shader)))) settings.shader = raw.shader as MaterialShader;
-    else bad("shader", '"lit", "unlit", "physical", "hair", "skin", "eye", "sprite-lit", "sprite-unlit", a shader graph (*.shadergraph.json) or a shader asset (*.shader.json)');
+    else bad("shader", '"lit", "unlit", "physical", "hair", "skin", "eye", "subsurface", "sprite-lit", "sprite-unlit", a shader graph (*.shadergraph.json) or a shader asset (*.shader.json)');
   }
   const shaderDefaults = defaultMaterialSettings(settings.shader);
   for (const key of SHADER_DEFAULT_KEYS) settings[key] = shaderDefaults[key];
@@ -519,6 +549,19 @@ export function parseMaterial(input: unknown, where = "material"): { settings: M
     else bad(key, expected);
   }
   settings.scatteringColor = color("scatteringColor", settings.scatteringColor);
+  if (raw.diffusionProfile !== undefined) {
+    if (typeof raw.diffusionProfile === "string") settings.diffusionProfile = raw.diffusionProfile;
+    else bad("diffusionProfile", 'a diffusion profile path (*.diffusion.json) or "builtin:diffusion/skin"');
+  }
+  if (raw.subsurfaceMask !== undefined) {
+    const v = raw.subsurfaceMask;
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1) settings.subsurfaceMask = v;
+    else bad("subsurfaceMask", "a number from 0 to 1");
+  }
+  if (raw.subsurfaceMode !== undefined) {
+    if ((SUBSURFACE_MODES as readonly unknown[]).includes(raw.subsurfaceMode)) settings.subsurfaceMode = raw.subsurfaceMode as SubsurfaceMode;
+    else bad("subsurfaceMode", '"scatter" or "transmission"');
+  }
   for (const { key, min, max, expected } of EYE_NUMBERS) {
     const v = raw[key];
     if (v === undefined) continue;
@@ -576,6 +619,9 @@ function materialJSON(settings: MaterialSettings): Record<string, unknown> {
   if (colorHex(settings.rimTint) !== colorHex(d.rimTint)) out.rimTint = colorHex(settings.rimTint);
   for (const { key } of SKIN_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (colorHex(settings.scatteringColor) !== colorHex(d.scatteringColor)) out.scatteringColor = colorHex(settings.scatteringColor);
+  if (settings.diffusionProfile) out.diffusionProfile = settings.diffusionProfile;
+  if (settings.subsurfaceMask !== d.subsurfaceMask) out.subsurfaceMask = settings.subsurfaceMask;
+  if (settings.subsurfaceMode !== d.subsurfaceMode) out.subsurfaceMode = settings.subsurfaceMode;
   for (const { key } of EYE_NUMBERS) if (settings[key] !== d[key]) out[key] = settings[key];
   if (colorHex(settings.limbalRingColor) !== colorHex(d.limbalRingColor)) out.limbalRingColor = colorHex(settings.limbalRingColor);
   for (const { key } of MATERIAL_MAPS) if (settings[key]) out[key] = settings[key];

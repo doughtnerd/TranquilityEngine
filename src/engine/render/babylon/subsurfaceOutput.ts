@@ -25,7 +25,7 @@
  * `BabylonFrame.subsurface` to `{ samples: SUBSURFACE_SAMPLES[tier.subsurface], profiles }` while a skin draw is visible
  * (the material library knows which materials are skin), else null; the pass plan has the pass only then.
  */
-import { SUBSURFACE_ID_BASE } from "../subsurface";
+import { SUBSURFACE_ID_BASE, SUBSURFACE_MASK_RANGE } from "../subsurface";
 
 /** The define a skin material's plugin sets while its shaders write the diffuse target. */
 export const SUBSURFACE_DEFINE = "MYCO_SUBSURFACE";
@@ -34,13 +34,16 @@ export const SUBSURFACE_DEFINE = "MYCO_SUBSURFACE";
 const MAX_TARGETS = 8;
 
 /**
- * The code for Babylon's `CUSTOM_FRAGMENT_MAIN_END` point that writes a skin pixel into the diffuse target: `diffuse`
- * (a vec3 expression: diffuse light before albedo) and `profile` (a float expression: the profile id, 0–7), in the
- * shader's language. Compiles to nothing without `SUBSURFACE_DEFINE` and Babylon's `PREPASS_IRRADIANCE`.
+ * The code for Babylon's `CUSTOM_FRAGMENT_MAIN_END` point that writes a subsurface pixel into the diffuse target:
+ * `diffuse` (a vec3 expression: diffuse light before albedo, or before √albedo for a `prePostScatter` profile),
+ * `profile` (a float expression: the profile id, 0–15) and, when given, `mask` (a float expression, 0–1: the subsurface
+ * mask, ADR 0785 §5.2; without it the pixel blurs fully, as skin), in the shader's language. Compiles to nothing
+ * without `SUBSURFACE_DEFINE` and Babylon's `PREPASS_IRRADIANCE`.
  */
-export function subsurfaceFragmentOutput(language: "wgsl" | "glsl", diffuse: string, profile: string): string {
+export function subsurfaceFragmentOutput(language: "wgsl" | "glsl", diffuse: string, profile: string, mask?: string): string {
   const guard = `#if defined(${SUBSURFACE_DEFINE}) && defined(PREPASS_IRRADIANCE)`;
-  const alpha = `${SUBSURFACE_ID_BASE.toFixed(1)} + (${profile})`;
+  const masked = mask ? ` + ${SUBSURFACE_MASK_RANGE.toFixed(2)} * (1.0 - clamp(${mask}, 0.0, 1.0))` : "";
+  const alpha = `${SUBSURFACE_ID_BASE.toFixed(1)} + (${profile})${masked}`;
   if (language === "glsl") return `${guard}\nWRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_IRRADIANCE_INDEX, vec4((${diffuse}), ${alpha}));\n#endif\n`;
   // Babylon's WGSL keeps the outputs in `fragmentOutputs.fragData<N>`, each named by its index.
   let out = `${guard}\n`;

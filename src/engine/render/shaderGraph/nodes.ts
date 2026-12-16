@@ -39,6 +39,8 @@ export interface PortDef {
   skinOnly?: boolean;
   /** Output node: only for eye graphs (ADR 0691 §4), which take the lit and skin ports too. */
   eyeOnly?: boolean;
+  /** Output node: only for subsurface graphs (ADR 0785 §5.2), which take the lit ports and skin's Thickness too. */
+  subsurfaceOnly?: boolean;
   /** Output node: only for Sprite Lit graphs (ADR 0415). */
   spriteLitOnly?: boolean;
   /** Output node: only for fog graphs (ADR 0676), which take these and Emission. */
@@ -52,7 +54,8 @@ export interface PortDef {
 export interface SettingDef {
   id: string;
   label: string;
-  kind: "select" | "text" | "color" | "texture" | "property" | "subgraph" | "keyword";
+  /** `diffusion`: a diffusion profile reference (ADR 0785 §5.2), a `*.diffusion.json` path or a built-in; "" for none. */
+  kind: "select" | "text" | "color" | "texture" | "property" | "subgraph" | "keyword" | "diffusion";
   options?: readonly string[];
   default: string;
 }
@@ -116,6 +119,8 @@ export interface NodeDef {
   inputs: PortDef[];
   outputs: PortDef[];
   settings?: SettingDef[];
+  /** Settings it has in some graph targets only, after `settings` (the output node's diffusion profile, ADR 0785 §5.2). */
+  targetSettings?(target: ShaderGraphTarget): SettingDef[];
   /** Only runs in the fragment shader (it can't feed the vertex offset). Fog graphs have one stage, so it doesn't matter there. */
   fragmentOnly?: boolean;
   /**
@@ -217,6 +222,8 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
   { ...float("skinSpecular", "Specular Intensity", 0.7), skinOnly: true },
   { ...float("skinSecondaryRoughness", "Secondary Roughness", 0.6), skinOnly: true },
   { ...float("lobeMix", "Lobe Mix", 0.15), skinOnly: true },
+  // ADR 0785 §5.2: a subsurface graph's mask (how much of the blur applies, 0–1, per pixel); with skin's Thickness.
+  { ...float("subsurfaceMask", "Subsurface Mask", 1), subsurfaceOnly: true },
   // ADR 0691 §4: an eye graph's refraction: the eye UV it starts from (centre the pupil; the mesh UV unconnected), the
   // iris plane's depth behind the cornea (mm), the cornea's index and the limbal ring's width (iris radii). UV reads
   // in the rest of the graph see the refracted UV inside the cornea. The defaults are the eye shader's.
@@ -233,9 +240,29 @@ const SPRITE_TARGETS: readonly ShaderGraphTarget[] = ["sprite-lit", "sprite-unli
 /** The eye target's own defaults for the skin ports it shares (ADR 0691 §4): the sclera's lighter profile (#e6b0a0, 1 mm). */
 const EYE_PORT_DEFAULTS: Readonly<Record<string, InputValue>> = { scatteringColor: [0.901961, 0.690196, 0.627451], scatteringRadius: 1 };
 
+/** The subsurface target's modes (ADR 0785 §5.2, the `subsurface` shader's `subsurfaceMode`). */
+export const GRAPH_SUBSURFACE_MODES: readonly string[] = ["scatter", "transmission"];
+
 /**
- * The output node's ports for a target: lit, physical, skin and eye take the lit ports (physical, skin and eye their
- * own too; eye skin's as well, with its own defaults); hair
+ * The output node's settings for a target (ADR 0785 §5.2): skin, eye and subsurface graphs name a diffusion profile
+ * ("" for none: skin and the eye keep their inline scattering, subsurface takes the built-in Skin profile); subsurface
+ * graphs also pick their mode.
+ */
+export function outputSettings(target: ShaderGraphTarget): SettingDef[] {
+  if (target !== "skin" && target !== "eye" && target !== "subsurface") return [];
+  const profile: SettingDef = { id: "diffusionProfile", label: "Diffusion Profile", kind: "diffusion", default: "" };
+  return target === "subsurface" ? [profile, { id: "subsurfaceMode", label: "Mode", kind: "select", options: GRAPH_SUBSURFACE_MODES, default: "scatter" }] : [profile];
+}
+
+/** A node's settings in a graph of `target`: its own, then those it has in that target only. */
+export function nodeSettings(def: NodeDef, target: ShaderGraphTarget): SettingDef[] {
+  const extra = def.targetSettings?.(target);
+  return extra?.length ? [...(def.settings ?? []), ...extra] : (def.settings ?? []);
+}
+
+/**
+ * The output node's ports for a target: lit, physical, skin, eye and subsurface take the lit ports (physical, skin,
+ * eye and subsurface their own too; eye skin's as well, with its own defaults; subsurface skin's Thickness); hair
  * (ADR 0691) its own with emission and the normal; unlit only colour
  * and alpha; the sprite targets (ADR 0415) colour and alpha, Sprite Lit also a tangent-space normal and a mask; fog
  * (ADR 0676) Density, Albedo and Emission alone.
@@ -247,13 +274,15 @@ export function outputPorts(target: ShaderGraphTarget): PortDef[] {
     if (p.fogOnly) return false;
     if (p.physicalOnly) return target === "physical";
     if (p.hairOnly) return target === "hair";
+    if (p.id === "skinThickness") return target === "skin" || target === "eye" || target === "subsurface";
     if (p.skinOnly) return target === "skin" || target === "eye";
     if (p.eyeOnly) return target === "eye";
+    if (p.subsurfaceOnly) return target === "subsurface";
     if (p.spriteLitOnly) return target === "sprite-lit";
-    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "eye" || target === "sprite-lit";
+    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "eye" || target === "subsurface" || target === "sprite-lit";
     if (p.id === "refraction") return target === "lit" || target === "physical" || target === "unlit";
     if (p.id === "emission" && target === "hair") return true; // hair takes emission and the normal, not metalness or roughness
-    if (p.litOnly) return target === "lit" || target === "physical" || target === "skin" || target === "eye";
+    if (p.litOnly) return target === "lit" || target === "physical" || target === "skin" || target === "eye" || target === "subsurface";
     if (p.vertex && sprite) return false; // 2D draws have no vertex stage of their own to offset
     return true;
   });
@@ -274,6 +303,7 @@ export const NODES: readonly NodeDef[] = [
         : outputPorts(graph.target),
       outputs: [],
     }),
+    targetSettings: (target) => outputSettings(target),
     emit: () => ({}),
   },
 

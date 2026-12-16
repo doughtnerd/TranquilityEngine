@@ -43,15 +43,40 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { SubsurfaceQuality } from "../../core/graphics";
-import { defaultMaterialSettings, type MaterialSettings } from "../../scene/material";
+import { Color3 } from "@babylonjs/core/Maths/math.color.js";
+import { defaultMaterialSettings, type MaterialSettings, type SubsurfaceMode } from "../../scene/material";
 import { Graphics } from "../Graphics";
 import { SKIN_SHADING } from "../skinShading";
-import { bakePreintegratedSkin, PREINTEGRATED_MAX_CURVATURE, SUBSURFACE_SAMPLES, SubsurfaceProfileTable, type SubsurfaceFrameInput, type SubsurfaceProfile } from "../subsurface";
+import {
+  anonymousDiffusionProfile,
+  bakePreintegratedSkin,
+  packDiffusionProfileRow,
+  PREINTEGRATED_MAX_CURVATURE,
+  SUBSURFACE_PROFILE_ROW_FLOATS,
+  SUBSURFACE_SAMPLES,
+  SubsurfaceProfileTable,
+  type DiffusionProfile,
+  type SubsurfaceFrameInput,
+  type SubsurfaceMember,
+  type SubsurfaceScene,
+} from "../subsurface";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { linearColor3 } from "./linearColor";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections, type PbrLanguage } from "./pbrInjection";
 import { SUBSURFACE_DEFINE, subsurfaceFragmentOutput } from "./subsurfaceOutput";
+
+/**
+ * What the `subsurface` shader (ADR 0785 §5.2, `subsurfaceMaterial.ts`) changes on the plugin: no dual lobe, the
+ * subsurface mask (0–1, times the mask map's red when there is one), and whether it scatters (blurred by the pass, with
+ * the profile's transmission) or only transmits (no blur, no pre-integration).
+ */
+export interface SubsurfaceShading {
+  mask: number;
+  /** A graph computes the mask per pixel (`mycoSssMaskValue`, after the plugin sets it from `mask`): the mask compiles in. */
+  perPixel?: boolean;
+  mode: SubsurfaceMode;
+}
 
 /** A skin material's values (ADR 0691 §2), as the shader takes them: the scattering colour linear. */
 export interface SkinParams {
@@ -61,15 +86,22 @@ export interface SkinParams {
   translucency: number;
   secondaryRoughness: number;
   lobeMix: number;
+  /**
+   * ADR 0785 §5.2: the material's diffusion profile (an asset, resolved), or null or absent: the inline scattering
+   * colour and radius as an anonymous profile, with ADR 0691's translucency, so the material renders as before profiles.
+   */
+  profile?: DiffusionProfile | null;
+  /** The `subsurface` shader's shading; absent or null for skin and the eye's sclera (dual lobe, always scattered). */
+  subsurface?: SubsurfaceShading | null;
 }
 
 /** The plugin's name on a material. */
 export const SKIN_PLUGIN = "MycoSkin";
 
-/** A skin material asset's settings as the plugin takes them: the scattering colour made linear. */
-export function skinParams(s: Pick<MaterialSettings, "scatteringColor" | "scatteringRadius" | "translucency" | "secondaryRoughness" | "lobeMix">): SkinParams {
+/** A skin material asset's settings as the plugin takes them: the scattering colour made linear; `profile` resolved. */
+export function skinParams(s: Pick<MaterialSettings, "scatteringColor" | "scatteringRadius" | "translucency" | "secondaryRoughness" | "lobeMix">, profile: DiffusionProfile | null = null): SkinParams {
   const c = linearColor3(s.scatteringColor);
-  return { scatteringColor: [c.r, c.g, c.b], scatteringRadius: s.scatteringRadius, translucency: s.translucency, secondaryRoughness: s.secondaryRoughness, lobeMix: s.lobeMix };
+  return { scatteringColor: [c.r, c.g, c.b], scatteringRadius: s.scatteringRadius, translucency: s.translucency, secondaryRoughness: s.secondaryRoughness, lobeMix: s.lobeMix, profile };
 }
 
 /** The skin shader's defaults (`defaultMaterialSettings("skin")`). */
@@ -81,6 +113,15 @@ class SkinDefines extends MaterialDefines {
   MYCO_SKIN_PREINTEGRATED = false;
   MYCO_SKIN_SPECMAP = false;
   MYCO_SKIN_CURVMAP = false;
+  /** Skin's second, rougher specular lobe (off for the `subsurface` shader). */
+  MYCO_SKIN_DUAL = false;
+  /** ADR 0785 §5.3: the profile's `prePostScatter` texturing: √albedo before and after the blur. */
+  MYCO_SSS_PREPOST = false;
+  /** ADR 0785 §5.1: the profile's diffuse shading power isn't 1. */
+  MYCO_SSS_POWER = false;
+  /** ADR 0785 §5.2: the `subsurface` shader's mask (a value below 1 or a map). */
+  MYCO_SSS_MASK = false;
+  MYCO_SSS_MASKMAP = false;
 }
 
 /** Whether the tier runs the subsurface pass (else skin is shaded pre-integrated). */
@@ -89,6 +130,7 @@ const scattered = (): boolean => Graphics.tier.subsurface !== "off";
 const LUT_SAMPLER = "mycoSkinLut";
 const SPEC_SAMPLER = "mycoSkinSpecular";
 const CURV_SAMPLER = "mycoSkinCurvature";
+const MASK_SAMPLER = "mycoSssMaskMap";
 /** The pre-integrated lookup's size: N·L across, curvature × shape distance down. */
 const LUT_WIDTH = 64;
 const LUT_HEIGHT = 32;
@@ -100,6 +142,7 @@ GLOBAL(KV2, mycoSkinLobe);
 GLOBAL(KF, mycoSkinSpec);
 GLOBAL(KF, mycoSkinCurv);
 GLOBAL(KF, mycoSkinWhole);
+GLOBAL(KF, mycoSssMaskValue);
 `);
 
 /** Language-specific spellings of the glue. */
@@ -163,6 +206,7 @@ function definitions(language: PbrLanguage): string {
   return [
     `#ifdef MYCO_SKIN_SPECMAP\n${g.sampler(SPEC_SAMPLER)}\n#endif`,
     `#ifdef MYCO_SKIN_CURVMAP\n${g.sampler(CURV_SAMPLER)}\n#endif`,
+    `#ifdef MYCO_SSS_MASKMAP\n${g.sampler(MASK_SAMPLER)}\n#endif`,
     GLOBALS.text(language),
     SKIN_SHADING.text(language),
     `#ifdef MYCO_SKIN_PREINTEGRATED\n${g.sampler(LUT_SAMPLER)}\n${preintegrated(language)}\n#endif`,
@@ -179,12 +223,19 @@ function mainBegin(language: PbrLanguage): string {
     `mycoSkinLobe = ${g.vec2}(0.6, 0.0);`,
     "mycoSkinCurv = 0.0;",
     "mycoSkinWhole = 0.0;",
+    "mycoSssMaskValue = 1.0;",
     "#ifdef MYCO_SKIN",
     "mycoSkinWhole = 1.0;",
     `mycoSkinD = ${g.uniform("mycoSkinScatter")}.xyz;`,
     `mycoSkinLobe = ${g.uniform("mycoSkinLobes")}.xy;`,
     "#ifdef MYCO_SKIN_SPECMAP",
     `mycoSkinSpec = ${g.sample(SPEC_SAMPLER)}.r;`,
+    "#endif",
+    "#ifdef MYCO_SSS_MASK",
+    `mycoSssMaskValue = ${g.uniform("mycoSssParams")}.x;`,
+    "#ifdef MYCO_SSS_MASKMAP",
+    `mycoSssMaskValue = mycoSssMaskValue * ${g.sample(MASK_SAMPLER)}.r;`,
+    "#endif",
     "#endif",
     "#ifdef MYCO_SKIN_PREINTEGRATED",
     "#ifdef MYCO_SKIN_CURVMAP",
@@ -217,6 +268,10 @@ function directDiffuse(language: PbrLanguage): string {
     "info.diffuse = lightColor * skinPre * preInfo.attenuation;",
     "}",
     "#endif",
+    // ADR 0785 §5.1: the profile's diffuse shading power, an exponent on N·L for strongly scattering surfaces.
+    "#ifdef MYCO_SSS_POWER",
+    `info.diffuse = info.diffuse * pow(max(preInfo.NdotL, 0.0001), ${GLUE[language].uniform("mycoSssParams")}.y - 1.0);`,
+    "#endif",
   ].join("\n");
 }
 
@@ -234,7 +289,7 @@ const TRANSLUCENCY = {
 
 /** Each light's specular: the material's lobe and the second, mixed. */
 const DIRECT_SPECULAR = [
-  "#ifdef MYCO_SKIN",
+  "#ifdef MYCO_SKIN_DUAL",
   "info.specular = info.specular * mycoSkinLobeFactor(max(dot(N, preInfo.H), 0.0), preInfo.NdotL, preInfo.NdotV, preInfo.roughness, mycoSkinLobe.x, mycoSkinLobe.y);",
   "#endif",
 ].join("\n");
@@ -244,7 +299,7 @@ function environment(language: PbrLanguage): string {
   const wgsl = language === "wgsl";
   const u = GLUE[language].uniform;
   return [
-    "#if defined(MYCO_SKIN) && defined(REFLECTION)",
+    "#if defined(MYCO_SKIN_DUAL) && defined(REFLECTION)",
     "{",
     ...(wgsl
       ? ["let skinCoords = createReflectionCoords(fragmentInputs.vPositionW, normalW", "#ifdef ANISOTROPIC", ", anisotropicOut", "#endif", ");"]
@@ -278,8 +333,24 @@ export function skinFragmentCode(language: PbrLanguage): { [point: string]: stri
   return {
     CUSTOM_FRAGMENT_DEFINITIONS: definitions(language),
     CUSTOM_FRAGMENT_MAIN_BEGIN: mainBegin(language),
-    // The diffuse light before albedo: Babylon's irradiance (direct and environment diffuse, after albedo) over it.
-    CUSTOM_FRAGMENT_MAIN_END: subsurfaceFragmentOutput(language, `irradiance / max(surfaceAlbedo, ${g.vec3}(0.0001))`, `${g.uniform("mycoSkinScatter")}.w`),
+    // The diffuse light before albedo: Babylon's irradiance (direct and environment diffuse, after albedo) over it; for a
+    // `prePostScatter` profile, before √albedo (ADR 0785 §5.3: the pass multiplies by √albedo again after the blur).
+    // With the `subsurface` shader's mask, the mask too.
+    CUSTOM_FRAGMENT_MAIN_END: [
+      "#ifdef MYCO_SSS_PREPOST",
+      "#ifdef MYCO_SSS_MASK",
+      subsurfaceFragmentOutput(language, `irradiance / max(sqrt(surfaceAlbedo), ${g.vec3}(0.0001))`, `${g.uniform("mycoSkinScatter")}.w`, "mycoSssMaskValue"),
+      "#else",
+      subsurfaceFragmentOutput(language, `irradiance / max(sqrt(surfaceAlbedo), ${g.vec3}(0.0001))`, `${g.uniform("mycoSkinScatter")}.w`),
+      "#endif",
+      "#else",
+      "#ifdef MYCO_SSS_MASK",
+      subsurfaceFragmentOutput(language, `irradiance / max(surfaceAlbedo, ${g.vec3}(0.0001))`, `${g.uniform("mycoSkinScatter")}.w`, "mycoSssMaskValue"),
+      "#else",
+      subsurfaceFragmentOutput(language, `irradiance / max(surfaceAlbedo, ${g.vec3}(0.0001))`, `${g.uniform("mycoSkinScatter")}.w`),
+      "#endif",
+      "#endif",
+    ].join("\n"),
     ...pbrInjections(language, "fragment", {
       reflectanceFactors: `${g.vec4}(${g.uniform("vMetallicReflectanceFactors")}.rgb, ${g.uniform("vMetallicReflectanceFactors")}.a * mycoSkinSpec)`,
       directDiffuse: directDiffuse(language),
@@ -313,7 +384,7 @@ function preintegratedLut(engine: AbstractEngine): RawTexture {
   return t;
 }
 
-// --- The scene's skin: profiles and visibility ------------------------------------------------------------------
+// --- The scene's subsurface materials: profiles and visibility ----------------------------------------------
 
 /** A mutable `SubsurfaceFrameInput`: the one object a scene hands its frame each frame. */
 interface FrameInput {
@@ -322,13 +393,16 @@ interface FrameInput {
   drawn: boolean;
 }
 
-/** @internal One Babylon scene's skin (ADR 0691 §2): its live skin plugins, their profile table, and when skin last drew. */
-export class SkinScene {
+/**
+ * @internal One Babylon scene's subsurface materials (ADR 0691 §2, ADR 0785 §5.3: `SubsurfaceScene`): its live skin, eye and
+ * scattering `subsurface` plugins, their profile table, and when one last drew.
+ */
+export class BabylonSubsurfaceScene implements SubsurfaceScene {
   /** The profiles of the scene's skin materials; each plugin draws with its id. */
   readonly profiles = new SubsurfaceProfileTable();
   /** The scene's frame id when a skin material last drew (`hardBindForSubMesh`). */
   drawnFrame = -1;
-  private readonly members = new Set<MycoSkinPlugin>();
+  private readonly members = new Set<SubsurfaceMember>();
   private dirty = false;
   private readonly input: FrameInput = { samples: 0, profiles: this.profiles, drawn: false };
 
@@ -340,13 +414,13 @@ export class SkinScene {
   }
 
   /** @internal A plugin started drawing as skin. */
-  add(p: MycoSkinPlugin): void {
+  add(p: SubsurfaceMember): void {
     this.members.add(p);
     this.dirty = true;
   }
 
   /** @internal A plugin stopped drawing as skin (or was disposed). */
-  remove(p: MycoSkinPlugin): void {
+  remove(p: SubsurfaceMember): void {
     if (this.members.delete(p)) this.dirty = true;
   }
 
@@ -377,18 +451,18 @@ export class SkinScene {
   }
 }
 
-const scenes = new WeakMap<Scene, SkinScene>();
+const scenes = new WeakMap<Scene, BabylonSubsurfaceScene>();
 
-/** @internal The scene's skin, made on first use. */
-export function skinScene(scene: Scene): SkinScene {
+/** @internal The scene's subsurface materials, made on first use. */
+export function subsurfaceScene(scene: Scene): BabylonSubsurfaceScene {
   let s = scenes.get(scene);
-  if (!s) scenes.set(scene, (s = new SkinScene(scene)));
+  if (!s) scenes.set(scene, (s = new BabylonSubsurfaceScene(scene)));
   return s;
 }
 
 /**
  * @internal What the renderer hands `BabylonFrame.subsurface` before each frame (ADR 0691 §2): the samples and the
- * profiles while skin is visible and the tier runs the pass (`SkinScene.frame`), else null. Null for a scene that
+ * profiles while skin is visible and the tier runs the pass (`BabylonSubsurfaceScene.frame`), else null. Null for a scene that
  * never had skin, without making anything.
  */
 export function subsurfaceFrame(scene: Scene, quality: SubsurfaceQuality, warming = false): SubsurfaceFrameInput | null {
@@ -397,26 +471,39 @@ export function subsurfaceFrame(scene: Scene, quality: SubsurfaceQuality, warmin
 
 // --- The plugin -------------------------------------------------------------------------------------------------
 
-/** @internal The skin shader's plugin on one PBR material. */
-export class MycoSkinPlugin extends MycoMaterialPlugin {
+/** Millimetres to metres: profiles are in millimetres, the world's units in metres times a profile's world scale. */
+const METRES_PER_MM = 0.001;
+
+/**
+ * @internal The skin shader's plugin on one PBR material; also the `subsurface` shader's (ADR 0785 §5.2) and the eye's
+ * sclera's. A member of the scene's `BabylonSubsurfaceScene` while it scatters.
+ */
+export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMember {
   private params: SkinParams = { ...DEFAULT_SKIN_PARAMS, scatteringColor: [...DEFAULT_SKIN_PARAMS.scatteringColor] };
-  /** The profile the subsurface pass blurs this material with (the table reads it). */
-  readonly profile: { color: [number, number, number]; radius: number } = { color: [...DEFAULT_SKIN_PARAMS.scatteringColor], radius: DEFAULT_SKIN_PARAMS.scatteringRadius };
+  /** The profile the subsurface pass blurs this material with (the table reads it): its asset's, or the anonymous one. */
+  profile: DiffusionProfile = anonymousDiffusionProfile({ color: DEFAULT_SKIN_PARAMS.scatteringColor, radius: DEFAULT_SKIN_PARAMS.scatteringRadius });
   /** Its id in the scene's profile table. */
   profileId = 0;
+  /** `profile`'s table row (`packDiffusionProfileRow`): its shape distances (mm), texturing, transmission, power. */
+  private readonly row = new Float32Array(SUBSURFACE_PROFILE_ROW_FLOATS);
+  private readonly nextRow = new Float32Array(SUBSURFACE_PROFILE_ROW_FLOATS);
   private spec: BaseTexture | null = null;
   private curv: BaseTexture | null = null;
+  private mask: BaseTexture | null = null;
   private on = true;
+  /** Whether it is in the scene's subsurface materials (on, and scattering). */
+  private joined = false;
   /** Whether the program compiled for the subsurface pass (the tier can change under it). */
   private compiledScattered: boolean | null = null;
-  private readonly skin: SkinScene;
+  private readonly skin: BabylonSubsurfaceScene;
   /** For `hardBindForSubMesh`, which Babylon calls on every draw (`bindForSubMesh` only when the material rebinds). */
   override registerForExtraEvents = true;
 
   constructor(material: Material) {
     super(material, SKIN_PLUGIN, 190, new SkinDefines()); // before a skin graph's plugin (200), which overrides its globals
-    this.skin = skinScene(material.getScene());
-    this.skin.add(this);
+    this.skin = subsurfaceScene(material.getScene());
+    packDiffusionProfileRow(this.profile, this.row, 0);
+    this.join();
     this.register();
   }
 
@@ -424,22 +511,47 @@ export class MycoSkinPlugin extends MycoMaterialPlugin {
     return "MycoSkinPlugin";
   }
 
+  /** Whether it scatters (skin, the sclera, a `subsurface` material in `scatter` mode): blurred by the pass. */
+  private get scatters(): boolean {
+    return this.params.subsurface?.mode !== "transmission";
+  }
+
+  /** Joins or leaves the scene's subsurface materials as `on` and the mode say. */
+  private join(): void {
+    const join = this.on && this.scatters;
+    if (join === this.joined) return;
+    this.joined = join;
+    if (join) this.skin.add(this);
+    else this.skin.remove(this);
+  }
+
   /** The skin values, as the shader takes them. */
   get values(): Readonly<SkinParams> {
     return this.params;
   }
 
-  /** Sets the values, the material's translucency (Babylon's, tinted by the scattering colour) and the profile. */
+  /**
+   * Sets the values, the profile (its asset's, or the inline scattering as an anonymous one), the material's
+   * translucency (the profile's transmission, or ADR 0691's tinted by the scattering colour without an asset) and the
+   * defines the profile and the `subsurface` shading choose.
+   */
   set values(p: SkinParams) {
-    this.params = { ...p, scatteringColor: [...p.scatteringColor] };
-    const [r, g, b] = p.scatteringColor;
-    if (r !== this.profile.color[0] || g !== this.profile.color[1] || b !== this.profile.color[2] || p.scatteringRadius !== this.profile.radius) {
-      this.profile.color[0] = r;
-      this.profile.color[1] = g;
-      this.profile.color[2] = b;
-      this.profile.radius = p.scatteringRadius;
+    const before = this.params;
+    this.params = { ...p, scatteringColor: [...p.scatteringColor], subsurface: p.subsurface ? { ...p.subsurface } : null };
+    const next = p.profile ?? anonymousDiffusionProfile({ color: [p.scatteringColor[0], p.scatteringColor[1], p.scatteringColor[2]], radius: p.scatteringRadius });
+    packDiffusionProfileRow(next, this.nextRow, 0);
+    let same = true;
+    for (let k = 0; k < SUBSURFACE_PROFILE_ROW_FLOATS && same; k++) same = this.nextRow[k] === this.row[k];
+    this.profile = next;
+    if (!same) {
+      this.row.set(this.nextRow);
       this.skin.changed();
     }
+    this.join();
+    const dualBefore = !before.subsurface;
+    const maskOf = (s: SubsurfaceShading | null | undefined): boolean => !!s && (s.mask < 1 || !!s.perPixel);
+    const maskBefore = maskOf(before.subsurface);
+    if (!same || dualBefore !== !p.subsurface || maskBefore !== maskOf(p.subsurface) || before.subsurface?.mode !== p.subsurface?.mode) this.markAllDefinesAsDirty();
     if (this.on) this.applyTranslucency();
   }
 
@@ -447,13 +559,35 @@ export class MycoSkinPlugin extends MycoMaterialPlugin {
     const m = this._material as PBRMaterial;
     const s = m.subSurface;
     if (!s) return;
-    const [r, g, b] = this.params.scatteringColor;
-    s.isTranslucencyEnabled = this.params.translucency > 0;
-    s.translucencyIntensity = this.params.translucency;
-    s.tintColor.set(r, g, b);
-    s.diffusionDistance.set(Math.max(r, 0.001), Math.max(g, 0.001), Math.max(b, 0.001));
-    s.minimumThickness = 0;
-    s.maximumThickness = 1;
+    const profile = this.params.profile;
+    if (!profile) {
+      // ADR 0691: the inline scattering's translucency, as before profiles.
+      const [r, g, b] = this.params.scatteringColor;
+      s.isTranslucencyEnabled = this.params.translucency > 0;
+      s.translucencyIntensity = this.params.translucency;
+      s.tintColor.set(r, g, b);
+      s.translucencyColor = null;
+      s.diffusionDistance.set(Math.max(r, 0.001), Math.max(g, 0.001), Math.max(b, 0.001));
+      s.minimumThickness = 0;
+      s.maximumThickness = 1;
+      return;
+    }
+    // ADR 0785 §5.3: the profile's transmission through Babylon's translucency. `thin` and `thick` both read the
+    // thickness map remapped by the profile's thickness range (millimetres to world units by its world scale);
+    // `thick`'s shadow-map thickness isn't built (see `subsurfaceMaterial.ts`). The skin shader keeps its
+    // `translucency` as the strength; the `subsurface` shader transmits fully.
+    const strength = this.params.subsurface ? 1 : this.params.translucency;
+    const toWorld = METRES_PER_MM / (profile.worldScale > 0 ? profile.worldScale : 1);
+    const row = this.row;
+    s.isTranslucencyEnabled = profile.transmission !== "none" && strength > 0;
+    s.translucencyIntensity = strength;
+    s.tintColor.set(1, 1, 1);
+    const t = profile.transmissionTint;
+    if (s.translucencyColor) s.translucencyColor.set(t[0], t[1], t[2]);
+    else s.translucencyColor = new Color3(t[0], t[1], t[2]);
+    s.diffusionDistance.set(row[0] * METRES_PER_MM, row[1] * METRES_PER_MM, row[2] * METRES_PER_MM);
+    s.minimumThickness = profile.thicknessRange[0] * toWorld;
+    s.maximumThickness = Math.max(profile.thicknessRange[1], profile.thicknessRange[0]) * toWorld;
   }
 
   /**
@@ -467,9 +601,20 @@ export class MycoSkinPlugin extends MycoMaterialPlugin {
   set skinOn(on: boolean) {
     if (on === this.on) return;
     this.on = on;
-    if (on) this.skin.add(this);
-    else this.skin.remove(this);
+    this.join();
     this.markAllDefinesAsDirty();
+  }
+
+  /** The `subsurface` shader's mask map (red), or null. */
+  get maskMap(): BaseTexture | null {
+    return this.mask;
+  }
+
+  set maskMap(t: BaseTexture | null) {
+    if (t === this.mask) return;
+    const had = !!this.mask;
+    this.mask = t;
+    if (had !== !!t) this.markAllDefinesAsDirty();
   }
 
   /** The specular map (strength in red), or null. */
@@ -497,27 +642,39 @@ export class MycoSkinPlugin extends MycoMaterialPlugin {
   }
 
   override isReadyForSubMesh(): boolean {
-    return (!this.spec || this.spec.isReady()) && (!this.curv || this.curv.isReady());
+    return (!this.spec || this.spec.isReady()) && (!this.curv || this.curv.isReady()) && (!this.mask || this.mask.isReady());
+  }
+
+  /** Whether the `subsurface` shader's mask applies (a value below 1, or a map). */
+  private get masked(): boolean {
+    const s = this.params.subsurface;
+    return !!s && (s.mask < 1 || !!s.perPixel || !!this.mask);
   }
 
   override prepareDefinesBeforeAttributes(defines: MaterialDefines): void {
-    if (this.on && (this.spec || this.curv)) {
+    if (this.on && (this.spec || this.curv || (this.mask && this.params.subsurface))) {
       defines._needUVs = true;
       defines["MAINUV1"] = true;
     }
   }
 
   override prepareDefines(defines: SkinDefines): void {
-    const sss = (this.compiledScattered = this.on && scattered());
+    const scatters = this.on && this.scatters;
+    const sss = (this.compiledScattered = scatters && scattered());
     defines.MYCO_SKIN = this.on;
     defines[SUBSURFACE_DEFINE] = sss;
-    defines.MYCO_SKIN_PREINTEGRATED = this.on && !sss;
+    defines.MYCO_SKIN_PREINTEGRATED = scatters && !sss;
     defines.MYCO_SKIN_SPECMAP = this.on && !!this.spec;
-    defines.MYCO_SKIN_CURVMAP = this.on && !sss && !!this.curv;
+    defines.MYCO_SKIN_CURVMAP = scatters && !sss && !!this.curv;
+    defines.MYCO_SKIN_DUAL = this.on && !this.params.subsurface;
+    defines.MYCO_SSS_PREPOST = sss && this.profile.texturingMode === "prePostScatter";
+    defines.MYCO_SSS_POWER = this.on && this.profile.diffuseShadingPower !== 1;
+    defines.MYCO_SSS_MASK = sss && this.masked;
+    defines.MYCO_SSS_MASKMAP = sss && !!this.params.subsurface && !!this.mask;
   }
 
   override getSamplers(samplers: string[]): void {
-    samplers.push(LUT_SAMPLER, SPEC_SAMPLER, CURV_SAMPLER);
+    samplers.push(LUT_SAMPLER, SPEC_SAMPLER, CURV_SAMPLER, MASK_SAMPLER);
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
@@ -525,35 +682,40 @@ export class MycoSkinPlugin extends MycoMaterialPlugin {
       ubo: [
         { name: "mycoSkinScatter", size: 4, type: "vec4" },
         { name: "mycoSkinLobes", size: 4, type: "vec4" },
+        { name: "mycoSssParams", size: 4, type: "vec4" },
       ],
       fragment: "",
     };
   }
 
   override hardBindForSubMesh(_ubo: UniformBuffer, scene: Scene): void {
-    if (this.on) this.skin.drawnFrame = scene.getFrameId();
+    if (this.joined) this.skin.drawnFrame = scene.getFrameId();
   }
 
   override bindForSubMesh(ubo: UniformBuffer, _scene: Scene, engine: AbstractEngine): void {
     // A tier change that switches the subsurface pass switches the diffuse: compile that variant next.
-    if (this.compiledScattered !== null && this.compiledScattered !== (this.on && scattered())) this.markAllDefinesAsDirty();
+    const scatters = this.on && this.scatters;
+    if (this.compiledScattered !== null && this.compiledScattered !== (scatters && scattered())) this.markAllDefinesAsDirty();
     const p = this.params;
-    const radius = Math.max(0, p.scatteringRadius);
-    const d = (c: number) => Math.max(1e-4, radius * Math.min(Math.max(c, 0), 1));
-    ubo.updateFloat4("mycoSkinScatter", d(p.scatteringColor[0]), d(p.scatteringColor[1]), d(p.scatteringColor[2]), this.profileId);
+    // The profile's shape distances (mm, ÷ its world scale): the inline radius × colour without an asset, as ADR 0691.
+    const row = this.row;
+    ubo.updateFloat4("mycoSkinScatter", row[0], row[1], row[2], this.profileId);
     ubo.updateFloat4("mycoSkinLobes", p.secondaryRoughness, p.lobeMix, 0, 0);
+    ubo.updateFloat4("mycoSssParams", p.subsurface ? Math.min(Math.max(p.subsurface.mask, 0), 1) : 1, this.profile.diffuseShadingPower, 0, 0);
     if (this.spec) ubo.setTexture(SPEC_SAMPLER, this.spec);
     if (this.curv) ubo.setTexture(CURV_SAMPLER, this.curv);
-    if (this.compiledScattered === false && this.on) ubo.setTexture(LUT_SAMPLER, preintegratedLut(engine));
+    if (this.mask) ubo.setTexture(MASK_SAMPLER, this.mask);
+    if (this.compiledScattered === false && scatters) ubo.setTexture(LUT_SAMPLER, preintegratedLut(engine));
   }
 
   override getActiveTextures(active: BaseTexture[]): void {
     if (this.spec) active.push(this.spec);
     if (this.curv) active.push(this.curv);
+    if (this.mask) active.push(this.mask);
   }
 
   override hasTexture(texture: BaseTexture): boolean {
-    return texture === this.spec || texture === this.curv;
+    return texture === this.spec || texture === this.curv || texture === this.mask;
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
@@ -567,10 +729,11 @@ export class MycoSkinPlugin extends MycoMaterialPlugin {
     plugin.values = this.params;
     plugin.specularMap = this.spec;
     plugin.curvatureMap = this.curv;
+    plugin.maskMap = this.mask;
   }
 
   override serialize(): ReturnType<MycoMaterialPlugin["serialize"]> {
-    return { ...super.serialize(), skin: { ...this.params, scatteringColor: [...this.params.scatteringColor] }, skinOn: this.on };
+    return { ...super.serialize(), skin: { ...this.params, scatteringColor: [...this.params.scatteringColor], subsurface: this.params.subsurface ? { ...this.params.subsurface } : null }, skinOn: this.on };
   }
 
   override parse(source: { skin?: SkinParams; skinOn?: boolean }, scene: Scene, rootUrl: string): void {
@@ -581,6 +744,7 @@ export class MycoSkinPlugin extends MycoMaterialPlugin {
 
   override dispose(forceDisposeTextures?: boolean): void {
     this.skin.remove(this);
+    this.joined = false;
     super.dispose(forceDisposeTextures);
   }
 }

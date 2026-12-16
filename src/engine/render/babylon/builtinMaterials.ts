@@ -8,10 +8,16 @@
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { normalizeAssetPath } from "../../scene/assetPath";
-import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, parallaxMode, type BUILTIN_SHADERS, type MaterialMapKey, type MaterialSettings } from "../../scene/material";
+import { onceWarner } from "../../core/onceWarnings";
+import { SKIN_DIFFUSION_PROFILE } from "../../scene/diffusionProfile";
+import { defaultMaterialSettings, isUnlitShader, MATERIAL_MAPS, parallaxMode, takesDiffusionProfile, type BUILTIN_SHADERS, type MaterialMapKey, type MaterialSettings } from "../../scene/material";
+import { resolveDiffusionProfile, type ResolvedDiffusionProfile } from "../diffusionProfiles";
+import { readAsset } from "../materialResolution";
+import { iorF0 } from "../subsurface";
 import { eyeParams, setEye } from "./eyeMaterial";
 import { setHair } from "./hairMaterial";
 import { setSkin, skinParams } from "./skinMaterial";
+import { setSubsurface } from "./subsurfaceMaterial";
 import { linearColor3 } from "./linearColor";
 import { setParallax } from "./parallax";
 import { setMaterialMap, setPhysicalExtras, setPhysicalLayers } from "./pbrLayers";
@@ -79,8 +85,43 @@ function applyHair(m: PBRMaterial, settings: MaterialSettings): void {
  * lobe and translucency; `specularIntensity` is Babylon's F0 factor (skin's default 0.7: F0 0.028).
  */
 function applySkin(m: PBRMaterial, settings: MaterialSettings): void {
-  setSkin(m, skinParams(settings));
-  m.metallicF0Factor = settings.specularIntensity;
+  const resolved = materialProfile(settings, false);
+  setSkin(m, skinParams(settings, resolved?.profile ?? null));
+  applyProfileF0(m, settings, resolved);
+}
+
+/** Problems with materials' diffusion profiles, shown once each. */
+const warnProfile = onceWarner({ prefix: "[myco] " });
+
+/**
+ * A material's diffusion profile (ADR 0785 §5.2), resolved from its `diffusionProfile` through the project's files;
+ * with `fallback`, a material that names none (or one that can't be used) takes the built-in Skin profile (the
+ * `subsurface` shader, as HDRP's default profile), else null (skin and the sclera keep their inline scattering).
+ */
+function materialProfile(settings: MaterialSettings, fallback: boolean): ResolvedDiffusionProfile | null {
+  const { resolved, problems } = resolveDiffusionProfile(settings.diffusionProfile, readAsset, "material");
+  for (const p of problems) warnProfile(p, p);
+  return resolved ?? (fallback ? resolveDiffusionProfile(SKIN_DIFFUSION_PROFILE, readAsset).resolved : null);
+}
+
+/**
+ * ADR 0785 §5.1: a profile's `ior` sets the dielectric F0 of the material using it, unless the material sets
+ * `specularIntensity` away from its shader's default; that is Babylon's F0 factor (0.04 × it at Babylon's IOR 1.5)
+ * otherwise, as before profiles (skin's default 0.7: F0 0.028).
+ */
+function applyProfileF0(m: PBRMaterial, settings: MaterialSettings, resolved: ResolvedDiffusionProfile | null): void {
+  const own = settings.specularIntensity !== defaultMaterialSettings(settings.shader).specularIntensity;
+  m.metallicF0Factor = resolved && !own ? iorF0(resolved.asset.ior) / iorF0(m.indexOfRefraction) : settings.specularIntensity;
+}
+
+/**
+ * The `subsurface` shader (ADR 0785 §5.2, `subsurfaceMaterial.ts`): the skin plugin without the dual lobe, with the
+ * material's profile (the built-in Skin profile when it names none), mask and mode.
+ */
+function applySubsurface(m: PBRMaterial, settings: MaterialSettings): void {
+  const resolved = materialProfile(settings, true)!;
+  setSubsurface(m, { profile: resolved.profile, mask: settings.subsurfaceMask, mode: settings.subsurfaceMode });
+  applyProfileF0(m, settings, resolved);
 }
 
 /**
@@ -100,6 +141,7 @@ const BUILTIN_SHADER_DRAWS: Readonly<Record<BuiltinShader, BuiltinShaderDraw>> =
   hair: { maps: ["hair"], apply: applyHair },
   skin: { maps: ["lit", "skin"], extraMaps: ["thicknessMap"], apply: applySkin },
   eye: { maps: ["lit", "eye"], apply: applyEye },
+  subsurface: { maps: ["lit", "subsurface"], extraMaps: ["thicknessMap"], apply: applySubsurface },
   "sprite-lit": { maps: [] },
   "sprite-unlit": { maps: [] },
 };
@@ -132,7 +174,7 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
     m.emissiveColor = linearColor3(settings.emission).scale(settings.emissionIntensity);
   }
   if (settings.shader !== "hair") setHair(m, null); // a material that was hair (a script's Material) stops being it
-  if (settings.shader !== "skin" && settings.shader !== "eye") setSkin(m, null); // likewise skin (an eye's sclera is skin)
+  if (!takesDiffusionProfile(settings.shader)) setSkin(m, null); // likewise skin (an eye's sclera and subsurface are skin's plugin)
   if (settings.shader !== "eye") setEye(m, null); // and the eye
   setParallax(m, parallaxMode(settings), settings.heightScale); // ADR 0691 §1: lit and physical with a height map
   shaderDraw(settings.shader).apply?.(m, settings);
