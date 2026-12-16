@@ -1,0 +1,228 @@
+/**
+ * A cookie's texels in the atlas (ADR 0785 §2.2), renderer-neutral: from a decoded image to every mip level of its slot,
+ * ready for the GPU side (`babylon/cookieAtlas.ts`) to write into the atlas texture level by level. No Babylon here.
+ *
+ * **What a texel holds.** The cookie's value, `rgb × a` (§2.3), in linear light, encoded sRGB, with alpha 1. Baking the
+ * product in keeps the mips exact (the mean of products, not the product of means), and `mycoCookieValue` reads the same
+ * value back (`rgb × 1`).
+ *
+ * **Level 0.** The image resampled to the rectangle's size (a box over each texel's footprint when it shrinks, bilinear
+ * when it grows), rows bottom to top (`v` up, the image's top row at `v` = 1), and its `COOKIE_BORDER`-texel border filled
+ * by the light type's addressing:
+ * - spot: clamp to the edge;
+ * - directional: wrap (it tiles, §2.3);
+ * - point: the octahedral fold (across an edge the map continues mirrored, `(w + k, j) ↔ (w − 1 − k, h − 1 − j)`), and
+ *   the image is read as an equirectangular panorama (longitude about +Y from +Z, latitude up), drawn into the
+ *   octahedral square (§2.2: the `cookie` field takes 2D textures, so a point light's "cube" comes as a panorama).
+ *
+ * **Mips.** The atlas's own mip grid: level k's texel i covers level-0 texels `[i·2ᵏ, (i+1)·2ᵏ)`, whatever the slot's
+ * alignment, and is the mean of the four level k−1 texels under it (in linear light). Only texels wholly inside the
+ * cookie's slot are written, so a neighbour's texels are never touched; down to the rectangle's last mip
+ * (`CookieRect.mips`, where its shorter side is `COOKIE_MIN_MIP_SIZE`).
+ *
+ * References: HDRP's cookie atlas (HDRP Asset: Cookies, 2D Atlas Size, Last Valid Mip); Cigolle et al. 2014 (octahedral
+ * maps, their edge fold).
+ */
+import { linearToSrgb, srgbToLinear } from "../../core/colorSpace";
+import { COOKIE_BORDER, pointCookieDirection, type CookieRect } from "./cookies";
+
+/** A decoded cookie image: RGBA8, sRGB colour, straight alpha, rows top to bottom (as a canvas reads it back). */
+export interface CookieImage {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8Array | Uint8ClampedArray;
+}
+
+/** How a cookie is projected, which sets its border's addressing (see the module). */
+export type CookieProjection = "spot" | "directional" | "point";
+
+/** One mip level's texels to write: atlas texel coordinates at that level, RGBA8 sRGB, rows bottom to top. */
+export interface CookieLevel {
+  readonly level: number;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8Array;
+}
+
+/** sRGB byte to linear, once. */
+const TO_LINEAR = new Float32Array(256);
+for (let i = 0; i < 256; i++) TO_LINEAR[i] = srgbToLinear(i / 255);
+
+const toByte = (linear: number): number => Math.round(Math.min(1, Math.max(0, linearToSrgb(Math.min(1, Math.max(0, linear))))) * 255);
+
+/** The image's linear premultiplied value at texel (x, y) (top-down rows), clamped to the image. */
+function texel(img: CookieImage, x: number, y: number, out: number[]): void {
+  const xi = x < 0 ? 0 : x >= img.width ? img.width - 1 : x;
+  const yi = y < 0 ? 0 : y >= img.height ? img.height - 1 : y;
+  const o = (yi * img.width + xi) * 4;
+  const a = img.data[o + 3]! / 255;
+  out[0] = TO_LINEAR[img.data[o]!]! * a;
+  out[1] = TO_LINEAR[img.data[o + 1]!]! * a;
+  out[2] = TO_LINEAR[img.data[o + 2]!]! * a;
+}
+
+const tap = [0, 0, 0];
+
+/** Bilinear read at image coordinates (px, py) in texels, rows top-down; `wrapX` wraps horizontally (a panorama's seam). */
+function bilinear(img: CookieImage, px: number, py: number, wrapX: boolean, out: number[]): void {
+  const fx = px - 0.5, fy = py - 0.5;
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  out[0] = out[1] = out[2] = 0;
+  for (let j = 0; j < 2; j++) {
+    for (let i = 0; i < 2; i++) {
+      let x = x0 + i;
+      if (wrapX) x = ((x % img.width) + img.width) % img.width;
+      texel(img, x, y0 + j, tap);
+      const w = (i ? tx : 1 - tx) * (j ? ty : 1 - ty);
+      out[0] += tap[0]! * w;
+      out[1] += tap[1]! * w;
+      out[2] += tap[2]! * w;
+    }
+  }
+}
+
+const acc = [0, 0, 0];
+const dir = [0, 0, 0];
+
+/**
+ * The rectangle's own texels at level 0 (`width × height`, linear premultiplied RGB, rows bottom to top): the image
+ * resampled, or for a point light the panorama drawn as octahedral (2 × 2 samples a texel).
+ */
+function rectTexels(img: CookieImage, projection: CookieProjection, width: number, height: number): Float32Array {
+  const out = new Float32Array(width * height * 3);
+  if (projection === "point") {
+    for (let j = 0; j < height; j++) {
+      for (let i = 0; i < width; i++) {
+        acc[0] = acc[1] = acc[2] = 0;
+        for (let s = 0; s < 4; s++) {
+          pointCookieDirection((i + 0.25 + 0.5 * (s & 1)) / width, (j + 0.25 + 0.5 * (s >> 1)) / height, dir);
+          const lon = Math.atan2(dir[0]!, dir[2]!), lat = Math.asin(Math.max(-1, Math.min(1, dir[1]!)));
+          const u = 0.5 + lon / (2 * Math.PI), v = 0.5 + lat / Math.PI;
+          bilinear(img, u * img.width, (1 - v) * img.height, true, tap);
+          acc[0] += tap[0]!;
+          acc[1] += tap[1]!;
+          acc[2] += tap[2]!;
+        }
+        const o = (j * width + i) * 3;
+        out[o] = acc[0]! / 4;
+        out[o + 1] = acc[1]! / 4;
+        out[o + 2] = acc[2]! / 4;
+      }
+    }
+    return out;
+  }
+  // The footprint of a rectangle texel in image texels; a box of n × n bilinear taps over it (1 when it grows).
+  const sx = img.width / width, sy = img.height / height;
+  const nx = Math.min(8, Math.max(1, Math.ceil(sx))), ny = Math.min(8, Math.max(1, Math.ceil(sy)));
+  const wrap = projection === "directional";
+  for (let j = 0; j < height; j++) {
+    const top = (height - 1 - j) * sy; // v up: the rectangle's top row is the image's first
+    for (let i = 0; i < width; i++) {
+      acc[0] = acc[1] = acc[2] = 0;
+      for (let b = 0; b < ny; b++) {
+        for (let a = 0; a < nx; a++) {
+          bilinear(img, (i + (a + 0.5) / nx) * sx, top + ((b + 0.5) / ny) * sy, wrap, tap);
+          acc[0] += tap[0]!;
+          acc[1] += tap[1]!;
+          acc[2] += tap[2]!;
+        }
+      }
+      const o = (j * width + i) * 3, n = nx * ny;
+      out[o] = acc[0]! / n;
+      out[o + 1] = acc[1]! / n;
+      out[o + 2] = acc[2]! / n;
+    }
+  }
+  return out;
+}
+
+/** Rectangle texel (i, j), possibly outside it, to the one its border repeats, by the projection's addressing; into `at`. */
+function address(projection: CookieProjection, i: number, j: number, w: number, h: number, at: number[]): void {
+  if (projection === "spot") {
+    at[0] = i < 0 ? 0 : i >= w ? w - 1 : i;
+    at[1] = j < 0 ? 0 : j >= h ? h - 1 : j;
+  } else if (projection === "directional") {
+    at[0] = ((i % w) + w) % w;
+    at[1] = ((j % h) + h) % h;
+  } else {
+    // The octahedral fold: across a side the map goes on mirrored, the other coordinate flipped.
+    let x = i, y = j;
+    if (x < 0 || x >= w) {
+      x = x < 0 ? -1 - x : 2 * w - 1 - x;
+      y = h - 1 - y;
+    }
+    if (y < 0 || y >= h) {
+      y = y < 0 ? -1 - y : 2 * h - 1 - y;
+      x = w - 1 - x;
+    }
+    at[0] = Math.min(w - 1, Math.max(0, x));
+    at[1] = Math.min(h - 1, Math.max(0, y));
+  }
+}
+
+const at = [0, 0];
+
+/**
+ * Every level of a cookie's slot in the atlas (see the module): level 0 first, each as the atlas texels wholly inside
+ * the slot at that level. `image` is the decoded cookie, `projection` its light's type, `rect` where the allocator put it.
+ */
+export function cookieLevels(image: CookieImage, projection: CookieProjection, rect: CookieRect): CookieLevel[] {
+  const w = rect.width, h = rect.height;
+  const own = rectTexels(image, projection, w, h);
+  // Level 0 over the slot: the rectangle and its border.
+  const sx = rect.x - COOKIE_BORDER, sy = rect.y - COOKIE_BORDER;
+  const sw = w + 2 * COOKIE_BORDER, sh = h + 2 * COOKIE_BORDER;
+  let prev = new Float32Array(sw * sh * 3);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      address(projection, x - COOKIE_BORDER, y - COOKIE_BORDER, w, h, at);
+      const s = (at[1]! * w + at[0]!) * 3, d = (y * sw + x) * 3;
+      prev[d] = own[s]!;
+      prev[d + 1] = own[s + 1]!;
+      prev[d + 2] = own[s + 2]!;
+    }
+  }
+  let px0 = sx, py0 = sy, pw = sw;
+  const levels: CookieLevel[] = [encode(0, px0, py0, pw, sh, prev)];
+  for (let k = 1; k < rect.mips; k++) {
+    const step = 1 << k;
+    // Level k's texels wholly inside the slot.
+    const x0 = Math.ceil(sx / step), x1 = Math.floor((sx + sw) / step);
+    const y0 = Math.ceil(sy / step), y1 = Math.floor((sy + sh) / step);
+    const lw = x1 - x0, lh = y1 - y0;
+    if (lw <= 0 || lh <= 0) break;
+    const next = new Float32Array(lw * lh * 3);
+    for (let y = 0; y < lh; y++) {
+      for (let x = 0; x < lw; x++) {
+        // The four level k−1 texels under it, inside the previous level's range (it is wholly inside the slot too).
+        const cx = 2 * (x0 + x) - px0, cy = 2 * (y0 + y) - py0;
+        const d = (y * lw + x) * 3;
+        for (let c = 0; c < 3; c++) {
+          next[d + c] =
+            (prev[(cy * pw + cx) * 3 + c]! + prev[(cy * pw + cx + 1) * 3 + c]! + prev[((cy + 1) * pw + cx) * 3 + c]! + prev[((cy + 1) * pw + cx + 1) * 3 + c]!) / 4;
+        }
+      }
+    }
+    levels.push(encode(k, x0, y0, lw, lh, next));
+    prev = next;
+    px0 = x0;
+    py0 = y0;
+    pw = lw;
+  }
+  return levels;
+}
+
+/** A level's linear texels as RGBA8 sRGB, alpha 1. */
+function encode(level: number, x: number, y: number, width: number, height: number, linear: Float32Array): CookieLevel {
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0, n = width * height; i < n; i++) {
+    data[i * 4] = toByte(linear[i * 3]!);
+    data[i * 4 + 1] = toByte(linear[i * 3 + 1]!);
+    data[i * 4 + 2] = toByte(linear[i * 3 + 2]!);
+    data[i * 4 + 3] = 255;
+  }
+  return { level, x, y, width, height, data };
+}
