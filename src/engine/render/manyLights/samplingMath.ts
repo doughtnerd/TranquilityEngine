@@ -24,6 +24,8 @@
  *   (dithered offsets, p. 21), so the samples are stratified.
  * - **Sample pixels** (`mlSamplePixel`): with `stride` 2, one pixel of each 2 × 2 cell samples, rotating over 4 frames
  *   with a per-cell offset (p. 24), so every pixel samples once in 4 frames.
+ * - **Where samples are** (`mlSampleIndex`): sample `k` of sample pixel `(x, y)` (a pixel with `stride` 1, a 2 × 2 cell
+ *   with 2) of a `width` × `height` sample grid is row `(k × height + y) × width + x`: one plane per sample number.
  */
 import { shaderSource } from "../shaderSource/shaderSource";
 
@@ -125,5 +127,9 @@ FN(KU, mlSamplePixel, KU cellX, KU cellY, KU frame) {
   VAR(KU, h) = (cellX * 1973u) ^ (cellY * 9277u);
   h = (h ^ (h >> 7u)) * 739982445u;
   return (frame + (h >> 13u)) % 4u;
+}
+
+FN(KU, mlSampleIndex, KU x, KU y, KU k, KU width, KU height) {
+  return (k * height + y) * width + x;
 }
 `);

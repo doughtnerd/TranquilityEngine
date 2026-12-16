@@ -200,3 +200,13 @@ describe("the WGSL and GLSL the kernel compiles", () => {
     expect(SAMPLING_MATH.text("glsl")).toContain("float mlUnlistedScale(");
   });
 });
+
+describe("where samples are stored", () => {
+  const sampleIndex = js.fn("mlSampleIndex") as F as (x: number, y: number, k: number, w: number, h: number) => number;
+  it("gives every sample of a sample grid its own row, one plane a sample number", () => {
+    const seen = new Set<number>();
+    for (let k = 0; k < 4; k++) for (let y = 0; y < 5; y++) for (let x = 0; x < 7; x++) seen.add(sampleIndex(x, y, k, 7, 5));
+    expect([...seen].sort((a, b) => a - b)).toEqual(Array.from({ length: 4 * 5 * 7 }, (_, i) => i));
+    expect(sampleIndex(0, 0, 1, 7, 5)).toBe(35);
+  });
+});
