@@ -11,7 +11,9 @@
  * layout is their storage layout.
  *
  * **Spaces.** View space is Babylon's left-handed one: +Z forward, so a pixel's view depth is positive and equals the
- * geometry pass's view depth (`babylon/geometryPasses.ts`). Screen pixels run from the internal viewport's top left.
+ * geometry pass's view depth (`babylon/geometryPasses.ts`). Screen pixels run from the internal viewport's corner at the
+ * texture's row 0, which is the **bottom** of the view (NDC y = −1), as Babylon's WebGPU render targets store the image
+ * (`gridMath.ts`); x right, y up.
  */
 import { wgslStruct, wgslWordConstants, type GpuRecord, type RecordField } from "../clusters/layout";
 
@@ -131,6 +133,8 @@ export const MAX_LIGHTS = SAMPLE_PACKED.INDEX_MASK;
  *   samples per sample pixel, and 1 (every pixel samples) or 2 (one pixel of each 2 × 2).
  * - `SCREEN_STEPS`, `DEPTH_LEVELS`, `FLAGS` (u32): the screen march's steps, the depth chain's levels, `VIEW_FLAGS`.
  * - `LIST_TILES_X`, `SAMPLE_WIDTH`, `SAMPLE_HEIGHT` (u32): visible-list tiles across, and the sample pixels' grid.
+ * - `PREVIOUS_SIZE` (vec2f): last frame's internal viewport in pixels (dynamic resolution moves it), where the history,
+ *   the lists and last frame's samples were written (wave 2).
  */
 export const PARAMS = {
   WORDS: 80,
@@ -164,8 +168,7 @@ export const PARAMS = {
   LIST_TILES_X: 75,
   SAMPLE_WIDTH: 76,
   SAMPLE_HEIGHT: 77,
-  PAD0: 78,
-  PAD1: 79,
+  PREVIOUS_SIZE: 78,
 } as const;
 /** `PARAMS.FLAGS` bits: the history was cut (no reprojection: lists empty, unlisted share 50 %); the depth chain is valid. */
 export const VIEW_FLAGS = { CUT: 1, DEPTH_SKIP: 2 } as const;
@@ -271,8 +274,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("listTilesX", PARAMS.LIST_TILES_X),
       u32("sampleWidth", PARAMS.SAMPLE_WIDTH),
       u32("sampleHeight", PARAMS.SAMPLE_HEIGHT),
-      u32("pad0", PARAMS.PAD0),
-      u32("pad1", PARAMS.PAD1),
+      { name: "previousSize", word: PARAMS.PREVIOUS_SIZE, type: "vec2f" },
     ],
   },
   {

@@ -16,7 +16,7 @@
  * rebuilds on a new device (a lost device's objects never come back).
  */
 import type { GpuEncoder } from "./commands";
-import { dispatchGroups } from "./layout";
+import { dispatchGroups, MAX_WORKGROUPS_PER_DIMENSION } from "./layout";
 
 // The few WebGPU types used (the DOM lib in this TypeScript has none).
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -58,9 +58,10 @@ export function storageBufferFactory(device: GpuDevice, extraUsage = 0): BufferF
 /**
  * What a binding holds: `read` a read-only storage buffer (`var<storage, read>`), `storage` a
  * read-write one (`var<storage, read_write>`, atomics too), `texture` an unfilterable float texture
- * (`texture_2d<f32>`, read with `textureLoad`).
+ * (`texture_2d<f32>`, read with `textureLoad`), `writeTexture` a write-only `rgba16float` storage texture
+ * (`texture_storage_2d<rgba16float, write>`, written with `textureStore`; ADR 0783's lighting textures).
  */
-export type GpuBindingKind = "read" | "storage" | "texture";
+export type GpuBindingKind = "read" | "storage" | "texture" | "writeTexture";
 
 export interface GpuBinding {
   binding: number;
@@ -98,7 +99,9 @@ export function bindGroupLayoutEntries(bindings: readonly GpuBinding[]): unknown
   return bindings.map(({ binding, kind }) =>
     kind === "texture"
       ? { binding, visibility: COMPUTE, texture: { sampleType: "unfilterable-float" } }
-      : { binding, visibility: COMPUTE, buffer: { type: kind === "read" ? "read-only-storage" : "storage" } },
+      : kind === "writeTexture"
+        ? { binding, visibility: COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } }
+        : { binding, visibility: COMPUTE, buffer: { type: kind === "read" ? "read-only-storage" : "storage" } },
   );
 }
 
@@ -239,12 +242,15 @@ export class GpuKernel {
   encode(encoder: Pick<GpuEncoder, "beginComputePass">, group: unknown, dispatches: readonly GpuDispatch[]): void {
     if (this.isLost) return;
     const pass = encoder.beginComputePass();
-    for (const d of dispatches) {
-      const [x, y] = dispatchGroups(d.items, this.spec.workgroup);
-      if (x === 0) continue;
+    // No tuple per dispatch (ADR 0783's passes record every frame and allocate nothing): `dispatchGroups` inline.
+    for (let i = 0; i < dispatches.length; i++) {
+      const d = dispatches[i]!;
+      const n = Math.ceil(Math.max(0, d.items) / this.spec.workgroup);
+      if (n === 0) continue;
+      const x = Math.min(n, MAX_WORKGROUPS_PER_DIMENSION);
       pass.setPipeline(this.pipelines.get(d.entry));
       pass.setBindGroup(0, group);
-      pass.dispatchWorkgroups(x, y);
+      pass.dispatchWorkgroups(x, Math.ceil(n / x));
     }
     pass.end();
   }
