@@ -22,7 +22,7 @@ export interface DrawingEngine {
   /** WebGPU: the pass's bundle list, which a played-back draw (ADR 0737) adds its recorded bundle to. */
   _bundleList?: { addBundle(bundle: object): void };
   /** WebGPU: the draw context of the draw being made; `fastBundle` is the bundle it recorded. */
-  _currentDrawContext?: { fastBundle?: object } | null;
+  _currentDrawContext?: object | null;
 }
 
 // Babylon's Constants.MATERIAL_*: the fill / draw modes that make triangles.
@@ -113,7 +113,7 @@ export class DrawCounter {
 
   /** Note the triangles of the bundle the draw just made recorded (or reused), for when it is played back. */
   private remember(engine: DrawingEngine, tris: number): void {
-    const bundle = engine._currentDrawContext?.fastBundle;
+    const bundle = (engine._currentDrawContext as { fastBundle?: object } | null | undefined)?.fastBundle;
     if (bundle && this.bundles.get(bundle) !== tris) this.bundles.set(bundle, tris);
   }
 }
