@@ -41,7 +41,7 @@ import type { VsmAlphaSource, VsmRaster, VsmRasterBin, VsmVertexFormat } from ".
 import { thinInstancesVersion } from "./localShadows";
 import { fadesIn } from "./lodFade";
 import { shadowMoves } from "./movingShadows";
-import { drawTakesPart } from "./queues";
+import { drawTakesPart, queueOfDraw } from "./queues";
 
 /** A caster's row, kept and changed in place. */
 interface Row {
@@ -227,7 +227,7 @@ export class VsmCasterFeed {
       const subMesh = subMeshes[s]!;
       const material = subMesh.getMaterial() ?? null;
       if (material && !drawTakesPart(e.mesh, material, "castShadows")) continue;
-      const cutout = !!material && material.needAlphaTesting();
+      const cutout = !!material && queueOfDraw(e.mesh, material) === "cutout"; // ADR 0779 §1: the queue decides, as `clusterShadows.ts`
       e.parts.push({ subMesh, material, bins: [null, null], cutout, alpha: null, alphaTexture: cutout ? alphaTextureOf(material) : null });
     }
     const count = e.instances * e.parts.length;
