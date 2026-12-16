@@ -3,6 +3,7 @@ import {
   createPlanarView,
   mirrorMatrix,
   obliqueProjection,
+  obliqueProjectionFor,
   PLANAR_EVERY_FRAME,
   PLANAR_RESOLUTION_SCALE,
   PLANAR_RESOLUTIONS,
@@ -199,6 +200,66 @@ describe("planar reflection views (ADR 0785 §1)", () => {
       const a = obliqueProjection(perspective(1, 1.5, 0.1, 50, false), [0.1, 0.9, 0.3, -2], false, new Float32Array(16));
       const b = obliqueProjection(perspective(1, 1.5, 0.1, 50, true), [0.1, 0.9, 0.3, -2], true, new Float32Array(16));
       for (const i of [0, 1, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15]) expect(a[i]).toBeCloseTo(b[i], 5);
+    });
+  });
+
+  describe("obliqueProjectionFor (reversed and standard depth)", () => {
+    /** Babylon's reversed projections: [0, 1] `z' = w − z`, [−1, 1] `z' = −z` of the standard one. */
+    const reversedOf = (p: Float32Array, halfZ: boolean): Float32Array => {
+      const r = Float32Array.from(p);
+      for (let c = 2; c < 16; c += 4) r[c] = halfZ ? p[c + 1] - p[c] : -p[c];
+      return r;
+    };
+    const plane: Plane = [0.1, 0.8, 0.3, -2];
+    for (const halfZ of [false, true]) {
+      for (const reversed of [false, true]) {
+        const label = `${halfZ ? "[0, 1]" : "[−1, 1]"}, ${reversed ? "reversed" : "standard"}`;
+        const standard = perspective(1, 16 / 9, 0.1, 100, halfZ);
+        const proj = reversed ? reversedOf(standard, halfZ) : standard;
+        // The near depth is where the plane lands: 1 reversed (either range), else 0 or −1; the far depth the other end.
+        const nearDepth = reversed ? 1 : halfZ ? 0 : -1;
+        const farDepth = reversed ? (halfZ ? 0 : -1) : 1;
+
+        it(`${label}: the plane lands on the near depth, the far corner on the far depth, behind the plane is clipped`, () => {
+          const out = obliqueProjectionFor(proj, plane, halfZ, reversed, new Float32Array(16));
+          // Points on the plane (in front of the eye).
+          for (const [x, y] of [[0, 2], [1, 1], [-2, 0.5]]) {
+            const z = (2 - plane[0] * x - plane[1] * y) / plane[2];
+            expect(ndc([x, y, z], out)[2]).toBeCloseTo(nearDepth, 3);
+          }
+          const sx = plane[0] < 0 ? -1 : 1;
+          const sy = plane[1] < 0 ? -1 : 1;
+          expect(ndc([(sx * 100) / proj[0], (sy * 100) / proj[5], 100], out)[2]).toBeCloseTo(farDepth, 3);
+          // In front of the plane (kept) and behind it (clipped), through the depth test each convention uses.
+          const kept = point([0, 4, 6], out);
+          const cut = point([0, 0, 3], out);
+          const inside = (c: number[]) => (reversed ? c[2] <= c[3] : c[2] >= (halfZ ? 0 : -c[3]));
+          expect(inside(kept)).toBe(true);
+          expect(inside(cut)).toBe(false);
+        });
+
+        it(`${label}: x, y and w are the input's, and it is obliqueProjection where depth is standard`, () => {
+          const out = obliqueProjectionFor(proj, plane, halfZ, reversed, new Float32Array(16));
+          for (const i of [0, 1, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15]) expect(out[i]).toBeCloseTo(proj[i], 6);
+          if (!reversed) expect(Array.from(out)).toEqual(Array.from(obliqueProjection(proj, plane, halfZ, new Float32Array(16))));
+        });
+      }
+    }
+
+    it("reversed: obliqueProjection alone would put the plane at the far depth (why the depth is turned first)", () => {
+      const proj = reversedOf(perspective(1, 1, 0.1, 100, true), true);
+      const naive = obliqueProjection(proj, plane, true, new Float32Array(16));
+      const z = (2 - plane[1] * 2) / plane[2];
+      expect(ndc([0, 2, z], naive)[2]).not.toBeCloseTo(1, 2);
+      expect(ndc([0, 2, z], obliqueProjectionFor(proj, plane, true, true, new Float32Array(16)))[2]).toBeCloseTo(1, 3);
+    });
+
+    it("writes and returns out, leaving the input as it was", () => {
+      const proj = reversedOf(perspective(1, 1, 0.1, 100, false), false);
+      const before = Array.from(proj);
+      const out = new Float32Array(16);
+      expect(obliqueProjectionFor(proj, plane, false, true, out)).toBe(out);
+      expect(Array.from(proj)).toEqual(before);
     });
   });
 

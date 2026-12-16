@@ -1,0 +1,360 @@
+// ADR 0785 §1: planar reflection probes on the Babylon backend, without a GPU. The views' tasks in a camera's frame graph
+// (counts, sizes, MSAA, refresh modes, ranking), their mirrored cameras (oblique near plane in either depth convention,
+// winding flipped, layers), and the receivers' shader in WGSL and GLSL.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import type { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
+import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
+import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { Color4 } from "@babylonjs/core/Maths/math.color.js";
+import { Vector3 as BabylonVector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { World } from "../core/World";
+import { Assets, Engine, GameObject, PlanarReflectionProbe, SceneManager, Vector2 } from "../index";
+import type { CameraView } from "../render/babylon/cameraView";
+import { BabylonFrame } from "../render/babylon/frameGraph";
+import { drawsInPlanarViews, leaveOutOfPlanarViews, planarReceiverView, setPlanarReceivers } from "../render/babylon/planarReceiver";
+import { PlanarReflectionsFeature } from "../render/babylon/planarReflections";
+import "../render/babylon/viewValues";
+import { Graphics } from "../render/Graphics";
+import type { PostEffects } from "../render/postEffects";
+import { PLANAR_VEC4S } from "../render/planarSample";
+import { nullEngine, shaderText } from "./pbrShaderSource";
+
+const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
+
+describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", () => {
+  let engine: Engine;
+  let babylon: NullEngine;
+  let scene: Scene;
+  let camera: TargetCamera;
+  let frame: BabylonFrame;
+  let feature: PlanarReflectionsFeature;
+  let view: CameraView;
+  let added: ReturnType<typeof vi.spyOn>;
+  let restore: (() => void)[] = [];
+  const before = Graphics.quality;
+
+  beforeEach(async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+    engine = await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    babylon = new NullEngine({ renderWidth: 640, renderHeight: 360, textureSize: 512, deterministicLockstep: false, lockstepMaxSteps: 1 });
+    (babylon as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    scene = new Scene(babylon);
+    camera = new TargetCamera("main", new BabylonVector3(0, 1, -5), scene);
+    camera.setTarget(new BabylonVector3(0, 1, 0));
+    frame = new BabylonFrame(scene);
+    feature = new PlanarReflectionsFeature(scene);
+    view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx", exposure: 1 };
+    added = vi.spyOn(FrameGraph.prototype, "addTask");
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.resolve());
+    const run = vi.spyOn(scene, "render").mockImplementation(() => {});
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    restore = [() => build.mockRestore(), () => run.mockRestore(), () => logged.mockRestore(), () => added.mockRestore()];
+  });
+
+  afterEach(() => {
+    for (const r of restore) r();
+    feature.dispose();
+    frame.dispose();
+    scene.dispose();
+    babylon.dispose();
+    engine.dispose();
+    Graphics._apply(before);
+  });
+
+  /** A mirror facing the camera (its +Z turned to −Z) at `x`, 4 m wide. */
+  const mirror = (x = 0, props: Record<string, unknown> = {}) => {
+    const n = GameObject.create("mirror");
+    n.transform!.position.set(x, 1, 0);
+    n.transform!.eulerAngles = [0, Math.PI, 0];
+    return n.addBehavior(PlanarReflectionProbe, { size: new Vector2(4, 3), ...props });
+  };
+  /**
+   * One frame: the World steps, the feature syncs, the camera's graph draws. A frame whose layout changed builds the
+   * graph first (asynchronously, without drawing): it is drawn once built, as the next frame would.
+   */
+  const draw = async () => {
+    engine.step(1 / 60);
+    feature.sync(World.require());
+    frame.render([view], [], [], 1);
+    if (frame.ready) return;
+    await vi.waitFor(() => expect(frame.ready).toBe(true));
+    frame.render([view], [], [], 1);
+  };
+  const tasks = (): FrameGraphTask[] => (added.mock.calls as unknown as [FrameGraphTask][]).map((call) => call[0]);
+  /** The task last added under `name` (the graph is rebuilt when the layout changes). */
+  const named = <T = FrameGraphTask>(name: string): T => tasks().filter((t) => t.name === name).at(-1) as T;
+  const names = () => tasks().map((t) => t.name);
+  const drawsSlot = (k: number) => !named<FrameGraphObjectRendererTask>(`render${1000 + k}`).disabled;
+
+  describe("how many views, how big, how sampled (§1.5)", () => {
+    for (const [tier, count] of [["Low", 0], ["Medium", 1], ["High", 2], ["Ultra", 4]] as const) {
+      it(`${tier}: ${count} view(s) of five probes`, () => {
+        Graphics._apply(tier);
+        for (let i = 0; i < 5; i++) mirror(i * 5);
+        engine.step(1 / 60);
+        feature.sync(World.require());
+        const r = feature.request(view, 0);
+        if (count === 0) expect(r).toBeNull();
+        else expect(r).toMatchObject({ views: count });
+      });
+    }
+
+    it("Ultra: one view per probe for 0 to 4 probes, each drawn and handed to the receivers", async () => {
+      Graphics._apply("Ultra");
+      for (let n = 0; n <= 4; n++) {
+        if (n > 0) mirror(n * 1.2 - 3, { size: new Vector2(1, 1) });
+        await draw();
+        expect(feature.request(view, 0)?.views ?? 0).toBe(n);
+        if (n > 0) expect(planarReceiverView(scene, camera).count).toBe(n);
+      }
+    });
+
+    it("at most the live probes (a disabled probe doesn't count), none without any", () => {
+      Graphics._apply("Ultra");
+      engine.step(1 / 60);
+      feature.sync(World.require());
+      expect(feature.request(view, 0)).toBeNull();
+      mirror(0);
+      mirror(5);
+      const off = mirror(10);
+      off.enabled = false;
+      engine.step(1 / 60);
+      feature.sync(World.require());
+      expect(feature.request(view, 0)).toMatchObject({ views: 2 });
+    });
+
+    it("scale: the tier's planarResolution for `tier`, else the probe's share; the largest live probe's", () => {
+      Graphics._apply("High"); // planarResolution 0.5
+      const p = mirror(0);
+      const sync = () => (engine.step(1 / 60), feature.sync(World.require()), feature.request(view, 0)!.scale);
+      expect(sync()).toBe(0.5);
+      for (const [res, scale] of [["quarter", 0.25], ["half", 0.5], ["full", 1]] as const) {
+        p.resolution = res;
+        expect(sync()).toBe(scale);
+      }
+      p.resolution = "quarter";
+      mirror(5, { resolution: "full" });
+      expect(sync()).toBe(1);
+    });
+
+    for (const [tier, msaa] of [["Medium", false], ["High", true], ["Ultra", true]] as const) {
+      it(`${tier}: MSAA ${msaa ? "4×" : "off"} on the view's targets, rgba16float, at the scaled size`, async () => {
+        Graphics._apply(tier);
+        mirror(0);
+        await draw();
+        expect(feature.request(view, 0)!.msaa).toBe(msaa);
+        const clear = named<FrameGraphClearTextureTask>("planar0_0Clear");
+        const tm = named<FrameGraphTask>("planar0_0Clear")["_frameGraph" as never] as unknown as FrameGraph;
+        const options = tm.textureManager.getTextureCreationOptions(clear.targetTexture as number);
+        expect(options.options.samples).toBe(msaa ? 4 : 1);
+        expect(options.options.types).toEqual([Constants.TEXTURETYPE_HALF_FLOAT]);
+        const scale = Graphics.tier.planarResolution;
+        expect(options.size).toEqual({ width: Math.round(640 * scale), height: Math.round(360 * scale) });
+      });
+    }
+
+    it("adds each view's clear, cull and render pass, then the atlas copy, before the camera's render pass", async () => {
+      Graphics._apply("Ultra");
+      mirror(0);
+      mirror(5);
+      await draw();
+      const n = names();
+      for (const k of [0, 1]) for (const t of [`planar0_${k}Clear`, `planar0_${k}Cull`, `render${1000 + k}`]) expect(n).toContain(t);
+      expect(n.indexOf("planarCompose0")).toBeGreaterThan(n.indexOf("render1001"));
+      expect(n.indexOf("planarCompose0")).toBeLessThan(n.lastIndexOf("render0"));
+    });
+  });
+
+  describe("refresh (§1.1) and ranking (§1.5)", () => {
+    it("everyFrame: the first two ranks every frame, later ranks on alternate frames", async () => {
+      Graphics._apply("Ultra");
+      for (let i = 0; i < 4; i++) mirror(i * 1.5 - 2.25);
+      await draw(); // every slot is new: all draw
+      expect([0, 1, 2, 3].map(drawsSlot)).toEqual([true, true, true, true]);
+      const seen: boolean[][] = [];
+      for (let f = 0; f < 4; f++) {
+        await draw();
+        seen.push([0, 1, 2, 3].map(drawsSlot));
+      }
+      for (const s of seen) expect(s.filter(Boolean).length).toBe(3); // two always, one of the other two
+      expect(seen[0]).not.toEqual(seen[1]); // the later two alternate
+      expect(seen[0]).toEqual(seen[2]);
+    });
+
+    it("onEnable: once, then again each time the probe turns on", async () => {
+      Graphics._apply("Medium");
+      const p = mirror(0, { refresh: "onEnable" });
+      await draw();
+      expect(drawsSlot(0)).toBe(true);
+      await draw();
+      await draw();
+      expect(drawsSlot(0)).toBe(false); // kept
+      p.enabled = false;
+      await draw(); // no live probe: no views at all
+      p.enabled = true;
+      await draw();
+      expect(drawsSlot(0)).toBe(true);
+      await draw();
+      expect(drawsSlot(0)).toBe(false);
+    });
+
+    it("onDemand: when first given its slot, then only after capture()", async () => {
+      Graphics._apply("Medium");
+      const p = mirror(0, { refresh: "onDemand" });
+      await draw();
+      expect(drawsSlot(0)).toBe(true);
+      await draw();
+      expect(drawsSlot(0)).toBe(false);
+      p.capture();
+      await draw();
+      expect(drawsSlot(0)).toBe(true);
+      await draw();
+      expect(drawsSlot(0)).toBe(false);
+    });
+
+    it("a probe out of view or seen from behind takes no slot; the receivers get only the drawn ones", async () => {
+      Graphics._apply("High");
+      mirror(0); // in view, facing the camera
+      const behind = GameObject.create("behind");
+      behind.transform!.position.set(0, 1, -20); // behind the camera
+      behind.addBehavior(PlanarReflectionProbe, { size: new Vector2(4, 3) });
+      const away = GameObject.create("away");
+      away.transform!.position.set(3, 1, 0); // in view, but its +Z faces away from the camera
+      away.addBehavior(PlanarReflectionProbe, { size: new Vector2(1, 1) });
+      await draw();
+      const r = planarReceiverView(scene, camera);
+      expect(r.count).toBe(1);
+      expect(drawsSlot(0)).toBe(true);
+      expect(drawsSlot(1)).toBe(false);
+      // Its plane faces the camera: (0, 0, −1), through z = 0.
+      expect(Array.from(r.data.subarray(0, 4)).map((v) => Math.round(v * 1e5) / 1e5 + 0)).toEqual([0, 0, -1, 0]);
+    });
+
+    it("the bigger mirror on screen ranks first, and a probe keeps its slot while it stays ranked", async () => {
+      Graphics._apply("Medium"); // one view
+      const small = mirror(-1, { size: new Vector2(1, 1) });
+      await draw();
+      const r = planarReceiverView(scene, camera);
+      expect(r.data[3 * 4 + 0]).toBeCloseTo(0.5); // half width of the small one
+      mirror(1, { size: new Vector2(4, 3) });
+      await draw();
+      expect(r.data[3 * 4 + 0]).toBeCloseTo(2); // the big one took the slot
+      small.size = new Vector2(8, 6);
+      await draw();
+      expect(r.data[3 * 4 + 0]).toBeCloseTo(4);
+    });
+  });
+
+  describe("the mirrored camera (§1.2)", () => {
+    /** The view's camera, as its render pass draws with it. */
+    const viewCamera = () => named<FrameGraphObjectRendererTask>("render1000").camera;
+
+    for (const reversed of [false, true]) {
+      for (const halfZ of [false, true]) {
+        it(`${reversed ? "reversed" : "standard"} depth, ${halfZ ? "[0, 1]" : "[−1, 1]"}: the mirror is the near plane, the eye mirrored`, async () => {
+          Graphics._apply("Medium");
+          babylon.useReverseDepthBuffer = reversed;
+          (babylon as { isNDCHalfZRange: boolean }).isNDCHalfZRange = halfZ; // WebGPU's depth range; WebGL2's is [−1, 1]
+          camera.getProjectionMatrix(true);
+          mirror(0, { clipOffset: 0 });
+          await draw();
+          const cam = viewCamera();
+          // The eye behind the mirror (z = 0), as far as the camera is in front of it.
+          expect(cam.globalPosition.z).toBeCloseTo(5, 4);
+          expect(cam.globalPosition.y).toBeCloseTo(1, 4);
+          const vp = cam.getViewMatrix().multiply(cam.getProjectionMatrix()).m;
+          const depth = (x: number, y: number, z: number) => {
+            const c = [0, 1, 2, 3].map((j) => x * vp[j] + y * vp[4 + j] + z * vp[8 + j] + vp[12 + j]);
+            return c[2] / c[3];
+          };
+          const near = reversed ? 1 : halfZ ? 0 : -1;
+          expect(depth(0.5, 1.2, 0)).toBeCloseTo(near, 3); // on the mirror
+          const inFront = depth(0, 1, -2); // between the camera and the mirror: what the mirror shows
+          const behind = depth(0, 1, 2); // behind the mirror: clipped
+          const inside = (d: number) => (reversed ? d <= 1 && d >= (halfZ ? 0 : -1) : d >= (halfZ ? 0 : -1) && d <= 1);
+          expect(inside(inFront)).toBe(true);
+          expect(inside(behind)).toBe(false);
+        });
+      }
+    }
+
+    it("draws with the winding flipped and the mirrored eye, only while it draws", async () => {
+      Graphics._apply("Medium");
+      mirror(0);
+      await draw();
+      const task = named<FrameGraphObjectRendererTask>("render1000");
+      const r = task.objectRenderer;
+      r.onInitRenderingObservable.notifyObservers(r);
+      expect(scene._mirroredCameraPosition).toBe(task.camera.globalPosition);
+      r.onFinishRenderingObservable.notifyObservers(r);
+      expect(scene._mirroredCameraPosition).toBeNull();
+    });
+
+    it("draws the camera's layers the probe's cullingMask keeps, never water", async () => {
+      Graphics._apply("Medium");
+      camera.layerMask = 0b111 | (1 << 31); // with the editor's bit
+      mirror(0, { cullingMask: 0b101 });
+      await draw();
+      expect(named<FrameGraphObjectRendererTask>("render1000").camera.layerMask).toBe(0b101);
+      const water = CreateBox("water", { size: 1 }, scene);
+      const box = CreateBox("box", { size: 1 }, scene);
+      leaveOutOfPlanarViews(water);
+      expect(drawsInPlanarViews(water)).toBe(false);
+      expect(drawsInPlanarViews(box)).toBe(true);
+    });
+  });
+
+  it("fills the same receiver record frame after frame (nothing made per frame), every drawn probe in it", async () => {
+    Graphics._apply("Ultra");
+    for (let i = 0; i < 4; i++) mirror(i * 1.5 - 2.25, { refresh: i === 3 ? "onDemand" : "everyFrame" });
+    await draw();
+    await draw();
+    const r = planarReceiverView(scene, camera);
+    const data = r.data;
+    await draw();
+    expect(planarReceiverView(scene, camera).data).toBe(data);
+    expect(r.count).toBe(4);
+    expect(data.length).toBe(4 * PLANAR_VEC4S * 4);
+  });
+});
+
+describe("the planar receivers' shader (ADR 0785 §1.3)", () => {
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`${language}: compiles in only while the scene has planar probes, after the reflection, without stranding a ;`, async () => {
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        const box = CreateBox("b", { size: 1 }, scene);
+        const off = await shaderText(new PBRMaterial("off", scene), box);
+        expect(off.defines).not.toContain("MYCO_PLANAR");
+        setPlanarReceivers(scene, true);
+        const on = await shaderText(new PBRMaterial("on", scene), box);
+        expect(on.defines).toContain("#define MYCO_PLANAR");
+        const f = on.fragment;
+        expect(f).toContain("mycoPlanarLookup(");
+        expect(f).toContain(language === "wgsl" ? "textureSampleLevel(mycoPlanarAtlas, mycoPlanarAtlasSampler" : "textureLod(mycoPlanarAtlas");
+        expect(f).toContain(language === "wgsl" ? "uniforms.mycoPlanar[" : "mycoPlanar[");
+        // After Babylon's reflection block, mixing into its radiance.
+        const read = f.indexOf("#if defined(MYCO_PLANAR) && defined(REFLECTION)");
+        expect(read).toBeGreaterThan(f.indexOf("#define CUSTOM_REFLECTION"));
+        expect(f.slice(read)).toContain("reflectionOut.environmentRadiance");
+        expect(f).not.toMatch(/^\s*;\s*$/m);
+        setPlanarReceivers(scene, false);
+        const again = await shaderText(new PBRMaterial("again", scene), box);
+        expect(again.defines).not.toContain("MYCO_PLANAR");
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+  }
+});

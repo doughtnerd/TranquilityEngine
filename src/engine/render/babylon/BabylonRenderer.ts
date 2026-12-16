@@ -66,7 +66,8 @@ import { BabylonLights2D } from "./lights2D";
 import { LIGHTS_2D_QUALITY } from "../../core/graphics";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMaterials2D } from "./materials2D";
-import { eagerFeature, type BabylonFeatureHost, type FeatureSyncContext } from "./feature";
+import { eagerFeature, lazyFeature, type BabylonFeatureHost, type FeatureSyncContext } from "./feature";
+import { PLANAR_SPEC } from "./planarReceiver"; // also gives every PBR material the planar receiver (ADR 0785 §1.3)
 import { SYNC_PHASES, type SyncPhase } from "../renderFeatures";
 import { BabylonQuadBatches } from "./quadBatches";
 import { BabylonDecals } from "./decals";
@@ -244,7 +245,15 @@ export class BabylonRenderer {
     // 0135, 0140): sprites, tilemaps, then meshes. The `lighting` phase's features (the fog, the Sky
     // plugin's sky) only contribute to the lighting rig, in any order; it resolves after the phase (ADR 0252).
     this.features = new RenderFeatureSet(
-      [eagerFeature(FOG_SPEC, this.fog), eagerFeature(PROBES_SPEC, new ProbesFeature(this.probes, { reflecting: () => this.reflecting }))],
+      [
+        eagerFeature(FOG_SPEC, this.fog),
+        eagerFeature(PROBES_SPEC, new ProbesFeature(this.probes, { reflecting: () => this.reflecting })),
+        // ADR 0785 §1: planar reflection probes' mirrored views, loaded once the World has one.
+        lazyFeature(PLANAR_SPEC, async (cancelled) => {
+          const { PlanarReflectionsFeature } = await import("./planarReflections");
+          return cancelled() ? null : new PlanarReflectionsFeature(scene);
+        }),
+      ],
       plugged,
       this.featureHost(), // the core services plugin features are built from (ADR 0135, 0154)
     );
