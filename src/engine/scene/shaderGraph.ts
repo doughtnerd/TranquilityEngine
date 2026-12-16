@@ -10,6 +10,7 @@
  *   "blendMode": "alpha",            // transparent: "alpha" (default) | "premultiplied" | "additive" | "multiply"
  *   "depthPrepass": false,           // transparent: solid pixels draw into the geometry pass and the shadow maps
  *   "renderPriority": 0,             // a whole number −128…127: sorts within the surface's queue (higher later)
+ *   "reactive": 0,                   // 0 … 1 (ADR 0780 §1.4): how much the temporal upscaler trusts this frame here (animated textures)
  *   "doubleSided": false,
  *   "properties": [{ "name": "Tint", "type": "color", "value": "#ff8800" }],
  *   "nodes": [{ "id": "output", "type": "output", "position": [300, 0] }],

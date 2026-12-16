@@ -143,11 +143,11 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
 }
 
 /**
- * The surface rule a built-in material asset authors (ADR 0779 §3): its `alphaMode` with its blend, depth prepass and
- * priority; hair is always `cutout` (ADR 0691 §3), whatever `alphaMode` says.
+ * The surface rule a built-in material asset authors (ADR 0779 §3): its `alphaMode` with its blend, depth prepass,
+ * priority and reactive value (ADR 0780 §1.4); hair is always `cutout` (ADR 0691 §3), whatever `alphaMode` says.
  */
 function builtinSurfaceRule(settings: MaterialSettings): SurfaceRule {
-  return surfaceRule(settings.shader === "hair" ? "cutout" : settings.alphaMode, settings.blendMode, settings.depthPrepass, settings.renderPriority);
+  return surfaceRule(settings.shader === "hair" ? "cutout" : settings.alphaMode, settings.blendMode, settings.depthPrepass, settings.renderPriority, false, settings.reactive);
 }
 
 /**

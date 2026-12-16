@@ -40,7 +40,7 @@ import { drawAtHalfResolution, emptyLowResDepth, halfResAlphaMode } from "./lowR
 import type { Draw } from "./particleDraw";
 import type { LiveDraw } from "./liveDraws";
 import { FULL_QUAD } from "../particles/cutout";
-import { surfaceOf } from "../surfaceRules";
+import { PARTICLE_REACTIVE, surfaceOf } from "../surfaceRules";
 import { stampSurface } from "./queues";
 
 /** What a draw binds each frame: the run's latest state, uniforms and look-up table. */
@@ -912,7 +912,8 @@ export class KernelDraw implements Draw {
           : Constants.ALPHA_COMBINE;
     // ADR 0779 §3, §5: particles are a transparent surface blended as their settings say; their render order is their
     // priority. Mesh particles write depth but stay blended (no depth prepass: they don't draw into the geometry pass).
-    stampSurface(m, surfaceOf("transparent", out.settings.blending, false, out.settings.renderOrder));
+    // ADR 0780 §1.4: they write no velocity, so the upscaler's reactive mask is raised to `PARTICLE_REACTIVE` under them.
+    stampSurface(m, surfaceOf("transparent", out.settings.blending, false, out.settings.renderOrder, false, PARTICLE_REACTIVE));
     m.setTexture("ktex", texture);
     m.setVector4("kdraw", new Vector4(DRAW_MODE[out.type] ?? 0, out.settings.speedScale, out.settings.lengthScale, out.tiles[0]));
     m.setVector4("kdraw2", new Vector4(out.blendTiles ? 1 : 0, this.soft?.softness ?? 0, out.settings.blending === "premultiplied" ? 1 : 0, out.settings.blending === "additive" ? 1 : 0));
