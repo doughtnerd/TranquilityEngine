@@ -2,6 +2,36 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Impostors and a defect round: shafts, shopfront, foam, rope, clouds, eaves, pier, plaques (2026-12-15)
+
+- **Impostors (ADR 0770):** Unreal's octahedral impostors as a model's last LOD level, baked in the editor (import
+  panel: Generate impostor, Bake Impostor). `island_tree_01` is baked (hemisphere, 16 × 16 frames, 2048 px; the bake took
+  about 2 minutes). The card is drawn as one renderer, lit as PBR, on WebGPU and WebGL2; its variants are warmed with the
+  mesh. The impostor's screen size (a frame's pixels on a 1080-line view) wins over finer mesh levels, as Unreal's
+  impostor LOD does (the trees switch at about 260 m). First looks closed the canopies up: a fixed half-coverage
+  cutoff on averaged mips makes a sparse canopy solid, and coverage-keeping mips did too. Now each frame bakes at 4×
+  and is averaged down, and the card masks coverage with a dither that moves each frame (Unreal's DitherTemporalAA),
+  which TAA blends: at 400 m the impostor trees match the meshes. Forced up close they look soft, as impostors do.
+- **Tavern shafts** were blocky: the froxel grid was fixed. ADR 0771 sizes it from the view (8 px froxels, 128 slices at
+  high), with Unreal's depth distribution and jitter across each froxel. Smooth at high and medium; low is still coarse.
+  Not measured: the cost at 1440p high (about 7.4 M froxels, ~300 MB of atlases).
+- **Curio shop window (ADR 0778):** blended PBR lost its alpha under physical units, so reflections covered the glass;
+  the bay is rebuilt as a shopfront (fascia, sign, pilasters, brick riser). The interior reads dark from outside: its probe
+  (`scenes/main.probes/curio_shop.env`) needs a rebake.
+- **Shore foam (ADR 0772)** is born at the run-up front and decays behind it, with drifting grain: it moves with the swash.
+- **Crane rope (ADR 0773):** two-sided lighting flipped its normal as it swayed; now steady over frames.
+- **Clouds (ADR 0774):** the layer's coverage cut away all the noise below about 0.2, so nothing drew. Coverage is now the
+  share of the shell holding cloud; the sky is retuned (0.4 coverage). Separate issue: stars show at golden hour.
+- **Eave streaks (ADR 0775):** the wall lay on the decal box's face (depth flicker); projectors fade raggedly at their
+  edges and the stains multiply. No rectangles or odd colour near or far.
+- **Pier vanishing and shifting (ADR 0776):** a node-space mesh kept its LOD levels and bounds in model space. Fixed.
+- **Plaques at a distance (ADR 0777):** the canvas draws with a depth bias in depth steps; steady at 200 m.
+- **Checked by eye on WebGPU:** all the above. **On WebGL2:** tavern, impostor trees, shopfront; no shader errors.
+- **Size tripwire 60 → 75 MB:** the folder is now 64 MB; the tree's impostor atlases are 13.9 MB of PNG (colour
+  5.9 MB, normal and depth 8.0 MB; the dilated fill and depth noise don't compress). A lossy format would shrink them
+  but would blur coverage and depth; raised rather than trading the impostor's quality (CLAUDE.md: gates are tripwires).
+- `techdemoLightmaps` "has an entry for exactly the scene's static renderers" fails, as on master.
+
 ## Check round: swash, roofs, hair glint (2026-12-15)
 
 - **Swash** read as an opaque pale plate: three foams each covered the whole run-up sheet. ADR 0768 narrows the lace,

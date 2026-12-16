@@ -55,6 +55,8 @@ applying settings that turn it on, or change it, bakes.
 - Roughness and metallic are not baked: the impostor takes constants from its description, as Unreal's impostor
   material does unless extra maps are baked. The bake writes 0.8 and 0 (a matte, non-metal prop); the description can
   be edited by hand.
+- Each frame renders at up to 4× its size (at most 1024 px) and is averaged down, so thin cutouts keep their share
+  of a texel as coverage; surfaces whose alpha is under one half (cutouts, blended leaves) are left out of the bake.
 - The baker runs on the editor's thumbnail renderer (`render/babylon/previews/impostorBaker.ts`); the capture replaces
   each slot material's final colour with a define-selected record (albedo in sRGB, or normal and depth), so no uniform
   changes between frames. The import panel's "Generate impostor" rows hold the settings and a Bake Impostor button
@@ -71,7 +73,8 @@ description loads the model again.
 (`ModelLods.impostor`, `scene/lod/types.ts`); a model without generated levels gets LOD0 as its only mesh level. The
 level after the last mesh level is the impostor; the cull height stays last. Automatic heights put the impostor where
 the object is about a frame's size on a 1080-line screen (`frames` px per frame side ⇒ height `resolution / frames /
-1080`), and `LODGroup.levels` sets it by hand like any level. The LOD editor preview, `forceLevel`, the level report
+1080`), as Unreal's impostor LOD takes its screen size: a mesh level that would start below that height is skipped,
+so the impostor's screen size wins over finer mesh levels. `LODGroup.levels` sets it by hand like any level. The LOD editor preview, `forceLevel`, the level report
 and the debug colouring count it as a level.
 
 At the impostor level a renderer draws one card for its whole model, not its meshes: a draw key with the card mesh and
@@ -90,8 +93,10 @@ written once in KSL (`render/impostorShading.ts`, ADR 0250) for WGSL, GLSL and t
   are (ADR 0396); it passes the camera and the pixel in model space to the fragment.
 - **Fragment:** the view direction in model space picks the grid cell and its three frames with barycentric weights
   (Unreal's "frame blending"); the pixel's ray is intersected with each frame's plane to find its texel, offset once
-  by that frame's depth (Unreal's parallax); colour, coverage and normal are blended by weight; coverage below one half
-  is discarded; the normal goes to world space and replaces `normalW`. Then Babylon lights it as any PBR surface (sun,
+  by that frame's depth (Unreal's parallax); colour, coverage and normal are blended by weight; the pixel is discarded where
+  the coverage is under a dither threshold (interleaved gradient noise moved each frame: Unreal's DitherTemporalAA
+  opacity mask), so a canopy covering part of a texel draws that share of its pixels and TAA blends them; a fixed
+  half cutoff closed far canopies up (their mips average to more than half) and kept-coverage mips did too; the normal goes to world space and replaces `normalW`. Then Babylon lights it as any PBR surface (sun,
   shadows, clustered lights, probes, fog).
 
 ## Alternatives considered

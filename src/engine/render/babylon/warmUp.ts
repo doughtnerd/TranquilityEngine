@@ -46,6 +46,7 @@ import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFa
 import { cloneMaterial } from "./materialClone";
 import { canLightmap, markLightmapSource, setLightmapST, warmLightmapAtlas } from "./lightmapPlugin";
 import { meshOf } from "./modelVertices";
+import { impostorMaterial } from "./impostorMaterial";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import type { MaterialInstancing } from "../../scene/material";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
@@ -461,7 +462,8 @@ export class PipelineWarmer {
       // As the renderer: slot 0's material asset says how it batches.
       const mode = mats.instancing(w.materials?.[0] || w.material || null, this.deps.levelsApplied?.() ?? false);
       // `fade`: drawn as a crossfade batch draws it (ADR 0542 §4): the fade plugin's variant, never a caster.
-      const place = (mesh: Mesh, material: BabylonMaterial, fogOf: BabylonMaterial, fade = false) => {
+      // `card`: a model's impostor card (ADR 0770), which draws without a lightmap and never casts.
+      const place = (mesh: Mesh, material: BabylonMaterial, fogOf: BabylonMaterial, fade = false, card = false) => {
         if (fade) addLodFade(material);
         mesh.material = material;
         const pbrs = material instanceof MultiMaterial ? material.subMaterials : [material];
@@ -472,7 +474,7 @@ export class PipelineWarmer {
         mesh.applyFog = !mats.fogless(fogOf);
         mesh.isPickable = false;
         // ADR 0690 §7: a lightmapped renderer draws the lightmapped variant (a placeholder atlas stands in for its own).
-        const lightmap = w.lightmapped && canLightmap(material) ? warmLightmapAtlas(w.lightmapped, w.lightmapScale) : null;
+        const lightmap = w.lightmapped && !card && canLightmap(material) ? warmLightmapAtlas(w.lightmapped, w.lightmapScale) : null;
         // Instances and thin instances draw through their source's `_draw` too.
         this.own(mesh, "_draw");
         b.meshes.push(mesh);
@@ -487,17 +489,17 @@ export class PipelineWarmer {
           instance.freezeWorldMatrix(this.matrix.clone());
           if (lightmap) setLightmapST(instance, [1, 1, 0, 0]);
           if (fade) instance.instancedBuffers[LOD_FADE_ATTRIBUTE] = 0;
-          else if (w.castShadows) b.casters.push(instance);
+          else if (w.castShadows && !card) b.casters.push(instance);
         } else if (mode === "thin") {
           mesh.freezeWorldMatrix(Matrix.Identity());
           setThinInstanceMatrices(mesh, this.matrix.toArray() as Float32Array, true);
           if (lightmap) markLightmapSource(mesh, lightmap, new Float32Array([1, 1, 0, 0]));
           if (fade) markFadeSource(mesh, new Float32Array(1));
-          else if (w.castShadows) b.casters.push(mesh);
+          else if (w.castShadows && !card) b.casters.push(mesh);
         } else {
           mesh.freezeWorldMatrix(this.matrix.clone());
           if (lightmap) markLightmapSource(mesh, lightmap);
-          if (w.castShadows) b.casters.push(mesh);
+          if (w.castShadows && !card) b.casters.push(mesh);
         }
       };
       // The copies a material is also drawn in, once per batch: blended (a script fading the renderer), keyword combinations, probe copies.
@@ -536,6 +538,14 @@ export class PipelineWarmer {
         // `LOD_FADE_CROSSFADE` with the rest (ADR 0700 §1): a transition can come as soon as the camera moves. The extra
         // copies' fades wait for the background batches (drawn again there: no compile).
         const fades = Graphics.tier.lodCrossfade && mode !== "off" && (src.lods?.levels.length ?? 1) > 1;
+        // A model's impostor (ADR 0770): its card on the impostor material, drawn by the first mesh that carries it,
+        // plain and as a crossfade from the last mesh level draws it, at the load's speed (a far object starts on it).
+        const impostor = src.lods?.impostor;
+        if (!background && impostor && sources.find((s) => s.lods?.impostor === impostor) === src) {
+          const material = impostorMaterial(this.deps.scene, impostor);
+          place(meshOf(this.deps.scene, `${WARM_PREFIX}${src.name}:impostor`, impostor.card), material, material, false, true);
+          if (Graphics.tier.lodCrossfade && mode !== "off") place(meshOf(this.deps.scene, `${WARM_PREFIX}${src.name}:impostor:fade`, impostor.card), material, material, true, true);
+        }
         if (!background) {
           if (fades && canFade(drawn)) {
             const faded = meshOf(this.deps.scene, `${WARM_PREFIX}${src.name}:fade`, src);

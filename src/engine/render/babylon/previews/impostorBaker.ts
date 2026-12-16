@@ -49,6 +49,9 @@ function captureCode(language: ShaderLanguage, radius: number): { [point: string
   return {
     CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: [
       "#ifdef MYCO_IMPOSTOR_CAPTURE",
+      // A cutout or blended surface (leaves) covers only where its alpha does: the material may blend in the preview
+      // scene, which would draw its cards whole.
+      "if (alpha < 0.5) { discard; }",
       "#ifdef MYCO_IMPOSTOR_CAPTURE_NORMAL",
       // h = dot(p − centre, d): the camera is DISTANCE radii out along d, so h = DISTANCE·r − view depth.
       `finalColor = ${v4}(normalize(normalW) * 0.5 + 0.5, clamp((${DISTANCE.toFixed(1)} * ${r} - (${view} * ${v4}(${pos}, 1.0)).z) / (2.0 * ${r}) + 0.5, 0.0, 1.0));`,
@@ -96,6 +99,40 @@ function boundingSphere(positions: readonly ArrayLike<number>[]): { center: [num
   return { center: c, radius: Math.max(Math.sqrt(r2), 1e-4) };
 }
 
+/**
+ * A rendered frame (`px` square, RGBA8) averaged down by `ss`. Colour: alpha is the covered share, colour the covered
+ * samples' mean. Normal pass (alpha is depth, 0 where nothing drew): normal and depth are the covered samples' means.
+ */
+function downsample(src: Uint8Array, px: number, ss: number, normal: boolean): Uint8Array {
+  if (ss === 1) return src;
+  const out = new Uint8Array((px / ss) * (px / ss) * 4);
+  const n = px / ss;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      let r = 0, g = 0, b = 0, a = 0, w = 0;
+      for (let sy = 0; sy < ss; sy++) {
+        for (let sx = 0; sx < ss; sx++) {
+          const k = ((y * ss + sy) * px + x * ss + sx) * 4;
+          const cover = normal ? (src[k + 3] > 0 ? 1 : 0) : src[k + 3] / 255;
+          r += src[k] * cover;
+          g += src[k + 1] * cover;
+          b += src[k + 2] * cover;
+          a += normal ? src[k + 3] * cover : src[k + 3];
+          w += cover;
+        }
+      }
+      const o = (y * n + x) * 4;
+      if (w > 0) {
+        out[o] = Math.round(r / w);
+        out[o + 1] = Math.round(g / w);
+        out[o + 2] = Math.round(b / w);
+      }
+      out[o + 3] = normal ? (w > 0 ? Math.round(a / w) : 0) : Math.round(a / (ss * ss));
+    }
+  }
+  return out;
+}
+
 /** Bakes `path`'s impostor with `settings` on `engine`. */
 export async function bakeImpostor(engine: AbstractEngine, path: string, settings: ImpostorSettings): Promise<BakedImpostor> {
   const sources = (await loadMeshes(path)).filter((m) => !m.hidden && m.data.indices.length >= 3);
@@ -103,10 +140,14 @@ export async function bakeImpostor(engine: AbstractEngine, path: string, setting
   const { frames, resolution, layout } = settings;
   const framePx = Math.floor(resolution / frames);
   const size = framePx * frames;
+  // Each frame renders at up to 4× its size (≤ 1024 px) and is averaged down, so thin cutouts (leaves) keep their
+  // share of a texel as coverage instead of blobbing at a coarse mip of their own texture.
+  const ss = Math.max(1, Math.min(4, Math.floor(1024 / framePx)));
+  const renderPx = framePx * ss;
   const { center, radius } = boundingSphere(sources.map((s) => s.data.positions));
   const scene = createPreviewScene(engine);
   try {
-    const library = previewMaterials(scene, { time: 0, resolution: [framePx, framePx] }, true);
+    const library = previewMaterials(scene, { time: 0, resolution: [renderPx, renderPx] }, true);
     const drawn = library.slotMaterials({ mesh: path, material: "" }, sources);
     const meshes: Mesh[] = [];
     const plugins: MycoImpostorCapturePlugin[] = [];
@@ -132,7 +173,7 @@ export async function bakeImpostor(engine: AbstractEngine, path: string, setting
     camera.minZ = (DISTANCE - 1.5) * radius;
     camera.maxZ = (DISTANCE + 1.5) * radius;
     scene.activeCamera = camera;
-    const target = new RenderTargetTexture("impostor.frame", { width: framePx, height: framePx }, scene, { generateMipMaps: false, type: Constants.TEXTURETYPE_UNSIGNED_BYTE });
+    const target = new RenderTargetTexture("impostor.frame", { width: renderPx, height: renderPx }, scene, { generateMipMaps: false, type: Constants.TEXTURETYPE_UNSIGNED_BYTE });
     target.clearColor = new Color4(0, 0, 0, 0);
     target.renderList = meshes;
     target.activeCamera = camera;
@@ -151,7 +192,7 @@ export async function bakeImpostor(engine: AbstractEngine, path: string, setting
           camera.setTarget(c);
           scene.render();
           const view = (await target.readPixels()) as ArrayBufferView;
-          const px = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+          const px = downsample(new Uint8Array(view.buffer, view.byteOffset, view.byteLength), renderPx, ss, normal);
           // Rows come back bottom first: row y of the frame is row j·framePx + y of the atlas (v up).
           for (let y = 0; y < framePx; y++) atlas.set(px.subarray(y * framePx * 4, (y + 1) * framePx * 4), ((j * framePx + y) * size + i * framePx) * 4);
         }

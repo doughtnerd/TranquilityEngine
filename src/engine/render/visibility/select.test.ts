@@ -395,10 +395,11 @@ describe("automaticHeights", () => {
     expect(h[0]).toBeCloseTo(0.4, 6);
     expect(h[1]).toBeCloseTo(128 / 1080, 6);
     expect(h[2]).toBe(AUTOMATIC_CULL_HEIGHT);
-    // Without generated levels: LOD0, then the impostor; never a height above the one before.
+    // Without generated levels: LOD0, then the impostor.
     expect(automaticHeights([{ levels: [{ drawError: 0 }], pixelError: 1, impostor }])).toEqual([128 / 1080, AUTOMATIC_CULL_HEIGHT]);
-    const coarse = automaticHeights([{ levels: [{ drawError: 0 }, { drawError: err(0.05) }], pixelError: 1, impostor }]);
-    expect(coarse[1]).toBeCloseTo(0.05, 6);
+    // A mesh level that would start below the impostor's height is skipped (Unreal: the impostor LOD's screen size wins).
+    const fine = automaticHeights([{ levels: [{ drawError: 0 }, { drawError: err(0.05) }, { drawError: err(0.02) }], pixelError: 1, impostor }]);
+    expect(fine.slice(0, 3)).toEqual([128 / 1080, 128 / 1080, 128 / 1080]);
   });
 });
 

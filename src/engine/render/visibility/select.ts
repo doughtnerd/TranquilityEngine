@@ -323,7 +323,8 @@ export function impostorHeight(impostor: { readonly frames: number; readonly res
  * for i + 1 once h < pixelError / (1080 × drawError of i + 1). Every member must be good enough, so each height is the
  * smallest over the members (one past its last level, a member draws its last). The last value is 0.01. With no member
  * levels: `[0]`, LOD0 and never culled. A member's impostor (ADR 0770 §4) is one more level after the last mesh level,
- * taken once the object is about a frame's size (`impostorHeight`, the smallest over the members that have one).
+ * taken once the object is about a frame's size (`impostorHeight`, the smallest over the members that have one), as
+ * Unreal's impostor LOD takes its screen size: mesh levels that would start below that height are skipped.
  */
 export function automaticHeights(meshes: readonly MeshLevelErrors[]): number[] {
   let n = 0;
@@ -334,7 +335,8 @@ export function automaticHeights(meshes: readonly MeshLevelErrors[]): number[] {
   }
   if (impostor < Infinity) {
     const out = n <= 1 ? [] : automaticHeights(meshes.map((m) => ({ levels: m.levels, pixelError: m.pixelError }))).slice(0, n - 1);
-    out.push(out.length ? Math.min(impostor, out[out.length - 1]) : impostor);
+    for (let i = 0; i < out.length; i++) out[i] = Math.max(out[i], impostor);
+    out.push(impostor);
     out.push(Math.min(AUTOMATIC_CULL_HEIGHT, out[out.length - 1]));
     return out;
   }

@@ -8,8 +8,8 @@
  *   axes, for the normals.
  * - **Fragment** (`CUSTOM_FRAGMENT_MAIN_BEGIN`): the view direction picks the grid cell and its three frames
  *   (`IMPOSTOR_SHADING`); each frame is sampled where the pixel's ray meets its plane, moved once along the ray by the
- *   depth there (parallax); colour, coverage and normal blend by the frames' weights. Below half coverage the pixel
- *   is discarded. The normal (model space, made world) becomes `normalW` before the albedo block, the colour (stored
+ *   depth there (parallax); colour, coverage and normal blend by the frames' weights. The pixel is discarded where
+ *   the coverage is under a dither threshold that moves each frame (Unreal's DitherTemporalAA mask; TAA blends it). The normal (model space, made world) becomes `normalW` before the albedo block, the colour (stored
  *   sRGB) the surface albedo (`CUSTOM_FRAGMENT_UPDATE_ALPHA`, before the reflectivity reads it); roughness and metallic
  *   are the bake's constants.
  *
@@ -43,6 +43,8 @@ interface Glue {
   in: (n: string) => string;
   uni: (n: string) => string;
   eye: string;
+  /** The fragment's window position (pixels). */
+  fragCoord: string;
   proj33: string;
   viewBack: string;
   sample: (tex: string, uv: string) => string;
@@ -62,6 +64,7 @@ const GLUE: Record<"wgsl" | "glsl", Glue> = {
     in: (n) => `fragmentInputs.${n}`,
     uni: (n) => `uniforms.${n}`,
     eye: "scene.vEyePosition.xyz",
+    fragCoord: "fragmentInputs.position.xy",
     proj33: "scene.projection[3][3]",
     viewBack: "vec3f(scene.view[0][2], scene.view[1][2], scene.view[2][2])",
     sample: (t, uv) => `textureSample(${t}, ${t}Sampler, ${uv})`,
@@ -79,6 +82,7 @@ const GLUE: Record<"wgsl" | "glsl", Glue> = {
     in: (n) => n,
     uni: (n) => n,
     eye: "vEyePosition.xyz",
+    fragCoord: "gl_FragCoord.xy",
     proj33: "projection[3][3]",
     viewBack: "vec3(view[0][2], view[1][2], view[2][2])",
     sample: (t, uv) => `texture(${t}, ${uv})`,
@@ -141,7 +145,7 @@ function vertexCode(language: "wgsl" | "glsl"): string {
   ].join("\n");
 }
 
-/** The fragment code at the start of `main`: three frames sampled, blended, the pixel discarded below half coverage. */
+/** The fragment code at the start of `main`: three frames sampled, blended, the pixel discarded by dithered coverage. */
 function fragmentBegin(language: "wgsl" | "glsl"): string {
   const g = GLUE[language];
   const w = language === "wgsl";
@@ -176,7 +180,10 @@ function fragmentBegin(language: "wgsl" | "glsl"): string {
     );
   }
   lines.push(
-    "if (mycoCol.a < 0.5) { discard; }",
+    // Coverage dithered against interleaved gradient noise that moves each frame, as Unreal's impostors mask with
+    // DitherTemporalAA: a canopy covering 60 % of a texel draws 60 % of its pixels, which TAA blends, where a fixed
+    // half cutoff would draw all or none and a far canopy would close up.
+    `if (mycoCol.a <= fract(52.9829189 * fract(dot(${g.fragCoord} + 5.588238 * ${B}.w, ${g.v2}(0.06711056, 0.00583715))))) { discard; }`,
     // The colour atlas holds sRGB: linear for lighting.
     `mycoImpAlbedo = pow(max(mycoCol.rgb / mycoCol.a, ${g.v3}(0.0)), ${g.v3}(2.2));`,
     `mycoImpNormalW = normalize(${g.in("vImpX")} * mycoNrm.x + ${g.in("vImpY")} * mycoNrm.y + ${g.in("vImpZ")} * mycoNrm.z + ${g.v3}(1e-6));`,
@@ -248,10 +255,10 @@ export class MycoImpostorPlugin extends MycoMaterialPlugin {
       fragment: "",
     };
   }
-  override bindForSubMesh(ubo: UniformBuffer, _scene: Scene, _engine: AbstractEngine): void {
+  override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
     const i = this.impostor;
     ubo.updateFloat4("mycoImpostorA", i.center[0], i.center[1], i.center[2], i.radius);
-    ubo.updateFloat4("mycoImpostorB", i.frames, Math.floor(i.resolution / i.frames), i.layout === "hemisphere" ? 1 : 0, 0);
+    ubo.updateFloat4("mycoImpostorB", i.frames, Math.floor(i.resolution / i.frames), i.layout === "hemisphere" ? 1 : 0, scene.getFrameId() % 64);
     ubo.setTexture(COLOR, this.color);
     ubo.setTexture(NORMAL, this.normal);
   }
@@ -267,6 +274,7 @@ export class MycoImpostorPlugin extends MycoMaterialPlugin {
 }
 
 function atlas(scene: Scene, path: string): Texture {
+  // Filtered mips: their averaged coverage is the share the dither draws (dilated colour, so nothing bleeds in).
   const t = new Texture(Assets.url(path), scene, { invertY: true, noMipmap: false, samplingMode: Constants.TEXTURE_TRILINEAR_SAMPLINGMODE });
   t.name = `impostor:${path}`;
   t.wrapU = t.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;

@@ -58,7 +58,7 @@ import.meta.glob("../../../samples/techdemo/scripts/**/*.ts", { eager: true });
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/techdemo", import.meta.url));
 /** The size tripwire (plan §4.5). Raise it with a reason in docs/design/techdemo/build-log.md (CLAUDE.md: gates are tripwires). */
-const SIZE_LIMIT_MB = 60;
+const SIZE_LIMIT_MB = 75;
 /** Code and text that need no licence entry (plan §5.1). */
 const UNLICENSED = [/^scripts\//, /^ui\//, /^strings\//, /^tools\//, /^LICENSES\.md$/, /^README\.md$/, /^project\.json$/, /^audio\.json$/, /^sample\.json$/];
 
