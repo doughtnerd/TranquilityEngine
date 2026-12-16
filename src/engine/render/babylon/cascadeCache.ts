@@ -19,6 +19,7 @@ import { CASCADE_GUARD, CASCADE_SETTLE_FRAMES, CachedCascade, settleAgain } from
 import { skippedDraws } from "./asyncPipelines";
 import { CascadeCopy } from "./cascadeCopy";
 import { thinInstancesVersion } from "./localShadows";
+import { fadesIn } from "./lodFade";
 import { shadowMoves } from "./movingShadows";
 import type { Casters, CascadeExpander, CustomRenderList } from "./shadowCulling";
 
@@ -77,7 +78,9 @@ export class CasterWatch {
         s.thin = thin;
         s.movedAt = frame;
       }
-      const still = !mesh.skeleton && !mesh.morphTargetManager && frame - s.movedAt >= s.settle && !shadowMoves(material);
+      // A fade batch's instance changes its dither every frame (ADR 0542 §4, `lodFadeShadows.ts`).
+      const source = (mesh as { sourceMesh?: AbstractMesh }).sourceMesh ?? mesh;
+      const still = !mesh.skeleton && !mesh.morphTargetManager && frame - s.movedAt >= s.settle && !shadowMoves(material) && !fadesIn(source);
       if (s.still && (!still || s.material !== material)) {
         changed.push(...s.box);
         s.still = false;

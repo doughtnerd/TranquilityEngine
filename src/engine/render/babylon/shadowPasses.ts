@@ -1,7 +1,8 @@
 /**
  * The frame graph's shadow maps (ADR 0053, 0688; part of the frame graph, ADR 0693): a task per shadow-casting light,
  * shared by every camera (a plain map, or cascades following the first camera), its filter and bias, and each cascade's
- * caster culling (ADR 0542 §3, `shadowCulling.ts`).
+ * caster culling (ADR 0542 §3, `shadowCulling.ts`). Cluster meshes cast into the cascades from their own culling
+ * (ADR 0781 §7, `clusterShadows.ts`).
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
@@ -16,10 +17,13 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
+import { Graphics } from "../Graphics";
 import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import { CascadeCache, CasterWatch } from "./cascadeCache";
+import { clusterShadowsOf, type ClusterShadowCascades } from "./clusterShadows";
 import "./cascadesGuard";
 import { LocalCasters, localShadowFrame } from "./localShadows";
+import { fadeShadows } from "./lodFadeShadows";
 import { drawTakesPart } from "./queues";
 import { cascadeCasterList, type CascadeExpander, type CasterSize, type CustomRenderList, type ShadowedView } from "./shadowCulling";
 
@@ -103,22 +107,35 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
     // The generator is built when its task records (again when its map changes): it draws only the draws that cast.
     const generator = task?.shadowGenerator as ShadowGenerator | undefined;
     if (generator && generator.customAllowRendering !== castsShadow) generator.customAllowRendering = castsShadow;
+    // ADR 0542 §4: casters in a crossfade dither as on screen (once per generator).
+    if (generator) fadeShadows(generator);
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
       task.shadowMaxZ = s.shadowMaxZ;
       const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
       const casters = task.objectList?.meshes;
       if (!generator || !casters) return;
       const cache = cacheOf(generator);
+      // ADR 0781 §7: the scene's cluster casters, drawn into each cascade from their own culling (`clusterShadows.ts`).
+      const clusterShadows = clusterShadowsOf(generator.getLight().getScene());
       if (cache) {
         if (!changed) {
           changed = [];
           expander()?.changes(changed);
           watchOf(casters).read(casters, expander(), changed);
+          clusterShadows?.changes(changed);
         }
         cache.whole = drawUndrawn;
         cache.update(changed, `${s.bias}|${s.normalBias}|${s.kernel}|${s.casterThreshold}`);
       }
       cullCascades(generator, casters, cache, expander, sizeFor(task, s), oneView && !drawUndrawn ? task.camera : null);
+      if (clusterShadows) {
+        const eye = task.camera?.globalPosition;
+        if (eye) eye.toArray(eyeAt);
+        // The error at one shadow texel, over the tier's LOD bias as the camera views' (`meshes.ts`); ADR 0710's threshold
+        // from the camera, as the classic casters'.
+        const pixelError = 1 / Math.max(Graphics.tier.lodBias, 1e-3);
+        clusterShadows.follow(generator as unknown as ClusterShadowCascades, eye ? eyeAt : null, s.casterThreshold, pixelError, cache?.wanted ?? null);
+      }
     } else if (task?.shadowGenerator && s.light.getTypeID() === LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT) {
       cullDirectional(task.shadowGenerator as ShadowGenerator, expander, sizeFor(task, s));
     }
@@ -126,6 +143,8 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
 }
 
 const localCasters = new LocalCasters();
+/** The camera's place, handed to the cluster shadows' culling (ADR 0710). */
+const eyeAt = new Float32Array(3);
 
 /** Each cascaded generator's cache (ADR 0741), and what follows each renderer's casters. */
 const caches = new WeakMap<CascadedShadowGenerator, CascadeCache>();

@@ -10,6 +10,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import { CasterWatch } from "./cascadeCache";
+import { markFadeSource } from "./lodFade";
 import { markShadowMoves } from "./movingShadows";
 import { cascadeCasterList, type CascadeExpander, type Casters } from "./shadowCulling";
 
@@ -61,6 +62,15 @@ describe("casters a kept cascade follows (ADR 0741)", () => {
     expect([skinned, waving, plain].map((m) => watch.moves(m))).toEqual([true, true, false]);
     plain.material = new StandardMaterial("other", scene);
     expect(frame([skinned, waving, plain])).toEqual([1.5, 1.5]);
+  });
+
+  it("counts instances of a fade-batch source as movers: their dither changes every frame (ADR 0542 §4)", () => {
+    const source = box("fading", 0);
+    markFadeSource(source);
+    const instance = source.createInstance("fading-1");
+    const plain = box("plain", 3);
+    expect(frame([instance, plain])).toEqual([2.5]);
+    expect([watch.moves(instance), watch.moves(plain)]).toEqual([true, false]);
   });
 
   it("leaves casters that stand for many to their expander", () => {

@@ -104,6 +104,30 @@ const WGSL_FRAGMENT_BEGIN = `
 #endif
 `;
 
+/** The fade's code at each of its four points, in `language`: the plugin's, and the shadow map variant's (`lodFadeShadows.ts`). */
+export interface LodFadeCode {
+  readonly vertexDefinitions: string;
+  readonly vertexEnd: string;
+  readonly fragmentDefinitions: string;
+  readonly fragmentBegin: string;
+}
+
+const GLSL_CODE: LodFadeCode = { vertexDefinitions: GLSL_VERTEX_DEFINITIONS, vertexEnd: GLSL_VERTEX_END, fragmentDefinitions: GLSL_FRAGMENT_DEFINITIONS, fragmentBegin: GLSL_FRAGMENT_BEGIN };
+const WGSL_CODE: LodFadeCode = { vertexDefinitions: WGSL_VERTEX_DEFINITIONS, vertexEnd: WGSL_VERTEX_END, fragmentDefinitions: WGSL_FRAGMENT_DEFINITIONS, fragmentBegin: WGSL_FRAGMENT_BEGIN };
+
+/** The crossfade's code in `language`, each part under `#ifdef MYCO_LOD_FADE`. */
+export function lodFadeCode(language: ShaderLanguage | undefined): LodFadeCode {
+  return language === ShaderLanguage.WGSL ? WGSL_CODE : GLSL_CODE;
+}
+
+/** The define a fading effect compiles with. */
+export const LOD_FADE_DEFINE = "#define MYCO_LOD_FADE";
+
+/** Whether `mesh` is a fade-batch source (`markFadeSource`): what it draws reads `mycoLodFade` per instance. */
+export function fadesIn(mesh: AbstractMesh): boolean {
+  return fadeSources.has(mesh);
+}
+
 /** @internal The dithered LOD crossfade plugin (ADR 0542 §4). */
 export class MycoLodFadePlugin extends MycoMaterialPlugin {
   constructor(material: Material) {
@@ -127,12 +151,10 @@ export class MycoLodFadePlugin extends MycoMaterialPlugin {
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
-    if (shaderType === "vertex") {
-      return { CUSTOM_VERTEX_DEFINITIONS: wgsl ? WGSL_VERTEX_DEFINITIONS : GLSL_VERTEX_DEFINITIONS, CUSTOM_VERTEX_MAIN_END: wgsl ? WGSL_VERTEX_END : GLSL_VERTEX_END };
-    }
+    const code = lodFadeCode(shaderLanguage);
+    if (shaderType === "vertex") return { CUSTOM_VERTEX_DEFINITIONS: code.vertexDefinitions, CUSTOM_VERTEX_MAIN_END: code.vertexEnd };
     if (shaderType !== "fragment") return null;
-    return { CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_FRAGMENT_DEFINITIONS : GLSL_FRAGMENT_DEFINITIONS, CUSTOM_FRAGMENT_MAIN_BEGIN: wgsl ? WGSL_FRAGMENT_BEGIN : GLSL_FRAGMENT_BEGIN };
+    return { CUSTOM_FRAGMENT_DEFINITIONS: code.fragmentDefinitions, CUSTOM_FRAGMENT_MAIN_BEGIN: code.fragmentBegin };
   }
 }
 
@@ -142,14 +164,20 @@ export function canFade(material: Material): boolean {
   return material instanceof PBRBaseMaterial || material instanceof StandardMaterial;
 }
 
-/** Give a material (each part of a multi-material) the fade plugin, once. */
+/**
+ * Give a material (each part of a multi-material) the fade plugin, once. A material that draws its own shadow depth
+ * (`shadowDepthWrapper`: shader graphs, terrain) gets it on the wrapper's base material too, since shadow maps compile
+ * that one's effect: its shadow fades with it (ADR 0542 §4, `lodFadeShadows.ts`).
+ */
 export function addLodFade(material: Material): void {
   if (material instanceof MultiMaterial) {
     for (const m of material.subMaterials) if (m) addLodFade(m);
     return;
   }
-  if (!canFade(material) || material.pluginManager?.getPlugin(PLUGIN_NAME)) return;
-  new MycoLodFadePlugin(material);
+  if (!canFade(material)) return;
+  if (!material.pluginManager?.getPlugin(PLUGIN_NAME)) new MycoLodFadePlugin(material);
+  const depth = material.shadowDepthWrapper?.baseMaterial;
+  if (depth && depth !== material) addLodFade(depth);
 }
 
 /**

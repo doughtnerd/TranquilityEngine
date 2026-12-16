@@ -31,6 +31,8 @@ import type { ViewKind } from "../visibility/types";
 import type { FeatureView, ViewDrawing } from "./feature";
 import { addClusterLatePass, clusterViewDepthDrawn } from "./clusterDraws";
 import { viewDepthDrawn } from "./gpuDraws";
+import type { ClusterScene } from "../clusters/index";
+import { ClusterShadows, type ClusterShadowDevice } from "./clusterShadows";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 
@@ -541,5 +543,26 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     const internal = Math.round(0.5 * nullEngine.getRenderHeight());
     expect(internal).not.toBe(1080);
     expect(gpu.wrote([internal / 2, 1])).toBe(true);
+  });
+
+  it("tells the cluster shadows where the instances a view draws through clusters cast from (ADR 0781 §7)", async () => {
+    // The cascades' culling isn't asked anything here: only where casters stand (`clusterShadows.test.ts` has the rest).
+    const shadows = ClusterShadows.attach(scene, {} as ClusterScene, gpu.device as unknown as ClusterShadowDevice);
+    rock("a", 3);
+    rock("quiet", 6).castShadows = false;
+    const s = await service();
+    await settle(() => [view(s, "game", "camera")]);
+    const out: number[] = [];
+    shadows.changes(out);
+    expect(out).toHaveLength(6); // the rock that casts, not the one that doesn't
+    const [x0, , z0, x1, , z1] = out;
+    expect([x0! < 0 && x1! > 0, z0! > 2 && z0! < 3 && z1! > 3 && z1! < 4]).toEqual([true, true]);
+    // In the scene view it draws classic, and casts classic: it goes from the cluster casters.
+    frame();
+    feature.prepareViews([view(s, "scene", "sceneView")], null);
+    out.length = 0;
+    shadows.changes(out);
+    expect(out).toHaveLength(6);
+    shadows.dispose();
   });
 });

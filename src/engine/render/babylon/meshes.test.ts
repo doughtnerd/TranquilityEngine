@@ -418,7 +418,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     /** A view's instances, finest level first: [triangles, fade value (undefined: a steady batch)]. */
     const fades = (list: readonly AbstractMesh[]) => list.map((m) => [drawnTriangles([m])[0], fadeOf(m)] as const).sort((a, b) => b[0] - a[0]);
 
-    it("draws both levels in reserved fade batches for fadeDuration, casters switching at the midpoint, then one steady level", async () => {
+    it("draws both levels in reserved fade batches for fadeDuration, the casters too with the same values, then one steady level", async () => {
       picking = true; // per-instance fade values (the thin path: below)
       const camera = eye();
       const { group: g } = group("rock", 4); // level 2
@@ -428,11 +428,6 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
       const [steady2] = listOf(prepare(), 0) as InstancedMesh[];
       expect(fades([steady2])).toEqual([[tris(2), undefined]]);
       const made = new Set(scene.meshes); // the fade batches are reserved by now
-      const casterTris = () => {
-        const out: AbstractMesh[] = [];
-        feature.casters(out);
-        return drawnTriangles(out);
-      };
       // Level 1 now: a 0.3 s fade starts in the camera; a probe-like view that doesn't persist snaps.
       g.node.transform!.position.set(0, 0, 2);
       frame();
@@ -451,12 +446,18 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
       }
       expect(start).not.toContain(steady2); // the view draws no steady drawable meanwhile
       expect(fades(listOf(drawing, 1))).toEqual([[tris(1), undefined]]);
-      expect(casterTris()).toEqual([tris(2)]);
-      const casting: AbstractMesh[] = [];
-      feature.casters(casting);
-      expect(casting).toEqual([steady2]); // casters draw steady batches
+      // The casters draw the view's own two fade drawables with its values, so the shadow fades too (no pop at the
+      // midpoint); the steady level isn't drawn meanwhile.
+      const casting = () => {
+        const out: AbstractMesh[] = [];
+        feature.casters(out);
+        return out;
+      };
+      expect(fades(casting())).toEqual(fades(start));
+      expect(casting()).toEqual(expect.arrayContaining(start));
+      expect(casting()).not.toContain(steady2);
       expect(feature.diagnostics()).toEqual({ lod: { groups: 1, perLevel: [0, 1], culled: 0, fading: 1 } });
-      // Past the midpoint (the engine's clock): the values follow, casters take the new level.
+      // Past the midpoint (the engine's clock): the values follow, in the casters too.
       frame(0.2);
       drawing = prepare();
       const mid = fades(listOf(drawing, 0));
@@ -464,11 +465,12 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
       expect(mid[0][1]).toBeCloseTo(-0.2 / 0.3, 3);
       expect(mid[1][1]).toBeCloseTo(0.2 / 0.3, 3);
       expect(listOf(drawing, 0)).toEqual(expect.arrayContaining(start)); // the same fade drawables
-      expect(casterTris()).toEqual([tris(1)]);
-      // Done: one steady level, the fade drawables kept a while, disabled.
+      expect(fades(casting())).toEqual(mid);
+      // Done: one steady level, the fade drawables kept a while, disabled; the casters cast it.
       frame(0.2);
       drawing = prepare();
       expect(fades(listOf(drawing, 0))).toEqual([[tris(1), undefined]]);
+      expect(fades(casting())).toEqual([[tris(1), undefined]]);
       for (const m of start) expect(m.isEnabled() || m.isDisposed()).toBe(false);
       expect(feature.diagnostics()).toMatchObject({ lod: { fading: 0 } });
     });
