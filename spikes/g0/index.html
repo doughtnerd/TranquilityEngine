@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Myco G0 spike kit</title>
+    <style>
+      body { font: 13px/1.4 system-ui, sans-serif; margin: 16px; background: #15171a; color: #e4e6e8; }
+      h1 { font-size: 16px; margin: 0 0 8px; }
+      #status { margin: 8px 0; color: #9ecbff; }
+      pre { font: 12px/1.35 ui-monospace, Consolas, monospace; white-space: pre; overflow-x: auto; background: #1d2024; padding: 8px; }
+      textarea { width: 100%; height: 240px; font: 11px ui-monospace, Consolas, monospace; background: #1d2024; color: #e4e6e8; }
+      button { margin: 8px 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Myco G0 spike kit (ADRs 0781–0785)</h1>
+    <div>Keep this tab in front and the machine idle until it finishes (about 3–5 minutes).</div>
+    <div id="status">starting…</div>
+    <pre id="table"></pre>
+    <button id="copy">Copy report JSON</button>
+    <textarea id="json" readonly></textarea>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
