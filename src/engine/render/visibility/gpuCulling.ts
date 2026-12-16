@@ -19,6 +19,7 @@ import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec }
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { RangeAllocator, type Range } from "../gpuKernels/rangeAllocator";
 import type { CasterSize } from "./casterCulling";
+import { levelHeight, levelStart, levelWidth, PYRAMID_FLOATS, PYRAMID_HEIGHT, PYRAMID_LEVELS, PYRAMID_WIDTH } from "./pyramid";
 
 const WORKGROUP = 64;
 /** GPUBufferUsage.INDIRECT. */
@@ -39,14 +40,6 @@ const NO_INSTANCE = 0xffffffff;
 /** A culled instance as a draw reads it, in bytes: where each attribute is in a record of `STRIDE`. */
 export const CULLED = { STRIDE: 160, WORLD: 0, PREVIOUS: 64, SCALE_OFFSET: 128, FADE: 144 } as const;
 
-/** The pyramid's finest level, in texels; each coarser one is half as wide and high, to 2 × 1. */
-const PYRAMID_WIDTH = 512;
-const PYRAMID_HEIGHT = 256;
-const PYRAMID_LEVELS = 9;
-const levelWidth = (l: number): number => PYRAMID_WIDTH >> l;
-const levelHeight = (l: number): number => PYRAMID_HEIGHT >> l;
-const levelStart = (l: number): number => (l === 0 ? 0 : levelStart(l - 1) + levelWidth(l - 1) * levelHeight(l - 1));
-const PYRAMID_FLOATS = levelStart(PYRAMID_LEVELS);
 
 /**
  * Builds the pyramid in `levels` from a view's linear depth (`depth`, metres from the camera's plane): each texel the
