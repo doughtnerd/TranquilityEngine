@@ -33,8 +33,10 @@
  * **The pyramid** is the instance culling's (`GpuCulling.pyramid`) when that culling tests the same camera's view
  * (`depthPyramidOf`): one pyramid of the view, built by `viewDepthDrawn` after the geometry pass and again here after the
  * late pass. A view the instance culling doesn't test (a second camera) builds its own (`PYRAMID_KERNEL`, the same
- * kernel). Occlusion follows the tier's `occlusionBuffer` and the view's own switch, as the instance culling's: off,
- * clusters are culled by the planes and the error alone, in one phase.
+ * kernel). Either is built over the texels the camera drew into (`drawnRect`): with dynamic resolution, the upscaler's
+ * sub-rectangle of a depth allocated at the max scale (ADR 0780 §2.1), so the tests' clip space spans exactly the view
+ * at every scale. Occlusion follows the tier's `occlusionBuffer` and the view's own switch, as the instance culling's:
+ * off, clusters are culled by the planes and the error alone, in one phase.
  *
  * **The error's pixels** are the view's internal (render) resolution, which the upscaler draws below the output (ADR 0780;
  * ADR 0781 §4.4): the height a carrier last drew at, measured as it draws (its camera's viewport on the target bound).
@@ -76,11 +78,11 @@ import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
-import { PYRAMID_KERNEL } from "../visibility/gpuCulling";
+import { PYRAMID_KERNEL, PyramidSource, type DepthRect } from "../visibility/gpuCulling";
 import { levelHeight, levelWidth, PYRAMID_FLOATS } from "../visibility/pyramid";
 import type { VisibilityView } from "../visibility/types";
 import { markClusterCarrier, type ClusterDrawStorage } from "./clusterVertexPull";
-import { depthPyramidOf } from "./gpuDraws";
+import { depthPyramidOf, drawnRect, watchDrawnViewports } from "./gpuDraws";
 import { setMeshLayer } from "./layerMasks";
 import { markLightmapSource } from "./lightmapPlugin";
 
@@ -228,8 +230,12 @@ interface View {
   /** This frame's view, as `useView` got it; whether it tests depth (the tier and the view allow it). */
   visibility: VisibilityView | null;
   occlusion: boolean;
-  /** Its own pyramid, while the instance culling's holds no view of its camera; the clip it holds, once built. */
+  /**
+   * Its own pyramid, while the instance culling's holds no view of its camera; where in the depth it is built from (the
+   * texels its camera drew into, ADR 0780 §2.1); the clip it holds, once built.
+   */
   own: GpuBuffer | null;
+  ownSource: PyramidSource | null;
   readonly ownClip: Float32Array;
   ownHeld: boolean;
   /** The depth texture its own pyramid's bind group reads. */
@@ -343,6 +349,8 @@ export class ClusterDraws {
   private readonly commands: FrameCommands;
   /** Builds the pyramids of views the instance culling doesn't hold (made with the scene). */
   private pyramids: GpuKernel | null = null;
+  /** The texels of a depth a view's camera drew into, refilled at each build of its own pyramid. */
+  private readonly drawnRect: DepthRect = { x: 0, y: 0, width: 1, height: 1 };
   private readonly wrappers = new Map<GpuBuffer, StorageBuffer>();
   private storage: ClusterDrawStorage = { pool: null, clusters: null, instances: null, visible: null };
   private storageVersion = -1;
@@ -377,6 +385,7 @@ export class ClusterDraws {
     const engine = scene.getEngine();
     const device = (engine as unknown as Internals)._device;
     if (!engine.isWebGPU || !device || !engine.getCaps().supportComputeShaders || !device.features?.has("indirect-first-instance")) return null;
+    watchDrawnViewports(scene); // where each camera drew, for its own pyramid (ADR 0780 §2.1)
     return new ClusterDraws(scene, device, ready);
   }
 
@@ -521,6 +530,7 @@ export class ClusterDraws {
         visibility: null,
         occlusion: false,
         own: null,
+        ownSource: null,
         ownClip: new Float32Array(16),
         ownHeld: false,
         depth: null,
@@ -644,7 +654,7 @@ export class ClusterDraws {
       if (again) shared.depthDrawn(depth);
       return shared.pyramid;
     }
-    return this.buildOwn(v, resource);
+    return this.buildOwn(v, depth, resource);
   }
 
   /** `v`'s late pass is done (or never ran): it is turned off. */
@@ -692,18 +702,27 @@ export class ClusterDraws {
   /** `v` no longer needs its own pyramid: it goes once the frames that may read it were submitted. */
   private dropPyramid(v: View): void {
     const own = v.own;
+    const source = v.ownSource;
     if (!own) return;
     v.own = null;
+    v.ownSource = null;
     v.ownHeld = false;
     v.depth = null;
-    this.commands.submitted(() => own.destroy());
+    this.commands.submitted(() => {
+      own.destroy();
+      source?.buffer.destroy();
+    });
   }
 
-  /** Build `v`'s own pyramid from `resource` (a depth texture), in the render encoder after the passes so far. */
-  private buildOwn(v: View, resource: { createView(d?: object): unknown }): GpuBuffer {
+  /**
+   * Build `v`'s own pyramid from `depth` (`resource` its texture), over the texels its camera drew into (ADR 0780 §2.1),
+   * in the render encoder after the passes so far.
+   */
+  private buildOwn(v: View, depth: InternalTexture, resource: { createView(d?: object): unknown }): GpuBuffer {
     const e = this.scene.getEngine() as unknown as Internals;
     if (!v.own) {
       v.own = this.device.createBuffer({ size: PYRAMID_FLOATS * 4, usage: BUFFER.STORAGE, label: `cluster pyramid ${v.id}` });
+      v.ownSource = new PyramidSource(this.device, `cluster depth source ${v.id}`);
       v.depth = null;
     }
     const pyramids = this.pyramids!;
@@ -713,7 +732,9 @@ export class ClusterDraws {
     }
     e._endCurrentRenderPass();
     const own = v.own;
-    pyramids.encode(e._renderEncoder, pyramids.group(v.group, () => [{ binding: 0, view: resource.createView() }, { binding: 1, buffer: own }]), PYRAMID_DISPATCHES);
+    const source = v.ownSource!;
+    source.set(drawnRect(v.camera, depth, this.drawnRect));
+    pyramids.encode(e._renderEncoder, pyramids.group(v.group, () => [{ binding: 0, view: resource.createView() }, { binding: 1, buffer: own }, { binding: 2, buffer: source.buffer }]), PYRAMID_DISPATCHES);
     v.ownClip.set(v.state.clip);
     v.ownHeld = true;
     return own;

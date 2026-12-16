@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
-import { CULLED, GpuCulling } from "./gpuCulling";
+import { CULLED, GpuCulling, PYRAMID_KERNEL } from "./gpuCulling";
 
 interface FakeBuffer extends GpuBuffer {
   label: string;
@@ -131,20 +131,88 @@ describe("GPU culling's lists (ADR 0740)", () => {
 
   it("builds every depth pyramid into the one buffer it shares (ADR 0781 §4), kept until it is disposed", () => {
     const { culling, later } = setup();
-    /** The buffers bound in each pass the encoder records. */
-    const bound: unknown[][] = [];
-    const e = {
-      beginComputePass: () => (bound.push([]), { setPipeline() {}, setBindGroup: (_i: number, g: { entries: { resource: { buffer?: unknown } }[] }) => bound.at(-1)!.push(...g.entries.map((x) => x.resource.buffer).filter(Boolean)), dispatchWorkgroups() {}, end() {} }),
-    } as unknown as GpuEncoder;
+    const { encoder: e, bound } = pyramidEncoder();
     const pyramid = culling.pyramid;
-    culling.encodePyramid(e, "depth a", () => ({}));
-    culling.encodePyramid(e, "depth b", () => ({})); // a new depth texture (a resize)
+    culling.encodePyramid(e, "depth a", () => ({}), FULL);
+    culling.encodePyramid(e, "depth b", () => ({}), FULL); // a new depth texture (a resize)
     expect(bound.length).toBe(2);
-    expect(bound.every((b) => b.length > 0 && b.every((x) => x === pyramid))).toBe(true);
+    expect(bound.every((b) => b.filter((x) => x === pyramid).length === 1)).toBe(true);
     expect(culling.pyramid).toBe(pyramid);
+    const source = sourceOf(bound[0]!, pyramid);
     culling.dispose();
     expect((pyramid as FakeBuffer).destroyed).toBe(false); // frames in flight may still read it
+    expect(source.destroyed).toBe(false);
     for (const done of later) done();
     expect((pyramid as FakeBuffer).destroyed).toBe(true);
+    expect(source.destroyed).toBe(true);
+  });
+
+  // ADR 0780 §2.1: with dynamic resolution the view is drawn into the bottom-left `scale / maxScale` of its depth texture,
+  // allocated at the max scale; the texels beyond hold older frames' depth.
+  it("builds the pyramid over the sub-rectangle the view was drawn into, at every scale, with nothing remade", () => {
+    const { culling, writes } = setup();
+    const { encoder: e, bound, dispatches } = pyramidEncoder();
+    const pyramid = culling.pyramid;
+    // scale = maxScale: the whole texture, as before.
+    culling.encodePyramid(e, "depth", () => ({}), FULL);
+    const source = sourceOf(bound[0]!, pyramid);
+    expect([...new Uint32Array(source.bytes.buffer)]).toEqual([0, 0, 1920, 1080]);
+    const sizes = dispatches.splice(0);
+    // The finest level's 512 × 256 texels, then each coarser one a quarter of the last: the layout the tests read.
+    expect(sizes.length).toBe(9);
+    expect(sizes[0]).toEqual([(512 * 256) / 64, 1]);
+
+    // scale < maxScale: only the drawn texels, into the same pyramid, same dispatches, through the same buffers.
+    writes.length = 0;
+    culling.encodePyramid(e, "depth", () => ({}), { x: 0, y: 0, width: 1152, height: 648 });
+    expect([...new Uint32Array(source.bytes.buffer)]).toEqual([0, 0, 1152, 648]);
+    expect(writes.map((w) => w.label)).toEqual([source.label]);
+    expect(dispatches.splice(0)).toEqual(sizes);
+    expect(bound[1]).toEqual(bound[0]);
+
+    // The same rectangle next frame: nothing written.
+    writes.length = 0;
+    culling.encodePyramid(e, "depth", () => ({}), { x: 0, y: 0, width: 1152, height: 648 });
+    expect(writes).toEqual([]);
+  });
+
+  it("reads only the drawn rectangle's texels when it builds the finest level", () => {
+    expect(PYRAMID_KERNEL.bindings).toContainEqual({ binding: 2, kind: "read" });
+    const main = PYRAMID_KERNEL.code.slice(PYRAMID_KERNEL.code.indexOf("fn main"), PYRAMID_KERNEL.code.indexOf("fn level1"));
+    // Sized by the drawn rectangle, offset to its corner: never by the whole texture's size.
+    expect(main).not.toContain("textureDimensions");
+    expect(main).toMatch(/drawn\.zw/);
+    expect(main).toMatch(/drawn\.xy/);
   });
 });
+
+/** The whole of a 1920 × 1080 depth texture. */
+const FULL = { x: 0, y: 0, width: 1920, height: 1080 };
+
+/** An encoder that keeps the buffers bound in each pass it records, and each dispatch's workgroups. */
+function pyramidEncoder() {
+  const bound: FakeBuffer[][] = [];
+  const dispatches: number[][] = [];
+  const encoder = {
+    beginComputePass: () => (
+      bound.push([]),
+      {
+        setPipeline() {},
+        setBindGroup: (_i: number, g: { entries: { resource: { buffer?: FakeBuffer } }[] }) => {
+          const pass = bound.at(-1)!;
+          for (const x of g.entries) if (x.resource.buffer && !pass.includes(x.resource.buffer)) pass.push(x.resource.buffer);
+        },
+        dispatchWorkgroups: (x: number, y: number) => void dispatches.push([x, y]),
+        end() {},
+      }
+    ),
+  } as unknown as GpuEncoder;
+  return { encoder, bound, dispatches };
+}
+
+/** The other buffer a pyramid pass binds besides the pyramid: where in the depth texture it was built from. */
+function sourceOf(pass: FakeBuffer[], pyramid: GpuBuffer): FakeBuffer {
+  const others = pass.filter((b) => b !== pyramid);
+  expect(others.length).toBe(1);
+  return others[0]!;
+}

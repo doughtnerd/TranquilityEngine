@@ -13,6 +13,7 @@ import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import { Observable } from "@babylonjs/core/Misc/observable.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import type { RenderingGroupInfo } from "@babylonjs/core/Rendering/renderingManager.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Mat4 } from "../../core/mat4";
@@ -112,6 +113,8 @@ function fakeGpu() {
   const buffers: FakeBuffer[] = [];
   /** Every write through the queue, as floats. */
   const writes: Float32Array[] = [];
+  /** What each buffer was last written from its start, as words. */
+  const contents = new Map<unknown, Uint32Array>();
   const createBuffer = ({ size, usage, label }: { size: number; usage: number; label?: string }): FakeBuffer => {
     const b: FakeBuffer = { label: label ?? "", size, usage, destroyed: false, destroy: () => void (b.destroyed = true) };
     buffers.push(b);
@@ -131,9 +134,10 @@ function fakeGpu() {
     createBindGroup: ({ entries }: { entries: { resource: { buffer?: FakeBuffer } }[] }) => ({ buffers: entries.map((e) => e.resource.buffer).filter((b): b is FakeBuffer => !!b) }),
     createCommandEncoder: () => encoder,
     queue: {
-      writeBuffer: (_b: unknown, _o: number, data: ArrayBufferLike | ArrayBufferView, from = 0, size?: number) => {
+      writeBuffer: (b: unknown, offset: number, data: ArrayBufferLike | ArrayBufferView, from = 0, size?: number) => {
         const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data, from, size);
         if (bytes.byteLength % 4 === 0) writes.push(new Float32Array(bytes.slice().buffer));
+        if (offset === 0 && bytes.byteLength % 4 === 0) contents.set(b, new Uint32Array(bytes.slice().buffer));
       },
       submit: () => {},
     },
@@ -162,7 +166,9 @@ function fakeGpu() {
     });
   /** The pipeline labels of the steps recorded since the last call. */
   const recorded = () => steps.splice(0).map((s) => s.label);
-  return { device, encoder, buffers, wrote, steps, recorded, passes: () => passes, labelled: (label: string) => buffers.filter((b) => b.label === label) };
+  /** The words last written to the start of `b`, or null. */
+  const words = (b: FakeBuffer) => (contents.has(b) ? [...contents.get(b)!] : null);
+  return { device, encoder, buffers, wrote, words, steps, recorded, passes: () => passes, labelled: (label: string) => buffers.filter((b) => b.label === label) };
 }
 
 describe("cluster bins as draws (ADR 0781 §5)", () => {
@@ -390,8 +396,8 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
 
   // --- Two-phase occlusion (ADR 0781 §4) ------------------------------------------------------------------------------
 
-  /** A depth texture as the frame graph hands it over. */
-  const depth = { _hardwareTexture: { underlyingResource: { createView: () => ({}) } } } as unknown as InternalTexture;
+  /** A depth texture as the frame graph hands it over (allocated at the max scale: 1920 × 1080). */
+  const depth = { width: 1920, height: 1080, _hardwareTexture: { underlyingResource: { createView: () => ({}) } } } as unknown as InternalTexture;
   /**
    * Each camera's late pass, given to `addClusterLatePass` as the geometry passes give theirs: what of a frame graph task
    * it uses (a real one needs a rendering engine).
@@ -520,6 +526,86 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   it("culls in one phase where the tier has no occlusion buffer", () => oneDrawnPhase("Low", { occlusion: true }));
   it("culls in one phase where the view doesn't test depth", () => oneDrawnPhase("High", { occlusion: false }));
   it("culls an orthographic view in one phase", () => oneDrawnPhase("High", { occlusion: true, orthographic: true }));
+
+  // --- Dynamic resolution (ADR 0780 §2.1) -----------------------------------------------------------------------------
+
+  /**
+   * `camera`'s pass draws a rendering group into the bottom-left `share` of its targets, as the upscaler has it: the
+   * camera's viewport is its sub-rectangle while the pass draws, and back after.
+   */
+  const drawsAt = (camera: Camera, share: number) => {
+    const was = camera.viewport;
+    camera.viewport = new Viewport(0, 0, share, share);
+    scene.onBeforeRenderingGroupObservable.notifyObservers({ scene, camera, renderingManager: null, renderingGroupId: 0 } as unknown as RenderingGroupInfo);
+    camera.viewport = was;
+  };
+  /** One frame drawn by `views`' cameras into the bottom-left `share` of their targets (`render`'s steps). */
+  const renderAt = (views: FeatureView[], share: number) => {
+    frame();
+    feature.prepareViews(views, null);
+    for (const v of views) latePass(v.camera!);
+    for (const v of views) {
+      drawsAt(v.camera!, share);
+      geometryDrawn(v.camera!);
+      drawsAt(v.camera!, share);
+      lateRuns(v.camera!);
+    }
+    (nullEngine as unknown as { flushFramebuffer(): void }).flushFramebuffer();
+  };
+  const isPyramid = (b: FakeBuffer) => b.label === "depth pyramid" || b.label.startsWith("cluster pyramid ");
+  /** Each pyramid built in the steps since the last call (its finest level's step), with the texels it read. */
+  const builds = () =>
+    steps()
+      .filter((st) => st.label === "mycoDepthPyramid")
+      .map((st) => {
+        const pyramid = st.bound.find(isPyramid)!;
+        const sources = st.bound.filter((b) => !isPyramid(b));
+        return { pyramid: pyramid.label.startsWith("cluster pyramid ") ? "own" : "shared", drawn: sources.length === 1 ? gpu.words(sources[0]!) : null };
+      });
+
+  it("builds each view's pyramid over the texels its camera drew into, at the max scale and below it", async () => {
+    Graphics.quality = "High";
+    rock("a", 3);
+    const s = await service();
+    // A perspective view the instance culling tests (its pyramid shared) and a second camera's (its own).
+    const views = () => [view(s, "game", "camera", { occlusion: true }), view(s, "second", "camera", { occlusion: true })];
+    await settle(views);
+    renderAt(views(), 1);
+    steps();
+    const made = gpu.buffers.length;
+
+    // scale = maxScale: the whole depth, as before.
+    renderAt(views(), 1);
+    const full = builds();
+    expect(new Set(full.map((b) => b.pyramid))).toEqual(new Set(["shared", "own"]));
+    expect(full.every((b) => JSON.stringify(b.drawn) === JSON.stringify([0, 0, 1920, 1080]))).toBe(true);
+
+    // scale < maxScale: only the sub-rectangle drawn this frame; the texels beyond hold older frames' depth.
+    renderAt(views(), 0.6);
+    const below = builds();
+    expect(below.length).toBe(full.length);
+    expect(below.every((b) => JSON.stringify(b.drawn) === JSON.stringify([0, 0, 1152, 648]))).toBe(true);
+    renderAt(views(), 0.5);
+    expect(builds().every((b) => JSON.stringify(b.drawn) === JSON.stringify([0, 0, 960, 540]))).toBe(true);
+
+    // Back at the max scale; nothing was made on the device as the scale moved.
+    renderAt(views(), 1);
+    expect(builds().every((b) => JSON.stringify(b.drawn) === JSON.stringify([0, 0, 1920, 1080]))).toBe(true);
+    expect(gpu.buffers.length).toBe(made);
+  });
+
+  it("builds no pyramid for an orthographic view, at any scale", async () => {
+    Graphics.quality = "High";
+    rock("a", 3);
+    const s = await service();
+    const ortho = () => [view(s, "game", "camera", { occlusion: true, orthographic: true })];
+    await settle(ortho);
+    for (const share of [1, 0.6, 1]) {
+      renderAt(ortho(), share);
+      expect(builds()).toEqual([]);
+    }
+    expect(gpu.buffers.some((b) => b.label.startsWith("cluster pyramid ") || b.label.startsWith("cluster depth source "))).toBe(false);
+  });
 
   it("measures the error in pixels of the internal resolution its carriers draw at", async () => {
     Graphics.quality = "High"; // a LOD bias of 1: an error of one pixel
