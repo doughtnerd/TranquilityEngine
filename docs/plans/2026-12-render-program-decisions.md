@@ -3,7 +3,7 @@
 ## Summary for the owner
 
 - **Needs you:** nothing yet.
-- **Biggest calls so far:** D1–D5 below.
+- **Biggest calls so far:** D1–D7 below.
 
 ## Decisions
 
@@ -28,3 +28,8 @@
 6. **D6. The benchmark (0780 wave 1 D, E, F) is built before M1 wave 2**, so the owner can measure on 2026-12-17.
    *Why:* the owner asked to measure tomorrow; the bench only needs frame stats, the sample and the harness.
    *Revert:* n/a.
+7. **D7. ADR 0781 accepted as designed** (on Fable): forward bins rather than a visibility buffer, pixel error measured
+   at internal resolution, clusters opt-in per model with classic LOD levels kept, a TypeScript builder with one vendored
+   meshoptimizer file, `indirect-first-instance` required, skinning and morphs out of scope, uncompressed vertices first.
+   *Why:* each one is measured or reasoned in the record and has a gate to revisit it (wave-0 spikes, G0).
+   *Revert:* set 0781 to Proposed; nothing is built yet.

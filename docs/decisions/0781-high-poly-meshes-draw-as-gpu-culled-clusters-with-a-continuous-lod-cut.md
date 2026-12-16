@@ -1,6 +1,6 @@
 # 0781. High-poly meshes draw as GPU-culled clusters with a continuous LOD cut, through forward indirect bins on WebGPU
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; budgets are provisional until the wave-0 spikes)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
