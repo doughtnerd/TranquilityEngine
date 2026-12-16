@@ -86,6 +86,13 @@ import { onDefaultLayer } from "./layerMasks";
 import { setOverdrawView } from "./overdrawView";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
+import { takeGpuMsRead } from "../frameStats";
+
+/**
+ * How long GPU timing keeps running after the last read of `Graphics.frameStats.gpuMs` (ms): longer than the Stats view's
+ * refresh (250 ms), so a reader that looks a few times a second keeps it on.
+ */
+const GPU_TIMING_LINGER_MS = 1000;
 
 /** How many shader effects `engine` has compiled and holds (Babylon keeps them by key). */
 function compiledEffects(engine: AbstractEngine): number {
@@ -160,6 +167,8 @@ export class BabylonRenderer {
   private readonly draws = new DrawCounter();
   /** ADR 0780 §3.3: the GPU time of the game's frames, made on the first frame that writes `Graphics.frameStats`. */
   private gpuTime: GpuPassTimer | null = null;
+  /** Until when (performance.now, ms) the GPU is timed: `GPU_TIMING_LINGER_MS` after the last read of `frameStats.gpuMs`. */
+  private gpuWantedUntil = -1;
   /** When this frame's renderer work began (its sync), and when the previous frame's did; -1 for none (ms). */
   private frameBegan = -1;
   private lastFrameBegan = -1;
@@ -641,6 +650,9 @@ export class BabylonRenderer {
       this.gpuTime.attach(engine as unknown as TimedEngine);
     }
     const s = Graphics._frameStats;
+    // GPU timing costs a read-back per pass: it runs only while someone reads the GPU time (the Stats view, a benchmark).
+    if (takeGpuMsRead(s)) this.gpuWantedUntil = now + GPU_TIMING_LINGER_MS;
+    this.gpuTime.active = now < this.gpuWantedUntil;
     s.cpuMs = now - began;
     s.gpuMs = this.gpuTime.ms;
     s.frameMs = this.lastFrameBegan >= 0 ? began - this.lastFrameBegan : 0;

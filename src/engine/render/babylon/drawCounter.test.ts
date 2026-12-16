@@ -85,8 +85,9 @@ describe("GpuPassTimer", () => {
   /** A WebGPU engine's timing as the timer sees it: `endPass` hands each pass's counter to the test, which resolves it later. */
   function webgpu(features: string[]) {
     const passes: { index: number; counter: { _addDuration(frame: number, ns: number): void } }[] = [];
-    const engine: TimedEngine & { enableGPUTimingMeasurements: boolean } = {
+    const engine: TimedEngine & { enableGPUTimingMeasurements: boolean; frameId: number } = {
       isWebGPU: true,
+      frameId: 7,
       enabledExtensions: features,
       enableGPUTimingMeasurements: false,
       _timestampQuery: { endPass: (index, counter) => void passes.push({ index, counter: counter as (typeof passes)[number]["counter"] }) },
@@ -99,6 +100,8 @@ describe("GpuPassTimer", () => {
     const { engine, passes } = webgpu(["timestamp-query"]);
     const t = new GpuPassTimer();
     expect(t.attach(engine)).toBe(true);
+    expect(engine.enableGPUTimingMeasurements).toBe(false); // not until it's active
+    t.active = true;
     expect(engine.enableGPUTimingMeasurements).toBe(true);
     // Babylon passes no counter for a render target without one of its own: the timer times it anyway.
     engine._timestampQuery!.endPass(0, undefined);
@@ -122,8 +125,35 @@ describe("GpuPassTimer", () => {
     const { engine } = webgpu([]);
     const t = new GpuPassTimer();
     expect(t.attach(engine)).toBe(false);
+    t.active = true;
+    expect(t.active).toBe(false);
     expect(engine.enableGPUTimingMeasurements).toBe(false);
     expect(t.ms).toBeNaN();
+  });
+
+  it("times only while active: off turns Babylon's timing off and reads NaN, and a new run drops the last run's late passes", () => {
+    const { engine, passes } = webgpu(["timestamp-query"]);
+    const t = new GpuPassTimer();
+    t.attach(engine);
+    t.active = true;
+    engine._timestampQuery!.endPass(0, undefined);
+    const sink = passes[0]!.counter;
+    sink._addDuration(7, 2_000_000);
+    sink._addDuration(8, 1_000_000);
+    expect(t.ms).toBeCloseTo(2, 6);
+    t.active = false;
+    expect(engine.enableGPUTimingMeasurements).toBe(false);
+    expect(t.ms).toBeNaN();
+    engine.frameId = 20;
+    t.active = true;
+    expect(engine.enableGPUTimingMeasurements).toBe(true);
+    expect(t.ms).toBeNaN(); // nothing of this run yet
+    sink._addDuration(9, 5_000_000); // the last run's, resolved late: dropped
+    sink._addDuration(10, 5_000_000);
+    expect(t.ms).toBeNaN();
+    sink._addDuration(20, 3_000_000);
+    sink._addDuration(21, 1_000_000);
+    expect(t.ms).toBeCloseTo(3, 6);
   });
 
   it("reads WebGL2's whole-frame timer query where the browser exposes it, NaN until it has a result", () => {
@@ -132,11 +162,22 @@ describe("GpuPassTimer", () => {
     const engine: TimedEngine = { isWebGPU: false, getCaps: () => ({ timerQuery: {} }), captureGPUFrameTime: (on) => void (capturing = on), getGPUFrameTimeCounter: () => counter };
     const t = new GpuPassTimer();
     expect(t.attach(engine)).toBe(true);
+    expect(capturing).toBe(false); // not until it's active
+    t.active = true;
     expect(capturing).toBe(true);
     expect(t.ms).toBeNaN();
     counter.count = 1;
     counter.current = 2_500_000;
     expect(t.ms).toBeCloseTo(2.5, 6);
+    // Off: no capture, NaN; on again: NaN until a sample of the new run.
+    t.active = false;
+    expect(capturing).toBe(false);
+    expect(t.ms).toBeNaN();
+    t.active = true;
+    expect(t.ms).toBeNaN();
+    counter.count = 2;
+    counter.current = 4_000_000;
+    expect(t.ms).toBeCloseTo(4, 6);
   });
 
   it("stays NaN on WebGL2 without a timer query (and on the null engine)", () => {
@@ -144,6 +185,7 @@ describe("GpuPassTimer", () => {
     const engine: TimedEngine = { isWebGPU: false, getCaps: () => ({}), captureGPUFrameTime: (on) => void (capturing = on), getGPUFrameTimeCounter: () => ({ current: 1, count: 1 }) };
     const t = new GpuPassTimer();
     expect(t.attach(engine)).toBe(false);
+    t.active = true;
     expect(capturing).toBe(false);
     expect(t.ms).toBeNaN();
   });

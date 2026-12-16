@@ -25,8 +25,15 @@ export interface FrameStats {
 /** The writable form the renderer fills; everyone else sees `FrameStats`. */
 export type MutableFrameStats = { -readonly [K in keyof FrameStats]: FrameStats[K] };
 
+/** Per stats object: whether its `gpuMs` was read since the renderer last asked (`takeGpuMsRead`). */
+const gpuReads = new WeakMap<FrameStats, { read: boolean }>();
+
+/**
+ * A fresh stats object. Its `gpuMs` notes each read, so the renderer times the GPU only while someone reads it (timing
+ * every pass costs a read-back per pass): the first read after a quiet spell gives NaN, then the time a few frames on.
+ */
 export function createFrameStats(): MutableFrameStats {
-  return {
+  const stats: MutableFrameStats = {
     cpuMs: 0,
     gpuMs: Number.NaN,
     frameMs: 0,
@@ -39,4 +46,26 @@ export function createFrameStats(): MutableFrameStats {
     scale: 1,
     backend: "none",
   };
+  const state = { read: false };
+  let gpuMs = Number.NaN;
+  Object.defineProperty(stats, "gpuMs", {
+    enumerable: true,
+    get: () => {
+      state.read = true;
+      return gpuMs;
+    },
+    set: (ms: number) => {
+      gpuMs = ms;
+    },
+  });
+  gpuReads.set(stats, state);
+  return stats;
+}
+
+/** Whether `stats.gpuMs` was read since the last call (the renderer's question each frame); clears it. Allocates nothing. */
+export function takeGpuMsRead(stats: FrameStats): boolean {
+  const state = gpuReads.get(stats);
+  if (!state?.read) return false;
+  state.read = false;
+  return true;
 }

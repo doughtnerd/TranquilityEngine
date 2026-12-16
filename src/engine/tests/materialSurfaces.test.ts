@@ -151,7 +151,7 @@ describe("Babylon materials stamp their surface", () => {
     expect([autoSeeThrough.useAlphaFromAlbedoTexture, autoSeeThrough.alphaMode, surfaceOfMaterial(autoSeeThrough)]).toEqual([
       true,
       Constants.ALPHA_PREMULTIPLIED,
-      { kind: "transparent", blend: "premultiplied", depthPrepass: false, priority: 0, transmissive: false },
+      { kind: "transparent", blend: "premultiplied", depthPrepass: false, priority: 0, transmissive: false, reactive: 0 },
     ]);
   });
 
@@ -176,7 +176,7 @@ describe("Babylon materials stamp their surface", () => {
     const hair = builtin({ alphaMode: "blend", renderPriority: 3 }, "hair");
     expect([hair.transparencyMode, surfaceOfMaterial(hair)]).toEqual([PBRMaterial.PBRMATERIAL_ALPHATEST, expect.objectContaining({ kind: "cutout", priority: 3 })]);
     const glass = builtin({ transmission: 0.8, alphaMode: "opaque", renderPriority: 2 }, "physical");
-    expect(surfaceOfMaterial(glass)).toEqual({ kind: "transparent", blend: "alpha", depthPrepass: false, priority: 2, transmissive: false });
+    expect(surfaceOfMaterial(glass)).toEqual({ kind: "transparent", blend: "alpha", depthPrepass: false, priority: 2, transmissive: false, reactive: 0 });
     applyBuiltinSettings(glass, { ...defaultMaterialSettings("physical"), alphaMode: "opaque" });
     expect(surfaceOfMaterial(glass).kind).toBe("opaque"); // stops being glass
   });

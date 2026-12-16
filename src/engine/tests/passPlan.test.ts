@@ -311,3 +311,53 @@ describe("hair's depth prepass (ADR 0691 §3)", () => {
     expect(withIt.key).not.toBe(without.key);
   });
 });
+
+describe("the temporal upscaler (ADR 0780)", () => {
+  const ssrOn = { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" as const };
+  const plan = (e: PostEffects, mode: "nativeAA" | "quality" | "balanced" | "performance" | "ultraPerformance" = "quality", dynamic = true) =>
+    planCameraPasses(e, false, null, true, null, 0, 0, false, { mode, dynamic });
+
+  it("takes TAA's place on a taa camera, after the reactive mask and the half-res composite", () => {
+    const metering = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" as const };
+    const p = plan(effects({ antialias: "taa", autoExposure: metering, bloom }));
+    expect(p.passes).toEqual(["clear", "geometry", "render", "lowres", "reactive", "upscale", "exposure", "bloom", "finish"]);
+    expect(p.geometry?.velocity).toBe(true);
+    expect(p.multisample).toBe(false);
+  });
+
+  it("is absent without a request or off taa: the plan is as before", () => {
+    const e = effects({ antialias: "taa" });
+    expect(planCameraPasses(e).upscale).toBeNull();
+    expect(planCameraPasses(e).passes).toContain("taa");
+    for (const antialias of ["off", "msaa", "smaa", "fxaa"] as const) {
+      const p = plan(effects({ antialias }));
+      expect(p.upscale).toBeNull();
+      expect(p.passes).not.toContain("upscale");
+      expect(p.passes).not.toContain("reactive");
+      expect(p.key).toBe(planCameraPasses(effects({ antialias }), false, null, true).key);
+    }
+  });
+
+  it("carries each mode's max scale; the key holds the scale, not the mode's name", () => {
+    const scales = (["nativeAA", "quality", "balanced", "performance", "ultraPerformance"] as const).map((m) => plan(effects({ antialias: "taa" }), m).upscale!.maxScale);
+    expect(scales.map((s) => Number(s.toFixed(3)))).toEqual([1, 0.667, 0.588, 0.5, 0.333]);
+    const keys = new Set((["nativeAA", "quality", "balanced", "performance", "ultraPerformance"] as const).map((m) => plan(effects({ antialias: "taa" }), m).key));
+    expect(keys.size).toBe(5);
+    expect(plan(effects({ antialias: "taa" }), "performance").key).not.toBe(planCameraPasses(effects({ antialias: "taa" }), false, null, true).key);
+  });
+
+  it("writes output-size guides only with depth of field or motion blur, and they are in the key", () => {
+    expect(plan(effects({ antialias: "taa" })).upscale!.guides).toBe(false);
+    expect(plan(effects({ antialias: "taa", depthOfField: dof })).upscale!.guides).toBe(true);
+    const mb = plan(effects({ antialias: "taa", motionBlur: { intensity: 1, samples: 32 } }));
+    expect(mb.upscale!.guides).toBe(true);
+    expect(mb.key).toContain("upscale@0.6666666666666666+guides");
+  });
+
+  it("is dynamic when asked, except with screen-space reflections (not yet viewport-aware); dynamic never changes the key", () => {
+    expect(plan(effects({ antialias: "taa" }), "quality", true).upscale!.dynamic).toBe(true);
+    expect(plan(effects({ antialias: "taa" }), "quality", false).upscale!.dynamic).toBe(false);
+    expect(plan(effects({ antialias: "taa", ssr: ssrOn }), "quality", true).upscale!.dynamic).toBe(false);
+    expect(plan(effects({ antialias: "taa" }), "quality", true).key).toBe(plan(effects({ antialias: "taa" }), "quality", false).key);
+  });
+});
