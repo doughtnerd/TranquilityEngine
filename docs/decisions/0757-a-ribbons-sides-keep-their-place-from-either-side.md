@@ -1,6 +1,6 @@
 # 0757. A ribbon's sides keep their place from either side of it
 
-- **Status:** Proposed (built, awaiting acceptance)
+- **Status:** Proposed (built, awaiting acceptance); amended by 0773 (within 30 degrees of upright, side +1 is towards the camera's right)
 - **Date:** 2026-12-15
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

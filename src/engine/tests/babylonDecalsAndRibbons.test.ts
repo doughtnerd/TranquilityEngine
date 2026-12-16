@@ -302,6 +302,27 @@ describe("dynamic meshes on Babylon (ADR 0396)", () => {
       const flip = text.vertex.search(/if \(dot\(mycoAcross, mycoUp\) < 0\.0\) \{ mycoAcross = -mycoAcross; \}/);
       expect(flip).toBeGreaterThan(at);
       expect(flip).toBeLessThan(text.vertex.indexOf("mycoAcross *"));
+      // ADR 0773: within 30 degrees of upright, side +1 is towards the camera's right (view row 0), not world up.
+      const right = text.vertex.search(/if \(abs\(mycoRibbonDir\.y\) > 0\.866\) \{ mycoUp = vec3f?\((scene\.)?view\[0\]\[0\], (scene\.)?view\[1\]\[0\], (scene\.)?view\[2\]\[0\]\); \}/);
+      expect(right).toBeGreaterThan(at);
+      expect(right).toBeLessThan(flip);
+    });
+
+    it(`never lights a ribbon's back face with the normal turned away from the camera (${language}, ADR 0773)`, async () => {
+      const scene = sceneOf(language);
+      const doubleSided = (name: string): PBRMaterial => {
+        const m = pbr(name, scene);
+        m.backFaceCulling = false;
+        m.twoSidedLighting = true; // a double-sided material asset (the techdemo's rope line)
+        return m;
+      };
+      // Babylon turns the normal round on a back face under TWOSIDEDLIGHTING (the plain material's control)...
+      expect((await shaderText(doubleSided("plain"))).defines).toMatch(/#define TWOSIDEDLIGHTING\b/);
+      // ...which a ribbon must not: its normal points at the camera from either face.
+      const m = doubleSided("rope");
+      new MycoRibbonPlugin(m);
+      expect(m.twoSidedLighting).toBe(false);
+      expect((await shaderText(m)).defines).not.toMatch(/#define TWOSIDEDLIGHTING\b/);
     });
   }
 });
