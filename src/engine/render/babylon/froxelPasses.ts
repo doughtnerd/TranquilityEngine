@@ -15,6 +15,7 @@ import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { FROXEL_ATLAS, FROXEL_CAMERA, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS, FROXEL_MATH } from "./froxelLookup";
 import { FOG_MEDIA_UNIFORMS, fogMediaShader } from "./heightFog";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
+import { VIEWPORT_SCALE_KSL, VIEWPORT_SCALE_UNIFORMS } from "./viewportScale";
 
 /** The most point and spot lights that light the fog (the nearest the camera). */
 export const VOLUMETRIC_LIGHT_MAX = 8;
@@ -583,14 +584,20 @@ FN(KV4, mycoVolScanAt, KV2 uv) {
 }
 `);
 
-/** Pass 4: apply to the opaque scene from its view depth; the analytic fog beyond the grid. */
+/**
+ * Pass 4: apply to the opaque scene from its view depth; the analytic fog beyond the grid. ADR 0780 §2.2: it draws this
+ * frame's sub-rectangle of the camera's targets, `uv` is a whole-view UV (the grid's), and the colour and depth are read
+ * through `mycoViewUv`. (The grid itself is addressed in screen fractions, ADR 0771, so passes 1-3 and the temporal
+ * blend's reprojection don't depend on the scale.)
+ */
 const APPLY = shaderSource(/* KSL */ `
 UNIFORM(KV4, mycoVolApply);
 TEXTURE2D(mycoVolColor);
 TEXTURE2D(mycoVolDepth);
 FN(KV4, mycoVolApplyAt, KV2 uv) {
-  VAR(KV4, c) = KTEX(mycoVolColor, uv);
-  VAR(KF, z) = KTEX(mycoVolDepth, uv).x;
+  VAR(KV2, at) = mycoViewUv(uv);
+  VAR(KV4, c) = KTEX(mycoVolColor, at);
+  VAR(KF, z) = KTEX(mycoVolDepth, at).x;
   VAR(KF, end) = UNI(mycoVolInfo).w;
   VAR(KV4, s) = KV4(0.0, 0.0, 0.0, 1.0);
   if (z >= UNI(mycoVolApply).x || z <= end) {
@@ -692,9 +699,9 @@ export const VOLUMETRIC_PASSES: Readonly<Record<"cells" | "temporal" | "scan" | 
   },
   apply: {
     name: "mycoVolApply",
-    source: shaderSource(fogMediaShader(), FROXEL_LOOKUP, PASS_COMMON, FROXEL_SEGMENTS, APPLY),
+    source: shaderSource(fogMediaShader(), FROXEL_LOOKUP, PASS_COMMON, FROXEL_SEGMENTS, VIEWPORT_SCALE_KSL, APPLY),
     entry: "mycoVolApplyAt",
-    uniforms: [...CAMERA_UNIFORMS, ...FOG_MEDIA_UNIFORMS, "mycoVolApply"],
+    uniforms: [...CAMERA_UNIFORMS, ...FOG_MEDIA_UNIFORMS, "mycoVolApply", ...VIEWPORT_SCALE_UNIFORMS],
     samplers: ["mycoVolColor", "mycoVolDepth", FROXEL_ATLAS],
   },
 };
