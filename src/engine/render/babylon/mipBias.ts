@@ -21,7 +21,7 @@
  * for every draw of a pass).
  *
  * Graph materials take the bias in their KSL texture-sample node instead (W2-C); terrain's layers sample with explicit
- * gradients, which the bias scales by `2^bias` (W2-C, `terrain/terrainMaterial.ts`).
+ * gradients, which the bias scales by `2^bias` (`terrain/terrainMaterial.ts`).
  *
  * Relies on the expanded text of Babylon 9.32's PBR fragment shader: an upgrade that renames a read makes the guard test
  * (`mipBias.test.ts`) fail. Not public API (ADR 0010).

@@ -15,7 +15,9 @@
  *   the two splat maps, each weight scaled by the layer's height mask (albedo alpha) so taller detail shows through
  *   where layers meet; each layer's albedo (and normal map) sampled top-down from the local (x, z), or triplanar from
  *   the world position on slopes steeper than `triplanarAngle`. Layers whose weight is negligible are skipped, which
- *   is why the samples take explicit gradients (taken once, outside the branches). The blended albedo replaces the
+ *   is why the samples take explicit gradients (taken once, outside the branches). An explicit gradient ignores a
+ *   sampler's bias, so the upscaler's mip bias (`mipBias.ts`, `mycoMipBias`, ADR 0780 §1.5) scales the gradients by
+ *   2^bias instead, which moves the level of detail by the bias. The blended albedo replaces the
  *   surface albedo at `CUSTOM_FRAGMENT_UPDATE_ALPHA` (as water does).
  *
  * Layer textures live in two texture arrays (albedo with the mask in alpha, and normals), so eight layers cost four
@@ -105,6 +107,10 @@ vec3 mycoTerrainAlbedo = vec3(0.0);
   vec2 mycoPdx = dFdx(mycoP), mycoPdy = dFdy(mycoP);
   vec3 mycoWp = vPositionW;
   vec3 mycoWdx = dFdx(mycoWp), mycoWdy = dFdy(mycoWp);
+#ifdef MYCO_MIP_BIAS
+  float mycoGrad = exp2(mycoMipBias);
+  mycoPdx *= mycoGrad; mycoPdy *= mycoGrad; mycoWdx *= mycoGrad; mycoWdy *= mycoGrad;
+#endif
   vec3 mycoN0 = normalize(normalW);
   float mycoTri = smoothstep(mycoTerrainB.y + 0.05, mycoTerrainB.y - 0.05, abs(mycoN0.y));
   vec3 mycoBw = pow(abs(mycoN0), vec3(4.0));
@@ -202,11 +208,16 @@ var mycoTerrainAlbedo: vec3f = vec3f(0.0);
   var mycoW = array<f32, 8>(mycoS0.r, mycoS0.g, mycoS0.b, mycoS0.a, mycoS1.r, mycoS1.g, mycoS1.b, mycoS1.a);
   var mycoL = array<vec4f, 8>(uniforms.mycoLayer0, uniforms.mycoLayer1, uniforms.mycoLayer2, uniforms.mycoLayer3, uniforms.mycoLayer4, uniforms.mycoLayer5, uniforms.mycoLayer6, uniforms.mycoLayer7);
   let mycoP = fragmentInputs.vMycoTerrain.zw;
-  let mycoPdx = dpdx(mycoP);
-  let mycoPdy = dpdy(mycoP);
+#ifdef MYCO_MIP_BIAS
+  let mycoGrad = exp2(uniforms.mycoMipBias);
+#else
+  let mycoGrad = 1.0;
+#endif
+  let mycoPdx = dpdx(mycoP) * mycoGrad;
+  let mycoPdy = dpdy(mycoP) * mycoGrad;
   let mycoWp = fragmentInputs.vPositionW;
-  let mycoWdx = dpdx(mycoWp);
-  let mycoWdy = dpdy(mycoWp);
+  let mycoWdx = dpdx(mycoWp) * mycoGrad;
+  let mycoWdy = dpdy(mycoWp) * mycoGrad;
   let mycoN0 = normalize(normalW);
   let mycoTri = smoothstep(uniforms.mycoTerrainB.y + 0.05, uniforms.mycoTerrainB.y - 0.05, abs(mycoN0.y));
   var mycoBw = pow(abs(mycoN0), vec3f(4.0));
