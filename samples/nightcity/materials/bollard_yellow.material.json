@@ -1,0 +1,6 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#d8a020",
+  "roughness": 0.45
+}

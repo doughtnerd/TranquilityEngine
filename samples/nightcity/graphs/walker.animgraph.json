@@ -1,0 +1,59 @@
+{
+  "format": "myco.animgraph-source@1",
+  "name": "Walker",
+  "skeleton": "asset:models/RiggedFigure.glb#Skeleton",
+  "output": "move",
+  "parameters": [
+    {
+      "name": "speed",
+      "type": "float",
+      "default": 1.3
+    }
+  ],
+  "nodes": [
+    {
+      "id": "idle",
+      "family": "sources",
+      "kind": "clipPlayer",
+      "params": {
+        "clip": "asset:clips/idle.anim.json"
+      }
+    },
+    {
+      "id": "walk",
+      "family": "sources",
+      "kind": "clipPlayer",
+      "params": {
+        "clip": "asset:clips/walk.anim.json"
+      }
+    },
+    {
+      "id": "brisk",
+      "family": "sources",
+      "kind": "clipPlayer",
+      "params": {
+        "clip": "asset:clips/walk.anim.json",
+        "speed": 1.4
+      }
+    },
+    {
+      "id": "move",
+      "family": "sources",
+      "kind": "blendSpace1D",
+      "name": "Locomotion by speed",
+      "inputs": [
+        "idle",
+        "walk",
+        "brisk"
+      ],
+      "params": {
+        "x": "speed",
+        "coords": [
+          0,
+          1.322,
+          1.851
+        ]
+      }
+    }
+  ]
+}

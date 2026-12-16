@@ -1,0 +1,4 @@
+{
+  "name": "Night City (benchmark)",
+  "description": "The rendering benchmark of ADR 0780: a rainy neon street grid at night, 8 × 8 blocks with about 600 buildings, 6,000 props, 536 lights (16 with shadows), 300 emissive and holographic signs, 250 walkers, wet reflective streets and volumetric fog. Press Play and fly with WASD, Q/E, right-drag to look, Shift to go faster. See README.md."
+}

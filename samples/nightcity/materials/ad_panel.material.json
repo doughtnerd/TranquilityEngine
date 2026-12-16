@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#101010",
+  "emissionMap": "asset:textures/sign_banner_1.png",
+  "emission": "#c0e0ff",
+  "emissionIntensity": 3
+}

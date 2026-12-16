@@ -1,0 +1,51 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "root",
+      "name": "banner",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/sign_banner.glb",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        },
+        {
+          "type": "nightcity.NeonSign",
+          "data": {
+            "mode": "flicker",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 7,
+            "speed": 1,
+            "seed": 1
+          }
+        }
+      ]
+    }
+  ]
+}

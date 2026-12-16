@@ -1,0 +1,11 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "texture": "asset:textures/facade_tenement_albedo.png",
+  "emissionMap": "asset:textures/facade_tenement_emission.png",
+  "emission": "#ffffff",
+  "emissionIntensity": 2.2,
+  "metalRoughMap": "asset:textures/facade_tenement_arm.png",
+  "roughness": 1,
+  "metalness": 1
+}
