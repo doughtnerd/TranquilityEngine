@@ -311,3 +311,42 @@ describe("hair's depth prepass (ADR 0691 §3)", () => {
     expect(withIt.key).not.toBe(without.key);
   });
 });
+
+describe("decals and the transmissive queue (ADR 0779 §2)", () => {
+  const ssr = { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" as const };
+  const fog = { grid: [96, 54, 32] as const, temporal: true, shadow: "none" as const, media: "" };
+
+  it("copies the scene colour once the opaque image is finished, after the fog's apply and before the half-res pass", () => {
+    const p = planCameraPasses(effects({ ssr, antialias: "taa" }), false, null, true, fog, 0, 0, false, false, true);
+    expect(p.passes.slice(0, p.passes.indexOf("taa"))).toEqual(["clear", "geometry", "volumetric", "render", "ssr", "volumetricApply", "sceneColor", "lowres"]);
+    expect(p.transmissive).toBe(true);
+    expect(p.split).toBe(true);
+  });
+
+  it("splits the render pass for the transmissive queue alone, with no geometry pass", () => {
+    const p = planCameraPasses(null, false, null, false, null, 0, 0, false, false, true);
+    expect(p.passes).toEqual(["clear", "render", "sceneColor", "finish"]);
+    expect(p.split).toBe(true);
+    expect(p.geometry).toBeNull();
+  });
+
+  it("draws decals in their own pass right after a split render pass, before the passes that finish the image", () => {
+    const p = planCameraPasses(effects({ ssr }), false, null, false, null, 0, 21, false, true);
+    expect(p.passes.slice(0, 5)).toEqual(["clear", "geometry", "render", "decals", "subsurface"]);
+    expect(p.decals).toBe(true);
+  });
+
+  it("keeps decals in an unsplit render pass, and plans nothing new without decals or transmissive materials", () => {
+    const p = planCameraPasses(effects({ antialias: "taa" }), false, null, false, null, 0, 0, false, true);
+    expect(p.split).toBe(false);
+    expect(p.decals).toBe(false);
+    expect(p.passes).toEqual(planCameraPasses(effects({ antialias: "taa" })).passes);
+    expect(p.key).toBe(planCameraPasses(effects({ antialias: "taa" })).key); // no rebuild for decals alone
+  });
+
+  it("keys the copy and the decal pass (each changes the graph)", () => {
+    const base = planCameraPasses(effects({ ssr }));
+    expect(planCameraPasses(effects({ ssr }), false, null, false, null, 0, 0, false, true).key).not.toBe(base.key);
+    expect(planCameraPasses(effects({ ssr }), false, null, false, null, 0, 0, false, false, true).key).not.toBe(base.key);
+  });
+});
