@@ -1,6 +1,6 @@
 # 0780. Cameras render at an internal resolution that a temporal upscaler (FSR 2's algorithm) reconstructs to the output, dynamic resolution moves that resolution by GPU time, and a night-city sample gates frame time
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; the Native AA mip bias is 0, see below)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0685: its "Temporal upscaling (deferred)" paragraph is built here, and the TAA resolve is
@@ -111,7 +111,8 @@ Unreal.
 | `performance` | 2.0 | 0.5 | 25 % | 32 | −2.0 |
 | `ultraPerformance` | 3.0 | 0.333 | 11 % | 72 | −2.58 |
 
-- The mip bias follows FSR 2's README ("Mipmap biasing"): `log2(internal / output) − 1`, plus the project's
+- The mip bias follows FSR 2's README ("Mipmap biasing"): `log2(internal / output) − 1` while upscaling, and 0 at
+  Native AA, as today's TAA (accepted change: −1 at native risks shimmer for no gain in resolution), plus the project's
   `textureMipBias` offset (Godot's `texture_mipmap_bias`, default 0).
 - Native AA keeps 8 phases, as today's TAA does. Godot uses 16 (`:286`).
 - With dynamic resolution, the phase count and the bias follow the current scale. A growing count steps up by one a
@@ -476,8 +477,8 @@ refreshed each frame. Its fields:
   the opaque copy. Shader materials such as particles and sprites don't take part in Babylon's MRT path
   (`subsurfaceOutput.ts`), so this needs our own particle and sprite shaders to write a second target.
 - **The mip bias at Native AA.** FSR 2's formula gives −1, a sharper look than today's TAA (0), which could shimmer on
-  high-frequency textures. Godot uses `log2(scale)` alone, which is 0 at native. This record follows FSR 2. The
-  owner may prefer Godot's.
+  high-frequency textures. Godot uses `log2(scale)` alone, which is 0 at native. Decided at acceptance: 0 at Native AA, FSR 2's formula
+  while upscaling.
 - **The sharpening default** (0.25).
 - **A storage-buffer scatter path for the previous depth** on WebGPU (FSR 2 exact) if the gathered disocclusion
   misses too much in the night-city captures.

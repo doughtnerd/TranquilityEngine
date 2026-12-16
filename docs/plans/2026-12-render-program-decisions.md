@@ -3,7 +3,7 @@
 ## Summary for the owner
 
 - **Needs you:** nothing yet.
-- **Biggest calls so far:** D1–D3 below.
+- **Biggest calls so far:** D1–D5 below.
 
 ## Decisions
 
@@ -20,3 +20,11 @@
    lights, dynamic GI, the HDRP gaps, world scale.**
    - *Why:* upscaling and GPU culling buy the frame time that everything after them spends.
    - *Revert:* reorder the plan's table.
+4. **D4. ADR 0780 accepted** (temporal upscaling as an FSR 2.2 port, dynamic resolution, the night-city benchmark).
+   *Why:* upscaling is the largest frame-time lever; the benchmark is the program's gate. *Revert:* set 0780 to Proposed.
+5. **D5. Mip bias 0 at Native AA, FSR 2's `log2(ratio) − 1` while upscaling** (the designer proposed −1 at native too).
+   *Why:* −1 at native sharpens textures beyond today's TAA look and can shimmer, with no resolution to recover.
+   *Revert:* the bias line in ADR 0780's mode section.
+6. **D6. The benchmark (0780 wave 1 D, E, F) is built before M1 wave 2**, so the owner can measure on 2026-12-17.
+   *Why:* the owner asked to measure tomorrow; the bench only needs frame stats, the sample and the harness.
+   *Revert:* n/a.
