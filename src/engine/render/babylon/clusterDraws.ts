@@ -99,7 +99,10 @@ import { markLightmapSource } from "./lightmapPlugin";
 /** GPUBufferUsage.INDIRECT. */
 const INDIRECT = 0x100;
 
-/** The default capacities (ADR 0781 §3, the High tier's); the pool is capped by the device's binding size. */
+/**
+ * The default capacities (ADR 0781 §3, the High tier's). The pool may grow to the largest tier's memory, capped by the
+ * device's binding size; how much of it holds pages is the tier's `clusterMemory` (streaming's budget, ADR 0781 §6).
+ */
 const CAPACITIES: ClusterCapacities = {
   instances: 262_144,
   clusters: 2_097_152,
@@ -110,8 +113,10 @@ const CAPACITIES: ClusterCapacities = {
   views: 4,
   visibleClusters: 131_072,
   queueItems: 131_072,
-  poolBytes: 256 * 1024 * 1024,
+  poolBytes: 4096 * 1024 * 1024,
 };
+
+const MB = 1024 * 1024;
 
 /** Frames a camera's cluster view is kept while no frame uses it. */
 const VIEW_FRAMES = 60;
@@ -481,11 +486,12 @@ export class ClusterDraws {
   }
 
   /**
-   * Whether renderers may draw through clusters: the device is there and the culling hasn't failed to compile. Renderers
+   * Whether renderers may draw through clusters: the device is there, the culling hasn't failed to compile and the switch
+   * (`Graphics._clusters`, ADR 0781 §9's A/B) is on; off, renderers release their instances and draw classic. Renderers
    * that acquire instances draw them in views once it compiled (`useView`).
    */
   get ready(): boolean {
-    return !this.failed && !this.disposed && !(this.culling?.lost ?? false);
+    return Graphics._clusters && !this.failed && !this.disposed && !(this.culling?.lost ?? false);
   }
 
   /** The cluster scene, made the first time a renderer qualifies (its buffers are ≈20 MB at the default capacities). */
@@ -498,6 +504,7 @@ export class ClusterDraws {
     const poolBytes = Math.min(CAPACITIES.poolBytes, limits?.maxStorageBufferBindingSize ?? CAPACITIES.poolBytes, limits?.maxBufferSize ?? CAPACITIES.poolBytes);
     const culling = createClusterScene(device, this.commands, {
       capacities: { ...CAPACITIES, poolBytes },
+      budgetBytes: Graphics.tier.clusterMemory * MB,
       factory: (size, label) => {
         const sb = new StorageBuffer(engine as never, size, Constants.BUFFER_CREATIONFLAG_READWRITE, label);
         const gpu = sb.getBuffer().underlyingResource as GpuBuffer;
@@ -618,7 +625,8 @@ export class ClusterDraws {
 
   /**
    * `camera` draws clusters this frame, as `view` sees it (a game camera's view, ADR 0781 §7). False when the scene has no
-   * room for another view: the view draws classic.
+   * room for another view or `Graphics._clusters` is off: the view draws classic. `pixelError` is the LOD bias's factor
+   * (`1 / lodBias`); the threshold is it times the tier's `clusterPixelError`.
    */
   useView(camera: Camera, view: VisibilityView, pixelError: number): boolean {
     const culling = this.culling;
@@ -660,7 +668,7 @@ export class ClusterDraws {
     // Pixels per unit of error at distance 1 (`ClusterViewState.pixelScale`), at the internal resolution it draws at.
     const height = v.internalHeight > 0 ? v.internalHeight : view.heightPx;
     s.pixelScale = s.orthographic ? height / Math.max(2 * view.orthoHalfHeight, 1e-6) : (height * view.sy) / 2;
-    s.pixelError = pixelError;
+    s.pixelError = pixelError * Graphics.tier.clusterPixelError; // the tier's threshold over its LOD bias
     s.near = view.near;
     s.layers = camera.layerMask >>> 0;
     v.visibility = view;
@@ -697,6 +705,8 @@ export class ClusterDraws {
     this.dirty.length = 0;
     this.nextSettling = this.settling;
     this.settling = next;
+    // The tier's cluster memory, streaming's budget (ADR 0781 §6): a tier change takes effect from this frame.
+    culling.setMemoryBudget(Graphics.tier.clusterMemory * MB);
     culling.upload();
     if (culling.buffers.version !== this.storageVersion) this.storage = this.wrap(culling);
     const encoder = (this.scene.getEngine() as unknown as Internals)._uploadEncoder;

@@ -7,7 +7,8 @@
  * - `types.ts`: the contract (the M3 lead).
  * - `build.ts`: the DAG builder (T1).
  * - `hierarchy.ts`, `pages.ts`: the BVH and the page split (T2).
- * - `clusterFile.ts`: the `.mycoclusters` file (T3).
+ * - `clusterFile.ts`: the `.mycoclusters` file (T3; version 2, T20).
+ * - `quantize.ts`: version 2's vertex compression (T20); `pageSource.ts`: pages by range (T19).
  * - `index.ts`: this composition (the M3 lead).
  */
 import type { ClusterSettings } from "../../scene/clusters/types";
@@ -15,6 +16,7 @@ import type { LodSource } from "../lod/generate";
 import { buildClusterDag } from "./build";
 import { buildClusterHierarchy } from "./hierarchy";
 import { packClusterPages } from "./pages";
+import { quantizeClusterMesh } from "./quantize";
 import type { ClusterMesh } from "./types";
 
 export * from "./types";
@@ -27,7 +29,8 @@ export async function buildClusterMesh(source: LodSource, settings: ClusterSetti
   if (source.indices.length / 3 < settings.minTriangles) return null;
   const dag = await buildClusterDag(source, settings);
   const packed = packClusterPages(dag);
-  return {
+  // The page split encodes version 1; a cluster mesh holds version 2 (`quantize.ts`).
+  return quantizeClusterMesh({
     bounds: dag.bounds,
     surfaces: dag.surfaces,
     levels: dag.levels,
@@ -38,5 +41,5 @@ export async function buildClusterMesh(source: LodSource, settings: ClusterSetti
     bvh: buildClusterHierarchy(packed.groups),
     pages: packed.pages,
     pageBytes: packed.pageBytes,
-  };
+  });
 }

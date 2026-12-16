@@ -14,13 +14,18 @@
  * - the instance's matrices and lightmap scale-offset come from the instance table (`:40`, `:43`).
  * Where we differ: Bevy computes the clip position here; the caller does, from `clusterPulled`.
  *
- * **Decoding**, as `models/clusters/pages.ts` encodes a record and `layout.ts` lays it out: position and UV as f32; normal
- * and tangent octahedral (Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit Vectors",
- * listing 1) in two snorm16 halves, the bitangent sign in the y half's lowest bit (`TANGENT_SIGN_BIT`); the lightmap UV
- * unorm16 × 2; the optional colour unorm8 × 4 (opaque white without one). The maths is KSL (`VERTEX_DECODE`, ADR 0250),
- * so `VERTEX_DECODE.js()` runs the very code the GPU compiles; only the buffer reads (`clusterPull`) are WGSL.
+ * **Decoding**, as `models/clusters/quantize.ts` encodes a block (version 2, `QUANTIZED`) and `layout.ts` addresses it:
+ * the cluster's `VERTEX` word is its block's header, which holds the mesh's streams, its position grid and the cluster's
+ * UV range; a record is `clusterStride(streams)` words, a field's word is the position's two plus one for each stream
+ * below it (`clusterFieldWord`). The position is three 21-bit grid steps (x in word 0's low 21 bits; y its top 11 and
+ * word 1's low 10; z word 1's bits 10–30) times the step, plus the origin; the UV two unorm16 steps of the cluster's range;
+ * normal and tangent octahedral (Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit
+ * Vectors", listing 1) in two snorm16 halves, the bitangent sign in the y half's lowest bit (`TANGENT_SIGN_BIT`); the
+ * lightmap UV unorm16 × 2; the colour unorm8 × 4. An absent stream reads as a zero word (normal and tangent +z, UVs 0)
+ * and an absent colour as opaque white. The maths is KSL (`VERTEX_DECODE`, ADR 0250), so `VERTEX_DECODE.js()` runs the
+ * very code the GPU compiles; only the buffer reads (`clusterPull`) are WGSL.
  */
-import { CLUSTER_PACKED, TANGENT_SIGN_BIT, VERTEX, clusterWgsl } from "./layout";
+import { BLOCK, CLUSTER_PACKED, TANGENT_SIGN_BIT, clusterWgsl } from "./layout";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
 /** Which of `ClusterDrawBuffers` (`index.ts`) a binding holds. */
@@ -46,10 +51,14 @@ export const CLUSTER_DRAW_LAYOUT: { readonly entries: readonly { readonly bindin
 };
 
 /**
- * The decoding maths, in KSL. Constants come from `layout.ts` (`VERTEX.WORDS`, `TANGENT_SIGN_BIT`, the triangle mask).
+ * The decoding maths, in KSL. Constants come from `layout.ts` (`BLOCK`, `TANGENT_SIGN_BIT`, the triangle mask).
  * - `clusterCornerDrawn(packed, corner)`: the corner's triangle is one of the cluster's (`CLUSTER.PACKED`'s count).
  * - `clusterIndexByte(word, byte)`: the index byte at pool byte `byte`, from the pool word holding it (little-endian).
- * - `clusterVertexWord(first, local)`: the pool word of the cluster's `local`th vertex record.
+ * - `clusterStreamCount(bits)`: how many of the five stream bits are set.
+ * - `clusterStride(streams)`: a record's words; `clusterFieldWord(streams, stream)`: a stream's word within a record.
+ * - `clusterRecordWord(block, streams, local)`: the pool word of the cluster's `local`th record.
+ * - `clusterGridPosition(origin, step, w0, w1)`: a position from its two words.
+ * - `clusterRangeUv(origin, step, word)`: a UV from two unorm16 steps of the cluster's range.
  * - `clusterOctahedral(word)`: a unit vector from two snorm16 halves (each as WGSL's `unpack2x16snorm`); 0 is +z.
  * - `clusterTangentSign(word)`: the bitangent sign, −1 where `TANGENT_SIGN_BIT` is set.
  * - `clusterUnorm16x2(word)`, `clusterUnorm8x4(word)`: as WGSL's `unpack2x16unorm` and `unpack4x8unorm`.
@@ -63,8 +72,31 @@ FN(KU, clusterIndexByte, KU word, KU byte) {
   return (word >> ((byte & 3u) * 8u)) & 255u;
 }
 
-FN(KU, clusterVertexWord, KU first, KU local) {
-  return first + (local * ${VERTEX.WORDS}u);
+FN(KU, clusterStreamCount, KU bits) {
+  return (bits & 1u) + ((bits >> 1u) & 1u) + ((bits >> 2u) & 1u) + ((bits >> 3u) & 1u) + ((bits >> 4u) & 1u);
+}
+
+FN(KU, clusterStride, KU streams) {
+  return ${BLOCK.POSITION_WORDS}u + clusterStreamCount(streams & 31u);
+}
+
+FN(KU, clusterFieldWord, KU streams, KU stream) {
+  return ${BLOCK.POSITION_WORDS}u + clusterStreamCount(streams & (stream - 1u));
+}
+
+FN(KU, clusterRecordWord, KU block, KU streams, KU local) {
+  return block + ${BLOCK.HEADER_WORDS}u + (local * clusterStride(streams));
+}
+
+FN(KV3, clusterGridPosition, KV3 origin, KF cell, KU w0, KU w1) {
+  VAR(KF, x) = KF(w0 & ${2 ** BLOCK.POSITION_BITS - 1}u);
+  VAR(KF, y) = KF((w0 >> 21u) | ((w1 & 1023u) << 11u));
+  VAR(KF, z) = KF(w1 >> 10u);
+  return origin + (KV3(x, y, z) * cell);
+}
+
+FN(KV2, clusterRangeUv, KV2 origin, KV2 cell, KU word) {
+  return origin + (KV2(KF(word & 65535u), KF(word >> 16u)) * cell);
 }
 
 FN(KF, clusterSnorm16, KU bits) {
@@ -130,6 +162,17 @@ struct ClusterPulled {
 }
 var<private> clusterPulled : ClusterPulled;
 
+fn clusterPoolF32(word: u32) -> f32 {
+  return bitcast<f32>(clusterPool[word]);
+}
+
+fn clusterField(v: u32, streams: u32, stream: u32) -> u32 {
+  if ((streams & stream) == 0u) {
+    return 0u;
+  }
+  return clusterPool[v + clusterFieldWord(streams, stream)];
+}
+
 fn clusterPull(vertexIndex: u32, instanceIndex: u32) {
   let visible = clusterVisible[instanceIndex];
   let instance = clusterInstances[visible.instance];
@@ -143,18 +186,22 @@ fn clusterPull(vertexIndex: u32, instanceIndex: u32) {
   }
   let byte = cluster.index + vertexIndex;
   let local = clusterIndexByte(clusterPool[byte >> 2u], byte);
-  let v = clusterVertexWord(cluster.vertex, local);
-  let p = v + CLUSTER_VERTEX_POSITION;
-  clusterPulled.position = vec3f(bitcast<f32>(clusterPool[p]), bitcast<f32>(clusterPool[p + 1u]), bitcast<f32>(clusterPool[p + 2u]));
-  clusterPulled.normal = clusterOctahedral(clusterPool[v + CLUSTER_VERTEX_NORMAL]);
-  let uv = v + CLUSTER_VERTEX_UV;
-  clusterPulled.uv = vec2f(bitcast<f32>(clusterPool[uv]), bitcast<f32>(clusterPool[uv + 1u]));
-  let tangent = clusterPool[v + CLUSTER_VERTEX_TANGENT];
+  let block = cluster.vertex;
+  let streams = clusterPool[block + CLUSTER_BLOCK_STREAMS];
+  let v = clusterRecordWord(block, streams, local);
+  let o = block + CLUSTER_BLOCK_ORIGIN;
+  let origin = vec3f(clusterPoolF32(o), clusterPoolF32(o + 1u), clusterPoolF32(o + 2u));
+  clusterPulled.position = clusterGridPosition(origin, clusterPoolF32(block + CLUSTER_BLOCK_STEP), clusterPool[v], clusterPool[v + 1u]);
+  clusterPulled.normal = clusterOctahedral(clusterField(v, streams, CLUSTER_STREAM_NORMAL));
+  let tangent = clusterField(v, streams, CLUSTER_STREAM_TANGENT);
   clusterPulled.tangent = vec4f(clusterOctahedral(tangent), clusterTangentSign(tangent));
-  clusterPulled.lightmapUv = clusterUnorm16x2(clusterPool[v + CLUSTER_VERTEX_LIGHTMAP_UV]);
+  let uvOrigin = vec2f(clusterPoolF32(block + CLUSTER_BLOCK_UV_ORIGIN), clusterPoolF32(block + CLUSTER_BLOCK_UV_ORIGIN + 1u));
+  let uvStep = vec2f(clusterPoolF32(block + CLUSTER_BLOCK_UV_STEP), clusterPoolF32(block + CLUSTER_BLOCK_UV_STEP + 1u));
+  clusterPulled.uv = clusterRangeUv(uvOrigin, uvStep, clusterField(v, streams, CLUSTER_STREAM_UV));
+  clusterPulled.lightmapUv = clusterUnorm16x2(clusterField(v, streams, CLUSTER_STREAM_LIGHTMAP_UV));
   clusterPulled.color = vec4f(1.0);
-  if (cluster.color != CLUSTER_NONE) {
-    clusterPulled.color = clusterUnorm8x4(clusterPool[cluster.color + local]);
+  if ((streams & CLUSTER_STREAM_COLOR) != 0u) {
+    clusterPulled.color = clusterUnorm8x4(clusterField(v, streams, CLUSTER_STREAM_COLOR));
   }
 }
 `;

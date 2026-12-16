@@ -945,6 +945,14 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">Occlusion views</span>
               {tierNumber(i, "occlusionViews", "occlusion views", 0, 8, 1, t.occlusionBuffer === "off")}
             </label>
+            <label title="Cluster meshes on WebGPU: a cluster draws once its error is under this many pixels of the internal resolution, divided by the LOD bias (ADR 0781)">
+              <span class="tier-label">Cluster pixel error</span>
+              {tierNumber(i, "clusterPixelError", "cluster pixel error", 0.25, 8, 0.25)}
+            </label>
+            <label title="Cluster meshes' geometry memory on the GPU, in MB: past it the least recently drawn detail is dropped, and coarser clusters draw until it streams back (ADR 0781)">
+              <span class="tier-label">Cluster memory (MB)</span>
+              {tierNumber(i, "clusterMemory", "cluster memory", 64, 4096, 64)}
+            </label>
           </div>
         </div>
       ))}

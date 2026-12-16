@@ -32,10 +32,15 @@ function fakeGpu() {
     },
   } as unknown as GpuDevice;
   const copies: number[] = [];
+  const clears: [number, number][] = [];
   const encoder = {
     copyBufferToBuffer: (source: FakeBuffer, so: number, target: FakeBuffer, to: number, size: number) => {
       copies.push(size);
       target.bytes.set(source.bytes.subarray(so, so + size), to);
+    },
+    clearBuffer: (buffer: FakeBuffer, offset = 0, size = buffer.bytes.byteLength - offset) => {
+      clears.push([offset, size]);
+      buffer.bytes.fill(0, offset, offset + size);
     },
   } as unknown as GpuEncoder;
   const waiting: (() => void)[] = [];
@@ -49,7 +54,7 @@ function fakeGpu() {
     for (const done of waiting.splice(0)) done();
     await new Promise((r) => setTimeout(r, 0));
   };
-  return { device, made, copies, commands, submit };
+  return { device, made, copies, clears, commands, submit };
 }
 
 /** A scene's counters buffer: per view, `COUNTERS.WORDS` words. */
@@ -138,5 +143,36 @@ describe("cluster counters, read back (ADR 0781 §7)", () => {
     readback.dispose();
     expect(gpu.made).toHaveLength(3);
     expect(gpu.made.every((b) => b.destroyed)).toBe(true);
+  });
+
+  it("read streaming's marks after the views' counters, clear them once copied and keep them when a copy is skipped", async () => {
+    const gpu = fakeGpu();
+    const views = 2, marks = 4;
+    const buffer = gpu.device.createBuffer({ size: (views * COUNTERS.WORDS + marks) * 4, usage: 0 }) as FakeBuffer;
+    const words = new Uint32Array(buffer.bytes.buffer);
+    const readback = new ClusterCounterReadback(gpu.device, views, marks);
+    expect([...readback.marks]).toEqual([0, 0, 0, 0]);
+    words[views * COUNTERS.WORDS + 1] = 0b1010;
+    words[views * COUNTERS.WORDS + 3] = 0x80000000;
+    words[COUNTERS.TRIANGLES] = 7;
+    readback.request(gpu.commands, buffer);
+    expect(gpu.copies).toEqual([(views * COUNTERS.WORDS + marks) * 4]); // counters and marks in one copy
+    expect(gpu.clears).toEqual([[views * COUNTERS.WORDS * 4, marks * 4]]); // the marks only, after the copy
+    expect(words[COUNTERS.TRIANGLES]).toBe(7);
+    expect(readback.marksRead).toBe(0);
+    await gpu.submit();
+    expect([...readback.marks]).toEqual([0, 0b1010, 0, 0x80000000]);
+    expect(readback.marksRead).toBe(1);
+    expect(readback.counters(0).triangles).toBe(7);
+    // Every staging buffer busy: no copy, and the marks aren't cleared, so they wait for the next copy.
+    words[views * COUNTERS.WORDS] = 1;
+    readback.request(gpu.commands, buffer);
+    readback.request(gpu.commands, buffer);
+    readback.request(gpu.commands, buffer);
+    words[views * COUNTERS.WORDS + 2] = 4;
+    readback.request(gpu.commands, buffer);
+    expect(gpu.copies).toHaveLength(4);
+    expect(gpu.clears).toHaveLength(4);
+    expect(words[views * COUNTERS.WORDS + 2]).toBe(4); // set after the last copy, kept
   });
 });

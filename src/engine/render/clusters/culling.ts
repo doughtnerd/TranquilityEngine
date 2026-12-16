@@ -36,6 +36,11 @@
  * writes `VISIBLE_FIRST`. The kernels take the view, its first queue, its first bin and the phase from `params` (one
  * uniform slot a view and step, written once), and `VISIBLE_FIRST` from its row.
  *
+ * **Streaming** (wave 4's T18, `streaming.ts`): the cluster pass marks wanted and drawn groups after every view's
+ * counters in the counters buffer (`layout.ts`'s `MARKS`; its first word is each slot's `PARAMS.MARKS`). They are read
+ * back with the counters, cleared once copied, and at `upload` streaming takes them, places the pages that arrived within
+ * the budget (`setMemoryBudget`) and evicts what it must, through the pool and `tables.setPage`, before the tables upload.
+ *
  * **Per frame** this records into the caller's encoder and allocates nothing: the pipelines are made with the scene,
  * the kernels' bind groups when the tables' buffers first exist and again only when their `version` changes, and a
  * pyramid's bind group the first time a view brings that buffer.
@@ -44,6 +49,7 @@ import { BVH_LEAF, BVH_EMPTY, type ClusterBvh, type ClusterMesh } from "../../mo
 import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, storageBufferFactory, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import { PYRAMID_FLOATS } from "../visibility/pyramid";
+import type { ClusterPageSource } from "../../models/clusters/pageSource";
 import type { ClusterBinId, ClusterDrawBuffers, ClusterInstanceId, ClusterInstanceState, ClusterMeshId, ClusterScene, ClusterSceneOptions, ClusterViewCounters, ClusterViewId, ClusterViewKind, ClusterViewState } from "./index";
 import { BVH_KERNEL } from "./kernels/bvh";
 import { BIN_COUNT_KERNEL, BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL } from "./kernels/binning";
@@ -51,9 +57,10 @@ import { CLUSTERS_KERNEL } from "./kernels/clusters";
 import { INSTANCES_KERNEL } from "./kernels/instances";
 import { ARM_KERNEL, CLEAR_KERNEL } from "./kernels/queues";
 import { NODE_LANES, PARAMS, PHASES, QUEUES, SLOTS, WORKGROUP, type ClusterKernelSpec, type ClusterResource } from "./kernels/shared";
-import { BIN, COUNTERS, DRAW_ARGS, MAX_VISIBLE_SLOTS, NONE, QUEUE, VISIBLE, WORK_ITEM } from "./layout";
+import { BIN, COUNTERS, DRAW_ARGS, MAX_VISIBLE_SLOTS, marksWords, NONE, QUEUE, VISIBLE, WORK_ITEM } from "./layout";
 import { ClusterCounterReadback } from "./counters";
 import { ClusterPool, type PoolPage } from "./pool";
+import { ClusterStreaming } from "./streaming";
 import { ClusterTables, type ClusterTableBuffers } from "./tables";
 
 /** GPUBufferUsage.INDIRECT. */
@@ -126,7 +133,12 @@ class Scene implements ClusterScene {
   private readonly binLive: boolean[];
   private readonly freeBins: number[] = [];
   private binTop = 0;
-  private readonly meshPages = new Map<ClusterMeshId, PoolPage[]>();
+  /** Each mesh's pages in the pool (null: not resident), placed and evicted by `streaming`. */
+  private readonly meshPages = new Map<ClusterMeshId, (PoolPage | null)[]>();
+  /** Page residency by marks and budget (T18). */
+  private readonly streaming: ClusterStreaming;
+  /** `readback.marksRead` when `streaming` last took the marks. */
+  private marksTaken = 0;
   private readonly meshDepth = new Map<ClusterMeshId, number>();
   private levels = 0;
   private uploaded = false;
@@ -156,7 +168,8 @@ class Scene implements ClusterScene {
       visible: factory(Math.max(16, views * c.visibleClusters * VISIBLE.WORDS * 4), "cluster visible"),
       bins: storage("bins", views * c.bins * BIN.WORDS * 4),
       args: storage("args", views * c.bins * DRAW_ARGS.WORDS * 4, INDIRECT),
-      counters: storage("counters", views * COUNTERS.WORDS * 4),
+      // Each view's counters, then streaming's marks (`layout.ts`'s `MARKS`).
+      counters: storage("counters", (views * COUNTERS.WORDS + marksWords(c.groups)) * 4),
     };
     this.placeholder = device.createBuffer({ size: PYRAMID_FLOATS * 4, usage: BUFFER.STORAGE, label: "cluster pyramid" });
 
@@ -190,6 +203,7 @@ class Scene implements ClusterScene {
         params[at + PARAMS.BINS] = c.bins;
         params[at + PARAMS.FIRST_BIN] = v * c.bins;
         params[at + PARAMS.PHASE] = phase;
+        params[at + PARAMS.MARKS] = views * COUNTERS.WORDS;
         viewOffsets[slot] = [at * 4];
       }
       this.offsets.push(viewOffsets);
@@ -229,10 +243,29 @@ class Scene implements ClusterScene {
     this.viewLive = new Array<boolean>(views).fill(false);
     this.viewPyramid = new Array<GpuBuffer | null>(views).fill(null);
     this.viewPhase = new Uint8Array(views);
-    this.readback = new ClusterCounterReadback(device, views);
+    this.readback = new ClusterCounterReadback(device, views, marksWords(c.groups));
+    const pool = this.pool, tables = this.tables, meshPages = this.meshPages;
+    this.streaming = new ClusterStreaming(
+      {
+        place: (mesh, page, bytes) => {
+          const at = pool.addPage(bytes, commands);
+          if (!at) return false;
+          meshPages.get(mesh)![page] = at;
+          tables.setPage(mesh, page, at);
+          return true;
+        },
+        evict: (mesh, page) => {
+          const pages = meshPages.get(mesh)!;
+          tables.setPage(mesh, page, null);
+          pool.removePage(pages[page]!);
+          pages[page] = null;
+        },
+      },
+      { groups: c.groups, budgetBytes: options.budgetBytes ?? c.poolBytes },
+    );
     this.binLive = new Array<boolean>(c.bins).fill(false);
 
-    const { pool, tables, own } = this;
+    const own = this.own;
     this.buffers = {
       get pool() {
         return pool.buffer;
@@ -258,25 +291,16 @@ class Scene implements ClusterScene {
     return this.isLost;
   }
 
-  addMesh(mesh: ClusterMesh): ClusterMeshId | null {
+  addMesh(mesh: ClusterMesh, pages?: ClusterPageSource): ClusterMeshId | null {
     if (this.isLost) return null;
     const id = this.tables.addMesh(mesh);
     if (id === null) return null;
-    const pages: PoolPage[] = [];
-    const bytes = mesh.pageBytes;
-    if (bytes) {
-      for (let p = 0; p < mesh.pages.count; p++) {
-        const at = this.pool.addPage(bytes.subarray(mesh.pages.byteOffset[p], mesh.pages.byteOffset[p]! + mesh.pages.byteLength[p]!), this.commands);
-        if (!at) {
-          for (const page of pages) this.pool.removePage(page);
-          this.tables.removeMesh(id);
-          return null;
-        }
-        pages.push(at);
-      }
-      pages.forEach((at, p) => this.tables.setPage(id, p, at));
+    this.meshPages.set(id, new Array<PoolPage | null>(mesh.pages.count).fill(null));
+    if (!this.streaming.addMesh(id, mesh, this.tables.groupBase(id), pages ?? null)) {
+      this.freePages(id);
+      this.tables.removeMesh(id);
+      return null;
     }
-    this.meshPages.set(id, pages);
     this.meshDepth.set(id, bvhDepth(mesh.bvh));
     this.levels = Math.max(this.levels, this.meshDepth.get(id)!);
     return id;
@@ -284,12 +308,16 @@ class Scene implements ClusterScene {
 
   removeMesh(mesh: ClusterMeshId): void {
     if (this.isLost) return;
-    for (const page of this.meshPages.get(mesh) ?? []) this.pool.removePage(page);
-    this.meshPages.delete(mesh);
+    this.streaming.removeMesh(mesh);
+    this.freePages(mesh);
     this.meshDepth.delete(mesh);
     this.tables.removeMesh(mesh);
     this.levels = 0;
     for (const depth of this.meshDepth.values()) this.levels = Math.max(this.levels, depth);
+  }
+
+  setMemoryBudget(bytes: number): void {
+    this.streaming.budgetBytes = bytes;
   }
 
   addInstance(mesh: ClusterMeshId): ClusterInstanceId | null {
@@ -348,6 +376,12 @@ class Scene implements ClusterScene {
 
   upload(): void {
     if (this.isLost) return;
+    // Streaming first (T18): the marks read back since last frame, then the pages that arrived, within the budget.
+    if (this.readback.marksRead !== this.marksTaken) {
+      this.marksTaken = this.readback.marksRead;
+      this.streaming.marks(this.readback.marks);
+    }
+    this.streaming.update();
     this.tables.upload(this.commands);
     // Last frame's counters, copied before this frame's culling clears them (ADR 0781 §7: read a few frames late).
     this.readback.request(this.commands, this.own.counters);
@@ -434,6 +468,12 @@ class Scene implements ClusterScene {
       readback.dispose();
       for (const b of buffers) b.destroy();
     });
+  }
+
+  /** Frees `mesh`'s pool pages and forgets them. */
+  private freePages(mesh: ClusterMeshId): void {
+    for (const page of this.meshPages.get(mesh) ?? []) if (page) this.pool.removePage(page);
+    this.meshPages.delete(mesh);
   }
 
   /** The byte offset of view `view`'s queue `queue` dispatch arguments in the dispatch buffer. */

@@ -54,8 +54,9 @@ export const BVH_EMPTY = 0xffffffff;
 export const CLUSTER_STREAM = { NORMAL: 1, TANGENT: 2, UV: 4, LIGHTMAP_UV: 8, COLOR: 16 } as const;
 
 /**
- * One vertex record in a page (and so in the GPU's geometry pool, which holds pages byte for byte): 8 little-endian
- * 32-bit words, 32 bytes (ADR 0781 §2). Word offsets:
+ * One **version-1** vertex record: what the page split (`pages.ts`) encodes and a version-1 `.mycoclusters` file holds; a
+ * `ClusterMesh` (and so the GPU's pool) holds version 2 instead (`QUANTIZED`, `quantize.ts`). 8 little-endian 32-bit
+ * words, 32 bytes (ADR 0781 §2). Word offsets:
  * - `POSITION` 0–2: x, y, z as f32, model space.
  * - `NORMAL` 3: unit normal, octahedral (Cigolle et al. 2014, "A Survey of Efficient Representations for Independent
  *   Unit Vectors"), x in the low 16 bits and y in the high, each snorm16 (WGSL `unpack2x16snorm`). 0 when absent.
@@ -72,13 +73,36 @@ export const CLUSTER_VERTEX = { WORDS: 8, BYTES: 32, POSITION: 0, NORMAL: 3, UV:
 export const TANGENT_SIGN_BIT = 1 << 16;
 
 /**
- * A page's bytes, in the file and in the pool alike: its vertex records (`vertices × 32` bytes), then its colours
+ * A **version-1** page's bytes (the page split's, a version-1 file's): its vertex records (`vertices × 32` bytes), then its colours
  * (`vertices × 4` bytes, only when the mesh has `CLUSTER_STREAM.COLOR`), then its triangles' indices, one byte each, 3 a
  * triangle, local to their cluster's vertices (0–254), padded with zeros to a multiple of 4 bytes. Every page starts on a
  * 4-byte boundary.
  */
 export const pageByteLength = (vertices: number, triangles: number, colors: boolean): number =>
   vertices * (CLUSTER_VERTEX.BYTES + (colors ? 4 : 0)) + ((triangles * 3 + 3) & ~3);
+
+/**
+ * **Version 2**, quantised (ADR 0781 §2, wave 4; `quantize.ts` encodes it): what a `ClusterMesh`'s pages, a version-2
+ * file and the GPU's pool hold. A page is each of its clusters' **blocks** in order, then every cluster's index bytes in
+ * the same order (3 a triangle, local to the cluster's vertices), padded with zeros to a multiple of 4 bytes. A block is
+ * a header of `HEADER_WORDS` words, then `vertexCount` records of `quantizedStride(streams)` words. Header words:
+ * - `STREAMS`: the mesh's `CLUSTER_STREAM` bits, which say which fields a record has.
+ * - `ORIGIN` (3 × f32), `STEP` (f32): the mesh's position grid, the same in every block of a mesh so a vertex two
+ *   clusters share decodes to the same point (no cracks): `ORIGIN` its box's lower corner, `STEP` its largest side over
+ *   `2^POSITION_BITS − 1`.
+ * - `UV_ORIGIN` (2 × f32), `UV_STEP` (2 × f32): the cluster's own UV range over 16 bits a component.
+ * A record: `POSITION` x, y, z as 21-bit grid steps (word 0: x in bits 0–20, y's low 11 bits in 21–31; word 1: y's high
+ * 10 bits in 0–9, z in 10–30), then one word for each stream the mesh has, in bit order: normal and tangent as
+ * `CLUSTER_VERTEX` encodes them, UV as two unorm16 steps of the block's UV range (u low), the lightmap UV as
+ * `CLUSTER_VERTEX`'s, the colour RGBA unorm8. A position is `ORIGIN + q × STEP` (in f32), within `STEP / 2` of the source on each
+ * axis, plus f32 rounding; a UV `UV_ORIGIN + q × UV_STEP`, within `UV_STEP / 2` plus f32 rounding.
+ */
+export const QUANTIZED = { HEADER_WORDS: 9, STREAMS: 0, ORIGIN: 1, STEP: 4, UV_ORIGIN: 5, UV_STEP: 7, POSITION_WORDS: 2, POSITION_BITS: 21 } as const;
+/** The words of one version-2 vertex record for a mesh with `streams`: 2 for the position, 1 for each other stream. */
+export const quantizedStride = (streams: number): number => {
+  const s = streams & 31;
+  return QUANTIZED.POSITION_WORDS + (s & 1) + ((s >> 1) & 1) + ((s >> 2) & 1) + ((s >> 3) & 1) + ((s >> 4) & 1);
+};
 
 /** Fields every cluster table has, in the DAG and in the built mesh. */
 export interface ClusterLodTable {
@@ -166,11 +190,18 @@ export interface ClusterDag {
 
 /** The built mesh's clusters: each one's geometry located in its group's page. */
 export interface ClusterMeshClusters extends ClusterLodTable {
-  /** Its first vertex record (1 a cluster), counted in vertices from its page's first. */
+  /**
+   * Where its vertices start (1 a cluster). In a `ClusterMesh` (version 2, `QUANTIZED`): its block's header, counted in
+   * words from its page's first byte. In the page split's `PackedClusterPages` (version 1): its first record, counted in
+   * vertices from its page's first.
+   */
   readonly vertexOffset: Uint32Array;
   /** Its vertex records (1 a cluster), 1–255. */
   readonly vertexCount: Uint8Array;
-  /** Its first index (1 a cluster), counted in bytes from the start of its page's indices (a multiple of 3). */
+  /**
+   * Its first index (1 a cluster), in bytes: from its page's first byte in a `ClusterMesh` (version 2); from the start of
+   * its page's indices (a multiple of 3) in the page split's `PackedClusterPages` (version 1).
+   */
   readonly indexOffset: Uint32Array;
   /** Its triangles (1 a cluster), 1–128. */
   readonly triangleCount: Uint8Array;
@@ -208,14 +239,15 @@ export interface ClusterBvh {
 
 /**
  * The page table (ADR 0781 §2): a page holds the geometry of whole groups of one DAG level that are near each other,
- * up to `PAGE_TARGET_BYTES`. Its bytes are laid out as `pageByteLength` says.
+ * up to `PAGE_TARGET_BYTES` (measured in version 1). Its bytes are laid out as `QUANTIZED` says in a `ClusterMesh`, as
+ * `pageByteLength` says in the page split's output.
  */
 export interface ClusterPages {
   /** Pages, ≥ 1. */
   readonly count: number;
   /** Each page's first byte (1 a page), from the start of `ClusterMesh.pageBytes`, a multiple of 4. */
   readonly byteOffset: Uint32Array;
-  /** Each page's byte length (1 a page), a multiple of 4: `pageByteLength(vertices, triangles, colours)`. */
+  /** Each page's byte length (1 a page), a multiple of 4 (version 1: `pageByteLength(vertices, triangles, colours)`). */
   readonly byteLength: Uint32Array;
   /** Vertex records in each page (1 a page). */
   readonly vertices: Uint32Array;
@@ -253,8 +285,9 @@ export interface ClusterMesh {
   readonly bvh: ClusterBvh;
   readonly pages: ClusterPages;
   /**
-   * The bytes the page table points into, when every page is loaded (version 1 loads them all); null where pages are
-   * fetched on demand (streaming, wave 4). In a decoded file every mesh shares one view of the file's page section.
+   * The bytes the page table points into (version 2, `QUANTIZED`), when every page is in memory; null where pages are
+   * fetched on demand by range (`pageSource.ts`). In a decoded version-2 file every mesh shares one view of the file's page
+   * section. Either way the renderer streams pages into its pool by need and budget (`render/clusters/streaming.ts`).
    */
   readonly pageBytes: Uint8Array | null;
 }

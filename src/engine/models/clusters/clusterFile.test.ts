@@ -4,11 +4,15 @@ import {
   CLUSTER_FILE_HEADER_BYTES,
   CLUSTER_FILE_VERSION,
   decodeClusterFile,
+  decodeClusterResident,
   encodeClusterFile,
   isClusterFile,
   readClusterFileHeader,
   type ClusterFileContent,
 } from "./clusterFile";
+import { buildClusterHierarchy } from "./hierarchy";
+import { packClusterPages } from "./pages";
+import { quantizeClusterMesh } from "./quantize";
 import { CLUSTER_NONE, CLUSTER_STREAM, BVH_EMPTY, BVH_LEAF, type ClusterMesh } from "./types";
 
 /** A tiny mesh: 3 clusters, 2 groups, 1 BVH node, 2 pages; `seed` varies the numbers, `colors` the page bytes. */
@@ -90,6 +94,39 @@ function plain(value: unknown): unknown {
 function expected(mesh: ClusterMesh, base: number): unknown {
   const pages = { ...mesh.pages, byteOffset: mesh.pages.byteOffset.map((o) => o + base) };
   return plain({ ...mesh, pages, pageBytes: null });
+}
+
+/** A version-1 mesh as the page split encodes it: one group of two clusters sharing vertices, normals, UVs and colours. */
+function version1Mesh(): ClusterMesh {
+  const vertices = 12;
+  const positions = Float32Array.from({ length: vertices * 3 }, (_, i) => Math.sin(i) * 3);
+  const normals = Float32Array.from({ length: vertices * 3 }, (_, i) => (i % 3 === 1 ? 1 : 0));
+  const uvs = Float32Array.from({ length: vertices * 2 }, (_, i) => i * 0.37 - 2);
+  const colors = Float32Array.from({ length: vertices * 4 }, (_, i) => (i % 5) / 4);
+  const streams = CLUSTER_STREAM.NORMAL | CLUSTER_STREAM.UV | CLUSTER_STREAM.COLOR;
+  const packed = packClusterPages({
+    bounds: [-3, -3, -3, 3, 3, 3],
+    surfaces: 1,
+    levels: 1,
+    sourceTriangles: 7,
+    streams,
+    vertexStreams: { positions, normals, uvs, uvs2: null, colors, tangents: null, joints: null, weights: null, influences: 0, morphs: [] },
+    clusters: {
+      count: 2,
+      boxes: new Float32Array(12),
+      spheres: new Float32Array(8),
+      errors: new Float32Array(2),
+      refined: Uint32Array.of(CLUSTER_NONE, CLUSTER_NONE),
+      group: Uint32Array.of(0, 0),
+      surface: new Uint16Array(2),
+      vertexStart: Uint32Array.of(0, 8, 16),
+      vertices: Uint32Array.from({ length: 16 }, (_, i) => (i < 8 ? i : i - 4)),
+      triangleStart: Uint32Array.of(0, 4, 7),
+      triangles: Uint8Array.of(0, 1, 2, 2, 3, 4, 4, 5, 6, 5, 6, 7, 0, 1, 2, 3, 4, 5, 5, 6, 7),
+    },
+    groups: { count: 1, boxes: new Float32Array(6), spheres: new Float32Array(4), errors: new Float32Array(1), firstCluster: new Uint32Array(1), clusterCount: Uint8Array.of(2), depth: new Uint8Array(1) },
+  });
+  return { bounds: [-3, -3, -3, 3, 3, 3], surfaces: 1, levels: 1, sourceTriangles: 7, streams, clusters: packed.clusters, groups: packed.groups, bvh: buildClusterHierarchy(packed.groups), pages: packed.pages, pageBytes: packed.pageBytes };
 }
 
 describe("clusterFile", () => {
@@ -177,6 +214,46 @@ describe("clusterFile", () => {
     // The header alone still reads when only the header and JSON are given.
     const headOnly = bytes.slice(0, json.resident[0]);
     expect(readClusterFileHeader(headOnly.buffer as ArrayBuffer).json.meshes).toHaveLength(2);
+  });
+
+  it("writes version 2 and refuses version 0", () => {
+    expect(CLUSTER_FILE_VERSION).toBe(2);
+    const bytes = encodeClusterFile(content());
+    expect(new DataView(bytes.buffer).getUint32(8, true)).toBe(2);
+    new DataView(bytes.buffer).setUint32(8, 0, true);
+    expect(() => decodeClusterFile(bytes.buffer as ArrayBuffer)).toThrow(/version 0/);
+  });
+
+  it("still reads a version-1 file, its 32-byte records quantised to version 2 as the builder now stores them", () => {
+    // A version-1 file: the page split's pages, under a header saying 1.
+    const v1 = version1Mesh();
+    const bytes = encodeClusterFile({ settings: DEFAULT_CLUSTER_SETTINGS, meshes: [{ mesh: 2, key: "old", data: v1 }] });
+    new DataView(bytes.buffer).setUint32(8, 1, true);
+    const out = decodeClusterFile(bytes.buffer as ArrayBuffer);
+    expect(out.meshes.map((m) => [m.mesh, m.key])).toEqual([[2, "old"]]);
+    const read = out.meshes[0]!.data, now = quantizeClusterMesh(v1);
+    expect(Array.from(read.pageBytes!)).toEqual(Array.from(now.pageBytes!));
+    expect(plain(read.pages)).toEqual(plain(now.pages));
+    expect(plain(read.clusters)).toEqual(plain(now.clusters));
+    // By range, a version-1 file can't be read: its pages aren't version 2's.
+    const header = readClusterFileHeader(bytes.buffer as ArrayBuffer);
+    const [rs, rl] = header.json.resident;
+    expect(() => decodeClusterResident(header, bytes.subarray(rs, rs + rl), null)).toThrow(/version 1/);
+  });
+
+  it("decodes the resident section alone, its pages left to a page source (version 2), at any 4-byte place or none", () => {
+    const bytes = encodeClusterFile(content());
+    const header = readClusterFileHeader(bytes.buffer as ArrayBuffer);
+    const [rs, rl] = header.json.resident;
+    const whole = decodeClusterFile(bytes.buffer as ArrayBuffer);
+    for (const shift of [0, 4, 1]) {
+      const resident = new Uint8Array(rl + shift).subarray(shift);
+      resident.set(bytes.subarray(rs, rs + rl));
+      const out = decodeClusterResident(header, resident, null);
+      expect(out.meshes.map((m) => m.data.pageBytes)).toEqual([null, null]);
+      for (let i = 0; i < 2; i++) expect(plain({ ...out.meshes[i]!.data, pageBytes: null })).toEqual(plain({ ...whole.meshes[i]!.data, pageBytes: null }));
+    }
+    expect(() => decodeClusterResident(header, bytes.subarray(rs, rs + rl - 4), null)).toThrow(/resident section/);
   });
 
   it("refuses a mesh without its page bytes", () => {

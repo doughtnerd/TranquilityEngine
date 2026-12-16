@@ -16,7 +16,7 @@ import {
   NODE_SLOT,
   QUEUE,
   RECORDS,
-  VERTEX,
+  BLOCK,
   VIEW,
   VISIBLE,
   WORK_ITEM,
@@ -81,7 +81,6 @@ function u32Constants(wgsl: string): Map<string, number> {
 
 /** Each record's word constants, by struct name, with the field name each constant key stands for. */
 const CONSTANTS: Record<string, { words: number; fields: Record<string, number> }> = {
-  ClusterVertex: { words: VERTEX.WORDS, fields: { position: VERTEX.POSITION, normal: VERTEX.NORMAL, uv: VERTEX.UV, tangent: VERTEX.TANGENT, lightmapUv: VERTEX.LIGHTMAP_UV } },
   ClusterMeshRecord: {
     words: MESH.WORDS,
     fields: { firstNode: MESH.FIRST_NODE, firstGroup: MESH.FIRST_GROUP, firstCluster: MESH.FIRST_CLUSTER, firstPage: MESH.FIRST_PAGE, nodes: MESH.NODES, groups: MESH.GROUPS, clusters: MESH.CLUSTERS, surfaces: MESH.SURFACES },
@@ -90,7 +89,7 @@ const CONSTANTS: Record<string, { words: number; fields: Record<string, number> 
   ClusterGroup: { words: GROUP.WORDS, fields: { firstCluster: GROUP.FIRST_CLUSTER, clusters: GROUP.CLUSTERS, page: GROUP.PAGE, flags: GROUP.FLAGS } },
   Cluster: {
     words: CLUSTER.WORDS,
-    fields: { sphere: CLUSTER.SPHERE, boxMin: CLUSTER.BOX_MIN, error: CLUSTER.ERROR, boxMax: CLUSTER.BOX_MAX, packed: CLUSTER.PACKED, vertex: CLUSTER.VERTEX, index: CLUSTER.INDEX, color: CLUSTER.COLOR, refined: CLUSTER.REFINED },
+    fields: { sphere: CLUSTER.SPHERE, boxMin: CLUSTER.BOX_MIN, error: CLUSTER.ERROR, boxMax: CLUSTER.BOX_MAX, packed: CLUSTER.PACKED, vertex: CLUSTER.VERTEX, index: CLUSTER.INDEX, group: CLUSTER.GROUP, refined: CLUSTER.REFINED },
   },
   ClusterInstance: {
     words: INSTANCE.WORDS,
@@ -176,8 +175,9 @@ describe("cluster GPU records (ADR 0781 §3)", () => {
   it("emits each record's word constants into the WGSL, matching the TypeScript ones", () => {
     expect(constants.get("CLUSTER_WORDS")).toBe(CLUSTER.WORDS);
     expect(constants.get("CLUSTER_VERTEX")).toBe(CLUSTER.VERTEX);
-    expect(constants.get("CLUSTER_VERTEX_WORDS")).toBe(VERTEX.WORDS);
-    expect(constants.get("CLUSTER_VERTEX_LIGHTMAP_UV")).toBe(VERTEX.LIGHTMAP_UV);
+    expect(constants.get("CLUSTER_BLOCK_HEADER_WORDS")).toBe(BLOCK.HEADER_WORDS);
+    expect(constants.get("CLUSTER_BLOCK_UV_STEP")).toBe(BLOCK.UV_STEP);
+    expect(constants.get("CLUSTER_STREAM_COLOR")).toBe(16);
     expect(constants.get("CLUSTER_VIEW_FIRST_QUEUE")).toBe(VIEW.FIRST_QUEUE);
     expect(constants.get("CLUSTER_INSTANCE_FIRST_BIN")).toBe(INSTANCE.FIRST_BIN);
     expect(constants.get("CLUSTER_NODE_SLOT_CHILD")).toBe(NODE_SLOT.CHILD);

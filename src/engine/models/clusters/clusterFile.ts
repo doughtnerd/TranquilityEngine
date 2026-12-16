@@ -11,15 +11,19 @@
  * - the JSON (`ClusterFileJson`, UTF-8, padded with spaces to a multiple of 4);
  * - the **resident section**, always loaded: every typed array of every mesh's `ClusterMesh` tables (clusters, groups,
  *   BVH, page table), each starting on a 4-byte boundary, located by an `ArrayRef` in the JSON;
- * - the **page section**, loaded whole in version 1 and by HTTP range once streaming arrives (wave 4): every mesh's pages
- *   back to back, each on a 4-byte boundary. A mesh's `pages.byteOffset` counts from the start of this section, so a
- *   page's place in the file is `json.pages[0] + byteOffset`.
+ * - the **page section**, read whole or by HTTP range (`pageSource.ts`): every mesh's pages back to back, each on a
+ *   4-byte boundary. A mesh's `pages.byteOffset` counts from the start of this section, so a page's place in the file is
+ *   `json.pages[0] + byteOffset`.
  *
- * A file of another version is refused (the model loads its classic levels instead); a mesh whose `key` differs from
- * the one its source and settings give now is stale and rebuilt.
+ * **Versions.** Version 2 (written now, wave 4's T20) stores pages quantised (`types.ts`'s `QUANTIZED`), as a
+ * `ClusterMesh` holds them, so a page can be fetched by range and placed in the GPU's pool as it is. Version 1 stored
+ * 32-byte records (`CLUSTER_VERTEX`); it is still read, its page section whole, and quantised on reading
+ * (`quantize.ts`). A file of any other version is refused (the model loads its classic levels instead); a mesh whose
+ * `key` differs from the one its source and settings give now is stale and rebuilt.
  */
 import type { ClusterSettings } from "../../scene/clusters/types";
 import type { Bounds6 } from "../../scene/lod/types";
+import { quantizeClusterMesh } from "./quantize";
 import type { ClusterMesh } from "./types";
 
 type ArrayCtor = Float32ArrayConstructor | Uint32ArrayConstructor | Uint16ArrayConstructor | Uint8ArrayConstructor;
@@ -44,8 +48,10 @@ const TABLES: readonly TableName[] = ["clusters", "groups", "bvh", "pages"];
 export const CLUSTERS_SUFFIX = ".mycoclusters";
 /** The file's first 8 bytes. */
 export const CLUSTER_FILE_MAGIC = "MYCOCLUS";
-/** The version this engine writes and reads. */
-export const CLUSTER_FILE_VERSION = 1;
+/** The version this engine writes (pages quantised); it reads this one and version 1. */
+export const CLUSTER_FILE_VERSION = 2;
+/** The oldest version this engine reads (32-byte vertex records, quantised on reading). */
+const OLDEST_VERSION = 1;
 /** Bytes before the JSON: magic, version, JSON length. */
 export const CLUSTER_FILE_HEADER_BYTES = 16;
 
@@ -200,7 +206,7 @@ export function readClusterFileHeader(bytes: ArrayBuffer): ClusterFileHeader {
   if (!isClusterFile(bytes)) throw new Error("not a cluster file");
   const view = new DataView(bytes);
   const version = view.getUint32(8, true);
-  if (version !== CLUSTER_FILE_VERSION) throw new Error(`cluster file version ${version}; this engine reads ${CLUSTER_FILE_VERSION}`);
+  if (version < OLDEST_VERSION || version > CLUSTER_FILE_VERSION) throw new Error(`cluster file version ${version}; this engine reads ${OLDEST_VERSION} to ${CLUSTER_FILE_VERSION}`);
   const jsonLength = view.getUint32(12, true);
   if (CLUSTER_FILE_HEADER_BYTES + jsonLength > bytes.byteLength) {
     throw new Error(`cluster file is cut short: its JSON needs ${CLUSTER_FILE_HEADER_BYTES + jsonLength} bytes, ${bytes.byteLength} given`);
@@ -214,7 +220,8 @@ export function readClusterFileHeader(bytes: ArrayBuffer): ClusterFileHeader {
  * section. Throws as `readClusterFileHeader`, and for a range that runs past the end.
  */
 export function decodeClusterFile(bytes: ArrayBuffer): ClusterFileContent {
-  const { json } = readClusterFileHeader(bytes);
+  const header = readClusterFileHeader(bytes);
+  const { json } = header;
   const [residentStart, residentLength] = json.resident;
   const [pageStart, pageLength] = json.pages;
   if (residentStart + residentLength > bytes.byteLength) {
@@ -223,7 +230,24 @@ export function decodeClusterFile(bytes: ArrayBuffer): ClusterFileContent {
   if (pageStart + pageLength > bytes.byteLength) {
     throw new Error(`cluster file is cut short: its page section ends at ${pageStart + pageLength}, ${bytes.byteLength} bytes given`);
   }
-  const pageBytes = new Uint8Array(bytes, pageStart, pageLength);
+  return decodeClusterResident(header, new Uint8Array(bytes, residentStart, residentLength), new Uint8Array(bytes, pageStart, pageLength));
+}
+
+/**
+ * A file's meshes from its header and its resident section's bytes (`json.resident[1]` of them; views of them where
+ * they sit on a 4-byte boundary, else of a copy). `pages` is the page section's bytes, which every mesh's `pageBytes`
+ * views, or null where pages are fetched by range (`pageSource.ts`): then `pageBytes` is null. A version-1 file needs its
+ * pages (they are quantised to version 2 here) and throws without them.
+ */
+export function decodeClusterResident(header: ClusterFileHeader, resident: Uint8Array, pages: Uint8Array | null): ClusterFileContent {
+  const { json } = header;
+  const residentLength = json.resident[1];
+  if (resident.byteLength < residentLength) throw new Error(`cluster file: its resident section is ${residentLength} bytes, ${resident.byteLength} given`);
+  if (resident.byteOffset % 4 !== 0) resident = resident.slice(0, residentLength);
+  if (header.version < CLUSTER_FILE_VERSION && !pages) throw new Error(`cluster file version ${header.version} can't be read by range; read it whole`);
+  const bytes = resident.buffer;
+  const residentStart = resident.byteOffset;
+  const pageBytes = pages;
   const meshes: ClusterFileMesh[] = json.meshes.map((m) => {
     const tables = {} as Record<TableName, Record<string, unknown>>;
     for (const name of TABLES) {
@@ -252,7 +276,8 @@ export function decodeClusterFile(bytes: ArrayBuffer): ClusterFileContent {
       pages: tables.pages,
       pageBytes,
     } as unknown as ClusterMesh;
-    return { mesh: m.mesh, key: m.key, data };
+    // Version 1: its 32-byte records become version 2's (each mesh then has pages of its own).
+    return { mesh: m.mesh, key: m.key, data: header.version < CLUSTER_FILE_VERSION ? quantizeClusterMesh(data) : data };
   });
   return { settings: json.settings, meshes };
 }

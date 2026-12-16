@@ -1,10 +1,13 @@
 // ADR 0781 §4 step 6: the pulled vertex's decoding, run as JavaScript from the same KSL the GPU compiles
-// (`VERTEX_DECODE.js()`), over pages `models/clusters/pages.ts` encodes and placed in a pool as `tables.ts` addresses them.
-// The buffer reads are mirrored here, step for step with `clusterPull`'s WGSL.
+// (`VERTEX_DECODE.js()`), over pages `models/clusters/pages.ts` encodes and `quantize.ts` turns into version 2 (ADR 0781
+// §6, T20), placed in a pool as `tables.ts` addresses them. The buffer reads are mirrored here, step for step with
+// `clusterPull`'s WGSL.
 import { describe, expect, it } from "vitest";
+import { buildClusterHierarchy } from "../../models/clusters/hierarchy";
 import { packClusterPages } from "../../models/clusters/pages";
-import { CLUSTER_NONE, CLUSTER_STREAM, type ClusterDag, type PackedClusterPages } from "../../models/clusters/types";
-import { CLUSTER_PACKED, CLUSTER_DRAW_VERTICES, NONE, VERTEX, clusterWgsl } from "./layout";
+import { quantizeClusterMesh } from "../../models/clusters/quantize";
+import { CLUSTER_NONE, CLUSTER_STREAM, type ClusterDag, type ClusterMesh } from "../../models/clusters/types";
+import { BLOCK, CLUSTER_PACKED, CLUSTER_DRAW_VERTICES, clusterWgsl } from "./layout";
 import { CLUSTER_DRAW_BINDINGS, VERTEX_DECODE, clusterPullWgsl } from "./vertexPull";
 
 /** A seeded PRNG (mulberry32). */
@@ -39,8 +42,8 @@ function unit(r: () => number, i: number): number[] {
   }
 }
 
-/** A one-group DAG of clusters with `triangles[i]` triangles each, every stream present (colours when `colors`). */
-function dag(triangles: readonly number[], colors: boolean): ClusterDag {
+/** A one-group DAG of clusters with `triangles[i]` triangles each, with `streams`. */
+function dag(triangles: readonly number[], streams: number): ClusterDag {
   const r = rng(7);
   const vertsOf = (t: number) => Math.min(255, t + 2);
   const vertexCount = triangles.reduce((n, t) => n + vertsOf(t), 0);
@@ -74,8 +77,8 @@ function dag(triangles: readonly number[], colors: boolean): ClusterDag {
     surfaces: 1,
     levels: 1,
     sourceTriangles: total,
-    streams: CLUSTER_STREAM.NORMAL | CLUSTER_STREAM.TANGENT | CLUSTER_STREAM.UV | CLUSTER_STREAM.LIGHTMAP_UV | (colors ? CLUSTER_STREAM.COLOR : 0),
-    vertexStreams: { positions, normals, tangents, uvs, uvs2, colors: colors ? rgba : null, joints: null, weights: null, influences: 0, morphs: [] },
+    streams,
+    vertexStreams: { positions, normals, tangents, uvs, uvs2, colors: streams & CLUSTER_STREAM.COLOR ? rgba : null, joints: null, weights: null, influences: 0, morphs: [] },
     clusters: {
       count: n,
       boxes: new Float32Array(n * 6),
@@ -93,18 +96,33 @@ function dag(triangles: readonly number[], colors: boolean): ClusterDag {
   };
 }
 
-/** The pool with `packed`'s one page at word `base`, and the cluster records' `PACKED`, `VERTEX`, `INDEX`, `COLOR` as `tables.ts` writes them. */
-function place(packed: PackedClusterPages, base: number, colors: boolean) {
-  const bytes = packed.pageBytes;
+/** `source` split into pages and quantised, as `buildClusterMesh` leaves a mesh (version 2). */
+function quantized(source: ClusterDag): ClusterMesh {
+  const packed = packClusterPages(source);
+  return quantizeClusterMesh({
+    bounds: source.bounds,
+    surfaces: 1,
+    levels: 1,
+    sourceTriangles: source.sourceTriangles,
+    streams: source.streams,
+    clusters: packed.clusters,
+    groups: packed.groups,
+    bvh: buildClusterHierarchy(packed.groups),
+    pages: packed.pages,
+    pageBytes: packed.pageBytes,
+  });
+}
+
+/** The pool with `mesh`'s one page at word `base`, and the cluster records' `PACKED`, `VERTEX`, `INDEX` as `tables.ts` writes them. */
+function place(mesh: ClusterMesh, base: number) {
+  const bytes = mesh.pageBytes!;
   const pool = new Uint32Array(base + bytes.byteLength / 4 + 4).fill(0xdeadbeef);
   pool.set(new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4), base);
-  const vertices = packed.pages.vertices[0];
-  const c = packed.clusters;
+  const c = mesh.clusters;
   const records = Array.from({ length: c.count }, (_, i) => ({
     packed: c.triangleCount[i] & CLUSTER_PACKED.TRIANGLES_MASK,
-    vertex: base + c.vertexOffset[i] * 8,
-    color: colors ? base + vertices * 8 + c.vertexOffset[i] : NONE,
-    index: (base + vertices * (8 + (colors ? 1 : 0))) * 4 + c.indexOffset[i],
+    vertex: base + c.vertexOffset[i],
+    index: base * 4 + c.indexOffset[i],
   }));
   return { pool, floats: new Float32Array(pool.buffer), records };
 }
@@ -113,28 +131,39 @@ const decode = VERTEX_DECODE.js();
 const fn = <T extends unknown[], R>(name: string) => decode.fn(name) as unknown as (...args: T) => R;
 const cornerDrawn = fn<[number, number], boolean>("clusterCornerDrawn");
 const indexByte = fn<[number, number], number>("clusterIndexByte");
-const vertexWord = fn<[number, number], number>("clusterVertexWord");
+const recordWord = fn<[number, number, number], number>("clusterRecordWord");
+const fieldWord = fn<[number, number], number>("clusterFieldWord");
+const stride = fn<[number], number>("clusterStride");
+const gridPosition = fn<[number[], number, number, number], number[]>("clusterGridPosition");
+const rangeUv = fn<[number[], number[], number], number[]>("clusterRangeUv");
 const octahedral = fn<[number], number[]>("clusterOctahedral");
 const tangentSign = fn<[number], number>("clusterTangentSign");
 const unorm16x2 = fn<[number], number[]>("clusterUnorm16x2");
 const unorm8x4 = fn<[number], number[]>("clusterUnorm8x4");
 
 /** `clusterPull` in JavaScript: the same reads, in the same order, through the decoding's JavaScript twin. */
-function pull(pool: Uint32Array, floats: Float32Array, cluster: { packed: number; vertex: number; index: number; color: number }, corner: number) {
+function pull(pool: Uint32Array, floats: Float32Array, cluster: { packed: number; vertex: number; index: number }, corner: number) {
   if (!cornerDrawn(cluster.packed, corner)) return null;
   const byte = cluster.index + corner;
   const local = indexByte(pool[byte >> 2], byte);
-  const v = vertexWord(cluster.vertex, local);
-  const p = v + VERTEX.POSITION;
-  const tangent = pool[v + VERTEX.TANGENT];
+  const block = cluster.vertex;
+  const streams = pool[block + BLOCK.STREAMS];
+  const v = recordWord(block, streams, local);
+  const field = (stream: number) => ((streams & stream) === 0 ? 0 : pool[v + fieldWord(streams, stream)]);
+  const o = block + BLOCK.ORIGIN;
+  const tangent = field(CLUSTER_STREAM.TANGENT);
+  const uvOrigin = [floats[block + BLOCK.UV_ORIGIN], floats[block + BLOCK.UV_ORIGIN + 1]];
+  const uvStep = [floats[block + BLOCK.UV_STEP], floats[block + BLOCK.UV_STEP + 1]];
   return {
     local,
-    position: [floats[p], floats[p + 1], floats[p + 2]],
-    normal: octahedral(pool[v + VERTEX.NORMAL]),
-    uv: [floats[v + VERTEX.UV], floats[v + VERTEX.UV + 1]],
+    step: floats[block + BLOCK.STEP],
+    uvStep,
+    position: gridPosition([floats[o], floats[o + 1], floats[o + 2]], floats[block + BLOCK.STEP], pool[v], pool[v + 1]),
+    normal: octahedral(field(CLUSTER_STREAM.NORMAL)),
+    uv: rangeUv(uvOrigin, uvStep, field(CLUSTER_STREAM.UV)),
     tangent: [...octahedral(tangent), tangentSign(tangent)],
-    lightmapUv: unorm16x2(pool[v + VERTEX.LIGHTMAP_UV]),
-    color: cluster.color !== NONE ? unorm8x4(pool[cluster.color + local]) : [1, 1, 1, 1],
+    lightmapUv: unorm16x2(field(CLUSTER_STREAM.LIGHTMAP_UV)),
+    color: streams & CLUSTER_STREAM.COLOR ? unorm8x4(field(CLUSTER_STREAM.COLOR)) : [1, 1, 1, 1],
   };
 }
 
@@ -143,17 +172,29 @@ const close = (actual: readonly number[], expected: ArrayLike<number>, within: n
   for (let i = 0; i < expected.length; i++) expect(Math.abs(actual[i] - expected[i])).toBeLessThanOrEqual(within);
 };
 
-describe("pulled vertex inputs (ADR 0781 §4 step 6)", () => {
-  for (const colors of [true, false]) {
-    it(`decodes every corner of every cluster as the page encoder wrote it${colors ? ", with colours" : ""}`, () => {
-      const source = dag([128, 5, 42], colors);
-      const packed = packClusterPages(source);
-      const { pool, floats, records } = place(packed, 5, colors);
+const ALL = CLUSTER_STREAM.NORMAL | CLUSTER_STREAM.TANGENT | CLUSTER_STREAM.UV | CLUSTER_STREAM.LIGHTMAP_UV;
+/** f32 rounding of a decoded value of magnitude up to `a` (the origin's, the product's and the sum's). */
+const rounding = (a: number) => (16 + a) * 2 ** -23;
+
+describe("pulled vertex inputs (ADR 0781 §4 step 6, version 2 §6)", () => {
+  const cases: readonly [string, number][] = [
+    ["every stream and colours", ALL | CLUSTER_STREAM.COLOR],
+    ["every stream", ALL],
+    ["normals and UVs only", CLUSTER_STREAM.NORMAL | CLUSTER_STREAM.UV],
+    ["tangents and colours only", CLUSTER_STREAM.TANGENT | CLUSTER_STREAM.COLOR],
+    ["positions only", 0],
+  ];
+  for (const [name, streams] of cases) {
+    it(`decodes every corner of every cluster within the quantisation's bounds: ${name}`, () => {
+      const source = dag([128, 5, 42], streams);
+      const mesh = quantized(source);
+      const { pool, floats, records } = place(mesh, 5);
       const s = source.vertexStreams;
+      const has = (stream: number) => (streams & stream) !== 0;
       let corners = 0;
       for (let k = 0; k < records.length; k++) {
         const o = k; // one group: the page keeps the clusters' order
-        const triangles = packed.clusters.triangleCount[k];
+        const triangles = mesh.clusters.triangleCount[k];
         for (let corner = 0; corner < CLUSTER_DRAW_VERTICES; corner++) {
           const got = pull(pool, floats, records[k], corner);
           if (corner >= triangles * 3) {
@@ -165,19 +206,43 @@ describe("pulled vertex inputs (ADR 0781 §4 step 6)", () => {
           const local = source.clusters.triangles[source.clusters.triangleStart[o] * 3 + corner];
           expect(got!.local).toBe(local);
           const v = source.clusters.vertices[source.clusters.vertexStart[o] + local];
-          close(got!.position, s.positions.subarray(v * 3, v * 3 + 3), 0);
-          close(got!.uv, s.uvs!.subarray(v * 2, v * 2 + 2), 0);
+          // Half a grid step (0.5 × 20 / (2^21 − 1)), plus f32 rounding.
+          expect(got!.step).toBeLessThan(1e-5);
+          close(got!.position, s.positions.subarray(v * 3, v * 3 + 3), got!.step / 2 + rounding(10));
+          if (has(CLUSTER_STREAM.UV)) {
+            const uv = s.uvs!.subarray(v * 2, v * 2 + 2);
+            for (let a = 0; a < 2; a++) expect(Math.abs(got!.uv[a] - uv[a])).toBeLessThanOrEqual(got!.uvStep[a] / 2 + rounding(4));
+          } else close(got!.uv, [0, 0], 0);
           // Octahedral snorm16: within a few steps of 1/32767 (the y half rounded to the sign's parity for tangents).
-          close(got!.normal, s.normals!.subarray(v * 3, v * 3 + 3), 2e-4);
-          close(got!.tangent.slice(0, 3), s.tangents!.subarray(v * 4, v * 4 + 3), 3e-4);
-          expect(got!.tangent[3]).toBe(s.tangents![v * 4 + 3]);
-          close(got!.lightmapUv, s.uvs2!.subarray(v * 2, v * 2 + 2), 0.5 / 65535 + 1e-9);
-          close(got!.color, colors ? s.colors!.subarray(v * 4, v * 4 + 4) : [1, 1, 1, 1], 0.5 / 255 + 1e-9);
+          close(got!.normal, has(CLUSTER_STREAM.NORMAL) ? s.normals!.subarray(v * 3, v * 3 + 3) : [0, 0, 1], 2e-4);
+          if (has(CLUSTER_STREAM.TANGENT)) {
+            close(got!.tangent.slice(0, 3), s.tangents!.subarray(v * 4, v * 4 + 3), 3e-4);
+            expect(got!.tangent[3]).toBe(s.tangents![v * 4 + 3]);
+          } else close(got!.tangent, [0, 0, 1, 1], 0);
+          close(got!.lightmapUv, has(CLUSTER_STREAM.LIGHTMAP_UV) ? s.uvs2!.subarray(v * 2, v * 2 + 2) : [0, 0], 0.5 / 65535 + 1e-9);
+          close(got!.color, has(CLUSTER_STREAM.COLOR) ? s.colors!.subarray(v * 4, v * 4 + 4) : [1, 1, 1, 1], 0.5 / 255 + 1e-9);
         }
       }
       expect(corners).toBe((128 + 5 + 42) * 3);
     });
   }
+
+  it("counts a record's words and places each stream's word after the position's two", () => {
+    expect([0, ALL, ALL | CLUSTER_STREAM.COLOR, CLUSTER_STREAM.UV | CLUSTER_STREAM.COLOR].map(stride)).toEqual([2, 6, 7, 4]);
+    const every = ALL | CLUSTER_STREAM.COLOR;
+    expect([CLUSTER_STREAM.NORMAL, CLUSTER_STREAM.TANGENT, CLUSTER_STREAM.UV, CLUSTER_STREAM.LIGHTMAP_UV, CLUSTER_STREAM.COLOR].map((f) => fieldWord(every, f))).toEqual([2, 3, 4, 5, 6]);
+    expect(fieldWord(CLUSTER_STREAM.TANGENT | CLUSTER_STREAM.COLOR, CLUSTER_STREAM.COLOR)).toBe(3);
+    expect(recordWord(100, CLUSTER_STREAM.NORMAL, 3)).toBe(100 + BLOCK.HEADER_WORDS + 9);
+  });
+
+  it("splits a position's 21-bit steps across its two words", () => {
+    const max = 2 ** 21 - 1;
+    const [x, y, z] = [0x1abcde, 0x15a5a5, max];
+    const w0 = (x | ((y & 0x7ff) << 21)) >>> 0;
+    const w1 = ((y >>> 11) | (z << 10)) >>> 0;
+    expect(gridPosition([1, 2, 3], 0.5, w0, w1)).toEqual([1 + x * 0.5, 2 + y * 0.5, 3 + z * 0.5]);
+    expect(rangeUv([-1, 2], [0.25, 0.5], (7 | (65535 << 16)) >>> 0)).toEqual([-1 + 7 * 0.25, 2 + 65535 * 0.5]);
+  });
 
   it("decodes a zero word (an absent stream) as +z and UV (0, 0)", () => {
     close(octahedral(0), [0, 0, 1], 0);
@@ -200,9 +265,10 @@ describe("the pull's WGSL", () => {
     expect(clusterPullWgsl(0)).toContain("@group(0) @binding(3) var<storage, read> clusterVisible");
   });
 
-  it("is the decoding's KSL in WGSL, called by clusterPull with the record's word constants", () => {
+  it("is the decoding's KSL in WGSL, called by clusterPull with the block's word constants", () => {
     expect(wgsl).toContain(VERTEX_DECODE.text("wgsl"));
-    for (const field of ["POSITION", "NORMAL", "UV", "TANGENT", "LIGHTMAP_UV"]) expect(wgsl).toContain(`v + CLUSTER_VERTEX_${field}`);
+    for (const field of ["STREAMS", "ORIGIN", "STEP", "UV_ORIGIN", "UV_STEP"]) expect(wgsl).toContain(`block + CLUSTER_BLOCK_${field}`);
+    for (const stream of ["NORMAL", "TANGENT", "UV", "LIGHTMAP_UV", "COLOR"]) expect(wgsl).toContain(`clusterField(v, streams, CLUSTER_STREAM_${stream})`);
     expect(wgsl).toMatch(/fn clusterPull\(vertexIndex: u32, instanceIndex: u32\)/);
     expect(wgsl).toContain(`bitcast<f32>(0x7fc00000u | (cluster.packed & 0u))`); // the NaN, from a value read at run time
   });

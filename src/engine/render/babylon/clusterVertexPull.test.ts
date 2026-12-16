@@ -129,7 +129,7 @@ describe("the cluster variant of a PBR material (ADR 0781 §5, spike S3)", () =>
     expect(vertex.match(/@group\(3\)/g)).toHaveLength(4);
     // The prelude: the records' structs and word constants from `layout.ts`.
     expect(vertex).toContain("struct ClusterInstance {");
-    expect(vertex).toContain("const CLUSTER_VERTEX_TANGENT: u32 = 6u;");
+    expect(vertex).toContain("const CLUSTER_BLOCK_HEADER_WORDS: u32 = 0x9u;");
   });
 
   it("leaves an unmarked mesh's effect of the same material classic", async () => {

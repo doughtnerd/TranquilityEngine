@@ -231,7 +231,9 @@ describe("ClusterTables: packing meshes", () => {
     expect(cw(7, CLUSTER.REFINED)).toBe(3);
     expect(cw(4, CLUSTER.REFINED)).toBe(NONE);
     expect(cw(3, CLUSTER.REFINED)).toBe(0); // mesh A's
-    for (let i = 0; i < 8; i++) expect([cw(i, CLUSTER.VERTEX), cw(i, CLUSTER.INDEX), cw(i, CLUSTER.COLOR)]).toEqual([NONE, NONE, NONE]);
+    for (let i = 0; i < 8; i++) expect([cw(i, CLUSTER.VERTEX), cw(i, CLUSTER.INDEX)]).toEqual([NONE, NONE]);
+    // Each cluster's own global group (streaming's drawn marks), resident or not: A's groups are 0–2, B's 3–5.
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map((i) => cw(i, CLUSTER.GROUP))).toEqual([0, 0, 1, 2, 3, 3, 4, 5]);
   });
 
   it("reuses a removed mesh's handle and ranges", () => {
@@ -254,12 +256,12 @@ describe("ClusterTables: residency", () => {
     const b = s.tables.addMesh(makeMesh(1000, true))!;
     s.flush();
 
-    // Mesh B (colours), page 0 at word 100: 10 vertices, so colours from 180 and indices from byte (100 + 90) × 4.
+    // Mesh B, page 0 at word 100 (version 2): each block's header at 100 + vertexOffset, indices from byte 100 × 4 + indexOffset.
     s.tables.setPage(b, 0, { word: 100, words: 200 });
     s.tables.upload(s.gpu.commands);
-    expect([cluster(s, 4, CLUSTER.VERTEX), cluster(s, 4, CLUSTER.COLOR), cluster(s, 4, CLUSTER.INDEX)]).toEqual([100, 180, 760]);
-    expect([cluster(s, 5, CLUSTER.VERTEX), cluster(s, 5, CLUSTER.COLOR), cluster(s, 5, CLUSTER.INDEX)]).toEqual([132, 184, 790]);
-    expect([cluster(s, 6, CLUSTER.VERTEX), cluster(s, 6, CLUSTER.COLOR), cluster(s, 6, CLUSTER.INDEX)]).toEqual([156, 187, 805]);
+    expect([cluster(s, 4, CLUSTER.VERTEX), cluster(s, 4, CLUSTER.INDEX)]).toEqual([100, 400]);
+    expect([cluster(s, 5, CLUSTER.VERTEX), cluster(s, 5, CLUSTER.INDEX)]).toEqual([104, 430]);
+    expect([cluster(s, 6, CLUSTER.VERTEX), cluster(s, 6, CLUSTER.INDEX)]).toEqual([107, 445]);
     expect([group(s, 3, GROUP.FLAGS), group(s, 4, GROUP.FLAGS), group(s, 5, GROUP.FLAGS)]).toEqual([GROUP_FLAGS.RESIDENT, GROUP_FLAGS.RESIDENT, 0]);
     // Cluster 7 was simplified from group 3, now resident; its own page isn't.
     expect(cluster(s, 7, CLUSTER.PACKED)).toBe((7 | L1 | CLUSTER_PACKED.FINER_RESIDENT) >>> 0);
@@ -268,19 +270,19 @@ describe("ClusterTables: residency", () => {
     expect(cluster(s, 3, CLUSTER.PACKED)).toBe(7 | L1);
     expect(group(s, 0, GROUP.FLAGS)).toBe(0);
 
-    // Mesh A (no colours), page 1 at word 500: 5 vertices, indices from byte (500 + 40) × 4.
+    // Mesh A, page 1 at word 500: indices from byte 500 × 4.
     s.tables.setPage(a, 1, { word: 500, words: 50 });
     s.tables.setPage(b, 1, { word: 300, words: 50 });
     s.tables.upload(s.gpu.commands);
-    expect([cluster(s, 3, CLUSTER.VERTEX), cluster(s, 3, CLUSTER.COLOR), cluster(s, 3, CLUSTER.INDEX)]).toEqual([500, NONE, 2160]);
+    expect([cluster(s, 3, CLUSTER.VERTEX), cluster(s, 3, CLUSTER.INDEX)]).toEqual([500, 2000]);
     expect(cluster(s, 3, CLUSTER.PACKED)).toBe(7 | L1); // its finer group (A's page 0) isn't resident
     expect(group(s, 2, GROUP.FLAGS)).toBe(GROUP_FLAGS.RESIDENT);
-    expect([cluster(s, 7, CLUSTER.VERTEX), cluster(s, 7, CLUSTER.COLOR), cluster(s, 7, CLUSTER.INDEX)]).toEqual([300, 340, 1380]);
+    expect([cluster(s, 7, CLUSTER.VERTEX), cluster(s, 7, CLUSTER.INDEX)]).toEqual([300, 1200]);
 
     // Mesh B's page 0 leaves.
     s.tables.setPage(b, 0, null);
     s.tables.upload(s.gpu.commands);
-    for (const c of [4, 5, 6]) expect([cluster(s, c, CLUSTER.VERTEX), cluster(s, c, CLUSTER.COLOR), cluster(s, c, CLUSTER.INDEX)]).toEqual([NONE, NONE, NONE]);
+    for (const c of [4, 5, 6]) expect([cluster(s, c, CLUSTER.VERTEX), cluster(s, c, CLUSTER.INDEX), cluster(s, c, CLUSTER.GROUP)]).toEqual([NONE, NONE, c === 6 ? 4 : 3]);
     expect([group(s, 3, GROUP.FLAGS), group(s, 4, GROUP.FLAGS), group(s, 5, GROUP.FLAGS)]).toEqual([0, 0, GROUP_FLAGS.RESIDENT]);
     expect(cluster(s, 7, CLUSTER.PACKED)).toBe(7 | L1);
     expect(cluster(s, 7, CLUSTER.VERTEX)).toBe(300);

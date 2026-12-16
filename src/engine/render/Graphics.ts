@@ -150,6 +150,13 @@ export class Graphics {
    */
   static _resolution: { readonly atFloor: boolean } | null = null;
 
+  /**
+   * @internal Whether cluster meshes draw through the GPU-culled cluster pipeline where the platform can (ADR 0781; the
+   * default), or their classic levels everywhere: the A/B switch the benchmark's cluster station needs (ADR 0781 §9).
+   * Read every frame; changing it needs no tier change. Proposed public form: `Graphics.clusters` (not in the ADR yet).
+   */
+  static _clusters = true;
+
   /** The active tier's settings. */
   static get tier(): Readonly<QualityTier> {
     return current;

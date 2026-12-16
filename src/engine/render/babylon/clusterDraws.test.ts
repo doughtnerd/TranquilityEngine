@@ -17,7 +17,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { RenderingGroupInfo } from "@babylonjs/core/Rendering/renderingManager.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Mat4 } from "../../core/mat4";
 import { _startWorldService } from "../../core/worldServices";
 import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
@@ -40,6 +40,25 @@ import { clusterShadowsOf } from "./clusterShadows";
 import { cascadeCasterList } from "./shadowCulling";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
+
+/** The memory budgets the cluster scene is made with and given (ADR 0781 §6), through its own interface. */
+const budgets = vi.hoisted(() => [] as (number | undefined)[]);
+vi.mock("../clusters/index", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../clusters/index")>();
+  return {
+    ...real,
+    createClusterScene: (...args: Parameters<typeof real.createClusterScene>) => {
+      budgets.push(args[2].budgetBytes);
+      const scene = real.createClusterScene(...args);
+      const set = scene.setMemoryBudget.bind(scene);
+      scene.setMemoryBudget = (bytes) => {
+        budgets.push(bytes);
+        set(bytes);
+      };
+      return scene;
+    },
+  };
+});
 
 /** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs), as `meshes.test.ts`'s. */
 function bumpyObj(rows = 16, columns = 24): string {
@@ -402,6 +421,27 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     expect(carrier.isEnabled()).toBe(false);
   });
 
+  it("draws classic in every view while the clusters switch is off, and clusters again once it's back on (ADR 0781 §9's A/B)", async () => {
+    rock("a", 3);
+    const s = await service();
+    const drawing = await settle(() => [view(s, "game", "camera")]);
+    const carrier = listOf(drawing, 0)[0]!;
+    expect(isCarrier(carrier)).toBe(true);
+    try {
+      Graphics._clusters = false;
+      frame();
+      const off = feature.prepareViews([view(s, "game", "camera")], null);
+      expect(listOf(off, 0).length).toBeGreaterThan(0);
+      expect(listOf(off, 0).some(isCarrier)).toBe(false);
+    } finally {
+      Graphics._clusters = true;
+    }
+    frame();
+    const on = feature.prepareViews([view(s, "game", "camera")], null);
+    expect(listOf(on, 0).map(isCarrier)).toEqual([true]);
+    expect(carrier.isEnabled()).toBe(true);
+  });
+
   it("makes the cluster scene only when a renderer first qualifies", async () => {
     rock("glass", 3, GLASS); // blended: never draws from a bin
     const s = await service();
@@ -649,6 +689,34 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     expect(internal).not.toBe(1080);
     expect(gpu.wrote([internal / 2, 1])).toBe(true);
   });
+
+  for (const [tier, threshold] of [["Low", 2 / 0.6], ["Medium", 1.5 / 0.8], ["High", 1], ["Ultra", 1 / 1.5]] as const) {
+    it(`cuts at the ${tier} tier's cluster pixel error over its LOD bias (${threshold.toFixed(3)} px)`, async () => {
+      Graphics.quality = tier;
+      rock("a", 3);
+      const s = await service();
+      await settle(() => [view(s, "game", "camera")]);
+      // The view's row: pixels per unit of error (1080 px over 90°), then the threshold.
+      expect(gpu.wrote([540, threshold])).toBe(true);
+    });
+  }
+
+  for (const tier of ["Low", "Medium", "High", "Ultra"] as const) {
+    it(`gives the cluster scene the ${tier} tier's cluster memory as its budget, and a new tier's from the next frame`, async () => {
+      Graphics.quality = tier;
+      budgets.length = 0;
+      rock("a", 3);
+      const s = await service();
+      await settle(() => [view(s, "game", "camera")]);
+      const mb = Graphics.tier.clusterMemory;
+      expect(mb).toBe({ Low: 256, Medium: 256, High: 512, Ultra: 1024 }[tier]);
+      expect(budgets[0]).toBe(mb * 1024 * 1024); // made with it
+      expect(budgets.at(-1)).toBe(mb * 1024 * 1024); // and given it each frame
+      Graphics.quality = tier === "Ultra" ? "Low" : "Ultra";
+      await settle(() => [view(s, "game", "camera")]);
+      expect(budgets.at(-1)).toBe(Graphics.tier.clusterMemory * 1024 * 1024);
+    });
+  }
 
   // --- Shadows (ADR 0781 §7) -----------------------------------------------------------------------------------------
 

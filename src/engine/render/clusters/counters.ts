@@ -8,7 +8,9 @@
  *   counters buffer (every view's record, as last frame's culling left it) into a free staging buffer and maps it after
  *   the submit; when the bytes arrive it writes them into one `ClusterViewCounters` object per view, in place. A frame
  *   whose staging buffers are all still mapping skips its copy. Nothing is allocated per frame but what `GpuReadback`
- *   itself does when bytes arrive.
+ *   itself does when bytes arrive. Streaming's marks (`layout.ts`'s `MARKS`, wave 4's T18) follow the views' counters in
+ *   the same buffer: they are copied with them, cleared right after a copy (so a skipped frame's marks wait for the
+ *   next), and kept in `marks`, `marksRead` counting the readbacks.
  * - `ClusterStats` is a renderer's frame total, filled by whoever owns the scene (`gatherClusterStats` over the views it
  *   drew) and read by the renderer's `RenderStats`. `clusterStatsOf(owner)` is that total for one owner (the renderer's
  *   scene object), so the two sides share it without knowing each other.
@@ -27,7 +29,7 @@ const ZERO: ClusterViewCounters = Object.freeze(zero());
 /** Staging buffers in flight: a copy a frame, each mapped a frame or two after its submit. */
 const SLOTS = 3;
 
-/** A scene's per-view counters, read back from its counters buffer (`views × COUNTERS.WORDS` u32 words). */
+/** A scene's per-view counters, read back from its counters buffer (`views × COUNTERS.WORDS` u32 words, then the marks). */
 export class ClusterCounterReadback {
   private readonly readback: GpuReadback;
   private readonly views: MutableCounters[];
@@ -38,13 +40,23 @@ export class ClusterCounterReadback {
   private pending = -1;
   /** The buffer `request` copies. */
   private source: GpuBuffer | null = null;
+  /** The latest marks read back (`layout.ts`'s `MARKS` words), written in place. */
+  readonly marks: Uint32Array;
+  /** Readbacks of `marks` so far: a new value means new marks. */
+  marksRead = 0;
+  private readonly countersBytes: number;
   /** `commands.record`'s step, made once. */
   private readonly copy = (encoder: GpuEncoder): void => {
     this.pending = this.source ? this.readback.record(encoder, this.source) : -1;
+    // Marks copied are cleared; a skipped copy leaves them to gather another frame's.
+    if (this.pending >= 0 && this.marks.length > 0) encoder.clearBuffer(this.source!, this.countersBytes, this.marks.length * 4);
   };
 
-  constructor(device: GpuDevice, views: number) {
-    this.readback = new GpuReadback(device, Math.max(16, views * COUNTERS.WORDS * 4), "cluster counters", SLOTS);
+  /** `marksWords`: the marks' words after the views' counters (`layout.ts`'s `marksWords`; 0 for none). */
+  constructor(device: GpuDevice, views: number, marksWords = 0) {
+    this.countersBytes = views * COUNTERS.WORDS * 4;
+    this.marks = new Uint32Array(marksWords);
+    this.readback = new GpuReadback(device, Math.max(16, this.countersBytes + marksWords * 4), "cluster counters", SLOTS);
     this.views = Array.from({ length: views }, zero);
     this.done = [];
     this.resolveSlot = [];
@@ -91,6 +103,11 @@ export class ClusterCounterReadback {
       c.droppedNodes = words[at + COUNTERS.DROPPED_NODES]!;
       c.droppedClusters = words[at + COUNTERS.DROPPED_CLUSTERS]!;
       c.droppedVisible = words[at + COUNTERS.DROPPED_VISIBLE]!;
+    }
+    const marks = this.countersBytes / 4;
+    if (this.marks.length > 0 && marks + this.marks.length <= words.length) {
+      this.marks.set(words.subarray(marks, marks + this.marks.length));
+      this.marksRead++;
     }
   }
 }
