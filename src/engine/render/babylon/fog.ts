@@ -17,7 +17,7 @@ import type { World } from "../../core/World";
 import { Graphics } from "../Graphics";
 import { Fog, FogVolume, Light } from "../components";
 import { worldSun } from "../sunLight";
-import { froxelGrid } from "../volumetricGrid";
+import { froxelQuality } from "../volumetricGrid";
 import { FOG_VOLUME_MAX, fogVolumeLimit, fogVolumeShape, selectFogVolumes, type FogVolumeBounds } from "../fogVolumes";
 import type { RenderFeatureSpec } from "../renderFeatures";
 import type { BabylonFeature, FeatureSyncContext } from "./feature";
@@ -118,7 +118,7 @@ export class FogFeature implements BabylonFeature {
     // ADR 0701: in the `lit` colour mode, analytic fog's colours tint the light reaching the fog.
     const light = fog?.colorMode === "lit" ? (fogLight(s, this.light), this.light) : null;
     // ADR 0712: volumes marked volumetric-only are left out unless volumetric fog runs this frame (as syncVolumetric decides).
-    const volumetric = !!fog?.volumetric && !!froxelGrid(Graphics.tier.volumetricFog ?? "off") && hasSceneFrame(s);
+    const volumetric = !!fog?.volumetric && !!froxelQuality(Graphics.tier.volumetricFog ?? "off") && hasSceneFrame(s);
     this.syncVolumes(world, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null), light, volumetric);
     if (!fog) {
       s.fogMode = BabylonScene.FOGMODE_NONE;
@@ -179,13 +179,13 @@ export class FogFeature implements BabylonFeature {
    */
   private syncVolumetric(world: World, fog: Fog, camera: TargetCamera | null): void {
     const s = this.host.scene;
-    const grid = fog.volumetric ? froxelGrid(Graphics.tier.volumetricFog ?? "off") : null;
-    if (!grid || !hasSceneFrame(s)) {
+    const froxels = fog.volumetric ? froxelQuality(Graphics.tier.volumetricFog ?? "off") : null;
+    if (!froxels || !hasSceneFrame(s)) {
       setVolumetricFog(s, null);
       return;
     }
     const v = (this.volumetric ??= {
-      grid,
+      froxels,
       distance: 100,
       albedo: [1, 1, 1],
       anisotropy: 0,
@@ -198,7 +198,7 @@ export class FogFeature implements BabylonFeature {
       media: null!,
       ...emptyFogGraphValues(),
     });
-    v.grid = grid;
+    v.froxels = froxels;
     v.distance = Math.max(1, fog.volumetricDistance);
     colorScratch.set(fog.albedo.r, fog.albedo.g, fog.albedo.b).toLinearSpaceToRef(colorScratch);
     v.albedo[0] = colorScratch.r;

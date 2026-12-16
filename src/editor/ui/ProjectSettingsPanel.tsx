@@ -839,7 +839,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">Water</span>
               {choice(i, "water", "water", WATER_QUALITIES)}
             </label>
-            <label title="Lit volumetric fog for a Fog with Volumetric on: off (analytic fog), or the froxel grid it is lit in (low 96×54×32, medium 128×72×48, high 160×90×64; ADR 0675)">
+            <label title="Lit volumetric fog for a Fog with Volumetric on: off (analytic fog), or how fine the froxel grid it is lit in is (low 16 px froxels × 64 slices, medium 12 px × 96, high 8 px × 128, the columns and rows following the view; ADRs 0675, 0771)">
               <span class="tier-label">Volumetric fog</span>
               {choice(i, "volumetricFog", "volumetric fog", VOLUMETRIC_FOG_QUALITIES)}
             </label>

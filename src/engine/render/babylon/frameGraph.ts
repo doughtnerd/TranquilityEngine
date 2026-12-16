@@ -329,16 +329,18 @@ export class BabylonFrame implements SceneFrame {
     const layout = lights2D?.layout() ?? null;
     this.lights2D = lights2D;
     const lowRes = wantsLowResPass(this.scene); // ADR 0673
-    const volumetric = volumetricLayout(this.scene, shadows, this.volumetricSun);
+    const engine = this.scene.getEngine();
     // The overdraw view (ADR 0674) shows layer counts: fogging them would tint the count, so it draws without the grid.
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric, this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none"));
+    // ADR 0771: each camera's grid follows its render size.
+    const maxTexture = engine.getCaps().maxTextureSize;
+    const volumetric = (v: CameraView) => (v.overdraw ? null : volumetricLayout(this.scene, shadows, this.volumetricSun, viewSize(v, engine), maxTexture));
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, volumetric(v), this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none"));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
     const writeBack = hasWriteBacks(this.scene);
     const writeBacks = plans.map((p) => writeBack && !!p.geometry && (others || p.aoRatio !== null || p.passes.includes("dof") || p.passes.includes("lowres")));
     // A view's position and "clear"/"over" decide whether its finish pass blends over the views before it.
-    const engine = this.scene.getEngine();
     const key = JSON.stringify({
       samples,
       shadows: shadows.map((s) => [s.light.uniqueId, s.cascaded, s.mapSize, s.numCascades]),

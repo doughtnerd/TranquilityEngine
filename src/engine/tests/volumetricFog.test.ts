@@ -25,6 +25,7 @@ import {
   projectionTerms,
   scanPasses,
   sliceDepth,
+  sliceOf,
   sliceRange,
   sphereBins,
   tileCounts,
@@ -108,10 +109,10 @@ const close = (a: V, b: V, digits = 6) => {
   a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, digits));
 };
 
-/** Froxel (i, j) at slice coordinate w as a world point, unprojected independently with Babylon's matrices. */
-function froxelWorld(cam: Camera, i: number, j: number, w: number): V {
+/** Froxel (i, j) at slice coordinate w (and `at` across its column) as a world point, unprojected independently with Babylon's matrices. */
+function froxelWorld(cam: Camera, i: number, j: number, w: number, at: V = [0.5, 0.5]): V {
   const z = sliceDepth(w, Z, cam.start, cam.end);
-  const u = ((i + 0.5) / X) * 2 - 1, v = ((j + 0.5) / Y) * 2 - 1;
+  const u = ((i + at[0]!) / X) * 2 - 1, v = ((j + at[1]!) / Y) * 2 - 1;
   const m = cam.proj.m;
   const cw = m[11]! * z + m[15]!;
   const viewPoint = new Vector3((u * cw - m[8]! * z - m[12]!) / m[0]!, (v * cw - m[9]! * z - m[13]!) / m[5]!, z);
@@ -126,6 +127,8 @@ const hg = (cos: number, g: number) => (1 - g * g) / (4 * Math.PI * Math.pow(1 +
 interface MediaScene {
   /** `mycoVolSampling` (ADR 0677): point count, jitter, per-froxel turn, lighting at the point. Default: stable. */
   sampling?: V;
+  /** `mycoVolJitter` (ADR 0771): where in its column the froxel samples. Default: the middle. */
+  jitter?: V;
   heightFog?: V;
   albedo?: V;
   ambient?: V;
@@ -217,6 +220,7 @@ function media(cam: Camera, s: MediaScene = {}) {
       mycoVolVolumeInfo: [s.volumes?.length ?? 0, 0, 0, 0],
       mycoVolVolumes: volumes,
       mycoVolSampling: s.sampling ?? [4, 0.5, 0, 0],
+      mycoVolJitter: s.jitter ?? [0.5, 0.5, 0, 0],
       mycoVolAlbedo: s.albedo ?? [1, 1, 1, 0],
       mycoVolAmbient: s.ambient ?? [0, 0, 0, 0],
       mycoVolProbeInfo: [s.probes?.length ?? 0, 0, 0, 0],
@@ -237,8 +241,8 @@ function media(cam: Camera, s: MediaScene = {}) {
   return { at: (i: number, j: number, k: number) => program.fn("mycoVolMediaAt")(atlas.uv(i, j, k)) as V, program };
 }
 
-/** A fog of uniform density σ (height fog with next to no falloff, its base at the camera: within 0.02% over these grids). */
-const uniformFog = (sigma: number, cam: Camera): V => [sigma, cam.eye[1]!, 1e-4, 1];
+/** A fog of uniform density σ (height fog with next to no falloff, its base at the camera: within 0.01% over these grids). */
+const uniformFog = (sigma: number, cam: Camera): V => [sigma, cam.eye[1]!, 1e-6, 1];
 
 describe("the media and lighting pass (ADR 0675)", () => {
   it("has the Henyey-Greenstein phase: normalised over the sphere, isotropic at g = 0, peaked forward for g > 0", () => {
@@ -285,6 +289,20 @@ describe("the media and lighting pass (ADR 0675)", () => {
       expect(at(4, [1, j, 0, 1])).toBeCloseTo(density(4 + j), 6);
       expect(at(4, [4, j, 0, 0])).toBeCloseTo([0, 1, 2, 3].reduce((sum, i) => sum + density(4 + (i + j) / 4), 0) / 4, 6);
     }
+  });
+
+  it("samples where the frame's jitter puts it in the froxel's column, the same for every froxel (ADR 0771)", () => {
+    const cam = camera([0, 0, 0], [0, -0.3, 1]); // tilted down: rows lower on screen are lower in the world, where the fog is denser
+    const fog = [0.1, 0, 0.5, 1];
+    const density = (i: number, j: number, w: number, at: V) => 0.1 * Math.exp(-0.5 * froxelWorld(cam, i, j, w, at)[1]!);
+    for (const at of [[0.5, 0.5], [0.0625, 0.3333], [0.9375, 0.8889]] as V[]) {
+      const m = media(cam, { heightFog: fog, sampling: [1, 0.5, 0, 1], jitter: [...at, 0, 0] });
+      for (const [i, j, k] of [[0, 0, 3], [2, 1, 5], [3, 1, 6]] as const) expect(m.at(i, j, k)[3]).toBeCloseTo(density(i, j, k + 0.5, at), 6);
+    }
+    // The density changes across the column, so the jitter is seen.
+    const top = media(cam, { heightFog: fog, sampling: [1, 0.5, 0, 1], jitter: [0.5, 0.0625, 0, 0] }).at(1, 1, 4)[3]!;
+    const bottom = media(cam, { heightFog: fog, sampling: [1, 0.5, 0, 1], jitter: [0.5, 0.9375, 0, 0] }).at(1, 1, 4)[3]!;
+    expect(Math.abs(top / bottom - 1)).toBeGreaterThan(0.01);
   });
 
   it("turns the jitter by a hash of the froxel: within its slice, a different point per froxel, the slice covered over the 8 frames", () => {
@@ -425,15 +443,15 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const c = froxelWorld(cam, 1, 1, 4.5);
     const amb: V = [2, 2, 2, 0];
     // At the centre, |l| = 0: the density in full; colour × density × ambient, plus the emission (light per metre).
-    const v = media(cam, { ambient: amb, volumes: [volumeRows(c, 30, [0.5, 1, 0.25], 0.1, 0, [0.03, 0, 0])] });
+    const v = media(cam, { ambient: amb, volumes: [volumeRows(c, 300, [0.5, 1, 0.25], 0.1, 0, [0.03, 0, 0])] });
     close(v.at(1, 1, 4), [0.5 * 0.1 * 2 + 0.03, 0.1 * 2, 0.25 * 0.1 * 2, 0.1], 3);
     // Graph 1 (red) for the same volume; outside the sphere, nothing.
-    close(media(cam, { ambient: amb, volumes: [volumeRows(c, 30, [0.5, 1, 0.25], 0.1, 1)] }).at(1, 1, 4), [0.1 * 2, 0, 0, 0.1], 3);
+    close(media(cam, { ambient: amb, volumes: [volumeRows(c, 300, [0.5, 1, 0.25], 0.1, 1)] }).at(1, 1, 4), [0.1 * 2, 0, 0, 0.1], 3);
     expect(media(cam, { ambient: amb, volumes: [volumeRows([c[0]! + 50, c[1]!, c[2]!], 3, [1, 1, 1], 0.1)] }).at(1, 1, 4)).toEqual([0, 0, 0, 0]);
     // Two overlapping volumes add; the Fog's own density adds to theirs.
-    const two = media(cam, { ambient: amb, volumes: [volumeRows(c, 30, [1, 1, 1], 0.1), volumeRows(c, 30, [1, 1, 1], 0.2)] }).at(1, 1, 4);
+    const two = media(cam, { ambient: amb, volumes: [volumeRows(c, 300, [1, 1, 1], 0.1), volumeRows(c, 300, [1, 1, 1], 0.2)] }).at(1, 1, 4);
     expect(two[3]).toBeCloseTo(0.3, 3);
-    expect(media(cam, { heightFog: uniformFog(0.05, cam), volumes: [volumeRows(c, 30, [1, 1, 1], 0.1)] }).at(1, 1, 4)[3]).toBeCloseTo(0.15, 3);
+    expect(media(cam, { heightFog: uniformFog(0.05, cam), volumes: [volumeRows(c, 300, [1, 1, 1], 0.1)] }).at(1, 1, 4)[3]).toBeCloseTo(0.15, 3);
   });
 
   it("runs the built-in fog graph: height fog broken up by noise that keeps its mean and drifts with the wind", () => {
@@ -441,7 +459,7 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const code = new FogMediaBuilder(() => {}).build("", [], []);
     const sigma = (noise: number, time: number) => {
       const fog: V[] = [[1, 1, 1, 0], [0.05, cam.eye[1]!, 1e-4, 0], [noise, 4, 0, 0], [3, 0, 0, 0]];
-      const m = media(cam, { code, fog, time });
+      const m = media(cam, { code, fog, time, sampling: [1, 0.5, 0, 1] }); // one point a froxel: the noise unaveraged
       const out: number[] = [];
       for (let k = 0; k < Z; k++) for (let j = 0; j < Y; j++) for (let i = 0; i < X; i++) out.push(m.at(i, j, k)[3]!);
       return out;
@@ -494,10 +512,13 @@ describe("the GPU systems' cells (ADR 0750)", () => {
     const uniforms = { ...cam.uniforms, mycoVolInfo: [1, grid[2], cam.start, cam.end], mycoVolGrid: [grid[0], grid[1], 8, 4], mycoVolGpuInfo: gpuInfo };
     const at = VOLUMETRIC_PASSES.cells.source.js({ uniforms, textures: { mycoVolGpu0: ZERO, mycoVolGpu1: texture.sample, mycoVolGpu2: ZERO, mycoVolGpu3: ZERO } }).fn("mycoVolCellsAt");
     const [tilesX, tilesY] = tileCounts(grid);
-    const across = size.width / (tilesX * tilesY), down = size.height / VOLUMETRIC_GPU_SYSTEMS;
+    // ADR 0771: a tile's texels side by side across, a row per tile row, depth cell and system down.
+    const across = size.width / tilesX, down = size.height / (tilesY * VOLUMETRIC_GPU_SYSTEMS);
+    expect(across).toBe(8);
+    expect(down).toBe(4);
     /** Whether the cell lists the slot of the system. */
     const listed = (tx: number, ty: number, cell: number, slot: number, system = 1): boolean => {
-      const texel = at([((ty * tilesX + tx) * across + Math.floor(slot / 32) + 0.5) / size.width, (system * down + cell + 0.5) / size.height]) as V;
+      const texel = at([(tx * across + Math.floor(slot / 32) + 0.5) / size.width, ((system * down + cell) * tilesY + ty + 0.5) / size.height]) as V;
       return (Math.round(texel[Math.floor((slot % 32) / 8)]! * 255) >> (slot % 8)) % 2 === 1;
     };
     let held = 0, lists = 0;
@@ -584,7 +605,7 @@ describe("the temporal blend (ADR 0675)", () => {
       textures: { mycoVolCurrent: current([0, 0, 0, 0], 1, 1, 4, [0, 0, 0, 0], [Z, 0, 0, 0]), mycoVolHistory: atlas.sample },
     }).fn("mycoVolTemporalAt")(atlas.uv(1, 1, 4)) as V;
     // The froxel centre's depth from the previous eye, as a slice coordinate, less half a slice (texel centres).
-    const w = (Z * Math.log((sliceDepth(4.5, Z, cam.start, cam.end) + 2) / prev.start)) / Math.log(prev.end / prev.start) - 0.5;
+    const w = sliceOf(sliceDepth(4.5, Z, cam.start, cam.end) + 2, Z, prev.start, prev.end) - 0.5;
     expect(out[0]! / 0.9).toBeCloseTo(w, 1);
     expect(out[0]! / 0.9).toBeGreaterThan(4);
   });
@@ -829,7 +850,7 @@ describe("a camera's passes with volumetric fog (ADR 0675)", () => {
 
 describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
   const settings = (temporal = true) => ({
-    grid: [96, 54, 32] as const,
+    froxels: { pixels: 16, slices: 32 },
     distance: 60,
     albedo: [1, 1, 1] as [number, number, number],
     anisotropy: 0.2,
@@ -904,14 +925,18 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     const scene = new Scene(engine);
     const sunLight = {}, other = {};
     const sun = { direction: [0, 1, 0], color: [1, 1, 1], light: sunLight };
-    expect(volumetricLayout(scene, [], sun)).toBeNull(); // off
+    const size = { width: 1536, height: 864 };
+    expect(volumetricLayout(scene, [], sun, size)).toBeNull(); // off
     setVolumetricFog(scene, settings());
-    expect(volumetricLayout(scene, [{ light: other, cascaded: true }, { light: sunLight, cascaded: true }], sun)).toEqual({ grid: [96, 54, 32], temporal: true, shadow: "cascades", media: "test" });
-    expect(volumetricLayout(scene, [{ light: sunLight, cascaded: false }], sun)?.shadow).toBe("map");
-    expect(volumetricLayout(scene, [{ light: other, cascaded: true }], sun)?.shadow).toBe("none");
-    expect(volumetricLayout(scene, [{ light: sunLight, cascaded: true }], null)?.shadow).toBe("none");
+    expect(volumetricLayout(scene, [{ light: other, cascaded: true }, { light: sunLight, cascaded: true }], sun, size)).toEqual({ grid: [96, 54, 32], temporal: true, shadow: "cascades", media: "test" });
+    expect(volumetricLayout(scene, [{ light: sunLight, cascaded: false }], sun, size)?.shadow).toBe("map");
+    expect(volumetricLayout(scene, [{ light: other, cascaded: true }], sun, size)?.shadow).toBe("none");
+    expect(volumetricLayout(scene, [{ light: sunLight, cascaded: true }], null, size)?.shadow).toBe("none");
+    // ADR 0771: the grid follows the camera's render size, its textures within the GPU's limit.
+    expect(volumetricLayout(scene, [], sun, { width: 1920, height: 1080 })?.grid).toEqual([120, 68, 32]);
+    expect(volumetricLayout(scene, [], sun, { width: 1920, height: 1080 }, 512)?.grid).toEqual([84, 47, 32]);
     setVolumetricFog(scene, null);
-    expect(volumetricLayout(scene, [], sun)).toBeNull();
+    expect(volumetricLayout(scene, [], sun, size)).toBeNull();
     scene.dispose();
     engine.dispose();
   });

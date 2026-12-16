@@ -17,6 +17,9 @@
  * 4. **Apply to opaque**: from the geometry pass's view depth, the integrated atlas at the pixel's froxel composited as
  *    `colour × T + S`; beyond the grid the far slice's value composed with the analytic fog from the grid's end to the
  *    pixel (`mycoAnalyticFog`); the sky takes the far slice.
+ * ADR 0771: the grid follows the camera's render size (a froxel column per the tier's `pixels` × `pixels`, as Unreal's
+ * `GridPixelSize`, `volumetricLayout`), its slices lie in Unreal's depth distribution (`sliceDepth`), and with the temporal
+ * blend each froxel's sample moves within its column every frame (`cellJitter`), so the blend averages the column.
  * Transparent surfaces read the same atlas through the height-fog hook (`heightFog.ts`, `MYCO_VOLUMETRIC_FOG`), and
  * opaque ones skip their own fog meanwhile (pass 4 applies it once).
  *
@@ -67,7 +70,9 @@ import {
   SphereList,
   TILE_TEXELS,
   binSpheres,
+  cellJitter,
   froxelAtlas,
+  froxelGridFor,
   matrixRows,
   projectionTerms,
   scanPasses,
@@ -78,7 +83,7 @@ import {
   SPHERE_TEXTURE,
   type FroxelAtlas,
   type FroxelCamera,
-  type FroxelGrid,
+  type FroxelQuality,
   type SphereBins,
 } from "../volumetricGrid";
 import { cloudShadowOf } from "./cloudShadowMaterial";
@@ -96,8 +101,8 @@ import { VOLUMETRIC_VIEW_FLOATS, bindFogMedia, setVolumetricFogOn, setVolumetric
 
 /** @internal The World's volumetric fog this frame (the fog feature sets it; colours linear). */
 export interface VolumetricFogSettings {
-  /** The tier's froxel grid. */
-  grid: FroxelGrid;
+  /** The tier's froxels (ADR 0771): each camera's grid is as many as its render size makes (`froxelGridFor`). */
+  froxels: FroxelQuality;
   /** How far the grid reaches, metres of view depth. */
   distance: number;
   albedo: [number, number, number];
@@ -189,14 +194,16 @@ export interface VolumetricSun {
 }
 
 /**
- * @internal The volumetric layout a scene's cameras get this frame (null: none): the grid, temporal, and how the sun's
- * shadow is read (its shadow request among `shadows`: cascades, a plain map, or none).
+ * @internal The volumetric layout a camera `size` render pixels big gets this frame (null: none): its grid (ADR 0771: the
+ * tier's froxels over that size, its textures within `maxTexture` texels a side), temporal, and how the sun's shadow is
+ * read (its shadow request among `shadows`: cascades, a plain map, or none). A new size is a new grid, so a new layout:
+ * the frame graph rebuilds and the history starts again.
  */
-export function volumetricLayout(scene: Scene, shadows: readonly { light: unknown; cascaded: boolean }[], sun: VolumetricSun | null): VolumetricLayout | null {
+export function volumetricLayout(scene: Scene, shadows: readonly { light: unknown; cascaded: boolean }[], sun: VolumetricSun | null, size: { width: number; height: number }, maxTexture?: number): VolumetricLayout | null {
   const s = settingsByScene.get(scene);
   if (!s) return null;
   const request = sun?.light ? shadows.find((r) => r.light === sun.light) : undefined;
-  return { grid: s.grid, temporal: s.temporal, shadow: !request ? "none" : request.cascaded ? "cascades" : "map", media: s.media.key };
+  return { grid: froxelGridFor(size, s.froxels, maxTexture), temporal: s.temporal, shadow: !request ? "none" : request.cascaded ? "cascades" : "map", media: s.media.key };
 }
 
 /** Put a pass's shader in Babylon's shader store, in both languages (once per name). */
@@ -255,6 +262,8 @@ interface FrameValues {
   skyDepth: number;
   /** Where froxels read the media in their slice this frame (`slicePoints`, ADR 0677). */
   sampling: Float32Array;
+  /** Where froxels read the media in their column this frame (`cellJitter`, ADR 0771). */
+  jitter: Float32Array;
 }
 
 /**
@@ -316,6 +325,7 @@ export class BabylonVolumetricView {
       gpu: [],
       skyDepth: 1e30,
       sampling: new Float32Array(4),
+      jitter: new Float32Array(2),
     };
     this.froxelCamera = { view: this.values.lookup.subarray(8, 20), proj: this.values.lookup.subarray(20, 24), proj2: this.values.lookup.subarray(24, 28), start: 0.1, end: 1 };
     this.bins = sphereBins(layout.grid);
@@ -432,6 +442,7 @@ export class BabylonVolumetricView {
     this.froxelCamera.start = start;
     this.froxelCamera.end = end;
     slicePoints(settings.sampling, this.layout.temporal, this.frames, v.sampling);
+    cellJitter(this.frames, this.layout.temporal, v.jitter);
     v.skyDepth = cam.maxZ > 0 ? cam.maxZ * 0.999 : 1e30;
     v.albedo.set([settings.albedo[0], settings.albedo[1], settings.albedo[2], Math.min(0.9, Math.max(-0.9, settings.anisotropy))]);
     ambientRadiance(this.scene, v.ambient);
@@ -635,6 +646,7 @@ class VolumetricFogTask extends FrameGraphTask {
         else effect.setFloat4(u.name, x[0]!, x[1]!, x[2]!, x[3]!);
       }
       effect.setFloat4("mycoVolSampling", v.sampling[0]!, v.sampling[1]!, v.sampling[2]!, v.sampling[3]!);
+      effect.setFloat4("mycoVolJitter", v.jitter[0]!, v.jitter[1]!, 0, 0);
       effect.setFloat4("mycoVolAlbedo", v.albedo[0]!, v.albedo[1]!, v.albedo[2]!, v.albedo[3]!);
       effect.setFloat4("mycoVolAmbient", v.ambient[0]!, v.ambient[1]!, v.ambient[2]!, v.ambient[3]!);
       effect.setFloat4("mycoVolProbeInfo", v.probeInfo[0]!, 0, 0, 0);
