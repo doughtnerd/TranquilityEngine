@@ -57,6 +57,7 @@ import { unclampedDiffuse } from "../prefilterGuard";
 import { fogLight } from "../fogLight";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { EVERY_LAYER } from "../layerMasks";
+import { stampDrawRole } from "../queues";
 
 /** Samples per texel when prefiltering a bake: a sky is smooth, so far fewer than a photo's 4096. */
 const PREFILTER_QUALITY = 256;
@@ -106,10 +107,14 @@ class SkyDrawable {
       "myco.sky",
       scene,
       { vertex: SKY_SHADER, fragment: SKY_SHADER },
-      { attributes: ["position"], uniforms: ["worldViewProjection", ...SKY_UNIFORMS, ...overdrawShader("opaque").uniforms], samplers: [...SKY_SAMPLERS], shaderLanguage: language(scene.getEngine()) },
+      // ADR 0779 §2 step 4: the sky draws last in the opaque queues, after opaque and cutout draws. Babylon draws its
+      // alpha-test list after its opaque list, so the sky asks for alpha testing to be in it (its shader tests nothing),
+      // and the queues' sort puts it after every cutout draw (`queues.ts`).
+      { attributes: ["position"], uniforms: ["worldViewProjection", ...SKY_UNIFORMS, ...overdrawShader("opaque").uniforms], samplers: [...SKY_SAMPLERS], shaderLanguage: language(scene.getEngine()), needAlphaTesting: true },
     );
+    stampDrawRole(this.material, "sky");
     this.material.backFaceCulling = false;
-    this.material.disableDepthWrite = true;
+    this.material.disableDepthWrite = true; // depth-tested against what's drawn, writing none
     SKY_UNIFORMS.forEach((u, i) => this.material.setVector4(u, this.vectors[i]));
     this.placeholder = RawTexture.CreateRGBATexture(new Uint8Array([255, 255, 255, 255]), 1, 1, scene, false);
     this.material.setTexture("moonTex", this.placeholder);
