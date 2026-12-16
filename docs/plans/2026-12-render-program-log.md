@@ -215,3 +215,14 @@
   load (they pass now).
 - **Running:** M7 W2-A, W2-B, W2-C; M3 cluster shadows attached (with no double casting into cascades).
 
+## 2026-12-17: M3 cluster shadows attached
+
+- `ClusterDraws` attaches `ClusterShadows` with its lazy scene; each surface gets a still and a moving shadow bin at
+  acquire (blended none; a UV2 cutout or full bins make the instance cast classic, all or nothing); `setCasts`
+  replaces the outside helper; cascades that draw clusters leave those instances out of their classic caster lists
+  (point, spot and non-cascaded maps keep classic); cluster movers reach kept cascades through `CascadeCache.moreMovers`.
+- 8 new tests fail on the old source; 151 pass after the merge; typecheck clean. Not run on a GPU.
+- Decision D27 (moving bins up front). Open for the GPU check: a possible one-frame gap or double shadow when cluster
+  casting starts or stops; a cutout whose texture is loading casts neither way until it loads.
+- Lesson: `npm run typecheck` was OOM-killed at 6 GB while four agents ran; `npx tsc` per config passes.
+

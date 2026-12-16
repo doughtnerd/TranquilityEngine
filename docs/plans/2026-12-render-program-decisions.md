@@ -181,4 +181,8 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
 26. **D26. M7's planar views run after the geometry pass and the DBuffer, before the render pass** (W2-F).
     - *Why:* graph order; the views read none of the camera's targets.
     - *Revert:* the slot order in `frameGraph.ts`.
+27. **D27. Cluster shadow bins for moving casters are allocated up front** (two per surface: still and moving).
+    - *Why:* a caster that starts moving never needs a bin mid-frame, so nothing allocates per frame. A bin is a few
+      words of arguments per view, so doubling them is cheap next to the cluster buffers.
+    - *Revert:* allocate moving bins on demand in `ClusterDraws.acquire`/`settleCasters`.
 
