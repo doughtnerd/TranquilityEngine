@@ -75,6 +75,6 @@ describe("a split render pass's queue lists on a steady frame", () => {
     glassMaterial.dispose();
     scene.getMeshByName("glass")!.dispose();
     scene.render(false);
-    expect(passes.transparent!.objectList.meshes.length).toBe(0);
+    expect(passes.transparent!.objectList.meshes!.length).toBe(0);
   });
 });
