@@ -23,7 +23,7 @@ function fakeDevice() {
     createBindGroupLayout: () => ({}),
     createPipelineLayout: () => ({}),
     createComputePipeline: () => ({}),
-    createBindGroup: () => ({}),
+    createBindGroup: ({ entries }: { entries: unknown[] }) => ({ entries }),
     queue: {
       writeBuffer: (b: FakeBuffer, offset: number, data: ArrayBuffer | ArrayBufferView, from = 0, size?: number) => {
         const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data, from, size);
@@ -127,5 +127,24 @@ describe("GPU culling's lists (ADR 0740)", () => {
     expect(culling.argsOf(draw, 0, 6)).toBe(-1);
     expect(culling.argsOf(draw, 0, 6)).toBeGreaterThanOrEqual(0);
     expect(culling.argsOf(draw, 0, 3)).not.toBe(culling.argsOf(draw, 0, 6));
+  });
+
+  it("builds every depth pyramid into the one buffer it shares (ADR 0781 §4), kept until it is disposed", () => {
+    const { culling, later } = setup();
+    /** The buffers bound in each pass the encoder records. */
+    const bound: unknown[][] = [];
+    const e = {
+      beginComputePass: () => (bound.push([]), { setPipeline() {}, setBindGroup: (_i: number, g: { entries: { resource: { buffer?: unknown } }[] }) => bound.at(-1)!.push(...g.entries.map((x) => x.resource.buffer).filter(Boolean)), dispatchWorkgroups() {}, end() {} }),
+    } as unknown as GpuEncoder;
+    const pyramid = culling.pyramid;
+    culling.encodePyramid(e, "depth a", () => ({}));
+    culling.encodePyramid(e, "depth b", () => ({})); // a new depth texture (a resize)
+    expect(bound.length).toBe(2);
+    expect(bound.every((b) => b.length > 0 && b.every((x) => x === pyramid))).toBe(true);
+    expect(culling.pyramid).toBe(pyramid);
+    culling.dispose();
+    expect((pyramid as FakeBuffer).destroyed).toBe(false); // frames in flight may still read it
+    for (const done of later) done();
+    expect((pyramid as FakeBuffer).destroyed).toBe(true);
   });
 });

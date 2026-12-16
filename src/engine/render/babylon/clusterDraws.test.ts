@@ -3,9 +3,14 @@
 // material can't draw from a bin. Each carrier draw is armed with the arguments the GPU wrote for its bin in the camera's
 // view, never Babylon's own, and Babylon may not release them. On Babylon's NullEngine dressed as WebGPU with a recording
 // device (as `gpuParticles.test.ts`), with a model built into clusters by the real import pipeline.
+import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
+import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
+import { Observable } from "@babylonjs/core/Misc/observable.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
@@ -24,6 +29,8 @@ import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/ser
 import { makeView } from "../visibility/views";
 import type { ViewKind } from "../visibility/types";
 import type { FeatureView, ViewDrawing } from "./feature";
+import { addClusterLatePass, clusterViewDepthDrawn } from "./clusterDraws";
+import { viewDepthDrawn } from "./gpuDraws";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 
@@ -114,7 +121,7 @@ function fakeGpu() {
   /** Each compute step recorded: its pipeline's label, and the buffers of the bind groups set with it. */
   const steps: { label: string; bound: FakeBuffer[] }[] = [];
   let pipeline = "";
-  let bound: FakeBuffer[] = [];
+  const bound: FakeBuffer[][] = [];
   const device = {
     createBuffer,
     createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
@@ -134,13 +141,13 @@ function fakeGpu() {
     limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024, maxBufferSize: 256 * 1024 * 1024 },
   };
   let passes = 0;
-  const step = () => steps.push({ label: pipeline, bound: [...bound] });
+  const step = () => steps.push({ label: pipeline, bound: bound.flat() });
   const pass = {
     setPipeline: (p: { label: string }) => void (pipeline = p.label),
-    setBindGroup: (_i: number, g: { buffers?: FakeBuffer[] }) => void (bound = g.buffers ?? []),
+    setBindGroup: (i: number, g: { buffers?: FakeBuffer[] }) => void (bound[i] = g.buffers ?? []),
     dispatchWorkgroups: step,
     dispatchWorkgroupsIndirect: step,
-    end: () => {},
+    end: () => void (bound.length = 0),
   };
   const encoder = { beginComputePass: () => (passes++, pass), copyBufferToBuffer: () => {}, clearBuffer: () => {}, copyBufferToTexture: () => {}, finish: made };
   /** Whether some write holds `m` in a row. */
@@ -197,6 +204,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
       _uploadEncoder: gpu.encoder,
       _renderEncoder: gpu.encoder,
       _endCurrentRenderPass: () => {},
+      flushFramebuffer: () => {},
       _bufferManager: { releaseBuffer: (b: object) => (released.push(b), true) },
       createStorageBuffer: (size: number, _flags: number, label: string) => (storage.push(label), { underlyingResource: gpu.device.createBuffer({ size, usage: 0x80, label }), capacity: size, references: 1 }),
     });
@@ -365,5 +373,173 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     const scenes = feature.prepareViews([view(s, "scene", "sceneView")], null);
     expect(listOf(scenes, 0).some(isCarrier)).toBe(false);
     expect(carrier.isEnabled()).toBe(false);
+  });
+
+  it("makes the cluster scene only when a renderer first qualifies", async () => {
+    rock("glass", 3, GLASS); // blended: never draws from a bin
+    const s = await service();
+    await settle(() => [view(s, "game", "camera")]);
+    expect(storage).toEqual([]);
+    expect(gpu.labelled("cluster args")).toEqual([]);
+    rock("a", 5);
+    const drawing = await settle(() => [view(s, "game", "camera")]);
+    expect(listOf(drawing, 0).some(isCarrier)).toBe(true);
+    expect(storage).toEqual(expect.arrayContaining(["cluster visible"]));
+    expect(gpu.labelled("cluster args").length).toBe(1);
+  });
+
+  // --- Two-phase occlusion (ADR 0781 §4) ------------------------------------------------------------------------------
+
+  /** A depth texture as the frame graph hands it over. */
+  const depth = { _hardwareTexture: { underlyingResource: { createView: () => ({}) } } } as unknown as InternalTexture;
+  /**
+   * Each camera's late pass, given to `addClusterLatePass` as the geometry passes give theirs: what of a frame graph task
+   * it uses (a real one needs a rendering engine).
+   */
+  const lates = new Map<Camera, FrameGraphObjectRendererTask>();
+  const latePass = (camera: Camera): FrameGraphObjectRendererTask => {
+    let task = lates.get(camera);
+    if (task) return task;
+    task = { disabled: false, objectList: null, onAfterTaskExecute: new Observable() } as unknown as FrameGraphObjectRendererTask;
+    addClusterLatePass(scene, camera, task, () => depth);
+    lates.set(camera, task);
+    return task;
+  };
+  afterEach(() => lates.clear());
+  /** The geometry pass of `camera` drew its depth: the hooks run in the geometry passes' order. */
+  const geometryDrawn = (camera: Camera) => {
+    viewDepthDrawn(camera, () => depth);
+    clusterViewDepthDrawn(camera, () => depth);
+  };
+  /** The late pass of `camera` runs (the frame graph notifies its observers whether it is on or off). */
+  const lateRuns = (camera: Camera) => {
+    const task = latePass(camera);
+    task.onAfterTaskExecute.notifyObservers(task);
+  };
+  /** The compute steps recorded since the last call, by kernel. */
+  const steps = () => gpu.steps.splice(0);
+  const labels = (list: { label: string }[]) => list.map((s) => s.label.replace(/^mycoDepthPyramid.*/, "pyramid").replace(/^mycoCluster/, ""));
+  /** One frame drawn by `views`' cameras: culling recorded, each geometry pass, late pass and the flush. */
+  const render = (views: FeatureView[]) => {
+    frame();
+    feature.prepareViews(views, null);
+    for (const v of views) latePass(v.camera!);
+    for (const v of views) {
+      geometryDrawn(v.camera!);
+      lateRuns(v.camera!);
+    }
+    (nullEngine as unknown as { flushFramebuffer(): void }).flushFramebuffer();
+  };
+  const LATE = ["Clear", "Arm", "Instances", "Arm", "Bvh"];
+  const BINNING = ["BinCount", "BinPrefix", "BinScatter"];
+
+  it("tests clusters against last frame's depth, and what it hid against this frame's in the late pass, then merges both", async () => {
+    Graphics.quality = "High"; // an occlusion buffer
+    rock("a", 3);
+    const s = await service();
+    const game = () => view(s, "game", "camera", { occlusion: true });
+    await settle(() => [game()]);
+    const camera = cameras.get("game")!;
+    const late = latePass(camera);
+    render([game()]); // the first depth: nothing tested against depth yet
+    expect(late.disabled).toBe(true);
+
+    frame();
+    feature.prepareViews([game()], null);
+    steps();
+    // The geometry pass drew: the pyramid is rebuilt from its depth, the deferred work tested against it, the late pass on.
+    geometryDrawn(camera);
+    const afterGeometry = steps();
+    const shared = gpu.labelled("depth pyramid"); // the instance culling's: one pyramid of the view
+    expect(shared.length).toBe(1);
+    expect(gpu.buffers.some((b) => b.label.startsWith("cluster pyramid "))).toBe(false);
+    const order = labels(afterGeometry);
+    expect(order[0]).toBe("pyramid");
+    const lateAt = order.indexOf("Clear");
+    expect(order.slice(lateAt, lateAt + LATE.length)).toEqual(LATE);
+    expect(order.slice(-BINNING.length)).toEqual(BINNING);
+    expect(order.slice(lateAt).includes("pyramid")).toBe(false);
+    // The late phase tests the pyramid just rebuilt.
+    expect(afterGeometry.filter((st) => st.label === "mycoClusterInstances").every((st) => st.bound.includes(shared[0]!))).toBe(true);
+    expect(late.disabled).toBe(false);
+    expect(late.objectList.meshes?.some(isCarrier)).toBe(true);
+
+    // The late pass drew: the pyramid again (for next frame), then the merge's binning; the late pass is off.
+    lateRuns(camera);
+    const merged = labels(steps());
+    expect(merged[0]).toBe("pyramid");
+    expect(merged.slice(merged.indexOf("Clear"))).toEqual(["Clear", "Arm", ...BINNING]); // binning dispatched by the visible count
+    expect(late.disabled).toBe(true);
+    lateRuns(camera); // off: nothing
+    expect(steps()).toEqual([]);
+  });
+
+  it("builds its own pyramid for a second camera's view, and keeps each view's phases apart", async () => {
+    Graphics.quality = "High";
+    rock("a", 3);
+    const s = await service();
+    const views = () => [view(s, "game", "camera", { occlusion: true }), view(s, "second", "camera", { occlusion: true })];
+    await settle(views);
+    render(views());
+    render(views());
+    const [first, second] = [cameras.get("game")!, cameras.get("second")!];
+    const own = gpu.buffers.filter((b) => b.label.startsWith("cluster pyramid "));
+    expect(own.length).toBe(1); // the second's; the first shares the instance culling's
+    frame();
+    feature.prepareViews(views(), null);
+    steps();
+    geometryDrawn(second);
+    const secondLate = steps().filter((st) => st.label === "mycoClusterInstances");
+    expect(secondLate.length).toBeGreaterThan(0);
+    expect(secondLate.every((st) => st.bound.includes(own[0]!) && !st.bound.includes(gpu.labelled("depth pyramid")[0]!))).toBe(true);
+    expect(latePass(second).disabled).toBe(false);
+    expect(latePass(first).disabled).toBe(true); // its geometry pass hasn't drawn yet
+    geometryDrawn(first);
+    expect(latePass(first).disabled).toBe(false);
+    lateRuns(second);
+    expect(latePass(second).disabled).toBe(true);
+    expect(latePass(first).disabled).toBe(false);
+  });
+
+  const oneDrawnPhase = async (quality: string, o: { occlusion?: boolean; orthographic?: boolean }) => {
+    Graphics.quality = quality;
+    rock("a", 3);
+    const s = await service();
+    const game = () => view(s, "game", "camera", o);
+    const drawing = await settle(() => [game()]);
+    expect(listOf(drawing, 0).some(isCarrier)).toBe(true);
+    render([game()]);
+    frame();
+    feature.prepareViews([game()], null);
+    expect(labels(steps())).toContain("Instances"); // the frame's culling, in one phase
+    geometryDrawn(cameras.get("game")!);
+    expect(labels(steps()).filter((l) => l !== "pyramid")).toEqual([]);
+    expect(latePass(cameras.get("game")!).disabled).toBe(true);
+    expect(gpu.buffers.some((b) => b.label.startsWith("cluster pyramid "))).toBe(false);
+  };
+  it("culls in one phase where the tier has no occlusion buffer", () => oneDrawnPhase("Low", { occlusion: true }));
+  it("culls in one phase where the view doesn't test depth", () => oneDrawnPhase("High", { occlusion: false }));
+  it("culls an orthographic view in one phase", () => oneDrawnPhase("High", { occlusion: true, orthographic: true }));
+
+  it("measures the error in pixels of the internal resolution its carriers draw at", async () => {
+    Graphics.quality = "High"; // a LOD bias of 1: an error of one pixel
+    rock("a", 3);
+    const s = await service();
+    const game = () => view(s, "game", "camera");
+    const drawing = await settle(() => [game()]);
+    // The output's height until a carrier drew: 1080 px over a 90° field of view.
+    expect(gpu.wrote([540, 1])).toBe(true);
+    const camera = cameras.get("game")!;
+    const carrier = listOf(drawing, 0)[0] as Mesh;
+    // The upscaler draws the view into the bottom of its target (ADR 0780): a carrier draws there.
+    camera.viewport = new Viewport(0, 0, 0.5, 0.5);
+    scene.activeCamera = camera;
+    (nullEngine as unknown as { _currentDrawContext: object })._currentDrawContext = { _enableIndirectDrawInCompatMode: false };
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    frame();
+    feature.prepareViews([game()], null);
+    const internal = Math.round(0.5 * nullEngine.getRenderHeight());
+    expect(internal).not.toBe(1080);
+    expect(gpu.wrote([internal / 2, 1])).toBe(true);
   });
 });
