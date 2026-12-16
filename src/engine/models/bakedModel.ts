@@ -4,7 +4,7 @@
  * (`models/robot.fbx` → `models/robot.fbx.mycomesh`). Loading one needs no model loader, no parsing
  * and no three.js: typed arrays are views of the file's bytes. Internal: nothing here is public API.
  *
- * Layout (little-endian): the magic `MYCOMESH`, a u32 version (6), a u32 JSON length, the JSON
+ * Layout (little-endian): the magic `MYCOMESH`, a u32 version (7), a u32 JSON length, the JSON
  * (UTF-8, padded with spaces to 4 bytes), then the binary data every offset in the JSON points into
  * (each 4-byte aligned).
  *
@@ -27,6 +27,8 @@
  *   // "occluder": { "indices", "error", "triangleErrors": [offset, count] (f32), "neighbors": [offset, count] (u32) },
  *   //   (ADR 0543 §3: hole-trimmed; a stand-in without its per-triangle arrays loads as none)
  *   // "bounds": [minX, minY, minZ, maxX, maxY, maxZ], "pixelError": 1
+ *   // ADR 0781 §2: the model's cluster meshes, in a file of their own beside this one (absent: none was built)
+ *   "clusters": { "file": "robot.fbx.mycoclusters", "hash": "…", "bytes": 123456 }
  * }
  * ```
  *
@@ -34,6 +36,13 @@
  * by xatlas with every stream remapped, or left as it was), and its settings name that setting. A version 5 file still
  * loads as it is, whatever the setting: its `uvs2` is the model's own (the lightmap bake asks for such a model to be
  * re-imported). A file of any other version (older or newer) is refused, and the model loads from its file instead.
+ *
+ * Version 7 (ADR 0781 §2) keeps version 6's layout and adds the `clusters` setting and the `clusters` entry naming the
+ * model's `.mycoclusters` file, with its hash and byte length (the hash is `hashArrays` over the whole file, so a file
+ * from another export is caught). A version 6 file still loads as it is when the model asks for no clusters; one whose
+ * model asks for them was baked without them, so it is refused like any file baked with other settings and the model
+ * loads from its file (a stored bake is rebuilt by the next export, which always bakes afresh). A missing or mismatched
+ * cluster file is not fatal: the model draws its classic levels, with a warning.
  */
 import type { ImportSettings } from "../scene/importSettings";
 import { LAYER_MAP_KEYS, type MeshData, type ModelData, type ModelMesh, type ModelNode, type NodePose, type SurfaceInfo, type TextureInfo } from "../scene/models";
@@ -45,15 +54,20 @@ import { parseTracks, trackToJson } from "../animation/tracks";
 import { LenientReader } from "../animation/shared";
 import { attachLods } from "./lod/meshLods";
 import type { Bounds6 } from "../scene/lod/types";
+import { decodeClusterFile, encodeClusterFile, type ClusterFileMesh } from "./clusters/clusterFile";
+import { hashArrays } from "./lod/streams";
+import { meshWithClusters } from "./meshClusters";
 
 /** @internal The suffix of a baked model beside its model file. */
 export const BAKED_SUFFIX = ".mycomesh";
 const MAGIC = "MYCOMESH";
-const VERSION = 6; // 2: node poses, lights and cameras, layer textures, variants (ADR 0118); 3: mirrored left-handed, `facing` (ADR 0164); 4: skins, morphs, tangents, skeleton, takes and clips, the `animation` settings (ADR 0371); 5: LOD levels, occluder stand-ins, bounds, the `lod` and `occluder` settings (ADR 0542); 6: lightmap UVs in `uvs2`, the `lightmapUVs` setting (ADR 0690 §2)
+const VERSION = 7; // 7: the `clusters` setting and the `.mycoclusters` file it names (ADR 0781 §2); 2: node poses, lights and cameras, layer textures, variants (ADR 0118); 3: mirrored left-handed, `facing` (ADR 0164); 4: skins, morphs, tangents, skeleton, takes and clips, the `animation` settings (ADR 0371); 5: LOD levels, occluder stand-ins, bounds, the `lod` and `occluder` settings (ADR 0542); 6: lightmap UVs in `uvs2`, the `lightmapUVs` setting (ADR 0690 §2)
 /** The older version still read: version 5, before lightmap UVs, loads with the model's own `uvs2`. */
 const READS_BEFORE_LIGHTMAP_UVS = 5;
+/** Version 6, before cluster meshes: read as it is, with no clusters (its settings have none). */
+const READS_BEFORE_CLUSTERS = 6;
 
-type BakeSettings = Pick<ImportSettings, "scale" | "upAxis" | "normals" | "facing"> & Partial<Pick<ImportSettings, "animation" | "lod" | "occluder" | "lightmapUVs">>;
+type BakeSettings = Pick<ImportSettings, "scale" | "upAxis" | "normals" | "facing"> & Partial<Pick<ImportSettings, "animation" | "lod" | "occluder" | "lightmapUVs" | "clusters">>;
 type Range = [offset: number, count: number];
 type BakedTexture = { path: string; mimeType?: string | null; uvSet?: number } | { image: number; mimeType?: string | null; uvSet?: number };
 
@@ -92,6 +106,7 @@ interface BakedJson {
     boneMap: Record<string, string>;
     boneMapSource: ModelAnimation["boneMapSource"];
   };
+  clusters?: { file: string; hash: string; bytes: number };
 }
 
 /** The animation settings a baked model was made with, as compared on load. */
@@ -100,6 +115,23 @@ const animationKey = (s: BakeSettings): string => JSON.stringify(modelAnimationT
 /** The LOD settings a baked model was made with, as compared on load (the occluder setting matters only with levels). */
 const lodKey = (s: BakeSettings): string => JSON.stringify(s.lod ? [s.lod, s.occluder ?? "auto"] : null);
 
+/** The cluster settings a baked model was made with, as compared on load (absent before version 7: none). */
+const clustersKey = (s: BakeSettings): string => JSON.stringify(s.clusters ? [s.clusters.maxError, s.clusters.attributes, s.clusters.minTriangles] : null);
+
+/** @internal How `encodeBakedModel` names the cluster file it makes. */
+export interface BakedModelOptions {
+  /** The cluster file's name beside the baked model (`robot.fbx.mycoclusters`); without it no cluster file is made. */
+  readonly clusterFile?: string;
+}
+
+/** @internal How `decodeBakedModel` reads the cluster file the baked model names. */
+export interface BakedModelReadOptions {
+  /** The `.mycoclusters` file's bytes, or null when there is none; its arrays are read as views of them (no copies). */
+  readonly clusters?: ArrayBuffer | null;
+  /** Where a missing or mismatched cluster file is reported (the model then draws its classic levels). */
+  readonly warn?: (message: string) => void;
+}
+
 const TEXTURE_KEYS = ["map", "emissiveMap", "normalMap", "metalRoughMap", "occlusionMap"] as const;
 
 /**
@@ -107,7 +139,7 @@ const TEXTURE_KEYS = ["map", "emissiveMap", "normalMap", "metalRoughMap", "occlu
  * their bytes when the model file holds them; one that's neither (an image decoded from somewhere
  * else) is left out and listed in `dropped`.
  */
-export function encodeBakedModel(data: ModelData, settings: BakeSettings): { bytes: Uint8Array; dropped: string[] } {
+export function encodeBakedModel(data: ModelData, settings: BakeSettings, options: BakedModelOptions = {}): { bytes: Uint8Array; dropped: string[]; clusters: Uint8Array | null } {
   const chunks: Uint8Array[] = [];
   let at = 0;
   const put = (bytes: Uint8Array): number => {
@@ -193,9 +225,16 @@ export function encodeBakedModel(data: ModelData, settings: BakeSettings): { byt
         }
       : {}),
   }));
+  // ADR 0781 §2: every mesh's cluster mesh in one file beside this one, named with its hash.
+  const clusterMeshes: ClusterFileMesh[] = [];
+  data.meshes.forEach((m, mesh) => {
+    const c = m.lods?.clusters;
+    if (c) clusterMeshes.push({ mesh, key: c.key, data: c.mesh });
+  });
+  const clusters = settings.clusters && options.clusterFile && clusterMeshes.length ? encodeClusterFile({ settings: settings.clusters, meshes: clusterMeshes }) : null;
   const a = data.animation;
   const json: BakedJson = {
-    settings: { scale: settings.scale, upAxis: settings.upAxis, normals: settings.normals, facing: settings.facing, ...(settings.animation ? { animation: settings.animation } : {}), lod: settings.lod ?? null, occluder: settings.occluder ?? "auto", lightmapUVs: settings.lightmapUVs ?? "auto" },
+    settings: { scale: settings.scale, upAxis: settings.upAxis, normals: settings.normals, facing: settings.facing, ...(settings.animation ? { animation: settings.animation } : {}), lod: settings.lod ?? null, occluder: settings.occluder ?? "auto", lightmapUVs: settings.lightmapUVs ?? "auto", clusters: settings.clusters ?? null },
     meshes,
     surfaces,
     images,
@@ -212,6 +251,7 @@ export function encodeBakedModel(data: ModelData, settings: BakeSettings): { byt
           },
         }
       : {}),
+    ...(clusters ? { clusters: { file: options.clusterFile!, hash: hashArrays([clusters]), bytes: clusters.byteLength } } : {}),
   };
   let text = new TextEncoder().encode(JSON.stringify(json));
   if (text.length % 4) {
@@ -230,7 +270,7 @@ export function encodeBakedModel(data: ModelData, settings: BakeSettings): { byt
     out.set(c, p);
     p += c.byteLength;
   }
-  return { bytes: out, dropped };
+  return { bytes: out, dropped, clusters };
 }
 
 /** A base64 `data:` URI's bytes, or null for any other URL. */
@@ -253,15 +293,15 @@ function isBakedModel(bytes: ArrayBuffer): boolean {
  * `settings` (the caller loads the model file instead). `url` gives a texture's URL by project path.
  * Throws for a file that isn't a baked model of this version.
  */
-export function decodeBakedModel(bytes: ArrayBuffer, settings: BakeSettings, url: (path: string) => string): ModelData | null {
+export function decodeBakedModel(bytes: ArrayBuffer, settings: BakeSettings, url: (path: string) => string, options: BakedModelReadOptions = {}): ModelData | null {
   if (!isBakedModel(bytes)) throw new Error("not a baked model");
   const view = new DataView(bytes);
   const version = view.getUint32(8, true);
-  if (version !== VERSION && version !== READS_BEFORE_LIGHTMAP_UVS) throw new Error(`baked model version ${version}; this engine reads ${READS_BEFORE_LIGHTMAP_UVS} and ${VERSION}`);
+  if (version !== VERSION && version !== READS_BEFORE_CLUSTERS && version !== READS_BEFORE_LIGHTMAP_UVS) throw new Error(`baked model version ${version}; this engine reads ${READS_BEFORE_LIGHTMAP_UVS}, ${READS_BEFORE_CLUSTERS} and ${VERSION}`);
   const length = view.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 16, length))) as BakedJson;
-  if (json.settings.scale !== settings.scale || json.settings.upAxis !== settings.upAxis || json.settings.normals !== settings.normals || json.settings.facing !== settings.facing || animationKey(json.settings) !== animationKey(settings) || lodKey(json.settings) !== lodKey(settings)) return null;
-  if (version === VERSION && (json.settings.lightmapUVs ?? "auto") !== (settings.lightmapUVs ?? "auto")) return null;
+  if (json.settings.scale !== settings.scale || json.settings.upAxis !== settings.upAxis || json.settings.normals !== settings.normals || json.settings.facing !== settings.facing || animationKey(json.settings) !== animationKey(settings) || lodKey(json.settings) !== lodKey(settings) || clustersKey(json.settings) !== clustersKey(settings)) return null;
+  if (version !== READS_BEFORE_LIGHTMAP_UVS && (json.settings.lightmapUVs ?? "auto") !== (settings.lightmapUVs ?? "auto")) return null;
   const base = 16 + length;
   const f32 = (r: Range | undefined) => (r ? new Float32Array(bytes, base + r[0], r[1]) : null);
   const u16 = (r: Range) => new Uint16Array(bytes, base + r[0], r[1]);
@@ -294,7 +334,7 @@ export function decodeBakedModel(bytes: ArrayBuffer, settings: BakeSettings, url
     }
     return s as unknown as SurfaceInfo;
   });
-  const meshes = json.meshes.map((m): ModelMesh => {
+  const meshes: ModelMesh[] = json.meshes.map((m): ModelMesh => {
     const data: MeshData = {
       positions: f32(m.positions)!,
       normals: f32(m.normals),
@@ -327,6 +367,7 @@ export function decodeBakedModel(bytes: ArrayBuffer, settings: BakeSettings, url
       pixelError: m.pixelError ?? 1,
     });
   });
+  if (json.clusters) withBakedClusters(meshes, json.clusters, options);
   let animation: ModelAnimation | undefined;
   if (json.animation) {
     const a = json.animation;
@@ -341,4 +382,30 @@ export function decodeBakedModel(bytes: ArrayBuffer, settings: BakeSettings, url
     };
   }
   return { meshes, ...(json.nodes ? { nodes: json.nodes } : {}), ...(json.variants ? { variants: json.variants } : {}), ...(animation ? { animation } : {}) };
+}
+
+/**
+ * `meshes` with the cluster meshes of the file `named` names (ADR 0781 §2), each mesh's arrays views of `options.clusters`.
+ * A file that is missing, isn't the one baked with this model (hash or length), or can't be read leaves the meshes
+ * classic, with a warning.
+ */
+function withBakedClusters(meshes: ModelMesh[], named: NonNullable<BakedJson["clusters"]>, options: BakedModelReadOptions): void {
+  const warn = options.warn ?? (() => {});
+  const bytes = options.clusters;
+  if (!bytes) {
+    warn(`its cluster file ${named.file} is missing; it draws its classic levels.`);
+    return;
+  }
+  if (bytes.byteLength !== named.bytes || hashArrays([new Uint8Array(bytes)]) !== named.hash) {
+    warn(`${named.file} wasn't baked with this model (another export's?); it draws its classic levels.`);
+    return;
+  }
+  try {
+    for (const { mesh, key, data } of decodeClusterFile(bytes).meshes) {
+      const target = meshes[mesh];
+      if (target) meshes[mesh] = meshWithClusters(target, { key, mesh: data });
+    }
+  } catch (err) {
+    warn(`couldn't read ${named.file} (${(err as Error).message}); it draws its classic levels.`);
+  }
 }

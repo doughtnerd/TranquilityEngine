@@ -4,7 +4,7 @@ import { Engine } from "../engine";
 import { addEditorOverlay } from "../engine/editor";
 import { FakeRenderSurface } from "../engine/render/fakeViewport";
 import { FrameWindow } from "./frameWindow";
-import { StatsCollector, takeSnapshot } from "./playStats";
+import { StatsCollector, clusterStatsRow, takeSnapshot } from "./playStats";
 import { playStatsTables } from "./contributions";
 import { cleanPlayGizmos, installPlayGizmos, outlineShown, playGizmos, updatePlayGizmos } from "./playGizmos";
 import type { PlaySession } from "./playMode";
@@ -119,5 +119,19 @@ describe("play stats: plugin tables (T34)", () => {
       for (const o of off) o();
       engine.dispose();
     }
+  });
+});
+
+describe("play stats: the Clusters row (ADR 0781 §7)", () => {
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0 };
+
+  it("is left out when no cluster mesh drew", () => {
+    expect(clusterStatsRow(base)).toBeNull();
+  });
+
+  it("shows the visible clusters, with the instances and their triangles beside them", () => {
+    expect(clusterStatsRow({ ...base, clusterInstances: 12, clusters: 4096, clusterTriangles: 480000 })).toEqual({ clusters: (4096).toLocaleString(), detail: `instances 12 · triangles ${(480000).toLocaleString()}` });
+    // Instances that drew no cluster (every cluster culled) still show the row.
+    expect(clusterStatsRow({ ...base, clusterInstances: 3 })).toEqual({ clusters: "0", detail: "instances 3 · triangles 0" });
   });
 });

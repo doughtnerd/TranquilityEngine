@@ -9,7 +9,7 @@ import type { PlaySession } from "../playMode";
 import { formatBytes } from "../../engine/core/byteSize";
 import { Graphics } from "../../engine/render/Graphics";
 import type { FrameStats } from "../../engine/render/frameStats";
-import { StatsCollector, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
+import { StatsCollector, clusterStatsRow, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
 import { persisted } from "../preferences";
 import { InputOverlay } from "./InputOverlay";
 import { usePopover } from "../widgets/popover";
@@ -204,6 +204,7 @@ function WorldRows(props: { w: WorldStats; ms: (v: number | null | undefined) =>
             <th>Triangles</th>
             <td colSpan={2} data-stat="triangles">{r.triangles.toLocaleString()}</td>
           </tr>
+          <ClusterRow r={r} />
           <tr>
             <th>GPU</th>
             <td colSpan={2} data-stat="gpu">
@@ -224,6 +225,23 @@ function WorldRows(props: { w: WorldStats; ms: (v: number | null | undefined) =>
       </tr>
       <PlayStatsTables tables={w.tables} />
     </tbody>
+  );
+}
+
+/** What cluster meshes drew (ADR 0781 §7), read back from the GPU a few frames late; no row without them. */
+function ClusterRow(props: { r: NonNullable<WorldStats["render"]> }) {
+  const row = clusterStatsRow(props.r);
+  if (!row) return null;
+  return (
+    <tr>
+      <th>Clusters</th>
+      <td data-stat="clusters" title="Clusters the GPU drew last frame, over every view (read back a few frames late)">
+        {row.clusters}
+      </td>
+      <td class="sub" data-stat="cluster-detail">
+        {row.detail}
+      </td>
+    </tr>
   );
 }
 

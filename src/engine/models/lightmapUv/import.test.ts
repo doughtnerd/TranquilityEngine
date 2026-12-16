@@ -107,14 +107,14 @@ describe("models with lightmap UVs", () => {
     expect(isLightmapLayout(mesh.data.uvs2!, mesh.data.indices, mesh.data.positions, keepPadding)).toBe(true);
   });
 
-  it("bake into .mycomesh version 6 with what the editor showed, re-baked when the setting changes", async () => {
+  it("bake into .mycomesh version 7 with what the editor showed, re-baked when the setting changes", async () => {
     use({ "models/baked-crate.obj": OBJ_URL });
     setLightmapUvHost(inlineHost());
     await storeLightmapUvs("models/baked-crate.obj");
     const [loaded] = await loadMeshes("asset:models/baked-crate.obj");
     setLightmapUvHost(null); // the export reads the stored file without the editor's host
     const { bytes } = await bakeModelFile("models/baked-crate.obj");
-    expect(new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true)).toBe(6);
+    expect(new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true)).toBe(7);
     const [mesh] = decodeBakedModel(bytes.slice().buffer, defaultImportSettings(), (p) => p)!.meshes;
     expect(Array.from(mesh.data.uvs2!)).toEqual(Array.from(loaded.data.uvs2!));
     expect(Array.from(mesh.data.positions)).toEqual(Array.from(loaded.data.positions));
@@ -132,13 +132,13 @@ describe("models with lightmap UVs", () => {
     use({ "models/old-crate.obj": OBJ_URL, "models/old-crate.obj.meta.json": { format: "myco.import@1", lightmapUVs: "off" } });
     const { bytes } = await bakeModelFile("models/old-crate.obj");
     const old = bytes.slice();
-    new DataView(old.buffer).setUint32(8, 5, true); // a version 5 file has version 6's layout, without the setting
+    new DataView(old.buffer).setUint32(8, 5, true); // a version 5 file has version 7's layout, without the setting
     for (const lightmapUVs of ["auto", "keep", "off"] as const) {
       const [mesh] = decodeBakedModel(old.buffer, { ...defaultImportSettings(), lightmapUVs }, (p) => p)!.meshes;
       expect(mesh.data.uvs2).toBeNull();
       expect(mesh.data.indices.length).toBe(36);
     }
     new DataView(old.buffer).setUint32(8, 4, true);
-    expect(() => decodeBakedModel(old.buffer, defaultImportSettings(), (p) => p)).toThrow(/version 4; this engine reads 5 and 6/);
+    expect(() => decodeBakedModel(old.buffer, defaultImportSettings(), (p) => p)).toThrow(/version 4; this engine reads 5, 6 and 7/);
   });
 });

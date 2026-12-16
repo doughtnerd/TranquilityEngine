@@ -318,14 +318,17 @@ function caseClashWarnings(paths: readonly string[]): string[] {
 const MODEL_FILE = /\.(obj|fbx|gltf|glb)$/i;
 /** The suffix of a baked model beside its model file (`models/bakedModel.ts`). */
 const BAKED_SUFFIX = ".mycomesh";
+/** The suffix of a baked model's cluster meshes beside it (`models/clusters/clusterFile.ts`, ADR 0781 §2). */
+const CLUSTERS_SUFFIX = ".mycoclusters";
 
-/** Baking one model: its baked file, and textures that couldn't be kept. */
-export type BakeModel = (path: string) => Promise<{ bytes: Uint8Array; dropped: readonly string[] }>;
+/** Baking one model: its baked file, its cluster file (ADR 0781 §2; null or absent when none was built), and textures that couldn't be kept. */
+export type BakeModel = (path: string) => Promise<{ bytes: Uint8Array; dropped: readonly string[]; clusters?: Uint8Array | null }>;
 
 /**
  * Add baked copies of the plan's models (ADR 0090): `<model>.mycomesh` beside each model in
- * `project/`, listed in the manifest, which the player loads instead of parsing the model. A model
- * that fails to bake is left to load from its file (said through `log`).
+ * `project/`, and `<model>.mycoclusters` beside it when the model has cluster meshes (ADR 0781 §2), listed in the
+ * manifest, which the player loads instead of parsing the model. A model that fails to bake is left to load from its
+ * file (said through `log`).
  */
 export async function withBakedModels(plan: WebBuildPlan, bake: BakeModel, log: (line: string) => void = () => {}): Promise<WebBuildPlan> {
   const binaries = new Map(plan.binaries ?? []);
@@ -333,9 +336,13 @@ export async function withBakedModels(plan: WebBuildPlan, bake: BakeModel, log: 
   for (const path of plan.copies) {
     if (!MODEL_FILE.test(path) || plan.copies.includes(path + BAKED_SUFFIX)) continue;
     try {
-      const { bytes, dropped } = await bake(path);
+      const { bytes, dropped, clusters } = await bake(path);
       binaries.set(copiedPath(path + BAKED_SUFFIX), bytes);
       baked.push(path + BAKED_SUFFIX);
+      if (clusters) {
+        binaries.set(copiedPath(path + CLUSTERS_SUFFIX), clusters);
+        baked.push(path + CLUSTERS_SUFFIX);
+      }
       if (dropped.length) log(`${path}: baked without ${dropped.join(", ")} (not project files).`);
     } catch (err) {
       log(`${path} couldn't be baked (${(err as Error)?.message ?? err}); the game loads it from the file.`);

@@ -46,6 +46,14 @@ export interface RenderStats {
   readonly geometries: number;
   readonly textures: number;
   readonly programs: number;
+  /**
+   * ADR 0781 §7: what cluster meshes drew, summed over the frame's views (camera and shadow, as `triangles`), read back
+   * from the GPU a few frames late; 0 without cluster meshes. Visible cluster instances (one in two views counts twice),
+   * visible clusters, and the triangles those clusters drew.
+   */
+  readonly clusterInstances: number;
+  readonly clusters: number;
+  readonly clusterTriangles: number;
 }
 
 /** @internal A material as a drawn mesh uses it, in the engine's material terms (ADR 0044, 0084). */
@@ -111,7 +119,7 @@ export function noRenderDiagnostics(): RenderDiagnostics {
     post: { composed: false, loaded: false, toneMapping: "none", effects: null, composedCameras: 0 },
     probes: { captured: 0, probes: 0, reflecting: 0 },
     renderTextures: {},
-    stats: { drawCalls: 0, triangles: 0, lines: 0, points: 0, geometries: 0, textures: 0, programs: 0 },
+    stats: { drawCalls: 0, triangles: 0, lines: 0, points: 0, geometries: 0, textures: 0, programs: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0 },
     cameras: [],
     drawn: [],
     features: {},
