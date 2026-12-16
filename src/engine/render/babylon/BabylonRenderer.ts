@@ -75,7 +75,7 @@ import { PROBES_SPEC, ProbesFeature } from "./features";
 import { FOG_SPEC, FogFeature } from "./fog";
 import { unknownLayerMessage } from "../sortOrder";
 import { createEngine } from "./createEngine";
-import { DrawCounter } from "./drawCounter";
+import { DrawCounter, GpuPassTimer, type TimedEngine } from "./drawCounter";
 import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
 import type { ReadinessReport } from "../RenderSurface";
 import { liveWarmContent } from "../liveWarmContent";
@@ -158,6 +158,11 @@ export class BabylonRenderer {
   private disposed = false;
   /** The triangles every pass of the last frame drew (shadow passes and all views; `RenderStats.triangles`). */
   private readonly draws = new DrawCounter();
+  /** ADR 0780 §3.3: the GPU time of the game's frames, made on the first frame that writes `Graphics.frameStats`. */
+  private gpuTime: GpuPassTimer | null = null;
+  /** When this frame's renderer work began (its sync), and when the previous frame's did; -1 for none (ms). */
+  private frameBegan = -1;
+  private lastFrameBegan = -1;
   /** Editor helpers (stage 8), loaded on first use; an editor World loads them at once. */
   private tools: BabylonEditorViewport | null = null;
   private toolsLoading: Promise<BabylonEditorViewport | null> | null = null;
@@ -439,6 +444,7 @@ export class BabylonRenderer {
   /** Step 8: mirror the World's cameras, meshes and sprites into Babylon. */
   sync(world: World): void {
     this.claim(world);
+    this.frameBegan = performance.now(); // ADR 0780 §3.3: the renderer's frame work starts with its sync
     const ctx = this.syncCtx;
     ctx.ready = false;
     // The main view before the content phase too: the terrain chooses its patches and grows its details from it there,
@@ -619,6 +625,34 @@ export class BabylonRenderer {
     if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
     engine.endFrame();
     if (views.length && this.frame.ready) readiness?.afterFrame();
+    if (!this.policy.sceneView) this.writeFrameStats();
+  }
+
+  /**
+   * ADR 0780 §3.3: `Graphics.frameStats` from the frame just submitted. The game's frames only: the editor's scene view
+   * and thumbnails (which never draw through `render`) leave it alone. Allocates nothing.
+   */
+  private writeFrameStats(): void {
+    const engine = this.engine;
+    const now = performance.now();
+    const began = this.frameBegan >= 0 ? this.frameBegan : now;
+    if (!this.gpuTime) {
+      this.gpuTime = new GpuPassTimer();
+      this.gpuTime.attach(engine as unknown as TimedEngine);
+    }
+    const s = Graphics._frameStats;
+    s.cpuMs = now - began;
+    s.gpuMs = this.gpuTime.ms;
+    s.frameMs = this.lastFrameBegan >= 0 ? began - this.lastFrameBegan : 0;
+    s.drawCalls = engine._drawCalls?.current ?? 0;
+    s.triangles = this.draws.frameTriangles;
+    // No upscaling yet (ADR 0780 Part 1 lands in wave 2): the internal size is the drawing buffer's, and so is the output.
+    s.internalWidth = s.outputWidth = engine.getRenderWidth();
+    s.internalHeight = s.outputHeight = engine.getRenderHeight();
+    s.scale = 1;
+    s.backend = engine.isWebGPU ? "webgpu" : (engine as unknown as { _gl?: unknown })._gl ? "webgl2" : "none";
+    this.lastFrameBegan = began;
+    this.frameBegan = -1;
   }
 
   /** Editor (ADR 0110): a probe's current capture as a prefiltered `.env` file. */

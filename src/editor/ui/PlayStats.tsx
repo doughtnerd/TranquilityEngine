@@ -7,6 +7,8 @@ import { setEngineTiming } from "../../engine/editor";
 import { PLAY_GIZMO_KINDS, cleanPlayGizmos, playGizmos, updatePlayGizmos } from "../playGizmos";
 import type { PlaySession } from "../playMode";
 import { formatBytes } from "../../engine/core/byteSize";
+import { Graphics } from "../../engine/render/Graphics";
+import type { FrameStats } from "../../engine/render/frameStats";
 import { StatsCollector, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
 import { persisted } from "../preferences";
 import { InputOverlay } from "./InputOverlay";
@@ -91,6 +93,8 @@ function GizmoMenu() {
 function PlayStatsOverlay(props: { session: PlaySession }) {
   const shown = playStatsShown.value;
   const [snapshot, setSnapshot] = useState<StatsSnapshot | null>(null);
+  // ADR 0780 §3.3: the game renderer's last frame, copied at each refresh (the engine's object changes in place).
+  const [frame, setFrame] = useState<FrameStats | null>(null);
   useEffect(() => {
     if (!shown) return;
     const engine = props.session.engine;
@@ -99,6 +103,8 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
     const tick = () => {
       try {
         setSnapshot(takeSnapshot(engine, collector));
+        const stats = Graphics.frameStats;
+        setFrame(stats.backend === "none" ? null : { ...stats });
       } catch (err) {
         console.warn("[myco] Couldn't read the play stats:", err); // a World torn down meanwhile
       }
@@ -109,6 +115,7 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
       clearInterval(timer);
       setEngineTiming(engine, null);
       setSnapshot(null);
+      setFrame(null);
     };
   }, [shown, props.session]);
   if (!shown) return null;
@@ -135,10 +142,38 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
             <th>JS heap</th>
             <td colSpan={2} data-stat="heap">{snapshot?.heap ? `${formatBytes(snapshot.heap.used)} / ${formatBytes(snapshot.heap.limit)}` : "n/a"}</td>
           </tr>
+          {frame && <RendererRows s={frame} />}
         </tbody>
         {snapshot?.worlds.map((w) => <WorldRows key={w.name} w={w} ms={ms} />)}
       </table>
     </div>
+  );
+}
+
+/** The game renderer's last frame (`Graphics.frameStats`, ADR 0780 §3.3): its CPU and GPU time and the sizes it drew at. */
+function RendererRows(props: { s: FrameStats }) {
+  const { s } = props;
+  const backend = s.backend === "webgpu" ? "WebGPU" : "WebGL2";
+  const scaled = s.internalWidth !== s.outputWidth || s.internalHeight !== s.outputHeight;
+  return (
+    <>
+      <tr>
+        <th>Renderer</th>
+        <td data-stat="renderer-cpu" title="The renderer's own work this frame, on the CPU: its sync, its passes and the submit">
+          {s.cpuMs.toFixed(2)} ms
+        </td>
+        <td class="sub" data-stat="renderer-gpu" title="GPU time of the frame's render passes, a few frames late; n/a where the GPU can't be timed">
+          GPU {Number.isFinite(s.gpuMs) ? `${s.gpuMs.toFixed(2)} ms` : "n/a"} · {backend}
+        </td>
+      </tr>
+      <tr>
+        <th>Resolution</th>
+        <td colSpan={2} data-stat="resolution">
+          {s.internalWidth}×{s.internalHeight}
+          {scaled ? ` → ${s.outputWidth}×${s.outputHeight} (${Math.round(s.scale * 100)}%)` : ""}
+        </td>
+      </tr>
+    </>
   );
 }
 
