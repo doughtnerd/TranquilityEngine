@@ -14,12 +14,24 @@
 //   the mode's ratio of the output (FSR 2's, ADR 0780 §1.2), and a mode the baseline has isn't skipped. Each fails as
 //   its own mode's regression. A mode that drew every pixel on a tier that doesn't upscale gets a note instead.
 // Reports of another bench, path, frame count, tier, backend, size or dynamic setting can't be compared.
+//
+// The cluster station (ADR 0781 §9; `bench: "clusters"`, `compareStation`) has three gates of its own, on a report whose
+// `pairs` hold the same three views (path, still, turn) with clusters on and off:
+// - frame time: each side that the baseline also has holds M2's frame-time limits (the two bullets above), per view;
+//   without a baseline this gate is skipped, with its reason;
+// - clusters on is not slower than off: per view, the paired difference (on minus off, one per pair) of CPU time p50
+//   (software), GPU time p50 (a real GPU; frame time p50 where there's no GPU time) has a mean no more than its spread
+//   (the sample standard deviation over the pairs; with one pair, `pairedFloor` of the off time);
+// - triangles drawn stay flat: the densest frame of any view draws at most `trianglesSpread` times the cluster
+//   triangles of the emptiest.
+// The last two need clusters: on a WebGL2 run (clusters are WebGPU's) they're skipped with a printed reason, as the
+// triangles gate is where the build's frame stats carry no cluster counters. A skipped gate never fails.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isMainModule } from "../isMainModule.mjs";
 
 /** The gate's limits. */
-export const THRESHOLDS = Object.freeze({ counts: 0.03, cpuP50: 1.25, gpuP95: 1.1 });
+export const THRESHOLDS = Object.freeze({ counts: 0.03, cpuP50: 1.25, gpuP95: 1.1, pairedFloor: 0.03, trianglesSpread: 1.5 });
 
 /** What must match for two reports to be compared. */
 const SAME = ["bench", "path", "frames", "tier", "backend", "size", "dynamic"];
@@ -110,6 +122,170 @@ export function formatComparison(result) {
 
 const fmt = (v) => (typeof v === "string" || Number.isInteger(v) ? String(v) : v.toFixed(3));
 
+
+// --- The cluster station (ADR 0781 §9) -----------------------------------------------------------------------------------
+
+/** The station's views, in report order. */
+export const STATION_VIEWS = Object.freeze(["path", "still", "turn"]);
+/** What must match for two station reports to be compared. */
+const STATION_SAME = ["bench", "path", "frames", "stillFrames", "turnFrames", "tier", "upscaling", "backend", "size", "dynamic"];
+
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+/** The sample standard deviation: 0 for fewer than two values. */
+const spreadOf = (xs) => (xs.length < 2 ? 0 : Math.sqrt(xs.reduce((a, x) => a + (x - mean(xs)) ** 2, 0) / (xs.length - 1)));
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+
+/** One side's runs of a view, one per pair that has it. */
+const runsOf = (report, side, view) => (report.pairs ?? []).map((p) => p[side]?.[view]).filter(Boolean);
+
+/**
+ * Compare a cluster-station `report` with `baseline` (null: none). Returns the checks, the regressions among them, why
+ * the two can't be compared (empty when they can), notes, and the gates skipped with their reasons.
+ */
+export function compareStation(report, baseline, { profile, thresholds = THRESHOLDS } = {}) {
+  const which = profile ?? (report.software ? "software" : "hardware");
+  const checks = [];
+  const notes = [];
+  const skipped = [];
+  const mismatch = [];
+  const pairCount = (report.pairs ?? []).length;
+  if (pairCount === 0) mismatch.push("the report has no pairs");
+
+  // Gate 1: the frame-time gate, against the baseline, per side and view.
+  if (!baseline) skipped.push({ gate: "frame time", reason: "no baseline to compare with (--update-baseline records this report as one)" });
+  else {
+    for (const key of STATION_SAME) if (JSON.stringify(report[key]) !== JSON.stringify(baseline[key])) mismatch.push(`${key}: ${JSON.stringify(baseline[key])} in the baseline, ${JSON.stringify(report[key])} now`);
+    if (!mismatch.length) {
+      let gated = 0;
+      for (const side of ["on", "off"]) {
+        for (const view of STATION_VIEWS) {
+          const now = runsOf(report, side, view), base = runsOf(baseline, side, view);
+          if (!now.length || !base.length) continue;
+          const label = `${side} ${view}`;
+          if (which === "software") {
+            checks.push(atMost(label, "cpuMs p50", median(now.map((r) => r.cpuMs.p50)), median(base.map((r) => r.cpuMs.p50)), thresholds.cpuP50));
+            gated++;
+          } else if (now.every((r) => r.gpuMs) && base.every((r) => r.gpuMs)) {
+            checks.push(atMost(label, "gpuMs p95", median(now.map((r) => r.gpuMs.p95)), median(base.map((r) => r.gpuMs.p95)), thresholds.gpuP95));
+            gated++;
+          } else notes.push(`${label}: no GPU time in ${now.every((r) => r.gpuMs) ? "the baseline" : "the report"}, so GPU time isn't gated (an adapter without timestamp-query?)`);
+        }
+      }
+      if (!gated) skipped.push({ gate: "frame time", reason: which === "software" ? "the baseline and the report have no side and view in common" : "no GPU time on either side (an adapter without timestamp-query), and software CPU time isn't this gate's on a real GPU" });
+    }
+  }
+
+  // The two cluster gates need clusters to have been possible.
+  const noClusters = report.backend !== "webgpu" ? `clusters need WebGPU and this run drew with ${String(report.backend).toUpperCase()}: both sides drew the classic levels` : null;
+
+  // Gate 2: clusters on is no slower than off, per view, allowing the paired spread.
+  if (report.clusters !== undefined && report.clusters !== "ab") skipped.push({ gate: "clusters not slower", reason: `only clusters ${report.clusters} was measured: there is no other side to compare` });
+  else if (noClusters) skipped.push({ gate: "clusters not slower", reason: noClusters });
+  else {
+    let metric = which === "software" ? "cpuMs p50" : "gpuMs p50";
+    const all = (report.pairs ?? []).flatMap((p) => [p.on, p.off]).filter(Boolean).flatMap((r) => STATION_VIEWS.map((v) => r[v]));
+    if (which !== "software" && !all.every((r) => r?.gpuMs)) {
+      metric = "frameMs p50";
+      notes.push("no GPU time on some run (an adapter without timestamp-query): clusters on vs off compares frame time instead");
+    }
+    const read = (r) => (metric === "cpuMs p50" ? r.cpuMs.p50 : metric === "gpuMs p50" ? r.gpuMs.p50 : r.frameMs.p50);
+    for (const view of STATION_VIEWS) {
+      const deltas = [], offs = [], ons = [];
+      for (const p of report.pairs) {
+        if (!p.on?.[view] || !p.off?.[view]) continue;
+        ons.push(read(p.on[view]));
+        offs.push(read(p.off[view]));
+        deltas.push(ons.at(-1) - offs.at(-1));
+      }
+      if (!deltas.length) {
+        skipped.push({ gate: `clusters not slower (${view})`, reason: "no pair has both sides" });
+        continue;
+      }
+      const delta = mean(deltas), spread = spreadOf(deltas);
+      const allowed = Math.max(spread, thresholds.pairedFloor * mean(offs));
+      checks.push({ mode: view, metric: `on vs off ${metric}`, now: mean(ons), base: mean(offs), ratio: mean(ons) / mean(offs), delta, spread, pairs: deltas.length, limit: `≤ off + ${allowed.toFixed(2)} ms (spread ${spread.toFixed(2)}, floor ${Math.round(thresholds.pairedFloor * 100)}%)`, pass: delta <= allowed + 1e-9 });
+    }
+  }
+
+  // Gate 3: the triangles drawn stay within `trianglesSpread` from the emptiest view to the densest.
+  if (noClusters) skipped.push({ gate: "triangles flat", reason: noClusters });
+  else {
+    const frames = [];
+    for (const p of report.pairs ?? []) for (const side of ["on"]) for (const view of STATION_VIEWS) if (p[side]?.[view]?.clusters) frames.push({ view, ...p[side][view].clusters.triangles });
+    const onRuns = (report.pairs ?? []).flatMap((p) => (p.on ? [p.on] : []));
+    if (!onRuns.length) skipped.push({ gate: "triangles flat", reason: "no run with clusters on" });
+    else if (!frames.length) skipped.push({ gate: "triangles flat", reason: "this build's frame stats carry no cluster counters (clusterTriangles), so the triangles drawn can't be read" });
+    else {
+      const lo = frames.reduce((a, f) => (f.min < a.min ? f : a)), hi = frames.reduce((a, f) => (f.max > a.max ? f : a));
+      if (hi.max === 0) checks.push({ mode: "all", metric: "cluster triangles", now: 0, base: 0, ratio: Number.NaN, limit: "clusters drew", pass: false });
+      else {
+        const ratio = lo.min > 0 ? hi.max / lo.min : Infinity;
+        checks.push({ mode: "all", metric: "triangles densest/emptiest", now: hi.max, base: lo.min, ratio, limit: `≤×${thresholds.trianglesSpread} (${lo.view} to ${hi.view})`, pass: ratio <= thresholds.trianglesSpread + 1e-9 });
+      }
+    }
+  }
+  return { profile: which, checks, regressions: checks.filter((c) => !c.pass), mismatch, notes, skipped, summary: summarizeStation(report, which) };
+}
+
+/**
+ * Each view's numbers per side as mean ± spread over the pairs (the sample standard deviation; 0 for one pair), and the
+ * paired difference on minus off: what a run is reported with.
+ */
+export function summarizeStation(report, which = report.software ? "software" : "hardware") {
+  const out = {};
+  for (const view of STATION_VIEWS) {
+    const row = {};
+    for (const side of ["off", "on"]) {
+      const runs = runsOf(report, side, view);
+      if (!runs.length) continue;
+      const stat = (read) => ({ mean: mean(runs.map(read)), spread: spreadOf(runs.map(read)) });
+      row[side] = {
+        pairs: runs.length,
+        cpuMs: stat((r) => r.cpuMs.p50),
+        gpuMs: runs.every((r) => r.gpuMs) ? stat((r) => r.gpuMs.p50) : null,
+        frameMs: stat((r) => r.frameMs.p50),
+        triangles: stat((r) => r.triangles.p50),
+        clusterTriangles: runs.every((r) => r.clusters) ? stat((r) => r.clusters.triangles.p50) : null,
+        clusterVisible: runs.every((r) => r.clusters) ? stat((r) => r.clusters.visible.p50) : null,
+      };
+    }
+    out[view] = row;
+  }
+  return out;
+}
+
+/** The station's report as a few lines for a terminal: per view and side, the times as mean ± spread over the pairs. */
+export function formatStationReport(report) {
+  const pm = (s) => (s ? `${s.mean.toFixed(2)} ± ${s.spread.toFixed(2)}` : "n/a");
+  const adapter = report.adapter?.description || [report.adapter?.vendor, report.adapter?.architecture].filter(Boolean).join(" ") || report.adapter?.webgl || "unknown";
+  const lines = [`[nightcity-bench] cluster station (${report.pairs.length} pair(s), clusters ${report.clusters}), tier ${report.tier}, ${report.backend}${report.software ? " (SOFTWARE rendering)" : ""}, adapter ${adapter}`, "  view   clusters  cpu ms p50       gpu ms p50       frame ms p50     triangles p50    cluster tris p50"];
+  const summary = summarizeStation(report);
+  for (const view of STATION_VIEWS)
+    for (const side of ["off", "on"]) {
+      const r = summary[view][side];
+      if (r) lines.push(`  ${view.padEnd(6)} ${side.padEnd(8)}  ${pm(r.cpuMs).padEnd(16)} ${pm(r.gpuMs).padEnd(16)} ${pm(r.frameMs).padEnd(16)} ${Math.round(r.triangles.mean).toString().padEnd(16)} ${r.clusterTriangles ? Math.round(r.clusterTriangles.mean) : "n/a"}`);
+    }
+  return lines.join("\n");
+}
+
+/** The station's comparison as lines for a terminal, ending with the one-line verdict `PASS` or `FAIL`. */
+export function formatStationComparison(result) {
+  const lines = [`[nightcity-bench] cluster station compared (${result.profile} gate):`];
+  for (const m of result.mismatch) lines.push(`  can't compare: ${m}`);
+  for (const c of result.checks) {
+    const diff = c.delta !== undefined ? `, ${c.delta >= 0 ? "+" : ""}${c.delta.toFixed(2)} ± ${c.spread.toFixed(2)} ms over ${c.pairs} pair(s)` : Number.isFinite(c.ratio) ? `, ${c.ratio >= 1 ? "+" : ""}${((c.ratio - 1) * 100).toFixed(1)}%` : "";
+    lines.push(`  ${c.pass ? "ok  " : "FAIL"} ${c.mode.padEnd(8)} ${c.metric.padEnd(26)} ${fmt(c.base)} -> ${fmt(c.now)} (limit ${c.limit}${diff})`);
+  }
+  for (const s of result.skipped) lines.push(`  skip ${s.gate}: ${s.reason}`);
+  for (const n of result.notes) lines.push(`  note: ${n}`);
+  const verdict = result.mismatch.length ? "NOT COMPARABLE" : result.regressions.length ? "FAIL" : "PASS";
+  lines.push(`[nightcity-bench] ${verdict}${result.regressions.length ? ` (${result.regressions.length} gate check(s) failed)` : ""}${result.skipped.length ? ` (${result.skipped.length} gate(s) skipped, see above)` : ""}`);
+  return lines.join("\n");
+}
+
 /** Read a saved report: a JSON file, or a log holding the `[nightcity-bench] {json}` line. */
 export function readReport(path) {
   const text = readFileSync(path, "utf8");
@@ -149,8 +325,19 @@ export function main(argv) {
   try {
     baseline = readReport(baselinePath);
   } catch {
+    // The station's A/B and triangle gates need no baseline: only its frame-time gate does (skipped, with its reason).
+    if (report.bench === "clusters") {
+      const result = compareStation(report, null, { profile: profileArg });
+      console.log(formatStationComparison(result));
+      return result.regressions.length ? 1 : 0;
+    }
     console.log(`[nightcity-bench] no baseline at ${baselinePath}: nothing to compare. --update-baseline records this report as the baseline.`);
     return 0;
+  }
+  if (report.bench === "clusters") {
+    const result = compareStation(report, baseline, { profile: profileArg });
+    console.log(formatStationComparison(result));
+    return result.mismatch.length ? 2 : result.regressions.length ? 1 : 0;
   }
   const result = compare(report, baseline, { profile: profileArg });
   console.log(formatComparison(result));
