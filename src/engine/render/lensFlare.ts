@@ -46,7 +46,33 @@ export const LENS_FLARE_KSL = Object.freeze({
  * at most `LENS_FLARE_MAX_COUNT`). Allocates nothing.
  */
 export function layoutFlareElement(element: LensFlareElement, lightX: number, lightY: number, globalScale: number, out: Float32Array, offset: number): number {
-  throw new Error("layoutFlareElement: not built (ADR 0785 T5)");
+  const want = element.count;
+  let n = want >= 1 ? Math.floor(want) : 0;
+  if (n > LENS_FLARE_MAX_COUNT) n = LENS_FLARE_MAX_COUNT;
+  const room = Math.floor((out.length - offset) / LENS_FLARE_COPY_FLOATS);
+  if (n > room) n = room > 0 ? room : 0;
+  const axis = element.autoRotate ? Math.atan2(lightY, lightX) : 0;
+  const rotation = (element.rotation * Math.PI) / 180 + axis;
+  const distribution = element.distribution;
+  const last = n > 1 ? n - 1 : 1;
+  for (let i = 0; i < n; i++) {
+    const t = n > 1 ? i / last : 0;
+    let along = 0;
+    let sizeMul = 1;
+    if (distribution === "uniform") along = element.spread * t;
+    else if (distribution === "random") along = element.spread * hash01(element.seed, i);
+    else {
+      along = element.spread * (element.positionCurve[0] + (element.positionCurve[1] - element.positionCurve[0]) * t);
+      sizeMul = element.scaleCurve[0] + (element.scaleCurve[1] - element.scaleCurve[0]) * t;
+    }
+    const k = 1 - (element.position + along);
+    const o = offset + i * LENS_FLARE_COPY_FLOATS;
+    out[o] = lightX * k;
+    out[o + 1] = lightY * k;
+    out[o + 2] = element.scale * globalScale * sizeMul;
+    out[o + 3] = rotation;
+  }
+  return n;
 }
 
 /** A `LensFlare` component's fades, as `lensFlareFade` reads them. */
@@ -62,7 +88,18 @@ export interface LensFlareFades {
  * screen-edge fade at the light's NDC position (1 inside, falling to 0 at the screen's edge over `screenEdgeFade`).
  */
 export function lensFlareFade(fades: LensFlareFades, distance: number, lightX: number, lightY: number): number {
-  throw new Error("lensFlareFade: not built (ADR 0785 T5)");
+  let fade = 1;
+  const start = fades.distanceFade[0];
+  const end = fades.distanceFade[1];
+  if (start < end) fade = distance <= start ? 1 : distance >= end ? 0 : (end - distance) / (end - start);
+  const edge = fades.screenEdgeFade;
+  if (edge > 0) {
+    const ax = lightX < 0 ? -lightX : lightX;
+    const ay = lightY < 0 ? -lightY : lightY;
+    const inside = 1 - (ax > ay ? ax : ay); // 1 at the centre, 0 at the screen's edge, negative off it
+    fade *= inside >= edge ? 1 : inside <= 0 ? 0 : inside / edge;
+  }
+  return fade;
 }
 
 /**
@@ -71,5 +108,14 @@ export function lensFlareFade(fades: LensFlareFades, distance: number, lightX: n
  * Negative or NaN reads 0.
  */
 export function lensFlareLightScale(exposedLuminance: number): number {
-  throw new Error("lensFlareLightScale: not built (ADR 0785 T5)");
+  return exposedLuminance > 0 ? (exposedLuminance < 1 ? exposedLuminance : 1) : 0;
+}
+
+/** A deterministic value in [0, 1) from a seed and an index (integer mixing: the same every frame, no state). */
+function hash01(seed: number, index: number): number {
+  let h = (Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(index + 1, 0x85ebca6b)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h / 4294967296;
 }
