@@ -3,6 +3,7 @@
 // NullEngine with a model whose levels come from the real import pipeline.
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Vector3, type Vector4 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -173,6 +174,32 @@ describe("pipeline warm-up of the crossfade variant (ADR 0080, 0542 §4)", () =>
     warmer.dispose();
     mode = "off";
     expect((await variantBatch(warm(BALL, false))).fades).toHaveLength(0);
+  });
+
+  it("makes a blended renderer's blend copy without walking the scene's submeshes (CPU pass 2: nothing the copy marks is drawn)", async () => {
+    // Babylon marks a material's submeshes dirty by walking every mesh of the scene, each time a property is set; a copy
+    // no mesh draws yet has nothing to mark, so warm-up sets its blend with the marking off (`unmarked`).
+    const lit = new PBRMaterial("lit", scene);
+    warmer.dispose();
+    warmer = new PipelineWarmer({
+      scene,
+      materials: { material: () => lit, slotMaterials: () => () => lit, isGraph: () => false, fogless: () => false, loading: () => false, instancing: () => "auto", warmVariants: () => [] },
+    });
+    const walks: string[] = [];
+    const marking = Material.prototype as unknown as { _markAllSubMeshesAsDirty(this: Material, f: unknown): void };
+    const mark = marking._markAllSubMeshesAsDirty;
+    marking._markAllSubMeshesAsDirty = function (this: Material, f: unknown) {
+      if (!this.getScene().blockMaterialDirtyMechanism) walks.push(this.name);
+      mark.call(this, f);
+    };
+    try {
+      await variantBatch({ mesh: "builtin:cube", material: "asset:materials/lit.material.json", castShadows: false, receiveShadows: true, blended: true });
+    } finally {
+      marking._markAllSubMeshesAsDirty = mark;
+    }
+    const blend = scene.materials.find((m) => m.name.endsWith(":blend"));
+    expect(blend?.alpha).toBe(0.5); // the copy was made, blended
+    expect(walks.filter((name) => name.endsWith(":blend"))).toEqual([]);
   });
 
   it("draws a lightmapped renderer as a lightmapped batch draws it, with the variant's placeholder atlas, still casting (ADR 0690 §7)", () => {
