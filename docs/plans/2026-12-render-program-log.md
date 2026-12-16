@@ -72,3 +72,21 @@
 - KSL contracts changed: there is no `KU4`, so the DBuffer pack and unpack work per word; Panini's Catmull-Rom reads
   `mycoPaniniInput`. `obliqueProjection` assumes standard depth (not reversed).
 - `myco.lensflare@1` has no row in `core/formatHeader.ts`, so its format is strict. That's intended for now.
+
+## 2026-12-16: M2 wave 2 (W2-A, W2-B) and M7 wave 1 lights merged
+
+- **W2-B:** SSGI, subsurface, contact shadows, half-res, fog apply and AO are viewport-aware. Babylon's SSAO2 is
+  patched per task through `EffectWrapper.RegisterShaderCodeProcessing`, with a guard that throws when Babylon's text
+  changes. SSR isn't viewport-aware yet, so dynamic resolution stays off with SSR.
+- **W2-A:** the upscaler replaces TAA on TAA cameras, through a reactive mask, then prepare, accumulate and RCAS.
+  Internal targets are allocated at maxScale and the per-camera scale moves without a rebuild.
+- **Follow-ups for W3-A:**
+  - restore `Graphics.upscaling` at boot (`boot/projectBoot.ts`) and export `UpscaleMode`;
+  - set `BabylonFrame.textureMipBias` from the project;
+  - motion blur from the output-size guide (the guide velocity's alpha holds temporal luma: fix in `upscalerShaders.ts`);
+  - the reactive mask's G channel from per-material `reactive` (after W2-C);
+  - SSR viewport-aware.
+- **M7 T4 / spike S3:** Babylon's `LTC2` table holds the clipped-sphere form factor in `.w` but Babylon never reads it.
+  We compute it in closed form (Snyder) instead.
+- **Recurring load failure:** `waterGrid.test.ts` timed out at two merge checks (passes alone). Work item: give it a
+  longer timeout or a lighter case.

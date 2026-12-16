@@ -137,3 +137,11 @@ front. For Safari or Firefox, use `--serve`, open the printed address, and press
 18. **D18. The M3 cluster builder has no sloppy fallback:** a group that won't drop below 85 % is terminal, as ADR 0781
    §1 says. `clodDefaultConfig` turns the sloppy fallback on. A 1M-triangle sphere had no stuck groups; real scans may.
    *Revert:* add `simplifySloppy` on a stuck group in `build.ts`.
+19. **D19. Cookie atlas capacity at the 512² limit is 1, 9 or 49 cookies** (atlas 1024², 2048² or 4096²). Each cookie
+   reserves its own 4-texel border, as HDRP's atlas does; smaller cookies fill the leftover strips.
+   *Revert:* shared borders in `cookieAtlas.ts` (bleeding between neighbours at low mips).
+20. **D20. Upscaler defaults (M2 wave 2):**
+   - RCAS sharpening is 0.25 by default (FSR 2's sample default is 0.8, which looks oversharpened next to TAA).
+   - Composited overlay cameras keep TAA, because the upscaler's output alpha is 1.
+   - `Graphics.upscaling` (ADR 0780 §1.7) is the player's override.
+   *Revert:* `DEFAULT_SHARPENING` in `postEffects.ts`; `resolveUpscale`'s composited rule.
