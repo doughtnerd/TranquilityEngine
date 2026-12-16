@@ -15,21 +15,30 @@ const cache = new Map<number, Surface>();
 /**
  * The shared surface with these values. Fields a kind doesn't use are dropped (an opaque or cutout surface has the
  * `alpha` blend, no depth prepass and isn't transmissive), so equal surfaces are the same object; `priority` is clamped
- * as stored (`clampPriority`).
+ * as stored (`clampPriority`); `reactive` (ADR 0780 §1.4) is held to 0–1 and kept to the upscaler mask's 8 bits
+ * (`reactiveLevel`), so it is part of the key.
  */
-export function surfaceOf(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, transmissive = false): Surface {
+export function surfaceOf(kind: SurfaceKind, blend: SurfaceBlend = "alpha", depthPrepass = false, priority = 0, transmissive = false, reactive = 0): Surface {
   const transparent = kind === "transparent";
   const b = transparent ? blend : "alpha";
   const prepass = transparent && depthPrepass;
   const through = transparent && transmissive;
   const p = clampPriority(priority);
-  const key = KINDS.indexOf(kind) | (BLENDS.indexOf(b) << 2) | (prepass ? 16 : 0) | (through ? 32 : 0) | ((p - PRIORITY_MIN) << 6);
+  const level = reactiveLevel(reactive);
+  // Bits: kind 0–1, blend 2–3, prepass 4, transmissive 5, priority 6–13, reactive 14–21.
+  const key = KINDS.indexOf(kind) | (BLENDS.indexOf(b) << 2) | (prepass ? 16 : 0) | (through ? 32 : 0) | ((p - PRIORITY_MIN) << 6) | (level << 14);
   let s = cache.get(key);
   if (!s) {
-    s = Object.freeze({ kind, blend: b, depthPrepass: prepass, priority: p, transmissive: through });
+    s = Object.freeze({ kind, blend: b, depthPrepass: prepass, priority: p, transmissive: through, reactive: level / 255 });
     cache.set(key, s);
   }
   return s;
+}
+
+/** A reactive value (ADR 0780 §1.4) as the mask stores it: 0–255 (NaN reads as 0). */
+function reactiveLevel(reactive: number): number {
+  if (!(reactive > 0)) return 0;
+  return reactive >= 1 ? 255 : Math.round(reactive * 255);
 }
 
 /**

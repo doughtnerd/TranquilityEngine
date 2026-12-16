@@ -26,6 +26,14 @@ export const SHADOW_MAP_SIZE: Record<ShadowQuality, number> = { off: 0, low: 512
 export type AntialiasMode = "off" | "msaa" | "smaa" | "fxaa" | "taa";
 export const ANTIALIAS_MODES: readonly AntialiasMode[] = ["off", "msaa", "smaa", "fxaa", "taa"];
 
+/**
+ * Temporal upscaling (ADR 0780 §1.2): a `taa` tier's cameras render at an internal resolution that the upscaler (FSR 2.2's
+ * algorithm) reconstructs to the output. `nativeAA` renders every pixel (anti-aliasing only); the others draw 1/1.5,
+ * 1/1.7, 1/2 and 1/3 of each axis (FSR 2's ratios). The ratios, jitter and mip bias are `render/upscaling.ts`.
+ */
+export type UpscaleMode = "nativeAA" | "quality" | "balanced" | "performance" | "ultraPerformance";
+export const UPSCALE_MODES: readonly UpscaleMode[] = ["nativeAA", "quality", "balanced", "performance", "ultraPerformance"];
+
 /** A screen-space effect's quality (ADR 0687: SSR, SSGI): off, or the steps, rays and resolution it runs at. */
 export type ScreenEffectQuality = "off" | "low" | "medium" | "high";
 export const SCREEN_EFFECT_QUALITIES: readonly ScreenEffectQuality[] = ["off", "low", "medium", "high"];
@@ -261,6 +269,20 @@ export interface QualityTier {
   detailDensity: number;
   /** Scales every terrain detail's draw distance (ADR 0761 §6; 0.1–4). Low 0.5, Medium 0.75, High 1, Ultra 1.25. */
   detailDistance: number;
+  /**
+   * Temporal upscaling (ADR 0780 §1.7): the internal resolution a `taa` tier's perspective cameras render at, which the
+   * upscaler reconstructs to the output (`nativeAA`: every pixel). Unused unless `antialias` is `"taa"`. Defaults: Low
+   * and Medium `nativeAA` (unused), High `quality`, Ultra `nativeAA`; a tier written before it reads `nativeAA`.
+   */
+  upscaling: UpscaleMode;
+  /**
+   * Dynamic resolution (ADR 0780 Part 2): the internal resolution moves below the mode's, frame by frame, to hold the
+   * target frame rate (GPU time). Only where the tier upscales (`antialias` `"taa"`). Defaults: off, off, on, on; a tier
+   * written before it reads off.
+   */
+  dynamicResolution: boolean;
+  /** The lowest internal scale dynamic resolution goes to (ADR 0780 §2.3; 0.33–1, per axis). Default 0.5. */
+  dynamicResolutionMin: number;
 }
 
 /** The occlusion culling depth buffer's size (ADR 0543 §5): off, low (256×128) or high (320×180). */
@@ -278,6 +300,11 @@ export interface GraphicsSettings {
   targetFrameRate: number;
   /** Per-platform default tiers (ADR 0050): used instead of `defaultTier` on that platform, until the player picks one. Absent when none is set. */
   platformDefaults?: PlatformDefaults;
+  /**
+   * ADR 0780 §1.2: added to every material texture's mip bias (−2…2; Godot's `texture_mipmap_bias`): below 0 sharper,
+   * above 0 softer. Absent reads 0.
+   */
+  textureMipBias?: number;
 }
 
 /** Where the game runs: inside the desktop shell (Tauri), a phone or tablet browser, or any other browser. */
@@ -307,10 +334,10 @@ export const defaultGraphics = (): GraphicsSettings => ({
   autoDetect: false,
   targetFrameRate: 60,
   tiers: [
-    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 0, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5 },
-    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "low", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "low", ssgi: "off", softShadows: false, contactShadows: true, areaLights: 4, volumetricClouds: "low", terrainDetail: "medium", subsurface: "low", parallaxSteps: 8, hairQuality: "high", detailDensity: 0.5, detailDistance: 0.75 },
-    { name: "High", renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1 },
-    { name: "Ultra", renderScale: 1, antialias: "taa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 200, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", volumetricFog: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 32, hairQuality: "high", detailDensity: 1, detailDistance: 1.25 },
+    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 0, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5 },
+    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "low", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "low", ssgi: "off", softShadows: false, contactShadows: true, areaLights: 4, volumetricClouds: "low", terrainDetail: "medium", subsurface: "low", parallaxSteps: 8, hairQuality: "high", detailDensity: 0.5, detailDistance: 0.75, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5 },
+    { name: "High", renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "quality", dynamicResolution: true, dynamicResolutionMin: 0.5 },
+    { name: "Ultra", renderScale: 1, antialias: "taa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 200, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", volumetricFog: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 32, hairQuality: "high", detailDensity: 1, detailDistance: 1.25, upscaling: "nativeAA", dynamicResolution: true, dynamicResolutionMin: 0.5 },
   ],
 });
 
@@ -323,8 +350,14 @@ const VISIBILITY_KEYS = ["lodBias", "lodFirstLevel", "lodCrossfade", "occlusionB
 /** The rendering fields of ADRs 0685–0689 and 0691, which tiers written before them don't have: they take the same-named default tier's values (High's for any other name). */
 const RENDERING_KEYS = ["motionBlur", "ssr", "ssgi", "softShadows", "contactShadows", "areaLights", "volumetricClouds", "terrainDetail", "subsurface", "parallaxSteps", "detailDensity", "detailDistance"] as const;
 
-/** Tier settings besides `RENDERING_KEYS` that a tier may carry (`hairQuality` has its own default rule). */
-const OTHER_KEYS = ["hairQuality"] as const;
+/**
+ * ADR 0780 §1.7: the upscaling fields. A tier written before them keeps today's look whatever its name: every pixel
+ * (`nativeAA`) and no dynamic resolution. Not `RENDERING_KEYS`, whose same-named default would upscale a stored High.
+ */
+const UPSCALING_BEFORE: Pick<QualityTier, "upscaling" | "dynamicResolution" | "dynamicResolutionMin"> = { upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5 };
+
+/** Tier settings besides `RENDERING_KEYS` that a tier may carry (`hairQuality` and the upscaling fields have their own default rules). */
+const OTHER_KEYS = ["hairQuality", "upscaling", "dynamicResolution", "dynamicResolutionMin"] as const;
 
 /**
  * The tier settings that change the pipelines draws need (ADR 0080), as a key: the sample count, the
@@ -354,7 +387,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
   const problems: string[] = [];
   if (raw === undefined) return { graphics: defaultGraphics(), problems };
   if (!isObject(raw)) return { graphics: defaultGraphics(), problems: [`${where} must be an object with "tiers" and "defaultTier"; using the default tiers.`] };
-  for (const key of Object.keys(raw)) if (key !== "tiers" && key !== "defaultTier" && key !== "autoDetect" && key !== "targetFrameRate" && key !== "platformDefaults") problems.push(`${where}: unknown setting "${key}".`);
+  for (const key of Object.keys(raw)) if (key !== "tiers" && key !== "defaultTier" && key !== "autoDetect" && key !== "targetFrameRate" && key !== "platformDefaults" && key !== "textureMipBias") problems.push(`${where}: unknown setting "${key}".`);
   const tiers: QualityTier[] = [];
   if (Array.isArray(raw.tiers)) {
     raw.tiers.forEach((t: unknown, i) => {
@@ -376,6 +409,8 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       if (sameNamed) tier.halfResParticles = sameNamed.halfResParticles;
       // ADRs 0685–0689: the same for the rendering fields; a stored `antialias` is kept as written.
       if (sameNamed) Object.assign(tier, Object.fromEntries(RENDERING_KEYS.map((key) => [key, sameNamed[key]])));
+      // ADR 0780 §1.7: without the upscaling fields, every pixel and no dynamic resolution (as before them).
+      Object.assign(tier, UPSCALING_BEFORE);
       for (const key of Object.keys(t)) if (!TIER_KEYS.includes(key)) problems.push(`${at} ("${t.name}"): unknown setting "${key}".`);
       const bad = (key: string, expected: string) => problems.push(`${at} ("${t.name}"): ${key} should be ${expected}; using ${JSON.stringify(tier[key as keyof QualityTier])}.`);
       if (t.renderScale !== undefined) {
@@ -422,7 +457,11 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       };
       ranged("detailDensity", 0, 1);
       ranged("detailDistance", 0.1, 4);
-      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "occlusionBuffer" | "ssr" | "ssgi" | "volumetricClouds" | "terrainDetail" | "subsurface" | "hairQuality">(key: K, options: readonly QualityTier[K][]) => {
+      if (t.dynamicResolutionMin !== undefined) {
+        if (typeof t.dynamicResolutionMin === "number" && t.dynamicResolutionMin >= 0.33 && t.dynamicResolutionMin <= 1) tier.dynamicResolutionMin = t.dynamicResolutionMin;
+        else bad("dynamicResolutionMin", "a number from 0.33 to 1");
+      }
+      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "occlusionBuffer" | "ssr" | "ssgi" | "volumetricClouds" | "terrainDetail" | "subsurface" | "hairQuality" | "upscaling">(key: K, options: readonly QualityTier[K][]) => {
         const v = t[key];
         if (v === undefined) return;
         if (options.includes(v as QualityTier[K])) tier[key] = v as QualityTier[K];
@@ -440,6 +479,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       choice("volumetricClouds", VOLUMETRIC_CLOUD_QUALITIES);
       choice("terrainDetail", TERRAIN_DETAILS);
       choice("subsurface", SUBSURFACE_QUALITIES);
+      choice("upscaling", UPSCALE_MODES);
       // ADR 0691 §3: a tier written before hair quality existed follows its shader level, as the prepass did (low: none).
       if (t.hairQuality === undefined) tier.hairQuality = tier.shaderLevel === "low" ? "low" : "high";
       else choice("hairQuality", HAIR_QUALITIES);
@@ -454,7 +494,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       // below its shader level (low: off, medium: low, high: medium), as the default tiers do.
       if (t.volumetricFog === undefined) tier.volumetricFog = sameNamed?.volumetricFog ?? VOLUMETRIC_FOG_BY_SHADER_LEVEL[tier.shaderLevel];
       else choice("volumetricFog", VOLUMETRIC_FOG_QUALITIES);
-      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles", "motionBlur", "softShadows", "contactShadows"] as const) {
+      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles", "motionBlur", "softShadows", "contactShadows", "dynamicResolution"] as const) {
         if (t[key] === undefined) continue;
         if (typeof t[key] === "boolean") tier[key] = t[key] as boolean;
         else bad(key, "true or false");
@@ -483,6 +523,10 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
     else problems.push(`${where}.targetFrameRate should be a number from 20 to 240; using 60.`);
   }
   const graphics: GraphicsSettings = { tiers, defaultTier: chosen, autoDetect, targetFrameRate };
+  if (raw.textureMipBias !== undefined) {
+    if (typeof raw.textureMipBias === "number" && raw.textureMipBias >= -2 && raw.textureMipBias <= 2) graphics.textureMipBias = raw.textureMipBias;
+    else problems.push(`${where}.textureMipBias should be a number from -2 to 2; using 0.`);
+  }
   if (raw.platformDefaults !== undefined) {
     if (!isObject(raw.platformDefaults)) problems.push(`${where}.platformDefaults should be an object with "desktop", "web" and "mobile" tier names; ignored.`);
     else {

@@ -9,10 +9,38 @@
 import { AO_SETTINGS, type PostEffects } from "./postEffects";
 import { SSGI_SETTINGS } from "./ssgi";
 import { SSR_SETTINGS } from "./ssr";
+import { upscaleScale, type UpscaleMode } from "./upscaling";
 import type { FroxelGrid } from "./volumetricGrid";
 
-/** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "hairPrepass" | "render" | "subsurface" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
+/**
+ * One kind of pass in a camera's part of the frame. ADR 0780: `upscale` (the temporal upscaler) takes `taa`'s place when
+ * the camera upscales, and `reactive` (the upscaler's reactive and composition mask) runs right before it.
+ */
+export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "hairPrepass" | "render" | "subsurface" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "reactive" | "upscale" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
+
+/** What a camera asks of the upscaler (ADR 0780 §1.7): its mode (tier, player override and camera resolved) and dynamic resolution. */
+export interface UpscaleRequest {
+  readonly mode: UpscaleMode;
+  /** The tier's `dynamicResolution` (and the camera allows it: not the editor's scene view). */
+  readonly dynamic: boolean;
+}
+
+/** The upscaler's part of a plan (ADR 0780 §1.8): `CameraPassPlan.upscale`. */
+export interface UpscalePlan {
+  readonly mode: UpscaleMode;
+  /**
+   * The mode's internal ÷ output scale per axis (1 at Native AA): every internal-resolution target is allocated at this
+   * share of the output (ADR 0780 §2.1), and the current scale moves at or below it without a rebuild.
+   */
+  readonly maxScale: number;
+  /**
+   * Whether dynamic resolution moves the scale below `maxScale`. Off when a pass before the upscaler isn't viewport-aware
+   * (ADR 0780 §2.2: today screen-space reflections, Babylon's task): the camera then draws at `maxScale` alone.
+   */
+  readonly dynamic: boolean;
+  /** Whether the accumulate pass writes output-size depth and motion-blur velocity (ADR 0780 §1.6): with DoF or motion blur. */
+  readonly guides: boolean;
+}
 
 export interface CameraPassPlan {
   /**
@@ -69,6 +97,11 @@ export interface CameraPassPlan {
    * while the scene has hair on a tier that runs it; whether it draws in a frame (hair visible) is per-frame data.
    */
   readonly hairPrepass: boolean;
+  /**
+   * ADR 0780: the temporal upscaler, or null without it (no `upscale` pass; `taa` resolves as before). The key holds its
+   * `maxScale` and `guides`, never the current scale, so dynamic resolution never rebuilds the graph.
+   */
+  readonly upscale: UpscalePlan | null;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
 }
@@ -145,10 +178,16 @@ export interface VolumetricLayout {
  *
  * ADR 0691 §3: with `hairPrepass` hair's depth prepass runs right before the render pass, into its depth buffer (after
  * the passes the render pass reads, so nothing between them touches that buffer).
+ *
+ * ADR 0780: with `upscale` on a `taa` camera, the temporal upscaler (`upscale`) runs in `taa`'s place, after the `reactive`
+ * mask pass, which follows the half-res composite (FSR 2's autogen reactivity reads the finished internal image). Without
+ * `upscale` (or off `taa`) nothing changes. Everything before it draws at the internal resolution, everything after it at
+ * the output's.
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0, subsurface = 0, hairPrepass = false): CameraPassPlan {
+export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0, subsurface = 0, hairPrepass = false, upscale: UpscaleRequest | null = null): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
   const taa = effects?.antialias === "taa";
+  const upscaling = taa && upscale !== null;
   const velocity = needsVelocity(effects);
   const motionBlur = !!effects?.motionBlur;
   const contact = Math.max(0, Math.floor(contactShadows));
@@ -170,7 +209,8 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   if (ssr) passes.push("ssr");
   if (volumetric) passes.push("volumetricApply");
   if (lowRes) passes.push("lowres");
-  if (taa) passes.push("taa");
+  if (upscaling) passes.push("reactive", "upscale");
+  else if (taa) passes.push("taa");
   if (effects?.autoExposure) passes.push("exposure"); // ADR 0686: metered on the anti-aliased image, before the effects
   if (ao) passes.push("ao");
   if (effects?.depthOfField) passes.push("dof");
@@ -192,6 +232,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
     contactShadows: contact,
     subsurface: sss,
     hairPrepass,
+    upscale: upscaling ? { mode: upscale.mode, maxScale: upscaleScale(upscale.mode), dynamic: upscale.dynamic && !ssr, guides: !!effects?.depthOfField || motionBlur } : null,
   };
   return { ...plan, key: layoutKey(plan) };
 }
@@ -223,6 +264,9 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
           return `subsurface(${p.subsurface})`;
         case "finish":
           return p.finishToLdr ? "finish>ldr" : "finish";
+        case "upscale":
+          // ADR 0780 §1.8: the allocation (maxScale) and the guides; never the mode's name or the current scale.
+          return `upscale@${p.upscale!.maxScale}${p.upscale!.guides ? "+guides" : ""}`;
         default:
           return pass;
       }

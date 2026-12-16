@@ -28,9 +28,16 @@ export interface Surface {
   readonly priority: number;
   /** Reads the scene colour behind it (refraction, thick glass, distortion): the transmissive queue. */
   readonly transmissive: boolean;
+  /**
+   * ADR 0780 §1.4: how much the temporal upscaler should trust this frame over its history where the surface draws, 0–1
+   * (0: as computed). On an opaque or cutout surface it is the composition mask (FSR 2's T&C mask: animated textures such
+   * as scrolling signs and video screens lose their lock and luma-instability terms); on a transparent one it raises the
+   * reactive mask above the automatic value. Kept to the mask's 8 bits (`surfaceOf`).
+   */
+  readonly reactive: number;
 }
 
-export const OPAQUE_SURFACE: Surface = Object.freeze({ kind: "opaque", blend: "alpha", depthPrepass: false, priority: 0, transmissive: false });
+export const OPAQUE_SURFACE: Surface = Object.freeze({ kind: "opaque", blend: "alpha", depthPrepass: false, priority: 0, transmissive: false, reactive: 0 });
 
 /** The queues, in draw order (ADR 0779 §2). */
 export type RenderQueue = "opaque" | "cutout" | "sky" | "decal" | "transmissive" | "transparent" | "overlay";
