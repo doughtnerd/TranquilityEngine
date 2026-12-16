@@ -4,7 +4,7 @@ import { Engine } from "../engine";
 import { addEditorOverlay } from "../engine/editor";
 import { FakeRenderSurface } from "../engine/render/fakeViewport";
 import { FrameWindow } from "./frameWindow";
-import { StatsCollector, clusterStatsRow, takeSnapshot } from "./playStats";
+import { StatsCollector, clusterStatsRow, fieldStatsRow, takeSnapshot } from "./playStats";
 import { playStatsTables } from "./contributions";
 import { cleanPlayGizmos, installPlayGizmos, outlineShown, playGizmos, updatePlayGizmos } from "./playGizmos";
 import type { PlaySession } from "./playMode";
@@ -123,7 +123,7 @@ describe("play stats: plugin tables (T34)", () => {
 });
 
 describe("play stats: the Clusters row (ADR 0781 §7)", () => {
-  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0 };
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0 };
 
   it("is left out when no cluster mesh drew", () => {
     expect(clusterStatsRow(base)).toBeNull();
@@ -133,5 +133,20 @@ describe("play stats: the Clusters row (ADR 0781 §7)", () => {
     expect(clusterStatsRow({ ...base, clusterInstances: 12, clusters: 4096, clusterTriangles: 480000 })).toEqual({ clusters: (4096).toLocaleString(), detail: `instances 12 · triangles ${(480000).toLocaleString()}` });
     // Instances that drew no cluster (every cluster culled) still show the row.
     expect(clusterStatsRow({ ...base, clusterInstances: 3 })).toEqual({ clusters: "0", detail: "instances 3 · triangles 0" });
+  });
+});
+
+describe("play stats: the Distance field row (ADR 0784 §11)", () => {
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0 };
+
+  it("is left out without a field", () => {
+    expect(fieldStatsRow(base)).toBeNull();
+  });
+
+  it("shows the instances, with the bricks, the atlas and the instances without a field beside them", () => {
+    expect(fieldStatsRow({ ...base, fieldInstances: 1200, fieldBricksMerged: 64, fieldBricksPending: 3, fieldAtlasBytes: 3 * 1024 * 1024 })).toEqual({ instances: (1200).toLocaleString(), detail: "bricks merged 64 · pending 3 · atlas 3.0 MB" });
+    expect(fieldStatsRow({ ...base, fieldInstances: 5, fieldInstancesWithoutField: 2 })!.detail).toBe("bricks merged 0 · pending 0 · atlas 0.0 MB · without a field 2");
+    // A field still filling (nothing merged in yet) shows the row.
+    expect(fieldStatsRow({ ...base, fieldBricksPending: 900 })!.instances).toBe("0");
   });
 });

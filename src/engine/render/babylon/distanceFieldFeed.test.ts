@@ -1,8 +1,10 @@
 // ADR 0784 §2 (T18): the world's mesh renderers become the field's instance rows: built-in meshes as analytic shapes,
 // following their nodes, out when disabled, opted out or destroyed; terrain through its hook; steady frames change
 // nothing.
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { Engine, GameObject } from "../../index";
+import { Assets, Engine, GameObject } from "../../index";
+import { loadMeshes } from "../../scene/models";
 import type { DistanceField, FieldHeightmap } from "../distanceField";
 import { INSTANCE, INSTANCE_FLAGS, INSTANCE_SOURCE } from "../distanceField/layout";
 import { MeshRenderer } from "../components";
@@ -117,5 +119,32 @@ describe("the distance field's feed (ADR 0784 §2, T18)", () => {
     feed.setTerrain("ground", null, null);
     expect(feed.table.count).toBe(0);
     expect(heightmaps.get(0)).toBeNull();
+  });
+
+  it("lists a mesh without a field as a row that merges nothing, counted, over its vertices' box", async () => {
+    const { feed, world } = await setup();
+    const crate = readFileSync(new URL("../../../../samples/playground3d/models/crate.obj", import.meta.url)).toString("base64");
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "models/nofield.obj": `data:application/octet-stream;base64,${crate}` }));
+    const [mesh] = await loadMeshes("asset:models/nofield.obj");
+    const r = GameObject.create("crate").addComponent(MeshRenderer);
+    r.mesh = "asset:models/nofield.obj";
+    r.node.transform!.position.set(5, 0, 0);
+    feed.update(world);
+    expect(feed.table.count).toBe(1);
+    const source = feed.table.u32[INSTANCE.SOURCE]!;
+    expect(source >>> INSTANCE_SOURCE.KIND_SHIFT).toBe(INSTANCE_SOURCE.MESH);
+    expect(source & INSTANCE_SOURCE.INDEX_MASK).toBe(INSTANCE_SOURCE.INDEX_MASK);
+    expect(feed.counts).toEqual({ renderers: 1, meshesWithoutField: 1 });
+    // The box is the vertices' box, moved with the node.
+    const p = mesh!.data.positions;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < p.length; i += 3) {
+      lo = Math.min(lo, p[i]!);
+      hi = Math.max(hi, p[i]!);
+    }
+    const box = boxOf(feed, 0);
+    expect(box[0]).toBeCloseTo(lo + 5, 4);
+    expect(box[3]).toBeCloseTo(hi + 5, 4);
   });
 });

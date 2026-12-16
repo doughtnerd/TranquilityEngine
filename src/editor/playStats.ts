@@ -126,3 +126,14 @@ export function clusterStatsRow(r: RenderStats): { readonly clusters: string; re
   if (r.clusters === 0 && r.clusterInstances === 0) return null;
   return { clusters: r.clusters.toLocaleString(), detail: `instances ${r.clusterInstances.toLocaleString()} · triangles ${r.clusterTriangles.toLocaleString()}` };
 }
+
+/**
+ * The Distance field row of a World's render stats (ADR 0784 §11): null without a field (the row is left out). The
+ * counters are read back from the GPU a few frames late, and only while the stats are shown.
+ */
+export function fieldStatsRow(r: RenderStats): { readonly instances: string; readonly detail: string } | null {
+  if (r.fieldInstances === 0 && r.fieldBricksPending === 0 && r.fieldAtlasBytes === 0 && r.fieldBricksMerged === 0) return null;
+  const without = r.fieldInstancesWithoutField ? ` · without a field ${r.fieldInstancesWithoutField.toLocaleString()}` : "";
+  const atlas = (r.fieldAtlasBytes / (1024 * 1024)).toFixed(1);
+  return { instances: r.fieldInstances.toLocaleString(), detail: `bricks merged ${r.fieldBricksMerged.toLocaleString()} · pending ${r.fieldBricksPending.toLocaleString()} · atlas ${atlas} MB${without}` };
+}

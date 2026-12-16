@@ -54,6 +54,16 @@ export interface RenderStats {
   readonly clusterInstances: number;
   readonly clusters: number;
   readonly clusterTriangles: number;
+  /**
+   * ADR 0784 §11: the global distance field's counters, read back a few frames late and only while something reads the
+   * diagnostics (0 without a field): instances in it, those whose mesh has no field, bricks merged in the frame and left
+   * pending, and mesh-field atlas bytes in use.
+   */
+  readonly fieldInstances: number;
+  readonly fieldInstancesWithoutField: number;
+  readonly fieldBricksMerged: number;
+  readonly fieldBricksPending: number;
+  readonly fieldAtlasBytes: number;
 }
 
 /** @internal A material as a drawn mesh uses it, in the engine's material terms (ADR 0044, 0084). */
@@ -119,7 +129,7 @@ export function noRenderDiagnostics(): RenderDiagnostics {
     post: { composed: false, loaded: false, toneMapping: "none", effects: null, composedCameras: 0 },
     probes: { captured: 0, probes: 0, reflecting: 0 },
     renderTextures: {},
-    stats: { drawCalls: 0, triangles: 0, lines: 0, points: 0, geometries: 0, textures: 0, programs: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0 },
+    stats: { drawCalls: 0, triangles: 0, lines: 0, points: 0, geometries: 0, textures: 0, programs: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0 },
     cameras: [],
     drawn: [],
     features: {},

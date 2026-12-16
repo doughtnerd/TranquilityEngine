@@ -24,6 +24,7 @@ import type { Component } from "../../core/Component";
 import type { DownRayGrid, DownRayHits } from "../downRays";
 import { castRaysDownOnDrawn } from "./downRayCast";
 import { clustersUnsupported } from "./clusterDraws";
+import { distanceFieldUnsupported } from "./distanceFieldTask";
 import type { Camera, ReflectionProbe, SpriteRenderer } from "../components";
 import type { EditorColors, EditorOverlay, GizmoHandlers, GizmoOptions, ScreenRect, ViewportAdapter, ViewportUI, ViewRay, WorldBox } from "../editorViewport";
 import { readView } from "./editorBatches";
@@ -133,6 +134,10 @@ export class BabylonEditorViewport implements ViewportAdapter {
 
   clusterViewsUnavailable(): string | null {
     return clustersUnsupported(this.ctx.scene.getEngine());
+  }
+
+  fieldViewsUnavailable(): string | null {
+    return distanceFieldUnsupported(this.ctx.scene.getEngine());
   }
 
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer> {

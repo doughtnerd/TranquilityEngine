@@ -88,6 +88,8 @@ import { BabylonCameras } from "./cameraRig";
 import { onDefaultLayer } from "./layerMasks";
 import { setOverdrawView } from "./overdrawView";
 import { ClusterDebugView, clusterIdView } from "./clusterDebugView";
+import { distanceFieldFrame, sceneDistanceField } from "./distanceFieldTask";
+import { fieldDebugMode, GiDebugView } from "./giDebugView";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import { takeGpuMsRead } from "../frameStats";
@@ -167,6 +169,9 @@ export class BabylonRenderer {
   private lastPost: { composed: boolean; toneMapping: ToneMappingName; effects: PostEffects | null; composedCameras: number } | null = null;
   /** ADR 0781 §5: the scene view's cluster debug views, made the first time one is chosen (null before, and on WebGL2). */
   private clusterDebug: ClusterDebugView | null = null;
+  private fieldDebug: GiDebugView | null = null;
+  /** ADR 0784 §11: the frame the diagnostics were last read (the Profiler or Stats open): the field's counters are read back only within a second of it. */
+  private diagnosticsFrame = -1e9;
   private clearColor: Color4;
   private owner: World | null = null;
   private disposed = false;
@@ -630,6 +635,10 @@ export class BabylonRenderer {
     const clusterView = this.policy.sceneView && first ? clusterIdView(this.policy.debugView) : null;
     const clusterDebug = clusterView ? (this.clusterDebug ??= ClusterDebugView.of(this.scene)) : this.clusterDebug;
     clusterDebug?.want(clusterView ? first!.camera : null);
+    // ADR 0784 §8, §11: the global distance field (WebGPU, GI on, or a field view shown); its counters only while read.
+    const fieldView = this.policy.sceneView && first && fieldDebugMode(this.policy.debugView) !== null ? this.policy.debugView : "none";
+    distanceFieldFrame(this.scene, world, fieldView, engine.frameId - this.diagnosticsFrame < 60);
+    const fieldDebug = fieldView !== "none" ? (this.fieldDebug ??= GiDebugView.of(this.scene)) : null;
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
@@ -658,6 +667,7 @@ export class BabylonRenderer {
       held = readiness ? readiness.drawFrame(this.frame.ready, draw, () => this.contentLoaded && !this.features.holdingFirstFrame()) : (draw(), false);
       if (held) engine.restoreDefaultFramebuffer();
       else if (clusterView && clusterDebug && this.frame.ready && plan[0]!.output.kind === "canvas") clusterDebug.draw(first!.camera, plan[0]!.output.rect, clusterView);
+      else if (fieldDebug && this.frame.ready && plan[0]!.output.kind === "canvas") fieldDebug.draw(first!.camera, plan[0]!.output.rect, fieldView);
     }
     if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
     engine.endFrame();
@@ -731,6 +741,7 @@ export class BabylonRenderer {
     if (Graphics._resolution === this.resolution) Graphics._resolution = null;
     this.readiness?.dispose();
     this.clusterDebug?.dispose();
+    this.fieldDebug?.dispose();
     this.tools?.dispose();
     this.frame.overlay = null;
     this.overlayLayer?.dispose();
@@ -822,6 +833,8 @@ export class BabylonRenderer {
     }
     const post = this.lastPost;
     const clusters = clusterStatsOf(this.scene);
+    this.diagnosticsFrame = this.engine.frameId;
+    const field = sceneDistanceField(this.scene)?.counters;
     const lights2D = this.lights2D.state();
     // The 2D lighting rig reports once a World has 2D lights or shadow casters (ADR 0399).
     const features: RenderFeatureDiagnostics = lights2D.lights || lights2D.casters ? { lights2D } : {};
@@ -834,7 +847,7 @@ export class BabylonRenderer {
       // The draw calls of the frame drawn last (`render` resets Babylon's counter as each frame starts; 0 on NullEngine).
       // Programs: the shader effects the engine has compiled and holds (on WebGPU, each makes its pipelines).
       // ADR 0781 §7: the cluster pipeline's counters, which the scene's cluster draws gather (zeros without them).
-      stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: this.draws.triangles, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine), clusterInstances: clusters.visibleInstances, clusters: clusters.visibleClusters, clusterTriangles: clusters.triangles },
+      stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: this.draws.triangles, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine), clusterInstances: clusters.visibleInstances, clusters: clusters.visibleClusters, clusterTriangles: clusters.triangles, fieldInstances: field?.instances ?? 0, fieldInstancesWithoutField: field?.instancesWithoutField ?? 0, fieldBricksMerged: field?.bricksMerged ?? 0, fieldBricksPending: field?.bricksPending ?? 0, fieldAtlasBytes: field?.atlasBytes ?? 0 },
       cameras,
       drawn: [],
       features,

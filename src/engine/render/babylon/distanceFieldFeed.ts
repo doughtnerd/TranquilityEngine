@@ -18,7 +18,7 @@
  */
 import type { World } from "../../core/World";
 import { Mat4 } from "../../core/mat4";
-import type { MeshField } from "../../models/distanceField/format";
+import type { MeshField, StoredMeshField } from "../../models/distanceField/format";
 import type { DistanceField, FieldHeightmap } from "../distanceField";
 import { FieldInstanceTable } from "../distanceField/instances";
 import { INSTANCE_FLAGS, INSTANCE_SOURCE, NONE } from "../distanceField/layout";
@@ -185,7 +185,7 @@ export class DistanceFieldFeed {
       const single = meshes.length === 1 && ref.includes("#") && !ref.endsWith(MODEL_SPACE_SUFFIX);
       const twin = single ? (meshesIfLoaded(ref + MODEL_SPACE_SUFFIX)?.[0] ?? null) : null;
       for (const mesh of meshes) {
-        const stored = (twin ?? mesh).distanceField?.field ?? null;
+        const stored = ((twin ?? mesh) as FieldedMesh).distanceField?.field ?? null;
         const number = stored ? this.meshFor(stored) : -1;
         const unpose = twin && twin.data !== mesh.data ? inversePose(twin) : null;
         if (!stored || number < 0) {
@@ -260,6 +260,12 @@ export class DistanceFieldFeed {
 }
 
 /** A mesh's model-space box from its positions. */
+/**
+ * A mesh with the field it may carry (`ModelMesh.distanceField`, which `models/distanceField/meshFields.ts` declares
+ * by augmentation; named here so this file doesn't pull that module into every program that imports it).
+ */
+type FieldedMesh = ModelMesh & { readonly distanceField?: StoredMeshField };
+
 function positionBox(mesh: ModelMesh): number[] {
   const p = mesh.data.positions;
   const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
