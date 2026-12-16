@@ -114,6 +114,11 @@ describe("the editor viewport's Babylon adapter (ADR 0128)", () => {
     expect(hooks.setClearColor).not.toHaveBeenCalled();
   });
 
+  it("says the cluster debug views can't be shown on an engine that isn't WebGPU (ADR 0781 §5)", () => {
+    loaded = true;
+    expect(make().clusterViewsUnavailable()).toBe("Clusters draw on WebGPU only; this view uses WebGL2.");
+  });
+
   it("picks, casts rays and projects through the view camera, in engine types", () => {
     const viewport = make();
     const near = box("near", [0, 0, -2]);
