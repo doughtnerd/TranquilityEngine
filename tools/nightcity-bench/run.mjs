@@ -1,0 +1,365 @@
+#!/usr/bin/env node
+// The night-city benchmark (ADR 0780 §3.4), one command: `node tools/nightcity-bench/run.mjs [options]`
+// (suggested script: `npm run bench:nightcity -- [options]`).
+//
+// 1. Exports the sample's player build (`npm run export`, web target) into test-results/nightcity-player (another
+//    sample: test-results/<sample>-bench-player). The player, not the editor, so the editor's own cost stays out. The
+//    prebuilt player (dist/player/) is rebuilt first when it is missing or older than the engine's sources.
+//    `--sample techdemo` (or any sample folder) benches that sample with the night city's bench scripts
+//    (samples/nightcity/scripts/bench/), copied into a staged copy of it: a scene without a `BenchPath` node gets the
+//    bench's fixed orbit.
+// 2. Serves it (a small static server here, on --port, default a free one).
+// 3. Runs the bench in one of three ways:
+//    - default: the e2e spec, tests/e2e/nightcity-bench.spec.ts (@slow, chromium-slow), which opens the player with the
+//      flags, reads the report line from the console and writes the report. The container's gate (SwiftShader):
+//      bench=poses, size=640x360 by default.
+//    - `--open`: a real browser on this machine's GPU, launched through Playwright: the installed Chrome (or Edge,
+//      `--browser msedge`; `--browser chromium` is Playwright's own), in a window, with the GPU blocklist ignored.
+//      bench=path, size=2560x1440 by default (ADR 0780's owner setup). `--headless` runs it without a window.
+//    - `--serve`: only serves, and prints the address to open in any browser. The page shows the report when it is done
+//      and sends it back here, which prints it, compares it and exits. bench=path, the window's own size by default.
+// 4. Writes the report (test-results/nightcity-bench.json, `--out`), prints it, and compares it with the baseline
+//    (compare.mjs; `--baseline`, default bench/<sample>/baseline-software.json for software rendering, else
+//    bench/<sample>/baseline-<adapter>.json). Exits 1 on a regression. `--update-baseline` writes the report as the
+//    baseline instead; `--no-compare` skips it.
+//
+// Bench flags (passed to the page; see samples/nightcity/scripts/bench/benchFlags.ts): --bench path|poses,
+// --modes native[,…], --size WxH, --tier NAME, --dynamic 0|1, --warmup N, --frames N, --settle N, --samples N.
+// Other options: --sample NAME|DIR (default nightcity), --reuse (keep an existing export), --port N
+// (NIGHTCITY_BENCH_PORT), --timeout MINUTES (default 60).
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { basename, extname, join, normalize, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isMainModule } from "../isMainModule.mjs";
+import { compare, formatComparison, writeBaseline } from "./compare.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const PREFIX = "[nightcity-bench]";
+
+// --- Options ----------------------------------------------------------------------------------------------------------
+
+const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples"];
+
+/** The command line as options. Throws on a bad one. */
+export function parseArgs(argv) {
+  const o = { sample: "nightcity", how: "spec", page: {}, reuse: false, port: Number(process.env.NIGHTCITY_BENCH_PORT ?? 0), browser: null, headless: false, out: join(root, "test-results/nightcity-bench.json"), baseline: null, update: false, compare: true, timeoutMin: 60 };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const value = () => {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith("--")) throw new Error(`${a} needs a value`);
+      return v;
+    };
+    const name = a.replace(/^--/, "");
+    if (a === "--open") o.how = "open";
+    else if (a === "--serve") o.how = "serve";
+    else if (a === "--sample") o.sample = value();
+    else if (a === "--reuse") o.reuse = true;
+    else if (a === "--port") o.port = Number(value());
+    else if (a === "--browser") o.browser = value();
+    else if (a === "--headless") o.headless = true;
+    else if (a === "--out") o.out = resolve(value());
+    else if (a === "--baseline") o.baseline = resolve(value());
+    else if (a === "--update-baseline") o.update = true;
+    else if (a === "--no-compare") o.compare = false;
+    else if (a === "--timeout") o.timeoutMin = Number(value());
+    else if (PAGE_FLAGS.includes(name)) o.page[name] = value();
+    else if (a === "-h" || a === "--help") o.help = true;
+    else throw new Error(`unknown option ${a}`);
+  }
+  if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
+  if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
+  if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
+  // Defaults per way of running (ADR 0780 §3.4): the container's gate, or the owner's machine.
+  if (o.how === "spec") o.page = { bench: "poses", size: "640x360", ...o.page };
+  else if (o.how === "open") o.page = { bench: "path", size: "2560x1440", ...o.page };
+  else o.page = { bench: "path", ...o.page };
+  return o;
+}
+
+/** The page's query string for these bench flags (`report=post` sends the report back to this server). */
+export function benchQuery(page, { post = false } = {}) {
+  const q = new URLSearchParams();
+  for (const k of PAGE_FLAGS) if (page[k] !== undefined) q.set(k, String(page[k]));
+  if (post) q.set("report", "post");
+  return q.toString();
+}
+
+// --- Build -------------------------------------------------------------------------------------------------------------
+
+/** Run a Node script from the repository root; throws when it fails. */
+function node(args, what) {
+  const r = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" });
+  if (r.status !== 0) throw new Error(`${what} failed (exit ${r.status ?? r.signal})`);
+}
+
+/** The newest modification time under `dir` (build output and dependencies left out). */
+function newestMtime(dir) {
+  let newest = 0;
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.name === "node_modules" || e.name === "dist" || e.name === "target" || e.name.startsWith(".")) continue;
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else newest = Math.max(newest, statSync(p).mtimeMs);
+    }
+  };
+  walk(dir);
+  return newest;
+}
+
+/** The prebuilt player (dist/player/), rebuilt when it's missing or older than the engine's sources: the bench measures it. */
+function ensurePlayer() {
+  const page = join(root, "dist/player/player.html");
+  const built = existsSync(page) ? statSync(page).mtimeMs : 0;
+  const sources = Math.max(newestMtime(join(root, "src")), ...["vite.player.config.ts", "vite.shared.ts", "package.json"].map((f) => (existsSync(join(root, f)) ? statSync(join(root, f)).mtimeMs : 0)));
+  if (built && sources <= built) return;
+  console.log(`${PREFIX} ${built ? "the player is older than the sources: rebuilding" : "building"} dist/player/...`);
+  node([join(root, "node_modules/vite/bin/vite.js"), "build", "--config", "vite.player.config.ts"], "building the player");
+}
+
+/** The sample's folder: a name under samples/, or a path. */
+function sampleDir(sample) {
+  const named = join(root, "samples", sample);
+  const dir = existsSync(named) ? named : resolve(sample);
+  if (!existsSync(join(dir, "project.json"))) {
+    const hint = sample === "nightcity" ? " The night-city sample isn't built yet: bench the tech demo meanwhile with --sample techdemo." : "";
+    throw new Error(`${dir} has no project.json: it isn't a project.${hint}`);
+  }
+  return dir;
+}
+
+/**
+ * The project to export: the night city as it is (its bench scripts are its own), or a staged copy of another sample with
+ * the bench scripts added (test-results/nightcity-bench-stage/<name>).
+ */
+function stageProject(sample) {
+  const dir = sampleDir(sample);
+  const bench = join(root, "samples/nightcity/scripts/bench");
+  if (existsSync(join(dir, "scripts/bench/BenchPath.ts"))) return { dir, name: basename(dir) };
+  const name = basename(dir);
+  const stage = join(root, "test-results/nightcity-bench-stage", name);
+  rmSync(stage, { recursive: true, force: true });
+  console.log(`${PREFIX} staging ${name} with the bench scripts in ${stage}`);
+  cpSync(dir, stage, { recursive: true, filter: (src) => !/[\\/](dist|node_modules|\.myco)$/.test(src) });
+  cpSync(bench, join(stage, "scripts/bench"), { recursive: true });
+  return { dir: stage, name };
+}
+
+/** Export the player build of `project` into `out` (kept as it is with --reuse when it's there). */
+function exportBuild(project, out, reuse) {
+  if (reuse && existsSync(join(out, "index.html"))) {
+    console.log(`${PREFIX} reusing the export in ${out}`);
+    return;
+  }
+  ensurePlayer();
+  rmSync(out, { recursive: true, force: true });
+  console.log(`${PREFIX} exporting ${project} to ${out}...`);
+  node([join(root, "src/export/cli.mjs"), project, "--out", out, "--target", "web", "--no-audio-convert"], "the export");
+}
+
+// --- Serve -------------------------------------------------------------------------------------------------------------
+
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ktx2": "image/ktx2",
+  ".gltf": "model/gltf+json",
+  ".glb": "model/gltf-binary",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+};
+
+/**
+ * Serve `dir` on `port` (0: a free one), on this machine only. A POST of a report to /nightcity-bench/report calls
+ * `onReport` with it (the page's `report=post`). Resolves to the server's base URL and a close function.
+ */
+export function serve(dir, port, onReport) {
+  const base = normalize(dir.endsWith(sep) ? dir : dir + sep);
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      if (req.method === "POST" && url.pathname === "/nightcity-bench/report") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        res.writeHead(204).end();
+        onReport?.(JSON.parse(body));
+        return;
+      }
+      let path = decodeURIComponent(url.pathname);
+      if (path.endsWith("/")) path += "index.html";
+      const file = normalize(join(base, path));
+      if (!file.startsWith(base) || !statSync(file).isFile()) throw new Error("not found");
+      res.writeHead(200, { "Content-Type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
+      res.end(readFileSync(file));
+    } catch {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Not found");
+    }
+  });
+  return new Promise((ok, fail) => {
+    server.once("error", fail);
+    server.listen(port, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((done) => server.close(() => done())) }));
+  });
+}
+
+// --- Run ---------------------------------------------------------------------------------------------------------------
+
+/** The e2e spec, against the served build; resolves to the report it wrote. */
+async function runSpec(url, o) {
+  const cli = join(root, "node_modules/@playwright/test/cli.js");
+  // Its own output folder: Playwright empties its output folder first, and test-results/ holds the build being served.
+  const args = [cli, "test", "--project=chromium-slow", "nightcity-bench", "--output", join(root, "test-results/nightcity-bench-playwright")];
+  const env = { ...process.env, NIGHTCITY_BENCH_URL: url, NIGHTCITY_BENCH_REPORT: o.out, NIGHTCITY_BENCH_TIMEOUT_MIN: String(o.timeoutMin) };
+  // The config's editor server needs a port of its own when another run (or a checkout) has the default.
+  env.E2E_PORT ??= String(4300 + Math.floor(Math.random() * 600));
+  const status = await new Promise((done) => spawn(process.execPath, args, { cwd: root, env, stdio: "inherit" }).on("exit", (code) => done(code)));
+  if (status !== 0) throw new Error(`the bench spec failed (exit ${status})`);
+  return JSON.parse(readFileSync(o.out, "utf8"));
+}
+
+/** GPU flags for a real browser on this machine. */
+function gpuArgs() {
+  const args = ["--ignore-gpu-blocklist", "--enable-gpu", "--enable-webgpu-developer-features", "--autoplay-policy=no-user-gesture-required"];
+  // Linux: WebGPU is behind a flag in Chrome, and wants Vulkan.
+  if (process.platform === "linux") args.push("--enable-unsafe-webgpu", "--enable-features=Vulkan");
+  return args;
+}
+
+/** A browser on this machine's GPU (Playwright's `channel`: the installed Chrome or Edge), opened on the bench; resolves to the report. */
+async function runOpen(url, o) {
+  const { chromium } = await import("playwright");
+  const channels = o.browser ? [o.browser] : ["chrome", "msedge", "chromium"];
+  let browser = null;
+  const tried = [];
+  for (const ch of channels) {
+    try {
+      const own = ch === "chromium";
+      const executablePath = own && !existsSync(chromium.executablePath()) && existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined;
+      browser = await chromium.launch({ ...(own ? (executablePath ? { executablePath } : {}) : { channel: ch }), headless: o.headless, args: gpuArgs() });
+      console.log(`${PREFIX} browser: ${ch} ${browser.version()}${o.headless ? " (headless)" : ""}`);
+      break;
+    } catch (err) {
+      tried.push(`${ch}: ${String(err.message).split("\n")[0]}`);
+    }
+  }
+  if (!browser) throw new Error(`no browser could start:\n  ${tried.join("\n  ")}\nInstall Chrome or Edge, or run with --serve and open the address in any browser.`);
+  const size = /^(\d+)x(\d+)$/i.exec(o.page.size ?? "");
+  const context = await browser.newContext(size ? { viewport: { width: Number(size[1]), height: Number(size[2]) }, deviceScaleFactor: 1 } : { viewport: null });
+  const page = await context.newPage();
+  const report = new Promise((ok) => {
+    page.on("console", (msg) => {
+      const text = msg.text();
+      if (text.startsWith(`${PREFIX} {`)) ok(JSON.parse(text.slice(PREFIX.length + 1)));
+      else if (text.startsWith(PREFIX) || msg.type() === "error") console.log(`  page: ${text}`);
+    });
+    page.on("pageerror", (err) => console.log(`  page error: ${err.message}`));
+  });
+  console.log(`${PREFIX} opening ${url}`);
+  await page.goto(url);
+  const timeout = new Promise((_, fail) => setTimeout(() => fail(new Error(`no report after ${o.timeoutMin} minutes`)), o.timeoutMin * 60_000).unref());
+  try {
+    return await Promise.race([report, timeout]);
+  } finally {
+    await browser.close();
+  }
+}
+
+/** Only serve: a person opens the address; resolves to the report the page sends back. */
+function waitForPosted(url, onReport, o) {
+  console.log(`\n${PREFIX} serving the bench. Open this address in Chrome or Edge (a window you leave in front, at the size you want to measure):\n\n  ${url}\n`);
+  console.log(`${PREFIX} the page shows progress in its corner and the report there when it's done (also on its console as a "${PREFIX} {…}" line), and sends it back here. Ctrl+C stops.\n`);
+  return new Promise((ok, fail) => {
+    onReport.current = ok;
+    setTimeout(() => fail(new Error(`no report after ${o.timeoutMin} minutes`)), o.timeoutMin * 60_000).unref();
+  });
+}
+
+/** The report as a few lines for a terminal. */
+export function formatReport(r) {
+  const ms = (p) => (p ? `${p.p50.toFixed(2)} / ${p.p95.toFixed(2)} / ${p.p99.toFixed(2)}` : "n/a");
+  const adapter = r.adapter.description || [r.adapter.vendor, r.adapter.architecture].filter(Boolean).join(" ") || r.adapter.webgl || "unknown";
+  const lines = [`${PREFIX} ${r.bench} (${r.path}), tier ${r.tier}, ${r.backend}${r.software ? " (SOFTWARE rendering)" : ""}, adapter ${adapter}`, "  mode         size        cpu ms p50/p95/p99     gpu ms p50/p95/p99     frame ms p50/p95/p99   draws p50 (max)   triangles p50 (max)"];
+  for (const [name, m] of Object.entries(r.modes)) {
+    lines.push(`  ${name.padEnd(12)} ${`${m.internal[0]}x${m.internal[1]}`.padEnd(11)} ${ms(m.cpuMs).padEnd(22)} ${ms(m.gpuMs).padEnd(22)} ${ms(m.frameMs).padEnd(22)} ${`${m.drawCalls.p50} (${m.drawCalls.max})`.padEnd(17)} ${m.triangles.p50} (${m.triangles.max})`);
+  }
+  if (r.skippedModes.length) lines.push(`  skipped (not in this build yet): ${r.skippedModes.join(", ")}`);
+  return lines.join("\n");
+}
+
+/** The default baseline for a report: bench/<sample>/baseline-software.json, or baseline-<adapter>.json on a real GPU. */
+export function defaultBaseline(sample, r) {
+  const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "gpu";
+  const machine = r.software ? "software" : slug(r.adapter.description || `${r.adapter.vendor} ${r.adapter.architecture}` || r.adapter.webgl);
+  return join(root, "bench", sample, `baseline-${machine}.json`);
+}
+
+export async function main(argv) {
+  let o;
+  try {
+    o = parseArgs(argv);
+  } catch (err) {
+    console.error(`${PREFIX} ${err.message} (--help lists the options)`);
+    return 2;
+  }
+  if (o.help) {
+    console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\nimport ")[0].replace(/^#!.*\n/, "").replace(/^\/\/ ?/gm, ""));
+    return 0;
+  }
+  const { dir: project, name } = stageProject(o.sample);
+  const out = join(root, "test-results", name === "nightcity" ? "nightcity-player" : `${name}-bench-player`);
+  exportBuild(project, out, o.reuse);
+
+  const posted = { current: null };
+  const server = await serve(out, o.port, (r) => posted.current?.(r));
+  const url = `${server.url}index.html?${benchQuery(o.page, { post: o.how === "serve" })}`;
+  let report;
+  try {
+    if (o.how === "spec") report = await runSpec(url, o);
+    else if (o.how === "open") report = await runOpen(url, o);
+    else report = await waitForPosted(url, posted, o);
+  } finally {
+    await server.close();
+  }
+  mkdirSync(join(o.out, ".."), { recursive: true });
+  writeFileSync(o.out, JSON.stringify(report, null, 2) + "\n");
+  console.log(`\n${formatReport(report)}\n${PREFIX} report written: ${o.out}`);
+  if (o.how === "open" && report.software) console.warn(`${PREFIX} warning: the browser drew in SOFTWARE, so these aren't the GPU's numbers. Check chrome://gpu, update the GPU driver, or try --browser msedge.`);
+  if (!o.compare) return 0;
+  const baseline = o.baseline ?? defaultBaseline(name, report);
+  if (o.update) {
+    writeBaseline(baseline, report);
+    console.log(`${PREFIX} baseline written: ${baseline}`);
+    return 0;
+  }
+  if (!existsSync(baseline)) {
+    console.log(`${PREFIX} no baseline at ${baseline} yet: add --update-baseline to record this run as it.`);
+    return 0;
+  }
+  const result = compare(report, JSON.parse(readFileSync(baseline, "utf8")));
+  console.log(formatComparison(result));
+  return result.mismatch.length ? 2 : result.regressions.length ? 1 : 0;
+}
+
+if (isMainModule(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    (code) => (process.exitCode = code),
+    (err) => {
+      console.error(`${PREFIX} ${err.message}`);
+      process.exitCode = 1;
+    },
+  );
+}
