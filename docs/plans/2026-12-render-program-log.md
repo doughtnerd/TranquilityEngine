@@ -112,3 +112,20 @@
 - **Next wave (running):** M2 W3-A (dynamic resolution on, mip bias, motion blur guide, reactive G, SSR viewport,
   terrain bias), M3 T9 (bins as draws), M1 wave 3 (fog twice, LOD fade and graph clip in shadows, water shadows), M7
   T10–T13 (tier fields, components, `receiveDecals`, back-then-front).
+
+## 2026-12-16: M7 T10–T13 merged
+
+- Tier fields parsed, validated and edited in the tier cards; `PlanarReflectionProbe` and `LensFlare` (public per
+  0785's [API] marks); `Light` `areaShape`, `cookie`, `cookieSize`, `cookieOffset`; `PostProcessing` Panini, film grain
+  and SSLF fields; `MeshRenderer.receiveDecals`; `backThenFront` on every material source, stamped as Babylon's
+  `separateCullingPass`. Nothing renders them yet.
+- Coordinator check: T13's tests fail 11/15 on the old source; typecheck and 1,055 affected tests pass.
+- **Follow-ups (for the M7 wave 2 brief):**
+  - register the `lensflare` asset kind in `core/registry.ts` (asset picker);
+  - point-light cookies want cube textures; the `cookie` field takes `texture` and `rendertexture` only;
+  - the ADR's guard that a replayed draw issues both halves of a back-then-front draw (`drawStamps.ts`,
+    `replayedDraws.ts`);
+  - `LensFlare`'s occlusion is flat fields (`occlusion`, `occlusionRadius`, `occlusionSamples`, `occlusionOffset`)
+    where the ADR groups them; kept for a simpler inspector.
+- Lesson: `vitest related` over a broad change can pass 10 minutes; briefs name explicit test lists.
+
