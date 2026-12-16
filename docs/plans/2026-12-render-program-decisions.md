@@ -2,9 +2,42 @@
 
 ## Summary for the owner
 
-- **Needs you:** D12's first point (double-precision core positions) is the one call that changes the engine's core
-  data; it is accepted but not built (M8 wave 1), so a "no" costs nothing yet.
+Everything is on `claude/serene-archimedes-d4piom`; nothing is merged to master (your instruction). Progress per
+milestone is in the plan (`2026-12-render-program.md`) and the build log (`-log.md`).
+
+- **On the branch now:**
+  - ADRs 0779–0786 (render queues, upscaling and the benchmark, GPU clusters, virtual shadow maps, many lights, dynamic
+    GI, the HDRP gaps, world scale), all accepted under your "I trust you" (D1–D12).
+  - M1 wave 1: one surface description (`opaque`/`cutout`/`transparent`, blend, depth prepass, priority, sorting
+    offset) resolved in one module; every queue decision goes through `render/babylon/queues.ts` (a guard test keeps
+    it there); Godot's queue sort.
+  - The night-city sample (`samples/nightcity`) and its benchmark: frame stats (`Graphics.frameStats`), the in-game
+    stats overlay, the bench scripts, the runner and the comparer; a software baseline.
+- **Running or next:** M1 wave 2 (pass order: decals, sky, the transmissive queue with refraction), M2 (the FSR 2
+  upscaler and dynamic resolution), and the wave-0 spike kit for M3–M6.
+- **Needs you:**
+  1. **The laptop benchmark** (below). It decides the High tier's budget (D10) and gives the first real-GPU baseline.
+  2. D12's first point (double-precision core positions) is the one call that changes the engine's core data. It's
+     accepted but not built (M8 wave 1), so a "no" costs nothing yet.
 - **Biggest calls so far:** D1–D12 below.
+
+### Running the benchmark on your laptop
+
+From the repository root on this branch, after `npm ci`:
+1. `node tools/nightcity-bench/run.mjs --open --update-baseline`. This exports the night city, opens it in your
+   installed Chrome on the GPU at 2560×1440, flies the camera path and writes
+   `bench/nightcity/baseline-<your GPU>.json`. Later runs without `--update-baseline` compare against it and exit 1
+   on a regression.
+2. Options:
+   - `--browser msedge` uses Edge.
+   - `--tier Ultra` (or `Low`, `Medium`, `High`) picks a quality tier.
+   - `--size 1920x1080` sets the resolution.
+   - `--sample techdemo` benches the tech demo instead.
+   - `--serve` only serves the page and prints an address to open in any browser; the page sends its report back.
+3. Send back the printed report, or commit the baseline file. The first lines give CPU and GPU ms (p50/p95), draws and
+   triangles.
+
+In the editor, the Stats toggle on the play bar shows the same numbers live during Play.
 
 ## Decisions
 
