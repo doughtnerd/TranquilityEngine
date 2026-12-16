@@ -171,7 +171,7 @@ function fakeEncoder() {
   let passes = 0;
   const pass = {
     setPipeline: (p: { label: string }) => ops.push({ op: "pipeline", label: p.label }),
-    setBindGroup: (index: number, group: Op & { op: "group" }["group"], offsets?: readonly number[]) => ops.push({ op: "group", index, group, offsets: offsets ? [...offsets] : undefined }),
+    setBindGroup: (index: number, group: Extract<Op, { op: "group" }>["group"], offsets?: readonly number[]) => ops.push({ op: "group", index, group, offsets: offsets ? [...offsets] : undefined }),
     dispatchWorkgroups: (x: number, y = 1) => ops.push({ op: "dispatch", x, y }),
     dispatchWorkgroupsIndirect: (buffer: FakeBuffer, offset: number) => ops.push({ op: "indirect", buffer, offset }),
     end: () => ops.push({ op: "end" }),

@@ -323,7 +323,7 @@ class Scene implements ClusterScene {
     this.bind();
     const k = this.kernels, offsets = this.offsets[view]!, pyramid = this.pyramidGroup(this.viewPyramid[view] ?? this.placeholder);
     const nodesA = offsets[SLOTS.NODES_A]!, clusters = offsets[SLOTS.CLUSTERS]!, visible = offsets[SLOTS.VISIBLE]!;
-    const dispatch = this.own.dispatch, header = (q: number): number => ((view * QUEUES.PER_VIEW + q) * QUEUE.WORDS + QUEUE.DISPATCH_X) * 4;
+    const dispatch = this.own.dispatch;
     const pass = encoder.beginComputePass();
 
     this.use(pass, k.clear, nodesA, pyramid);
@@ -342,22 +342,22 @@ class Scene implements ClusterScene {
       this.use(pass, k.arm, slot, pyramid);
       pass.dispatchWorkgroups(1, 1);
       this.use(pass, k.bvh, slot, pyramid);
-      pass.dispatchWorkgroupsIndirect(dispatch, header(read));
+      pass.dispatchWorkgroupsIndirect(dispatch, this.dispatchAt(view, read));
     }
 
     this.use(pass, k.arm, clusters, pyramid);
     pass.dispatchWorkgroups(1, 1);
     this.use(pass, k.clusters, clusters, pyramid);
-    pass.dispatchWorkgroupsIndirect(dispatch, header(QUEUES.CLUSTERS));
+    pass.dispatchWorkgroupsIndirect(dispatch, this.dispatchAt(view, QUEUES.CLUSTERS));
 
     this.use(pass, k.arm, visible, pyramid);
     pass.dispatchWorkgroups(1, 1);
     this.use(pass, k.binCount, visible, pyramid);
-    pass.dispatchWorkgroupsIndirect(dispatch, header(QUEUES.VISIBLE));
+    pass.dispatchWorkgroupsIndirect(dispatch, this.dispatchAt(view, QUEUES.VISIBLE));
     this.use(pass, k.binPrefix, visible, pyramid);
     pass.dispatchWorkgroups(1, 1);
     this.use(pass, k.binScatter, visible, pyramid);
-    pass.dispatchWorkgroupsIndirect(dispatch, header(QUEUES.VISIBLE));
+    pass.dispatchWorkgroupsIndirect(dispatch, this.dispatchAt(view, QUEUES.VISIBLE));
     pass.end();
   }
 
@@ -383,6 +383,11 @@ class Scene implements ClusterScene {
     this.commands.submitted(() => {
       for (const b of buffers) b.destroy();
     });
+  }
+
+  /** The byte offset of view `view`'s queue `queue` dispatch arguments in the dispatch buffer. */
+  private dispatchAt(view: ClusterViewId, queue: number): number {
+    return ((view * QUEUES.PER_VIEW + queue) * QUEUE.WORDS + QUEUE.DISPATCH_X) * 4;
   }
 
   /** Sets `kernel`'s pipeline and groups on `pass`, with the step's parameter slot. */
