@@ -4,6 +4,11 @@
  * bloom's mip chain (ADR 0722, `bloomPass.ts`), chromatic aberration, then the finish pass (`finishShader.ts`: bloom
  * composite, exposure, grade, colour lookup table, vignette, tone map, sRGB encode) into the camera's rectangle of the
  * canvas or its render texture, and FXAA on tiers that ask for it.
+ *
+ * ADR 0780 §1.1, §1.6: the chain runs at the camera's output size, after TAA or the upscaler. With the upscaler, depth of
+ * field reads its output-size depth guide in place of the internal view depth. Motion blur still reads the geometry
+ * pass's encoded velocity (internal size, read through UVs over the whole texture: right while the camera draws at its
+ * max scale); its output-size guide waits on the upscaler carrying the velocity's coverage (its alpha).
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -58,8 +63,10 @@ export interface PostChainOptions {
   geometry: FrameGraphGeometryRendererTask | null;
   /** ADR 0719: the camera's ambient occlusion pass (before the render pass), whose settings the chain keeps up to date. */
   ao: FrameGraphAmbientOcclusionTask | null;
-  /** The image the chain starts from (after TAA). */
+  /** The image the chain starts from (after TAA or the upscaler), at `size`: the camera's output size. */
   source: FrameGraphTextureHandle;
+  /** ADR 0780 §1.6: the upscaler's output-size linear view depth, which depth of field reads; null without it. */
+  depthGuide?: FrameGraphTextureHandle | null;
   /** Colour lookup tables for the finish pass (ADR 0111). */
   luts: BabylonLuts;
   /** Where automatic exposure's buffers and textures outside the graph go, to be freed with the graph (ADR 0686). */
@@ -86,7 +93,7 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
   if (has("dof") && geometry) {
     dof = new FrameGraphDepthOfFieldTask(`dof${i}`, graph, ThinDepthOfFieldEffectBlurLevel.Medium, true);
     dof.sourceTexture = source;
-    dof.depthTexture = geometry.geometryViewDepthTexture;
+    dof.depthTexture = o.depthGuide ?? geometry.geometryViewDepthTexture;
     dof.camera = camera;
     graph.addTask(dof);
     source = dof.outputTexture;

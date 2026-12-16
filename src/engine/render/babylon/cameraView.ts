@@ -48,9 +48,18 @@ export interface CameraView {
    * on any change of view (each navigation step), not only on a cut, so the view never smears while it moves.
    */
   resetHistoryOnMove?: boolean;
+  /**
+   * ADR 0780 §2.1: the internal scale this frame (internal ÷ output per axis) when the camera upscales with dynamic
+   * resolution: held within the plan's `maxScale`, it moves the drawn sub-rectangle of the max-size targets without a
+   * graph rebuild. Absent, or without dynamic resolution: the mode's scale. Set each frame by the renderer's controller.
+   */
+  upscaleScale?: number;
 }
 
-/** The drawing-buffer size of a camera's rectangle (or its render texture). */
+/**
+ * The drawing-buffer size of a camera's rectangle (or its render texture): its output. With temporal upscaling (ADR
+ * 0780) the passes before the upscaler are allocated at `internalSize` of it, and those after it at this size.
+ */
 export function viewSize(v: CameraView, engine: AbstractEngine): { width: number; height: number } {
   if (v.target) return { width: v.target.width, height: v.target.height };
   return { width: Math.max(1, Math.round(v.viewport.width * engine.getRenderWidth())), height: Math.max(1, Math.round(v.viewport.height * engine.getRenderHeight())) };

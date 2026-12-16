@@ -6,6 +6,10 @@
  * ADR 0762: GI and reflections light the opaque scene before the transparent surfaces draw over it, as in Unreal and
  * HDRP. The geometry pass they read (depth, normals, albedo, reflectivity) describes the opaque surfaces: run over the
  * finished image they added the bounce light and reflections of the surface behind a window or a sign onto it.
+ *
+ * ADR 0780: when the plan has `upscale`, the temporal upscaler (`upscaler.ts`) takes TAA's place, after its reactive mask
+ * (`reactiveMask.ts`): everything before it is at the camera's internal resolution, its output at the output size. Its
+ * history resets with SSGI's on a cut, as TAA's did.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -16,14 +20,19 @@ import { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/T
 import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
+import type { ObjectRenderer } from "@babylonjs/core/Rendering/objectRenderer.js";
 import type { CameraPassPlan } from "../passPlan";
+import { DEFAULT_SHARPENING } from "../postEffects";
 import { SSR_SETTINGS, ssrStepPixels } from "../ssr";
 import "./ssrShaders";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import type { AdaptedEv } from "./autoExposure";
 import type { CameraView } from "./cameraView";
 import { FrameGraphSSGITask } from "./ssgiPasses";
+import { FrameGraphReactiveMaskTask } from "./reactiveMask";
 import { FrameGraphMycoTAATask } from "./temporalAA";
+import { FrameGraphMycoUpscaleTask } from "./upscaler";
+import type { ViewportScale } from "./viewportScale";
 
 /** A camera's screen-space GI and reflections over its opaque image, each null without it. */
 export interface ScreenSpaceLighting {
@@ -33,15 +42,31 @@ export interface ScreenSpaceLighting {
   output: FrameGraphTextureHandle;
 }
 
-/** A camera's screen-space GI, reflections and TAA, each null without it. */
+/** A camera's screen-space GI, reflections and TAA or the upscaler, each null without it. */
 export interface ScreenSpacePasses {
   ssgi: FrameGraphSSGITask | null;
   ssr: FrameGraphSSRRenderingPipelineTask | null;
   taa: FrameGraphMycoTAATask | null;
+  /** ADR 0780: the reactive mask and the upscaler, when the plan has `upscale`. */
+  reactive: FrameGraphReactiveMaskTask | null;
+  upscale: FrameGraphMycoUpscaleTask | null;
+  /** ADR 0780 §2: the camera's internal viewport, with `upscale` (its scale set each frame); else null. */
+  viewport: ViewportScale | null;
   /** Whether this frame's camera pose is a cut from the last, which resets the TAA and SSGI histories (ADR 0685, 0687). */
   cut: CameraCutDetector;
-  /** The image after TAA (the source without it). */
+  /** The image after TAA or the upscaler (the source without either). */
   output: FrameGraphTextureHandle;
+}
+
+/** ADR 0780: what the upscaler needs beyond TAA's inputs. */
+export interface UpscaleInputs {
+  camera: TargetCamera;
+  /** The camera's internal viewport, configured for this graph (output size, max scale). */
+  viewport: ViewportScale;
+  /** The scene colour copy of the finished opaque image (ADR 0779 §2 step 7), which the reactive mask compares with. */
+  opaque: FrameGraphTextureHandle;
+  /** Every pass that draws the camera's meshes at the internal resolution: jittered, into the sub-rectangle, mip-biased. */
+  renderers: readonly ObjectRenderer[];
 }
 
 /** Whether the plan has screen-space GI or reflections, which light the opaque image before the transparent pass. */
@@ -54,7 +79,7 @@ export function hasScreenSpaceLighting(plan: CameraPassPlan): boolean {
  * `o.source`: its opaque image, before the transparent surfaces draw (ADR 0762). Each reads the geometry pass. Their
  * strengths, distances and steps are set in `updateScreenSpacePasses`.
  */
-export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask; source: FrameGraphTextureHandle }): ScreenSpaceLighting {
+export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; camera: TargetCamera; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask; source: FrameGraphTextureHandle; viewport?: ViewportScale }): ScreenSpaceLighting {
   const { index: i, camera, plan, geometry } = o;
   let source = o.source;
   let ssgi: FrameGraphSSGITask | null = null;
@@ -66,6 +91,7 @@ export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; ca
     ssgi.albedoTexture = geometry.geometryAlbedoTexture;
     ssgi.velocityTexture = geometry.geometryLinearVelocityTexture;
     ssgi.camera = camera;
+    ssgi.viewport = o.viewport ?? null; // ADR 0780 §2.2
     graph.addTask(ssgi);
     source = ssgi.outputTexture;
   }
@@ -142,10 +168,29 @@ export function addLitCopyBack(graph: FrameGraph, index: number, lit: FrameGraph
  */
 export function addScreenSpacePasses(
   graph: FrameGraph,
-  o: { index: number; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask | null; render: FrameGraphObjectRendererTask; before: readonly FrameGraphObjectRendererTask[]; source: FrameGraphTextureHandle; lighting: ScreenSpaceLighting | null },
+  o: { index: number; plan: CameraPassPlan; geometry: FrameGraphGeometryRendererTask | null; render: FrameGraphObjectRendererTask; before: readonly FrameGraphObjectRendererTask[]; source: FrameGraphTextureHandle; lighting: ScreenSpaceLighting | null; upscale?: UpscaleInputs | null },
 ): ScreenSpacePasses {
   const { index: i, plan, geometry } = o;
   let source = o.source;
+  // ADR 0780 §1.3, §1.4: the reactive mask, then the upscaler, over the whole internal image, in TAA's place.
+  let reactive: FrameGraphReactiveMaskTask | null = null;
+  let upscale: FrameGraphMycoUpscaleTask | null = null;
+  const up = o.upscale ?? null;
+  if (plan.upscale && plan.passes.includes("upscale") && geometry && up) {
+    reactive = new FrameGraphReactiveMaskTask(`reactive${i}`, graph, up.viewport);
+    reactive.colorTexture = source;
+    reactive.opaqueTexture = up.opaque;
+    graph.addTask(reactive);
+    upscale = new FrameGraphMycoUpscaleTask(`upscale${i}`, graph, up.camera, up.viewport, plan.upscale.guides);
+    upscale.colorTexture = source;
+    upscale.depthTexture = geometry.geometryViewDepthTexture;
+    upscale.velocityTexture = geometry.geometryLinearVelocityTexture;
+    if (plan.upscale.guides) upscale.blurVelocityTexture = plan.geometry?.blurVelocity ? geometry.geometryVelocityTexture : geometry.geometryLinearVelocityTexture;
+    upscale.reactiveTexture = reactive.outputTexture;
+    upscale.hook(up.renderers);
+    graph.addTask(upscale);
+    source = upscale.outputTexture;
+  }
   // ADR 0685: temporal anti-aliasing on the whole drawn image, before the effects, so they work on a stable one. The
   // jitter goes into the materials' vertex stage (Babylon's TAA material plugin), leaving the motion vectors without it;
   // the history reprojects through them and is clamped to the current pixel's neighbourhood.
@@ -160,7 +205,7 @@ export function addScreenSpacePasses(
     source = taa.outputTexture;
   }
   // A new detector: the graph's first frame is a cut, so every history it keeps starts clean (ADR 0762).
-  return { ssgi: o.lighting?.ssgi ?? null, ssr: o.lighting?.ssr ?? null, taa, cut: new CameraCutDetector(), output: source };
+  return { ssgi: o.lighting?.ssgi ?? null, ssr: o.lighting?.ssr ?? null, taa, reactive, upscale, viewport: upscale ? up!.viewport : null, cut: new CameraCutDetector(), output: source };
 }
 
 /**
@@ -169,13 +214,19 @@ export function addScreenSpacePasses(
  */
 export function setScreenSpaceExposure(p: ScreenSpacePasses, ev: AdaptedEv | null): void {
   if (p.taa) p.taa.exposureEv = ev;
+  if (p.reactive) p.reactive.exposureEv = ev;
+  if (p.upscale) p.upscale.exposureEv = ev;
   if (p.ssgi) p.ssgi.exposureEv = ev;
 }
 
-/** Each frame: the camera cut that resets the histories, the exposure, SSGI's settings and SSR's strength, reach and steps. */
-export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, engine: AbstractEngine): void {
+/**
+ * Each frame: the camera cut that resets the histories, the exposure, SSGI's settings and SSR's strength, reach and steps,
+ * and the upscaler's jitter, sharpening and mip bias (ADR 0780; `mipBiasOffset` is the project's `textureMipBias`). With
+ * the upscaler, the camera's `ViewportScale` has this frame's scale already.
+ */
+export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, engine: AbstractEngine, mipBiasOffset = 0): void {
   const e = v.effects;
-  if (p.taa || p.ssgi) {
+  if (p.taa || p.ssgi || p.upscale) {
     // ADR 0685: a camera cut (or, in the editor's scene view, any navigation step) leaves nothing to reproject.
     const c = v.camera;
     const viewMatrix = c.getViewMatrix().m;
@@ -184,6 +235,11 @@ export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, eng
     p.taa?.prepare(cut);
     // ADR 0707: the exposure the finish pass applies (the compensation with automatic exposure).
     p.taa?.setExposure(v.exposure, !!e?.autoExposure);
+    if (p.upscale) {
+      p.upscale.prepare(cut, e?.sharpening ?? DEFAULT_SHARPENING, mipBiasOffset);
+      p.upscale.setExposure(v.exposure, !!e?.autoExposure);
+      p.reactive?.setExposure(v.exposure, !!e?.autoExposure);
+    }
     // ADR 0687: the SSGI accumulation starts again on a cut too; ADR 0762: what it gathers is held under the exposure.
     if (p.ssgi && e?.ssgi) {
       p.ssgi.setExposure(v.exposure, !!e.autoExposure);
@@ -196,7 +252,8 @@ export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, eng
     r.maxDistance = e.ssr.maxDistance;
     r.thickness = e.ssr.thickness;
     r.maxSteps = SSR_SETTINGS[e.ssr.quality].steps;
-    // Steps are in the camera's pixels (its drawing-buffer size, as `viewSize`, without allocating).
-    r.step = v.target ? ssrStepPixels(v.target.width, v.target.height, r.maxSteps) : ssrStepPixels(v.viewport.width * engine.getRenderWidth(), v.viewport.height * engine.getRenderHeight(), r.maxSteps);
+    // Steps are in the camera's pixels (its drawing-buffer size, as `viewSize`, without allocating); upscaling, its
+    // internal pixels (ADR 0780 §2.2).
+    r.step = p.viewport ? ssrStepPixels(p.viewport.width, p.viewport.height, r.maxSteps) : v.target ? ssrStepPixels(v.target.width, v.target.height, r.maxSteps) : ssrStepPixels(v.viewport.width * engine.getRenderWidth(), v.viewport.height * engine.getRenderHeight(), r.maxSteps);
   }
 }

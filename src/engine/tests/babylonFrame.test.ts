@@ -7,7 +7,8 @@ import type { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/Frame
 import type { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
 import type { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
-import type { FrameGraphMycoTAATask } from "../render/babylon/temporalAA";
+import type { FrameGraphMycoUpscaleTask } from "../render/babylon/upscaler";
+import { sceneJitter } from "../render/babylon/taaJitter";
 import type { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask.js";
 import type { FrameGraphSSGITask } from "../render/babylon/ssgiPasses";
 import type { FrameGraphSubsurfaceTask } from "../render/babylon/subsurfacePasses";
@@ -424,7 +425,8 @@ describe("rebuilding the frame graph (ADR 0274)", () => {
 });
 
 describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
-  it("add motion vectors to the geometry pass, TAA after the render pass and motion blur after it, reading them", async () => {
+  // ADR 0780: a TAA camera's temporal resolve is the upscaler (Native AA at least), in TAA's place.
+  it("add motion vectors to the geometry pass, the temporal resolve after the render pass and motion blur after it, reading them", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");
     const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
@@ -447,20 +449,18 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
       const names = tasks.map((t) => t.name);
       const at = (name: string) => names.indexOf(name);
       expect(at("geometry0")).toBeLessThan(at("render0"));
-      expect(at("render0")).toBeLessThan(at("taa0"));
-      expect(at("taa0")).toBeLessThan(at("motionBlur0"));
+      expect(at("render0")).toBeLessThan(at("upscale0"));
+      expect(at("upscale0")).toBeLessThan(at("motionBlur0"));
       expect(at("motionBlur0")).toBeLessThan(at("finish0"));
       const geometry = tasks[at("geometry0")] as FrameGraphGeometryRendererTask;
       expect(geometry.textureDescriptions.map((d) => d.type)).toEqual([Constants.PREPASS_DEPTH_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_TEXTURE_TYPE]);
-      const taa = tasks[at("taa0")] as FrameGraphMycoTAATask;
-      expect(taa.objectRenderer).toBe((tasks[at("render0")] as FrameGraphObjectRendererTask).objectRenderer);
-      expect(taa.velocityTexture).toBe(geometry.geometryLinearVelocityTexture);
+      const upscale = tasks[at("upscale0")] as FrameGraphMycoUpscaleTask;
+      expect(upscale.velocityTexture).toBe(geometry.geometryLinearVelocityTexture);
       // ADR 0743: the render pass draws into the geometry pass's depth, jittered alike, and has none of its own.
       expect((tasks[at("render0")] as FrameGraphObjectRendererTask).depthTexture).toBe(geometry.outputDepthTexture);
-      expect(taa.before).toEqual([geometry.objectRenderer]);
       expect((tasks[at("clear0")] as unknown as { depthTexture: unknown }).depthTexture).toBeUndefined();
       const blur = tasks[at("motionBlur0")] as FrameGraphMotionBlurTask;
-      expect(blur.sourceTexture).toBe(taa.outputTexture);
+      expect(blur.sourceTexture).toBe(upscale.outputTexture);
       expect(blur.velocityTexture).toBe(geometry.geometryVelocityTexture);
       // The finish pass reads what motion blur wrote.
       expect((tasks[at("finish0")] as unknown as { sourceTexture: unknown }).sourceTexture).toBe(blur.outputTexture);
@@ -475,7 +475,7 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
 });
 
 describe("screen-space GI and reflections (ADR 0687)", () => {
-  it("add reflectivity and albedo to the geometry pass, and SSGI then SSR on the opaque image before the transparent pass, then TAA (ADR 0762)", async () => {
+  it("add reflectivity and albedo to the geometry pass, and SSGI then SSR on the opaque image before the transparent pass, then the temporal resolve (ADR 0762)", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");
     const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
@@ -508,7 +508,7 @@ describe("screen-space GI and reflections (ADR 0687)", () => {
       // surfaces then draw over, and TAA takes that.
       expect(at("ssr0")).toBeLessThan(at("litOpaque0"));
       expect(at("litOpaque0")).toBeLessThan(at("renderTransparent0"));
-      expect(at("renderTransparent0")).toBeLessThan(at("taa0"));
+      expect(at("renderTransparent0")).toBeLessThan(at("upscale0"));
       const geometry = tasks[at("geometry0")] as FrameGraphGeometryRendererTask;
       expect(geometry.textureDescriptions.map((d) => d.type)).toEqual([Constants.PREPASS_DEPTH_TEXTURE_TYPE, Constants.PREPASS_NORMAL_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE, Constants.PREPASS_ALBEDO_TEXTURE_TYPE]);
       const render = tasks[at("render0")] as unknown as { outputTexture: unknown };
@@ -534,7 +534,7 @@ describe("screen-space GI and reflections (ADR 0687)", () => {
       expect(transparent.targetTexture).toBe(render.outputTexture);
       expect([transparent.renderOpaqueMeshes, transparent.renderTransparentMeshes]).toEqual([false, true]);
       expect((tasks[at("render0")] as FrameGraphObjectRendererTask).renderTransparentMeshes).toBe(false);
-      expect((tasks[at("taa0")] as FrameGraphMycoTAATask).sourceTexture).toBe(transparent.outputTexture);
+      expect((tasks[at("upscale0")] as FrameGraphMycoUpscaleTask).colorTexture).toBe(transparent.outputTexture);
       // Recording the SSGI task (Babylon's build) didn't fail for want of an input.
       expect(logged.mock.calls.flat().join(" ")).not.toContain("SSGI task");
     } finally {
@@ -585,7 +585,7 @@ describe("skin's subsurface pass (ADR 0691 §2)", () => {
       expect(at("sssClear0")).toBeLessThan(at("render0"));
       expect(at("render0")).toBeLessThan(at("subsurface0"));
       expect(at("subsurface0")).toBeLessThan(at("renderTransparent0")); // the transparent surfaces aren't blurred
-      expect(at("renderTransparent0")).toBeLessThan(at("taa0"));
+      expect(at("renderTransparent0")).toBeLessThan(at("upscale0"));
       const geometry = tasks[at("geometry0")] as FrameGraphGeometryRendererTask;
       expect(geometry.textureDescriptions.map((d) => d.type)).toContain(Constants.PREPASS_ALBEDO_TEXTURE_TYPE);
       const clear = tasks[at("sssClear0")] as unknown as { outputTexture: number };
@@ -710,10 +710,19 @@ describe("hair's depth prepass (ADR 0691 §3)", () => {
       expect(render.depthTexture).toBe(prepass.outputDepthTexture);
       expect(prepass.colourPass).toBe(render.objectRenderer.renderPassId);
       expect(prepass.camera).toBe(camera);
-      // TAA jitters the prepass as it jitters the render pass, so the depths match.
-      const taa = tasks[names.indexOf("taa0")] as FrameGraphMycoTAATask;
-      expect(taa.objectRenderer).toBe(render.objectRenderer);
-      expect(taa.before).toEqual([geometry.objectRenderer, prepass.objectRenderer]);
+      // The temporal resolve jitters the prepass as it jitters the geometry and render passes, so the depths match.
+      await draw();
+      const jitterIn = (r: FrameGraphObjectRendererTask) => {
+        r.objectRenderer.onInitRenderingObservable.notifyObservers(r.objectRenderer);
+        const j = sceneJitter(scene).asArray();
+        r.objectRenderer.onFinishRenderingObservable.notifyObservers(r.objectRenderer);
+        return j;
+      };
+      const jitter = jitterIn(render);
+      expect(jitter.some((x) => x !== 0)).toBe(true);
+      expect(jitterIn(prepass)).toEqual(jitter);
+      expect(jitterIn(geometry)).toEqual(jitter);
+      expect(sceneJitter(scene).asArray()).toEqual([0, 0]); // and nothing else is
       // Alpha-tested hair only: no opaque, transparent or depth-only lists, particles or sprites.
       expect([prepass.renderAlphaTestMeshes, prepass.renderOpaqueMeshes, prepass.renderTransparentMeshes, prepass.renderDepthOnlyMeshes, prepass.renderParticles, prepass.renderSprites]).toEqual([true, false, false, false, false, false]);
       await draw();
@@ -966,7 +975,7 @@ describe("automatic exposure (ADR 0686)", () => {
     }
   };
 
-  it("adds its passes only in automatic mode: after TAA, metering what TAA wrote, before the finish pass, which samples the result", async () => {
+  it("adds its passes only in automatic mode: after the temporal resolve, metering what it wrote, before the finish pass, which samples the result", async () => {
     const manual = (await build(null)).map((t) => t.name);
     expect(manual.filter((n) => n.startsWith("exposure"))).toEqual([]);
 
@@ -975,9 +984,9 @@ describe("automatic exposure (ADR 0686)", () => {
     // WebGL2 (NullEngine): the EV texture, four reductions to 1×1, then the adaptation step.
     expect(names.filter((n) => n.startsWith("exposure"))).toEqual(["exposureLuminance0", "exposureReduce0_0", "exposureReduce0_1", "exposureReduce0_2", "exposureReduce0_3", "exposureAdapt0"]);
     const at = (name: string) => names.indexOf(name);
-    expect(at("taa0")).toBeLessThan(at("exposureLuminance0"));
+    expect(at("upscale0")).toBeLessThan(at("exposureLuminance0"));
     expect(at("exposureAdapt0")).toBeLessThan(at("finish0"));
-    const taa = tasks[at("taa0")] as FrameGraphMycoTAATask;
+    const taa = tasks[at("upscale0")] as FrameGraphMycoUpscaleTask;
     expect((tasks[at("exposureLuminance0")] as unknown as { sourceTexture: unknown }).sourceTexture).toBe(taa.outputTexture);
     // The finish pass still reads the image (metering doesn't change it) and samples the adapted EV the adapt pass writes.
     const finish = tasks[at("finish0")] as unknown as { sourceTexture: unknown; handles: { name: string; handle: unknown }[] };
@@ -1000,7 +1009,7 @@ describe("automatic exposure (ADR 0686)", () => {
     expect(ups).toHaveLength(downs.length);
     expect(names.indexOf("exposureAdapt0")).toBeLessThan(names.indexOf("bloomPrefilter0"));
     expect(names.indexOf(ups.at(-1)!)).toBeLessThan(names.indexOf("finish0"));
-    const taa = tasks[names.indexOf("taa0")] as FrameGraphMycoTAATask;
+    const taa = tasks[names.indexOf("upscale0")] as FrameGraphMycoUpscaleTask;
     const prefilter = task("bloomPrefilter0");
     expect(prefilter.sourceTexture).toBe(taa.outputTexture);
     expect(prefilter.handles).toEqual([{ name: "exposureSampler", handle: task("exposureAdapt0").targetTexture }]);

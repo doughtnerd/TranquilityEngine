@@ -2,8 +2,9 @@
  * Which post-processing runs (ADR 0051): a camera's PostProcessing settings filtered by the
  * active quality tier. Pure, so the rules are unit-tested without WebGL.
  */
-import type { QualityTier } from "../core/graphics";
+import { UPSCALE_MODES, type QualityTier, type UpscaleMode } from "../core/graphics";
 import type { PostProcessing } from "./components";
+import type { UpscaleRequest } from "./passPlan";
 import { ev100FromCamera, exposureFromEv100, type MeteringMode } from "./exposure";
 import type { SSGIQuality } from "./ssgi";
 import type { SSRQuality } from "./ssr";
@@ -45,7 +46,15 @@ export interface PostEffects {
   ssr: { intensity: number; maxDistance: number; thickness: number; quality: SSRQuality } | null;
   /** Screen-space global illumination (ADR 0687): strength and how far its rays go (metres). */
   ssgi: { intensity: number; radius: number; quality: SSGIQuality } | null;
+  /**
+   * ADR 0780 §1.7: the upscaler's RCAS sharpening, 0–1 (`PostProcessing.sharpening`, default 0.25); 0 leaves the
+   * upscaled image unsharpened. Absent reads as the default.
+   */
+  sharpening?: number;
 }
+
+/** ADR 0780 §1.7: the RCAS sharpening a camera's settings don't set (the ADR's default, an open question there). */
+export const DEFAULT_SHARPENING = 0.25;
 
 /**
  * Automatic exposure's settings (ADR 0686), already made valid: EV100 range (`minEv` < `maxEv`), percentiles 0–100, speeds
@@ -124,7 +133,8 @@ export type PostSettings = Pick<
   | "ssgiRadius"
 > &
   ExposureSettings &
-  Partial<Pick<PostProcessing, "temperature" | "tint">>; // ADR 0722's white balance, optional as ADR 0686's fields
+  Partial<Pick<PostProcessing, "temperature" | "tint">> & // ADR 0722's white balance, optional as ADR 0686's fields
+  { sharpening?: number }; // ADR 0780 §1.7, optional likewise
 
 export interface ResolvedPost {
   /** The composer's effects, or null to render directly (no composer). Automatic exposure always has them (ADR 0686). */
@@ -165,6 +175,7 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
     motionBlur: post && tier.motionBlur && s!.motionBlur && s!.motionBlurIntensity > 0 ? { intensity: Math.min(1, s!.motionBlurIntensity), samples: motionBlurSamples(s!.motionBlurSamples) } : null,
     ssr: post && tier.ssr !== "off" && s!.screenSpaceReflections && s!.ssrIntensity > 0 ? { intensity: s!.ssrIntensity, maxDistance: positive(s!.ssrMaxDistance, 50), thickness: positive(s!.ssrThickness, 0.5), quality: tier.ssr } : null,
     ssgi: post && tier.ssgi !== "off" && s!.screenSpaceGI && s!.ssgiIntensity > 0 ? { intensity: s!.ssgiIntensity, radius: positive(s!.ssgiRadius, 5), quality: tier.ssgi } : null,
+    sharpening: on ? Math.min(1, Math.max(0, finiteOr(s!.sharpening, DEFAULT_SHARPENING))) : DEFAULT_SHARPENING,
   };
   const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur || effects.ssr || effects.ssgi);
   const needsComposer = (post && anyEffect) || !!autoExposure || effects.antialias === "smaa" || effects.antialias === "fxaa" || effects.antialias === "taa";
@@ -228,3 +239,36 @@ export const AO_SETTINGS = {
   high: { samples: 32, ratio: 0.5 },
   ultra: { samples: 48, ratio: 0.5 },
 } as const;
+
+/** Which camera asks for upscaling (ADR 0780 §1.7): what decides it besides its effects and the tier. */
+export interface UpscaleCamera {
+  /** The editor's scene view (moved by hand: its history resets every navigation step). */
+  readonly sceneView: boolean;
+  /** A render-texture camera (ADR 0109): its texture is the output. */
+  readonly renderTexture: boolean;
+  /**
+   * The camera's image is composited by its alpha (drawn over the cameras before it without a clear, or over the scene
+   * view's backdrop). The upscaler's output alpha is 1, so such a camera keeps the TAA resolve, which carries alpha.
+   */
+  readonly composited: boolean;
+}
+
+/** Every request there is, made once: resolving one each frame allocates nothing. */
+const REQUESTS = new Map<string, UpscaleRequest>(UPSCALE_MODES.flatMap((mode) => [false, true].map((dynamic) => [`${mode}/${dynamic}`, Object.freeze({ mode, dynamic })] as const)));
+const request = (mode: UpscaleMode, dynamic: boolean): UpscaleRequest => REQUESTS.get(`${mode}/${dynamic}`)!;
+
+/**
+ * What a camera asks of the temporal upscaler (ADR 0780 §1.7), or null: its effects don't resolve with TAA, or it keeps
+ * TAA's resolve because its alpha is composited. A `taa` camera upscales at Native AA at least:
+ * - the editor's scene view and render-texture cameras: Native AA, without dynamic resolution;
+ * - every other camera: the player's override (`Graphics.upscaling`; null follows the tier) or the tier's mode, with the
+ *   tier's dynamic resolution.
+ *
+ * Pure and allocation-free (the requests are shared constants).
+ */
+export function resolveUpscale(effects: PostEffects | null, tier: QualityTier, override: UpscaleMode | null, camera: UpscaleCamera): UpscaleRequest | null {
+  if (effects?.antialias !== "taa" || camera.composited) return null;
+  if (camera.sceneView || camera.renderTexture) return request("nativeAA", false);
+  const mode = override !== null && UPSCALE_MODES.includes(override) ? override : UPSCALE_MODES.includes(tier.upscaling) ? tier.upscaling : "nativeAA";
+  return request(mode, !!tier.dynamicResolution);
+}

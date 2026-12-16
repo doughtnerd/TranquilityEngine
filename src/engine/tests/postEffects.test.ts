@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultGraphics } from "../core/graphics";
-import { resolvePostEffects, type PostSettings } from "../render/postEffects";
+import { DEFAULT_SHARPENING, resolvePostEffects, resolveUpscale, type PostSettings } from "../render/postEffects";
 
 // Which post-processing runs for a camera (ADR 0051): the PostProcessing component's values filtered
 // by the active quality tier.
@@ -309,5 +309,35 @@ describe("exposure modes (ADR 0686)", () => {
     const r = resolvePostEffects(settings({ enabled: false, exposureMode: "automatic" }), highTier!);
     expect(r.exposure).toBe(1);
     expect(r.composer?.autoExposure ?? null).toBeNull();
+  });
+});
+
+describe("temporal upscaling's request and sharpening (ADR 0780 §1.7)", () => {
+  const camera = { sceneView: false, renderTexture: false, composited: false };
+  const taa = resolvePostEffects(null, high!).composer;
+
+  it("asks for the tier's mode and dynamic resolution, or the player's mode, for a TAA camera", () => {
+    expect(resolveUpscale(taa, { ...high!, upscaling: "quality", dynamicResolution: true }, null, camera)).toEqual({ mode: "quality", dynamic: true });
+    expect(resolveUpscale(taa, { ...high!, upscaling: "quality", dynamicResolution: false }, "performance", camera)).toEqual({ mode: "performance", dynamic: false });
+    // The same request object every frame: nothing allocated.
+    expect(resolveUpscale(taa, high!, "balanced", camera)).toBe(resolveUpscale(taa, high!, "balanced", camera));
+  });
+
+  it("asks nothing without TAA or for a camera composited over another, and only Native AA of the scene view and render textures", () => {
+    expect(resolveUpscale(resolvePostEffects(null, highMsaa).composer, highMsaa, "performance", camera)).toBeNull();
+    expect(resolveUpscale(null, high!, "performance", camera)).toBeNull();
+    expect(resolveUpscale(taa, high!, "performance", { ...camera, composited: true })).toBeNull();
+    const dynamicTier = { ...high!, upscaling: "performance" as const, dynamicResolution: true };
+    expect(resolveUpscale(taa, dynamicTier, "performance", { ...camera, sceneView: true })).toEqual({ mode: "nativeAA", dynamic: false });
+    expect(resolveUpscale(taa, dynamicTier, null, { ...camera, renderTexture: true })).toEqual({ mode: "nativeAA", dynamic: false });
+  });
+
+  it("sharpens by the camera's amount, 0 to 1, and 0.25 when it sets none", () => {
+    expect(resolvePostEffects(null, high!).composer?.sharpening).toBe(DEFAULT_SHARPENING);
+    expect(resolvePostEffects(settings(), high!).composer?.sharpening).toBe(0.25);
+    expect(resolvePostEffects(settings({ sharpening: 0.8 }), high!).composer?.sharpening).toBe(0.8);
+    expect(resolvePostEffects(settings({ sharpening: 3 }), high!).composer?.sharpening).toBe(1);
+    expect(resolvePostEffects(settings({ sharpening: -1 }), high!).composer?.sharpening).toBe(0);
+    expect(resolvePostEffects(settings({ sharpening: NaN }), high!).composer?.sharpening).toBe(0.25);
   });
 });

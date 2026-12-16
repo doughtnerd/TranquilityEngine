@@ -4,13 +4,15 @@
  * the same tier. Setting `Graphics.quality` applies the tier at once and saves the choice, so it
  * comes back the next time the game starts. Automatic quality (ADR 0055, 0322) is `autoQuality.ts`.
  */
-import { defaultGraphics, detectPlatform, type Platform, type GraphicsSettings, type QualityTier } from "../core/graphics";
+import { defaultGraphics, detectPlatform, UPSCALE_MODES, type Platform, type GraphicsSettings, type QualityTier, type UpscaleMode } from "../core/graphics";
 import { Storage } from "../platform/Storage";
 import { detectedTier } from "./autoQuality";
 import { createFrameStats, type FrameStats, type MutableFrameStats } from "./frameStats";
 
 /** The Storage key (namespace "settings") holding the player's chosen tier. */
 export const QUALITY_KEY = "graphics.quality";
+/** ADR 0780 §1.7: the Storage key (namespace "settings") holding the player's upscaling mode. */
+export const UPSCALING_KEY = "graphics.upscaling";
 
 let settings: GraphicsSettings = defaultGraphics();
 let current: QualityTier = settings.tiers.find((t) => t.name === settings.defaultTier)!;
@@ -20,6 +22,8 @@ let platform: Platform = "web";
 let effectiveDefault = settings.defaultTier;
 /** ADR 0780 §3.3: the one frame stats object, which the game's renderer refreshes each frame. */
 const frameStats = createFrameStats();
+/** ADR 0780 §1.7: the player's upscaling mode, or null to follow the tier. */
+let upscaling: UpscaleMode | null = null;
 
 const pick = (name: string | undefined): QualityTier | undefined => (name === undefined ? undefined : settings.tiers.find((t) => t.name === name));
 
@@ -106,6 +110,26 @@ export class Graphics {
   /** @internal The writable frame stats the renderer fills (ADR 0780 §3.3). */
   static get _frameStats(): MutableFrameStats {
     return frameStats;
+  }
+
+  /**
+   * The player's temporal upscaling mode (ADR 0780 §1.7): `"nativeAA"` (every pixel), `"quality"`, `"balanced"`,
+   * `"performance"` or `"ultraPerformance"` (FSR 2's names and ratios), or null to follow the active tier's `upscaling`.
+   * It applies only where the tier's anti-aliasing is TAA. Setting it applies at once and saves the choice; an unknown
+   * mode is ignored with a warning.
+   */
+  static get upscaling(): UpscaleMode | null {
+    return upscaling;
+  }
+
+  static set upscaling(mode: UpscaleMode | null) {
+    if (mode !== null && !UPSCALE_MODES.includes(mode)) {
+      console.warn(`[myco] there's no upscaling mode "${String(mode)}"; the modes are ${UPSCALE_MODES.map((m) => `"${m}"`).join(", ")}, or null to follow the quality tier.`);
+      return;
+    }
+    if (mode === upscaling) return;
+    upscaling = mode;
+    void Storage.save(UPSCALING_KEY, mode, "settings").catch((err) => console.warn("[myco] couldn't save the upscaling mode:", err));
   }
 
   /** The active tier's settings. */

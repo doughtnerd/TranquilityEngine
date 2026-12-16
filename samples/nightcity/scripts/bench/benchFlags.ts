@@ -2,7 +2,8 @@
 // nothing in scripts/bench/ does anything, so the sample plays as it always does (in the editor too).
 //
 //   bench=path|poses     the whole fixed path (1,800 frames by default) or 8 fixed poses (for slow machines)
-//   modes=a,b            the upscaling modes to measure, in order (default "native": the only one until the upscaler lands)
+//   modes=a,b            the upscaling modes to measure, in order (`Graphics.upscaling`: nativeAA, quality, balanced,
+//                        performance, ultraPerformance; "native" is nativeAA; default "native")
 //   dynamic=0|1          dynamic resolution (recorded; it has no effect until ADR 0780 Part 2 lands)
 //   size=WxH             the drawing buffer's size, in device pixels (the page's own size when absent)
 //   tier=NAME            the graphics quality tier to apply first (`Graphics.quality`)

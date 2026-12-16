@@ -205,7 +205,8 @@ export interface VolumetricLayout {
  * (`render_forward_clustered.cpp:1461-2653`): opaque pass, sky, the screen and depth copy, then the alpha pass.
  *
  * ADR 0780: with `upscale` on a `taa` camera, the temporal upscaler (`upscale`) runs in `taa`'s place, after the `reactive`
- * mask pass, which follows the half-res composite (FSR 2's autogen reactivity reads the finished internal image). Without
+ * mask pass, which follows the half-res composite (FSR 2's autogen reactivity reads the finished internal image against
+ * the opaque one: so the render pass splits and the `sceneColor` copy is made, with or without a transmissive material). Without
  * `upscale` (or off `taa`) nothing changes. Everything before it draws at the internal resolution, everything after it at
  * the output's.
  */
@@ -229,13 +230,15 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   if (volumetric) passes.push("volumetric");
   if (hairPrepass) passes.push("hairPrepass");
   passes.push("render");
-  const split = sss > 0 || !!ssgi || !!ssr || !!volumetric || transmissive;
+  // ADR 0780 §1.4: the upscaler's reactive mask compares the final image with the opaque one, so an upscaling camera
+  // always splits and always copies the finished opaque image.
+  const split = sss > 0 || !!ssgi || !!ssr || !!volumetric || transmissive || upscaling;
   if (split && decals) passes.push("decals"); // ADR 0779 §2 step 5: on the opaque image, before anything finishes it
   if (sss > 0) passes.push("subsurface");
   if (ssgi) passes.push("ssgi"); // ADR 0762: on the opaque image, before the transparent surfaces draw
   if (ssr) passes.push("ssr");
   if (volumetric) passes.push("volumetricApply");
-  if (transmissive) passes.push("sceneColor"); // ADR 0779 §2 step 7: the finished opaque image, for the transmissive queue
+  if (transmissive || upscaling) passes.push("sceneColor"); // ADR 0779 §2 step 7: the finished opaque image, for the transmissive queue (and ADR 0780 §1.4's reactive mask)
   if (lowRes) passes.push("lowres");
   if (upscaling) passes.push("reactive", "upscale");
   else if (taa) passes.push("taa");

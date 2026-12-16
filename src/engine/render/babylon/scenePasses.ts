@@ -146,6 +146,11 @@ export interface ScenePassOptions {
    * frames whose camera has a transmissive draw in view.
    */
   transmissive?: boolean;
+  /**
+   * ADR 0780 §1.4: the camera upscales, and its reactive mask compares the final image with the opaque one: the render
+   * pass splits and the copy is made in every frame, whether or not a transmissive draw is in view.
+   */
+  copyEveryFrame?: boolean;
 }
 
 /** Adds camera `o.index`'s render pass (and, split, its transparent pass) to `graph`. */
@@ -181,7 +186,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   sortByQueues(render.objectRenderer);
   sortByQueues(scene);
   graph.addTask(render);
-  if (!o.splitTransparent && !o.transmissive) return { render, decals: null, sceneColor: null, transparent: null, output: render.outputTexture, prepass: before };
+  if (!o.splitTransparent && !o.transmissive && !o.copyEveryFrame) return { render, decals: null, sceneColor: null, transparent: null, output: render.outputTexture, prepass: before };
 
   // ADR 0675, 0779 §2: the render pass draws the opaque queues only (opaque, cutout, the sky); decals mark it; it's
   // finished (lit by screen-space GI and reflections, ADR 0762, and fogged from its view depth); its copy is taken for the
@@ -193,7 +198,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   const lists = new QueueLists(scene, o.objects);
   const decals = o.decals ? addDecalPass(graph, scene, o, render, lists) : null;
   o.splitTransparent?.(render.outputTexture, render);
-  const sceneColor = o.transmissive ? addSceneColorCopy(graph, i, render, lists) : null;
+  const sceneColor = o.transmissive || o.copyEveryFrame ? addSceneColorCopy(graph, i, render, lists, !!o.copyEveryFrame, !!o.transmissive) : null;
   const transparent = overImage(new FrameGraphSceneRendererTask(`renderTransparent${i}`, graph, scene, { enableClusteredLights: true }), scene, o, render);
   transparent.objectList = lists.blended;
   transparent.renderDepthOnlyMeshes = false;
@@ -248,10 +253,10 @@ function addDecalPass(graph: FrameGraph, scene: Scene, o: ScenePassOptions, rend
  * the opaque image into its mipmapped back buffer before the alpha pass when a material reads the screen:
  * `copy_effects->copy_to_fb_rect`, `render_forward_clustered.cpp:1461-2653`). The target is allocated with the graph,
  * which has it only while the scene has a transmissive material; the copy runs only in frames whose camera has a
- * transmissive draw in view.
+ * transmissive draw in view. ADR 0780 §1.4: an upscaling camera's copy runs every frame (`always`), for its reactive mask.
  */
-function addSceneColorCopy(graph: FrameGraph, i: number, render: FrameGraphSceneRendererTask, lists: QueueLists): FrameGraphSceneColorTask {
-  const task = new FrameGraphSceneColorTask(`sceneColor${i}`, graph, () => lists.transmissive);
+function addSceneColorCopy(graph: FrameGraph, i: number, render: FrameGraphSceneRendererTask, lists: QueueLists, always: boolean, mips: boolean): FrameGraphSceneColorTask {
+  const task = new FrameGraphSceneColorTask(`sceneColor${i}`, graph, always ? () => true : () => lists.transmissive, mips);
   task.sourceTexture = render.outputTexture;
   graph.addTask(task);
   return task;
@@ -275,6 +280,8 @@ export class FrameGraphSceneColorTask extends FrameGraphTask {
     name: string,
     graph: FrameGraph,
     private readonly wanted: () => boolean,
+    /** A mip chain, for the transmissive queue's rough refraction; without one (only the reactive mask reads it), level 0. */
+    readonly mips = true,
   ) {
     super(name, graph);
     this.outputTexture = graph.textureManager.createDanglingHandle();
@@ -292,7 +299,7 @@ export class FrameGraphSceneColorTask extends FrameGraphTask {
     const target = tm.createRenderTargetTexture(this.name, {
       size: { width: size.width, height: size.height },
       sizeIsPercentage: false,
-      options: { createMipMaps: true, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [this.name] },
+      options: { createMipMaps: this.mips, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [this.name] },
     });
     tm.resolveDanglingHandle(this.outputTexture, target);
     const scene = this._frameGraph.scene;
@@ -303,9 +310,11 @@ export class FrameGraphSceneColorTask extends FrameGraphTask {
       if (!this.wanted()) return;
       context.setTextureSamplingMode(source, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
       context.copyTexture(source);
-      context.generateMipMaps();
-      // Sampled at a level chosen by roughness (`textureLod`), between levels.
-      context.setTextureSamplingMode(this.outputTexture, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE);
+      if (this.mips) {
+        context.generateMipMaps();
+        // Sampled at a level chosen by roughness (`textureLod`), between levels.
+        context.setTextureSamplingMode(this.outputTexture, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE);
+      }
       this.copiedFrame = scene.getFrameId();
     });
     const disabled = this._frameGraph.addRenderPass(`${this.name}_disabled`, true);

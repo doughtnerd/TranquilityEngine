@@ -120,7 +120,7 @@ export class BenchPathSystem implements ISystem {
       this.orbitStartAngle = Math.atan2(p.x - this.orbitCentre.x, p.z - this.orbitCentre.z);
     }
     for (const m of f.modes) (applyMode(m) ? this.modes : this.skipped).push(m);
-    if (this.skipped.length) console.warn(`[nightcity-bench] skipping modes this build can't run yet (no upscaler): ${this.skipped.join(", ")}.`);
+    if (this.skipped.length) console.warn(`[nightcity-bench] skipping modes that aren't upscaling modes (${UPSCALE_MODES.join(", ")}, or native): ${this.skipped.join(", ")}.`);
     if (!this.modes.length) {
       console.warn("[nightcity-bench] no mode to measure: measuring native.");
       this.modes.push("native");
@@ -275,12 +275,20 @@ export class BenchPathSystem implements ISystem {
 
 // --- Helpers --------------------------------------------------------------------------------------------------------
 
+/** The upscaling modes `Graphics.upscaling` takes (ADR 0780 §1.2, FSR 2's names). */
+type UpscaleMode = NonNullable<typeof Graphics.upscaling>;
+const UPSCALE_MODES: readonly UpscaleMode[] = ["nativeAA", "quality", "balanced", "performance", "ultraPerformance"];
+
 /**
- * Apply an upscaling mode; false when this build can't run it. Until the upscaler lands (ADR 0780 wave 2) the only mode
- * is "native", which is what the renderer always does. Wave 2 sets `Graphics.upscaling` here.
+ * Apply an upscaling mode through the player's setting (`Graphics.upscaling`, ADR 0780 §1.7); false for a name that isn't
+ * one. "native" (the bench's first name for it, kept so earlier baselines still compare) is Native AA. A mode applies
+ * only where the tier's anti-aliasing is TAA.
  */
 function applyMode(mode: string): boolean {
-  return mode === "native";
+  const m = mode === "native" ? "nativeAA" : (UPSCALE_MODES.find((x) => x === mode) ?? null);
+  if (m === null) return false;
+  Graphics.upscaling = m;
+  return true;
 }
 
 /** The control points of the scene's BenchPath node (its children's world positions), or null without one (or with fewer than 2). */
