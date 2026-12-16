@@ -200,7 +200,7 @@ export interface BabylonFeature {
    * ADR 0276: add the meshes that cast shadows this frame (after the `content` phase). Only the meshes
    * feature casts: sprites, tiles, water and UI are flat, unlit or transparent and never have.
    */
-  casters?(out: AbstractMesh[]): void;
+  casters?(out: Sink<AbstractMesh>): void;
   /**
    * ADR 0276: whether what it draws has loaded (a MeshRenderer's model); absent means always. A World's
    * first frames and its probe captures wait for every loaded feature's (`FeatureSyncContext.ready`).

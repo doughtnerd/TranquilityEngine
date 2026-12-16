@@ -22,6 +22,7 @@ import { thinInstancesVersion } from "./localShadows";
 import { fadesIn } from "./lodFade";
 import { shadowMoves } from "./movingShadows";
 import type { Casters, CascadeExpander, CustomRenderList } from "./shadowCulling";
+import type { Sink } from "./refill";
 
 /** The parts of Babylon 9.32's cascaded generator this drives. */
 interface Cascades {
@@ -62,14 +63,19 @@ interface Seen {
  * Follows the casters that have a mesh of their own (those that stand for many are followed by their expander): which
  * move, and where still ones came, went or changed.
  */
+function pushAll(out: Sink<number>, values: readonly number[]): void {
+  for (let i = 0; i < values.length; i++) out.push(values[i]!);
+}
+
 export class CasterWatch {
   private readonly seen = new Map<AbstractMesh, Seen>();
   private frame = 0;
 
   /** Read this frame's casters, adding to `changed` the boxes where still ones aren't as they were. */
-  read(meshes: readonly AbstractMesh[], expander: CascadeExpander | null, changed: number[]): void {
+  read(meshes: readonly AbstractMesh[], expander: CascadeExpander | null, changed: Sink<number>): void {
     const frame = ++this.frame;
-    for (const mesh of meshes) {
+    for (let k = 0; k < meshes.length; k++) {
+      const mesh = meshes[k]!;
       if (!mesh || expander?.claims(mesh) || !mesh.isEnabled() || !mesh.isVisible) continue;
       mesh.computeWorldMatrix();
       const flag = mesh.getWorldMatrix().updateFlag, thin = thinInstancesVersion(mesh), material = mesh.material;
@@ -85,7 +91,7 @@ export class CasterWatch {
       const source = (mesh as { sourceMesh?: AbstractMesh }).sourceMesh ?? mesh;
       const still = !mesh.skeleton && !mesh.morphTargetManager && frame - s.movedAt >= s.settle && !shadowMoves(material) && !fadesIn(source);
       if (s.still && (!still || s.material !== material)) {
-        changed.push(...s.box);
+        pushAll(changed, s.box);
         s.still = false;
         if (s.movedAt === frame) s.settle = settleAgain(s.settle);
       }
@@ -95,14 +101,20 @@ export class CasterWatch {
       const { minimumWorld: lo, maximumWorld: hi } = mesh.getBoundingInfo().boundingBox;
       s.box.length = 0;
       s.box.push(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
-      changed.push(...s.box);
+      pushAll(changed, s.box);
     }
-    for (const [mesh, s] of this.seen) {
-      if (s.at === frame) continue;
-      if (s.still) changed.push(...s.box);
-      this.seen.delete(mesh);
-    }
+    // Those gone since: `forEach` with a callback made once (a Map's `for…of` allocates its iterator each frame).
+    this.sweeping = changed;
+    this.seen.forEach(this.sweep);
+    this.sweeping = null;
   }
+
+  private sweeping: Sink<number> | null = null;
+  private readonly sweep = (s: Seen, mesh: AbstractMesh): void => {
+    if (s.at === this.frame) return;
+    if (s.still) pushAll(this.sweeping!, s.box);
+    this.seen.delete(mesh); // Map's forEach visits what's left as it was
+  };
 
   moves(mesh: AbstractMesh): boolean {
     return !this.seen.get(mesh)?.still;

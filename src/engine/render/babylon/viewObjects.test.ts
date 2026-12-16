@@ -54,7 +54,7 @@ describe("per-view object lists (ADR 0542 §3)", () => {
   it("keeps the unowned meshes from frame to frame: asks only about new meshes, and again after a removal or with other drawings (CPU pass 3)", () => {
     const sprite = new Mesh("sprite", scene);
     const lod0 = new Mesh("lod0", scene);
-    const owned = [lod0];
+    const owned: AbstractMesh[] = [lod0];
     let asked: string[] = [];
     const counting: ViewDrawing = { ...drawing(owned, [[lod0]]), owns: (m) => (asked.push(m.name), owned.includes(m)) };
     const objects = new ViewObjectLists(scene);

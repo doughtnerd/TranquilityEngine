@@ -21,6 +21,7 @@ import { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import type { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { CasterSize } from "../visibility/casterCulling";
+import type { Sink } from "./refill";
 
 export type { CasterSize } from "../visibility/casterCulling";
 
@@ -44,7 +45,7 @@ export interface CascadeExpander {
   /** Whether `expand` would take `mesh`. */
   claims(mesh: AbstractMesh): boolean;
   /** Add to `out` the boxes where still casters came, went or changed since the last call. */
-  changes(out: number[]): void;
+  changes(out: Sink<number>): void;
 }
 
 /**

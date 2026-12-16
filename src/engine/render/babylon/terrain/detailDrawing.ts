@@ -38,6 +38,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Sink } from "../refill";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
 import "@babylonjs/core/Meshes/thinInstanceMesh.js";
@@ -441,7 +442,7 @@ class KindDrawing {
       }
   }
 
-  casters(out: AbstractMesh[]): void {
+  casters(out: Sink<AbstractMesh>): void {
     if (!this.kind.castShadows) return;
     for (const c of this.chunks.values()) for (const m of c.meshes) if (m.isEnabled()) out.push(m);
   }
@@ -580,9 +581,9 @@ export class BabylonTerrainDetails {
     for (const k of this.kinds) k.setVisible(visible);
   }
 
-  casters(out: unknown[]): void {
+  casters(out: Sink<AbstractMesh>): void {
     if (!this.visible) return;
-    for (const k of this.kinds) k.casters(out as AbstractMesh[]);
+    for (const k of this.kinds) k.casters(out);
   }
 
   dispose(): void {

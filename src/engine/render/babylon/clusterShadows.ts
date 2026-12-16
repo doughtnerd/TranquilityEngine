@@ -46,6 +46,7 @@ import { ClusterDepthDraw, type ClusterCutout, type ClusterDepthDevice, type Clu
 import { NO_BIN, type ClusterBinId, type ClusterScene, type ClusterViewId } from "../clusters/index";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { queueOfMaterial } from "./queues";
+import type { Sink } from "./refill";
 
 /** The device calls this needs: the depth draw's and samplers. */
 export interface ClusterShadowDevice extends ClusterDepthDevice {
@@ -288,7 +289,7 @@ export class ClusterShadows {
    * Add to `out` the boxes where still cluster casters came or went since the last call (ADR 0741). Once a frame; a map
    * no longer followed (its generator was made anew) lets its views and slots go.
    */
-  changes(out: number[]): void {
+  changes(out: Sink<number>): void {
     for (let i = this.followed.length - 1; i >= 0; i--) {
       const f = this.followed[i]!;
       if (this.frame - f.usedAt > FOLLOW_FRAMES) this.unfollow(f.generator);
