@@ -5,6 +5,9 @@
  * difference to the camera's opaque image (`subsurfaceShaders.ts`). The rules (the profile, the samples, the rotation,
  * the profile table) are in `render/subsurface.ts`; the frame makes the target and the task from the camera's pass plan
  * and sets the task's values each frame (`prepare`), without a rebuild.
+ *
+ * ADR 0780 §2.2: the pass draws into the sub-rectangle of the image the camera's `ViewportScale` covers this frame
+ * (dynamic resolution) and reads through it; without one it draws the whole image (full scale).
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
@@ -15,8 +18,10 @@ import { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Tex
 import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { Color4 } from "@babylonjs/core/Maths/math.color.js";
+import type { IViewportLike } from "@babylonjs/core/Maths/math.like.js";
 import { SUBSURFACE_MAX_SAMPLES, subsurfaceDiskSamples, subsurfaceRotation, type SubsurfaceProfileTable } from "../subsurface";
 import { SUBSURFACE_SAMPLERS, SUBSURFACE_UNIFORMS, subsurfacePass } from "./subsurfaceShaders";
+import { ViewportScale } from "./viewportScale";
 
 type Size = { width: number; height: number };
 
@@ -55,8 +60,12 @@ export class FrameGraphSubsurfaceTask extends FrameGraphTask {
   depthTexture: FrameGraphTextureHandle | undefined;
   albedoTexture: FrameGraphTextureHandle | undefined;
   camera: Camera | undefined;
+  /** ADR 0780 §2.2: the camera's internal viewport, read each frame; null: the whole image (full scale). */
+  viewport: ViewportScale | null = null;
 
   private readonly blur: EffectWrapper;
+  /** This frame's sub-rectangle, relative (Babylon's viewport, set as the pass runs). */
+  private readonly rect: IViewportLike = { x: 0, y: 0, width: 1, height: 1 };
   /** The disk's unit samples (fixed for the task's sample count). */
   private readonly samples = new Float32Array(4 * SUBSURFACE_MAX_SAMPLES);
   /** The profile table's data this frame (the table's own array: read when the pass runs). */
@@ -118,6 +127,8 @@ export class FrameGraphSubsurfaceTask extends FrameGraphTask {
     }
     const tm = this._frameGraph.textureManager;
     const size = tm.getTextureDescription(color).size;
+    const view = this.viewport ?? new ViewportScale();
+    if (!this.viewport) view.configure(size.width, size.height, 1);
     const pass = this._frameGraph.addRenderPass(this.name);
     pass.setRenderTarget(color);
     pass.addDependencies([diffuse, depth, albedo]);
@@ -125,13 +136,18 @@ export class FrameGraphSubsurfaceTask extends FrameGraphTask {
       const effect = this.blur.drawWrapper.effect;
       const profiles = this.profiles;
       if (!effect || !profiles) return;
+      this.rect.width = view.viewportWidth;
+      this.rect.height = view.viewportHeight;
+      context.setViewport(this.rect);
       context.applyFullScreenEffect(
         this.blur.drawWrapper,
         () => {
           const p = camera.getProjectionMatrix().m;
           const ortho = p[11] === 0 && p[15] === 1;
           effect.setFloat4("sssProj", p[0]!, p[5]!, ortho ? 1 : 0, METRES_PER_MM);
-          effect.setFloat4("sssFrame", this.cos, this.sin, size.width, size.height);
+          // The per-pixel turn's pixels: those drawn this frame.
+          effect.setFloat4("sssFrame", this.cos, this.sin, Math.round(size.width * view.viewportWidth), Math.round(size.height * view.viewportHeight));
+          view.bind(effect);
           effect.setFloatArray4("sssSamples", this.samples);
           effect.setFloatArray4("sssProfiles", profiles);
           context.bindTextureHandle(effect, "sssDiffuse", diffuse);
@@ -143,7 +159,7 @@ export class FrameGraphSubsurfaceTask extends FrameGraphTask {
         false,
         false,
         false,
-        false,
+        true, // the viewport set above
         Constants.ALPHA_ONEONE, // added to the image: (blurred − diffuse) × albedo
       );
     });
@@ -161,7 +177,17 @@ export class FrameGraphSubsurfaceTask extends FrameGraphTask {
  */
 export function addSubsurfacePass(
   graph: FrameGraph,
-  o: { index: number; camera: Camera; samples: number; color: FrameGraphTextureHandle; diffuse: FrameGraphTextureHandle; depth: FrameGraphTextureHandle; albedo: FrameGraphTextureHandle },
+  o: {
+    index: number;
+    camera: Camera;
+    samples: number;
+    color: FrameGraphTextureHandle;
+    diffuse: FrameGraphTextureHandle;
+    depth: FrameGraphTextureHandle;
+    albedo: FrameGraphTextureHandle;
+    /** ADR 0780 §2.2: the camera's internal viewport (dynamic resolution); without it, the whole image. */
+    viewport?: ViewportScale;
+  },
 ): FrameGraphSubsurfaceTask {
   const task = new FrameGraphSubsurfaceTask(`subsurface${o.index}`, graph, o.samples);
   task.colorTexture = o.color;
@@ -169,6 +195,7 @@ export function addSubsurfacePass(
   task.depthTexture = o.depth;
   task.albedoTexture = o.albedo;
   task.camera = o.camera;
+  task.viewport = o.viewport ?? null;
   graph.addTask(task);
   return task;
 }

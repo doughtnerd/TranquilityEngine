@@ -252,11 +252,13 @@ describe("the subsurface pass's shader (ADR 0691 §2)", () => {
   const table = new SubsurfaceProfileTable(() => {});
   const id = table.add(SKIN);
   const profiles = Array.from({ length: SUBSURFACE_MAX_PROFILES }, (_, k) => Array.from(table.data.slice(4 * k, 4 * k + 4)));
+  /** The internal viewport at full scale (ADR 0780 §2.2): the whole target. */
+  const FULL: Record<string, V> = { mycoViewport: [1, 1, 1, 1], mycoViewportTexel: [1e-6, 1e-6, 1e6, 1e6] };
   /** The pass at `uv` over a scene 1 m away, a 90° view (P00 = P11 = 1), 1024 texels square. */
-  const run = (diffuse: (uv: V) => V, depth: (uv: V) => V = () => [1, 0, 0, 1], uv: V = [0.5, 0.5]) =>
+  const run =(diffuse: (uv: V) => V, depth: (uv: V) => V = () => [1, 0, 0, 1], uv: V = [0.5, 0.5], view: Record<string, V> = FULL) =>
     subsurfacePass(n)
       .source.js({
-        uniforms: { sssProj: [1, 1, 0, 0.001], sssFrame: [1, 0, 1024, 1024], sssSamples: samples, sssProfiles: profiles },
+        uniforms: { sssProj: [1, 1, 0, 0.001], sssFrame: [1, 0, 1024, 1024], sssSamples: samples, sssProfiles: profiles, ...view },
         textures: { sssDiffuse: diffuse, sssDepth: depth, sssAlbedo: () => [0.5, 0.5, 0.5, 1] },
       })
       .fn("mycoSubsurface")(uv) as V;
@@ -293,6 +295,29 @@ describe("the subsurface pass's shader (ADR 0691 §2)", () => {
     for (let c = 0; c < 3; c++) expect(Math.abs(notSkin[c]!)).toBeLessThan(1e-9);
   });
 
+  // ADR 0780 §2.2: at half scale the pass draws the bottom-left half of each axis of a 2048-texel target and reads it there.
+  const HALF: Record<string, V> = { mycoViewport: [0.5, 0.5, 1, 1], mycoViewportTexel: [1 / 2048, 1 / 2048, 2048, 2048] };
+
+  it("below the max scale, blurs the same picture in this frame's sub-rectangle", () => {
+    const edge = (uv: V): V => (uv[0]! < 0.5 ? [1, 1, 1, skin] : [0, 0, 0, skin]);
+    const halfEdge = (uv: V): V => (uv[0]! < 0.25 ? [1, 1, 1, skin] : [0, 0, 0, skin]); // the same edge, in the sub-rectangle
+    const full = run(edge, undefined, [0.5005, 0.5]);
+    const half = run(halfEdge, undefined, [0.5005, 0.5], HALF);
+    for (let c = 0; c < 4; c++) expect(half[c]!).toBeCloseTo(full[c]!, 9);
+  });
+
+  it("below the max scale, never reads past the sub-rectangle", () => {
+    const read: V[] = [];
+    // Skin lit evenly inside the sub-rectangle; beyond it, stale texels of a brighter frame.
+    const diffuse = (uv: V): V => (read.push(uv), uv[0]! > 0.5 || uv[1]! > 0.5 ? [9, 9, 9, skin] : [0.4, 0.4, 0.4, skin]);
+    const out = run(diffuse, undefined, [0.9995, 0.9995], HALF);
+    for (let c = 0; c < 3; c++) expect(Math.abs(out[c]!)).toBeLessThan(1e-9);
+    for (const [x, y] of read) {
+      expect(x).toBeLessThanOrEqual(0.5 - 0.5 / 2048 + 1e-12);
+      expect(y).toBeLessThanOrEqual(0.5 - 0.5 / 2048 + 1e-12);
+    }
+  });
+
   it("registers a variant per sample count in WGSL and GLSL, declaring its uniforms and textures", () => {
     expect([...SUBSURFACE_PASSES.keys()].sort((a, b) => a - b)).toEqual([11, 21, 32]);
     expect(subsurfacePass(21).samples).toBe(21);
@@ -319,7 +344,7 @@ describe("the subsurface pass's shader (ADR 0691 §2)", () => {
       expect(wgsl).not.toMatch(/\b(VAR|FN|UNI|KTEX|KV[234]|KF)\b/);
       expect(glsl).not.toMatch(/\b(VAR|FN|UNI|KTEX|KV[234]|KF)\b/);
     }
-    expect(SUBSURFACE_UNIFORMS).toEqual(["sssProj", "sssFrame", "sssSamples", "sssProfiles"]);
+    expect(SUBSURFACE_UNIFORMS).toEqual(["sssProj", "sssFrame", "sssSamples", "sssProfiles", "mycoViewport", "mycoViewportTexel"]);
   });
 });
 
