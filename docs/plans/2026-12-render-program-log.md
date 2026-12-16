@@ -435,3 +435,4 @@
 - **Open:** loaders don't yet open `.mycoclusters` by range (`openClusterFile` → `addMesh(mesh, source)`), so streaming
   works by budget from memory; the public `Graphics.clusters` (proposal below); page fetches allocate a promise each.
 - **Agent hygiene:** it edited with heredoc and `sed` scripts against rule 3; committed content unaffected.
+- **Started:** M4 wave 2 (VSM raster, task, casters, projection, forward lookups); `lighting.ts` lines wait for M5's merge.
