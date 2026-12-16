@@ -53,9 +53,14 @@ describe("the shadow maps' per-frame update (CPU pass 3, zero allocation)", () =
     expect(lists[0]).toBeTypeOf("function");
     expect(lists[1]).toBeTypeOf("function");
 
-    const found = await allocationsIn(/render\/babylon\/(shadowPasses|cascadeBias)\.ts/, () => {
-      for (let i = 0; i < 400; i++) frame();
-    });
+    // Measured twice when the first shows something: V8 optimising the code mid-run allocates once (a busy machine
+    // optimises later), while code that allocates every frame shows both times.
+    const measure = () =>
+      allocationsIn(/render\/babylon\/(shadowPasses|cascadeBias)\.ts/, () => {
+        for (let i = 0; i < 400; i++) frame();
+      });
+    let found = await measure();
+    if (found.length) found = await measure();
     expect(found).toEqual([]);
     expect(tasks.map((t) => t.shadowGenerator?.getShadowMap()?.getCustomRenderList)).toEqual(lists);
   });

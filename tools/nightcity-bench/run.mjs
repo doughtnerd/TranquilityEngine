@@ -64,7 +64,7 @@ const PREFIX = "[nightcity-bench]";
 
 // --- Options ----------------------------------------------------------------------------------------------------------
 
-const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--stack", "--wait-warm"];
+const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--max-define-work", "--stack", "--wait-warm", "--quiet"];
 const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn"];
 
 /** The command line as options. Throws on a bad one. */

@@ -49,6 +49,8 @@ const SETUP = new Set([
   // Replayed draws key their state on the material's (ADR 0737): a copy of Babylon's, not a decision.
   "engine/render/babylon/steadyMaterials.ts",
   "engine/render/babylon/drawStamps.ts",
+  // A caster's shadow readiness kept while what Babylon's `isReady` reads holds (CPU pass 3): the same questions, no decision.
+  "engine/render/babylon/shadowReadiness.ts",
   // Fixes to Babylon's own shaders and materials, which implement its blending rules.
   "engine/render/babylon/babylonShaderFixes.ts",
 ]);

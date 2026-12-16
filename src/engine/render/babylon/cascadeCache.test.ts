@@ -101,7 +101,10 @@ describe("casters a kept cascade follows (ADR 0741)", () => {
     };
     run(3000); // the first frames see each caster and settle; the rest are steady
     expect(changed.items).toEqual([]);
-    expect(await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400))).toEqual([]);
+    // Measured twice when the first shows something: V8 optimising mid-run allocates once, a per-frame allocation twice.
+    let found = await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400));
+    if (found.length) found = await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400));
+    expect(found).toEqual([]);
   });
 
   it("draws a kept cascade's movers pass for movers drawn by others (cluster casters), with none of its own (ADR 0781 §7)", async () => {
