@@ -126,7 +126,7 @@ describe("glTF models (ADR 0088)", () => {
     expect(paint.physical).toMatchObject({ clearcoat: 0.5, clearcoatRoughness: 0.25 });
     expect(glass).toMatchObject({ alphaMode: "blend", opacity: 0.5, doubleSided: true });
     const [sticker] = decal.surfaces;
-    expect(sticker).toMatchObject({ unlit: true, alphaMode: "mask", alphaCutoff: 0.3 });
+    expect(sticker).toMatchObject({ unlit: true, alphaMode: "cutout", alphaCutoff: 0.3 });
     expect(sticker.map?.src).toMatch(/^data:image\/png/);
     expect(sticker.map?.mimeType).toBe("image/png");
     // KHR_texture_transform (offset 0.5, scale 0.5 in u) baked into the UVs, then V flipped to the engine's v-up.
