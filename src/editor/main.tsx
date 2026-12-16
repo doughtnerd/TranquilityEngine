@@ -18,6 +18,7 @@ import { installMessageLog } from "./messages";
 import { setLodHost } from "../engine/models/lod/cache";
 import { workerImportGenerators } from "../engine/models/lod/workerGenerator";
 import { setLightmapUvHost } from "../engine/models/lightmapUv/cache";
+import { memoryClusterCache, setClusterHost } from "../engine/models/meshClusters";
 import { prefetchWhenIdle } from "./prefetch";
 import { projectLightmapUvCache, projectLodCache } from "./lodDiskCache";
 import { projectLightmapUvStore } from "./lightmapUvStore";
@@ -36,10 +37,11 @@ import { forEachChildWindow } from "./windows/editorWindows";
 registerCoreAssetKinds();
 // Generated LOD levels (ADR 0542) and lightmap UVs (ADR 0690 §2): the editor generates them in one worker; lightmap UVs
 // are also stored beside each model as `<model>.lightmapuv` (ADR 0695), which games, the export and tools read. Games
-// never generate either.
+// never generate either. Cluster meshes (ADR 0781 §1) are built in the same worker and kept for the session.
 const importGenerators = workerImportGenerators();
 setLodHost({ generate: importGenerators.lods, cache: projectLodCache() });
 setLightmapUvHost({ generate: importGenerators.lightmapUvs, cache: projectLightmapUvCache(), store: projectLightmapUvStore() });
+setClusterHost({ generate: importGenerators.clusters, cache: memoryClusterCache() });
 
 const session = () => import("./session");
 const opening = () => import("./editorOpening");

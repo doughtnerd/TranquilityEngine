@@ -215,10 +215,10 @@ describe("glTF animation import (ADR 0371)", () => {
     // Baked with other animation settings: refused (the caller loads the file instead).
     expect(decodeBakedModel(bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => p)).toBeNull();
     // Another version, older or newer, is refused.
-    for (const version of [4, 7]) {
+    for (const version of [4, 8]) {
       const copy = bytes.slice();
       new DataView(copy.buffer).setUint32(8, version, true);
-      expect(() => decodeBakedModel(copy.buffer as ArrayBuffer, settings, (p) => p)).toThrow(new RegExp(`version ${version}; this engine reads 5 and 6`));
+      expect(() => decodeBakedModel(copy.buffer as ArrayBuffer, settings, (p) => p)).toThrow(new RegExp(`version ${version}; this engine reads 5, 6 and 7`));
     }
   });
 });

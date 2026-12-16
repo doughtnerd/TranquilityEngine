@@ -200,7 +200,7 @@ describe("models with generated levels", () => {
     expectShared(mesh);
   }, 60_000);
 
-  it("bake into .mycomesh version 6 and decode to the same levels, re-baked when the lod settings change", async () => {
+  it("bake into .mycomesh version 7 and decode to the same levels, re-baked when the lod settings change", async () => {
     use({ "models/baked-rock.obj": OBJ_URL, "models/baked-rock.obj.meta.json": SIDECAR });
     setLodHost({ generate: generateLods, cache: memoryLodCache() });
     setLightmapUvHost({ generate: (s) => lightmapUvsFor(s), cache: memoryLightmapUvCache() }); // as the editor (ADR 0690 §2)
@@ -208,7 +208,7 @@ describe("models with generated levels", () => {
     setLodHost(null); // the export bakes inline without the editor's hosts
     setLightmapUvHost(null);
     const { bytes } = await bakeModelFile("models/baked-rock.obj");
-    expect(new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true)).toBe(6);
+    expect(new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true)).toBe(7);
     const decoded = decodeBakedModel(bytes.slice().buffer, settingsWithLod(), (p) => p)!;
     const [mesh] = decoded.meshes;
     expectShared(mesh);
@@ -258,7 +258,7 @@ describe("models with generated levels", () => {
     const { bytes } = await bakeModelFile("models/old-rock.obj");
     const old = bytes.slice();
     new DataView(old.buffer).setUint32(8, 4, true);
-    expect(() => decodeBakedModel(old.buffer, defaultImportSettings(), (p) => p)).toThrow(/version 4; this engine reads 5 and 6/);
+    expect(() => decodeBakedModel(old.buffer, defaultImportSettings(), (p) => p)).toThrow(/version 4; this engine reads 5, 6 and 7/);
   });
 
   it("move with one mesh into its node's space: every level, the bounds and the stand-in (ADR 0118, 0776)", async () => {

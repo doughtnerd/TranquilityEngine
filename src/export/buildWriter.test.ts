@@ -93,6 +93,18 @@ describe("writeWebBuild", () => {
     expect(progress.every(([, t]) => t === total)).toBe(true);
   });
 
+  it("writes a model's cluster file beside its baked model when the bake made one, and lists it (ADR 0781 §2)", async () => {
+    const { options, file } = setup();
+    const models = { "project.json": "{}", "models/crate.obj": "o crate\n", "models/rock.obj": "o rock\n" };
+    const bake = async (path: string) => ({ bytes: new Uint8Array([77]), dropped: [], clusters: path === "models/rock.obj" ? new Uint8Array([1, 2, 3, 4]) : null });
+    const written = await writeWebBuild(plan(["project.json", "models/crate.obj", "models/rock.obj"]), { ...options, project: source(models), bake });
+    expect(file("project/models/rock.obj.mycoclusters")).toEqual(new Uint8Array([1, 2, 3, 4]));
+    expect(written.manifest.files).toContain("models/rock.obj.mycoclusters");
+    expect(file("project/models/crate.obj.mycoclusters")).toBeUndefined();
+    expect(written.manifest.files).not.toContain("models/crate.obj.mycoclusters");
+    expect(written.manifest.files).toContain("models/crate.obj.mycomesh");
+  });
+
   it("writes a processed image once, in place of its copy, without reading the original for the copy", async () => {
     const { options, file, project, progress, writes } = setup();
     await writeWebBuild(plan(), options);
