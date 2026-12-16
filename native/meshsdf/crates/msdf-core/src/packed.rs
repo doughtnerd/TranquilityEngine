@@ -62,7 +62,14 @@ pub fn from_bytes(bytes: &[u8]) -> Option<MeshField> {
     if bytes.len() < HEADER_WORDS * 4 {
         return None;
     }
-    let w = |i: usize| u32::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]]);
+    let w = |i: usize| {
+        u32::from_le_bytes([
+            bytes[i * 4],
+            bytes[i * 4 + 1],
+            bytes[i * 4 + 2],
+            bytes[i * 4 + 3],
+        ])
+    };
     if w(0) != MAGIC || w(1) != VERSION || w(13) != BAND_VOXELS as u32 {
         return None;
     }
@@ -77,7 +84,11 @@ pub fn from_bytes(bytes: &[u8]) -> Option<MeshField> {
     Some(MeshField {
         dims,
         mip_dims,
-        min: [f32::from_bits(w(8)), f32::from_bits(w(9)), f32::from_bits(w(10))],
+        min: [
+            f32::from_bits(w(8)),
+            f32::from_bits(w(9)),
+            f32::from_bits(w(10)),
+        ],
         voxel: f32::from_bits(w(11)),
         flags: w(12),
         triangles: w(14),
@@ -122,7 +133,11 @@ mod tests {
             mip: vec![2],
         });
         bytes.push(0);
-        assert_eq!(from_bytes(&bytes), None, "a length that doesn't match the dims");
+        assert_eq!(
+            from_bytes(&bytes),
+            None,
+            "a length that doesn't match the dims"
+        );
         bytes.pop();
         bytes[0] = b'X';
         assert_eq!(from_bytes(&bytes), None, "another magic");

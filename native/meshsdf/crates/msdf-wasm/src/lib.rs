@@ -24,8 +24,20 @@ pub fn source_hash() -> String {
 
 /// The packed field of the triangles `indices` over `positions`, built with `resolution` and `two_sided`.
 #[wasm_bindgen]
-pub fn build(positions: &[f32], indices: &[u32], resolution: u32, two_sided: bool) -> Result<Vec<u8>, JsError> {
-    msdf_core::build(positions, indices, &Settings { resolution, two_sided })
-        .map(|field| packed::to_bytes(&field))
-        .map_err(|e| JsError::new(&e.to_string()))
+pub fn build(
+    positions: &[f32],
+    indices: &[u32],
+    resolution: u32,
+    two_sided: bool,
+) -> Result<Vec<u8>, JsError> {
+    msdf_core::build(
+        positions,
+        indices,
+        &Settings {
+            resolution,
+            two_sided,
+        },
+    )
+    .map(|field| packed::to_bytes(&field))
+    .map_err(|e| JsError::new(&e.to_string()))
 }

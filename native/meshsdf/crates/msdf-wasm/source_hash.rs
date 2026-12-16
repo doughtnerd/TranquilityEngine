@@ -23,7 +23,12 @@ use std::path::{Path, PathBuf};
 pub const SKIPPED_DIRS: [&str; 3] = ["target", "vectors", "tests"];
 
 /// File names hashed besides `*.rs`.
-pub const HASHED_NAMES: [&str; 4] = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "config.toml"];
+pub const HASHED_NAMES: [&str; 4] = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "config.toml",
+];
 
 /// The prefix of lb-core's keys.
 pub const LB_CORE_PREFIX: &str = "lb-core";
@@ -49,12 +54,18 @@ fn collect(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        let key = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        let key = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
         if file_type.is_dir() {
             if !SKIPPED_DIRS.contains(&name.as_str()) {
                 collect(&entry.path(), &key, out);
             }
-        } else if file_type.is_file() && (name.ends_with(".rs") || HASHED_NAMES.contains(&name.as_str())) {
+        } else if file_type.is_file()
+            && (name.ends_with(".rs") || HASHED_NAMES.contains(&name.as_str()))
+        {
             out.push((key, entry.path()));
         }
     }
@@ -80,7 +91,8 @@ pub fn normalise(contents: &[u8]) -> Vec<u8> {
 pub fn source_hash(roots: &[(&str, &Path)]) -> [u8; 16] {
     let mut hasher = Sha256::new();
     for (key, path) in hashed_files(roots) {
-        let raw = fs::read(&path).unwrap_or_else(|e| panic!("cannot read {} for the source hash: {e}", path.display()));
+        let raw = fs::read(&path)
+            .unwrap_or_else(|e| panic!("cannot read {} for the source hash: {e}", path.display()));
         let contents = normalise(&raw);
         hasher.update(key.as_bytes());
         hasher.update([0u8]);

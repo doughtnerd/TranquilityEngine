@@ -18,8 +18,8 @@
 //!    exact distance at its own voxel centres (twice the voxel, the same box corner) in its own band, so it reaches
 //!    twice as far: the coarse field that skips empty space.
 //!
-//! The winding: a back face is one whose normal (`(v1 − v0) × (v2 − v0)`) faces along the ray. A mesh whose signed
-//! volume is negative is wound the other way, so its faces are flipped first (`FLAG_FLIPPED`).
+//! The winding is the engine's one winding (ADR 0546, `src/engine/scene/winding.ts`), taken as it is: a front face's
+//! outward normal is `(v2 − v0) × (v1 − v0)`, and a back hit is one whose outward normal faces along the ray.
 //!
 //! Deterministic: no randomness, no threads, so the native and wasm builds agree up to their maths libraries' last
 //! bits. The packed form (`packed`) is what the wasm boundary hands back.
@@ -50,8 +50,6 @@ pub const VIRTUAL_SURFACE_VOXELS: f32 = 4.0;
 pub const FLAG_OPEN: u32 = 1;
 /// Built with `two_sided`: every face a thin sheet.
 pub const FLAG_TWO_SIDED: u32 = 2;
-/// The mesh's signed volume was negative, so its faces were flipped before the sign rays.
-pub const FLAG_FLIPPED: u32 = 4;
 
 /// What a build takes (the import setting `ImportSettings.distanceField`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,7 +106,9 @@ impl core::fmt::Display for BuildError {
         f.write_str(match self {
             BuildError::BadLengths => "positions must be xyz triples and indices whole triangles",
             BuildError::IndexOutOfRange => "an index is past the vertices",
-            BuildError::NoSurface => "the mesh has no triangle with area, or a position that isn't finite",
+            BuildError::NoSurface => {
+                "the mesh has no triangle with area, or a position that isn't finite"
+            }
         })
     }
 }

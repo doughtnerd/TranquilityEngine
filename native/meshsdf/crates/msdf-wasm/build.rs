@@ -22,9 +22,14 @@ fn watch(root: &Path) {
 }
 
 fn main() {
-    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+    let manifest =
+        PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let root = manifest.join("..").join("..");
-    let lb_core = root.join("..").join("lightbake").join("crates").join("lb-core");
+    let lb_core = root
+        .join("..")
+        .join("lightbake")
+        .join("crates")
+        .join("lb-core");
     watch(&root);
     watch(&lb_core);
     let hash = source_hash::source_hash(&[("", &root), (source_hash::LB_CORE_PREFIX, &lb_core)]);

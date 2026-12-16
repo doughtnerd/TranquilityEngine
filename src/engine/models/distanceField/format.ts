@@ -25,8 +25,6 @@ export const FIELD_BAND_VOXELS = 4;
 export const FIELD_FLAG_OPEN = 1;
 /** `MeshField.flags`: built two-sided (every face a thin sheet). */
 export const FIELD_FLAG_TWO_SIDED = 2;
-/** `MeshField.flags`: the mesh was wound inside out (negative signed volume) and its faces were flipped. */
-export const FIELD_FLAG_FLIPPED = 4;
 
 /** The file's format name. */
 export const MESH_FIELD_FORMAT = "myco.meshsdf@1";
