@@ -41,12 +41,13 @@
  * this material; a hair graph without a clip, the hair threshold), as a mask material's colour does (ADR 0760 §1, Unity's
  * per-texture "preserve coverage"); a threshold that varies per pixel, or a linear (data) texture, loads as before.
  *
- * Shadows: a graph with a vertex offset gives its material a `ShadowDepthWrapper`, so shadow maps draw
- * the displaced mesh. The wrapper is
- * standalone over a second, unlit PBR material carrying the graph's vertex code only (no surface code),
- * and Babylon splices its shadow-map code into that material's shaders: plain, cascaded and point-light
- * (cube) maps alike. Graphs without an offset draw their shadows with Babylon's own shadow shader.
- * Shadows ignore the graph's alpha clip.
+ * Shadows: a graph with a vertex offset, or whose alpha shapes its shadow (a clip, hair, or a transparent graph with
+ * `depthPrepass`: `shadowReadsAlpha`), gives its material a `ShadowDepthWrapper`, so shadow maps draw the displaced
+ * mesh with the surface's holes. The wrapper is standalone over a second, unlit PBR material carrying the graph's
+ * vertex code and, where the alpha counts, its body, alpha and clip (no other surface code); Babylon splices its
+ * shadow-map code into that material's shaders: plain, cascaded and point-light (cube) maps alike. The clip there is
+ * the plain test at the graph's threshold (ADR 0779 §3), and a `depthPrepass` surface's dither reads the graph's alpha
+ * (ADR 0779 M1 wave 3). Other graphs draw their shadows with Babylon's own shadow shader.
  *
  * Graphs are WebGPU only (they compile to WGSL alone, ADR 0081): on the WebGL2 fallback the plugin
  * turns itself off and the material draws as plain PBR (with plain shadows), with one warning from the
@@ -381,12 +382,48 @@ function physicalPoints(p: Partial<Record<PhysicalInput, string>>): { [P in PbrP
 }
 
 /**
- * @internal The graph's code in the shadow-depth material (graphs with a vertex offset): the vertex code
- * as the material draws it, and on the fragment side only the declarations its varyings and textures
- * need, so the shadow pass runs no surface code.
+ * Whether a graph's alpha shapes its shadow (ADR 0779 §3, §4): it clips (a cut-out, hair, or a transparent graph's own
+ * clip), or it is transparent with `depthPrepass` (cast dithered by its alpha). Godot's shadow and depth passes run the
+ * material's own shader, alpha scissor included (`scene_forward_clustered.glsl:1263-1436`; the surface flags at
+ * `render_forward_clustered.cpp:4331-4341`), so the shadow has the holes the surface has. Babylon's own shadow shader reads only an albedo texture's alpha, which a graph
+ * doesn't set, so such a graph draws its shadow with its own alpha code (`graphShadowDepth`). Not sprites (2D art casts
+ * no shadow) or eyes (their UVs come from the eye plugin, which the shadow material doesn't have).
+ */
+function shadowReadsAlpha(c: CompiledShaderGraph, clip: string | null = c.fragment.alphaClip): boolean {
+  if (c.target.startsWith("sprite-") || c.target === "eye") return false;
+  // A transparent surface casts only with `depthPrepass` (ADR 0779 §4); its clip then shapes the shadow too.
+  if (c.surface === "transparent" && c.target !== "hair") return !!c.depthPrepass;
+  return !!clip || !!c.fragment.hair;
+}
+
+/**
+ * The clip a graph's shadow tests (ADR 0779 §3: shadow maps test at the plain threshold, not hashed, since the sun's
+ * cascades keep still casters between frames, ADR 0741): the graph's clip, or a hair graph's threshold without one.
+ */
+function shadowClip(c: CompiledShaderGraph, clip: string | null): string {
+  const at = clip ?? (c.fragment.hair ? fl(HAIR_GRAPH.alphaCutoff) : null);
+  return at ? `if (alpha < ${at}) { discard; }` : "";
+}
+
+/** A number as a shader float literal. */
+const fl = (n: number): string => (Number.isInteger(n) ? `${n}.0` : `${n}`);
+
+/**
+ * @internal The graph's code in the shadow-depth material: the vertex code as the material draws it; on the fragment
+ * side the declarations its varyings and textures need, and, where its alpha shapes the shadow (`shadowReadsAlpha`), the
+ * graph's body, alpha and plain clip at the same points as the drawing material's, so the shadow has the surface's
+ * holes and a `depthPrepass` surface's dither reads the graph's alpha (Babylon's soft transparent shadow reads `alpha`).
+ * No other surface code runs in the shadow pass.
  */
 function graphShadowCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: string]: string } {
-  return shaderType === "vertex" ? graphCustomCode(c, "vertex") : { CUSTOM_FRAGMENT_DEFINITIONS: c.fragment.declarations };
+  if (shaderType === "vertex") return graphCustomCode(c, "vertex");
+  const f = c.fragment;
+  if (!shadowReadsAlpha(c)) return { CUSTOM_FRAGMENT_DEFINITIONS: f.declarations };
+  return {
+    CUSTOM_FRAGMENT_DEFINITIONS: f.declarations,
+    CUSTOM_FRAGMENT_MAIN_BEGIN: `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, shadowClip(c, f.alphaClip)].join("\n"),
+  };
 }
 
 /**
@@ -418,7 +455,11 @@ function glslCustomCode(c: CompiledShaderGraph, shaderType: string, depth = fals
     };
   }
   const f = g.fragment;
-  if (depth) return { CUSTOM_FRAGMENT_DEFINITIONS: f.declarations };
+  if (depth) {
+    // As `graphShadowCustomCode`: the body, alpha and plain clip where the alpha shapes the shadow.
+    if (!shadowReadsAlpha(c, f.alphaClip)) return { CUSTOM_FRAGMENT_DEFINITIONS: f.declarations };
+    return { CUSTOM_FRAGMENT_DEFINITIONS: f.declarations, CUSTOM_FRAGMENT_MAIN_BEGIN: f.body, CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, shadowClip(c, f.alphaClip)].join("\n") };
+  }
   const code: { [point: string]: string } = {
     CUSTOM_FRAGMENT_DEFINITIONS: f.declarations,
     CUSTOM_FRAGMENT_MAIN_BEGIN: f.body,
@@ -659,7 +700,9 @@ export function createGraphMaterial(scene: Scene, name: string, c: CompiledShade
   // ADR 0760 §2: the graph's clip is a cut-out edge (`cutoutClipCode`), whose globals and defines the cut-out plugin has.
   if (plugin && clipsAsCutout(c)) setCutout(material, true, "clip");
   const offset = material.shaderLanguage === ShaderLanguage.GLSL ? c.glsl?.vertex.offset : c.vertex.offset;
-  const shadow = supported && offset ? graphShadowDepth(scene, name, c, shared, state, material) : null;
+  // Its own shadow-depth material where the shadow needs the graph's code: its vertex offset, or its alpha (`shadowReadsAlpha`).
+  const shadowAlpha = shadowReadsAlpha(c, material.shaderLanguage === ShaderLanguage.GLSL ? (c.glsl?.fragment.alphaClip ?? null) : c.fragment.alphaClip);
+  const shadow = supported && (offset || shadowAlpha) ? graphShadowDepth(scene, name, c, shared, state, material, shadowAlpha) : null;
   let disposed = false;
   /** Each texture slot's load: its path, and the cutoff its mips keep coverage at (ADR 0760), if any. */
   const slotLoads = new Map<string, { path: string; cutoff: number | undefined }>();
@@ -750,12 +793,12 @@ function enablePhysicalLayers(material: PBRMaterial, p: Partial<Record<PhysicalI
 }
 
 /**
- * A graph material's shadow-depth wrapper (graphs with a vertex offset): standalone over an unlit PBR
- * material with the graph's vertex code, sharing the material's uniform values and textures. The
+ * A graph material's shadow-depth wrapper (graphs with a vertex offset, or whose alpha shapes the shadow): standalone over an unlit PBR
+ * material with the graph's vertex code (and its alpha code, `alpha`), sharing the material's uniform values and textures. The
  * shadow generator draws with the wrapper's effect and binds this material, so its uniforms follow
  * the graph material's property changes and the shared time with no extra per-frame work.
  */
-function graphShadowDepth(scene: Scene, name: string, c: CompiledShaderGraph, shared: GraphShared, state: GraphState, material: PBRMaterial): { depth: PBRMaterial; wrapper: ShadowDepthWrapper; plugin: MycoGraphPlugin } {
+function graphShadowDepth(scene: Scene, name: string, c: CompiledShaderGraph, shared: GraphShared, state: GraphState, material: PBRMaterial, alpha: boolean): { depth: PBRMaterial; wrapper: ShadowDepthWrapper; plugin: MycoGraphPlugin } {
   const depth = new PBRMaterial(`${name}:shadow`, scene);
   depth.doNotSerialize = true;
   depth.unlit = true;
@@ -764,7 +807,9 @@ function graphShadowDepth(scene: Scene, name: string, c: CompiledShaderGraph, sh
   const wrapper = new ShadowDepthWrapper(depth, scene, { standalone: true, remappedVariables: shadowRemappedVariables(scene) });
   shareShadowEffects(wrapper);
   material.shadowDepthWrapper = wrapper;
-  if (JSON.stringify([c.vertex, c.glsl?.vertex]).includes(SHARED_UNIFORMS.time)) markShadowMoves(material);
+  // A shadow that changes with the time casts every frame (ADR 0741): moving vertices, or an alpha that reads the time.
+  const timed = alpha ? [c.vertex, c.glsl?.vertex, c.fragment.body, c.fragment.alpha, c.fragment.alphaClip, c.glsl?.fragment] : [c.vertex, c.glsl?.vertex];
+  if (JSON.stringify(timed).includes(SHARED_UNIFORMS.time)) markShadowMoves(material);
   return { depth, wrapper, plugin };
 }
 

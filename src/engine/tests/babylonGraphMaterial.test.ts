@@ -8,6 +8,7 @@ import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGraphMaterial, type GraphShared } from "../render/babylon/graphMaterial";
+import { shadowMoves } from "../render/babylon/movingShadows";
 import { cloneMaterial } from "../render/babylon/materialClone";
 import { graphCode, graphPlugins, graphShaders } from "./graphPluginCode";
 import { nullEngine, shaderText } from "./pbrShaderSource";
@@ -209,7 +210,7 @@ describe("shader graph materials on Babylon (ADR 0075 stage 4)", () => {
 
     it("gives a graph with an offset a standalone shadow-depth wrapper whose material runs the graph's vertex code", async () => {
       asWebGPU();
-      const m = createGraphMaterial(scene, "g", compiled(), {}, shared, noTextures);
+      const m = createGraphMaterial(scene, "g", compiled({ fragment: { ...compiled().fragment, alphaClip: null } }), {}, shared, noTextures);
       const wrapper = m.material.shadowDepthWrapper!;
       expect(wrapper).not.toBeNull();
       expect(wrapper.standalone).toBe(true);
@@ -231,13 +232,113 @@ describe("shader graph materials on Babylon (ADR 0075 stage 4)", () => {
       expect(scene.materials.includes(depth)).toBe(false);
     });
 
-    it("leaves graphs without an offset, and the WebGL2 fallback, to Babylon's own shadow shader", () => {
+    it("leaves graphs without an offset or a clip, and the WebGL2 fallback, to Babylon's own shadow shader", () => {
       const glsl = createGraphMaterial(scene, "g", compiled(), {}, shared, noTextures);
       expect(glsl.material.shadowDepthWrapper).toBeNull();
       asWebGPU();
-      const still = createGraphMaterial(scene, "g", compiled({ vertex: { ...compiled().vertex, offset: null } }), {}, shared, noTextures);
+      const still = createGraphMaterial(scene, "g", compiled({ vertex: { ...compiled().vertex, offset: null }, fragment: { ...compiled().fragment, alphaClip: null } }), {}, shared, noTextures);
       expect(plugin(still.material)).not.toBeNull();
       expect(still.material.shadowDepthWrapper).toBeNull();
+      // A transparent graph without `depthPrepass` casts no shadow at all (ADR 0779 §4): nothing to draw it with.
+      const blended = createGraphMaterial(scene, "g", compiled({ surface: "transparent", vertex: { ...compiled().vertex, offset: null } }), {}, shared, noTextures);
+      expect(blended.material.shadowDepthWrapper).toBeNull();
+      // 2D art casts none either.
+      const sprite = createGraphMaterial(scene, "g", compiled({ target: "sprite-unlit", vertex: { ...compiled().vertex, offset: null } } as Partial<CompiledShaderGraph>), {}, shared, noTextures);
+      expect(sprite.material.shadowDepthWrapper).toBeNull();
+    });
+
+    /**
+     * The fragment Babylon's shadow generator compiles for `m`'s first submesh through its wrapper (ADR 0779 M1 wave 3):
+     * the depth material's own shader, with Babylon's shadow-map code spliced in.
+     */
+    const shadowFragment = async (m: { material: PBRMaterial }): Promise<string> => {
+      const wrapper = m.material.shadowDepthWrapper!;
+      const depth = wrapper.baseMaterial;
+      const subMesh = CreatePlane("p", { size: 1 }, scene).subMeshes[0];
+      for (let tries = 0; !depth.isReadyForSubMesh(subMesh.getMesh(), subMesh); tries++) {
+        if (tries >= 200) throw new Error("the depth material never became ready");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      let fragment = "";
+      const create = engine.createEffect.bind(engine);
+      const spy = vi.spyOn(engine, "createEffect").mockImplementation(((source: { fragmentSource: string }, ...rest: unknown[]) => {
+        fragment = source.fragmentSource;
+        return (create as (...args: unknown[]) => unknown)(source, ...rest);
+      }) as never);
+      wrapper.isReadyForSubMesh(subMesh, ["#define SM_FLOAT 1", "#define SM_SOFTTRANSPARENTSHADOW 0"], { getShadowMap: () => ({}) } as never, false, 1);
+      spy.mockRestore();
+      return fragment;
+    };
+
+    // ADR 0779 M1 wave 3 (the audit's "graph clip in shadow maps"): Babylon's own shadow shader reads only an albedo
+    // texture's alpha, which a graph never sets, so a clipped graph cast a solid shadow (a leaf card cast a square).
+    it("draws a clipped graph's shadow with its own alpha and the plain clip, before Babylon's shadow-map code (WGSL)", async () => {
+      asWebGPU();
+      const m = createGraphMaterial(scene, "g", compiled({ vertex: { ...compiled().vertex, offset: null } }), {}, shared, noTextures);
+      expect(m.material.shadowDepthWrapper).not.toBeNull();
+      const depth = m.material.shadowDepthWrapper!.baseMaterial as PBRMaterial;
+      const text = (await shaderText(depth)).fragment;
+      expect(text).toContain("var n2: vec4f = uniforms.uTint;");
+      expect(text).toContain("alpha = n2.a;\nif (alpha < 0.5) { discard; }");
+      // The plain test (ADR 0779 §3), not the colour pass's hashed or coverage edge, and no lighting code of the graph's.
+      expect(text).not.toContain("mycoCutoutCut");
+      expect(text).not.toContain("finalEmissive = vec3f(0.0);");
+      const fragment = await shadowFragment(m);
+      const clip = fragment.indexOf("if (alpha < 0.5) { discard; }");
+      expect(clip).toBeGreaterThan(-1);
+      expect(fragment.indexOf("shadowMapFragment")).toBeGreaterThan(clip);
+    });
+
+    it("draws a clipped shader asset's shadow with its own alpha and the plain clip (GLSL, WebGL2)", async () => {
+      const glsl = {
+        vertex: { declarations: "varying vec2 vMycoUv;", body: "float n1 = 1.0;", offset: null, varyings: "vMycoUv = mycoVUv;" },
+        fragment: { declarations: "varying vec2 vMycoUv;", body: "vec4 n2 = uTint;", baseColor: "n2.rgb", alpha: "n2.a", metalness: null, roughness: null, emission: null, normal: null, physical: null, alphaClip: "0.5" },
+      };
+      const m = createGraphMaterial(scene, "g", compiled({ vertex: { ...compiled().vertex, offset: null }, glsl } as Partial<CompiledShaderGraph>), {}, shared, noTextures);
+      expect(m.material.shadowDepthWrapper).not.toBeNull();
+      const depth = m.material.shadowDepthWrapper!.baseMaterial as PBRMaterial;
+      const text = (await shaderText(depth)).fragment;
+      expect(text).toContain("vec4 n2 = uTint;");
+      expect(text).toContain("alpha = n2.a;\nif (alpha < 0.5) { discard; }");
+      expect(text).not.toContain("mycoCutoutCut");
+      const fragment = await shadowFragment(m);
+      const clip = fragment.indexOf("if (alpha < 0.5) { discard; }");
+      expect(clip).toBeGreaterThan(-1);
+      expect(fragment.indexOf("shadowMapFragment")).toBeGreaterThan(clip);
+    });
+
+    it("dithers a transparent graph with depthPrepass by the graph's alpha in its shadow (ADR 0779 §4)", async () => {
+      asWebGPU();
+      const m = createGraphMaterial(scene, "g", compiled({ surface: "transparent", depthPrepass: true, vertex: { ...compiled().vertex, offset: null }, fragment: { ...compiled().fragment, alphaClip: null } }), {}, shared, noTextures);
+      expect(m.material.shadowDepthWrapper).not.toBeNull();
+      const fragment = await shadowFragment(m);
+      // Babylon's soft transparent shadow tests `alpha`, which is now the graph's.
+      expect(fragment.indexOf("alpha = n2.a;")).toBeGreaterThan(-1);
+      expect(fragment.indexOf("shadowMapFragmentSoftTransparentShadow")).toBeGreaterThan(fragment.indexOf("alpha = n2.a;"));
+    });
+
+    it("clips a hair graph's shadow at the hair threshold when it has no clip of its own", async () => {
+      asWebGPU();
+      const hair = compiled({ target: "hair", vertex: { ...compiled().vertex, offset: null }, fragment: { ...compiled().fragment, alphaClip: null, hair: { hairTangent: "vec3f(1.0, 0.0, 0.0)", hairShift: "0.0", primaryRoughness: "0.3", secondaryRoughness: "0.5", hairTransmission: "0.5" } } } as Partial<CompiledShaderGraph>);
+      const m = createGraphMaterial(scene, "g", hair, {}, shared, noTextures);
+      const depth = m.material.shadowDepthWrapper!.baseMaterial as PBRMaterial;
+      expect((await shaderText(depth)).fragment).toContain("alpha = n2.a;\nif (alpha < 0.5) { discard; }");
+    });
+
+    it("casts every frame when the clip reads the time (ADR 0741), and not otherwise", () => {
+      asWebGPU();
+      const still = createGraphMaterial(scene, "g", compiled({ vertex: { ...compiled().vertex, offset: null } }), {}, shared, noTextures);
+      expect(shadowMoves(still.material)).toBe(false);
+      const dissolve = compiled({ vertex: { ...compiled().vertex, offset: null }, fragment: { ...compiled().fragment, alphaClip: "fract(uniforms.uMycoTime)" } });
+      const timed = createGraphMaterial(scene, "g", dissolve, {}, shared, noTextures);
+      expect(shadowMoves(timed.material)).toBe(true);
+    });
+
+    it("runs the graph's clip before Babylon's depth prepass in the colour pass (ADR 0779 §3: the prepass draws the material's own shader)", async () => {
+      const fragment = (await graphShaders(compiled({ surface: "transparent", depthPrepass: true }))).main.fragment;
+      const clip = fragment.indexOf("if (alpha < 0.5) { discard; }");
+      expect(clip).toBeGreaterThan(-1);
+      expect(fragment.indexOf("#ifdef DEPTHPREPASS")).toBeGreaterThan(clip);
     });
 
     it("compiles one shadow program for every mesh and shadow generator, not one each", async () => {
