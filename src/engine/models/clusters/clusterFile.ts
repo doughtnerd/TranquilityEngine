@@ -22,6 +22,24 @@ import type { ClusterSettings } from "../../scene/clusters/types";
 import type { Bounds6 } from "../../scene/lod/types";
 import type { ClusterMesh } from "./types";
 
+type ArrayCtor = Float32ArrayConstructor | Uint32ArrayConstructor | Uint16ArrayConstructor | Uint8ArrayConstructor;
+type TableName = "clusters" | "groups" | "bvh" | "pages";
+
+const F32 = Float32Array;
+const U32 = Uint32Array;
+const U16 = Uint16Array;
+const U8 = Uint8Array;
+
+/** Each table's typed fields, by the name in `ClusterMesh` and the element type (the JSON refers to them by name). */
+const FIELDS: Readonly<Record<TableName, Readonly<Record<string, ArrayCtor>>>> = {
+  clusters: { boxes: F32, spheres: F32, errors: F32, refined: U32, group: U32, surface: U16, vertexOffset: U32, vertexCount: U8, indexOffset: U32, triangleCount: U8 },
+  groups: { boxes: F32, spheres: F32, errors: F32, firstCluster: U32, clusterCount: U8, depth: U8, page: U32 },
+  bvh: { boxes: F32, spheres: F32, errors: F32, children: U32 },
+  pages: { byteOffset: U32, byteLength: U32, vertices: U32, triangles: U32, firstGroup: U32, groupCount: U32, level: U8, dependencyStart: U32, dependencies: U32 },
+};
+const TABLES: readonly TableName[] = ["clusters", "groups", "bvh", "pages"];
+
+
 /** The suffix of a cluster file beside its model file. */
 export const CLUSTERS_SUFFIX = ".mycoclusters";
 /** The file's first 8 bytes. */
@@ -97,10 +115,13 @@ export interface ClusterFileContent {
   readonly meshes: readonly ClusterFileMesh[];
 }
 
+const align4 = (n: number): number => (n + 3) & ~3;
+
+type TypedArray = Float32Array | Uint32Array | Uint16Array | Uint8Array;
+
 /** True if `bytes` start with the magic (at least `CLUSTER_FILE_HEADER_BYTES` long). */
 export function isClusterFile(bytes: ArrayBuffer): boolean {
-  void bytes;
-  throw new Error("isClusterFile: not built (ADR 0781 wave 1, T3)");
+  return bytes.byteLength >= CLUSTER_FILE_HEADER_BYTES && new TextDecoder().decode(new Uint8Array(bytes, 0, 8)) === CLUSTER_FILE_MAGIC;
 }
 
 /**
@@ -108,8 +129,67 @@ export function isClusterFile(bytes: ArrayBuffer): boolean {
  * offsets rebased.
  */
 export function encodeClusterFile(content: ClusterFileContent): Uint8Array {
-  void content;
-  throw new Error("encodeClusterFile: not built (ADR 0781 wave 1, T3)");
+  // Pass 1: lay out the resident section (every array 4-aligned) and the page section.
+  interface Planned { readonly array: TypedArray; readonly offset: number }
+  const planned: Planned[] = [];
+  let residentLength = 0;
+  let pageLength = 0;
+  const meshJson: ClusterFileMeshJson[] = [];
+  const pageCopies: { readonly bytes: Uint8Array; readonly at: number }[] = [];
+  for (const { mesh, key, data } of content.meshes) {
+    if (!data.pageBytes) throw new Error(`cluster mesh ${mesh}: pageBytes is null; a cluster file needs every page's bytes`);
+    let end = 0;
+    for (let i = 0; i < data.pages.count; i++) end = Math.max(end, data.pages.byteOffset[i]! + data.pages.byteLength[i]!);
+    if (end > data.pageBytes.byteLength) throw new Error(`cluster mesh ${mesh}: pages run to byte ${end}, past the ${data.pageBytes.byteLength} page bytes`);
+    const base = pageLength;
+    pageCopies.push({ bytes: data.pageBytes.subarray(0, end), at: base });
+    pageLength = align4(base + end);
+    const tables = {} as Record<TableName, ClusterFileTable>;
+    for (const name of TABLES) {
+      const table = data[name] as unknown as Record<string, unknown> & { readonly count: number };
+      const arrays: Record<string, ArrayRef> = {};
+      for (const field of Object.keys(FIELDS[name])) {
+        let array = table[field] as TypedArray;
+        if (name === "pages" && field === "byteOffset") {
+          const rebased = new Uint32Array(array.length);
+          for (let i = 0; i < array.length; i++) rebased[i] = array[i]! + base;
+          array = rebased;
+        }
+        arrays[field] = [residentLength, array.length];
+        planned.push({ array, offset: residentLength });
+        residentLength = align4(residentLength + array.byteLength);
+      }
+      tables[name] = { count: table.count, arrays };
+    }
+    meshJson.push({ mesh, key, bounds: data.bounds, surfaces: data.surfaces, levels: data.levels, sourceTriangles: data.sourceTriangles, streams: data.streams, ...tables });
+  }
+
+  // The JSON holds the sections' file offsets, which depend on its own length: iterate until the length settles.
+  const encoder = new TextEncoder();
+  let jsonLength = 0;
+  let text = new Uint8Array(0);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const residentStart = CLUSTER_FILE_HEADER_BYTES + jsonLength;
+    const json: ClusterFileJson = { settings: content.settings, meshes: meshJson, resident: [residentStart, residentLength], pages: [residentStart + residentLength, pageLength] };
+    text = encoder.encode(JSON.stringify(json));
+    const padded = align4(text.length);
+    if (padded === jsonLength) break;
+    jsonLength = padded;
+  }
+  const residentStart = CLUSTER_FILE_HEADER_BYTES + jsonLength;
+  const pageStart = residentStart + residentLength;
+  const out = new Uint8Array(pageStart + pageLength);
+  out.set(encoder.encode(CLUSTER_FILE_MAGIC), 0);
+  const view = new DataView(out.buffer);
+  view.setUint32(8, CLUSTER_FILE_VERSION, true);
+  view.setUint32(12, jsonLength, true);
+  out.set(text, CLUSTER_FILE_HEADER_BYTES);
+  out.fill(0x20, CLUSTER_FILE_HEADER_BYTES + text.length, residentStart);
+  for (const { array, offset } of planned) {
+    out.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), residentStart + offset);
+  }
+  for (const { bytes, at } of pageCopies) out.set(bytes, pageStart + at);
+  return out;
 }
 
 /**
@@ -117,8 +197,16 @@ export function encodeClusterFile(content: ClusterFileContent): Uint8Array {
  * isn't a cluster file, is of another version, or is cut short.
  */
 export function readClusterFileHeader(bytes: ArrayBuffer): ClusterFileHeader {
-  void bytes;
-  throw new Error("readClusterFileHeader: not built (ADR 0781 wave 1, T3)");
+  if (!isClusterFile(bytes)) throw new Error("not a cluster file");
+  const view = new DataView(bytes);
+  const version = view.getUint32(8, true);
+  if (version !== CLUSTER_FILE_VERSION) throw new Error(`cluster file version ${version}; this engine reads ${CLUSTER_FILE_VERSION}`);
+  const jsonLength = view.getUint32(12, true);
+  if (CLUSTER_FILE_HEADER_BYTES + jsonLength > bytes.byteLength) {
+    throw new Error(`cluster file is cut short: its JSON needs ${CLUSTER_FILE_HEADER_BYTES + jsonLength} bytes, ${bytes.byteLength} given`);
+  }
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, CLUSTER_FILE_HEADER_BYTES, jsonLength))) as ClusterFileJson;
+  return { version, jsonLength, json };
 }
 
 /**
@@ -126,6 +214,45 @@ export function readClusterFileHeader(bytes: ArrayBuffer): ClusterFileHeader {
  * section. Throws as `readClusterFileHeader`, and for a range that runs past the end.
  */
 export function decodeClusterFile(bytes: ArrayBuffer): ClusterFileContent {
-  void bytes;
-  throw new Error("decodeClusterFile: not built (ADR 0781 wave 1, T3)");
+  const { json } = readClusterFileHeader(bytes);
+  const [residentStart, residentLength] = json.resident;
+  const [pageStart, pageLength] = json.pages;
+  if (residentStart + residentLength > bytes.byteLength) {
+    throw new Error(`cluster file is cut short: its resident section ends at ${residentStart + residentLength}, ${bytes.byteLength} bytes given`);
+  }
+  if (pageStart + pageLength > bytes.byteLength) {
+    throw new Error(`cluster file is cut short: its page section ends at ${pageStart + pageLength}, ${bytes.byteLength} bytes given`);
+  }
+  const pageBytes = new Uint8Array(bytes, pageStart, pageLength);
+  const meshes: ClusterFileMesh[] = json.meshes.map((m) => {
+    const tables = {} as Record<TableName, Record<string, unknown>>;
+    for (const name of TABLES) {
+      const table: Record<string, unknown> = { count: m[name].count };
+      for (const [field, ctor] of Object.entries(FIELDS[name])) {
+        const ref = m[name].arrays[field];
+        if (!ref) throw new Error(`cluster file: mesh ${m.mesh} has no ${name}.${field}`);
+        const [offset, count] = ref;
+        const size = (ctor as ArrayCtor).BYTES_PER_ELEMENT;
+        if (offset < 0 || offset % size !== 0 || offset + count * size > residentLength) {
+          throw new Error(`cluster file: ${name}.${field} of mesh ${m.mesh} runs past the resident section`);
+        }
+        table[field] = new (ctor as Uint8ArrayConstructor)(bytes, residentStart + offset, count);
+      }
+      tables[name] = table;
+    }
+    const data = {
+      bounds: m.bounds,
+      surfaces: m.surfaces,
+      levels: m.levels,
+      sourceTriangles: m.sourceTriangles,
+      streams: m.streams,
+      clusters: tables.clusters,
+      groups: tables.groups,
+      bvh: tables.bvh,
+      pages: tables.pages,
+      pageBytes,
+    } as unknown as ClusterMesh;
+    return { mesh: m.mesh, key: m.key, data };
+  });
+  return { settings: json.settings, meshes };
 }
