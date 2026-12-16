@@ -253,6 +253,43 @@ describe("the temporal upscaler in the frame (ADR 0780)", () => {
     }
   });
 
+  it("tells the renderer the max scale dynamic resolution may draw at, and the first upscaling camera's viewport (§2.3)", async () => {
+    // [tier, scene view, antialias, dynamic resolution's max, the viewport's max (null: no upscaler)]
+    const cases = [
+      ["Ultra", false, "taa", 1 / 1.5, 1 / 1.5], // Ultra's tier has dynamic resolution on
+      ["Ultra", true, "taa", 0, 1], // the scene view: Native AA, never dynamic
+      ["Low", false, "taa", 0, 1 / 1.5], // Low's tier has it off: the mode's scale, fixed
+      ["Ultra", false, "smaa", 0, null], // no TAA, no upscaler: the stats show the drawing buffer
+    ] as const;
+    for (const [tier, sceneView, antialias, max, viewportMax] of cases) {
+      const s = live(tier, "quality");
+      try {
+        s.view.resetHistoryOnMove = sceneView;
+        s.view.effects = effects({ antialias });
+        await s.draw(); // builds the graph
+        await s.draw();
+        expect(s.frame.dynamicMaxScale).toBeCloseTo(max, 9);
+        const v = s.frame.upscaledViewport;
+        expect(v && { out: v.outputWidth, max: v.maxScale }).toEqual(viewportMax === null ? null : { out: OUTPUT.width, max: viewportMax });
+      } finally {
+        s.dispose();
+      }
+    }
+  });
+
+  it("adds the project's texture mip bias to the upscaler's while the camera's passes draw (§1.2)", async () => {
+    const s = live("Ultra", "performance");
+    try {
+      s.frame.textureMipBias = 0.75;
+      await s.draw();
+      await s.draw();
+      const w = internalSize(OUTPUT.width, 0.5);
+      expect(s.during(s.named<FrameGraphObjectRendererTask>("render0")).bias).toBeCloseTo(mipBias(w, OUTPUT.width) + 0.75, 9);
+    } finally {
+      s.dispose();
+    }
+  });
+
   it("hands the camera's internal viewport to its ambient occlusion and GI passes (ADR 0780 §2.2)", () => {
     const s = setup("Ultra", "quality");
     try {
