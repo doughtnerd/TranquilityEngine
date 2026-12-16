@@ -264,9 +264,10 @@ export class LensFlareView {
     this.count = 0;
     this.batchCount = 0;
     let images = 0;
-    const m = camera.getTransformationMatrix().m;
+    // The view and projection first: each is brought up to date if the camera moved; the product reads both as cached.
     const v = camera.getViewMatrix().m;
     const p = camera.getProjectionMatrix().m;
+    const m = camera.getTransformationMatrix().m;
     for (let k = 0; k < 16; k++) TRANSFORM[k] = m[k]!;
     const eye = camera.globalPosition;
     const far = camera.maxZ > 0 ? camera.maxZ : 1e6;

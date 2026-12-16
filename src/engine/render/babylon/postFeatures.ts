@@ -66,16 +66,18 @@ export class BabylonPostFeatures implements BabylonFeature, PostFramePasses {
   private stamp = 0;
   private dt = 0;
   private readonly removeProvider: () => void;
+  private readonly removeListener: () => void;
   /** The World's frame count at the last sync: film grain's seed (frozen with the frame clock, ADR 0785 §4.5). */
   frame = 0;
 
   constructor(private readonly host: Pick<BabylonFeatureHost, "scene" | "materials" | "warnOnce">) {
     this.removeProvider = provideFramePasses(host.scene, "post", this);
+    this.removeListener = Assets.onChanged((path) => this.assets.delete(path)); // the editor saved it: read it again
   }
 
   sync(world: World, _ctx: FeatureSyncContext): void {
     this.frame = world.time.frameCount;
-    this.dt = this.host.scene.getEngine().getDeltaTime() / 1000;
+    this.dt = world.time.unscaledDeltaTime; // the World's clock: frozen in captures, so the occlusion's blend is too
     const stamp = ++this.stamp;
     let n = 0;
     for (const f of world._componentsOfType(LensFlare)) {
@@ -145,6 +147,7 @@ export class BabylonPostFeatures implements BabylonFeature, PostFramePasses {
 
   dispose(): void {
     this.removeProvider();
+    this.removeListener();
     this.views.length = 0;
     this.sources.length = 0;
     this.slotOf.clear();
@@ -203,21 +206,20 @@ export class BabylonPostFeatures implements BabylonFeature, PostFramePasses {
     s.cosInner = Math.cos((angle * (1 - Math.min(Math.max(light.spotSoftness, 0), 1))) / 2);
   }
 
-  /** The parsed asset at `path`, or null while it loads or when it failed (warned once). */
+  /** The parsed asset at `path` (JSON, read once and again after the editor saves it), or null when it can't be read (warned once). */
   private asset(path: string): LensFlareAsset | null {
     const key = normalizeAssetPath(path);
     let entry = this.assets.get(key);
     if (!entry) {
-      const e: AssetEntry = { asset: null };
-      this.assets.set(key, (entry = e));
-      Promise.resolve()
-        .then(() => Assets.bytes(key))
-        .then((bytes) => {
-          const read = parseLensFlare(JSON.parse(new TextDecoder().decode(bytes)) as unknown, key);
-          for (const p of read.problems) this.host.warnOnce(`lensflare|${key}|${p}`, p);
-          e.asset = read.flare;
-        })
-        .catch((err: unknown) => this.host.warnOnce(`lensflare|${key}`, `lens flare "${key}" couldn't load: ${(err as Error).message}`));
+      entry = { asset: null };
+      this.assets.set(key, entry);
+      try {
+        const read = parseLensFlare(Assets.json(key), key);
+        for (const p of read.problems) this.host.warnOnce(`lensflare|${key}|${p}`, p);
+        entry.asset = read.flare;
+      } catch (err) {
+        this.host.warnOnce(`lensflare|${key}`, `Lens flare "${key}" couldn't be read: ${(err as Error).message}`);
+      }
     }
     return entry.asset;
   }
