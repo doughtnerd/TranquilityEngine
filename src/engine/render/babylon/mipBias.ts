@@ -79,8 +79,10 @@ const NAMES = BIASED_SAMPLERS.join("|");
  * them in Babylon 9.32 is. GLSL: `TEXRD(s,uv)` / `texture2D(s,uv)`; WGSL: `TEXRD(t,ts,uv)` / `textureSample(t,ts,uv)`.
  * The match takes the rest of the read's statement too (a swizzle, then `;`; no call, so no second read): Babylon ends
  * every replacement with a newline, and a `;` left alone on the next line is dropped on WebGL2, breaking the shader.
+ * The group always takes part (empty for a read inside a call, `perturbNormal(TBN,TEXRD(…).xyz,…)`): Babylon writes an
+ * unmatched group's `$n` as "undefined".
  */
-const REST = "([^;\\n()]*;)?";
+const REST = "([^;\\n()]*;|)";
 const GLSL_READ = `!\\b(?:TEXRD|texture2D)\\((${NAMES}),([^;()]+)\\)${REST}`;
 const GLSL_BIASED = `texture($1,$2,${MIP_BIAS_UNIFORM})$3`;
 const WGSL_READ = `!\\b(?:TEXRD|textureSample)\\((${NAMES}),(\\1Sampler),([^;()]+)\\)${REST}`;

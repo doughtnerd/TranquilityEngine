@@ -41,7 +41,8 @@
 // --modes native[,…], --size WxH, --tier NAME, --dynamic 0|1, --warmup N, --frames N, --settle N, --samples N,
 // --station clusters, --pairs N, --clusters ab|on|off, --still N, --turn N.
 // Other options: --sample NAME|DIR (default nightcity), --reuse (keep an existing export), --port N
-// (NIGHTCITY_BENCH_PORT), --timeout MINUTES (default 60).
+// (NIGHTCITY_BENCH_PORT), --timeout MINUTES (default 60), --cpu-profile FILE (with --open: the measured
+// frames' CPU profile written to FILE, e.g. bench.cpuprofile, with its top functions and files printed; profile.mjs).
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -49,6 +50,7 @@ import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
 import { compare, compareStation, formatComparison, formatStationComparison, formatStationReport, writeBaseline } from "./compare.mjs";
+import { PROFILE_ENV, builtPlayerKind, markPlayerKind, recordCpuProfile, wantedPlayerKind } from "./profile.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[nightcity-bench]";
@@ -81,10 +83,12 @@ export function parseArgs(argv) {
     else if (a === "--update-baseline") o.update = true;
     else if (a === "--no-compare") o.compare = false;
     else if (a === "--timeout") o.timeoutMin = Number(value());
+    else if (a === "--cpu-profile") o.cpuProfile = resolve(value()); // profile.mjs
     else if (PAGE_FLAGS.includes(name)) o.page[name] = value();
     else if (a === "-h" || a === "--help") o.help = true;
     else throw new Error(`unknown option ${a}`);
   }
+  if (o.cpuProfile && o.how !== "open") throw new Error("--cpu-profile needs --open (the browser is driven over the DevTools protocol)");
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
   if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
@@ -139,9 +143,10 @@ function ensurePlayer() {
   const page = join(root, "dist/player/player.html");
   const built = existsSync(page) ? statSync(page).mtimeMs : 0;
   const sources = Math.max(newestMtime(join(root, "src")), ...["vite.player.config.ts", "vite.shared.ts", "package.json"].map((f) => (existsSync(join(root, f)) ? statSync(join(root, f)).mtimeMs : 0)));
-  if (built && sources <= built) return;
+  if (built && sources <= built && builtPlayerKind(join(root, "dist")) === wantedPlayerKind()) return;
   console.log(`${PREFIX} ${built ? "the player is older than the sources: rebuilding" : "building"} dist/player/...`);
   node([join(root, "node_modules/vite/bin/vite.js"), "build", "--config", "vite.player.config.ts"], "building the player");
+  markPlayerKind(join(root, "dist"), wantedPlayerKind());
 }
 
 /** The sample's folder: a name under samples/, or a path. */
@@ -307,6 +312,7 @@ async function runOpen(url, o) {
   const size = /^(\d+)x(\d+)$/i.exec(o.page.size ?? "");
   const context = await browser.newContext(size ? { viewport: { width: Number(size[1]), height: Number(size[2]) }, deviceScaleFactor: 1 } : { viewport: null });
   const page = await context.newPage();
+  const profile = o.cpuProfile ? recordCpuProfile(page, o.cpuProfile, { mapDirs: [join(root, "dist/player")] }) : null;
   const report = new Promise((ok) => {
     page.on("console", (msg) => {
       const text = msg.text();
@@ -319,7 +325,9 @@ async function runOpen(url, o) {
   await page.goto(url);
   const timeout = new Promise((_, fail) => setTimeout(() => fail(new Error(`no report after ${o.timeoutMin} minutes`)), o.timeoutMin * 60_000).unref());
   try {
-    return await Promise.race([report, timeout]);
+    const r = await Promise.race([report, timeout]);
+    await profile?.finish(r);
+    return r;
   } finally {
     await browser.close();
   }
@@ -367,6 +375,7 @@ export async function main(argv) {
     console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\nimport ")[0].replace(/^#!.*\n/, "").replace(/^\/\/ ?/gm, ""));
     return 0;
   }
+  if (o.cpuProfile) process.env[PROFILE_ENV] = "1"; // an unminified player with source maps (profile.mjs)
   const { dir: project, name } = stageProject(o.sample);
   const out = join(root, "test-results", name === "nightcity" ? "nightcity-player" : `${name}-bench-player`);
   exportBuild(project, out, o.reuse);

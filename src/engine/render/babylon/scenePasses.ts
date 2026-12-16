@@ -379,19 +379,22 @@ class QueueLists {
     const frame = this.scene.getFrameId();
     if (frame === this.frame) return;
     this.frame = frame;
+    // Written by index, never `push`: the passes' object renderers watch these lists (Babylon's `_ObserveArray`), and a
+    // `push` into an empty one marks every submesh of the scene light-dirty, so every draw worked out its defines again.
     const blended = this.blendedMeshes;
     const decals = this.decalMeshes;
-    blended.length = 0;
-    decals.length = 0;
+    let b = 0, d = 0;
     this.transmits = false;
     const meshes = this.source.meshes ?? this.scene.meshes;
     for (let k = 0; k < meshes.length; k++) {
       const mesh = meshes[k]!;
       const bits = meshQueues(mesh);
-      if (bits & DECAL_BIT) decals.push(mesh);
-      if (bits & BLENDED_BITS) blended.push(mesh);
+      if (bits & DECAL_BIT) decals[d++] = mesh;
+      if (bits & BLENDED_BITS) blended[b++] = mesh;
       if (bits & TRANSMISSIVE_BIT) this.transmits = true;
     }
+    blended.length = b;
+    decals.length = d;
   }
 }
 
