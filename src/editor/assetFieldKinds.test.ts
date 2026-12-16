@@ -41,6 +41,7 @@ const FILES = [
   "grade/warm.cube",
   "lamps/down.ies",
   "flares/sun.lensflare.json",
+  "materials/skin2.diffusion.json",
   "env/studio.hdr",
   "env/probe.env",
   "env/day.sky.json",
@@ -72,6 +73,7 @@ describe("assetsForKinds", () => {
     expect(offered("lut")).toEqual(["grade/warm.cube"]);
     expect(offered("ies")).toEqual(["lamps/down.ies"]); // ADR 0688
     expect(offered("lensflare")).toEqual(["flares/sun.lensflare.json"]); // ADR 0785 §4.2
+    expect(offered("diffusion")).toEqual(["builtin:diffusion/skin", "builtin:diffusion/foliage", "builtin:diffusion/wax", "materials/skin2.diffusion.json"]); // ADR 0785 §5.1: the built-ins, then the saved profiles as real assets
     expect(offered("environment")).toEqual(["images/bird.png", "images/sky.jpg", "env/studio.hdr", "env/probe.env", "env/day.sky.json", "env/box.cubemap.json"]);
     expect(offered("envmap")).toEqual(["env/probe.env"]);
     expect(offered("tileset")).toEqual(["tiles/grass.tileset.json"]);
