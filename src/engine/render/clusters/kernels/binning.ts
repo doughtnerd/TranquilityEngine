@@ -7,6 +7,11 @@
  *   cluster, `firstInstance = VISIBLE_FIRST + START` (`indirect-first-instance`, ADR 0781 §5).
  * - `BIN_SCATTER_KERNEL`: each visible cluster written to its bin's next slot of the view's region of `visible`.
  *
+ * The list binned is the step's queue (`params.read`): the early phase's `VISIBLE`, the late phase's `LATE_VISIBLE`, then
+ * the merge's `VISIBLE` covering both. Each binning rewrites the view's region of `visible` and its arguments, which the
+ * draws recorded before it have already read (GPU order): the geometry pass draws the early phase, its late pass the late
+ * phase, and the render pass the merge, each bin once (ADR 0781 §4).
+ *
  * Bevy writes one list for its one hardware-raster draw (`cull_clusters.wesl:263-274`); bins per material are ours.
  * Internal: not public API.
  */
@@ -39,7 +44,7 @@ export const BIN_COUNT_KERNEL = clusterKernel(
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid: vec3u) {
   let t = itemOf(id, grid);
-  let h = params.firstQueue + QUEUE_VISIBLE;
+  let h = params.firstQueue + params.read;
   if (t >= queues[h].count) { return; }
   let bin = binOf(params.view, candidates[queues[h].first + t]);
   if (bin == CLUSTER_NONE) { return; }
@@ -113,7 +118,7 @@ export const BIN_SCATTER_KERNEL = clusterKernel(
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid: vec3u) {
   let t = itemOf(id, grid);
-  let h = params.firstQueue + QUEUE_VISIBLE;
+  let h = params.firstQueue + params.read;
   if (t >= queues[h].count) { return; }
   let item = candidates[queues[h].first + t];
   let v = params.view;

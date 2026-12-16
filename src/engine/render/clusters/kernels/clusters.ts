@@ -9,7 +9,12 @@
  *
  * A drawn cluster is appended to the view's visible list (the candidates, in no order; binning sorts them). A full list
  * drops it and counts `DROPPED_VISIBLE`. Clusters tested, drawn and their triangles are summed in the workgroup and added
- * to `COUNTERS` once a workgroup. Internal: not public API.
+ * to `COUNTERS` once a workgroup.
+ *
+ * **Two phases** (two-pass occlusion, Karis et al. 2021): the early phase drains `CLUSTERS` into `VISIBLE` and defers a
+ * cluster behind last frame's depth, and only that, to `LATE_CLUSTERS`; the late phase drains `LATE_CLUSTERS` (those and
+ * the late BVH's) into `LATE_VISIBLE`, against this frame's depth, and drops what is still hidden. Internal: not public
+ * API.
  */
 import { BOX_WGSL, clusterKernel, ERROR_WGSL, OCCLUSION_WGSL, PLANES_WGSL, RESERVE_WGSL, WORKGROUP } from "./shared";
 
@@ -38,8 +43,19 @@ fn test(v: u32, item: ClusterWorkItem) {
   let finer = (cluster.packed & CLUSTER_FINER_RESIDENT) != 0u;
   if (finer && !imperceptible(v, instance, cluster.sphere, cluster.error)) { return; }
   if (!inPlanes(v, toWorld(instances[instance].world, cluster.boxMin, cluster.boxMax))) { return; }
-  if (testsOcclusion(v, instances[instance].flags) && occluded(v, toWorld(instances[instance].previous, cluster.boxMin, cluster.boxMax))) { return; }
-  let room = reserve(params.firstQueue + QUEUE_VISIBLE, 1u);
+  let late = isLate();
+  if (testsOcclusion(v, instances[instance].flags) && occluded(v, toWorld(seenWorld(instance), cluster.boxMin, cluster.boxMax))) {
+    // Behind last frame's depth: tested again once this frame's early draws are in the pyramid.
+    if (late) { return; }
+    let deferred = reserve(params.firstQueue + QUEUE_LATE_CLUSTERS, 1u);
+    if (deferred.y == 0u) {
+      atomicAdd(&counters[v].droppedClusters, 1u);
+      return;
+    }
+    items[deferred.x] = item;
+    return;
+  }
+  let room = reserve(params.firstQueue + select(QUEUE_VISIBLE, QUEUE_LATE_VISIBLE, late), 1u);
   if (room.y == 0u) {
     atomicAdd(&counters[v].droppedVisible, 1u);
     return;
@@ -58,7 +74,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
   }
   workgroupBarrier();
   let t = itemOf(id, grid);
-  let h = params.firstQueue + QUEUE_CLUSTERS;
+  let h = params.firstQueue + params.read;
   let v = params.view;
   if (t < atomicLoad(&queues[h].count)) { test(v, items[queues[h].first + t]); }
   workgroupBarrier();
