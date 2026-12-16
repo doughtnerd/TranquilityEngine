@@ -37,7 +37,12 @@ export class WaterFeature implements BabylonFeature {
     if (c instanceof WaterSurface) this.water.release(c);
   }
 
-  /** ADR 0276: each surface drawn, as its mesh, depth-tested. Water casts no shadow (it's transparent and never has). */
+  /**
+   * ADR 0276: each surface drawn, as its mesh, depth-tested. Water receives shadows and casts none, opaque or transparent
+   * (ADR 0779 M1 wave 3): no `casters`. Its waves are made in its vertex shader, which a shadow map doesn't run; nothing
+   * under opaque water can be seen; and moving waves would redraw the cached cascades every frame (ADR 0741). As a Godot
+   * GeometryInstance3D with `cast_shadow` off (the queue says a surface may cast; the instance says whether it does).
+   */
   *drawn(): Iterable<DrawnNode> {
     for (const { surface, mesh } of this.water.drawn()) yield { component: surface, shape: { kind: "meshes", meshes: [mesh] }, order: PICK_ORDER.depthTested };
   }

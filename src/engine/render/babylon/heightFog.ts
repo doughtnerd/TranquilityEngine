@@ -526,6 +526,17 @@ function volumetricView(scene: Scene, camera: Camera | null): VolumetricViewStat
   return camera ? (volumetricScenes.get(scene)?.views.get(camera) ?? null) : null;
 }
 
+/**
+ * The far end of `camera`'s froxel grid this frame, as a view depth (its lookup's `mycoVolInfo.w`), or 0 while it has
+ * none (volumetric fog off, or a camera without the pass). What lies nearer is fogged by the grid: the apply pass fogs
+ * the sky with the grid's far slice, so the sky's own height fog starts here (ADR 0779 M1 wave 3, `skySource.ts`).
+ */
+export function volumetricFogEnd(scene: Scene, camera: Camera | null): number {
+  if (!volumetricFogOn(scene)) return 0;
+  const d = volumetricView(scene, camera)?.data;
+  return d && d[0]! > 0.5 ? d[3]! : 0;
+}
+
 /** A 1×1 atlas (no fog) bound where the camera drawing has no grid, so the declared sampler always has a texture. */
 function volumetricPlaceholder(scene: Scene): RawTexture {
   const s = volumetricState(scene);
