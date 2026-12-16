@@ -97,9 +97,9 @@ describe("mesh distance fields at import (ADR 0784 §1)", () => {
     const two = [{ start: 0, count: 3, materialIndex: 0 }, { start: 3, count: 3, materialIndex: 1 }];
     expect(fieldIneligibility(mesh([], [surface("opaque")]))).toBeNull();
     expect(fieldIneligibility(mesh(two, [surface("blend"), surface("blend")]))).toBe("blended");
-    expect(fieldIneligibility(mesh(two, [surface("blend"), surface("mask")]))).toBeNull();
+    expect(fieldIneligibility(mesh(two, [surface("blend"), surface("cutout")]))).toBeNull();
     expect(fieldIneligibility(mesh([], [surface("opaque")], { morphTargets: [{ name: "a", positions: null, normals: null }] }))).toBe("morphs");
-    expect(Array.from(fieldSourceOf(mesh(two, [surface("blend"), surface("mask")])).indices)).toEqual([0, 2, 3]);
-    expect(fieldSourceOf(mesh(two, [surface("opaque"), surface("mask")])).indices).toBe(indices); // all of it: no copy
+    expect(Array.from(fieldSourceOf(mesh(two, [surface("blend"), surface("cutout")])).indices)).toEqual([0, 2, 3]);
+    expect(fieldSourceOf(mesh(two, [surface("opaque"), surface("cutout")])).indices).toBe(indices); // all of it: no copy
   });
 });
