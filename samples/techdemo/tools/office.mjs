@@ -108,7 +108,13 @@ const office = prefabNodes();
   add("office", "Harbour Master's Office", null, [T()]);
   part("plinth", "Stone Plinth", "office", [0, -1.1, 0], [2 * HALF_X + 0.6, 2.2, 2 * HALF_Z + 0.6], [box(M.stone)]);
   part("walls", "Walls", "office", [0, WALL_H / 2, 0], [2 * HALF_X, WALL_H, 2 * HALF_Z], [box(M.plaster)]);
-  part("roof", "Roof", "office", [0, WALL_H, 0], [ROOF_S, ROOF_S, 2 * HALF_Z + 0.5], [box(M.roof)], qAxis([0, 0, 1], 45));
+  // A plaster gable just inside the end walls and two roof slabs over it, as the village houses have: a single cube
+  // turned 45° showed its lower half as a dark diamond where it overhung the end walls.
+  part("gable", "Gable", "office", [0, WALL_H, 0], [ROOF_S, ROOF_S, 2 * HALF_Z - 0.02], [box(M.plaster)], qAxis([0, 0, 1], 45));
+  for (const side of [1, -1]) {
+    const eave = 0.3, pos = [side * (HALF_X / 2 + 0.07 * Math.SQRT1_2 + (eave / 2) * Math.SQRT1_2), WALL_H + HALF_X / 2 + 0.07 * Math.SQRT1_2 - (eave / 2) * Math.SQRT1_2, 0];
+    part(`roof-${side > 0 ? "east" : "west"}`, side > 0 ? "Roof (east)" : "Roof (west)", "office", pos.map(r3), [r3(HALF_X * Math.SQRT2 + eave), 0.14, 2 * HALF_Z + 0.5], [box(M.roof)], qAxis([0, 0, 1], -side * 45));
+  }
   part("door", "Door", "office", [1.2, 1.05, HALF_Z + 0.03], [1.0, 2.1, 0.08], [box(M.wood)]);
   part("door-step", "Door Step", "office", [1.2, -0.12, HALF_Z + 0.55], [1.4, 0.24, 1.0], [box(M.stone)]);
   for (const [i, x] of [-2.2, 0.0].entries()) part(`window-n-${i}`, `Window (north ${i + 1})`, "office", [x - 0.4, 1.7, HALF_Z + 0.03], [0.9, 1.0, 0.06], [box(M.window, { castShadows: false })]);

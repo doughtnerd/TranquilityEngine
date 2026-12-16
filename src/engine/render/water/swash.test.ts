@@ -158,7 +158,8 @@ describe("the run-up on the CPU and in the shader (ADR 0765)", () => {
   it("lays foam along the sheet's thin leading edge, strongest while it advances", () => {
     const cover = shader(packWaves(ONSHORE, 1, 0), [0.2, 0, 14, 1])("mycoSwashFoamCover");
     expect(cover(0, 0.15, 0.2)).toBe(1); // at the edge, running up
-    expect(cover(0.01, 0.15, 0.2)).toBe(1);
+    expect(cover(0.004, 0.15, 0.2)).toBe(1);
+    expect(cover(0.05, 0.15, 0.2)).toBe(0); // a lace at the edge, not the whole sheet
     expect(cover(0.5, 0.15, 0.2)).toBe(0); // deep in the sheet
     expect(cover(-0.5, 0.15, 0.2)).toBe(0); // far up the dry beach
     expect(cover(0, 0.15, 0.8)).toBeLessThan(cover(0, 0.15, 0.2)); // draining back: a thinner lace

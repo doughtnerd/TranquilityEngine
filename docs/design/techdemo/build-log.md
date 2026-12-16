@@ -2,6 +2,20 @@
 
 What was built per milestone of [plan.md](plan.md), what was found, and the reasons for any gate raised. Newest first.
 
+## Check round: swash, roofs, hair glint (2026-12-15)
+
+- **Swash** read as an opaque pale plate: three foams each covered the whole run-up sheet. ADR 0768 narrows the lace,
+  keeps contact foam off the bed and fades shore-line foam up the beach. Blue water now runs up with a thin lace.
+- **Harbour master's office and the keeper's cottage** showed a dark diamond (triangle) at each gable: a single roof
+  cube turned 45° overhung the end walls. Both now have a plaster gable inside the walls and two roof slabs, as the
+  village houses do (`tools/office.mjs`, `tools/lighthouse.mjs`, prefabs edited to match).
+- **Hair's pale blotches** on the sunlit back of the head were the low sun's R glint on the noisy flow, not a pipeline
+  fault (same on WebGL2; transmission and the environment change little). `c_hair` primary roughness 0.3 → 0.6.
+- **Blended built-in materials** get dilated colour mips too (0766's open item).
+- **Checked, no change:** plaques stable at distance; tavern walls clean; the tavern floor's bright streak is the
+  sunlit window in the polished floor (clearcoat, SSR), as designed. WebGL2: water, skin, hair, office and tavern
+  render with no errors.
+
 ## Skin and hair (2026-12-15)
 
 ADR 0767, amending 0691:

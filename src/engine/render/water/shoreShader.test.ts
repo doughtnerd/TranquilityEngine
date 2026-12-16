@@ -105,6 +105,10 @@ describe("white water near shores (ADR 0663 §2)", () => {
     expect((white(at(0.3, 0.2), 0, 0, 0.5, 0.05, 1, 1e9, FULL) as number[])[0]).toBeCloseTo(1, 6);
     // Contact foam alone, in deep water.
     expect((white([DEEP_WATER_DEPTH, FAR_FROM_SHORE, 0, 0], 0, 0, 0.5, 0.5, 1, 0.1, FULL) as number[])[0]).toBeCloseTo(1, 6);
+    // The bed under a thin sheet is not something in the water: no contact foam over it; a rock standing up in it is.
+    const contactOnly = shore({ shoreFoam: 0, contactFoam: 0.4 })("mycoWhiteWater");
+    expect((contactOnly(at(-3, 0.05), 0, 0, 0.5, 0.05, 0, 0.06, FULL) as number[])[0]).toBe(0);
+    expect((contactOnly(at(10, 1.2), 0, 0, 0.5, 0.05, 0, 0.1, FULL) as number[])[0]).toBeCloseTo(1, 6);
     // The shallow fade comes out with it.
     expect((white(at(0.3, 0.5), 0, 0, 0.5, 0.05, 1, 1e9, FULL) as number[])[1]).toBeCloseTo(0.5, 6);
   });

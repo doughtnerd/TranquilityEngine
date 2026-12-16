@@ -15,7 +15,7 @@
  * - `mycoSwash`: a band running up the shore as each crest arrives, placed by the open-sea wave phase at the point;
  * - `mycoShoreLineFoam`: along the shore line, out to a width;
  * - `mycoContactFoam`: where the opaque scene behind the water is within a width of it (hulls, poles, anything not in
- *   the map).
+ *   the map); `mycoWhiteWater` leaves out the bed itself (the scene no nearer than the water is deep there).
  * `mycoShallowFade` is 1 at the shore line falling to 0 a metre deep: the shallow colour blend and the opacity fade.
  * `mycoWhiteWater` puts them together: the foam is the largest of the four (the water adds its crest and wake foam), with
  * the shallow fade. In deep water far from shore (no map) and with nothing behind the water it is (0, 0): the water
@@ -24,6 +24,8 @@
 import { fl, shaderSource } from "../shaderSource/shaderSource";
 import { DEEP_WATER_DEPTH, FAR_FROM_SHORE } from "./depthMap";
 
+/** How far above the bed (m) something behind the water must stand to get contact foam, not the bed itself. */
+const BED_MARGIN = 0.15;
 /** Depth over which shallow water blends toward `shallowColor` and fades out (m). */
 export const SHALLOW_FADE_DEPTH = 1;
 
@@ -110,7 +112,9 @@ FN(KV2, mycoWhiteWater, KV4 site, KF breaking, KF front, KF crest, KF phase, KF 
   VAR(KF, foam) = mycoSurfFoam(breaking, front, crest, noise);
   if (maxHeight > 0.0) { foam = max(foam, mycoSwash(site.y, phase, mycoSwashRunup(maxHeight), noise)); }
   foam = max(foam, mycoShoreLineFoam(site.y, UNI(mycoShoreFoam).x, noise));
-  foam = max(foam, mycoContactFoam(gap, UNI(mycoShoreFoam).y, noise));
+  // The bed under shallow water (a swash sheet over the sand) is not something in the water: only what stands well
+  // above it, nearer than the water is deep there, gets contact foam.
+  foam = max(foam, mycoContactFoam(select(gap, 1e9, gap > site.x - ${fl(BED_MARGIN)}), UNI(mycoShoreFoam).y, noise));
   return KV2(foam, mycoShallowFade(site.x));
 }
 `);

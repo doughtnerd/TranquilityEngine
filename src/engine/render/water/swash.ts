@@ -29,6 +29,9 @@ export const SWASH_HEIGHT = 0.2;
 export const SWASH_UPRUSH = 0.3;
 /** Metres of reach (inland of the shore line, and out to sea) per metre of run-up height, beyond `SWASH_REACH_MIN`. */
 export const SWASH_REACH_PER_METRE = 50;
+/** How thick the sheet is (m) where its leading-edge foam ends, per metre of run-up height, and at least. */
+const SWASH_FOAM_PER_METRE = 0.1;
+const SWASH_FOAM_MIN = 0.012;
 /** The least reach (m), so short run-ups still cover a coarse map's shore line. */
 export const SWASH_REACH_MIN = 4;
 
@@ -130,7 +133,8 @@ FN(KF, mycoSwashFoamCover, KF sheet, KF level, KF theta) {
   if (h <= 0.0 || level <= 0.0) {
     return 0.0;
   }
-  VAR(KF, width) = max(0.03, 0.35 * h);
+  // A lace a few centimetres of sheet deep (half a metre to a metre up a 1:25 to 1:50 beach), not the whole sheet.
+  VAR(KF, width) = max(${fl(SWASH_FOAM_MIN)}, ${fl(SWASH_FOAM_PER_METRE)} * h);
   VAR(KF, edge) = 1.0 - smoothstep(width * 0.3, width, abs(sheet));
   VAR(KF, t) = fract(theta);
   VAR(KF, strength) = 1.0;

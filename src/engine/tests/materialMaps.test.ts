@@ -182,4 +182,26 @@ describe("a built-in material's alpha from its texture", () => {
       engine.dispose();
     }
   });
+
+  it("loads the base texture for its alpha: mips that keep coverage when masked, filtered ones when blended (ADR 0760, 0766)", () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    try {
+      const cases: [Partial<MaterialSettings>, string | undefined][] = [
+        [{ alphaMode: "mask", alphaCutoff: 0.4 }, "cutout@0.4"],
+        [{ alphaMode: "blend" }, "blend"],
+        [{ alphaMode: "opaque" }, undefined],
+        [{}, undefined],
+      ];
+      for (const [patch, use] of cases) {
+        const m = new PBRMaterial("m", scene);
+        const s = { ...defaultMaterialSettings("lit"), ...patch, texture: "textures/cards.webp" } as MaterialSettings;
+        applyBuiltinSettings(m, s);
+        expect(builtinTextureSlots(m, s).find((slot) => slot.image === "textures/cards.webp")!.use).toBe(use);
+      }
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
 });

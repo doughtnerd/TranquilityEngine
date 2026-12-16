@@ -94,8 +94,8 @@
       ]
     },
     {
-      "id": "roof",
-      "name": "Roof",
+      "id": "gable",
+      "name": "Gable",
       "parent": "office",
       "components": [
         {
@@ -115,6 +115,76 @@
             "scale": [
               4.95,
               4.95,
+              4.98
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_plaster.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof-east",
+      "name": "Roof (east)",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.906,
+              4.693,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.382683,
+              0.92388
+            ],
+            "scale": [
+              5.25,
+              0.14,
+              5.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_roof.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof-west",
+      "name": "Roof (west)",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.906,
+              4.693,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0.382683,
+              0.92388
+            ],
+            "scale": [
+              5.25,
+              0.14,
               5.5
             ]
           }

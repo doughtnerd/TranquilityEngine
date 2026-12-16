@@ -253,7 +253,7 @@ const M = {
     shader: "eye", color: "#ffffff", roughness: 0.25, irisTexture: `${MH}/iris.png`, scleraTexture: `${MH}/sclera.png`,
     irisRadius: irisUv, irisDepth: 2.5, pupilScale: 1, corneaIOR: 1.376, corneaRoughness: 0.02, limbalRingWidth: 0.12, limbalRingColor: "#1f1712",
   }),
-  hair: tool.material("c_hair", strands(`${MH}/hair.webp`, `${MH}/hair_flow.png`, { normalMap: `${MH}/hair_normal.webp`, alphaCutoff: 0.4, transmission: 0.65 })),
+  hair: tool.material("c_hair", strands(`${MH}/hair.webp`, `${MH}/hair_flow.png`, { normalMap: `${MH}/hair_normal.webp`, alphaCutoff: 0.4, transmission: 0.65, primaryRoughness: 0.6 })), // a cap of cards, not strands: at 0.3 the low sun's glint broke into pale blotches on the noisy flow
   brows: tool.material("c_eyebrows", strands(`${MH}/eyebrows.webp`, `${MH}/eyebrows_flow.png`, { alphaCutoff: 0.35, transmission: 0.5 })),
   lashes: tool.material("c_eyelashes", strands(`${MH}/eyelashes.webp`, `${MH}/eyelashes_flow.png`, { alphaCutoff: 0.3, transmission: 0.4, primaryRoughness: 0.35 })),
   plinth: tool.material("c_plinth", { pbr: "Plaster001", color: "#d8d2c8", tiling: [1, 2] }),

@@ -202,7 +202,13 @@ for (let x = -3.2; x <= 3.2; x += 0.4) for (let z = -2.4; z <= 2.4; z += 0.4) co
 add("cottage", "Keeper's Cottage", "lighthouse", [T([COTTAGE[0], r3(cottageTop - GROUND - 0.6), COTTAGE[1]])]);
 part("cottage-plinth", "Plinth", "cottage", [0, -0.6, 0], [6.4, 2.6, 4.8], [box(M.stone)]);
 part("cottage-walls", "Walls", "cottage", [0, 2.0, 0], [6, 2.6, 4.4], [box(M.plaster)]);
-part("cottage-roof", "Roof", "cottage", [0, 3.3, 0], [3.4, 3.4, 4.8], [box(M.roof)], qAxis([0, 0, 1], 45));
+// A plaster gable just inside the end walls and two roof slabs over it (a single cube turned 45° showed its lower half
+// as a dark triangle where it overhung the end walls).
+part("cottage-gable", "Gable", "cottage", [0, 3.3, 0], [r3(3 * Math.SQRT2), r3(3 * Math.SQRT2), 4.38], [box(M.plaster)], qAxis([0, 0, 1], 45));
+for (const side of [1, -1]) {
+  const eave = 0.3, pos = [side * (1.5 + 0.07 * Math.SQRT1_2 + (eave / 2) * Math.SQRT1_2), 3.3 + 1.5 + 0.07 * Math.SQRT1_2 - (eave / 2) * Math.SQRT1_2, 0];
+  part(`cottage-roof-${side > 0 ? "east" : "west"}`, side > 0 ? "Roof (east)" : "Roof (west)", "cottage", pos.map(r3), [r3(3 * Math.SQRT2 + eave), 0.14, 4.9], [box(M.roof)], qAxis([0, 0, 1], -side * 45));
+}
 part("cottage-door", "Door", "cottage", [-3.02, 1.7, 0.8], [0.1, 1.9, 0.9], [box(M.wood)]);
 part("cottage-window", "Window", "cottage", [-3.02, 2.1, -1.2], [0.1, 0.8, 0.8], [box(M.window, { castShadows: false })]);
 part("cottage-chimney", "Chimney", "cottage", [2.2, 4.2, 1.2], [0.6, 1.8, 0.6], [box(M.stone)]);

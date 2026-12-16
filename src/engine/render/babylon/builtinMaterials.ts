@@ -160,9 +160,12 @@ export function builtinTextureSlots(m: PBRMaterial, settings: MaterialSettings):
     const image = normalizeAssetPath(ref);
     if (image) out.push({ image, srgb, apply, ...(use ? { use } : {}) });
   };
-  // An alpha-tested colour texture (a mask, or hair, always tested) gets mips that keep its coverage (ADR 0760 §1).
-  const cutout = m.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST && m.useAlphaFromAlbedoTexture;
-  const baseUse = cutout ? cutoutUse(m.alphaCutOff) : undefined;
+  // An alpha-tested colour texture (a mask, or hair, always tested) gets mips that keep its coverage (ADR 0760 §1); a
+  // blended one, mips built from it and only filtered (ADR 0766). Both have their transparent texels' colour dilated.
+  const alpha = m.useAlphaFromAlbedoTexture;
+  const cutout = alpha && m.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST;
+  const blended = alpha && (m.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND || m.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATESTANDBLEND);
+  const baseUse: TextureUse | undefined = cutout ? cutoutUse(m.alphaCutOff) : blended ? "blend" : undefined;
   add(settings.texture, true, (tex) => {
     // Babylon reads a texture's alpha only when told it has one (`hasAlpha`; it can't tell from a WebP or a JPEG):
     // without it a masked or hair material's alpha test never cut anything and its cards drew whole.

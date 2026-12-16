@@ -2934,8 +2934,8 @@
       ]
     },
     {
-      "id": "cottage-roof",
-      "name": "Roof",
+      "id": "cottage-gable",
+      "name": "Gable",
       "parent": "cottage",
       "components": [
         {
@@ -2953,9 +2953,79 @@
               0.92388
             ],
             "scale": [
-              3.4,
-              3.4,
-              4.8
+              4.243,
+              4.243,
+              4.38
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_plaster.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage-roof-east",
+      "name": "Roof (east)",
+      "parent": "cottage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.656,
+              4.743,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.382683,
+              0.92388
+            ],
+            "scale": [
+              4.543,
+              0.14,
+              4.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_roof.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage-roof-west",
+      "name": "Roof (west)",
+      "parent": "cottage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.656,
+              4.743,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0.382683,
+              0.92388
+            ],
+            "scale": [
+              4.543,
+              0.14,
+              4.9
             ]
           }
         },

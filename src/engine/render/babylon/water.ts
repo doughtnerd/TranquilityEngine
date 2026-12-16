@@ -185,10 +185,12 @@ FN(KV2, mycoWhiteWaterAt, KV4 w, KF breaking, KV2 slope, KV2 world, KV2 frag, KF
   VAR(KF, noise) = mycoWakeGrain(world * 0.9, UNI(mycoWake).z);
   if (UNI(mycoRunup).x > 0.0) {
     // The run-up (ADR 0765): the water is level + depth deep here (the shallow fade follows the sheet), foam rides its
-    // leading edge, and the foam band below (which stands in for a run-up) is left out.
+    // leading edge, and the foam band below (which stands in for a run-up) is left out. The shore-line foam fades up the
+    // beach as it does out to sea (distance from the still shore line either way): on the whole sheet inland it was a
+    // white plate; the sheet's edge has the lace.
     VAR(KF, level) = mycoSwashLevel(KV2(w.x, w.y), site);
     VAR(KF, theta) = mycoSwashTheta(KV2(w.x, w.y), site.y, KV2(site.z, site.w));
-    VAR(KV4, wet) = KV4(site.x + level, site.y, site.z, site.w);
+    VAR(KV4, wet) = KV4(site.x + level, abs(site.y), site.z, site.w);
     VAR(KV2, white) = mycoWhiteWater(wet, breaking, dot(slope, KV2(site.z, site.w)), crest, phase, 0.0, mycoSceneGap(frag, viewDepth, rayScale), noise);
     VAR(KF, edge) = mycoFoamBreakup(mycoSwashFoamCover(wet.x, level, theta), noise);
     return KV2(max(white.x, edge), white.y);
