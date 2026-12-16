@@ -3,6 +3,7 @@ import { defaultGraphics, type GraphicsSettings } from "../core/graphics";
 import { MemoryStorage, Storage } from "../platform/Storage";
 import { AUTO_QUALITY_KEY, startAutoQuality, type AutoQuality } from "../render/autoQuality";
 import { DynamicResolutionFeed } from "../render/dynamicResolution";
+import { takeGpuMsRead } from "../render/frameStats";
 import { Graphics } from "../render/Graphics";
 
 // Automatic quality (ADR 0055, 0322): whether to detect, the first pick, step-down from frame times and the saved
@@ -194,6 +195,75 @@ describe("stepping down from frame times", () => {
       Graphics._resolution = null;
       info.mockRestore();
     }
+  });
+
+  // Decision D23: the renderer's last frame, as it writes `Graphics.frameStats`, says which side misses the budget.
+  describe("when the CPU alone misses the budget", () => {
+    const VSYNC_SLOW = 1 / 30;
+    const stats = Graphics._frameStats;
+    /** Dynamic resolution above its floor, as the renderer publishes it. */
+    const resolution = { atFloor: false };
+    let info: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      info = vi.spyOn(console, "info").mockImplementation(() => {});
+      resolution.atFloor = false;
+      Graphics._resolution = resolution;
+    });
+    afterEach(() => {
+      Graphics._resolution = null;
+      stats.cpuMs = 0;
+      stats.gpuMs = Number.NaN;
+      takeGpuMsRead(stats);
+      info.mockRestore();
+    });
+
+    /** Frames whose renderer took `cpuMs` and GPU `gpuMs`; the tiers stepped to. */
+    function run(aq: AutoQuality, frames: number, dt: number, cpuMs: number, gpuMs: number): string[] {
+      stats.cpuMs = cpuMs;
+      stats.gpuMs = gpuMs;
+      return feed(aq, frames, dt).changes.map((c) => c.tier);
+    }
+
+    it("CPU-bound: steps the tier though the scale is above its floor", () => {
+      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      expect(run(aq, 200, VSYNC_SLOW, 24, 6)).toEqual(["High"]);
+    });
+
+    it("GPU-bound: waits for the floor", () => {
+      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      expect(run(aq, 200, VSYNC_SLOW, 6, 30)).toEqual([]);
+      resolution.atFloor = true;
+      expect(run(aq, 1, VSYNC_SLOW, 6, 30)).toEqual(["High"]);
+    });
+
+    it("both over the budget: waits for the floor", () => {
+      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      expect(run(aq, 200, VSYNC_SLOW, 24, 25)).toEqual([]);
+    });
+
+    it("neither over: no step", () => {
+      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      expect(run(aq, 2000, 1 / 60, 8, 8)).toEqual([]);
+      expect(Graphics.quality).toBe("Ultra");
+    });
+
+    it("no GPU timer: steps when the CPU fills the frame, waits for the floor when it doesn't", () => {
+      const filled = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      expect(run(filled, 200, 0.025, 24, Number.NaN)).toEqual(["High"]);
+      Graphics._configure(defaultGraphics());
+      const vsynced = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      expect(run(vsynced, 200, VSYNC_SLOW, 20, Number.NaN)).toEqual([]);
+    });
+
+    it("reads the GPU time (which keeps the renderer timing it) only while the CPU misses the budget", () => {
+      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      takeGpuMsRead(stats);
+      run(aq, 200, VSYNC_SLOW, 6, 30);
+      expect(takeGpuMsRead(stats)).toBe(false);
+      run(aq, 1, VSYNC_SLOW, 24, 6);
+      expect(takeGpuMsRead(stats)).toBe(true);
+    });
   });
 
   it("stops as soon as the player picks a tier", async () => {

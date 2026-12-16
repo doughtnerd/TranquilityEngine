@@ -46,7 +46,7 @@ test("the same numbers pass every check", () => {
   assert.equal(r.profile, "software");
   assert.deepEqual(r.mismatch, []);
   assert.deepEqual(r.regressions, []);
-  assert.deepEqual(r.checks.map((c) => c.metric), ["drawCalls p50", "triangles p50", "cpuMs p50"]);
+  assert.deepEqual(r.checks.map((c) => c.metric), ["internal size", "internal at ratio", "drawCalls p50", "triangles p50", "cpuMs p50"]);
 });
 
 test("draw calls and triangles may move 3 % either way, not more", () => {
@@ -80,7 +80,7 @@ test("a real GPU: GPU p95 may grow to x1.10; CPU time isn't gated", () => {
 test("a real GPU without GPU time on either side gates the counts only, with a note", () => {
   const hw = (o) => report({ software: false, backend: "webgpu", ...o });
   const r = compare(hw({ gpu: null }), hw({ gpu: 10 }));
-  assert.deepEqual(r.checks.map((c) => c.metric), ["drawCalls p50", "triangles p50"]);
+  assert.deepEqual(r.checks.map((c) => c.metric), ["internal size", "internal at ratio", "drawCalls p50", "triangles p50"]);
   assert.match(r.notes.join("\n"), /no GPU time in the report/);
 });
 
@@ -90,17 +90,78 @@ test("the profile can be forced either way", () => {
 });
 
 test("reports of another bench, path, frame count, tier, backend, size or mode set can't be compared", () => {
-  for (const [key, value] of [["bench", "path"], ["path", "orbit"], ["frames", 1800], ["tier", "Low"], ["backend", "webgpu"]]) {
+  for (const [key, value] of [["bench", "path"], ["path", "orbit"], ["frames", 1800], ["tier", "Low"], ["backend", "webgpu"], ["size", [1280, 720]], ["dynamic", true]]) {
     assert.match(compare(report({ [key]: value }), report()).mismatch.join("\n"), new RegExp(`^${key}:`), key);
   }
-  const bigger = report();
-  bigger.modes.native.internal = [1280, 720];
-  assert.match(compare(bigger, report()).mismatch.join("\n"), /internal size 640x360 in the baseline, 1280x720 now/);
   const missing = report({ modes: {} });
   assert.match(compare(missing, report()).mismatch.join("\n"), /mode native is in the baseline but not in the report/);
   const extra = report();
   extra.modes.quality = extra.modes.native;
   assert.match(compare(extra, report()).notes.join("\n"), /mode quality is new/);
+});
+
+// The upscaling station (ADR 0780 §1.2): per mode, at a fixed scale, the internal size is the baseline's and the mode's
+// ratio of the output.
+/** A mode's numbers at `internal` of a 640x360 output, as the bench reports them. */
+function upscaled(internal, over = {}) {
+  return { ...report().modes.native, internal, output: [640, 360], scale: internal[0] / 640, ...over };
+}
+const station = (modes, o = {}) => report({ modes, ...o });
+const STATION = { nativeAA: upscaled([640, 360]), quality: upscaled([426, 240]), performance: upscaled([320, 180]), ultraPerformance: upscaled([214, 120]) };
+
+test("upscaling station: every mode at its own ratio passes", () => {
+  const r = compare(station(STATION), station(STATION));
+  assert.deepEqual(r.mismatch, []);
+  assert.deepEqual(r.regressions, []);
+  for (const mode of Object.keys(STATION)) {
+    assert.deepEqual(r.checks.filter((c) => c.mode === mode).map((c) => c.metric), ["internal size", "internal at ratio", "drawCalls p50", "triangles p50", "cpuMs p50"], mode);
+  }
+});
+
+test("upscaling station: a mode that stops upscaling fails as that mode's regression", () => {
+  const now = { ...STATION, performance: upscaled([640, 360]) };
+  const r = compare(station(now), station(STATION));
+  assert.deepEqual(r.mismatch, []);
+  assert.deepEqual(r.regressions.map((c) => `${c.mode} ${c.metric}`), ["performance internal size"]);
+  assert.match(r.notes.join("\n"), /mode performance drew every pixel \(640x360\)/);
+  assert.match(formatComparison(r), /FAIL performance\s+internal size\s+320x180 -> 640x360 \(limit same\)/);
+});
+
+test("upscaling station: a mode at another ratio fails both size checks; the other modes pass", () => {
+  const wrong = { ...STATION, quality: upscaled([384, 216]) }; // 1.67 instead of 1.5
+  const r = compare(station(wrong), station(STATION));
+  assert.deepEqual(r.regressions.map((c) => `${c.mode} ${c.metric}`), ["quality internal size", "quality internal at ratio"]);
+  // A baseline recorded wrong is caught too, against the mode's own ratio.
+  const both = compare(station(wrong), station(wrong));
+  assert.deepEqual(both.regressions.map((c) => `${c.mode} ${c.metric}`), ["quality internal at ratio"]);
+});
+
+test("upscaling station: counts and CPU time are gated per mode", () => {
+  const now = { ...STATION, performance: upscaled([320, 180], { cpuMs: { p50: 20, p95: 30, p99: 40 } }) };
+  const r = compare(station(now), station(STATION));
+  assert.deepEqual(r.regressions.map((c) => `${c.mode} ${c.metric}`), ["performance cpuMs p50"]);
+});
+
+test("upscaling station: a baseline mode the bench skipped is a regression, not a mismatch", () => {
+  const { performance: _, ...rest } = STATION;
+  const r = compare(station(rest, { skippedModes: ["performance"] }), station(STATION));
+  assert.deepEqual(r.mismatch, []);
+  assert.deepEqual(r.regressions.map((c) => `${c.mode} ${c.metric}`), ["performance applied"]);
+});
+
+test("upscaling station: on a tier that doesn't upscale, every mode draws every pixel with a note, and passes", () => {
+  const flat = Object.fromEntries(Object.keys(STATION).map((m) => [m, upscaled([640, 360])]));
+  const r = compare(station(flat), station(flat));
+  assert.deepEqual(r.regressions, []);
+  assert.equal(r.notes.filter((n) => /drew every pixel/.test(n)).length, 3); // quality, performance, ultraPerformance
+});
+
+test("upscaling station: with dynamic resolution the internal size isn't gated", () => {
+  const moving = { ...STATION, performance: upscaled([300, 168]) };
+  const r = compare(station(moving, { dynamic: true }), station(STATION, { dynamic: true }));
+  assert.deepEqual(r.regressions, []);
+  assert.ok(!r.checks.some((c) => c.metric.startsWith("internal")));
+  assert.match(r.notes.join("\n"), /dynamic resolution moves the internal size/);
 });
 
 test("the command: exit 0 without a baseline, 1 on a regression, 2 when not comparable; --update-baseline writes it", () => {

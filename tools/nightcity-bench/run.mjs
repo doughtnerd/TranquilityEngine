@@ -12,7 +12,8 @@
 // 3. Runs the bench in one of three ways:
 //    - default: the e2e spec, tests/e2e/nightcity-bench.spec.ts (@slow, chromium-slow), which opens the player with the
 //      flags, reads the report line from the console and writes the report. The container's gate (SwiftShader):
-//      bench=poses, size=640x360 by default.
+//      bench=poses, size=640x360, modes=nativeAA,performance, dynamic=0 by default (the upscaling station: give a tier
+//      whose antialias is "taa" and whose dynamic resolution is off, or the modes draw every pixel; compare.mjs notes it).
 //    - `--open`: a real browser on this machine's GPU, launched through Playwright: the installed Chrome (or Edge,
 //      `--browser msedge`; `--browser chromium` is Playwright's own), in a window, with the GPU blocklist ignored.
 //      bench=path, size=2560x1440 by default (ADR 0780's owner setup). `--headless` runs it without a window;
@@ -75,7 +76,8 @@ export function parseArgs(argv) {
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
   if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
   // Defaults per way of running (ADR 0780 §3.4): the container's gate, or the owner's machine.
-  if (o.how === "spec") o.page = { bench: "poses", size: "640x360", ...o.page };
+  // The container's gate measures the upscaling station: Native AA and Performance at a fixed scale (ADR 0780 §3.4).
+  if (o.how === "spec") o.page = { bench: "poses", size: "640x360", modes: "nativeAA,performance", dynamic: "0", ...o.page };
   else if (o.how === "open") o.page = { bench: "path", size: "2560x1440", ...o.page };
   else o.page = { bench: "path", ...o.page };
   return o;

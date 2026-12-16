@@ -192,6 +192,24 @@ describe("DynamicResolution: without GPU time", () => {
     expect(d.scale).toBe(1);
   });
 
+  it("never rises into a CPU miss (D23): GPU headroom doesn't add pixels while the CPU is over the budget", () => {
+    const d = new DynamicResolution(AT_60);
+    feed(d, 120, pixels(30)); // a heavy view takes the scale down
+    const low = d.scale;
+    expect(low).toBeLessThan(0.8);
+    // The view lightens (GPU well under the target at any scale), but the CPU misses the budget: the scale holds.
+    expect(feed(d, 200, 4, 24, 33.3).every((s) => s === low)).toBe(true);
+    // The CPU fits again: the scale climbs.
+    feed(d, 200, 4, 6, 16.7);
+    expect(d.scale).toBe(1);
+  });
+
+  it("still lowers the scale for a GPU over the target while the CPU misses too", () => {
+    const d = new DynamicResolution(AT_60);
+    feed(d, 120, pixels(18), 24, 33.3);
+    expect(d.scale).toBeCloseTo(Math.sqrt(TARGET / 18), 2);
+  });
+
   it("ignores a frame with no usable time", () => {
     const d = new DynamicResolution(AT_60);
     for (let i = 0; i < 40; i++) d.step(Number.NaN, 0, 0);
