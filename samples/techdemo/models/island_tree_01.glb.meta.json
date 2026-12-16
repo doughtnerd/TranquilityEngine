@@ -20,5 +20,10 @@
     "lockBorders": false,
     "pixelError": 1
   },
-  "occluder": "none"
+  "occluder": "none",
+  "impostor": {
+    "layout": "hemisphere",
+    "frames": 16,
+    "resolution": 2048
+  }
 }
