@@ -156,10 +156,11 @@ export const LIST = { WORDS: 8, COUNT: 0, DISPATCH_X: 1, DISPATCH_Y: 2, DISPATCH
  * - `COMPOSE`: entries given a composite page (the raster copies their static depth and draws movers over it).
  * - `PAIRS`: culled pairs before binning. `RECLAIM`: static pages unrequested for `EVICT_FRAMES`, oldest first.
  * - `FREE`: free static pages (a stack; `COUNT` its height).
+ * - `CULL`: no items; its dispatch arguments are the pair culling's (casters across, render and compose items down).
  *
  * Each view's `RESET` empties every list but `FREE` (its count carries from frame to frame).
  */
-export const LISTS = { NEED: 0, DRAW: 1, MOVERS: 2, RENDER: 3, COMPOSE: 4, PAIRS: 5, RECLAIM: 6, FREE: 7, COUNT: 8 } as const;
+export const LISTS = { NEED: 0, DRAW: 1, MOVERS: 2, RENDER: 3, COMPOSE: 4, PAIRS: 5, RECLAIM: 6, FREE: 7, CULL: 8, COUNT: 9 } as const;
 /** A list item: a page-table entry and its map. */
 export const ITEM = { WORDS: 2, ENTRY: 0, MAP: 1 } as const;
 /** A bucket of a counting sort (render ranks, LRU ages): items counted, its first slot after the prefix sum, the scatter cursor. */
@@ -170,12 +171,12 @@ export const RANKS = 32;
 export const AGE_BUCKETS = 8;
 
 /**
- * A pair: one caster drawn into one page (ADR 0782 §4). `ENTRY` and `MAP` say which page; `TARGET` which pool
- * (`PAIR_TARGET`): the raster places the triangle in that pool's physical page (the entry's `STATIC` or `COMPOSITE`).
+ * A pair: one caster drawn into one page (ADR 0782 §4). `ENTRY` and `MAP` say which page; `POOL` which pool
+ * (`PAIR_POOL`): the raster places the triangle in that pool's physical page (the entry's `STATIC` or `COMPOSITE`).
  */
-export const PAIR = { WORDS: 4, CASTER: 0, ENTRY: 1, MAP: 2, TARGET: 3 } as const;
-/** `PAIR.TARGET`. */
-export const PAIR_TARGET = { STATIC: 0, COMPOSITE: 1 } as const;
+export const PAIR = { WORDS: 4, CASTER: 0, ENTRY: 1, MAP: 2, POOL: 3 } as const;
+/** `PAIR.POOL`. */
+export const PAIR_POOL = { STATIC: 0, COMPOSITE: 1 } as const;
 
 /**
  * A bin: one indexed draw (a geometry, and for cutout casters a material). `COUNT`, `START`, `CURSOR` as the counting
@@ -361,7 +362,7 @@ export const RECORDS: readonly GpuRecord[] = [
   },
   { name: "VsmItem", words: ITEM.WORDS, fields: [u32("entry", ITEM.ENTRY), u32("map", ITEM.MAP)] },
   { name: "VsmBucket", words: BUCKET.WORDS, fields: [u32("count", BUCKET.COUNT, true), u32("start", BUCKET.START), u32("cursor", BUCKET.CURSOR, true), u32("pad", BUCKET.PAD)] },
-  { name: "VsmPair", words: PAIR.WORDS, fields: [u32("caster", PAIR.CASTER), u32("entry", PAIR.ENTRY), u32("map", PAIR.MAP), u32("target", PAIR.TARGET)] },
+  { name: "VsmPair", words: PAIR.WORDS, fields: [u32("caster", PAIR.CASTER), u32("entry", PAIR.ENTRY), u32("map", PAIR.MAP), u32("pool", PAIR.POOL)] },
   {
     name: "VsmBin",
     words: BIN.WORDS,
@@ -466,8 +467,8 @@ const CONSTANTS: readonly (readonly [string, number])[] = [
   ["VSM_CASTER_HIDDEN", CASTER_FLAGS.HIDDEN],
   ["VSM_DIRTY_STILL", DIRTY_KIND.STILL],
   ["VSM_DIRTY_MOVER", DIRTY_KIND.MOVER],
-  ["VSM_TARGET_STATIC", PAIR_TARGET.STATIC],
-  ["VSM_TARGET_COMPOSITE", PAIR_TARGET.COMPOSITE],
+  ["VSM_POOL_STATIC", PAIR_POOL.STATIC],
+  ["VSM_POOL_COMPOSITE", PAIR_POOL.COMPOSITE],
   ["VSM_LIST_NEED", LISTS.NEED],
   ["VSM_LIST_DRAW", LISTS.DRAW],
   ["VSM_LIST_MOVERS", LISTS.MOVERS],
@@ -476,6 +477,7 @@ const CONSTANTS: readonly (readonly [string, number])[] = [
   ["VSM_LIST_PAIRS", LISTS.PAIRS],
   ["VSM_LIST_RECLAIM", LISTS.RECLAIM],
   ["VSM_LIST_FREE", LISTS.FREE],
+  ["VSM_LIST_CULL", LISTS.CULL],
   ["VSM_LISTS", LISTS.COUNT],
   ["VSM_RANKS", RANKS],
   ["VSM_AGE_BUCKETS", AGE_BUCKETS],

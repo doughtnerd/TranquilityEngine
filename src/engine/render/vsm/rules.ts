@@ -1,0 +1,150 @@
+/**
+ * The decisions the VSM kernels make, as KSL (ADR 0782 §2–§4), so they are compiled into every kernel
+ * (`kernel.ts`'s `vsmKernel` includes `VSM_RULES.text("wgsl")`) and run as JavaScript by the tests
+ * (`VSM_RULES.js()`): which pixels mark this frame, where a pixel is, which tiles a local light touches, what a page
+ * table entry becomes at a frame's start, which list a requested entry goes to, where a page comes from, how a list's
+ * dispatch is sized, what an invalidation box does to an entry, which casters a page takes. `PAGE_MATH` comes first.
+ * The kernels' WGSL (`marking.ts`, `manage.ts`, `invalidate.ts`, `cull.ts`) holds the plumbing (bindings, atomics,
+ * loops over buffers) and calls these for every rule. Renderer-neutral. Internal: not public API.
+ *
+ * Words are `KU` and use `layout.ts`'s flags; list ids `LISTS`'; −1 is "none" for `KI` results.
+ */
+import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, PAIR_POOL } from "./layout";
+import { PAGE_MATH } from "./pageMath";
+
+const { ALLOCATED, VALID, RENDERED, MOVER, MOVER_LAST } = ENTRY_FLAGS;
+const MOVERS = MOVER | MOVER_LAST;
+
+/** Invocations a workgroup in every 1D kernel (`kernel.ts`'s `WORKGROUP`). */
+const WORKGROUP = 64;
+/** `maxComputeWorkgroupsPerDimension`'s guaranteed value. */
+const MAX_GROUPS = 65535;
+
+export const VSM_RULES: ShaderSource = shaderSource(
+  PAGE_MATH,
+  /* KSL */ `
+FN(KB, vsmMarked, KI x, KI y, KI frame, KI stride) {
+  if (stride <= 1) {
+    return true;
+  }
+  VAR(KI, o) = frame & 3;
+  VAR(KI, dx) = (o ^ (o >> 1)) & 1;
+  VAR(KI, dy) = o >> 1;
+  return (x & 1) == dx && (y & 1) == dy;
+}
+FN(KB, vsmIsSurface, KF z, KF far) {
+  return z > 0.0 && z < far;
+}
+FN(KF, vsmPixelNdc, KF p, KF origin, KF size, KB down) {
+  VAR(KF, n) = 2.0 * (p + 0.5 - origin) / size - 1.0;
+  return select(n, -n, down);
+}
+FN(KF, vsmForward, KF z, KF ndc, KV4 k) {
+  return z * (k.x + k.y * ndc) + k.z + k.w * ndc;
+}
+FN(KF, vsmFootprint, KF z, KF footprint, KF base) {
+  return z * footprint + base;
+}
+FN(KB, vsmTileHit, KV4 rect, KV4 tile, KF near, KF far, KF depthMin, KF depthMax) {
+  if (rect.x >= tile.z || rect.z <= tile.x || rect.y >= tile.w || rect.w <= tile.y) {
+    return false;
+  }
+  return far >= depthMin && near <= depthMax;
+}
+FN(KI, vsmCoarseOffset, KI lane, KI axis) {
+  return select(lane & 7, lane >> 3, axis == 1) - 4;
+}
+FN(KI, vsmLocalMap, KI firstMap, KI kind, KV3 d) {
+  return select(firstMap, firstMap + vsmCubeFace(d), kind == ${MAP_KIND.POINT});
+}
+FN(KU, vsmAfterFrame, KU word, KB invalidate) {
+  VAR(KU, w) = word & ~${RENDERED | MOVERS}u;
+  if ((word & ${MOVER}u) != 0u) {
+    w = w | ${MOVER_LAST}u;
+  }
+  if (invalidate) {
+    w = w & ~${VALID}u;
+  }
+  return w;
+}
+FN(KB, vsmScrolledOut, KI slot, KI origin, KI previous) {
+  return vsmSlotPage(slot, origin) != vsmSlotPage(slot, previous);
+}
+FN(KI, vsmEntryList, KU word) {
+  if ((word & ${ALLOCATED}u) == 0u) {
+    return ${LISTS.NEED};
+  }
+  if ((word & ${VALID | RENDERED}u) == 0u) {
+    return ${LISTS.DRAW};
+  }
+  return -1;
+}
+FN(KB, vsmComposes, KU word) {
+  return (word & ${MOVERS}u) != 0u;
+}
+FN(KB, vsmComposable, KU word) {
+  return (word & ${ALLOCATED | VALID}u) == ${ALLOCATED | VALID}u;
+}
+FN(KI, vsmTakeFree, KI i, KI free) {
+  return select(-1, free - 1 - i, i < free);
+}
+FN(KI, vsmTakeReclaim, KI i, KI free, KI reclaim) {
+  VAR(KI, j) = i - free;
+  return select(-1, j, j >= 0 && j < reclaim);
+}
+FN(KU, vsmAllocated, KU word, KU page) {
+  return (word & ${MOVERS}u) | ${ALLOCATED}u | page;
+}
+FN(KU, vsmEvicted, KU word) {
+  return (word & ${MOVERS}u) | ${NO_PAGE}u;
+}
+FN(KU, vsmFreeAfter, KU free, KU need) {
+  return free - min(free, need);
+}
+FN(KI, vsmRenderRank, KI kind, KI rankBase, KI index) {
+  if (kind == ${MAP_KIND.SUN}) {
+    return vsmRankOf(rankBase, 0);
+  }
+  return vsmRankOf(rankBase, vsmEntryMip(index));
+}
+FN(KB, vsmRenderTaken, KU position, KU pagesPerFrame) {
+  return position < pagesPerFrame;
+}
+FN(KU, vsmGroupsX, KU n) {
+  VAR(KU, g) = (n + ${WORKGROUP - 1}u) / ${WORKGROUP}u;
+  return min(g, ${MAX_GROUPS}u);
+}
+FN(KU, vsmGroupsY, KU n) {
+  VAR(KU, x) = vsmGroupsX(n);
+  if (x == 0u) {
+    return 1u;
+  }
+  return ((n + ${WORKGROUP - 1}u) / ${WORKGROUP}u + x - 1u) / x;
+}
+FN(KU, vsmDirtyKeep, KU kind) {
+  return select(~${VALID}u, 4294967295u, kind == ${DIRTY_KIND.MOVER}u);
+}
+FN(KU, vsmDirtyAdd, KU kind) {
+  return select(0u, ${MOVER}u, kind == ${DIRTY_KIND.MOVER}u);
+}
+FN(KB, vsmCasterTakes, KU flags, KU pool) {
+  VAR(KU, need) = ${CASTER_FLAGS.LIVE | CASTER_FLAGS.CASTS}u;
+  if ((flags & need) != need || (flags & ${CASTER_FLAGS.HIDDEN}u) != 0u) {
+    return false;
+  }
+  return ((flags & ${CASTER_FLAGS.MOVER}u) != 0u) == (pool == ${PAIR_POOL.COMPOSITE}u);
+}
+FN(KB, vsmBigEnough, KV3 lo, KV3 hi, KV3 eye, KF minSize) {
+  if (minSize <= 0.0) {
+    return true;
+  }
+  VAR(KV3, extent) = (hi - lo) * 0.5;
+  VAR(KV3, away) = lo + extent - eye;
+  return dot(extent, extent) >= minSize * minSize * dot(away, away);
+}
+FN(KB, vsmOverlaps, KV4 a, KV4 b) {
+  return a.x < b.z && b.x < a.z && a.y < b.w && b.y < a.w;
+}
+`,
+);

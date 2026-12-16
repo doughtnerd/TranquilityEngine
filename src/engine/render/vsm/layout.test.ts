@@ -87,7 +87,7 @@ const CONSTANTS: Record<string, { words: number; fields: Record<string, number> 
   },
   VsmItem: { words: ITEM.WORDS, fields: { entry: ITEM.ENTRY, map: ITEM.MAP } },
   VsmBucket: { words: BUCKET.WORDS, fields: { count: BUCKET.COUNT, start: BUCKET.START, cursor: BUCKET.CURSOR, pad: BUCKET.PAD } },
-  VsmPair: { words: PAIR.WORDS, fields: { caster: PAIR.CASTER, entry: PAIR.ENTRY, map: PAIR.MAP, target: PAIR.TARGET } },
+  VsmPair: { words: PAIR.WORDS, fields: { caster: PAIR.CASTER, entry: PAIR.ENTRY, map: PAIR.MAP, pool: PAIR.POOL } },
   VsmBin: {
     words: BIN.WORDS,
     fields: { count: BIN.COUNT, start: BIN.START, cursor: BIN.CURSOR, indexCount: BIN.INDEX_COUNT, firstIndex: BIN.FIRST_INDEX, baseVertex: BIN.BASE_VERTEX, pad0: BIN.PAD0, pad1: BIN.PAD1 },
