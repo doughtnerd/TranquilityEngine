@@ -51,6 +51,7 @@ import type { UIViewportQueries } from "../../ui/draw/contract";
 import { BabylonProbes } from "./probes";
 import { ViewVisibility } from "./viewVisibility";
 import { BabylonRenderTextures } from "./renderTextures";
+import { Refill } from "./refill";
 import { authoredTextureSize } from "./authoredTextureSize";
 import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { Graphics } from "../Graphics";
@@ -162,7 +163,8 @@ export class BabylonRenderer {
   /** The last frame's plan (ADR 0129), for diagnostics. */
   private lastPlan: PlannedView[] = [];
   private readonly frame: BabylonFrame;
-  private readonly casters: AbstractMesh[] = [];
+  /** The frame's shadow casters, refilled in place (`fillCasters`); the warm-up adds its batch's to `items`. */
+  private readonly casters = new Refill<AbstractMesh>();
   /** ADR 0542 §3: each view's visibility and drawables this frame (viewVisibility.ts). */
   private readonly visibility: ViewVisibility;
   /** What the last frame's first camera ran (the post diagnostics). */
@@ -274,11 +276,7 @@ export class BabylonRenderer {
       probes: this.probes,
       features: this.features,
       policy: () => this.policy,
-      refillCasters: () => {
-        this.casters.length = 0;
-        this.features.casters(this.casters); // ADR 0276 `casters`, after `prepareViews`
-        this.dynamicMeshes.casters(this.casters);
-      },
+      refillCasters: () => this.fillCasters(), // ADR 0276 `casters`, after `prepareViews`
     });
 
     // A shared thumbnail engine is never hooked (no async pipelines, no effect clock): thumbnails have no readiness.
@@ -506,13 +504,23 @@ export class BabylonRenderer {
     ctx.viewCamera = view ? this.cameras.babylon(view) : null;
   }
 
+  /**
+   * The frame's shadow casters (ADR 0276: only the meshes feature casts; lines and trails with castShadows, ADR 0396,
+   * whose meshes the host owns), refilled in place: no list grown anew each frame (`refill.ts`, CPU pass 3).
+   */
+  private fillCasters(): void {
+    const casters = this.casters;
+    casters.begin();
+    this.features.casters(casters);
+    this.dynamicMeshes.casters(casters);
+    casters.end();
+  }
+
   /** The renderer's own steps between feature phases (ADR 0130 `SYNC_PHASES`). */
   private afterPhase(phase: SyncPhase, world: World, ctx: FeatureSyncContext): void {
     if (phase === "content") {
       this.resolveView(world, ctx);
-      this.casters.length = 0;
-      this.features.casters(this.casters); // ADR 0276: only the meshes feature casts
-      this.dynamicMeshes.casters(this.casters); // lines and trails with castShadows (ADR 0396): the host owns their meshes
+      this.fillCasters();
     } else if (phase === "effects") {
       ctx.ready = this.contentLoaded = !this.materials.loading() && this.features.loaded();
       // ADR 0696: a mesh no feature put on its node's layer is on Default. A mesh's mask is looked at once, when it's new.
@@ -646,7 +654,7 @@ export class BabylonRenderer {
     this.frame.shadowsReadElsewhere = this.probes.capturing;
     if (views.length) this.probes.capture(views[0].camera, probeList); // before the frame graph runs
     const readiness = this.readiness;
-    readiness?.beforeFrame(views[0]?.camera ?? null, this.casters);
+    readiness?.beforeFrame(views[0]?.camera ?? null, this.casters.items);
     let held = false;
     if (views.length) {
       const draw = (): boolean => {
@@ -659,7 +667,7 @@ export class BabylonRenderer {
         this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.hairQuality, readiness?.warming ?? false);
         if (this.frame.hairPrepass === "run") readiness?.hairPrepassRuns();
         this.frame.drawUndrawnShadows = readiness?.warming ?? false; // ADR 0699
-        this.frame.render(views, this.lighting.shadows(), this.casters, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
+        this.frame.render(views, this.lighting.shadows(), this.casters.items, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };
       // A World's first frames (ADR 0120): held on the clear colour while a draw is missing or content loads.

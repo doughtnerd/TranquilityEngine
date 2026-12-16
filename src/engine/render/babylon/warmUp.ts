@@ -47,6 +47,7 @@ import { cloneMaterial } from "./materialClone";
 import { unmarked } from "./materialDirty";
 import { canLightmap, markLightmapSource, setLightmapST, warmLightmapAtlas } from "./lightmapPlugin";
 import { meshOf } from "./modelVertices";
+import { onDefaultLayer } from "./layerMasks";
 import { impostorMaterial } from "./impostorMaterial";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import { drawBlends } from "./queues";
@@ -475,6 +476,9 @@ export class PipelineWarmer {
         mesh.receiveShadows = w.receiveShadows;
         mesh.applyFog = !mats.fogless(fogOf);
         mesh.isPickable = false;
+        // On the Default layer before it first draws, as the renderer would put it at its next sync (`onDefaultLayer`):
+        // a layer set after the draw marks its lights dirty, and every pass works its defines out again (CPU pass 3).
+        onDefaultLayer(mesh);
         // ADR 0690 §7: a lightmapped renderer draws the lightmapped variant (a placeholder atlas stands in for its own).
         const lightmap = w.lightmapped && !card && canLightmap(material) ? warmLightmapAtlas(w.lightmapped, w.lightmapScale) : null;
         // Instances and thin instances draw through their source's `_draw` too.
@@ -488,6 +492,7 @@ export class PipelineWarmer {
           if (lightmap) markLightmapSource(mesh, lightmap);
           const instance = mesh.createInstance(`${mesh.name}:instance`);
           instance.isPickable = false;
+          onDefaultLayer(instance);
           instance.freezeWorldMatrix(this.matrix.clone());
           if (lightmap) setLightmapST(instance, [1, 1, 0, 0]);
           if (fade) instance.instancedBuffers[LOD_FADE_ATTRIBUTE] = 0;

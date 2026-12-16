@@ -109,6 +109,12 @@ function localisedPath(p: string): string {
 /** Listeners of `Assets.onChanged`. */
 const changeListeners = new Set<(path: string) => void>();
 
+/** The first of `list` that has `p`, or null. An indexed loop: renderers read their assets' files every frame. */
+function sourceWith(list: readonly AssetSource[], p: string): AssetSource | null {
+  for (let i = 0; i < list.length; i++) if (list[i]!.has(p)) return list[i]!;
+  return null;
+}
+
 /** Compiled modules served as their source files' values (ADR 0423: a `.svelte` component's module), by path. */
 let compiledModules: ReadonlyMap<string, unknown> = new Map();
 
@@ -163,7 +169,7 @@ export const Assets = {
 
   has(path: string): boolean {
     const p = normalizeAssetPath(path);
-    return compiledModules.has(p) || sources.some((s) => s.has(p)) || builtinSources.some((s) => s.has(p));
+    return compiledModules.has(p) || sourceWith(sources, p) !== null || sourceWith(builtinSources, p) !== null;
   },
 
 
@@ -181,9 +187,8 @@ export const Assets = {
   get(path: string): unknown {
     const p = normalizeAssetPath(path);
     if (compiledModules.has(p)) return compiledModules.get(p);
-    for (const s of sources) if (s.has(p)) return s.get(p);
-
-    for (const s of builtinSources) if (s.has(p)) return s.get(p);
+    const s = sourceWith(sources, p) ?? sourceWith(builtinSources, p);
+    if (s) return s.get(p);
     throw new Error(`Asset not found: "${p}". Is it inside the asset root registered with Assets.addSource?`);
   },
 

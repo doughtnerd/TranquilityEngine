@@ -63,7 +63,7 @@ import { LOD_CULLED, type OcclusionRole, type VisibilityResult, type VisibilityS
 import { canFade } from "./lodFade";
 import { impostorMaterial } from "./impostorMaterial";
 import { PICK_ORDER, type BabylonFeature, type DrawnDescription, type DrawnNode, type FeatureSyncContext, type FeatureView, type ViewDrawing } from "./feature";
-import type { BabylonMaterialLibrary } from "./materialLibrary";
+import type { BabylonMaterialLibrary, MeshMaterials } from "./materialLibrary";
 import { matrixChanged } from "../changeDetection";
 import { CASTERS_PASS, MeshBatches, sameDraw, type DrawKey, type Drawable } from "./meshBatches";
 import type { ProbeHit } from "./probes";
@@ -138,6 +138,8 @@ interface Look {
   sources: readonly ModelMesh[] | null;
   slots: MaterialSlot[];
   material: BabylonMaterial | null;
+  /** The library's answer it was worked out from: the same answer again draws the same (CPU pass 3). */
+  drawnBy: MeshMaterials | null;
   drawn: BabylonMaterial[];
   fogless: boolean[];
   mode: MaterialInstancing;
@@ -894,7 +896,12 @@ export class BabylonMeshes implements BabylonFeature {
     let byModel = this.looks.get(r.material);
     if (!byModel) this.looks.set(r.material, (byModel = new Map()));
     let look = byModel.get(r.mesh);
-    if (!look) byModel.set(r.mesh, (look = { sync: -1, version: 0, sources: null, slots: [], material: null, drawn: [], fogless: [], mode: "auto" }));
+    if (!look) byModel.set(r.mesh, (look = { sync: -1, version: 0, sources: null, slots: [], material: null, drawnBy: null, drawn: [], fogless: [], mode: "auto" }));
+    return this.lookNow(look, r);
+  }
+
+  /** `look` (`r`'s, from `lookOf`) as of this sync, worked out again once a sync. */
+  private lookNow(look: Look, r: MeshRenderer): Look {
     if (look.sync === this.syncs) return look;
     look.sync = this.syncs;
     const { materials } = this.host;
@@ -908,6 +915,9 @@ export class BabylonMeshes implements BabylonFeature {
     look.sources = sources;
     look.material = drawnBy.material;
     look.mode = mode;
+    // The library kept its answer from sync to sync (nothing it read changed): each model mesh draws what it drew.
+    if (same && drawnBy === look.drawnBy && look.drawn.length === list.length) return look;
+    look.drawnBy = drawnBy;
     look.drawn.length = look.fogless.length = list.length;
     for (let i = 0; i < list.length; i++) {
       const m = drawnBy.of(list[i]!);
@@ -924,8 +934,9 @@ export class BabylonMeshes implements BabylonFeature {
   private unchanged(world: World, r: MeshRenderer, e: MeshEntry, lightmaps: WorldLightmaps): boolean {
     const s = e.synced;
     if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.receiveDecals !== s.receiveDecals || r.contributeGI !== s.contributeGI || r.sortingOffset !== s.sortingOffset || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainMaterials) return false;
-    const look = this.lookOf(r);
-    if (look !== s.look || look.version !== s.version) return false;
+    // Same model and material as synced from, so the same look (looks are kept for good): no lookups to find it.
+    const look = this.lookNow(s.look, r);
+    if (look.version !== s.version) return false;
     const version = world.tVersion[s.entity];
     if (version !== s.moved) {
       if (s.lightmapped || this.host.probes.any) return false;

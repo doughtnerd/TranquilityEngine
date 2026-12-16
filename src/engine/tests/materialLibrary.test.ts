@@ -116,6 +116,39 @@ describe("the Babylon material library (ADR 0127)", () => {
       expect(scene.materials).not.toContain(a); // the stale build is freed
     });
 
+    it("keeps its answer for renderers with nothing of their own from sync to sync, until an asset, a shared value or the model changes (CPU pass 3)", () => {
+      const a = box("a"), b = box("b");
+      const slots = materialSlots(cube());
+      /** One sync's answer for `a` and `b`, which share their model and material. */
+      const answers = () => {
+        lib.beginSync();
+        const out = [lib.meshMaterials(a, slots), lib.meshMaterials(b, slots)];
+        lib.endSync();
+        return out;
+      };
+      const [first, same] = answers();
+      expect(same).toBe(first);
+      const red = first!.of(cube()[0]) as PBRMaterial;
+      for (let i = 0; i < 5; i++) expect(answers()).toEqual([first, first]); // worked out once, kept
+      expect(answers()[0]!.of(cube()[0])).toBe(red);
+      // A shared value: applied in place, as every sync applies it, with the same answer.
+      Material.shared(RED).setFloat("roughness", 0.3);
+      expect(answers()[0]).toBe(first);
+      expect(red.roughness).toBeCloseTo(0.3);
+      // The asset saved again: a new build, worked out again.
+      useProject({ "materials/red.material.json": { format: "myco.material@1", color: "#ff0000", roughness: 0.2 } });
+      const rebuilt = answers()[0]!;
+      expect(rebuilt).not.toBe(first);
+      expect(rebuilt.of(cube()[0])).not.toBe(red);
+      expect(answers()[0]).toBe(rebuilt);
+      // Other slots (a model loaded again): worked out again.
+      expect(answers()[0]).toBe(rebuilt);
+      lib.beginSync();
+      const other = lib.meshMaterials(a, [{ ...slots[0]!, surface: { ...slots[0]!.surface } }]);
+      lib.endSync();
+      expect(other).not.toBe(rebuilt);
+    });
+
     it("rebuilds a graph material when the graph's JSON changes, not before", () => {
       const a = lib.material(GRAPHED)!;
       expect(lib.isGraph(a)).toBe(true);

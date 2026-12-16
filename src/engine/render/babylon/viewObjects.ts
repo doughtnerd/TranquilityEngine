@@ -5,30 +5,64 @@
  * planes, the editor's helpers), plus what each such feature chose for it.
  */
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Scene } from "@babylonjs/core/scene.js";
 import type { ViewDrawing } from "./feature";
 import { Refill } from "./refill";
 import type { CascadeExpander } from "./shadowCulling";
 
-/** @internal The object lists of a frame's views, rebuilt each frame into arrays it keeps. */
+/**
+ * @internal The object lists of a frame's views, rebuilt each frame into arrays it keeps.
+ *
+ * The scene's meshes no drawing owns are kept from frame to frame (CPU pass 3: asking every drawing about each of the
+ * night city's ~19,000 meshes each frame was ~0.4 ms): Babylon appends a new mesh to `scene.meshes` and splices a removed
+ * one out, announcing the removal at once, so while nothing was removed and the drawings are the same, only the meshes
+ * past the ones already looked at are new. A drawing decides whether it owns a mesh when it makes it (`ViewDrawing.owns`).
+ */
 export class ViewObjectLists {
   private readonly lists: AbstractMesh[][] = [];
   private readonly refills: Refill<AbstractMesh>[] = [];
-  private readonly base = new Refill<AbstractMesh>();
+  /** The scene's meshes no drawing owns, in the scene's order. */
+  private readonly base: AbstractMesh[] = [];
+  /** How many of the scene's meshes the base list was made from (a prefix of `scene.meshes`, while none was removed). */
+  private looked = 0;
+  /** Meshes removed from the scene, and how many had been when the base list was made. */
+  private removed = 0;
+  private listedRemoved = 0;
+  /** The drawings the base list was made with. */
+  private readonly drawingsListed: ViewDrawing[] = [];
+
+  constructor(private readonly scene: Scene) {
+    scene.onMeshRemovedObservable.add(() => void this.removed++);
+  }
 
   /**
    * `count` lists: the scene's meshes no drawing owns, less those `exclude(i)` rejects for view `i` (when it gives a
    * test), then each drawing's meshes for view `i`. The arrays are reused by the next build.
    */
-  build(sceneMeshes: readonly AbstractMesh[], drawings: readonly ViewDrawing[], count: number, exclude: (view: number) => ((mesh: AbstractMesh) => boolean) | null = () => null): readonly (readonly AbstractMesh[])[] {
-    // Refilled in place: a `length = 0` and pushes would grow each list's storage anew every frame (`refill.ts`).
-    this.base.begin();
+  build(drawings: readonly ViewDrawing[], count: number, exclude: (view: number) => ((mesh: AbstractMesh) => boolean) | null = () => null): readonly (readonly AbstractMesh[])[] {
+    const sceneMeshes = this.scene.meshes;
     const nd = drawings.length;
-    outer: for (let k = 0; k < sceneMeshes.length; k++) {
-      const m = sceneMeshes[k];
-      for (let j = 0; j < nd; j++) if (drawings[j].owns(m)) continue outer;
-      this.base.push(m);
+    const listed = this.drawingsListed;
+    let same = this.listedRemoved === this.removed && this.looked <= sceneMeshes.length && listed.length === nd;
+    for (let j = 0; same && j < nd; j++) same = listed[j] === drawings[j];
+    // Made again in place when it can't be added to: a `length = 0` and pushes would grow its storage anew (`refill.ts`).
+    const base = this.base;
+    let n = base.length;
+    if (!same) {
+      n = this.looked = 0;
+      this.listedRemoved = this.removed;
+      listed.length = nd;
+      for (let j = 0; j < nd; j++) listed[j] = drawings[j]!;
     }
-    const base = this.base.end();
+    outer: for (let k = this.looked; k < sceneMeshes.length; k++) {
+      const m = sceneMeshes[k]!;
+      for (let j = 0; j < nd; j++) if (drawings[j]!.owns(m)) continue outer;
+      if (n < base.length) base[n] = m;
+      else base.push(m);
+      n++;
+    }
+    if (base.length !== n) base.length = n;
+    this.looked = sceneMeshes.length;
     const lists = this.lists;
     lists.length = this.refills.length = count;
     for (let i = 0; i < count; i++) {

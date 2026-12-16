@@ -907,7 +907,7 @@ export class MeshBatches implements CascadeExpander {
     return this.casterOwner.has(mesh);
   }
 
-  changes(out: number[]): void {
+  changes(out: Sink<number>): void {
     for (const n of this.changed) out.push(n);
     this.changed.length = 0;
   }

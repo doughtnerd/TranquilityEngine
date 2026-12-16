@@ -30,7 +30,7 @@ describe("per-view object lists (ADR 0542 §3)", () => {
   it("lists the scene's other meshes in every view, and each drawing's choice per view", () => {
     const sprite = new Mesh("sprite", scene), water = new Mesh("water", scene);
     const lod0 = new Mesh("lod0", scene), lod1 = new Mesh("lod1", scene), pooled = new Mesh("pooled", scene);
-    const lists = new ViewObjectLists().build(scene.meshes, [drawing([lod0, lod1, pooled], [[lod1], [lod0], []])], 3);
+    const lists = new ViewObjectLists(scene).build([drawing([lod0, lod1, pooled], [[lod1], [lod0], []])], 3);
     const names = lists.map((l) => l.map((m) => m.name));
     expect(names).toEqual([
       ["sprite", "water", "lod1"],
@@ -44,11 +44,39 @@ describe("per-view object lists (ADR 0542 §3)", () => {
     const grid = new Mesh("grid", scene);
     new Mesh("rock", scene);
     const chosen = new Mesh("chosen", scene);
-    const lists = new ViewObjectLists().build(scene.meshes, [drawing([chosen], [[chosen], [chosen]])], 2, (i) => (i === 1 ? (m) => m === grid || m === chosen : null));
+    const lists = new ViewObjectLists(scene).build([drawing([chosen], [[chosen], [chosen]])], 2, (i) => (i === 1 ? (m) => m === grid || m === chosen : null));
     expect(lists.map((l) => l.map((m) => m.name))).toEqual([
       ["grid", "rock", "chosen"],
       ["rock", "chosen"],
     ]);
+  });
+
+  it("keeps the unowned meshes from frame to frame: asks only about new meshes, and again after a removal or with other drawings (CPU pass 3)", () => {
+    const sprite = new Mesh("sprite", scene);
+    const lod0 = new Mesh("lod0", scene);
+    const owned: AbstractMesh[] = [lod0];
+    let asked: string[] = [];
+    const counting: ViewDrawing = { ...drawing(owned, [[lod0]]), owns: (m) => (asked.push(m.name), owned.includes(m)) };
+    const objects = new ViewObjectLists(scene);
+    const names = () => objects.build([counting], 1)[0]!.map((m) => m.name);
+    expect(names()).toEqual(["sprite", "lod0"]);
+    expect(asked).toEqual(["sprite", "lod0"]);
+    asked = [];
+    expect(names()).toEqual(["sprite", "lod0"]);
+    expect(asked).toEqual([]); // a steady frame asks nothing
+    const water = new Mesh("water", scene);
+    const lod1 = new Mesh("lod1", scene);
+    owned.push(lod1); // a drawing owns what it makes from the start
+    expect(names()).toEqual(["sprite", "water", "lod0"]);
+    expect(asked).toEqual(["water", "lod1"]);
+    asked = [];
+    sprite.dispose();
+    expect(names()).toEqual(["water", "lod0"]);
+    expect(asked).toEqual(["lod0", "water", "lod1"]); // a removal: the list is made again
+    asked = [];
+    const other = drawing([], [[]]);
+    expect(objects.build([counting, other], 1)[0]!.map((m) => m.name)).toEqual(["water", "lod0"]);
+    expect(asked).toEqual(["lod0", "water", "lod1"]); // other drawings: the list is made again
   });
 
   it("combines cascade expanders: the first that claims a caster expands it", () => {

@@ -72,7 +72,8 @@ export interface TerrainDetailsPort {
   /** Once a frame: the main camera and the wind in the terrain's local space, and the time in seconds. */
   setFrame(frame: Readonly<DetailFrame>): void;
   setVisible(visible: boolean): void;
-  casters(out: unknown[]): void;
+  /** Appends the meshes that cast now to `out` (an array, or the renderer's list refilled in place). */
+  casters(out: { push(mesh: never): unknown }): void;
   dispose(): void;
 }
 

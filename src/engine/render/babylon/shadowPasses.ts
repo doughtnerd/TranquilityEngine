@@ -12,7 +12,8 @@ import { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGrap
 import { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
-import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
+import type { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
@@ -22,7 +23,9 @@ import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import { CascadeCache, CasterWatch } from "./cascadeCache";
 import { clusterShadowsOf, type ClusterShadowCascades } from "./clusterShadows";
 import "./cascadesGuard";
+import "./shadowReadiness"; // a caster's shadow draw that is the same as last frame's skips Babylon's define rebuild
 import { LocalCasters, localShadowFrame } from "./localShadows";
+import { Refill } from "./refill";
 import { fadeShadows } from "./lodFadeShadows";
 import { drawTakesPart } from "./queues";
 import { cascadeCasterList, type CascadeExpander, type CasterSize, type CustomRenderList, type ShadowedView } from "./shadowCulling";
@@ -90,9 +93,11 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
  * can't fall in its view is left out (ADR 0733).
  */
 export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null, drawUndrawn = false, oneView = false): void {
+  // An indexed loop and lists kept from frame to frame: nothing here allocates on a steady frame (CPU pass 3).
   let read: readonly AbstractMesh[] | null = null; // the list `localCasters` holds
-  let changed: number[] | null = null; // where still casters changed (ADR 0741), read once
-  shadows.forEach((s, i) => {
+  let changedRead = false; // where still casters changed (ADR 0741), read once into `changed`
+  for (let i = 0; i < shadows.length; i++) {
+    const s = shadows[i]!;
     const task = tasks[i];
     // ADR 0699: a Light that's off keeps its map, undrawn; drawn anyway while the warm-up draws (`drawUndrawn`), so the
     // shadow-depth variants of every light type compile with the rest, as Unreal precaches them.
@@ -113,19 +118,21 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
       task.shadowMaxZ = s.shadowMaxZ;
       const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
       const casters = task.objectList?.meshes;
-      if (!generator || !casters) return;
+      if (!generator || !casters) continue;
       const cache = cacheOf(generator);
       // ADR 0781 §7: the scene's cluster casters, drawn into each cascade from their own culling (`clusterShadows.ts`).
       const clusterShadows = clusterShadowsOf(generator.getLight().getScene());
       if (cache) {
-        if (!changed) {
-          changed = [];
+        if (!changedRead) {
+          changedRead = true;
+          changed.begin();
           expander()?.changes(changed);
           watchOf(casters).read(casters, expander(), changed);
           clusterShadows?.changes(changed);
+          changed.end();
         }
         cache.whole = drawUndrawn;
-        cache.update(changed, `${s.bias}|${s.normalBias}|${s.kernel}|${s.casterThreshold}`);
+        cache.update(changed.items, settingsOf(task, s));
       }
       cullCascades(generator, casters, cache, expander, sizeFor(task, s), oneView && !drawUndrawn ? task.camera : null);
       if (clusterShadows) {
@@ -139,10 +146,34 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
     } else if (task?.shadowGenerator && s.light.getTypeID() === LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT) {
       cullDirectional(task.shadowGenerator as ShadowGenerator, expander, sizeFor(task, s));
     }
-  });
+  }
 }
 
 const localCasters = new LocalCasters();
+/** Where still casters changed this frame (ADR 0741), refilled in place. */
+const changed = new Refill<number>();
+
+/** What else a cascaded map is drawn with, as the cache compares it; the text made again only when a value changes. */
+interface DrawnWith {
+  bias: number;
+  normalBias: number;
+  kernel: string;
+  threshold: number;
+  text: string;
+}
+const drawnWith = new WeakMap<FrameGraphShadowGeneratorTask, DrawnWith>();
+
+function settingsOf(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): string {
+  let w = drawnWith.get(task);
+  if (w && w.bias === s.bias && w.normalBias === s.normalBias && w.kernel === s.kernel && w.threshold === s.casterThreshold) return w.text;
+  if (!w) drawnWith.set(task, (w = { bias: 0, normalBias: 0, kernel: "", threshold: 0, text: "" }));
+  w.bias = s.bias;
+  w.normalBias = s.normalBias;
+  w.kernel = s.kernel;
+  w.threshold = s.casterThreshold;
+  w.text = `${s.bias}|${s.normalBias}|${s.kernel}|${s.casterThreshold}`;
+  return w.text;
+}
 /** The camera's place, handed to the cluster shadows' culling (ADR 0710). */
 const eyeAt = new Float32Array(3);
 
@@ -187,8 +218,9 @@ function shadowFilter(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): vo
   const pcss = s.filter === "pcss";
   task.filter = pcss ? ShadowGenerator.FILTER_PCSS : ShadowGenerator.FILTER_PCF;
   task.filteringQuality = pcss || s.kernel === "medium" ? ShadowGenerator.QUALITY_MEDIUM : s.kernel === "high" ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_LOW;
-  task.bias = s.bias;
-  task.normalBias = s.normalBias;
+  // Handed over only when changed: a fractional number passed to a setter is boxed, a small allocation every frame.
+  if (task.bias !== s.bias) task.bias = s.bias;
+  if (task.normalBias !== s.normalBias) task.normalBias = s.normalBias;
   const generator = task.shadowGenerator;
   if (pcss && generator && generator.contactHardeningLightSizeUVRatio !== s.lightSizeUV) generator.contactHardeningLightSizeUVRatio = s.lightSizeUV;
   // Each cascade's normal bias grows with its texel (a far cascade's lit ground shadowed itself in bands).
@@ -196,41 +228,66 @@ function shadowFilter(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): vo
 }
 
 /** Each directional shadow generator's caster list, per cascade (see `shadowCulling.ts`), and the size it culls by. */
-const cascadeLists = new WeakMap<ShadowGenerator, { list: CustomRenderList; size: CasterSize | null; view: ShadowedView | null }>();
+interface CasterList {
+  list: CustomRenderList;
+  size: CasterSize | null;
+  view: ShadowedView | null;
+  /** The view `view` points to while there is one, set in place each frame. */
+  readonly viewed: ShadowedView;
+}
+const cascadeLists = new WeakMap<ShadowGenerator, CasterList>();
 
 /**
  * Draw into each cascade only the casters that reach it. The task makes its generator when built and
- * may make a new one when its settings change, so this checks every frame (a map lookup).
+ * may make a new one when its settings change, so this checks every frame (a map lookup). The list and what it
+ * reads are made with the generator's first frame; later frames set its size and view in place.
  */
 function cullCascades(generator: CascadedShadowGenerator, casters: readonly AbstractMesh[], cache: CascadeCache | null, expander: () => CascadeExpander | null, size: CasterSize | null, camera: Camera | null): void {
+  const map = generator.getShadowMap();
+  if (!map) return;
+  const entry = cascadeLists.get(generator) ?? cascadedList(generator, casters, cache, expander);
+  useCasterList(entry, map, size, camera, camera ? generator.getLight().getShadowDirection() : null);
+}
+
+function cascadedList(generator: CascadedShadowGenerator, casters: readonly AbstractMesh[], cache: CascadeCache | null, expander: () => CascadeExpander | null): CasterList {
   const split = cache && { wanted: cache.wanted, standing: cache.standing, moves: (mesh: AbstractMesh) => watchOf(casters).moves(mesh) };
-  const make: ListMaker = (...args) => {
+  return listFor(generator, (layer) => generator.getCascadeTransformMatrix(layer), expander, (...args) => {
     // ADR 0781 §7: while the scene's cluster casters are drawn into these cascades, their instances' classic casters aren't.
     const scene = generator.getLight().getScene();
     const list = cascadeCasterList(...args, split, () => clusterShadowsOf(scene)?.drawsInto(generator as unknown as ClusterShadowCascades) ?? false);
     return cache?.wrap(list) ?? list;
-  };
-  useCasterList(generator, (layer) => generator.getCascadeTransformMatrix(layer), expander, size, camera && { camera, direction: generator.getLight().getShadowDirection() }, make);
+  });
 }
 
 /** A directional light's single map (no cascades): the casters in its box, big enough to see (ADR 0710). */
 function cullDirectional(generator: ShadowGenerator, expander: () => CascadeExpander | null, size: CasterSize | null): void {
-  useCasterList(generator, () => generator.getTransformMatrix(), expander, size);
+  const map = generator.getShadowMap();
+  if (!map) return;
+  const entry = cascadeLists.get(generator) ?? directionalList(generator, expander);
+  useCasterList(entry, map, size, null, null);
+}
+
+/** Its own function: a closure in the per-frame caller would allocate its context on every call. */
+function directionalList(generator: ShadowGenerator, expander: () => CascadeExpander | null): CasterList {
+  return listFor(generator, () => generator.getTransformMatrix(), expander, cascadeCasterList);
 }
 
 /** Makes a map's caster list on first use (`cascadeCasterList`'s arguments). */
 type ListMaker = (transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null, size: () => CasterSize | null, view: () => ShadowedView | null) => CustomRenderList;
 
-function useCasterList(generator: ShadowGenerator, transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null, size: CasterSize | null, view: ShadowedView | null = null, make: ListMaker = cascadeCasterList): void {
-  const map = generator.getShadowMap();
-  if (!map) return;
-  let entry = cascadeLists.get(generator);
-  if (!entry) {
-    const made: { list: CustomRenderList; size: CasterSize | null; view: ShadowedView | null } = { list: null as unknown as CustomRenderList, size, view };
-    made.list = make(transformOf, expander, () => made.size, () => made.view);
-    cascadeLists.set(generator, (entry = made));
-  }
+function listFor(generator: ShadowGenerator, transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null, make: ListMaker): CasterList {
+  const made: CasterList = { list: null as unknown as CustomRenderList, size: null, view: null, viewed: { camera: null as unknown as Camera, direction: null as unknown as Vector3 } };
+  made.list = make(transformOf, expander, () => made.size, () => made.view);
+  cascadeLists.set(generator, made);
+  return made;
+}
+
+function useCasterList(entry: CasterList, map: RenderTargetTexture, size: CasterSize | null, camera: Camera | null, direction: Vector3 | null): void {
   entry.size = size;
-  entry.view = view;
+  if (camera && direction) {
+    entry.viewed.camera = camera;
+    entry.viewed.direction = direction;
+    entry.view = entry.viewed;
+  } else entry.view = null;
   if (map.getCustomRenderList !== entry.list) map.getCustomRenderList = entry.list as typeof map.getCustomRenderList;
 }

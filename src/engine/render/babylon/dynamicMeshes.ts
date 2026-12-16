@@ -10,6 +10,7 @@ import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Sink } from "./refill";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { DynamicGeometry, DynamicMesh, DynamicMeshHost } from "../dynamicMeshes";
@@ -49,7 +50,7 @@ export class BabylonDynamicMeshes implements DynamicMeshHost {
   }
 
   /** Add the visible meshes that cast shadows (ADR 0276 casters; the renderer collects them after `content`). */
-  casters(out: AbstractMesh[]): void {
+  casters(out: Sink<AbstractMesh>): void {
     for (const m of this.meshes) if (m.casts()) out.push(m.mesh!);
   }
 

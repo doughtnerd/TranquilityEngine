@@ -56,7 +56,11 @@ export interface FeatureView {
 
 /** @internal What a feature draws in each view this frame (ADR 0542 §3 `prepareViews`). */
 export interface ViewDrawing {
-  /** Whether a scene mesh is one it places in views itself: left out of every view's list unless `meshes` adds it. */
+  /**
+   * Whether a scene mesh is one it places in views itself: left out of every view's list unless `meshes` adds it. Decided
+   * when it makes the mesh, before the next frame's views: the answer for a mesh doesn't change while it is in the scene
+   * (the views keep the list of unowned meshes from frame to frame, `viewObjects.ts`).
+   */
   owns(mesh: AbstractMesh): boolean;
   /** Append what view `i` (in the order `prepareViews` got them) draws. */
   meshes(i: number, out: Sink<AbstractMesh>): void;
@@ -196,7 +200,7 @@ export interface BabylonFeature {
    * ADR 0276: add the meshes that cast shadows this frame (after the `content` phase). Only the meshes
    * feature casts: sprites, tiles, water and UI are flat, unlit or transparent and never have.
    */
-  casters?(out: AbstractMesh[]): void;
+  casters?(out: Sink<AbstractMesh>): void;
   /**
    * ADR 0276: whether what it draws has loaded (a MeshRenderer's model); absent means always. A World's
    * first frames and its probe captures wait for every loaded feature's (`FeatureSyncContext.ready`).

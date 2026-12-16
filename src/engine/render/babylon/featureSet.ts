@@ -6,6 +6,7 @@
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Sink } from "./refill";
 import type { Component } from "../../core/Component";
 import type { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
@@ -132,8 +133,9 @@ export class RenderFeatureSet {
   }
 
   /** Add the features' shadow casters to `out` (ADR 0276: only the meshes feature casts). */
-  casters(out: AbstractMesh[]): void {
-    for (const slot of this.slots) slot.feature?.casters?.(out);
+  casters(out: Sink<AbstractMesh>): void {
+    const slots = this.slots;
+    for (let i = 0; i < slots.length; i++) slots[i]!.feature?.casters?.(out);
   }
 
   /** Whether every feature's content has loaded (a lazy feature not loaded yet has nothing to load). */

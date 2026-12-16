@@ -18,7 +18,7 @@ import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
 import { SkinningSync } from "./sync";
 
 /** A drawn Babylon mesh, as the feature interface names it (Babylon is imported only inside the backend, ADR 0075). */
-type AbstractMesh = Parameters<NonNullable<BabylonFeature["casters"]>>[0][number];
+type AbstractMesh = Parameters<Parameters<NonNullable<BabylonFeature["casters"]>>[0]["push"]>[0];
 
 type Casters = Parameters<NonNullable<BabylonFeature["casters"]>>[0];
 

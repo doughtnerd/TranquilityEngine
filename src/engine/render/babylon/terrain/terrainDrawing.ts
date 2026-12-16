@@ -25,6 +25,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Sink } from "../refill";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import "@babylonjs/core/Meshes/thinInstanceMesh.js";
@@ -356,7 +357,7 @@ export class BabylonTerrainDrawing {
   }
 
   /** Its meshes that cast shadows now. */
-  casters(out: AbstractMesh[]): void {
+  casters(out: Sink<AbstractMesh>): void {
     if (!this.castShadows || !this.visible) return;
     for (const mesh of this.meshes) if (mesh && mesh.isEnabled()) out.push(mesh);
   }
