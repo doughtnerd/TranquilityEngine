@@ -829,6 +829,10 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">Contact shadows</span>
               {toggle(i, "contactShadows", "contact shadows")}
             </label>
+            <label class={t.antialias === "taa" ? "" : "disabled"} title="WebGPU: every point, spot and area light shaded with a few sampled lights a pixel and traced shadows, denoised over frames; needs TAA (ADR 0783). WebGL2 keeps the clustered lights">
+              <span class="tier-label">Many lights</span>
+              {choice(i, "manyLights", "many lights", SCREEN_EFFECT_QUALITIES, t.antialias !== "taa")}
+            </label>
             <label title="The most area lights a camera draws, nearest first (ADR 0688)">
               <span class="tier-label">Area lights</span>
               {tierNumber(i, "areaLights", "area lights", 0, 16, 1)}
