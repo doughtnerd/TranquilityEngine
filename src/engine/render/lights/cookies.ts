@@ -14,6 +14,8 @@
  * tiled projection (Light component, Cookie Size and Offset).
  */
 import type { LightType } from "../components";
+import { octDecode, octEncode } from "../octahedral";
+import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import type { AreaShape } from "./areaShapes";
 
 /**
@@ -79,7 +81,14 @@ export const COOKIE_KSL = Object.freeze({
  * (z ≤ 0) or outside the cookie.
  */
 export function spotCookieUv(local: readonly [number, number, number], spotAngle: number, out: number[]): boolean {
-  throw new Error("spotCookieUv: not built (ADR 0785 T3)");
+  const z = local[2];
+  if (!(z > 0)) return false;
+  const k = 0.5 / (z * Math.tan((spotAngle * Math.PI) / 360));
+  const u = 0.5 + local[0] * k;
+  const v = 0.5 + local[1] * k;
+  out[0] = u;
+  out[1] = v;
+  return u >= 0 && u <= 1 && v >= 0 && v <= 1;
 }
 
 /**
@@ -87,7 +96,9 @@ export function spotCookieUv(local: readonly [number, number, number], spotAngle
  * (`octEncode`) mapped to 0–1. Writes `out[0..1]`. Always lands on the cookie.
  */
 export function pointCookieUv(local: readonly [number, number, number], out: number[]): void {
-  throw new Error("pointCookieUv: not built (ADR 0785 T3)");
+  octEncode(local[0], local[1], local[2], out);
+  out[0] = out[0] * 0.5 + 0.5;
+  out[1] = out[1] * 0.5 + 0.5;
 }
 
 /**
@@ -95,7 +106,7 @@ export function pointCookieUv(local: readonly [number, number, number], out: num
  * samples the cube at when it draws a cube cookie into its rectangle (§2.2). Writes `out[0..2]`, a unit vector.
  */
 export function pointCookieDirection(u: number, v: number, out: number[]): void {
-  throw new Error("pointCookieDirection: not built (ADR 0785 T3)");
+  octDecode(u * 2 - 1, v * 2 - 1, out);
 }
 
 /**
@@ -104,7 +115,10 @@ export function pointCookieDirection(u: number, v: number, out: number[]): void 
  * wrapped to 0–1. Writes `out[0..1]`.
  */
 export function directionalCookieUv(world: readonly [number, number, number], right: readonly [number, number, number], up: readonly [number, number, number], size: readonly [number, number], offset: readonly [number, number], out: number[]): void {
-  throw new Error("directionalCookieUv: not built (ADR 0785 T3)");
+  const u = (world[0] * right[0] + world[1] * right[1] + world[2] * right[2]) / size[0] + offset[0];
+  const v = (world[0] * up[0] + world[1] * up[1] + world[2] * up[2]) / size[1] + offset[1];
+  out[0] = u - Math.floor(u);
+  out[1] = v - Math.floor(v);
 }
 
 /**
@@ -112,7 +126,10 @@ export function directionalCookieUv(world: readonly [number, number, number], ri
  * Writes `out[0..1]`.
  */
 export function cookieAtlasUv(uv: readonly [number, number], rect: CookieRect, atlasSize: number, out: number[]): void {
-  throw new Error("cookieAtlasUv: not built (ADR 0785 T3)");
+  const u = uv[0] - Math.floor(uv[0]);
+  const v = uv[1] - Math.floor(uv[1]);
+  out[0] = (rect.x + u * rect.width) / atlasSize;
+  out[1] = (rect.y + v * rect.height) / atlasSize;
 }
 
 /**
@@ -120,10 +137,55 @@ export function cookieAtlasUv(uv: readonly [number, number], rect: CookieRect, a
  * height / atlasSize)`. Writes `out[offset..offset+3]`.
  */
 export function cookieRectUniform(rect: CookieRect, atlasSize: number, out: Float32Array | number[], offset = 0): void {
-  throw new Error("cookieRectUniform: not built (ADR 0785 T3)");
+  out[offset] = rect.x / atlasSize;
+  out[offset + 1] = rect.y / atlasSize;
+  out[offset + 2] = rect.width / atlasSize;
+  out[offset + 3] = rect.height / atlasSize;
 }
 
 /** A cookie texel's value (ADR 0785 §2.3): `rgb × a`, written to `out[0..2]`. */
 export function cookieValue(r: number, g: number, b: number, a: number, out: number[]): void {
-  throw new Error("cookieValue: not built (ADR 0785 T3)");
+  out[0] = r * a;
+  out[1] = g * a;
+  out[2] = b * a;
 }
+
+/**
+ * The cookie projections' KSL (names in `COOKIE_KSL`; ADR 0785 §2.3), the twins of the functions above. The spot's UV is
+ * not tested against 0–1 here (the caller multiplies by zero off the cone, as it already does past the spot's edge);
+ * behind the light it lands off the cookie. The directional UV comes back unwrapped, so a sampler's mip selection uses
+ * its smooth gradient; `mycoCookieAtlasUv` wraps it inside the rectangle (`fract`, the atlas holds no repeat).
+ * `mycoCookiePointUv` is `octahedral.ts`'s `octEncode` in KSL, mapped to 0–1.
+ */
+export const COOKIE_PROJECTIONS: ShaderSource = shaderSource(/* KSL */ `
+FN(KV2, mycoCookieSpotUv, KV3 local, KF tanHalfAngle) {
+  if (local.z <= 0.0) {
+    return KV2(-1.0);
+  }
+  return KV2(0.5) + KV2(local.x, local.y) * (0.5 / (local.z * tanHalfAngle));
+}
+
+FN(KV2, mycoCookiePointUv, KV3 local) {
+  VAR(KF, l1) = abs(local.x) + abs(local.y) + abs(local.z);
+  if (l1 <= 0.0) {
+    return KV2(0.5);
+  }
+  VAR(KV2, p) = KV2(local.x, local.y) / l1;
+  if (local.z < 0.0) {
+    p = KV2((1.0 - abs(p.y)) * select(-1.0, 1.0, p.x >= 0.0), (1.0 - abs(p.x)) * select(-1.0, 1.0, p.y >= 0.0));
+  }
+  return p * 0.5 + KV2(0.5);
+}
+
+FN(KV2, mycoCookieDirectionalUv, KV3 world, KV3 right, KV3 up, KV2 size, KV2 offset) {
+  return KV2(dot(world, right), dot(world, up)) / size + offset;
+}
+
+FN(KV2, mycoCookieAtlasUv, KV2 uv, KV4 rect) {
+  return KV2(rect.x, rect.y) + fract(uv) * KV2(rect.z, rect.w);
+}
+
+FN(KV3, mycoCookieValue, KV4 texel) {
+  return KV3(texel.x, texel.y, texel.z) * texel.w;
+}
+`);
