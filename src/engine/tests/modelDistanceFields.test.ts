@@ -36,7 +36,7 @@ describe("mesh distance fields at import (ADR 0784 §1)", () => {
   it("the export bakes each mesh's field into the baked model, which is refused under another setting", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     use({ [PATH]: dataUrl(Buffer.from(CUBE)) });
-    // Builds run only through an installed host while BUILD_MESH_FIELDS is off (decision D47); the editor installs one once GI reads fields.
+    // The editor's host (installed since BUILD_MESH_FIELDS is on, D47).
     setDistanceFieldHost({ generate: buildMeshField, cache: memoryDistanceFieldCache() });
     const { bytes, carriesFields } = await bakeModelFile(PATH);
     // Every mesh's field is in the baked file: the game never reads the model's `.sdf`, so the export leaves it out.
@@ -69,13 +69,12 @@ describe("mesh distance fields at import (ADR 0784 §1)", () => {
     expect(carriesFields).toBe(true); // off: no field is ever read
   });
 
-  it("says the baked file lacks a field when the export couldn't build it, so the model's .sdf ships", async () => {
+  it("builds the fields in the export with no host installed, since GI reads them (D47)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    // No host and BUILD_MESH_FIELDS off (D47): the export builds no field, and a game reads the stored `.sdf`.
     use({ [PATH]: dataUrl(Buffer.from(CUBE)) });
     const { bytes, carriesFields } = await bakeModelFile(PATH);
-    expect(decodeBakedModel(bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => p)!.meshes[0].distanceField).toBeUndefined();
-    expect(carriesFields).toBe(false);
+    expect(decodeBakedModel(bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => p)!.meshes[0].distanceField).toBeDefined();
+    expect(carriesFields).toBe(true);
   });
 
   it("the editor stores <model>.sdf through its host, and a game reads it, or says once that it's stale", async () => {

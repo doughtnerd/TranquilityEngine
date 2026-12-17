@@ -75,7 +75,7 @@ export async function cachedMeshField(host: DistanceFieldHost, source: MeshField
 }
 
 /**
- * Whether the editor and the export build mesh fields on import (ADR 0784 §1). Off until GI reads them (M6 wave 3):
- * a build takes seconds a mesh and model loading waits for it (render program decision D47). Turn on with GI.
+ * Whether the editor and the export build mesh fields on import (ADR 0784 §1). On since GI reads them (M6 wave 3, D47):
+ * a build takes seconds a mesh and model loading waits for it, so it was off until then (render program decision D47).
  */
-export const BUILD_MESH_FIELDS = false;
+export const BUILD_MESH_FIELDS = true;
