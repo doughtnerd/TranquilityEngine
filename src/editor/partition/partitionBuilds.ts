@@ -4,7 +4,8 @@
  * project doesn't serve) and serves those files to `Assets` itself, pointing the scene at them
  * (`setPartitionFolderResolver`), so play mode streams the build. A build cached by an earlier session is read back
  * the same way when its hash still matches the scene. Each scene's last build is kept (its report and classification:
- * the panel's problems list and map). The editor's Export ships each partitioned scene's build through the same cache
+ * the panel's problems list and map). When the scene's partition settings name an HLOD description, the Build makes its
+ * proxies too (`hlodBuild.ts`, in the import worker) and writes `hlod.mycocells`. The editor's Export ships each partitioned scene's build through the same cache
  * (`editorPartitionBuilder`, `withPartitions`' port): this session's build or the cached one when it is of the scene as
  * it is now, else a new one. Internal to the editor.
  */
@@ -15,7 +16,9 @@ import { readPartitionSettings } from "../../engine/scene/partition/settings";
 import type { PartitionManifest, PartitionSettings } from "../../engine/scene/partition/types";
 import { resolveScene, type ResolvedScene } from "../../engine/scene/resolvedScene";
 import type { BuildPartition, PartitionFile } from "../../export/partition";
+import { workerImportGenerators } from "../../engine/models/lod/workerGenerator";
 import { buildPartition, partitionCacheFolder, partitionFiles, partitionHash, PARTITION_FILES, type PartitionBuild } from "./build";
+import { addHlods, type HlodBuildPorts, type HlodLayerReport } from "./hlodBuild";
 
 /** What a build needs of the project: its files, scripts and, to keep a cache, its folder. */
 export interface PartitionProject {
@@ -36,6 +39,8 @@ export interface SceneBuild {
   readonly build: PartitionBuild | null;
   /** Bytes of the cell archive. */
   readonly bytes: number;
+  /** The HLOD build's lines per layer, when this session built HLODs (null: none built, or read back from the cache). */
+  readonly hlod?: readonly HlodLayerReport[] | null;
 }
 
 /** Each scene's last build this session, by scene path. */
@@ -60,14 +65,27 @@ const folders = new Map<string, string>();
 /** The files each scene's build is served from, with the hash they are of (what Export ships). */
 const servedFiles = new Map<string, { readonly hash: string; readonly files: readonly PartitionFile[] }>();
 
-/** Builds `scenePath`'s partition, caches it in the project's folder (when it has one) and serves it for play. */
-export async function buildScenePartition(project: PartitionProject, scenePath: string): Promise<SceneBuild> {
+let workerPorts: HlodBuildPorts | null = null;
+/** The HLOD build's ports in the editor: the shared import worker (started on first use). */
+function editorHlodPorts(): HlodBuildPorts {
+  if (!workerPorts) {
+    const generators = workerImportGenerators();
+    workerPorts = { generate: (request, materials) => generators.hlod(request, materials) };
+  }
+  return workerPorts;
+}
+
+/**
+ * Builds `scenePath`'s partition (and its HLODs when its settings name a description, through `hlod`: the import worker
+ * by default), caches it in the project's folder (when it has one) and serves it for play.
+ */
+export async function buildScenePartition(project: PartitionProject, scenePath: string, hlod?: HlodBuildPorts): Promise<SceneBuild> {
   const settings = scenePartitionSettings(scenePath);
   if (!settings) throw new Error(`${scenePath} has no partition settings turned on (settings.partition, ADR 0786 §1.1).`);
   const scripts = [...project.scripts.values()];
   const scene = resolveScene(scenePath);
   const hash = partitionHash(scene, settings, scripts);
-  const build = await buildPartition({ scenePath, scene, settings, scripts });
+  const { build, report: hlodReport } = await addHlods(await buildPartition({ scenePath, scene, settings, scripts }), hlod ?? editorHlodPorts());
   const folder = partitionCacheFolder(hash);
   const files = partitionFiles(build);
   const fs = project.fileSystem;
@@ -77,7 +95,7 @@ export async function buildScenePartition(project: PartitionProject, scenePath: 
     for (const f of files) await fs.writeBinary(`${dir}/${f.path}`, f.bytes);
   }
   serve(scenePath, hash, folder, files);
-  return remember({ scenePath, hash, manifest: build.manifest, scene, build, bytes: build.archive.byteLength });
+  return remember({ scenePath, hash, manifest: build.manifest, scene, build, bytes: build.archive.byteLength, hlod: hlodReport });
 }
 
 /** Reads back a build an earlier session cached for the scene as it is now; null when there is none (or no folder). */
