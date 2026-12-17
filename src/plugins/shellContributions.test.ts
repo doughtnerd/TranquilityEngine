@@ -32,7 +32,8 @@ describe("the Hierarchy's Create menu (ADR 0146)", () => {
   it("lists plugins' kinds where they have always been", () => {
     const labels = newNodeKinds().map((k) => k.label);
     expect(labels.slice(0, 4)).toEqual(["Empty", "Sprite", "Tilemap", "Camera"]);
-    expect(labels.slice(labels.indexOf("Reflection Probe"), labels.indexOf("Reflection Probe") + 3)).toEqual(["Reflection Probe", "Particle System", "Water"]);
+    // Particle System right after Reflection Probe (its `after`); the built-in kinds ADR 0785 added follow it.
+    expect(labels.slice(labels.indexOf("Reflection Probe"), labels.indexOf("Reflection Probe") + 4)).toEqual(["Reflection Probe", "Particle System", "Planar Reflection Probe", "Lens Flare"]);
     // In the Create tree's submenus (ADR 0383): Tilemap under 2D, Particle System under Effects.
     const submenu = (name: string) => nodeCreateTree((_, label) => ({ label })).find((e) => e.label === name)?.submenu?.map((e) => e.label);
     expect(submenu("2D")).toEqual(["Sprite", "Tilemap"]);

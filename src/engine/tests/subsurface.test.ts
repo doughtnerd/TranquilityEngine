@@ -32,7 +32,6 @@ import {
   SUBSURFACE_SAMPLES,
   SubsurfaceProfileTable,
   subsurfaceRotation,
-  subsurfaceSampleCount,
   type SubsurfaceProfile,
 } from "../render/subsurface";
 import type { PbrLanguage } from "../render/babylon/pbrInjection";
@@ -281,28 +280,24 @@ describe("diffusion profile rows and adaptive sampling (ADR 0785 §5.3)", () => 
     expect(one[2]).toBeGreaterThan(0);
   });
 
-  it("subsurfaceSampleCount: none under one pixel; grows with the radius's area (a sample per four pixels); never past the tier's ceiling", () => {
-    expect(subsurfaceSampleCount(0, 32)).toBe(0);
-    expect(subsurfaceSampleCount(0.99, 32)).toBe(0);
-    expect(subsurfaceSampleCount(1, 32)).toBe(1);
-    expect(subsurfaceSampleCount(4, 32)).toBe(12); // π·16 / 4
-    expect(subsurfaceSampleCount(4, SUBSURFACE_SAMPLES.low)).toBe(11);
-    expect(subsurfaceSampleCount(1000, SUBSURFACE_SAMPLES.medium)).toBe(21);
-    expect(subsurfaceSampleCount(1000, SUBSURFACE_SAMPLES.high)).toBe(32);
-    expect(subsurfaceSampleCount(50, SUBSURFACE_SAMPLES.off)).toBe(0);
-    let last = 0;
-    for (let r = 0; r < 20; r += 0.25) {
-      const n = subsurfaceSampleCount(r, SUBSURFACE_SAMPLES.high);
-      expect(n).toBeGreaterThanOrEqual(last);
-      expect(Number.isInteger(n)).toBe(true);
-      last = n;
-    }
-  });
-
-  it("the shader counts a pixel's samples as subsurfaceSampleCount does, for every tier's ceiling", () => {
+  it("the shader's sample count (mycoSssCount): none under one pixel; a sample per four pixels of the filter's disk; never past the tier's ceiling", () => {
     const count = SUBSURFACE_COMMON.js().fn("mycoSssCount") as (r: number, c: number) => number;
+    expect(count(0, 32)).toBe(0);
+    expect(count(0.99, 32)).toBe(0);
+    expect(count(1, 32)).toBe(1);
+    expect(count(4, 32)).toBe(12); // π·16 / 4
+    expect(count(4, SUBSURFACE_SAMPLES.low)).toBe(11);
+    expect(count(1000, SUBSURFACE_SAMPLES.medium)).toBe(21);
+    expect(count(1000, SUBSURFACE_SAMPLES.high)).toBe(32);
+    expect(count(50, SUBSURFACE_SAMPLES.off)).toBe(0);
     for (const ceiling of [SUBSURFACE_SAMPLES.low, SUBSURFACE_SAMPLES.medium, SUBSURFACE_SAMPLES.high]) {
-      for (let r = 0; r < 12; r += 0.125) expect(count(r, ceiling)).toBe(subsurfaceSampleCount(r, ceiling));
+      let last = 0;
+      for (let r = 1; r < 20; r += 0.125) {
+        const n = count(r, ceiling);
+        expect(n).toBe(Math.min(ceiling, Math.max(1, Math.floor((Math.PI * r * r) / 4))));
+        expect(n).toBeGreaterThanOrEqual(last);
+        last = n;
+      }
     }
   });
 

@@ -318,21 +318,6 @@ export class SubsurfaceProfileTable {
   }
 }
 
-/** HDRP's pixels per disk sample (`SSS_PIXELS_PER_SAMPLE`): the adaptive count is the filter's area over this. */
-const PIXELS_PER_SAMPLE = 4;
-
-/**
- * Golubev's adaptive sample count (ADR 0785 §5.3): a pixel whose projected filter radius is `radiusPixels` takes this
- * many disk samples, at most `ceiling` (the tier's count, `SUBSURFACE_SAMPLES`), and 0 when the radius is under one pixel
- * (HDRP's Max Radius rule: the blur is skipped).
- */
-export function subsurfaceSampleCount(radiusPixels: number, ceiling: number): number {
-  if (!(radiusPixels >= 1) || !(ceiling >= 1)) return 0;
-  // HDRP's SubsurfaceScattering.compute (Golubev 2018): one sample per few pixels of the filter's disk, within budget.
-  const n = Math.floor((Math.PI * radiusPixels * radiusPixels) / PIXELS_PER_SAMPLE);
-  return Math.min(Math.floor(ceiling), Math.max(1, n));
-}
-
 /** A material drawing with a profile, as a `SubsurfaceScene` holds it. */
 export interface SubsurfaceMember {
   readonly profile: DiffusionProfile;
