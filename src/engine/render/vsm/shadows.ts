@@ -220,6 +220,10 @@ class Shadows implements VirtualShadows {
     this.casters.remove(caster);
   }
 
+  dirtyBox(box: ArrayLike<number>, offset: number, mover: boolean): void {
+    this.casters.box(box, offset, mover);
+  }
+
   addBin(draw: VsmBinDraw): VsmBinId | null {
     const bin = this.freeBins.pop() ?? (this.binTop < this.binLive.length ? this.binTop++ : -1);
     if (bin < 0) return null;

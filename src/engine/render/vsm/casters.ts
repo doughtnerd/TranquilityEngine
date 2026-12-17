@@ -37,6 +37,9 @@ export class VsmCasterTable {
   private readonly boxViews: (Uint32Array | undefined)[] = [];
   private stillCount = 0;
   private overflow = false;
+  /** Movers' boxes given by `box` this frame (six numbers each), written after the rows' movers. */
+  private readonly moverBoxes: Float32Array;
+  private moverBoxCount = 0;
   /** The highest caster id handed out, plus one (`PARAMS.CASTERS`: the culling's width). */
   extent = 0;
 
@@ -56,6 +59,7 @@ export class VsmCasterTable {
     this.moverAt = new Int32Array(capacity).fill(-1);
     this.boxes = new Float32Array(Math.max(1, dirtyCapacity) * DIRTY.WORDS);
     this.boxWords = new Uint32Array(this.boxes.buffer);
+    this.moverBoxes = new Float32Array(Math.max(1, dirtyCapacity) * 6);
   }
 
   add(): VsmCasterId | null {
@@ -94,6 +98,29 @@ export class VsmCasterTable {
     this.freeIds[this.freeTop++] = id;
   }
 
+  /**
+   * A box of a caster without a row (min x, y, z, max x, y, z from `o`): a still one's change (queued as a row's still
+   * boxes are) or where a mover stands this frame (written after the rows' movers, while there is room).
+   */
+  box(box: ArrayLike<number>, o: number, mover: boolean): void {
+    if (mover) {
+      if (this.moverBoxCount >= this.dirtyCapacity) return;
+      const at = this.moverBoxCount++ * 6;
+      for (let k = 0; k < 6; k++) this.moverBoxes[at + k] = box[o + k]!;
+      return;
+    }
+    if (this.stillCount < this.dirtyCapacity) {
+      const b = this.stillCount * DIRTY.WORDS;
+      for (let k = 0; k < 3; k++) {
+        this.boxes[b + DIRTY.BOX_MIN + k] = box[o + k]!;
+        this.boxes[b + DIRTY.BOX_MAX + k] = box[o + 3 + k]!;
+      }
+      this.boxWords[b + DIRTY.KIND] = DIRTY_KIND.STILL;
+      this.boxWords[b + DIRTY.PAD] = 0;
+    }
+    this.stillCount++;
+  }
+
   /** The boxes `upload` wrote this frame overflowed the dirty capacity: every map is invalidated. */
   get overflowed(): boolean {
     return this.overflow;
@@ -116,6 +143,16 @@ export class VsmCasterTable {
       const at = this.movers[i]! * CASTER.WORDS;
       this.writeBox(n++, this.rowFloats, at, DIRTY_KIND.MOVER);
     }
+    for (let i = 0; i < this.moverBoxCount && n < this.dirtyCapacity; i++) {
+      const b = n++ * DIRTY.WORDS;
+      for (let k = 0; k < 3; k++) {
+        this.boxes[b + DIRTY.BOX_MIN + k] = this.moverBoxes[i * 6 + k]!;
+        this.boxes[b + DIRTY.BOX_MAX + k] = this.moverBoxes[i * 6 + 3 + k]!;
+      }
+      this.boxWords[b + DIRTY.KIND] = DIRTY_KIND.MOVER;
+      this.boxWords[b + DIRTY.PAD] = 0;
+    }
+    this.moverBoxCount = 0;
     this.stillCount = 0;
     if (n > 0) {
       let view = this.boxViews[n];

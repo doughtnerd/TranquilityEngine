@@ -273,6 +273,13 @@ export interface VirtualShadows {
   setCaster(caster: VsmCasterId, state: VsmCasterState): void;
   /** Releases a caster; the pages under its box are invalidated. */
   removeCaster(caster: VsmCasterId): void;
+  /**
+   * A world box (min x, y, z, max x, y, z from `offset`) of something that casts but has no caster row (ADR 0782 T25:
+   * cluster casters, drawn from the cluster pipeline's culling): `mover` false, a still one came, went or changed there,
+   * so the pages under it are drawn again; `mover` true, a moving one stands there this frame, so they are composed. Taken
+   * at the next `encodeFrame`, as rows' boxes are (past the dirty capacity, still boxes invalidate every map).
+   */
+  dirtyBox(box: ArrayLike<number>, offset: number, mover: boolean): void;
 
   /** A bin drawing `draw`. Null when full. */
   addBin(draw: VsmBinDraw): VsmBinId | null;

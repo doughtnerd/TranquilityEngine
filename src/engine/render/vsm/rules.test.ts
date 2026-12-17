@@ -423,3 +423,51 @@ describe("the forward lookup's local rules (ADR 0782 §5 \"Forward lookups\", af
     expect(bilinear([0, 0, 0, 1], [1, 1])).toBe(1);
   });
 });
+
+describe("cluster pair rules (ADR 0782 §4 \"The cluster path\", wave 5 T25)", () => {
+  const slot = fn("vsmClusterPairSlot") as (x: number, y: number, rendered: number, stillFirst: number, stillCount: number, movingFirst: number, movingCount: number) => number;
+  const pool = fn("vsmClusterPairPool") as (y: number, rendered: number) => number;
+  const at = fn("vsmClusterPairAt") as (pool: number, reserved: number, capacity: number) => number;
+  const drawn = fn("vsmClusterPairDrawn") as (reserved: number, capacity: number) => number;
+  const groups = fn("vsmClusterPairGroups") as (still: number, moving: number) => number;
+  const rows = fn("vsmClusterPairRows") as (rendered: number, composed: number, still: number, moving: number) => number;
+
+  it("crosses a render-list page with the still clusters and a compose-list page with the moving ones", () => {
+    // 3 render items, still clusters at slots 100…104, moving at 200…201.
+    expect(slot(0, 0, 3, 100, 5, 200, 2)).toBe(100);
+    expect(slot(4, 2, 3, 100, 5, 200, 2)).toBe(104);
+    expect(slot(5, 2, 3, 100, 5, 200, 2)).toBe(-1);
+    expect(slot(0, 3, 3, 100, 5, 200, 2)).toBe(200);
+    expect(slot(1, 7, 3, 100, 5, 200, 2)).toBe(201);
+    expect(slot(2, 3, 3, 100, 5, 200, 2)).toBe(-1);
+    expect(pool(2, 3)).toBe(PAIR_POOL.STATIC);
+    expect(pool(3, 3)).toBe(PAIR_POOL.COMPOSITE);
+    expect(pool(0, 0)).toBe(PAIR_POOL.COMPOSITE);
+  });
+
+  it("puts each pool's pairs in its own half of the buffer, and drops what doesn't fit", () => {
+    expect(at(PAIR_POOL.STATIC, 0, 8)).toBe(0);
+    expect(at(PAIR_POOL.STATIC, 3, 8)).toBe(3);
+    expect(at(PAIR_POOL.STATIC, 4, 8)).toBe(-1);
+    expect(at(PAIR_POOL.COMPOSITE, 0, 8)).toBe(4);
+    expect(at(PAIR_POOL.COMPOSITE, 3, 8)).toBe(7);
+    expect(at(PAIR_POOL.COMPOSITE, 4, 8)).toBe(-1);
+    // The draws never read past a half.
+    expect(drawn(2, 8)).toBe(2);
+    expect(drawn(9, 8)).toBe(4);
+  });
+
+  it("sizes the pair dispatch: visible clusters across, the pages that can take them down, none when nothing pairs", () => {
+    expect(groups(0, 0)).toBe(0);
+    expect(groups(1, 0)).toBe(1);
+    expect(groups(64, 65)).toBe(2);
+    expect(groups(10_000_000, 0)).toBe(65535);
+    // Still clusters need the render rows; movers the compose rows, which follow them.
+    expect(rows(5, 7, 10, 0)).toBe(5);
+    expect(rows(5, 7, 0, 10)).toBe(12);
+    expect(rows(5, 0, 0, 10)).toBe(0);
+    expect(rows(5, 0, 3, 10)).toBe(5);
+    expect(rows(0, 0, 3, 3)).toBe(0);
+    expect(rows(70_000, 70_000, 1, 1)).toBe(65535);
+  });
+});
