@@ -452,12 +452,14 @@ test("a path run with shadows= or lights= compares only with a baseline of the s
 
 const SHADOW_VIEWS = ["plaza", "walk", "car", "turn", "cut", "moon", "spots"];
 const LIGHT_VIEWS = ["plaza", "walk", "car", "turn", "neon", "avenue", "fog"];
+/** ADR 0784 §12's stations 8–17. */
+const GI_VIEWS = ["signs", "plaza", "walk", "car", "turn", "neon", "wet", "garage", "cut", "fog"];
 /**
  * A feature-station report: a pair per entry of `on` and `off`, each a GPU p50 in ms for every view (or a function of the
  * view's name); CPU time is the same on both sides. On WebGPU on a real GPU unless `over` says otherwise.
  */
 function featureReport(bench, { on = [8, 8, 8], off = [10, 10, 10], gpu = true, passMs = null, over = {} } = {}) {
-  const views = bench === "shadows" ? SHADOW_VIEWS : LIGHT_VIEWS;
+  const views = bench === "shadows" ? SHADOW_VIEWS : bench === "gi" ? GI_VIEWS : LIGHT_VIEWS;
   const at = (ms, name) => (typeof ms === "function" ? ms(name) : ms);
   const side = (ms) => Object.fromEntries(views.map((name) => [name, { ...view(5, { gpu: gpu ? at(ms, name) : null }), passMs }]));
   return {
@@ -476,7 +478,7 @@ function featureReport(bench, { on = [8, 8, 8], off = [10, 10, 10], gpu = true, 
     adapter: { vendor: "x", architecture: "y", description: "A GPU", webgl: "", fallback: false },
     software: false,
     sides: "ab",
-    labels: bench === "shadows" ? { on: "vsm", off: "cascades" } : { on: "sampled", off: "clustered" },
+    labels: bench === "shadows" ? { on: "vsm", off: "cascades" } : bench === "gi" ? { on: "medium", off: "off" } : { on: "sampled", off: "clustered" },
     pairs: on.map((ms, k) => ({ order: k % 2 ? ["off", "on"] : ["on", "off"], on: side(ms), off: side(off[k]) })),
     ...over,
   };
@@ -516,6 +518,18 @@ test("feature stations: the steps' GPU time per pass is held to the record's bud
   assert.deepEqual(within.checks.filter((c) => c.metric.startsWith("manyLights")).map((c) => [c.mode, c.now]), [["plaza", 1.7], ["walk", 1.7], ["car", 1.7]]);
   const over = compareFeatureStation(featureReport("shadows", { passMs: { "virtualShadows.raster": { p50: 2.5, p95: 3, p99: 3 } } }), null);
   assert.deepEqual(failed(over), ["plaza virtualShadows* GPU ms p50", "walk virtualShadows* GPU ms p50", "car virtualShadows* GPU ms p50"]);
+});
+
+test("GI station: the steps' GPU total within ADR 0784 §10 at the plaza, walk and car; no paired race; follow gates skipped", () => {
+  const within = compareFeatureStation(featureReport("gi", { on: [12, 12, 12], passMs: { "gi.voxelLight": { p50: 0.5, p95: 0.6, p99: 0.7 }, "gi.probes": { p50: 0.5, p95: 0.6, p99: 0.7 }, "gi.screen": { p50: 2, p95: 2.4, p99: 2.5 }, bloom: { p50: 3, p95: 3, p99: 3 } } }), null);
+  assert.deepEqual(within.regressions, []);
+  assert.deepEqual(within.checks.map((c) => [c.mode, c.metric, c.now]), [["plaza", "gi* GPU ms p50", 3], ["walk", "gi* GPU ms p50", 3], ["car", "gi* GPU ms p50", 3]]);
+  assert.deepEqual(skippedGates(within), ["frame time", "counters", "no pending bricks in clipmap 0 (car)", "turn: ≤ 16 frames to 90 % of the reference", "neon: ≤ 20 frames for the street to follow a sign"]);
+  assert.match(within.skipped[1].reason, /no field instance, merged brick or traced probe counters yet \(ADR 0784 §11\)/);
+  const over = compareFeatureStation(featureReport("gi", { passMs: { "gi.screen": { p50: 3.8, p95: 4, p99: 4 } } }), null);
+  assert.deepEqual(failed(over), ["plaza gi* GPU ms p50", "walk gi* GPU ms p50", "car gi* GPU ms p50"]);
+  const webgl = compareFeatureStation(featureReport("gi", { over: { backend: "webgl2" } }), null);
+  assert.match(webgl.skipped.find((s) => s.gate === "steps within budget").reason, /global illumination needs WebGPU and this run drew with WEBGL2/);
 });
 
 test("feature stations: on WebGL2, in software, or with one side only, the A/B gates are skipped, not failed", () => {

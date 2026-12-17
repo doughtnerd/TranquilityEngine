@@ -15,11 +15,20 @@ test("--station shadows and lights open a real browser and pass their side flag 
 });
 
 test("the flags are checked: a station's own side flag only, ab only on a station", () => {
-  assert.throws(() => parseArgs(["--station", "fog"]), /--station is clusters, shadows or lights/);
+  assert.throws(() => parseArgs(["--station", "fog"]), /--station is clusters, shadows, lights or gi/);
   assert.throws(() => parseArgs(["--shadows", "maybe"]), /--shadows is vsm or cascades/);
-  assert.throws(() => parseArgs(["--lights", "ab"]), /belong to --station shadows and --station lights/);
+  assert.throws(() => parseArgs(["--lights", "ab"]), /belong to --station shadows, lights and gi/);
   assert.throws(() => parseArgs(["--station", "shadows", "--lights", "sampled"]), /drop --lights/);
   assert.throws(() => parseArgs(["--station", "lights", "--clusters", "on"]), /--clusters belongs to --station clusters/);
+  assert.throws(() => parseArgs(["--gi", "ultra"]), /--gi is off, low, medium or high/);
+  assert.throws(() => parseArgs(["--gi", "ab"]), /belong to --station shadows, lights and gi/);
+  assert.throws(() => parseArgs(["--station", "gi", "--lights", "sampled"]), /--station gi compares gi: drop --lights/);
+  assert.throws(() => parseArgs(["--station", "lights", "--gi", "medium"]), /drop --gi/);
+  assert.throws(() => parseArgs(["--reflections", "low"]), /--reflections is off, medium or high/);
+  assert.throws(() => parseArgs(["--station", "shadows", "--reflections", "high"]), /--reflections belongs to/);
+  const gi = parseArgs(["--station", "gi", "--gi", "ab", "--reflections", "medium"]);
+  assert.equal(gi.how, "open");
+  assert.match(benchQuery(gi.page), /station=gi&.*gi=ab&reflections=medium/);
   // On the path, a run's setting: the container's spec as before, with the flag passed through.
   assert.deepEqual(parseArgs(["--lights", "clustered"]).page, { bench: "poses", size: "640x360", modes: "nativeAA,performance", dynamic: "0", lights: "clustered" });
 });
@@ -30,4 +39,6 @@ test("each station and each path setting keeps a baseline of its own", () => {
   assert.equal(basename(defaultBaseline("nightcity", { bench: "clusters", ...gpu })), "baseline-clusters-radeon-8060s.json");
   assert.equal(basename(defaultBaseline("nightcity", { bench: "shadows", ...gpu })), "baseline-shadows-radeon-8060s.json");
   assert.equal(basename(defaultBaseline("nightcity", { bench: "path", shadows: "cascades", lights: "sampled", ...gpu })), "baseline-cascades-sampled-radeon-8060s.json");
+  assert.equal(basename(defaultBaseline("nightcity", { bench: "gi", ...gpu })), "baseline-gi-radeon-8060s.json");
+  assert.equal(basename(defaultBaseline("nightcity", { bench: "path", gi: "medium", reflections: "off", ...gpu })), "baseline-gi-medium-reflections-off-radeon-8060s.json");
 });
