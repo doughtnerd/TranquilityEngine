@@ -508,7 +508,7 @@ export class VsmProjection {
     f[28] = s.far;
     f[29] = s.footprint;
     f[30] = s.footprintBase;
-    f[31] = tier.lodBias;
+    f[31] = tier.lodBias + this.shadows.lodBias; // marking's bias, pool pressure included
     u[32] = 0; // The sun's levels are the map table's first rows (`maps.ts`).
     u[33] = tier.lastLevel - tier.firstLevel + 1;
     f[34] = VSM_NORMAL_BIAS;

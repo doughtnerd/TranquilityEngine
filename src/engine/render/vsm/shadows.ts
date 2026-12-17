@@ -22,6 +22,7 @@ import { BUFFER, storageBufferFactory, type GpuBuffer, type GpuDevice } from "..
 import type { VsmBinDraw, VsmBinId, VsmBuffers, VsmCasterId, VsmCasterState, VsmCounters, VsmMapsState, VsmTextureView, VsmViewId, VsmViewState, VirtualShadows, VirtualShadowsOptions } from "./index";
 import { VsmCasterTable } from "./casters";
 import { VsmCounterReadback } from "./counters";
+import { VsmPoolPressure } from "./pressure";
 import { BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL, CULL_KERNEL } from "./cull";
 import { INVALIDATE_KERNEL } from "./invalidate";
 import { makePipeline, WORKGROUP, type VsmPipeline, type VsmKernelSpec, type VsmResource } from "./kernel";
@@ -110,6 +111,8 @@ class Shadows implements VirtualShadows {
   private readonly viewDepth: unknown[];
   private readonly viewDepthGroup: unknown[];
   private frame = 0;
+  private readonly pressure = new VsmPoolPressure();
+  private arrivals = 0;
   private dirty = 0;
 
   constructor(
@@ -257,6 +260,13 @@ class Shadows implements VirtualShadows {
     if (this.isLost) return;
     this.frame++;
     const o = this.own, layout = this.layout;
+    // The pool-pressure rule, on each frame's counters as they arrive (`pressure.ts`).
+    const arrivals = this.readback.arrivals;
+    if (arrivals !== this.arrivals) {
+      this.arrivals = arrivals;
+      const c = this.readback.counters;
+      this.pressure.step(c.requested, c.failures);
+    }
     this.dirty = this.casters.upload(this.commands, o.casters, o.dirty);
     if (this.casters.overflowed) this.maps.invalidateAll();
     this.commands.write(o.maps, 0, this.maps.words);
@@ -344,6 +354,10 @@ class Shadows implements VirtualShadows {
     return bin * DRAW_ARGS.WORDS * 4;
   }
 
+  get lodBias(): number {
+    return this.pressure.offset;
+  }
+
   counters(): VsmCounters {
     return this.readback.counters;
   }
@@ -361,8 +375,10 @@ class Shadows implements VirtualShadows {
   private writeCommon(s: number): void {
     const at = s * PARAMS.WORDS, u = this.paramU, f = this.paramF, tier = this.options.tier, layout = this.layout;
     const sun = this.maps.coarse !== NONE;
-    f[at + PARAMS.SUN_BIAS] = tier.lodBias;
-    f[at + PARAMS.LOCAL_BIAS] = tier.localLodBias;
+    const pressure = this.pressure.offset;
+    f[at + PARAMS.SUN_BIAS] = tier.lodBias + pressure;
+    f[at + PARAMS.LOCAL_BIAS] = tier.localLodBias + pressure;
+    f[at + PARAMS.PRESSURE_BIAS] = pressure;
     u[at + PARAMS.FRAME] = this.frame;
     u[at + PARAMS.STRIDE] = tier.markStride;
     u[at + PARAMS.VIEW] = s - 1;

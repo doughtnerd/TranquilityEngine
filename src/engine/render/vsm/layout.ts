@@ -234,6 +234,8 @@ export const COUNTERS = {
  * - `PAGES_PER_FRAME`, `STATIC_PAGES`, `COMPOSITE_PAGES`, `EVICT_FRAMES`.
  * - `CASTERS`, `DIRTY`, `BINS`, `PAIR_CAPACITY`, `MIN_SIZE` (f32, ADR 0710's size rule, 0 for none), `ROW_ENTRIES`
  *   (the update pass's 2D dispatch: entries a map row covers).
+ * - `PRESSURE_BIAS` (f32): the pool-pressure offset already in `SUN_BIAS` and `LOCAL_BIAS` (ADR 0782 §3 step 4, T20);
+ *   `FINISH` stores it in the counters' `LOD_BIAS`, so a frame's counters say what bias it ran with.
  */
 export const PARAMS = {
   WORDS: 64,
@@ -272,7 +274,7 @@ export const PARAMS = {
   PAIR_CAPACITY: 58,
   MIN_SIZE: 59,
   ROW_ENTRIES: 60,
-  PAD0: 61,
+  PRESSURE_BIAS: 61,
   PAD1: 62,
   PAD2: 63,
 } as const;
@@ -434,7 +436,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("pairCapacity", PARAMS.PAIR_CAPACITY),
       f32("minSize", PARAMS.MIN_SIZE),
       u32("rowEntries", PARAMS.ROW_ENTRIES),
-      u32("pad0", PARAMS.PAD0),
+      f32("pressureBias", PARAMS.PRESSURE_BIAS),
       u32("pad1", PARAMS.PAD1),
       u32("pad2", PARAMS.PAD2),
     ],

@@ -30,6 +30,7 @@
  */
 import { MAP_ENTRIES_WGSL, RESERVE_WGSL, vsmKernel, type VsmKernelSpec } from "./kernel";
 
+
 /** The map and its entry this invocation takes, in the 2D entry grid (entries across, maps down). */
 const ENTRY_GRID = `
 struct Slot { map: u32, index: u32, entry: u32, ok: bool }
@@ -429,6 +430,7 @@ fn main() {
   atomicAdd(&counters[0].pairs, listCount(VSM_LIST_PAIRS));
   atomicAdd(&counters[0].pairsDropped, atomicLoad(&lists[VSM_LIST_PAIRS].dropped));
   atomicStore(&counters[0].resident, params.staticPages - atomicLoad(&lists[VSM_LIST_FREE].count));
+  counters[0].lodBias = params.pressureBias;
 }
 `,
 );

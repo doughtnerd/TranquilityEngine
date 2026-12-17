@@ -49,8 +49,16 @@ export class VsmCounterReadback {
     this.readback.dispose();
   }
 
+  /** How many frames' counters have arrived (each arrival is one frame's totals: the pool-pressure rule steps on it). */
+  get arrivals(): number {
+    return this.arrived;
+  }
+
+  private arrived = 0;
+
   private read(data: ArrayBuffer): void {
     if (data.byteLength < COUNTERS.WORDS * 4) return;
+    this.arrived++;
     const u = new Uint32Array(data, 0, COUNTERS.WORDS);
     const c = this.values;
     c.requested = u[COUNTERS.REQUESTED]!;

@@ -160,6 +160,17 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     expect([f[40], f[41], f[42]]).toEqual([4, 5, 6]);
   });
 
+  it("looks up at marking's level: the tier's bias plus the core's pool-pressure offset (ADR 0782 §3 step 4)", () => {
+    const { device, shadows, raster, buffers } = setup();
+    const pressed = Object.create(shadows, { lodBias: { value: 0.5 } }) as typeof shadows;
+    const projection = new VsmProjection(device, pressed, raster, { tier, views: 2 });
+    const { enc } = encoder();
+    projection.mask(0, 330, 250);
+    projection.encode(enc, 0, view(), { normalBias: 0 });
+    const bytes = buffers.filter((b) => b.label === "vsm project").at(-1)!.bytes.buffer;
+    expect(new Float32Array(bytes, 0, 48)[31]).toBe(tier.lodBias + 0.5);
+  });
+
   it("makes nothing in a steady frame; a new depth texture or mask makes only the view's group again", () => {
     const { projection, made } = setup();
     const { enc } = encoder();

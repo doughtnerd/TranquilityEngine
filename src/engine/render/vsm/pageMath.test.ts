@@ -6,6 +6,7 @@ import {
   ageBucket,
   bandAngle,
   bandExceeded,
+  bandLevel,
   COARSE_PAGES,
   coarseLevel,
   cubeFace,
@@ -269,6 +270,20 @@ describe("VSM page math (ADR 0782 §1)", () => {
     expect(bandExceeded(0, 0, 1, ...turned(0.06), 3, 2)).toBe(false);
     expect(bandExceeded(0, 0, 1, 0, 0, -1, 10, 2)).toBe(true); // 12.8° band
     expect(bandExceeded(0, 0, 1, 0, 0, -1, 15, 2)).toBe(false); // 410°: the coarsest levels never redraw for a turn
+  });
+
+  it("picks one level a frame to redraw: the furthest past its band, the finest on a tie, none inside every band", () => {
+    const degree = Math.PI / 180;
+    const turns = (...deg: number[]) => deg.map((d) => d * degree);
+    expect(bandLevel(turns(0.04, 0.04, 0.04), 3, 2)).toBe(-1);
+    expect(bandLevel(turns(0.06, 0.06, 0.06), 3, 2)).toBe(0);
+    // Just inside each band.
+    expect(bandLevel(turns(0.0499, 0.0999, 0.1999), 3, 2)).toBe(-1);
+    // Level 3 at 3× its band beats level 2 at 1.2×; a tie goes to the finer.
+    expect(bandLevel(turns(0.06, 0.3, 0.1), 3, 2)).toBe(1);
+    expect(bandLevel(turns(0.1, 0.2, 0.4), 3, 2)).toBe(0);
+    // Only the levels counted.
+    expect(bandLevel(turns(0.01, 0.01, 9), 2, 2)).toBe(-1);
   });
 
   it("ranks pages coarsest last-numbered, clamped", () => {
