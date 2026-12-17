@@ -1014,3 +1014,15 @@
 - **Bakes:** tested on tiny synthetic meshes only (no rendering in the cloud session). Laptop: Bake crowd on a
   `*.crowdset.json` in `/editor.html?sample=nightcity`.
 - **Checks:** typecheck clean after merge; 450 tests in 57 files.
+
+## 2026-12-17: no-GPU program merged the 0786 cleanup
+
+- HLOD `approximate` routed through the worker (`materialSampler.ts`, editor `hlodMaterials.ts`, `hlodBuild.ts`,
+  `proxyFile.ts`); albedo and emissive atlases now sRGB, normal atlas object space; textures capped at 256² for baking;
+  proxies use LOD 0; the partition hash includes the HLOD description (every cache rebuilds once).
+- Editor Export ships partitions; terrain welds (neighbour welds not in undo history); recycler stats.
+- Night city: `crowd/walkers.crowdset.json` and an inactive "Crowd Agents" node (capacity 6000, range 900), generated;
+  `CrowdStation.ts` (`station=crowds`). No hero prefab (a hero needs a lane-following mover), so the hero-refusal gate
+  passes trivially; "pool misses" counts frames the lanes asked for the whole capacity.
+- **Owner:** when to make the Crowd the default over the walkers; a hero prefab.
+- **Checks:** typecheck clean after merge; 347 tests in 51 files; 83 node bench tests.

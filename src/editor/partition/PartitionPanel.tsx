@@ -61,7 +61,7 @@ export function PartitionPanel() {
       <div class="partition-panel">
         <div class="partition-head">
           <span class={`partition-status ${build ? (stale ? "stale" : "current") : "none"}`}>{build ? (stale ? "Build is stale" : "Build is current") : "Not built"}</span>
-          <button type="button" class="partition-build" disabled={busy || isPlaying} onClick={run} title="Build the open scene's partition: cells, the persistent scene and the manifest, cached in .myco/partition">
+          <button type="button" class="partition-build" disabled={busy || isPlaying} onClick={run} title="Build the open scene's partition: cells, the persistent scene, the manifest and its HLOD proxies, cached in .myco/partition">
             {busy ? "Building…" : build ? "Rebuild" : "Build"}
           </button>
           <select aria-label="Colour cells by" value={effective} onChange={(e) => setColouring((e.currentTarget as HTMLSelectElement).value as PartitionColouring)}>
@@ -77,6 +77,17 @@ export function PartitionPanel() {
             {report && `, ${report.drawRows} draw rows, ${report.actorNodes} actor nodes, ${report.persistentNodes} persistent nodes, ${report.staticNodes.length} went static`}
             {build.manifest.hlodCells.length > 0 && `, ${build.manifest.hlodCells.length} HLOD proxies`}
           </p>
+        )}
+        {build?.hlod && build.hlod.length > 0 && (
+          <ul class="partition-hlod-report" aria-label="HLOD layers">
+            {build.hlod.map((l) => (
+              <li key={l.layer}>
+                {l.skipped
+                  ? `${l.layer} (${l.builder}): ${l.skipped}`
+                  : `${l.layer} (${l.builder}): ${l.proxies} proxies, ${l.triangles.toLocaleString()} of ${l.sourceTriangles.toLocaleString()} triangles${l.textureBytes ? `, ${(l.textureBytes / (1024 * 1024)).toFixed(1)} MB of atlases` : ""}, ${(l.ms / 1000).toFixed(1)} s`}
+              </li>
+            ))}
+          </ul>
         )}
         {report && report.problems.length > 0 && (
           <ul class="partition-problems" aria-label="Problems">

@@ -84,7 +84,8 @@ describe("HLOD merged builder", () => {
     channel.port1.start();
     channel.port2.start();
     try {
-      const proxy = await generators.hlod(request([{ ...plane(4), matrix: translate(1, 2, 3) }]));
+      const { proxy, atlases } = await generators.hlod(request([{ ...plane(4), matrix: translate(1, 2, 3) }]));
+      expect(atlases).toBeNull();
       expect(proxy.sourceTriangles).toBe(32);
       expect(proxy.meshes[0].indices).toBeInstanceOf(Uint32Array);
       expect(proxy.bounds[0]).toBeCloseTo(1, 5);

@@ -6,7 +6,7 @@ import { flatHeightmap, HEIGHT_MAX, localHeightAt } from "../runtime/heightmap";
 import { decodePng, encodePng } from "../../../engine/core/png";
 import { blankSplat } from "../runtime/splat";
 import { TerrainData } from "../runtime/terrainData";
-import { importEdit, importHeightmap, saveTerrain, TerrainHistory, TerrainStroke, terrainFilePath, DEFAULT_TERRAIN_BRUSH, type TerrainEdit } from "./terrainEditing";
+import { importEdit, importHeightmap, saveTerrain, TerrainHistory, TerrainStroke, terrainFilePath, weldTerrainTile, DEFAULT_TERRAIN_BRUSH, type TerrainEdit, type TerrainTile } from "./terrainEditing";
 import { rayHitTerrain } from "./terrainRay";
 
 /** A 65² terrain 64 m a side and 32 m high, flat at 8 m, with three layers. */
@@ -122,5 +122,45 @@ describe("saving", () => {
     expect([...written.keys()]).toEqual(["levels/ground.height.png"]);
     expect(terrainFilePath("a.terrain.json", { ...asset, heightmap: "asset:maps/h.png" }, "heightmap")).toBe("maps/h.png");
     await expect(saveTerrain({ ...files, canSave: false }, "a.terrain.json", d, { heights: true, splat: false })).rejects.toThrow(/Read-only/);
+  });
+});
+
+describe("welding a terrain tile's seams before its heights are written (ADR 0786 §1.9)", () => {
+  const tileAt = (ix: number, iz: number, path: string, height: number, resolution = 65): TerrainTile => {
+    const s = defaultTerrainSettings();
+    return { key: [ix, iz], path, data: new TerrainData(s, flatHeightmap(resolution, height), blankSplat(resolution, 1), []) };
+  };
+  const edge = (t: TerrainTile, side: "negX" | "posX" | "negZ" | "posZ"): number[] => {
+    const n = t.data.heights.resolution, d = t.data.heights.data, out: number[] = [];
+    for (let k = 0; k < n; k++) out.push(d[side === "negX" ? k * n : side === "posX" ? k * n + n - 1 : side === "negZ" ? k : (n - 1) * n + k]!);
+    return out;
+  };
+
+  it("after an import, every loaded neighbour shares the mean along its edge, and both tiles hear of it", () => {
+    const own = tileAt(0, 0, "t/a.terrain.json", 4000);
+    const east = tileAt(1, 0, "t/b.terrain.json", 2000), west = tileAt(-1, 0, "t/c.terrain.json", 4000), far = tileAt(5, 5, "t/d.terrain.json", 0);
+    const versions = [own, east, west].map((t) => t.data.heightVersion);
+    const changed = weldTerrainTile(own.path, [own, east, west, far], "both");
+    expect(changed).toEqual([east]); // west already matched: nothing to write
+    expect(edge(own, "posX")).toEqual(new Array(65).fill(3000));
+    expect(edge(east, "negX")).toEqual(new Array(65).fill(3000));
+    expect(own.data.heights.data[1]).toBe(4000); // only the shared column
+    expect([own, east, west].map((t) => t.data.heightVersion)).toEqual([versions[0]! + 1, versions[1]! + 1, versions[2]]);
+    expect(own.data.lastHeightChange).toEqual({ x0: 64, z0: 0, x1: 64, z1: 64 });
+    expect(east.data.lastHeightChange).toEqual({ x0: 0, z0: 0, x1: 0, z1: 64 });
+  });
+
+  it("after strokes, the edited tile's edge wins", () => {
+    const own = tileAt(0, 0, "t/a.terrain.json", 4000), south = tileAt(0, -1, "t/s.terrain.json", 1000);
+    expect(weldTerrainTile(own.path, [own, south], "edited")).toEqual([south]);
+    expect(edge(own, "negZ")).toEqual(new Array(65).fill(4000));
+    expect(edge(south, "posZ")).toEqual(new Array(65).fill(4000));
+  });
+
+  it("leaves a terrain that isn't a tile, and a neighbour of another resolution, alone", () => {
+    const own = tileAt(0, 0, "t/a.terrain.json", 4000), west = tileAt(-1, 0, "t/w.terrain.json", 1000, 33);
+    expect(weldTerrainTile(own.path, [own, west], "both")).toEqual([]);
+    expect(edge(west, "posX")).toEqual(new Array(33).fill(1000));
+    expect(weldTerrainTile("t/alone.terrain.json", [own, west], "both")).toEqual([]);
   });
 });

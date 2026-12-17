@@ -70,13 +70,13 @@ describe("the Node exporter's partition builds (ADR 0786 §1.3)", () => {
     for (const s of sources.splice(0)) Assets.removeSource(s);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
-  const serveScene = (x: number) => {
+  const serveScene = (x: number, hlod: string | null = null) => {
     const scene = {
       format: "myco.scene@6",
-      settings: { partition: { enabled: true, cellSize: 64 } },
+      settings: { partition: { enabled: true, cellSize: 64, hlod } },
       nodes: [{ id: "crate", name: "Crate", components: [{ type: "engine.Transform", data: { position: [x, 0, 10] } }, { type: "engine.MeshRenderer", data: { mesh: "builtin:cube" } }] }],
     };
-    const s = Assets.fromObject({ [CITY]: scene });
+    const s = Assets.fromObject({ [CITY]: scene, "scenes/city.hlod.json": { layers: [{ name: "far", builder: "approximate", cells: 4, loadRange: "always", texel: 0.5 }] } });
     Assets.addSource(s);
     sources.push(s);
   };
@@ -101,5 +101,17 @@ describe("the Node exporter's partition builds (ADR 0786 §1.3)", () => {
     expect(moved.built).toBe(true);
     expect(readdirSync(cache)).toHaveLength(2);
     expect(existsSync(join(cache, readdirSync(cache)[0]!, "partition.json"))).toBe(true);
+  }, 60_000);
+
+  it("builds the HLOD proxies a scene's settings name, in its own thread, and ships hlod.mycocells (ADR 0786 §2.3)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "myco-export-partition-"));
+    serveScene(10, "asset:scenes/city.hlod.json");
+    const built = await nodePartitionBuilder({ root: dir, scripts: [] })(CITY);
+    expect(built.files.map((f) => f.path).sort()).toEqual(["cells.mycocells", "hlod.mycocells", "partition.json", "persistent.scene.json"]);
+    const manifest = JSON.parse(new TextDecoder().decode(built.files.find((f) => f.path === "partition.json")!.bytes)) as { hlodCells: { key: string }[] };
+    expect(manifest.hlodCells.map((h) => h.key)).toEqual(["0,0,0"]);
+    const again = await nodePartitionBuilder({ root: dir, scripts: [] })(CITY); // the cache holds the HLODs too
+    expect(again.built).toBe(false);
+    expect(again.files.map((f) => f.path).sort()).toContain("hlod.mycocells");
   }, 60_000);
 });

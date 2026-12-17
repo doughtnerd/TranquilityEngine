@@ -4,6 +4,9 @@ import { desktopExportCommand, exportDesktopProject, exportProjectBuild, isRende
 import { openFolderProject, readOnlyProject } from "./projects";
 import { demoFolder, ROOT, type MemoryFileSystem } from "./testing";
 import { joinPath } from "./projectPaths";
+import { Assets } from "../engine/scene/Assets";
+import { scene } from "../engine/scene/sceneBuilder";
+import { forgetPartitionBuilds } from "./partition/partitionBuilds";
 
 // Build / Export in the editor (ADR 0041): the editor's file sources (the open project's files, its scripts compiled, and the
 // player fetched from beside the editor) wired to the build writer (ADR 0296), whose own suite has the rest.
@@ -134,6 +137,27 @@ describe("exportProjectBuild", () => {
 
     // Replacing an earlier build and refusing other folders: the build writer's suite (src/export/buildWriter.test.ts).
     await expect(exportProjectBuild(project, fs, `${ROOT}\\build`)).rejects.toThrow(/inside the project/);
+  });
+
+  it("ships a partitioned scene's build as <scene>.partition/, built now when there's none (ADR 0786 §1.3)", async () => {
+    const SCENE = "scenes/city.scene.json";
+    const city = { ...scene("city").node("lamp", (n) => n.component("engine.Transform", { position: [130, 0, 10] }).component("engine.MeshRenderer", { mesh: "builtin:cube" })).toJSON(), settings: { partition: { enabled: true, levels: 1 } } };
+    const project = readOnlyProject("city", { values: new Map<string, unknown>([["project.json", {}], [SCENE, city]]), texts: new Map([["project.json", "{}"], [SCENE, JSON.stringify(city)]]) });
+    Assets.addSource(project.assets);
+    try {
+      const fs = demoFolder();
+      const plan = await exportProjectBuild(project, fs, "C:\\Out\\city");
+      const file = (p: string) => fs.files.get(`C:\\Out\\city\\${p.replace(/\//g, "\\")}`);
+      for (const name of ["partition.json", "cells.mycocells", "persistent.scene.json"]) {
+        expect(plan.manifest.files).toContain(`scenes/city.partition/${name}`);
+        expect(file(`project/scenes/city.partition/${name}`)).toBeDefined();
+      }
+      const manifest = JSON.parse(new TextDecoder().decode(file("project/scenes/city.partition/partition.json") as Uint8Array)) as { cells: unknown[] };
+      expect(manifest.cells).toHaveLength(1);
+    } finally {
+      forgetPartitionBuilds();
+      Assets.removeSource(project.assets);
+    }
   });
 
   it("explains when there's no player beside the editor", async () => {

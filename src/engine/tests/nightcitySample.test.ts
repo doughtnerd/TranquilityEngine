@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Assets, DecalProjector, Engine, FogVolume, GameObject, Light, LODGroup, MeshRenderer, PlanarReflectionProbe, ReflectionProbe, SceneManager, SkinnedMeshRenderer } from "../../myco";
+import { Assets, Crowd, DecalProjector, Engine, Graphics, FogVolume, GameObject, Light, LODGroup, MeshRenderer, PlanarReflectionProbe, ReflectionProbe, SceneManager, SkinnedMeshRenderer } from "../../myco";
 import { readProject } from "../../node/projectFolder";
 import { parseGraphics } from "../core/graphics";
 import { settingsIssues } from "../core/settings";
@@ -24,6 +24,8 @@ import { FanLight } from "../../../samples/nightcity/scripts/behaviors/FanLight"
 import { NON_SIGN_EMISSIVE } from "../../../samples/nightcity/scripts/bench/FeatureStation";
 import { readBenchFlags } from "../../../samples/nightcity/scripts/bench/benchFlags";
 import { applyContentFlags } from "../../../samples/nightcity/scripts/bench/benchCamera";
+import { densityFor, findCrowdSwitch, setCrowdMode } from "../../../samples/nightcity/scripts/bench/crowdReport";
+import { parseCrowdSet } from "../../plugins/crowds/runtime/format";
 import { buildLaneGraph } from "../../plugins/crowds/runtime/lanes";
 import { CROWD_LANES_FORMAT, LANE_FLAGS, type CrowdLanesAsset } from "../../plugins/crowds/runtime/types";
 
@@ -288,6 +290,37 @@ describe("night city sample", () => {
     }
     expect(seen.every((v) => v === 1)).toBe(true);
   });
+
+  it("has its walkers as an inactive Crowd too, which the crowd station swaps in at a count (ADR 0786 §4.10)", async () => {
+    const set = parseCrowdSet(json("crowd/walkers.crowdset.json"), "walkers");
+    expect(set.problems).toEqual([]);
+    expect(set.value.archetypes.map((a) => [a.model, a.variants.length, a.clips.map((c) => c.name)])).toEqual([["asset:models/RiggedFigure.glb", 4, ["idle", "walk"]]]);
+    const engine = await startScene();
+    const s = findCrowdSwitch(SceneManager.activeScene!.children);
+    expect(s.crowd?.node.active).toBe(false);
+    expect(s.walkers?.active).toBe(true);
+    expect(allOf(Crowd).length).toBe(0); // inactive: the city shows its walkers
+    expect(allOf(SidewalkWalker).length).toBe(250);
+
+    const tier = Graphics.tier.crowdDensity;
+    expect(setCrowdMode(s, "crowd", 1000, tier)).toBe(true);
+    expect(s.walkers!.active).toBe(false);
+    expect(allOf(SidewalkWalker).length).toBe(0);
+    expect(s.crowd!.density).toBeCloseTo(densityFor(1000, tier), 9);
+    for (let i = 0; i < 120 && !(s.crowd!.stats && s.crowd!.stats.agents >= s.crowd!.stats.target && s.crowd!.stats.target > 0); i++) {
+      engine.step(1 / 60);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    // Its range takes in every lane, so the lanes ask for the count whatever the tier, and the pool holds them all.
+    expect(s.crowd!.running).toBe(true);
+    expect(Math.abs(s.crowd!.stats!.target - 1000)).toBeLessThanOrEqual(2);
+    expect(s.crowd!.stats!.agents).toBe(s.crowd!.stats!.target);
+    expect(densityFor(5000, tier) * tier * 250).toBeLessThan(s.crowd!.capacity);
+
+    expect(setCrowdMode(s, "walkers", 0, tier)).toBe(true);
+    expect(s.crowd!.node.active).toBe(false);
+    expect(allOf(SidewalkWalker).length).toBe(250);
+  }, 120_000);
 
   it("lists every art file in LICENSES.md and credits the CC BY Rigged Figure", () => {
     const licences = readFileSync(join(SAMPLE, "LICENSES.md"), "utf8");

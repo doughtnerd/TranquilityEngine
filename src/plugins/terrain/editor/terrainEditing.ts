@@ -1,6 +1,7 @@
 // Sculpting and painting a terrain in the editor (ADR 0689 §2), without UI: brush strokes on a loaded terrain's CPU
 // heights and splat weights (which the drawing and the TerrainCollider follow through their versions), their undo
-// history, writing the pngs and the asset back through the project, and importing a heightmap.
+// history, writing the pngs and the asset back through the project, importing a heightmap, and welding a terrain tile's
+// seams with its neighbours before its heights are written (ADR 0786 §1.9).
 //
 // Strokes edit the terrain's shared data in place (every World showing the asset sees them at once). Each stroke is
 // one undo step holding the rectangle it changed, before and after. The history is its own (the scene's command stack
@@ -13,6 +14,8 @@ import { heightsFromImage, heightsFromRaw, localHeightAt, type Heightmap } from 
 import { decodePng, encodePng } from "../../../engine/core/png";
 import type { TerrainData } from "../runtime/terrainData";
 import { adoptTerrainFiles } from "../runtime/terrainLoading";
+import { TileSide } from "../runtime/quadtree";
+import { weldTileSeams, type TileKey } from "../runtime/tiles";
 
 /** The terrain tools: the five sculpt tools and Paint. */
 export type TerrainTool = SculptTool | "paint";
@@ -293,4 +296,53 @@ export function importEdit(path: string, data: TerrainData, map: Heightmap): Ter
   const edit: TerrainEdit = { label: "Import heightmap", path, data, replaced: { before: copyMap(data.heights), after: copyMap(map) } };
   applyEdit(edit, "after");
   return edit;
+}
+
+/** A loaded terrain tile (ADR 0786 §1.9): its grid key (`Terrain.tile`), its asset and its data. */
+export interface TerrainTile {
+  readonly key: TileKey;
+  readonly path: string;
+  readonly data: TerrainData;
+}
+
+/** The sides of a tile and the key step to the neighbour on each (`TileSide` order). */
+const SIDES: readonly (readonly [TileSide, number, number])[] = [
+  [TileSide.NegX, -1, 0],
+  [TileSide.PosX, 1, 0],
+  [TileSide.NegZ, 0, -1],
+  [TileSide.PosZ, 0, 1],
+];
+
+/** A tile's edge on `side` as a dirty rectangle of its samples. */
+function edgeRect(n: number, side: TileSide): DirtyRect {
+  const last = n - 1;
+  if (side === TileSide.NegX) return { x0: 0, z0: 0, x1: 0, z1: last };
+  if (side === TileSide.PosX) return { x0: last, z0: 0, x1: last, z1: last };
+  if (side === TileSide.NegZ) return { x0: 0, z0: 0, x1: last, z1: 0 };
+  return { x0: 0, z0: last, x1: last, z1: last };
+}
+
+const OPPOSITE: Record<TileSide, TileSide> = { [TileSide.NegX]: TileSide.PosX, [TileSide.PosX]: TileSide.NegX, [TileSide.NegZ]: TileSide.PosZ, [TileSide.PosZ]: TileSide.NegZ };
+
+/**
+ * Welds terrain `path`'s seams with its loaded neighbours among `tiles` (ADR 0786 §1.9) before its heights are written:
+ * along each shared edge both tiles take the same samples, the mean after an import (`keep` "both": two tiles made
+ * apart) or the edited tile's own after strokes (`keep` "edited": the edit moves the seam the whole way). A neighbour of
+ * another resolution is left alone (`tileProblems` reports it). Tells both tiles' data what changed; returns the
+ * neighbours whose heights changed, whose files must be written too. Nothing when `path` isn't a tile in `tiles`.
+ */
+export function weldTerrainTile(path: string, tiles: readonly TerrainTile[], keep: "both" | "edited"): TerrainTile[] {
+  const own = tiles.find((t) => t.path === path);
+  if (!own) return [];
+  const changed: TerrainTile[] = [];
+  const n = own.data.heights.resolution;
+  for (const [side, dx, dz] of SIDES) {
+    const other = tiles.find((t) => t.key[0] === own.key[0] + dx && t.key[1] === own.key[1] + dz);
+    if (!other || other.data === own.data || other.data.heights.resolution !== n) continue;
+    if (weldTileSeams(own.data.heights, other.data.heights, side, keep === "edited" ? "a" : "both") === 0) continue;
+    own.data.heightsChanged(edgeRect(n, side));
+    other.data.heightsChanged(edgeRect(n, OPPOSITE[side]));
+    if (!changed.includes(other)) changed.push(other);
+  }
+  return changed;
 }

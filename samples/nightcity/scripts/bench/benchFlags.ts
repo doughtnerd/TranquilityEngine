@@ -21,6 +21,9 @@
 //   station=partition    the partition station (ADR 0786 §1.10) on the bench world (generate.mjs --world): the drive up the
 //                        boulevard at 30 m/s, there and back (`laps=`), the teleport to the far corner without and with
 //                        hold, the rooftop overview and the far corner (PartitionStation.ts)
+//   station=crowds       the crowd station (ADR 0786 §4.10) on the city: the walkers as a Crowd at 1,000, 2,500 and 5,000
+//                        agents, 60 s at 5,000 (pool misses, hero refusals), the plaza from above, the street walk, and
+//                        250 agents against the 250 walker entities (CrowdStation.ts; `still` is each still view's frames)
 //   laps=N               station=partition: the drive's laps (default 2: the first warms the pool, the gates read the rest)
 //   pairs=N              station: how many on/off pairs to run (default 3; each pair alternates which side goes first)
 //   clusters=ab|on|off   station=clusters: both sides (default), or only one (no A/B gate then)
@@ -46,7 +49,7 @@
 //   report=post          also POST the report to the server that served the page (tools/nightcity-bench/run.mjs --serve)
 
 export type BenchKind = "path" | "poses";
-export type StationKind = "clusters" | "shadows" | "lights" | "gi" | "partition";
+export type StationKind = "clusters" | "shadows" | "lights" | "gi" | "partition" | "crowds";
 export type ClustersSide = "ab" | "on" | "off";
 export type ShadowsFlag = "ab" | "vsm" | "cascades";
 export type LightsFlag = "ab" | "sampled" | "clustered";
@@ -98,8 +101,8 @@ export function readBenchFlags(search: string): BenchFlags | null {
   const kind = q.get("bench");
   if (kind === null) return null;
   const station = q.get("station");
-  const stationKind = station === "clusters" || station === "shadows" || station === "lights" || station === "gi" || station === "partition" ? station : null;
-  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows, lights, gi or partition.`);
+  const stationKind = station === "clusters" || station === "shadows" || station === "lights" || station === "gi" || station === "partition" || station === "crowds" ? station : null;
+  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows, lights, gi, partition or crowds.`);
   const choice = <T extends string>(key: string, options: readonly T[]): T | null => {
     const v = q.get(key);
     if (v === null) return null;

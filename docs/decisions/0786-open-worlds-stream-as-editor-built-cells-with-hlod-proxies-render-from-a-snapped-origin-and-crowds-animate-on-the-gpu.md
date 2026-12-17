@@ -1116,3 +1116,45 @@ or rendered: bakes are tested on tiny synthetic inputs; the real runs are on a d
   - Not yet: the import worker's `hlod` request still builds only `merged`; routing `approximate` needs the editor's
     material sampler (textures decoded in the worker, shader graphs' GI colour) and the proxy writer naming the baked
     material and its four textures.
+
+## As built: cleanup
+
+- **HLOD approximate in the editor (§2.2, §2.3).** The import worker's `hlod` request (`models/lod/workerGenerator.ts`,
+  `buildHlodProxy`) builds `approximate` as well as `merged`, from the request's material table
+  (`models/hlod/materialSampler.ts`: `materialTableSampler` over decoded textures, bilinear and repeating; albedo and
+  emission sRGB-decoded; roughness × G, metalness × B, occlusion by strength; an unknown material samples grey) and
+  returns the proxy with its atlases. The editor fills the table (`editor/partition/hlodMaterials.ts`): built-in
+  materials with their textures decoded (PNG through `core/png`, others through `createImageBitmap`, at most 256² a
+  texture), shader-graph materials as their flat GI colour (`render/gi/materialColors.ts`), unlit ones as emission, and
+  model surfaces as `model:<mesh index>:<surface>:<mesh>`. `editor/partition/hlodBuild.ts` (`buildHlods`, `addHlods`)
+  groups each layer's static meshes into its HLOD squares (the selection's rule: a cell belongs to the square holding
+  its centre), builds a proxy per square and writes `hlod.mycocells` with the manifest's `hlodCells`. The World
+  Partition panel's Build, `tools/partition.mjs` and the Node export (`export/partitionNode.ts`) all run it; the panel
+  lists each layer's proxies.
+  - The proxy entry (`models/hlod/proxyFile.ts`): `MYCOHLOD`, a version, a JSON header (cell, layer, origin, world
+    bounds, triangles, materials, and for an approximate proxy the baked material's name `hlod/<layer>/<x>_<z>`, its
+    four textures `.albedo.png`, `.normal.png`, `.orm.png`, `.emissive.png`, `emissiveScale` and `normalSpace:
+    "object"`), then the proxy as `.mycomesh` bytes (`HLOD_PROXY_BAKE_SETTINGS`) with the four atlases embedded as PNG.
+    The renderer's decode adapter reads it with `readHlodProxyEntry`.
+  - Deviation: the albedo and emissive atlases are sRGB-encoded (they were linear bytes); the normal atlas stays object
+    space, so a draw must not read it as a tangent-space `normalMap`.
+  - Deviation: merged and approximate read each source's LOD level 0, not the level matching the switch distance.
+    The instanced and impostor builders aren't built: their layers are reported as skipped.
+  - The partition hash counts the HLOD description, so every existing partition cache rebuilds once.
+- **Export (§1.3).** The editor's Export (`editor/exportBuild.ts`) passes `editorPartitionBuilder`
+  (`editor/partition/partitionBuilds.ts`): this session's build when its hash is current, else the cache, else a
+  fresh build; a partitioned scene ships `<scene>.partition/`.
+- **Terrain seams (§1.9).** `weldTileSeams(a, b, side, keep)` takes `keep: "a"`; `weldTerrainTile`
+  (`plugins/terrain/editor/terrainEditing.ts`) welds a tile with its ±1-key neighbours of the same resolution. The
+  terrain session's flush welds after every heights write: an import averages the shared edge, a brush stroke keeps
+  the edited tile's edge; the neighbours it changed are saved too. Deviation: the neighbours' weld isn't in the undo
+  history.
+- **Stats (T35).** `WorldPartition.stats` has `recycleReused`, `recycleMade`, `recycleRefused` and `recyclePooled`,
+  and the Profiler an "instances recycled" row.
+- **Night city (§4.10).** `generate.mjs` writes `crowd/walkers.crowdset.json` (the Rigged Figure, its four jackets as
+  variants, idle and walk at the walkers' graph's 1.322 m/s) and an inactive **Crowd Agents** node (capacity 6,000,
+  range 900 m: every lane from anywhere in the city). The walkers stay the city's crowd until the crowd draws and its
+  bake is committed. `scripts/bench/CrowdStation.ts` (`station=crowds`; `run.mjs --station crowds`) measures
+  crowd1000, crowd2500 and crowd5000 at pose 3, 60 s at 5,000, overhead and the walk at 1,000, then the 250 walkers
+  against 250 agents, densities divided by the tier's `crowdDensity`. Pool misses are frames the lanes asked for the
+  whole capacity; no `heroPrefab` yet (a hero needs a lane-following mover), so promotions and refusals read 0.

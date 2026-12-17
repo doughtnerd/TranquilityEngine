@@ -21,7 +21,15 @@ import { buildMeshField, type MeshFieldSource } from "../distanceField/build";
 import type { DistanceFieldGenerator } from "../distanceField/cache";
 import type { MeshField } from "../distanceField/format";
 import { buildMergedProxy } from "../hlod/merge";
+import { bakeApproximateProxy, type HlodAtlases } from "../hlod/bake";
+import { materialTableSampler, type HlodMaterialTable } from "../hlod/materialSampler";
 import type { HlodBuildRequest, HlodProxy } from "../hlod/types";
+
+/** An HLOD cell's built proxy, and an `approximate` one's baked atlases (null for `merged`). */
+export interface HlodBuilt {
+  readonly proxy: HlodProxy;
+  readonly atlases: HlodAtlases | null;
+}
 
 /** A request to the worker: one mesh's levels, its lightmap UVs, its cluster mesh, its distance field (ADR 0784 §1), or an HLOD cell's proxy (ADR 0786 §2). */
 type ImportRequest =
@@ -29,10 +37,10 @@ type ImportRequest =
   | { readonly id: number; readonly kind: "lightmapUvs"; readonly source: LightmapUvSource }
   | { readonly id: number; readonly kind: "clusters"; readonly source: LodSource; readonly settings: ClusterSettings }
   | { readonly id: number; readonly kind: "distanceField"; readonly source: MeshFieldSource; readonly setting: DistanceFieldBuild }
-  | { readonly id: number; readonly kind: "hlod"; readonly request: HlodBuildRequest };
+  | { readonly id: number; readonly kind: "hlod"; readonly request: HlodBuildRequest; readonly materials: HlodMaterialTable };
 
 /** The worker's reply: the result, or why it failed. */
-type ImportReply = { readonly id: number; readonly result: GeneratedLods | LightmapUvResult | ClusterMesh | MeshField | HlodProxy | null } | { readonly id: number; readonly error: string };
+type ImportReply = { readonly id: number; readonly result: GeneratedLods | LightmapUvResult | ClusterMesh | MeshField | HlodBuilt | null } | { readonly id: number; readonly error: string };
 
 /** One end of a message channel (a Worker, the worker's own scope, or a `MessagePort`). */
 export interface LodPort {
@@ -71,19 +79,28 @@ function clusterTransferList(mesh: ClusterMesh): Transferable[] {
 /** A mesh field's one buffer (its voxels and mip view the packed result). */
 const fieldTransferList = (field: MeshField): Transferable[] => [...new Set([field.voxels.buffer, field.mip.buffer])] as Transferable[];
 
-/** Every buffer of a proxy's meshes. */
-const proxyTransferList = (proxy: HlodProxy): Transferable[] =>
-  [...new Set(proxy.meshes.flatMap((m) => [...streamArrays(m.streams), m.indices].map((a) => a.buffer)))] as Transferable[];
+/** Every buffer of a proxy's meshes and of its atlases. */
+const proxyTransferList = ({ proxy, atlases }: HlodBuilt): Transferable[] =>
+  [...new Set([...proxy.meshes.flatMap((m) => [...streamArrays(m.streams), m.indices].map((a) => a.buffer)), ...(atlases ? [atlases.albedo, atlases.normal, atlases.orm, atlases.emissive].map((a) => a.buffer) : [])])] as Transferable[];
 
-/** The worker's side: answers every request on `port` with `generateLods`, `lightmapUvsFor`, `buildClusterMesh` or `buildMeshField`. */
+/**
+ * An HLOD cell's proxy by its layer's builder (ADR 0786 §2.2): `merged`, or `approximate` with its atlases baked from
+ * `materials` (`materialSampler.ts`). The other builders aren't built yet.
+ */
+export async function buildHlodProxy(request: HlodBuildRequest, materials: HlodMaterialTable): Promise<HlodBuilt> {
+  if (request.layer.builder === "approximate") return bakeApproximateProxy(request, materialTableSampler(materials));
+  return { proxy: await buildMergedProxy(request), atlases: null };
+}
+
+/** The worker's side: answers every request on `port` with `generateLods`, `lightmapUvsFor`, `buildClusterMesh`, `buildMeshField` or `buildHlodProxy`. */
 export function serveImportGeneration(port: LodPort): void {
   port.addEventListener("message", (event) => {
     const request = event.data as ImportRequest;
-    const reply = (result: GeneratedLods | LightmapUvResult | ClusterMesh | MeshField | HlodProxy | null, transfer: Transferable[]) => port.postMessage({ id: request.id, result } satisfies ImportReply, transfer);
+    const reply = (result: GeneratedLods | LightmapUvResult | ClusterMesh | MeshField | HlodBuilt | null, transfer: Transferable[]) => port.postMessage({ id: request.id, result } satisfies ImportReply, transfer);
     const fail = (err: unknown) => port.postMessage({ id: request.id, error: (err as Error)?.message ?? String(err) } satisfies ImportReply);
     if (request.kind === "lightmapUvs") lightmapUvsFor(request.source).then((r) => reply(r, lightmapTransferList(r)), fail);
     else if (request.kind === "clusters") buildClusterMesh(request.source, request.settings).then((m) => reply(m, m ? clusterTransferList(m) : []), fail);
-    else if (request.kind === "hlod") buildMergedProxy(request.request).then((p) => reply(p, proxyTransferList(p)), fail);
+    else if (request.kind === "hlod") buildHlodProxy(request.request, request.materials).then((p) => reply(p, proxyTransferList(p)), fail);
     else if (request.kind === "distanceField") buildMeshField(request.source, request.setting).then((f) => reply(f, fieldTransferList(f)), fail);
     else generateLods(request.source, request.settings, request.occluder).then((lods) => reply(lods, lodTransferList(lods)), fail);
   });
@@ -95,8 +112,8 @@ export interface ImportGenerators {
   readonly lightmapUvs: LightmapUvGenerator;
   readonly clusters: ClusterGenerator;
   readonly distanceField: DistanceFieldGenerator;
-  /** An HLOD cell's proxy (ADR 0786 §2; `merged` layers so far). */
-  readonly hlod: (request: HlodBuildRequest) => Promise<HlodProxy>;
+  /** An HLOD cell's proxy (ADR 0786 §2.2; `merged` and `approximate` layers), `approximate` baked from `materials`. */
+  readonly hlod: (request: HlodBuildRequest, materials?: HlodMaterialTable) => Promise<HlodBuilt>;
 }
 
 /**
@@ -134,7 +151,7 @@ export function importGeneratorsOver(port: LodPort): ImportGenerators {
     lightmapUvs: (source) => send<LightmapUvResult>({ kind: "lightmapUvs", source }),
     clusters: (source, settings) => send<ClusterMesh | null>({ kind: "clusters", source, settings }),
     distanceField: (source, setting) => send<MeshField>({ kind: "distanceField", source, setting }),
-    hlod: (request) => send<HlodProxy>({ kind: "hlod", request }),
+    hlod: (request, materials = {}) => send<HlodBuilt>({ kind: "hlod", request, materials }),
   };
 }
 
@@ -158,6 +175,6 @@ export function workerImportGenerators(): ImportGenerators {
     lightmapUvs: (source) => generators().lightmapUvs(source),
     clusters: (source, settings) => generators().clusters(source, settings),
     distanceField: (source, setting) => generators().distanceField(source, setting),
-    hlod: (request) => generators().hlod(request),
+    hlod: (request, materials) => generators().hlod(request, materials),
   };
 }

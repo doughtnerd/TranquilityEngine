@@ -129,6 +129,22 @@ clustered ones at the avenue and the avenue within 15 % of the plaza. Gates that
 the frame stats don't carry yet are skipped with their reason. `--shadows vsm|cascades` or `--lights
 sampled|clustered` runs one side; on the path (`--bench path`) they set the run's, with a baseline of their own.
 
+## The crowd station
+
+The station of [ADR 0786](../../docs/decisions/0786-open-worlds-stream-as-editor-built-cells-with-hlod-proxies-render-from-a-snapped-origin-and-crowds-animate-on-the-gpu.md)
+§4.10. The city has its 250 walkers twice: as entities (the **Crowd** group, the city as it always was) and as a
+`Crowd` on the inactive **Crowd Agents** node (`crowd/walkers.crowdset.json`: the Rigged Figure in its four jackets,
+its idle and walk clips; on `crowd/sidewalks.crowdlanes.json`). The walkers stay the city's crowd until the crowd draws
+and its bake (Bake crowd on the crowd set) is committed; the station switches between the two for its A/B
+(`scripts/bench/CrowdStation.ts`):
+
+```
+npm run bench:nightcity -- --station crowds
+```
+
+It measures the crowd at 1,000, 2,500 and 5,000 agents at pose 3, 60 s at 5,000 (pool misses and hero refusals), the
+plaza from above, the street walk, then the 250 walkers against 250 agents, and gates them (`compareCrowdStation`).
+
 ## Regenerating
 
 The tools are run by hand and their output is committed:

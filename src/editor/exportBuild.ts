@@ -15,6 +15,7 @@ import { bakeModelFile } from "../engine/models";
 import { editorUIRuntimeSource, packageSourceFor } from "./projectPackages";
 import { ExportError, isOutputInsideProject, planWebBuild, type BuildOptions, type WebBuildPlan } from "../export/webBuild";
 import { jsonFiles, uiFiles, type EditorProject } from "./projects";
+import { editorPartitionBuilder } from "./partition/partitionBuilds";
 import { DEFAULT_DEBUG_LINK_PORT } from "../engine/debugLink/config";
 import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_SOURCES, checkDesktopBuild, desktopProjectFiles, desktopReadme, type BuildSettings } from "../export/desktop";
 // ADR 0335: exported games' gamepad module is the editor shell's, copied verbatim (as the command line's exporter does).
@@ -162,6 +163,8 @@ async function writeBuild(project: EditorProject, fs: FileSystem, out: string, t
     platform: target,
     transcode: browserTranscoder,
     bake: bakeModelFile,
+    // ADR 0786 §1.3: partitioned scenes ship their build (this session's or the cache's when current, else built now).
+    partition: editorPartitionBuilder(project),
     // ADR 0351: audio converted in Web Workers (at most two at once, ADR 0359 §3), cached in the project's .myco/cache/audio/ when it is a folder.
     audio: { encoder, decode: createAudioDecoder(() => fetchBytes(DECODER_WASM_URL.href)), cache: projectAudioCache(project) },
     // ADR 0359 §6: every game ships the third-party notices.

@@ -6,7 +6,7 @@ import { Assets } from "../../engine/scene/Assets";
 import { partitionBuildPaths } from "../../engine/scene/partition/files";
 import { CellStateCode } from "../../engine/scene/partition/types";
 import { scene } from "../../engine/scene/sceneBuilder";
-import { buildScenePartition, currentPartitionHash, forgetPartitionBuilds, loadCachedPartition, sceneBuilds, type PartitionProject } from "./partitionBuilds";
+import { buildScenePartition, currentPartitionHash, editorPartitionBuilder, forgetPartitionBuilds, loadCachedPartition, sceneBuilds, type PartitionProject } from "./partitionBuilds";
 import { partitionOverlay } from "./partitionOverlay";
 import { cellNodeKeys, partitionLines, partitionMap } from "./partitionView";
 import type { ThemeTokens } from "../theme";
@@ -72,6 +72,29 @@ describe("the editor's partition builds (ADR 0786 §1.8)", () => {
     await buildScenePartition(memory, SCENE);
     expect(partitionBuildPaths(SCENE)).not.toBeNull();
     expect(await loadCachedPartition(memory, SCENE)).toBeNull();
+  });
+
+  it("gives Export this session's build, else the cache's, else a new one, always of the scene as it is now (ADR 0786 §1.3)", async () => {
+    const { files, fs } = folder();
+    const p = project(fs);
+    const exportStep = editorPartitionBuilder(p);
+    const first = await exportStep(SCENE);
+    expect(first.built).toBe(true);
+    expect(first.files.map((f) => f.path).sort()).toEqual(["cells.mycocells", "partition.json", "persistent.scene.json"]);
+    const hash = currentPartitionHash(p, SCENE)!;
+    expect(files.has(`/proj/.myco/partition/${hash}/partition.json`)).toBe(true); // cached, as the panel's Build
+    const again = await exportStep(SCENE);
+    expect(again).toEqual({ files: first.files, built: false }); // this session's
+    forgetPartitionBuilds();
+    const later = await editorPartitionBuilder(p)(SCENE); // a later session: the cache
+    expect(later.built).toBe(false);
+    expect(later.files.map((f) => [f.path, f.bytes.byteLength]).sort()).toEqual(first.files.map((f) => [f.path, f.bytes.byteLength]).sort());
+    // The scene changes: its build is stale, so Export builds it again.
+    const changed = Assets.json<{ nodes: unknown[] }>(SCENE)!;
+    Assets.addSource(Assets.fromObject({ [SCENE]: { ...changed, nodes: changed.nodes.slice(0, 1) } }));
+    const rebuilt = await editorPartitionBuilder(p)(SCENE);
+    expect(rebuilt.built).toBe(true);
+    expect(currentPartitionHash(p, SCENE)).not.toBe(hash);
   });
 
   it("refuses a scene that isn't partitioned", async () => {

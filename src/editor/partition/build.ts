@@ -13,6 +13,8 @@
 import { formatJson } from "../../engine/core/jsonText";
 import { Mat4 } from "../../engine/core/math";
 import { loadMeshes } from "../../engine/scene/models";
+import { Assets } from "../../engine/scene/Assets";
+import { normalizeAssetPath } from "../../engine/scene/assetPath";
 import { fieldNodeRefs } from "../../engine/scene/nodeReferences";
 import type { ResolvedNode, ResolvedScene } from "../../engine/scene/resolvedScene";
 import { CURRENT_FORMAT_VERSION, rotationFromFile, SCENE_FORMAT, type NodeEntry, type SceneFile } from "../../engine/scene/SceneLoader";
@@ -49,11 +51,28 @@ export interface PartitionReportLine {
   readonly message: string;
 }
 
+/**
+ * A static mesh that went into a cell's rows, as the HLOD build reads it (`hlodBuild.ts`): its mesh reference, the
+ * material each of its surfaces draws (a material asset, or "" for the model's own), and its world matrix. Members of an
+ * LOD group count at their first level only.
+ */
+export interface PartitionStaticMesh {
+  readonly mesh: string;
+  /** Per surface slot: a material asset reference, or "" (the model's own material). Shorter than the surfaces: "" after. */
+  readonly materials: readonly string[];
+  /** Column-major 4 × 4, world space, double precision. */
+  readonly matrix: Float64Array;
+}
+
 /** What the build made. */
 export interface PartitionBuild {
   readonly manifest: PartitionManifest;
   /** `cells.mycocells`. */
   readonly archive: Uint8Array;
+  /** `hlod.mycocells` once HLODs are built into it (`hlodBuild.ts`'s `withHlods`), else absent. */
+  readonly hlodArchive?: Uint8Array;
+  /** Each cell's static meshes (index for index with `manifest.cells`), for the HLOD build. */
+  readonly staticMeshes: readonly (readonly PartitionStaticMesh[])[];
   /** The scene without its cells' content. */
   readonly persistent: SceneFile;
   readonly classification: Classification;
@@ -83,11 +102,14 @@ export function textHash(text: string): string {
 }
 
 /**
- * The hash a build is of (§1.3: the cache is rebuilt when the scene, a prefab it uses, the settings or the scripts
- * change): every file the resolved scene read, the settings, the scripts and the build's version.
+ * The hash a build is of (§1.3: the cache is rebuilt when the scene, a prefab it uses, the settings, the HLOD
+ * description or the scripts change): every file the resolved scene read, the settings, the HLOD description the settings
+ * name (as `Assets` holds it), the scripts and the build's version.
  */
 export function partitionHash(scene: ResolvedScene, settings: PartitionSettings, scripts: readonly string[] = []): string {
-  const parts = [`v${PARTITION_BUILD_VERSION}`, JSON.stringify(settings), ...scene.files.map((f) => `${f}\n${JSON.stringify(scene.raw.get(f) ?? null)}`), ...scripts];
+  const hlod = settings.hlod ? normalizeAssetPath(settings.hlod) : null;
+  const description = hlod && Assets.has(hlod) ? JSON.stringify(Assets.json(hlod)) : "";
+  const parts = [`v${PARTITION_BUILD_VERSION}`, JSON.stringify(settings), description, ...scene.files.map((f) => `${f}\n${JSON.stringify(scene.raw.get(f) ?? null)}`), ...scripts];
   return textHash(parts.join("\u0000"));
 }
 
@@ -288,6 +310,16 @@ export async function buildPartition(input: PartitionBuildInput): Promise<Partit
       ...(lodOf[i]! >= 0 ? { placeWith: lodOf[i]! } : {}),
     });
   }
+  // Whether a node under an LOD group is in its first level (the subtree of the group's first child).
+  const firstChild = new Map<number, number>();
+  for (let k = nodes.length - 1; k >= 0; k--) if (parentOf[k]! >= 0) firstChild.set(parentOf[k]!, k);
+  const firstLevel = (i: number): boolean => {
+    const g = lodOf[i]!;
+    if (g < 0) return true;
+    let c = i;
+    while (parentOf[c]! !== g) c = parentOf[c]!;
+    return firstChild.get(g) === c;
+  };
   // An LODGroup's bounds are its members' together (it has none of its own).
   for (let i = nodes.length - 1; i >= 0; i--) {
     const g = lodOf[i]!;
@@ -315,6 +347,7 @@ export async function buildPartition(input: PartitionBuildInput): Promise<Partit
 
   const encoded: { key: CellKey; bytes: Uint8Array }[] = [];
   const records: CellRecord[] = [];
+  const staticMeshes: PartitionStaticMesh[][] = [];
   let drawRows = 0, colliderRows = 0, actorNodes = 0;
   for (const cell of classification.cells) {
     const size = levelCellSize(settings, cellLevel(cell.key));
@@ -338,6 +371,8 @@ export async function buildPartition(input: PartitionBuildInput): Promise<Partit
     const lodGroups: CellLodGroup[] = [];
     const lodIndex = new Map<number, number>();
     const runs: LayerRun[] = [];
+    const meshes: PartitionStaticMesh[] = [];
+    staticMeshes.push(meshes);
     const run = (layer: number): { layer: number; draws: number; colliders: number } => {
       let r = runs[runs.length - 1] as { layer: number; draws: number; colliders: number } | undefined;
       if (!r || r.layer !== layer) runs.push((r = { layer, draws: 0, colliders: 0 }));
@@ -384,6 +419,7 @@ export async function buildPartition(input: PartitionBuildInput): Promise<Partit
           words[DRAW_ROW.FLAGS] = (flags | (renderLayer << DRAW_FLAGS.LAYER_SHIFT) | (lod !== undefined ? (lod + 1) << DRAW_FLAGS.LOD_SHIFT : 0)) >>> 0;
           draws.push(...words.slice(0, DRAW_ROW.MATRIX), ...rel(worlds, i * 16));
           run(layer).draws++;
+          if (firstLevel(i)) meshes.push({ mesh: typeof data.mesh === "string" ? data.mesh : "builtin:cube", materials: slots.some((s) => s) ? slots.map((s) => s || material) : [material], matrix: worlds.slice(i * 16, i * 16 + 16) });
         } else if (COLLIDERS.has(c.type)) {
           const shape = colliderShape(c.type, data, worlds, i * 16);
           if (!shape) continue;
@@ -465,6 +501,7 @@ export async function buildPartition(input: PartitionBuildInput): Promise<Partit
   return {
     manifest,
     archive,
+    staticMeshes,
     persistent,
     classification,
     report: {
@@ -568,12 +605,13 @@ function persistentScene(entries: readonly NodeEntry[], kinds: Classification["k
   return { format: `${SCENE_FORMAT}@${CURRENT_FORMAT_VERSION}`, ...(isObject(settings) ? { settings: settings as SceneFile["settings"] } : {}), nodes: out };
 }
 
-/** The files a build writes, by name (`PARTITION_FILES`). */
+/** The files a build writes, by name (`PARTITION_FILES`): `hlod.mycocells` too once HLODs are built. */
 export function partitionFiles(build: PartitionBuild): { readonly path: string; readonly bytes: Uint8Array }[] {
   const text = (v: unknown): Uint8Array => new TextEncoder().encode(formatJson(v, { inlineArrays: "numbers" }));
   return [
     { path: PARTITION_FILES.manifest, bytes: text(build.manifest) },
     { path: PARTITION_FILES.cells, bytes: build.archive },
     { path: PARTITION_FILES.persistent, bytes: text(build.persistent) },
+    ...(build.hlodArchive ? [{ path: PARTITION_FILES.hlod, bytes: build.hlodArchive }] : []),
   ];
 }
