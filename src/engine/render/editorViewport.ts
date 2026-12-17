@@ -25,7 +25,7 @@ import type { World } from "../core/World";
 import { visibilityService, type OcclusionDebug } from "./visibility/service";
 import { DEFAULT_LIGHTMAP_SETTINGS } from "./lightmaps/settings";
 import type { LightmapDebugSettings } from "./lightmaps/debugView";
-import { isClusterDebugView, isFieldDebugView, isGiDebugView, isManyLightsDebugView, isVirtualShadowDebugView, lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
+import { isClusterDebugView, isFieldDebugView, isGiDebugView, isManyLightsDebugView, isPlanarDebugView, isVirtualShadowDebugView, lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
 
 /** @internal Editor gizmo settings (ADR 0022). */
 export interface GizmoOptions {
@@ -153,7 +153,8 @@ export interface EditorViewport {
    * target; default 20), a cluster debug view (ADR 0781 §5; see `clusterViewsUnavailable`), a distance field view
    * (ADR 0784 §11; see `fieldViewsUnavailable`), a virtual shadow maps view (ADR 0782; see
    * `virtualShadowViewsUnavailable`) or a many-lights view or reference mode (ADR 0783, T24; see
-   * `manyLightsViewsUnavailable`). Game views ignore it.
+   * `manyLightsViewsUnavailable`) or a planar reflections view (ADR 0785, T25; see `planarViewsUnavailable`). Game views
+   * ignore it.
    */
   setDebugView(view: DebugView, lightmap?: { texelsPerUnit?: number }): void;
   /**
@@ -184,6 +185,12 @@ export interface EditorViewport {
    * renderer's editor tools have loaded.
    */
   giViewsUnavailable(): string | null;
+  /**
+   * Why planar reflections' debug views (ADR 0785, T25) can't be shown, as a sentence for the View menu, or null when
+   * they can: WebGPU, on a graphics tier that renders planar reflections. A reason until the renderer's editor tools have
+   * loaded.
+   */
+  planarViewsUnavailable(): string | null;
 
   // --- Queries (canvas CSS pixels, origin top-left) ------------------------------------------
   /** The grid as drawn, or null. */
@@ -269,6 +276,8 @@ export interface ViewportAdapter {
   manyLightsViewsUnavailable(): string | null;
   /** Why dynamic GI's debug views can't be shown, or null (`EditorViewport.giViewsUnavailable`). */
   giViewsUnavailable(): string | null;
+  /** Why planar reflections' debug views can't be shown, or null (`EditorViewport.planarViewsUnavailable`). */
+  planarViewsUnavailable(): string | null;
 }
 
 /**
@@ -465,7 +474,7 @@ export class ViewportHandle implements EditorViewport {
     const was = this.lightmapDebug;
     // Kept when nothing changed (the editor sets it again on every edit, for the target).
     this.lightmapDebug = !mode ? null : was?.mode === mode && was.texelsPerUnit === texelsPerUnit ? was : Object.freeze({ mode, texelsPerUnit });
-    const kept = view === "overdraw" || mode || isClusterDebugView(view) || isFieldDebugView(view) || isVirtualShadowDebugView(view) || isManyLightsDebugView(view) || isGiDebugView(view);
+    const kept = view === "overdraw" || mode || isClusterDebugView(view) || isFieldDebugView(view) || isVirtualShadowDebugView(view) || isManyLightsDebugView(view) || isGiDebugView(view) || isPlanarDebugView(view);
     this.policy.setPolicy({ debugView: kept ? view : "none", lightmapDebug: this.lightmapDebug });
   }
 
@@ -492,6 +501,11 @@ export class ViewportHandle implements EditorViewport {
   giViewsUnavailable(): string | null {
     const a = this.live(false);
     return a ? a.giViewsUnavailable() : "The renderer hasn't started yet.";
+  }
+
+  planarViewsUnavailable(): string | null {
+    const a = this.live(false);
+    return a ? a.planarViewsUnavailable() : "The renderer hasn't started yet.";
   }
 
   // --- Queries -----------------------------------------------------------------------------------

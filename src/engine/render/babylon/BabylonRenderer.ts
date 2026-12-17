@@ -56,7 +56,7 @@ import { authoredTextureSize } from "./authoredTextureSize";
 import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { Graphics } from "../Graphics";
 import { planFrame, type PlannedView } from "../framePlan";
-import { GAME_POLICY, type PreviewInset, type RenderPolicy } from "../renderPolicy";
+import { GAME_POLICY, isPlanarDebugView, type PreviewInset, type RenderPolicy } from "../renderPolicy";
 import type { PostEffects, ToneMappingName } from "../postEffects";
 import type { CameraView } from "./cameraView";
 import { BabylonFrame } from "./frameGraph";
@@ -97,6 +97,7 @@ import { fieldDebugMode, GiDebugView } from "./giDebugView";
 import { VirtualShadowDebugView, virtualShadowDebugMode } from "./virtualShadowDebugView";
 import { virtualShadowCounters } from "./virtualShadowTask";
 import { ManyLightsDebugView, manyLightsDebugMode } from "./manyLightsDebugView";
+import { PlanarDebugView } from "./planarDebugView";
 import { manyLightsCounters, setManyLightsDebug, setManyLightsEnergy } from "./manyLightsTask";
 import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
@@ -185,6 +186,7 @@ export class BabylonRenderer {
   /** ADR 0783 (T24): the scene view's many-lights debug views, made the first time one is chosen. */
   private lightsDebug: ManyLightsDebugView | null = null;
   private giDebug: GiViewDebug | null = null;
+  private planarDebug: PlanarDebugView | null = null;
   /** ADR 0784 §11: the frame the diagnostics were last read (the Profiler or Stats open): the field's counters are read back only within a second of it. */
   private diagnosticsFrame = -1e9;
   private clearColor: Color4;
@@ -676,6 +678,8 @@ export class BabylonRenderer {
     const giReference = !!(this.policy.sceneView && first) && this.policy.debugView === "giReference";
     setGiDebug(this.scene, first?.camera ?? null, giMode, giReference);
     const giDebug = giMode !== null ? (this.giDebug ??= GiViewDebug.of(this.scene)) : null;
+    // ADR 0785 (T25): planar reflections' debug views, on the scene view's camera; drawn over it after the frame.
+    const planarDebug = this.policy.sceneView && first && isPlanarDebugView(this.policy.debugView) ? (this.planarDebug ??= PlanarDebugView.of(this.scene)) : null;
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
@@ -708,6 +712,7 @@ export class BabylonRenderer {
       else if (vsmDebug && this.frame.ready && plan[0]!.output.kind === "canvas") vsmDebug.draw(first!.camera, plan[0]!.output.rect, vsmView);
       else if (lightsDebug && this.frame.ready && plan[0]!.output.kind === "canvas") lightsDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
       else if (giDebug && this.frame.ready && plan[0]!.output.kind === "canvas") giDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
+      else if (planarDebug && this.frame.ready && plan[0]!.output.kind === "canvas") planarDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
     }
     if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
     engine.endFrame();
@@ -794,6 +799,7 @@ export class BabylonRenderer {
     this.clusterDebug?.dispose();
     this.fieldDebug?.dispose();
     this.giDebug?.dispose();
+    this.planarDebug?.dispose();
     this.vsmDebug?.dispose();
     this.lightsDebug?.dispose();
     this.tools?.dispose();

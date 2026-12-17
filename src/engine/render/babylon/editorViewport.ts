@@ -28,6 +28,7 @@ import { distanceFieldUnsupported } from "./distanceFieldTask";
 import { virtualShadowViewsUnsupported } from "./virtualShadowDebugView";
 import { manyLightsViewsUnsupported } from "./manyLightsDebugView";
 import { giViewsUnsupported } from "./giViewDebug";
+import { planarViewsUnsupported } from "./planarDebugView";
 import type { Camera, ReflectionProbe, SpriteRenderer } from "../components";
 import type { EditorColors, EditorOverlay, GizmoHandlers, GizmoOptions, ScreenRect, ViewportAdapter, ViewportUI, ViewRay, WorldBox } from "../editorViewport";
 import { readView } from "./editorBatches";
@@ -153,6 +154,10 @@ export class BabylonEditorViewport implements ViewportAdapter {
 
   giViewsUnavailable(): string | null {
     return giViewsUnsupported(this.ctx.scene.getEngine(), this.ctx.world());
+  }
+
+  planarViewsUnavailable(): string | null {
+    return planarViewsUnsupported(this.ctx.scene.getEngine());
   }
 
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer> {

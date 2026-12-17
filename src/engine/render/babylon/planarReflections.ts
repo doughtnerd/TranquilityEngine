@@ -79,7 +79,8 @@ import {
 import { packPlanarProbe, PLANAR_MAX_VIEWS, type PlanarProbeUniforms } from "../planarSample";
 import type { CameraView } from "./cameraView";
 import type { BabylonFeature } from "./feature";
-import { provideFramePasses, type FramePassContext, type FramePassTasks, type PlanarFramePasses, type PlanarView } from "./framePasses";
+import { provideFramePasses, type FramePassContext, type FramePassTasks, type PlanarDebugCamera, type PlanarFramePasses, type PlanarView } from "./framePasses";
+import { emptyPlanarDebugSlot, reservePlanarDebugBoxes } from "../planarDebug";
 import type { VisibilityView } from "../visibility/types";
 import { setMeshGeometryFlag } from "./geometryFlags";
 import { dropPlanarReceiverView, drawsInPlanarViews, planarReceiverView, setPlanarReceivers, type PlanarReceiverView } from "./planarReceiver";
@@ -230,6 +231,11 @@ class FrameGraphPlanarCullTask extends FrameGraphTask {
   view!: PlanarView;
   private readonly meshes: AbstractMesh[] = [];
   readonly outputObjectList: FrameGraphObjectList = { meshes: this.meshes, particleSystems: null, spriteManagers: null };
+
+  /** What it kept the last time it ran (emptied on a frame it is switched off). */
+  get kept(): readonly AbstractMesh[] {
+    return this.meshes;
+  }
 
   constructor(
     name: string,
@@ -538,6 +544,41 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     return { reads: [atlas], update: (view) => this.update(c, view) };
   }
 
+  debug(camera: TargetCamera, out: PlanarDebugCamera): boolean {
+    out.count = 0;
+    out.atlas = null;
+    const c = this.cameras.get(camera);
+    if (!c || c.views === 0 || !c.atlas) return false;
+    out.atlas = c.atlas;
+    const slots = out.slots;
+    for (let k = 0; k < c.views; k++) {
+      const slot = c.slots[k]!;
+      const d = (slots[k] ??= emptyPlanarDebugSlot());
+      const probe = slot.probe;
+      d.shown = slot.ranked && slot.valid && probe !== null;
+      d.drew = d.shown && slot.draws;
+      d.boxCount = 0;
+      if (probe) d.corners.set(probe.corners);
+      d.viewProjection.set(slot.uniforms.viewProjection);
+      for (let i = 0; i < 4; i++) d.rect[i] = slot.uniforms.slot[i]!;
+      const kept = d.drew && slot.cull ? slot.cull.kept : NO_MESHES;
+      reservePlanarDebugBoxes(d, kept.length);
+      for (let i = 0; i < kept.length; i++) {
+        const box = kept[i]!.getBoundingInfo().boundingBox;
+        const b = d.boxes, o = i * 6;
+        b[o] = box.minimumWorld.x;
+        b[o + 1] = box.minimumWorld.y;
+        b[o + 2] = box.minimumWorld.z;
+        b[o + 3] = box.maximumWorld.x;
+        b[o + 4] = box.maximumWorld.y;
+        b[o + 5] = box.maximumWorld.z;
+      }
+      d.boxCount = kept.length;
+    }
+    out.count = c.views;
+    return true;
+  }
+
   views(camera: TargetCamera): readonly PlanarView[] {
     const c = this.cameras.get(camera);
     if (!c || c.views === 0) return NO_VIEWS;
@@ -820,6 +861,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
 const noop = (): void => {};
 
 const NO_VIEWS: readonly PlanarView[] = Object.freeze([]);
+const NO_MESHES: readonly AbstractMesh[] = Object.freeze([]);
 
 /**
  * A planar view's visibility view, filled by `fillVisibility` (kind `texture`: the render-texture camera path, §1.2),

@@ -17,6 +17,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { World } from "../core/World";
 import { Assets, Engine, GameObject, PlanarReflectionProbe, SceneManager, Vector2 } from "../index";
 import type { CameraView } from "../render/babylon/cameraView";
+import type { PlanarDebugCamera } from "../render/babylon/framePasses";
 import { BabylonFrame } from "../render/babylon/frameGraph";
 import { drawsInPlanarViews, leaveOutOfPlanarViews, planarReceiverView, setPlanarReceivers } from "../render/babylon/planarReceiver";
 import { PlanarReflectionsFeature } from "../render/babylon/planarReflections";
@@ -373,6 +374,55 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     expect(cull.view).toBe(v);
     // A camera without planar views has none.
     expect(feature.views(new TargetCamera("other", new BabylonVector3(0, 0, 0), scene))).toEqual([]);
+  });
+
+  it("tells the debug views each slot's mirror, view-projection, atlas rectangle and the boxes its cull kept (T25)", async () => {
+    Graphics._apply("Ultra");
+    mirror(-3, { refresh: "onDemand" });
+    mirror(3);
+    const floor = receiver(3);
+    await draw();
+    await draw(); // the onDemand probe's view is now kept from the frame before
+    // The graph isn't built here (its build is stubbed): record and run each view's cull as Babylon's graph does.
+    type Cull = FrameGraphTask & { kept: readonly unknown[]; _frameGraph: { _currentProcessedTask: unknown }; _execute(): void };
+    const culls = [named<Cull>("planar0_0Cull"), named<Cull>("planar0_1Cull")];
+    for (const cull of culls) {
+      cull._frameGraph._currentProcessedTask = cull;
+      cull.record();
+      cull._frameGraph._currentProcessedTask = null;
+      cull._execute();
+    }
+    const out: PlanarDebugCamera = { slots: [], count: 0, atlas: null };
+    expect(feature.debug(camera, out)).toBe(true);
+    expect(out.count).toBe(2);
+    expect(out.atlas).toBe(planarReceiverView(scene, camera).texture);
+    const byX = (x: number) => out.slots.find((d) => Math.abs((d.corners[0]! + d.corners[3]!) / 2 - x) < 1e-4)!;
+    const kept = byX(-3), drawn = byX(3);
+    expect([kept.shown, kept.drew, kept.boxCount]).toEqual([true, false, 0]);
+    expect([drawn.shown, drawn.drew]).toEqual([true, true]);
+    // Its corners are the mirror's (4 × 3 m around (3, 1, 0)), its rectangle one of the atlas's slots.
+    const xs = [0, 3, 6, 9].map((i) => drawn.corners[i]!), ys = [1, 4, 7, 10].map((i) => drawn.corners[i]!);
+    expect(Math.min(...xs)).toBeCloseTo(1, 4);
+    expect(Math.max(...xs)).toBeCloseTo(5, 4);
+    expect(Math.min(...ys)).toBeCloseTo(-0.5, 4);
+    expect(Math.max(...ys)).toBeCloseTo(2.5, 4);
+    expect(drawn.rect[2]! * drawn.rect[3]!).toBeGreaterThan(0);
+    expect(Array.from(drawn.viewProjection).some((v) => v !== 0)).toBe(true);
+    // The boxes are what its cull kept this frame: the receiver in front of the mirror among them.
+    const cull = culls.find((c) => !c.disabled)!;
+    expect(drawn.boxCount).toBe(cull.kept.length);
+    expect(drawn.boxCount).toBeGreaterThan(0);
+    const box = floor.getBoundingInfo().boundingBox;
+    const boxes = Array.from({ length: drawn.boxCount }, (_, i) => Array.from(drawn.boxes.subarray(i * 6, i * 6 + 6)));
+    expect(boxes.some((b) => b.every((v, i) => Math.abs(v - [box.minimumWorld.x, box.minimumWorld.y, box.minimumWorld.z, box.maximumWorld.x, box.maximumWorld.y, box.maximumWorld.z][i]!) < 1e-4))).toBe(true);
+    // Refilled in place: the same slots next frame; and nothing for a camera without views.
+    const slots = out.slots.slice();
+    await draw();
+    feature.debug(camera, out);
+    expect(out.slots).toEqual(slots);
+    expect(out.slots.every((d, i) => d === slots[i])).toBe(true);
+    expect(feature.debug(new TargetCamera("other", new BabylonVector3(0, 0, 0), scene), out)).toBe(false);
+    expect([out.count, out.atlas]).toEqual([0, null]);
   });
 
   it("fills the same receiver record frame after frame (nothing made per frame), every drawn probe in it", async () => {

@@ -65,11 +65,16 @@ export interface RenderPolicy {
 export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate" | VsmDebugView | ManyLightsDebugView | GiDebugView | PlanarDebugView;
 
 /**
- * @internal Planar reflections' debug views (ADR 0785 §6, T25): `planarVisibility` colours what each planar view's culling
- * view (ADR 0781) kept, `planarProbes` shows each planar probe's plane, its slot and the texture it drew. Registered
- * entries only: no renderer draws them yet, so the View menu offers them disabled and `setDebugView` keeps "none" for them.
+ * @internal Planar reflections' debug views (ADR 0785 §1, T25; WebGPU, a tier with planar reflections): `planarVisibility`
+ * outlines what each planar view kept after culling (a box per object, in its reflection's colour), `planarProbes` fills
+ * each probe's mirror with the reflection its view drew, outlined in its slot's colour (`render/planarDebug.ts`).
  */
 export type PlanarDebugView = "planarVisibility" | "planarProbes";
+
+/** @internal Whether a draw mode is one of planar reflections' debug views (ADR 0785, T25). */
+export function isPlanarDebugView(view: DebugView): view is PlanarDebugView {
+  return view === "planarVisibility" || view === "planarProbes";
+}
 
 /**
  * @internal Dynamic GI's debug views and reference mode (ADR 0784 §11, T42, after Lumen's visualisations; WebGPU with
