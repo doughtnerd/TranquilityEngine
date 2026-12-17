@@ -18,6 +18,10 @@
  *   moved (world matrix or thin instances) within its settle frames (doubled each time it moves again after settling).
  * - **Cutout:** a material that alpha-tests draws its albedo's (or opacity texture's) alpha against its cutoff; until
  *   the texture is on the GPU the caster is hidden.
+ * - **Babylon-path casters** (wave 5, T26, `vsmBabylonPath`): a part whose material has its own shadow-depth shader
+ *   (a graph's vertex offset or alpha, `shadowDepthWrapper`) keeps its row, hidden from the raw raster and moving (so
+ *   its pages are composed), and is listed in `pageCasters` for the renderer to draw into placed pages
+ *   (`virtualShadowPageDraws.ts`); a moving one past `shadowMovesDistance` of the camera draws raw instead, rigid.
  * - **Change detection:** a caster's row is set only when something it holds changed (world, thin instances, mover,
  *   bin, hidden), so a still scene sets nothing. A steady frame allocates nothing: entries, rows and boxes are made when
  *   a mesh first appears, and the frame walks arrays by index.
@@ -37,6 +41,7 @@ import { casterMotion, stepCasterMotion, type CasterMotion } from "../lights/cas
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import { SKIN_STRIDE } from "../skinning/skinKernel";
 import type { VirtualShadows, VsmBinId, VsmCasterId, VsmCasterState } from "../vsm/index";
+import { vsmBabylonPath } from "../vsm/pageDraws";
 import type { VsmAlphaSource, VsmRaster, VsmRasterBin, VsmVertexFormat } from "../vsm/raster";
 import { thinInstancesVersion } from "./localShadows";
 import { fadesIn } from "./lodFade";
@@ -73,6 +78,12 @@ interface Part {
   /** The bins of its still and moving casters (null until first needed, or when the bin table is full). */
   bins: [Bin | null, Bin | null];
   readonly cutout: boolean;
+  /** Its material has a shadow-depth shader of its own (Babylon's `shadowDepthWrapper`: a graph's vertex offset or alpha). */
+  readonly wrapped: boolean;
+  /** Its material's vertices move with time (`shadowMoves`). */
+  readonly moves: boolean;
+  /** Drawn by the renderer into placed pages this frame (T26, `vsmBabylonPath`), not by the raw raster. */
+  babylon: boolean;
   /** Its alpha source once the texture is on the GPU. */
   alpha: VsmAlphaSource | null;
   readonly alphaTexture: BaseTexture | null;
@@ -99,6 +110,19 @@ interface Entry {
   at: number;
   /** Where it was in the live list. */
   index: number;
+  /** Its world box (the union of its rows'), and its page draws' caster while some part takes the Babylon path (T26). */
+  readonly box: Float32Array;
+  page: VsmPageCaster | null;
+}
+
+/**
+ * A caster the renderer draws into placed pages this frame (ADR 0782 T26): its mesh, the submeshes taking the Babylon
+ * path, and its world box (min x, y, z, max x, y, z).
+ */
+export interface VsmPageCaster {
+  readonly mesh: AbstractMesh;
+  readonly subMeshes: SubMesh[];
+  readonly box: Float32Array;
 }
 
 /** Babylon internals read here. */
@@ -126,6 +150,11 @@ export class VsmCasterFeed {
   readonly bounds = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
   /** Bumped when `bounds` grows. */
   boundsVersion = 0;
+  /** This frame's Babylon-path casters (T26), and their boxes six numbers each (both refilled in place each frame). */
+  readonly pageCasters: VsmPageCaster[] = [];
+  pageBoxes = new Float32Array(0);
+  private readonly eye = new Float64Array(3);
+  private movesDistance = Infinity;
 
   constructor(
     private readonly shadows: VsmFeedShadows,
@@ -140,21 +169,31 @@ export class VsmCasterFeed {
     return this.bins.size;
   }
 
-  /** This frame's casters (`meshes`, the cascades' caster list). */
-  update(meshes: readonly AbstractMesh[]): void {
+  /**
+   * This frame's casters (`meshes`, the cascades' caster list), seen from `eye` (the frame's camera; none: every
+   * distance is 0), with the tier's `shadowMovesDistance` (T26: past it a moving graph caster draws raw, rigid).
+   */
+  update(meshes: readonly AbstractMesh[], eye?: { readonly x: number; readonly y: number; readonly z: number }, movesDistance = Infinity): void {
     const frame = ++this.frame;
+    this.eye[0] = eye ? eye.x : NaN;
+    this.eye[1] = eye ? eye.y : NaN;
+    this.eye[2] = eye ? eye.z : NaN;
+    this.movesDistance = movesDistance;
+    this.pageCasters.length = 0;
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i];
       if (!mesh || !mesh.isEnabled() || !mesh.isVisible) continue;
       let e = this.entries.get(mesh);
       if (!e) {
-        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, motion: casterMotion(frame), mover: false, at: frame, index: this.live.length };
+        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, motion: casterMotion(frame), mover: false, at: frame, index: this.live.length, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null };
         this.entries.set(mesh, e);
         this.live.push(e);
       }
       e.at = frame;
       this.follow(e, frame);
+      if (e.page) this.pageCasters.push(e.page);
     }
+    this.packPageBoxes();
     // Meshes gone this frame: their casters and bins go.
     for (let i = this.live.length - 1; i >= 0; i--) {
       const e = this.live[i]!;
@@ -202,13 +241,59 @@ export class VsmCasterFeed {
       e.flag = flag;
       e.thin = thin;
     }
-    let always = !!mesh.skeleton || !!mesh.morphTargetManager || fadesIn(source) || shadowMoves(materials);
-    for (let p = 0; p < e.parts.length; p++) if (this.skinned(e.parts[p]!) || shadowMoves(e.parts[p]!.material)) always = true;
+    // T26: which parts the renderer draws into placed pages. Those are movers (their pages are composed each frame); a
+    // moving graph material past `shadowMovesDistance` draws raw and rigid, in its rest pose.
+    // Its rows' box (last written), or before any its mesh's world box.
+    if (!(e.box[0]! <= e.box[3]!)) {
+      const w = mesh.getBoundingInfo().boundingBox;
+      e.box[0] = w.minimumWorld.x;
+      e.box[1] = w.minimumWorld.y;
+      e.box[2] = w.minimumWorld.z;
+      e.box[3] = w.maximumWorld.x;
+      e.box[4] = w.maximumWorld.y;
+      e.box[5] = w.maximumWorld.z;
+    }
+    const distance = boxDistance(e.box, this.eye);
+    let babylon = false, switched = false;
+    for (let p = 0; p < e.parts.length; p++) {
+      const part = e.parts[p]!;
+      const b = vsmBabylonPath(part.wrapped, part.cutout, part.moves, distance, this.movesDistance);
+      if (b !== part.babylon) ((part.babylon = b), (switched = true));
+      if (b) babylon = true;
+    }
+    let always = !!mesh.skeleton || !!mesh.morphTargetManager || fadesIn(source) || babylon;
+    for (let p = 0; p < e.parts.length; p++) if (this.skinned(e.parts[p]!) || movesHere(e.parts[p]!)) always = true;
     const mover = !stepCasterMotion(e.motion, frame, moved && known, always);
-    const turned = e.mover !== mover;
+    const turned = e.mover !== mover || switched;
     e.mover = mover;
+    this.pageOf(e, babylon);
     if (!moved && !turned && !this.pending(e)) return;
     this.write(e, moved);
+  }
+
+  /** `e`'s page draws' caster: its Babylon-path parts' submeshes and its box, while it has some (`babylon`). */
+  private pageOf(e: Entry, babylon: boolean): void {
+    if (!babylon) {
+      e.page = null;
+      return;
+    }
+    const page = (e.page ??= { mesh: e.mesh, subMeshes: [], box: e.box });
+    const subs = page.subMeshes;
+    let n = 0;
+    for (let p = 0; p < e.parts.length; p++) {
+      const part = e.parts[p]!;
+      if (!part.babylon) continue;
+      if (subs[n] !== part.subMesh) subs[n] = part.subMesh;
+      n++;
+    }
+    if (subs.length !== n) subs.length = n;
+  }
+
+  /** `pageBoxes` from this frame's page casters (grown to the most a frame has had). */
+  private packPageBoxes(): void {
+    const list = this.pageCasters;
+    if (this.pageBoxes.length < list.length * 6) this.pageBoxes = new Float32Array(list.length * 6);
+    for (let i = 0; i < list.length; i++) this.pageBoxes.set(list[i]!.box, i * 6);
   }
 
   /** Whether a cutout part's texture arrived since (its casters are hidden until it does). */
@@ -229,7 +314,9 @@ export class VsmCasterFeed {
       const material = subMesh.getMaterial() ?? null;
       if (material && !drawTakesPart(e.mesh, material, "castShadows")) continue;
       const cutout = !!material && queueOfDraw(e.mesh, material) === "cutout"; // ADR 0779 §1: the queue decides, as `clusterShadows.ts`
-      e.parts.push({ subMesh, material, bins: [null, null], cutout, alpha: null, alphaTexture: cutout ? alphaTextureOf(material) : null });
+      const wrapped = !!material?.shadowDepthWrapper;
+      // A wrapped material's alpha is its graph's (its shadow shader clips by it): no texture for the raw raster to read.
+      e.parts.push({ subMesh, material, bins: [null, null], cutout, wrapped, moves: shadowMoves(material), babylon: false, alpha: null, alphaTexture: cutout && !wrapped ? alphaTextureOf(material) : null });
     }
     const count = e.instances * e.parts.length;
     e.casters = [];
@@ -250,6 +337,7 @@ export class VsmCasterFeed {
     const thin = e.instances > 1 || (mesh._thinInstanceDataStorage?.instancesCount ?? 0) > 0 ? mesh._thinInstanceDataStorage!.matrixData : null;
     const pool = e.mover ? 1 : 0;
     const geometryId = (e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
+    if (moved) e.box.set(EMPTY_BOX);
     for (let c = 0; c < e.casters.length; c++) {
       const instance = (c / e.parts.length) | 0;
       const part = e.parts[c % e.parts.length]!;
@@ -260,12 +348,17 @@ export class VsmCasterFeed {
         transformBox(row.world, local.minimum, local.maximum, row.boxMin, row.boxMax);
         row.mirrored = determinant3(row.world) < 0;
         this.grow(row.boxMin, row.boxMax);
+        for (let k = 0; k < 3; k++) {
+          if (row.boxMin[k]! < e.box[k]!) e.box[k] = row.boxMin[k]!;
+          if (row.boxMax[k]! > e.box[3 + k]!) e.box[3 + k] = row.boxMax[k]!;
+        }
       }
       const bin = this.binOf(e, part, pool);
       row.bin = bin ? bin.id : -1;
       row.cutout = part.cutout;
       row.mover = e.mover;
-      row.hidden = !bin || (part.cutout && !part.alpha);
+      // A Babylon-path part's row stays (its box composes its pages) but draws nothing raw: the renderer draws it (T26).
+      row.hidden = !bin || part.babylon || (part.cutout && !part.alpha);
       row.geometry = geometryId;
       row.material = part.material?.uniqueId ?? 0;
       row.version = part.alpha ? alphaVersion(part.alpha) : 0;
@@ -364,6 +457,25 @@ export class VsmCasterFeed {
     }
     if (grew) this.boundsVersion++;
   }
+}
+
+/** A part whose shadow moves by itself here: a moving material, unless a wrapped one past `shadowMovesDistance` (rigid). */
+function movesHere(part: Part): boolean {
+  return part.moves && (!part.wrapped || part.babylon);
+}
+
+const EMPTY_BOX = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+
+/** The distance from `eye` (NaN: none, 0) to world box `b` (0 inside; an empty box: 0). */
+function boxDistance(b: Float32Array, eye: Float64Array): number {
+  if (Number.isNaN(eye[0]) || !(b[0]! <= b[3]!)) return 0;
+  let d = 0;
+  for (let k = 0; k < 3; k++) {
+    const p = eye[k]!, lo = b[k]!, hi = b[3 + k]!;
+    const e = p < lo ? lo - p : p > hi ? p - hi : 0;
+    d += e * e;
+  }
+  return Math.sqrt(d);
 }
 
 /** A vertex buffer as the raster reads it, or null when it isn't one it can (not float, or not on the GPU). */

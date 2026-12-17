@@ -58,6 +58,7 @@ import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/proje
 import { VsmRaster } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
 import { disposeVirtualShadowClusters, encodeVirtualShadowClusters } from "./virtualShadowClusters";
+import { disposeVirtualShadowPageDraws, encodeVirtualShadowPageDraws } from "./virtualShadowPageDraws";
 import { rawStorageBuffer } from "./rawStorageBuffer";
 import { setVirtualShadowMaterials, type VsmMaterialMask, type VsmMaterialState, type VsmStorage } from "./virtualShadowMaterial";
 import type { ViewportScale } from "./viewportScale";
@@ -290,7 +291,7 @@ class SceneShadows {
     const sun = r.sun;
     (this.material as { sun: unknown }).sun = sun ? sun.babylonLight : null;
     (this.material as { lightBias: number }).lightBias = sun ? sun.normalBias : 0;
-    this.feed.update(casters);
+    this.feed.update(casters, camera.globalPosition, this.tier.shadowMovesDistance); // T26: Babylon-path casters near it
     if (sun) this.updateSun(sun);
     const eye = camera.globalPosition;
     this.centre[0] = eye.x;
@@ -422,6 +423,7 @@ class SceneShadows {
     this.shadows.markView(encoder, v.id, state);
     this.shadows.encodeView(encoder, v.id);
     encodeVirtualShadowClusters(this.scene, this, encoder, v.id, state); // cluster casters' pairs (T25)
+    encodeVirtualShadowPageDraws(this.scene, this, state); // Babylon-path casters' placed pages (T26)
     this.raster.encode(encoder);
     const s = this.sun;
     s.normalBias = sun ? sun.normalBias : 0;
@@ -517,6 +519,7 @@ class SceneShadows {
 
   dispose(): void {
     disposeVirtualShadowClusters(this);
+    disposeVirtualShadowPageDraws(this);
     this.feed.dispose();
     this.projection.dispose();
     this.raster.dispose();
