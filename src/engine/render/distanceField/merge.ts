@@ -282,6 +282,8 @@ class GpuDistanceField implements DistanceField {
     this.uploadInstances(table);
     if (this.heightmapsChanged) this.uploadHeightmaps();
     this.updateAtlas(table);
+    const shift = frame.originShift;
+    if (shift) this.schedule.rebase(shift[0]!, shift[1]!, shift[2]!);
     const work = this.schedule.plan(frame.eye, frame.cut, table);
     const counted = frame.readCounters === true && this.afterSubmit !== null;
     this.countRays = counted;

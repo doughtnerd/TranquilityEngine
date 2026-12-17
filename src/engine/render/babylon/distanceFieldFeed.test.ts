@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject } from "../../index";
 import { loadMeshes } from "../../scene/models";
 import type { DistanceField, FieldHeightmap } from "../distanceField";
-import { INSTANCE, INSTANCE_FLAGS, INSTANCE_SOURCE } from "../distanceField/layout";
+import { INSTANCE, INSTANCE_FLAGS, INSTANCE_SOURCE, STILL_FRAMES } from "../distanceField/layout";
+import { renderSpace } from "../renderOrigin";
 import { MeshRenderer } from "../components";
 import { DistanceFieldFeed } from "./distanceFieldFeed";
 
@@ -161,5 +162,38 @@ describe("the distance field's feed (ADR 0784 §2, T18)", () => {
     const box = boxOf(feed, 0);
     expect(box[0]).toBeCloseTo(lo + 5, 4);
     expect(box[3]).toBeCloseTo(hi + 5, 4);
+  });
+});
+
+describe("the feed across a render origin rebase (ADR 0786 §3.2, T17)", () => {
+  it("moves every row with the space, not as a move: no mover, no dirty box, the shift handed to the field once", async () => {
+    const engine = await Engine.create({ headless: true });
+    engines.push(engine);
+    const world = engine.world;
+    const space = renderSpace(world);
+    space.begin(5000, 0, 0); // origin 5,120
+    const feed = new DistanceFieldFeed(recordingField().field, 64, () => space.frame);
+    const r = GameObject.create("crate").addComponent(MeshRenderer);
+    r.node.transform!.position.set(5000, 1, 0);
+    const map = { heights: new Float32Array([0, 1, 2, 3]), columns: 2, rows: 2, cell: 1 };
+    const ground = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, Math.fround(x), 0, 0, 1];
+    feed.setTerrain("ground", ground(4990 - 5120), map);
+    feed.update(world);
+    expect(boxOf(feed, 1)).toEqual([-120.5, 0.5, -0.5, -119.5, 1.5, 0.5]);
+    expect(feed.takeOriginShift()).toBeNull();
+    feed.table.takeChanges();
+    for (let i = 0; i <= STILL_FRAMES; i++) feed.table.endFrame();
+    feed.table.takeChanges();
+
+    expect(space.begin(5900, 0, 0)).toBe(true); // origin 6,144
+    feed.setTerrain("ground", ground(4990 - 6144), map); // the terrain's drawing, re-placed in the new space
+    feed.update(world);
+    expect(boxOf(feed, 1)).toEqual([-1144.5, 0.5, -0.5, -1143.5, 1.5, 0.5]);
+    expect(boxOf(feed, 0)[0]).toBeCloseTo(4990 - 6144, 3);
+    expect(feed.table.dirtyBoxCount).toBe(0);
+    expect(feed.table.movingCount).toBe(0);
+    expect(feed.table.changedCount).toBe(2); // uploaded again
+    expect(Array.from(feed.takeOriginShift()!)).toEqual([1024, 0, 0]);
+    expect(feed.takeOriginShift()).toBeNull();
   });
 });

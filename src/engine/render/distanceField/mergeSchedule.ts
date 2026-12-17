@@ -31,6 +31,7 @@ import { BRICK, BRICK_COORD, BRICK_VOXELS, FIELD_CLIPMAPS, INSTANCE, INSTANCE_FL
 import { clipmapVoxel, completeClipmap, enteringBricks, newClipmapState, packBrickCoord, scrollClipmap, snapOrigin, toroidal, type ClipmapState } from "./clipmapMath";
 import type { FieldInstanceSource } from "./index";
 import { MERGE_MARGIN_VOXELS } from "./mergeRules";
+import { rebaseCells } from "../../core/renderOrigin";
 
 /** A brick's pending state. */
 const PENDING_NONE = 0;
@@ -131,6 +132,8 @@ export class MergeSchedule {
   private readonly previous = new Int32Array(3);
   private readonly origin = new Int32Array(3);
   private readonly eye: [number, number, number] = [0, 0, 0];
+  /** Per clipmap: a rebase moved it by part of its period, so its next scroll is a cut (`rebase`). */
+  private readonly rebaseCut = new Uint8Array(FIELD_CLIPMAPS);
 
   constructor(options: MergeScheduleOptions) {
     this.size = options.fieldSize;
@@ -188,6 +191,35 @@ export class MergeSchedule {
   }
 
   /**
+   * The render origin moved by (`dx`, `dy`, `dz`) m (new − old, whole multiples of 1,024 m; ADR 0786 §3.2): the eye and
+   * the instance table are in the new render space from the next `plan`. A clipmap's integer origin and valid box move
+   * by the whole voxels the rebase is, so nothing enters and nothing re-merges, when that move is a whole number of the
+   * texture's periods on each axis (a world voxel then keeps its texel: the toroidal address is exact across the
+   * rebase). A clipmap whose period doesn't divide it (409.6 m clipmap 3 under an odd 1,024 m step) holds its world
+   * voxels at other texels now, so its next scroll is a cut. Pending extra dirty boxes move with the space.
+   */
+  rebase(dx: number, dy: number, dz: number): void {
+    if (dx === 0 && dy === 0 && dz === 0) return;
+    for (let i = 0; i < this.extraDirtyCount; i++) {
+      const b = this.extraDirty, at = i * 6;
+      b[at] -= dx; b[at + 1] -= dy; b[at + 2] -= dz; b[at + 3] -= dx; b[at + 4] -= dy; b[at + 5] -= dz;
+    }
+    for (let k = 0; k < FIELD_CLIPMAPS; k++) {
+      const state = this.clipmaps[k]!;
+      if (!state.placed) continue;
+      const v = this.voxels[k]!;
+      const cx = rebaseCells(dx, v), cy = rebaseCells(dy, v), cz = rebaseCells(dz, v);
+      if (cx % this.size !== 0 || cy % this.size !== 0 || cz % this.size !== 0) {
+        this.rebaseCut[k] = 1;
+        continue;
+      }
+      state.origin[0] -= cx; state.origin[1] -= cy; state.origin[2] -= cz;
+      state.validMin[0] -= cx; state.validMin[1] -= cy; state.validMin[2] -= cz;
+      state.validMax[0] -= cx; state.validMax[1] -= cy; state.validMax[2] -= cz;
+    }
+  }
+
+  /**
    * The frame's work around `eye` (a `cut` voids every clipmap) from `instances`' changes and movers. Returns whether
    * there is any (false on a steady frame: nothing to upload or dispatch). Takes the table's changes.
    */
@@ -200,7 +232,10 @@ export class MergeSchedule {
     this.eye[0] = eye[0]!;
     this.eye[1] = eye[1]!;
     this.eye[2] = eye[2]!;
-    for (let k = 0; k < FIELD_CLIPMAPS; k++) this.scroll(k, cut);
+    for (let k = 0; k < FIELD_CLIPMAPS; k++) {
+      this.scroll(k, cut || this.rebaseCut[k] === 1);
+      this.rebaseCut[k] = 0;
+    }
     for (let b = 0; b < instances.dirtyBoxCount; b++) this.dirtyBox(instances.dirtyBoxes, b * 6);
     for (let b = 0; b < this.extraDirtyCount; b++) this.dirtyBox(this.extraDirty, b * 6);
     this.extraDirtyCount = 0;

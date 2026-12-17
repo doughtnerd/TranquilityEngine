@@ -90,6 +90,8 @@ class Shadows implements VirtualShadows {
   private readonly depthLayout: unknown;
   private readonly maps: VsmMapTable;
   private readonly casters: VsmCasterTable;
+  /** The render origin the caster rows and maps are in (world metres). */
+  private readonly originAt = new Float64Array(3);
   private readonly readback: VsmCounterReadback;
   /** The uniform slots, and a view of each slot to write. */
   private readonly params: ArrayBuffer;
@@ -162,6 +164,8 @@ class Shadows implements VirtualShadows {
 
     this.maps = new VsmMapTable(layout, tier.firstLevel);
     this.casters = new VsmCasterTable(capacities.casters, capacities.dirty);
+    const origin = options.renderOrigin?.();
+    if (origin) this.originAt.set([origin.x, origin.y, origin.z]);
     this.readback = new VsmCounterReadback(device);
 
     this.params = new ArrayBuffer(b.params);
@@ -212,7 +216,20 @@ class Shadows implements VirtualShadows {
     return this.casters.add();
   }
 
+  /** The caster rows caught up with the render origin (ADR 0786 §3.2): a rebase moves them, it doesn't invalidate. */
+  private followOrigin(): void {
+    const o = this.options.renderOrigin?.();
+    if (!o) return;
+    const at = this.originAt, dx = o.x - at[0]!, dy = o.y - at[1]!, dz = o.z - at[2]!;
+    if (dx === 0 && dy === 0 && dz === 0) return;
+    at[0] = o.x;
+    at[1] = o.y;
+    at[2] = o.z;
+    this.casters.rebase(dx, dy, dz);
+  }
+
   setCaster(caster: VsmCasterId, state: VsmCasterState): void {
+    this.followOrigin();
     this.casters.set(caster, state);
   }
 
@@ -229,6 +246,7 @@ class Shadows implements VirtualShadows {
   }
 
   dirtyBox(box: ArrayLike<number>, offset: number, mover: boolean): void {
+    this.followOrigin();
     this.casters.box(box, offset, mover);
   }
 
@@ -269,12 +287,14 @@ class Shadows implements VirtualShadows {
   }
 
   setMaps(state: VsmMapsState): void {
-    this.maps.update(state);
+    this.followOrigin();
+    this.maps.update(state, this.originAt);
     this.writeForward(state);
   }
 
   encodeFrame(encoder: GpuEncoder): void {
     if (this.isLost) return;
+    this.followOrigin();
     this.frame++;
     const o = this.own, layout = this.layout;
     // The pool-pressure rule, on each frame's counters as they arrive (`pressure.ts`).

@@ -80,6 +80,11 @@ export interface GiFrame {
   readonly eye: ArrayLike<number>;
   /** A cut: probe and lighting histories reset. */
   readonly cut: boolean;
+  /**
+   * The render origin's move since the last frame, metres (new − old; ADR 0786 §3.2), when it rebased: `eye` is in the
+   * new render space. The probe clipmaps move with it, keeping their probes where their grid allows.
+   */
+  readonly originShift?: ArrayLike<number> | null;
   /** The sun's direction toward the light (unit, world) and irradiance (RGB, the frame's units), or null without a sun. */
   readonly sunDirection: ArrayLike<number> | null;
   readonly sunIrradiance: ArrayLike<number> | null;

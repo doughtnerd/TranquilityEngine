@@ -152,3 +152,27 @@ describe("the VSM caster table (ADR 0782 §3–§4)", () => {
     expect(n).toBe(4);
   });
 });
+
+describe("the caster table across a render origin rebase (ADR 0786 §3.2, T17)", () => {
+  const at = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
+  it("moves every row with the space and dirties nothing, nor when the feed sets it again a rounding away", () => {
+    const { commands, writes } = fakeCommands();
+    const table = new VsmCasterTable(8, 16);
+    const id = table.add()!;
+    const x = Math.fround(5900.3 - 5120);
+    table.set(id, caster({ world: at(x), boxMin: [x - 0.5, 0, 0], boxMax: [x + 0.5, 1, 1] }));
+    table.upload(commands, ROWS, DIRTY_BUFFER);
+    writes.length = 0;
+    table.rebase(1024, 0, 0);
+    const y = Math.fround(5900.3 - 6144); // the same place, rounded in the new space
+    expect(y).not.toBe(Math.fround(x - 1024));
+    table.set(id, caster({ world: at(y), boxMin: [y - 0.5, 0, 0], boxMax: [y + 0.5, 1, 1] }));
+    expect(table.upload(commands, ROWS, DIRTY_BUFFER)).toBe(0);
+    const row = new Float32Array(writes.find((w) => w.buffer === ROWS)!.words.buffer);
+    expect(row[CASTER.WORLD + 12]).toBeCloseTo(5900.3 - 6144, 3);
+    expect(row[CASTER.BOX_MIN]).toBeCloseTo(5900.3 - 6144 - 0.5, 3);
+    // Off a rebase frame the same nudge is a move.
+    table.set(id, caster({ world: at(y + 5e-4), boxMin: [y + 5e-4 - 0.5, 0, 0], boxMax: [y + 5e-4 + 0.5, 1, 1] }));
+    expect(table.upload(commands, ROWS, DIRTY_BUFFER)).toBe(2);
+  });
+});

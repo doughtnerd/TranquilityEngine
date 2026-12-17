@@ -17,6 +17,7 @@
 import { CLIPMAP0_EXTENT, FIELD_CLIPMAPS } from "../distanceField/layout";
 import { GI_CLIPMAP_FLAGS, PROBE_CLIPMAP, PROBE_SPACING_VOXELS, VOXEL_CLIPMAP, VOXEL_FACES } from "./layout";
 import { GI_PARAMS, GI_SCHEDULE_ENTERED } from "./worldKernels";
+import { rebaseCells } from "../../core/renderOrigin";
 
 /** Frames over which clipmap k relights all its faces. */
 export const VOXEL_PERIODS = [2, 4, 8, 16] as const;
@@ -43,6 +44,8 @@ export class WorldSchedule {
   /** Each clipmap's first probe (world probe coordinates) and spacing; whether any scrolled this frame. */
   readonly probeOrigins = new Int32Array(FIELD_CLIPMAPS * 3);
   readonly probeSpacing = new Float32Array(FIELD_CLIPMAPS);
+  /** Each clipmap's field voxel (metres), made once: a double computed each frame can box. */
+  readonly fieldVoxels = new Float64Array(FIELD_CLIPMAPS);
   scrolled = false;
   /** Bumped when a probe clipmap moved (the probe volumes' boxes). */
   version = 0;
@@ -54,6 +57,8 @@ export class WorldSchedule {
   private enteredCount = 0;
   private cursor = 0;
   private placed = false;
+  /** A rebase moved the probe clipmaps since the last plan. */
+  private rebased = false;
 
   constructor(private readonly options: WorldScheduleOptions) {
     const [gx, gy, gz] = options.probeGrid;
@@ -63,12 +68,38 @@ export class WorldSchedule {
     this.schedule = new Uint32Array(Math.max(1, options.probesPerFrame));
     this.entered = new Uint32Array(this.probeTotal);
     this.waiting = new Uint8Array(this.probeTotal);
-    for (let k = 0; k < FIELD_CLIPMAPS; k++) this.probeSpacing[k] = PROBE_SPACING_VOXELS * this.fieldVoxel(k);
+    for (let k = 0; k < FIELD_CLIPMAPS; k++) {
+      this.fieldVoxels[k] = (CLIPMAP0_EXTENT * 2 ** k) / options.fieldSize;
+      this.probeSpacing[k] = PROBE_SPACING_VOXELS * this.fieldVoxels[k]!;
+    }
   }
 
   /** Clipmap k's field voxel (metres). */
   fieldVoxel(k: number): number {
-    return (CLIPMAP0_EXTENT * 2 ** k) / this.options.fieldSize;
+    return this.fieldVoxels[k]!;
+  }
+
+  /**
+   * The render origin moved by (`dx`, `dy`, `dz`) m (new − old, whole multiples of 1,024 m; ADR 0786 §3.2): the eye
+   * is in the new render space from the next `plan`. Each probe clipmap's integer origin moves by the whole probes the
+   * rebase is, so it doesn't scroll. When that move is a whole number of its grid on each axis, every probe keeps its
+   * slot (toroidal) and its history; otherwise the probes sit in other slots now and the clipmap's every probe enters
+   * (traced again, history void). The voxel clipmaps follow the field's origins, which its schedule moves alike.
+   */
+  rebase(dx: number, dy: number, dz: number): void {
+    if (!this.placed || (dx === 0 && dy === 0 && dz === 0)) return;
+    const grid = this.options.probeGrid;
+    for (let k = 0; k < FIELD_CLIPMAPS; k++) {
+      const spacing = PROBE_SPACING_VOXELS * this.fieldVoxels[k]!; // in doubles: `probeSpacing` is f32
+      let whole = true;
+      for (let a = 0; a < 3; a++) {
+        const cells = rebaseCells(a === 0 ? dx : a === 1 ? dy : dz, spacing);
+        if (cells % grid[a]! !== 0) whole = false;
+        this.probeOrigins[k * 3 + a] -= cells;
+      }
+      if (!whole) this.enterClipmap(k);
+    }
+    this.rebased = true;
   }
 
   /**
@@ -80,7 +111,7 @@ export class WorldSchedule {
     let first = 0;
     for (let k = 0; k < FIELD_CLIPMAPS; k++) {
       const at = GI_PARAMS.VOXEL_CLIPMAPS + k * VOXEL_CLIPMAP.WORDS;
-      const voxel = (this.fieldVoxel(k) * 8) / m;
+      const voxel = (this.fieldVoxels[k]! * 8) / m;
       const period = VOXEL_PERIODS[k]!;
       const phase = frame % period;
       for (let a = 0; a < 3; a++) {
@@ -109,7 +140,8 @@ export class WorldSchedule {
 
   private placeProbes(eye: ArrayLike<number>, cut: boolean, params: { f32: Float32Array; u32: Uint32Array; i32: Int32Array }): void {
     const grid = this.options.probeGrid;
-    this.scrolled = false;
+    this.scrolled = this.rebased; // the probe volumes' boxes moved with the space
+    this.rebased = false;
     const everything = cut || !this.placed;
     if (everything) this.enteredCount = 0;
     for (let k = 0; k < FIELD_CLIPMAPS; k++) {
@@ -143,6 +175,16 @@ export class WorldSchedule {
       this.version++;
     } else if (this.scrolled) this.version++;
     this.placed = true;
+  }
+
+  /** Every probe of clipmap k entered (not already waiting). */
+  private enterClipmap(k: number): void {
+    const first = k * this.probesPerClipmap;
+    for (let s = first; s < first + this.probesPerClipmap; s++) {
+      if (this.waiting[s]) continue;
+      this.waiting[s] = 1;
+      this.entered[this.enteredCount++] = s | GI_SCHEDULE_ENTERED;
+    }
   }
 
   /** The probes of clipmap k that entered along axis a as its first probe moved from `from` to `to`. */

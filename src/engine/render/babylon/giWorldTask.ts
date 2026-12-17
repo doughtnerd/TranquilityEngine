@@ -37,6 +37,8 @@ import { cookieTable } from "./cookieLights";
 import { COOKIE_ROW_FLOATS } from "../lights/cookieRows";
 import { setLightmapsInactive } from "./lightmapPlugin";
 import { setProbeVolumeSource } from "./probeVolumePlugin";
+import { OriginFollower } from "../renderOrigin";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 interface Internals {
   readonly isWebGPU?: boolean;
@@ -78,9 +80,13 @@ class SceneGi {
   private encodedFrame = -1;
   private cut = true;
   private readonly eye = [0, 0, 0];
+  /** The render origin GI's clipmaps are in (ADR 0786 §3.2) and its move this frame. */
+  private readonly origin = new OriginFollower();
+  private readonly originShift = new Float64Array(3);
   private readonly frame = {
     eye: this.eye as ArrayLike<number>,
     cut: true,
+    originShift: null as ArrayLike<number> | null,
     sunDirection: null as ArrayLike<number> | null,
     sunIrradiance: null as ArrayLike<number> | null,
     sunConeTan: SUN_CONE_TAN,
@@ -121,6 +127,11 @@ class SceneGi {
     this.eye[1] = p.y;
     this.eye[2] = p.z;
     const f = this.frame;
+    const o = this.origin;
+    f.originShift = o.follow(sceneOrigin(this.scene)) && !this.cut ? this.originShift : null;
+    this.originShift[0] = o.dx;
+    this.originShift[1] = o.dy;
+    this.originShift[2] = o.dz;
     f.cut = this.cut;
     this.cut = false;
     f.sunDirection = this.sun.on ? this.sun.direction : null;

@@ -251,3 +251,35 @@ describe("brick states for the fieldUpdate view", () => {
     expect(states.subarray(4096).every((v) => v === BRICK_STATE.INVALID)).toBe(true);
   });
 });
+
+describe("a render origin rebase (ADR 0786 §3.2, T17)", () => {
+  for (const size of [128, 192, 256] as const) {
+    it(`moves the ${size}³ clipmaps' integer origins with the space: nothing enters but where a period doesn't divide it`, () => {
+      const { s, table } = settled([700, 1, -300], size);
+      const row = table.add(at(690, 1, -300), { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
+      s.plan([700, 1, -300], false, table);
+      while (s.stats.bricksPending > 0) s.plan([700, 1, -300], false, table);
+      const before = s.clipmaps.map((c) => Array.from(c.origin));
+      // The camera stays where it is in the world; the origin moves to (1,024, 0, 0): render space moves by -1,024 in x.
+      table.rebase(1024, 0, 0);
+      s.rebase(1024, 0, 0);
+      expect(s.plan([700 - 1024, 1, -300], false, table)).toBe(true); // clipmap 3: 409.6 m, 2.5 periods: a cut
+      expect(Array.from(s.clipmapBricks)).toEqual([0, 0, 0, s.clipmapBricks[3]!]);
+      expect(s.clipmapBricks[3]).toBeGreaterThan(0);
+      for (let k = 0; k < 3; k++) expect(Array.from(s.clipmaps[k]!.origin)).toEqual([before[k]![0]! - 1024 / s.voxels[k]!, before[k]![1], before[k]![2]]);
+      expect(s.clipmaps.slice(0, 3).map(validEmpty)).toEqual([false, false, false]);
+      // The instance didn't move: it is still, its row is where the space put it.
+      expect(table.isMoving(row)).toBe(false);
+      const box = [0, 0, 0, 0, 0, 0];
+      table.worldBox(row, box);
+      expect(box[0]).toBeCloseTo(690 - 1024 - 0.5, 4);
+    });
+  }
+
+  it("keeps clipmap 3 too when the move is two periods (2,048 m)", () => {
+    const { s, table } = settled([10, 1, 10], 128);
+    s.rebase(-2048, 0, 2048);
+    expect(s.plan([10 + 2048, 1, 10 - 2048], false, table)).toBe(false);
+    expect(s.stats.bricksPending).toBe(0);
+  });
+});

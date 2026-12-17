@@ -88,3 +88,38 @@ describe("GI's world schedule (ADR 0784 §4–§5)", () => {
     expect(got).toHaveLength(14);
   });
 });
+
+describe("a render origin rebase (ADR 0786 §3.2, T17)", () => {
+  const settle = (grid: [number, number, number]) => {
+    const s = new WorldSchedule({ ...options, probeGrid: grid });
+    const p = params();
+    s.plan([600, 3, -200], true, 0, fieldOrigins(), p);
+    for (let i = 0; i < 8 && entered(s); i++) s.plan([600, 3, -200], false, i + 1, fieldOrigins(), p);
+    return { s, p };
+  };
+
+  it("moves the probe clipmaps' integer origins with the space, keeping every probe in its slot", () => {
+    const { s, p } = settle([4, 2, 4]);
+    const before = Array.from(s.probeOrigins);
+    const version = s.version;
+    s.rebase(1024, 0, -1024);
+    s.plan([600 - 1024, 3, -200 + 1024], false, 20, fieldOrigins(), p);
+    expect(entered(s) && s.scheduled > 0 ? slots(s) : []).toEqual([]);
+    for (let k = 0; k < FIELD_CLIPMAPS; k++) {
+      const n = Math.round(1024 / s.probeSpacing[k]!);
+      expect(Array.from(s.probeOrigins.subarray(k * 3, k * 3 + 3))).toEqual([before[k * 3]! - n, before[k * 3 + 1]!, before[k * 3 + 2]! + n]);
+      const at = GI_PARAMS.PROBE_CLIPMAPS + k * PROBE_CLIPMAP.WORDS;
+      expect(p.i32[at + PROBE_CLIPMAP.ORIGIN_PROBE]).toBe(before[k * 3]! - n);
+    }
+    expect(s.scrolled).toBe(true); // the probe volumes' boxes move
+    expect(s.version).toBeGreaterThan(version);
+  });
+
+  it("re-traces a clipmap whose grid doesn't divide the move", () => {
+    const { s, p } = settle([3, 2, 3]);
+    s.rebase(1024, 0, 0);
+    s.plan([600 - 1024, 3, -200], false, 20, fieldOrigins(), p);
+    expect(entered(s)).toBe(true);
+    expect(s.scheduled).toBe(16); // probesPerFrame, the first of every clipmap's 18 probes
+  });
+});

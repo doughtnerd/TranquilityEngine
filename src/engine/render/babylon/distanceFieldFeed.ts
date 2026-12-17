@@ -25,7 +25,9 @@ import { FieldInstanceTable } from "../distanceField/instances";
 import { INSTANCE_FLAGS, INSTANCE_SOURCE, NONE } from "../distanceField/layout";
 import { MeshRenderer } from "../meshRenderer";
 import { beginMeshLookups, BUILTIN_PREFIX, endMeshLookups, meshesIfLoaded, MODEL_SPACE_SUFFIX, type ModelMesh } from "../../scene/models";
-import { renderSpace } from "../renderOrigin";
+import { OriginFollower, renderSpace, type RenderOriginFrame } from "../renderOrigin";
+
+const WORLD_ORIGIN: RenderOriginFrame = { x: 0, y: 0, z: 0, rebased: false, dx: 0, dy: 0, dz: 0, epoch: 0 };
 
 /** Each built-in mesh's shape and local box (Unity's sizes, `scene/builtinMeshes.ts`; `shapes.ts` the distances). */
 const BUILTIN_SHAPES: Readonly<Record<string, { kind: number; box: readonly number[] }>> = {
@@ -64,7 +66,15 @@ interface Terrain {
   heightmap: number;
   /** The heights it was put in with: the same object again is a move. */
   map: FieldHeightmap;
+  /** The matrix it was last placed with, moved with the render origin (a rebase isn't a move of the terrain). */
+  readonly matrix: Float64Array;
 }
+
+/** A render-space matrix the same placement as `kept` (one moved by a rebase): equal but for f32 rounding of the move. */
+const samePlace = (kept: Float64Array, m: ArrayLike<number>): boolean => {
+  for (let i = 0; i < 16; i++) if (Math.abs(kept[i]! - m[i]!) > (i >= 12 && i < 15 ? 1e-3 : 0)) return false;
+  return true;
+};
 
 export interface FeedCounts {
   /** Renderers in the field, and model meshes of them left out for want of a mesh field. */
@@ -98,14 +108,49 @@ export class DistanceFieldFeed {
   private readonly matrix = new Float64Array(16);
   private readonly desc = { source: 0, localBox: [0, 0, 0, 0, 0, 0] as number[], coverage: 1, flags: 0, material: NONE };
 
-  /** The render space's rebases the rows were placed in. */
-  private origin = 0;
+  /** The render origin the rows are in (ADR 0786 §3.2), and the move not yet handed to the field (`takeOriginShift`). */
+  private readonly origin = new OriginFollower();
+  private readonly shift = new Float64Array(3);
+  private readonly shiftOut = new Float64Array(3);
+  private shifted = false;
 
   constructor(
     private readonly field: DistanceField,
     private readonly meshFields: number,
+    /** The render origin the scene draws at this frame (the world origin by default). */
+    private readonly renderOrigin: () => RenderOriginFrame = () => WORLD_ORIGIN,
   ) {
     field.setInstances(this.table);
+    this.origin.follow(renderOrigin());
+  }
+
+  /**
+   * The render origin's move since the field last took it (`DistanceFieldFrame.originShift`), or null without one. The
+   * rows already moved: a rebase moves the table (`FieldInstanceTable.rebase`), not a node, so nothing re-merges.
+   */
+  takeOriginShift(): Float64Array | null {
+    this.follow();
+    if (!this.shifted) return null;
+    this.shiftOut.set(this.shift);
+    this.shift.fill(0);
+    this.shifted = false;
+    return this.shiftOut;
+  }
+
+  /** The rows caught up with the render origin. */
+  private follow(): void {
+    const o = this.origin;
+    if (!o.follow(this.renderOrigin())) return;
+    this.table.rebase(o.dx, o.dy, o.dz);
+    this.terrains.forEach((t) => {
+      t.matrix[12] -= o.dx;
+      t.matrix[13] -= o.dy;
+      t.matrix[14] -= o.dz;
+    });
+    this.shift[0] += o.dx;
+    this.shift[1] += o.dy;
+    this.shift[2] += o.dz;
+    this.shifted = true;
   }
 
   /**
@@ -116,9 +161,7 @@ export class DistanceFieldFeed {
     this.table.endFrame();
     const stamp = ++this.stamp;
     const space = renderSpace(world);
-    // ADR 0786 §3.2: a rebase moves every row (render space), as a move of its node does.
-    const rebased = space.frame.epoch !== this.origin;
-    this.origin = space.frame.epoch;
+    this.follow();
     const renderers = world._componentsOfType(MeshRenderer);
     let inField = 0, without = 0;
     beginMeshLookups();
@@ -136,7 +179,7 @@ export class DistanceFieldFeed {
         if (!entry) {
           entry = this.add(world, r, e, stamp);
           if (!entry) continue;
-        } else if (world.tVersion[e] !== entry.version || rebased) {
+        } else if (world.tVersion[e] !== entry.version) {
           entry.version = world.tVersion[e]!;
           const m = space.matrix(world, e);
           for (let p = 0; p < entry.parts.length; p++) this.table.setMatrix(entry.parts[p]!.row, this.instanceMatrix(m, e * 16, entry.parts[p]!.unpose));
@@ -159,10 +202,14 @@ export class DistanceFieldFeed {
    * space has the first sample at the origin, x along columns, z along rows) and heights. Null takes it out.
    */
   setTerrain(id: string, matrix: ArrayLike<number> | null, map: FieldHeightmap | null): void {
+    this.follow();
     const old = this.terrains.get(id);
     // The same heights moved: only the row's matrix changes (the field merges it as a mover); nothing is uploaded again.
+    // Its drawing's matrix after a rebase is the same place, already moved with the table: not a move.
     if (old && matrix && map && old.map === map) {
+      if (samePlace(old.matrix, matrix)) return;
       this.table.setMatrix(old.row, matrix);
+      for (let i = 0; i < 16; i++) old.matrix[i] = matrix[i]!;
       return;
     }
     if (old) {
@@ -184,7 +231,7 @@ export class DistanceFieldFeed {
     const box = [0, lo - 4 * map.cell, 0, (map.columns - 1) * map.cell, hi, (map.rows - 1) * map.cell];
     const row = this.table.add(matrix, { source: (INSTANCE_SOURCE.HEIGHTMAP << INSTANCE_SOURCE.KIND_SHIFT) | heightmap, localBox: box, coverage: 1, flags: 0, material: NONE });
     this.ownRow(row, null, -1);
-    this.terrains.set(id, { row, heightmap, map });
+    this.terrains.set(id, { row, heightmap, map, matrix: Float64Array.from({ length: 16 }, (_, i) => matrix[i]!) });
   }
 
   /** Every row out (the world is gone or the field is replaced). */

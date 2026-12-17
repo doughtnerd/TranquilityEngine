@@ -87,6 +87,11 @@ export interface DistanceFieldFrame {
   /** A camera cut or teleport: every brick is invalid and rebuilds over the next frames, nearest first. */
   readonly cut: boolean;
   /**
+   * The render origin's move since the last frame, metres (new − old; ADR 0786 §3.2), when it rebased: `eye` and the
+   * instance rows are in the new render space. The clipmaps move with it (no re-merge where their period allows).
+   */
+  readonly originShift?: ArrayLike<number> | null;
+  /**
    * Read the GPU counters back (only while something shows them: the Profiler, a debug view). Needs `afterSubmit`: the
    * readback maps its buffer once the frame is submitted.
    */

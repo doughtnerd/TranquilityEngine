@@ -255,3 +255,26 @@ describe("VsmViewLocals (ADR 0782 §7)", () => {
     expect(JSON.stringify(found)).toBe("[]");
   });
 });
+
+describe("local maps across a render origin rebase (ADR 0786 §3.2, T17)", () => {
+  it("move with the space and keep their pages; the light given again a rounding away is the same light", () => {
+    const maps = new VsmLocalMaps();
+    const lamp = spot({ x: Math.fround(5900.3 - 5120), y: 4, z: 2 });
+    const bulb = point({ x: Math.fround(4990.1 - 5120) });
+    frame(maps, lamp, bulb);
+    frame(maps, lamp, bulb);
+    maps.rebase(1024, 0, 0);
+    const moved = [spot({ x: Math.fround(5900.3 - 6144), y: 4, z: 2 }), point({ x: Math.fround(4990.1 - 6144) })];
+    expect(frame(maps, ...moved)).toEqual([
+      { id: 3, invalidate: false },
+      { id: 8, invalidate: false },
+    ]);
+    // Its map is the new space's: the moved pose's clip.
+    const want = new Float32Array(16);
+    const pose = [5900.3 - 6144, 4, 2, 0, -1, 0, Math.PI / 3, 12];
+    spotClip(pose, LOCAL_NEAR, want, 0);
+    Array.from(maps.states[0]!.toClip).slice(0, 16).forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 3));
+    // The next frame a light that moved half a millimetre has moved.
+    expect(frame(maps, spot({ x: Math.fround(5900.3 - 6144) + 5e-4, y: 4, z: 2 }), moved[1]!)[0]!.invalidate).toBe(true);
+  });
+});

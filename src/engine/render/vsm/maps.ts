@@ -10,6 +10,12 @@
  * basis, at most one level a frame (`bandLevel`: the furthest past its band, finest first on a tie). A light that turns
  * more than `SUN_JUMP_DEGREES` in a frame, a first frame, or the caller's `invalidate` re-bases every level at once. Each
  * level's depth range is the casters' box along its light plus a margin, made again when the casters outgrow it.
+ *
+ * **Render origin** (ADR 0786 §3.2, T17): casters and the camera are in render space (world − O). A level's light space
+ * stays anchored in the world: its translation is `R·O − anchor` (doubles, then f32), the anchor `R·O` when the level
+ * took its basis, so a rebase moves no page and no window (the light coordinate of a world point doesn't change) and
+ * the numbers the shaders multiply stay small. A level whose anchor drifts past `ANCHOR_DRIFT` takes a new one (drawn
+ * again), so light coordinates stay within a few kilometres at any distance from the world's origin.
  * (Sundial `PagedShadowCore.ts:345, 1871`, MIT.)
  *
  * Transient flags are rewritten every frame: `LIVE` on every map in use; `SCROLLED` on a sun level whose window moved
@@ -24,6 +30,10 @@ import type { VsmLocalFace, VsmLocalState, VsmMapsState, VsmSunLevel } from "./i
 import { MAP, MAP_FLAGS, MAP_KIND, NONE } from "./layout";
 import { bandLevel, coarseLevel, LOCAL_ENTRIES, LOCAL_MIPS, LOCAL_RANK_BASE, levelOrigin, levelTexel, POINT_FACES, SUN_ENTRIES, SUN_JUMP_DEGREES } from "./pageMath";
 import type { VsmPoolLayout } from "./pool";
+
+/** How far (m) a sun level's light space may sit from its anchor before it takes a new one (f32 step 0.5 mm there). */
+const ANCHOR_DRIFT = 4096;
+const AT_WORLD_ORIGIN = [0, 0, 0] as const;
 
 /** A local light's rows. */
 interface Local {
@@ -58,6 +68,8 @@ export class VsmMapTable {
   private readonly lastDirection = new Float64Array(3);
   private readonly turned: Float64Array;
   private readonly range = new Float64Array(2);
+  /** Each sun level's anchor (3 a level): `R·O` when it took its basis or last re-anchored (light space, doubles). */
+  private readonly anchor: Float64Array;
 
   constructor(
     layout: VsmPoolLayout,
@@ -70,6 +82,7 @@ export class VsmMapTable {
     this.localRows = layout.maps - layout.sunLevels;
     this.levelDirection = new Float64Array(this.sunLevels * 3);
     this.turned = new Float64Array(this.sunLevels);
+    this.anchor = new Float64Array(this.sunLevels * 3);
   }
 
   /** Every live map's pages are drawn again this frame (the dirty boxes overflowed); after `update`. */
@@ -95,7 +108,8 @@ export class VsmMapTable {
   }
 
   /** Rewrites every row for `state`. */
-  update(state: VsmMapsState): void {
+  /** The frame's maps; `origin` is the render origin (world metres) `state`'s positions are relative to. */
+  update(state: VsmMapsState, origin: ArrayLike<number> = AT_WORLD_ORIGIN): void {
     this.frame++;
     // Rows released last frame are free from now (the frame pass has cleared their entries).
     for (let i = 0; i < this.releasing.length; i++) {
@@ -105,7 +119,7 @@ export class VsmMapTable {
       this.spare.push(l);
     }
     this.releasing.length = 0;
-    this.writeSun(state);
+    this.writeSun(state, origin);
     for (let i = 0; i < state.localCount; i++) this.writeLocal(state.locals[i]!);
     this.locals.forEach(this.sweep);
   }
@@ -144,7 +158,7 @@ export class VsmMapTable {
     return true;
   }
 
-  private writeSun(state: VsmMapsState): void {
+  private writeSun(state: VsmMapsState, origin: ArrayLike<number>): void {
     const sun = state.sun;
     if (!sun) {
       this.coarse = NONE;
@@ -186,11 +200,17 @@ export class VsmMapTable {
         basis[i * 3 + 1] = dy;
         basis[i * 3 + 2] = dz;
         lightBasis(dx, dy, dz, this.floats, at + MAP.TO_LIGHT);
+        this.setAnchor(i, at + MAP.TO_LIGHT, origin);
+        invalidate = true;
+      }
+      const m = at + MAP.TO_LIGHT;
+      if (!this.placeLight(i, m, origin)) {
+        this.setAnchor(i, m, origin);
+        this.placeLight(i, m, origin);
         invalidate = true;
       }
       // The level's depth range: the casters' along its light, made again (and the level drawn again) when they
       // outgrow it or the basis is new (ADR 0782 §1 "Depth range").
-      const m = at + MAP.TO_LIGHT;
       depthRange(sun.bounds, this.floats, m, this.range);
       if (invalidate || this.range[0]! < this.floats[at + MAP.DEPTH_NEAR]! || this.range[1]! > this.floats[at + MAP.DEPTH_FAR]!) {
         this.floats[at + MAP.DEPTH_NEAR] = this.range[0]! - DEPTH_MARGIN;
@@ -221,6 +241,23 @@ export class VsmMapTable {
       this.words[at + MAP.MIPS] = 1;
       this.words[at + MAP.RANK_BASE] = level;
     }
+  }
+
+  /** Level `i`'s anchor: the render origin `O` through its basis (at `m`), in doubles. */
+  private setAnchor(i: number, m: number, o: ArrayLike<number>): void {
+    const f = this.floats;
+    for (let r = 0; r < 3; r++) this.anchor[i * 3 + r] = f[m + r]! * o[0]! + f[m + 4 + r]! * o[1]! + f[m + 8 + r]! * o[2]!;
+  }
+
+  /** Level `i`'s translation `R·O − anchor` into its matrix at `m`; false when it drifted past `ANCHOR_DRIFT`. */
+  private placeLight(i: number, m: number, o: ArrayLike<number>): boolean {
+    const f = this.floats;
+    for (let r = 0; r < 3; r++) {
+      const t = f[m + r]! * o[0]! + f[m + 4 + r]! * o[1]! + f[m + 8 + r]! * o[2]! - this.anchor[i * 3 + r]!;
+      if (Math.abs(t) > ANCHOR_DRIFT) return false;
+      f[m + 12 + r] = t;
+    }
+    return true;
   }
 
   private writeLocal(light: VsmLocalState): void {
