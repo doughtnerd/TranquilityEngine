@@ -8,6 +8,8 @@
  *    staged on `commands` (they land before the frame's encoder runs);
  * 2. the depth chain, the grid and the visible lists (from last frame's samples, which sampling then overwrites, so one
  *    samples buffer serves both frames), sampling, the trace, shading, the temporal and spatial filters.
+ * With the frame's virtual maps (`ManyLightsViewInputs.virtualMaps`, T20) the samples request their pages after
+ * sampling (`vsmSource.ts`), the maps' own work and raster run (`drawPages`), and the trace reads the pages.
  * A cut, the first frame and a change of viewport size start the view over (`VIEW_FLAGS.CUT`: no lists, no history).
  *
  * **Memory a view holds** at its largest `W × H` internal viewport: the chain (`chainSize`, ≈ 11 B a pixel), the grid
@@ -23,14 +25,15 @@ import { MANY_LIGHTS_TIERS, type ManyLightsTier } from "../lights/manyLightRules
 import { ManyLightsCounterReadback } from "./counters";
 import { Denoise, denoiseKernel } from "./denoise";
 import { CHAIN_LEVELS, DepthChain, DEPTH_CHAIN_KERNEL } from "./depthChain";
-import type { ManyLightDescription, ManyLights, ManyLightsCounters, ManyLightsOptions, ManyLightsOutputs, ManyLightsTexture, ManyLightsViewId, ManyLightsViewInputs, ManyLightsViewState } from "./index";
+import type { ManyLightDescription, ManyLights, ManyLightsCounters, ManyLightsOptions, ManyLightsOutputs, ManyLightsTexture, ManyLightsViewId, ManyLightsViewInputs, ManyLightsViewState, ManyLightsVirtualMaps } from "./index";
 import { PARAMS, SAMPLE, VIEW_FLAGS } from "./layout";
 import { gridSize, LIGHT_GRID_KERNEL, LightGrid } from "./lightGrid";
 import { LightTable } from "./lightTable";
 import { blueNoiseRanks } from "./noise";
 import { Sampling, sampleGrid, SAMPLING_KERNEL } from "./sampling";
 import { LTC_SIZE, LTC_WORDS, RAW_BYTES, Shade, SHADE_KERNEL } from "./shade";
-import { Trace, traceKernel } from "./trace";
+import { Trace, traceKernels, type TraceVirtualMaps } from "./trace";
+import { VsmRequests, VSM_REQUEST_KERNEL, type VsmRequestInputs } from "./vsmSource";
 
 /** A light whose pre-exposed grey contribution at a pixel is under this isn't weighed (`PARAMS.THRESHOLD`). */
 export const LIGHT_THRESHOLD = 0.001;
@@ -56,6 +59,8 @@ class View {
   readonly raw: GpuBuffer;
   readonly sampling: Sampling;
   readonly trace: Trace;
+  /** The samples' page requests and the virtual-map source's parameters (T20). */
+  readonly vsm: VsmRequests;
   readonly shade: Shade;
   readonly denoise: Denoise;
   readonly readback: ManyLightsCounterReadback;
@@ -75,6 +80,12 @@ class View {
   readonly gridInputs: { params: GpuBuffer; lights: GpuBuffer; chain: GpuBuffer; samples: GpuBuffer; version: number };
   readonly samplingInputs: Parameters<Sampling["encode"]>[1];
   readonly traceInputs: Parameters<Trace["encode"]>[1];
+  readonly requestInputs: VsmRequestInputs;
+  /** What the trace binds of the frame's virtual maps (copied when they change). */
+  readonly traceMaps: { -readonly [K in keyof TraceVirtualMaps]: TraceVirtualMaps[K] };
+  /** The virtual maps `traceMaps` was copied from, and their version then. */
+  mapsFrom: ManyLightsVirtualMaps | null = null;
+  mapsVersion = -1;
   readonly shadeInputs: Parameters<Shade["encode"]>[1];
   readonly denoiseInputs: Parameters<Denoise["encode"]>[1];
 
@@ -98,6 +109,7 @@ class View {
     this.raw = storage("raw lighting", maxWidth * maxHeight * RAW_BYTES);
     this.sampling = new Sampling(device);
     this.trace = new Trace(device);
+    this.vsm = new VsmRequests(device);
     this.shade = new Shade(device);
     this.denoise = new Denoise(device, quality, maxWidth, maxHeight);
     this.readback = new ManyLightsCounterReadback(device, this.grid.poolCapacity);
@@ -106,7 +118,10 @@ class View {
     const g = this.grid.buffers;
     this.gridInputs = { params: this.params, lights, chain: this.chain.buffer, samples: this.samples, version: 0 };
     this.samplingInputs = { params: this.params, lights, cells: g.cells, pool: g.pool, lists: g.lists, noise, samples: this.samples, counters: g.counters, depth: null, normals: null, reflectivity: null, version: 0 };
-    this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0 };
+    this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0, virtualMaps: null };
+    this.requestInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, version: 0 };
+    const none = null as unknown as GpuBuffer;
+    this.traceMaps = { maps: none, pageTable: none, lists: none, items: none, staticPool: null, compositePool: null, params: this.vsm.params, version: 0 };
     this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, ltc, version: 0 };
     this.denoiseInputs = { params: this.params, raw: this.raw, counters: g.counters, depth: null, normals: null, reflectivity: null, velocity: null, diffuse: this.textures[0].storage, specular: this.textures[1].storage, version: 0 };
   }
@@ -127,6 +142,11 @@ class View {
     t.depth = inputs.depth;
     t.normals = inputs.normals;
     t.version = v;
+    const r = this.requestInputs;
+    r.lights = lights;
+    r.depth = inputs.depth;
+    r.normals = inputs.normals;
+    r.version = v;
     const sh = this.shadeInputs;
     sh.lights = lights;
     sh.depth = inputs.depth;
@@ -149,6 +169,7 @@ class View {
     this.raw.destroy();
     this.sampling.dispose();
     this.trace.dispose();
+    this.vsm.dispose();
     this.shade.dispose();
     this.denoise.dispose();
     this.readback.dispose();
@@ -186,7 +207,8 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
     lost = true;
   });
   // Compiled once per device (the views' kernels share these modules).
-  const probes = [DEPTH_CHAIN_KERNEL, LIGHT_GRID_KERNEL, SAMPLING_KERNEL, traceKernel(), SHADE_KERNEL, denoiseKernel(options.quality)].map((spec) => new GpuKernel(device, spec));
+  // Every trace variant and the request kernel too (T20, T31): no pipeline is made mid-frame when maps or a field arrive.
+  const probes = [DEPTH_CHAIN_KERNEL, LIGHT_GRID_KERNEL, SAMPLING_KERNEL, ...traceKernels(), VSM_REQUEST_KERNEL, SHADE_KERNEL, denoiseKernel(options.quality)].map((spec) => new GpuKernel(device, spec));
   const compiled = Promise.all(probes.map((k) => k.ready)).then((all) => all.flat());
 
   const viewOf = (id: ManyLightsViewId): View => {
@@ -301,6 +323,26 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       v.chain.encode(encoder, inputs.depth, inputs.version, v.width, v.height, v.far);
       v.grid.encode(encoder, v.gridInputs, v.width, v.height);
       v.sampling.encode(encoder, v.samplingInputs, s.width, s.height);
+      const maps = inputs.virtualMaps ?? null;
+      if (maps) {
+        // T20: the samples' page requests, then the maps' page work and raster, then the trace reads the pages.
+        commands.write(v.vsm.params, 0, v.vsm.paramWords(maps));
+        v.vsm.encode(encoder, v.requestInputs, maps, s.width, s.height);
+        maps.drawPages(encoder);
+        if (maps !== v.mapsFrom || maps.version !== v.mapsVersion) {
+          v.mapsFrom = maps;
+          v.mapsVersion = maps.version;
+          const t = v.traceMaps;
+          t.maps = maps.maps;
+          t.pageTable = maps.pageTable;
+          t.lists = maps.lists;
+          t.items = maps.items;
+          t.staticPool = maps.staticPool;
+          t.compositePool = maps.compositePool;
+          t.version++;
+        }
+      }
+      v.traceInputs.virtualMaps = maps ? v.traceMaps : null;
       v.trace.encode(encoder, v.traceInputs, s.width, s.height);
       v.shade.encode(encoder, v.shadeInputs, v.width, v.height);
       v.denoise.encode(encoder, v.denoiseInputs, v.width, v.height);

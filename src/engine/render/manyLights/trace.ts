@@ -1,8 +1,9 @@
 /**
  * The screen tracer and the ray dispatch (ADR 0783 §4, T14, D35/D43). Each sample whose light casts shadows traces one
  * ray from its sample pixel's surface to a point on the light, through the visibility contract (`visibility.ts`): the
- * screen first (this file's `SCREEN_SOURCE`, filling the contract's `traceScreen`), the virtual map and the distance
- * field after (stubs until waves 3 and 5). The answer is written into the sample (`SAMPLE_PACKED`'s source and blocked
+ * screen first (this file's `SCREEN_SOURCE`, filling the contract's `traceScreen`), then the light's virtual map
+ * (`vsmSource.ts`, T20, in the kernel variant the frame's maps call for, `TRACE_VARIANT`) and the distance field (a
+ * stub until wave 5). The answer is written into the sample (`SAMPLE_PACKED`'s source and blocked
  * bits) and counted by source. Internal.
  *
  * **The screen march** (`SCREEN_MARCH`, KSL, so `trace.test.ts` runs the very steps on a JavaScript depth chain): the
@@ -36,6 +37,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { CHAIN_LEVELS } from "./depthChain";
 import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
 import { DISTANCE_FIELD_STUB, VIRTUAL_MAP_STUB, visibilityWgsl, type VisibilitySource, type VisibilitySources } from "./visibility";
+import { VIRTUAL_MAP_SOURCE } from "./vsmSource";
 
 /** A march's state's `z` (`KV4(s, level, status, steps)`). */
 export const MARCH = { MARCHING: 0, BLOCKED: 1, CLEAR: 2, UNKNOWN: 3 } as const;
@@ -301,10 +303,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     { binding: 4, kind: "texture" },
     { binding: 5, kind: "texture" },
   ];
-  for (const b of visibility.bindings) {
-    if (b.kind === "depthTexture") throw new Error(`many lights trace: a source's ${b.kind} binding isn't supported yet`);
-    bindings.push({ binding: b.binding, kind: b.kind });
-  }
+  for (const b of visibility.bindings) bindings.push({ binding: b.binding, kind: b.kind });
   return { code, bindings };
 }
 
@@ -314,7 +313,44 @@ export function traceKernel(sources: VisibilitySources = WAVE2_SOURCES): GpuKern
   return { label: "many lights trace", code, entryPoints: ["main"], bindings, workgroup: WORKGROUP };
 }
 
-/** What the trace reads and writes. `sourceResources` are the sources' bindings in order (wave 2: the depth chain). */
+/**
+ * Which sources a trace kernel has besides the screen (`TRACE_VARIANT` bits): the virtual-map source (T20) when the
+ * frame's virtual maps are bound, the distance field (T31) when the scene has one. Each combination is its own kernel,
+ * all compiled when the module is made (`traceKernels`), so no pipeline is made mid-frame.
+ */
+export const TRACE_VARIANT = { VIRTUAL_MAP: 1, DISTANCE_FIELD: 2, COUNT: 4 } as const;
+
+/** The sources of trace variant `variant` (`TRACE_VARIANT` bits). */
+export function traceSources(variant: number): VisibilitySources {
+  return {
+    screen: SCREEN_SOURCE,
+    virtualMap: variant & TRACE_VARIANT.VIRTUAL_MAP ? VIRTUAL_MAP_SOURCE : VIRTUAL_MAP_STUB,
+    distanceField: DISTANCE_FIELD_STUB,
+  };
+}
+
+/** Every variant's kernel spec, by variant (`TRACE_VARIANT`): what the module compiles up front. */
+export function traceKernels(): GpuKernelSpec[] {
+  const specs: GpuKernelSpec[] = [];
+  for (let v = 0; v < TRACE_VARIANT.COUNT; v++) specs.push(traceKernel(traceSources(v)));
+  return specs;
+}
+
+/** The core's resources the virtual-map source binds (`VIRTUAL_MAP_SOURCE`'s bindings, in order), and its parameter block. */
+export interface TraceVirtualMaps {
+  readonly maps: GpuBuffer;
+  readonly pageTable: GpuBuffer;
+  readonly lists: GpuBuffer;
+  readonly items: GpuBuffer;
+  readonly staticPool: unknown;
+  readonly compositePool: unknown;
+  /** `MlVsmParams` (`vsmSource.ts`'s `VsmRequests.params`). */
+  readonly params: GpuBuffer;
+  /** Bumped whenever a resource above is replaced. */
+  readonly version: number;
+}
+
+/** What the trace reads and writes. */
 export interface TraceInputs {
   params: GpuBuffer;
   lights: GpuBuffer;
@@ -324,18 +360,27 @@ export interface TraceInputs {
   normals: unknown;
   chain: GpuBuffer;
   version: number;
+  /** The frame's virtual maps, or null without them (their stub answers unknown). */
+  virtualMaps: TraceVirtualMaps | null;
 }
 
-/** One view's ray dispatch. */
+type Resource = { binding: number; buffer?: GpuBuffer; view?: unknown };
+
+/** One view's ray dispatch, through the variant the frame's sources call for. */
 export class Trace {
-  private readonly kernel: GpuKernel;
+  private readonly kernels: GpuKernel[] = [];
+  private readonly groups: unknown[] = [];
+  /** Per variant, the inputs' and the sources' versions its group was made for. */
+  private readonly boundVersion: number[] = [];
+  private readonly boundMaps: number[] = [];
   private readonly dispatches = [{ entry: "main", items: 0 }];
-  private boundVersion = -1;
-  private group: unknown = null;
   private bound: TraceInputs | null = null;
-  private readonly resources = (): { binding: number; buffer?: GpuBuffer; view?: unknown }[] => {
-    const b = this.bound!;
-    return [
+  private variant = 0;
+  private readonly list: Resource[] = [];
+  private readonly resources = (): Resource[] => {
+    const b = this.bound!, l = this.list;
+    l.length = 0;
+    l.push(
       { binding: 0, buffer: b.params },
       { binding: 1, buffer: b.lights },
       { binding: 2, buffer: b.samples },
@@ -343,29 +388,55 @@ export class Trace {
       { binding: 4, view: b.depth },
       { binding: 5, view: b.normals },
       { binding: FIRST_SOURCE_BINDING, buffer: b.chain },
-    ];
+    );
+    let next = FIRST_SOURCE_BINDING + 1;
+    const m = b.virtualMaps;
+    if (this.variant & TRACE_VARIANT.VIRTUAL_MAP && m) {
+      l.push(
+        { binding: next, buffer: m.maps },
+        { binding: next + 1, buffer: m.pageTable },
+        { binding: next + 2, buffer: m.lists },
+        { binding: next + 3, buffer: m.items },
+        { binding: next + 4, view: m.staticPool },
+        { binding: next + 5, view: m.compositePool },
+        { binding: next + 6, buffer: m.params },
+      );
+      next += VIRTUAL_MAP_SOURCE.bindings.length;
+    }
+    return l;
   };
 
   constructor(device: GpuDevice) {
-    this.kernel = new GpuKernel(device, traceKernel());
+    for (let v = 0; v < TRACE_VARIANT.COUNT; v++) {
+      this.kernels.push(new GpuKernel(device, traceKernel(traceSources(v))));
+      this.groups.push(null);
+      this.boundVersion.push(-1);
+      this.boundMaps.push(-1);
+    }
   }
 
   get ready(): Promise<string[]> {
-    return this.kernel.ready;
+    return Promise.all(this.kernels.map((k) => k.ready)).then((e) => e.flat());
   }
 
   encode(encoder: GpuEncoder, inputs: TraceInputs, sampleWidth: number, sampleHeight: number): void {
-    if (inputs.version !== this.boundVersion || this.group === null) {
-      this.boundVersion = inputs.version;
+    const maps = inputs.virtualMaps;
+    const v = maps ? TRACE_VARIANT.VIRTUAL_MAP : 0;
+    const kernel = this.kernels[v]!;
+    const mapsVersion = maps ? maps.version : -1;
+    if (inputs.version !== this.boundVersion[v] || mapsVersion !== this.boundMaps[v] || inputs !== this.bound || this.groups[v] === null) {
+      this.boundVersion[v] = inputs.version;
+      this.boundMaps[v] = mapsVersion;
       this.bound = inputs;
-      this.kernel.invalidate();
-      this.group = this.kernel.group("trace", this.resources);
+      this.variant = v;
+      kernel.invalidate();
+      this.groups[v] = kernel.group("trace", this.resources);
     }
     this.dispatches[0]!.items = sampleWidth * sampleHeight;
-    this.kernel.encode(encoder, this.group, this.dispatches);
+    kernel.encode(encoder, this.groups[v], this.dispatches);
   }
 
   dispose(): void {
-    this.kernel.dispose();
+    for (const k of this.kernels) k.dispose();
   }
 }

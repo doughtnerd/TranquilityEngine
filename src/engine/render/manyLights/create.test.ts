@@ -107,6 +107,43 @@ describe("createManyLights", () => {
       "pipeline spatial",
     ]);
   });
+  it("with the frame's virtual maps: requests their pages after sampling, has them drawn, then traces them (T20)", () => {
+    const { gpu, ml } = setup();
+    ml.setLights([light(0), { ...light(2), virtualMap: 3 }], 2);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    const enc = gpu.encoder();
+    const b = (label: string) => ({ label, destroy() {} });
+    const maps = {
+      maps: b("vsm maps"),
+      pageTable: b("vsm table"),
+      lists: b("vsm lists"),
+      items: b("vsm items"),
+      requests: b("vsm requests"),
+      staticPool: { pool: "static" },
+      compositePool: { pool: "composite" },
+      staticColumns: 16,
+      compositeColumns: 8,
+      localBias: 0.5,
+      version: 1,
+      drawPages: (e: typeof enc) => e.log.push("drawPages"),
+    };
+    ml.encodeView(enc, v, { ...inputs, virtualMaps: maps });
+    const steps = enc.log.filter((l) => l.startsWith("pipeline") || l === "drawPages");
+    const lists = steps.indexOf("pipeline lists");
+    expect(steps.slice(lists + 1, lists + 6)).toEqual(["pipeline main", "pipeline main", "drawPages", "pipeline main", "pipeline main"]);
+    // The request kernel binds the core's request mask; the trace binds the pools after the chain.
+    expect(gpu.groups.some((g) => g.entries.some((e) => e.binding === 7 && (e.resource as { buffer?: unknown }).buffer === maps.requests))).toBe(true);
+    const trace = gpu.groups.find((g) => g.entries.some((e) => e.binding === 11 && e.resource === maps.staticPool))!;
+    expect(trace.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    const words = gpu.commands.writes.filter((w) => w.buffer.label === "many lights vsm params").at(-1)!.words;
+    expect([words[0], words[1], new Float32Array(new Uint32Array(words).buffer)[2]]).toEqual([16, 8, 0.5]);
+    // Without them nothing requests and nothing draws pages.
+    const plain = gpu.encoder();
+    ml.setView(v, state());
+    ml.encodeView(plain, v, inputs);
+    expect(plain.log.filter((l) => l.startsWith("pipeline main")).length).toBe(steps.filter((l) => l.startsWith("pipeline main")).length - 1);
+  });
   it("writes the view's parameters: tiles, the tier, the sample grid, the cut on the first frame", () => {
     for (const q of ["low", "medium", "high"] as ManyLightsLevel[]) {
       const { gpu, ml } = setup(q);

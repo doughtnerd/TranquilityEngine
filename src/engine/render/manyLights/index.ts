@@ -31,6 +31,7 @@
  * copies what it's given; callers may reuse their arrays and state objects.
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
+import type { GpuBuffer } from "../gpuKernels/webgpu";
 import type { ManyLightsLevel } from "../lights/manyLightRules";
 
 export { MAX_LIGHTS } from "./layout";
@@ -69,7 +70,10 @@ export interface ManyLightDescription {
   /** `Light.sourceRadius` and `Light.shadowSoftness`: samples pick points on a sphere of `radius × softness / 0.3`. */
   readonly sourceRadius: number;
   readonly shadowSoftness: number;
-  /** Its virtual shadow map's index (0782), or -1 without one. */
+  /**
+   * Its virtual shadow map's first row in 0782's map table this frame (a spot light's map, a point light's face 0;
+   * `VirtualShadows.localMap`), or -1 without one. Read only while the view's `virtualMaps` are given (T20).
+   */
   readonly virtualMap: number;
 }
 
@@ -149,6 +153,38 @@ export interface ManyLightsViewInputs {
   readonly velocity: unknown;
   /** Bumped whenever any view above is a new texture, so the module rebuilds its bind groups. */
   readonly version: number;
+  /**
+   * The frame's virtual shadow maps for this view (ADR 0783 §4b, T20), or null/absent without them: samples of lights
+   * with a map (`ManyLightDescription.virtualMap`) then request their pages and trace them.
+   */
+  readonly virtualMaps?: ManyLightsVirtualMaps | null;
+}
+
+/**
+ * 0782's virtual shadow maps as the pass reads them (T20): the core's buffers (`vsm/index.ts`'s `VsmBuffers`) and pools,
+ * this frame's settings, and the call that manages and draws the view's pages. `encodeView` records, in order: sampling,
+ * the samples' page requests into `requests` (the core's request mask, after its `markView` for the view), then
+ * `drawPages` (the core's `encodeView` and the raster, on the same encoder), then the trace, which reads the pages.
+ */
+export interface ManyLightsVirtualMaps {
+  /** `array<VsmMap>`, `array<VsmPageEntry>`, `array<VsmList>`, `array<VsmItem>` (read) and the request mask (read-write). */
+  readonly maps: GpuBuffer;
+  readonly pageTable: GpuBuffer;
+  readonly lists: GpuBuffer;
+  readonly items: GpuBuffer;
+  readonly requests: GpuBuffer;
+  /** The static and composite pools' depth texture views (`depth32float`, `textureLoad`). */
+  readonly staticPool: unknown;
+  readonly compositePool: unknown;
+  /** Pages each pool has a row. */
+  readonly staticColumns: number;
+  readonly compositeColumns: number;
+  /** Local maps' mip bias this frame: the tier's `localLodBias` plus pool pressure (what marking uses). */
+  readonly localBias: number;
+  /** Bumped whenever a buffer or pool above is replaced. */
+  readonly version: number;
+  /** Records the core's page work and raster for the view on `encoder` (between the requests and the trace). */
+  drawPages(encoder: GpuEncoder): void;
 }
 
 /**
