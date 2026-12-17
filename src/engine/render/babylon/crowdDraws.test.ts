@@ -1,0 +1,316 @@
+// ADR 0786 §4.5 (T19): crowds draw through the crowds plugin's port. The draws fill the port's render origin and view
+// test, load each archetype's model and bakes, and each frame upload the rows (in this frame's render space), cull and
+// bin them, make palettes and copy each bin's instance count into its carriers' draw records; a carrier's draw is armed
+// with its record in the main view and with no instance elsewhere. On Babylon's NullEngine dressed as WebGPU with a
+// recording device (as `clusterDraws.test.ts`), with the skinned glTF fixture and bakes made for it.
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Assets, Engine, SceneManager } from "../../index";
+import { encodeCrowdClips } from "../../models/crowd/clipsFile";
+import { encodeImpostor, type CrowdImpostor } from "../../models/crowd/impostor";
+import { loadMeshes, meshesIfLoaded } from "../../scene/models";
+import { skinnedGltf } from "../../tests/fixtures/gltf/skinnedGltf";
+import { CrowdFrame, crowdFramesOf, type CrowdFrameArchetype } from "../crowds/frames";
+import { AGENT_FLAGS, AGENT_WORDS, writeAgentRow } from "../crowds/layout";
+import { renderSpace } from "../renderOrigin";
+import { _startWorldService } from "../../core/worldServices";
+import { GameObject } from "../../index";
+import { LODGroup } from "../components";
+import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
+import { makeView } from "../visibility/views";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { FeatureSyncContext, FeatureView } from "./feature";
+import { BabylonMeshes } from "./meshes";
+import { CrowdDraws } from "./crowdDraws";
+import { BabylonMaterialLibrary } from "./materialLibrary";
+
+interface FakeBuffer {
+  label: string;
+  size: number;
+  usage: number;
+  destroyed: boolean;
+  destroy(): void;
+}
+
+/** A device that makes everything asked of it, remembering buffers, writes, compute steps and copies. */
+function fakeGpu() {
+  const buffers: FakeBuffer[] = [];
+  const contents = new Map<unknown, Uint8Array>();
+  const write = (b: unknown, offset: number, bytes: Uint8Array) => {
+    let m = contents.get(b);
+    if (!m || m.length < offset + bytes.length) {
+      const grown = new Uint8Array(Math.max(offset + bytes.length, 64));
+      if (m) grown.set(m);
+      contents.set(b, (m = grown));
+    }
+    m.set(bytes, offset);
+  };
+  const steps: string[] = [];
+  const copies: [string, number, string, number, number][] = [];
+  let pipeline = "";
+  const made = () => ({});
+  const device = {
+    createBuffer: ({ size, usage, label }: { size: number; usage: number; label?: string }): FakeBuffer => {
+      const b: FakeBuffer = { label: label ?? "", size, usage, destroyed: false, destroy: () => void (b.destroyed = true) };
+      buffers.push(b);
+      return b;
+    },
+    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
+    createBindGroupLayout: made,
+    createPipelineLayout: made,
+    createComputePipeline: ({ label }: { label?: string }) => ({ label: label ?? "" }),
+    createBindGroup: made,
+    createCommandEncoder: () => encoder,
+    queue: {
+      writeBuffer: (b: unknown, offset: number, data: ArrayBufferView | ArrayBuffer, from = 0, size?: number) => {
+        if (data instanceof ArrayBuffer) return void write(b, offset, new Uint8Array(data.slice(from, size !== undefined ? from + size : undefined)));
+        const per = (data as unknown as { BYTES_PER_ELEMENT?: number }).BYTES_PER_ELEMENT ?? 1;
+        const start = data.byteOffset + from * per;
+        const length = size !== undefined ? size * per : data.byteLength - from * per;
+        write(b, offset, new Uint8Array(data.buffer.slice(start, start + length)));
+      },
+      submit: () => {},
+    },
+    features: { has: (f: string) => f === "indirect-first-instance" },
+    limits: { maxStorageBufferBindingSize: 256 * 1024 * 1024, maxBufferSize: 512 * 1024 * 1024 },
+  };
+  const pass = {
+    setPipeline: (p: { label: string }) => void (pipeline = p.label),
+    setBindGroup: () => {},
+    dispatchWorkgroups: () => void steps.push(pipeline),
+    dispatchWorkgroupsIndirect: () => void steps.push(pipeline),
+    end: () => {},
+  };
+  const encoder = {
+    beginComputePass: () => pass,
+    copyBufferToBuffer: (src: FakeBuffer, from: number, dst: FakeBuffer, to: number, n: number) => void copies.push([src.label, from, dst.label, to, n]),
+    clearBuffer: () => {},
+    copyBufferToTexture: () => {},
+    finish: made,
+  };
+  /** `b`'s bytes as written, as f32 or u32 words. */
+  const f32 = (b: FakeBuffer) => new Float32Array((contents.get(b) ?? new Uint8Array(4)).slice().buffer);
+  const u32 = (b: FakeBuffer) => new Uint32Array((contents.get(b) ?? new Uint8Array(4)).slice().buffer);
+  const labelled = (label: string) => buffers.filter((b) => b.label === label && !b.destroyed);
+  return { device, encoder, buffers, steps, copies, f32, u32, labelled };
+}
+
+const MODEL = "models/rig.gltf";
+const dataUrl = (bytes: Uint8Array | string) => `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;
+
+/** Bakes for the fixture's six-joint skeleton: one clip "Walk" of two frames, every bone the identity. */
+function clips(): Uint8Array {
+  const bones = 6, frames = 2;
+  const rows = new Float32Array(bones * frames * 12);
+  for (let r = 0; r < bones * frames; r++) rows.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], r * 12);
+  return encodeCrowdClips({ palettes: { rate: 30, bones, clips: [{ name: "Walk", frames, firstRow: 0, duration: 1 / 30, speed: 1.4 }], rows }, reduced: null });
+}
+
+function impostor(): Uint8Array {
+  const imp: CrowdImpostor = { directions: 8, frames: 16, tileWidth: 2, tileHeight: 4, columns: 4, rows: 32, width: 8, height: 128, clips: [{ name: "Walk", duration: 1, speed: 1.4 }], halfWidth: 0.4, bottom: 0, top: 1.8, color: new Uint8Array(8 * 128 * 4), normal: new Uint8Array(8 * 128 * 4) };
+  return encodeImpostor(imp);
+}
+
+const archetype: CrowdFrameArchetype = {
+  model: MODEL,
+  tints: new Float32Array([1, 0, 0, 0, 1, 0]),
+  variants: 2,
+  slots: 1,
+  clips: ["Walk"],
+  palettes: `${MODEL}.crowdclips`,
+  vat: `${MODEL}.crowdvat`,
+  impostor: `${MODEL}.crowdimpostor`,
+  radius: 0.35,
+};
+
+describe("crowd draws (ADR 0786 §4.5, T19)", () => {
+  let engine: Engine;
+  let nullEngine: NullEngine;
+  let scene: BabylonScene;
+  let lib: BabylonMaterialLibrary;
+  let gpu: ReturnType<typeof fakeGpu>;
+  let draws: CrowdDraws;
+  let camera: FreeCamera;
+  let context: { indirectDrawBuffer?: object; indirectDrawOffset?: number; _enableIndirectDrawInCompatMode?: boolean };
+
+  beforeEach(async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "s.json": { format: "myco.scene@1", nodes: [] },
+        [MODEL]: dataUrl(skinnedGltf()),
+        [`${MODEL}.crowdclips`]: dataUrl(clips()),
+        [`${MODEL}.crowdimpostor`]: dataUrl(impostor()),
+      }),
+    );
+    engine = await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    await loadMeshes(MODEL);
+    nullEngine = new NullEngine();
+    gpu = fakeGpu();
+    context = {};
+    Object.defineProperty(nullEngine, "isWebGPU", { value: true });
+    nullEngine.getCaps().supportComputeShaders = true;
+    Object.assign(nullEngine, {
+      _device: gpu.device,
+      _uploadEncoder: gpu.encoder,
+      _currentDrawContext: context,
+      _bufferManager: { releaseBuffer: () => true },
+      createStorageBuffer: (size: number, _flags: number, label: string) => ({ underlyingResource: gpu.device.createBuffer({ size, usage: 0x80, label }), capacity: size, references: 1 }),
+      updateStorageBuffer: () => {},
+    });
+    scene = new BabylonScene(nullEngine);
+    camera = new FreeCamera("main", new Vector3(0, 1.6, -10), scene);
+    camera.setTarget(new Vector3(0, 1, 0));
+    scene.activeCamera = camera;
+    lib = new BabylonMaterialLibrary(scene, { editorPicking: () => false });
+    draws = CrowdDraws.create(scene, lib)!;
+  });
+  afterEach(() => {
+    draws?.dispose();
+    lib.dispose();
+    scene.dispose();
+    nullEngine.dispose();
+    engine.dispose();
+    Assets.clearSources();
+    vi.restoreAllMocks();
+  });
+
+  /** A crowd of three agents in front of the camera, the third promoted (hidden). */
+  const crowd = () => {
+    const frame = new CrowdFrame(8, [archetype]);
+    writeAgentRow(frame.f32, frame.u32, 0, 0, 0, 0, 0, 0, 0, 0.25, 0, 0, 0, 1, 1, 0, AGENT_FLAGS.CASTS);
+    writeAgentRow(frame.f32, frame.u32, 1, 2, 0, 3, 1, 0, 0, 0.5, 0, 0, 1, 1, 1, 0, 0);
+    writeAgentRow(frame.f32, frame.u32, 2, -2, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, AGENT_FLAGS.HIDDEN);
+    frame.count = 3;
+    crowdFramesOf(engine.world).add(frame);
+    return frame;
+  };
+
+  /** Frames until the model's bakes have loaded and the kernels compiled. */
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) {
+      draws.sync(engine.world, camera);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  };
+
+  it("fills the port's origin and view test", () => {
+    renderSpace(engine.world).moveTo(1024, 0, -2048);
+    draws.sync(engine.world, camera);
+    const frames = crowdFramesOf(engine.world);
+    expect([...frames.origin]).toEqual([1024, 0, -2048]);
+    // In front of the camera (render space (0, 1, 0) is world (1024, 1, −2048)); behind it, out of view.
+    expect(frames.view!.inView(1024, 1, -2048)).toBe(true);
+    expect(frames.view!.inView(1024, 1, -2048 - 30)).toBe(false);
+    draws.sync(engine.world, null);
+    expect(frames.view).toBeNull();
+  });
+
+  it("draws each archetype's skinned part and its impostor through carriers, culled, binned and given palettes", async () => {
+    expect(meshesIfLoaded(MODEL)!.length).toBeGreaterThan(0);
+    crowd();
+    await settle();
+    // One skinned carrier per material of the skinned part, and the impostor card.
+    expect(draws.carrierCount).toBe(2);
+    const carriers = scene.meshes.filter((m) => draws.owns(m)) as Mesh[];
+    expect(carriers.map((m) => m.name).sort()).toEqual([`crowd:${MODEL}:Body:0`, `crowd:${MODEL}:impostor`]);
+    expect(carriers.every((m) => m.material?.pluginManager?.getPlugin("MycoCrowdFill"))).toBe(true);
+
+    // The rows went up: three, with the promoted one hidden.
+    expect(draws.rows).toBe(3);
+    const rows = gpu.u32(gpu.labelled("crowd agents")[0]!);
+    expect(rows[2 * AGENT_WORDS.WORDS + AGENT_WORDS.ARCHETYPE]! >>> 16).toBe(AGENT_FLAGS.HIDDEN);
+    expect(new Float32Array(rows.buffer)[AGENT_WORDS.WORDS]).toBe(2);
+    // Each frame: the main view's culling, the range culling, the palettes; then each carrier's record gets its bin's
+    // instance count and first instance.
+    gpu.steps.length = gpu.copies.length = 0;
+    draws.sync(engine.world, camera);
+    const culling = ["mycoCrowdCull clear", "mycoCrowdCull", "mycoCrowdBinPrefix", "mycoCrowdCull scatter"];
+    expect(gpu.steps).toEqual([...culling, ...culling, "mycoCrowdPalette"]);
+    expect(gpu.copies).toEqual([
+      ["crowd bin arguments", 4, "crowd draw arguments", 4, 4],
+      ["crowd bin arguments", 16, "crowd draw arguments", 16, 4],
+      ["crowd bin arguments", 20 + 4, "crowd draw arguments", 20 + 4, 4],
+      ["crowd bin arguments", 20 + 16, "crowd draw arguments", 20 + 16, 4],
+    ]);
+    // The records' own words: the index range of each carrier.
+    const records = gpu.u32(gpu.labelled("crowd draw arguments").at(-1)!);
+    expect([records[0], records[2]]).toEqual([carriers.find((m) => m.name.endsWith(":0"))!.subMeshes[0]!.indexCount, 0]);
+    expect([records[5], records[7]]).toEqual([6, 0]);
+    // The fill's table: the eye in render space, this frame's palette half.
+    const table = gpu.f32(gpu.labelled("crowd table")[0]!);
+    expect([table[0], table[1], table[2]].map((v) => Math.round(v! * 10) / 10 + 0)).toEqual([0, 1.6, -10]);
+  });
+
+  it("arms a carrier's draw with its record in the main view and with no instance in any other", async () => {
+    crowd();
+    await settle();
+    const carrier = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":0")) as Mesh;
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    const drawArgs = gpu.labelled("crowd draw arguments").at(-1)!;
+    expect(context.indirectDrawBuffer).toBe(drawArgs);
+    expect(context.indirectDrawOffset).toBe(0);
+    const card = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":impostor")) as Mesh;
+    card.onBeforeDrawObservable.notifyObservers(card);
+    expect(context.indirectDrawOffset).toBe(20);
+    // Another camera (the scene view, a probe): no instance.
+    scene.activeCamera = new FreeCamera("other", Vector3.Zero(), scene);
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    expect(context.indirectDrawBuffer).toBe(gpu.labelled("crowd no draw")[0]);
+    expect(context.indirectDrawOffset).toBe(0);
+  });
+
+  it("moves rows the simulation wrote at the old origin into the new render space on a rebase", async () => {
+    const frame = crowd();
+    await settle();
+    renderSpace(engine.world).moveTo(1024, 0, 0);
+    draws.sync(engine.world, camera);
+    const rows = new Float32Array(gpu.u32(gpu.labelled("crowd agents")[0]!).buffer);
+    expect(rows[AGENT_WORDS.WORDS]).toBe(2 - 1024);
+    // Last frame's rows, for motion vectors, moved alike.
+    const previous = new Float32Array(gpu.u32(gpu.labelled("crowd previous agents")[0]!).buffer);
+    expect(previous[AGENT_WORDS.WORDS]).toBe(2 - 1024);
+    expect(frame.origin[0]).toBe(0); // the frame keeps the origin it was written at
+  });
+
+  it("is drawn by the mesh feature: synced with the main view's camera and listed in that view alone", async () => {
+    crowd();
+    GameObject.create("group").addComponent(LODGroup); // the visibility stage runs: the feature lists per view
+    const service = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
+    const feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null } });
+    try {
+      const ctx = { viewCamera: camera } as unknown as FeatureSyncContext;
+      for (let i = 0; i < 20; i++) {
+        engine.step(1 / 60);
+        feature.sync(engine.world, ctx);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const owned = scene.meshes.filter((m) => m.name.startsWith("crowd:")); // the fixture's own `draws` never synced: these are the feature's
+      expect(owned.length).toBe(2);
+      const other = new FreeCamera("other", Vector3.Zero(), scene);
+      const view = (key: string, c: FreeCamera): FeatureView => {
+        const visibility = makeView({ key, kind: "camera", position: [0, 1.6, -10], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 4, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
+        return { camera: c, visibility, result: service.select(visibility) };
+      };
+      const drawing = feature.prepareViews([view("main", camera), view("other", other)], null)!;
+      expect(drawing).not.toBeNull();
+      // The crowds' carriers are the feature's own: in the main view's list, in no other.
+      expect(owned.every((m) => drawing.owns(m))).toBe(true);
+      const list = (i: number) => {
+        const out: AbstractMesh[] = [];
+        drawing.meshes(i, out);
+        return out.filter((m) => m.name.startsWith("crowd:")).map((m) => m.name).sort();
+      };
+      expect(list(0)).toEqual(owned.map((m) => m.name).sort());
+      expect(list(1)).toEqual([]);
+    } finally {
+      feature.dispose();
+    }
+  });
+});
