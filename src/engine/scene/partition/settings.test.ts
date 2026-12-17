@@ -51,7 +51,7 @@ describe("the Streaming and StreamingSource components (ADR 0786 §1.2, §1.4)",
   it("register under their ids with their fields, defaults and choices", () => {
     expect(getComponentClass("engine.Streaming")).toBe(Streaming);
     expect(getComponentClass("engine.StreamingSource")).toBe(StreamingSource);
-    expect(getFields(Streaming).map((f) => f.name)).toEqual(["mode", "layers"]);
+    expect(getFields(Streaming).map((f) => f.name)).toEqual(["mode", "layers", "recycle"]);
     expect(getFields(StreamingSource).map((f) => f.name)).toEqual(["rangeScale", "priority", "predict"]);
     expect(STREAMING_MODES).toEqual(["auto", "static", "actor", "always"]);
     expect(SOURCE_PRIORITIES).toEqual(["normal", "high"]);
