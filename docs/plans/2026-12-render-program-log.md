@@ -974,3 +974,18 @@
 - **Owner instruction (same day):** nothing that renders runs in the cloud session; e2e, captures and bakes become
   laptop commands.
 - **Checks:** typecheck clean after merge; 165 tests in 13 files.
+
+## 2026-12-17: no-GPU program merged the 0786 renderer tasks (binning move, T16, T17, T14 gather)
+
+- **T16:** render space per World, rebases past 768 m; ~40 drawing modules read matrices through it; the camera-cut
+  detector, GI and many-lights previous clips, fog history, auto exposure, height fog, clouds and water wake offset
+  follow a rebase. Listeners are pulls (an epoch or `OriginFollower`), not registered objects.
+- **T17:** no shader change; VSM sun levels anchored in doubles; a pre-existing GI world steady-frame flake fixed
+  (voxel sizes computed once).
+- **Gaps:** particles jump by 1,024 m on a rebase; noise pops (water foam, fog-volume noise, wind, grass sway); water
+  wakes and wave field stay in world space; distance-field clipmap 3 (409.6 m) re-merges on odd rebases.
+- **Owner:** power-of-two clipmap extents (64–512 m) so every clipmap survives any rebase.
+- **Not built:** T14 Babylon apply, T19, T22, T25 (queued).
+- **Flaky under load:** `meshesProbeSteadyFrame.test.ts` (animated slot override) caught 141 KB once in
+  `applyParallaxOverrides` in a 320-file batch; passed 3 of 3 alone.
+- **Checks:** typecheck clean after merge; 3,513 of 3,514 tests in 320 files (every test importing a changed module).
