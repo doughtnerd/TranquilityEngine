@@ -717,3 +717,20 @@
   (`run`, `select`, `occlude`, `selectLevels`, `pixelRect`/`pixelGrid`), `BabylonProbes.captures()`,
   `applySlotOverrides`'s iterator, water splash and impact events; a probe copy of an override copy doesn't follow
   late textures; `CopyTextures.follow` misses `emissiveTexture`.
+
+## 2026-12-17: no-GPU program W2-B merged (ADR 0788, cluster ranges, GI leftovers)
+
+- **ADR 0788** (built, awaiting acceptance): `Graphics.clusters` public; `FrameStats` gains `clusterInstances`,
+  `clusters`, `clusterTriangles` (0 off, on WebGL2 and headless). The cluster station flips the switch on the "Clusters
+  On" twin; `compare.mjs` gate 3 checks the off side drew no cluster triangles. Laptop: `npm run bench:nightcity --
+  --station clusters --update-baseline` once, then without `--update-baseline`.
+- **Clusters by range:** games open `.mycoclusters` over HTTP Range (whole read for `file:`/`blob:`/`data:`, whole-file
+  fallback on a 200); meshes stream from their own `pageSource`; page reads are callback-shaped with slot arrays (no
+  promise per fetch). The baked JSON gains `residentHash` without a version bump (an older v8 bake opened by range
+  warns and draws classic). Owner: bump the baked version or not.
+- **GI leftovers:** terrain heightmaps enter the field (`setSceneFieldTerrain`); the trace library fills the ray
+  counters behind `COUNT_RAYS`, only on frames that read counters (atomic adds: owner to judge the cost on a GPU);
+  `visibility.ts` gains `texture3d`/`storage` kinds, and `fieldVisibilitySource` checks against the contract (not yet
+  wired into the renderer's many-lights path). The export leaves out `.sdf` when the baked v8 file carries every field.
+- **Merge:** `BabylonRenderer.ts` merged with W2-A cleanly; typecheck clean; 70 tests across both sides pass.
+- **Follow-up:** remove the "Clusters Off" twin from the generator and station scene.

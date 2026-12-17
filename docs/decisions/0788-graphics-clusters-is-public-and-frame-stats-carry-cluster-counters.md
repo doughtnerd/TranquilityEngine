@@ -1,6 +1,6 @@
 # 0788. `Graphics.clusters` is public, and `FrameStats` carries the cluster counters
 
-- **Status:** Proposed
+- **Status:** Proposed (built, awaiting acceptance)
 - **Date:** 2026-12-17
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
