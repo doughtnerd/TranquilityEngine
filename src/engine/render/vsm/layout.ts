@@ -64,6 +64,8 @@ export const ENTRY_FLAGS = { ALLOCATED: 1 << 16, VALID: 1 << 17, RENDERED: 1 << 
  * - `MIPS`: 1 for a sun level, `LOCAL_MIPS` for a local map. `RANK_BASE`: the render order's rank of its mip 0 (`rankOf`).
  * - `DEPTH_NEAR`, `DEPTH_FAR` (f32): sun: the light-space z range the raster maps to depth 0…1 (the caster table's
  *   extent plus a margin, ADR 0782 §1); local: unused (the clip matrix has it).
+ * - `CASTERS_NEAR` (f32): sun: the casters' nearest light-space z this frame, without the margin: SMRT's rays stop
+ *   there (nothing nearer the light can block them; wave 3, T16). Local: unused.
  */
 export const MAP = {
   WORDS: 32,
@@ -82,7 +84,7 @@ export const MAP = {
   RANK_BASE: 27,
   DEPTH_NEAR: 28,
   DEPTH_FAR: 29,
-  PAD0: 30,
+  CASTERS_NEAR: 30,
   PAD1: 31,
 } as const;
 /** `MAP.KIND`. */
@@ -315,7 +317,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("rankBase", MAP.RANK_BASE),
       f32("depthNear", MAP.DEPTH_NEAR),
       f32("depthFar", MAP.DEPTH_FAR),
-      u32("pad0", MAP.PAD0),
+      f32("castersNear", MAP.CASTERS_NEAR),
       u32("pad1", MAP.PAD1),
     ],
   },

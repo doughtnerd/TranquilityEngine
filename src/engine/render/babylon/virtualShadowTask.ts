@@ -41,7 +41,7 @@ import { CONTACT_SHADOW_FLOATS, contactShadowLights, packContactShadowView } fro
 import { shadowFilterFor } from "../lights/lightRules";
 import type { VirtualShadowRequest, VirtualShadowTier } from "../lights/virtualShadowRules";
 import { createVirtualShadows, type VirtualShadows, type VsmViewId } from "../vsm/index";
-import { VsmProjection, VSM_NORMAL_BIAS } from "../vsm/project";
+import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
 import { rawStorageBuffer } from "./rawStorageBuffer";
@@ -259,11 +259,15 @@ class SceneShadows {
     this.shadows.markView(encoder, v.id, state);
     this.shadows.encodeView(encoder, v.id);
     this.raster.encode(encoder);
-    this.sun.normalBias = sun.normalBias;
-    this.projection.encode(encoder, v.id, state, this.sun);
+    const s = this.sun;
+    s.normalBias = sun.normalBias;
+    s.filter = sun.filter;
+    s.softness = sun.softness;
+    s.frame = e.frameId;
+    this.projection.encode(encoder, v.id, state, s);
   }
 
-  private readonly sun = { normalBias: 0 };
+  private readonly sun: { -readonly [K in keyof VsmProjectSun]: VsmProjectSun[K] } = { normalBias: 0, filter: "pcf", softness: 0, frame: 0 };
   private readonly packed = new Float32Array(CONTACT_SHADOW_FLOATS);
   private readonly contactCamera = { view: [] as ArrayLike<number>, projection: [] as ArrayLike<number>, rightHanded: false, near: 0, far: 0, width: 0, height: 0 };
   private readonly viewState = {

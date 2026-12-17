@@ -170,6 +170,7 @@ export class VsmMapTable {
         this.floats[at + MAP.DEPTH_FAR] = this.range[1]! + DEPTH_MARGIN;
         invalidate = true;
       }
+      this.floats[at + MAP.CASTERS_NEAR] = this.range[0]!;
       const f = this.floats;
       const cx = f[m]! * c[0]! + f[m + 4]! * c[1]! + f[m + 8]! * c[2]! + f[m + 12]!;
       const cy = f[m + 1]! * c[0]! + f[m + 5]! * c[1]! + f[m + 9]! * c[2]! + f[m + 13]!;

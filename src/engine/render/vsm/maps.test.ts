@@ -67,6 +67,8 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
     expect(floats(t, 0, MAP.TO_LIGHT, 16).map((v) => v + 0)).toEqual([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
     // The casters lie in world y −10…10: light z −10…10, and 64 m either side.
     expect(floats(t, 3, MAP.DEPTH_NEAR, 2)).toEqual([-74, 74]);
+    // The casters' own nearest z, where SMRT's rays stop.
+    expect(floats(t, 3, MAP.CASTERS_NEAR)).toEqual([-10]);
     // Casters growing within the margin keep the range; past it, every level gets a new one and is drawn again.
     t.update(state([0, 0, 0], [], false, DOWN, [-50, -60, -50, 50, 10, 50]));
     expect(invalidated(t)).toEqual([]);

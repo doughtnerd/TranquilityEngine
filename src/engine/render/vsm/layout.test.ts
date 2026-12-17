@@ -67,7 +67,7 @@ const CONSTANTS: Record<string, { words: number; fields: Record<string, number> 
       rankBase: MAP.RANK_BASE,
       depthNear: MAP.DEPTH_NEAR,
       depthFar: MAP.DEPTH_FAR,
-      pad0: MAP.PAD0,
+      castersNear: MAP.CASTERS_NEAR,
       pad1: MAP.PAD1,
     },
   },
