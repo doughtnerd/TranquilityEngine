@@ -2,7 +2,9 @@
 // falloff and cone, the light grid's overlap test, toroidal slots, faces, the reservoir and the relight phases. The
 // same text compiles to WGSL (naga-validated with the kernels) and GLSL.
 import { describe, expect, it } from "vitest";
-import { GI_RADIANCE_LOW, GI_WORLD_RULES } from "./worldRules";
+import { COOKIE_ROW_FLOATS, writeCookieRow, type CookieLightPose } from "../lights/cookieRows";
+import { GI_COOKIE_RULES, GI_RADIANCE_LOW, GI_WORLD_RULES } from "./worldRules";
+import { giWorldKernelWgsl } from "./worldKernels";
 
 const rules = GI_WORLD_RULES.js();
 const f = <T extends (...a: never[]) => unknown>(name: string) => rules.fn(name) as unknown as T;
@@ -93,5 +95,44 @@ describe("GI's world lighting rules (ADR 0784 §4–§5)", () => {
     expect(glsl).toContain("uint giPackRadiance(");
     expect(glsl).not.toMatch(/\b(half|sample|filter|input|output)\b/);
     expect(wgsl).not.toMatch(/\b(target|type|set|from)\b/);
+  });
+});
+
+describe("cookies in voxel lighting (ADR 0785 §2.4, T23)", () => {
+  const voxelLookup = GI_COOKIE_RULES.js().fn("giCookieVoxelLookup") as unknown as (r0: number[], r1: number[], r2: number[], r3: number[], r4: number[], p: number[], voxel: number) => number[];
+  const rowOf = (pose: CookieLightPose) => {
+    const row = new Float32Array(COOKIE_ROW_FLOATS);
+    writeCookieRow(row, 0, pose, { x: 256, y: 512, width: 128, height: 128, mips: 6 }, 2048);
+    return [0, 1, 2, 3, 4].map((k) => Array.from(row.subarray(k * 4, k * 4 + 4)));
+  };
+  const spot = rowOf({ kind: "spot", origin: [0, 10, 0], right: [1, 0, 0], up: [0, 0, 1], forward: [0, -1, 0], spotAngle: 60, size: [1, 1], offset: [0, 0] });
+  const sun = rowOf({ kind: "directional", origin: [0, 0, 0], right: [1, 0, 0], up: [0, 0, 1], forward: [0, -1, 0], spotAngle: 0, size: [8, 8], offset: [0, 0] });
+  const look = (r: number[][], p: number[], voxel: number) => voxelLookup(r[0]!, r[1]!, r[2]!, r[3]!, r[4]!, p, voxel);
+
+  it("reads a spot's cookie under its cone inside its rectangle, at a coarser mip the bigger the voxel", () => {
+    const [u, v, , inside] = look(spot, [0, 0, 0], 0.8);
+    expect(inside).toBe(1);
+    expect(u).toBeCloseTo((256 + 64) / 2048, 5); // straight under the spot: the cookie's centre
+    expect(v).toBeCloseTo((512 + 64) / 2048, 5);
+    const levels = [0.05, 0.8, 1.6, 3.2, 6.4].map((voxel) => look(spot, [1, 0, 2], voxel)[2]!);
+    for (let i = 1; i < levels.length; i++) expect(levels[i]).toBeGreaterThanOrEqual(levels[i - 1]!);
+    expect(levels[1]! - levels[0]!).toBeGreaterThan(3); // 16 times the footprint: four levels up
+    expect(levels[4]).toBeLessThanOrEqual(5); // never past the rectangle's last mip
+    expect(look(spot, [100, 0, 0], 0.8)[3]).toBe(0); // off the cone: no cookie light
+  });
+
+  it("tiles a directional (sun) cookie over the world, a voxel's footprint on its plane picking the level", () => {
+    const a = look(sun, [1, 0, 1], 0.8), b = look(sun, [9, 0, 9], 0.8);
+    expect(a[0]).toBeCloseTo(b[0]!, 5); // one repeat (8 m) apart: the same texel
+    expect(a[3]).toBe(1);
+    expect(look(sun, [1, 0, 1], 0.8)[2]).toBeCloseTo(look(sun, [1, 0, 1], 0.2)[2]! + 2, 4); // four times the voxel: two levels
+  });
+
+  it("multiplies the sun and every sampled light by its cookie in the voxel-lighting kernel", () => {
+    const wgsl = giWorldKernelWgsl();
+    expect(wgsl).toContain("fn giCookieAt(c: array<vec4f, 5>, p: vec3f, voxel: f32) -> vec3f");
+    expect(wgsl).toContain("return l.color * giCookieAt(l.cookie, p, voxel) *");
+    expect(wgsl).toContain("params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel)");
+    expect(wgsl.match(/giLightAt\([^)]*, clip\.voxel\)/g)?.length).toBe(2); // the reservoir's weights and the pick
   });
 });

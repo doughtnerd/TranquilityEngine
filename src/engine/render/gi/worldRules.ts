@@ -15,7 +15,12 @@
  *   the same rule 0783's `samplingMath.ts` uses, written here because `render/gi/` may not import
  *   `render/manyLights/` (the guard in `engine/tests/domainImports.test.ts`).
  * - **Toroidal addresses** (`giWrap`) and the faces' normals (`giFaceNormal`, ±X, ±Y, ±Z as `layout.ts`' slabs).
+ * - **Cookies** (`giCookieVoxelLookup`, ADR 0785 §2.4, T23): a light's cookie at a lit voxel, read where the forward
+ *   path reads it (`lights/cookieRows.ts`' `mycoCookieLookup`) at the mip whose texel matches the voxel's footprint on the
+ *   cookie (one voxel along the cookie's right and up axes), so a voxel takes the cookie's mean over what it covers:
+ *   "the cookie at the voxel, coarse mip" (§2.4's table).
  */
+import { COOKIE_LOOKUP } from "../lights/cookieRows";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
 /** The radiance word's floor, as a power of two, and the stops it spans. */
@@ -123,3 +128,16 @@ FN(KB, giInPhase, KU i, KU period, KU phase) {
   return (i % max(period, 1u)) == phase;
 }
 `);
+
+/**
+ * The cookie read at a lit voxel (see the head): `(atlas u, atlas v, level, inside)` for cookie row r0–r4 at `p`, for a
+ * voxel `voxel` metres wide. With `COOKIE_LOOKUP`'s projections; the kernel samples the atlas there.
+ */
+export const GI_COOKIE_RULES: ShaderSource = shaderSource(
+  COOKIE_LOOKUP,
+  /* KSL */ `
+FN(KV4, giCookieVoxelLookup, KV4 r0, KV4 r1, KV4 r2, KV4 r3, KV4 r4, KV3 p, KF voxel) {
+  return mycoCookieLookup(r0, r1, r2, r3, r4, p, KV3(r2.x, r2.y, r2.z) * voxel, KV3(r3.x, r3.y, r3.z) * voxel);
+}
+`,
+);

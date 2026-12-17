@@ -3,29 +3,42 @@
  * (`lighting.ts`) hands it each Light it lights this frame, as the Babylon light it made (its colour linear, its
  * intensity in the shader's photometric scale, ADR 0686, its pose in the world), so GI lights with exactly what the
  * materials do. Point, spot and area lights (area lights as a point at their centre, to refine) become rows of GI's light
- * table; the sun its frame's sun. Internal: not public API.
+ * table; the sun its frame's sun. A light with a cookie this frame (the forward cookie lights, `cookieLights.ts`) gives
+ * its row the same cookie row the materials read (ADR 0785 §2.4, T23), and the sun's goes with the frame; the rig ends
+ * GI's lights after it has chosen the frame's cookies. Internal: not public API.
  */
 import type { Light as BabylonLight } from "@babylonjs/core/Lights/light.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { GI_LIGHT_KIND, type GiLightTable } from "../gi/lights";
+import { COOKIE_ROW_FLOATS } from "../lights/cookieRows";
+import { cookieOf, cookieTable } from "./cookieLights";
 
-/** The sun GI reads: toward the light (unit, world), irradiance (linear RGB, photometric); `on` false without a sun. */
+/**
+ * The sun GI reads: toward the light (unit, world), irradiance (linear RGB, photometric); `on` false without a sun. Its
+ * cookie row (`COOKIE_ROW_FLOATS`, ADR 0785 §2.4) while `cookieOn`.
+ */
 export interface GiSun {
   on: boolean;
   readonly direction: [number, number, number];
   readonly irradiance: [number, number, number];
+  cookieOn?: boolean;
+  readonly cookie?: Float32Array;
 }
 
 interface SceneLights {
+  readonly scene: Scene;
   readonly table: GiLightTable;
   readonly sun: GiSun;
+  /** The Babylon light of each of this frame's rows, and the sun's: what their cookies are found by. */
+  readonly sources: unknown[];
+  sunSource: unknown;
 }
 
 const scenes = new WeakMap<Scene, SceneLights>();
 
 /** Where `scene`'s lights go while its GI runs (`giWorldTask.ts`); null when it stops. */
 export function setGiLights(scene: Scene, table: GiLightTable | null, sun: GiSun | null): void {
-  if (table && sun) scenes.set(scene, { table, sun });
+  if (table && sun) scenes.set(scene, { scene, table, sun, sources: [], sunSource: null });
   else scenes.delete(scene);
 }
 
@@ -35,12 +48,26 @@ export function beginGiLights(scene: Scene): SceneLights | null {
   if (!s) return null;
   s.table.begin();
   s.sun.on = false;
+  s.sunSource = null;
   return s;
 }
 
-/** The end of the frame's lights. */
+/**
+ * The end of the frame's lights, once the rig has chosen this frame's cookie lights (`setCookieLights`): each row whose
+ * light has a cookie takes its row (ADR 0785 §2.4, T23), and the sun its.
+ */
 export function endGiLights(s: SceneLights | null): void {
-  s?.table.end();
+  if (!s) return;
+  const rows = cookieTable(s.scene).rows;
+  for (let i = 0; i < s.table.count; i++) {
+    const c = cookieOf(s.scene, s.sources[i]);
+    if (c >= 0) s.table.cookie(i, rows, c * COOKIE_ROW_FLOATS);
+  }
+  const sun = s.sun;
+  const c = sun.on ? cookieOf(s.scene, s.sunSource) : -1;
+  sun.cookieOn = c >= 0 && !!sun.cookie;
+  if (sun.cookieOn) for (let k = 0; k < COOKIE_ROW_FLOATS; k++) sun.cookie![k] = rows[c * COOKIE_ROW_FLOATS + k]!;
+  s.table.end();
 }
 
 // The fields of Babylon's lights read here (no imports of the light classes: only their values).
@@ -66,6 +93,7 @@ export function addGiLight(s: SceneLights, type: string, light: BabylonLight, sh
     if (!sun || !v.direction) return;
     const d = v.direction, len = Math.hypot(d.x, d.y, d.z) || 1;
     s.sun.on = true;
+    s.sunSource = light;
     s.sun.direction[0] = -d.x / len;
     s.sun.direction[1] = -d.y / len;
     s.sun.direction[2] = -d.z / len;
@@ -81,8 +109,8 @@ export function addGiLight(s: SceneLights, type: string, light: BabylonLight, sh
     const d = v.direction, len = Math.hypot(d.x, d.y, d.z) || 1;
     const cosOuter = Math.cos(v.angle / 2);
     const cosInner = v.innerAngle ? Math.cos(v.innerAngle / 2) : cosOuter;
-    s.table.add(GI_LIGHT_KIND.SPOT, p.x, p.y, p.z, d.x / len, d.y / len, d.z / len, r, g, b, range, cosOuter, cosInner, shadows);
+    if (s.table.add(GI_LIGHT_KIND.SPOT, p.x, p.y, p.z, d.x / len, d.y / len, d.z / len, r, g, b, range, cosOuter, cosInner, shadows)) s.sources[s.table.count - 1] = light;
     return;
   }
-  s.table.add(GI_LIGHT_KIND.POINT, p.x, p.y, p.z, 0, -1, 0, r, g, b, range, -1, -1, shadows);
+  if (s.table.add(GI_LIGHT_KIND.POINT, p.x, p.y, p.z, 0, -1, 0, r, g, b, range, -1, -1, shadows)) s.sources[s.table.count - 1] = light;
 }

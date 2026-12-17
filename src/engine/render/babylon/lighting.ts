@@ -567,11 +567,11 @@ export class BabylonLighting implements LightingContributions {
       parked.mapSize = localShadowMapSize(e.type, mapSize);
       shadows.push(parked);
     }
-    endGiLights(giLights);
     setVirtualShadowRequests(this.scene, vsmTier, tier.shadowDistance, vsmRequests.end());
     this.selectContactShadows(world, camera, sun, tier.contactShadows);
     setAreaShapes(this.scene, this.shapedAreas);
     this.selectCookies(world, camera, tier.cookieAtlas ?? 0, tier.cookieLights ?? 0);
+    endGiLights(giLights); // after the cookies: GI's lights take this frame's (ADR 0785 §2.4, T23)
     this.reservePointLights();
     // A World with no Light of its own gets the default ones, so meshes never draw black.
     for (let i = 0; i < this.defaults.length; i++) {

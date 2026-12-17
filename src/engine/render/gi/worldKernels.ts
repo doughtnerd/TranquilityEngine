@@ -12,7 +12,9 @@
  * - `voxelLight` (T26): one invocation a face in this frame's phase lights the surface it sees: the sun with a field
  *   shadow ray, `voxelLights` local lights drawn from its grid cell by a weighted reservoir with a shadow ray each, and
  *   the world probes' irradiance (one bounce a frame, so bounces build up over frames, as Lumen's). Emission is not
- *   stored: `giHitLighting` adds the material's at read time, so a sign's flicker shows the next frame.
+ *   stored: `giHitLighting` adds the material's at read time, so a sign's flicker shows the next frame. The sun and each
+ *   light are multiplied by their cookie at the voxel, at a coarse mip (ADR 0785 §2.4, T23: `giCookieAt`, the rule
+ *   `giCookieVoxelLookup`), so field hits (`giHitLighting`, which reads these faces) and the probes see the cookie too.
  * - `probeTrace` (T27): one workgroup a scheduled world probe relocates it out of geometry (thread 0), traces its 64
  *   octahedral directions through the field (`traceFieldHit`; hits lit by `giHitLighting`, misses by the sky), blends
  *   them into its history by its hysteresis, and projects the result onto L1 SH (`octahedral.ts`' convention).
@@ -33,7 +35,7 @@ import { fieldTraceWgsl } from "../distanceField/traceShader";
 import { giWgsl, PROBE_OCT_SIZE, WORLD_PROBE } from "./layout";
 import { giLightWgsl } from "./lights";
 import { octahedralWgsl } from "./octahedral";
-import { GI_WORLD_RULES } from "./worldRules";
+import { GI_COOKIE_RULES, GI_WORLD_RULES } from "./worldRules";
 
 /** Words a world probe holds in `probeData`: its 8 × 8 radiance, 12 SH floats, its `WORLD_PROBE` state. */
 export const PROBE_RADIANCE_WORDS = PROBE_OCT_SIZE * PROBE_OCT_SIZE;
@@ -71,6 +73,9 @@ export const GI_BINDINGS = {
   VOLUMES: 14,
   /** `instanceDistance.ts`' globals from here. */
   INSTANCE: 18,
+  /** The cookie atlas (ADR 0785 §2.4, T23: `rgba8unorm-srgb` with mips) and its sampler, after the instances' 13. */
+  COOKIE_ATLAS: 31,
+  COOKIE_SAMPLER: 32,
 } as const;
 
 /** Group 1: the field's trace library (`fieldTraceWgsl(1, 0)`). */
@@ -78,7 +83,7 @@ export const GI_TRACE_GROUP = 1;
 
 /** `GiWorldParams`, in words. */
 export const GI_PARAMS = {
-  WORDS: 128,
+  WORDS: 148,
   VOXEL_CLIPMAPS: 0,
   PROBE_CLIPMAPS: 48,
   SUN_DIRECTION: 96,
@@ -102,6 +107,8 @@ export const GI_PARAMS = {
   VOXELS_PER_BRICK: 125,
   SKY_MIPS: 126,
   SKY_RGBD: 127,
+  /** The sun's cookie row (five vec4s, `lights/cookieRows.ts`; its kind, word 7 of it, 0 without one). */
+  SUN_COOKIE: 128,
 } as const;
 
 /**
@@ -114,7 +121,10 @@ export const GI_ENTRY_BINDINGS: Readonly<Record<GiEntry, { readonly group0: read
     group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.SURFACE, GI_BINDINGS.BRICKS, GI_BINDINGS.PAIRS, ...Array.from({ length: 13 }, (_, i) => GI_BINDINGS.INSTANCE + i)],
     traces: false,
   },
-  voxelLight: { group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.LIGHTS, GI_BINDINGS.CELLS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.COUNTERS], traces: true },
+  voxelLight: {
+    group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.LIGHTS, GI_BINDINGS.CELLS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.COUNTERS, GI_BINDINGS.COOKIE_ATLAS, GI_BINDINGS.COOKIE_SAMPLER],
+    traces: true,
+  },
   probeTrace: {
     group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.SCHEDULE, GI_BINDINGS.COUNTERS, GI_BINDINGS.SKY, GI_BINDINGS.SKY_SAMPLER, GI_BINDINGS.SOLID_ANGLES],
     traces: true,
@@ -147,6 +157,7 @@ struct GiWorldParams {
   voxelsPerBrick: u32,
   skyMips: f32,
   skyRgbd: u32,
+  sunCookie: array<vec4f, 5>,
 }
 
 const GI_PROBE_WORDS: u32 = ${PROBE_WORDS}u;
@@ -174,6 +185,8 @@ const GI_SCHEDULE_SLOT_MASK: u32 = 0x7fffffffu;
 @group(0) @binding(${GI_BINDINGS.VOLUMES + 1}) var volume1: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(${GI_BINDINGS.VOLUMES + 2}) var volume2: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(${GI_BINDINGS.VOLUMES + 3}) var volume3: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(${GI_BINDINGS.COOKIE_ATLAS}) var cookieAtlas: texture_2d<f32>;
+@group(0) @binding(${GI_BINDINGS.COOKIE_SAMPLER}) var cookieSampler: sampler;
 
 // --- Lighting voxels ------------------------------------------------------------------------------------------------
 
@@ -429,8 +442,17 @@ fn giVisible(p: vec3f, goal: vec3f, coneTan: f32) -> f32 {
   return 1.0 - v.blocked;
 }
 
-// Light l's irradiance at p on normal n, unshadowed.
-fn giLightAt(l: GiLight, p: vec3f, n: vec3f) -> vec3f {
+// A cookie row's colour at p, for a voxel voxel metres wide (ADR 0785 §2.4, T23): 1 without a cookie (kind, c[1].w, 0).
+fn giCookieAt(c: array<vec4f, 5>, p: vec3f, voxel: f32) -> vec3f {
+  if (c[1].w < 0.5) {
+    return vec3f(1.0);
+  }
+  let l = giCookieVoxelLookup(c[0], c[1], c[2], c[3], c[4], p, voxel);
+  return mycoCookieValue(textureSampleLevel(cookieAtlas, cookieSampler, l.xy, l.z)) * l.w;
+}
+
+// Light l's irradiance at p on normal n, unshadowed, through its cookie (read for a voxel voxel metres wide).
+fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   let toLight = l.position - p;
   let d = length(toLight);
   let dir = toLight / max(d, 1.0e-4);
@@ -439,7 +461,10 @@ fn giLightAt(l: GiLight, p: vec3f, n: vec3f) -> vec3f {
   if (l.kind == GI_LIGHT_KIND_SPOT) {
     cone = giSpotCone(dot(-dir, l.direction), l.cosOuter, l.cosInner);
   }
-  return l.color * (giLightFalloff(d, l.range) * cone * ndl);
+  if (ndl <= 0.0 || cone <= 0.0) {
+    return vec3f(0.0);
+  }
+  return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * cone * ndl);
 }
 
 @compute @workgroup_size(${GI_WORKGROUP})
@@ -480,7 +505,7 @@ fn voxelLight(@builtin(global_invocation_id) id: vec3u) {
   // The sun.
   let ndl = dot(normal, params.sunDirection);
   if (ndl > 0.0 && any(params.sunColor > vec3f(0.0))) {
-    irradiance += params.sunColor * (ndl * giVisible(origin, origin + params.sunDirection * GI_SKY_FAR, params.sunConeTan));
+    irradiance += params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel) * (ndl * giVisible(origin, origin + params.sunDirection * GI_SKY_FAR, params.sunConeTan));
   }
   // Local lights: voxelLights picks from the cell's list, each by a weighted reservoir, one shadow ray each.
   let cellPos = (p - params.gridOrigin) / params.gridCell;
@@ -493,7 +518,7 @@ fn voxelLight(@builtin(global_invocation_id) id: vec3u) {
       var pick = GI_NONE;
       var pickWeight = 0.0;
       for (var j = 0u; j < listed; j++) {
-        let e = giLightAt(lights[cells[first + 1u + j]], p, normal);
+        let e = giLightAt(lights[cells[first + 1u + j]], p, normal, clip.voxel);
         let wj = dot(e, vec3f(0.2126, 0.7152, 0.0722));
         sum += wj;
         if (giReservoirTake(sum, wj, giHash(word * 7919u + params.frame * 131u + s * 31u + j))) {
@@ -507,7 +532,7 @@ fn voxelLight(@builtin(global_invocation_id) id: vec3u) {
         if ((l.flags & GI_LIGHT_FLAG_SHADOWS) != 0u) {
           vis = giVisible(origin, l.position, 0.0);
         }
-        irradiance += giLightAt(l, p, normal) * (vis * sum / pickWeight / f32(params.voxelLights));
+        irradiance += giLightAt(l, p, normal, clip.voxel) * (vis * sum / pickWeight / f32(params.voxelLights));
       }
     }
   }
@@ -681,6 +706,7 @@ export function giWorldKernelWgsl(): string {
     giWgsl(),
     giLightWgsl(),
     GI_WORLD_RULES.text("wgsl"),
+    GI_COOKIE_RULES.text("wgsl"),
     octahedralWgsl(),
     BODY,
   ].join("\n\n");

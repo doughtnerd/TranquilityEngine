@@ -23,6 +23,7 @@ import { GiCounterReadback } from "./counters";
 import type { GiCounters, GiFrame, GiLightSource, GiMaterialSource, GiOutputs, GiView, GiViewTexture, GlobalIllumination, GlobalIlluminationOptions } from "./index";
 import { GI_COUNTERS, GI_MATERIAL, PROBE_OCT_SIZE, VOXEL_FACES } from "./layout";
 import { GI_LIGHT } from "./lights";
+import { COOKIE_ROW_FLOATS } from "../lights/cookieRows";
 import { octTexelSolidAngle } from "./octahedral";
 import { GI_BINDINGS, GI_ENTRY, GI_ENTRY_BINDINGS, GI_PARAMS, GI_TRACE_GROUP, GI_WORKGROUP, giWorldKernelWgsl, PROBE_WORDS, type GiEntry } from "./worldKernels";
 import { WorldSchedule } from "./worldSchedule";
@@ -58,6 +59,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
   private fieldVersion = -1;
   private mergeVersion = -1;
   private sky: unknown = null;
+  private cookieAtlas: unknown = null;
   private readonly params: GpuBuffer;
   private readonly paramsF32 = new Float32Array(GI_PARAMS.WORDS);
   private readonly paramsU32 = new Uint32Array(this.paramsF32.buffer);
@@ -74,6 +76,9 @@ class GpuGlobalIllumination implements GlobalIllumination {
   private readonly volumeViews: unknown[] = [];
   private readonly blackSky: unknown;
   private readonly skySampler: unknown;
+  /** A 1 × 1 stand-in while there is no cookie atlas (no row points into it then), and the atlas's sampler. */
+  private readonly noCookies: unknown;
+  private readonly cookieSampler: unknown;
   private frameNumber = 0;
   private disposed = false;
   private readonly voxelLights: number;
@@ -126,6 +131,8 @@ class GpuGlobalIllumination implements GlobalIllumination {
     device.queue.writeBuffer(this.buffers.surface, 0, new Uint32Array(FIELD_CLIPMAPS * VOXEL_FACES * n ** 3).fill(0xffffffff));
     this.blackSky = device.createTexture({ label: "gi.blackSky", size: [1, 1, 6], dimension: "2d", format: "rgba8unorm", usage: TEXTURE.TEXTURE_BINDING }).createView({ dimension: "cube" });
     this.skySampler = device.createSampler({ label: "gi.sky", magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
+    this.noCookies = device.createTexture({ label: "gi.noCookies", size: [1, 1, 1], dimension: "2d", format: "rgba8unorm", usage: TEXTURE.TEXTURE_BINDING }).createView();
+    this.cookieSampler = device.createSampler({ label: "gi.cookies", magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
 
     const volumes: ProbeVolumeEntry[] = [];
     const [gx, gy, gz] = world.probeGrid;
@@ -180,6 +187,10 @@ class GpuGlobalIllumination implements GlobalIllumination {
     if (this.world.scrolled || frame.cut) this.moveVolumes();
     if (frame.sky !== this.sky) {
       this.sky = frame.sky;
+      this.groupsStale = true;
+    }
+    if ((frame.cookieAtlas ?? null) !== this.cookieAtlas) {
+      this.cookieAtlas = frame.cookieAtlas ?? null;
       this.groupsStale = true;
     }
     if (this.fieldVersion !== this.field.bindings.version || this.mergeVersion !== merge.version) {
@@ -264,6 +275,9 @@ class GpuGlobalIllumination implements GlobalIllumination {
     f[GI_PARAMS.SKY_MIPS] = frame.skyMip ?? 0;
     u[GI_PARAMS.SKY_RGBD] = frame.skyRgbd ? 1 : 0;
     f[GI_PARAMS.HYSTERESIS] = frame.cut ? 0 : PROBE_HYSTERESIS;
+    // The sun's cookie row (ADR 0785 §2.4, T23); without one (or without an atlas to read it from) its kind is 0.
+    const cookie = frame.cookieAtlas ? frame.sunCookie : null;
+    for (let k = 0; k < COOKIE_ROW_FLOATS; k++) f[GI_PARAMS.SUN_COOKIE + k] = cookie ? cookie[k]! : 0;
   }
 
   /** The light grid around the eye, as wide as field clipmap 1, snapped to its cells; true when it moved. */
@@ -353,6 +367,8 @@ class GpuGlobalIllumination implements GlobalIllumination {
       [GI_BINDINGS.BRICKS, { buffer: merge.bricks }],
       [GI_BINDINGS.PAIRS, { buffer: merge.pairs }],
       [GI_BINDINGS.SOLID_ANGLES, { buffer: b.solidAngles }],
+      [GI_BINDINGS.COOKIE_ATLAS, this.cookieAtlas ?? this.noCookies],
+      [GI_BINDINGS.COOKIE_SAMPLER, this.cookieSampler],
       [inst.instances, { buffer: merge.instances }],
       [inst.entries, { buffer: merge.entries }],
       [inst.heightmaps, { buffer: merge.heightmaps }],
