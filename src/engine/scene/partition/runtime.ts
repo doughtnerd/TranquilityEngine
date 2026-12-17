@@ -312,3 +312,9 @@ export function startPartition(world: World, sceneNode: GameObject, scenePath: s
   state.runtime?.dispose();
   return new PartitionRuntime(world, sceneNode, scenePath, opened, state);
 }
+
+/** @internal `world`'s streaming counters while it streams a partition, else null (the Profiler's World Partition table). */
+export function partitionStatsOf(world: World): Readonly<WorldPartitionStats> | null {
+  const s = states.get(world);
+  return s?.runtime ? s.stats : null;
+}
