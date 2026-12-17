@@ -38,7 +38,7 @@ describe("platform overrides and compression (ADR 0115)", () => {
     expect(importSettingsJSON(defaultImportSettings())).toEqual({ format: "myco.import@1" });
     const s = defaultImportSettings();
     s.compression = "low";
-    s.platforms = { web: { compression: "low", maxSize: 256 }, desktop: { filter: "linear", wrap: "clamp" } };
+    s.platforms = { web: { compression: "low", maxSize: 256 }, desktop: { filter: "linear", wrap: "auto" } };
     expect(importSettingsJSON(s)).toEqual({ format: "myco.import@1", compression: "low", platforms: { web: { maxSize: 256 } } });
     expect(parse(JSON.parse(formatImportSettings(s))).settings.platforms).toEqual({ web: { maxSize: 256 } });
   });
