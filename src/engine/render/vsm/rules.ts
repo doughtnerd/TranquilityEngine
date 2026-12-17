@@ -15,8 +15,8 @@
  * Words are `KU` and use `layout.ts`'s flags; list ids `LISTS`'; −1 is "none" for `KI` results.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
-import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, PAIR_POOL } from "./layout";
-import { PAGE_MATH } from "./pageMath";
+import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL } from "./layout";
+import { PAGE_MATH, PAGE_TEXELS } from "./pageMath";
 
 const { ALLOCATED, VALID, RENDERED, MOVER, MOVER_LAST } = ENTRY_FLAGS;
 const MOVERS = MOVER | MOVER_LAST;
@@ -50,9 +50,41 @@ FN(KF, vsmLocalUnpack, KU word, KU nibble) {
 }
 `);
 
+/**
+ * A local light's maps (wave 4, T23) and their lookups, one text for marking, the projection and the forward lookup
+ * (`receiver.ts`, ADR 0782 §5 "Forward lookups"). Needs `PAGE_MATH`.
+ * - `vsmLocalMap`: the map row holding world offset `d` from the light (a spot's one map, or a point light's face,
+ *   `cubeFace` order). `vsmLocalTexel`: a mip's texel at clip w.
+ * - `vsmLocalReaches`: whether a light record (`layout.ts`'s `LIGHT`) shadows a point at offset `d`: it has maps this
+ *   frame (`firstMap` not `NONE`) and the point is within its range. Otherwise the light is lit, never black.
+ * - `vsmLocalPageTexel`: where ndc point `ndc` falls in its page (`vsmNdcPage`'s `x`, `y`) of mip `mip`, in texels from
+ *   the page's top-left (the pool's rows run down, ndc y up).
+ * - `vsmBilinear`: a 2 × 2 compare's visibility: the four texels' lit (1) or shadowed (0) as x (0, 0), y (1, 0),
+ *   z (0, 1), w (1, 1), weighted by the fraction `f` past the first.
+ */
+export const VSM_LOCAL_MAPS: ShaderSource = shaderSource(/* KSL */ `
+FN(KI, vsmLocalMap, KI firstMap, KI kind, KV3 d) {
+  return select(firstMap, firstMap + vsmCubeFace(d), kind == ${MAP_KIND.POINT});
+}
+FN(KF, vsmLocalTexel, KF texel, KF w, KI mip) {
+  return texel * w * exp2(KF(mip));
+}
+FN(KB, vsmLocalReaches, KU firstMap, KV3 d, KF range) {
+  return firstMap != ${NONE}u && dot(d, d) <= range * range;
+}
+FN(KV2, vsmLocalPageTexel, KV2 ndc, KI mip, KI x, KI y) {
+  VAR(KV2, uv) = (ndc * 0.5 + 0.5) * KF(vsmMipPages(mip)) - KV2(KF(x), KF(y));
+  return KV2(uv.x, 1.0 - uv.y) * ${PAGE_TEXELS}.0;
+}
+FN(KF, vsmBilinear, KV4 lit, KV2 f) {
+  return mix(mix(lit.x, lit.y, f.x), mix(lit.z, lit.w, f.x), f.y);
+}
+`);
+
 export const VSM_RULES: ShaderSource = shaderSource(
   PAGE_MATH,
   VSM_LOCAL_MASK,
+  VSM_LOCAL_MAPS,
   /* KSL */ `
 FN(KB, vsmMarked, KI x, KI y, KI frame, KI stride) {
   if (stride <= 1) {
@@ -84,9 +116,6 @@ FN(KB, vsmTileHit, KV4 rect, KV4 tile, KF near, KF far, KF depthMin, KF depthMax
 }
 FN(KI, vsmCoarseOffset, KI lane, KI axis) {
   return select(lane & 7, lane >> 3, axis == 1) - 4;
-}
-FN(KI, vsmLocalMap, KI firstMap, KI kind, KV3 d) {
-  return select(firstMap, firstMap + vsmCubeFace(d), kind == ${MAP_KIND.POINT});
 }
 FN(KU, vsmAfterFrame, KU word, KB invalidate) {
   VAR(KU, w) = word & ~${RENDERED | MOVERS}u;
@@ -206,9 +235,6 @@ FN(KB, vsmRaysClear, KF receiver, KF nearest) {
 }
 FN(KF, vsmRaysLit, KU blocked, KU rays) {
   return 1.0 - KF(blocked) / KF(max(rays, 1u));
-}
-FN(KF, vsmLocalTexel, KF texel, KF w, KI mip) {
-  return texel * w * exp2(KF(mip));
 }
 FN(KF, vsmLocalTanHalf, KF radius, KF distance, KF widest) {
   if (radius <= 0.0 || distance <= 0.0) {

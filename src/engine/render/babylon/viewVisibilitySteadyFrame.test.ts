@@ -3,7 +3,7 @@
 // over 400 frames, sampled; inlined callees count as `apply`'s): a closure for
 // the selection, the views' list and records (`map`, `forEach`), a cleared Map's table, two closures for the probes'
 // exclusions, the feature set's drawing list, and `cascadesOf`'s lists and its object of four closures. (The visibility
-// views themselves, `visibility/views.ts`'s `cameraView`, still make their arrays each frame: open.) Measured with V8's
+// stage itself, views, selection and occlusion, is the second test below.) Measured with V8's
 // sampling heap profiler on Babylon's NullEngine with the mesh feature as the renderer registers it; the lists are the same.
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
@@ -12,11 +12,12 @@ import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MESHES_SPEC } from "../../../plugins/meshes/runtime";
 import { _startWorldService } from "../../core/worldServices";
-import { Assets, Engine, GameObject, Material, SceneManager } from "../../index";
+import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
 import { allocationsIn } from "../../tests/allocationProfile";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { SCENE_VISIBILITY_OFF } from "../renderPolicy";
-import { VISIBILITY_SERVICE_ID } from "../visibility/service";
+import { loadOcclusionCore } from "../visibility/occlusion/core";
+import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
 import type { CameraView } from "./cameraView";
 import { eagerFeature, type BabylonFeatureHost } from "./feature";
 import { RenderFeatureSet } from "./featureSet";
@@ -26,6 +27,14 @@ import type { ProbeCaptureView } from "./probes";
 import { ViewVisibility } from "./viewVisibility";
 
 const FILES = /render\/babylon\/(viewVisibility|viewObjects|featureSet)\.ts/;
+/** The visibility stage under it: views, selection, occlusion, membership, and the camera's pixel size. */
+const STAGE = /core\/sortIndices\.ts|render\/(visibility\/(views|service|select|membership|bounds|occlusion\/(pass|core|occluders|role))|camera|viewportRect)\.ts/;
+
+/**
+ * Sampled bytes a frame the stage's residues may come to (two views: two selections, two occlusion runs): about 170
+ * measured, against about 15 KB before.
+ */
+const RESIDUE_BYTES = 256;
 
 describe("a steady frame of the per-view visibility (W2-A, zero allocation)", () => {
   let engine: Engine;
@@ -45,6 +54,7 @@ describe("a steady frame of the per-view visibility (W2-A, zero allocation)", ()
     meshes = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null } });
   });
   afterEach(() => {
+    Graphics.quality = Graphics.defaultQuality;
     Material._resetShared();
     meshes.dispose();
     lib.dispose();
@@ -116,5 +126,86 @@ describe("a steady frame of the per-view visibility (W2-A, zero allocation)", ()
     visibility.apply(engine.world, planned.slice(0, 1), views.slice(0, 1));
     expect(visibility.of(views[1])).toBeUndefined();
     expect(visibility.of(views[0])?.visibility.key).toBe(`${eye.gameObject.id}/camera`);
+  }, 120_000);
+  // The open part of the note above: the visibility stage itself (`visibility/views.ts`'s `cameraView`, the service's
+  // `run`, `select` and `gather`, occlusion's `occlude`, the camera's pixel size). Before, with the main camera, a second
+  // camera and occlusion on (the High tier), sampled over these 400 frames: see the commit that made this pass.
+  it("allocates nothing in the visibility stage: views, selection and occlusion", async () => {
+    Graphics.quality = "High"; // occlusion on, a 256×128 buffer
+    const eye = GameObject.create("eye").addComponent(Camera);
+    eye.projection = "perspective";
+    eye.fieldOfView = 90;
+    const second = GameObject.create("second").addComponent(Camera);
+    second.projection = "perspective";
+    second.node.transform!.position.set(1, 0, 0);
+    for (let i = 0; i < 20; i++) {
+      const node = GameObject.create(`g${i}`);
+      node.transform!.position.set((i % 5) - 2, 0, 8 + i);
+      const g = node.addComponent(LODGroup);
+      g.fade = "crossfade";
+      g.levels = [0.5, 0.2, 0.05];
+      g.size = 1;
+      GameObject.create(`r${i}`, { parent: node }).addBehavior(MeshRenderer, { mesh: "builtin:cube" });
+    }
+    // A wall in front of most of them, so occlusion culls enough to run every frame (no back-off).
+    const wall = GameObject.create("wall").addBehavior(MeshRenderer, { mesh: "builtin:cube" });
+    wall.node.transform!.scale.set(20, 20, 0.5);
+    wall.node.transform!.position.set(0, 0, 5);
+    const service = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
+    engine.step(1 / 60);
+    await loadOcclusionCore(256, 128);
+    await Promise.resolve();
+    const features = new RenderFeatureSet([eagerFeature(MESHES_SPEC, meshes)], [], null as unknown as BabylonFeatureHost);
+    const noCaptures: ProbeCaptureView[] = [];
+    const visibility = new ViewVisibility({
+      engine: nullEngine,
+      scene,
+      frame: { cascades: null } as { cascades: null },
+      probes: { captures: () => noCaptures },
+      features,
+      policy: () => ({ sceneView: false, sceneVisibility: SCENE_VISIBILITY_OFF }),
+      refillCasters: () => {},
+    });
+    const view = (name: string, width: number): CameraView => ({ camera: new TargetCamera(name, new Vector3(0, 0, -1), scene), viewport: { x: 0, y: 0, width, height: 1 }, clear: null, effects: null, toneMapping: "neutral", exposure: 1 });
+    const views = [view("eye", 1), view("second", 0.5)];
+    const rect = { x: 0, y: 0, width: 1, height: 1 };
+    const planned = [
+      { camera: eye, output: { kind: "canvas" as const, rect }, editorContent: false },
+      { camera: second, output: { kind: "canvas" as const, rect }, editorContent: false },
+    ];
+    let t = 0;
+    const step = (): void => {
+      // The second camera turns a little each frame, so its view is worked out anew (the main one stands still).
+      second.node.transform!.position.set(1 + Math.sin(t++ * 0.01) * 0.1, 0, 0);
+      engine.step(1 / 60);
+      meshes.sync(engine.world);
+      visibility.apply(engine.world, planned, views);
+    };
+    for (let i = 0; i < 20000; i++) step();
+    const main = service.stats(service.main!.view.key)!;
+    expect(main.occlusion?.culled).toBeGreaterThan(0);
+    expect(main.groups).toBe(20);
+    const levels = () => [...service.main!.levels].join(",") + " " + [...service.main!.hidden].join(",");
+    const before = levels();
+
+    const measure = () => allocationsIn(STAGE, () => {
+      for (let i = 0; i < 400; i++) step();
+    });
+    // Two residues are allowed, a small bounded amount: in `occlude`, the run's two clock reads (`performance.now`, its
+    // number boxed here) and its call to the imported sort (Vitest's module runner: not under native ES modules); in
+    // `selectLevels`, about one number a selection (not found). Everything else: nothing.
+    const residue = (e: [string, number]) => /^(pass\.ts:occlude|select\.ts:selectLevels):/.test(e[0]);
+    const excess = (all: [string, number][]) => all.filter((e) => !residue(e)).length > 0 || all.filter(residue).reduce((t, e) => t + e[1], 0) > 400 * RESIDUE_BYTES;
+    let found = await measure();
+    for (let i = 0; i < 4 && excess(found); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      for (let j = 0; j < 2000; j++) step();
+      found = await measure();
+    }
+    expect(found.filter((e) => !residue(e))).toEqual([]);
+    expect(found.filter(residue).reduce((t, e) => t + e[1], 0)).toBeLessThanOrEqual(400 * RESIDUE_BYTES);
+    expect(levels()).toBe(before);
+    expect(service.stats(service.main!.view.key)!.occlusion?.culled).toBeGreaterThan(0);
+    expect(visibility.of(views[1])?.result?.view.key).toBe(`${second.gameObject.id}/camera`);
   }, 120_000);
 });

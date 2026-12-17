@@ -128,6 +128,8 @@ export interface VsmLocalState {
   readonly texel: number;
   /** The light moved, turned, or changed range or angle: every page of its maps is drawn again. */
   readonly invalidate: boolean;
+  /** The Light's `shadowNormalBias`, metres, for forward lookups (`VirtualShadows.firstForwardLight`); 0 when absent. */
+  readonly normalBias?: number;
 }
 
 /** The frame's virtual maps. */
@@ -213,7 +215,11 @@ export interface VsmBuffers {
   readonly quadArgs: GpuBuffer;
   /** `array<u32>`: each 8 × 8 tile's local-light slot mask, the last marked view's. */
   readonly tileMasks: GpuBuffer;
-  /** `array<VsmLight>`: each view's slots (`view × 16 + slot`). */
+  /**
+   * `array<VsmLight>`: each view's slots (`view × 16 + slot`), then the frame's local lights in `setMaps` order from
+   * `VirtualShadows.firstForwardLight` (forward lookups, `receiver.ts`: position, range, first map, kind and normal bias
+   * set; `FIRST_MAP` `NONE` for a light refused maps, and for rows past the frame's lights).
+   */
   readonly lights: GpuBuffer;
   /**
    * `array<atomic<u32>>`: the frame's request mask, one bit per page-table entry (`kernel.ts`'s `REQUEST_WGSL`,
@@ -286,6 +292,12 @@ export interface VirtualShadows {
   encodeView(encoder: GpuEncoder, view: VsmViewId): void;
 
   readonly buffers: VsmBuffers;
+  /**
+   * The row of `buffers.lights` holding `setMaps`' first local light for forward lookups (ADR 0782 §5 "Forward
+   * lookups": blended draws and draws into a target of another size, which read no view's mask); light `i` of the
+   * frame's `locals` is row `firstForwardLight + i`. Written by `encodeFrame`, view-independent.
+   */
+  readonly firstForwardLight: number;
   /** The byte offset in `buffers.drawArgs` of `bin`'s arguments. */
   argsOffset(bin: VsmBinId): number;
   /**

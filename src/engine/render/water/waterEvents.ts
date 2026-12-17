@@ -8,12 +8,13 @@
  * Only Worlds that draw water with interaction on detect anything, so a server (or interaction "off") never sends
  * these. They are visual feedback: near the camera, not networked, not deterministic.
  */
+import type { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
 import { Vector3 } from "../../core/math";
 import type { WaterImpactEvent, WaterSplashEvent } from "../../core/waterEvents";
 import { takeWaterSplashes } from "./splashes";
 import { takeWaterImpacts } from "./waterImpacts";
-import { firstSurface, sampleSurface, waterTime, type WaterSurface } from "./WaterSurface";
+import { firstSurface, flatSample, sampleSurfaceInto, waterTime, type SurfaceQuery, type WaterSurface } from "./WaterSurface";
 
 /** One particle burst to play this frame. */
 export interface WaterBurst {
@@ -32,21 +33,39 @@ export interface WaterBurst {
   size: number;
 }
 
+/**
+ * The frame's bursts are written by index and counted (`count`), never emptied: emptying a kept array gives V8's storage
+ * for it back and the next burst grows a new one. `takeWaterBursts` hands out `taken`, cut to the count, or `NONE`.
+ */
 interface EventState {
   bursts: WaterBurst[];
+  count: number;
+  taken: WaterBurst[];
   pool: WaterBurst[];
+  /** The one node an event is sent to (`World._sendMessage` takes a list). */
+  to: GameObject[];
   splash: WaterSplashEvent;
   impact: WaterImpactEvent;
 }
 
 const states = new WeakMap<World, EventState>();
 
+/** What `takeWaterBursts` returns with none. */
+const NONE: readonly WaterBurst[] = Object.freeze([]);
+
+/** Where a splash's height is sampled, and the sample, reused. */
+const QUERY: SurfaceQuery = { x: 0.5, z: 0.5, time: 0.5 };
+const WATER = flatSample();
+
 function state(world: World, surface: WaterSurface): EventState {
   let s = states.get(world);
   if (!s) {
     s = {
       bursts: [],
+      count: 0,
+      taken: [],
       pool: [],
+      to: [],
       splash: { position: new Vector3(), speed: 0, size: 0, surface },
       impact: { kind: "wall", position: new Vector3(), normal: new Vector3(), strength: 0, waveHeight: 0, size: 0, surface },
     };
@@ -64,27 +83,43 @@ export function deliverWaterEvents(world: World): void {
   const splashes = takeWaterSplashes(world);
   const impacts = takeWaterImpacts(world);
   const existing = states.get(world);
-  if (existing) existing.bursts.length = 0;
+  if (existing) existing.count = 0;
   if (!splashes.length && !impacts.length) return;
   const surface = firstSurface(world) ?? impacts[0]?.surface;
   if (!surface) return;
   const s = state(world, surface);
-  const time = waterTime(world);
+  QUERY.time = waterTime(world);
 
-  for (const splash of splashes) {
-    const y = sampleSurface(surface, splash.x, splash.z, time).height;
-    burst(s, "splash", surface.splashEffect, splash.x, y, splash.z, 0, 0, splash.size);
+  for (let i = 0; i < splashes.length; i++) {
+    const splash = splashes[i]!;
+    QUERY.x = splash.x;
+    QUERY.z = splash.z;
+    const y = sampleSurfaceInto(surface, QUERY, WATER).height;
+    const b = burst(s, "splash", surface.splashEffect);
+    b.x = splash.x;
+    b.y = y;
+    b.z = splash.z;
+    b.nx = b.nz = 0;
+    b.size = splash.size;
     if (!splash.node) continue;
     const e = s.splash;
     e.position.set(splash.x, y, splash.z);
     e.speed = splash.speed;
     e.size = splash.size;
     e.surface = surface;
-    world._sendMessage([splash.node], "onWaterSplash", e);
+    s.to[0] = splash.node;
+    world._sendMessage(s.to, "onWaterSplash", e);
   }
 
-  for (const impact of impacts) {
-    burst(s, "impact", impact.surface.impactEffect, impact.x, impact.y, impact.z, impact.nx, impact.nz, impact.size);
+  for (let i = 0; i < impacts.length; i++) {
+    const impact = impacts[i]!;
+    const b = burst(s, "impact", impact.surface.impactEffect);
+    b.x = impact.x;
+    b.y = impact.y;
+    b.z = impact.z;
+    b.nx = impact.nx;
+    b.nz = impact.nz;
+    b.size = impact.size;
     const e = s.impact;
     e.kind = impact.kind;
     e.position.set(impact.x, impact.y, impact.z);
@@ -93,7 +128,8 @@ export function deliverWaterEvents(world: World): void {
     e.waveHeight = impact.waveHeight;
     e.size = impact.size;
     e.surface = impact.surface;
-    world._sendMessage([impact.node], "onWaterImpact", e);
+    s.to[0] = impact.node;
+    world._sendMessage(s.to, "onWaterImpact", e);
   }
 }
 
@@ -103,21 +139,20 @@ export function deliverWaterEvents(world: World): void {
  */
 export function takeWaterBursts(world: World): readonly WaterBurst[] {
   const s = states.get(world);
-  if (!s || !s.bursts.length) return [];
-  const out = s.bursts.slice();
-  s.bursts.length = 0;
+  if (!s || !s.count) return NONE;
+  const n = s.count;
+  const out = s.taken;
+  for (let i = 0; i < n; i++) out[i] = s.bursts[i]!;
+  if (out.length !== n) out.length = n;
+  s.count = 0;
   return out;
 }
 
-function burst(s: EventState, kind: WaterBurst["kind"], effect: string, x: number, y: number, z: number, nx: number, nz: number, size: number): void {
-  const b = (s.pool[s.bursts.length] ??= { kind, effect, x: 0, y: 0, z: 0, nx: 0, nz: 0, size: 0 });
+/** The frame's next burst, of `kind` with `effect`; the caller sets where and how big. */
+function burst(s: EventState, kind: WaterBurst["kind"], effect: string): WaterBurst {
+  const b = (s.pool[s.count] ??= { kind, effect, x: 0.5, y: 0.5, z: 0.5, nx: 0.5, nz: 0.5, size: 0.5 });
   b.kind = kind;
   b.effect = typeof effect === "string" ? effect : "";
-  b.x = x;
-  b.y = y;
-  b.z = z;
-  b.nx = nx;
-  b.nz = nz;
-  b.size = size;
-  s.bursts.push(b);
+  s.bursts[s.count++] = b;
+  return b;
 }

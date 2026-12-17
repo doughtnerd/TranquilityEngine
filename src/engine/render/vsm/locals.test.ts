@@ -18,9 +18,10 @@ interface Pose {
   dz: number;
   angle: number;
   range: number;
+  normalBias: number;
 }
-const spot = (over: Partial<Pose> = {}): Pose => ({ id: 3, kind: "spot", x: 1, y: 4, z: 2, dx: 0, dy: -1, dz: 0, angle: Math.PI / 3, range: 12, ...over });
-const point = (over: Partial<Pose> = {}): Pose => ({ id: 8, kind: "point", x: -2, y: 1, z: 5, dx: 0, dy: 0, dz: 0, angle: 0, range: 6, ...over });
+const spot = (over: Partial<Pose> = {}): Pose => ({ id: 3, kind: "spot", x: 1, y: 4, z: 2, dx: 0, dy: -1, dz: 0, angle: Math.PI / 3, range: 12, normalBias: 0, ...over });
+const point = (over: Partial<Pose> = {}): Pose => ({ id: 8, kind: "point", x: -2, y: 1, z: 5, dx: 0, dy: 0, dz: 0, angle: 0, range: 6, normalBias: 0, ...over });
 
 function give(maps: VsmLocalMaps, p: Pose): void {
   const w = maps.pose;
@@ -32,6 +33,7 @@ function give(maps: VsmLocalMaps, p: Pose): void {
   w[LOCAL_POSE.DZ] = p.dz;
   w[LOCAL_POSE.ANGLE] = p.angle;
   w[LOCAL_POSE.RANGE] = p.range;
+  maps.normalBias[0] = p.normalBias;
   maps.add(p.id, p.kind);
 }
 
@@ -86,16 +88,29 @@ describe("VsmLocalMaps (ADR 0782 §1, wave 4)", () => {
     expect(maps.states[1]!.range).toBe(LOCAL_MAX_RANGE);
   });
 
+  it("carries each light's normal bias for forward lookups, without redrawing its pages; finds a light's place in the frame", () => {
+    const maps = new VsmLocalMaps();
+    frame(maps, spot({ normalBias: 0.02 }), point());
+    expect([maps.states[0]!.normalBias, maps.states[1]!.normalBias]).toEqual([0.02, 0]);
+    expect(frame(maps, spot({ normalBias: 0.05 }), point())[0]!.invalidate).toBe(false);
+    expect(maps.states[0]!.normalBias).toBe(0.05);
+    // Its place is its forward row's (`VirtualShadows.firstForwardLight` + place); a light not given this frame has none.
+    expect([maps.indexOf(3), maps.indexOf(8), maps.indexOf(99)]).toEqual([0, 1, -1]);
+    frame(maps, point());
+    expect([maps.indexOf(8), maps.indexOf(3)]).toEqual([0, -1]);
+  });
+
   it("allocates nothing in a steady frame, nor when a light moves", async () => {
     const maps = new VsmLocalMaps();
     // As the renderer gives them: each light's fields written into the maps' pose, one moving every frame.
-    const lights = [spot(), point(), spot({ id: 4, x: 9 }), spot({ id: 5 })];
+    const lights = [spot({ normalBias: 0.03 }), point(), spot({ id: 4, x: 9, normalBias: 0.1 }), spot({ id: 5 })];
     const run = () => {
       for (let i = 0; i < 200; i++) {
         maps.begin();
         lights[3]!.x = i * 0.01;
         for (let j = 0; j < lights.length; j++) give(maps, lights[j]!);
         maps.end();
+        maps.indexOf(5);
       }
     };
     for (let i = 0; i < 20; i++) run();

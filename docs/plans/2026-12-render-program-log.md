@@ -789,3 +789,52 @@
 - **To tune on a GPU:** light-grid size, cell lights, hysteresis 0.9, voxel sizes, terrain albedo 0.25, sun cone,
   sky mip rule, SH scale. Check the plaza at GI low on WebGPU: sun bounce, sign emissive, wall leaks, probe blotches.
 - **Checks:** typecheck clean after merge; 58 tests in 14 files; 62 node bench tests; naga on the new WGSL.
+
+## 2026-12-17: no-GPU program merged 0782 wave 4 (T22–T24)
+
+- **T22:** local clip matrices in `vsm/pageMath.ts` from typed-array poses; KSL `vsmLocalBounds` (fixes a bug: a box
+  corner behind the light took the whole face).
+- **T23:** `vsm/locals.ts` (`VsmLocalLights`, `VsmViewLocals` 16 slots a camera, `VsmLocalMaps`); the task runs with
+  local lights and no sun; `rg32uint` local mask, 4 bits a slot; local SMRT capped at 30° or 3×3 PCF; materials bind
+  `mycoVsmSlots0/1`.
+- **T24:** with `Graphics.virtualShadows` on WebGPU, shadowed spot and point lights get VSM requests, no Babylon map.
+- **Found:** the VSM sun path allocated ~50 B a frame (request numbers re-stored, a fractional helper return); fixed,
+  caught by a new `lightingVirtualSteadyFrame.test.ts` (must stay in its own file). `contactShadows.test.ts` fails 2
+  tests at base `41178bb1` (pre-existing).
+- **Owner:** blended and probe draws get unshadowed local lights under VSM (no local forward lookup); 16 local maps
+  across cameras; the sun's SMRT cone lacks the /0.3 that 0688 and 0783 imply; only a mesh's first 8 lights get slots.
+- **To tune on a GPU:** local cone cap, `LOCAL_NEAR` 0.05 m, `LOCAL_FRONT`, local bias and step, rays and steps,
+  capacity, slot-rectangle widening. Check face seams, spot edges, slot swaps without flicker.
+- **Checks:** typecheck clean after merge; 176 tests in 18 files; naga 27/27.
+
+## 2026-12-17: no-GPU program merged 0783 T24/T25 and the CPU allocation open list (W4-A)
+
+- **0783 T24/T25:** seven views, reference mode, eight View entries, two Profiler rows, 15 counters. MegaLights
+  citations corrected to Narkowicz and Costa (SIGGRAPH 2025). Gates still skipped: counters aren't on public
+  `FrameStats` (owner: add them, and how the bench enables reference mode).
+- **Allocations (steady-frame tests, each failing with its source reverted):** visibility with two occluding cameras
+  22.4 KB → ~165 B a frame (bounded 256 B: `performance.now()` boxing, the sort under Vitest's module runner);
+  probes 4.5 KB → 0; animated slot override 5.4 KB → ~600 B (Babylon's decorated getters, bounded 1 KB); water
+  events 70–90 KB → ~6.5 KB (sampler residue ~70 B a sample, bounded 8 KB, owner).
+- **New:** `core/sortIndices.ts` (stable index sort); water `*Into` samplers; `takeWater*` return pooled objects valid
+  until the next take.
+- **Fixes:** `CopyTextures.follow` fills emissive, metallic and ambient maps; probe copies follow late textures.
+- **Not done:** `core/behaviourLifecycle.sendMessage` allocates a Set and a copy per event (core, left alone).
+- **Owner:** debug image 8 B a pixel and reference sums 32 B a pixel, both on demand.
+- **Checks:** typecheck clean after merge; 354 tests in 39 files.
+
+## 2026-12-17: owner decisions
+
+- **Yes:** many-lights counters go on public `FrameStats` and the `compare.mjs` gates are un-skipped (queued to the
+  0783 waves 3–5 lead); water events' ~6.5 KB a frame residue accepted for now; on-demand debug image (8 B a pixel)
+  and reference sums (32 B a pixel) accepted.
+
+## 2026-12-17: no-GPU program merged the VSM local-light forward lookup (owner asked)
+
+- `vsm/receiver.ts` `mycoVsmLocalLight`: face, mip from footprint, first valid page, bias, 2×2 bilinear compare;
+  KSL `VSM_LOCAL_MAPS` (`vsmLocalReaches`: no maps or out of range reads lit). Per-light forward rows in
+  `VsmBuffers.lights` from `VirtualShadows.firstForwardLight`; the material binds them where the mask doesn't fit.
+- **Fix:** a draw into a target of another size computes its own footprint (also changes the sun's forward lookup).
+- **Cost:** ~17 buffer reads and 4 depth loads per shadowed local light per forward pixel, up to 8 lights a mesh.
+- **Limits:** probe captures read the previous frame's maps; forward draws mark no pages; no soft forward filtering.
+- **Checks:** typecheck clean after merge; 166 tests in 14 files; naga 28/28.

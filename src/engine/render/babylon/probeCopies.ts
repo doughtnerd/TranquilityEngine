@@ -11,6 +11,7 @@ import { onOwnerDisposed } from "./materialClone";
 import { MycoProbeBlendPlugin } from "./probeBlend";
 import type { ProbeHit } from "./probes";
 import type { MaterialPropertyValue } from "../components";
+import { followTextures } from "./copyTextures";
 import { applySlotOverrides } from "./materialOverrides";
 import { unmarked } from "./materialDirty";
 
@@ -93,6 +94,9 @@ export class ProbeCopies {
       }
       state.stamp = stamp;
     }
+    // A base whose maps arrived after this copy was taken (an override copy following its own base's, which changes
+    // no stamp): the copy takes them too, on the next ask.
+    followTextures(m, base, false);
     if (state.intensity !== hit.intensity) {
       state.intensity = hit.intensity;
       m.environmentIntensity = hit.intensity;

@@ -68,6 +68,20 @@ export function swashReach(height: number): number {
  * (calm water runs up nothing, a storm further). Without waves, or at height 0, it is all zeros: no run-up.
  */
 export function swashUniform(packed: PackedWaves, height: number, waveScale: number, out: number[] = [0, 0, 0, 0]): number[] {
+  UNIFORM_OF.swash = height;
+  UNIFORM_OF.waveScale = waveScale;
+  return swashUniformOf(packed, UNIFORM_OF, out);
+}
+
+/** Where `swashUniform` hands its numbers on. */
+const UNIFORM_OF = { swash: 0.5, waveScale: 0.5 };
+
+/**
+ * @internal `swashUniform` for the surface `of` (its `swash` and `waveScale`): handed in fields, since V8 boxes a number
+ * passed across a call it doesn't inline (a sampler works it out for every sample).
+ */
+export function swashUniformOf(packed: PackedWaves, of: { readonly swash: number; readonly waveScale: number }, out: number[]): number[] {
+  const height = of.swash, waveScale = of.waveScale;
   const scale = Number.isFinite(waveScale) ? Math.max(waveScale, 0) : 1;
   const h = cleanSwash(height) * scale;
   let best = -1, amp = 0;
@@ -249,6 +263,24 @@ function smoothstep(a: number, b: number, x: number): number {
  * reads). With the run-up off or far from shore: level and rate 0.
  */
 export function swashLevel(packed: PackedWaves, uniform: readonly number[], rx: number, rz: number, shore: number, sx: number, sz: number, out: SwashResult = { level: 0, rate: 0 }): SwashResult {
+  LEVEL_AT.px = rx;
+  LEVEL_AT.pz = rz;
+  LEVEL_SITE.shore = shore;
+  LEVEL_SITE.sx = sx;
+  LEVEL_SITE.sz = sz;
+  return swashLevelAt(packed, uniform, LEVEL_AT, LEVEL_SITE, out);
+}
+
+/** Where `swashLevel` hands its point and site on. */
+const LEVEL_AT = { px: 0.5, pz: 0.5 };
+const LEVEL_SITE = { shore: 0.5, sx: 0.5, sz: 0.5 };
+
+/**
+ * @internal `swashLevel` at the rest position in `at` (`px`, `pz`) with the shore distance and seaward direction in
+ * `site` (as `sampleShoreSiteAt` writes them): handed in fields, since V8 boxes a number passed across a call.
+ */
+export function swashLevelAt(packed: PackedWaves, uniform: readonly number[], at: { readonly px: number; readonly pz: number }, site: { readonly shore: number; readonly sx: number; readonly sz: number }, out: SwashResult): SwashResult {
+  const rx = at.px, rz = at.pz, shore = site.shore, sx = site.sx, sz = site.sz;
   out.level = 0;
   out.rate = 0;
   const h = uniform[0];

@@ -57,8 +57,8 @@ describe("WaterImpactDetector", () => {
       const g = createGerstnerResult();
       for (let t = 0; t < 20; t += 1 / 60) {
         const packed = packWaves(waves, scale, t);
-        const sample = (x: number, z: number) => {
-          gerstner(packed, x, z, g);
+        const sample = (p: WaterImpactPoint) => {
+          gerstner(packed, p.x, p.z, g);
           return { height: g.dy, vx: g.vx, vy: g.vy, vz: g.vz, waveHeight: 2 * g.amplitude };
         };
         if (d.check([wallPoint], sample, t).length > 0) fired.push(t);

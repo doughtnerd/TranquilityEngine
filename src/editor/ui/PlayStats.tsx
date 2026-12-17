@@ -9,7 +9,7 @@ import type { PlaySession } from "../playMode";
 import { formatBytes } from "../../engine/core/byteSize";
 import { Graphics } from "../../engine/render/Graphics";
 import type { FrameStats } from "../../engine/render/frameStats";
-import { StatsCollector, clusterStatsRow, fieldStatsRow, shadowPagesRow, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
+import { StatsCollector, clusterStatsRow, fieldStatsRow, lightRaysRow, sampledLightsRow, shadowPagesRow, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
 import { persisted } from "../preferences";
 import { InputOverlay } from "./InputOverlay";
 import { usePopover } from "../widgets/popover";
@@ -207,6 +207,7 @@ function WorldRows(props: { w: WorldStats; ms: (v: number | null | undefined) =>
           <ClusterRow r={r} />
           <FieldRow r={r} />
           <ShadowPagesRow r={r} />
+          <SampledLightsRows r={r} />
           <tr>
             <th>GPU</th>
             <td colSpan={2} data-stat="gpu">
@@ -278,6 +279,38 @@ function ShadowPagesRow(props: { r: NonNullable<WorldStats["render"]> }) {
         {row.detail}
       </td>
     </tr>
+  );
+}
+
+/** The many-lights pass's counters (ADR 0783 §10), read back from the GPU a few frames late; no rows without it. */
+function SampledLightsRows(props: { r: NonNullable<WorldStats["render"]> }) {
+  const lights = sampledLightsRow(props.r);
+  const rays = lightRaysRow(props.r);
+  return (
+    <>
+      {lights && (
+        <tr>
+          <th>Sampled lights</th>
+          <td data-stat="sampled-lights" title="Local lights in the many-lights pass's table, sampled per pixel (counters read back a few frames late, over every view)">
+            {lights.lights}
+          </td>
+          <td class="sub" data-stat="sampled-lights-detail">
+            {lights.detail}
+          </td>
+        </tr>
+      )}
+      {rays && (
+        <tr>
+          <th>Light rays</th>
+          <td data-stat="light-rays" title="Shadow rays the many-lights pass traced last frame, by what answered them (read back a few frames late)">
+            {rays.rays}
+          </td>
+          <td class="sub" data-stat="light-rays-detail">
+            {rays.detail}
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 

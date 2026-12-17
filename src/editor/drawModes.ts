@@ -8,7 +8,7 @@ export interface DrawModeChoice {
   readonly unavailable: string | null;
 }
 
-const MODES: readonly { mode: DebugView; label: string; title: string; clusters?: true; field?: true; vsm?: true }[] = [
+const MODES: readonly { mode: DebugView; label: string; title: string; clusters?: true; field?: true; vsm?: true; lights?: true }[] = [
   { mode: "none", label: "Shaded", title: "Draw the scene as it looks" },
   { mode: "overdraw", label: "Transparent overdraw", title: "Colour each pixel by how many transparent layers cover it (particles, sprites, water, glass); opaque geometry shows dark grey" },
   { mode: "lightmapDensity", label: "Lightmap texel density", title: "Colour each Contribute GI renderer by its lightmap texels per metre against the scene's target, with a checker of its texels" },
@@ -25,17 +25,27 @@ const MODES: readonly { mode: DebugView; label: string; title: string; clusters?
   { mode: "vsmCache", label: "Shadow page cache", title: "Colour each shadow page: green kept from an earlier frame, red drawn this frame, yellow redrawn every frame for moving objects", vsm: true },
   { mode: "vsmPool", label: "Shadow page pools", title: "Show the virtual shadow maps' page pools themselves: the still casters' pages, then the moving objects' pages", vsm: true },
   { mode: "vsmRays", label: "Shadow rays", title: "Colour each pixel by the share of soft-shadow rays it traced: blue none (hard shadow, or skipped as lit), orange all", vsm: true },
+  { mode: "lightsComplexity", label: "Light complexity", title: "Colour each pixel by how many local lights reach its cell of the light grid: blue few, red at the tier's cap", lights: true },
+  { mode: "lightsPicked", label: "Lights picked", title: "Colour each pixel by the local light it sampled this frame, a colour per light", lights: true },
+  { mode: "lightsListed", label: "Light lists", title: "Colour each pixel by its tile's list of visible lights (blue short, red full), dimmed where few samples came from the list", lights: true },
+  { mode: "lightsTrace", label: "Light rays", title: "Colour each pixel by what answered its shadow rays: red blocked on screen, green clear on screen, blue a virtual shadow map, cyan the distance field, magenta nothing knew (lit: a possible leak)", lights: true },
+  { mode: "lightsNoisy", label: "Lights before denoising", title: "Show the local lights' lighting as shaded, before the temporal and spatial filters", lights: true },
+  { mode: "lightsHistory", label: "Light history", title: "Colour each pixel by its lighting history: red one frame, green the longest; blue where its samples came from the visible list", lights: true },
+  { mode: "lightsRatio", label: "Light shadow ratio", title: "Show the local lights' shadow ratio (shadowed over unshadowed light) that clear coat, sheen and other extra lobes multiply by: white lit, black shadowed", lights: true },
+  { mode: "lightsReference", label: "Lights reference", title: "Shade the scene with reference lighting: 64 frames of the local lights accumulated with the filters off; hold the camera still while it converges", lights: true },
 ];
 
 /**
- * The scene view's draw modes (ADR 0674, 0690 §8, 0781 §5, 0784 §11, 0782), in the View menu's order. The cluster views
- * carry `clusterReason` (the viewport's `clusterViewsUnavailable`: clusters draw on WebGPU only) as why they can't be
- * chosen, the distance field views `fieldReason` (`fieldViewsUnavailable`: WebGPU with r8unorm storage textures), the
- * virtual shadow maps views `vsmReason` (`virtualShadowViewsUnavailable`: WebGPU, a tier with virtual shadow maps).
+ * The scene view's draw modes (ADR 0674, 0690 §8, 0781 §5, 0784 §11, 0782, 0783 §10), in the View menu's order. The
+ * cluster views carry `clusterReason` (the viewport's `clusterViewsUnavailable`: clusters draw on WebGPU only) as why
+ * they can't be chosen, the distance field views `fieldReason` (`fieldViewsUnavailable`: WebGPU with r8unorm storage
+ * textures), the virtual shadow maps views `vsmReason` (`virtualShadowViewsUnavailable`: WebGPU, a tier with virtual
+ * shadow maps), the many-lights views and reference mode `lightsReason` (`manyLightsViewsUnavailable`: WebGPU, a tier
+ * that samples its local lights).
  */
-export function drawModeChoices(clusterReason: string | null, fieldReason: string | null, vsmReason: string | null): DrawModeChoice[] {
+export function drawModeChoices(clusterReason: string | null, fieldReason: string | null, vsmReason: string | null, lightsReason: string | null): DrawModeChoice[] {
   return MODES.map((m) => {
-    const reason = m.clusters ? clusterReason : m.field ? fieldReason : m.vsm ? vsmReason : null;
+    const reason = m.clusters ? clusterReason : m.field ? fieldReason : m.vsm ? vsmReason : m.lights ? lightsReason : null;
     return { mode: m.mode, label: m.label, title: reason ?? m.title, unavailable: reason };
   });
 }

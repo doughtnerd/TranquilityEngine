@@ -110,7 +110,8 @@ export function poolLayout(tier: VirtualShadowTier, capacities: VsmCapacities): 
     bytes: {
       pageTable: words(entries, PAGE_ENTRY.WORDS),
       maps: words(maps, MAP.WORDS),
-      lights: words(capacities.views * MAX_SLOTS, LIGHT.WORDS),
+      // Each view's slots, then the frame's lights with maps for forward lookups (`VirtualShadows.firstForwardLight`).
+      lights: words(capacities.views * MAX_SLOTS + capacities.localLights, LIGHT.WORDS),
       requests: words(Math.ceil(entries / 32), 1),
       physical: words(staticPages, PHYSICAL.WORDS),
       lists: words(LISTS.COUNT, LIST.WORDS),

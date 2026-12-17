@@ -10,9 +10,26 @@ import { EVERYTHING } from "../core/layers";
 import { pixelCenterOffset, pixelPerfectView } from "./pixelPerfect";
 import type { PixelGrid } from "./RenderSurface";
 import { renderTextureSize } from "./renderTextureAsset";
-import { viewportRect } from "./viewportRect";
+import { viewportRectInto, type ViewportRect } from "./viewportRect";
 
 export type Projection = "orthographic" | "perspective";
+
+/**
+ * The camera maths' scratch records (the pixel grid, the camera's rectangle on it, its viewport fractions and its device
+ * pixel size): each method fills one and reads it before returning, so no record is made a call (W2-A).
+ */
+const GRID: { width: number; height: number; pixelRatio: number; texture: boolean } = { width: 0, height: 0, pixelRatio: 1, texture: false };
+const RECT = { x: 0, y: 0, width: 0, height: 0 };
+const VIEWPORT: ViewportRect = { x: 0, y: 0, width: 0, height: 0 };
+const SIZE = { width: 0, height: 0 };
+
+function grid(width: number, height: number, pixelRatio: number, texture: boolean): PixelGrid & { texture: boolean } {
+  GRID.width = width;
+  GRID.height = height;
+  GRID.pixelRatio = pixelRatio;
+  GRID.texture = texture;
+  return GRID;
+}
 
 /** Renders the scene from its node's position, looking along +Z (left-handed, ADR 0164). */
 @component("engine.Camera")
@@ -80,26 +97,39 @@ export class Camera extends Component {
    * for the render surface (the editor's wireframe draws at the project's display, not the editor's canvas).
    */
   private pixelGrid(canvas?: { readonly width: number; readonly height: number }): PixelGrid & { texture: boolean } {
+    // Filled into one record the camera maths reads at once (W2-A: the visibility stage asks every frame).
     if (this.targetTexture) {
       const size = renderTextureSize(this.targetTexture);
-      if (size) return { width: size.width, height: size.height, pixelRatio: 1, texture: true };
+      if (size) return grid(size.width, size.height, 1, true);
     }
-    if (canvas) return { width: canvas.width, height: canvas.height, pixelRatio: 1, texture: false };
+    if (canvas) return grid(canvas.width, canvas.height, 1, false);
     const render = this._world.render;
     if (render) {
-      const grid = render.pixelGrid ? render.pixelGrid() : render.canvas ? { width: render.canvas.clientWidth, height: render.canvas.clientHeight, pixelRatio: 1 } : null;
-      if (grid && grid.width > 0 && grid.height > 0) return { ...grid, texture: false };
+      if (render.pixelGrid) {
+        const g = render.pixelGrid();
+        if (g.width > 0 && g.height > 0) return grid(g.width, g.height, g.pixelRatio, false);
+      } else if (render.canvas && render.canvas.clientWidth > 0 && render.canvas.clientHeight > 0) return grid(render.canvas.clientWidth, render.canvas.clientHeight, 1, false);
     }
-    const { width, height } = this._world.settings.display;
-    return { width, height, pixelRatio: 1, texture: false };
+    const display = this._world.settings.display;
+    return grid(display.width, display.height, 1, false);
   }
 
   /** The camera's rectangle in pixels of the grid it draws on, origin top-left: a render texture's whole area, else its viewport rectangle on the canvas (ADR 0056). */
   private pixelRect(grid = this.pixelGrid()): { x: number; y: number; width: number; height: number } {
-    const { width: cw, height: ch } = grid;
-    if (grid.texture) return { x: 0, y: 0, width: cw, height: ch };
-    const { x, y, width: w, height: h } = viewportRect(this.viewportPosition, this.viewportSize);
-    return { x: x * cw, y: (1 - y - h) * ch, width: w * cw, height: h * ch };
+    const cw = grid.width, ch = grid.height;
+    const r = RECT;
+    if (grid.texture) {
+      r.x = r.y = 0;
+      r.width = cw;
+      r.height = ch;
+      return r;
+    }
+    const v = viewportRectInto(VIEWPORT, this.viewportPosition, this.viewportSize);
+    r.x = v.x * cw;
+    r.y = (1 - v.y - v.height) * ch;
+    r.width = v.width * cw;
+    r.height = v.height * ch;
+    return r;
   }
 
   /** Width / height of what the camera draws: its viewport rectangle on the canvas, or its render texture (ADR 0073, 0558). The renderer draws at this aspect. */
@@ -145,10 +175,13 @@ export class Camera extends Component {
    * pixel ratio the surface applied, render scale included): what pixel-perfect zoom and snapping count.
    * @internal
    */
-  _devicePixelSize(): { width: number; height: number } {
+  _devicePixelSize(): { readonly width: number; readonly height: number } {
     const grid = this.pixelGrid();
     const r = this.pixelRect(grid);
-    return { width: Math.round(r.width * grid.pixelRatio), height: Math.round(r.height * grid.pixelRatio) };
+    // One record, read at once by its callers (the visibility stage each frame): refilled by the next call.
+    SIZE.width = Math.round(r.width * grid.pixelRatio);
+    SIZE.height = Math.round(r.height * grid.pixelRatio);
+    return SIZE;
   }
 
   /**

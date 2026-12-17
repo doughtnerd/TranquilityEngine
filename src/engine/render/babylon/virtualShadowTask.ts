@@ -299,6 +299,13 @@ class SceneShadows {
         const v = views.get(camera);
         return v && light ? v.locals.slotOf((light as { uniqueId: number }).uniqueId) : -1;
       },
+      // The local lookup (blended draws, probe faces): the frame's lights with maps, whatever the camera.
+      lights: storage(b.lights),
+      localBias: tier.localLodBias,
+      forwardLight: (light) => {
+        const i = light ? this.localMaps.indexOf((light as { uniqueId: number }).uniqueId) : -1;
+        return i < 0 ? -1 : this.shadows.firstForwardLight + i;
+      },
     };
   }
 
@@ -358,6 +365,8 @@ class SceneShadows {
     this.shadows.encodeFrame(this.engine._renderEncoder);
     // The receivers look up at marking's level: the tier's bias plus this frame's pool pressure (`vsm/pressure.ts`).
     (this.material as { sunBias: number }).sunBias = this.tier.lodBias + this.shadows.lodBias;
+    const localBias = this.tier.localLodBias + this.shadows.lodBias;
+    if (this.material.localBias !== localBias) (this.material as { localBias: number }).localBias = localBias;
     // Volumetric fog reads the coarse level, the one marking keeps resident (ADR 0782 §5, T17).
     (this.material as { coarseLevel: number }).coarseLevel = coarseLevel(r.shadowDistance, this.tier.firstLevel, this.tier.lastLevel);
   }
@@ -431,6 +440,7 @@ class SceneShadows {
       const i = id < 0 ? -1 : lights.indexOf(id);
       if (i < 0) continue;
       for (let k = 0; k < LOCAL_POSE.WORDS; k++) maps.pose[k] = lights.poses[i * LOCAL_POSE.WORDS + k]!;
+      maps.normalBias[0] = lights.normalBias[i]!;
       maps.add(id, lights.points[i] ? "point" : "spot");
     }
   };

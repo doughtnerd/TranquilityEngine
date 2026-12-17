@@ -18,7 +18,7 @@
  * reservoir's, the merge's, the grid walk's start, a sample's point on its light), as PCG's output permutation
  * (Jarzynski and Olano, "Hash Functions for GPU Rendering", JCGT 2020).
  *
- * References: Tatarchuk et al., "MegaLights", SIGGRAPH 2025 Advances, p. 14–16 (ideas only).
+ * References: Narkowicz and Costa, "MegaLights", SIGGRAPH 2025 Advances, p. 14–16 (ideas only).
  */
 import { shaderSource } from "../shaderSource/shaderSource";
 import { LIST_TILE } from "./layout";

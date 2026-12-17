@@ -271,6 +271,20 @@ export interface DepthMapSample {
  * the gradient of the shore distance. Outside the square: deep water, far from shore.
  */
 export function sampleDepthMap(map: WaterDepthMap, x: number, z: number, out: DepthMapSample = { depth: 0, shore: 0, gx: 0, gz: 0 }): DepthMapSample {
+  AT.px = x;
+  AT.pz = z;
+  return sampleDepthMapAt(map, AT, out);
+}
+
+/** Where `sampleDepthMap` hands its point on. */
+const AT = { px: 0.5, pz: 0.5 };
+
+/**
+ * @internal `sampleDepthMap` at the local point in `at` (`px`, `pz`): a sampler called many times a frame hands its
+ * point in fields, since V8 boxes a number passed across a call it doesn't inline.
+ */
+export function sampleDepthMapAt(map: WaterDepthMap, at: { readonly px: number; readonly pz: number }, out: DepthMapSample): DepthMapSample {
+  const x = at.px, z = at.pz;
   const n = map.resolution, size = map.size, half = size / 2;
   if (!(Math.abs(x) <= half && Math.abs(z) <= half)) {
     out.depth = DEEP_WATER_DEPTH; out.shore = FAR_FROM_SHORE; out.gx = 0; out.gz = 0;
@@ -306,18 +320,34 @@ export interface ShoreSite {
  * deep water far from shore, with no direction.
  */
 export function sampleShoreSite(map: WaterDepthMap | null, x: number, z: number, out: ShoreSite = { depth: 0, shore: 0, sx: 0, sz: 0 }): ShoreSite {
+  SITE_AT.px = x;
+  SITE_AT.pz = z;
+  return sampleShoreSiteAt(map, SITE_AT, out);
+}
+
+/** Where `sampleShoreSite` hands its point on, and where `sampleShoreSiteAt` reads the map's three texels from. */
+const SITE_AT = { px: 0.5, pz: 0.5 };
+const TEXEL_AT = { px: 0.5, pz: 0.5 };
+
+/** @internal `sampleShoreSite` at the local point in `at` (`px`, `pz`), handed in fields as `sampleDepthMapAt` is. */
+export function sampleShoreSiteAt(map: WaterDepthMap | null, at: { readonly px: number; readonly pz: number }, out: ShoreSite): ShoreSite {
   if (!map) {
     out.depth = DEEP_WATER_DEPTH; out.shore = FAR_FROM_SHORE; out.sx = 0; out.sz = 0;
     return out;
   }
+  const x = at.px, z = at.pz;
   const s = siteScratch;
-  sampleDepthMap(map, x, z, s);
+  sampleDepthMapAt(map, at, s);
   out.depth = s.depth;
   out.shore = s.shore;
   const h = map.size / map.resolution;
-  const gx = sampleDepthMap(map, x + h, z, s).shore - out.shore;
-  const gz = sampleDepthMap(map, x, z + h, s).shore - out.shore;
-  const len = Math.hypot(gx, gz);
+  TEXEL_AT.px = x + h;
+  TEXEL_AT.pz = z;
+  const gx = sampleDepthMapAt(map, TEXEL_AT, s).shore - out.shore;
+  TEXEL_AT.px = x;
+  TEXEL_AT.pz = z + h;
+  const gz = sampleDepthMapAt(map, TEXEL_AT, s).shore - out.shore;
+  const len = Math.sqrt(gx * gx + gz * gz); // not Math.hypot, which V8 doesn't inline (it boxes its numbers)
   out.sx = len > 1e-6 ? gx / len : 0;
   out.sz = len > 1e-6 ? gz / len : 0;
   return out;

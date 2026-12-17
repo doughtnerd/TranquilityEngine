@@ -430,6 +430,8 @@ export interface DenoiseInputs {
 /** One view's filters and histories, sized for its largest viewport. */
 export class Denoise {
   private readonly kernel: GpuKernel;
+  /** The colour histories (`HISTORY_BYTES` a pixel), read and written in turn; `latest` is the one written last. */
+  readonly histories: readonly [GpuBuffer, GpuBuffer];
   private readonly history: [GpuBuffer, GpuBuffer];
   private readonly geometry: [GpuBuffer, GpuBuffer];
   private readonly dispatches = [
@@ -466,11 +468,17 @@ export class Denoise {
     const pixels = Math.max(1, maxWidth * maxHeight);
     const make = (label: string, bytes: number): GpuBuffer => device.createBuffer({ size: pixels * bytes, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: `many lights ${label}` });
     this.history = [make("history 0", HISTORY_BYTES), make("history 1", HISTORY_BYTES)];
+    this.histories = this.history;
     this.geometry = [make("history geometry 0", GEOMETRY_BYTES), make("history geometry 1", GEOMETRY_BYTES)];
   }
 
   get ready(): Promise<string[]> {
     return this.kernel.ready;
+  }
+
+  /** Which of `histories` the last `encode` wrote (0 before any). */
+  get latest(): number {
+    return 1 - ((this.frame + 1) & 1);
   }
 
   /** Record the temporal then the spatial filter over the `width × height` viewport; the histories swap. */

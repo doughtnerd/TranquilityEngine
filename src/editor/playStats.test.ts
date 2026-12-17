@@ -4,13 +4,16 @@ import { Engine } from "../engine";
 import { addEditorOverlay } from "../engine/editor";
 import { FakeRenderSurface } from "../engine/render/fakeViewport";
 import { FrameWindow } from "./frameWindow";
-import { StatsCollector, clusterStatsRow, fieldStatsRow, shadowPagesRow, takeSnapshot } from "./playStats";
+import { StatsCollector, clusterStatsRow, fieldStatsRow, lightRaysRow, sampledLightsRow, shadowPagesRow, takeSnapshot } from "./playStats";
 import { playStatsTables } from "./contributions";
 import { cleanPlayGizmos, installPlayGizmos, outlineShown, playGizmos, updatePlayGizmos } from "./playGizmos";
 import type { PlaySession } from "./playMode";
 
 /** The Gizmos settings a fresh editor starts with. */
 const DEFAULT_PLAY_GIZMOS = { enabled: true, navigation: false, outline: true, other: true };
+
+/** The many-lights counters of a frame without the pass (ADR 0783 §10). */
+const NO_LIGHTS = { sampledLights: 0, lightGridIndices: 0, lightCappedCells: 0, lightPoolOverflowCells: 0, lightSamples: 0, lightRaysScreenBlocked: 0, lightRaysScreenClear: 0, lightRaysVirtualMap: 0, lightRaysDistanceField: 0, lightRaysUnknown: 0, lightRaysDuplicate: 0, lightPagesRequested: 0, lightListLength: 0, lightHistoryResets: 0, lightReferenceFrames: 0 };
 
 describe("play stats: the frame window", () => {
   it("reports current, min and average fps over the window", () => {
@@ -123,7 +126,7 @@ describe("play stats: plugin tables (T34)", () => {
 });
 
 describe("play stats: the Clusters row (ADR 0781 §7)", () => {
-  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0 };
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0, ...NO_LIGHTS };
 
   it("is left out when no cluster mesh drew", () => {
     expect(clusterStatsRow(base)).toBeNull();
@@ -137,7 +140,7 @@ describe("play stats: the Clusters row (ADR 0781 §7)", () => {
 });
 
 describe("play stats: the Distance field row (ADR 0784 §11)", () => {
-  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0 };
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0, ...NO_LIGHTS };
 
   it("is left out without a field", () => {
     expect(fieldStatsRow(base)).toBeNull();
@@ -152,7 +155,7 @@ describe("play stats: the Distance field row (ADR 0784 §11)", () => {
 });
 
 describe("play stats: the Shadow pages row (ADR 0782 §8, wave 3 T19)", () => {
-  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0 };
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0, ...NO_LIGHTS };
 
   it("is left out without virtual shadow maps", () => {
     expect(shadowPagesRow(base)).toBeNull();
@@ -163,5 +166,28 @@ describe("play stats: the Shadow pages row (ADR 0782 §8, wave 3 T19)", () => {
     expect(shadowPagesRow({ ...base, vsmPagesRequested: 4100, vsmPagesResident: 4096, vsmPageFailures: 90, vsmLodBias: 0.5 })!.detail).toBe(`resident ${(4096).toLocaleString()} · drawn 0 · composed 0 · no page 90 · pool pressure +0.50 levels`);
     // The pool still filling from rest (no request read back yet) shows the row.
     expect(shadowPagesRow({ ...base, vsmPagesResident: 64 })!.pages).toBe("0");
+  });
+});
+
+describe("play stats: the Sampled lights and Light rays rows (ADR 0783 §10, T25)", () => {
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0, ...NO_LIGHTS };
+
+  it("are left out without the many-lights pass", () => {
+    expect(sampledLightsRow(base)).toBeNull();
+    expect(lightRaysRow(base)).toBeNull();
+  });
+
+  it("shows the table's lights with the grid, samples, list length and resets; capped cells, a full pool and reference frames only when there are any", () => {
+    const on = { ...base, sampledLights: 520, lightGridIndices: 41000, lightSamples: 820000, lightListLength: 6.25, lightHistoryResets: 1200 };
+    expect(sampledLightsRow(on)).toEqual({ lights: "520", detail: `grid ${(41000).toLocaleString()} · samples ${(820000).toLocaleString()} · list 6.3 · history resets ${(1200).toLocaleString()}` });
+    expect(sampledLightsRow({ ...on, lightCappedCells: 3, lightPoolOverflowCells: 2, lightReferenceFrames: 64 })!.detail).toBe(`grid ${(41000).toLocaleString()} · samples ${(820000).toLocaleString()} · list 6.3 · history resets ${(1200).toLocaleString()} · capped cells 3 · pool full 2 · reference 64 frames`);
+    // A table read back before any sample (the first frames): the row shows.
+    expect(sampledLightsRow({ ...base, sampledLights: 12 })!.lights).toBe("12");
+  });
+
+  it("totals the rays and splits them by the source that answered; shared rays and pages only when there are any", () => {
+    const on = { ...base, sampledLights: 8, lightRaysScreenBlocked: 100, lightRaysScreenClear: 300, lightRaysVirtualMap: 40, lightRaysDistanceField: 0, lightRaysUnknown: 60 };
+    expect(lightRaysRow(on)).toEqual({ rays: "500", detail: "screen blocked 100 · clear 300 · map 40 · field 0 · unknown 60" });
+    expect(lightRaysRow({ ...on, lightRaysDuplicate: 25, lightPagesRequested: 7 })!.detail).toBe("screen blocked 100 · clear 300 · map 40 · field 0 · unknown 60 · shared 25 · pages 7");
   });
 });

@@ -60,9 +60,25 @@ export interface RenderPolicy {
  * @internal The scene view's draw modes: shaded, the transparent overdraw view (ADR 0674), a lightmap debug view
  * (ADR 0690 §8): texel density, atlas charts, or the baked lighting alone; or a cluster debug view (ADR 0781 §5, the id
  * pass, WebGPU only): a colour per cluster, per triangle of each cluster, or per cluster LOD level; a distance field
- * debug view (ADR 0784 §11); or a virtual shadow maps debug view (ADR 0782, below).
+ * debug view (ADR 0784 §11); a virtual shadow maps debug view (ADR 0782, below); or a many-lights debug view (ADR 0783).
  */
-export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate" | VsmDebugView;
+export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate" | VsmDebugView | ManyLightsDebugView;
+
+/**
+ * @internal The many-lights pass's debug views and reference mode (ADR 0783 §10, T24, after Unreal's MegaLights
+ * visualisations and Light Complexity; WebGPU with the tier's many lights only): `lightsComplexity` lights in each
+ * pixel's grid cell as a heat map, `lightsPicked` the light each pixel sampled as a hashed colour, `lightsListed` its
+ * tile's visible-list length dimmed by the share sampled from it, `lightsTrace` which source answered its rays (the leak
+ * map), `lightsNoisy` the lighting before the filters, `lightsHistory` the history's length and confidence,
+ * `lightsRatio` the shadow ratio; `lightsReference` draws the scene shaded with reference mode's lighting (64 frames
+ * accumulated with the filters off, on a still camera).
+ */
+export type ManyLightsDebugView = "lightsComplexity" | "lightsPicked" | "lightsListed" | "lightsTrace" | "lightsNoisy" | "lightsHistory" | "lightsRatio" | "lightsReference";
+
+/** @internal Whether a draw mode is a many-lights debug view or reference mode (ADR 0783, T24). */
+export function isManyLightsDebugView(view: DebugView): view is ManyLightsDebugView {
+  return view === "lightsComplexity" || view === "lightsPicked" || view === "lightsListed" || view === "lightsTrace" || view === "lightsNoisy" || view === "lightsHistory" || view === "lightsRatio" || view === "lightsReference";
+}
 
 /**
  * @internal The virtual shadow maps' debug views (ADR 0782, wave 3 T18, after Unreal's VSM visualisation modes; WebGPU

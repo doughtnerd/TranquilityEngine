@@ -82,6 +82,7 @@ interface Pass {
 class Shadows implements VirtualShadows {
   readonly compiled: Promise<string[]>;
   readonly buffers: VsmBuffers;
+  readonly firstForwardLight: number;
   private isLost = false;
   private readonly layout: VsmPoolLayout;
   private readonly own: Record<Exclude<VsmResource, "params">, GpuBuffer> & { params: GpuBuffer };
@@ -96,10 +97,11 @@ class Shadows implements VirtualShadows {
   private readonly paramF: Float32Array;
   private readonly paramSlots: Uint32Array[];
   private readonly offsets: number[][];
-  /** The view slots' local lights, and a view of each view's 16 rows. */
+  /** The view slots' local lights, and a view of each view's 16 rows; then the forward rows, and a view of them. */
   private readonly lightRows: Float32Array;
   private readonly lightWords: Uint32Array;
   private readonly lightViews: Float32Array[];
+  private readonly forwardRows: Float32Array;
   private readonly binRows: Uint32Array;
   private readonly binViews: Uint32Array[];
   private readonly binLive: Uint8Array;
@@ -171,9 +173,11 @@ class Shadows implements VirtualShadows {
       this.paramSlots.push(new Uint32Array(this.params, s * PARAMS.SLOT_BYTES, PARAMS.WORDS));
       this.offsets.push([s * PARAMS.SLOT_BYTES]);
     }
-    this.lightRows = new Float32Array(capacities.views * MAX_SLOTS * LIGHT.WORDS);
+    this.firstForwardLight = capacities.views * MAX_SLOTS;
+    this.lightRows = new Float32Array((this.firstForwardLight + capacities.localLights) * LIGHT.WORDS);
     this.lightWords = new Uint32Array(this.lightRows.buffer);
     this.lightViews = Array.from({ length: capacities.views }, (_, v) => this.lightRows.subarray(v * MAX_SLOTS * LIGHT.WORDS, (v + 1) * MAX_SLOTS * LIGHT.WORDS));
+    this.forwardRows = this.lightRows.subarray(this.firstForwardLight * LIGHT.WORDS);
     this.binRows = new Uint32Array(capacities.bins * BIN.WORDS);
     this.binViews = Array.from({ length: capacities.bins }, (_, i) => this.binRows.subarray(i * BIN.WORDS, (i + 1) * BIN.WORDS));
     this.binLive = new Uint8Array(capacities.bins);
@@ -254,6 +258,7 @@ class Shadows implements VirtualShadows {
 
   setMaps(state: VsmMapsState): void {
     this.maps.update(state);
+    this.writeForward(state);
   }
 
   encodeFrame(encoder: GpuEncoder): void {
@@ -270,6 +275,7 @@ class Shadows implements VirtualShadows {
     this.dirty = this.casters.upload(this.commands, o.casters, o.dirty);
     if (this.casters.overflowed) this.maps.invalidateAll();
     this.commands.write(o.maps, 0, this.maps.words);
+    this.commands.write(o.lights, this.firstForwardLight * LIGHT.WORDS * 4, this.forwardRows);
     this.writeCommon(0);
     this.commands.write(o.params, 0, this.paramSlots[0]!);
     // Last frame's totals, then cleared for this one.
@@ -427,6 +433,33 @@ class Shadows implements VirtualShadows {
       f[at + LIGHT.NORMAL_BIAS] = slot.normalBias;
       u[at + LIGHT.FIRST_MAP] = first;
       u[at + LIGHT.KIND] = this.maps.kindOf(slot.light);
+    }
+  }
+
+  /**
+   * The forward rows (ADR 0782 §5 "Forward lookups"): `setMaps`' local lights in order, each with its maps (`NONE`
+   * when the table refused them), position, range, kind and normal bias; rows past them `NONE`. Not a view's: blended
+   * draws and probe captures read them with any camera.
+   */
+  private writeForward(state: VsmMapsState): void {
+    const f = this.lightRows, u = this.lightWords;
+    for (let i = 0; i < this.options.capacities.localLights; i++) {
+      const at = (this.firstForwardLight + i) * LIGHT.WORDS;
+      const light = i < state.localCount ? state.locals[i]! : null;
+      const first = light ? this.maps.firstMap(light.id) : NONE;
+      const sphere = first !== NONE ? this.maps.lightOf(light!.id) : null;
+      f.fill(0, at, at + LIGHT.WORDS);
+      if (!light || !sphere) {
+        u[at + LIGHT.FIRST_MAP] = NONE;
+        continue;
+      }
+      f[at + LIGHT.POSITION] = sphere[0]!;
+      f[at + LIGHT.POSITION + 1] = sphere[1]!;
+      f[at + LIGHT.POSITION + 2] = sphere[2]!;
+      f[at + LIGHT.RANGE] = sphere[3]!;
+      f[at + LIGHT.NORMAL_BIAS] = light.normalBias ?? 0;
+      u[at + LIGHT.FIRST_MAP] = first;
+      u[at + LIGHT.KIND] = this.maps.kindOf(light.id);
     }
   }
 

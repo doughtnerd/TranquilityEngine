@@ -65,7 +65,13 @@ describe("many-lights counters (ADR 0783 §10)", () => {
       pagesRequested: 11,
       meanListLength: 2.5,
       historyResets: 13,
+      referenceFrames: 0,
     });
+    // Reference mode's frames are the CPU's (T24), kept through a readback.
+    readback.setReferenceFrames(17);
+    readback.request(gpu.commands, gpu.source);
+    await gpu.submit();
+    expect(counters.referenceFrames).toBe(17);
   });
   it("count what the pool stored: past its capacity, the capacity", async () => {
     const gpu = fakeGpu();

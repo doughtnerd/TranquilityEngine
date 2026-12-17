@@ -32,9 +32,20 @@ interface Glass {
 
 const glasses = new WeakMap<PBRMaterial, Glass>();
 
-/** The opacity and blend a material has without its glass: what `setGlass` kept, or its own when it isn't glass. */
+/** What `unglazed` answers for a material that isn't glass, set in place. */
+const bare = { alpha: 0.5, transparencyMode: null as number | null };
+
+/**
+ * The opacity and blend a material has without its glass: what `setGlass` kept, or its own when it isn't glass. Read it
+ * at once: the answer for a material that isn't glass is one record, set again on the next call (a copy whose overrides
+ * are applied every frame then allocates nothing).
+ */
 export function unglazed(m: PBRMaterial): { readonly alpha: number; readonly transparencyMode: number | null } {
-  return glasses.get(m) ?? { alpha: m.alpha, transparencyMode: m.transparencyMode };
+  const kept = glasses.get(m);
+  if (kept) return kept;
+  bare.alpha = m.alpha;
+  bare.transparencyMode = m.transparencyMode;
+  return bare;
 }
 
 /** The transmission a material draws with as glass, 0 when it isn't glass. */
