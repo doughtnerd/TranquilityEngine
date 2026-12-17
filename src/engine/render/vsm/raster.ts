@@ -30,6 +30,9 @@
  * (`render/clusters/`'s `clusterPull`), placed and clipped as a classic caster's vertex. Bundles are recorded again when
  * the cluster buffers are replaced (`ClusterDrawBuffers.version`).
  *
+ * **Babylon-path casters** (wave 5, T26, `setPageDraws`): last in the composite pass, a quad per composed page that a
+ * slot of the scratch atlas holds, its depth kept where nearer (`pageDraws.ts`).
+ *
  * **Pipelines** are cached by program and vertex layout (stride and format: the attribute is read at offset 0 and the
  * layout's offset is the vertex buffer's binding offset), so a scene has a handful.
  *
@@ -51,6 +54,7 @@ import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import type { VirtualShadows, VsmBinId } from "./index";
 import { BOX_BOUNDS_WGSL } from "./kernel";
 import { QUAD_ARGS, QUAD_VERTICES, QUADS, vsmWgsl } from "./layout";
+import { PAGE_DRAWS } from "./pageDraws";
 import { PAGE_TEXELS } from "./pageMath";
 import { VSM_RULES } from "./rules";
 
@@ -436,6 +440,75 @@ fn fs(o: VsmComposeOut) -> @builtin(frag_depth) f32 {
 `,
 ].join("\n\n");
 
+/**
+ * The page draws' merge (T26, `pageDraws.ts`): a quad per page of the compose list into the composite pool, as the compose,
+ * where a slot of the scratch atlas holds that page (the renderer drew the Babylon-path casters there); its depth, nearer
+ * than what the page holds, is kept. A page no slot holds draws nothing (its quad falls outside the clip square).
+ */
+const MERGE_PROGRAM = [
+  vsmWgsl(),
+  RASTER_STRUCTS,
+  `@group(0) @binding(0) var<uniform> raster: VsmRasterParams;
+@group(0) @binding(1) var<storage, read> lists: array<VsmList>;
+@group(0) @binding(2) var<storage, read> items: array<VsmItem>;
+@group(0) @binding(3) var<storage, read> slots: array<u32>;
+@group(0) @binding(4) var scratch: texture_depth_2d;`,
+  QUAD_WGSL,
+  `
+struct VsmMergeOut {
+  @builtin(position) position: vec4f,
+  /** The slot's texel origin minus the composite page's. */
+  @location(0) @interpolate(flat) shift: vec2f,
+  @location(1) @interpolate(flat) reverse: u32,
+}
+
+@vertex
+fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VsmMergeOut {
+  let item = items[lists[VSM_LIST_COMPOSE].first + i];
+  let count = slots[${PAGE_DRAWS.COUNT}u];
+  let columns = max(slots[${PAGE_DRAWS.COLUMNS}u], 1u);
+  var found = count;
+  for (var s = 0u; s < count; s++) {
+    let at = ${PAGE_DRAWS.HEADER}u + s * ${PAGE_DRAWS.SLOT_WORDS}u;
+    if (slots[at + ${PAGE_DRAWS.MAP}u] == item.map && slots[at + ${PAGE_DRAWS.ENTRY}u] == item.entry) {
+      found = s;
+      break;
+    }
+  }
+  var o: VsmMergeOut;
+  o.reverse = slots[${PAGE_DRAWS.REVERSE}u];
+  if (found == count) {
+    o.position = vec4f(2.0, 2.0, 2.0, 1.0);
+    o.shift = vec2f(0.0);
+    return o;
+  }
+  o.position = vsmQuadClip(i, vsmQuadCorner(v), raster.compositeSize, raster.compositeColumns, 0.0);
+  o.shift = vsmPoolOrigin(found, columns) - vsmPoolOrigin(i, raster.compositeColumns);
+  return o;
+}
+
+@fragment
+fn fs(o: VsmMergeOut) -> @builtin(frag_depth) f32 {
+  var d = textureLoad(scratch, vec2i(o.position.xy + o.shift), 0);
+  if (o.reverse != 0u) {
+    d = 1.0 - d;
+  }
+  if (d >= 1.0) {
+    discard;
+  }
+  return d;
+}
+`,
+].join("\n\n");
+
+/** What the page draws' merge reads (`VsmRaster.setPageDraws`). */
+export interface VsmRasterPages {
+  /** The slot table (`PAGE_DRAWS`, storage). */
+  readonly table: GpuBuffer;
+  /** The scratch atlas's depth view (`texture_depth_2d`), `PAGE_TEXELS` a slot. */
+  readonly scratch: unknown;
+}
+
 /** A bin as set, and what its draws bind. */
 interface Bin {
   readonly draw: VsmRasterBin;
@@ -459,7 +532,11 @@ export class VsmRaster {
   private readonly drawFloats: Float32Array;
   private readonly modules = new Map<string, unknown>();
   private readonly pipelines = new Map<string, unknown>();
-  private readonly layouts: { caster: unknown; draw: unknown; alpha: unknown; quad: unknown; compose: unknown; cluster: unknown; pull: unknown };
+  private readonly layouts: { caster: unknown; draw: unknown; alpha: unknown; quad: unknown; compose: unknown; cluster: unknown; pull: unknown; merge: unknown };
+  /** The page draws' merge (T26): what it reads, its bind group and pipeline (made when first set). */
+  private pages: VsmRasterPages | null = null;
+  private mergeGroup: unknown = null;
+  private mergePipeline: unknown = null;
   private readonly casterGroups: { static: unknown; composite: unknown };
   private readonly drawGroup: unknown;
   private readonly clearPipeline: unknown;
@@ -524,6 +601,7 @@ export class VsmRaster {
       compose: layout([uniform(0, STAGE.VERTEX | STAGE.FRAGMENT), storage(1), storage(2), storage(3), { binding: 4, visibility: STAGE.FRAGMENT, texture: { sampleType: "depth" } }]),
       cluster: layout([uniform(0, STAGE.VERTEX), storage(1), storage(2), storage(3)]),
       pull: layout(CLUSTER_DRAW_LAYOUT.entries as unknown as object[]),
+      merge: layout([uniform(0, STAGE.VERTEX | STAGE.FRAGMENT), storage(1), storage(2), storage(3), { binding: 4, visibility: STAGE.FRAGMENT, texture: { sampleType: "depth" } }]),
     };
     const b = shadows.buffers;
     const casterGroup = (label: string) =>
@@ -573,6 +651,7 @@ export class VsmRaster {
     // The caster programs are compiled now (their pipelines when a layout first appears), so `compiled` covers them.
     for (const program of ["opaque", "cutout"] as const) this.casterModule(program);
     this.clusterModule();
+    this.module("vsm page merge", MERGE_PROGRAM);
     this.compiled = Promise.all(this.errors).then((e) => e.flat());
     const attachment = (pool: VsmPool) => ({ label: "vsm raster", colorAttachments: [], depthStencilAttachment: { view: pool.view, depthLoadOp: "load", depthStoreOp: "store" } });
     this.passes = { static: attachment(this.staticPool), composite: attachment(this.compositePool) };
@@ -645,6 +724,38 @@ export class VsmRaster {
   }
 
   /**
+   * The Babylon-path casters' slots to merge into the composite pool after its casters (`pageDraws.ts`, T26), or null
+   * for none. The bundles are recorded again at the next `encode` when they change.
+   */
+  setPageDraws(pages: VsmRasterPages | null): void {
+    if (pages?.table === this.pages?.table && pages?.scratch === this.pages?.scratch) return;
+    this.pages = pages;
+    this.bundles = null;
+    this.mergeGroup = null;
+    if (!pages) return;
+    const b = this.shadows.buffers;
+    this.mergeGroup = this.device.createBindGroup({
+      label: "vsm page merge",
+      layout: this.layouts.merge,
+      entries: [
+        { binding: 0, resource: { buffer: this.params } },
+        { binding: 1, resource: { buffer: b.lists } },
+        { binding: 2, resource: { buffer: b.items } },
+        { binding: 3, resource: { buffer: pages.table } },
+        { binding: 4, resource: pages.scratch },
+      ],
+    });
+    this.mergePipeline ??= this.device.createRenderPipeline({
+      label: "vsm page merge",
+      layout: this.device.createPipelineLayout!({ bindGroupLayouts: [this.layouts.merge] }),
+      vertex: { module: this.module("vsm page merge", MERGE_PROGRAM), entryPoint: "vs" },
+      fragment: { module: this.module("vsm page merge", MERGE_PROGRAM), entryPoint: "fs", targets: [] },
+      primitive: { topology: "triangle-list" },
+      depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" },
+    });
+  }
+
+  /**
    * Records the view's raster on `encoder`, after its `encodeView`: the static pool's pass (clear, still casters), then
    * the composite pool's (compose, movers). The bundles are recorded again first when the bins changed.
    */
@@ -710,6 +821,11 @@ export class VsmRaster {
         e.setBindGroup(1, this.drawGroup, this.clusterOffsets[pool]);
         e.setBindGroup(2, this.pullGroup);
         e.drawIndirect(c.args, pool === "static" ? 0 : CLUSTER_ARGS_BYTES);
+      }
+      if (pool === "composite" && this.mergeGroup) {
+        e.setPipeline(this.mergePipeline);
+        e.setBindGroup(0, this.mergeGroup);
+        e.drawIndirect(args.quadArgs, QUADS.COMPOSE * QUAD_ARGS.WORDS * 4);
       }
       return [e.finish({ label: `vsm ${pool}` })];
     };

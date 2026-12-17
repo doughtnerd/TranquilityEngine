@@ -246,11 +246,30 @@ describe("VsmRaster (ADR 0782 §4)", () => {
     expect(bundles[3]!.some((l) => l.includes("drawIndexedIndirect"))).toBe(false);
   });
 
-  it("makes its device objects once: two pools, two uniform buffers, five modules (the cluster casters' among them), and no compute work", () => {
+  it("makes its device objects once: two pools, two uniform buffers, six modules (the cluster casters' and the page merge's among them), and no compute work", () => {
     const { made, before } = setup();
     expect(made.textures - before.textures).toBe(2);
     expect(made.buffers - before.buffers).toBe(2);
     expect(made.renderPipelines - before.renderPipelines).toBe(2);
-    expect(made.modules - before.modules).toBe(5);
+    expect(made.modules - before.modules).toBe(6);
+  });
+
+  it("merges the page draws' slots last in the composite pool, over the compose list's quads (T26); none once taken away", () => {
+    const { raster, bundles, made } = setup();
+    raster.setBin(1, opaque("composite"));
+    const { encoder } = renderEncoder();
+    const pages = { table: buffer("vsm page slots"), scratch: { label: "scratch" } };
+    raster.setPageDraws(pages);
+    raster.encode(encoder);
+    const [still, movers] = bundles.slice(-2);
+    expect(still!.some((l) => l.includes("merge"))).toBe(false);
+    expect(movers!.slice(-2)).toEqual(["group 0 vsm page merge", "vsm page merge drawIndirect vsm quad args +16"]);
+    const after = { ...made };
+    raster.setPageDraws({ ...pages }); // the same table and atlas: nothing again
+    raster.encode(encoder);
+    expect(made).toEqual(after);
+    raster.setPageDraws(null);
+    raster.encode(encoder);
+    expect(bundles.at(-1)!.some((l) => l.includes("merge"))).toBe(false);
   });
 });

@@ -232,6 +232,23 @@ export interface VsmBuffers {
   readonly requests: GpuBuffer;
 }
 
+/**
+ * A sun level as the CPU wrote it this frame (`VirtualShadows.sunLevel`, filled in place): where its pages are, for draws
+ * the CPU places itself (ADR 0782 T26, `pageDraws.ts`). Light space is `toLight` (column-major, world to light: x and y
+ * across in metres, z along the light); page (x, y) covers `[x, x + 1) × pageWidth` and `[y, y + 1) × pageWidth` there,
+ * within half the window (`HALF_PAGES`) of the origin; depth is `(z − depthNear) / (depthFar − depthNear)`.
+ */
+export interface VsmSunLevel {
+  /** Its row in the map table (`ITEM.MAP`). */
+  map: number;
+  level: number;
+  originX: number;
+  originY: number;
+  depthNear: number;
+  depthFar: number;
+  readonly toLight: Float32Array;
+}
+
 /** The frame's counters (ADR 0782 §8), read back a few frames late (zeros until they arrive). */
 export interface VsmCounters {
   /** Page-table entries requested by marking, summed over the frame's views. */
@@ -281,6 +298,11 @@ export interface VirtualShadows {
    * at the next `encodeFrame`, as rows' boxes are (past the dirty capacity, still boxes invalidate every map).
    */
   dirtyBox(box: ArrayLike<number>, offset: number, mover: boolean): void;
+  /**
+   * Sun level `index` (0 the first level, `tier.firstLevel`) as `setMaps` last wrote it, into `out`; false without a sun
+   * (or past the last level).
+   */
+  sunLevel(index: number, out: VsmSunLevel): boolean;
 
   /** A bin drawing `draw`. Null when full. */
   addBin(draw: VsmBinDraw): VsmBinId | null;
