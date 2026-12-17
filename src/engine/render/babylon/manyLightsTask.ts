@@ -44,13 +44,14 @@ import type { GpuDevice } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
 import { MANY_LIGHTS_TIERS, manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
 import { createManyLights } from "../manyLights/create";
-import type { ManyLights, ManyLightsTexture, ManyLightsViewId, ManyLightsVirtualMaps, ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
+import type { ManyLights, ManyLightsDistanceField, ManyLightsTexture, ManyLightsViewId, ManyLightsVirtualMaps, ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
 import type { ManyLightsPlan } from "../passPlan";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import { areaLightTableFloats } from "./areaLightTables";
 import type { CameraView } from "./cameraView";
 import { provideFramePasses, type FramePassContext, type FramePassTasks, type ManyLightsFramePasses } from "./framePasses";
 import type { GeometryHandles } from "./geometryPasses";
+import { sceneDistanceField } from "./distanceFieldTask";
 import { setManyLightsView } from "./manyLightsMaterial";
 import { manyLightsFeed } from "./manyLightsFeed";
 import { cameraJitter } from "./taaJitter";
@@ -257,6 +258,8 @@ interface Inputs {
   version: number;
   /** The frame's virtual shadow maps (ADR 0783 T20, T22), null without. */
   virtualMaps: ManyLightsVirtualMaps | null;
+  /** The scene's distance field (ADR 0783 T31), null while none runs. */
+  distanceField: ManyLightsDistanceField | null;
 }
 
 const scratch = new Matrix();
@@ -281,7 +284,7 @@ class ManyLightsTask extends FrameGraphTask {
   /** This frame's world to clip, the next frame's `previousClip`. */
   private readonly clip = new Float32Array(16);
   private readonly cuts = new CameraCutDetector();
-  private readonly inputs: Inputs = { depth: null, normals: null, reflectivity: null, velocity: null, version: 0, virtualMaps: null };
+  private readonly inputs: Inputs = { depth: null, normals: null, reflectivity: null, velocity: null, version: 0, virtualMaps: null, distanceField: null };
   /** The GPU textures behind `inputs`, to see a new one. */
   private readonly sources: (GpuTextureLike | null)[] = [null, null, null, null];
   private readonly handles: readonly FrameGraphTextureHandle[];
@@ -382,6 +385,8 @@ class ManyLightsTask extends FrameGraphTask {
     const maps = virtualShadowMapsFor(this.camera);
     host.mapLights(maps);
     inputs.virtualMaps = maps;
+    // T31: the scene's field, when it runs (its task records its update before the frame's passes).
+    inputs.distanceField = sceneDistanceField(host.scene)?.bindings ?? null;
     const e = this._frameGraph.engine as unknown as WebGpuInternals;
     e._endCurrentRenderPass();
     module.encodeView(e._renderEncoder, id, inputs);

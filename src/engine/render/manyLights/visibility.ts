@@ -7,10 +7,12 @@
  *   (`SCREEN_SOURCE`, with `WAVE2_SOURCES`: it needs the chain's march, which imports this file); `SCREEN_STUB` below stays
  *   for kernels and tests without the chain.
  * - `traceVirtualShadow(light, origin, goal)` (T20, wave 3): the light's virtual shadow map pages (0782).
- * - `traceDistanceField(origin, goal, coneTan)` (T31, wave 5): M6's global distance field, a sphere trace whose
- *   blocked value is the cone approximation (smallest `distance / travelled`, Unreal's distance field shadows).
- *   `distanceFieldVoxel(position)` is the field's voxel size there (0 outside it or without a field), so the screen trace
- *   covers the first two voxels (§4a).
+ * - `traceDistanceField(origin, goal, coneTan)` (T31, wave 5, `sdfSource.ts`): M6's global distance field, a sphere
+ *   trace whose blocked value is the cone approximation (smallest `distance / travelled`, Unreal's distance field
+ *   shadows). `distanceFieldVoxel(position)` is the field's voxel size there (0 outside it or without a field): where
+ *   it is above 0 the screen trace is short (`mlScreenReach`: 0.2 m or the first two voxels, §4a), *clear* from it
+ *   means only "clear so far", and the field traces from where it stopped to the goal. The map still traces the whole
+ *   ray.
  *
  * A source is a `VisibilitySource`: its WGSL (the function and its own bindings, declared at the group and first binding
  * the kernel gives it) and its bind-group layout entries, which the kernel appends to its own group. Until each is built
@@ -90,13 +92,24 @@ export interface VisibilitySources {
 /** Every stub: what the module traces through before waves 2, 3 and 5. */
 export const STUB_SOURCES: VisibilitySources = { screen: SCREEN_STUB, virtualMap: VIRTUAL_MAP_STUB, distanceField: DISTANCE_FIELD_STUB };
 
+/** With the field present, the screen trace's length: this many metres or `SCREEN_REACH_VOXELS` of its voxels (§4a). */
+export const SCREEN_REACH = 0.2;
+export const SCREEN_REACH_VOXELS = 2;
+
 /**
  * The combining rule in KSL (`mlVisibility`): given each source's answer in order (screen, map, field) as `known`
  * (1 or 0) and `blocked`, the visibility of the ray (1 lit … 0 blocked) and which source decided (`SAMPLE_SOURCE` of
  * `layout.ts`: 1 screen, 2 map, 3 field, 4 none knew). Returns `KV2(visibility, source)`. A source the light doesn't
- * have (no map) answers unknown.
+ * have (no map) answers unknown. `mlScreenReach(len, voxel)`: how far along a ray of `len` metres the screen traces
+ * where the field's voxel is `voxel` (0: no field there, the whole ray).
  */
 export const ML_VISIBILITY_FUNCTIONS = shaderSource(/* KSL */ `
+FN(KF, mlScreenReach, KF len, KF voxel) {
+  if (voxel <= 0.0) {
+    return len;
+  }
+  return min(len, max(${SCREEN_REACH}, ${SCREEN_REACH_VOXELS}.0 * voxel));
+}
 FN(KV2, mlVisibility, KF screenKnown, KF screenBlocked, KF mapKnown, KF mapBlocked, KF fieldKnown, KF fieldBlocked) {
   if (screenKnown > 0.5) {
     return KV2(1.0 - clamp(screenBlocked, 0.0, 1.0), 1.0);
@@ -128,14 +141,26 @@ export function visibilityWgsl(sources: VisibilitySources, group: number, firstB
   }
   parts.push(ML_VISIBILITY_FUNCTIONS.text("wgsl"));
   parts.push(`fn traceVisibility(light: u32, hasMap: bool, origin: vec3f, goal: vec3f, coneTan: f32) -> vec2f {
-  let screen = traceScreen(origin, goal);
+  let len = distance(origin, goal);
+  let reach = mlScreenReach(len, distanceFieldVoxel(origin));
+  let shortened = reach < len;
+  var screenGoal = goal;
+  var fieldFrom = origin;
+  if (shortened) {
+    screenGoal = origin + (goal - origin) * (reach / max(len, 1e-6));
+    fieldFrom = screenGoal;
+  }
+  var screen = traceScreen(origin, screenGoal);
+  if (shortened && screen.known && screen.blocked < 0.5) {
+    screen.known = false;
+  }
   var map = MlTrace(0.0, false);
   if (!screen.known && hasMap) {
     map = traceVirtualShadow(light, origin, goal);
   }
   var field = MlTrace(0.0, false);
   if (!screen.known && !map.known) {
-    field = traceDistanceField(origin, goal, coneTan);
+    field = traceDistanceField(fieldFrom, goal, coneTan);
   }
   return mlVisibility(select(0.0, 1.0, screen.known), screen.blocked, select(0.0, 1.0, map.known), map.blocked, select(0.0, 1.0, field.known), field.blocked);
 }`);

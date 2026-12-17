@@ -2,8 +2,8 @@
  * The screen tracer and the ray dispatch (ADR 0783 §4, T14, D35/D43). Each sample whose light casts shadows traces one
  * ray from its sample pixel's surface to a point on the light, through the visibility contract (`visibility.ts`): the
  * screen first (this file's `SCREEN_SOURCE`, filling the contract's `traceScreen`), then the light's virtual map
- * (`vsmSource.ts`, T20, in the kernel variant the frame's maps call for, `TRACE_VARIANT`) and the distance field (a
- * stub until wave 5). The answer is written into the sample (`SAMPLE_PACKED`'s source and blocked
+ * (`vsmSource.ts`, T20) and the distance field (`sdfSource.ts`, T31), each in the kernel variant the frame's resources
+ * call for (`TRACE_VARIANT`). The answer is written into the sample (`SAMPLE_PACKED`'s source and blocked
  * bits) and counted by source. Internal.
  *
  * **The screen march** (`SCREEN_MARCH`, KSL, so `trace.test.ts` runs the very steps on a JavaScript depth chain): the
@@ -13,7 +13,8 @@
  *   texel's edge and climbs a level (sky texels hold `ML_CHAIN_EMPTY`, so they always pass);
  * - else, above level 0, it descends a level without moving;
  * - at level 0 it is *blocked* when the segment passes behind the depth by less than the surface's assumed thickness
- *   (5 cm at the origin to 25 cm at the light, before M6's distance field), else it passes behind and goes on.
+ *   (5 cm at the origin to 25 cm at the light without the distance field; 5 cm all along with it, T31: the trace is
+ *   short then, `visibility.ts`'s `mlScreenReach`), else it passes behind and goes on.
  * Reaching the goal is *clear*; leaving the screen, starting behind the camera, a goal clipped at the near plane or
  * running out of steps (`SCREEN_STEPS`, 12/16/24, D43) is *unknown*, which the next sources answer (lit while they are
  * stubs, as contact shadows, ADR 0688). The hierarchy is Uludag's Hi-Z trace ("Hi-Z Screen-Space Cone-Traced
@@ -37,6 +38,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { CHAIN_LEVELS } from "./depthChain";
 import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
 import { DISTANCE_FIELD_STUB, VIRTUAL_MAP_STUB, visibilityWgsl, type VisibilitySource, type VisibilitySources } from "./visibility";
+import { DISTANCE_FIELD_SOURCE, pushFieldResources, type TraceDistanceField } from "./sdfSource";
 import { VIRTUAL_MAP_SOURCE } from "./vsmSource";
 
 /** A march's state's `z` (`KV4(s, level, status, steps)`). */
@@ -89,7 +91,7 @@ FN(KV4, mlMarchStart, KV2 d) {
   return KV4(min(1.0, 1.0 / max(length(d), 1e-6)), 0.0, ML_MARCH_MARCHING, 0.0);
 }
 
-FN(KV4, mlMarchStep, KV4 state, KV2 texel, KV2 P0, KV2 d, KF invZ0, KF invZ1, KV2 size, KF maxLevel) {
+FN(KV4, mlMarchStep, KV4 state, KV2 texel, KV2 P0, KV2 d, KF invZ0, KF invZ1, KV2 size, KF maxLevel, KF thicknessFar) {
   VAR(KF, s) = state.x;
   VAR(KF, level) = state.y;
   VAR(KF, steps) = state.w + 1.0;
@@ -102,7 +104,7 @@ FN(KV4, mlMarchStep, KV4 state, KV2 texel, KV2 P0, KV2 d, KF invZ0, KF invZ1, KV
   VAR(KF, zB) = mlMarchDepth(exitAt, invZ0, invZ1);
   VAR(KF, zNear) = min(zA, zB);
   VAR(KF, zFar) = max(zA, zB);
-  if (zFar < texel.x || zNear > texel.y + ML_THICKNESS_FAR) {
+  if (zFar < texel.x || zNear > texel.y + thicknessFar) {
     if (exitAt >= 1.0) {
       return KV4(1.0, level, ML_MARCH_CLEAR, steps);
     }
@@ -111,7 +113,7 @@ FN(KV4, mlMarchStep, KV4 state, KV2 texel, KV2 P0, KV2 d, KF invZ0, KF invZ1, KV
   if (level > 0.5) {
     return KV4(s, level - 1.0, ML_MARCH_MARCHING, steps);
   }
-  VAR(KF, thickness) = ML_THICKNESS_NEAR + (ML_THICKNESS_FAR - ML_THICKNESS_NEAR) * s;
+  VAR(KF, thickness) = ML_THICKNESS_NEAR + (thicknessFar - ML_THICKNESS_NEAR) * s;
   if (zNear < texel.x + thickness) {
     return KV4(s, 0.0, ML_MARCH_BLOCKED, steps);
   }
@@ -167,6 +169,8 @@ fn traceScreen(origin: vec3f, goal: vec3f) -> MlTrace {
   let d = P1 - P0;
   let w0 = params.tilesX * ML_GRID_TILE;
   let h0 = params.tilesY * ML_GRID_TILE;
+  // T31: with the field there, the short trace's surfaces are thin all along (\`mlScreenReach\`).
+  let thicknessFar = select(ML_THICKNESS_FAR, ML_THICKNESS_NEAR, distanceFieldVoxel(origin) > 0.0);
   var state = mlMarchStart(d);
   for (var i = 0u; i < params.screenSteps; i = i + 1u) {
     let level = u32(state.y);
@@ -175,7 +179,7 @@ fn traceScreen(origin: vec3f, goal: vec3f) -> MlTrace {
     if (t.x < (w0 >> level) && t.y < (h0 >> level)) {
       texel = screenChain[mlChainOffset(level, w0, h0) + t.y * (w0 >> level) + t.x];
     }
-    state = mlMarchStep(state, texel, P0, d, 1.0 / o.z, 1.0 / g.z, params.size, ${CHAIN_LEVELS - 1}.0);
+    state = mlMarchStep(state, texel, P0, d, 1.0 / o.z, 1.0 / g.z, params.size, ${CHAIN_LEVELS - 1}.0, thicknessFar);
     if (state.z != ML_MARCH_MARCHING) {
       break;
     }
@@ -325,8 +329,13 @@ export function traceSources(variant: number): VisibilitySources {
   return {
     screen: SCREEN_SOURCE,
     virtualMap: variant & TRACE_VARIANT.VIRTUAL_MAP ? VIRTUAL_MAP_SOURCE : VIRTUAL_MAP_STUB,
-    distanceField: DISTANCE_FIELD_STUB,
+    distanceField: variant & TRACE_VARIANT.DISTANCE_FIELD ? DISTANCE_FIELD_SOURCE : DISTANCE_FIELD_STUB,
   };
+}
+
+/** The variant (`TRACE_VARIANT` bits) for the frame's maps and field. */
+export function traceVariant(maps: TraceVirtualMaps | null, field: TraceDistanceField | null): number {
+  return (maps ? TRACE_VARIANT.VIRTUAL_MAP : 0) | (field ? TRACE_VARIANT.DISTANCE_FIELD : 0);
 }
 
 /** Every variant's kernel spec, by variant (`TRACE_VARIANT`): what the module compiles up front. */
@@ -362,6 +371,8 @@ export interface TraceInputs {
   version: number;
   /** The frame's virtual maps, or null without them (their stub answers unknown). */
   virtualMaps: TraceVirtualMaps | null;
+  /** The scene's distance field, or null without one (its stub answers unknown, T31). */
+  distanceField: TraceDistanceField | null;
 }
 
 type Resource = { binding: number; buffer?: GpuBuffer; view?: unknown };
@@ -373,6 +384,7 @@ export class Trace {
   /** Per variant, the inputs' and the sources' versions its group was made for. */
   private readonly boundVersion: number[] = [];
   private readonly boundMaps: number[] = [];
+  private readonly boundField: number[] = [];
   private readonly dispatches = [{ entry: "main", items: 0 }];
   private bound: TraceInputs | null = null;
   private variant = 0;
@@ -403,6 +415,7 @@ export class Trace {
       );
       next += VIRTUAL_MAP_SOURCE.bindings.length;
     }
+    if (this.variant & TRACE_VARIANT.DISTANCE_FIELD && b.distanceField) pushFieldResources(l, next, b.distanceField);
     return l;
   };
 
@@ -412,6 +425,7 @@ export class Trace {
       this.groups.push(null);
       this.boundVersion.push(-1);
       this.boundMaps.push(-1);
+      this.boundField.push(-1);
     }
   }
 
@@ -420,13 +434,15 @@ export class Trace {
   }
 
   encode(encoder: GpuEncoder, inputs: TraceInputs, sampleWidth: number, sampleHeight: number): void {
-    const maps = inputs.virtualMaps;
-    const v = maps ? TRACE_VARIANT.VIRTUAL_MAP : 0;
+    const maps = inputs.virtualMaps, field = inputs.distanceField;
+    const v = traceVariant(maps, field);
     const kernel = this.kernels[v]!;
     const mapsVersion = maps ? maps.version : -1;
-    if (inputs.version !== this.boundVersion[v] || mapsVersion !== this.boundMaps[v] || inputs !== this.bound || this.groups[v] === null) {
+    const fieldVersion = field ? field.version : -1;
+    if (inputs.version !== this.boundVersion[v] || mapsVersion !== this.boundMaps[v] || fieldVersion !== this.boundField[v] || inputs !== this.bound || this.groups[v] === null) {
       this.boundVersion[v] = inputs.version;
       this.boundMaps[v] = mapsVersion;
+      this.boundField[v] = fieldVersion;
       this.bound = inputs;
       this.variant = v;
       kernel.invalidate();

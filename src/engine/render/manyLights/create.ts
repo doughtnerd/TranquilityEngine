@@ -125,9 +125,9 @@ class View {
     const g = this.grid.buffers;
     this.gridInputs = { params: this.params, lights, chain: this.chain.buffer, samples: this.samples, version: 0 };
     this.samplingInputs = { params: this.params, lights, cells: g.cells, pool: g.pool, lists: g.lists, noise, samples: this.samples, counters: g.counters, depth: null, normals: null, reflectivity: null, version: 0 };
-    this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0, virtualMaps: null };
+    this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0, virtualMaps: null, distanceField: null };
     this.requestInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, version: 0 };
-    this.volumeInputs = { params: this.params, lights, chain: this.chain.buffer, version: 0, virtualMaps: null };
+    this.volumeInputs = { params: this.params, lights, chain: this.chain.buffer, version: 0, virtualMaps: null, distanceField: null };
     const none = null as unknown as GpuBuffer;
     this.traceMaps = { maps: none, pageTable: none, lists: none, items: none, staticPool: null, compositePool: null, params: this.vsm.params, version: 0 };
     this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, ltc, version: 0 };
@@ -356,10 +356,12 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
         }
       }
       v.traceInputs.virtualMaps = maps ? v.traceMaps : null;
+      v.traceInputs.distanceField = inputs.distanceField ?? null;
       v.trace.encode(encoder, v.traceInputs, s.width, s.height);
       v.shade.encode(encoder, v.shadeInputs, v.width, v.height);
       v.denoise.encode(encoder, v.denoiseInputs, v.width, v.height);
       v.volumeInputs.virtualMaps = v.traceInputs.virtualMaps;
+      v.volumeInputs.distanceField = v.traceInputs.distanceField;
       v.encoded = true;
       v.frame = (v.frame + 1) % 0x40000000;
     },

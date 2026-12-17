@@ -139,7 +139,7 @@ describe("the trace's virtual-map variant", () => {
     const trace = new Trace(gpu.device);
     const b = (label: string) => ({ label, destroy() {} });
     const maps = { maps: b("maps"), pageTable: b("table"), lists: b("lists"), items: b("items"), staticPool: { pool: "static" }, compositePool: { pool: "composite" }, params: b("vsm params"), version: 1 };
-    const inputs: TraceInputs = { params: b("params"), lights: b("lights"), samples: b("samples"), counters: b("counters"), depth: {}, normals: {}, chain: b("chain"), version: 1, virtualMaps: maps };
+    const inputs: TraceInputs = { params: b("params"), lights: b("lights"), samples: b("samples"), counters: b("counters"), depth: {}, normals: {}, chain: b("chain"), version: 1, virtualMaps: maps, distanceField: null };
     trace.encode(gpu.encoder(), inputs, 64, 64);
     expect(gpu.groups.at(-1)!.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(gpu.groups.at(-1)!.entries[11]!.resource).toEqual({ pool: "static" });

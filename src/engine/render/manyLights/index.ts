@@ -33,6 +33,7 @@
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import type { ManyLightsLevel } from "../lights/manyLightRules";
+import type { TraceDistanceField } from "./sdfSource";
 
 export { MAX_LIGHTS } from "./layout";
 
@@ -193,7 +194,15 @@ export interface ManyLightsViewInputs {
    * with a map (`ManyLightDescription.virtualMap`) then request their pages and trace them.
    */
   readonly virtualMaps?: ManyLightsVirtualMaps | null;
+  /**
+   * The scene's global distance field (ADR 0784; `DistanceField.bindings`), or null/absent without one: rays the screen
+   * and the maps don't answer trace it, and the screen trace is short where it covers the receiver (§4a, §4c, T31).
+   */
+  readonly distanceField?: ManyLightsDistanceField | null;
 }
+
+/** The field's resources the rays bind (`distanceField/index.ts`' `DistanceFieldBindings` fits it). */
+export type ManyLightsDistanceField = TraceDistanceField;
 
 /**
  * 0782's virtual shadow maps as the pass reads them (T20): the core's buffers (`vsm/index.ts`'s `VsmBuffers`) and pools,

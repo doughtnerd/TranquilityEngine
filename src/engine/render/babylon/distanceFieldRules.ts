@@ -2,7 +2,7 @@
  * Whether the global distance field runs this frame, and at what size (ADR 0784 §9, T19): only on WebGPU, when the
  * tier's `globalIllumination` isn't `off` for the scene, or when a debug view asks for the field (then at the smallest
  * size GI or many lights would use). A scene whose `Environment.indirectLighting` is `baked` turns GI off (§8). 0783's
- * many lights with GI off will need it too (its T31): until that wave the field doesn't run for them alone. No Babylon.
+ * many lights run it alone too (its T31: their rays' third source), at their 128³ without lighting. No Babylon.
  * Internal: not public API.
  */
 import type { QualityTier } from "../../core/graphics";
@@ -24,7 +24,6 @@ type GiTier = Pick<QualityTier, "globalIllumination" | "tracedReflections" | "ma
 
 /** GI at `low`: the smallest field, for a field view with GI off. */
 const LOW: GiTier = { globalIllumination: "low", tracedReflections: "off", manyLights: "off" };
-const LOW_WITH_MANY_LIGHTS: GiTier = { globalIllumination: "low", tracedReflections: "off", manyLights: "medium" };
 
 /** The tier's GI rules for a scene on this device (`indirectLighting`: its Environment's; `auto` without one). */
 export function sceneGiRules(tier: GiTier, webgpu: boolean, indirectLighting: IndirectLighting = "auto"): GiRules {
@@ -36,9 +35,9 @@ export function sceneGiRules(tier: GiTier, webgpu: boolean, indirectLighting: In
 export function distanceFieldRules(tier: GiTier, webgpu: boolean, fieldView: boolean, indirectLighting: IndirectLighting = "auto"): FieldRules | null {
   if (!webgpu) return null;
   const rules = sceneGiRules(tier, true, indirectLighting);
-  if (rules.globalIllumination !== "off") return rules.field;
-  if (!fieldView) return null;
-  return rules.field ?? sceneGiRules(tier.manyLights !== "off" ? LOW_WITH_MANY_LIGHTS : LOW, true).field;
+  // GI's field, or many lights' alone (0783 T31).
+  if (rules.field || !fieldView) return rules.field;
+  return sceneGiRules(LOW, true).field;
 }
 
 /** The World's indirect lighting (`Environment.indirectLighting` of its first active Environment; `auto` without one). */

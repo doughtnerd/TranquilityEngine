@@ -144,6 +144,20 @@ describe("createManyLights", () => {
     ml.encodeView(plain, v, inputs);
     expect(plain.log.filter((l) => l.startsWith("pipeline main")).length).toBe(steps.filter((l) => l.startsWith("pipeline main")).length - 1);
   });
+  it("hands the scene's distance field to the trace and the volume (T31)", () => {
+    const grid = { columns: 160, rows: 90, slices: 64, start: 0.5, end: 100, anisotropy: 0.2, frame: 3 };
+    const { gpu, ml } = setup("medium");
+    ml.setLights([light(0)], 1);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    const b = (label: string) => ({ label, destroy() {} });
+    const field = { clipmaps: [{ k: 0 }, { k: 1 }, { k: 2 }, { k: 3 }], uniforms: b("field uniforms"), counters: b("field counters"), version: 1 };
+    ml.encodeView(gpu.encoder(), v, { ...inputs, distanceField: field });
+    ml.encodeVolume(gpu.encoder(), v, grid);
+    const bound = gpu.groups.filter((g) => g.entries.some((e) => (e.resource as { buffer?: unknown }).buffer === field.counters));
+    // The trace (after its chain at 6) and the volume (after its chain at 4).
+    expect(bound.map((g) => g.entries.find((e) => e.resource === field.clipmaps[0])!.binding)).toEqual([7, 5]);
+  });
   it("records the froxel volume after the view's passes, with its maps; none before them or on a tier without it (T27)", () => {
     const grid = { columns: 160, rows: 90, slices: 64, start: 0.5, end: 100, anisotropy: 0.2, frame: 3 };
     const { gpu, ml, textures } = setup("medium");

@@ -10,8 +10,9 @@ describe("the distance field's rules (ADR 0784 §9, T19)", () => {
     expect(distanceFieldRules(tier("off"), true, false)).toBeNull();
     const view = distanceFieldRules(tier("off"), true, true)!;
     expect(view.fieldSize).toBe(128);
-    // Many lights alone (its T31 will need the field) doesn't run it yet; with a view it takes many lights' size.
-    expect(distanceFieldRules(tier("off", "medium"), true, false)).toBeNull();
+    // Many lights alone run it (0783 T31: their rays' third source), at their 128³, with a view or without.
+    expect(distanceFieldRules(tier("off", "medium"), true, false)!.fieldSize).toBe(128);
+    expect(distanceFieldRules(tier("off", "medium"), false, false)).toBeNull();
     expect(distanceFieldRules(tier("off", "medium"), true, true)!.fieldSize).toBe(128);
   });
 

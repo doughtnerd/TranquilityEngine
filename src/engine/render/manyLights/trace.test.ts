@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { MANY_LIGHTS_TIERS } from "../lights/manyLightRules";
 import { CHAIN_LEVELS, CHAIN_MATH, chainSize } from "./depthChain";
 import { fakeGpu } from "./fakeGpu.testSupport";
-import { GOAL_SHORTEN, MARCH, SCREEN_MARCH, SCREEN_SOURCE, Trace, traceKernel, WAVE2_SOURCES, type TraceInputs } from "./trace";
+import { DISTANCE_FIELD_SOURCE } from "./sdfSource";
+import { GOAL_SHORTEN, MARCH, SCREEN_MARCH, SCREEN_SOURCE, THICKNESS_FAR, THICKNESS_NEAR, Trace, traceKernel, traceSources, TRACE_VARIANT, WAVE2_SOURCES, type TraceInputs } from "./trace";
 import { fieldVisibilitySource } from "../distanceField/traceShader";
 import { bindGroupLayoutEntries } from "../gpuKernels/webgpu";
 
@@ -17,7 +18,7 @@ const reduce = chainJs.fn("mlChainReduce") as F as (a: number[], b: number[], c:
 const js = SCREEN_MARCH.js();
 const start = js.fn("mlMarchStart") as F as (d: number[]) => number[];
 const texelOf = js.fn("mlMarchTexel") as F as (p0: number[], d: number[], s: number, level: number) => number[];
-const step = js.fn("mlMarchStep") as F as (state: number[], texel: number[], p0: number[], d: number[], iz0: number, iz1: number, size: number[], maxLevel: number) => number[];
+const step = js.fn("mlMarchStep") as F as (state: number[], texel: number[], p0: number[], d: number[], iz0: number, iz1: number, size: number[], maxLevel: number, thicknessFar: number) => number[];
 const spherePoint = js.fn("mlSpherePoint") as F as (u1: number, u2: number) => number[];
 const shorten = js.fn("mlShortenGoal") as F as (o: number[], g: number[], by: number) => number[];
 
@@ -47,7 +48,7 @@ function scene(fill: number, boxes: number[][] = []): { chain: number[][]; w0: n
 }
 
 /** The kernel's loop (`traceScreen`), in JavaScript over the KSL steps: the final state. */
-function march(s: ReturnType<typeof scene>, p0: number[], p1: number[], z0: number, z1: number, steps: number): number[] {
+function march(s: ReturnType<typeof scene>, p0: number[], p1: number[], z0: number, z1: number, steps: number, thicknessFar = THICKNESS_FAR): number[] {
   const d = [p1[0]! - p0[0]!, p1[1]! - p0[1]!];
   let state = start(d);
   for (let i = 0; i < steps; i++) {
@@ -56,7 +57,7 @@ function march(s: ReturnType<typeof scene>, p0: number[], p1: number[], z0: numb
     const lw = s.w0 >> level;
     const inside = t[0]! >= 0 && t[1]! >= 0 && t[0]! < lw && t[1]! < s.h0 >> level;
     const texel = inside ? s.chain[offset(level, s.w0, s.h0) + t[1]! * lw + t[0]!]! : [3e38, 0];
-    state = step(state, texel, p0, d, 1 / z0, 1 / z1, [W, H], CHAIN_LEVELS - 1);
+    state = step(state, texel, p0, d, 1 / z0, 1 / z1, [W, H], CHAIN_LEVELS - 1, thicknessFar);
     if (state[2] !== MARCH.MARCHING) break;
   }
   return state;
@@ -76,6 +77,12 @@ describe("the hierarchical screen march (D35)", () => {
     // At x = 110 the ray (5 → 6 m in 1/z) is at ≈ 5.42 m; the box sits at 5.4 m, thinner than the 5–25 cm assumed.
     const s = scene(20, [[100, 120, 0, H, 5.4]]);
     expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24)[2]).toBe(MARCH.BLOCKED);
+  });
+  it("assumes thin surfaces all along when the distance field is there to answer behind them (T31)", () => {
+    // 10–13 cm in front of the ray where it crosses: within the 5→25 cm grown thickness, past the field's 5 cm.
+    const s = scene(20, [[100, 120, 0, H, 5.25]]);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24, THICKNESS_FAR)[2]).toBe(MARCH.BLOCKED);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24, THICKNESS_NEAR)[2]).toBe(MARCH.CLEAR);
   });
   it("passes behind a surface far in front of it (thicker than assumed)", () => {
     const s = scene(20, [[100, 120, 0, H, 3]]);
@@ -121,6 +128,45 @@ describe("the ray's ends", () => {
   });
 });
 
+describe("the trace's distance-field variant (T31)", () => {
+  const b = (label: string) => ({ label, destroy() {} });
+  const field = (version: number) => ({ clipmaps: [{ k: 0 }, { k: 1 }, { k: 2 }, { k: 3 }], uniforms: b("field uniforms"), counters: b("field counters"), version });
+  const maps = { maps: b("maps"), pageTable: b("table"), lists: b("lists"), items: b("items"), staticPool: {}, compositePool: {}, params: b("vsm params"), version: 1 };
+
+  it("traces the field behind the screen and the maps, its bindings after theirs, and the screen thin with it", () => {
+    expect(traceSources(TRACE_VARIANT.DISTANCE_FIELD).distanceField).toBe(DISTANCE_FIELD_SOURCE);
+    expect(traceSources(TRACE_VARIANT.VIRTUAL_MAP).distanceField.bindings).toEqual([]);
+    const k = traceKernel(traceSources(TRACE_VARIANT.VIRTUAL_MAP | TRACE_VARIANT.DISTANCE_FIELD));
+    expect(k.code).toContain("fieldMarchShadow(origin, goal, coneTan, FIELD_SHADOW_EXPAND)");
+    expect(k.code).toContain("traceDistanceField(fieldFrom, goal, coneTan)");
+    expect(k.code).toContain("let thicknessFar = select(ML_THICKNESS_FAR, ML_THICKNESS_NEAR, distanceFieldVoxel(origin) > 0.0);");
+    expect(k.bindings.slice(14).map((b) => `${b.binding} ${b.kind}`)).toEqual(["14 texture3d", "15 texture3d", "16 texture3d", "17 texture3d", "18 uniform", "19 storage"]);
+  });
+
+  it("binds the scene's field when given, after the maps when both are, and rebinds only when it changes", () => {
+    const gpu = fakeGpu();
+    const trace = new Trace(gpu.device);
+    const f = field(1);
+    const inputs: TraceInputs = { params: b("params"), lights: b("lights"), samples: b("samples"), counters: b("counters"), depth: {}, normals: {}, chain: b("chain"), version: 1, virtualMaps: null, distanceField: f };
+    trace.encode(gpu.encoder(), inputs, 64, 64);
+    let entries = gpu.groups.at(-1)!.entries;
+    expect(entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(entries[7]!.resource).toEqual({ k: 0 });
+    expect(entries[12]!.resource).toEqual({ buffer: f.counters });
+    inputs.virtualMaps = maps;
+    trace.encode(gpu.encoder(), inputs, 64, 64);
+    entries = gpu.groups.at(-1)!.entries;
+    expect(entries.map((e) => e.binding)).toEqual(Array.from({ length: 20 }, (_, i) => i));
+    expect(entries[14]!.resource).toEqual({ k: 0 });
+    const made = gpu.made.length;
+    trace.encode(gpu.encoder(), inputs, 64, 64);
+    expect(gpu.made.slice(made)).toEqual([]);
+    inputs.distanceField = field(2);
+    trace.encode(gpu.encoder(), inputs, 64, 64);
+    expect(gpu.made.slice(made)).toEqual(["createBindGroup"]);
+  });
+});
+
 describe("the trace kernel", () => {
   it("fills the contract's traceScreen with the march over the depth chain, the next sources still stubs", () => {
     const k = traceKernel();
@@ -156,7 +202,7 @@ describe("the trace kernel", () => {
     const gpu = fakeGpu();
     const trace = new Trace(gpu.device);
     const b = (label: string) => ({ label, destroy() {} });
-    const inputs: TraceInputs = { params: b("params"), lights: b("lights"), samples: b("samples"), counters: b("counters"), depth: {}, normals: {}, chain: b("chain"), version: 1, virtualMaps: null };
+    const inputs: TraceInputs = { params: b("params"), lights: b("lights"), samples: b("samples"), counters: b("counters"), depth: {}, normals: {}, chain: b("chain"), version: 1, virtualMaps: null, distanceField: null };
     trace.encode(gpu.encoder(), inputs, 854, 480);
     const made = gpu.made.length;
     const enc = gpu.encoder();

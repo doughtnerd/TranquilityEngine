@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { sliceDepth, froxelAtlas } from "../volumetricGrid";
 import { fakeGpu } from "./fakeGpu.testSupport";
 import type { ManyLightsTexture, ManyLightsVolumeGrid } from "./index";
+import type { TraceDistanceField } from "./sdfSource";
 import { TRACE_VARIANT } from "./trace";
 import { Volume, VOLUME_CANDIDATES, VOLUME_PARAMS, VOLUME_RULES, volumeGrid, volumeKernel } from "./volume";
 
@@ -74,7 +75,7 @@ describe("the volume kernel (ADR 0783 §7)", () => {
 
 describe("Volume (ADR 0783 §7)", () => {
   const b = (label: string) => ({ label, destroy() {} });
-  const inputs = { params: b("params"), lights: b("lights"), chain: b("chain"), version: 1, virtualMaps: null };
+  const inputs = { params: b("params"), lights: b("lights"), chain: b("chain"), version: 1, virtualMaps: null, distanceField: null as TraceDistanceField | null };
 
   function setup() {
     const gpu = fakeGpu();
@@ -103,6 +104,20 @@ describe("Volume (ADR 0783 §7)", () => {
     expect([made.length, retired, out.version]).toEqual([2, ["1"], 2]);
     const steady = gpu.made.length;
     for (let i = 0; i < 3; i++) volume.encode(gpu.encoder(), inputs, { ...GRID, rows: 200 });
+    expect(gpu.made.slice(steady)).toEqual([]);
+  });
+
+  it("binds the scene's distance field after the depth chain in its field variant (T31)", () => {
+    const { gpu, volume } = setup();
+    const field = { clipmaps: [{ k: 0 }, { k: 1 }, { k: 2 }, { k: 3 }], uniforms: b("field uniforms"), counters: b("field counters"), version: 1 };
+    const withField = { ...inputs, distanceField: field };
+    volume.encode(gpu.encoder(), withField, GRID);
+    const entries = gpu.groups.at(-1)!.entries;
+    expect(entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(entries[5]!.resource).toEqual({ k: 0 });
+    expect(volumeKernel(TRACE_VARIANT.DISTANCE_FIELD).code).toContain("fn traceDistanceField(origin: vec3f, goal: vec3f, coneTan: f32) -> MlTrace {\n  let r = fieldMarchShadow(");
+    const steady = gpu.made.length;
+    volume.encode(gpu.encoder(), withField, GRID);
     expect(gpu.made.slice(steady)).toEqual([]);
   });
 

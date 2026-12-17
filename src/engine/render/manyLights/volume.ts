@@ -27,8 +27,8 @@
  * clustered lights by (§7).
  *
  * **Bindings** (group 0): params (`MlParams`, the view's), lights, the volume's parameters (`MlVolumeParams`), the output
- * storage texture, then the sources' (the screen's chain, then the map's in the variants that have it,
- * `TRACE_VARIANT`).
+ * storage texture, then the sources' (the screen's chain, then the map's and the field's in the variants that have
+ * them, `TRACE_VARIANT`).
  *
  * References: Tatarchuk et al., "MegaLights", SIGGRAPH 2025 Advances, p. 58–63 (volume sampling and gathering);
  * Wronski, "Volumetric Fog", SIGGRAPH 2014 (froxels). Ideas only.
@@ -39,7 +39,9 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { DEPTH_DISTRIBUTION_SCALE, halton } from "../volumetricGrid";
 import type { ManyLightsTexture, ManyLightsVolume, ManyLightsVolumeGrid } from "./index";
 import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
-import { GOAL_SHORTEN, traceSources, TRACE_VARIANT, type TraceVirtualMaps } from "./trace";
+import { pushFieldResources, type TraceDistanceField } from "./sdfSource";
+import { VIRTUAL_MAP_SOURCE } from "./vsmSource";
+import { GOAL_SHORTEN, traceSources, traceVariant, TRACE_VARIANT, type TraceVirtualMaps } from "./trace";
 import { visibilityWgsl, type VisibilitySources } from "./visibility";
 
 /** The most lights a sampling froxel weighs (the stride grows past it). */
@@ -256,6 +258,8 @@ export interface VolumeInputs {
   /** Bumped when one above is replaced. */
   version: number;
   virtualMaps: TraceVirtualMaps | null;
+  /** The scene's distance field, or null (T31). */
+  distanceField: TraceDistanceField | null;
 }
 
 type Resource = { binding: number; buffer?: GpuBuffer; view?: unknown };
@@ -273,6 +277,7 @@ export class Volume {
   private readonly groups: unknown[] = [];
   private readonly boundVersion: number[] = [];
   private readonly boundMaps: number[] = [];
+  private readonly boundField: number[] = [];
   private readonly boundTexture: number[] = [];
   private readonly dispatches = [{ entry: "main", items: 0 }];
   private texture: ManyLightsTexture | null = null;
@@ -287,8 +292,8 @@ export class Volume {
     l.length = 0;
     l.push({ binding: 0, buffer: b.params }, { binding: 1, buffer: b.lights }, { binding: 2, buffer: this.params }, { binding: 3, view: this.texture!.storage }, { binding: FIRST_SOURCE_BINDING, buffer: b.chain });
     const m = b.virtualMaps;
+    let next = FIRST_SOURCE_BINDING + 1;
     if (this.variant & TRACE_VARIANT.VIRTUAL_MAP && m) {
-      const next = FIRST_SOURCE_BINDING + 1;
       l.push(
         { binding: next, buffer: m.maps },
         { binding: next + 1, buffer: m.pageTable },
@@ -298,7 +303,9 @@ export class Volume {
         { binding: next + 5, view: m.compositePool },
         { binding: next + 6, buffer: m.params },
       );
+      next += VIRTUAL_MAP_SOURCE.bindings.length;
     }
+    if (this.variant & TRACE_VARIANT.DISTANCE_FIELD && b.distanceField) pushFieldResources(l, next, b.distanceField);
     return l;
   };
 
@@ -313,6 +320,7 @@ export class Volume {
       this.groups.push(null);
       this.boundVersion.push(-1);
       this.boundMaps.push(-1);
+      this.boundField.push(-1);
       this.boundTexture.push(-1);
     }
   }
@@ -366,13 +374,15 @@ export class Volume {
     o.tilesDown = h.tilesDown;
     o.width = this.width;
     o.height = this.height;
-    const maps = inputs.virtualMaps;
-    const v = maps ? TRACE_VARIANT.VIRTUAL_MAP : 0;
+    const maps = inputs.virtualMaps, field = inputs.distanceField;
+    const v = traceVariant(maps, field);
     const kernel = this.kernels[v]!;
     const mapsVersion = maps ? maps.version : -1;
-    if (inputs.version !== this.boundVersion[v] || mapsVersion !== this.boundMaps[v] || o.version !== this.boundTexture[v] || inputs !== this.bound || this.groups[v] === null) {
+    const fieldVersion = field ? field.version : -1;
+    if (inputs.version !== this.boundVersion[v] || mapsVersion !== this.boundMaps[v] || fieldVersion !== this.boundField[v] || o.version !== this.boundTexture[v] || inputs !== this.bound || this.groups[v] === null) {
       this.boundVersion[v] = inputs.version;
       this.boundMaps[v] = mapsVersion;
+      this.boundField[v] = fieldVersion;
       this.boundTexture[v] = o.version;
       this.bound = inputs;
       this.variant = v;
