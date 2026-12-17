@@ -5,10 +5,11 @@
  *
  * **When the pass runs at all** (`manyLightsRunning`): the tier's `manyLights` is on, the engine is WebGPU with compute
  * shaders and the tier anti-aliases with `taa` (`manyLightsLevel`, §1, §6; each camera's own eligibility is the task's).
- * While it runs, the rig puts every point and spot Light the clustered container can hold in it, shadow-casting and
- * contact-shadowed ones too (their shadows are traced, so they take no shadow map), and feeds each lit one here. The
- * clustered container still lights what the pass doesn't: blended draws, cameras without the pass, materials it can't
- * shade (`manyLightsMaterial.ts`).
+ * While it runs, the rig puts every point and spot Light the clustered container can hold in it and feeds each lit one
+ * here; once a camera's draws read the pass (`anyManyLightsView`), shadow-casting and contact-shadowed ones too (their
+ * shadows are traced, so they take no shadow map). The clustered container still lights what the pass doesn't: blended
+ * draws, cameras without the pass, and materials with lobes it can't shade (those multiply it by the pass's shadow
+ * ratio, `manyLightsMaterial.ts`).
  *
  * **Wave 2 holds** points and spots of every layer, without an IES profile or a cookie (`feedsLight`): area lights, IES
  * spots and cookie lights stay forward lights (their shading in the pass is wave 4's T30).

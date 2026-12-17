@@ -24,6 +24,7 @@ import { CubeTexture } from "@babylonjs/core/Materials/Textures/cubeTexture.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { ShadowRequest } from "../render/babylon/shadowPasses";
 import { BabylonLighting, reclusterForNextCamera } from "../render/babylon/lighting";
+import { setManyLightsView } from "../render/babylon/manyLightsMaterial";
 import { resolveObjectURL } from "node:buffer";
 import { studioHdrUrl } from "../render/babylon/studioEnvironment";
 import { pbr } from "../render/babylon/enginePbr";
@@ -808,6 +809,39 @@ describe("clustered point and spot lights (ADR 0079)", () => {
     sync();
     expect(ownLights().map((l) => l.name)).toContain("light:torch");
     expect(container()?.lights.some((l) => l.name === "light:torch") ?? false).toBe(false);
+  });
+
+  it("traces shadow-casting point and spot lights in the container only while a camera's draws read the many-lights pass (ADR 0783)", () => {
+    // A WebGPU device with compute shaders, as the pass needs (the rig makes no GPU object of its own here).
+    Object.defineProperty(babylon, "isWebGPU", { get: () => true });
+    babylon.getCaps().supportComputeShaders = true;
+    // The container's WebGPU form keeps its tiles in a storage buffer: a NullEngine has none, so they go nowhere.
+    Object.assign(babylon, { _device: {}, _storageBuffers: [], createStorageBuffer: () => ({}), updateStorageBuffer: () => {}, clearStorageBuffer: () => {} });
+    Graphics.quality = "High"; // manyLights "medium" with TAA, and shadow maps
+    light({ type: "point", castShadows: true }, "torch");
+    light({ type: "spot", castShadows: true, contactShadows: true }, "beam");
+    light({ type: "point" }, "lantern");
+    const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
+    const lit = () => ownLights().filter((l) => l.intensity > 0).map((l) => l.name);
+    const inContainer = (name: string) => container()?.lights.some((l) => l.name === name && l.intensity > 0) ?? false; // parked ones are dark
+    // The pass runs but no camera reads it yet (kernels compiling, or every camera ineligible): shadow maps, as today.
+    sync();
+    expect(inContainer("light:torch")).toBe(false);
+    expect(inContainer("light:beam")).toBe(false);
+    expect(lit()).toEqual(expect.arrayContaining(["light:torch", "light:beam"]));
+    expect(inContainer("light:lantern")).toBe(true);
+    // A camera's draws read the pass: the pass traces them, so they join the container with no shadow map.
+    const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+    setManyLightsView(scene, camera, { diffuse: t, specular: t });
+    sync();
+    expect(inContainer("light:torch")).toBe(true);
+    expect(inContainer("light:beam")).toBe(true);
+    expect(lit()).not.toContain("light:torch"); // its old light parked, dark, for the next one (no shader change)
+    // The camera loses the pass (an orthographic switch, the tier turned down): their shadow maps come back.
+    setManyLightsView(scene, camera, null);
+    sync();
+    expect(inContainer("light:torch")).toBe(false);
+    expect(lit()).toEqual(expect.arrayContaining(["light:torch", "light:beam"]));
   });
 
   it("keeps a point light with contact shadows a light of the scene's own where the tier has them (ADR 0688)", () => {

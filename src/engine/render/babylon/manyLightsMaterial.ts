@@ -16,9 +16,19 @@
  *   light. Both are linear and not pre-exposed (ADR 0707: the scene colour isn't either).
  * - **Which draws:** opaque draws of the geometry pass's queues (`drawTakesPart(…, "contactShadows")`: the pass's surface
  *   is the geometry pass's), not the geometry pass itself, by a camera with the pass, of materials without a lobe the
- *   pass doesn't shade (clear coat, sheen, anisotropy, iridescence, translucency: those keep Babylon's clustered loop,
- *   as do blended draws, probes, planar views and cameras without the pass). Each render pass keeps its own defines
- *   (Babylon's draw wrapper per pass), so a probe's draw of the same mesh compiles without it.
+ *   pass doesn't shade. Blended draws, probes, planar views and cameras without the pass keep Babylon's clustered loop.
+ *   Each render pass keeps its own defines (Babylon's draw wrapper per pass), so a probe's draw of the same mesh
+ *   compiles without it.
+ * - **Extra lobes: the ratio** (§1's second row, `MYCO_MANY_LIGHTS_RATIO`). A material with a lobe the pass doesn't
+ *   shade (clear coat, sheen, anisotropy, iridescence, translucency) keeps the container's light in Babylon's loop, and
+ *   that light's `shadow` is multiplied by the pass's shadow ratio (shadowed over unshadowed luminance of the pixel's
+ *   samples, in the diffuse texture's alpha, decision D53) at the `lightShadow` point (`manyLightsRatioPerLight`, which
+ *   the contact-shadow plugin, owner of the point, appends). Babylon multiplies every lobe of the light by `shadow`
+ *   (diffuse, specular, clear coat, sheen, transmission), so the container's lights are shadowed on every lobe by the
+ *   same average visibility: Heitz, Hill and McGuire, "Combining Analytic Direct Illumination and Stochastic Shadows"
+ *   (I3D 2018), the record's "stochastic shadows only" path. The whole light takes the ratio, not only the extra lobes:
+ *   those lobes change the base layer per light too (clear coat's 1 − F over it, the anisotropic and iridescent GGX), so
+ *   the pass's isotropic base lighting would be the wrong base for them.
  *
  * Not public API (ADR 0010).
  */
@@ -78,16 +88,27 @@ export function manyLightsView(scene: Scene, camera: Camera | null): ManyLightsV
   return camera ? (states.get(scene)?.cameras.get(camera) ?? null) : null;
 }
 
-/** A black texel, for a draw compiled with the pass whose camera has lost it (until its defines are prepared again). */
+/**
+ * @internal Whether any camera of `scene` runs the pass (its draws read the pass's textures): the lighting rig traces
+ * shadow-casting lights only then, and gives them shadow maps otherwise (`lighting.ts`).
+ */
+export function anyManyLightsView(scene: Scene): boolean {
+  return (states.get(scene)?.cameras.size ?? 0) > 0;
+}
+
+/**
+ * A black texel with a ratio of 1, for a draw compiled with the pass whose camera has lost it (until its defines are
+ * prepared again): no lighting from the pass, and the container's light unshadowed.
+ */
 function placeholder(scene: Scene, s: SceneState): RawTexture {
   if (!s.placeholder || s.placeholder.getScene() !== scene) {
-    s.placeholder = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
+    s.placeholder = RawTexture.CreateRGBATexture(new Uint8Array([0, 0, 0, 255]), 1, 1, scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
     s.placeholder.name = "myco.manyLightsNone";
   }
   return s.placeholder;
 }
 
-/** Whether `material` has a lobe the pass doesn't shade (§1: wave 2 shades the base layer only). */
+/** Whether `material` has a lobe the pass doesn't shade (§1: the pass shades the isotropic base layer only). */
 function extraLobes(material: Material): boolean {
   const m = material as PBRMaterial;
   return !!(m.clearCoat?.isEnabled || m.sheen?.isEnabled || m.anisotropy?.isEnabled || m.iridescence?.isEnabled || m.subSurface?.isTranslucencyEnabled);
@@ -95,14 +116,18 @@ function extraLobes(material: Material): boolean {
 
 class ManyLightsDefines extends MaterialDefines {
   MYCO_MANY_LIGHTS = false;
+  /** An extra-lobe material under the pass: the container's light keeps Babylon's loop, × the pass's shadow ratio. */
+  MYCO_MANY_LIGHTS_RATIO = false;
 }
 
 const DIFFUSE = "mycoManyLightsDiffuse";
 const SPECULAR = "mycoManyLightsSpecular";
 
-const WGSL_DEFINITIONS = `#ifdef MYCO_MANY_LIGHTS
+const WGSL_DEFINITIONS = `#if defined(MYCO_MANY_LIGHTS) || defined(MYCO_MANY_LIGHTS_RATIO)
 var ${DIFFUSE}Sampler: sampler;
 var ${DIFFUSE}: texture_2d<f32>;
+#endif
+#ifdef MYCO_MANY_LIGHTS
 var ${SPECULAR}Sampler: sampler;
 var ${SPECULAR}: texture_2d<f32>;
 #endif
@@ -117,8 +142,10 @@ specularBase += textureLoad(${SPECULAR}, mycoManyPixel, 0).rgb;
 }
 #endif`;
 
-const GLSL_DEFINITIONS = `#ifdef MYCO_MANY_LIGHTS
+const GLSL_DEFINITIONS = `#if defined(MYCO_MANY_LIGHTS) || defined(MYCO_MANY_LIGHTS_RATIO)
 uniform sampler2D ${DIFFUSE};
+#endif
+#ifdef MYCO_MANY_LIGHTS
 uniform sampler2D ${SPECULAR};
 #endif
 `;
@@ -131,6 +158,26 @@ specularBase += texelFetch(${SPECULAR}, mycoManyPixel, 0).rgb;
 #endif
 }
 #endif`;
+
+/** The ratio, read once before the lights at the fragment's pixel (an extra-lobe material under the pass). */
+const WGSL_BEFORE_LIGHTS = `#ifdef MYCO_MANY_LIGHTS_RATIO
+let mycoManyRatio = textureLoad(${DIFFUSE}, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), vec2f(textureDimensions(${DIFFUSE})) - 1.0)), 0).a;
+#endif
+`;
+const GLSL_BEFORE_LIGHTS = `#ifdef MYCO_MANY_LIGHTS_RATIO
+float mycoManyRatio = texelFetch(${DIFFUSE}, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(${DIFFUSE}, 0) - 1), 0).a;
+#endif
+`;
+
+/**
+ * @internal Light {X}'s statement at the `lightShadow` point (ADR 0783 §1, the ratio for extra lobes): the container's
+ * light is shadowed by the pass's ratio. The contact-shadow plugin, which owns the point, appends it (Babylon would
+ * duplicate the light loop for a second plugin's code there); compiled out without `MYCO_MANY_LIGHTS_RATIO`. The same
+ * text in both languages.
+ */
+export function manyLightsRatioPerLight(): string {
+  return "#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(CLUSTLIGHT{X})\nshadow *= mycoManyRatio;\n#endif";
+}
 
 /** The condition under which a light's body compiles out: the clustered container's, under the pass. */
 const SKIP = "defined(CLUSTLIGHT{X}) && defined(MYCO_MANY_LIGHTS)";
@@ -151,11 +198,15 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
   override keptValues(): void {}
 
   override prepareDefines(defines: ManyLightsDefines, scene: Scene, mesh: AbstractMesh): void {
-    defines.MYCO_MANY_LIGHTS = !drawsGeometryOnly(scene) && manyLightsView(scene, scene.activeCamera) !== null && drawTakesPart(mesh, this._material, "contactShadows") && !extraLobes(this._material);
+    const pass = !drawsGeometryOnly(scene) && manyLightsView(scene, scene.activeCamera) !== null && drawTakesPart(mesh, this._material, "contactShadows");
+    const lobes = pass && extraLobes(this._material);
+    defines.MYCO_MANY_LIGHTS = pass && !lobes;
+    defines.MYCO_MANY_LIGHTS_RATIO = lobes;
   }
 
   override fragmentTextures(defines: MaterialDefines): number {
-    return (defines as unknown as Record<string, unknown>).MYCO_MANY_LIGHTS ? 2 : 0;
+    const d = defines as unknown as ManyLightsDefines;
+    return d.MYCO_MANY_LIGHTS ? 2 : d.MYCO_MANY_LIGHTS_RATIO ? 1 : 0;
   }
 
   override getSamplers(samplers: string[]): void {
@@ -164,11 +215,13 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
 
   /** Every draw: the camera's textures (a draw whose camera lost the pass reads black until it compiles without it). */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
-    if (!(subMesh?.materialDefines as ManyLightsDefines | null)?.MYCO_MANY_LIGHTS) return;
+    const d = subMesh?.materialDefines as ManyLightsDefines | null;
+    if (!d?.MYCO_MANY_LIGHTS && !d?.MYCO_MANY_LIGHTS_RATIO) return;
     const t = manyLightsView(scene, scene.activeCamera);
+    // A camera that lost the pass: no lighting from it, and a ratio of 1 (unshadowed), until the draw compiles again.
     const none = t ? null : placeholder(scene, stateOf(scene));
     ubo.setTexture(DIFFUSE, t ? t.diffuse : none);
-    ubo.setTexture(SPECULAR, t ? t.specular : none);
+    if (d.MYCO_MANY_LIGHTS) ubo.setTexture(SPECULAR, t ? t.specular : none);
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
@@ -176,6 +229,7 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? WGSL_BEFORE_LIGHTS : GLSL_BEFORE_LIGHTS,
       ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { lightSkip: SKIP, lightTotals: wgsl ? WGSL_TOTALS : GLSL_TOTALS }),
     };
   }

@@ -52,6 +52,7 @@ import { worldLightmaps } from "../lightmaps/worldLightmaps";
 import { EVERYTHING } from "../../core/layers";
 import { setLightLayers } from "./layerMasks";
 import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
+import { anyManyLightsView } from "./manyLightsMaterial";
 import { setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun, type BabylonVirtualShadowRequest } from "./virtualShadowTask";
 import { virtualShadowTier } from "../lights/virtualShadowRules";
 import { Refill } from "./refill";
@@ -284,6 +285,12 @@ export class BabylonLighting implements LightingContributions {
   private clusterless = false;
   /** ADR 0783: the many-lights pass runs this frame (`manyLightsRunning`): set at the start of `syncLights`. */
   private manyLights = false;
+  /**
+   * ADR 0783 §1: the pass runs and a camera's draws read it (`anyManyLightsView`), so it traces the shadow-casting point
+   * and spot lights it holds. Until a camera does (kernels still compiling, every camera ineligible: orthographic,
+   * render-texture or probe-only scenes), those lights keep their shadow maps.
+   */
+  private manyLightsTraced = false;
   /** Clustered lights whose Light went away: dark, near zero range, for the next Light of their type. */
   private readonly clusterParked: LightEntry[] = [];
   private readonly defaults: BabylonLight[];
@@ -444,6 +451,7 @@ export class BabylonLighting implements LightingContributions {
     shadows.begin();
     // ADR 0783 (T18): while the many-lights pass runs, the clustered point and spot lights are fed to it too.
     this.manyLights = manyLightsRunning(this.scene.getEngine(), tier) !== null;
+    this.manyLightsTraced = this.manyLights && anyManyLightsView(this.scene);
     const feed = this.manyLights ? manyLightsFeed(this.scene) : null;
     feed?.begin();
     let main: BabylonLight | null = null;
@@ -884,7 +892,7 @@ export class BabylonLighting implements LightingContributions {
     if ((l.cullingMask | 0) !== EVERYTHING) return false; // ADR 0696: the container's shader lights every mesh
     // ADR 0783 (T18): while the many-lights pass runs, it traces the shadows (and contact shadows) of the lights it holds,
     // so a shadow-casting point or spot light it holds goes in the container too, with no shadow map.
-    const traced = this.manyLights && feedsLight(l);
+    const traced = this.manyLightsTraced && feedsLight(l);
     if (!traced && l.castShadows && SHADOW_MAP_SIZE[Graphics.tier.shadows]) return false;
     if (l.type === "spot" && l.iesProfile) return false; // the container's shader has no IES profiles (ADR 0688)
     // ADR 0688: contact shadows multiply a light's own shadow by its index in the material; the container's lights have none.

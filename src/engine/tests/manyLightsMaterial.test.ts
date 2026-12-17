@@ -9,6 +9,8 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it } from "vitest";
+// The contact-shadow plugin owns the `lightShadow` point and carries the ratio's per-light statement (as in the engine).
+import "../render/babylon/contactShadowMaterial";
 import { manyLightsView, setManyLightsView } from "../render/babylon/manyLightsMaterial";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 
@@ -64,9 +66,40 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         blended.alpha = 0.5;
         blended.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
         expect((await shaderText(blended, box)).defines).not.toContain("MYCO_MANY_LIGHTS");
-        const coated = new PBRMaterial("coated", scene);
-        coated.clearCoat.isEnabled = true;
-        expect((await shaderText(coated, box)).defines).not.toContain("MYCO_MANY_LIGHTS");
+
+        // ADR 0783 §1, the ratio for extra lobes: each lobe the pass doesn't shade keeps the container's light in
+        // Babylon's loop, its `shadow` multiplied by the pass's ratio (the diffuse texture's alpha, read once before the
+        // lights), on every light slot that holds the container.
+        const lobes: [string, (m: PBRMaterial) => void][] = [
+          ["clear coat", (m) => (m.clearCoat.isEnabled = true)],
+          ["sheen", (m) => (m.sheen.isEnabled = true)],
+          ["anisotropy", (m) => (m.anisotropy.isEnabled = true)],
+          ["iridescence", (m) => (m.iridescence.isEnabled = true)],
+          ["translucency", (m) => (m.subSurface.isTranslucencyEnabled = true)],
+        ];
+        for (const [lobe, enable] of lobes) {
+          const m = new PBRMaterial(lobe, scene);
+          enable(m);
+          const t = await shaderText(m, box);
+          expect(t.defines, lobe).toContain("#define MYCO_MANY_LIGHTS_RATIO");
+          expect(t.defines, lobe).not.toMatch(/#define MYCO_MANY_LIGHTS\n/);
+          const g = t.fragment;
+          const slots = count(g, /aggShadow\s*\+=\s*shadow\s*;/g);
+          for (let i = 0; i < slots; i++) {
+            expect(g, `${lobe}, light ${i}`).toMatch(new RegExp(`#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(CLUSTLIGHT${i}\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*aggShadow\\+=shadow;`));
+          }
+          const read = language === "wgsl" ? "let mycoManyRatio = textureLoad(mycoManyLightsDiffuse" : "float mycoManyRatio = texelFetch(mycoManyLightsDiffuse";
+          expect(count(g, new RegExp(read.replace(/[()]/g, "\\$&"), "g")), lobe).toBe(1);
+          expect(g.indexOf(read), lobe).toBeLessThan(g.indexOf("shadow *= mycoManyRatio;"));
+          expect(g, lobe).toContain(language === "wgsl" ? "var mycoManyLightsDiffuse: texture_2d<f32>;" : "uniform sampler2D mycoManyLightsDiffuse;");
+          expect(stranded(g), lobe).toBe(stranded(plain.fragment));
+        }
+        // Without the pass, no ratio: a probe's draw of the coated material is Babylon's.
+        scene.activeCamera = probe;
+        const coatedProbe = new PBRMaterial("coated probe", scene);
+        coatedProbe.clearCoat.isEnabled = true;
+        expect((await shaderText(coatedProbe, box)).defines).not.toContain("MYCO_MANY_LIGHTS");
+        scene.activeCamera = camera;
 
         // The camera losing the pass compiles it out again.
         setManyLightsView(scene, camera, null);
