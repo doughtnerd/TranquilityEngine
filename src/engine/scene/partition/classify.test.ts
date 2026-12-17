@@ -22,6 +22,7 @@ function node(id: string, options: Partial<Omit<ClassifyNode, "streaming">> & { 
     referenced: options.referenced ?? false,
     refs: options.refs ?? [],
     blockers: options.blockers ?? [],
+    ...(options.placeWith !== undefined ? { placeWith: options.placeWith } : {}),
   };
 }
 
@@ -115,6 +116,19 @@ describe("the partition classifier (ADR 0786 §1.2)", () => {
     expect([...c.cellOf].map((k) => (Number.isNaN(k) ? "-" : key(k)))).toEqual(["-", "0,0,0", "-", "-", "-", "-"]);
   });
 
+  it("leaves a manager (a behaviour with no bounds) persistent alone and classifies its children on their own", () => {
+    const nodes = (mode?: StreamingMode) => [
+      node("city", { components: ["engine.Transform", "engine.Streaming", "game.CityClock"], ...(mode ? { mode } : {}) }),
+      node("lamp", { at: [10, 10], parent: 0 }),
+      node("cop", { at: [20, 10], parent: 0, components: ["engine.Transform", "engine.MeshRenderer", "game.Patrol"] }),
+    ];
+    const c = classifyScene(nodes(), settings);
+    expect(c.kinds).toEqual(["persistent", "static", "actor"]);
+    expect(c.groups.map((g) => g.members)).toEqual([[2]]);
+    // Forced to be an actor, it keeps its children: one group, placed by their bounds.
+    expect(classifyScene(nodes("actor"), settings).kinds).toEqual(["actor", "actor", "actor"]);
+  });
+
   it("makes a group persistent when it and the persistent part reference each other", () => {
     const c = classifyScene(
       [
@@ -189,6 +203,22 @@ describe("the partition classifier (ADR 0786 §1.2)", () => {
     // Measured from the physics origin.
     const moved = classifyScene([node("far", { at: [PHYSICS_EXTENT + 100, 0], components: ["engine.Transform", "engine.BoxCollider"] })], { ...settings, physicsOrigin: [4096, 0, 0] });
     expect(moved.problems).toEqual([]);
+  });
+
+  it("puts an LODGroup's members in their group's cell, wherever their own bounds are", () => {
+    const c = classifyScene(
+      [
+        node("tree", { components: ["engine.Transform", "engine.LODGroup"], bounds: [100, 0, 0, 140, 10, 10] }),
+        node("tree/lod0", { at: [130, 5], parent: 0, placeWith: 0 }), // its own centre is in cell 1
+        node("tree/lod1", { at: [126, 5], parent: 0, placeWith: 0 }),
+      ],
+      settings,
+    );
+    expect([...c.cellOf].map(key)).toEqual(["0,0,0", "0,0,0", "0,0,0"]);
+    expect(c.cells.map((cell) => cell.statics)).toEqual([[0, 1, 2]]);
+    // Without it, a member's own bounds place it.
+    const loose = classifyScene([node("tree", { components: ["engine.Transform", "engine.LODGroup"], bounds: [100, 0, 0, 140, 10, 10] }), node("tree/lod0", { at: [130, 5], parent: 0 })], settings);
+    expect([...loose.cellOf].map(key)).toEqual(["0,0,0", "0,1,0"]);
   });
 
   it("refuses a node listed before its parent", () => {

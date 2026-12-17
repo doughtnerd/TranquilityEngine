@@ -7,7 +7,10 @@
  * rows can't carry). Internal: not public API.
  *
  * The rules, top-down (parents before children):
- * 1. A node under an actor or persistent root joins it: an actor's children stay its children at run time.
+ * 1. A node under an actor or persistent root joins it: an actor's children stay its children at run time. An actor
+ *    with no bounds of its own that isn't an instance or forced (`Streaming.mode: actor`) is a manager (a city's clock,
+ *    a spawner): it stays in the persistent part alone, and its children are classified on their own, so a manager on
+ *    a city's root doesn't make the whole city one actor. Force `actor` on it to keep its children with it.
  * 2. `Streaming.mode` is inherited by a node's children until another `Streaming` says otherwise. `always` makes a
  *    persistent root; `actor` an actor root; `static` a static node, or, when the node has components static rows can't
  *    hold, an actor root and a problem ("forcing static on a node with behaviours is a build problem", §1.2).
@@ -79,6 +82,11 @@ export interface ClassifyNode {
   readonly refs: readonly number[];
   /** Why its content can't be static rows although its components could (a field rows don't carry). */
   readonly blockers: readonly string[];
+  /**
+   * A node (earlier in the list) whose cell a static node takes when that node is static too: an `LODGroup`'s members
+   * go with their group, whose bounds are theirs together. Absent: its own bounds place it.
+   */
+  readonly placeWith?: number;
 }
 
 /** What a node became. */
@@ -144,6 +152,8 @@ const enum Role {
   ActorMember,
   PersistentRoot,
   PersistentMember,
+  /** A manager: persistent itself, its children classified on their own (rule 1). */
+  Manager,
 }
 
 /** Classifies a scene's nodes (see the module's head for the rules). */
@@ -177,7 +187,8 @@ export function classifyScene(nodes: readonly ClassifyNode[], settings: Partitio
   const role: Role[] = new Array(n);
   for (let i = 0; i < n; i++) {
     const node = nodes[i]!;
-    const up = node.parent >= 0 ? role[node.parent]! : Role.Container;
+    const parentRole = node.parent >= 0 ? role[node.parent]! : Role.Container;
+    const up = parentRole === Role.Manager ? Role.Container : parentRole;
     if (up === Role.ActorRoot || up === Role.ActorMember) role[i] = Role.ActorMember;
     else if (up === Role.PersistentRoot || up === Role.PersistentMember) role[i] = Role.PersistentMember;
     else if (mode[i] === "always") role[i] = Role.PersistentRoot;
@@ -192,7 +203,7 @@ export function classifyScene(nodes: readonly ClassifyNode[], settings: Partitio
         role[i] = isContainer(node) ? Role.Container : Role.Static;
       }
     } else if (node.instance && !subtreeStatic[i]) role[i] = Role.ActorRoot;
-    else if (!couldBeStatic(node)) role[i] = Role.ActorRoot;
+    else if (!couldBeStatic(node)) role[i] = node.bounds === null ? Role.Manager : Role.ActorRoot;
     else role[i] = isContainer(node) ? Role.Container : Role.Static;
   }
 
@@ -200,7 +211,7 @@ export function classifyScene(nodes: readonly ClassifyNode[], settings: Partitio
   const rootOf = new Int32Array(n).fill(-1);
   for (let i = 0; i < n; i++) {
     const r = role[i]!;
-    if (r === Role.ActorRoot || r === Role.PersistentRoot) rootOf[i] = i;
+    if (r === Role.ActorRoot || r === Role.PersistentRoot || r === Role.Manager) rootOf[i] = i;
     else if (r === Role.ActorMember || r === Role.PersistentMember) rootOf[i] = rootOf[nodes[i]!.parent]!;
   }
   const link = new Int32Array(n);
@@ -210,7 +221,7 @@ export function classifyScene(nodes: readonly ClassifyNode[], settings: Partitio
     return i;
   };
   const persistent = new Uint8Array(n);
-  for (let i = 0; i < n; i++) if (role[i] === Role.PersistentRoot) persistent[i] = 1;
+  for (let i = 0; i < n; i++) if (role[i] === Role.PersistentRoot || role[i] === Role.Manager) persistent[i] = 1;
   for (let i = 0; i < n; i++) {
     for (const j of nodes[i]!.refs) {
       const a = rootOf[i]!, b = rootOf[j] ?? -1;
@@ -273,7 +284,8 @@ export function classifyScene(nodes: readonly ClassifyNode[], settings: Partitio
         continue;
       }
       kinds[i] = "static";
-      const key = place(b, i);
+      const w = nodes[i]!.placeWith;
+      const key = w !== undefined && w >= 0 && w < i && kinds[w] === "static" ? cellOf[w]! : place(b, i);
       cellOf[i] = key;
       layerOf[i] = layerIndex(i);
       const c = cell(key);
