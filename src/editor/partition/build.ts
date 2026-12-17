@@ -10,6 +10,7 @@
  * (`tools/partition.mjs`, `npm run partition`), so the two agree by construction. It never instantiates the scene.
  * Internal: not public API.
  */
+import { fnv1aUtf16, fnv1aWord, hex32 } from "../../engine/core/hash";
 import { formatJson } from "../../engine/core/jsonText";
 import { Mat4 } from "../../engine/core/math";
 import { loadMeshes } from "../../engine/scene/models";
@@ -92,13 +93,10 @@ export interface PartitionBuild {
 
 /** A 64-bit FNV-1a of `text` as 16 hex digits (two 32-bit lanes with different seeds; not cryptographic). */
 export function textHash(text: string): string {
-  let a = 0x811c9dc5, b = 0x01000193 ^ 0x5bd1e995;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    a = Math.imul(a ^ c, 0x01000193);
-    b = Math.imul(b ^ c, 0x01000193) ^ (b >>> 15);
-  }
-  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+  // The first lane is FNV-1a over UTF-16 code units; the second, differently seeded, mixes its high bits back in.
+  let b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < text.length; i++) b = fnv1aWord(b, text.charCodeAt(i)) ^ (b >>> 15);
+  return hex32(fnv1aUtf16(text)) + hex32(b);
 }
 
 /**

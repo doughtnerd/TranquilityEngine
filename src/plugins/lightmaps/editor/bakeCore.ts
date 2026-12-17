@@ -1,8 +1,9 @@
 /**
  * The lightmap baker as the editor sees it (ADR 0690 §3): the Rust core in `native/lightbake/` behind one interface,
- * run either as the committed wasm module (the browser editor, in a Web Worker: `bakeWorkerCore.ts`; lazy-loaded, one
- * thread, stepped tile by tile so the worker can report progress and stop) or natively through the desktop editor's
- * Tauri commands (threaded, `src-tauri/src/lightbake.rs`, async IPC from the page). The core never sees Babylon or
+ * run either as the committed wasm module (lazy-loaded, one thread a module, stepped tile by tile so a host can report
+ * progress and stop; the browser editor and `tools/bake-lightmaps.mjs` run it on a pool of workers, `bakePool.ts`,
+ * ADR 0790) or natively through the desktop editor's Tauri commands (threaded, `src-tauri/src/lightbake.rs`, async
+ * IPC from the page). The core never sees Babylon or
  * scene files: the caller hands it flat buffers ({@link BakeScene}) and gets texels and probe coefficients back.
  *
  * Both paths take the same packed scene blob and return the same atlas result blob, whose layout `lb_core::packed`
@@ -12,10 +13,8 @@
  * `irradiance` point and `probeVolume/sh.ts` hold). Lights use the engine's units (a directional light of intensity
  * `I` gives `I · cos θ`; point and spot lights fade with the square of distance under the glTF range window).
  */
-import { isTauri } from "../../../engine/platform/FileSystem";
 import { wasmModuleSource } from "../../../engine/wasm/moduleSource";
 import type * as LightbakeWasm from "./wasm/myco_lightbake.js";
-import { workerBakeCore } from "./bakeWorkerCore";
 
 /** Floats per material in {@link BakeScene.materials}. */
 export const MATERIAL_FLOATS = 12;
@@ -153,7 +152,7 @@ const SCENE_MAGIC = 0x314b424c;
 const SCENE_HEADER_WORDS = 10;
 
 /** The packed scene blob (`lb_core::packed`): a 10-word header, then every buffer in order, little-endian. */
-function packScene(scene: BakeScene): Uint8Array {
+export function packScene(scene: BakeScene): Uint8Array {
   const vertices = scene.positions.length / 3;
   const colors = scene.vertexColors ?? null;
   const atlases = scene.atlasMaterials ?? [];
@@ -200,7 +199,7 @@ function packScene(scene: BakeScene): Uint8Array {
 }
 
 /** Reads an atlas result blob (`lb_core::packed`): a 4-word header, irradiance, direction when flagged, mask. */
-function readAtlasResult(bytes: Uint8Array): AtlasBakeResult {
+export function readAtlasResult(bytes: Uint8Array): AtlasBakeResult {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const width = view.getUint32(0, true), height = view.getUint32(4, true);
   const directional = (view.getUint32(8, true) & 1) !== 0;
@@ -277,7 +276,7 @@ function wasmCore(glue: typeof LightbakeWasm): BakeCore {
 let nextJob = 1;
 
 /** The desktop editor's Tauri commands behind {@link BakeCore}. Tauri's JS package loads lazily. */
-function nativeCore(): BakeCore {
+export function nativeBakeCore(): BakeCore {
   return {
     kind: "native",
     async loadScene(scene) {
@@ -312,27 +311,22 @@ function nativeCore(): BakeCore {
   };
 }
 
-let wasmLoading: Promise<BakeCore> | null = null;
+let glueLoading: Promise<typeof LightbakeWasm> | null = null;
 
-/** The browser editor's baker: the wasm module, loaded once per worker, page or Node process. */
-export function loadWasmBakeCore(): Promise<BakeCore> {
-  wasmLoading ??= (async () => {
+/** The wasm module's glue, its module compiled and instantiated: once per worker, page or Node thread. */
+export function loadLightbakeGlue(): Promise<typeof LightbakeWasm> {
+  glueLoading ??= (async () => {
     const glue = await import("./wasm/myco_lightbake.js");
     await glue.default({ module_or_path: await wasmModuleSource(new URL("./wasm/myco_lightbake_bg.wasm", import.meta.url)) });
-    return wasmCore(glue);
+    return glue;
   })().catch((err: unknown) => {
-    wasmLoading = null; // a failed fetch is tried again next time
+    glueLoading = null; // a failed fetch is tried again next time
     throw err;
   });
-  return wasmLoading;
+  return glueLoading;
 }
 
-/**
- * The baker for where the editor runs (ADR 0695): native in the desktop editor's page (Tauri commands, which run on
- * their own threads), the wasm module in a Web Worker in a browser page (`bakeWorkerCore.ts`, so the page stays
- * responsive), and the wasm module inline where there are no Workers (Node: tests and `tools/bake-lightmaps.mjs`).
- */
-export function loadBakeCore(): Promise<BakeCore> {
-  if (isTauri()) return Promise.resolve(nativeCore());
-  return typeof Worker === "function" ? Promise.resolve(workerBakeCore()) : loadWasmBakeCore();
+/** The wasm baker on the calling thread: one thread, stepped tile by tile (tests, and where there are no workers). */
+export async function loadWasmBakeCore(): Promise<BakeCore> {
+  return wasmCore(await loadLightbakeGlue());
 }

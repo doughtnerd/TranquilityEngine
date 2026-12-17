@@ -2,10 +2,10 @@
 // classifier found and what went static, and a top-down map of the grid: cells coloured by content (bytes) or, while
 // playing, by streaming state; HLOD proxies by layer. Click a cell to select its nodes.
 import { useEffect, useState } from "preact/hooks";
+import { liveWorlds } from "../../engine/editor";
 import { partitionWorld } from "../../engine/scene/partition/runtime";
 import { select } from "../inspectorTarget";
 import { currentProject, docVersion, openScene, playing, playState } from "../state";
-import { editor } from "../sdk/editor";
 import { EmptyState } from "../widgets/EmptyState";
 import { Panel } from "../widgets/panel/Panel";
 import { buildScenePartition, currentPartitionHash, loadCachedPartition, sceneBuilds, scenePartitionSettings, type SceneBuild } from "./partitionBuilds";
@@ -53,7 +53,7 @@ export function PartitionPanel() {
       setBusy(false);
     }
   };
-  const runtime = isPlaying ? (playing.value ? editor.scene.playWorlds.map((w) => partitionWorld(w).runtime).find((r) => r !== null) ?? null : null) : null;
+  const runtime = isPlaying ? (playing.value ? liveWorlds(playing.value.engine).map((w) => partitionWorld(w).runtime).find((r) => r !== null) ?? null : null) : null;
   const effective: PartitionColouring = colouring === "state" && !runtime ? "content" : colouring;
   const report = build?.build?.report ?? null;
   return (

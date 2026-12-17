@@ -16,8 +16,25 @@ interface ProfileNode {
 /**
  * Runs `run` while sampling allocations; returns the sampled bytes per function (`file:function:line <- caller`) whose script URL
  * matches `files` (with its caller), largest first. Run the code a few times first, so one-time allocations (caches, feedback) are done.
+ *
+ * Code that allocates nothing once optimised still allocates before V8 optimises it (boxed numbers in unoptimised tiers),
+ * and how many runs that takes differs between V8 versions (Node 26 takes thousands of calls where Node 22 takes hundreds).
+ * A zero-allocation test passes `tries` (about 40): `run` is sampled again, up to `tries` times, until a sample comes back
+ * empty; the last sample is returned otherwise. Code that allocates on every run never comes back empty. `ignore` drops
+ * the entries it matches (by key) from every sample: allocations the test accepts.
  */
-export async function allocationsIn(files: RegExp, run: () => void, interval = 32): Promise<[string, number][]> {
+export async function allocationsIn(
+  files: RegExp,
+  run: () => void,
+  { interval = 32, tries = 1, ignore }: { interval?: number; tries?: number; ignore?: RegExp } = {},
+): Promise<[string, number][]> {
+  const sample = async () => (await sampleOnce(files, run, interval)).filter(([at]) => !ignore?.test(at));
+  let sampled = await sample();
+  for (let t = 1; t < tries && sampled.length > 0; t++) sampled = await sample();
+  return sampled;
+}
+
+async function sampleOnce(files: RegExp, run: () => void, interval: number): Promise<[string, number][]> {
   const session = new Session();
   session.connect();
   try {

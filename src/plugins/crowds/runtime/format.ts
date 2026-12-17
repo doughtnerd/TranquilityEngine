@@ -3,6 +3,7 @@
  * weights) and `*.crowdlanes.json` (lane nodes and edges), read leniently (0279: a bad entry is dropped or clamped and
  * reported as a problem, never thrown) and written back in a stable form. Pure. Internal to the plugin.
  */
+import { formatJson } from "../../../engine/core/jsonText";
 import { CROWD_LANES_FORMAT, CROWD_SET_FORMAT, DEFAULT_TIER_DISTANCES, type CrowdArchetype, type CrowdClipRef, type CrowdLanesAsset, type CrowdSet } from "./types";
 
 /** One thing a parse dropped or corrected. */
@@ -89,7 +90,7 @@ export function parseCrowdSet(raw: unknown, path = "crowd set"): Parsed<CrowdSet
 }
 
 /** Writes a crowd set as its file's JSON text. */
-export const formatCrowdSet = (set: CrowdSet): string => `${JSON.stringify({ format: CROWD_SET_FORMAT, archetypes: set.archetypes }, null, 2)}\n`;
+export const formatCrowdSet = (set: CrowdSet): string => formatJson({ format: CROWD_SET_FORMAT, archetypes: set.archetypes });
 
 /** Empty lanes. */
 export const emptyCrowdLanes = (): CrowdLanesAsset => ({ format: CROWD_LANES_FORMAT, nodes: [], edges: [], agentsPerMetre: 0.1 });

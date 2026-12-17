@@ -2,12 +2,15 @@
 // Bake a scene's lightmaps (ADR 0690) headless in Node, through the editor's own orchestration
 // (`src/plugins/lightmaps/editor/bake.ts`, what the Lighting panel's Bake runs) and the committed wasm bake core.
 //
-//   node tools/bake-lightmaps.mjs <projectDir> [scene] [--status | --licences | --uvs]
+//   node tools/bake-lightmaps.mjs <projectDir> [scene] [--status | --licences | --uvs] [--threads N]
 //
 // - Reads the project folder as the Node commands do (`readProject`), instantiates the scene into an Editor World where
 //   nothing runs (as the editor's scene tab and `npm run nav:bake` do). The bake first stores the lightmap UVs of every
 //   model it bakes whose sidecar says `lightmapUVs: "auto"` (`<model>.lightmapuv` beside the model, ADR 0695 as amended;
 //   generated inline with the xatlas the editor's import worker runs, only where missing or stale), as the editor does.
+// - The tracing runs on a pool of worker threads (ADR 0790, `bakePool.ts`, `bake-lightmaps-worker.mjs`): one per core
+//   (`os.availableParallelism()`) while a quarter of the free memory holds their scene copies; `--threads N` sets it.
+//   The texels are the ones one thread bakes.
 // - `--uvs` only stores those lightmap UVs (no bake), so a project can commit them before or without a bake.
 // - The settings are the scene file's `settings.lightmapping` (the Lighting panel's), and a mesh's data version for the
 //   input hash is its file's size, as the panel's is, so the editor reads the bake as current.
@@ -22,6 +25,8 @@
 // hooks in src/server/tsLoader.mjs, as `npm run export` and `npm run nav:bake` do.
 import * as nodeModule from "node:module";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { availableParallelism, freemem } from "node:os";
+import { Worker } from "node:worker_threads";
 import { dirname, join } from "node:path";
 
 const hooks = new URL("../src/server/tsLoader.mjs", import.meta.url);
@@ -29,7 +34,7 @@ if (typeof nodeModule.registerHooks === "function") nodeModule.registerHooks(awa
 else nodeModule.register(hooks.href);
 process.setSourceMapsEnabled?.(true);
 
-const USAGE = "Usage: node tools/bake-lightmaps.mjs <projectDir> [scene, default scenes/main.scene.json] [--status | --licences | --uvs]";
+const USAGE = "Usage: node tools/bake-lightmaps.mjs <projectDir> [scene, default scenes/main.scene.json] [--status | --licences | --uvs] [--threads N]";
 const args = process.argv.slice(2);
 if (args.includes("-h") || args.includes("--help") || args.filter((a) => !a.startsWith("-")).length === 0) {
   console.log(USAGE);
@@ -38,7 +43,13 @@ if (args.includes("-h") || args.includes("--help") || args.filter((a) => !a.star
 const statusOnly = args.includes("--status");
 const licencesOnly = args.includes("--licences");
 const uvsOnly = args.includes("--uvs");
-const [projectDir, scenePath = "scenes/main.scene.json"] = args.filter((a) => !a.startsWith("-"));
+const threadsAt = args.indexOf("--threads");
+const threadsArg = threadsAt >= 0 ? Number(args[threadsAt + 1]) : null;
+if (threadsArg !== null && !(Number.isInteger(threadsArg) && threadsArg > 0)) {
+  console.error(`--threads takes a whole number above 0.\n${USAGE}`);
+  process.exit(1);
+}
+const [projectDir, scenePath = "scenes/main.scene.json"] = args.filter((a, i) => !a.startsWith("-") && !(threadsAt >= 0 && i === threadsAt + 1));
 
 const src = (path) => import(new URL(`../src/${path}`, import.meta.url).href);
 await src("myco.ts"); // registers every built-in Component, the plugins' too
@@ -51,6 +62,7 @@ const { lightmapUvsFor } = await src("engine/models/lightmapUv/generate.ts");
 const { sceneLightmapSettings } = await src("engine/render/lightmaps/settings.ts");
 const { assetRefPath } = await src("editor/assetRefValues.ts");
 const { bakeLightmaps, lightmapStatus } = await src("plugins/lightmaps/editor/bake.ts");
+const { bakeThreads, pooledBakeCore } = await src("plugins/lightmaps/editor/bakePool.ts");
 const { sceneInputs } = await src("plugins/lightmaps/editor/sceneInputs.ts");
 const { lightmapsFolderOf } = await src("engine/scene/scenePath.ts");
 const { probeVolumeBakePath } = await src("engine/render/probeVolume/files.ts");
@@ -145,6 +157,22 @@ const lightmapProject = {
   deleteFolder: (path) => rm(full(path), { recursive: true, force: true }),
 };
 
+/** A worker thread of the pool, its port as `bakePool.ts`'s `BakePort` reads it (Node hands listeners the data). */
+function startWorker() {
+  const worker = new Worker(new URL("./bake-lightmaps-worker.mjs", import.meta.url));
+  return {
+    postMessage: (message, transfer) => worker.postMessage(message, transfer),
+    addEventListener: (type, listener) => {
+      if (type === "message") worker.on("message", (data) => listener({ data }));
+      else if (type === "error") worker.on("error", (err) => listener({ type, message: err?.message ?? String(err) }));
+      else worker.on("messageerror", () => listener({ type }));
+    },
+    terminate: () => void worker.terminate(),
+  };
+}
+let threadsUsed = 0;
+const core = pooledBakeCore(startWorker, (sceneBytes) => (threadsUsed = threadsArg ?? bakeThreads(availableParallelism(), sceneBytes, freemem())));
+
 const pointAt = [];
 let last = 0;
 const started = Date.now();
@@ -156,6 +184,7 @@ const result = await bakeLightmaps({
   settings,
   project: lightmapProject,
   meshVersion,
+  core,
   onProgress: (p) => {
     const now = Date.now();
     if (now - last < 15000 && p.done !== p.total) return;
@@ -169,7 +198,7 @@ const result = await bakeLightmaps({
 });
 
 const seconds = (Date.now() - started) / 1000;
-console.log(`Baked ${result.lightmapped} renderers into ${result.file.atlases.length} atlases (${result.file.atlases.map((a) => `${a.width}×${a.height}`).join(", ")}): ${(result.rays / 1e6).toFixed(0)} M rays in ${seconds.toFixed(0)} s (${(result.rays / 1e6 / seconds).toFixed(2)} M rays/s).`);
+console.log(`Baked ${result.lightmapped} renderers into ${result.file.atlases.length} atlases (${result.file.atlases.map((a) => `${a.width}×${a.height}`).join(", ")}): ${(result.rays / 1e6).toFixed(0)} M rays in ${seconds.toFixed(0)} s (${(result.rays / 1e6 / seconds).toFixed(2)} M rays/s, ${threadsUsed} threads).`);
 for (const path of result.written) console.log(`  wrote ${path} (${((await stat(full(path))).size / 1024).toFixed(0)} KB)`);
 for (const p of result.problems) console.log(`  note: ${p}`);
 for (const p of pointAt) console.log(`  to do: ${p}`);

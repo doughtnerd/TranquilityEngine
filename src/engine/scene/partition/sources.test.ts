@@ -40,19 +40,19 @@ describe("streaming sources (ADR 0786 §1.4)", () => {
     car.transform!.position.set(2400, 1, -2400.25);
     const c = car.addBehavior(StreamingSource, { rangeScale: 2, priority: "high", predict: 3 });
     const camera = { position: (out: Float64Array) => (out.set([9, 9, 9]), true) };
-    sources.update(world, 0, camera);
+    sources.update(world, camera, 0);
     expect([...slots.keys()]).toEqual([car.entity]); // the camera isn't used while a source exists
     const s = slots.get(car.entity)!;
     expect([s.x, s.y, s.z, s.vx, s.rangeScale, s.priority, s.predict]).toEqual([2400, 1, -2400.25, 0, 2, "high", 3]);
     car.transform!.position.set(2403, 1, -2400.25);
-    sources.update(world, 0.1, camera);
+    sources.update(world, camera, 0.1);
     expect(s.vx).toBeCloseTo(30, 9);
     expect(s.vz).toBe(0);
     c.enabled = false;
-    sources.update(world, 0.1, camera);
+    sources.update(world, camera, 0.1);
     expect([...slots.keys()]).toEqual([DEFAULT_SOURCE_ID]);
     expect([slots.get(DEFAULT_SOURCE_ID)!.x, slots.get(DEFAULT_SOURCE_ID)!.priority]).toEqual([9, "normal"]);
-    sources.update(world, 0.1, null);
+    sources.update(world, null, 0.1);
     expect(slots.size).toBe(0);
   });
 });

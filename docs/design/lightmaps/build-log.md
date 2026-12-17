@@ -98,3 +98,13 @@ Log of builds, measurements and findings. Newest last.
   content and the variant report take it from the renderer's atlas (`worldLightmaps.warmFieldsOf`), and the warmer draws
   with a placeholder atlas at that scale (`warmLightmapAtlas`). Tests: `tests/warmUp.test.ts`, `render/babylon/warmUp.test.ts`,
   `lightmapRuntime.test.ts`.
+
+## 2026-12-17 — the wasm bake on a pool of workers (ADR 0790)
+
+- Tiles traced by one bake are stored by another (`TileResult::to_bytes`, `AtlasBake::store_bytes`, the probe pair), so
+  the wasm bake runs on a pool: every worker loads the scene, the next free worker traces the next tile, the first
+  stores them all and finishes (`bakePool.ts`). The browser editor's single worker (`bakeWorkerCore.ts`, ADR 0695) is
+  replaced; `tools/bake-lightmaps.mjs` runs Node worker threads (`--threads N`).
+- Tech demo: 124 s on 32 threads, 3649 M rays (29 M rays/s); one thread took about 44 minutes. Same bytes as one thread.
+- Checked in Chrome on the dev server (31 module Workers, a 128² atlas byte-identical to the inline core); the built
+  editor's bundling of the worker is not checked.

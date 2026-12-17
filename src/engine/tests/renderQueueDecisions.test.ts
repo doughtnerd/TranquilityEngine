@@ -51,6 +51,9 @@ const SETUP = new Set([
   "engine/render/babylon/drawStamps.ts",
   // A caster's shadow readiness kept while what Babylon's `isReady` reads holds (CPU pass 3): the same questions, no decision.
   "engine/render/babylon/shadowReadiness.ts",
+  // Virtual shadow pages draw casters as Babylon's shadow generator does (ADR 0782): its `isTransparent` argument, from
+  // the same `needAlphaBlendingForMesh` its render lists split on, not a queue decision.
+  "engine/render/babylon/virtualShadowPageDraws.ts",
   // Fixes to Babylon's own shaders and materials, which implement its blending rules.
   "engine/render/babylon/babylonShaderFixes.ts",
 ]);

@@ -147,11 +147,15 @@ const LOCAL_SHADOW_NEAR = 0.05;
  * float. A light with no range keeps the camera's.
  */
 function shadowDepthRange(light: PointLight | SpotLight, range: number): void {
-  const near = range > 0 ? LOCAL_SHADOW_NEAR : undefined;
-  const far = range > 0 ? range : undefined;
   const l = light as unknown as { shadowMinZ: number | undefined; shadowMaxZ: number | undefined };
-  if (l.shadowMinZ !== near) l.shadowMinZ = near;
-  if (l.shadowMaxZ !== far) l.shadowMaxZ = far;
+  // Compared branch by branch: a `number | undefined` local (`range > 0 ? near : undefined`) is boxed every call on Node 26's V8.
+  if (range > 0) {
+    if (l.shadowMinZ !== LOCAL_SHADOW_NEAR) l.shadowMinZ = LOCAL_SHADOW_NEAR;
+    if (l.shadowMaxZ !== range) l.shadowMaxZ = range;
+  } else {
+    if (l.shadowMinZ !== undefined) l.shadowMinZ = undefined;
+    if (l.shadowMaxZ !== undefined) l.shadowMaxZ = undefined;
+  }
 }
 
 /** The shown static blocks' lights (`render/staticContent.ts`), placed in render space (cell origin − O, in doubles). */

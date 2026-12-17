@@ -24,12 +24,20 @@ export class StreamingSources {
   private readonly seen: number[] = [];
   private frame = 0;
   private readonly point = new Float64Array(3);
+  /** This update's `dt`, read by `track` (in an array: a fractional number passed to a call V8 doesn't inline, or stored in a field, is boxed). */
+  private readonly dt = new Float64Array(1);
 
   constructor(private readonly service: PartitionService) {}
 
-  /** Reads `world`'s sources, `dt` seconds after the last call (0 the first time: no velocity). */
-  update(world: World, dt: number, fallback: PointSource | null): void {
+  /**
+   * Reads `world`'s sources, `dt` seconds after the last call (0 the first time: no velocity); by default the World's
+   * unscaled frame time, read here so the per-frame caller hands over no fractional number (boxed when not inlined).
+   */
+  update(world: World, fallback: PointSource | null, dt?: number): void {
     this.frame++;
+    // Branches, not `dt ?? …`: the World's frame time read into a `number | undefined` would be boxed.
+    if (dt === undefined) this.dt[0] = world.time.unscaledDeltaTime;
+    else this.dt[0] = dt;
     const sources = world._componentsOfType(StreamingSource);
     let any = false;
     for (let i = 0; i < sources.length; i++) {
@@ -37,15 +45,14 @@ export class StreamingSources {
       if (!c.isActiveAndEnabled) continue;
       const e = c.node.entity;
       if (!world.hasTransform[e]) continue;
-      const m = world.worldMatrix64(e), o = e * 16;
-      const s = this.track(e, m[o + 12]!, m[o + 13]!, m[o + 14]!, dt);
+      const s = this.track(e, world.worldMatrix64(e), e * 16 + 12);
       s.rangeScale = c.rangeScale > 0 ? c.rangeScale : 0;
       s.priority = c.priority;
       s.predict = c.predict > 0 ? c.predict : 0;
       any = true;
     }
     if (!any && fallback && fallback.position(this.point)) {
-      const s = this.track(DEFAULT_SOURCE_ID, this.point[0]!, this.point[1]!, this.point[2]!, dt);
+      const s = this.track(DEFAULT_SOURCE_ID, this.point, 0);
       s.rangeScale = 1;
       s.priority = "normal";
       s.predict = 1.5;
@@ -57,7 +64,9 @@ export class StreamingSources {
     }
   }
 
-  private track(id: number, x: number, y: number, z: number, dt: number) {
+  /** Tracks source `id` at the position `at`..`at + 2` of `p` (passed by array: no number boxed). */
+  private track(id: number, p: Float64Array, at: number) {
+    const x = p[at]!, y = p[at + 1]!, z = p[at + 2]!, dt = this.dt[0]!;
     let k = this.ids.indexOf(id);
     const s = this.service.source(id);
     if (k < 0) {

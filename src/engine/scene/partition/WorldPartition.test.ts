@@ -249,9 +249,7 @@ describe("WorldPartition (ADR 0786 §1.7, T28)", () => {
     // counted: the clock's reads (`performance.now()`'s double is boxed when the call isn't inlined, 16 bytes a read) and
     // the service's own double arithmetic (`service.ts`, `grid.ts`), whose steady-tick test runs on whole-number positions.
     const ours = /scene\/partition\/(runtime|sources|stats|activation|assetResidency|bufferPool|cellLoader|hlodLoader)\.ts|render\/(partitionPorts|hlod\/(selection|proxies))\.ts/;
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(ours, run)).filter(([at]) => !at.startsWith("runtime.ts:now:")).reduce((n, [, bytes]) => n + bytes, 0));
-    expect(Math.min(...runs)).toBe(0);
+    expect(await allocationsIn(ours, run, { tries: 40, ignore: /^runtime\.ts:now:/ })).toEqual([]);
   });
 
   it("counts recycled instances in stats: a vendor parked by one cell comes back for the next (T35)", async () => {

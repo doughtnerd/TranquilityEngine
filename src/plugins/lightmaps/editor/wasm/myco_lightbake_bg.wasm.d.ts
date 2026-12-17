@@ -8,13 +8,17 @@ export const atlasjob_bake_tile: (a: number, b: number, c: number) => [number, n
 export const atlasjob_covered_texels: (a: number) => number;
 export const atlasjob_finish: (a: number, b: number) => [number, number, number, number];
 export const atlasjob_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
+export const atlasjob_store_tile: (a: number, b: number, c: number) => [number, number];
 export const atlasjob_tile_count: (a: number) => number;
+export const atlasjob_trace_tile: (a: number, b: number, c: number) => [number, number, number, number];
 export const lightbakescene_new: (a: number, b: number) => [number, number, number];
 export const lightbakescene_triangle_count: (a: number) => number;
 export const probejob_bake_tile: (a: number, b: number, c: number) => [number, number];
 export const probejob_finish: (a: number) => [number, number, number, number];
 export const probejob_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const probejob_store_tile: (a: number, b: number, c: number) => [number, number];
 export const probejob_tile_count: (a: number) => number;
+export const probejob_trace_tile: (a: number, b: number, c: number) => [number, number, number, number];
 export const source_hash: () => [number, number];
 export const __wbindgen_externrefs: WebAssembly.Table;
 export const __externref_table_dealloc: (a: number) => void;

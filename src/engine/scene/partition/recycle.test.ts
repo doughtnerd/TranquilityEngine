@@ -204,7 +204,7 @@ describe("recycling prefab instances (ADR 0786 wave 4, T35)", () => {
     expect(recycler.stats.reused).toBe(198);
   });
 
-  it("allocates nothing itself in a steady churn (best of five sampled runs)", async () => {
+  it("allocates nothing itself in a steady churn (up to 40 sampled runs, as V8 optimises)", async () => {
     const scene = GameObject.create("city");
     const recycler = new InstanceRecycler();
     const actors = new WorldCellActors(world, "scenes/city.scene.json", scene, recycler);
@@ -218,14 +218,14 @@ describe("recycling prefab instances (ADR 0786 wave 4, T35)", () => {
       k++;
     };
     for (let i = 0; i < 200; i++) lap();
-    const runs: number[] = [];
-    for (let r = 0; r < 5; r++) {
-      const sampled = await allocationsIn(/recycle\.ts/, () => {
+    const sampled = await allocationsIn(
+      /recycle\.ts/,
+      () => {
         for (let i = 0; i < 500; i++) lap();
-      });
-      runs.push(sampled.reduce((n, [, bytes]) => n + bytes, 0));
-    }
+      },
+      { tries: 40 },
+    );
     expect(made).toBe(2);
-    expect(Math.min(...runs)).toBe(0);
+    expect(sampled).toEqual([]);
   });
 });

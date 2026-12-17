@@ -108,7 +108,7 @@ describe("the system catalog (T2)", () => {
   it("orders each World's members with after/before, built-ins first by default", () => {
     defineSystem({ name: "test.cat.Before", worlds: ["ordered"], before: ["engine.UpdateScripts"], onUpdate() {} });
     defineSystem({ name: "test.cat.After", worlds: ["ordered"], after: ["test.cat.Missing"], onUpdate() {} });
-    expect(world("O", ["ordered"]).scheduler.order("update")).toEqual(["engine.NetReceive", "engine.Lobby", "engine.ReplicationReceive", "engine.ReplicationInterpolate", "engine.PredictionSmooth", "engine.CameraViewOffsets", "engine.UIEventDispatch", "engine.InputFrame", "engine.UIHostEvents", "engine.UIScreensBack", "engine.UIHostFrame", "engine.UIControlMapper", "test.cat.Before", "engine.UpdateScripts", "test.cat.After"]);
+    expect(world("O", ["ordered"]).scheduler.order("update")).toEqual(["engine.NetReceive", "engine.Lobby", "engine.ReplicationReceive", "engine.ReplicationInterpolate", "engine.PredictionSmooth", "engine.CameraViewOffsets", "engine.UIEventDispatch", "engine.InputFrame", "engine.UIHostEvents", "engine.UIScreensBack", "engine.UIHostFrame", "engine.UIControlMapper", "test.cat.Before", "engine.UpdateScripts", "crowds.Step", "test.cat.After"]);
   });
 
   it("the default World keeps today's system order", async () => {
@@ -124,12 +124,12 @@ describe("the system catalog (T2)", () => {
     // The predicted group (ADR 0679) runs after fixed-step scripts and navigation, before the fixed animation step and the
     // physics pushes; its replay restorer is a no-op outside re-simulation.
     // The UI systems (ADR 0423) do nothing in a World without UI views; the screen stack's cancel check (ADR 0668) nothing
-    // without screens.
+    // without screens. The Crowds plugin steps crowds after the update scripts (ADR 0786 §4), nothing without a Crowd.
     expect(engine.world.scheduler.order("fixedUpdate")).toEqual(["engine.NetReceiveTick", "engine.NetInputTick", "engine.PhysicsRestoreInterpolated", "engine.Physics3DRestoreInterpolated", "engine.InputTick", "engine.PredictionTick", "engine.InputNetSend", "engine.InputNetApply", "engine.InputTickEventScripts", "engine.FixedUpdateScripts", "engine.NavSync", "engine.NavStep", "engine.NavWriteBack", "engine.InputNetReplay", "animation.PredictedRootMotion", "animation.FixedEvaluate", "ragdoll.Drive", "engine.PhysicsPush", "engine.PhysicsStep", "engine.PhysicsWriteBack", "engine.PhysicsEvents", "engine.Buoyancy", "engine.Physics3DPush", "engine.Physics3DStep", "engine.Physics3DWriteBack", "ragdoll.ReadBack", "engine.Physics3DEvents"]);
     // The input systems (ADR 0335–0337) do nothing in a World without input devices or action sets;
     // UI navigation (ADR 0340) does nothing without a focused element or laid-out UI.
     expect(engine.world.scheduler.order("input")).toEqual(["engine.InputDevices", "engine.InputPairing", "engine.InputRebind", "engine.InputEvaluate", "engine.UINavigation", "engine.InputEventScripts", "water.DepthMaps", "terrain.Data"]);
-    expect(engine.world.scheduler.order("update")).toEqual(["engine.NetReceive", "engine.Lobby", "engine.ReplicationReceive", "engine.ReplicationInterpolate", "engine.PredictionSmooth", "engine.CameraViewOffsets", "engine.UIEventDispatch", "engine.InputFrame", "engine.UIHostEvents", "engine.UIScreensBack", "engine.UIHostFrame", "engine.UIControlMapper", "engine.UpdateScripts", "test.cat.Default"]);
+    expect(engine.world.scheduler.order("update")).toEqual(["engine.NetReceive", "engine.Lobby", "engine.ReplicationReceive", "engine.ReplicationInterpolate", "engine.PredictionSmooth", "engine.CameraViewOffsets", "engine.UIEventDispatch", "engine.InputFrame", "engine.UIHostEvents", "engine.UIScreensBack", "engine.UIHostFrame", "engine.UIControlMapper", "engine.UpdateScripts", "crowds.Step", "test.cat.Default"]);
     // Camera view offsets are zeroed before the update scripts (ADR 0436).
     // The Lines plugin samples trails, the Decals plugin ages spawned decals and the Camera Shake plugin sends and
     // sums impulses after late scripts (ADR 0395, 0396, 0436). Buoyancy bodies and the Water plugin push the frame's

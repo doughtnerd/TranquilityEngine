@@ -8,7 +8,7 @@
  */
 import { GameObject } from "../../../engine/core/GameObject";
 import { Quaternion } from "../../../engine/core/math";
-import { Animator } from "../../animation/runtime/public";
+import { Animator } from "../../animation/runtime";
 import type { Crowd } from "./Crowd";
 import type { HeroPort, HeroPose } from "./heroes";
 

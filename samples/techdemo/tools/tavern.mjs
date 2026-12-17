@@ -92,8 +92,9 @@ add("tavern", "The Anchor Tavern", null, [
   C("engine.AudioZone", { sound: "asset:audio/tavern/murmur.wav", heard: "inside", feather: 1.5, volume: -9, width: 2 * IN_X, depth: 2 * IN_Z, bottom: 0, top: H }),
 ]);
 
-// Light probes and reflections, both captured when the scene loads (refresh onLoad); the probe grid at 1 m.
-add("probes", "Light Probes", "tavern", [T([0, H / 2, 0]), C("engine.LightProbeVolume", { size: [2 * IN_X, H, 2 * IN_Z], spacing: 1, bounces: 2, refresh: "baked", bakedData: "asset:scenes/main.probes/probes.lpv", normalBias: 0.3, blendDistance: 0.5 })]);
+// Light probes and reflections, both captured when the scene loads (refresh onLoad); the probe grid at 1 m, its bottom and
+// top layers 10 cm off the floor and ceiling: a probe on a surface is in or out of the room by a rounding.
+add("probes", "Light Probes", "tavern", [T([0, H / 2, 0]), C("engine.LightProbeVolume", { size: [2 * IN_X, H - 0.2, 2 * IN_Z], spacing: 1, bounces: 2, refresh: "baked", bakedData: "asset:scenes/main.probes/probes.lpv", normalBias: 0.3, blendDistance: 0.5 })]);
 add("reflections", "Reflection Probe", "tavern", [T([0, 1.4, 0]), C("engine.ReflectionProbe", { size: [2 * IN_X, H, 2 * IN_Z], intensity: 1, refresh: "baked", bakedMap: "asset:scenes/main.probes/tavern.env", boxProjection: true, blendDistance: 0.4 })]);
 
 // Shell.

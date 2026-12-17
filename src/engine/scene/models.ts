@@ -460,7 +460,10 @@ function selectMeshes(data: ModelData, path: string, ref: string | null): readon
   if (ref === null) return data.meshes;
   const modelSpace = ref.endsWith(MODEL_SPACE_SUFFIX);
   const slice = modelSpace ? ref.slice(0, -MODEL_SPACE_SUFFIX.length) : ref;
-  const mesh = data.meshes.find((m) => m.name === slice);
+  // A loop, not `find`: a closure over `slice` made V8 allocate this function's context on every call, a whole model's
+  // (asked once a frame per model drawn) included.
+  let mesh: ModelMesh | undefined;
+  for (let i = 0; i < data.meshes.length && !mesh; i++) if (data.meshes[i].name === slice) mesh = data.meshes[i];
   if (!mesh) {
     warnOnce(`${path} has no mesh named "${slice}".`);
     return [];

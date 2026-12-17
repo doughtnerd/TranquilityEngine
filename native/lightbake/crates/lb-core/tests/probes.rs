@@ -98,3 +98,29 @@ fn a_bounces_only_light_adds_nothing_to_a_probe_in_free_space() {
     let v = bake(&s.scene(), &[0.0, 0.0, 0.0], 64);
     assert!(v[..12].iter().all(|&c| c == 0.0), "{:?}", &v[..12]);
 }
+
+#[test]
+fn probe_tiles_traced_by_other_bakes_finish_like_one_bake() {
+    let mut s = Builder::new();
+    let m = s.add_material(material([0.5; 3], [0.0; 3], false));
+    s.ground(4.0, m);
+    s.uniform_env([1.0, 0.5, 0.25]);
+    let scene = s.scene();
+    // 40 probes: three tiles, the last short.
+    let positions: Vec<f32> = (0..40).flat_map(|i| [i as f32 * 0.1 - 2.0, 0.5, (i % 7) as f32 * 0.3 - 1.0]).collect();
+    let settings = ProbeSettings { samples: 64, bounces: 2, seed: 9 };
+    let worker = ProbeBake::new(&positions, settings).unwrap();
+    let mut kept = ProbeBake::new(&positions, settings).unwrap();
+    assert_eq!(kept.tile_count(), 3);
+    let tiles: Vec<Vec<u8>> = (0..3).map(|t| worker.trace_tile(&scene, t).to_bytes()).collect();
+    assert!(kept.store_bytes(&tiles[2][..tiles[2].len() - 4]).is_err());
+    let mut wrong = tiles[2].clone();
+    wrong[4..8].copy_from_slice(&0u32.to_le_bytes()); // the short tile's probes as a full tile's
+    assert!(kept.store_bytes(&wrong).is_err());
+    for t in tiles.iter().rev() {
+        kept.store_bytes(t).unwrap();
+    }
+    let mut one = ProbeBake::new(&positions, settings).unwrap();
+    assert!(one.bake_all(&scene, &|_, _| {}, &AtomicBool::new(false)));
+    assert_eq!(kept.finish().values, one.finish().values);
+}

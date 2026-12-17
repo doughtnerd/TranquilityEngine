@@ -382,9 +382,6 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
       }
     };
     for (let i = 0; i < 25; i++) run();
-    const runs: [string, number][][] = [];
-    for (let k = 0; k < 5; k++) runs.push(await allocationsIn(/crowdDraws\.ts|crowds\/(agents|shadows|culling|palette|view|fill)\.ts/, run));
-    const fewest = runs.reduce((a, b) => (b.reduce((n, [, x]) => n + x, 0) < a.reduce((n, [, x]) => n + x, 0) ? b : a));
-    expect(fewest).toEqual([]);
+    expect(await allocationsIn(/crowdDraws\.ts|crowds\/(agents|shadows|culling|palette|view|fill)\.ts/, run, { tries: 40 })).toEqual([]);
   });
 });

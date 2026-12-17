@@ -505,7 +505,14 @@ export class BabylonMeshes implements BabylonFeature {
   /** Every MeshRenderer, then the script Material instances no renderer drew any more (ADR 0107). */
   sync(world: World, ctx?: FeatureSyncContext): void {
     this.world = world;
-    this.tick(world);
+    // Advance the clock: by the World's real time, or a 60th of a second where it doesn't advance (an edit-mode World).
+    // Here rather than in a method: Node 22 left such a method marked for optimisation but never
+    // compiled, and the interpreter boxed its doubles every frame.
+    const real = world.time.realtimeSinceStartup;
+    const delta = this.lastRealtime >= 0 ? real - this.lastRealtime : 0;
+    this.lastRealtime = real;
+    this.now += delta > 0 ? delta : 1 / 60;
+    this.batches.setTime(this.now);
     this.perView = this.preparedAt === this.syncs;
     this.syncs++;
     this.batches.setPassMode(this.perView);
@@ -996,15 +1003,6 @@ export class BabylonMeshes implements BabylonFeature {
       if (!shown.length) continue;
       yield { component, shape: { kind: "meshes", meshes: e.meshes }, order: PICK_ORDER.depthTested, materials: shown.map((d) => drawnMaterial(d.draw.material)) };
     }
-  }
-
-  /** Advance the clock: by the World's real time, or a 60th of a second where it doesn't advance (an edit-mode World). */
-  private tick(world: World): void {
-    const real = world.time.realtimeSinceStartup;
-    const delta = this.lastRealtime >= 0 ? real - this.lastRealtime : 0;
-    this.lastRealtime = real;
-    this.now += delta > 0 ? delta : 1 / 60;
-    this.batches.setTime(this.now);
   }
 
   /**

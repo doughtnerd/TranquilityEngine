@@ -196,3 +196,48 @@ fn alpha_cutout_lets_light_through() {
     let r = a.finish(&scene);
     assert!(r.irradiance.chunks(3).all(|c| (c[0] - 1.0).abs() < 1e-5));
 }
+
+#[test]
+fn tiles_traced_by_other_bakes_finish_like_one_bake() {
+    // A pool of workers: each traces some tiles in its own bake, one bake keeps them all from their bytes.
+    let b = scene();
+    let scene = b.scene();
+    let mut one = AtlasBake::new(&scene, settings()).unwrap();
+    let tiles = one.tile_count();
+    for t in 0..tiles {
+        one.bake_tile(&scene, t);
+    }
+    let workers = [AtlasBake::new(&scene, settings()).unwrap(), AtlasBake::new(&scene, settings()).unwrap()];
+    let mut kept = AtlasBake::new(&scene, settings()).unwrap();
+    for t in (0..tiles).rev() {
+        kept.store_bytes(&workers[t % 2].trace_tile(&scene, t).to_bytes()).unwrap();
+    }
+    assert!(kept.complete());
+    let (a, b) = (one.finish(&scene), kept.finish(&scene));
+    assert_eq!(a.irradiance, b.irradiance);
+    assert_eq!(a.direction, b.direction);
+    assert_eq!(a.mask, b.mask);
+    assert_eq!(a.rays, b.rays);
+}
+
+#[test]
+fn a_tile_that_isnt_this_atlas_is_refused() {
+    let b = scene();
+    let scene = b.scene();
+    let worker = AtlasBake::new(&scene, settings()).unwrap();
+    let mut kept = AtlasBake::new(&scene, settings()).unwrap();
+    let bytes = worker.trace_tile(&scene, 0).to_bytes();
+    assert!(matches!(kept.store_bytes(&bytes[..bytes.len() - 4]), Err(BakeError::Length(_))));
+    let mut bad_magic = bytes.clone();
+    bad_magic[0] ^= 1;
+    assert!(matches!(kept.store_bytes(&bad_magic), Err(BakeError::Length(_))));
+    let mut unknown = bytes.clone();
+    unknown[4..8].copy_from_slice(&(kept.tile_count() as u32).to_le_bytes());
+    assert!(matches!(kept.store_bytes(&unknown), Err(BakeError::Index(_))));
+    // Tile 0's texels presented as another tile's: outside that tile.
+    let mut moved = bytes.clone();
+    moved[4..8].copy_from_slice(&1u32.to_le_bytes());
+    assert!(matches!(kept.store_bytes(&moved), Err(BakeError::Index(_))));
+    assert!(!kept.complete());
+    kept.store_bytes(&bytes).unwrap();
+}

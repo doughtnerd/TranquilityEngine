@@ -22,12 +22,23 @@ function prefixLength(ref: string): number {
 /** The prefix a reference was written with: `asset:`, `./`, `/`, `asset:./`, `asset:/` or "" (`asset:./a.png` → `asset:./`). */
 export const assetRefPrefix = (ref: string): string => ref.slice(0, prefixLength(ref));
 
+/** `normalizeAssetPath`'s answers for prefixed references. */
+const normalized = new Map<string, string>();
+
 /**
  * The project path a reference names, its `#sub-asset` kept: without `asset:` or a leading `./` or `/`
  * (`asset:./images/a.png#walk` → `images/a.png#walk`).
  */
 export function normalizeAssetPath(ref: string): string {
-  return ref.slice(prefixLength(ref));
+  const n = prefixLength(ref);
+  if (n === 0) return ref;
+  // Kept per reference: slicing made a string every call, and a renderer's `asset:` references are looked up every frame.
+  let path = normalized.get(ref);
+  if (path === undefined) {
+    if (normalized.size >= 4096) normalized.clear();
+    normalized.set(ref, (path = ref.slice(n)));
+  }
+  return path;
 }
 
 /**

@@ -106,6 +106,28 @@ impl AtlasJob {
         Ok(())
     }
 
+    /// Traces tile `tile` without keeping it: its bytes, for the job that keeps every tile (`store_tile`), on one
+    /// worker of a pool.
+    pub fn trace_tile(&self, scene: &LightbakeScene, tile: u32) -> Result<Vec<u8>, JsError> {
+        let bake = self
+            .bake
+            .as_ref()
+            .ok_or_else(|| JsError::new("the job is finished"))?;
+        if tile as usize >= bake.tile_count() {
+            return Err(JsError::new("tile index out of range"));
+        }
+        Ok(bake.trace_tile(&scene.inner, tile as usize).to_bytes())
+    }
+
+    /// Keeps a tile another job of the same scene and settings traced (`trace_tile`'s bytes).
+    pub fn store_tile(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+        self.bake
+            .as_mut()
+            .ok_or_else(|| JsError::new("the job is finished"))?
+            .store_bytes(bytes)
+            .map_err(why)
+    }
+
     /// Denoises, stitches seams and dilates; returns the atlas result blob.
     pub fn finish(&mut self, scene: &LightbakeScene) -> Result<Vec<u8>, JsError> {
         let bake = self
@@ -155,6 +177,27 @@ impl ProbeJob {
         }
         bake.bake_tile(&scene.inner, tile as usize);
         Ok(())
+    }
+
+    /// Traces tile `tile` without keeping it: its bytes, for the job that keeps every tile (`store_tile`).
+    pub fn trace_tile(&self, scene: &LightbakeScene, tile: u32) -> Result<Vec<u8>, JsError> {
+        let bake = self
+            .bake
+            .as_ref()
+            .ok_or_else(|| JsError::new("the job is finished"))?;
+        if tile as usize >= bake.tile_count() {
+            return Err(JsError::new("tile index out of range"));
+        }
+        Ok(bake.trace_tile(&scene.inner, tile as usize).to_bytes())
+    }
+
+    /// Keeps a tile another job of the same probes and settings traced (`trace_tile`'s bytes).
+    pub fn store_tile(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+        self.bake
+            .as_mut()
+            .ok_or_else(|| JsError::new("the job is finished"))?
+            .store_bytes(bytes)
+            .map_err(why)
     }
 
     /// 13 floats per probe: 12 L1 SH coefficients (`probeVolume/sh.ts`'s layout), then validity.

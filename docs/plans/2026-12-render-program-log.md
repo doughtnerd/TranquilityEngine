@@ -1047,3 +1047,34 @@
 - **Deviations:** WebGL2 trail history clears on a rebase frame; a paused particle system shifts at its next step; fog and grass add the full origin, wake grain the origin mod 10 km; proxy occluders use the triangle budget left after renderers; merged `model:` proxies don't occlude; a fading proxy is in the field before it occludes.
 - **Owner decisions:** fading-proxy timing; the 192 m shrink slack; proxy field resolution (64).
 - **Checks:** typecheck clean; 343 tests in 21 files.
+
+## 2026-12-17: unit suite green again on the owner's Node 26 after the 0786 merges
+
+- **Symptom:** `npm test` on master (Node 26.13) failed 23 tests in 20 files; on Node 22 (CI's) 14 in 12.
+- **Guard tests the 0786 merges broke:** crowds imported Animation's `runtime/public` (now `runtime`); crowd sets wrote
+  their own JSON layout (now `formatJson`); `crowdBakePaths` stripped `asset:` itself (now `withoutAssetScheme`); the
+  partition build's `textHash` wrote its own FNV-1a (now `fnv1aUtf16`, `fnv1aWord`, `hex32`, same values); the partition
+  panel and overlay imported the plugin SDK (now editor state and `liveWorlds`); VSM page draws pass Babylon's
+  `isTransparent` (listed as setup, as the shadow generator's copy); `crowds.Step` joined the expected update orders;
+  `myco.exports.txt` records the WorldPartition and Crowd public names.
+- **Tech demo lightmaps:** f64 world matrices (ADR 0786 T8) changed the bake's input hash by float rounding, so the
+  committed bake read as out of date. The same rounding moved the tavern's probe grid 0.5 µm down: its bottom layer sat
+  exactly on the floor's top and fell under it (valid probes 600 → 457, two dark). The grid is now 10 cm off the floor
+  and ceiling (`tavern.mjs`, prefab size 3.4 m; 706 valid). Rebaked on the new pool (below).
+- **Pooled bakes (ADR 0790, owner asked for fast bakes everywhere):** the wasm bake runs on a pool of workers (browser
+  Workers, Node worker threads in `tools/bake-lightmaps.mjs`); tiles cross as the core's bytes, one worker stores and
+  finishes. The tech demo bakes in 124 s on 32 threads (29 M rays/s; one thread took ~44 min); texels and probes are
+  byte-identical to one thread's. The wasm grew to 124,367 B (gate 131 KB).
+- **Zero-allocation tests on Node 26:** V8 14 takes thousands of calls to optimise code that Node 22 optimises in
+  hundreds, so "best of five" samples never came back empty. `allocationsIn` takes `{ tries, ignore }` and samples again
+  until a sample is empty; the zero tests pass `tries: 40`. Real per-frame allocations Node 26 showed, fixed:
+  `shadowDepthRange` (a `number | undefined` local, boxed), the partition tick passing the frame time to
+  `StreamingSources.update` (now read inside, kept in a Float64Array; `track` takes the matrix and offset), queues'
+  `track` (a dispose closure's context made every call), `selectMeshes`' `find` closure, and `normalizeAssetPath`
+  slicing a prefixed reference every call (answers kept, cleared at 4096). The slot-override test's Babylon residue
+  also lists `applyParallaxOverrides` (Babylon's `expandToProperty` accessors box when V8 doesn't inline it).
+- **Node 22:** the mesh feature's frame clock (`tick`) stayed marked for optimisation but never compiled, so the
+  interpreter boxed its doubles every frame; it now runs inside `sync`. The mesh-field wasm was rebuilt for the new
+  `lb-core` (its source hash covers it; same bytes). The crowds zero-allocation test samples with `tries: 40` like the
+  others (it missed under full-suite load).
+- **Checks:** full Vitest suite on Node 26 and Node 22; typecheck clean.

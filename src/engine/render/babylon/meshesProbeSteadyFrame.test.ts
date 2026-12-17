@@ -244,8 +244,9 @@ describe("a steady frame of classic, decal-refusing, probe-reflecting and animat
     const measure = () => allocationsIn(/render\/babylon\/(materialOverrides|rendererCopies|probeCopies)\.ts/, () => {
       for (let i = 0; i < 240; i++) frame();
     });
-    // Babylon's boxing, seen in the two functions that put a copy back to its base; everything else: nothing.
-    const residue = (e: [string, number]) => /^materialOverrides\.ts:(overrideBuiltin|applySlotOverrides):/.test(e[0]);
+    // Babylon's boxing, seen in the functions that put a copy back to its base (`applyParallaxOverrides` when V8 doesn't
+    // inline it into `overrideBuiltin`: `parallaxScaleBias`'s getter and setter); everything else: nothing.
+    const residue = (e: [string, number]) => /^materialOverrides\.ts:(overrideBuiltin|applySlotOverrides|applyParallaxOverrides):/.test(e[0]);
     const residueBytes = (all: [string, number][]) => all.filter(residue).reduce((n, e) => n + e[1], 0);
     const excess = (all: [string, number][]) => all.some((e) => !residue(e)) || residueBytes(all) > 240 * SLOT_RESIDUE_BYTES;
     let found = await measure();

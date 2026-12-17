@@ -62,9 +62,17 @@ function track(material: Material, queue: BuiltQueue, on: boolean): void {
   sets[queue].add(material);
   if (watched.has(material)) return;
   watched.add(material);
+  untrackOnDispose(material, sets);
+}
+
+/**
+ * Takes `material` out of `sets` when it is disposed. Its own function: the closure's variables made `track` allocate a
+ * context on every call (a stamp every frame), not only the first time a material is watched.
+ */
+function untrackOnDispose(material: Material, sets: Record<BuiltQueue, Set<Material>>): void {
   material.onDisposeObservable.addOnce(() => {
-    sets!.decal.delete(material);
-    sets!.transmissive.delete(material);
+    sets.decal.delete(material);
+    sets.transmissive.delete(material);
   });
 }
 

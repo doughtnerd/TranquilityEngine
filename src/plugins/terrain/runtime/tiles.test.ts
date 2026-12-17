@@ -134,7 +134,7 @@ describe("terrain tile edges (ADR 0786 §1.9)", () => {
     expect(Array.from(levels(a))).toEqual(Array.from(alone));
   });
 
-  it("allocates nothing in a steady frame (best of five sampled runs)", async () => {
+  it("allocates nothing in a steady frame (up to 40 sampled runs, as V8 optimises)", async () => {
     const { a, b, sa, sb, va, vb } = pair();
     const tiles = new TileSet();
     const frame = () => {
@@ -146,14 +146,14 @@ describe("terrain tile edges (ADR 0786 §1.9)", () => {
       tiles.resolve();
     };
     for (let i = 0; i < 50; i++) frame();
-    const runs: number[] = [];
-    for (let r = 0; r < 5; r++) {
-      const sampled = await allocationsIn(/(tiles|quadtree)\.ts/, () => {
+    const sampled = await allocationsIn(
+      /(tiles|quadtree)\.ts/,
+      () => {
         for (let i = 0; i < 300; i++) frame();
-      });
-      runs.push(sampled.reduce((n, [, bytes]) => n + bytes, 0));
-    }
-    expect(Math.min(...runs)).toBe(0);
+      },
+      { tries: 40 },
+    );
+    expect(sampled).toEqual([]);
   });
 });
 

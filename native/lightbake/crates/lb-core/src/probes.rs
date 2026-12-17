@@ -34,6 +34,29 @@ pub struct ProbeTile {
     rays: u64,
 }
 
+/// The first word of a traced probe tile's bytes ([`ProbeTile::to_bytes`]).
+pub const PROBE_TILE_MAGIC: u32 = 0x4250_5442;
+/// Words before a probe tile's values: magic, tile index, probe count, rays (low, high).
+const PROBE_TILE_HEADER_WORDS: usize = 5;
+
+impl ProbeTile {
+    /// The tile as bytes, little-endian: [`PROBE_TILE_MAGIC`], index, probe count, rays (2 words), then
+    /// [`PROBE_FLOATS`] floats per probe. Another bake of the same probes keeps it with [`ProbeBake::store_bytes`].
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity((PROBE_TILE_HEADER_WORDS + self.values.len() * PROBE_FLOATS) * 4);
+        let mut word = |w: u32| out.extend_from_slice(&w.to_le_bytes());
+        word(PROBE_TILE_MAGIC);
+        word(self.index as u32);
+        word(self.values.len() as u32);
+        word(self.rays as u32);
+        word((self.rays >> 32) as u32);
+        for v in self.values.iter().flatten() {
+            word(v.to_bits());
+        }
+        out
+    }
+}
+
 /// Probes being baked.
 pub struct ProbeBake {
     settings: ProbeSettings,
@@ -95,6 +118,31 @@ impl ProbeBake {
         }
         self.done[tile.index] = true;
         self.rays += tile.rays;
+    }
+
+    /// Keeps a tile another bake of the same probes and settings traced ([`ProbeTile::to_bytes`]). Refuses bytes that
+    /// aren't one of its tiles: a bad header or length, an unknown tile, or the wrong number of probes for it.
+    pub fn store_bytes(&mut self, bytes: &[u8]) -> Result<(), BakeError> {
+        let word = |k: usize| u32::from_le_bytes([bytes[k * 4], bytes[k * 4 + 1], bytes[k * 4 + 2], bytes[k * 4 + 3]]);
+        if bytes.len() < PROBE_TILE_HEADER_WORDS * 4 || word(0) != PROBE_TILE_MAGIC {
+            return Err(BakeError::Length("probe tile"));
+        }
+        let (index, count) = (word(1) as usize, word(2) as usize);
+        if index >= self.done.len() {
+            return Err(BakeError::Index("probe tile"));
+        }
+        let first = index * PROBE_TILE;
+        if count != (first + PROBE_TILE).min(self.positions.len()) - first
+            || bytes.len() != (PROBE_TILE_HEADER_WORDS + count * PROBE_FLOATS) * 4
+        {
+            return Err(BakeError::Length("probe tile"));
+        }
+        let values = (0..count)
+            .map(|p| std::array::from_fn(|n| f32::from_bits(word(PROBE_TILE_HEADER_WORDS + p * PROBE_FLOATS + n))))
+            .collect();
+        let rays = word(3) as u64 | (word(4) as u64) << 32;
+        self.store(ProbeTile { index, values, rays });
+        Ok(())
     }
 
     pub fn bake_tile(&mut self, scene: &Scene, index: usize) {

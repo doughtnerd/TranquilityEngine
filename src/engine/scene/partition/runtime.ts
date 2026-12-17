@@ -280,7 +280,7 @@ export class PartitionRuntime {
     const start = clock.now();
     const tierBudgets = partitionPorts().budgets?.(); // brings the tier's record up to date
     if (tierBudgets && tierBudgets !== this.budgets) copyBudgets(tierBudgets, this.budgets);
-    this.sources.update(this.world, this.world.time.unscaledDeltaTime, this.camera);
+    this.sources.update(this.world, this.camera);
     this.service.tick(this.budgets.streamingBudgetMs);
     this.opened.residency.tick();
     this.physics?.tick(start, this.service);

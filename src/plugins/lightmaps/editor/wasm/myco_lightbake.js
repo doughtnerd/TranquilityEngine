@@ -70,11 +70,40 @@ export class AtlasJob {
         return this;
     }
     /**
+     * Keeps a tile another job of the same scene and settings traced (`trace_tile`'s bytes).
+     * @param {Uint8Array | number[]} bytes
+     */
+    store_tile(bytes) {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.atlasjob_store_tile(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @returns {number}
      */
     tile_count() {
         const ret = wasm.atlasjob_tile_count(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * Traces tile `tile` without keeping it: its bytes, for the job that keeps every tile (`store_tile`), on one
+     * worker of a pool.
+     * @param {LightbakeScene} scene
+     * @param {number} tile
+     * @returns {Uint8Array}
+     */
+    trace_tile(scene, tile) {
+        _assertClass(scene, LightbakeScene);
+        const ret = wasm.atlasjob_trace_tile(this.__wbg_ptr, scene.__wbg_ptr, tile);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
     }
 }
 if (Symbol.dispose) AtlasJob.prototype[Symbol.dispose] = AtlasJob.prototype.free;
@@ -178,11 +207,39 @@ export class ProbeJob {
         return this;
     }
     /**
+     * Keeps a tile another job of the same probes and settings traced (`trace_tile`'s bytes).
+     * @param {Uint8Array | number[]} bytes
+     */
+    store_tile(bytes) {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.probejob_store_tile(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @returns {number}
      */
     tile_count() {
         const ret = wasm.probejob_tile_count(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * Traces tile `tile` without keeping it: its bytes, for the job that keeps every tile (`store_tile`).
+     * @param {LightbakeScene} scene
+     * @param {number} tile
+     * @returns {Uint8Array}
+     */
+    trace_tile(scene, tile) {
+        _assertClass(scene, LightbakeScene);
+        const ret = wasm.probejob_trace_tile(this.__wbg_ptr, scene.__wbg_ptr, tile);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
     }
 }
 if (Symbol.dispose) ProbeJob.prototype[Symbol.dispose] = ProbeJob.prototype.free;

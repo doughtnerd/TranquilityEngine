@@ -3,7 +3,10 @@
 //! seams stitched, and every uncovered texel dilated.
 //!
 //! A host either calls [`AtlasBake::bake_tile`] for each tile itself (the wasm module, step by step from a worker, so
-//! the editor can report progress and stop between tiles) or [`AtlasBake::bake_all`] (threaded under `threads`).
+//! the editor can report progress and stop between tiles), traces tiles on several workers and carries each one's
+//! [`TileResult::to_bytes`] to the bake that keeps it ([`AtlasBake::store_bytes`]: the wasm module on a pool of
+//! workers, one bake per worker, the same tiles to the texel), or calls [`AtlasBake::bake_all`] (threaded under
+//! `threads`).
 use crate::denoise::{atrous, DenoiseParams, Guides};
 use crate::dilate::dilate;
 use crate::math::{cosine_hemisphere, r2, Rng, Vec3};
@@ -56,6 +59,34 @@ pub struct TileResult {
     index: usize,
     texels: Vec<(usize, TexelOut)>,
     rays: u64,
+}
+
+/// The first word of a traced tile's bytes ([`TileResult::to_bytes`]).
+pub const TILE_MAGIC: u32 = 0x4C49_5442;
+/// Words before a tile's texels: magic, tile index, texel count, rays (low, high).
+const TILE_HEADER_WORDS: usize = 5;
+/// Words per texel: its index, irradiance (3), direction (3), variance, back-face share.
+const TILE_TEXEL_WORDS: usize = 9;
+
+impl TileResult {
+    /// The tile as bytes, little-endian: [`TILE_MAGIC`], index, texel count, rays (2 words), then per texel its index
+    /// and 8 floats. Another bake of the same scene and settings keeps it with [`AtlasBake::store_bytes`].
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity((TILE_HEADER_WORDS + self.texels.len() * TILE_TEXEL_WORDS) * 4);
+        let mut word = |w: u32| out.extend_from_slice(&w.to_le_bytes());
+        word(TILE_MAGIC);
+        word(self.index as u32);
+        word(self.texels.len() as u32);
+        word(self.rays as u32);
+        word((self.rays >> 32) as u32);
+        for (i, t) in &self.texels {
+            word(*i as u32);
+            for v in [t.irradiance.x, t.irradiance.y, t.irradiance.z, t.direction.x, t.direction.y, t.direction.z, t.variance, t.backface] {
+                word(v.to_bits());
+            }
+        }
+        out
+    }
 }
 
 /// A finished atlas.
@@ -168,6 +199,43 @@ impl AtlasBake {
         }
         self.done[tile.index] = true;
         self.rays += tile.rays;
+    }
+
+    /// Keeps a tile another bake of the same scene and settings traced ([`TileResult::to_bytes`]). Refuses bytes that
+    /// aren't a tile of this atlas: a bad header or length, an unknown tile, or a texel outside the tile or uncovered.
+    pub fn store_bytes(&mut self, bytes: &[u8]) -> Result<(), BakeError> {
+        let word = |k: usize| u32::from_le_bytes([bytes[k * 4], bytes[k * 4 + 1], bytes[k * 4 + 2], bytes[k * 4 + 3]]);
+        if bytes.len() < TILE_HEADER_WORDS * 4 || word(0) != TILE_MAGIC {
+            return Err(BakeError::Length("tile"));
+        }
+        let (index, count) = (word(1) as usize, word(2) as usize);
+        if bytes.len() != (TILE_HEADER_WORDS + count * TILE_TEXEL_WORDS) * 4 {
+            return Err(BakeError::Length("tile"));
+        }
+        let &(x0, y0, x1, y1) = self.tiles.get(index).ok_or(BakeError::Index("tile"))?;
+        let w = self.texels.width;
+        let mut texels = Vec::with_capacity(count);
+        for k in 0..count {
+            let at = TILE_HEADER_WORDS + k * TILE_TEXEL_WORDS;
+            let i = word(at) as usize;
+            let (x, y) = (i % w, i / w);
+            if x < x0 || x >= x1 || y < y0 || y >= y1 || !self.texels.covered(i) {
+                return Err(BakeError::Index("tile texel"));
+            }
+            let f = |n: usize| f32::from_bits(word(at + 1 + n));
+            texels.push((
+                i,
+                TexelOut {
+                    irradiance: Vec3::new(f(0), f(1), f(2)),
+                    direction: Vec3::new(f(3), f(4), f(5)),
+                    variance: f(6),
+                    backface: f(7),
+                },
+            ));
+        }
+        let rays = word(3) as u64 | (word(4) as u64) << 32;
+        self.store(TileResult { index, texels, rays });
+        Ok(())
     }
 
     /// Traces and keeps tile `index`.

@@ -21,6 +21,7 @@ import type { WorldServiceDef } from "../../../engine/core/worldServices";
 import { Camera } from "../../../engine/render/components";
 import { CrowdFrame, crowdFramesOf, type CrowdFrameArchetype, type CrowdFrames } from "../../../engine/render/crowds/frames";
 import { Graphics } from "../../../engine/render/Graphics";
+import { withoutAssetScheme } from "../../../engine/scene/assetPath";
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
 import { StreamingSource } from "../../../engine/scene/partition/components";
 import { CrowdApi } from "./api";
@@ -76,7 +77,7 @@ function linear(hex: string, out: Float32Array, o: number): void {
 
 /** The bakes' paths for a model (§4.2): `<model>.crowdclips`, `.crowdvat`, `.crowdimpostor`. */
 export function crowdBakePaths(model: string): { palettes: string; vat: string; impostor: string } {
-  const base = model.replace(/^asset:/, "").replace(/#.*$/, "");
+  const base = withoutAssetScheme(model).replace(/#.*$/, "");
   return { palettes: `${base}.crowdclips`, vat: `${base}.crowdvat`, impostor: `${base}.crowdimpostor` };
 }
 

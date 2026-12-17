@@ -17,7 +17,16 @@ export class AtlasJob {
      */
     finish(scene: LightbakeScene): Uint8Array;
     constructor(scene: LightbakeScene, atlas: number, width: number, height: number, samples: number, bounces: number, directional: boolean, denoise: boolean, seed: number);
+    /**
+     * Keeps a tile another job of the same scene and settings traced (`trace_tile`'s bytes).
+     */
+    store_tile(bytes: Uint8Array | number[]): void;
     tile_count(): number;
+    /**
+     * Traces tile `tile` without keeping it: its bytes, for the job that keeps every tile (`store_tile`), on one
+     * worker of a pool.
+     */
+    trace_tile(scene: LightbakeScene, tile: number): Uint8Array;
 }
 
 /**
@@ -48,7 +57,15 @@ export class ProbeJob {
      * `positions`: 3 floats per probe.
      */
     constructor(positions: Float32Array | number[], samples: number, bounces: number, seed: number);
+    /**
+     * Keeps a tile another job of the same probes and settings traced (`trace_tile`'s bytes).
+     */
+    store_tile(bytes: Uint8Array | number[]): void;
     tile_count(): number;
+    /**
+     * Traces tile `tile` without keeping it: its bytes, for the job that keeps every tile (`store_tile`).
+     */
+    trace_tile(scene: LightbakeScene, tile: number): Uint8Array;
 }
 
 /**
@@ -67,13 +84,17 @@ export interface InitOutput {
     readonly atlasjob_covered_texels: (a: number) => number;
     readonly atlasjob_finish: (a: number, b: number) => [number, number, number, number];
     readonly atlasjob_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
+    readonly atlasjob_store_tile: (a: number, b: number, c: number) => [number, number];
     readonly atlasjob_tile_count: (a: number) => number;
+    readonly atlasjob_trace_tile: (a: number, b: number, c: number) => [number, number, number, number];
     readonly lightbakescene_new: (a: number, b: number) => [number, number, number];
     readonly lightbakescene_triangle_count: (a: number) => number;
     readonly probejob_bake_tile: (a: number, b: number, c: number) => [number, number];
     readonly probejob_finish: (a: number) => [number, number, number, number];
     readonly probejob_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly probejob_store_tile: (a: number, b: number, c: number) => [number, number];
     readonly probejob_tile_count: (a: number) => number;
+    readonly probejob_trace_tile: (a: number, b: number, c: number) => [number, number, number, number];
     readonly source_hash: () => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __externref_table_dealloc: (a: number) => void;

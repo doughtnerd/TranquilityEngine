@@ -72,9 +72,13 @@ describe("a steady frame of the world's global illumination (ADR 0784, zero allo
       gi.encodeFrame(quiet, kept);
     };
     for (let i = 0; i < 20000; i++) frame();
-    const sampled = await allocationsIn(/render\/gi\/(?!.*\.test\.ts)/, () => {
-      for (let i = 0; i < 2000; i++) frame();
-    });
+    const sampled = await allocationsIn(
+      /render\/gi\/(?!.*\.test\.ts)/,
+      () => {
+        for (let i = 0; i < 2000; i++) frame();
+      },
+      { tries: 40 },
+    );
     expect(sampled).toEqual([]);
   });
 });

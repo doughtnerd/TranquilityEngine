@@ -37,7 +37,8 @@ import { normalizeAssetPath } from "../../../engine/scene/assetPath";
 import { splitSpriteRef } from "../../../engine/scene/importSettings";
 import { BUILTIN_PREFIX, DEFAULT_SLOT, loadMeshes, materialSlots, storeLightmapUvs, type ModelMesh, type SurfaceInfo } from "../../../engine/scene/models";
 import { lightmapsFolderOf } from "../../../engine/scene/scenePath";
-import { loadBakeCore, MATERIAL_FLOATS, NOT_LIGHTMAPPED, PROBE_FLOATS, type BakeScene } from "./bakeCore";
+import { loadBakeCore } from "./bakeBackend";
+import { MATERIAL_FLOATS, NOT_LIGHTMAPPED, PROBE_FLOATS, type BakeCore, type BakeScene } from "./bakeCore";
 import { bakeEnvironment } from "./environmentMap";
 import { materialColors } from "../../../engine/render/gi/materialColors";
 import { materialSettingsOf, sceneInputs, type StaticRenderer } from "./sceneInputs";
@@ -88,6 +89,8 @@ export interface LightmapBakeOptions {
   readonly useProbeBake?: (volume: LightProbeVolume, ref: string) => string | null;
   /** A mesh's data version for the input hash (`sceneInputs`). */
   readonly meshVersion?: (mesh: string) => string;
+  /** The baker (default: the one for where the editor runs, `bakeBackend.ts`); the Node command passes its pool. */
+  readonly core?: BakeCore;
 }
 
 export interface LightmapBakeResult {
@@ -292,7 +295,7 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   problems.push(...envProblems);
   const scene = buildScene(pieces, packing.placements, table.values.length ? table.values : new Array<number>(MATERIAL_FLOATS).fill(0), concat(inputs.lights.map((l) => l.values)), environment);
 
-  const core = await loadBakeCore();
+  const core = options.core ?? (await loadBakeCore());
   const loaded = await core.loadScene(scene);
   let rays = 0;
   const progress = (stage: LightmapBakeProgress["stage"], item: number, items: number) => (p: { done: number; total: number }) =>

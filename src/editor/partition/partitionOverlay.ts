@@ -6,13 +6,13 @@
  */
 import { effect } from "@preact/signals";
 import type { World } from "../../engine/core/World";
-import { addEditorOverlay, removeEditorOverlay, type EditorOverlay } from "../../engine/editor";
+import { addEditorOverlay, liveWorlds, removeEditorOverlay, type EditorOverlay } from "../../engine/editor";
 import { partitionWorld } from "../../engine/scene/partition/runtime";
 import type { PartitionManifest } from "../../engine/scene/partition/types";
 import { parseHex } from "../colorMath";
 import type { ViewportToolContribution } from "../contributions";
 import { persisted } from "../preferences";
-import { editor } from "../sdk/editor";
+import { openScene, playing, playState } from "../state";
 import { theme, type ThemeTokens } from "../theme";
 import { sceneBuilds } from "./partitionBuilds";
 import { partitionLines, type PartitionDebugView } from "./partitionView";
@@ -41,14 +41,15 @@ export const partitionOverlayTool: ViewportToolContribution = {
   id: "myco.partition.debug",
   install(view) {
     view.overlay(() => {
-      const scene = editor.scene.peekOpen();
+      const scene = openScene.peek();
       const build = scene ? sceneBuilds.peek().get(scene.path) : undefined;
-      return editor.scene.peekPlayState() === "edit" ? partitionOverlay(build?.manifest ?? null, partitionDebugView.peek(), null, theme.peek()) : { lines: [], handles: [] };
+      return playState.peek() === "edit" ? partitionOverlay(build?.manifest ?? null, partitionDebugView.peek(), null, theme.peek()) : { lines: [], handles: [] };
     });
     let worlds: readonly World[] = [];
     const stop = effect(() => {
       for (const w of worlds) removeEditorOverlay(w, PLAY_ID);
-      worlds = editor.scene.playWorlds;
+      const session = playing.value;
+      worlds = session ? liveWorlds(session.engine) : [];
       for (const w of worlds)
         addEditorOverlay(w, PLAY_ID, () => {
           const runtime = partitionWorld(w).runtime;

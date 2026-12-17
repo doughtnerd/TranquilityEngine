@@ -124,6 +124,7 @@ CameraShake: value
 CameraViewOffset: value
 CapsuleCollider: value
 CapsuleDirection: type
+CellState: type
 CharacterController2D: value
 CharacterController: value
 CharacterHit: type
@@ -155,6 +156,13 @@ ContributionPoint: type
 ControlledBy: value
 ControllerColliderHit2D: type
 ControllerColliderHit: type
+Crowd: value
+CrowdHeroStats: type
+CrowdRaycastHit: type
+CrowdReaction: type
+CrowdShadows: type
+CrowdStats: type
+CrowdVector: type
 CubeFace: type
 CubemapFaces: type
 Curve: type
@@ -230,6 +238,7 @@ HingeJoint: value
 ISystem: type
 ImportPlatform: type
 ImportSettings: type
+IndirectLighting: type
 InitializationSystemGroup: value
 Input: value
 InputAccessibility: type
@@ -266,6 +275,7 @@ KeyOfId: type
 KnownAssetFieldKind: type
 LODGroup: value
 LayerMask: value
+LayerState: type
 LensFlare: value
 LifecycleHooks: type
 Light2D: value
@@ -378,6 +388,11 @@ PHYSICS_BACKENDS: value
 ParticlePropertyValue: type
 ParticleQuality: type
 ParticleSystem: value
+PartitionBounds: type
+PartitionCell: type
+PartitionCellListener: type
+PartitionPoint: type
+PartitionPrepareOptions: type
 PenState: value
 Physics2D: value
 Physics: value
@@ -523,6 +538,7 @@ SkySun: type
 SkySunDisc: type
 SliderJoint2D: value
 SliderJoint: value
+SourcePriority: type
 SphereCollider: value
 SpringJoint2D: value
 SpringJoint: value
@@ -530,6 +546,9 @@ SpriteRenderer: value
 SpriteSlice: type
 Storage: value
 StorageBackend: type
+Streaming: value
+StreamingMode: type
+StreamingSource: value
 StringColumn: type
 StringType: type
 SubtitleDisplay: value
@@ -690,6 +709,8 @@ WorldConfig: type
 WorldHandle: type
 WorldKind: type
 WorldLoadOptions: type
+WorldPartition: value
+WorldPartitionStats: type
 WorldServiceKey: type
 WorldState: type
 WorldTag: type
