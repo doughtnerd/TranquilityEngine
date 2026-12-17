@@ -97,6 +97,11 @@ export interface CompiledShaderGraph {
      */
     subsurface?: { mask: string | null; maskValue: number; thickness: string | null; mode: "scatter" | "transmission"; diffusionProfile: string } | null;
     /**
+     * Decal graphs (ADR 0785 §6.7): the Ambient Occlusion's expression and the four opacities' (Base Color, Normal, Mask,
+     * Emission; each 0–1, times the decal's alpha and fades). Absent or null for other targets.
+     */
+    decal?: { ao: string; opacity: [baseColor: string, normal: string, mask: string, emission: string] } | null;
+    /**
      * Eye graphs (ADR 0691 §4): every eye output's expression; `prelude`, the lines that compute them, which go before
      * the eye's refraction (`body` then holds the rest, whose UV reads see the refracted UV); and the inline values the
      * eye plugin starts from. Absent or null for other targets (eye graphs also fill `skin`, for the sclera).
@@ -290,7 +295,8 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const output = graph.nodes.find((n) => n.type === OUTPUT_NODE_TYPE) ?? { id: "output", type: OUTPUT_NODE_TYPE, position: [0, 0] as [number, number] };
   const sub = graph.subgraph;
   const subsurfaceTarget = graph.target === "subsurface" && !sub;
-  const lit = (graph.target === "lit" || graph.target === "physical" || graph.target === "skin" || graph.target === "eye" || subsurfaceTarget) && !sub;
+  const decalTarget = graph.target === "decal" && !sub;
+  const lit = (graph.target === "lit" || graph.target === "physical" || graph.target === "skin" || graph.target === "eye" || subsurfaceTarget || decalTarget) && !sub;
   const spriteLit = graph.target === "sprite-lit" && !sub;
   const physicalTarget = graph.target === "physical" && !sub;
   const hairTarget = graph.target === "hair" && !sub;
@@ -308,6 +314,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   let skin: NonNullable<CompiledShaderGraph["fragment"]["skin"]> | null = null;
   let eye: NonNullable<CompiledShaderGraph["fragment"]["eye"]> | null = null;
   let subsurface: NonNullable<CompiledShaderGraph["fragment"]["subsurface"]> | null = null;
+  let decal: NonNullable<CompiledShaderGraph["fragment"]["decal"]> | null = null;
   // ADR 0785 §5.2: the output node's Diffusion Profile (skin, eye, subsurface), a file the shader depends on.
   const diffusionProfile = !sub && (skinTarget || subsurfaceTarget) ? (output.settings?.diffusionProfile ?? "").trim() : "";
   const profileFile = diffusionProfileFile(diffusionProfile);
@@ -369,6 +376,12 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
         thickness: connected("skinThickness") ? fragment.surface(output, port("skinThickness")) : null,
         mode,
         diffusionProfile,
+      };
+    }
+    if (decalTarget) {
+      decal = {
+        ao: fragment.surface(output, port("decalAo")),
+        opacity: [fragment.surface(output, port("baseColorOpacity")), fragment.surface(output, port("normalOpacity")), fragment.surface(output, port("maskOpacity")), fragment.surface(output, port("emissionOpacity"))],
       };
     }
     if (physicalTarget) {
@@ -433,7 +446,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const authoring: Record<string, unknown> = {};
   if (!sub) writeSurfaceAuthoring(graph, authoring);
   const authoringKey = Object.keys(authoring).length ? [JSON.stringify(authoring)] : [];
-  const keyParts = [target, surface, ...authoringKey, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify(skin.diffusionProfile ? [skin.outputs, skin.translucent, skin.diffusionProfile] : [skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : "", ...(refraction ? [`refraction ${refraction}`] : []), ...(subsurface ? [JSON.stringify(subsurface)] : [])];
+  const keyParts = [target, surface, ...authoringKey, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify(skin.diffusionProfile ? [skin.outputs, skin.translucent, skin.diffusionProfile] : [skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : "", ...(refraction ? [`refraction ${refraction}`] : []), ...(subsurface ? [JSON.stringify(subsurface)] : []), ...(decal ? [JSON.stringify(decal)] : [])];
   const key = hash(keyParts.join("\u0000"));
   const reach = alphaReach([...(eye?.prelude.split("\n") ?? []), ...fragment.lines], alpha, alphaClip, uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name));
 
@@ -443,7 +456,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     ...(sub ? {} : { blendMode: graph.blendMode, depthPrepass: graph.depthPrepass, renderPriority: graph.renderPriority, reactive: graph.reactive, backThenFront: graph.backThenFront }),
     doubleSided: !sub && graph.doubleSided,
     vertex: { declarations: vertexDeclarations, body: vertexBody, offset, varyings },
-    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, alphaClipValue: reach.clipValue, alphaTextures: reach.textures, hair, skin, eye, subsurface, refraction },
+    fragment: { declarations: fragmentDeclarations, body: fragmentBody, baseColor, alpha, metalness, roughness, emission, normal, mask, physical, alphaClip, alphaClipValue: reach.clipValue, alphaTextures: reach.textures, hair, skin, eye, subsurface, refraction, decal },
     uniforms,
     problems,
     nodeProblems,
@@ -505,6 +518,7 @@ export function shaderGraphListing(c: CompiledShaderGraph): string {
     ...Object.entries(c.fragment.eye?.outputs ?? {}).map(([k, v]) => `// ${k} ${v} (eye)`),
     ...(c.fragment.skin?.diffusionProfile ? [`// diffusion profile ${c.fragment.skin.diffusionProfile}`] : []),
     ...(c.fragment.subsurface ? [`// subsurface (${c.fragment.subsurface.mode}): mask ${c.fragment.subsurface.mask ?? c.fragment.subsurface.maskValue}, thickness ${c.fragment.subsurface.thickness ?? "the map"}, profile ${c.fragment.subsurface.diffusionProfile || "Skin (built-in)"}`] : []),
+    ...(c.fragment.decal ? [`// decal: ao ${c.fragment.decal.ao}, opacity ${c.fragment.decal.opacity.join(", ")}`] : []),
   ];
   const indent = (s: string) => s.split("\n").filter(Boolean).map((l) => `  ${l}`).join("\n");
   return [

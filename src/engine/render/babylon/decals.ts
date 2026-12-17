@@ -25,7 +25,10 @@
  * discards everything, so it is always ready and never holds a World's first frames.
  *
  * Materials: the built-in decal material (lit, rough, the texture's colour and alpha) per (texture, blend), or one copy
- * of a material asset or shader graph per (asset, blend) from the material library (ADR 0127), never the asset.
+ * of a material asset or shader graph per (asset, blend) from the material library (ADR 0127), never the asset. A graph
+ * of the `decal` target (§6.7, `MYCO_DECAL_GRAPH`) also scales each DBuffer plane's weight by its opacity output (Base
+ * Color, Normal, Mask) and gives the mask plane its Ambient Occlusion; on an additive decal it emits its Emission times
+ * its Emission Opacity. An alpha decal's Emission isn't drawn: the emissive copy at step 5 isn't built.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -106,7 +109,11 @@ function dbufferOutputs(wgsl: boolean): string {
     "#if defined(MYCO_DECAL_DBUFFER) && defined(PREPASS)",
     "{",
     local("mycoDbA", "clamp(alpha * mycoDecalFade, 0.0, 1.0)"),
+    // A decal graph's Base Color Opacity also scales a multiply decal's tint (its albedo).
     "#ifdef MYCO_DECAL_MULTIPLY",
+    "#ifdef MYCO_DECAL_GRAPH",
+    "mycoDbA = mycoDbA * mycoDecalOpacity.x;",
+    "#endif",
     local("mycoDbVTint", `mix(${v3}(1.0), mycoDecalAlbedo, mycoDbA)`),
     write("WORLD_NORMAL", `${v4}(0.0)`),
     write("REFLECTIVITY", `${v4}(0.0)`),
@@ -138,6 +145,13 @@ function dbufferOutputs(wgsl: boolean): string {
     "#endif",
     "mycoDbRough = roughness;",
     "mycoDbAO = aoOut.ambientOcclusionColor.r;",
+    "#endif",
+    // ADR 0785 §6.7: a decal graph's opacities (HDRP's Affect options) and its occlusion.
+    "#ifdef MYCO_DECAL_GRAPH",
+    "mycoDbAa = mycoDbAa * mycoDecalOpacity.x;",
+    "mycoDbAn = mycoDbAn * mycoDecalOpacity.y;",
+    "mycoDbAm = mycoDbAm * mycoDecalOpacity.z;",
+    "mycoDbAO = mycoDecalAo;",
     "#endif",
     write("ALBEDO", `${v4}(mycoDecalAlbedo * mycoDbAa, mycoDbAa)`),
     write("WORLD_NORMAL", `${v4}((normalW * 0.5 + 0.5) * mycoDbAn, mycoDbAn)`),
@@ -223,9 +237,11 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
         "float mycoDecalNoise(float x) { float i = floor(x); float f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mycoDecalHash(i), mycoDecalHash(i + 1.0), f); }",
         "float mycoDecalEdge(float t, float band, float along) { if (band < 1e-4) { return 1.0; } float n = 0.65 * mycoDecalNoise(along) + 0.35 * mycoDecalNoise(along * 2.7 + 5.3); return smoothstep(0.0, band, t * (1.0 + n)); }",
       ];
-  // Multiply: towards white as the decal fades (Babylon's multiply blend ignores alpha); else alpha fades.
+  // Multiply: towards white as the decal fades (Babylon's multiply blend ignores alpha); else alpha fades. An additive
+  // decal graph (ADR 0785 §6.7) emits its Emission times its Emission Opacity: HDRP's emissive decal, no base colour.
   const fade = (v4: string, v3: string): string =>
-    ["#ifdef MYCO_DECAL_MULTIPLY", `finalColor = ${v4}(mix(${v3}(1.0), finalColor.rgb, clamp(finalColor.a * mycoDecalFade, 0.0, 1.0)), 1.0);`, "#else", `finalColor = ${v4}(finalColor.rgb, finalColor.a * mycoDecalFade);`, "#endif"].join("\n");
+    ["#if defined(MYCO_DECAL_GRAPH) && !defined(MYCO_DECAL_DBUFFER) && !defined(MYCO_DECAL_MULTIPLY)", `finalColor = ${v4}(mycoDecalEmission * mycoDecalOpacity.w, finalColor.a);`, "#endif",
+    "#ifdef MYCO_DECAL_MULTIPLY", `finalColor = ${v4}(mix(${v3}(1.0), finalColor.rgb, clamp(finalColor.a * mycoDecalFade, 0.0, 1.0)), 1.0);`, "#else", `finalColor = ${v4}(finalColor.rgb, finalColor.a * mycoDecalFade);`, "#endif"].join("\n");
   if (wgsl) {
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: [

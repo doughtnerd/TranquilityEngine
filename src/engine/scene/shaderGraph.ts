@@ -5,7 +5,7 @@
  * ```jsonc
  * {
  *   "format": "myco.shadergraph@1",
- *   "target": "lit",                 // "lit" (default) | "unlit" | "physical" | "hair" | "skin" | "eye" (ADR 0691) | "subsurface" (ADR 0785 §5.2) | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" (ADR 0415) | "fog" (ADR 0676)
+ *   "target": "lit",                 // "lit" (default) | "unlit" | "physical" | "hair" | "skin" | "eye" (ADR 0691) | "subsurface" (ADR 0785 §5.2) | "decal" (ADR 0785 §6.7) | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" (ADR 0415) | "fog" (ADR 0676)
  *   "surface": "opaque",             // "opaque" (default) | "cutout" (clips at the Alpha Clip port, 0.5 when unset) | "transparent" (ADR 0779 §3)
  *   "blendMode": "alpha",            // transparent: "alpha" (default) | "premultiplied" | "additive" | "multiply"
  *   "depthPrepass": false,           // transparent: solid pixels draw into the geometry pass and the shadow maps
@@ -37,9 +37,13 @@ export const isShaderGraphPath = (path: string): boolean => path.toLowerCase().e
 /** True for a shader sub-graph asset path. */
 export const isShaderSubGraphPath = (path: string): boolean => path.toLowerCase().endsWith(SHADER_SUBGRAPH_SUFFIX);
 
-export type ShaderGraphTarget = "lit" | "unlit" | "physical" | "hair" | "skin" | "eye" | "subsurface" | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" | "fog";
-/** `fog` (ADR 0676): a volumetric fog medium (Density, Albedo, Emission), compiled to KSL for the froxel media pass; it shades no surface. */
-export const SHADER_GRAPH_TARGETS: readonly ShaderGraphTarget[] = ["lit", "unlit", "physical", "hair", "skin", "eye", "subsurface", "sprite-lit", "sprite-unlit", "sprite-custom-lit", "fog"];
+export type ShaderGraphTarget = "lit" | "unlit" | "physical" | "hair" | "skin" | "eye" | "subsurface" | "decal" | "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" | "fog";
+/**
+ * `fog` (ADR 0676): a volumetric fog medium (Density, Albedo, Emission), compiled to KSL for the froxel media pass; it shades no surface.
+ * `decal` (ADR 0785 §6.7): a decal projector's material: the lit outputs, Ambient Occlusion, and how much of each the
+ * decal lays over the surface (Base Color, Normal, Mask and Emission Opacity, HDRP's Affect options).
+ */
+export const SHADER_GRAPH_TARGETS: readonly ShaderGraphTarget[] = ["lit", "unlit", "physical", "hair", "skin", "eye", "subsurface", "decal", "sprite-lit", "sprite-unlit", "sprite-custom-lit", "fog"];
 /** A graph target 2D draws take (ADR 0415): a material shaded by one is a 2D material (sprites, tiles, 2D decals and lines). */
 export const isSpriteGraphTarget = (t: ShaderGraphTarget): t is "sprite-lit" | "sprite-unlit" | "sprite-custom-lit" => t.startsWith("sprite-");
 /** A graph's surface (ADR 0779 §3): `cutout` clips below the Alpha Clip port and stays opaque in every pass. */
