@@ -76,6 +76,29 @@ export interface RenderStats {
   readonly vsmPagesComposed: number;
   readonly vsmPageFailures: number;
   readonly vsmLodBias: number;
+  /**
+   * ADR 0783 §10 (T25): the many-lights pass's counters, summed over the views that ran it and read back a few frames
+   * late (0 without it: WebGL2, a tier with many lights off or without TAA). `sampledLights` is the light table's rows;
+   * grid indices stored, cells cut at the per-cell cap and by a full pool; samples picked; rays by the source that
+   * answered them (screen blocked or clear, virtual map, distance field, unknown and lit) and rays shared as duplicates;
+   * virtual-map pages the samples asked for; the mean visible-list length; pixels whose history was rejected; and the
+   * frames reference mode has accumulated (0 out of it).
+   */
+  readonly sampledLights: number;
+  readonly lightGridIndices: number;
+  readonly lightCappedCells: number;
+  readonly lightPoolOverflowCells: number;
+  readonly lightSamples: number;
+  readonly lightRaysScreenBlocked: number;
+  readonly lightRaysScreenClear: number;
+  readonly lightRaysVirtualMap: number;
+  readonly lightRaysDistanceField: number;
+  readonly lightRaysUnknown: number;
+  readonly lightRaysDuplicate: number;
+  readonly lightPagesRequested: number;
+  readonly lightListLength: number;
+  readonly lightHistoryResets: number;
+  readonly lightReferenceFrames: number;
 }
 
 /** @internal A material as a drawn mesh uses it, in the engine's material terms (ADR 0044, 0084). */
@@ -141,7 +164,7 @@ export function noRenderDiagnostics(): RenderDiagnostics {
     post: { composed: false, loaded: false, toneMapping: "none", effects: null, composedCameras: 0 },
     probes: { captured: 0, probes: 0, reflecting: 0 },
     renderTextures: {},
-    stats: { drawCalls: 0, triangles: 0, lines: 0, points: 0, geometries: 0, textures: 0, programs: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0 },
+    stats: { drawCalls: 0, triangles: 0, lines: 0, points: 0, geometries: 0, textures: 0, programs: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0, sampledLights: 0, lightGridIndices: 0, lightCappedCells: 0, lightPoolOverflowCells: 0, lightSamples: 0, lightRaysScreenBlocked: 0, lightRaysScreenClear: 0, lightRaysVirtualMap: 0, lightRaysDistanceField: 0, lightRaysUnknown: 0, lightRaysDuplicate: 0, lightPagesRequested: 0, lightListLength: 0, lightHistoryResets: 0, lightReferenceFrames: 0 },
     cameras: [],
     drawn: [],
     features: {},

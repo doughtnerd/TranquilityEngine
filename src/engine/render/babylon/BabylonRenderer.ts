@@ -93,6 +93,8 @@ import { distanceFieldFrame, sceneDistanceField } from "./distanceFieldTask";
 import { fieldDebugMode, GiDebugView } from "./giDebugView";
 import { VirtualShadowDebugView, virtualShadowDebugMode } from "./virtualShadowDebugView";
 import { virtualShadowCounters } from "./virtualShadowTask";
+import { ManyLightsDebugView, manyLightsDebugMode } from "./manyLightsDebugView";
+import { manyLightsCounters, setManyLightsDebug } from "./manyLightsTask";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import { takeGpuMsRead } from "../frameStats";
@@ -176,6 +178,8 @@ export class BabylonRenderer {
   private fieldDebug: GiDebugView | null = null;
   /** ADR 0782 (T18): the scene view's virtual shadow maps debug views, made the first time one is chosen. */
   private vsmDebug: VirtualShadowDebugView | null = null;
+  /** ADR 0783 (T24): the scene view's many-lights debug views, made the first time one is chosen. */
+  private lightsDebug: ManyLightsDebugView | null = null;
   /** ADR 0784 §11: the frame the diagnostics were last read (the Profiler or Stats open): the field's counters are read back only within a second of it. */
   private diagnosticsFrame = -1e9;
   private clearColor: Color4;
@@ -651,6 +655,12 @@ export class BabylonRenderer {
     // ADR 0782 (T18): the virtual shadow maps' debug views, on the scene view's camera, drawn over it after the frame.
     const vsmView = this.policy.sceneView && first && virtualShadowDebugMode(this.policy.debugView) !== null ? this.policy.debugView : "none";
     const vsmDebug = vsmView !== "none" ? (this.vsmDebug ??= VirtualShadowDebugView.of(this.scene)) : null;
+    // ADR 0783 (T24): the many-lights pass's debug image or reference mode, on the scene view's camera; the image is
+    // drawn over it after the frame.
+    const lightsMode = this.policy.sceneView && first ? manyLightsDebugMode(this.policy.debugView) : null;
+    const lightsReference = !!(this.policy.sceneView && first) && this.policy.debugView === "lightsReference";
+    setManyLightsDebug(this.scene, first?.camera ?? null, lightsMode, lightsReference);
+    const lightsDebug = lightsMode !== null ? (this.lightsDebug ??= ManyLightsDebugView.of(this.scene)) : null;
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
@@ -681,6 +691,7 @@ export class BabylonRenderer {
       else if (clusterView && clusterDebug && this.frame.ready && plan[0]!.output.kind === "canvas") clusterDebug.draw(first!.camera, plan[0]!.output.rect, clusterView);
       else if (fieldDebug && this.frame.ready && plan[0]!.output.kind === "canvas") fieldDebug.draw(first!.camera, plan[0]!.output.rect, fieldView);
       else if (vsmDebug && this.frame.ready && plan[0]!.output.kind === "canvas") vsmDebug.draw(first!.camera, plan[0]!.output.rect, vsmView);
+      else if (lightsDebug && this.frame.ready && plan[0]!.output.kind === "canvas") lightsDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
     }
     if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
     engine.endFrame();
@@ -762,6 +773,7 @@ export class BabylonRenderer {
     this.clusterDebug?.dispose();
     this.fieldDebug?.dispose();
     this.vsmDebug?.dispose();
+    this.lightsDebug?.dispose();
     this.tools?.dispose();
     this.frame.overlay = null;
     this.overlayLayer?.dispose();
@@ -857,6 +869,7 @@ export class BabylonRenderer {
     this.diagnosticsFrame = this.engine.frameId;
     const field = sceneDistanceField(this.scene)?.counters;
     const vsm = virtualShadowCounters(this.scene); // ADR 0782 §8: the page counters (null without virtual shadows)
+    const lights = manyLightsCounters(this.scene); // ADR 0783 §10: the many-lights counters (null where no view ran the pass)
     const lights2D = this.lights2D.state();
     // The 2D lighting rig reports once a World has 2D lights or shadow casters (ADR 0399).
     const features: RenderFeatureDiagnostics = lights2D.lights || lights2D.casters ? { lights2D } : {};
@@ -869,7 +882,7 @@ export class BabylonRenderer {
       // The draw calls of the frame drawn last (`render` resets Babylon's counter as each frame starts; 0 on NullEngine).
       // Programs: the shader effects the engine has compiled and holds (on WebGPU, each makes its pipelines).
       // ADR 0781 §7: the cluster pipeline's counters, which the scene's cluster draws gather (zeros without them).
-      stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: this.draws.triangles, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine), clusterInstances: clusters.visibleInstances, clusters: clusters.visibleClusters, clusterTriangles: clusters.triangles, fieldInstances: field?.instances ?? 0, fieldInstancesWithoutField: field?.instancesWithoutField ?? 0, fieldBricksMerged: field?.bricksMerged ?? 0, fieldBricksPending: field?.bricksPending ?? 0, fieldAtlasBytes: field?.atlasBytes ?? 0, vsmPagesRequested: vsm?.requested ?? 0, vsmPagesResident: vsm?.resident ?? 0, vsmPagesDrawn: vsm?.drawn ?? 0, vsmPagesComposed: vsm?.composed ?? 0, vsmPageFailures: vsm?.failures ?? 0, vsmLodBias: vsm?.lodBias ?? 0 },
+      stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: this.draws.triangles, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine), clusterInstances: clusters.visibleInstances, clusters: clusters.visibleClusters, clusterTriangles: clusters.triangles, fieldInstances: field?.instances ?? 0, fieldInstancesWithoutField: field?.instancesWithoutField ?? 0, fieldBricksMerged: field?.bricksMerged ?? 0, fieldBricksPending: field?.bricksPending ?? 0, fieldAtlasBytes: field?.atlasBytes ?? 0, vsmPagesRequested: vsm?.requested ?? 0, vsmPagesResident: vsm?.resident ?? 0, vsmPagesDrawn: vsm?.drawn ?? 0, vsmPagesComposed: vsm?.composed ?? 0, vsmPageFailures: vsm?.failures ?? 0, vsmLodBias: vsm?.lodBias ?? 0, sampledLights: lights?.lights ?? 0, lightGridIndices: lights?.gridIndices ?? 0, lightCappedCells: lights?.cappedCells ?? 0, lightPoolOverflowCells: lights?.poolOverflowCells ?? 0, lightSamples: lights?.samples ?? 0, lightRaysScreenBlocked: lights?.raysScreenBlocked ?? 0, lightRaysScreenClear: lights?.raysScreenClear ?? 0, lightRaysVirtualMap: lights?.raysVirtualMap ?? 0, lightRaysDistanceField: lights?.raysDistanceField ?? 0, lightRaysUnknown: lights?.raysUnknown ?? 0, lightRaysDuplicate: lights?.raysDuplicate ?? 0, lightPagesRequested: lights?.pagesRequested ?? 0, lightListLength: lights?.meanListLength ?? 0, lightHistoryResets: lights?.historyResets ?? 0, lightReferenceFrames: lights?.referenceFrames ?? 0 },
       cameras,
       drawn: [],
       features,

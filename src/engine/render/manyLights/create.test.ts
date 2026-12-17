@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { MANY_LIGHTS_TIERS, type ManyLightsLevel } from "../lights/manyLightRules";
 import { createManyLights, LIGHT_THRESHOLD, NO_FAR_PLANE } from "./create";
+import { REFERENCE_FRAMES } from "./reference";
 import { fakeGpu } from "./fakeGpu.testSupport";
 import type { ManyLightDescription, ManyLightsOptions, ManyLightsViewState } from "./index";
 import { PARAMS, VIEW_FLAGS } from "./layout";
@@ -180,5 +181,141 @@ describe("createManyLights", () => {
     ml.setView(v, state());
     ml.encodeView(gpu.encoder(), v, { ...inputs, version: 2 });
     expect(new Set(gpu.made.slice(made))).toEqual(new Set(["createBindGroup"]));
+  });
+
+  describe("debug images and reference mode (T24)", () => {
+    /** One frame of view `v`: its pipelines, in order. */
+    const frame = (gpu: ReturnType<typeof fakeGpu>, ml: ReturnType<typeof setup>["ml"], v: number, s: ManyLightsViewState = state()) => {
+      ml.setView(v, s);
+      const enc = gpu.encoder();
+      ml.encodeView(enc, v, inputs);
+      return enc.log.filter((l) => l.startsWith("pipeline"));
+    };
+    const writesTo = (gpu: ReturnType<typeof fakeGpu>, label: string) => gpu.commands.writes.filter((w) => w.buffer.label === label).map((w) => w.words[0]);
+
+    it("draws no image until a mode is asked for; then one pass after the filters, into a texture made once at the largest size", () => {
+      const { gpu, ml, textures } = setup();
+      const v = ml.addView()!;
+      const plain = frame(gpu, ml, v);
+      expect(ml.debugImage(v)).toBeNull();
+      ml.setDebug(v, "trace");
+      const shown = frame(gpu, ml, v);
+      expect(shown).toEqual([...plain, "pipeline main"]);
+      expect(textures).toContain("many lights debug 1920x1080");
+      expect(ml.debugImage(v)).toEqual({ storage: "many lights debug" });
+      // The image's pass binds the view's records, its newest history, the depth and the diffuse output, and writes the image.
+      const debugGroups = gpu.groups.filter((g) => (g.entries[6]?.resource as { buffer?: { label: string } } | undefined)?.buffer?.label === "many lights debug mode");
+      expect(debugGroups).toHaveLength(2); // one per history
+      const group = debugGroups[0]!.entries;
+      expect(group.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(group.slice(0, 7).map((e) => (e.resource as { buffer: { label: string } }).buffer.label)).toEqual(["many lights params", "many lights cells", "many lights samples", "many lights lists", "many lights raw lighting", "many lights history 0", "many lights debug mode"]);
+      expect(group.slice(7).map((e) => e.resource)).toEqual([{ t: "depth" }, { storage: "many lights diffuse" }, { storage: "many lights debug" }]);
+      ml.setDebug(v, null);
+      expect(frame(gpu, ml, v)).toEqual(plain);
+      expect(ml.debugImage(v)).toBeNull();
+      expect(textures.filter((t) => t.startsWith("many lights debug"))).toHaveLength(1);
+    });
+
+    it("gives every mode its own number, uploaded only when it changes, and makes nothing on a steady frame", () => {
+      const { gpu, ml } = setup();
+      const v = ml.addView()!;
+      const modes = ["complexity", "picked", "listed", "trace", "noisy", "history", "ratio"] as const;
+      for (const m of modes) {
+        ml.setDebug(v, m);
+        frame(gpu, ml, v);
+        frame(gpu, ml, v);
+      }
+      expect(writesTo(gpu, "many lights debug mode")).toEqual([0, 1, 2, 3, 4, 5, 6]);
+      const made = gpu.made.length;
+      for (let f = 0; f < 3; f++) frame(gpu, ml, v);
+      expect(gpu.made.slice(made)).toEqual([]);
+    });
+
+    it("reads the history the filters wrote last: the two alternate frame by frame", () => {
+      const { gpu, ml } = setup();
+      const v = ml.addView()!;
+      ml.setDebug(v, "history");
+      const label = (g: { entries: { binding: number; resource: unknown }[] }, binding: number) => (g.entries.find((e) => e.binding === binding)!.resource as { buffer: { label: string } }).buffer.label;
+      for (let f = 0; f < 4; f++) {
+        ml.setView(v, state());
+        const enc = gpu.encoder();
+        const sets: { entries: { binding: number; resource: unknown }[] }[] = [];
+        const begin = enc.beginComputePass;
+        enc.beginComputePass = () => {
+          const pass = begin();
+          const set = pass.setBindGroup;
+          pass.setBindGroup = (_i: number, g: unknown) => (sets.push(g as (typeof sets)[number]), set());
+          return pass;
+        };
+        ml.encodeView(enc, v, inputs);
+        // The temporal filter's group writes one history (binding 3); the image's pass, last, reads that one (binding 5).
+        const temporal = sets.at(-3)!;
+        expect(label(sets.at(-1)!, 5)).toBe(label(temporal, 3));
+        expect(label(sets.at(-1)!, 5)).toBe(`many lights history ${(f + 1) % 2}`);
+      }
+      // Two groups were made (one per history), then reused: the frame's pass picks the newest.
+      const debugGroups = gpu.groups.filter((g) => (g.entries[6]?.resource as { buffer?: { label: string } } | undefined)?.buffer?.label === "many lights debug mode");
+      expect(debugGroups.map((g) => (g.entries[5]!.resource as { buffer: { label: string } }).buffer.label)).toEqual(["many lights history 0", "many lights history 1"]);
+    });
+
+    it("runs reference mode in place of the filters: sums reset on the first frame, then counted up to 64", () => {
+      const { gpu, ml } = setup();
+      const v = ml.addView()!;
+      const plain = frame(gpu, ml, v);
+      ml.setReference(v, true);
+      const ref = frame(gpu, ml, v);
+      expect(ref).toEqual([...plain.slice(0, -2), "pipeline main"]);
+      expect(ml.counters(v).referenceFrames).toBe(1);
+      for (let f = 0; f < 70; f++) frame(gpu, ml, v);
+      expect(ml.counters(v).referenceFrames).toBe(REFERENCE_FRAMES);
+      // The control word: reset on the first frame, then accumulate (uploaded only when it changes).
+      expect(writesTo(gpu, "many lights reference control")).toEqual([1, 0]);
+      const group = gpu.groups.at(-1)!.entries;
+      expect(group.map((e) => (e.resource as { buffer?: { label: string } }).buffer?.label ?? e.resource)).toEqual(["many lights params", "many lights raw lighting", "many lights reference sums", "many lights reference control", { storage: "many lights diffuse" }, { storage: "many lights specular" }]);
+    });
+
+    it("starts the reference over when the camera moves at all or cuts, not when it holds still", () => {
+      const { gpu, ml } = setup();
+      const v = ml.addView()!;
+      ml.setReference(v, true);
+      for (let f = 0; f < 5; f++) frame(gpu, ml, v);
+      expect(ml.counters(v).referenceFrames).toBe(5);
+      const moved = [...IDENTITY];
+      moved[12] = 0.001;
+      frame(gpu, ml, v, state({ view: moved }));
+      expect(ml.counters(v).referenceFrames).toBe(1);
+      frame(gpu, ml, v, state({ view: moved }));
+      expect(ml.counters(v).referenceFrames).toBe(2);
+      frame(gpu, ml, v, state({ view: moved, cut: true }));
+      expect(ml.counters(v).referenceFrames).toBe(1);
+      expect(writesTo(gpu, "many lights reference control")).toEqual([1, 0, 1, 0, 1]);
+    });
+
+    it("goes back to the filters with a cut history when reference mode is turned off, and reads 0 frames", () => {
+      const { gpu, ml } = setup();
+      const v = ml.addView()!;
+      const plain = frame(gpu, ml, v);
+      ml.setReference(v, true);
+      for (let f = 0; f < 3; f++) frame(gpu, ml, v);
+      ml.setReference(v, false);
+      expect(frame(gpu, ml, v)).toEqual(plain);
+      expect(params(gpu).u(PARAMS.FLAGS) & VIEW_FLAGS.CUT).toBe(VIEW_FLAGS.CUT);
+      expect(ml.counters(v).referenceFrames).toBe(0);
+      frame(gpu, ml, v);
+      expect(params(gpu).u(PARAMS.FLAGS) & VIEW_FLAGS.CUT).toBe(0);
+    });
+
+    it("leaves other views alone", () => {
+      const { gpu, ml } = setup();
+      const a = ml.addView()!;
+      const b = ml.addView()!;
+      frame(gpu, ml, b);
+      const plain = frame(gpu, ml, b);
+      ml.setDebug(a, "ratio");
+      ml.setReference(a, true);
+      expect(frame(gpu, ml, b)).toEqual(plain);
+      expect(ml.debugImage(b)).toBeNull();
+      expect(ml.counters(b).referenceFrames).toBe(0);
+    });
   });
 });

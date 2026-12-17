@@ -164,6 +164,13 @@ export class FakeViewportAdapter implements ViewportAdapter {
     return this.virtualShadowViewsReason;
   }
 
+  /** What `manyLightsViewsUnavailable` answers (null: the many-lights debug views can be shown, as on WebGPU with them on). */
+  manyLightsViewsReason: string | null = null;
+
+  manyLightsViewsUnavailable(): string | null {
+    return this.manyLightsViewsReason;
+  }
+
   bakeReflectionProbe(_probe: ReflectionProbe): Promise<ArrayBuffer> {
     return this.bakeResult instanceof Error ? Promise.reject(this.bakeResult) : Promise.resolve(this.bakeResult);
   }
