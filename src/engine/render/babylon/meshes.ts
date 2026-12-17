@@ -163,6 +163,8 @@ interface Synced {
   contributeGI: boolean;
   sortingOffset: number;
   lightmapped: boolean;
+  /** Whether it had no property overrides then (`look` is shared), or only renderer-wide ones (`look` is its own). */
+  plain: boolean;
 }
 
 /** What its views chose for a renderer when it was last listed. */
@@ -219,8 +221,15 @@ interface MeshEntry {
   lightmaps: (LightmapSlot | null)[];
   /** Per model mesh, its world-space area for the texel density view (ADR 0690 §8), dropped when it moves; null: none yet. */
   areas: number[] | null;
+  /** Its own look while it has renderer-wide property overrides only (its own copy draws), made on first need. */
+  ownLook: Look | null;
   /** Per model mesh, its cluster instance (ADR 0781 §5): what game camera views draw instead of its levels; null: classic. */
   clusters: (ClusterDrawn | null)[];
+}
+
+/** A look not worked out yet. */
+function newLook(): Look {
+  return { sync: -1, version: 0, sources: null, slots: [], material: null, drawnBy: null, drawn: [], fogless: [], mode: "auto" };
 }
 
 /** Each model mesh's UV2-space area (the texel density view's), worked out once. */
@@ -990,7 +999,7 @@ export class BabylonMeshes implements BabylonFeature {
     let byModel = this.looks.get(r.material);
     if (!byModel) this.looks.set(r.material, (byModel = new Map()));
     let look = byModel.get(r.mesh);
-    if (!look) byModel.set(r.mesh, (look = { sync: -1, version: 0, sources: null, slots: [], material: null, drawnBy: null, drawn: [], fogless: [], mode: "auto" }));
+    if (!look) byModel.set(r.mesh, (look = newLook()));
     return this.lookNow(look, r);
   }
 
@@ -1027,7 +1036,7 @@ export class BabylonMeshes implements BabylonFeature {
   /** Whether `r` still is what `entry` was synced from; one that only moved takes its new place. */
   private unchanged(world: World, r: MeshRenderer, e: MeshEntry, lightmaps: WorldLightmaps): boolean {
     const s = e.synced;
-    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.receiveDecals !== s.receiveDecals || r.contributeGI !== s.contributeGI || r.sortingOffset !== s.sortingOffset || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainMaterials) return false;
+    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.receiveDecals !== s.receiveDecals || r.contributeGI !== s.contributeGI || r.sortingOffset !== s.sortingOffset || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainSlots || r._plainMaterials !== s.plain) return false;
     // Same model and material as synced from, so the same look (looks are kept for good): no lookups to find it.
     const look = this.lookNow(s.look, r);
     if (look.version !== s.version) return false;
@@ -1164,7 +1173,7 @@ export class BabylonMeshes implements BabylonFeature {
     const { materials, probes } = this.host;
     let entry = known;
     if (!entry) {
-      entry = { renderer: r, synced: null, chosen: null, choice: { slot: NOWHERE, membership: -1, occlusion: r.occlusion }, index: this.entries.length, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: new Refill(), levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null, clusters: [] };
+      entry = { renderer: r, synced: null, chosen: null, choice: { slot: NOWHERE, membership: -1, occlusion: r.occlusion }, index: this.entries.length, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: new Refill(), levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null, clusters: [], ownLook: null };
       this.meshRenderers.set(r, entry);
       this.entries.push(entry);
     }
@@ -1272,9 +1281,11 @@ export class BabylonMeshes implements BabylonFeature {
     if (changed || entry.active !== visible || entry.casts !== r.castShadows) entry.chosen = null;
     entry.active = visible;
     entry.casts = r.castShadows;
-    if (!sources || debug || variant || r.variant || !r._plainMaterials) return;
-    const look = this.lookOf(r);
-    entry.synced = { look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
+    if (!sources || debug || variant || r.variant || !r._plainSlots) return;
+    // ADR 0049: renderer-wide overrides change the renderer's own copy in place, so it keeps its own look (W2-A).
+    const plain = r._plainMaterials;
+    const look = plain ? this.lookOf(r) : this.lookNow((entry.ownLook ??= newLook()), r);
+    entry.synced = { plain, look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
   }
 
   /**

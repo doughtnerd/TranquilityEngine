@@ -5,6 +5,7 @@
  * keeps only the copies drawn now; copies asked for outside a sync (the warm-up's) stay.
  */
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { MaterialCopies } from "./materialCopies";
 import { onOwnerDisposed } from "./materialClone";
 import { MycoProbeBlendPlugin } from "./probeBlend";
@@ -16,9 +17,25 @@ import { unmarked } from "./materialDirty";
 /** No slot overrides: `applySlotOverrides` with it gives a copy its base's values. */
 const NO_OVERRIDES: ReadonlyMap<string, MaterialPropertyValue> = new Map();
 
+/**
+ * One base's probe copies: by the probe's map, and blended ones by the map, the neighbour's map and the primary's share.
+ * Keyed by the textures themselves, not a string made of their ids: a renderer asks for its copy every sync (W2-A).
+ */
+interface BaseCopies {
+  readonly plain: Map<BaseTexture, PBRMaterial>;
+  readonly blended: Map<BaseTexture, Map<BaseTexture, Map<number, PBRMaterial>>>;
+}
+
+/** Every copy of `copies`. */
+function allCopies(copies: BaseCopies): PBRMaterial[] {
+  const out = [...copies.plain.values()];
+  for (const byNeighbour of copies.blended.values()) for (const byWeight of byNeighbour.values()) out.push(...byWeight.values());
+  return out;
+}
+
 /** @internal */
 export class ProbeCopies {
-  private readonly byBase = new WeakMap<PBRMaterial, Map<string, PBRMaterial>>();
+  private readonly byBase = new WeakMap<PBRMaterial, BaseCopies>();
   /** The blended copies a sync made, each with whether a renderer drew it this sync. */
   private readonly synced = new Map<PBRMaterial, boolean>();
   private syncing = false;
@@ -50,36 +67,13 @@ export class ProbeCopies {
 
   /** `base` reflecting `hit`'s map (and its blend), made on first use. */
   copy(base: PBRMaterial, hit: ProbeHit): PBRMaterial {
-    let byProbe = this.byBase.get(base);
-    if (!byProbe) {
-      const copies = (byProbe = new Map<string, PBRMaterial>());
-      this.byBase.set(base, copies);
-      // The base freed (an asset rebuilt, a renderer's or instance's copy released): so are its probe copies.
-      base.onDisposeObservable.addOnce(() => {
-        if (this.byBase.get(base) === copies) this.byBase.delete(base);
-        for (const c of [...copies.values()]) this.copies.free(c);
-        copies.clear();
-      });
-    }
+    // Making things (closures among them) is in methods of their own: V8 would make this function's closure context
+    // on every call, the kept copies' too (W2-A: the night city asks for each drawn copy every sync).
+    const byProbe = this.byBase.get(base) ?? this.copiesOf(base);
     const b = hit.blend;
-    const key = b ? `${hit.texture.uniqueId}|${b.texture.uniqueId}|${b.weight}` : `${hit.texture.uniqueId}`;
-    let m = byProbe.get(key);
+    let m = b ? byProbe.blended.get(hit.texture)?.get(b.texture)?.get(b.weight) : byProbe.plain.get(hit.texture);
     if (!m) {
-      const made = (m = this.copies.clone(base, `${base.name}:probe`));
-      // Nothing draws with the copy yet: no submesh to mark dirty (ADR 0698 §3).
-      unmarked(made.getScene(), () => {
-        made.reflectionTexture = hit.texture;
-        if (b) new MycoProbeBlendPlugin(made, { texture: b.texture, weight: b.weight, intensityRatio: 1, box: null });
-      });
-      byProbe.set(key, made);
-      // A probe's map freed (the probe gone, recaptured at another size, baked): nothing finds this copy again.
-      const copies = byProbe;
-      made.onDisposeObservable.addOnce(() => {
-        this.synced.delete(made);
-        if (copies.get(key) === made) copies.delete(key);
-      });
-      onOwnerDisposed(made, b ? [hit.texture, b.texture] : [hit.texture], () => this.copies.free(made));
-      if (b && this.syncing) this.synced.set(made, true);
+      m = this.make(base, hit, byProbe);
     } else if (this.synced.has(m)) {
       if (this.syncing) this.synced.set(m, true);
       else this.synced.delete(m); // the warm-up's too now: kept
@@ -94,7 +88,7 @@ export class ProbeCopies {
       }
       this.baseStamps.set(m, stamp);
     }
-    m.environmentIntensity = hit.intensity;
+    if (m.environmentIntensity !== hit.intensity) m.environmentIntensity = hit.intensity;
     if (b) {
       const plugin = m.pluginManager?.getPlugin<MycoProbeBlendPlugin>("MycoProbeBlend");
       if (plugin) {
@@ -103,5 +97,54 @@ export class ProbeCopies {
       }
     }
     return m;
+  }
+
+  /** A base's copies, kept from its first copy until it is freed. */
+  private copiesOf(base: PBRMaterial): BaseCopies {
+    const copies: BaseCopies = { plain: new Map(), blended: new Map() };
+    this.byBase.set(base, copies);
+    // The base freed (an asset rebuilt, a renderer's or instance's copy released): so are its probe copies.
+    base.onDisposeObservable.addOnce(() => {
+      if (this.byBase.get(base) === copies) this.byBase.delete(base);
+      for (const c of allCopies(copies)) this.copies.free(c);
+      copies.plain.clear();
+      copies.blended.clear();
+    });
+    return copies;
+  }
+
+  /** A new copy of `base` reflecting `hit`, kept in `copies`. */
+  private make(base: PBRMaterial, hit: ProbeHit, copies: BaseCopies): PBRMaterial {
+    const b = hit.blend;
+    const made = this.copies.clone(base, `${base.name}:probe`);
+    // Nothing draws with the copy yet: no submesh to mark dirty (ADR 0698 §3).
+    unmarked(made.getScene(), () => {
+      made.reflectionTexture = hit.texture;
+      if (b) new MycoProbeBlendPlugin(made, { texture: b.texture, weight: b.weight, intensityRatio: 1, box: null });
+    });
+    const texture = hit.texture;
+    if (b) {
+      const neighbour = b.texture, weight = b.weight;
+      let byNeighbour = copies.blended.get(texture);
+      if (!byNeighbour) copies.blended.set(texture, (byNeighbour = new Map()));
+      let byWeight = byNeighbour.get(neighbour);
+      if (!byWeight) byNeighbour.set(neighbour, (byWeight = new Map()));
+      byWeight.set(weight, made);
+      // A probe's map freed (the probe gone, recaptured at another size, baked): nothing finds this copy again.
+      made.onDisposeObservable.addOnce(() => {
+        this.synced.delete(made);
+        const at = copies.blended.get(texture)?.get(neighbour);
+        if (at?.get(weight) === made) at.delete(weight);
+      });
+    } else {
+      copies.plain.set(texture, made);
+      made.onDisposeObservable.addOnce(() => {
+        this.synced.delete(made);
+        if (copies.plain.get(texture) === made) copies.plain.delete(texture);
+      });
+    }
+    onOwnerDisposed(made, b ? [hit.texture, b.texture] : [hit.texture], () => this.copies.free(made));
+    if (b && this.syncing) this.synced.set(made, true);
+    return made;
   }
 }

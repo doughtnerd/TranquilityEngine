@@ -56,6 +56,8 @@ export type ShaderTarget = "wgsl" | "glsl";
 /** What a built material depends on: when any of it changes, the build is stale. */
 export interface MaterialStamp {
   raw: unknown;
+  /** The graph or shader asset `raw` names (or the path itself names), or null: what `graphRaw` was read from. */
+  graphPath?: string | null;
   graphRaw: unknown;
   /** Sub-graph and code files with the value they had (ADR 0048, 0106). */
   deps: readonly (readonly [string, unknown])[];
@@ -101,7 +103,8 @@ function graphPathOf(path: string, raw: unknown): string | null {
 export function isStampCurrent(stamp: MaterialStamp, path: string, shaderLevel: ShaderLevel, read: AssetRead = readAsset): boolean {
   const raw = read(path);
   if (raw !== stamp.raw) return false;
-  const graphPath = graphPathOf(path, raw);
+  // The same file names the same graph: kept on the stamp, as working it out lower-cases the path (a string a call).
+  const graphPath = stamp.graphPath !== undefined ? stamp.graphPath : graphPathOf(path, raw);
   if ((graphPath ? read(graphPath) : undefined) !== stamp.graphRaw) return false;
   if (stamp.level !== undefined && stamp.level !== shaderLevel) return false;
   // A loop, not `every` with a closure: asked once a sync for each material asset drawn.
@@ -172,7 +175,7 @@ export function resolveMaterial(path: string, opts: { shaderLevel: ShaderLevel; 
     keywords: {},
     fog: true,
     instancing: "auto",
-    stamp: { raw, graphRaw, deps: [], level: undefined },
+    stamp: { raw, graphPath, graphRaw, deps: [], level: undefined },
     warnings: [],
   };
   if (raw === undefined) {
@@ -193,7 +196,7 @@ export function resolveMaterial(path: string, opts: { shaderLevel: ShaderLevel; 
       out.keywords = { ...(settings?.keywords ?? {}) };
       // Keyword values (ADR 0106): unknown names and values are warned once.
       resolveKeywords(compiled.keywords, out.keywords, (m) => out.warnings.push({ key: `${path}|kw|${m}`, message: `${at}: ${m}` }));
-      out.stamp = { raw, graphRaw, deps: compiled.dependencies.map((p) => [p, read(p)] as const), level: compiled.usesShaderLevel ? opts.shaderLevel : undefined };
+      out.stamp = { raw, graphPath, graphRaw, deps: compiled.dependencies.map((p) => [p, read(p)] as const), level: compiled.usesShaderLevel ? opts.shaderLevel : undefined };
     } catch (err) {
       const message = `${at}: ${(err as Error).message} Using the default material.`;
       out.warnings.push({ key: message, message });

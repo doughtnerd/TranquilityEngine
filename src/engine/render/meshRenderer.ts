@@ -196,6 +196,17 @@ export class MeshRenderer extends Component implements LodMember {
     return true;
   }
 
+  /**
+   * @internal Whether `mesh` and `material` alone say what each slot draws, property overrides aside: no slot materials,
+   * assigned Materials or slot overrides. The renderer-wide overrides change its own copy in place (ADR 0049), so the
+   * renderer draws the same materials from frame to frame while they animate.
+   */
+  get _plainSlots(): boolean {
+    if (this.assigned.size || this._slotMaterialProperties.size) return false;
+    for (const m of this.materials) if (m) return false;
+    return true;
+  }
+
   /** A slot's assigned Material, dropped once the slot's path was changed since. */
   private currentAssigned(slot: number): { material: Material; owned: boolean } | null {
     const a = this.assigned.get(slot);

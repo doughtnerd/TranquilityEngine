@@ -99,7 +99,7 @@ export class AssetMaterials {
    * otherwise two renderers of one material drew two copies, and the warm-up warmed one the scene didn't draw.
    */
   /** `ref` as the project path its entry is kept under, remembered (renderers ask for theirs every frame). */
-  private pathOf(ref: string): string {
+  pathOf(ref: string): string {
     let path = this.paths.get(ref);
     if (path === undefined) this.paths.set(ref, (path = normalizeAssetPath(ref)));
     return path;
@@ -118,6 +118,14 @@ export class AssetMaterials {
         return cached.material;
       }
     }
+    return this.build(path, level, cached);
+  }
+
+  /**
+   * `path` built anew. Apart from `get`: the texture loader's closure here holds the entry, and V8 makes a function's
+   * closure context on every call, the kept builds' early returns included (W2-A: about 48 bytes a call).
+   */
+  private build(path: string, level: ShaderLevel, cached: AssetEntry | undefined): BabylonMaterial | null {
     if (cached) this.disposeEntry(cached);
     const resolved = this.resolve(path, level);
     const entry: AssetEntry = { resolved, material: null, owned: [], uses: new Set() };

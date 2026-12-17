@@ -116,6 +116,12 @@ export class BabylonMaterialLibrary {
   private readonly plain = new Map<string, Map<string, PlainEntry>>();
   /** The plain entry being worked out: what `material` gives is noted on it. */
   private reading: PlainEntry | null = null;
+  /**
+   * In a sync: what a renderer with renderer-wide property overrides only draws (its own copy, ADR 0049), kept from sync
+   * to sync like a plain entry while its slots, the asset builds it read and its copy hold (W2-A: an animated sign's
+   * emission, set every few frames, changes its copy in place; before, the renderer was worked out anew every sync).
+   */
+  private readonly overridden = new WeakMap<MeshRenderer, PlainEntry>();
   private plainSync = -1;
   private syncs = 0;
 
@@ -162,7 +168,8 @@ export class BabylonMaterialLibrary {
    */
   material(path: string): BabylonMaterial | null {
     const m = this.assets.get(path);
-    const shared = m && path && this.opts.scriptMaterials !== false ? EngineMaterial._sharedIfAny(path) : undefined;
+    // The kept project path: normalising `asset:…` again made a string on every call (W2-A).
+    const shared = m && path && this.opts.scriptMaterials !== false ? EngineMaterial._sharedIfAny(this.assets.pathOf(path)) : undefined;
     if (m && shared) this.scripts.applyShared(path, m, shared);
     const reading = this.reading;
     if (reading && path) {
@@ -191,7 +198,8 @@ export class BabylonMaterialLibrary {
   meshMaterials(r: MeshRenderer, slots: readonly MaterialSlot[], variant?: string): MeshMaterials {
     // Renderers of one model and material, with nothing of their own, draw the same: worked out once, and kept from sync
     // to sync while the slots and the asset builds it read hold (CPU pass 3: a steady sync makes nothing).
-    if (this.plainSync < 0 || variant || !r._plainMaterials) return this.ownMaterials(r, slots, variant);
+    if (this.plainSync < 0 || variant) return this.ownMaterials(r, slots, variant);
+    if (!r._plainMaterials) return r._plainSlots ? this.overriddenMaterials(r, slots) : this.ownMaterials(r, slots);
     let byModel = this.plain.get(r.material);
     if (!byModel) this.plain.set(r.material, (byModel = new Map()));
     let entry = byModel.get(r.mesh);
@@ -200,6 +208,19 @@ export class BabylonMaterialLibrary {
       entry.sync = this.plainSync;
       this.owners.release(r); // copies of overrides it had before
       return entry.materials!;
+    }
+    return this.plainMaterials(r, slots, entry);
+  }
+
+  /** {@link meshMaterials} for a renderer with renderer-wide property overrides only: its answer kept while it holds. */
+  private overriddenMaterials(r: MeshRenderer, slots: readonly MaterialSlot[]): MeshMaterials {
+    let entry = this.overridden.get(r);
+    if (!entry) this.overridden.set(r, (entry = { sync: -1, materials: null, slots: null, read: [], built: [] }));
+    if (entry.sync === this.plainSync) return entry.materials!;
+    // Its copy, given its overrides again when they changed (in place: the same copy), is still what it drew.
+    if (entry.materials && sameSlots(entry.slots, slots) && this.stillBuilt(entry) && this.owners.material(r, this.material(r.material)) === entry.materials.material) {
+      entry.sync = this.plainSync;
+      return entry.materials;
     }
     return this.plainMaterials(r, slots, entry);
   }
@@ -289,6 +310,7 @@ export class BabylonMaterialLibrary {
 
   /** A renderer went: free its override copies. */
   release(r: MeshRenderer): void {
+    this.overridden.delete(r);
     this.owners.release(r);
   }
 
