@@ -5,7 +5,7 @@
 // against `lights/areaShapes.ts`'s LTC mirror (itself tested against numeric GGX).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AREA_SHAPE_IDS, ltcIntegrate, type AreaShape } from "../lights/areaShapes";
+import { AREA_SHAPE_IDS, ltcIntegrate, sampleCell, samplePoint, type AreaShape } from "../lights/areaShapes";
 import { IES_SPOT_SAMPLES, iesSpotRow, parseIes } from "../lights/ies";
 import { BABYLON_EPSILON, BABYLON_MINIMUM_VARIANCE, LIGHT_EVAL } from "./lightEval";
 
@@ -281,5 +281,74 @@ describe("area lights against Babylon's LTC shading (ADR 0688, 0785 §3)", () =>
     // c × (F0·c·fresnel.x + (1 − c)·fresnel.y·F90) × form factor.
     expect(areaSpecular(0.8, 0.04, 1, [0.9, 0.1], 0.3)).toBeCloseTo(0.8 * (0.04 * 0.8 * 0.9 + 0.2 * 0.1 * 1) * 0.3, 12);
     expect(areaSpecular(1, 0.5, 1, [0.7, 0.2], 1)).toBeCloseTo(0.35, 12);
+  });
+});
+
+// ADR 0783 §3 (T23): an area light's sample. Its cell steered by the tile's 2 × 2 bitmask, a point uniformly in it on the
+// shape, and the weight that keeps the estimated visible share the shape's, through the KSL's JavaScript twin, against
+// `lights/areaShapes.ts`'s `samplePoint` and `sampleCell` (the shapes' reference sampler).
+describe("area light samples (ADR 0783 T23)", () => {
+  const cellPick = js.fn("mlAreaCellPick") as unknown as (mask: number, u: number) => number[];
+  const cellUv = js.fn("mlAreaCellUv") as unknown as (shape: number, cell: number, u1: number, u2: number) => number[];
+  const areaPoint = js.fn("mlAreaPoint") as unknown as (shape: number, c: V3, hx: V3, hy: V3, uv: number[]) => number[];
+
+  for (const shape of ["rectangle", "disc", "tube"] as const) {
+    it(`${shape}: a point in a cell is samplePoint's at the same numbers, in that cell`, () => {
+      const r = rng(30 + AREA_SHAPE_IDS[shape]);
+      const out: number[] = [0, 0, 0, 0, 0, 0];
+      for (let i = 0; i < 300; i++) {
+        const x = randomUnit(r);
+        const y = norm(cross(randomUnit(r), x));
+        const hw = 0.1 + r() * 2, hh = shape === "tube" ? 0.02 + r() * 0.3 : 0.1 + r() * 2;
+        const center: V3 = [r() * 10 - 5, r() * 10 - 5, r() * 10 - 5];
+        const cell = Math.floor(r() * 4);
+        const [u, v] = cellUv(AREA_SHAPE_IDS[shape], cell, r(), r()) as [number, number];
+        expect(sampleCell(shape, u, v), `${shape} ${i}`).toBe(cell);
+        samplePoint({ shape, center, axisX: x, axisY: y, halfWidth: hw, halfHeight: hh }, u, v, out);
+        const p = areaPoint(AREA_SHAPE_IDS[shape], center, scale(x, hw), scale(y, hh), [u, v]);
+        for (let k = 0; k < 3; k++) expect(p[k]!, `${shape} ${i}`).toBeCloseTo(out[k]!, 4);
+      }
+    });
+  }
+
+  it("picks every cell alike without a mask, and steers toward the cells the list saw lit", () => {
+    for (let mask = 0; mask < 16; mask++) {
+      const n = 4000;
+      const counts = [0, 0, 0, 0];
+      const p = [0, 0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        const [cell, probability] = cellPick(mask, (i + 0.5) / n) as [number, number];
+        counts[cell]!++;
+        p[cell] = probability;
+      }
+      expect(p.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
+      for (let c = 0; c < 4; c++) {
+        expect(counts[c]! / n, `mask ${mask} cell ${c}`).toBeCloseTo(p[c]!, 2);
+        if (mask === 0 || mask === 15) expect(p[c]).toBeCloseTo(0.25, 6);
+        // A lit cell is 4 times as likely as one seen dark, and no cell is ever left out (the estimate stays unbiased).
+        else expect(p[c]! / p[(mask & 1) !== 0 ? 0 : (mask & 2) !== 0 ? 1 : (mask & 4) !== 0 ? 2 : 3]!).toBeCloseTo((mask & (1 << c)) !== 0 ? 1 : 0.25, 6);
+      }
+    }
+  });
+
+  it("compiles to WGSL and GLSL (no name either language reserves)", () => {
+    for (const name of ["mlAreaCellPick", "mlAreaCellUv", "mlAreaPoint"]) {
+      expect(LIGHT_EVAL.text("wgsl")).toContain(`fn ${name}(`);
+      expect(LIGHT_EVAL.text("glsl")).toMatch(new RegExp(`vec[23] ${name}\\(`));
+    }
+  });
+
+  it("estimates the shape's visible share without bias whatever the mask: E[visible × ¼ / p(cell)]", () => {
+    // Cells 0 and 3 visible, 1 and 2 blocked: the true share is ½, whether the list's mask is right, wrong or empty.
+    const visible = [1, 0, 0, 1];
+    for (const mask of [0, 0b1001, 0b0110, 0b0001, 0b1111]) {
+      const n = 8000;
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const [cell, probability] = cellPick(mask, (i + 0.5) / n) as [number, number];
+        sum += (visible[cell]! * 0.25) / probability;
+      }
+      expect(sum / n, `mask ${mask}`).toBeCloseTo(0.5, 2);
+    }
   });
 });

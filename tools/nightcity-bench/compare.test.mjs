@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compare, compareStation, formatComparison, formatStationComparison, formatStationReport, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
+import { compare, compareFeatureStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
 
 /** A report with one mode, `over` replacing any of its numbers. */
 function report({ software = true, gpu = null, cpu = 10, draws = 400, tris = 100_000, modes, ...rest } = {}) {
@@ -437,4 +437,125 @@ test("the command on a station report: PASS exits 0, FAIL exits 1, a different s
   } finally {
     console.log = log;
   }
+});
+
+// --- The `shadows=` and `lights=` flags on the path (ADR 0782 §10, 0783 §11) ------------------------------------------
+
+test("a path run with shadows= or lights= compares only with a baseline of the same setting", () => {
+  assert.deepEqual(compare(report({ shadows: "vsm" }), report({ shadows: "vsm" })).mismatch, []);
+  assert.match(compare(report({ shadows: "vsm" }), report({ shadows: "cascades" })).mismatch.join(), /shadows: "cascades" in the baseline, "vsm" now/);
+  assert.match(compare(report({ lights: "sampled" }), report()).mismatch.join(), /lights: undefined in the baseline, "sampled" now/);
+  assert.deepEqual(compare(report(), report()).mismatch, []); // reports from before the flags
+});
+
+// --- The shadow and many-lights stations (ADR 0782 §10, 0783 §11) -------------------------------------------------------
+
+const SHADOW_VIEWS = ["plaza", "walk", "car", "turn", "cut", "moon", "spots"];
+const LIGHT_VIEWS = ["plaza", "walk", "car", "turn", "neon", "avenue", "fog"];
+/**
+ * A feature-station report: a pair per entry of `on` and `off`, each a GPU p50 in ms for every view (or a function of the
+ * view's name); CPU time is the same on both sides. On WebGPU on a real GPU unless `over` says otherwise.
+ */
+function featureReport(bench, { on = [8, 8, 8], off = [10, 10, 10], gpu = true, passMs = null, over = {} } = {}) {
+  const views = bench === "shadows" ? SHADOW_VIEWS : LIGHT_VIEWS;
+  const at = (ms, name) => (typeof ms === "function" ? ms(name) : ms);
+  const side = (ms) => Object.fromEntries(views.map((name) => [name, { ...view(5, { gpu: gpu ? at(ms, name) : null }), passMs }]));
+  return {
+    version: 1,
+    bench,
+    path: "BenchStations",
+    scene: "Main",
+    views: views.map((name) => ({ name, motion: "still", frames: 120 })),
+    warmup: 60,
+    settle: 8,
+    tier: "High",
+    upscaling: "quality",
+    dynamic: false,
+    size: [1920, 1080],
+    backend: "webgpu",
+    adapter: { vendor: "x", architecture: "y", description: "A GPU", webgl: "", fallback: false },
+    software: false,
+    sides: "ab",
+    labels: bench === "shadows" ? { on: "vsm", off: "cascades" } : { on: "sampled", off: "clustered" },
+    pairs: on.map((ms, k) => ({ order: k % 2 ? ["off", "on"] : ["on", "off"], on: side(ms), off: side(off[k]) })),
+    ...over,
+  };
+}
+
+test("shadow station: vsm no worse than cascades at every view passes; the counters and step gates are skipped with their reasons", () => {
+  const r = compareFeatureStation(featureReport("shadows"), null);
+  assert.deepEqual(r.mismatch, []);
+  assert.deepEqual(r.regressions, []);
+  assert.deepEqual(r.checks.map((c) => `${c.mode} ${c.metric}`), SHADOW_VIEWS.map((v) => `${v} vsm vs cascades gpuMs p95`));
+  assert.deepEqual(skippedGates(r), ["frame time", "counters", "steps within budget"]);
+  assert.match(r.skipped[1].reason, /no page counters yet \(ADR 0782 §8\)/);
+  assert.match(formatFeatureStationComparison(r, "shadows"), /shadows station compared[\s\S]*\n\[nightcity-bench\] PASS/);
+});
+
+test("shadow station: vsm worse than cascades at one view by more than the pairs' spread fails that view", () => {
+  const r = compareFeatureStation(featureReport("shadows", { on: [(v) => (v === "cut" ? 14 : 8), (v) => (v === "cut" ? 14.5 : 8), (v) => (v === "cut" ? 13.5 : 8)] }), null);
+  assert.deepEqual(failed(r), ["cut vsm vs cascades gpuMs p95"]);
+});
+
+test("lights station: sampled no slower than clustered at the avenue, the avenue within 15 % of the plaza", () => {
+  const ok = compareFeatureStation(featureReport("lights", { on: [(v) => (v === "avenue" ? 9 : 8), 8.9, 8.9] }), null);
+  assert.deepEqual(ok.regressions, []);
+  assert.deepEqual(ok.checks.map((c) => `${c.mode} ${c.metric}`), ["avenue sampled vs clustered gpuMs p50", "avenue sampled gpuMs p50 vs plaza"]);
+  assert.deepEqual(skippedGates(ok), ["frame time", "counters", "turn convergence", "steps within budget"]);
+  // The avenue 50 % dearer than the plaza (still cheaper than clustered): not flat.
+  const steep = (v) => (v === "avenue" ? 9 : 6);
+  assert.deepEqual(failed(compareFeatureStation(featureReport("lights", { on: [steep, steep, steep] }), null)), ["avenue sampled gpuMs p50 vs plaza"]);
+  // Sampled slower than clustered at the avenue.
+  const slow = (v) => (v === "avenue" ? 11 : 10);
+  assert.deepEqual(failed(compareFeatureStation(featureReport("lights", { on: [slow, slow, slow] }), null)), ["avenue sampled vs clustered gpuMs p50"]);
+});
+
+test("feature stations: the steps' GPU time per pass is held to the record's budget at the first three views", () => {
+  const within = compareFeatureStation(featureReport("lights", { passMs: { "manyLights.sampling": { p50: 0.7, p95: 0.8, p99: 0.9 }, "manyLights.denoise": { p50: 1, p95: 1.1, p99: 1.2 }, bloom: { p50: 3, p95: 3, p99: 3 } } }), null);
+  assert.deepEqual(within.regressions, []);
+  assert.deepEqual(within.checks.filter((c) => c.metric.startsWith("manyLights")).map((c) => [c.mode, c.now]), [["plaza", 1.7], ["walk", 1.7], ["car", 1.7]]);
+  const over = compareFeatureStation(featureReport("shadows", { passMs: { "virtualShadows.raster": { p50: 2.5, p95: 3, p99: 3 } } }), null);
+  assert.deepEqual(failed(over), ["plaza virtualShadows* GPU ms p50", "walk virtualShadows* GPU ms p50", "car virtualShadows* GPU ms p50"]);
+});
+
+test("feature stations: on WebGL2, in software, or with one side only, the A/B gates are skipped, not failed", () => {
+  const webgl = compareFeatureStation(featureReport("shadows", { on: [20, 20, 20], over: { backend: "webgl2" } }), null);
+  assert.deepEqual(webgl.regressions, []);
+  assert.match(webgl.skipped.find((s) => s.gate.startsWith("vsm")).reason, /need WebGPU and this run drew with WEBGL2/);
+  const software = compareFeatureStation(featureReport("lights", { on: [20, 20, 20], over: { software: true } }), null);
+  assert.deepEqual(software.regressions, []);
+  assert.match(software.skipped.find((s) => s.gate === "avenue flat").reason, /software rendering/);
+  const one = featureReport("shadows", { over: { sides: "on" } });
+  assert.match(compareFeatureStation(one, null).skipped.find((s) => s.gate.startsWith("vsm")).reason, /only vsm was measured/);
+});
+
+test("feature stations: the frame-time gate against a baseline, per side and view, and another view list can't compare", () => {
+  const base = featureReport("lights");
+  const same = compareFeatureStation(featureReport("lights"), base);
+  assert.deepEqual(same.mismatch, []);
+  assert.equal(same.checks.filter((c) => c.metric === "gpuMs p95").length, 14);
+  const slower = compareFeatureStation(featureReport("lights", { on: [9.5, 9.5, 9.5], off: [11, 11, 11] }), base);
+  assert.ok(failed(slower).includes("sampled plaza gpuMs p95"));
+  const other = compareFeatureStation(featureReport("lights", { over: { views: [{ name: "plaza", motion: "still", frames: 60 }] } }), base);
+  assert.match(other.mismatch.join(), /views:/);
+});
+
+test("the command on a feature-station report prints its table's gates and PASS or FAIL", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nightcity-feature-"));
+  const now = join(dir, "now.json");
+  const base = join(dir, "baseline.json");
+  const log = console.log;
+  const lines = [];
+  console.log = (...a) => lines.push(a.join(" "));
+  try {
+    writeFileSync(now, JSON.stringify(featureReport("lights")));
+    assert.equal(main([now, base]), 0);
+    assert.match(lines.at(-1), /\[nightcity-bench\] PASS/);
+    writeFileSync(now, JSON.stringify(featureReport("shadows", { on: [14, 14, 14] })));
+    assert.equal(main([now, base]), 1);
+    assert.match(lines.at(-1), /\[nightcity-bench\] FAIL/);
+  } finally {
+    console.log = log;
+  }
+  assert.match(formatFeatureStationReport(featureReport("shadows")), /moon\s+cascades\s+5\.00 ± 0\.00\s+10\.00 ± 0\.00/);
 });

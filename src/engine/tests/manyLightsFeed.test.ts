@@ -2,6 +2,7 @@
 // and when the pass runs at all. Headless on Babylon's NullEngine (WebGL-like: the pass never runs there).
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
+import { RectAreaLight } from "@babylonjs/core/Lights/rectAreaLight.js";
 import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
@@ -38,11 +39,12 @@ describe("the many-lights feed (ADR 0783 §2)", () => {
     expect(manyLightsRunning(babylon, { manyLights: "high", antialias: "taa" })).toBeNull();
   });
 
-  it("holds points and spots without IES profile or cookie", () => {
+  it("holds points and spots without IES profile or cookie, and area lights of every shape without a cookie (T23)", () => {
     expect(feedsLight(light({ type: "point" }))).toBe(true);
     expect(feedsLight(light({ type: "spot" }))).toBe(true);
     expect(feedsLight(light({ type: "directional" }))).toBe(false);
-    expect(feedsLight(light({ type: "area" }))).toBe(false);
+    for (const areaShape of ["rectangle", "disc", "tube"]) expect(feedsLight(light({ type: "area", areaShape }))).toBe(true);
+    expect(feedsLight({ type: "area", iesProfile: null, cookie: "window.png" } as never)).toBe(false);
     expect(feedsLight({ type: "spot", iesProfile: "lamp.ies", cookie: null } as never)).toBe(false);
     expect(feedsLight({ type: "point", iesProfile: null, cookie: "c.png" } as never)).toBe(false);
   });
@@ -82,6 +84,34 @@ describe("the many-lights feed (ADR 0783 §2)", () => {
     feed.begin();
     expect(feed.count).toBe(0);
     expect(feed.lights.length).toBe(2); // slots stay for the next frame
+  });
+
+  it("describes an area light from the rig's pose: its axes, size and emitting side, no range, its shape (T23)", () => {
+    const feed = new ManyLightsFeed();
+    // As the rig poses one (`lighting.ts`'s `poseArea`): the width edge along the node's −X, the height edge along +Y.
+    const a = new RectAreaLight("a", new Vector3(1, 3, 0), 2, 0.5, scene);
+    const edges = a as unknown as { _width: Vector3; _height: Vector3 };
+    edges._width.set(0, 0, -2); // the node's X is world +Z
+    edges._height.set(0, 0.5, 0);
+    a.diffuse = new Color3(1, 1, 1);
+    a.intensity = 3;
+    const tube = light({ type: "area", areaShape: "tube", range: 5 });
+    feed.begin();
+    feed.add(tube, a, true);
+    expect(feed.areas).toBe(1);
+    const d = feed.lights[0]!;
+    expect(d).toMatchObject({ type: "area", areaShape: "tube", position: [1, 3, 0], width: 2, height: 0.5, range: 0, castShadows: true });
+    const close = (v: ArrayLike<number>, to: number[]) => to.forEach((x, i) => expect(v[i]).toBeCloseTo(x, 9));
+    close(d.axisX, [0, 0, 1]);
+    close(d.axisY, [0, 1, 0]);
+    // It emits along X × Y, the side Babylon lights: −(edgeW × edgeH).
+    close(d.direction, [-1, 0, 0]);
+    const w = edges._width, h = edges._height;
+    const lit = w.cross(h).scale(-1).normalize();
+    close([lit.x, lit.y, lit.z], [-1, 0, 0]);
+    expect(d.color[0]).toBeCloseTo(a.getScaledIntensity(), 6);
+    feed.begin();
+    expect(feed.areas).toBe(0);
   });
 
   it("keeps one feed per scene", () => {

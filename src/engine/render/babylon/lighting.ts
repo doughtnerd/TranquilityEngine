@@ -52,6 +52,7 @@ import { worldLightmaps } from "../lightmaps/worldLightmaps";
 import { EVERYTHING } from "../../core/layers";
 import { setLightLayers } from "./layerMasks";
 import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
+import { anyManyLightsView, setManyLightsAreas } from "./manyLightsMaterial";
 import { setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun, type BabylonVirtualShadowRequest } from "./virtualShadowTask";
 import { virtualShadowTier } from "../lights/virtualShadowRules";
 import { Refill } from "./refill";
@@ -284,6 +285,12 @@ export class BabylonLighting implements LightingContributions {
   private clusterless = false;
   /** ADR 0783: the many-lights pass runs this frame (`manyLightsRunning`): set at the start of `syncLights`. */
   private manyLights = false;
+  /**
+   * ADR 0783 §1: the pass runs and a camera's draws read it (`anyManyLightsView`), so it traces the shadow-casting point
+   * and spot lights it holds. Until a camera does (kernels still compiling, every camera ineligible: orthographic,
+   * render-texture or probe-only scenes), those lights keep their shadow maps.
+   */
+  private manyLightsTraced = false;
   /** Clustered lights whose Light went away: dark, near zero range, for the next Light of their type. */
   private readonly clusterParked: LightEntry[] = [];
   private readonly defaults: BabylonLight[];
@@ -444,6 +451,7 @@ export class BabylonLighting implements LightingContributions {
     shadows.begin();
     // ADR 0783 (T18): while the many-lights pass runs, the clustered point and spot lights are fed to it too.
     this.manyLights = manyLightsRunning(this.scene.getEngine(), tier) !== null;
+    this.manyLightsTraced = this.manyLights && anyManyLightsView(this.scene);
     const feed = this.manyLights ? manyLightsFeed(this.scene) : null;
     feed?.begin();
     let main: BabylonLight | null = null;
@@ -453,6 +461,10 @@ export class BabylonLighting implements LightingContributions {
     const vsmRequests = this.vsmRequests;
     vsmRequests.begin();
     this.selectAreaLights(world, camera, tier.areaLights);
+    // ADR 0783 T23: under the pass the lit area lights are fed to it (and compiled out of opaque draws with it) only
+    // while every one of them can be: one with a cookie or a restricted layer mask keeps them all forward lights.
+    const areasFed = this.manyLights && this.areasFeedable();
+    setManyLightsAreas(this.scene, areasFed);
     this.shapedAreas = false;
     for (let i = 0; i < worldLights.length; i++) {
       const l = worldLights[i]!;
@@ -461,7 +473,7 @@ export class BabylonLighting implements LightingContributions {
       if (!slotted && !this.lights.has(l)) continue;
       const on = this.syncLight(world, l, slotted);
       const entry = this.lights.get(l)!;
-      if (feed && on && entry.clustered) feed.add(l, entry.light as PointLight | SpotLight, l.castShadows && !!mapSize);
+      if (feed && on && (entry.clustered || (areasFed && l.type === "area" && slotted))) feed.add(l, entry.light as PointLight | SpotLight | RectAreaLight, l.castShadows && !!mapSize);
       if (on && l.type === "area" && (l.areaShape ?? "rectangle") !== "rectangle") this.shapedAreas = true;
       if (on && l === sun) {
         if (this.resolved.sun) this.applySun(entry.light);
@@ -589,6 +601,16 @@ export class BabylonLighting implements LightingContributions {
     if (candidates.length !== n) candidates.length = n;
     selectNearest(distances, n, max, chosen);
     for (let i = 0; i < chosen.length; i++) lit.add(candidates[chosen[i]!]!);
+  }
+
+  /** ADR 0783 T23: whether the pass can hold every area light `selectAreaLights` chose (no cookie, every layer). */
+  private areasFeedable(): boolean {
+    const { areaCandidates: candidates, areaChosen: chosen } = this;
+    for (let i = 0; i < chosen.length; i++) {
+      const l = candidates[chosen[i]!]!;
+      if (!feedsLight(l) || (l.cullingMask | 0) !== EVERYTHING) return false;
+    }
+    return true;
   }
 
   /**
@@ -884,7 +906,7 @@ export class BabylonLighting implements LightingContributions {
     if ((l.cullingMask | 0) !== EVERYTHING) return false; // ADR 0696: the container's shader lights every mesh
     // ADR 0783 (T18): while the many-lights pass runs, it traces the shadows (and contact shadows) of the lights it holds,
     // so a shadow-casting point or spot light it holds goes in the container too, with no shadow map.
-    const traced = this.manyLights && feedsLight(l);
+    const traced = this.manyLightsTraced && feedsLight(l);
     if (!traced && l.castShadows && SHADOW_MAP_SIZE[Graphics.tier.shadows]) return false;
     if (l.type === "spot" && l.iesProfile) return false; // the container's shader has no IES profiles (ADR 0688)
     // ADR 0688: contact shadows multiply a light's own shadow by its index in the material; the container's lights have none.

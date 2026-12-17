@@ -47,6 +47,21 @@ const WALKERS = 250;
 const STEAM_VENTS = 40, ALLEY_HAZE = 24;
 /** One reflection probe per PROBE_SPAN × PROBE_SPAN blocks (refreshed on load). */
 const PROBE_SPAN = 2;
+// The shadow and many-lights stations (ADR 0782 §10, 0783 §11; scripts/bench/FeatureStation.ts).
+/**
+ * The avenue the many-lights station's sixth view looks down: point lights along both curbs of one street, in the
+ * inactive node "Light Avenue" that the station switches on for that view only (the city's own bench never sees them).
+ * With the street's own lamps and signs in view it holds over 1,000 lights.
+ */
+const AVENUE_LIGHTS = 1000, AVENUE_X = -PITCH, AVENUE_RANGE = 7;
+/**
+ * Whether the street lamps', signs' and avenue's point lights cast shadows (ADR 0783 §11's content). Off: the rig has no
+ * cap on shadowed point and spot lights off the many-lights pass yet (every one would be a scene light with a cube map:
+ * the clustered side of the A/B, WebGL2 and the Low and Medium tiers), so they stay unshadowed until it has.
+ */
+const LOCAL_SHADOWS = false;
+/** The stations' camera speeds (m/s): a street walk, and a car along an avenue. */
+const WALK_SPEED = 1.5, CAR_SPEED = 15;
 
 const rand = rng(SEED);
 const half = (BLOCKS * PITCH) / 2;
@@ -127,7 +142,7 @@ for (const [k, c] of Object.entries(JACKETS)) material(`walker_${k}`, { color: c
 // =====================================================================================================================
 
 const prefab = (rel, nodes, note) => write(`prefabs/${rel}.prefab.json`, { format: SCENE_FORMAT, nodes }, note);
-const pointLight = (color, intensity, range) => C("engine.Light", { type: "point", color, intensity, range, castShadows: false, volumetricIntensity: 0.6 });
+const pointLight = (color, intensity, range, castShadows = false) => C("engine.Light", { type: "point", color, intensity, range, castShadows, volumetricIntensity: 0.6 });
 const spotLight = (color, intensity, range, spotAngle, more = {}) => C("engine.Light", { type: "spot", color, intensity, range, spotAngle, spotSoftness: 0.4, castShadows: false, volumetricIntensity: 0.8, ...more });
 
 /** A prop prefab: a root with its LODGroup and occlusion role, a child per part (one mesh, one material); `extra` children. */
@@ -141,7 +156,7 @@ function propPrefab(rel, prop, { swap = {}, extra = [] } = {}) {
 
 for (const prop of ["flood_pole", "bin", "bollard", "vending", "hydrant", "ac_unit", "pipe", "water_tank", "antenna", "bench", "bus_shelter", "streetlamp"]) propPrefab(`props/${prop}`, prop);
 const LAMP_COLOURS = { sodium: [1, 0.72, 0.42, 1], led: [0.82, 0.9, 1, 1] };
-for (const [k, c] of Object.entries(LAMP_COLOURS)) propPrefab(`props/streetlamp_lit_${k}`, "streetlamp", { extra: [node("light", "Lamp Light", "root", [T([0, 5.8, 1.45]), pointLight(c, 30, 12)])] });
+for (const [k, c] of Object.entries(LAMP_COLOURS)) propPrefab(`props/streetlamp_lit_${k}`, "streetlamp", { extra: [node("light", "Lamp Light", "root", [T([0, 5.8, 1.45]), pointLight(c, 30, 12, LOCAL_SHADOWS)])] });
 propPrefab("props/vending_lit", "vending", { extra: [node("light", "Screen Glow", "root", [T([0, 1.2, 0.9]), pointLight([0.6, 0.9, 1, 1], 4, 5)])] });
 for (const paint of Object.keys(PAINTS)) {
   propPrefab(`props/car_${paint}`, "car", { swap: { car_paint: `car_paint_${paint}` } });
@@ -388,7 +403,7 @@ for (const s of chosenSigns) {
   if (animated) counts.animatedSigns++;
   if (lightSigns.has(s)) {
     counts.pointLights++;
-    add(node(`${id}l`, "Sign Light", s.bld.id, [T([pos[0], pos[1], pos[2] + (s.shape === "blade" ? 0 : 1.2)]), pointLight(hexColour(hex), 8, 9)]));
+    add(node(`${id}l`, "Sign Light", s.bld.id, [T([pos[0], pos[1], pos[2] + (s.shape === "blade" ? 0 : 1.2)]), pointLight(hexColour(hex), 8, 9, LOCAL_SHADOWS)]));
   }
 }
 function hexColour(hex) {
@@ -537,11 +552,13 @@ for (let k = 0; k < SHADOW_SPOTS; k++) {
 
 // --- Atmosphere: fog volumes (steam from the vents, haze in the back courts), reflection probes ------------------------
 
+const vents = [];
 for (let k = 0; k < STEAM_VENTS; k++) {
   const a = rand.int(0, BLOCKS), b = rand.int(0, BLOCKS - 1);
   const along = rand.chance(0.5);
   const s = -half + a * PITCH, t = -half + b * PITCH + PITCH / 2 + rand.range(-12, 12);
   const pos = along ? [s + rand.range(-3, 3), 1.5, t] : [t, 1.5, s + rand.range(-3, 3)];
+  vents.push(pos);
   add(node(`steam${k}`, "Steam Vent", "atmosphere", [T(pos, ID, [1, 2.2, 1]), C("engine.FogVolume", { density: 0.35, color: [0.85, 0.88, 0.95, 1], falloff: 1.5, radius: 3, noise: 0.7, noiseScale: 1.5, wind: [0.3, 1.2, 0.1] })]));
   counts.fogVolumes++;
 }
@@ -635,6 +652,61 @@ POSES.forEach(([name, p, look], k) => {
   const { yaw, pitch } = lookAngles(p, look);
   add(node(`pose${k}`, `Pose ${k + 1}: ${name}`, "bench-poses", [T(P(p[0], p[1] + CURB, p[2]), viewQ(yaw, pitch))]));
 });
+
+// The 1,000-light avenue (ADR 0783 §11, station 6): strings of small lights along both curbs of one street, inactive
+// until the many-lights station's avenue view. No random draws, so the rest of the city's files stay as they were.
+add({ ...node("avenue", "Light Avenue", null, [T()]), active: false });
+{
+  const colours = Object.values(NEON).map(hexColour);
+  const perSide = AVENUE_LIGHTS / 2, from = -half + 4, step = (BLOCKS * PITCH - 8) / perSide;
+  for (let k = 0; k < AVENUE_LIGHTS; k++) {
+    const side = k % 2 ? 1 : -1, n = Math.floor(k / 2);
+    const pos = P(AVENUE_X + side * (STREET / 2 - 0.3), 4 + (n % 3), from + (n + (side > 0 ? 0.5 : 0)) * step);
+    add(node(`avenue${k}`, "Avenue Light", "avenue", [T(pos), pointLight(colours[k % colours.length], 2, AVENUE_RANGE, LOCAL_SHADOWS)]));
+  }
+}
+
+// The shadow and many-lights stations (ADR 0782 §10, 0783 §11; scripts/bench/FeatureStation.ts): a node per view under
+// "BenchStations", whose children are the camera's poses: one for a still view, a turn, or a light's sweep; the start
+// and the end for a walk, a drive or a cut. The station script reads the motion from its own table, by the view's name.
+const STATIONS = [];
+const addStation = (name, ...poses) => STATIONS.push([name, poses]);
+const plazaStill = [[plazaX - 22, 2, plazaZ - 18], [plazaX + 10, 4, plazaZ + 8]];
+addStation("plaza", plazaStill);
+// A walk along the boulevard's east sidewalk, through its walkers: 15 m (10 s at 1.5 m/s).
+addStation("walk", [[STREET / 2 + 2, 1.7, -half + 40], [STREET / 2 + 2, 1.7, -half + 200]], [[STREET / 2 + 2, 1.7, -half + 40 + WALK_SPEED * 10], [STREET / 2 + 2, 1.7, -half + 200]]);
+// A car up the boulevard: 150 m (10 s at 15 m/s).
+addStation("car", [[3, 1.2, -half + 20], [3, 1.2, -half + 200]], [[3, 1.2, -half + 20 + CAR_SPEED * 10], [3, 1.2, half]]);
+// The turn starts looking into the plaza from its south-west corner.
+addStation("turn", [[plazaX - 30, 1.8, plazaZ - 30], [plazaX, 2, plazaZ]]);
+// The cut: from the boulevard at eye height to the rooftops.
+addStation("cut", [[0, 1.8, -half + 30], [0, 3, -half + 200]], [[plazaX + 30, 70, plazaZ + 90], [0, 20, 100]]);
+// The moon's sweep, seen from the plaza (the script turns the moon, not the camera).
+addStation("moon", plazaStill);
+// The 16 shadowed floodlights at once: high behind the boulevard's south end, looking up it to the plaza.
+addStation("spots", [[20, 60, -half - 24], [25, 0, -110]]);
+// The neon block: the sign wall, a third of its signs animated (flicker, pulse, cycle).
+addStation("neon", [[-2, 3, -half + 110], [-12, 8, -half + 125]]);
+// The 1,000-light avenue, looked down from its south end.
+addStation("avenue", [[AVENUE_X, 2, -half + 10], [AVENUE_X, 3, 0]]);
+// The fog street: beside the steam vent with the most vents near it, looking at it along its street.
+{
+  const near = (v) => vents.filter((w) => Math.hypot(w[0] - v[0], w[2] - v[2]) < 40).length;
+  const vent = vents.reduce((best, v) => (near(v) > near(best) ? v : best));
+  const onLine = (c) => Math.abs(((((c + half) % PITCH) + PITCH + PITCH / 2) % PITCH) - PITCH / 2) <= 3;
+  const alongZ = onLine(vent[0]);
+  const back = alongZ ? [vent[0], 1.8, vent[2] - 14] : [vent[0] - 14, 1.8, vent[2]];
+  addStation("fog", [back, [vent[0], 1.5, vent[2]]]);
+}
+group("bench-stations", "BenchStations");
+for (const [name, poses] of STATIONS) {
+  const id = `station-${name}`;
+  add(node(id, name, "bench-stations", [T()]));
+  poses.forEach(([p, look], k) => {
+    const { yaw, pitch } = lookAngles(p, look);
+    add(node(`${id}-${k}`, k === 0 ? "From" : "To", id, [T(P(p[0], p[1] + CURB, p[2]), viewQ(yaw, pitch))]));
+  });
+}
 
 const start = lookAngles(PATH[0], PATH[1]);
 const camera = node("camera", "Main Camera", null, [

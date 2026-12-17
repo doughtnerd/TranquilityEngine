@@ -101,14 +101,43 @@ describe("cell boxes", () => {
     expect(lo[1]).toBeCloseTo(-PY * 10, 8);
   });
   it("a pixel's centre goes to view space and back", () => {
-    const at = js.fn("mlPixelPosition") as F as (p: V, z: number, size: V, px: number, py: number) => V;
-    const back = js.fn("mlViewPixel") as F as (p: V, size: V, px: number, py: number) => V;
-    const p = at([10, 700], 7, SIZE, PX, PY);
+    const at = js.fn("mlPixelPosition") as F as (p: V, jitter: V, z: number, size: V, px: number, py: number) => V;
+    const back = js.fn("mlViewPixel") as F as (p: V, jitter: V, size: V, px: number, py: number) => V;
+    const p = at([10, 700], [0, 0], 7, SIZE, PX, PY);
     expect(p[2]).toBeCloseTo(7, 9);
     expect(p[1]).toBeGreaterThan(0); // row 700 of 960 is above the middle
-    const px = back(p, SIZE, PX, PY);
+    const px = back(p, [0, 0], SIZE, PX, PY);
     expect(px[0]).toBeCloseTo(10.5, 6);
     expect(px[1]).toBeCloseTo(700.5, 6);
+  });
+  it("under TAA's jitter, a pixel holds the surface the jittered rasterizer put there, and a point lands where it was drawn", () => {
+    const at = js.fn("mlPixelPosition") as F as (p: V, jitter: V, z: number, size: V, px: number, py: number) => V;
+    const back = js.fn("mlViewPixel") as F as (p: V, jitter: V, size: V, px: number, py: number) => V;
+    // Babylon's TAA plugin adds `jitter × w` to the clip position (taaJitter.ts): NDC moves by the clip-space offset,
+    // `2 × pixels / size` on each axis (temporalAA.ts, upscaler.ts), rows counting up from NDC y = −1.
+    const rasterPixel = (q: V, jitterPx: V) => {
+      const ndcX = q[0]! / (q[2]! * PX) + (2 * jitterPx[0]!) / SIZE[0]!;
+      const ndcY = q[1]! / (q[2]! * PY) + (2 * jitterPx[1]!) / SIZE[1]!;
+      return [((ndcX + 1) / 2) * SIZE[0]!, ((ndcY + 1) / 2) * SIZE[1]!];
+    };
+    const next = random(11);
+    for (let k = 0; k < 200; k++) {
+      const jitter = [next() - 0.5, next() - 0.5];
+      const pixel = [Math.floor(next() * SIZE[0]!), Math.floor(next() * SIZE[1]!)];
+      const z = 0.5 + next() * 200;
+      // The surface the depth texel at `pixel` holds: the one the jittered rasterizer drew at its centre.
+      const q = at(pixel, jitter, z, SIZE, PX, PY);
+      const drawn = rasterPixel(q, jitter);
+      expect(drawn[0]).toBeCloseTo(pixel[0]! + 0.5, 6);
+      expect(drawn[1]).toBeCloseTo(pixel[1]! + 0.5, 6);
+      // A point projects to where the jittered pass drew it, so a march compares it with the right texel.
+      const marched = back(q, jitter, SIZE, PX, PY);
+      expect(marched[0]).toBeCloseTo(drawn[0]!, 6);
+      expect(marched[1]).toBeCloseTo(drawn[1]!, 6);
+      // Without the jitter the rebuilt surface is off by the jitter: up to half a pixel at the edges of everything.
+      const unjittered = rasterPixel(at(pixel, [0, 0], z, SIZE, PX, PY), jitter);
+      expect(Math.hypot(unjittered[0]! - drawn[0]!, unjittered[1]! - drawn[1]!)).toBeCloseTo(Math.hypot(jitter[0]!, jitter[1]!), 6);
+    }
   });
 });
 

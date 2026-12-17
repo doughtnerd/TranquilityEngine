@@ -46,7 +46,7 @@ import { haltonOffset, jitterPhaseCount, mipBias, stepPhaseCount } from "../upsc
 import { skippedDraws } from "./asyncPipelines";
 import type { AdaptedEv } from "./autoExposure";
 import { setMipBias } from "./mipBias";
-import { sceneJitter } from "./taaJitter";
+import { sceneJitter, type PixelJitter } from "./taaJitter";
 import { depthClipFovFactor, rcasSharpness, UPSCALER_ACCUMULATE, UPSCALER_GUIDES, UPSCALER_PREPARE, UPSCALER_SHARPEN, type UpscalerShader } from "./upscalerShaders";
 import type { ViewportScale } from "./viewportScale";
 
@@ -270,6 +270,12 @@ export class FrameGraphMycoUpscaleTask extends FrameGraphTask {
   setExposure(exposure: number, auto: boolean): void {
     this.exposure = exposure > 0 && Number.isFinite(exposure) ? exposure : 1;
     this.autoExposure = auto;
+  }
+
+  /** This frame's jitter in internal pixels (`prepare`'s), into `out`; zero while the task is disabled. */
+  writeJitter(out: PixelJitter): void {
+    out.x = this.disabled ? 0 : this.jitterPx;
+    out.y = this.disabled ? 0 : this.jitterPy;
   }
 
   /**

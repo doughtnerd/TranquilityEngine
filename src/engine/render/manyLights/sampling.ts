@@ -15,8 +15,10 @@
  * `samples` keeps its own two reservoirs, all fed in the one walk (their numbers stratified, `mlSampleNumber`; the
  * second reservoir's from `mlHashNumber`); the merge reuses the listed reservoir's warped number.
  *
- * Wave 2 weighs points and spots without an IES profile; the feed keeps area, IES and cookie lights forward (their
- * table rows would weigh 0 here: `ML_LIGHT_AREA` and `ies != ML_NONE` are skipped).
+ * Points, spots without an IES profile and area lights are weighed (IES rows weigh 0: `ies != ML_NONE` is skipped). An
+ * area light (T23) weighs its diffuse form factor (`mlAreaTerms` with the identity), and a picked one then picks a cell of
+ * its shape, steered by the 2 × 2 bitmask its tile's list kept (`mlAreaCellPick`), packed in the sample
+ * (`SAMPLE_PACKED.CELL`), its weight × ¼ / p(cell) (`lightEval.ts`); trace and shade rebuild the point from it.
  *
  * **Bindings** (group 0): params, lights, cells, pool, lists (read), blue-noise ranks (read), samples (`MlSample`,
  * read-write), counters (`MlCountersAtomic`), and the depth, normal and reflectivity textures.
@@ -94,7 +96,7 @@ fn mlSurfaceAt(px: vec2u) -> MlSurface {
   if (s.sky) {
     return s;
   }
-  s.position = mlPixelPosition(vec2f(px), d, params.size, params.projectX, params.projectY);
+  s.position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
   let n = textureLoad(normalTex, vec2i(px), 0).xyz;
   s.normal = n / max(length(n), 1e-6);
   s.view = -normalize(s.position);
@@ -120,9 +122,21 @@ fn mlLightTerms(light: MlLight, s: MlSurface) -> vec4f {
   return mlPunctualTerms(s.position, s.normal, s.view, s.roughness, mlLightPosition(light), 1.0 / (range * range), mlLightDirection(light), light.coneScale, light.coneOffset, -1.0);
 }
 
-/** Whether the pass shades \`light\` (points and spots without an IES profile, wave 2). */
+/** Whether the pass shades \`light\` (points, spots without an IES profile and area lights, T23). */
 fn mlShadable(light: MlLight) -> bool {
-  return light.kind != ML_LIGHT_AREA && light.ies == ML_NONE;
+  return light.ies == ML_NONE;
+}
+
+/** An area light's shape (\`LIGHT_FLAGS.SHAPE_*\`: rectangle 0, disc 1, tube 2). */
+fn mlAreaShapeOf(light: MlLight) -> f32 {
+  return f32((light.flags >> ML_LIGHT_FLAG_SHAPE_SHIFT) & ML_LIGHT_FLAG_SHAPE_MASK);
+}
+
+/** An area light's (diffuse, specular) form factors at the surface, \`minv\` the LTC matrix (\`mlAreaTerms\`, view space). */
+fn mlAreaLightTerms(light: MlLight, s: MlSurface, minv: mat3x3f) -> vec2f {
+  let hx = (params.view * vec4f(light.axisX, 0.0)).xyz;
+  let hy = (params.view * vec4f(light.axisY, 0.0)).xyz;
+  return mlAreaTerms(mlAreaShapeOf(light), minv, s.position, s.normal, s.view, mlLightPosition(light), hx, hy);
 }
 `;
 
@@ -152,9 +166,30 @@ fn importanceOf(light: MlLight, s: MlSurface) -> f32 {
   if (!mlShadable(light)) {
     return 0.0;
   }
+  if (light.kind == ML_LIGHT_AREA) {
+    // The diffuse form factor (the identity's LTC); specular weighed as that times the surface's reflectance (no LTC
+    // table here: the weight only steers the pick, the estimate stays unbiased).
+    let ff = mlAreaLightTerms(light, s, mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)).x;
+    return mlImportance(mlLuminance(light.color) * ff * (1.0 + max(s.f0.x, max(s.f0.y, s.f0.z))) * params.exposure, params.threshold);
+  }
   let t = mlLightTerms(light, s);
   let f = mlFresnel(t.z, max(s.f0.x, max(s.f0.y, s.f0.z)), s.f90);
   return mlImportance(mlLuminance(light.color) * (t.x + t.y * f) * params.exposure, params.threshold);
+}
+
+/**
+ * An area light's cell for sample \`k\` (T23): steered by the 2 × 2 bitmask of the tile's visible list when the light is
+ * on it, uniform otherwise. Returns (cell, probability).
+ */
+fn areaCell(index: u32, listTile: u32, listCount: u32, px: vec2u, k: u32) -> vec2f {
+  var mask = 0u;
+  for (var e = 0u; e < listCount; e = e + 1u) {
+    let entry = visibleLists[listTile].entries[e];
+    if ((entry & ML_LIST_INDEX_MASK) == index) {
+      mask = (entry >> ML_LIST_AREA_SHIFT) & ML_LIST_AREA_MASK;
+    }
+  }
+  return mlAreaCellPick(mask, mlHashNumber(px.x, px.y, k + 48u, params.frame));
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -244,6 +279,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
         out = MlSample(u32(l.z) | ML_SAMPLE_LISTED, mlSampleWeight(mlProbability(l.w, 1.0, scale, total), n));
       } else {
         out = MlSample(u32(u.z), mlSampleWeight(mlProbability(u.w / f32(stride), 0.0, scale, total), n));
+      }
+      let index = out.light & ML_SAMPLE_INDEX_MASK;
+      if (lights[index].kind == ML_LIGHT_AREA) {
+        // A cell of the shape, its weight × ¼ / p(cell): the samples estimate the shape's visible share by area.
+        let a = areaCell(index, listTile, listCount, px, k);
+        out = MlSample(out.light | (u32(a.x) << ML_SAMPLE_CELL_SHIFT), out.weight * (0.25 / a.y));
       }
       picked = picked + 1u;
     }

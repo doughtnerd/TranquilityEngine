@@ -41,7 +41,9 @@
         "planarResolution": 0.25,
         "cookieAtlas": 1024,
         "cookieLights": 4,
-        "screenSpaceLensFlare": false
+        "screenSpaceLensFlare": false,
+        "virtualShadows": false,
+        "manyLights": "off"
       },
       {
         "name": "Medium",
@@ -51,7 +53,9 @@
         "planarResolution": 0.25,
         "cookieAtlas": 2048,
         "cookieLights": 8,
-        "screenSpaceLensFlare": false
+        "screenSpaceLensFlare": false,
+        "virtualShadows": true,
+        "manyLights": "off"
       },
       {
         "name": "High",
@@ -61,7 +65,9 @@
         "planarResolution": 0.5,
         "cookieAtlas": 2048,
         "cookieLights": 16,
-        "screenSpaceLensFlare": true
+        "screenSpaceLensFlare": true,
+        "virtualShadows": true,
+        "manyLights": "medium"
       },
       {
         "name": "Ultra",
@@ -71,7 +77,9 @@
         "planarResolution": 0.75,
         "cookieAtlas": 4096,
         "cookieLights": 32,
-        "screenSpaceLensFlare": true
+        "screenSpaceLensFlare": true,
+        "virtualShadows": true,
+        "manyLights": "high"
       }
     ]
   },

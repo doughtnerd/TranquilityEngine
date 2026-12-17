@@ -17,7 +17,7 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { Vector2 } from "@babylonjs/core/Maths/math.vector.js";
 import type { ObjectRenderer } from "@babylonjs/core/Rendering/objectRenderer.js";
 import { skippedDraws } from "./asyncPipelines";
-import { sceneJitter } from "./taaJitter";
+import { sceneJitter, type PixelJitter } from "./taaJitter";
 import type { AdaptedEv } from "./autoExposure";
 import { TAA_RESOLVE } from "./taaShaders";
 
@@ -71,6 +71,9 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
   /** This frame's offset in clip space. */
   private jitterX = 0;
   private jitterY = 0;
+  /** The same in pixels. */
+  private pixelX = 0;
+  private pixelY = 0;
   private width = 1;
   private height = 1;
   private readonly observed: ObjectRenderer[] = [];
@@ -120,8 +123,16 @@ export class FrameGraphMycoTAATask extends FrameGraphTask {
   prepare(cut: boolean): void {
     if (cut) this.reset = 1;
     const k = 2 * (this.frame++ % SAMPLES);
-    this.jitterX = (2 * OFFSETS[k]!) / this.width;
-    this.jitterY = (2 * OFFSETS[k + 1]!) / this.height;
+    this.pixelX = OFFSETS[k]!;
+    this.pixelY = OFFSETS[k + 1]!;
+    this.jitterX = (2 * this.pixelX) / this.width;
+    this.jitterY = (2 * this.pixelY) / this.height;
+  }
+
+  /** This frame's jitter in pixels (`prepare`'s), into `out`; zero while the task is disabled (its passes draw unjittered). */
+  writeJitter(out: PixelJitter): void {
+    out.x = this.disabled ? 0 : this.pixelX;
+    out.y = this.disabled ? 0 : this.pixelY;
   }
 
   record(): void {

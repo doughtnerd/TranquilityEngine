@@ -288,6 +288,40 @@ describe("Graphics", () => {
     expect(Graphics._version).toBe(afterChange);
   });
 
+  it("turns the tier's virtual shadows and many lights off with their switches, unsaved, and back on (ADR 0782 §10, 0783 §11)", () => {
+    Graphics._configure(defaultGraphics()); // High: virtual shadows, many lights "medium"
+    try {
+      const high = Graphics.tier;
+      expect(high.virtualShadows).toBe(true);
+      expect(high.manyLights).toBe("medium");
+      let version = Graphics._version;
+      Graphics.virtualShadows = false;
+      expect(Graphics._version).toBeGreaterThan(version);
+      expect(Graphics.tier.virtualShadows).toBe(false);
+      expect(Graphics.tier.manyLights).toBe("medium");
+      expect(Graphics.tier.shadows).toBe("high");
+      expect(Graphics.tier).toBe(Graphics.tier); // one object while nothing changes (read every frame)
+      Graphics.manyLights = false;
+      expect(Graphics.tier.manyLights).toBe("off");
+      expect(Graphics.quality).toBe("High");
+      expect(pipelineTierKey(Graphics.tier)).not.toBe(pipelineTierKey(high));
+      // The switches hold over a tier change.
+      Graphics._apply("Ultra");
+      expect(Graphics.tier.manyLights).toBe("off");
+      expect(Graphics.tier.virtualShadows).toBe(false);
+      version = Graphics._version;
+      Graphics.manyLights = false;
+      expect(Graphics._version).toBe(version);
+      Graphics.virtualShadows = true;
+      Graphics.manyLights = true;
+      expect(Graphics.tier.manyLights).toBe("high");
+      expect(Graphics.tier.virtualShadows).toBe(true);
+    } finally {
+      Graphics.virtualShadows = true;
+      Graphics.manyLights = true;
+    }
+  });
+
   it("rejects an unknown tier, warns, and leaves the quality unchanged", () => {
     Graphics._configure(defaultGraphics());
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

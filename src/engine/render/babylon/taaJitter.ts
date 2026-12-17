@@ -9,6 +9,7 @@
  * Here one manager per scene holds the offset its materials read (`sceneJitter`), and the TAA task (`temporalAA.ts`)
  * sets it only while its own camera's pass draws.
  */
+import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
 import { RegisterMaterialPlugin, UnregisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
@@ -56,4 +57,24 @@ function sceneManager(scene: Scene): TAAMaterialManager {
  */
 export function sceneJitter(scene: Scene): Vector2 {
   return sceneManager(scene).jitter;
+}
+
+/** A camera's jitter this frame, in its internal pixels (`cameraJitter`). */
+export interface PixelJitter {
+  x: number;
+  y: number;
+}
+
+const cameraJitters = new WeakMap<Camera, PixelJitter>();
+
+/**
+ * The offset TAA or the upscaler moves `camera`'s passes by this frame, in its internal pixels along the image's axes
+ * (rows up from NDC y = −1; clip space × size / 2): written each frame before the graph runs (`updateScreenSpacePasses`),
+ * zero for a camera neither jitters. Passes that read the jittered geometry and rebuild its surfaces (the many-lights
+ * pass, ADR 0783) take it out. The object is the camera's own, made on first use: read it, don't keep another.
+ */
+export function cameraJitter(camera: Camera): PixelJitter {
+  let j = cameraJitters.get(camera);
+  if (!j) cameraJitters.set(camera, (j = { x: 0, y: 0 }));
+  return j;
 }

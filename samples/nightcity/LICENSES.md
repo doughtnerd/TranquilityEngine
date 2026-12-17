@@ -220,54 +220,6 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `models/sign_emblem.glb.meta.json` | import settings |
 | `models/station/ground.glb` | generated station mesh (a cluster station twin) |
 | `models/station/ground.glb.meta.json` | import settings |
-| `models/station/off/ac_unit_body.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/ac_unit_body.glb.meta.json` | import settings |
-| `models/station/off/ac_unit_fan.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/ac_unit_fan.glb.meta.json` | import settings |
-| `models/station/off/bench_legs.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/bench_legs.glb.meta.json` | import settings |
-| `models/station/off/bench_seat.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/bench_seat.glb.meta.json` | import settings |
-| `models/station/off/bin_body.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/bin_body.glb.meta.json` | import settings |
-| `models/station/off/bin_lid.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/bin_lid.glb.meta.json` | import settings |
-| `models/station/off/bollard_body.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/bollard_body.glb.meta.json` | import settings |
-| `models/station/off/building_12x12x15.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_12x12x15.glb.meta.json` | import settings |
-| `models/station/off/building_12x12x22.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_12x12x22.glb.meta.json` | import settings |
-| `models/station/off/building_12x12x33.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_12x12x33.glb.meta.json` | import settings |
-| `models/station/off/building_12x12x40.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_12x12x40.glb.meta.json` | import settings |
-| `models/station/off/building_12x12x8.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_12x12x8.glb.meta.json` | import settings |
-| `models/station/off/building_24x12x15.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_24x12x15.glb.meta.json` | import settings |
-| `models/station/off/building_24x12x22.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_24x12x22.glb.meta.json` | import settings |
-| `models/station/off/building_24x12x33.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_24x12x33.glb.meta.json` | import settings |
-| `models/station/off/building_24x12x40.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/building_24x12x40.glb.meta.json` | import settings |
-| `models/station/off/car_body.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/car_body.glb.meta.json` | import settings |
-| `models/station/off/car_cabin.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/car_cabin.glb.meta.json` | import settings |
-| `models/station/off/car_headlights.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/car_headlights.glb.meta.json` | import settings |
-| `models/station/off/car_taillights.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/car_taillights.glb.meta.json` | import settings |
-| `models/station/off/car_wheels.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/car_wheels.glb.meta.json` | import settings |
-| `models/station/off/hydrant_body.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/hydrant_body.glb.meta.json` | import settings |
-| `models/station/off/streetlamp_head.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/streetlamp_head.glb.meta.json` | import settings |
-| `models/station/off/streetlamp_pole.glb` | generated station mesh (a cluster station twin) |
-| `models/station/off/streetlamp_pole.glb.meta.json` | import settings |
 | `models/station/on/ac_unit_body.glb` | generated station mesh (a cluster station twin) |
 | `models/station/on/ac_unit_body.glb.meta.json` | import settings |
 | `models/station/on/ac_unit_fan.glb` | generated station mesh (a cluster station twin) |
@@ -365,17 +317,6 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `prefabs/signs/emblem.prefab.json` | prefab: emblem sign |
 | `prefabs/signs/hologram_animated.prefab.json` | prefab: animated hologram sign |
 | `prefabs/signs/hologram.prefab.json` | prefab: hologram sign |
-| `prefabs/station/off/ac_unit.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/bench.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/bin.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/bollard.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/car_black.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/car_blue.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/car_red.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/car_white.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/car_yellow.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/hydrant.prefab.json` | prefab: a station prop |
-| `prefabs/station/off/streetlamp.prefab.json` | prefab: a station prop |
 | `prefabs/station/on/ac_unit.prefab.json` | prefab: a station prop |
 | `prefabs/station/on/bench.prefab.json` | prefab: a station prop |
 | `prefabs/station/on/bin.prefab.json` | prefab: a station prop |

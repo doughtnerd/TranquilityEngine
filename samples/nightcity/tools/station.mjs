@@ -1,9 +1,9 @@
 // The night city's cluster station (ADR 0781 §9, "The benchmark"): a dense 3 x 3 block district, far from the city,
 // whose buildings and props are detailed meshes imported as cluster meshes (`clusters` in their `.meta.json`), a
-// camera path through its streets, a still camera and a fast turn. It is built twice from the same placement, once with
-// the cluster import setting ("Clusters On") and once without ("Clusters Off": the classic levels), so one run measures
-// both (the bench's A/B, scripts/bench/ClusterStation.ts). The two twins' mesh files are the same bytes: only the
-// sidecar's `clusters` key differs.
+// camera path through its streets, a still camera and a fast turn. Its models are imported with the cluster import
+// setting ("Clusters On"), and the bench's A/B (scripts/bench/ClusterStation.ts) draws them with the public switch
+// `Graphics.clusters` on and off (ADR 0788): on, through the cluster pipeline; off, their classic levels. (A twin built
+// without the import setting, "Clusters Off", was the A/B before the switch was public; it is gone.)
 //
 // Called by generate.mjs after the city is written, with a random source of its own, so the city's files don't change.
 // The station is inactive in the scene (`active: false`): the city plays as it always did, and the bench switches the
@@ -31,10 +31,8 @@ const BUILDING_LOD = [[0.3, 0.01], [0.08, 0.04]];
 const BUILDING_LEVELS = [0.22, 0.06, 0.004];
 /** `clusters` for the twin that has them: every mesh qualifies, whatever its size (the import panel's default would skip small ones). */
 const CLUSTERS = { maxError: 0, attributes: true, minTriangles: 0 };
-const TWINS = [
-  ["on", "Clusters On", CLUSTERS],
-  ["off", "Clusters Off", null],
-];
+/** The district's models: imported as cluster meshes (the A/B is `Graphics.clusters`, ADR 0788). */
+const TWINS = [["on", "Clusters On", CLUSTERS]];
 
 const blockCentre = (i, j) => [(i - (BLOCKS - 1) / 2) * PITCH, (j - (BLOCKS - 1) / 2) * PITCH];
 const SIDE_YAW = [180, 90, 0, -90];
@@ -92,7 +90,7 @@ export function buildStation({ add, paints }) {
   /** Write a mesh and remember its triangles; returns its asset reference. */
   const model = (rel, mb) => (write(rel, mb.glb(rel.replace(/^.*\//, "").replace(/\.glb$/, "")), "generated station mesh (a cluster station twin)"), tris.set(rel, mb.triangles), `asset:${rel}`);
 
-  // --- Placement, once for both twins ---------------------------------------------------------------------------------
+  // --- Placement -----------------------------------------------------------------------------------------------------
   const buildings = [];
   for (let i = 0; i < BLOCKS; i++)
     for (let j = 0; j < BLOCKS; j++) {
@@ -162,7 +160,7 @@ export function buildStation({ add, paints }) {
       add(node(`station-walk-${i}-${j}`, `Sidewalk ${i},${j}`, "station-shared", [T([x, 0, z]), meshR("asset:models/sidewalk_block.glb", "concrete_damp", { castShadows: false, occlusion: "none" })]));
     }
 
-  // --- The twins -------------------------------------------------------------------------------------------------------
+  // --- The district --------------------------------------------------------------------------------------------------
   const style = (floors) => (floors >= 22 ? "tower" : floors >= 15 ? "office" : "tenement");
   const counts = { buildings: buildings.length, props: props.length + roof.length, sourceTriangles: 0, meshes: 0, clusterMeshes: 0 };
   for (const [key, name, clusters] of TWINS) {

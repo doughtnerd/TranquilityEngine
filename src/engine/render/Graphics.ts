@@ -26,6 +26,22 @@ const isUpscaleMode = (v: unknown): v is UpscaleMode => (UPSCALE_MODES as readon
 /** ADR 0780 §3.3: the one frame stats object, which the game's renderer refreshes each frame. */
 const frameStats = createFrameStats();
 
+/** ADR 0782 §10, 0783 §11: the bench and debugging switches over the tier's `virtualShadows` and `manyLights` (both on by default). */
+let virtualShadowsOn = true;
+let manyLightsOn = true;
+/** The active tier with the switches applied, made when the tier or a switch changes (`effectiveTier`). */
+let effective: QualityTier | null = null;
+let effectiveFrom: QualityTier | null = null;
+
+/** `current` with the switches that are off applied: `current` itself while both are on, else one copy kept until it changes. */
+function effectiveTier(): QualityTier {
+  if (virtualShadowsOn && manyLightsOn) return current;
+  if (effective && effectiveFrom === current) return effective;
+  effectiveFrom = current;
+  effective = { ...current, ...(virtualShadowsOn ? null : { virtualShadows: false }), ...(manyLightsOn ? null : { manyLights: "off" as const }) };
+  return effective;
+}
+
 const pick = (name: string | undefined): QualityTier | undefined => (name === undefined ? undefined : settings.tiers.find((t) => t.name === name));
 
 export class Graphics {
@@ -159,9 +175,43 @@ export class Graphics {
    */
   static clusters = true;
 
-  /** The active tier's settings. */
+  /**
+   * Whether the sun and the shadowed local lights cast through virtual shadow maps where the tier has them
+   * (`virtualShadows`, WebGPU; the default, `true`), or through cascades and shadow maps everywhere (`false`). Like
+   * `clusters`, a debugging and benchmarking switch (ADR 0782 §10: the night-city bench's `shadows=vsm|cascades`): it
+   * needs no tier change, `Graphics.tier` reads `virtualShadows` false while it is off, and it isn't saved.
+   */
+  static get virtualShadows(): boolean {
+    return virtualShadowsOn;
+  }
+
+  static set virtualShadows(on: boolean) {
+    if (on === virtualShadowsOn) return;
+    virtualShadowsOn = on;
+    effective = null;
+    version++;
+  }
+
+  /**
+   * Whether local lights are sampled per pixel with traced shadows where the tier has it (`manyLights`, WebGPU with
+   * TAA; the default, `true`), or lit by the clustered loop with shadow maps everywhere (`false`). Like `clusters`, a
+   * debugging and benchmarking switch (ADR 0783 §11: the night-city bench's `lights=sampled|clustered`): it needs no tier
+   * change, `Graphics.tier` reads `manyLights` "off" while it is off, and it isn't saved.
+   */
+  static get manyLights(): boolean {
+    return manyLightsOn;
+  }
+
+  static set manyLights(on: boolean) {
+    if (on === manyLightsOn) return;
+    manyLightsOn = on;
+    effective = null;
+    version++;
+  }
+
+  /** The active tier's settings (with `virtualShadows` and `manyLights` off while their switches are). */
   static get tier(): Readonly<QualityTier> {
-    return current;
+    return effectiveTier();
   }
 
   /** @internal Apply a tier without saving it (the editor's quality preview). False if there's no such tier. */

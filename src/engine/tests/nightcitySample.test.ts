@@ -94,6 +94,9 @@ describe("night city sample", () => {
     expect(problems).toEqual([]);
     expect(graphics.tiers.map((t) => t.name)).toEqual(["Low", "Medium", "High", "Ultra"]);
     expect(graphics.defaultTier).toBe("Ultra");
+    // ADR 0782 §9 and 0783 §9: the tiers' virtual shadows and many lights (a tier without them reads them off).
+    expect(graphics.tiers.map((t) => t.virtualShadows)).toEqual([false, true, true, true]);
+    expect(graphics.tiers.map((t) => t.manyLights)).toEqual(["off", "off", "medium", "high"]);
   });
 
   it("parses its sky, materials, rain, clips and graph with no problems", () => {
@@ -158,6 +161,15 @@ describe("night city sample", () => {
     expect(path.children.length).toBeGreaterThanOrEqual(12);
     expect(path.children.map((c) => c.name)).toEqual([...path.children.map((c) => c.name)].sort());
     expect(named("BenchPoses").children.length).toBe(8);
+    // The shadow and many-lights stations' views (ADR 0782 §10, 0783 §11), a pose or two each, and the 1,000-light avenue,
+    // inactive (so uncounted above) until the many-lights station's avenue view.
+    const stations = named("BenchStations").children;
+    expect(stations.map((s) => s.name)).toEqual(["plaza", "walk", "car", "turn", "cut", "moon", "spots", "neon", "avenue", "fog"]);
+    expect(stations.every((s) => s.children.length >= 1 && s.children.length <= 2)).toBe(true);
+    const avenue = named("Light Avenue");
+    expect(avenue.active).toBe(false);
+    expect(avenue.children.length).toBe(1000);
+    expect(avenue.children.every((c) => c.getComponent(Light)?.type === "point")).toBe(true);
     expect(named("Main Camera")).toBeTruthy();
   }, 120_000);
 

@@ -37,9 +37,22 @@
 // --clusters ab|on|off (default ab), --still N, --turn N; --frames, --warmup, --settle, --size (default 1920x1080) and
 // --tier as below.
 //
+// The shadow and many-lights stations (ADR 0782 §10, 0783 §11): `--station shadows` and `--station lights` run the
+// city's seven views of each (scripts/bench/FeatureStation.ts: plaza, walk, car, turn, then cut, moon and spots for
+// shadows; neon, the 1,000-light avenue and fog for lights) in pairs, with the feature on and off through its public
+// switch (`Graphics.virtualShadows`: vsm and cascades; `Graphics.manyLights`: sampled and clustered), in a real browser
+// as the cluster station does, then prints each view's times as mean ± spread and the gates (compare.mjs,
+// `compareFeatureStation`): frame time against bench/nightcity/baseline-<station>-<machine>.json; on a GPU, vsm no worse
+// than cascades at every view (GPU p95), or sampled no slower than clustered at the avenue and the avenue within 15 %
+// of the plaza; the steps within budget where the frame stats carry per-pass GPU times; the counters' gates, skipped
+// with their reason until the frame stats carry them. One side only: --shadows vsm|cascades, --lights sampled|clustered.
+// On the path or the poses, `--shadows vsm|cascades` and `--lights sampled|clustered` set the run's (same tier), with
+// a baseline of their own: run each setting in turn, alternating, to pair them (ADR 0740's method).
+//
 // Bench flags (passed to the page; see samples/nightcity/scripts/bench/benchFlags.ts): --bench path|poses,
 // --modes native[,…], --size WxH, --tier NAME, --dynamic 0|1, --warmup N, --frames N, --settle N, --samples N,
-// --station clusters, --pairs N, --clusters ab|on|off, --still N, --turn N.
+// --station clusters|shadows|lights, --pairs N, --clusters ab|on|off, --shadows ab|vsm|cascades,
+// --lights ab|sampled|clustered, --still N, --turn N.
 // Capture mode (images for correctness, never timing; capture.mjs): `--capture DIR` writes PNGs of the path at fixed
 // frames, a pair each (frame F and F + 1), in a browser on this machine's GPU as --open does, with features turned off one
 // at a time: --at F1,F2,… (path frames of --frames, default 1800), --warm N (frames driven along the path before each,
@@ -62,7 +75,7 @@ import { createServer } from "node:http";
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
-import { compare, compareStation, formatComparison, formatStationComparison, formatStationReport, writeBaseline } from "./compare.mjs";
+import { FEATURE_BENCHES, compare, compareFeatureStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, writeBaseline } from "./compare.mjs";
 import { DEFAULT_AT, TOGGLES, parseSet, patchProject, runCapture } from "./capture.mjs";
 import { PROFILE_ENV, builtPlayerKind, markPlayerKind, recordCpuProfile, wantedPlayerKind } from "./profile.mjs";
 import { countDirty, dirtyOptions } from "./dirtyCounts.mjs";
@@ -73,7 +86,9 @@ const PREFIX = "[nightcity-bench]";
 // --- Options ----------------------------------------------------------------------------------------------------------
 
 const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--max-define-work", "--stack", "--wait-warm", "--quiet"];
-const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn"];
+const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights"];
+/** The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10) and many-lights (0783 §11) ones. */
+const STATIONS = ["clusters", "shadows", "lights"];
 
 /** The command line as options. Throws on a bad one. */
 export function parseArgs(argv) {
@@ -140,10 +155,17 @@ export function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
   if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
-  if (o.page.station !== undefined && o.page.station !== "clusters") throw new Error("--station is clusters");
+  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows or lights");
   if (o.page.clusters !== undefined && !["ab", "on", "off"].includes(o.page.clusters)) throw new Error("--clusters is ab, on or off");
-  if (o.page.station === undefined && ["pairs", "clusters", "still", "turn"].some((k) => o.page[k] !== undefined)) throw new Error("--pairs, --clusters, --still and --turn belong to --station clusters");
-  if (o.page.station !== undefined && o.sample !== "nightcity") throw new Error("--station clusters is the night-city sample's: drop --sample");
+  if (o.page.shadows !== undefined && !["ab", "vsm", "cascades"].includes(o.page.shadows)) throw new Error("--shadows is vsm or cascades (ab: both, on --station shadows)");
+  if (o.page.lights !== undefined && !["ab", "sampled", "clustered"].includes(o.page.lights)) throw new Error("--lights is sampled or clustered (ab: both, on --station lights)");
+  if (o.page.station === undefined && ["pairs", "clusters", "still", "turn"].some((k) => o.page[k] !== undefined)) throw new Error("--pairs, --clusters, --still and --turn belong to a --station");
+  if (o.page.station !== "clusters" && o.page.clusters !== undefined) throw new Error("--clusters belongs to --station clusters");
+  if (o.page.station === undefined && (o.page.shadows === "ab" || o.page.lights === "ab")) throw new Error("--shadows ab and --lights ab belong to --station shadows and --station lights (on the path, run each setting and compare)");
+  if (o.page.station === "shadows" && o.page.lights !== undefined) throw new Error("--station shadows compares shadows: drop --lights");
+  if (o.page.station === "lights" && o.page.shadows !== undefined) throw new Error("--station lights compares lights: drop --shadows");
+  if (o.page.station === "clusters" && (o.page.shadows !== undefined || o.page.lights !== undefined)) throw new Error("--station clusters compares clusters: drop --shadows and --lights");
+  if (o.page.station !== undefined && o.sample !== "nightcity") throw new Error(`--station ${o.page.station} is the night-city sample's: drop --sample`);
   for (const k of ["pairs", "still", "turn"]) if (o.page[k] !== undefined && !(Number.isInteger(Number(o.page[k])) && Number(o.page[k]) >= 1)) throw new Error(`--${k} is a whole number from 1`);
   // A station runs on a real GPU unless told how (the spec's report shape is the upscaling station's).
   if (o.page.station !== undefined && o.how === "spec") o.how = "open";
@@ -434,6 +456,7 @@ function waitForPosted(url, onReport, o) {
 /** The report as a few lines for a terminal. */
 export function formatReport(r) {
   if (r.bench === "clusters") return formatStationReport(r);
+  if (FEATURE_BENCHES.includes(r.bench)) return formatFeatureStationReport(r);
   const ms = (p) => (p ? `${p.p50.toFixed(2)} / ${p.p95.toFixed(2)} / ${p.p99.toFixed(2)}` : "n/a");
   const adapter = r.adapter.description || [r.adapter.vendor, r.adapter.architecture].filter(Boolean).join(" ") || r.adapter.webgl || "unknown";
   const lines = [`${PREFIX} ${r.bench} (${r.path}), tier ${r.tier}, ${r.backend}${r.software ? " (SOFTWARE rendering)" : ""}, adapter ${adapter}`, "  mode         size        cpu ms p50/p95/p99     gpu ms p50/p95/p99     frame ms p50/p95/p99   draws p50 (max)   triangles p50 (max)"];
@@ -448,7 +471,10 @@ export function formatReport(r) {
 export function defaultBaseline(sample, r) {
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "gpu";
   const machine = r.software ? "software" : slug(r.adapter.description || `${r.adapter.vendor} ${r.adapter.architecture}` || r.adapter.webgl);
-  return join(root, "bench", sample, `baseline-${r.bench === "clusters" ? "clusters-" : ""}${machine}.json`);
+  const station = r.bench === "clusters" || FEATURE_BENCHES.includes(r.bench) ? `${r.bench}-` : "";
+  // A path run with `shadows=` or `lights=` keeps its own baseline beside the tier's (ADR 0782 §10, 0783 §11).
+  const setting = [r.shadows, r.lights].filter(Boolean).map((s) => `${s}-`).join("");
+  return join(root, "bench", sample, `baseline-${station}${setting}${machine}.json`);
 }
 
 export async function main(argv) {
@@ -511,6 +537,14 @@ export async function main(argv) {
     writeBaseline(baseline, report);
     console.log(`${PREFIX} baseline written: ${baseline}`);
     return 0;
+  }
+  if (FEATURE_BENCHES.includes(report.bench)) {
+    // As the cluster station: the A/B gates need no baseline, the frame-time gate does.
+    const base = existsSync(baseline) ? JSON.parse(readFileSync(baseline, "utf8")) : null;
+    const station = compareFeatureStation(report, base);
+    console.log(formatFeatureStationComparison(station, report.bench));
+    if (!base) console.log(`${PREFIX} no baseline at ${baseline} yet: add --update-baseline to record this run as it.`);
+    return station.mismatch.length ? 2 : station.regressions.length ? 1 : 0;
   }
   if (report.bench === "clusters") {
     // The station's A/B and triangle gates need no baseline; its frame-time gate does (skipped, with its reason, without).
