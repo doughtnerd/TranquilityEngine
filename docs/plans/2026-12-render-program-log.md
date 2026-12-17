@@ -880,3 +880,14 @@
   meshes for picking); classic casters of cluster instances are drawn twice into VSM (fix needs a `frameGraph.ts` route).
 - **Not built:** 0781 local-light cluster shadows with VSM off; Babylon-path draws into local maps.
 - **Checks:** typecheck clean after merge; 612 tests in 55 files; naga 39/39 (agent).
+
+## 2026-12-17: no-GPU program merged 0785 wave-2 leftovers, T23 and T24
+
+- **Built:** area-light and cube cookies, decal fog transmittance, graph `decal` target (`ShaderGraphTarget` gains
+  `"decal"`), planar Gaussian at read and CPU receiver share, replayed-draw guard, cookies in GI, planar skips rays.
+- **Deviations (owner):** planar Gaussian at read time (4 taps a pixel), the chain stays a box chain; receiver share is
+  a CPU bounding-box estimate, not last frame's pixels; one Mask Opacity, not HDRP's three; cube cookies are 2D images
+  in a cube layout, not a cube asset kind; an additive decal graph emits only Emission.
+- **Not built:** render-texture cookies (per-slot mip rendering), thick transmission (needs `skinMaterial.ts`), the
+  alpha decal's emissive copy, the planar views.
+- **Checks:** typecheck clean after merge; 411 tests in 41 files; naga on the GI, area fetch and planar sample.
