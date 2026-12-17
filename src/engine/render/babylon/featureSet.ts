@@ -6,7 +6,7 @@
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
-import type { Sink } from "./refill";
+import { Refill, type Sink } from "./refill";
 import type { Component } from "../../core/Component";
 import type { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
@@ -69,6 +69,8 @@ export class RenderFeatureSet {
   private readonly specs: RenderFeatureSpec[];
   /** The slots of each sync phase, in run order (`byPhase`). */
   private readonly phases = new Map<SyncPhase, FeatureSlot[]>();
+  /** What `prepareViews` gives, refilled each frame. */
+  private readonly drawings = new Refill<ViewDrawing>();
 
   /** `builtIn` first, then a slot for each of `plugged`, built from `host` (the core services, ADR 0135, 0154). */
   constructor(builtIn: readonly FeatureSlot[], plugged: readonly PluginFeature[], host: BabylonFeatureHost) {
@@ -118,13 +120,16 @@ export class RenderFeatureSet {
   }
 
   /** What each feature that chooses drawables per view draws in `views` this frame (ADR 0542 §3 `prepareViews`). */
-  prepareViews(views: readonly FeatureView[], casters: VisibilityResult | null): ViewDrawing[] {
-    const out: ViewDrawing[] = [];
-    for (const slot of this.slots) {
-      const d = slot.feature?.prepareViews?.(views, casters);
+  prepareViews(views: readonly FeatureView[], casters: VisibilityResult | null): readonly ViewDrawing[] {
+    // A list kept and refilled, walked by index: nothing made a frame (W2-A).
+    const out = this.drawings;
+    out.begin();
+    const slots = this.slots;
+    for (let i = 0; i < slots.length; i++) {
+      const d = slots[i]!.feature?.prepareViews?.(views, casters);
       if (d) out.push(d);
     }
-    return out;
+    return out.end();
   }
 
   /** Once a frame, before the frame graph runs (the sky's bake). */

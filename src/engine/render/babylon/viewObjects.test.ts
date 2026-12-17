@@ -8,7 +8,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ViewDrawing } from "./feature";
 import { aabbInPlanes, type CascadeExpander } from "./shadowCulling";
-import { ViewObjectLists, cascadesOf } from "./viewObjects";
+import { CascadeUnion, ViewObjectLists } from "./viewObjects";
 
 describe("per-view object lists (ADR 0542 §3)", () => {
   let engine: NullEngine;
@@ -82,10 +82,11 @@ describe("per-view object lists (ADR 0542 §3)", () => {
   it("combines cascade expanders: the first that claims a caster expands it", () => {
     const a = new Mesh("a", scene), b = new Mesh("b", scene), out = new Mesh("out", scene);
     const claim = (mine: AbstractMesh): CascadeExpander => ({ begin: () => {}, expand: (m, o) => (m === mine ? (o.push(out), true) : false), claims: (m) => m === mine, changes: (o) => o.push(1) });
-    expect(cascadesOf([drawing([], [])])).toBeNull();
+    const union = new CascadeUnion();
+    expect(union.of([drawing([], [])])).toBeNull();
     const one = claim(a);
-    expect(cascadesOf([drawing([], [], one)])).toBe(one);
-    const both = cascadesOf([drawing([], [], claim(a)), drawing([], [], claim(b))])!;
+    expect(union.of([drawing([], [], one)])).toBe(one);
+    const both = union.of([drawing([], [], claim(a)), drawing([], [], claim(b))])!;
     const got: AbstractMesh[] = [];
     expect(both.expand(b, got)).toBe(true);
     expect(both.expand(out, got)).toBe(false);
