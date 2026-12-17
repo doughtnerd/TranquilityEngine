@@ -890,6 +890,44 @@ T30, T32, T46, T48. Kernels, filters, the Rust build, receivers and anything in 
 **Guards:** `render/distanceField/` and `render/gi/` import no Babylon (the `babylonImports` guard, extended to both);
 `render/distanceField/` imports nothing from `render/gi/` or `render/manyLights/`.
 
+## As built: the render-program leftovers (after wave 5)
+
+Built without a GPU (`claude/render-leftovers`); the view module's WGSL validated with naga.
+
+- **T47, reflection-probe normalisation** (`probeVolume/normalisation.ts`, `babylon/probeVolumePlugin.ts`). While the
+  probe volumes are GI's world probes (`setProbeVolumeSource` with a dynamic source: `MYCO_PV_NORMALISE`, and the
+  scene's materials recompile when it comes or goes), a PBR material GI's screen pass doesn't gather (not `MYCO_GI`:
+  blended surfaces, and every surface at `low`) scales `reflectionOut.environmentRadiance` at the `irradiance` point,
+  after a probe copy's blend: the world probes' irradiance in the reflected direction over the cube's own spherical
+  harmonics there (Babylon's `computeEnvironmentIrradiance`, the cube's colour and intensity; the direction taken into
+  the cube's space as Babylon takes the normal), a luminance ratio clamped to [0, 2], 1 for a black cube; outside every
+  volume the lookup falls back to the cube's irradiance, so the scale is 1 (Unity HDRP, Adaptive Probe Volumes'
+  reflection probe normalisation). *Deviations:* only where the cube's harmonics are in the fragment (not under
+  `REALTIME_FILTERING`); a probe copy's neighbour is scaled by the primary's harmonics; water, particles and other
+  non-PBR blended surfaces aren't normalised.
+- **T45, the bilateral pass** (`gi/reflectionDenoise.ts`' `reflectionBilateral`, after `gatherHistory` while reflections
+  are traced). A traced pixel whose history is new (under `GI_BILATERAL_FRAMES` = 4) or whose 3 × 3 neighbourhood is
+  noisy (luminance deviation over mean past `GI_BILATERAL_DEVIATION` = 0.5) blends, by `giBilateralAmount`, toward a
+  5 × 5 average weighted by `giBilateralWeight` (a 1.5 px Gaussian, the reuse's depth and normal likeness, a luminance
+  edge stop). Its result (a tenth view texture, `filtered`) is the view's specular; the history keeps the unfiltered
+  accumulation.
+- **Hair, skin and eye under the gather.** Their diffuse was the gather's already (Babylon's irradiance). Under
+  `MYCO_GI` hair's two highlights read the gather's specular instead of sampling the cube twice, and skin's (and the
+  sclera's) second lobe isn't read from the cube, so the gather's specular serves both. *Not built:* the eye's cornea
+  (Babylon's clear coat) still reflects the cube: its radiance has no injection point and its reflectance isn't kept.
+- **The editor's GI views** say why they're greyed (`giViewsUnsupported`, `EditorViewport.giViewsUnavailable`, wired to
+  `drawModeChoices`' `giReason`): no WebGPU device, `Graphics.globalIllumination` off, a tier without dynamic GI, an
+  Environment that keeps its bake, or a tier without TAA.
+- **The world's `encodeFrame` allocates nothing** (`gi/worldSteadyFrame.test.ts`: V8's heap profiler over 2000 steady
+  frames with the eye walking, the clipmaps scrolling, probes scheduled and a light, finds no bytes in `render/gi/`).
+  The 0.5 KB noted in wave 3 was the test runner's heap in a `heapUsed` check, not GI's.
+
+**Check on GPU:** a baked reflection probe in a room whose lights go out under GI (the glass and `low`'s surfaces
+darken with the world probes; a probe captured dark doesn't bloom past twice); a rough-ish traced floor right after a
+cut (the bilateral hides the first frames' noise, no smearing across edges); hair and skin under GI at night (no
+environment highlight from a sky the gather doesn't see). Tune `NORMALISE_MAX`, `GI_BILATERAL_FRAMES`,
+`GI_BILATERAL_DEVIATION`.
+
 ## References
 
 - **Wright, Narkowicz, Kelly**, [Lumen: Real-time Global Illumination in Unreal Engine 5](https://advances.realtimerendering.com/s2022/SIGGRAPH2022-Advances-Lumen-Wright%20et%20al.pdf),

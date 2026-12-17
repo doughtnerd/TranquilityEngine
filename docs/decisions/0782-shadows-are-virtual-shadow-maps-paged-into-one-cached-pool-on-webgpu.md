@@ -811,6 +811,29 @@ cluster rock's shadow on terrain near and far (no gaps between levels, no acne a
 cluster mover's shadow composed each frame, wind-swayed graph grass and alpha-clipped graph leaves within and past
 `shadowMovesDistance`, more Babylon-path casters than the cap (they take turns, no permanent loss).
 
+## As built: the render-program leftovers (after wave 5)
+
+Built without a GPU, as wave 5 (`claude/render-leftovers`).
+
+- **Cluster-casting instances leave the caster feed.** The cascades' expander answers per instance after all
+  (`CascadeExpander.clusterVersion` and `castsThroughClusters`, `meshBatches.ts`: an instance of a batch source is
+  `p.list[i]` of its caster pass, whose `clustered` flag the cluster draws set; `CascadeUnion` forwards them). The feed
+  (`virtualShadowCasters.ts`) takes them as `VsmClusteredCasters`, rewrites a mesh's rows when its version changes, and
+  hides a row whose instance casts through clusters. Only while the cluster casters are drawn into the virtual maps
+  (`virtualShadowClustersDrawn`: uploading, the culling not lost); `frameGraph.ts` hands the view the expander.
+- **Babylon-path casters into local maps** (`vsm/pageDraws.ts`, `babylon/virtualShadowPageDraws.ts`). Each live local
+  face (`VirtualShadows.localFace`: the face's table, texel and light-to-clip matrix) after the sun levels: the box's
+  rectangle and depth range in the face's clip (`vsm/pageMath.ts`' `localRect`, the CPU mirror of `vsmLocalBounds`),
+  mips from the nearest distance's to one past the farthest's (`localMip` with the tier's `localLodBias` plus the
+  shadow's), the pages of each, and each page's clip (`localPageMatrix`: the face's perspective matrix scaled into the
+  page, z or w−z under reversed depth, w the distance). The same 128² slots, cap and merge as the sun's.
+- **Fixed:** a slot named its page by the level-local entry while compose items carry the global one
+  (`table + entry`), so only the first sun level's Babylon-path draws merged; `VsmSunLevel` gains `table`.
+
+**Check on GPU:** a cluster rock under a sun and a spot (one shadow, not doubled, no gap the frame clusters start or stop
+casting); graph grass and alpha-clipped leaves in a spot's and a point light's virtual maps, near and far, under reversed
+depth; Babylon-path casters at the second and later sun levels (merged, which they weren't).
+
 ## References
 
 - **Unreal Engine documentation:**
