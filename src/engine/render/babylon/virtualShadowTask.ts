@@ -67,20 +67,24 @@ export interface VirtualShadowLight {
 
 /**
  * @internal The lighting rig's request for a Light shadowed through virtual maps this frame: `babylonLight` its Babylon
- * light, `drawn` whether the Light is on (ADR 0699), `softShadows` the tier's.
+ * light, `drawn` whether the Light is on (ADR 0699), `softShadows` the tier's. Written into `into` when given (the
+ * rig keeps one per light and updates it each frame, W1-A: the owner's zero-allocation goal), else a new request.
  */
-export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["babylonLight"], l: VirtualShadowLight, drawn: boolean, softShadows: boolean): BabylonVirtualShadowRequest {
+export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["babylonLight"], l: VirtualShadowLight, drawn: boolean, softShadows: boolean, into?: BabylonVirtualShadowRequest): BabylonVirtualShadowRequest {
   const kind = l.type === "spot" || l.type === "point" ? l.type : "directional";
-  return {
-    babylonLight,
-    light: babylonLight.uniqueId,
-    kind,
-    drawn,
-    slot: -1,
-    filter: shadowFilterFor(l.shadowQuality, l.type, softShadows),
-    normalBias: l.shadowNormalBias,
-    softness: (kind === "directional" ? (l.lightSize ?? 0.53) : 0) * l.shadowSoftness,
-  };
+  const filter = shadowFilterFor(l.shadowQuality, l.type, softShadows);
+  const softness = (kind === "directional" ? (l.lightSize ?? 0.53) : 0) * l.shadowSoftness;
+  if (!into) return { babylonLight, light: babylonLight.uniqueId, kind, drawn, slot: -1, filter, normalBias: l.shadowNormalBias, softness };
+  const r = into as { -readonly [K in keyof BabylonVirtualShadowRequest]: BabylonVirtualShadowRequest[K] };
+  r.babylonLight = babylonLight;
+  r.light = babylonLight.uniqueId;
+  r.kind = kind;
+  r.drawn = drawn;
+  r.slot = -1;
+  r.filter = filter;
+  r.normalBias = l.shadowNormalBias;
+  r.softness = softness;
+  return into;
 }
 
 /** The frame's requests (`setVirtualShadowRequests`). */
