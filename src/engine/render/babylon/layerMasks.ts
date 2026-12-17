@@ -6,6 +6,8 @@
  */
 import type { Light as BabylonLight } from "@babylonjs/core/Lights/light.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Observer } from "@babylonjs/core/Misc/observable.js";
+import type { Scene } from "@babylonjs/core/scene.js";
 import { EVERYTHING, LAYER_BITS } from "../../core/layers";
 import { EDITOR_LAYER_MASK } from "./editorContext";
 
@@ -55,4 +57,43 @@ export function setLightLayers(light: BabylonLight, cullingMask: number): void {
  */
 export function onDefaultLayer(mesh: AbstractMesh): void {
   if (mesh.layerMask === BABYLON_DEFAULT_MASK) mesh.layerMask = 1;
+}
+
+/**
+ * Puts a scene's new meshes on the Default layer (`onDefaultLayer`), each once, when first swept. A sweep looks only at
+ * the meshes added since the last one: Babylon appends a new mesh to `scene.meshes` and removes one with a splice, so the
+ * meshes already looked at are a prefix of the list, which a removal from it shortens (Babylon reports a removal at once,
+ * an addition only on a later tick). Before, the renderer asked a set about every mesh of the scene each frame.
+ */
+export class DefaultLayerSweep {
+  /** The meshes looked at: always the first `swept` of the scene's list, and perhaps meshes no longer in it. */
+  private readonly seen = new WeakSet<AbstractMesh>();
+  private swept = 0;
+  private readonly removed: Observer<AbstractMesh>;
+
+  constructor(private readonly scene: Scene) {
+    this.removed = scene.onMeshRemovedObservable.add((mesh) => {
+      // One looked at left the prefix. (One removed again after being added back may be counted when it isn't in it:
+      // the prefix then only shrinks further, and the next sweep looks at a few meshes again.)
+      if (this.swept > 0 && this.seen.has(mesh)) this.swept--;
+    });
+  }
+
+  /** Put the meshes added since the last sweep on Default, unless something gave them a mask of their own. */
+  sweep(): void {
+    const meshes = this.scene.meshes;
+    const n = meshes.length;
+    if (this.swept > n) this.swept = n;
+    for (let i = this.swept; i < n; i++) {
+      const mesh = meshes[i]!;
+      if (this.seen.has(mesh)) continue;
+      this.seen.add(mesh);
+      onDefaultLayer(mesh);
+    }
+    this.swept = n;
+  }
+
+  dispose(): void {
+    this.scene.onMeshRemovedObservable.remove(this.removed);
+  }
 }

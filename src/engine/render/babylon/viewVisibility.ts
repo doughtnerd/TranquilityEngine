@@ -12,32 +12,47 @@ import type { World } from "../../core/World";
 import type { PlannedView } from "../framePlan";
 import type { RenderPolicy } from "../renderPolicy";
 import { visibilityService } from "../visibility/service";
-import type { ViewKind, VisibilityResult } from "../visibility/types";
-import { cameraView as visibilityViewOf } from "../visibility/views";
+import type { ViewKind } from "../visibility/types";
+import { cameraView as visibilityViewOf, type CameraViewOptions } from "../visibility/views";
 import { EDITOR_LAYER_MASK } from "./editorContext";
 import type { FeatureView } from "./feature";
 import type { RenderFeatureSet } from "./featureSet";
 import type { CameraView } from "./cameraView";
 import type { BabylonFrame } from "./frameGraph";
 import { probeView, type BabylonProbes } from "./probes";
-import { ViewObjectLists, cascadesOf } from "./viewObjects";
+import { CascadeUnion, ViewObjectLists } from "./viewObjects";
+import { Refill } from "./refill";
 
 /** What the per-view visibility reads and writes of its renderer. */
 export interface ViewVisibilityHost {
   readonly engine: AbstractEngine;
   readonly scene: Scene;
-  readonly frame: BabylonFrame;
-  readonly probes: BabylonProbes;
-  readonly features: RenderFeatureSet;
-  policy(): RenderPolicy;
+  readonly frame: Pick<BabylonFrame, "cascades">;
+  readonly probes: Pick<BabylonProbes, "captures">;
+  readonly features: Pick<RenderFeatureSet, "prepareViews">;
+  policy(): Pick<RenderPolicy, "sceneView" | "sceneVisibility">;
   /** Refill the frame's shadow casters after the features chose theirs (`prepareViews`, then ADR 0276 `casters`). */
   refillCasters(): void;
 }
 
 /** @internal One renderer's per-view visibility (ADR 0542 §3). */
 export class ViewVisibility {
-  /** This frame's views with their visibility, by the frame-graph view they belong to (`fitView`). */
-  private readonly views = new Map<CameraView, FeatureView>();
+  /**
+   * Each frame-graph view's visibility (`fitView`), kept from frame to frame, with the `apply` it was last given in:
+   * only this frame's views are answered. Kept, not cleared: a cleared Map allocates its table again (W2-A).
+   */
+  private readonly views = new Map<CameraView, { -readonly [K in keyof FeatureView]: FeatureView[K] }>();
+  private readonly viewFrames = new Map<CameraView, number>();
+  private applied = 0;
+  /** This frame's views, then its probe captures, refilled in place. */
+  private readonly fviews = new Refill<FeatureView>();
+  /** The visibility views' options, refilled for each view (no object a view a frame). */
+  private readonly viewOptions: { kind: ViewKind; occlusion: boolean | undefined } = { kind: "camera", occlusion: undefined };
+  /** How many of this frame's lists are cameras' (`exclude`). */
+  private cameraCount = 0;
+  /** Probes capture what they always did (no editor-only meshes), with the drawables chosen for them. */
+  private readonly exclude = (i: number): ((m: AbstractMesh) => boolean) | null => (i >= this.cameraCount ? editorOnly : null);
+  private readonly cascades = new CascadeUnion();
   /** Each view's object list, rebuilt each frame while a feature chooses drawables per view. */
   private readonly objects: ViewObjectLists;
   /** Each probe capture's render list this frame, by its key. */
@@ -55,7 +70,7 @@ export class ViewVisibility {
 
   /** The visibility of a frame-graph view this frame, or undefined (before `apply`, or no such view). */
   of(view: CameraView | undefined): FeatureView | undefined {
-    return view ? this.views.get(view) : undefined;
+    return view && this.viewFrames.get(view) === this.applied ? this.views.get(view) : undefined;
   }
 
   /**
@@ -63,44 +78,67 @@ export class ViewVisibility {
    * lists, the frame its cascades' expander and casters. Returns the probe captures' render lists by key, or
    * undefined to capture the scene's meshes.
    */
-  apply(world: World, planned: readonly PlannedView[], views: readonly CameraView[]): ((key: string) => AbstractMesh[] | null) | undefined {
+  apply(world: World, planned: readonly Pick<PlannedView, "camera" | "output" | "editorContent">[], views: readonly CameraView[]): ((key: string) => AbstractMesh[] | null) | undefined {
+    // No closures, lists or Map tables made a frame (W2-A): kept records, refilled in place.
     const { engine, frame, probes, features } = this.host;
     const policy = this.host.policy();
-    this.views.clear();
+    const applied = ++this.applied;
     frame.cascades = null;
-    for (const v of views) v.objects = undefined;
+    for (let i = 0; i < views.length; i++) views[i]!.objects = undefined;
     const service = visibilityService(world);
     // The scene view's tools (ADR 0543 §6): freeze culling, and the occlusion debug view's capture.
     const tools = policy.sceneVisibility;
     service?.setSceneViewTools({ freeze: policy.sceneView && tools.freeze, capture: policy.sceneView && tools.debug === "occlusion" });
-    const select = (view: FeatureView["visibility"]): VisibilityResult | null => (service ? service.select(view) : null);
-    const fviews: FeatureView[] = planned.map((p, i) => {
-      const v = views[i];
+    if (this.viewFrames.size > 64) {
+      // Views of cameras gone (the editor makes them as cameras come and go): forgotten now and then.
+      this.views.clear();
+      this.viewFrames.clear();
+    }
+    const fviews = this.fviews;
+    fviews.begin();
+    const options = this.viewOptions;
+    for (let i = 0; i < planned.length; i++) {
+      const p = planned[i]!, v = views[i]!;
       const out = p.output;
       const kind: ViewKind = out.kind === "texture" ? "texture" : out.kind === "preview" ? "preview" : policy.sceneView && p.editorContent ? "sceneView" : "camera";
       const width = v.target ? v.target.width : Math.max(1, Math.round(v.viewport.width * engine.getRenderWidth()));
       const height = v.target ? v.target.height : Math.max(1, Math.round(v.viewport.height * engine.getRenderHeight()));
       // The scene view runs occlusion only while its View menu's toggle is on (ADR 0543 §4).
-      const visibility = visibilityViewOf(p.camera, width, height, kind === "sceneView" ? { kind, occlusion: tools.occlusion && p.camera.projection === "perspective" } : { kind });
-      return { camera: v.camera, visibility, result: select(visibility) };
-    });
-    views.forEach((v, i) => this.views.set(v, fviews[i]));
-    if (!service) return undefined;
-    const captures = probes.captures();
-    for (const c of captures) {
-      const visibility = probeView(c);
-      fviews.push({ camera: null, visibility, result: select(visibility) });
+      options.kind = kind;
+      options.occlusion = kind === "sceneView" ? tools.occlusion && p.camera.projection === "perspective" : undefined;
+      const visibility = visibilityViewOf(p.camera, width, height, options as CameraViewOptions);
+      let fv = this.views.get(v);
+      if (!fv) this.views.set(v, (fv = { camera: v.camera, visibility, result: null }));
+      fv.camera = v.camera;
+      fv.visibility = visibility;
+      fv.result = service ? service.select(visibility) : null;
+      this.viewFrames.set(v, applied);
+      fviews.push(fv);
     }
-    const drawings = features.prepareViews(fviews, service.main ?? fviews[0]?.result ?? null);
+    if (!service) {
+      fviews.end();
+      return undefined;
+    }
+    const captures = probes.captures();
+    for (let k = 0; k < captures.length; k++) {
+      const visibility = probeView(captures[k]!);
+      fviews.push({ camera: null, visibility, result: service.select(visibility) });
+    }
+    const list = fviews.end();
+    const drawings = features.prepareViews(list, service.main ?? list[0]?.result ?? null);
     if (!drawings.length) return undefined;
-    // Probes capture what they always did (no editor-only meshes), with the drawables chosen for them.
-    const editorOnly = (m: AbstractMesh) => (m.layerMask & EDITOR_LAYER_MASK) !== 0;
-    const lists = this.objects.build(drawings, fviews.length, (i) => (i >= views.length ? editorOnly : null));
-    views.forEach((v, i) => (v.objects = lists[i]));
-    this.probeLists.clear();
-    captures.forEach((c, k) => this.probeLists.set(c.key, lists[views.length + k] as AbstractMesh[]));
-    frame.cascades = cascadesOf(drawings);
+    this.cameraCount = views.length;
+    const lists = this.objects.build(drawings, list.length, this.exclude);
+    for (let i = 0; i < views.length; i++) views[i]!.objects = lists[i];
+    if (this.probeLists.size) this.probeLists.clear();
+    for (let k = 0; k < captures.length; k++) this.probeLists.set(captures[k]!.key, lists[views.length + k] as AbstractMesh[]);
+    frame.cascades = this.cascades.of(drawings);
     this.host.refillCasters();
     return this.probeList;
   }
+}
+
+/** Meshes only the editor draws (its grid, gizmos and helpers), which probe captures leave out. */
+function editorOnly(m: AbstractMesh): boolean {
+  return (m.layerMask & EDITOR_LAYER_MASK) !== 0;
 }

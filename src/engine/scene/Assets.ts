@@ -57,9 +57,19 @@ const detectPlatform = (): ImportPlatform => {
  * @internal The raw JSON of the sidecar for `path` (a slice reference reads its image's), or
  * undefined if there's none. The same object until the sidecar changes, so it can be compared.
  */
+/** Each path's sidecar path (`sidecarValue`). */
+const sidecarPaths = new Map<string, string>();
+
 export function sidecarValue(path: string): object | undefined {
-  const p = sidecarPath(splitSpriteRef(path).path);
-  for (const s of sources) {
+  // Asked once a frame for each model drawn (`loadModel`): the sidecar's path is kept per path, and the loop makes no
+  // iterator (W2-A).
+  let p = sidecarPaths.get(path);
+  if (p === undefined) {
+    if (sidecarPaths.size >= 4096) sidecarPaths.clear();
+    sidecarPaths.set(path, (p = sidecarPath(splitSpriteRef(path).path)));
+  }
+  for (let i = 0; i < sources.length; i++) {
+    const s = sources[i]!;
     if (!s.has(p)) continue;
     const v = s.get(p);
     return typeof v === "object" && v !== null ? v : undefined;

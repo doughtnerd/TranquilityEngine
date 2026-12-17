@@ -7,6 +7,7 @@ import type { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { ShadowDepthWrapper } from "@babylonjs/core/Materials/shadowDepthWrapper.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { Plane } from "@babylonjs/core/Maths/math.plane.js";
@@ -163,5 +164,38 @@ describe.each<PbrLanguage>(["glsl", "wgsl"])("shadow map readiness kept from fra
     await ready(other, sub);
     expect(defines(sub)).toContain("#define SM_ESM 1");
     expect(ask(generator, sub).built).toBe(1);
+  });
+
+  // W2-A: a material that draws its own shadow depth (shader graphs, terrain) was always Babylon's to check, its
+  // generator defines built for every draw every frame.
+  it("keeps a draw with its own shadow depth ready, and follows the generator and the base material's effect", async () => {
+    const { generator, sub, material } = setUp();
+    const depth = new PBRMaterial("depth", scene);
+    depth.unlit = true;
+    const wrapper = new ShadowDepthWrapper(depth, scene, { standalone: true });
+    material.shadowDepthWrapper = wrapper;
+    await ready(generator, sub);
+    const effect = wrapper.getEffect(sub, generator, engine.currentRenderPassId)!.effect!;
+    expect(effect.defines).toContain("#define SM_ESM 0");
+    for (let i = 0; i < 5; i++) expect(ask(generator, sub)).toEqual({ built: 0, answer: true });
+    generator.useExponentialShadowMap = true;
+    expect(ask(generator, sub).built).toBe(1);
+    await ready(generator, sub);
+    expect(wrapper.getEffect(sub, generator, engine.currentRenderPassId)!.effect!.defines).toContain("#define SM_ESM 1");
+    expect(ask(generator, sub).built).toBe(0);
+    // The base material makes a new effect: the wrapper drops its entry, and the depth effect is built anew from it.
+    depth.unlit = false;
+    await ready(generator, sub);
+    expect(wrapper.getEffect(sub, generator, engine.currentRenderPassId)!.effect!).not.toBe(effect);
+    expect(ask(generator, sub)).toEqual({ built: 0, answer: true });
+    // Transparency is the call's own: a transparent draw's soft shadows build their own defines.
+    generator.enableSoftTransparentShadow = true;
+    expect(ask(generator, sub, false, true).built).toBe(1);
+    await ready(generator, sub, false, true);
+    expect(wrapper.getEffect(sub, generator, engine.currentRenderPassId)!.effect!.defines).toContain("#define SM_SOFTTRANSPARENTSHADOW 1");
+    expect(ask(generator, sub, false, true)).toEqual({ built: 0, answer: true });
+    // The material losing its wrapper draws as any other.
+    material.shadowDepthWrapper = null;
+    expect(ask(generator, sub, false, true).built).toBe(1);
   });
 });

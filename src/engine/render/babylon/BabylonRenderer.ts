@@ -86,7 +86,7 @@ import { liveWarmContent } from "../liveWarmContent";
 import type { WarmContent } from "../../scene/warmUp";
 import { _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
-import { onDefaultLayer } from "./layerMasks";
+import { DefaultLayerSweep } from "./layerMasks";
 import { setOverdrawView } from "./overdrawView";
 import { ClusterDebugView, clusterIdView } from "./clusterDebugView";
 import { distanceFieldFrame, sceneDistanceField } from "./distanceFieldTask";
@@ -194,8 +194,8 @@ export class BabylonRenderer {
   private overlayLayer: UtilityLayerRenderer | null = null;
   /** Editor: whether the last frame drew the camera preview. */
   private cameraPreviewDrawn = false;
-  /** The meshes already seen to have a layer (`onDefaultLayer`). */
-  private readonly layered = new WeakSet<AbstractMesh>();
+  /** Puts the scene's new meshes on the Default layer (`onDefaultLayer`), looking only at those added since the last sync. */
+  private readonly layered: DefaultLayerSweep;
 
   /** Creates the engine (the engine factory: WebGPU, else, or when it can't start, WebGL2; ADR 0244) and the scene. */
   static async create(canvas: HTMLCanvasElement, settings: ProjectSettings): Promise<BabylonRenderer> {
@@ -218,6 +218,7 @@ export class BabylonRenderer {
     this.clearColor = clearColorOf(settings.display.backgroundColor);
     scene.clearColor = this.clearColor;
     this.scene = scene;
+    this.layered = new DefaultLayerSweep(scene);
 
     this.lighting = new BabylonLighting(scene, thumbnail ? { studio: thumbnail.studio } : {});
     this.graphShared.mainLight = this.lighting.mainLight;
@@ -524,11 +525,7 @@ export class BabylonRenderer {
     } else if (phase === "effects") {
       ctx.ready = this.contentLoaded = !this.materials.loading() && this.features.loaded();
       // ADR 0696: a mesh no feature put on its node's layer is on Default. A mesh's mask is looked at once, when it's new.
-      for (const m of this.scene.meshes) {
-        if (this.layered.has(m)) continue;
-        this.layered.add(m);
-        onDefaultLayer(m);
-      }
+      this.layered.sweep();
     } else if (phase === "lighting") {
       this.lighting.sync(world, ctx.viewCamera, ctx.view?.far ?? 1000); // ADR 0252: what the phase contributed, resolved at once
       // Probes capture next: not before the sky or environment map that lights what they capture has loaded.
@@ -765,6 +762,7 @@ export class BabylonRenderer {
     this.materials.dispose();
     this.renderTextures.dispose();
     this.frame.dispose();
+    this.layered.dispose();
     this.scene.dispose();
     if (!this.thumbnail) this.engine.dispose(); // a thumbnail's engine is the thumbnail renderer's
   }

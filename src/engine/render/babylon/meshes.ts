@@ -78,8 +78,6 @@ import { ViewChoices } from "./viewChoices";
 import { Refill, type Sink } from "./refill";
 import { clusterDebugCamera } from "./clusterDebugView";
 import { queueOfMaterial } from "./queues";
-import { setMeshGeometryFlag } from "./geometryFlags";
-import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -165,6 +163,8 @@ interface Synced {
   contributeGI: boolean;
   sortingOffset: number;
   lightmapped: boolean;
+  /** Whether it had no property overrides then (`look` is shared), or only renderer-wide ones (`look` is its own). */
+  plain: boolean;
 }
 
 /** What its views chose for a renderer when it was last listed. */
@@ -181,6 +181,10 @@ interface MeshEntry {
   synced: Synced | null;
   /** Null: to be listed again. */
   chosen: Chosen | null;
+  /** The record `chosen` points at once listed, kept so listing a renderer allocates nothing. */
+  readonly choice: Chosen;
+  /** Its place in `BabylonMeshes.entries`. */
+  index: number;
   /** The `prepareViews` frame (or, without levels per view, the sync) its drawables were last gone through: those drawn then still are. */
   at: number;
   /** Whether what's in front of it may hide it, when last listed. */
@@ -194,9 +198,9 @@ interface MeshEntry {
    * The renderer's own Babylon meshes drawn now (instances, or whole meshes with instancing off; none in a thin
    * batch): LOD0's, or with levels per view those the first view draws.
    */
-  meshes: AbstractMesh[];
-  /** The drawables `meshes` and the materials report come from. */
-  shown: Drawable[];
+  readonly meshes: AbstractMesh[];
+  /** The drawables `meshes` and the materials report come from, refilled in place. */
+  readonly shown: Refill<Drawable>;
   /** Per model mesh, its drawables by level (ADR 0108, 0542). */
   levels: (LevelDrawable | undefined)[][];
   /** Per view key, per model mesh, its fade drawables by level (ADR 0542 §4). */
@@ -217,8 +221,15 @@ interface MeshEntry {
   lightmaps: (LightmapSlot | null)[];
   /** Per model mesh, its world-space area for the texel density view (ADR 0690 §8), dropped when it moves; null: none yet. */
   areas: number[] | null;
+  /** Its own look while it has renderer-wide property overrides only (its own copy draws), made on first need. */
+  ownLook: Look | null;
   /** Per model mesh, its cluster instance (ADR 0781 §5): what game camera views draw instead of its levels; null: classic. */
   clusters: (ClusterDrawn | null)[];
+}
+
+/** A look not worked out yet. */
+function newLook(): Look {
+  return { sync: -1, version: 0, sources: null, slots: [], material: null, drawnBy: null, drawn: [], fogless: [], mode: "auto" };
 }
 
 /** Each model mesh's UV2-space area (the texel density view's), worked out once. */
@@ -248,7 +259,7 @@ function clusterMaterial(m: BabylonMaterial | null | undefined): m is BabylonMat
 /** A renderer mesh's fade and tint drawables when it has none (most, always). */
 const NO_FADES: LevelDrawable[] = [];
 /** The batch a renderer mesh wants this frame, refilled per mesh (ADR 0108). */
-const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null, layer: 0, sortingOffset: 0 };
+const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null, layer: 0, sortingOffset: 0, receiveDecals: true };
 
 /** A Babylon material in the engine's material terms (diagnostics, ADR 0128). */
 function drawnMaterial(m: BabylonMaterial): DrawnMaterial {
@@ -304,11 +315,82 @@ function fadeable(key: DrawKey | undefined): boolean {
   return !!key && key.mode !== "off" && canFade(key.material);
 }
 
-/** Every drawable a renderer entry holds: its levels' and its fade drawables in every view. */
+/** Every drawable a renderer entry holds: its levels' and its fade drawables in every view (`describe`'s search). */
 function* allDrawables(e: MeshEntry): Iterable<LevelDrawable> {
   for (const part of e.levels) for (const ld of part) if (ld) yield ld;
   for (const perView of e.fades.values()) for (const part of perView) for (const ld of part ?? []) if (ld) yield ld;
   yield* e.tints.values();
+}
+
+/**
+ * Calls `each(ld, arg)` for every drawable a renderer entry holds, as `allDrawables` lists them, without a generator,
+ * iterator or closure: per-frame paths (`prepareViews`, a moved renderer) run it for many renderers (CPU pass 3 W2-A).
+ */
+function eachDrawable<A>(e: MeshEntry, each: (ld: LevelDrawable, arg: A) => void, arg: A): void {
+  const levels = e.levels;
+  for (let i = 0; i < levels.length; i++) {
+    const part = levels[i]!;
+    for (let l = 0; l < part.length; l++) {
+      const ld = part[l];
+      if (ld) each(ld, arg);
+    }
+  }
+  if (e.fades.size) {
+    walk.each = each as (ld: LevelDrawable, arg: unknown) => void;
+    walk.arg = arg;
+    e.fades.forEach(eachFade);
+  }
+  if (e.tints.size) {
+    walk.each = each as (ld: LevelDrawable, arg: unknown) => void;
+    walk.arg = arg;
+    e.tints.forEach(eachTint);
+  }
+}
+
+/** What `eachDrawable`'s Map callbacks (made once) call. */
+const walk = { each: null as unknown as (ld: LevelDrawable, arg: unknown) => void, arg: null as unknown };
+function eachFade(perView: (LevelDrawable | undefined)[][]): void {
+  for (let i = 0; i < perView.length; i++) {
+    const part = perView[i];
+    if (part) for (let l = 0; l < part.length; l++) {
+      const ld = part[l];
+      if (ld) walk.each(ld, walk.arg);
+    }
+  }
+}
+function eachTint(ld: LevelDrawable): void {
+  walk.each(ld, walk.arg);
+}
+/** Out of every pass, occludable as its renderer now is (`prepareViews`). */
+function leaveAll(ld: LevelDrawable, to: { batches: MeshBatches; occludable: boolean }): void {
+  to.batches.leave(ld.d);
+  ld.d.setOccludable(to.occludable);
+}
+/** Enabled while its renderer is and a pass drew it this frame (`sweep`). */
+function enableIfDrawn(ld: LevelDrawable, now: { on: boolean; frame: number }): void {
+  ld.d.setEnabled(now.on && ld.frame === now.frame);
+}
+/** `e.meshes` refilled in place from `e.shown` (no new storage while the count holds). */
+function showMeshes(e: MeshEntry): void {
+  const shown = e.shown.end(), meshes = e.meshes;
+  let n = 0;
+  for (let i = 0; i < shown.length; i++) {
+    const m = shown[i]!.mesh;
+    if (m) meshes[n++] = m;
+  }
+  if (meshes.length !== n) meshes.length = n;
+}
+/** `e.chosen` now: its kept record, filled. */
+function choose(e: MeshEntry, slot: number, membership: number, occlusion: OcclusionRole): Chosen {
+  const c = e.choice;
+  c.slot = slot;
+  c.membership = membership;
+  c.occlusion = occlusion;
+  return c;
+}
+/** At a renderer's new matrix (one that moved). */
+function placeAt(ld: LevelDrawable, m: Matrix): void {
+  ld.d.setMatrix(m);
 }
 
 /** The tint for a group level: its colour, the last one past the list (ADR 0542 §7). */
@@ -319,6 +401,12 @@ function levelTint(colors: readonly number[], level: number): number {
 /** @internal Draws every MeshRenderer, batched for GPU instancing (ADR 0108), with levels chosen per view (ADR 0542). */
 export class BabylonMeshes implements BabylonFeature {
   private readonly meshRenderers = new Map<MeshRenderer, MeshEntry>();
+  /** The same entries in a list (`MeshEntry.index`), walked by index each frame: no Map iterator. */
+  private readonly entries: MeshEntry[] = [];
+  /** What `leaveAll` is handed while `prepareViews` lists a renderer again. */
+  private readonly leaving: { batches: MeshBatches; occludable: boolean };
+  /** What `enableIfDrawn` is handed by `sweep`. */
+  private readonly sweeping = { on: true, frame: 0 };
   /** MeshRenderer meshes batched for GPU instancing (ADR 0108). */
   private readonly batches: MeshBatches;
   private world: World | null = null;
@@ -339,6 +427,7 @@ export class BabylonMeshes implements BabylonFeature {
   private stats: VisibilityStats | null = null;
   /** The occlusion totals over this frame's views at the last `prepareViews`, or null when no view ran it. */
   private occlusion: OcclusionTotals | null = null;
+  private readonly occlusionTotals: OcclusionTotals = { views: 0, occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 };
   /** The debug tints' materials by colour (0xRRGGBB, and whether flat). */
   private readonly tintMaterials = new Map<string, StandardMaterial>();
   private readonly drawing: ViewDrawing;
@@ -370,6 +459,7 @@ export class BabylonMeshes implements BabylonFeature {
 
   constructor(private readonly host: BabylonMeshHost) {
     this.batches = new MeshBatches(host.scene);
+    this.leaving = { batches: this.batches, occludable: true };
     this.clusters = ClusterDraws.create(host.scene, () => {}); // renderers move to it at the sync after it's ready
     this.drawing = {
       owns: (mesh) => this.batches.owns(mesh) || !!this.clusters?.owns(mesh),
@@ -486,7 +576,9 @@ export class BabylonMeshes implements BabylonFeature {
     // Slots numbered anew: what they chose last frame was another renderer's.
     this.choices.update(results, casters, membership !== this.choicesMembership);
     this.choicesMembership = membership;
-    for (const e of this.meshRenderers.values()) {
+    const entries = this.entries;
+    for (let ei = 0; ei < entries.length; ei++) {
+      const e = entries[ei]!;
       const r = e.renderer;
       const was = e.chosen;
       if (kept && was) {
@@ -499,19 +591,18 @@ export class BabylonMeshes implements BabylonFeature {
       e.chosen = null;
       e.at = frame;
       e.occludable = r.occlusion !== "none";
-      for (const ld of allDrawables(e)) {
-        this.batches.leave(ld.d);
-        ld.d.setOccludable(e.occludable);
-      }
-      e.shown.length = 0;
+      this.leaving.occludable = e.occludable;
+      eachDrawable(e, leaveAll, this.leaving);
+      e.shown.begin();
       const n = e.sources?.length ?? 0;
+      const clusters = e.clusters;
       if (!n || !r.isActiveAndEnabled) {
-        for (const c of e.clusters) {
-          c?.setHidden(true);
-          c?.setCasts(false);
+        for (let i = 0; i < clusters.length; i++) {
+          clusters[i]?.setHidden(true);
+          clusters[i]?.setCasts(false);
         }
         this.sweep(r, e, frame);
-        e.chosen = { slot: NOWHERE, membership, occlusion: r.occlusion };
+        e.chosen = choose(e, NOWHERE, membership, r.occlusion);
         continue;
       }
       const slot = service.slotOf(r);
@@ -595,7 +686,10 @@ export class BabylonMeshes implements BabylonFeature {
           }
         }
       }
-      for (const c of e.clusters) c?.setHidden(c.drawnAt !== frame);
+      for (let i = 0; i < clusters.length; i++) {
+        const c = clusters[i];
+        c?.setHidden(c.drawnAt !== frame);
+      }
       // Casters: the main view's caster levels (LOD-culled groups cast at their coarsest level within the tier's
       // shadow distance; hidden ones still cast); a renderer without a slot casts LOD0, as its views draw it.
       let casterLevel = r.castShadows ? 0 : LOD_CULLED;
@@ -604,7 +698,10 @@ export class BabylonMeshes implements BabylonFeature {
       // cascade (`clusterShadows.ts`); the cluster draws settle it for the kept cascades (ADR 0741). Its classic caster
       // stays in the casters pass, marked: point, spot and plain directional maps draw it, cascades that draw cluster
       // casters leave it out (the expander). One kept off screen (hidden in the camera views) casts classic only.
-      for (const c of e.clusters) c?.setCasts(casterLevel !== LOD_CULLED && c.drawnAt === frame);
+      for (let i = 0; i < clusters.length; i++) {
+        const c = clusters[i];
+        c?.setCasts(casterLevel !== LOD_CULLED && c.drawnAt === frame);
+      }
       // An impostor casts as its model's last mesh level (ADR 0770 §5): a card turned to the light would cast a flat shape.
       // During the main view's crossfade the casters draw both levels with its fade values, dithered in the shadow map as
       // on screen (`lodFadeShadows.ts`), so the shadow doesn't pop at the midpoint. Unreal's dithered LOD transition runs
@@ -632,7 +729,7 @@ export class BabylonMeshes implements BabylonFeature {
         this.batches.add(this.use(r, e, i, casterLevel, false)!, CASTERS_PASS, casterMeshes, true, clustered);
       }
       this.sweep(r, e, frame);
-      if (!tinting && slot >= 0 && allThin(e.keys)) e.chosen = { slot, membership, occlusion: r.occlusion };
+      if (!tinting && slot >= 0 && allThin(e.keys)) e.chosen = choose(e, slot, membership, r.occlusion);
     }
     this.batches.endPasses();
     clusters?.setDrawing(anyClusters);
@@ -645,10 +742,15 @@ export class BabylonMeshes implements BabylonFeature {
     this.stats = first !== undefined ? service.stats(first) : null;
     // Occlusion over every view that ran it this frame (ADR 0543 §6).
     let occ: OcclusionTotals | null = null;
-    for (const v of views) {
+    for (let k = 0; k < views.length; k++) {
+      const v = views[k]!;
       const o = v.result ? service.stats(v.visibility.key)?.occlusion : null;
       if (!o) continue;
-      occ ??= { views: 0, occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 };
+      if (!occ) {
+        // The kept record (`diagnostics` copies it): a frame that ran occlusion makes nothing.
+        occ = this.occlusionTotals;
+        occ.views = occ.occluders = occ.triangles = occ.tested = occ.culled = occ.ms = 0;
+      }
       occ.views++;
       occ.occluders += o.occluders;
       occ.triangles += o.triangles;
@@ -725,15 +827,10 @@ export class BabylonMeshes implements BabylonFeature {
    * meshes); the rest of its pool is disabled, so nothing that draws the scene's meshes as a whole draws them.
    */
   private sweep(r: MeshRenderer, e: MeshEntry, frame: number): void {
-    const active = r.isActiveAndEnabled;
-    for (const part of e.levels) for (let l = 0; l < part.length; l++) {
-      const ld = part[l];
-      if (ld) ld.d.setEnabled(active && ld.frame === frame);
-    }
-    if (e.fades.size) for (const perView of e.fades.values()) for (const part of perView) for (const ld of part ?? []) ld?.d.setEnabled(active && ld.frame === frame);
-    for (const ld of e.tints.values()) ld.d.setEnabled(active && ld.frame === frame);
-    e.meshes.length = 0;
-    for (const d of e.shown) if (d.mesh) e.meshes.push(d.mesh);
+    this.sweeping.on = r.isActiveAndEnabled;
+    this.sweeping.frame = frame;
+    eachDrawable(e, enableIfDrawn, this.sweeping);
+    showMeshes(e);
   }
 
   release(c: Component): void {
@@ -742,6 +839,12 @@ export class BabylonMeshes implements BabylonFeature {
     if (e) {
       this.releaseAll(e);
       this.meshRenderers.delete(c);
+      // Swap-remove from the list: the last entry takes its place.
+      const last = this.entries.pop()!;
+      if (last !== e) {
+        last.index = e.index;
+        this.entries[e.index] = last;
+      }
     }
     this.host.materials.release(c);
   }
@@ -750,6 +853,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.batches.dispose();
     this.clusters?.dispose();
     this.meshRenderers.clear();
+    this.entries.length = 0;
     for (const m of this.tintMaterials.values()) m.dispose();
     this.tintMaterials.clear();
     this.debugMaterials?.dispose();
@@ -766,8 +870,9 @@ export class BabylonMeshes implements BabylonFeature {
       for (let i = 0; i < list.length; i++) out.push(list[i]!);
       return;
     }
-    for (const e of this.meshRenderers.values()) {
-      const r = e.renderer;
+    const entries = this.entries;
+    for (let k = 0; k < entries.length; k++) {
+      const e = entries[k]!, r = e.renderer;
       if (r.castShadows && r.isActiveAndEnabled) for (let i = 0; i < e.meshes.length; i++) out.push(e.meshes[i]!);
     }
     for (const m of this.batches.thinCasters()) out.push(m);
@@ -775,7 +880,7 @@ export class BabylonMeshes implements BabylonFeature {
 
   /** ADR 0276: whether every renderer's model has loaded (the material library's own loading is the renderer's to check). */
   loaded(): boolean {
-    for (const m of this.meshRenderers.values()) if (m.sources === null) return false;
+    for (let k = 0; k < this.entries.length; k++) if (this.entries[k]!.sources === null) return false;
     return true;
   }
 
@@ -826,7 +931,7 @@ export class BabylonMeshes implements BabylonFeature {
    */
   *drawn(): Iterable<DrawnNode> {
     for (const [component, e] of this.meshRenderers) {
-      const shown = e.shown.filter((d) => d.enabled);
+      const shown = e.shown.items.filter((d) => d.enabled);
       if (!shown.length) continue;
       yield { component, shape: { kind: "meshes", meshes: e.meshes }, order: PICK_ORDER.depthTested, materials: shown.map((d) => drawnMaterial(d.draw.material)) };
     }
@@ -849,8 +954,11 @@ export class BabylonMeshes implements BabylonFeature {
   private expire(): void {
     if (this.syncs - this.expiredAt < EXPIRE_EVERY) return;
     this.expiredAt = this.syncs;
-    for (const e of this.meshRenderers.values()) {
-      for (const part of e.levels) {
+    const entries = this.entries;
+    for (let k = 0; k < entries.length; k++) {
+      const e = entries[k]!;
+      for (let i = 0; i < e.levels.length; i++) {
+        const part = e.levels[i]!;
         // Level 0 too: with levels per view a renderer drawn at a coarser level (or not at all) gives its LOD0 back.
         // Without levels per view every sync draws (and so keeps) it.
         for (let level = 0; level < part.length; level++) {
@@ -896,7 +1004,7 @@ export class BabylonMeshes implements BabylonFeature {
     let byModel = this.looks.get(r.material);
     if (!byModel) this.looks.set(r.material, (byModel = new Map()));
     let look = byModel.get(r.mesh);
-    if (!look) byModel.set(r.mesh, (look = { sync: -1, version: 0, sources: null, slots: [], material: null, drawnBy: null, drawn: [], fogless: [], mode: "auto" }));
+    if (!look) byModel.set(r.mesh, (look = newLook()));
     return this.lookNow(look, r);
   }
 
@@ -933,7 +1041,7 @@ export class BabylonMeshes implements BabylonFeature {
   /** Whether `r` still is what `entry` was synced from; one that only moved takes its new place. */
   private unchanged(world: World, r: MeshRenderer, e: MeshEntry, lightmaps: WorldLightmaps): boolean {
     const s = e.synced;
-    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.receiveDecals !== s.receiveDecals || r.contributeGI !== s.contributeGI || r.sortingOffset !== s.sortingOffset || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainMaterials) return false;
+    if (!s || s.epoch !== this.epoch || r.mesh !== s.mesh || r.material !== s.material || r.variant || r.castShadows !== s.castShadows || r.receiveShadows !== s.receiveShadows || r.receiveDecals !== s.receiveDecals || r.contributeGI !== s.contributeGI || r.sortingOffset !== s.sortingOffset || r.isActiveAndEnabled !== s.active || world.layers[s.entity] !== s.layer || !r._plainSlots || r._plainMaterials !== s.plain) return false;
     // Same model and material as synced from, so the same look (looks are kept for good): no lookups to find it.
     const look = this.lookNow(s.look, r);
     if (look.version !== s.version) return false;
@@ -944,8 +1052,8 @@ export class BabylonMeshes implements BabylonFeature {
       if (s.active && matrixChanged(e, world.worldMatrix(s.entity), s.entity * 16)) {
         e.areas = null;
         Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
-        for (const ld of allDrawables(e)) ld.d.setMatrix(tmpMatrix);
-        for (const c of e.clusters) c?.setMatrix(e.matrix!, 0);
+        eachDrawable(e, placeAt, tmpMatrix);
+        for (let i = 0; i < e.clusters.length; i++) e.clusters[i]?.setMatrix(e.matrix!, 0);
       }
     }
     if (s.lightmapped) lightmaps.keep();
@@ -1009,8 +1117,9 @@ export class BabylonMeshes implements BabylonFeature {
     e.clusters = [];
     e.levels = [];
     e.keys = [];
-    e.shown = [];
-    e.meshes = [];
+    e.shown.begin();
+    e.shown.end();
+    e.meshes.length = 0;
   }
 
   /**
@@ -1037,7 +1146,6 @@ export class BabylonMeshes implements BabylonFeature {
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, level > 0 ? `${r.node.name}:${src.name}:lod${level}` : `${r.node.name}:${src.name}`, e.matrix ? tmpMatrix : undefined);
     d.setOccludable(e.occludable);
-    if (d.mesh) setMeshGeometryFlag(d.mesh, GEOMETRY_FLAG_RECEIVES_DECALS, r.receiveDecals); // ADR 0785 §6.3
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset); // LOD levels share LOD0's UV2 (ADR 0690 §2)
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
@@ -1055,7 +1163,6 @@ export class BabylonMeshes implements BabylonFeature {
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:fade`, e.matrix ? tmpMatrix : undefined);
     d.setOccludable(e.occludable);
-    if (d.mesh) setMeshGeometryFlag(d.mesh, GEOMETRY_FLAG_RECEIVES_DECALS, r.receiveDecals); // ADR 0785 §6.3
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset);
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
@@ -1071,8 +1178,9 @@ export class BabylonMeshes implements BabylonFeature {
     const { materials, probes } = this.host;
     let entry = known;
     if (!entry) {
-      entry = { renderer: r, synced: null, chosen: null, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: [], levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null, clusters: [] };
+      entry = { renderer: r, synced: null, chosen: null, choice: { slot: NOWHERE, membership: -1, occlusion: r.occlusion }, index: this.entries.length, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: new Refill(), levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null, clusters: [], ownLook: null };
       this.meshRenderers.set(r, entry);
+      this.entries.push(entry);
     }
     entry.synced = null;
     entry.reflecting.length = 0;
@@ -1098,9 +1206,7 @@ export class BabylonMeshes implements BabylonFeature {
     const moved = visible && (sources?.length ?? 0) > 0 && matrixChanged(entry, world16, e * 16);
     if (moved) entry.areas = null;
     const debug = this.lightmapDebug;
-    // ADR 0785 §6.3: the decal bit is a mesh's, so a renderer that refuses decals draws its own mesh, never an instance
-    // of one shared with receivers. (A `DrawKey.receiveDecals` in meshBatches.ts would let refusers instance together.)
-    const mode = r.receiveDecals ? this.instancingFor(r) : "off";
+    const mode = this.instancingFor(r);
     // Its baked lightmap (ADR 0690 §7): null when it has none, or moved since it got one.
     const lightmap = sources?.length ? lightmaps.slotsOf(r) : null;
     let changed = !same;
@@ -1124,6 +1230,9 @@ export class BabylonMeshes implements BabylonFeature {
       key.applyFog = !materials.fogless(base);
       key.layer = r.node.layer; // ADR 0696: another layer is another batch
       key.sortingOffset = Number.isFinite(r.sortingOffset) ? r.sortingOffset : 0; // ADR 0779 §5: so is another sorting offset
+      // ADR 0785 §6.3: the decal bit is a mesh's (an instance draws with its source's), so renderers that refuse decals
+      // draw in batches of their own, never as instances of a mesh shared with receivers; they still instance together.
+      key.receiveDecals = r.receiveDecals;
       const slot = lightmap?.slot(i) ?? null;
       key.lightmap = slot && canLightmap(drawn) ? slot.atlas : null;
       entry!.lightmaps[i] = key.lightmap ? slot : null;
@@ -1167,17 +1276,21 @@ export class BabylonMeshes implements BabylonFeature {
       ld0.d.setEnabled(visible);
       for (let level = 1; level < part.length; level++) part[level]?.d.setEnabled(false);
     });
-    if (!this.perView && (changed || entry.shown.length !== (sources?.length ?? 0) || entry.shown.some((d, i) => entry!.levels[i]?.[0]?.d !== d))) {
-      entry.shown = entry.levels.map((part) => part[0]!.d);
-      entry.meshes = entry.shown.flatMap((d) => (d.mesh ? [d.mesh] : []));
+    const shown = entry.shown.items;
+    if (!this.perView && (changed || shown.length !== (sources?.length ?? 0) || shown.some((d, i) => entry!.levels[i]?.[0]?.d !== d))) {
+      entry.shown.begin();
+      for (let i = 0; i < entry.levels.length; i++) entry.shown.push(entry.levels[i]![0]!.d);
+      showMeshes(entry);
     }
     if (!this.perView) entry.at = this.syncs;
     if (changed || entry.active !== visible || entry.casts !== r.castShadows) entry.chosen = null;
     entry.active = visible;
     entry.casts = r.castShadows;
-    if (!sources || debug || variant || r.variant || !r._plainMaterials) return;
-    const look = this.lookOf(r);
-    entry.synced = { look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
+    if (!sources || debug || variant || r.variant || !r._plainSlots) return;
+    // ADR 0049: renderer-wide overrides change the renderer's own copy in place, so it keeps its own look (W2-A).
+    const plain = r._plainMaterials;
+    const look = plain ? this.lookOf(r) : this.lookNow((entry.ownLook ??= newLook()), r);
+    entry.synced = { plain, look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
   }
 
   /**

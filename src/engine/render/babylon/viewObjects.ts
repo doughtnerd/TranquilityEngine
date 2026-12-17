@@ -7,8 +7,10 @@
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { ViewDrawing } from "./feature";
-import { Refill } from "./refill";
-import type { CascadeExpander } from "./shadowCulling";
+import { Refill, type Sink } from "./refill";
+import type { Plane } from "@babylonjs/core/Maths/math.plane.js";
+import type { CasterSize } from "../visibility/casterCulling";
+import type { CascadeExpander, Casters } from "./shadowCulling";
 
 /**
  * @internal The object lists of a frame's views, rebuilt each frame into arrays it keeps.
@@ -79,18 +81,45 @@ export class ViewObjectLists {
   }
 }
 
-/** @internal The drawings' cascade expanders as one (the first that claims a caster expands it), or null without any. */
-export function cascadesOf(drawings: readonly ViewDrawing[]): CascadeExpander | null {
-  const all = drawings.map((d) => d.cascades).filter((c): c is CascadeExpander => c !== null);
-  if (all.length <= 1) return all[0] ?? null;
-  return {
-    begin: (...args) => {
-      for (const c of all) c.begin(...args);
-    },
-    expand: (mesh, out) => all.some((c) => c.expand(mesh, out)),
-    claims: (mesh) => all.some((c) => c.claims(mesh)),
-    changes: (out) => {
-      for (const c of all) c.changes(out);
-    },
-  };
+/**
+ * @internal The drawings' cascade expanders as one (the first that claims a caster expands it), kept from frame to frame:
+ * `of` answers null without any, the one expander alone, or itself over a list refilled in place (W2-A: before, a new
+ * object with four closures and two lists each frame).
+ */
+export class CascadeUnion implements CascadeExpander {
+  private readonly all: CascadeExpander[] = [];
+
+  /** The expanders of `drawings` as one, or null without any. */
+  of(drawings: readonly ViewDrawing[]): CascadeExpander | null {
+    const all = this.all;
+    let n = 0;
+    for (let j = 0; j < drawings.length; j++) {
+      const c = drawings[j]!.cascades;
+      if (c) all[n++] = c;
+    }
+    if (all.length !== n) all.length = n;
+    return n === 0 ? null : n === 1 ? all[0]! : this;
+  }
+
+  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null, clustered: boolean): void {
+    const all = this.all;
+    for (let i = 0; i < all.length; i++) all[i]!.begin(list, layer, which, planes, size, boxes, clustered);
+  }
+
+  expand(mesh: AbstractMesh, out: AbstractMesh[]): boolean {
+    const all = this.all;
+    for (let i = 0; i < all.length; i++) if (all[i]!.expand(mesh, out)) return true;
+    return false;
+  }
+
+  claims(mesh: AbstractMesh): boolean {
+    const all = this.all;
+    for (let i = 0; i < all.length; i++) if (all[i]!.claims(mesh)) return true;
+    return false;
+  }
+
+  changes(out: Sink<number>): void {
+    const all = this.all;
+    for (let i = 0; i < all.length; i++) all[i]!.changes(out);
+  }
 }
