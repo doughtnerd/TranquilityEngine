@@ -828,3 +828,13 @@
 - **Yes:** many-lights counters go on public `FrameStats` and the `compare.mjs` gates are un-skipped (queued to the
   0783 waves 3–5 lead); water events' ~6.5 KB a frame residue accepted for now; on-demand debug image (8 B a pixel)
   and reference sums (32 B a pixel) accepted.
+
+## 2026-12-17: no-GPU program merged the VSM local-light forward lookup (owner asked)
+
+- `vsm/receiver.ts` `mycoVsmLocalLight`: face, mip from footprint, first valid page, bias, 2×2 bilinear compare;
+  KSL `VSM_LOCAL_MAPS` (`vsmLocalReaches`: no maps or out of range reads lit). Per-light forward rows in
+  `VsmBuffers.lights` from `VirtualShadows.firstForwardLight`; the material binds them where the mask doesn't fit.
+- **Fix:** a draw into a target of another size computes its own footprint (also changes the sun's forward lookup).
+- **Cost:** ~17 buffer reads and 4 depth loads per shadowed local light per forward pixel, up to 8 lights a mesh.
+- **Limits:** probe captures read the previous frame's maps; forward draws mark no pages; no soft forward filtering.
+- **Checks:** typecheck clean after merge; 166 tests in 14 files; naga 28/28.
