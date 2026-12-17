@@ -194,14 +194,14 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
       CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? `${WGSL_DEFINITIONS}${VSM_WGSL_DEFINITIONS}` : GLSL_DEFINITIONS,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? `${WGSL_BEFORE_LIGHTS}${VSM_WGSL_BEFORE_LIGHTS}` : GLSL_BEFORE_LIGHTS,
       // The one plugin at the `lightShadow` point: Babylon would join a second plugin's code for the same pattern into a
-      // duplicated light loop, so skin's thick transmission (ADR 0785 §5.3, WGSL only, first: it reads the light's shadow
+      // duplicated light loop, so skin's thick transmission (ADR 0785 §5.3, first: it reads the light's shadow
       // map, not `shadow`, and adds its own transmitted light), the cookies' statement (ADR 0785 §2.4: it scales the
       // lighting, not the shadow), the virtual shadow maps' (ADR 0782 §5), the cloud shadows' (ADR 0723) and the
       // many-lights ratio (ADR 0783 §1) ride here.
       ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", {
         lightShadow: wgsl
           ? `${skinThickTransmissionPerLight()}\n${cookiePerLight("wgsl", ubo)}\n${VSM_WGSL_SHADOW}\n${WGSL_SHADOW}\n${cloudShadowPerLight("wgsl")}\n${manyLightsRatioPerLight()}`
-          : `${cookiePerLight("glsl", ubo)}\n${GLSL_SHADOW}\n${cloudShadowPerLight("glsl")}\n${manyLightsRatioPerLight()}`,
+          : `${skinThickTransmissionPerLight("glsl", ubo)}\n${cookiePerLight("glsl", ubo)}\n${GLSL_SHADOW}\n${cloudShadowPerLight("glsl")}\n${manyLightsRatioPerLight()}`,
       }),
     };
   }
