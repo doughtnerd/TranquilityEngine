@@ -76,6 +76,14 @@ export class DistanceFieldFeed {
   /** The instance table the field reads (`DistanceField.setInstances`). */
   readonly table = new FieldInstanceTable(256);
   readonly counts: FeedCounts = { renderers: 0, meshesWithoutField: 0 };
+  /**
+   * ADR 0784 §4 (T24): per instance row, the renderer it draws for and which of the renderer's meshes it is (its index in
+   * the model's meshes), so GI's material rows follow; null (and -1) for terrain rows and free rows.
+   */
+  readonly rowRenderer: (MeshRenderer | null)[] = [];
+  readonly rowMesh: number[] = [];
+  /** Bumped whenever a row is added or removed. */
+  rowsVersion = 0;
 
   private readonly entries: Entry[] = [];
   private readonly entryOf = new Map<MeshRenderer, number>();
@@ -151,6 +159,7 @@ export class DistanceFieldFeed {
     }
     if (old) {
       this.table.remove(old.row);
+      this.ownRow(old.row, null, -1);
       this.field.setHeightmap(old.heightmap, null);
       this.freeHeightmaps.push(old.heightmap);
       this.terrains.delete(id);
@@ -166,6 +175,7 @@ export class DistanceFieldFeed {
     // Ground is solid below: the box reaches a band below the lowest sample.
     const box = [0, lo - 4 * map.cell, 0, (map.columns - 1) * map.cell, hi, (map.rows - 1) * map.cell];
     const row = this.table.add(matrix, { source: (INSTANCE_SOURCE.HEIGHTMAP << INSTANCE_SOURCE.KIND_SHIFT) | heightmap, localBox: box, coverage: 1, flags: 0, material: NONE });
+    this.ownRow(row, null, -1);
     this.terrains.set(id, { row, heightmap, map });
   }
 
@@ -187,12 +197,14 @@ export class DistanceFieldFeed {
       if (shape) {
         this.describe(shape.kind << INSTANCE_SOURCE.KIND_SHIFT, shape.box, shape.kind === INSTANCE_SOURCE.PLANE || shape.kind === INSTANCE_SOURCE.QUAD ? INSTANCE_FLAGS.TWO_SIDED : 0);
         entry.parts.push({ row: this.table.add(this.instanceMatrix(m, e * 16, null), this.desc), mesh: -1, unpose: null });
+        this.ownRow(entry.parts[0]!.row, r, 0);
       }
     } else {
       // One mesh named on its own (`#Part`) may be drawn in its node's space: its model-space twin says the pose.
       const single = meshes.length === 1 && ref.includes("#") && !ref.endsWith(MODEL_SPACE_SUFFIX);
       const twin = single ? (meshesIfLoaded(ref + MODEL_SPACE_SUFFIX)?.[0] ?? null) : null;
-      for (const mesh of meshes) {
+      for (let i = 0; i < meshes.length; i++) {
+        const mesh = meshes[i]!;
         const stored = ((twin ?? mesh) as FieldedMesh).distanceField?.field ?? null;
         const number = stored ? this.meshFor(stored) : -1;
         const unpose = twin && twin.data !== mesh.data ? inversePose(twin) : null;
@@ -201,16 +213,29 @@ export class DistanceFieldFeed {
           entry.withoutField++;
           this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | INSTANCE_SOURCE.INDEX_MASK, positionBox(twin ?? mesh), 0);
           entry.parts.push({ row: this.table.add(this.instanceMatrix(m, e * 16, unpose), this.desc), mesh: -1, unpose });
+          this.ownRow(entry.parts[entry.parts.length - 1]!.row, r, i);
           continue;
         }
         const f = stored;
         this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | number, [f.min[0], f.min[1], f.min[2], f.min[0] + f.dims[0] * f.voxel, f.min[1] + f.dims[1] * f.voxel, f.min[2] + f.dims[2] * f.voxel], 0);
         entry.parts.push({ row: this.table.add(this.instanceMatrix(m, e * 16, unpose), this.desc), mesh: number, unpose });
+        this.ownRow(entry.parts[entry.parts.length - 1]!.row, r, i);
       }
     }
     this.entryOf.set(r, this.entries.length);
     this.entries.push(entry);
     return entry;
+  }
+
+  /** Row `row` draws mesh `mesh` of `r` (null: a terrain's or a free row). */
+  private ownRow(row: number, r: MeshRenderer | null, mesh: number): void {
+    while (this.rowRenderer.length <= row) {
+      this.rowRenderer.push(null);
+      this.rowMesh.push(-1);
+    }
+    this.rowRenderer[row] = r;
+    this.rowMesh[row] = r ? mesh : -1;
+    this.rowsVersion++;
   }
 
   private describe(source: number, box: readonly number[], flags: number): void {
@@ -224,6 +249,7 @@ export class DistanceFieldFeed {
     const entry = this.entries[i]!;
     for (const part of entry.parts) {
       this.table.remove(part.row);
+      this.ownRow(part.row, null, -1);
       if (part.mesh >= 0) this.releaseMesh(part.mesh);
     }
     this.entryOf.delete(entry.renderer);
