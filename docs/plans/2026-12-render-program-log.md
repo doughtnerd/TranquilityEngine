@@ -865,3 +865,18 @@
   pass ~15–16 textures. No 0698 warm-up for the new variants.
 - **Merge:** one conflict in the night-city `FeatureStation.ts` (GI's `"gi"` feature and the lights' hold constants).
 - **Checks:** typecheck clean; 472 tests in 47 files; 65 node bench tests.
+
+## 2026-12-17: no-GPU program merged 0782 wave 5 (T25, T26) and 0781 wave 5 in part
+
+- **T25:** one cluster shadow view per virtual view (not per map: up to 110 culls a view), no planes or occlusion,
+  error from the camera eye at 1/(footprint·2^bias); cutout clusters cast through classic levels under VSM.
+- **T26:** Babylon-path casters (graph foliage, alpha clip) into CPU-placed pages (the GPU's page list can't be read
+  in the same frame), capped at `babylonPageDraws` (128), taking turns; a ShadowGenerator subclass draws one atlas
+  slot per page; merged last into composite pages. Sun only.
+- **0781 wave 5:** render-texture cameras and probe captures draw clusters (`clusterCapture`, views 4 → 8).
+- **Merge:** conflict in `virtualShadowTask.ts` with 0783 T22's pulled views; the coordinator routed the casters
+  through both paths (`encodeCasters`, called from `encodeView` and from `VsmPages.drawPages`).
+- **Owner:** editor picking (sync `pick` vs async `readId`: make picking async, add a pick kernel, or keep classic
+  meshes for picking); classic casters of cluster instances are drawn twice into VSM (fix needs a `frameGraph.ts` route).
+- **Not built:** 0781 local-light cluster shadows with VSM off; Babylon-path draws into local maps.
+- **Checks:** typecheck clean after merge; 612 tests in 55 files; naga 39/39 (agent).
