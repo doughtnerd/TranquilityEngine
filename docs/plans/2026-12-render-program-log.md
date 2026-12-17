@@ -774,3 +774,18 @@
   rays and steps per tier, the fog's texel factor, debug colours; whether the views' mask comes out upside down.
 - **Not built:** per-step GPU timestamps, view legends, invalidated/evicted/pairs counters in the Profiler row.
 - **Checks:** 255 tests in 23 files; naga 27/27; merged with W2-B and W3-B cleanly, typecheck clean.
+
+## 2026-12-17: no-GPU program merged 0784 wave 3 (T22–T32, D47)
+
+- **Built:** GI material rows and feed (`giMaterialFeed.ts`), the world light grid (`giLightFeed.ts`, 32×16×32 cells,
+  32 lights a cell), voxel lighting in field bricks, world probes (84 words a probe) that publish to the probe volume,
+  the probe-volume source port, lightmaps inactive under GI, `Environment.indirectLighting`, `giWorldTask`, the
+  `--station gi` gates in `compare.mjs`; `BUILD_MESH_FIELDS = true` (D47).
+- **Memory:** voxel lighting 21 MB at 48³, 50 MB at 64³; world probes 1.9 or 4.4 MB.
+- **Deviations (owner):** voxel sizes 48/48/64, not 48/64/80 (a lighting voxel is a whole number of field voxels);
+  a new `DistanceField.merge` port; the GI station's page side waits for a public `Graphics.globalIllumination` switch.
+- **Limitations:** movers in stashed bricks are not voxel-lit; area lights as points; preExposure fixed at 1; no
+  counter read-back; probe priority round-robin.
+- **To tune on a GPU:** light-grid size, cell lights, hysteresis 0.9, voxel sizes, terrain albedo 0.25, sun cone,
+  sky mip rule, SH scale. Check the plaza at GI low on WebGPU: sun bounce, sign emissive, wall leaks, probe blotches.
+- **Checks:** typecheck clean after merge; 58 tests in 14 files; 62 node bench tests; naga on the new WGSL.
