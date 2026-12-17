@@ -46,6 +46,14 @@ export interface CascadeExpander {
   claims(mesh: AbstractMesh): boolean;
   /** Add to `out` the boxes where still casters came, went or changed since the last call. */
   changes(out: Sink<number>): void;
+  /**
+   * For shadow maps fed caster by caster (ADR 0782's virtual maps, `virtualShadowCasters.ts`), which can't take expanded
+   * sources: a number that changes whenever which of caster `mesh`'s instances cast through clusters changes (ADR 0781
+   * §7), the same number while it doesn't. Its claimed casters' thin instances are counted, and a mesh drawable's mesh.
+   */
+  clusterVersion(mesh: AbstractMesh): number;
+  /** Whether thin instance `instance` of caster `mesh` (0 for a mesh without any) casts through clusters. */
+  castsThroughClusters(mesh: AbstractMesh, instance: number): boolean;
 }
 
 /**

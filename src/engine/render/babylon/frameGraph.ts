@@ -677,7 +677,7 @@ export class BabylonFrame implements SceneFrame {
       contact = { pass, mask: null };
     }
     // ADR 0782: the sun's virtual shadow maps (WebGPU), marked from the same depth, drawn and projected before the render pass.
-    if (geometry) addVirtualShadowView(graph, scene, { index: i, camera, depth: geometry.geometryViewDepthTexture, casters: this.casterMeshes, viewport });
+    if (geometry) addVirtualShadowView(graph, scene, { index: i, camera, depth: geometry.geometryViewDepthTexture, casters: this.casterMeshes, viewport, clusters: this.expander });
 
     // ADR 0719: ambient occlusion from the finished scene depth and normals, before the render pass, whose lit materials
     // darken their ambient and environment light with it (behind the graph's back, so the render pass names it as a read).

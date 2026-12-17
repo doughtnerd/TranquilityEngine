@@ -22,6 +22,10 @@
  *   (a graph's vertex offset or alpha, `shadowDepthWrapper`) keeps its row, hidden from the raw raster and moving (so
  *   its pages are composed), and is listed in `pageCasters` for the renderer to draw into placed pages
  *   (`virtualShadowPageDraws.ts`); a moving one past `shadowMovesDistance` of the camera draws raw instead, rigid.
+ * - **Cluster casters** (ADR 0781 §7, 0782 T25): while the scene's cluster casters are drawn into the virtual maps (the
+ *   `clusters` port given to `update`: the frame's cascade expander, `meshBatches.ts`), the rows of instances that cast
+ *   through clusters are hidden, as the cascades leave their classic casters out: before, both drew (right depth, twice
+ *   the cost). A row's world and box stay, so it shows again where it stands when the instance stops.
  * - **Change detection:** a caster's row is set only when something it holds changed (world, thin instances, mover,
  *   bin, hidden), so a still scene sets nothing. A steady frame allocates nothing: entries, rows and boxes are made when
  *   a mesh first appears, and the frame walks arrays by index.
@@ -37,6 +41,7 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
+import type { CascadeExpander } from "./shadowCulling";
 import { casterMotion, stepCasterMotion, type CasterMotion } from "../lights/casterMotion";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import { SKIN_STRIDE } from "../skinning/skinKernel";
@@ -110,6 +115,8 @@ interface Entry {
   at: number;
   /** Where it was in the live list. */
   index: number;
+  /** The clusters port's `clusterVersion` for it when its rows were last written (`NO_CLUSTERS`: no port). */
+  clustered: number;
   /** Its world box (the union of its rows'), and its page draws' caster while some part takes the Babylon path (T26). */
   readonly box: Float32Array;
   page: VsmPageCaster | null;
@@ -134,6 +141,15 @@ interface BabylonInternals {
   geometry?: { uniqueId: number; getIndexBuffer(): { underlyingResource?: GpuBuffer; is32Bits?: boolean } | null } | null;
 }
 
+/**
+ * Which casters' instances cast through clusters into the virtual maps this frame (the frame's cascade expander), for
+ * `VsmCasterFeed.update`: null while the cluster casters aren't drawn into them.
+ */
+export type VsmClusteredCasters = Pick<CascadeExpander, "clusterVersion" | "castsThroughClusters">;
+
+/** An entry's `clustered` without a clusters port (no int32 version equals it). */
+const NO_CLUSTERS = Number.MIN_SAFE_INTEGER;
+
 /** What the feed uses of the core. */
 export type VsmFeedShadows = Pick<VirtualShadows, "addCaster" | "setCaster" | "removeCaster" | "addBin" | "removeBin">;
 
@@ -155,6 +171,7 @@ export class VsmCasterFeed {
   pageBoxes = new Float32Array(0);
   private readonly eye = new Float64Array(3);
   private movesDistance = Infinity;
+  private clusters: VsmClusteredCasters | null = null;
 
   constructor(
     private readonly shadows: VsmFeedShadows,
@@ -171,10 +188,12 @@ export class VsmCasterFeed {
 
   /**
    * This frame's casters (`meshes`, the cascades' caster list), seen from `eye` (the frame's camera; none: every
-   * distance is 0), with the tier's `shadowMovesDistance` (T26: past it a moving graph caster draws raw, rigid).
+   * distance is 0), with the tier's `shadowMovesDistance` (T26: past it a moving graph caster draws raw, rigid). `clusters`
+   * says which instances cast through clusters this frame (their rows hidden); null when cluster casters aren't drawn.
    */
-  update(meshes: readonly AbstractMesh[], eye?: { readonly x: number; readonly y: number; readonly z: number }, movesDistance = Infinity): void {
+  update(meshes: readonly AbstractMesh[], eye?: { readonly x: number; readonly y: number; readonly z: number }, movesDistance = Infinity, clusters: VsmClusteredCasters | null = null): void {
     const frame = ++this.frame;
+    this.clusters = clusters;
     this.eye[0] = eye ? eye.x : NaN;
     this.eye[1] = eye ? eye.y : NaN;
     this.eye[2] = eye ? eye.z : NaN;
@@ -185,7 +204,7 @@ export class VsmCasterFeed {
       if (!mesh || !mesh.isEnabled() || !mesh.isVisible) continue;
       let e = this.entries.get(mesh);
       if (!e) {
-        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, motion: casterMotion(frame), mover: false, at: frame, index: this.live.length, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null };
+        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, motion: casterMotion(frame), mover: false, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null };
         this.entries.set(mesh, e);
         this.live.push(e);
       }
@@ -267,7 +286,10 @@ export class VsmCasterFeed {
     const turned = e.mover !== mover || switched;
     e.mover = mover;
     this.pageOf(e, babylon);
-    if (!moved && !turned && !this.pending(e)) return;
+    const clustered = this.clusters ? this.clusters.clusterVersion(mesh) : NO_CLUSTERS;
+    const reclustered = clustered !== e.clustered;
+    e.clustered = clustered;
+    if (!moved && !turned && !reclustered && !this.pending(e)) return;
     this.write(e, moved);
   }
 
@@ -338,6 +360,7 @@ export class VsmCasterFeed {
     const pool = e.mover ? 1 : 0;
     const geometryId = (e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
     if (moved) e.box.set(EMPTY_BOX);
+    const clusters = this.clusters;
     for (let c = 0; c < e.casters.length; c++) {
       const instance = (c / e.parts.length) | 0;
       const part = e.parts[c % e.parts.length]!;
@@ -358,7 +381,8 @@ export class VsmCasterFeed {
       row.cutout = part.cutout;
       row.mover = e.mover;
       // A Babylon-path part's row stays (its box composes its pages) but draws nothing raw: the renderer draws it (T26).
-      row.hidden = !bin || part.babylon || (part.cutout && !part.alpha);
+      // One whose instance casts through clusters is drawn by the cluster pairs (T25).
+      row.hidden = !bin || part.babylon || (part.cutout && !part.alpha) || (clusters !== null && clusters.castsThroughClusters(mesh, instance));
       row.geometry = geometryId;
       row.material = part.material?.uniqueId ?? 0;
       row.version = part.alpha ? alphaVersion(part.alpha) : 0;

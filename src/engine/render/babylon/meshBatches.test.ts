@@ -390,6 +390,39 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect(cascade(true).map((m) => (m === own.mesh ? "own" : (m as Mesh).thinInstanceCount))).toEqual([3, "own"]);
   });
 
+  it("tells a caster-by-caster feed which casters source instances cast through clusters, and when that changes (0782 T25)", () => {
+    const src = sphereWithLevel();
+    const a = batches.acquire(key(src, "thin"), "a");
+    const b = batches.acquire(key(src, "thin"), "b");
+    const own = batches.acquire(key(src, "auto"), "own");
+    at(a, 0, 0, 0);
+    at(b, 2, 0, 0);
+    at(own, 4, 0, 0);
+    batches.setPassMode(true);
+    // A steady frame lists into the passes it kept (no `beginPasses`), as `meshes.ts` does.
+    const list = (clusters: boolean, fresh = false) => {
+      if (fresh) batches.beginPasses();
+      batches.add(a, CASTERS_PASS, []);
+      batches.add(b, CASTERS_PASS, [], true, clusters);
+      batches.add(own, CASTERS_PASS, [], true, clusters);
+      batches.endPasses();
+      const casters: AbstractMesh[] = [];
+      batches.passMeshes(CASTERS_PASS, casters);
+      return casters[0] as Mesh;
+    };
+    const source = list(true, true);
+    // Instance i of the casters source is the i-th drawable it lists (by id): a at x 0, b at x 2.
+    expect(source.thinInstanceGetWorldMatrices().slice(0, source.thinInstanceCount).map((w) => w.m[12])).toEqual([0, 2]);
+    expect([batches.castsThroughClusters(source, 0), batches.castsThroughClusters(source, 1), batches.castsThroughClusters(own.mesh!, 0)]).toEqual([false, true, true]);
+    const version = batches.clusterVersion(source);
+    expect(batches.clusterVersion(own.mesh!)).toBe(1);
+    expect(list(true)).toBe(source);
+    expect(batches.clusterVersion(source)).toBe(version); // nothing changed
+    list(false);
+    expect(batches.clusterVersion(source)).not.toBe(version);
+    expect([batches.castsThroughClusters(source, 1), batches.castsThroughClusters(own.mesh!, 0), batches.clusterVersion(own.mesh!)]).toEqual([false, false, 0]);
+  });
+
   describe("fade batches (ADR 0542 §4)", () => {
     const fadeKey = (src: ModelMesh, mode: DrawKey["mode"] = "auto"): DrawKey => ({ ...key(src, mode), fade: true });
 

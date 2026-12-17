@@ -9,8 +9,9 @@ import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { createVirtualShadows, type VirtualShadows } from "../vsm/index";
-import type { ClusterCasterBoxes } from "./clusterShadows";
-import { VirtualShadowClusters, type VsmClusterSource } from "./virtualShadowClusters";
+import { ClusterShadows, type ClusterCasterBoxes, type ClusterShadowDevice } from "./clusterShadows";
+import { VirtualShadowClusters, virtualShadowClustersDrawn, type VsmClusterSource } from "./virtualShadowClusters";
+import type { Scene } from "@babylonjs/core/scene.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function fakeDevice() {
@@ -154,6 +155,22 @@ describe("virtual shadow cluster casters on Babylon (ADR 0782 §4, T25)", () => 
     expect(t.rasterLog).toEqual(["clusters", "none"]);
     t.driver.encode(t.encoder, 0, view, null);
     expect(t.source.boxes).toBeNull();
+  });
+
+  it("says the scene's cluster casters are drawn only while its cluster draws upload and the culling lives (the feed's cue)", () => {
+    const scene = { onDisposeObservable: { addOnce: () => {} } } as unknown as Scene;
+    expect(virtualShadowClustersDrawn(scene)).toBe(false); // no cluster draws attached
+    const c = culling([]);
+    const attached = ClusterShadows.attach(scene, c.scene, fakeDevice().device as unknown as ClusterShadowDevice);
+    expect(virtualShadowClustersDrawn(scene)).toBe(true);
+    attached.setActive(false);
+    expect(virtualShadowClustersDrawn(scene)).toBe(false);
+    attached.setActive(true);
+    c.scene.lost = true;
+    expect(virtualShadowClustersDrawn(scene)).toBe(false);
+    c.scene.lost = false;
+    attached.dispose();
+    expect(virtualShadowClustersDrawn(scene)).toBe(false);
   });
 
   it("adds no view and makes nothing on the device in a steady frame", () => {

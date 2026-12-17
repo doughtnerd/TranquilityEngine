@@ -122,4 +122,17 @@ export class CascadeUnion implements CascadeExpander {
     const all = this.all;
     for (let i = 0; i < all.length; i++) all[i]!.changes(out);
   }
+
+  clusterVersion(mesh: AbstractMesh): number {
+    const all = this.all;
+    let v = 0;
+    for (let i = 0; i < all.length; i++) v = (v * 31 + all[i]!.clusterVersion(mesh)) | 0;
+    return v;
+  }
+
+  castsThroughClusters(mesh: AbstractMesh, instance: number): boolean {
+    const all = this.all;
+    for (let i = 0; i < all.length; i++) if (all[i]!.castsThroughClusters(mesh, instance)) return true;
+    return false;
+  }
 }

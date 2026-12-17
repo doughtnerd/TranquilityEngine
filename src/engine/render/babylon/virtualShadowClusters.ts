@@ -154,6 +154,16 @@ export class VirtualShadowClusters {
 const drivers = new WeakMap<object, VirtualShadowClusters>();
 
 /**
+ * @internal Whether `scene`'s cluster casters are drawn into its virtual maps this frame (its cluster draws upload their
+ * instances and the culling isn't lost): the caster feed then hides the classic casters of instances that cast through
+ * clusters (`VsmCasterFeed.update`'s `clusters`), as cascades that draw cluster casters leave them out.
+ */
+export function virtualShadowClustersDrawn(scene: Scene): boolean {
+  const source = clusterShadowsOf(scene);
+  return !!source && source.uploading && !source.clusterScene.lost;
+}
+
+/**
  * @internal The virtual shadow task's call for view `view` of `owner` (a scene's virtual shadow maps), after
  * `VirtualShadows.encodeView` and before `VsmRaster.encode`: `scene`'s cluster casters into the view's pages.
  */
