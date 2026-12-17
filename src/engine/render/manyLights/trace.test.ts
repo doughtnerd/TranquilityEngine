@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import { MANY_LIGHTS_TIERS } from "../lights/manyLightRules";
 import { CHAIN_LEVELS, CHAIN_MATH, chainSize } from "./depthChain";
 import { fakeGpu } from "./fakeGpu.testSupport";
-import { GOAL_SHORTEN, MARCH, SCREEN_MARCH, SCREEN_SOURCE, Trace, traceKernel, type TraceInputs } from "./trace";
+import { GOAL_SHORTEN, MARCH, SCREEN_MARCH, SCREEN_SOURCE, Trace, traceKernel, WAVE2_SOURCES, type TraceInputs } from "./trace";
+import { fieldVisibilitySource } from "../distanceField/traceShader";
+import { bindGroupLayoutEntries } from "../gpuKernels/webgpu";
 
 type F = (...a: (number | boolean | number[])[]) => unknown;
 const chainJs = CHAIN_MATH.js();
@@ -138,6 +140,18 @@ describe("the trace kernel", () => {
       { binding: 6, kind: "read" },
     ]);
   });
+  it("takes the distance field as its third source: 3D textures, the uniform block and the counters in its layout", () => {
+    const k = traceKernel({ ...WAVE2_SOURCES, distanceField: fieldVisibilitySource() });
+    expect(k.code).toContain("fieldMarchShadow(origin, goal, coneTan, FIELD_SHADOW_EXPAND)");
+    const field = k.bindings.slice(7);
+    expect(field.map((b) => b.binding)).toEqual([7, 8, 9, 10, 11, 12]);
+    expect(bindGroupLayoutEntries(field)).toEqual([
+      ...[7, 8, 9, 10].map((binding) => ({ binding, visibility: 4, texture: { sampleType: "unfilterable-float", viewDimension: "3d" } })),
+      { binding: 11, visibility: 4, buffer: { type: "uniform" } },
+      { binding: 12, visibility: 4, buffer: { type: "storage" } },
+    ]);
+  });
+
   it("records one dispatch over the sample pixels and makes nothing on a steady frame", () => {
     const gpu = fakeGpu();
     const trace = new Trace(gpu.device);

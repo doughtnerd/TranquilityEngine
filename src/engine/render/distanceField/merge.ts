@@ -119,6 +119,9 @@ class GpuDistanceField implements DistanceField {
   private readonly box = new Float32Array(6);
   private readonly zeros = new Uint32Array(FIELD_COUNTERS.WORDS);
   private frameNumber = 0;
+  /** This frame's rays add to the counters (`FIELD_GLOBALS.COUNT_RAYS`), and whether the last frame's did. */
+  private countRays = false;
+  private raysCounted = false;
   private readonly steps: number;
   private readonly bricksPerAxis: number;
   private readonly cpuCounts = { instances: 0, instancesWithoutField: 0, atlasBytes: 0, meshesAtMip: 0, meshesDropped: 0 };
@@ -188,7 +191,7 @@ class GpuDistanceField implements DistanceField {
       heightmaps: storage("heightmaps", MAX_HEIGHTMAPS * HEIGHTMAP.WORDS * 4),
       heights: storage("heights", this.heightCapacity * 4),
     };
-    this.bindings = { clipmaps: this.clipmapViews, sampler: this.sampler, uniforms: this.uniforms, version: 0 };
+    this.bindings = { clipmaps: this.clipmapViews, sampler: this.sampler, uniforms: this.uniforms, counters: this.buffers.counters, version: 0 };
 
     if (!this.supported) {
       this.pipeline = null;
@@ -260,13 +263,16 @@ class GpuDistanceField implements DistanceField {
     if (this.heightmapsChanged) this.uploadHeightmaps();
     this.updateAtlas(table);
     const work = this.schedule.plan(frame.eye, frame.cut, table);
-    this.writeUniforms();
     const counted = frame.readCounters === true && this.afterSubmit !== null;
+    this.countRays = counted;
+    this.writeUniforms();
     if (counted) {
       this.readback.setCpu(this.cpuCounts);
       this.readback.request(this.commands, this.buffers.counters);
     }
-    if (work || counted) encoder.clearBuffer(this.buffers.counters);
+    // Cleared after a counted frame too, so rays counted then aren't read with a later frame's.
+    if (work || counted || this.raysCounted) encoder.clearBuffer(this.buffers.counters);
+    this.raysCounted = counted;
     if (work) this.dispatch(encoder);
     this.encoder = null;
   }
@@ -488,6 +494,7 @@ class GpuDistanceField implements DistanceField {
     // §3's lever (only the coarse mip past this distance) stays off: quality first, the step cap bounds the cost.
     this.uniformF32[g + FIELD_GLOBALS.COARSE_DISTANCE] = 1e30;
     this.uniformU32[g + FIELD_GLOBALS.FRAME] = this.frameNumber;
+    this.uniformU32[g + FIELD_GLOBALS.COUNT_RAYS] = this.countRays ? 1 : 0;
     this.device.queue.writeBuffer(this.uniforms, 0, this.uniformU32, 0, FIELD_UNIFORMS.WORDS);
   }
 

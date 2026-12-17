@@ -27,7 +27,11 @@ import { shaderSource } from "../shaderSource/shaderSource";
 export interface VisibilityBinding {
   /** Offset from the first binding the kernel gives the source. */
   readonly offset: number;
-  readonly kind: "read" | "texture" | "depthTexture" | "uniform";
+  /**
+   * `read`/`storage` a read-only/read-write storage buffer, `texture` a 2D and `texture3d` a 3D unfilterable float
+   * texture, `uniform` a uniform buffer.
+   */
+  readonly kind: "read" | "storage" | "texture" | "texture3d" | "depthTexture" | "uniform";
 }
 
 /** A tracer behind the contract. */
