@@ -630,6 +630,59 @@ projection and anything in the frame graph stay with leads.
 
 **Guard:** `render/vsm/` imports no Babylon (the existing `babylonImports` guard, extended to the folder).
 
+## As built: wave 3
+
+Built without a GPU: kernel decisions are KSL rules tested as JavaScript, every module's WGSL validated with naga,
+wiring tested on NullEngine or a recording device. The numbers a GPU spike would set use this record's defaults and
+are listed under "To tune on GPU".
+
+- **T10, the mover rule** is `lights/casterMotion.ts` (`stepCasterMotion`, `resetCasterMotion`,
+  `CASTER_SETTLE_FRAMES`, `settleAgain`), shared by `cascadeCache.ts` and `virtualShadowCasters.ts`
+  (`cachedCascade.ts` re-exports it). Moving it fixed the VSM caster feed's doubling, which never fired; a fidgeter's
+  first move there now lasts 60 frames, as on the cascades.
+- **The stale composite index** (wave 2's open item): `vsm/manage.ts` clears `pageTable[].composite` at each frame's
+  start and when a page is reclaimed.
+- **T20, sun bands and pool pressure (§1, §3).** Each level keeps its own band angle and base; `pageMath.ts`'s
+  `bandLevel` picks the one level re-based a frame (the level most out of band, by ratio), and a turn larger than
+  `SUN_JUMP_DEGREES` (1°) re-bases them all. `vsm/maps.ts` writes a base and a depth range per level. Pool pressure is
+  `vsm/pressure.ts`, stepped on the CPU from the read-back counters (`counters.arrivals`): failures above 1% of
+  requests for 8 frames add 0.5 to `lodBias`, 120 clean frames take 0.25 off, up to 2; it reaches marking, projection
+  and receivers through `PARAMS.PRESSURE_BIAS` and `material.sunBias`. Under the 0780 tiers' level ranges
+  (decision D46), levels 14 and up are never re-based on a turn alone.
+- **T16, SMRT (§5)** is in `vsm/project.ts` with its rules in `vsm/rules.ts` (`vsmTraces`, `vsmRayOffset`,
+  `vsmRayLength`, `vsmRayStep`, `vsmRayBlocked`, `vsmRayReach`, `vsmRaysClear`, `vsmRaysLit`). Rays run for `pcss`
+  with a cone above 0 (clamped to `VSM_MAX_CONE_DEGREES`, 10°): a golden-angle spiral rotated by interleaved gradient
+  noise that turns each frame, geometric steps from 2 texels out to the casters' nearest depth (`MAP.CASTERS_NEAR`),
+  a coarser level where a page is missing, and the lit skip over the min/max blocks when the rays reach 12 texels or
+  less. Rays × steps per tier: Medium 2 × 4, High 4 × 6, Ultra 8 × 8; `pcf` and hard suns take the hard filter.
+- **T17, volumetric fog (§5).** Under virtual shadows (`volumetricLayout`'s `shadow: "virtual"`, define
+  `VOL_SUN_VSM`, WGSL only), the media pass reads the sun through `vsm/receiver.ts`'s `mycoVsmSun` at a footprint of
+  1.5 × the coarse level's texel, so the fog reads the always-resident coarse pages; the coarse level is
+  `virtualShadowMaterialState(scene).coarseLevel`. The pass binds the two pools (14 textures in all) and the page
+  table, maps, lists and items as storage.
+- **T18, debug views (§8)** are `babylon/virtualShadowDebugView.ts`: one raw WebGPU full-screen pass after the frame,
+  as `giDebugView.ts`, over the camera's rectangle, with the colours as KSL in `vsm/debugColours.ts`. The projection
+  mask carries what they show, so the views cost nothing when hidden: r the sun, g the share of rays that ran, b the
+  level read from the first (0: no page), a `vsmDebugCode` (the cache state, `vsmCacheState`, and a hash of the
+  physical page). `vsmCache` shows composite pages yellow, not blue, so they stand apart from `vsmRays`' blue.
+  `vsmPool` lays the static then the composite pool side by side at one scale. `DebugView` gains the five views
+  (`renderPolicy.ts`, `isVirtualShadowDebugView`).
+- **T19, editor.** The View menu's five "Shadow …" entries are disabled with the reason
+  (`virtualShadowViewsUnsupported`: WebGL2, or a tier whose shadows aren't virtual) through the viewport port's
+  `virtualShadowViewsUnavailable()`. The Profiler's "Shadow pages" row shows requested pages, with resident, drawn and
+  composed beside them, and failures and the pool-pressure bias when there are any; `RenderStats` carries them as
+  six `vsm*` fields rather than one `shadowPages` object.
+- **Not built in wave 3:** per-step GPU timestamps (§8), legends for the five views, the counters for invalidated,
+  evicted and pairs in the row.
+
+**To tune on GPU:** `SUN_JUMP_DEGREES`; `VSM_MAX_CONE_DEGREES`; the lit skip's 12-texel reach; the 2-texel first
+step; the pressure constants; rays and steps per tier; the fog's 1.5 × coarse texel; the debug colours and their
+alpha. Also to check on GPU: the mask's orientation in the debug views (top-left against bottom-up).
+
+**References for wave 3:** Unreal Engine's VSM documentation (`r.Shadow.Virtual.SMRT.*`, the visualisation modes);
+poqpoq Sundial (above); Blender EEVEE's shadow tracing (`eevee_shadow_tracing.bsl.hh`, ideas only); Jimenez,
+"Next Generation Post Processing in Call of Duty: Advanced Warfare", SIGGRAPH 2014 (interleaved gradient noise).
+
 ## References
 
 - **Unreal Engine documentation:**
