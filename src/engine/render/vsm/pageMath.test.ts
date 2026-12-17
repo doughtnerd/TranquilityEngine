@@ -19,6 +19,12 @@ import {
   LOCAL_ENTRIES,
   localEntry,
   localMip,
+  localClip,
+  localTexel,
+  LOCAL_NEAR,
+  pointClip,
+  POINT_FACES,
+  spotClip,
   MIP_START,
   mipPages,
   ndcPage,
@@ -46,6 +52,107 @@ function both(ts: (...a: number[]) => number | boolean, name: string, cases: rea
     expect(fn(...args), `${name}(${args.join(", ")})`).toBe(want);
   }
 }
+
+/** `m` (column-major, from `at`) times (x, y, z, 1). */
+function mul(m: ArrayLike<number>, at: number, x: number, y: number, z: number): [number, number, number, number] {
+  const r: [number, number, number, number] = [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++) r[i] = m[at + i]! * x + m[at + 4 + i]! * y + m[at + 8 + i]! * z + m[at + 12 + i]!;
+  return r;
+}
+
+/** Matrix `m`'s columns (from `at`) as the KSL rule takes them. */
+const columns = (m: ArrayLike<number>, at = 0) => [0, 1, 2, 3].map((c) => [m[at + c * 4]!, m[at + c * 4 + 1]!, m[at + c * 4 + 2]!, m[at + c * 4 + 3]!]);
+
+describe("local maps (ADR 0782 §1, wave 4 T22)", () => {
+  const bounds = k("vsmLocalBounds") as unknown as (c0: number[], c1: number[], c2: number[], c3: number[], lo: number[], hi: number[]) => number[];
+  const box = (m: ArrayLike<number>, lo: number[], hi: number[], at = 0) => {
+    const [c0, c1, c2, c3] = columns(m, at);
+    return bounds(c0!, c1!, c2!, c3!, lo, hi).map((v) => Math.round(v * 1e4) / 1e4);
+  };
+  const EMPTY = [1, 1, -1, -1];
+
+  it("sizes a mip-0 texel per metre of distance: 2 tan(angle / 2) / 16,384", () => {
+    expect(localTexel(Math.PI / 2)).toBeCloseTo(2 / VIRTUAL_TEXELS, 12);
+    expect(localTexel((60 * Math.PI) / 180)).toBeCloseTo((2 * Math.tan(Math.PI / 6)) / VIRTUAL_TEXELS, 12);
+  });
+
+  it("projects a spot's map: the axis to the centre, the cone's edge to the map's edge, depth 0 at near and 1 at the range", () => {
+    const m = new Float32Array(16);
+    spotClip(1, 2, 3, 0, 0, 2, Math.PI / 2, LOCAL_NEAR, 10, m, 0); // along +z, 90°, any length of direction
+    const centre = mul(m, 0, 1, 2, 3 + 5);
+    expect(centre[0]! / centre[3]!).toBeCloseTo(0, 6);
+    expect(centre[1]! / centre[3]!).toBeCloseTo(0, 6);
+    expect(centre[3]).toBeCloseTo(5, 5); // w: the distance along the light
+    const near = mul(m, 0, 1, 2, 3 + LOCAL_NEAR), far = mul(m, 0, 1, 2, 13);
+    expect(near[2]! / near[3]!).toBeCloseTo(0, 5);
+    expect(far[2]! / far[3]!).toBeCloseTo(1, 5);
+    const edge = mul(m, 0, 1, 2 + 4, 3 + 4); // 45° up: the top edge
+    expect(edge[1]! / edge[3]!).toBeCloseTo(1, 5);
+    expect(edge[0]! / edge[3]!).toBeCloseTo(0, 5);
+    // Pointing straight down still has a frame.
+    spotClip(0, 0, 0, 0, -1, 0, 1, LOCAL_NEAR, 10, m, 0);
+    const below = mul(m, 0, 0, -3, 0);
+    expect(below[3]).toBeCloseTo(3, 5);
+    expect(Math.abs(below[0]! / below[3]!) + Math.abs(below[1]! / below[3]!)).toBeCloseTo(0, 5);
+  });
+
+  it("projects every direction into the point face marking picks for it (cubeFace), in front and inside its square", () => {
+    const m = new Float32Array(16 * POINT_FACES);
+    pointClip(-2, 1, 4, LOCAL_NEAR, 20, m, 0);
+    let seed = 7;
+    const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    for (let i = 0; i < 500; i++) {
+      const d = [random(), random(), random()];
+      const face = cubeFace(d[0]!, d[1]!, d[2]!);
+      const p = mul(m, face * 16, -2 + d[0]! * 3, 1 + d[1]! * 3, 4 + d[2]! * 3);
+      expect(p[3]).toBeGreaterThan(0);
+      expect(Math.abs(p[0]! / p[3]!)).toBeLessThanOrEqual(1 + 1e-5);
+      expect(Math.abs(p[1]! / p[3]!)).toBeLessThanOrEqual(1 + 1e-5);
+      expect(p[2]! / p[3]!).toBeGreaterThan(0);
+      expect(p[2]! / p[3]!).toBeLessThan(1);
+    }
+    // Face 0 looks along +x: a point straight out is its centre.
+    const out = mul(m, 0, 3, 1, 4);
+    expect(out[3]).toBeCloseTo(5, 5);
+    expect(out[0]! / out[3]!).toBeCloseTo(0, 5);
+  });
+
+  it("bounds a box in front of the light by its projection, clamped to the map", () => {
+    const m = new Float32Array(16);
+    localClip(0, 0, 0, 0, 0, 1, 0, 1, 0, Math.PI / 2, LOCAL_NEAR, 10, m, 0); // +z, x right, y up; ndc = x / z
+    expect(box(m, [-1, -1, 4], [1, 1, 5])).toEqual([-0.25, -0.25, 0.25, 0.25]);
+    expect(box(m, [0, 0, 2], [8, 1, 4])).toEqual([0, 0, 1, 0.5]); // clamped at the map's right edge
+  });
+
+  it("clips the part of a box behind the light away, so a box beside or behind it touches no page", () => {
+    const m = new Float32Array(16);
+    localClip(0, 0, 0, 0, 0, 1, 0, 1, 0, Math.PI / 2, LOCAL_NEAR, 10, m, 0);
+    expect(box(m, [-1, -1, -5], [1, 1, -2])).toEqual(EMPTY); // wholly behind
+    expect(box(m, [3, -1, -5], [5, 1, 1])).toEqual(EMPTY); // straddles the light's plane, wholly right of the frustum
+    expect(box(m, [-2, -2, -5], [-1, 2, 1])).toEqual([-1, -1, -1, 1]); // straddles, left: only the map's left edge
+    // Straddling, in front of the light: the front part's extent, the plane's cut reaching out to the map's edges.
+    expect(box(m, [0.5, 0.5, -1], [1, 1, 2])).toEqual([0.25, 0.25, 1, 1]);
+  });
+
+  it("drops a box past the light's range", () => {
+    const m = new Float32Array(16);
+    localClip(0, 0, 0, 0, 0, 1, 0, 1, 0, Math.PI / 2, LOCAL_NEAR, 10, m, 0);
+    expect(box(m, [-1, -1, 11], [1, 1, 12])).toEqual(EMPTY);
+    expect(box(m, [-1, -1, 9], [1, 1, 12])).toEqual([-1 / 9, -1 / 9, 1 / 9, 1 / 9].map((v) => Math.round(v * 1e4) / 1e4));
+  });
+
+  it("touches only the faces of a point light a box is in front of", () => {
+    const m = new Float32Array(16 * POINT_FACES);
+    pointClip(0, 0, 0, LOCAL_NEAR, 10, m, 0);
+    // A crate 3 m along +x: face +X only; the old rule took the whole map of every face it was behind.
+    const hit = [0, 1, 2, 3, 4, 5].map((f) => box(m, [2.5, -0.5, -0.5], [3.5, 0.5, 0.5], f * 16)).map((b) => b[0]! <= b[2]!);
+    expect(hit).toEqual([true, false, false, false, false, false]);
+    // A ground slab under the light reaches the four side faces' lower halves and the −Y face.
+    const slab = [0, 1, 2, 3, 4, 5].map((f) => box(m, [-6, -2, -6], [6, -1.5, 6], f * 16));
+    expect(slab.map((b) => b[0]! <= b[2]!)).toEqual([true, true, true, false, true, true]);
+    expect(slab[0]![3]).toBeLessThan(0); // the +X face's lower half only
+  });
+});
 
 describe("VSM page math (ADR 0782 §1)", () => {
   it("sizes levels: a 16k square of half-width 2^k m, texels 2^(k−13) m, pages 2^(k−6) m", () => {
@@ -309,8 +416,10 @@ describe("VSM page math (ADR 0782 §1)", () => {
 
   it("translates to WGSL with every function the kernels call", () => {
     const wgsl = PAGE_MATH.text("wgsl");
-    for (const name of ["vsmLevelOrigin", "vsmSlotPage", "vsmSunEntry", "vsmPageFirst", "vsmPageLast", "vsmSunLevel", "vsmLocalEntry", "vsmEntryMip", "vsmLocalMip", "vsmNdcPage", "vsmCubeFace", "vsmRankOf", "vsmAgeBucket"]) {
+    for (const name of ["vsmLevelOrigin", "vsmSlotPage", "vsmSunEntry", "vsmPageFirst", "vsmPageLast", "vsmSunLevel", "vsmLocalEntry", "vsmEntryMip", "vsmLocalMip", "vsmNdcPage", "vsmCubeFace", "vsmLocalBounds", "vsmRankOf", "vsmAgeBucket"]) {
       expect(wgsl).toMatch(new RegExp(`fn ${name}\\(`));
     }
+    // GLSL too (KSL refuses either language's reserved words), though only WebGPU runs virtual shadow maps.
+    expect(PAGE_MATH.text("glsl")).toMatch(/vec4 vsmLocalBounds\(/);
   });
 });

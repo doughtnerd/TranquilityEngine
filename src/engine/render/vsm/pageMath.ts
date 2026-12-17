@@ -211,6 +211,93 @@ export function bandLevel(turned: ArrayLike<number>, levels: number, firstLevel:
   return pick;
 }
 
+/**
+ * A local map's near plane, metres from the light (ADR 0711's `LOCAL_SHADOW_NEAR`): casters nearer than it don't shadow.
+ * Its far plane is the light's range.
+ */
+export const LOCAL_NEAR = 0.05;
+
+/** A point face's frustum angle in radians (90°): six faces tile the sphere. */
+export const POINT_FACE_ANGLE = Math.PI / 2;
+
+/**
+ * A local map's mip-0 texel per metre of clip w (`VsmLocalState.texel`, `MAP.TEXEL`): `2 tan(angle / 2) / 16,384` for a
+ * square frustum `angle` radians wide (ADR 0782 §1 "Spot lights"; a point face is 90°).
+ */
+export function localTexel(angle: number): number {
+  return (2 * Math.tan(angle / 2)) / VIRTUAL_TEXELS;
+}
+
+/**
+ * Each point face's axes in world space (`POINT_FACES` order, `cubeFace`'s): forward (along the face's axis), then up;
+ * right is up × forward. Any orthonormal frame works (the raster culls nothing); these keep world y up on the side faces.
+ */
+const FACE_AXES: readonly (readonly [number, number, number, number, number, number])[] = [
+  [1, 0, 0, 0, 1, 0],
+  [-1, 0, 0, 0, 1, 0],
+  [0, -1, 0, 0, 0, 1],
+  [0, 1, 0, 0, 0, -1],
+  [0, 0, 1, 0, 1, 0],
+  [0, 0, -1, 0, 1, 0],
+];
+
+/**
+ * World to clip of a local map, column-major into `out[at … at + 15]` (`VsmLocalState.toClip`, `MAP.TO_LIGHT`): a square
+ * perspective frustum from `(px, py, pz)` along unit `forward` (`fx, fy, fz`) with unit `up` orthogonal to it, `angle`
+ * radians wide; ndc x and y in −1…1 span the map (x right, y up seen from the light) and depth runs 0 at `near` to 1 at
+ * `far` (WebGPU's range; the raster writes it, `raster.ts`). w is the distance along `forward`.
+ */
+export function localClip(px: number, py: number, pz: number, fx: number, fy: number, fz: number, ux: number, uy: number, uz: number, angle: number, near: number, far: number, out: Float32Array | number[], at: number): void {
+  // right = up × forward.
+  const rx = uy * fz - uz * fy, ry = uz * fx - ux * fz, rz = ux * fy - uy * fx;
+  const s = 1 / Math.tan(angle / 2);
+  const a = far / Math.max(far - near, 1e-6);
+  const r0 = -(rx * px + ry * py + rz * pz), u0 = -(ux * px + uy * py + uz * pz), f0 = -(fx * px + fy * py + fz * pz);
+  // Rows: x = s·right, y = s·up, z = a·(forward − near), w = forward (each as world · axis − pos · axis).
+  out[at] = s * rx;
+  out[at + 4] = s * ry;
+  out[at + 8] = s * rz;
+  out[at + 12] = s * r0;
+  out[at + 1] = s * ux;
+  out[at + 5] = s * uy;
+  out[at + 9] = s * uz;
+  out[at + 13] = s * u0;
+  out[at + 2] = a * fx;
+  out[at + 6] = a * fy;
+  out[at + 10] = a * fz;
+  out[at + 14] = a * (f0 - near);
+  out[at + 3] = fx;
+  out[at + 7] = fy;
+  out[at + 11] = fz;
+  out[at + 15] = f0;
+}
+
+/**
+ * A spot light's map (`localClip`) along `direction` (any length), its frustum the cone's square: `angle` radians the
+ * cone's full angle. Up is world y, or z when the light points nearly straight up or down.
+ */
+export function spotClip(px: number, py: number, pz: number, dx: number, dy: number, dz: number, angle: number, near: number, far: number, out: Float32Array | number[], at: number): void {
+  const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+  const fx = dx / len, fy = dy / len, fz = dz / len;
+  // up' = the world's up with its forward part removed, normalised.
+  let ux = 0, uy = 1, uz = 0;
+  if (Math.abs(fy) > 0.999) ((uy = 0), (uz = 1));
+  const along = ux * fx + uy * fy + uz * fz;
+  ux -= along * fx;
+  uy -= along * fy;
+  uz -= along * fz;
+  const ul = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1;
+  localClip(px, py, pz, fx, fy, fz, ux / ul, uy / ul, uz / ul, Math.min(Math.max(angle, 1e-3), Math.PI - 1e-3), near, far, out, at);
+}
+
+/** A point light's six face maps (`localClip`, 90° each) in `POINT_FACES` order, into `out[at … at + 95]`. */
+export function pointClip(px: number, py: number, pz: number, near: number, far: number, out: Float32Array | number[], at: number): void {
+  for (let f = 0; f < POINT_FACES; f++) {
+    const a = FACE_AXES[f]!;
+    localClip(px, py, pz, a[0], a[1], a[2], a[3], a[4], a[5], POINT_FACE_ANGLE, near, far, out, at + f * 16);
+  }
+}
+
 /** A page's render rank (0 finest … `RANK_COUNT − 1` coarsest): its map's rank base plus its mip, clamped. */
 export function rankOf(rankBase: number, mip: number): number {
   return Math.min(rankBase + mip, RANK_COUNT - 1);
@@ -226,9 +313,18 @@ export function ageBucket(age: number, evictFrames: number): number {
   return AGE_BUCKET_COUNT - 1 - Math.min(doublings, AGE_BUCKET_COUNT - 1);
 }
 
+/** A box corner counts as in front of a local map's light past this clip w (metres); edges are clipped there. */
+const LOCAL_FRONT = "1.0e-4";
+
 /**
  * The same rules in KSL, for the kernels (`PAGE_MATH.text("wgsl")`) and the tests (`PAGE_MATH.js()`). Integers are
  * `KI` (page numbers may be negative); `vsmMipStart(m)` is `MIP_START[m]` in closed form, `(4^8 − 4^(8 − m)) / 3`.
+ *
+ * `vsmLocalBounds(c0, c1, c2, c3, lo, hi)` (wave 4, T22): where a world box lies in a local map whose world-to-clip
+ * columns are `c0…c3` (`localClip`), as an ndc rectangle (x0, y0, x1, y1) clamped to the map, or the empty
+ * (1, 1, −1, −1) when no part of the box is in front of the light, within its range and inside the frustum's sides. The
+ * part behind the light is clipped away (its edges cut at w = 10⁻⁴), so a box beside or behind a point face, or behind a
+ * spot, touches none of its pages, where taking the whole map would redraw (or compose) every page of it each time.
  */
 export const PAGE_MATH: ShaderSource = shaderSource(/* KSL */ `
 FN(KF, vsmLevelTexel, KI level) {
@@ -303,6 +399,42 @@ FN(KI, vsmCubeFace, KV3 d) {
     return select(2, 3, d.y >= 0.0);
   }
   return select(5, 4, d.z >= 0.0);
+}
+FN(KV4, vsmClipPoint, KV4 c0, KV4 c1, KV4 c2, KV4 c3, KV3 lo, KV3 hi, KI corner) {
+  VAR(KV3, p) = KV3(select(lo.x, hi.x, (corner & 1) != 0), select(lo.y, hi.y, (corner & 2) != 0), select(lo.z, hi.z, (corner & 4) != 0));
+  return c0 * p.x + c1 * p.y + c2 * p.z + c3;
+}
+FN(KV4, vsmClipGrow, KV4 r, KV4 p) {
+  VAR(KF, x) = p.x / p.w;
+  VAR(KF, y) = p.y / p.w;
+  return KV4(min(r.x, x), min(r.y, y), max(r.z, x), max(r.w, y));
+}
+FN(KV4, vsmLocalBounds, KV4 c0, KV4 c1, KV4 c2, KV4 c3, KV3 lo, KV3 hi) {
+  VAR(KV4, r) = KV4(1.0e30, 1.0e30, -1.0e30, -1.0e30);
+  VAR(KB, inRange) = false;
+  for (VAR(KI, c) = 0; c < 8; c++) {
+    VAR(KV4, p) = vsmClipPoint(c0, c1, c2, c3, lo, hi, c);
+    VAR(KB, front) = p.w > ${LOCAL_FRONT};
+    if (front) {
+      r = vsmClipGrow(r, p);
+    }
+    if (p.z <= p.w) {
+      inRange = true;
+    }
+    for (VAR(KI, b) = 1; b < 8; b = b * 2) {
+      if ((c & b) == 0) {
+        VAR(KV4, q) = vsmClipPoint(c0, c1, c2, c3, lo, hi, c + b);
+        if (front != (q.w > ${LOCAL_FRONT})) {
+          r = vsmClipGrow(r, mix(p, q, (${LOCAL_FRONT} - p.w) / (q.w - p.w)));
+        }
+      }
+    }
+  }
+  r = KV4(max(r.x, -1.0), max(r.y, -1.0), min(r.z, 1.0), min(r.w, 1.0));
+  if (!inRange || r.x > r.z || r.y > r.w) {
+    return KV4(1.0, 1.0, -1.0, -1.0);
+  }
+  return r;
 }
 FN(KI, vsmRankOf, KI rankBase, KI mip) {
   return min(rankBase + mip, ${RANK_COUNT - 1});
