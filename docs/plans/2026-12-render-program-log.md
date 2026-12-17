@@ -904,3 +904,16 @@
 - **Not done:** the `gpuKernels/binning.ts` move (clusters were busy); spikes S1–S4 (timing, GPU); record defaults kept.
 - **Checks:** typecheck clean; 2,851 tests in 226 files (every test touching transforms, plus net, partition, crowds,
   HLOD).
+
+## 2026-12-17: no-GPU program merged the render leftovers (0781, 0782, 0784)
+
+- **0782:** cluster instances leave the VSM caster feed (`CascadeExpander.castsThroughClusters`, one `frameGraph.ts`
+  line); Babylon-path casters into local maps; bug fixed: page-draw slots stored level-local entries, so only the first
+  sun level's Babylon-path draws merged.
+- **0784:** T47 normalisation (dynamic probe-volume source sets `MYCO_PV_NORMALISE`; non-GI PBR scales
+  `environmentRadiance` by world-probe irradiance over the cube's SH, clamped [0, 2]); T45 bilateral; GI serves hair
+  R/TRT and skin/eye second lobes; editor GI reasons; `gi/worldSteadyFrame.test.ts` (no allocation found in `gi/`).
+- **0781:** depth-draw variants for local lights only; the Babylon wiring is not built.
+- **Owner:** `NORMALISE_MAX = 2` (brighten past the capture, or darken only?); a clear-coat injection point so the
+  cornea follows GI; raising the culling's view capacity (point lights need 6 views each).
+- **Checks:** typecheck clean after merge; 427 tests in 42 files.
