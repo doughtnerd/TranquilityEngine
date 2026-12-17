@@ -614,3 +614,19 @@
   - In `lighting.ts`: `fitShadowArea` arrays (about 320 B per plain-map sun), `cascadeNormalBias` arguments, `Math.hypot`
     in `unitColumn`/contact shadows/`lightDirection`, and the virtual-shadow request object.
   - `clusterShadows.follow` passes fractional numbers to a call that isn't inlined.
+
+## 2026-12-16: the scene view under fog was the virtual shadows' zero-size bindings
+
+- **Symptom:** `postprocessing.spec.ts:40` (the pirates scene view under fog) failed (118 varied pixels, needs >200):
+  the view showed only the fog colour and the editor's helpers.
+- **Since:** 99cccf56b, the M4 wave 2 merge (ADR 0782); first-parent bisect: 193a46c60 passes, 99cccf56b fails, and so
+  does 903cfdc23. The M4 wave 2 entry's "postprocessing: all pass" was wrong.
+- **Cause:** `virtualShadowTask.ts` wrapped the virtual shadow core's buffers as `new WebGPUDataBuffer(buffer)`, which
+  has a capacity of 0, and Babylon binds a storage buffer's capacity. Every lit mesh's bind group was invalid
+  ("Binding size for [Buffer 'vsm page table'] is zero"), its render bundle failed, and on WebGPU at Medium and above
+  (`virtualShadows` on) every lit mesh vanished.
+- **Fix:** `rawStorageBuffer.ts` wraps a GPU buffer at its real `size` (and throws without one);
+  `virtualShadowTask.ts` uses it.
+- **Test:** `rawStorageBuffer.test.ts` builds the bind group through Babylon's `WebGPUCacheBindGroups.getBindGroups`
+  and checks the bound size; with the old construction 2 of its 4 tests fail (0 against 4096).
+- **Gap:** the spec fails only on console errors, and WebGPU validation arrives as warnings; only the pixel count caught it.

@@ -35,7 +35,6 @@ import type { InternalTexture } from "@babylonjs/core/Materials/Textures/interna
 import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
-import { WebGPUDataBuffer } from "@babylonjs/core/Meshes/WebGPU/webgpuDataBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
@@ -47,6 +46,7 @@ import { bandAngle } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS } from "../vsm/project";
 import { VsmRaster } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
+import { rawStorageBuffer } from "./rawStorageBuffer";
 import { setVirtualShadowMaterials, type VsmMaterialMask, type VsmMaterialState, type VsmStorage } from "./virtualShadowMaterial";
 import type { ViewportScale } from "./viewportScale";
 
@@ -155,11 +155,8 @@ class SceneShadows {
       const errors = e.flat();
       if (errors.length) console.warn(`[myco] virtual shadow maps: their shaders didn't compile:\n${errors.join("\n")}`);
     });
-    const storage = (buffer: GpuBuffer): VsmStorage => {
-      const data = new WebGPUDataBuffer(buffer);
-      data.references = Infinity; // the core's to destroy
-      return { getBuffer: () => data };
-    };
+    // Bound whole (their sizes, not 0) by the receivers' draws; the core's to destroy.
+    const storage: (buffer: GpuBuffer) => VsmStorage = rawStorageBuffer;
     const wrap = (texture: unknown, view: unknown): ThinTexture => {
       const internal = engine.wrapWebGPUTexture(texture);
       (internal._hardwareTexture as unknown as { view: unknown }).view = view;
