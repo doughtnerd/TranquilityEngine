@@ -424,7 +424,8 @@ const SERVE_HEAD = `#!/usr/bin/env node
 // Serve this folder over HTTP, to play the game locally: \`node serve.mjs [port]\` (default 8080,
 // 0 picks a free port), then open the address it prints. Only this computer can connect.
 import { createServer } from "node:http";
-import { readFile, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -437,19 +438,27 @@ if (port < 0) {
   process.exit(2);
 }
 
+/** Send bytes start..end (inclusive) of \`file\` read from disk as they go: an archive of cells is never read whole. */
+function send(res, file, start, end) {
+  const stream = createReadStream(file, { start, end });
+  stream.on("error", () => res.destroy());
+  stream.pipe(res);
+}
+
 const server = createServer(async (req, res) => {
   try {
     let path = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
     if (path.endsWith("/")) path += "index.html";
     const file = normalize(join(root, path));
     if (!file.startsWith(root.endsWith(sep) ? root : root + sep)) throw new Error("outside");
-    if (!(await stat(file)).isFile()) throw new Error("not a file");
-    const body = await readFile(file);
+    const info = await stat(file);
+    if (!info.isFile()) throw new Error("not a file");
+    const size = info.size;
     const headers = { "Content-Type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache", "Accept-Ranges": "bytes" };
-    // One byte range (bytes=a-b, a- or -n), which Safari asks for to play a video or a streamed sound; any other gets the whole file.
+    // One byte range (bytes=a-b, a- or -n): the player's cell and cluster archives are read a range at a time (ADR 0786
+    // §1.3, 0781 §6), and Safari asks for ranges to play a video or a streamed sound; any other gets the whole file.
     const range = /^bytes=(\\d*)-(\\d*)$/.exec(req.headers.range ?? "");
     if (range && (range[1] || range[2])) {
-      const size = body.length;
       const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
       const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
       if (start >= size) {
@@ -458,13 +467,15 @@ const server = createServer(async (req, res) => {
         return;
       }
       if (start <= end) {
-        res.writeHead(206, { ...headers, "Content-Range": \`bytes \${start}-\${end}/\${size}\` });
-        res.end(body.subarray(start, end + 1));
+        res.writeHead(206, { ...headers, "Content-Length": end - start + 1, "Content-Range": \`bytes \${start}-\${end}/\${size}\` });
+        if (req.method === "HEAD") res.end();
+        else send(res, file, start, end);
         return;
       }
     }
-    res.writeHead(200, headers);
-    res.end(body);
+    res.writeHead(200, { ...headers, "Content-Length": size });
+    if (req.method === "HEAD" || size === 0) res.end();
+    else send(res, file, 0, size - 1);
   } catch {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Not found");

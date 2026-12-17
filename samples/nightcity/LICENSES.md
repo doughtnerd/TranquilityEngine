@@ -10,6 +10,7 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 
 | File | Notes |
 |---|---|
+| `crowd/sidewalks.crowdlanes.json` | the crowd's sidewalk lanes: a loop round each block and the crossings between them (lanes.mjs) |
 | `effects/rain.particles.json` | rain: GPU streaks round the camera, killed on the depth buffer |
 | `graphs/walker.animgraph.json` | the walkers' graph: idle, walk and brisk walk blended by speed |
 | `materials/acrylic_0_amber.material.json` | material |

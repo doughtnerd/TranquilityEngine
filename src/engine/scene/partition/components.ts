@@ -23,6 +23,14 @@ export class Streaming extends Component {
   /** Content layers this node is on (§1.1); empty: the default layer, always active. */
   @field([String], { description: "Content layers this node is on (scripts turn layers on and off); empty: the default layer, always active." })
   layers: string[] = [];
+  /**
+   * On a prefab instance's root that streams as an actor: when its cell deactivates the instance is parked rather than
+   * destroyed, and a cell that needs an instance with the same prefab and overrides takes it back (wave 4, T35,
+   * `recycle.ts`). Its declared fields, its nodes' poses and active flags reset to what they were when it was made;
+   * `onDisable` and `onEnable` run, `awake` and `start` don't again.
+   */
+  @field(Boolean, { description: "Recycle this prefab instance: park it when its cell deactivates and reuse it for the next cell that needs the same prefab, instead of destroying and instantiating (fields reset; onEnable runs again, start doesn't)." })
+  recycle = false;
 }
 
 /** The `StreamingSource.priority` choices. */

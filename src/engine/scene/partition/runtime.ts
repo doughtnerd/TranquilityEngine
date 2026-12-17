@@ -25,6 +25,7 @@ import type { CellActivator } from "./service";
 import { AssetResidency, type AssetLoadPort } from "./assetResidency";
 import { BufferPool } from "./bufferPool";
 import { WorldCellActors } from "./cellActors";
+import { InstanceRecycler } from "./recycle";
 import { openCellLoader, type StreamedCellLoader } from "./cellLoader";
 import { serveCellLoader, type CellWorkerPort, type CellWorkerReply, type CellWorkerRequest } from "./cellLoaderCore";
 import type { PartitionBuildPaths } from "./files";
@@ -183,6 +184,8 @@ export class PartitionRuntime {
   private holds = 0;
   private readonly waiting = new Set<() => void>();
   private disposed = false;
+  /** Parked prefab instances opted in with `Streaming.recycle` (T35). */
+  private readonly recycler = new InstanceRecycler();
 
   constructor(
     private readonly world: World,
@@ -203,7 +206,7 @@ export class PartitionRuntime {
       clock,
       rows: ports.rows?.(world) ?? null,
       colliders: this.physics?.colliders ?? null,
-      actors: new WorldCellActors(world, scenePath, sceneNode),
+      actors: new WorldCellActors(world, scenePath, sceneNode, this.recycler),
       layers: () => this.activeLayers,
     }));
     this.service = createPartitionService({ manifest: this.manifest, budgets: this.budgets, clock, loader: opened.loader, activator, view: ports.view?.(world) ?? null, hlod: opened.hlod });
@@ -298,6 +301,7 @@ export class PartitionRuntime {
       const key = parseCellKey(this.manifest.cells[i]!.key);
       if (this.service.stateOf(key) >= 3) this.deactivateNow(key);
     }
+    if (this.sceneNode.isValid) this.recycler.clear();
     this.physics?.dispose();
     this.opened.dispose();
     for (const done of [...this.waiting]) done();

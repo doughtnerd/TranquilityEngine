@@ -222,4 +222,17 @@ describe("writeWebBuild", () => {
     const { options } = setup();
     await expect(writeWebBuild(plan(["project.json", "missing.png"]), options)).rejects.toThrow(/Couldn't read missing\.png from the project/);
   });
+
+  it("writes a partitioned scene's build as project/<scene>.partition/ through its partition port (ADR 0786 §1.3)", async () => {
+    const scene = JSON.stringify({ format: "myco.scene@6", settings: { partition: { enabled: true } }, nodes: [] });
+    const { options, file } = setup({ project: source({ "scenes/city.scene.json": scene }) });
+    const written = await writeWebBuild(plan(["scenes/city.scene.json"]), {
+      ...options,
+      partition: async () => ({ built: false, files: [{ path: "partition.json", bytes: new TextEncoder().encode("{}") }, { path: "cells.mycocells", bytes: new Uint8Array([5, 6]) }] }),
+    });
+    expect(file("project/scenes/city.partition/cells.mycocells")).toEqual(new Uint8Array([5, 6]));
+    expect(file("project/scenes/city.partition/partition.json")).toEqual(new TextEncoder().encode("{}"));
+    expect(written.manifest.files).toContain("scenes/city.partition/partition.json");
+  });
 });
+

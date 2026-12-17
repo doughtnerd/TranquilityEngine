@@ -31,6 +31,13 @@ export class Terrain extends Component implements HeightfieldSource3D {
   castShadows = true;
   @field(Number, { description: "Detail: above 1 splits patches sooner (more triangles), below 1 later. Scales the quality tier's terrain detail." })
   lodBias = 1;
+  /**
+   * Its grid key `[ix, iz]` when it is one tile of a tiled world (ADR 0786 §1.9), placed at `key × size` beside tiles of
+   * the same size and resolution: its patches' levels then match its neighbours' along their shared edges. Empty: a
+   * terrain on its own.
+   */
+  @field([Number], { description: "Its grid key [x, z] as a tile of a tiled world, placed at key × size beside tiles of the same size and resolution, whose patch levels it matches along shared edges. Empty: a terrain on its own." })
+  tile: number[] = [];
 
   /** @internal The loaded asset, set by the terrain loader (null while it loads, or with no asset). */
   _data: TerrainData | null = null;

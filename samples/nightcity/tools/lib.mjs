@@ -20,9 +20,23 @@ export const r6 = (v) => +v.toFixed(6);
 /** Every file a tool wrote, with a note for LICENSES.md. */
 export const written = new Map();
 
+/** Where `write` puts files: the sample, or the world mode's folder (ADR 0786 §1.10, world.mjs). */
+let outRoot = SAMPLE;
+/** Write files under `dir` from now on (world.mjs, before it builds its districts). */
+export function writeTo(dir) {
+  outRoot = dir;
+}
+
+/**
+ * The world mode's hand-over with generate.mjs (ADR 0786 §1.10): world.mjs sets `district` before it imports the
+ * generator for a district, and the generator, seeing it, builds that district's city and leaves its nodes in `built`
+ * instead of writing the sample's scenes. Null `district`: the sample as it always was.
+ */
+export const world = { district: null, built: null };
+
 /** Write `data` (bytes, a string, or JSON) to `rel` under the sample; `note` is its LICENSES.md line. */
 export function write(rel, data, note) {
-  const path = join(SAMPLE, rel);
+  const path = join(outRoot, rel);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, typeof data === "string" || data instanceof Uint8Array ? data : JSON.stringify(data, null, 2) + "\n");
   written.set(rel, note);

@@ -8,16 +8,32 @@
 // by scripts), the sky, the rain effect, the crowd's animation graph, and LICENSES.md. Every count is a constant
 // below. The scene's node "BenchPath" holds the benchmark's camera path as waypoint children (in order: Catmull-Rom
 // control points), and "BenchPoses" its fixed poses; scripts/bench/ (ADR 0780 §3.2) drives the camera along them.
-import { C, ID, MeshBuilder, SCENE_FORMAT, T, inst, lookAngles, matRef, meshR, node, r3, rng, sceneText, viewQ, write, written, yawQ } from "./lib.mjs";
+// It also writes the crowd's sidewalk lanes (crowd/sidewalks.crowdlanes.json, lanes.mjs; ADR 0786 §4.10).
+//
+//   node samples/nightcity/tools/generate.mjs --world 6 [--out DIR]
+//
+// builds the partition bench's world instead (ADR 0786 §1.10, world.mjs): 6 × 6 districts, each this city with a seed
+// of its own, written outside the sample (test-results/nightcity-world/). world.mjs runs this file once per district.
+import { C, ID, MeshBuilder, SCENE_FORMAT, T, inst, lookAngles, matRef, meshR, node, r3, rng, sceneText, viewQ, world, write, written, yawQ } from "./lib.mjs";
+import { lanesText, sidewalkLanes } from "./lanes.mjs";
 import { buildStation } from "./station.mjs";
 import { PROPS, buildingMesh, markingsMesh, meshTriangles, propParts, roadMesh, sidewalkMesh } from "./models.mjs";
 import { FACADES, FLOOR_M, SIGN_SHAPES, facadeTextures, fanCookie, floodlightCookie, hologramTexture, manholeDecal, rainTexture, signTexture } from "./textures.mjs";
+
+if (world.district === null && process.argv.includes("--world")) {
+  const { buildWorld } = await import("./world.mjs");
+  await buildWorld(process.argv.slice(2));
+  process.exit(0);
+}
+/** The world mode's district being built (world.mjs), or null for the sample. */
+const district = world.district;
 
 // =====================================================================================================================
 // Counts and layout (ADR 0780 §3.1's table)
 // =====================================================================================================================
 
-const SEED = 20261216;
+const BASE_SEED = 20261216;
+const SEED = district?.seed ?? BASE_SEED;
 /** Blocks per side (8 × 8), a block's side from curb to curb, a street's width, the sidewalk's depth and curb height. */
 const BLOCKS = 8, BLOCK = 60, STREET = 14, SIDEWALK = 4, CURB = 0.18;
 const PITCH = BLOCK + STREET;
@@ -98,9 +114,11 @@ function material(name, settings) {
 }
 
 const facadeMaps = {};
-Object.keys(FACADES).forEach((style, k) => (facadeMaps[style] = facadeTextures(style, SEED + k)));
+// A world district's facades are its set's (world.mjs): 2,048², a material and a folder per set.
+Object.keys(FACADES).forEach((style, k) => (facadeMaps[style] = district ? facadeTextures(style, BASE_SEED + 1000 * (district.set + 1) + k, { set: district.set, scale: 2 }) : facadeTextures(style, SEED + k)));
+const facade = (style) => (district ? `facade_${style}_s${district.set}` : `facade_${style}`);
 for (const [style, maps] of Object.entries(facadeMaps))
-  material(`facade_${style}`, { texture: `asset:${maps.albedo}`, emissionMap: `asset:${maps.emission}`, emission: "#ffffff", emissionIntensity: 2.2, metalRoughMap: `asset:${maps.arm}`, roughness: 1, metalness: 1 });
+  material(facade(style), { texture: `asset:${maps.albedo}`, emissionMap: `asset:${maps.emission}`, emission: "#ffffff", emissionIntensity: 2.2, metalRoughMap: `asset:${maps.arm}`, roughness: 1, metalness: 1 });
 
 const ground = (set, normalScale) => ({ texture: `asset:textures/${set}_color.jpg`, normalMap: `asset:textures/${set}_normal.jpg`, metalRoughMap: `asset:textures/${set}_arm.jpg`, roughness: 1, metalness: 1, normalScale });
 material("asphalt_wet", ground("asphalt_wet", 0.6));
@@ -116,7 +134,7 @@ const NEON = { pink: "#ff2fa8", cyan: "#26e0ff", amber: "#ffae2a", violet: "#a24
 const NEON_INTENSITY = 7, HOLO_INTENSITY = 4, ACRYLIC_INTENSITY = 4;
 const SIGN_VARIANTS = 2;
 const signMaps = {};
-let signSeed = SEED + 100;
+let signSeed = BASE_SEED + 100;
 for (const shape of Object.keys(SIGN_SHAPES)) for (let v = 0; v < SIGN_VARIANTS; v++) signMaps[`${shape}_${v}`] = signTexture(shape, v, signSeed++);
 const holoMaps = [0, 1].map((v) => hologramTexture(v, signSeed++));
 for (const [key, tex] of Object.entries(signMaps))
@@ -251,7 +269,8 @@ group("atmosphere", "Atmosphere", "city");
 
 // --- Streets ----------------------------------------------------------------------------------------------------------
 
-const MARGIN = 60;
+// A world's districts share their border streets, so a district's road ends there.
+const MARGIN = district ? 0 : 60;
 add(node("road", "Road", "streets", [T([0, 0, 0]), meshR(roadMesh(BLOCKS * PITCH + MARGIN * 2), "asphalt_wet", { castShadows: false, occlusion: "none" })]));
 const stripes = [];
 for (let k = 0; k <= BLOCKS; k++) {
@@ -333,13 +352,13 @@ const facePoint = (bld, along, out, y) => {
 
 for (const bld of buildings) {
   counts.buildings++;
-  add(node(bld.id, `Building ${counts.buildings}`, "buildings", [T([bld.x, CURB, bld.z], yawQ(bld.yaw)), meshR(buildingMesh(bld.w, bld.d, bld.floors), `facade_${bld.style}`, { occlusion: "occluder" })]));
+  add(node(bld.id, `Building ${counts.buildings}`, "buildings", [T([bld.x, CURB, bld.z], yawQ(bld.yaw)), meshR(buildingMesh(bld.w, bld.d, bld.floors), facade(bld.style), { occlusion: "occluder" })]));
   const top = bld.floors * FLOOR_M;
   bld.top = top;
   if (bld.floors >= CROWN_FROM) {
     counts.crowns++;
     const crownFloors = rand.int(2, 5);
-    add(node(`${bld.id}c`, "Crown", bld.id, [T([0, top, 0]), meshR(buildingMesh(bld.w - 6, bld.d - 6, crownFloors), `facade_${bld.style === "tower" ? "tower" : "office"}`, { occlusion: "occluder" })]));
+    add(node(`${bld.id}c`, "Crown", bld.id, [T([0, top, 0]), meshR(buildingMesh(bld.w - 6, bld.d - 6, crownFloors), facade(bld.style === "tower" ? "tower" : "office"), { occlusion: "occluder" })]));
     bld.top = top + crownFloors * FLOOR_M;
     bld.crown = [bld.w - 6, bld.d - 6];
   }
@@ -801,6 +820,10 @@ addStation("avenue", [[AVENUE_X, 2, -half + 10], [AVENUE_X, 3, 0]]);
 addStation("signs", [[-4, 1.8, -half + 90], [-8, 5, -half + 130]]);
 addStation("wet", [[STREET / 2 - 1, 1.2, plazaZ - 70], [-STREET / 2, 0, plazaZ - 20]]);
 addStation("garage", [[-4, 1.8, GARAGE.z - 6], [GARAGE.x, 2, GARAGE.z]]);
+// The crowd station's own views (ADR 0786 §4.10; its street walk is "walk" above): 0780's pose 3 at eye height in the
+// crowd, and the plaza from above with tiers 2–4 in view.
+addStation("crowd", [[plazaX - 32, 1.7, plazaZ - 33], [plazaX - 32, 1.5, plazaZ + 20]]);
+addStation("overhead", [[plazaX - 70, 55, plazaZ - 70], [plazaX, 0, plazaZ]]);
 group("bench-stations", "BenchStations");
 for (const [name, poses] of STATIONS) {
   const id = `station-${name}`;
@@ -875,15 +898,26 @@ const fog = node("fog", "Fog", null, [
 ]);
 
 const scene = { format: SCENE_FORMAT, nodes: [camera, rain, moon, environment, fog, ...nodes] };
-write("scenes/main.scene.json", sceneText(scene), "the city (this generator)");
-
-// The cluster station (ADR 0781 §9) is a scene of its own, so the city's scene (and its benchmark) stays as it is: the
-// station's district built after everything above, from a random source of its own, under the city's camera, moon, sky
-// and fog. The bench loads it for `?station=clusters`.
 const stationNodes = [];
-const station = buildStation({ add: (n) => (stationNodes.push(n), n), paints: Object.keys(PAINTS) });
-const stationCamera = { ...camera, components: camera.components.map((c) => (c.type === "engine.Transform" ? T(PATH[0]) : c)) };
-write("scenes/station.scene.json", sceneText({ format: SCENE_FORMAT, nodes: [stationCamera, rain, moon, environment, fog, ...stationNodes] }), "the cluster station (this generator)");
+let station = null;
+if (district) {
+  // A world district: its city for world.mjs, without the sample's bench path, poses and stations (the world has its own).
+  const benchOnly = new Set(["bench-path", "bench-poses", "bench-stations"]);
+  for (const n of nodes) if (benchOnly.has(n.parent)) benchOnly.add(n.id);
+  world.built = { nodes: nodes.filter((n) => !benchOnly.has(n.id)), camera, rain, moon, environment, fog, counts };
+} else {
+  write("scenes/main.scene.json", sceneText(scene), "the city (this generator)");
+
+  // The cluster station (ADR 0781 §9) is a scene of its own, so the city's scene (and its benchmark) stays as it is: the
+  // station's district built after everything above, from a random source of its own, under the city's camera, moon,
+  // sky and fog. The bench loads it for `?station=clusters`.
+  station = buildStation({ add: (n) => (stationNodes.push(n), n), paints: Object.keys(PAINTS) });
+  const stationCamera = { ...camera, components: camera.components.map((c) => (c.type === "engine.Transform" ? T(PATH[0]) : c)) };
+  write("scenes/station.scene.json", sceneText({ format: SCENE_FORMAT, nodes: [stationCamera, rain, moon, environment, fog, ...stationNodes] }), "the cluster station (this generator)");
+
+  // The crowd's lanes (ADR 0786 §4.10), from the blocks alone.
+  write("crowd/sidewalks.crowdlanes.json", lanesText(sidewalkLanes({ blocks: BLOCKS, block: BLOCK, pitch: PITCH, sidewalk: SIDEWALK, curb: CURB, agents: WALKERS })), "the crowd's sidewalk lanes: a loop round each block and the crossings between them (lanes.mjs)");
+}
 
 // Materials last (their files are listed with the rest).
 for (const [name, m] of materials) write(`materials/${name}.material.json`, m, m.texture?.includes("asphalt") || m.texture?.includes("concrete") ? "material: ambientCG maps, made wet by prepare-assets.mjs (see Third-party art)" : "material");
@@ -891,7 +925,7 @@ for (const [name, m] of materials) write(`materials/${name}.material.json`, m, m
 // The tiled surfaces' maps repeat: the road, the sidewalks and the facades take their UVs in metres (one tile every few
 // metres), and an image clamps unless its import settings say otherwise (ADR 0040), which smeared the edge texels down
 // every sidewalk and up every tall facade.
-const TILED = ["asphalt_wet", "concrete_damp", ...Object.keys(facadeMaps).map((style) => `facade_${style}`)];
+const TILED = ["asphalt_wet", "concrete_damp", ...Object.keys(facadeMaps).map(facade)];
 for (const name of TILED)
   for (const map of ["texture", "normalMap", "metalRoughMap", "emissionMap"]) {
     const ref = materials.get(name)[map];
@@ -904,7 +938,7 @@ for (const name of TILED)
 
 const propTotal = Object.values(counts.props).reduce((a, b) => a + b, 0);
 const summary = { ...counts, propTotal, station, stationNodes: stationNodes.length, nodes: scene.nodes.length, meshes: meshTriangles.size, materials: materials.size, stripes: stripes.length };
-console.log(JSON.stringify(summary, null, 2));
+if (!district) console.log(JSON.stringify(summary, null, 2));
 
 const THIRD_PARTY = [
   ["textures/asphalt_wet_color.jpg", "ambientCG Asphalt026C", "colour, resized to 1024², darkened where wet"],

@@ -60,6 +60,16 @@
 // turn's and the neon block's frames to 90 % of the reference are skipped with their reason until the frame stats and
 // reference mode carry them. The page side is FeatureStation.ts over the public switches `Graphics.globalIllumination`
 // and `Graphics.tracedReflections` (a level names the tier's: choose it with --tier; `--reflections` holds for both sides).
+// The partition station (ADR 0786 §1.10): `--station partition [--world N]` generates the bench world (generate.mjs
+// --world N, default 6, into test-results/nightcity-world/; `--reuse` keeps one already there), builds its partition
+// (tools/partition.mjs), exports it (with its <scene>.partition/ folder) to test-results/nightcity-world-player and serves
+// it with range reads, then runs scripts/bench/PartitionStation.ts: the drive up the 3 km boulevard at 30 m/s, there and
+// back (--laps N, default 2), the teleport to the far corner without and with hold, the rooftop overview and the far
+// corner. It prints each view's times and streaming counters, then the gates (compare.mjs, `comparePartitionStation`):
+// the world streamed; zero pool misses after the first lap; the content counts within ±3 % of
+// bench/nightcity/baseline-partition-<machine>.json; on a GPU, p99 within 1.25 × p50 and no streaming spike on the warm
+// laps, and GPU time at the rooftop and the corner (skipped with their reason in software rendering).
+//
 // Capture mode (images for correctness, never timing; capture.mjs): `--capture DIR` writes PNGs of the path at fixed
 // frames, a pair each (frame F and F + 1), in a browser on this machine's GPU as --open does, with features turned off one
 // at a time: --at F1,F2,… (path frames of --frames, default 1800), --warm N (frames driven along the path before each,
@@ -77,12 +87,12 @@
 // test-results/nightcity-dirty-counts.json (`--out`), PASS or FAIL against a limit (dirtyCounts.mjs, whose header has
 // its options: --count, --steady, --max-light-rebuilds, --max-marks, --stack, --wait-warm).
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
-import { FEATURE_BENCHES, compare, compareFeatureStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, writeBaseline } from "./compare.mjs";
+import { FEATURE_BENCHES, STREAMING_BENCHES, compare, compareCrowdStation, compareFeatureStation, comparePartitionStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatPartitionReport, formatStationComparison, formatStationReport, formatStreamingComparison, writeBaseline } from "./compare.mjs";
 import { DEFAULT_AT, TOGGLES, parseSet, patchProject, runCapture } from "./capture.mjs";
 import { PROFILE_ENV, builtPlayerKind, markPlayerKind, recordCpuProfile, wantedPlayerKind } from "./profile.mjs";
 import { countDirty, dirtyOptions } from "./dirtyCounts.mjs";
@@ -93,9 +103,11 @@ const PREFIX = "[nightcity-bench]";
 // --- Options ----------------------------------------------------------------------------------------------------------
 
 const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--max-define-work", "--stack", "--wait-warm", "--quiet"];
-const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights", "gi", "reflections"];
-/** The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10), many-lights (0783 §11) and GI (0784 §12) ones. */
-const STATIONS = ["clusters", "shadows", "lights", "gi"];
+const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights", "gi", "reflections", "laps"];
+/** The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10), many-lights (0783 §11), GI (0784 §12) and partition (0786 §1.10) ones. */
+const STATIONS = ["clusters", "shadows", "lights", "gi", "partition"];
+/** The partition station's world: districts a side (ADR 0786 §1.10). */
+const WORLD_SIZE = 6;
 /** Each feature station's side flag and its values (`ab`: both, on its station only). */
 const SIDE_FLAGS = { shadows: ["vsm", "cascades"], lights: ["sampled", "clustered"], gi: ["off", "low", "medium", "high"] };
 
@@ -123,6 +135,7 @@ export function parseArgs(argv) {
     else if (a === "--update-baseline") o.update = true;
     else if (a === "--no-compare") o.compare = false;
     else if (a === "--timeout") o.timeoutMin = Number(value());
+    else if (a === "--world") o.world = Number(value());
     else if (a === "--cpu-profile") o.cpuProfile = resolve(value()); // profile.mjs
     else if (a === "--capture") o.capture = { ...(o.capture ?? {}), dir: resolve(value()) }; // capture.mjs
     else if (a === "--at") o.captureAt = value();
@@ -164,7 +177,14 @@ export function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
   if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
-  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows, lights or gi");
+  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows, lights, gi or partition");
+  if (o.world !== undefined && o.page.station !== "partition") throw new Error("--world belongs to --station partition");
+  if (o.page.laps !== undefined && o.page.station !== "partition") throw new Error("--laps belongs to --station partition");
+  if (o.page.station === "partition") {
+    o.world ??= WORLD_SIZE;
+    if (!Number.isInteger(o.world) || o.world < 1 || o.world > 16) throw new Error("--world is a whole number of districts a side, 1 to 16");
+    if (["pairs", "clusters", "turn"].some((k) => o.page[k] !== undefined)) throw new Error("--pairs, --clusters and --turn aren't the partition station's (it has --laps and --still)");
+  }
   if (o.page.clusters !== undefined && !["ab", "on", "off"].includes(o.page.clusters)) throw new Error("--clusters is ab, on or off");
   if (o.page.shadows !== undefined && !["ab", "vsm", "cascades"].includes(o.page.shadows)) throw new Error("--shadows is vsm or cascades (ab: both, on --station shadows)");
   if (o.page.lights !== undefined && !["ab", "sampled", "clustered"].includes(o.page.lights)) throw new Error("--lights is sampled or clustered (ab: both, on --station lights)");
@@ -179,7 +199,7 @@ export function parseArgs(argv) {
   }
   if (o.page.reflections !== undefined && o.page.station !== undefined && o.page.station !== "gi") throw new Error("--reflections belongs to the path, the poses or --station gi");
   if (o.page.station !== undefined && o.sample !== "nightcity") throw new Error(`--station ${o.page.station} is the night-city sample's: drop --sample`);
-  for (const k of ["pairs", "still", "turn"]) if (o.page[k] !== undefined && !(Number.isInteger(Number(o.page[k])) && Number(o.page[k]) >= 1)) throw new Error(`--${k} is a whole number from 1`);
+  for (const k of ["pairs", "still", "turn", "laps"]) if (o.page[k] !== undefined && !(Number.isInteger(Number(o.page[k])) && Number(o.page[k]) >= 1)) throw new Error(`--${k} is a whole number from 1`);
   // A station runs on a real GPU unless told how (the spec's report shape is the upscaling station's).
   if (o.page.station !== undefined && o.how === "spec") o.how = "open";
   // Defaults per way of running (ADR 0780 §3.4): the container's gate, or the owner's machine.
@@ -317,10 +337,24 @@ export function serve(dir, port, onReport, rewrite = null) {
       let path = decodeURIComponent(url.pathname);
       if (path.endsWith("/")) path += "index.html";
       const file = normalize(join(base, path));
-      if (!file.startsWith(base) || !statSync(file).isFile()) throw new Error("not found");
-      res.writeHead(200, { "Content-Type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
-      const body = readFileSync(file);
-      res.end(rewrite ? rewrite(path, body) : body); // --capture's project patch (capture.mjs)
+      const info = file.startsWith(base) ? statSync(file) : null;
+      if (!info?.isFile()) throw new Error("not found");
+      const type = TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";
+      if (rewrite) {
+        res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-cache" });
+        res.end(rewrite(path, readFileSync(file))); // --capture's project patch (capture.mjs)
+        return;
+      }
+      // Read from disk, whole or by range: a partitioned world's cells are read by range from its archive (ADR 0786 §1.3).
+      const range = byteRange(req.headers.range, info.size);
+      if (range === "unsatisfiable") {
+        res.writeHead(416, { "Content-Range": `bytes */${info.size}` }).end();
+        return;
+      }
+      const [start, end] = range ?? [0, info.size - 1];
+      res.writeHead(range ? 206 : 200, { "Content-Type": type, "Cache-Control": "no-cache", "Accept-Ranges": "bytes", "Content-Length": String(Math.max(0, end - start + 1)), ...(range ? { "Content-Range": `bytes ${start}-${end}/${info.size}` } : {}) });
+      if (req.method === "HEAD" || end < start) res.end();
+      else createReadStream(file, { start, end }).pipe(res);
     } catch {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Not found");
     }
@@ -329,6 +363,38 @@ export function serve(dir, port, onReport, rewrite = null) {
     server.once("error", fail);
     server.listen(port, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((done) => server.close(() => done())) }));
   });
+}
+
+/**
+ * A request's `Range` header against a file of `size` bytes: [start, end] (inclusive), null for the whole file (no
+ * header, or one this server doesn't serve, such as several ranges), or "unsatisfiable" when it starts past the end.
+ */
+export function byteRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  if (m[1] === "") {
+    const n = Number(m[2]);
+    return n === 0 ? "unsatisfiable" : [Math.max(0, size - n), size - 1];
+  }
+  const start = Number(m[1]);
+  if (start >= size) return "unsatisfiable";
+  return [start, m[2] === "" ? size - 1 : Math.min(size - 1, Number(m[2]))];
+}
+
+// --- The partition station's world --------------------------------------------------------------------------------------
+
+/** The bench world's project, generated (generate.mjs --world N) and partitioned (tools/partition.mjs) unless --reuse finds it. */
+function worldProject(o) {
+  const dir = join(root, "test-results", "nightcity-world");
+  const scene = join(dir, "scenes", "main.scene.json");
+  if (o.reuse && existsSync(scene)) console.log(`${PREFIX} reusing the bench world in ${dir}`);
+  else {
+    console.log(`${PREFIX} generating the bench world (${o.world} × ${o.world} districts) in ${dir}...`);
+    node([join(root, "samples/nightcity/tools/generate.mjs"), "--world", String(o.world), "--out", dir], "generating the bench world");
+  }
+  console.log(`${PREFIX} building its partition...`);
+  node([join(root, "tools/partition.mjs"), dir], "the partition build");
+  return dir;
 }
 
 // --- Run ---------------------------------------------------------------------------------------------------------------
@@ -469,6 +535,7 @@ function waitForPosted(url, onReport, o) {
 /** The report as a few lines for a terminal. */
 export function formatReport(r) {
   if (r.bench === "clusters") return formatStationReport(r);
+  if (r.bench === "partition") return formatPartitionReport(r);
   if (FEATURE_BENCHES.includes(r.bench)) return formatFeatureStationReport(r);
   const ms = (p) => (p ? `${p.p50.toFixed(2)} / ${p.p95.toFixed(2)} / ${p.p99.toFixed(2)}` : "n/a");
   const adapter = r.adapter.description || [r.adapter.vendor, r.adapter.architecture].filter(Boolean).join(" ") || r.adapter.webgl || "unknown";
@@ -484,7 +551,7 @@ export function formatReport(r) {
 export function defaultBaseline(sample, r) {
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "gpu";
   const machine = r.software ? "software" : slug(r.adapter.description || `${r.adapter.vendor} ${r.adapter.architecture}` || r.adapter.webgl);
-  const station = r.bench === "clusters" || FEATURE_BENCHES.includes(r.bench) ? `${r.bench}-` : "";
+  const station = r.bench === "clusters" || FEATURE_BENCHES.includes(r.bench) || STREAMING_BENCHES.includes(r.bench) ? `${r.bench}-` : "";
   // A path run with `shadows=`, `lights=`, `gi=` or `reflections=` keeps its own baseline beside the tier's (ADR 0782
   // §10, 0783 §11, 0784 §12).
   const setting = [r.shadows, r.lights, r.gi && `gi-${r.gi}`, r.reflections && `reflections-${r.reflections}`].filter(Boolean).map((s) => `${s}-`).join("");
@@ -505,8 +572,9 @@ export async function main(argv) {
   }
   // An unminified player with source maps (profile.mjs): the profile's and the dirty counter's function names.
   if (o.cpuProfile || o.how === "dirty") process.env[PROFILE_ENV] = "1";
-  const { dir: project, name } = stageProject(o.sample);
-  const out = join(root, "test-results", name === "nightcity" ? "nightcity-player" : `${name}-bench-player`);
+  const world = o.page.station === "partition";
+  const { dir: project, name } = world ? { dir: worldProject(o), name: "nightcity" } : stageProject(o.sample);
+  const out = join(root, "test-results", world ? "nightcity-world-player" : name === "nightcity" ? "nightcity-player" : `${name}-bench-player`);
   exportBuild(project, out, o.reuse);
 
   if (o.how === "dirty") {
@@ -551,6 +619,14 @@ export async function main(argv) {
     writeBaseline(baseline, report);
     console.log(`${PREFIX} baseline written: ${baseline}`);
     return 0;
+  }
+  if (STREAMING_BENCHES.includes(report.bench)) {
+    // As the cluster station: the counter gates need no baseline, the counts and GPU-time gates do.
+    const base = existsSync(baseline) ? JSON.parse(readFileSync(baseline, "utf8")) : null;
+    const station = (report.bench === "partition" ? comparePartitionStation : compareCrowdStation)(report, base);
+    console.log(formatStreamingComparison(station, report.bench));
+    if (!base) console.log(`${PREFIX} no baseline at ${baseline} yet: add --update-baseline to record this run as it.`);
+    return station.mismatch.length ? 2 : station.regressions.length ? 1 : 0;
   }
   if (FEATURE_BENCHES.includes(report.bench)) {
     // As the cluster station: the A/B gates need no baseline, the frame-time gate does.
