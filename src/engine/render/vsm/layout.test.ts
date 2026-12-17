@@ -73,7 +73,7 @@ const CONSTANTS: Record<string, { words: number; fields: Record<string, number> 
   },
   VsmLight: {
     words: LIGHT.WORDS,
-    fields: { position: LIGHT.POSITION, range: LIGHT.RANGE, rect: LIGHT.RECT, depthMin: LIGHT.DEPTH_MIN, depthMax: LIGHT.DEPTH_MAX, firstMap: LIGHT.FIRST_MAP, kind: LIGHT.KIND, pad0: LIGHT.PAD0, pad1: LIGHT.PAD1, pad2: LIGHT.PAD2, pad3: LIGHT.PAD3 },
+    fields: { position: LIGHT.POSITION, range: LIGHT.RANGE, rect: LIGHT.RECT, depthMin: LIGHT.DEPTH_MIN, depthMax: LIGHT.DEPTH_MAX, firstMap: LIGHT.FIRST_MAP, kind: LIGHT.KIND, softness: LIGHT.SOFTNESS, normalBias: LIGHT.NORMAL_BIAS, pad0: LIGHT.PAD0, pad1: LIGHT.PAD1 },
   },
   VsmCaster: {
     words: CASTER.WORDS,

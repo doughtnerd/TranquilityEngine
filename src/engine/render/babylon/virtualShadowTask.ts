@@ -1,11 +1,22 @@
 /**
- * The sun's virtual shadow maps in the Babylon frame graph (ADR 0782, wave-2 task T12): on WebGPU, with the tier's
- * `virtualShadows` on, the sun casts through paged maps instead of cascades. WebGL2, and tiers without it, keep
- * cascades (the lighting rig asks for one or the other; nothing here runs on WebGL2).
+ * Virtual shadow maps in the Babylon frame graph (ADR 0782, wave-2 task T12; local lights wave 4, T23): on WebGPU, with
+ * the tier's `virtualShadows` on, the sun casts through paged maps instead of cascades, and shadowed spot and point
+ * lights through local maps instead of Babylon's shadow maps. WebGL2, and tiers without it, keep Babylon's maps (the
+ * lighting rig asks for one or the other; nothing here runs on WebGL2).
  *
- * **The seam.** The lighting rig (`lighting.ts`) hands the frame's requests to `setVirtualShadowRequests` (the sun only
- * on wave 2), made by `virtualShadowRequest`, and keeps the sun's Babylon light's shadow generator off. With no request
- * the scene's state stays idle and materials compile no VSM code.
+ * **The seam.** The lighting rig (`lighting.ts`) hands the frame's requests to `setVirtualShadowRequests` (the sun and
+ * the drawn shadowed spot and point lights), made by `virtualShadowRequest`, and keeps those Babylon lights' shadow
+ * generators off. With no request the scene's state stays idle and materials compile no VSM code.
+ *
+ * **Local lights** (ADR 0782 §7): each view keeps 16 slots (`vsm/locals.ts`'s `VsmViewLocals`: the nearest lights whose
+ * sphere it sees, with hysteresis), worked out for every view when the frame begins; the lights in any view's slots get
+ * maps (`VsmLocalMaps`, at most `LOCAL_LIGHTS` at once: past it the core refuses a light's maps and it is lit
+ * unshadowed), each view marks its slots' pixels and projects them into its local mask, and lit materials read their
+ * slot of it (`virtualShadowMaterial.ts`). A light in no slot is lit unshadowed.
+ *
+ * **0783 under `manyLights`** (T22, this file's next writer): keep the slots and maps (the samples trace the pages), give
+ * marking each slot with an empty `rect` (no pixel-range marking; the sampling pass sets request bits through
+ * `VsmBuffers.requests`, T20) and the projection `slotCount` 0 (no local mask; materials read every slot as lit).
  *
  * **Per scene** (made on the first frame with a request; again when the tier changes): the core (`vsm/shadows.ts`), the
  * raster (`vsm/raster.ts`), the projection (`vsm/project.ts`) and the caster feed (`virtualShadowCasters.ts`), and what
@@ -38,10 +49,11 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { CONTACT_SHADOW_FLOATS, contactShadowLights, packContactShadowView } from "../lights/contactShadowMarch";
-import { shadowFilterFor } from "../lights/lightRules";
+import { PHYSICAL_SOFTNESS, shadowFilterFor } from "../lights/lightRules";
 import type { VirtualShadowRequest, VirtualShadowTier } from "../lights/virtualShadowRules";
-import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmViewId } from "../vsm/index";
-import { coarseLevel } from "../vsm/pageMath";
+import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmLocalState, type VsmViewId, type VsmViewSlot } from "../vsm/index";
+import { LOCAL_MAX_RANGE, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "../vsm/locals";
+import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
@@ -49,10 +61,21 @@ import { rawStorageBuffer } from "./rawStorageBuffer";
 import { setVirtualShadowMaterials, type VsmMaterialMask, type VsmMaterialState, type VsmStorage } from "./virtualShadowMaterial";
 import type { ViewportScale } from "./viewportScale";
 
+/** A world vector as read here. */
+interface Xyz {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
 /** A request with the Babylon light it shadows. */
 export interface BabylonVirtualShadowRequest extends VirtualShadowRequest {
-  /** The Babylon light (a `DirectionalLight` for the sun); its shadow generator stays off. */
-  readonly babylonLight: { readonly direction: { x: number; y: number; z: number }; readonly uniqueId: number };
+  /**
+   * The Babylon light (a `DirectionalLight` for the sun, a `SpotLight` or `PointLight`, unparented, for a local light);
+   * its shadow generator stays off. Read when the frame begins: the sun's direction; a local light's position, range
+   * and, a spot's, direction and full cone angle (radians).
+   */
+  readonly babylonLight: { readonly uniqueId: number; readonly direction?: Xyz; readonly position?: Xyz; readonly range?: number; readonly angle?: number };
 }
 
 /** What `virtualShadowRequest` reads of a Light (the component's fields). */
@@ -61,18 +84,28 @@ export interface VirtualShadowLight {
   readonly shadowQuality: "pcf" | "pcss";
   readonly shadowNormalBias: number;
   readonly shadowSoftness: number;
+  /** Directional: its angular diameter, degrees (0.53 when absent). */
   readonly lightSize?: number;
+  /** Spot and point: the emitter's radius, metres (0 when absent: hard). */
+  readonly sourceRadius?: number;
 }
 
 /**
  * @internal The lighting rig's request for a Light shadowed through virtual maps this frame: `babylonLight` its Babylon
  * light, `drawn` whether the Light is on (ADR 0699), `softShadows` the tier's. Written into `into` when given (the
  * rig keeps one per light and updates it each frame, W1-A: the owner's zero-allocation goal), else a new request.
+ *
+ * The sun's softness is its cone (`lightSize × shadowSoftness`, degrees). A local light's is SMRT's sphere radius,
+ * `sourceRadius` scaled as PCSS scales it (`shadowSoftness` clamped to 0…1, the physical size at 0.3; worked out here, a
+ * call returning a fractional number boxes it), and 0 (the hard filter)
+ * unless the Light asks for `pcss` and the tier has soft shadows; point lights too (SMRT has no cube-map limit, unlike
+ * Babylon's PCSS, `shadowFilterFor`).
  */
 export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["babylonLight"], l: VirtualShadowLight, drawn: boolean, softShadows: boolean, into?: BabylonVirtualShadowRequest): BabylonVirtualShadowRequest {
   const kind = l.type === "spot" || l.type === "point" ? l.type : "directional";
-  const filter = shadowFilterFor(l.shadowQuality, l.type, softShadows);
-  const softness = (kind === "directional" ? (l.lightSize ?? 0.53) : 0) * l.shadowSoftness;
+  const sun = kind === "directional";
+  const filter = sun ? shadowFilterFor(l.shadowQuality, l.type, softShadows) : l.shadowQuality === "pcss" && softShadows ? "pcss" : "pcf";
+  const softness = sun ? (l.lightSize ?? 0.53) * l.shadowSoftness : filter === "pcss" ? (Math.max(0, l.sourceRadius ?? 0) * Math.max(0, Math.min(1, l.shadowSoftness))) / PHYSICAL_SOFTNESS : 0;
   if (!into) return { babylonLight, light: babylonLight.uniqueId, kind, drawn, slot: -1, filter, normalBias: l.shadowNormalBias, softness };
   const r = into as { -readonly [K in keyof BabylonVirtualShadowRequest]: BabylonVirtualShadowRequest[K] };
   r.babylonLight = babylonLight;
@@ -81,8 +114,9 @@ export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["
   r.drawn = drawn;
   r.slot = -1;
   r.filter = filter;
-  r.normalBias = l.shadowNormalBias;
-  r.softness = softness;
+  // Numbers stored only when changed: storing a fractional number in a field can box it each frame (W1-A).
+  if (r.normalBias !== l.shadowNormalBias) r.normalBias = l.shadowNormalBias;
+  if (r.softness !== softness) r.softness = softness;
   return into;
 }
 
@@ -91,6 +125,9 @@ interface Requests {
   tier: VirtualShadowTier | null;
   shadowDistance: number;
   sun: BabylonVirtualShadowRequest | null;
+  /** The drawn spot and point lights' requests (`localCount` of them; the array is kept). */
+  readonly locals: BabylonVirtualShadowRequest[];
+  localCount: number;
 }
 
 /** One view's state (a camera's). */
@@ -108,6 +145,11 @@ interface View {
   readonly rayY: Float32Array;
   readonly eye: Float32Array;
   readonly viewport: Uint32Array;
+  /** Its local-light slots. */
+  readonly locals: VsmViewLocals;
+  /** Its camera's world to clip, view depth row, near and far, for the slots (`localScreenRect`). */
+  readonly viewProjection: Matrix;
+  readonly depthRow: Float64Array;
 }
 
 /** Babylon's WebGPU engine internals read here. */
@@ -123,6 +165,13 @@ interface Internals {
 /** Views a frame (cameras with their own mask; more read the lookup). */
 const VIEWS = 4;
 
+/**
+ * Local lights with maps at once, every view's slots together (`VsmCapacities.localLights`): one view's slots. Page-table
+ * memory sets it (a point light's six maps are 1 MB of table, ADR 0782 §9); a second view's other lights past it are
+ * refused maps and lit unshadowed there.
+ */
+const LOCAL_LIGHTS = 16;
+
 /** One scene's virtual shadow maps (see the head of this file). */
 class SceneShadows {
   readonly shadows: VirtualShadows;
@@ -136,7 +185,7 @@ class SceneShadows {
   private readonly centre = new Float32Array(3);
   /** The sun as the core takes it: its direction, the casters' bounds (the feed's, set in the constructor). */
   private readonly sunState: { direction: ArrayLike<number>; bounds: ArrayLike<number>; invalidate: boolean } = { direction: this.direction, bounds: [], invalidate: false };
-  private readonly mapsState = { sun: null as typeof this.sunState | null, locals: [], localCount: 0, shadowDistance: 0, centre: this.centre as ArrayLike<number> };
+  private readonly mapsState = { sun: null as typeof this.sunState | null, locals: [] as ArrayLike<VsmLocalState>, localCount: 0, shadowDistance: 0, centre: this.centre as ArrayLike<number> };
   private readonly matrix = new Matrix();
 
   constructor(
@@ -146,7 +195,7 @@ class SceneShadows {
   ) {
     const device = engine._device!;
     const commands = new FrameCommands(device, { encoder: () => engine._uploadEncoder, afterFrame: (done) => void (engine as unknown as AbstractEngine).onEndFrameObservable.addOnce(done) });
-    this.shadows = createVirtualShadows(device, commands, { tier, capacities: { localLights: 0, casters: 65536, dirty: 4096, bins: 1024, views: VIEWS, tiles: 65536 } });
+    this.shadows = createVirtualShadows(device, commands, { tier, capacities: { localLights: LOCAL_LIGHTS, casters: 65536, dirty: 4096, bins: 1024, views: VIEWS, tiles: 65536 } });
     this.raster = new VsmRaster(device, this.shadows, { tier, bins: 1024, clipDistances: !!device.features?.has("clip-distances") });
     this.projection = new VsmProjection(device, this.shadows, this.raster, { tier, views: VIEWS });
     this.feed = new VsmCasterFeed(this.shadows, this.raster, device);
@@ -185,6 +234,10 @@ class SceneShadows {
         out[0] = v ? v.footprint : 0;
         out[1] = v ? v.footprintBase : 0;
       },
+      localSlot: (camera, light) => {
+        const v = views.get(camera);
+        return v && light ? v.locals.slotOf((light as { uniqueId: number }).uniqueId) : -1;
+      },
     };
   }
 
@@ -194,7 +247,24 @@ class SceneShadows {
     if (v) return v;
     const id = this.shadows.addView();
     if (id === null) return null;
-    v = { id, camera, mask: null, maskTexture: null, footprint: 0, footprintBase: 0, depthTexture: null, depthView: null, toWorld: new Float32Array(16), rayX: new Float32Array(4), rayY: new Float32Array(4), eye: new Float32Array(3), viewport: new Uint32Array(4) };
+    v = {
+      id,
+      camera,
+      mask: null,
+      maskTexture: null,
+      footprint: 0,
+      footprintBase: 0,
+      depthTexture: null,
+      depthView: null,
+      toWorld: new Float32Array(16),
+      rayX: new Float32Array(4),
+      rayY: new Float32Array(4),
+      eye: new Float32Array(3),
+      viewport: new Uint32Array(4),
+      locals: new VsmViewLocals(this.tier.slots),
+      viewProjection: new Matrix(),
+      depthRow: new Float64Array(6),
+    };
     this.views.set(camera, v);
     camera.onDisposeObservable.addOnce(() => {
       this.views.delete(camera);
@@ -204,32 +274,105 @@ class SceneShadows {
     return v;
   }
 
-  /** The frame's work, once: casters, maps, `encodeFrame`. */
-  beginFrame(sun: BabylonVirtualShadowRequest, shadowDistance: number, casters: readonly AbstractMesh[], camera: TargetCamera): void {
+  /** The frame's work, once: casters, every view's slots, maps, `encodeFrame`. */
+  beginFrame(r: Requests, casters: readonly AbstractMesh[], camera: TargetCamera): void {
     const frame = this.engine.frameId;
     if (frame === this.frame) return;
     this.frame = frame;
-    (this.material as { sun: unknown }).sun = sun.babylonLight;
-    (this.material as { lightBias: number }).lightBias = sun.normalBias;
+    const sun = r.sun;
+    (this.material as { sun: unknown }).sun = sun ? sun.babylonLight : null;
+    (this.material as { lightBias: number }).lightBias = sun ? sun.normalBias : 0;
     this.feed.update(casters);
-    this.updateSun(sun);
+    if (sun) this.updateSun(sun);
     const eye = camera.globalPosition;
     this.centre[0] = eye.x;
     this.centre[1] = eye.y;
     this.centre[2] = eye.z;
-    this.mapsState.sun = this.sunState;
-    this.mapsState.shadowDistance = shadowDistance;
+    this.mapsState.sun = sun ? this.sunState : null;
+    this.mapsState.shadowDistance = r.shadowDistance;
+    this.updateLocals(r, camera);
     this.shadows.setMaps(this.mapsState);
     this.engine._endCurrentRenderPass();
     this.shadows.encodeFrame(this.engine._renderEncoder);
     // The receivers look up at marking's level: the tier's bias plus this frame's pool pressure (`vsm/pressure.ts`).
     (this.material as { sunBias: number }).sunBias = this.tier.lodBias + this.shadows.lodBias;
     // Volumetric fog reads the coarse level, the one marking keeps resident (ADR 0782 §5, T17).
-    (this.material as { coarseLevel: number }).coarseLevel = coarseLevel(shadowDistance, this.tier.firstLevel, this.tier.lastLevel);
+    (this.material as { coarseLevel: number }).coarseLevel = coarseLevel(r.shadowDistance, this.tier.firstLevel, this.tier.lastLevel);
   }
 
+  private readonly lights = new VsmLocalLights();
+  private readonly localMaps = new VsmLocalMaps();
+
+  /**
+   * The frame's local lights: the drawn requests' poses, every view's slots from them (the frame's camera's view made
+   * first, so a new camera has slots on its first frame), and maps for the lights in any view's slots.
+   */
+  private updateLocals(r: Requests, camera: TargetCamera): void {
+    const lights = this.lights;
+    lights.clear();
+    for (let i = 0; i < r.localCount; i++) {
+      const q = r.locals[i]!, b = q.babylonLight;
+      const at = lights.add(q.light, q.kind === "point" ? "point" : "spot"), p = lights.poses, o = at * LOCAL_POSE.WORDS;
+      const position = b.position, direction = b.direction;
+      p[o + LOCAL_POSE.X] = position ? position.x : 0;
+      p[o + LOCAL_POSE.Y] = position ? position.y : 0;
+      p[o + LOCAL_POSE.Z] = position ? position.z : 0;
+      p[o + LOCAL_POSE.DX] = direction ? direction.x : 0;
+      p[o + LOCAL_POSE.DY] = direction ? direction.y : -1;
+      p[o + LOCAL_POSE.DZ] = direction ? direction.z : 0;
+      p[o + LOCAL_POSE.ANGLE] = b.angle ?? Math.PI / 2;
+      // A Light with no range (Babylon's `Number.MAX_VALUE`) reaches as far as its map does.
+      p[o + LOCAL_POSE.RANGE] = Math.min(b.range ?? LOCAL_MAX_RANGE, LOCAL_MAX_RANGE);
+      lights.softness[at] = q.softness;
+      lights.normalBias[at] = q.normalBias;
+    }
+    this.view(camera);
+    this.views.forEach(this.slotView);
+    const maps = this.localMaps;
+    maps.begin();
+    this.views.forEach(this.mapView);
+    maps.end();
+    this.mapsState.locals = maps.states;
+    this.mapsState.localCount = maps.count;
+  }
+
+  /** View `v`'s slots this frame from its camera now. */
+  private readonly slotView = (v: View): void => {
+    const camera = v.camera, lights = this.lights;
+    if (lights.count === 0) {
+      v.locals.update(lights, v.viewProjection.m, v.depthRow, v.eye);
+      return;
+    }
+    const view = camera.getViewMatrix();
+    view.multiplyToRef(camera.getProjectionMatrix(), v.viewProjection);
+    const m = view.m, zs = this.scene.useRightHandedSystem ? -1 : 1, d = v.depthRow;
+    d[0] = m[2]! * zs;
+    d[1] = m[6]! * zs;
+    d[2] = m[10]! * zs;
+    d[3] = m[14]! * zs;
+    d[4] = camera.minZ;
+    d[5] = camera.maxZ > 0 ? camera.maxZ : Number.MAX_VALUE;
+    const eye = camera.globalPosition;
+    v.eye[0] = eye.x;
+    v.eye[1] = eye.y;
+    v.eye[2] = eye.z;
+    v.locals.update(lights, v.viewProjection.m, d, v.eye);
+  };
+
+  /** Maps for view `v`'s slotted lights (`VsmLocalMaps.add` gives a light once however many views hold it). */
+  private readonly mapView = (v: View): void => {
+    const lights = this.lights, maps = this.localMaps, slots = v.locals.slots;
+    for (let s = 0; s < v.locals.slotCount; s++) {
+      const id = slots[s]!.light;
+      const i = id < 0 ? -1 : lights.indexOf(id);
+      if (i < 0) continue;
+      for (let k = 0; k < LOCAL_POSE.WORDS; k++) maps.pose[k] = lights.poses[i * LOCAL_POSE.WORDS + k]!;
+      maps.add(id, lights.points[i] ? "point" : "spot");
+    }
+  };
+
   /** View `v`'s marking, page work, raster and projection, from its depth (`depth`, the geometry pass's). */
-  encodeView(v: View, depth: InternalTexture, viewport: ViewportScale | undefined, sun: BabylonVirtualShadowRequest): void {
+  encodeView(v: View, depth: InternalTexture, viewport: ViewportScale | undefined, sun: BabylonVirtualShadowRequest | null): void {
     const gpuTexture = (depth._hardwareTexture as { underlyingResource?: { createView(d?: object): unknown } } | null)?.underlyingResource;
     if (!gpuTexture) return;
     if (v.depthTexture !== gpuTexture) {
@@ -243,8 +386,11 @@ class SceneShadows {
       v.maskTexture = mask.texture;
       const internal = this.engine.wrapWebGPUTexture(mask.texture);
       (internal._hardwareTexture as unknown as { view: unknown }).view = mask.view;
-      v.mask = { texture: new ThinTexture(internal), width, height };
+      const local = this.engine.wrapWebGPUTexture(mask.local);
+      (local._hardwareTexture as unknown as { view: unknown }).view = mask.localView;
+      v.mask = { texture: new ThinTexture(internal), local: new ThinTexture(local), width, height };
     }
+    v.locals.texels(v.viewport[2]!, v.viewport[3]!);
     const state = this.viewState;
     state.depth = v.depthView;
     state.depthWidth = width;
@@ -257,6 +403,8 @@ class SceneShadows {
     state.footprint = v.footprint;
     state.footprintBase = v.footprintBase;
     state.far = v.camera.maxZ;
+    state.slots = v.locals.slots;
+    state.slotCount = v.locals.slotCount;
     const e = this.engine;
     e._endCurrentRenderPass();
     const encoder = e._renderEncoder;
@@ -264,9 +412,9 @@ class SceneShadows {
     this.shadows.encodeView(encoder, v.id);
     this.raster.encode(encoder);
     const s = this.sun;
-    s.normalBias = sun.normalBias;
-    s.filter = sun.filter;
-    s.softness = sun.softness;
+    s.normalBias = sun ? sun.normalBias : 0;
+    s.filter = sun ? sun.filter : "pcf";
+    s.softness = sun ? sun.softness : 0;
     s.frame = e.frameId;
     this.projection.encode(encoder, v.id, state, s);
   }
@@ -287,7 +435,7 @@ class SceneShadows {
     footprintBase: 0,
     far: 0,
     minSize: 0,
-    slots: [],
+    slots: [] as ArrayLike<VsmViewSlot>,
     slotCount: 0,
   };
 
@@ -334,6 +482,7 @@ class SceneShadows {
   /** The sun's direction this frame (its levels' bases and depth ranges are the core's, `vsm/maps.ts`). */
   private updateSun(sun: BabylonVirtualShadowRequest): void {
     const d = sun.babylonLight.direction;
+    if (!d) return;
     this.direction[0] = d.x;
     this.direction[1] = d.y;
     this.direction[2] = d.z;
@@ -404,18 +553,24 @@ const scenes = new WeakMap<Scene, SceneShadows>();
  */
 export function setVirtualShadowRequests(scene: Scene, tier: VirtualShadowTier | null, shadowDistance: number, frameRequests: readonly BabylonVirtualShadowRequest[]): void {
   let r = requests.get(scene);
-  if (!r) requests.set(scene, (r = { tier: null, shadowDistance: 0, sun: null }));
+  if (!r) requests.set(scene, (r = { tier: null, shadowDistance: 0, sun: null, locals: [], localCount: 0 }));
   r.tier = virtualShadowsRun(scene.getEngine()) ? tier : null;
   r.shadowDistance = shadowDistance;
   r.sun = null;
-  for (let i = 0; i < frameRequests.length; i++) if (frameRequests[i]!.kind === "directional" && frameRequests[i]!.drawn) r.sun = frameRequests[i]!;
+  r.localCount = 0;
+  for (let i = 0; i < frameRequests.length; i++) {
+    const q = frameRequests[i]!;
+    if (!q.drawn) continue;
+    if (q.kind === "directional") r.sun = q;
+    else r.locals[r.localCount++] = q; // the array grows to the most lights a frame has had, then is kept
+  }
   const s = scenes.get(scene);
   if (s && (!r.tier || s.tier !== r.tier)) {
     setVirtualShadowMaterials(scene, null);
     s.dispose();
     scenes.delete(scene);
   }
-  if (!r.sun || !r.tier) setVirtualShadowMaterials(scene, null);
+  if ((!r.sun && r.localCount === 0) || !r.tier) setVirtualShadowMaterials(scene, null);
 }
 
 /** @internal Whether `engine` runs virtual shadow maps (WebGPU with a device; the lighting rig asks before it requests one). */
@@ -460,7 +615,7 @@ export class FrameGraphVirtualShadowTask extends FrameGraphTask {
   private execute(): void {
     const scene = this.scene;
     const r = requests.get(scene);
-    if (!r?.tier || !r.sun) return;
+    if (!r?.tier || (!r.sun && r.localCount === 0)) return;
     let s = scenes.get(scene);
     if (!s) {
       s = new SceneShadows(scene, scene.getEngine() as unknown as Internals, r.tier);
@@ -472,7 +627,7 @@ export class FrameGraphVirtualShadowTask extends FrameGraphTask {
       });
     }
     const { camera, depth, casters, viewport } = this.inputs;
-    s.beginFrame(r.sun, r.shadowDistance, casters, camera);
+    s.beginFrame(r, casters, camera);
     setVirtualShadowMaterials(scene, s.material);
     const v = s.view(camera);
     const internal = this._frameGraph.textureManager.getTextureFromHandle(depth);

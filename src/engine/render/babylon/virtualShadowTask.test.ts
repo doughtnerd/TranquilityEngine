@@ -27,6 +27,22 @@ describe("virtual shadow task", () => {
     expect(virtualShadowRequest(SUN, { ...LIGHT, type: "spot" }, true, true).softness).toBe(0);
   });
 
+  it("builds a spot or point light's request: SMRT's sphere from its source radius, scaled as PCSS (0.3 physical), else hard (wave 4)", () => {
+    const lamp = { uniqueId: 12, position: { x: 1, y: 2, z: 3 }, range: 8 };
+    const spot = { type: "spot", shadowQuality: "pcss" as const, shadowNormalBias: 0.03, shadowSoftness: 0.3, sourceRadius: 0.1 };
+    const r = virtualShadowRequest(lamp, spot, true, true);
+    expect([r.light, r.kind, r.slot, r.filter, r.normalBias]).toEqual([12, "spot", -1, "pcss", 0.03]);
+    expect(r.softness).toBeCloseTo(0.1, 12);
+    expect(virtualShadowRequest(lamp, { ...spot, shadowSoftness: 0.6 }, true, true).softness).toBeCloseTo(0.2, 12);
+    // A point light traces too (SMRT has no cube-map limit; Babylon's PCSS keeps point lights on PCF).
+    const point = virtualShadowRequest(lamp, { ...spot, type: "point" }, true, true);
+    expect([point.kind, point.filter]).toEqual(["point", "pcss"]);
+    expect(point.softness).toBeCloseTo(0.1, 12);
+    // Hard: the Light asks for PCF, or the tier has no soft shadows.
+    expect([virtualShadowRequest(lamp, { ...spot, shadowQuality: "pcf" }, true, true).softness, virtualShadowRequest(lamp, spot, true, false).filter]).toEqual([0, "pcf"]);
+    expect(virtualShadowRequest(lamp, spot, true, false).softness).toBe(0);
+  });
+
   it("updates the rig's kept request in place, allocating nothing (W1-A)", async () => {
     const kept = virtualShadowRequest(SUN, LIGHT, true, true);
     const other = { direction: { x: 0, y: -1, z: 0 }, uniqueId: 9 };

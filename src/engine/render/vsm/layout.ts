@@ -104,9 +104,12 @@ export const MAP_FLAGS = { LIVE: 1, INVALIDATE: 2, SCROLLED: 4, RELEASE: 8 } as 
  * - `POSITION` (vec3f), `RANGE` (f32): world position and range.
  * - `RECT` (vec4f): its screen rectangle in the view's depth texels (x0, y0, x1, y1, inclusive-exclusive).
  * - `DEPTH_MIN`, `DEPTH_MAX` (f32): its view-depth range.
- * - `FIRST_MAP`: its map (spot) or its face 0's (point; faces follow). `KIND`: `MAP_KIND.SPOT` or `POINT`.
+ * - `FIRST_MAP`: its map (spot) or its face 0's (point; faces follow), `NONE` when it has no maps this frame. `KIND`:
+ *   `MAP_KIND.SPOT` or `POINT`.
+ * - `SOFTNESS` (f32): SMRT's sphere radius in metres (the Light's `sourceRadius × shadowSoftness / 0.3`); 0 takes the
+ *   hard filter (wave 4, T23). `NORMAL_BIAS` (f32): the Light's `shadowNormalBias`, metres.
  */
-export const LIGHT = { WORDS: 16, POSITION: 0, RANGE: 3, RECT: 4, DEPTH_MIN: 8, DEPTH_MAX: 9, FIRST_MAP: 10, KIND: 11, PAD0: 12, PAD1: 13, PAD2: 14, PAD3: 15 } as const;
+export const LIGHT = { WORDS: 16, POSITION: 0, RANGE: 3, RECT: 4, DEPTH_MIN: 8, DEPTH_MAX: 9, FIRST_MAP: 10, KIND: 11, SOFTNESS: 12, NORMAL_BIAS: 13, PAD0: 14, PAD1: 15 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Casters (a row per caster instance, uploaded when it changes; ADR 0782 §4).
@@ -332,10 +335,10 @@ export const RECORDS: readonly GpuRecord[] = [
       f32("depthMax", LIGHT.DEPTH_MAX),
       u32("firstMap", LIGHT.FIRST_MAP),
       u32("kind", LIGHT.KIND),
+      f32("softness", LIGHT.SOFTNESS),
+      f32("normalBias", LIGHT.NORMAL_BIAS),
       u32("pad0", LIGHT.PAD0),
       u32("pad1", LIGHT.PAD1),
-      u32("pad2", LIGHT.PAD2),
-      u32("pad3", LIGHT.PAD3),
     ],
   },
   {

@@ -150,7 +150,7 @@ class Shadows implements VirtualShadows {
       mapWork: plain("map work", b.mapWork),
     };
     const o = this.own;
-    this.buffers = { pageTable: o.pageTable, maps: o.maps, casters: o.casters, lists: o.lists, items: o.items, pairs: o.pairs, bins: o.bins, drawArgs: o.drawArgs, quadArgs: o.quadArgs, tileMasks: o.tileMasks, lights: o.lights };
+    this.buffers = { pageTable: o.pageTable, maps: o.maps, casters: o.casters, lists: o.lists, items: o.items, pairs: o.pairs, bins: o.bins, drawArgs: o.drawArgs, quadArgs: o.quadArgs, tileMasks: o.tileMasks, lights: o.lights, requests: o.requests };
 
     // Before the first frame: every page free, no entry with a page, the lists placed.
     commands.write(o.lists, 0, initialLists(layout));
@@ -418,6 +418,8 @@ class Shadows implements VirtualShadows {
       for (let k = 0; k < 4; k++) f[at + LIGHT.RECT + k] = slot.rect[k]!;
       f[at + LIGHT.DEPTH_MIN] = slot.depthMin;
       f[at + LIGHT.DEPTH_MAX] = slot.depthMax;
+      f[at + LIGHT.SOFTNESS] = slot.softness;
+      f[at + LIGHT.NORMAL_BIAS] = slot.normalBias;
       u[at + LIGHT.FIRST_MAP] = first;
       u[at + LIGHT.KIND] = this.maps.kindOf(slot.light);
     }

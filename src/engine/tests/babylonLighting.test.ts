@@ -470,6 +470,30 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
     expect(bySize["light:light point"]).toBe(size / 4);
   });
 
+  it("casts spot and point lights through virtual shadow maps where they run, with no Babylon shadow map (ADR 0782 T24)", () => {
+    Graphics.quality = "High"; // virtual shadows on
+    // WebGPU with a device, as `virtualShadowsRun` asks (NullEngine has no compute, so the many-lights pass stays off).
+    Object.defineProperty(babylon, "isWebGPU", { get: () => true, configurable: true });
+    (babylon as unknown as { _device: unknown })._device = {};
+    try {
+      light({ type: "spot", castShadows: true }, [0, 5, 0]);
+      light({ type: "point", castShadows: true }, [4, 5, 0]);
+      light({ type: "point", castShadows: false }, [8, 5, 0]);
+      sync();
+      expect(shadows.map((s) => s.light.name)).toEqual([]);
+      for (const name of ["light:light spot", "light:light point"]) expect(scene.getLightByName(name)!.shadowEnabled, name).toBe(false);
+      // The switch off: Babylon's maps again.
+      Graphics.virtualShadows = false;
+      sync();
+      expect(shadows.map((s) => s.light.name).sort()).toEqual(["light:light point", "light:light spot"]);
+      expect(scene.getLightByName("light:light spot")!.shadowEnabled).toBe(true);
+    } finally {
+      Graphics.virtualShadows = true;
+      delete (babylon as unknown as { _device?: unknown })._device;
+      Object.defineProperty(babylon, "isWebGPU", { get: () => false, configurable: true });
+    }
+  });
+
   it("gives cascades to as many directional lights as the tier's cascadedLights (ADR 0110)", () => {
     Graphics.quality = "High"; // 3 cascades, 2 cascaded lights
     const caps = babylon.getCaps();

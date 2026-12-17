@@ -117,8 +117,8 @@ function viewState(over: Partial<VsmViewState> = {}): VsmViewState {
     far: 1000,
     minSize: 0.001,
     slots: [
-      { light: 42, rect: [0, 0, 64, 64], depthMin: 1, depthMax: 20 },
-      { light: 999, rect: [0, 0, 8, 8], depthMin: 1, depthMax: 2 },
+      { light: 42, rect: [0, 0, 64, 64], depthMin: 1, depthMax: 20, softness: 0.25, normalBias: 0.03 },
+      { light: 999, rect: [0, 0, 8, 8], depthMin: 1, depthMax: 2, softness: 0, normalBias: 0 },
     ],
     slotCount: 2,
     ...over,
@@ -215,6 +215,8 @@ describe("createVirtualShadows (ADR 0782)", () => {
     const row = (view * MAX_SLOTS) * LIGHT.WORDS;
     expect(lights[row + LIGHT.FIRST_MAP]).toBe(14); // the first local row, after the sun's levels
     expect([lf[row + LIGHT.POSITION], lf[row + LIGHT.RANGE], lf[row + LIGHT.RECT + 2], lf[row + LIGHT.DEPTH_MAX]]).toEqual([1, 15, 64, 20]);
+    // Wave 4: the projection's filter and bias for the light (SMRT's sphere, the Light's normal bias).
+    expect([lf[row + LIGHT.SOFTNESS], lf[row + LIGHT.NORMAL_BIAS]]).toEqual([0.25, expect.closeTo(0.03, 6)]);
     expect(lights[row + LIGHT.WORDS + LIGHT.FIRST_MAP]).toBe(NONE); // light 999 isn't in setMaps
     // The same depth next frame: its bind group is kept; a new one is bound when the texture changes.
     const groups = made.groups;

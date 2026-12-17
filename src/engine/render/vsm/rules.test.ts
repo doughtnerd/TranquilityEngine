@@ -348,3 +348,43 @@ describe("debug view rules (ADR 0782, wave 3 T18)", () => {
     expect(hashes.size).toBe(64);
   });
 });
+
+describe("local-light rules (ADR 0782 §5, wave 4 T23)", () => {
+  const pack = fn("vsmLocalPack") as (word: number, nibble: number, v: number) => number;
+  const unpack = fn("vsmLocalUnpack") as (word: number, nibble: number) => number;
+
+  it("packs a slot's visibility into its 4 bits, rounded to fifteenths, and leaves the other slots", () => {
+    let word = 0xffffffff;
+    word = pack(word, 3, 0);
+    expect(word >>> 0).toBe(0xffff0fff);
+    expect(unpack(word, 3)).toBe(0);
+    expect(unpack(word, 2)).toBe(1);
+    word = pack(word, 3, 0.5);
+    expect(unpack(word, 3)).toBeCloseTo(8 / 15, 6); // 7.5 rounds half to even
+    word = pack(word, 7, 2); // clamped to lit
+    expect(unpack(word, 7)).toBe(1);
+    // Slot 11 is nibble 3 of the second word: the nibble wraps at 8.
+    expect(pack(0xffffffff, 11, 0) >>> 0).toBe(0xffff0fff);
+    expect(unpack(0x00000fff, 0)).toBe(1);
+  });
+
+  it("sizes a local texel by the distance and the mip", () => {
+    const texel = fn("vsmLocalTexel") as (t: number, w: number, mip: number) => number;
+    expect(texel(0.001, 4, 0)).toBeCloseTo(0.004, 9);
+    expect(texel(0.001, 4, 3)).toBeCloseTo(0.032, 9);
+  });
+
+  it("traces a cone the light's sphere subtends, clamped to the widest, none for a point source", () => {
+    const tanHalf = fn("vsmLocalTanHalf") as (r: number, d: number, widest: number) => number;
+    expect(tanHalf(0.1, 2, 0.5)).toBeCloseTo(0.05, 9);
+    expect(tanHalf(1, 1, 0.5)).toBe(0.5);
+    expect(tanHalf(0, 2, 0.5)).toBe(0);
+    expect(tanHalf(0.1, 0, 0.5)).toBe(0);
+  });
+
+  it("marches a local ray to the light's near plane, never shorter than the first step", () => {
+    const length = fn("vsmLocalRayLength") as (d: number, near: number, shortest: number) => number;
+    expect(length(5, 0.05, 0.01)).toBeCloseTo(4.95, 9);
+    expect(length(0.05, 0.05, 0.01)).toBe(0.01);
+  });
+});

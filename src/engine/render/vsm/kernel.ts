@@ -138,24 +138,20 @@ fn vsmMapEntries(m: u32) -> u32 {
 `;
 
 /**
- * Where a world box lies in map `m`: light-space metres (min x, min y, max x, max y) for a sun level, ndc clamped to
- * the map for a local map (the whole map when a corner is at or behind the light's plane). Needs `maps`.
+ * Where a world box lies in map `m`: light-space metres (min x, min y, max x, max y) for a sun level; for a local map
+ * the ndc rectangle of its part in front of the light, within range and inside the frustum, clamped to the map, or the
+ * empty (1, 1, −1, −1) (`pageMath.ts`'s `vsmLocalBounds`, wave 4). Needs `maps`.
  */
 export const BOX_BOUNDS_WGSL = `
 fn vsmBoxBounds(m: u32, lo: vec3f, hi: vec3f) -> vec4f {
+  let t = maps[m].toLight;
+  if (maps[m].kind != VSM_MAP_SUN) { return vsmLocalBounds(t[0], t[1], t[2], t[3], lo, hi); }
   var b = vec4f(1e30, 1e30, -1e30, -1e30);
-  let sun = maps[m].kind == VSM_MAP_SUN;
   for (var c = 0u; c < 8u; c++) {
     let corner = select(lo, hi, vec3<bool>((c & 1u) != 0u, (c & 2u) != 0u, (c & 4u) != 0u));
-    let p = maps[m].toLight * vec4f(corner, 1.0);
-    var at = p.xy;
-    if (!sun) {
-      if (p.w <= 1e-4) { return vec4f(-1.0, -1.0, 1.0, 1.0); }
-      at = p.xy / p.w;
-    }
-    b = vec4f(min(b.xy, at), max(b.zw, at));
+    let p = t * vec4f(corner, 1.0);
+    b = vec4f(min(b.xy, p.xy), max(b.zw, p.xy));
   }
-  if (!sun) { b = vec4f(max(b.xy, vec2f(-1.0)), min(b.zw, vec2f(1.0))); }
   return b;
 }
 

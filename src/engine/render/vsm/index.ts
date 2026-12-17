@@ -151,6 +151,10 @@ export interface VsmViewSlot {
   /** Its view-depth range. */
   readonly depthMin: number;
   readonly depthMax: number;
+  /** SMRT's sphere radius in metres (`sourceRadius × shadowSoftness / 0.3`); 0: the hard filter (wave 4). */
+  readonly softness: number;
+  /** The Light's `shadowNormalBias`, metres. */
+  readonly normalBias: number;
 }
 
 /** A texture view the marking reads (the geometry pass's linear view depth, `r32float`/`r16float`, `textureLoad`). */
@@ -211,6 +215,14 @@ export interface VsmBuffers {
   readonly tileMasks: GpuBuffer;
   /** `array<VsmLight>`: each view's slots (`view × 16 + slot`). */
   readonly lights: GpuBuffer;
+  /**
+   * `array<atomic<u32>>`: the frame's request mask, one bit per page-table entry (`kernel.ts`'s `REQUEST_WGSL`,
+   * `vsmRequest(e)`; a local map's entries from its `VsmMap.table`, mip by `pageMath.ts`'s `MIP_START`). The port for
+   * requests from outside the core (ADR 0783 §5b, T20: the many-lights sampling pass requests the pages its samples
+   * read): such a pass may only set bits, for `view`'s lights, after `markView(view)` and before `encodeView(view)` on
+   * the same encoder; `encodeView` reads and clears them.
+   */
+  readonly requests: GpuBuffer;
 }
 
 /** The frame's counters (ADR 0782 §8), read back a few frames late (zeros until they arrive). */

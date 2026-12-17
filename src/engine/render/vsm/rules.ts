@@ -33,8 +33,26 @@ const WORKGROUP = 64;
 /** `maxComputeWorkgroupsPerDimension`'s guaranteed value. */
 const MAX_GROUPS = 65535;
 
+/**
+ * A view's local-light mask (wave 4, T23; ADR 0782 §5 "up to 16 local lights' shadows, 4 bits each"): an `rg32uint`
+ * texel holds slot `s`'s visibility in bits `4 (s mod 8)` of word `s / 8` as 0 (shadowed) … 15 (lit). The projection
+ * packs (`vsmLocalPack`); the lit materials unpack (`vsmLocalUnpack`, `virtualShadowMaterial.ts`), so both read one
+ * text. A slot the pixel's tile doesn't hold keeps 15.
+ */
+export const VSM_LOCAL_MASK: ShaderSource = shaderSource(/* KSL */ `
+FN(KU, vsmLocalPack, KU word, KU nibble, KF visibility) {
+  VAR(KU, shift) = 4u * (nibble % 8u);
+  VAR(KU, q) = KU(round(clamp(visibility, 0.0, 1.0) * 15.0));
+  return (word & ~(15u << shift)) | (q << shift);
+}
+FN(KF, vsmLocalUnpack, KU word, KU nibble) {
+  return KF((word >> (4u * (nibble % 8u))) & 15u) / 15.0;
+}
+`);
+
 export const VSM_RULES: ShaderSource = shaderSource(
   PAGE_MATH,
+  VSM_LOCAL_MASK,
   /* KSL */ `
 FN(KB, vsmMarked, KI x, KI y, KI frame, KI stride) {
   if (stride <= 1) {
@@ -188,6 +206,18 @@ FN(KB, vsmRaysClear, KF receiver, KF nearest) {
 }
 FN(KF, vsmRaysLit, KU blocked, KU rays) {
   return 1.0 - KF(blocked) / KF(max(rays, 1u));
+}
+FN(KF, vsmLocalTexel, KF texel, KF w, KI mip) {
+  return texel * w * exp2(KF(mip));
+}
+FN(KF, vsmLocalTanHalf, KF radius, KF distance, KF widest) {
+  if (radius <= 0.0 || distance <= 0.0) {
+    return 0.0;
+  }
+  return min(radius / distance, widest);
+}
+FN(KF, vsmLocalRayLength, KF distance, KF near, KF shortest) {
+  return max(distance - near, shortest);
 }
 FN(KU, vsmCacheState, KU word, KB composite) {
   if (composite) {
