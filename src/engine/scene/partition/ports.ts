@@ -41,6 +41,8 @@ export interface PartitionHlodInput {
   cellShown(cell: number): boolean;
   /** HLOD proxy `hlod` is loaded and ready. */
   proxyReady(hlod: number): boolean;
+  /** A loaded proxy's entry (`models/hlod/proxyFile.ts`), for the renderer to decode and draw (T22); null otherwise. */
+  proxyBytes(hlod: number): Uint8Array | null;
 }
 
 /** A streamed World's HLOD selection (§2.1): which loaded proxies draw, crossfaded. */

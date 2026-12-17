@@ -84,6 +84,7 @@ import type { DecalHost } from "../decals";
 import { staticBlockRoute } from "../staticBlocks";
 import { BabylonStaticBlocks, STATIC_ROW_CAPACITY } from "./staticBlocks";
 import { CrowdDraws } from "./crowdDraws";
+import { BabylonHlodProxies } from "./hlodProxies";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -93,7 +94,7 @@ export interface BabylonMeshHost {
    * Materials and textures (ADR 0127), shared with the renderer; its `editorPicking` option decides
    * whether thin batches draw as instances (ADR 0108, 0129 `drawPolicy`).
    */
-  readonly materials: Pick<BabylonMaterialLibrary, "beginSync" | "endSync" | "release" | "meshMaterials" | "probeCopy" | "isGraph" | "fogless" | "instancing" | "slotMaterials">;
+  readonly materials: Pick<BabylonMaterialLibrary, "beginSync" | "endSync" | "release" | "meshMaterials" | "probeCopy" | "isGraph" | "fogless" | "instancing" | "slotMaterials" | "material">;
   /** Decal volumes (ADR 0395): streamed cells' static decal projectors draw through it (ADR 0786 T14). Absent: none. */
   readonly decals?: DecalHost;
   /** Reflection probes (ADR 0054): whether any exist, and the one a world position lies in. */
@@ -479,12 +480,15 @@ export class BabylonMeshes implements BabylonFeature {
   private readonly statics: BabylonStaticBlocks;
   /** ADR 0786 T19: the World's crowds (`crowdFramesOf`), drawn in the main view; null where the engine can't (WebGL2). */
   private readonly crowds: CrowdDraws | null;
+  /** ADR 0786 T22: the World's decoded HLOD proxies (`hlodProxiesOf`), drawn as static meshes and casters. */
+  private readonly hlod: BabylonHlodProxies;
 
   constructor(private readonly host: BabylonMeshHost) {
     this.batches = new MeshBatches(host.scene);
     this.leaving = { batches: this.batches, occludable: true };
     this.clusters = ClusterDraws.create(host.scene, () => {}); // renderers move to it at the sync after it's ready
     this.crowds = CrowdDraws.create(host.scene, host.materials);
+    this.hlod = new BabylonHlodProxies(host.scene, host.materials);
     this.statics = new BabylonStaticBlocks({ batches: this.batches, clusters: this.clusters, materials: host.materials, decals: host.decals ?? null, capacity: STATIC_ROW_CAPACITY });
     this.drawing = {
       owns: (mesh) => this.batches.owns(mesh) || !!this.clusters?.owns(mesh) || !!this.crowds?.owns(mesh),
@@ -539,6 +543,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.host.materials.endSync();
     this.syncStatics(world);
     this.crowds?.sync(world, ctx?.viewCamera ?? null);
+    this.hlod.sync(world);
     this.expire();
     this.batches.flush();
   }
@@ -905,6 +910,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.batches.dispose();
     this.clusters?.dispose();
     this.crowds?.dispose();
+    this.hlod.dispose();
     this.meshRenderers.clear();
     this.entries.length = 0;
     for (const m of this.tintMaterials.values()) m.dispose();
@@ -919,6 +925,7 @@ export class BabylonMeshes implements BabylonFeature {
    */
   casters(out: Sink<AbstractMesh>): void {
     this.crowds?.castersInto(out); // ADR 0786 T25: the crowds' caster twins
+    this.hlod.castersInto(out); // T22: the drawn HLOD proxies
     if (this.perView) {
       const list = this.casterMeshes.items;
       for (let i = 0; i < list.length; i++) out.push(list[i]!);

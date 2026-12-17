@@ -10,6 +10,7 @@ import { allocationsIn } from "../../tests/allocationProfile";
 import { registerComponent } from "../../core/registry";
 import { DRAW_FLAGS, DRAW_ROW, NO_INDEX, writeCellArchive, writeCellEntry } from "./cellFile";
 import { staticBlockRoute } from "../../render/staticBlocks";
+import { writeHlodProxyEntry } from "../../models/hlod/proxyFile";
 import { cellKey, cellKeyText } from "./grid";
 import { PARTITION_FORMAT, type CellKey, type CellRecord, type HlodCellRecord, type PartitionManifest } from "./types";
 
@@ -43,11 +44,20 @@ function actorEntry(key: CellKey, name: string, x: number, layer = 0, draws = 0)
   return writeCellEntry({ key: cellKeyText(key, true), origin: [x, 0, 0], counts: { draws, lodGroups: 0, colliders: 0, shapes: 0, actors: 1 }, assets: draws ? [0] : [] }, sections);
 }
 
-// HLOD proxies (§2.3): a "near" proxy per cell (within 2 km), and one "far" proxy over 16 × 16 cells (always). 8 bytes each.
+// HLOD proxies (§2.3): a "near" proxy per cell (within 2 km), and one "far" proxy over 16 × 16 cells (always), each a
+// one-triangle merged proxy entry (the renderer decodes a proxy before it can draw, T22).
+const proxyEntry = (cell: string, x: number): Uint8Array => {
+  const streams = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: null, uvs: null, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] };
+  return writeHlodProxyEntry({ cell, layer: "near", origin: [x, 0, 0], meshes: [{ material: "", streams, indices: new Uint32Array([0, 1, 2]) }], sourceTriangles: 1, triangles: 1, bounds: [0, 0, 0, 1, 1, 0] }, null);
+};
+const HLOD_ENTRIES = [...[0, 1, 10].map((x) => proxyEntry(`0,${x},0`, x * 128)), proxyEntry("1,0,0", 0)];
+const HLOD_OFFSETS = HLOD_ENTRIES.map((_, i) => HLOD_ENTRIES.slice(0, i).reduce((n, e) => n + e.byteLength, 0));
 const HLOD_CELLS: HlodCellRecord[] = [
-  ...[0, 1, 10].map((x, i) => ({ layer: 0, key: `0,${x},0`, bounds: [x * 128, 0, 0, x * 128 + 128, 1, 128] as const, offset: i * 8, length: 8 })),
-  { layer: 1, key: "1,0,0", bounds: [0, 0, 0, 2048, 1, 2048] as const, offset: 24, length: 8 },
+  ...[0, 1, 10].map((x, i) => ({ layer: 0, key: `0,${x},0`, bounds: [x * 128, 0, 0, x * 128 + 128, 1, 128] as const, offset: HLOD_OFFSETS[i]!, length: HLOD_ENTRIES[i]!.byteLength })),
+  { layer: 1, key: "1,0,0", bounds: [0, 0, 0, 2048, 1, 2048] as const, offset: HLOD_OFFSETS[3]!, length: HLOD_ENTRIES[3]!.byteLength },
 ];
+const HLOD_ARCHIVE = new Uint8Array(HLOD_ENTRIES.reduce((n, e) => n + e.byteLength, 0));
+HLOD_ENTRIES.forEach((e, i) => HLOD_ARCHIVE.set(e, HLOD_OFFSETS[i]!));
 
 const toBase64 = (b: Uint8Array): string => Buffer.from(b).toString("base64");
 
@@ -101,7 +111,7 @@ async function project(): Promise<Record<string, unknown>> {
     "scenes/city.partition/partition.json": manifest,
     "scenes/city.partition/persistent.scene.json": { format: "myco.scene@6", settings: { partition: settings }, nodes: [player] },
     "scenes/city.partition/cells.mycocells": `data:application/octet-stream;base64,${toBase64(archive)}`,
-    "scenes/city.partition/hlod.mycocells": `data:application/octet-stream;base64,${toBase64(new Uint8Array(HLOD_CELLS.length * 8).fill(7))}`,
+    "scenes/city.partition/hlod.mycocells": `data:application/octet-stream;base64,${toBase64(HLOD_ARCHIVE)}`,
     "scenes/city.hlod.json": { layers: [{ name: "near", builder: "merged", cells: 1, loadRange: 2000 }, { name: "far", builder: "approximate", cells: 16, loadRange: "always" }] },
     "scenes/unbuilt.scene.json": { format: "myco.scene@6", settings: { partition: settings }, nodes: [{ id: "all", name: "Whole Town", components: [] }] },
     "scenes/plain.scene.json": { format: "myco.scene@6", nodes: [{ id: "p", name: "Plain", components: [] }] },
@@ -238,7 +248,7 @@ describe("WorldPartition (ADR 0786 §1.7, T28)", () => {
     // The streaming glue (sources, stats, activation, residency, the loader, the tier's budgets) allocates nothing. Not
     // counted: the clock's reads (`performance.now()`'s double is boxed when the call isn't inlined, 16 bytes a read) and
     // the service's own double arithmetic (`service.ts`, `grid.ts`), whose steady-tick test runs on whole-number positions.
-    const ours = /scene\/partition\/(runtime|sources|stats|activation|assetResidency|bufferPool|cellLoader|hlodLoader)\.ts|render\/(partitionPorts|hlod\/selection)\.ts/;
+    const ours = /scene\/partition\/(runtime|sources|stats|activation|assetResidency|bufferPool|cellLoader|hlodLoader)\.ts|render\/(partitionPorts|hlod\/(selection|proxies))\.ts/;
     const runs: number[] = [];
     for (let k = 0; k < 5; k++) runs.push((await allocationsIn(ours, run)).filter(([at]) => !at.startsWith("runtime.ts:now:")).reduce((n, [, bytes]) => n + bytes, 0));
     expect(Math.min(...runs)).toBe(0);

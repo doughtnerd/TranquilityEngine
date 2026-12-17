@@ -23,6 +23,9 @@ import type { VisibilityView } from "../visibility/types";
 import type { FeatureView } from "./feature";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes, POOL_FRAMES } from "./meshes";
+import { writeHlodProxyEntry } from "../../models/hlod/proxyFile";
+import type { PartitionHlodSetup } from "../../scene/partition/ports";
+import { HlodProxyView } from "../hlod/proxies";
 import { BATCH_RETAIN_SECONDS, FREE_FRAMES } from "./meshBatches";
 import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
@@ -149,6 +152,20 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     const shape = [...feature.drawn()][0].shape;
     expect(shape?.kind === "meshes" && drawnTriangles(shape.meshes)).toEqual([tris(0)]);
     expect(feature.diagnostics()).toBeUndefined();
+  });
+
+  it("draws the World's decoded HLOD proxies (ADR 0786 T22) and lists the drawn ones as shadow casters", () => {
+    const streams = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: null, uvs: null, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] };
+    const entry = writeHlodProxyEntry({ cell: "0,0,0", layer: "near", origin: [0, 0, 64], meshes: [{ material: "", streams, indices: new Uint32Array([0, 1, 2]) }], sourceTriangles: 1, triangles: 1, bounds: [0, 0, 0, 1, 1, 0] }, null);
+    const setup: PartitionHlodSetup = { settings: { cellSize: 128 } as PartitionHlodSetup["settings"], cells: [], hlodCells: [{ layer: 0, key: "0,0,0", bounds: [0, 0, 0, 0, 0, 0], offset: 0, length: 0 }], layers: [{ cells: 1 }] };
+    new HlodProxyView(engine.world, setup).select({ cellShown: () => false, proxyReady: () => true, proxyBytes: () => entry }, 0);
+    frame();
+    const proxy = scene.meshes.find((m) => m.name.startsWith("hlod:"));
+    expect(proxy?.isEnabled()).toBe(true);
+    expect(proxy!.position.z).toBe(64);
+    const casters: AbstractMesh[] = [];
+    feature.casters({ push: (m: AbstractMesh) => void casters.push(m) } as never);
+    expect(casters).toContain(proxy);
   });
 
   it("draws a streamed cell's static rows (ADR 0786 T14) in every view's pass, after the World's first sync takes its static blocks", async () => {

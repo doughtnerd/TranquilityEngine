@@ -179,6 +179,7 @@ export class PartitionRuntime {
   private readonly hlodInput: PartitionHlodInput = {
     cellShown: (cell) => this.service.cellState(cell) === CellStateCode.ACTIVE,
     proxyReady: (hlod) => this.service.hlodState(hlod) === CellStateCode.LOADED,
+    proxyBytes: (hlod) => this.opened.hlod?.loader.proxy(hlod) ?? null,
   };
   /** What the stats are refreshed from, rewritten in place each frame. */
   private readonly statsFrom: { -readonly [K in keyof StatsSources]: StatsSources[K] } & { hlod: { loaded: number; drawn: number; bytes: number } | null };

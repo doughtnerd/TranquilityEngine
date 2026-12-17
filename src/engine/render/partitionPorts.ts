@@ -11,7 +11,7 @@ import { providePartitionPorts } from "../scene/partition/ports";
 import type { PointSource } from "../scene/partition/sources";
 import { DEFAULT_BUDGETS, type StreamingBudgets } from "../scene/partition/types";
 import { Camera } from "./components";
-import { HlodSelection } from "./hlod/selection";
+import { HlodProxyView } from "./hlod/proxies";
 import { Graphics } from "./Graphics";
 import { staticBlockRoute } from "./staticBlocks";
 
@@ -68,6 +68,6 @@ providePartitionPorts({
   camera: mainCameraSource,
   rows: rowsPort,
   budgets: () => tierStreamingBudgets(Graphics.tier),
-  hlod: (_world, setup) => new HlodSelection(setup),
+  hlod: (world, setup) => new HlodProxyView(world, setup), // T22: decoded, then selected
   hlodFadeFrames: () => Graphics.tier.hlodFadeFrames,
 });
