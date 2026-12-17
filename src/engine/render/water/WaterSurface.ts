@@ -8,9 +8,9 @@ import { Color, Vector3 } from "../../core/math";
 import { AssetRef, PlainObject, component, field } from "../../core/registry";
 import { World } from "../../core/World";
 import { WATER_INTERACTIONS, type WaterInteraction } from "./waterQuality";
-import { MAX_WAVES, WATER_PRESET, WAVE_MASK_DEPTH, cleanMaskDepth, cleanWaves, createPackedWaves, packWaves, sampleWaves, type PackedWaves, type WaterWave } from "./gerstner";
-import { sampleDepthMap, sampleShoreSite, surfaceDepthMap, type DepthMapSample, type ShoreSite, type WaterDepthMap } from "./depthMap";
-import { SWASH_HEIGHT, swashLevel, swashUniform, type SwashResult } from "./swash";
+import { MAX_WAVES, WATER_PRESET, WAVE_MASK_DEPTH, cleanMaskDepth, cleanWaves, createPackedWaves, packWaves, sampleWavesInto, type LocalWaterSample, type PackedWaves, type WaterWave, type WaveDepthLookup } from "./gerstner";
+import { sampleDepthMapAt, sampleShoreSiteAt, surfaceDepthMap, type DepthMapSample, type ShoreSite, type WaterDepthMap } from "./depthMap";
+import { SWASH_HEIGHT, swashLevelAt, swashUniformOf, type SwashResult } from "./swash";
 
 declare module "../../core/waterEvents" {
   /** `onWaterSplash` and `onWaterImpact` events (ADR 0663 §3) name the `WaterSurface` they happened on. */
@@ -18,6 +18,9 @@ declare module "../../core/waterEvents" {
 }
 
 /** The water surface at a point, in world space. */
+/** Where `_pack` hands its time to `_packAt`. */
+const PACK_AT = { time: 0.5 };
+
 export interface WaterSample {
   /** World-space height of the surface above (x, z). */
   height: number;
@@ -126,19 +129,35 @@ export class WaterSurface extends Component {
   private readonly packed: PackedWaves = createPackedWaves();
   /** What `packed` was made from: time, waveScale, wave count, then 4 numbers per wave. */
   private readonly packedFrom = new Float64Array(3 + MAX_WAVES * 4).fill(NaN);
+  /** The waves `packed` was last made from, cleaned: made again only when a wave changes, not each frame's time. */
+  private cleaned: WaterWave[] = [];
+  /** The `waveMaskDepth` `packed.maskDepth` was cleaned from. */
+  private readonly maskFrom = new Float64Array(1).fill(NaN);
 
   /** @internal The waves packed at `time` (shared with the renderer so both draw from the same numbers). */
   _pack(time: number): PackedWaves {
+    PACK_AT.time = time;
+    return this._packAt(PACK_AT);
+  }
+
+  /**
+   * @internal `_pack` at `at.time`: a sampler packs for every sample, and a number handed across a call is boxed, so it
+   * hands the time in a field.
+   */
+  _packAt(at: { readonly time: number }): PackedWaves {
+    const time = at.time;
     const raw = Array.isArray(this.waves) ? this.waves : [];
     const n = Math.min(raw.length, MAX_WAVES);
     const from = this.packedFrom;
-    let same = from[0] === time && from[1] === this.waveScale && from[2] === n;
-    for (let i = 0; same && i < n; i++) {
+    let sameWaves = from[2] === n;
+    for (let i = 0; sameWaves && i < n; i++) {
       const w = raw[i] as Partial<WaterWave> | null;
-      same = from[3 + i * 4] === w?.direction && from[4 + i * 4] === w?.wavelength && from[5 + i * 4] === w?.steepness && from[6 + i * 4] === w?.speed;
+      sameWaves = from[3 + i * 4] === w?.direction && from[4 + i * 4] === w?.wavelength && from[5 + i * 4] === w?.steepness && from[6 + i * 4] === w?.speed;
     }
+    const same = sameWaves && from[0] === time && from[1] === this.waveScale;
     if (!same) {
-      packWaves(cleanWaves(raw), this.waveScale, time, this.packed);
+      if (!sameWaves) this.cleaned = cleanWaves(raw);
+      packWaves(this.cleaned, this.waveScale, time, this.packed);
       from.fill(NaN);
       from[0] = time;
       from[1] = this.waveScale;
@@ -151,7 +170,12 @@ export class WaterSurface extends Component {
         from[6 + i * 4] = w?.speed ?? NaN;
       }
     }
-    this.packed.maskDepth = cleanMaskDepth(this.waveMaskDepth);
+    // Cleaned only when it changes: `_pack` runs for every sample, and a number a call returns is boxed.
+    const mask = this.waveMaskDepth;
+    if (mask !== this.maskFrom[0]) {
+      this.maskFrom[0] = mask;
+      this.packed.maskDepth = cleanMaskDepth(mask);
+    }
     return this.packed;
   }
 
@@ -169,24 +193,34 @@ export class WaterSurface extends Component {
   }
 }
 
-const depthScratch: DepthMapSample = { depth: 0, shore: 0, gx: 0, gz: 0 };
+const depthScratch: DepthMapSample = { depth: 0.5, shore: 0.5, gx: 0.5, gz: 0.5 };
 let depthSource: WaterDepthMap | null = null;
-const depthOf = (px: number, pz: number) => sampleDepthMap(depthSource!, px, pz, depthScratch).depth;
-/** The shore distance read with the depth just before it (`sampleWaves` asks for both at one point, depth first). */
-const shoreOf = () => depthScratch.shore;
+/** The depth and shore distance under a rest position, from the map being sampled (`depthSource`), as `sampleWavesInto` asks. */
+const depthLookup: WaveDepthLookup = {
+  px: 0.5,
+  pz: 0.5,
+  depth: 0.5,
+  shore: 0.5,
+  at() {
+    sampleDepthMapAt(depthSource!, this, depthScratch);
+    this.depth = depthScratch.depth;
+    this.shore = depthScratch.shore;
+  },
+};
+/** The local sample `sampleSurfaceInto` works in. */
+const local: LocalWaterSample = { height: 0.5, nx: 0.5, ny: 0.5, nz: 0.5, px: 0.5, pz: 0.5, vx: 0.5, vy: 0.5, vz: 0.5, waveHeight: 0.5, breaking: 0.5, depth: 0.5 };
 
 const siteScratch: ShoreSite = { depth: 0, shore: 0, sx: 0, sz: 0 };
 const swashScratch: SwashResult = { level: 0, rate: 0 };
 const swashUniformScratch = [0, 0, 0, 0];
 
-/** The run-up (ADR 0765) at local rest position (px, pz), as the shader raises the vertex there; 0 without a map. */
-function runUp(surface: WaterSurface, packed: PackedWaves, map: WaterDepthMap | null, px: number, pz: number): SwashResult {
+/** The run-up (ADR 0765) at local rest position (`local.px`, `local.pz`), as the shader raises the vertex there; 0 without a map. */
+function runUp(surface: WaterSurface, packed: PackedWaves, map: WaterDepthMap | null): SwashResult {
   swashScratch.level = swashScratch.rate = 0;
   if (!map) return swashScratch;
-  const uniform = swashUniform(packed, surface.swash, surface.waveScale, swashUniformScratch);
+  const uniform = swashUniformOf(packed, surface, swashUniformScratch);
   if (!(uniform[0] > 0)) return swashScratch;
-  const site = sampleShoreSite(map, px, pz, siteScratch);
-  return swashLevel(packed, uniform, px, pz, site.shore, site.sx, site.sz, swashScratch);
+  return swashLevelAt(packed, uniform, local, sampleShoreSiteAt(map, local, siteScratch), swashScratch);
 }
 
 /**
@@ -195,16 +229,64 @@ function runUp(surface: WaterSurface, packed: PackedWaves, map: WaterDepthMap | 
  * does, so buoyancy floats on the drawn surf.
  */
 export function sampleSurface(surface: WaterSurface, x: number, z: number, time: number): WaterSample {
-  const packed = surface._pack(time);
+  const s = sampleSurfaceInto(surface, { x, z, time }, flatSample());
+  return { height: s.height, normal: new Vector3(s.nx, s.ny, s.nz), velocity: new Vector3(s.vx, s.vy, s.vz), waveHeight: s.waveHeight, breaking: s.breaking };
+}
+
+/**
+ * @internal `WaterSample` with its vectors as numbers: what `sampleSurfaceInto` writes (a `Vector3`'s setter and getters
+ * are calls, and a number handed across one is boxed).
+ */
+export interface FlatWaterSample {
+  height: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  waveHeight: number;
+  breaking: number;
+}
+
+/** @internal A `FlatWaterSample` to reuse. */
+export function flatSample(): FlatWaterSample {
+  return { height: 0.5, nx: 0.5, ny: 0.5, nz: 0.5, vx: 0.5, vy: 0.5, vz: 0.5, waveHeight: 0.5, breaking: 0.5 };
+}
+
+/** @internal Where and when `sampleSurfaceInto` samples (world x, z; water time). */
+export interface SurfaceQuery {
+  x: number;
+  z: number;
+  time: number;
+}
+
+/**
+ * @internal `sampleSurface` written into `out` (its vectors as numbers), asked through `query`: a sampler called many
+ * times a frame (impacts, splashes, buoyancy) allocates nothing. Numbers go in and out through records, since V8 boxes
+ * one handed across a call it doesn't inline.
+ */
+export function sampleSurfaceInto(surface: WaterSurface, query: SurfaceQuery, out: FlatWaterSample): FlatWaterSample {
+  const packed = surface._packAt(query);
   const map = surfaceDepthMap(surface);
   depthSource = map;
-  const depthAt = map ? depthOf : undefined;
-  const shoreAt = map ? shoreOf : undefined;
+  const lookup = map ? depthLookup : null;
   const node = surface.node;
   if (!node.transform) {
-    const s = sampleWaves(packed, x, z, 6, depthAt, shoreAt);
-    const run = runUp(surface, packed, map, s.px, s.pz);
-    return { height: s.height + run.level, normal: new Vector3(s.nx, s.ny, s.nz), velocity: new Vector3(s.vx, s.vy + run.rate, s.vz), waveHeight: s.waveHeight, breaking: s.breaking };
+    local.px = query.x;
+    local.pz = query.z;
+    const s = sampleWavesInto(packed, 6, lookup, local);
+    const run = runUp(surface, packed, map);
+    out.height = s.height + run.level;
+    out.nx = s.nx;
+    out.ny = s.ny;
+    out.nz = s.nz;
+    out.vx = s.vx;
+    out.vy = s.vy + run.rate;
+    out.vz = s.vz;
+    out.waveHeight = s.waveHeight;
+    out.breaking = s.breaking;
+    return out;
   }
   const e = node.entity;
   const m = surface._world.worldMatrix(e);
@@ -212,11 +294,13 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   // World XZ to local XZ through the matrix's horizontal part (the node is level).
   const a = m[o], b = m[o + 8], c = m[o + 2], d = m[o + 10];
   const det = a * d - b * c;
-  const rx = x - m[o + 12], rz = z - m[o + 14];
+  const rx = query.x - m[o + 12], rz = query.z - m[o + 14];
   const lx = det ? (d * rx - b * rz) / det : rx;
   const lz = det ? (-c * rx + a * rz) / det : rz;
-  const s = sampleWaves(packed, lx, lz, 6, depthAt, shoreAt);
-  const run = runUp(surface, packed, map, s.px, s.pz);
+  local.px = lx;
+  local.pz = lz;
+  const s = sampleWavesInto(packed, 6, lookup, local);
+  const run = runUp(surface, packed, map);
   const ly = s.height + run.level, lvy = s.vy + run.rate;
   const height = m[o + 1] * lx + m[o + 5] * ly + m[o + 9] * lz + m[o + 13];
   // Normals transform by the cofactor matrix (the inverse transpose up to scale).
@@ -230,8 +314,16 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   const sign = ny < 0 ? -1 : 1; // a mirrored node still faces up
   nx = (nx / len) * sign; ny = (ny / len) * sign; nz = (nz / len) * sign;
   // Velocities are directions: the matrix's linear part.
-  const velocity = new Vector3(m[o] * s.vx + m[o + 4] * lvy + m[o + 8] * s.vz, m[o + 1] * s.vx + m[o + 5] * lvy + m[o + 9] * s.vz, m[o + 2] * s.vx + m[o + 6] * lvy + m[o + 10] * s.vz);
-  return { height, normal: new Vector3(nx, ny, nz), velocity, waveHeight: Math.abs(m[o + 5]) * s.waveHeight, breaking: s.breaking };
+  out.vx = m[o] * s.vx + m[o + 4] * lvy + m[o + 8] * s.vz;
+  out.vy = m[o + 1] * s.vx + m[o + 5] * lvy + m[o + 9] * s.vz;
+  out.vz = m[o + 2] * s.vx + m[o + 6] * lvy + m[o + 10] * s.vz;
+  out.height = height;
+  out.nx = nx;
+  out.ny = ny;
+  out.nz = nz;
+  out.waveHeight = Math.abs(m[o + 5]) * s.waveHeight;
+  out.breaking = s.breaking;
+  return out;
 }
 
 /** Water queries for the current World (ADR 0072). */

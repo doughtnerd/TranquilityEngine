@@ -16,6 +16,7 @@ import type { SelectionOut } from "../select";
 import { LOD_CULLED, type LodMember, type ViewKey, type VisibilityStats, type VisibilityView } from "../types";
 import { loadOcclusionCore, type OcclusionCoreLoader, type WasmOcclusionCore } from "./core";
 import { occluderGeometry, opaqueMaterial, worldOccluder, type OccluderGeometry, type WorldOccluder } from "./occluders";
+import { sortIndicesDescending } from "../../../core/sortIndices";
 import { effectiveOcclusionRole, type EffectiveOcclusionRole } from "./role";
 
 /**
@@ -67,6 +68,9 @@ export interface OcclusionBackoff {
   pausedFrames: number;
 }
 
+/** A view's occlusion statistics as a run fills them (`VisibilityStats["occlusion"]`): the caller's record, reused. */
+export type OcclusionStatsRecord = { -readonly [K in keyof NonNullable<VisibilityStats["occlusion"]>]: NonNullable<VisibilityStats["occlusion"]>[K] };
+
 /** What a renderer could occlude with, for the meshes, material path and material file value it was worked out for. */
 interface OccluderInfo {
   readonly meshes: readonly ModelMesh[];
@@ -100,8 +104,22 @@ export class OcclusionPass {
   private readonly caches = new WeakMap<OcclusionMember, OccluderCache>();
   /** One view's occluder candidates and their sizes on screen (reused). */
   private candidates: OcclusionMember[] = [];
-  private candidateSize: number[] = [];
-  private candidateOrder: number[] = [];
+  private candidateSize = new Float64Array(64);
+  private candidateOrder = new Int32Array(64);
+  private sortScratch = new Int32Array(64);
+  /** How many `candidates` this run has. */
+  private candidateCount = 0;
+  /** The merge sort's scratch, and the facts the role rule reads per candidate (reused: no object a candidate). */
+  private readonly facts = { geometry: false, opaque: false, widthPx: null };
+  // Its fields in another order: the same order would share `facts`' shape, where `widthPx` holds null, and box each
+  // width written.
+  private readonly measured = { widthPx: 0.5, geometry: false, opaque: false };
+  /** The camera the core reads, refilled per run; this run's statistics, a new record only while capturing. */
+  private readonly camera = { near: 0, far: 0, sx: 1, sy: 1, eye: [0, 0, 0] as readonly [number, number, number] };
+  /** This run's occluders (`gatherOccluders`). */
+  private occluderCount = 0;
+  /** The slots of this run's occluders, while capturing. */
+  private occluderSlots: number[] = [];
   /** Scratch for one view's occluders and occludees, grown as needed. */
   private occ = { triangles: new Float32Array(0), errors: new Float32Array(0), neighbors: new Uint32Array(0), boxes: new Float32Array(0), hidden: new Uint8Array(0), groups: [] as number[] };
   /** Whether runs are kept for `debug`. */
@@ -111,7 +129,8 @@ export class OcclusionPass {
   /** Whether the scene view asks for occlusion: it then keeps one of the tier's `occlusionViews` for itself. */
   private sceneReserved = false;
   /** The last view occlusion ran for, and its buffer height (the width test of `roleOf`). */
-  private last: { view: VisibilityView; height: number } | null = null;
+  private lastView: VisibilityView | null = null;
+  private lastHeight = 0;
 
   constructor(
     private readonly world: World,
@@ -155,13 +174,13 @@ export class OcclusionPass {
    * for at most the tier's `occlusionViews` views per frame (the first selected first), unless backed off; until the
    * core has loaded (lazily, here) the view draws unculled. Returns its statistics, or null when it didn't run.
    */
-  run(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number): VisibilityStats["occlusion"] {
-    const stats = this.occlude(view, scene, out, backoff, tier, frame);
+  run(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number, into: OcclusionStatsRecord): OcclusionStatsRecord | null {
+    const stats = this.occlude(view, scene, out, backoff, tier, frame, into);
     if (!stats) this.captures.delete(view.key);
     return stats;
   }
 
-  private occlude(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number): VisibilityStats["occlusion"] {
+  private occlude(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number, into: OcclusionStatsRecord): OcclusionStatsRecord | null {
     if (!view.occlusion || view.projection !== "perspective" || tier.occlusionBuffer === "off" || tier.occluderBudget <= 0) return null;
     if (this.frame !== frame) {
       this.frame = frame;
@@ -171,7 +190,8 @@ export class OcclusionPass {
     // main camera, selected first each frame, would otherwise take the only one.
     const limit = view.kind !== "sceneView" && this.sceneReserved ? tier.occlusionViews - 1 : tier.occlusionViews;
     if (this.viewsRun >= limit) return null;
-    const [width, height] = tier.occlusionBuffer === "high" ? [320, 180] : [256, 128];
+    const high = tier.occlusionBuffer === "high";
+    const width = high ? 320 : 256, height = high ? 180 : 128;
     const core = this.core;
     if (!core) {
       this.loading ??= this.loadCore(width, height).then((load) => {
@@ -185,37 +205,72 @@ export class OcclusionPass {
     }
     this.viewsRun++;
     core.resize(width, height);
-    const start = performance.now();
+    // The run's start time, kept in the caller's record rather than a local: fewer numbers live across calls.
+    into.ms = performance.now();
     const world = this.world;
-    const ex = view.position[0], ey = view.position[1], ez = view.position[2];
-    this.last = { view, height };
+    this.lastView = view;
+    this.lastHeight = height;
     // 1–2. Occluders: in the frustum and drawn, opaque, with geometry; "auto" ones only while at least 2 buffer pixels
     // wide; biggest on screen first, up to the tier's triangle budget.
-    const candidates = this.candidates, sizes = this.candidateSize, order = this.candidateOrder;
-    candidates.length = 0;
-    sizes.length = 0;
-    for (const m of scene.members) {
-      const role = m.member.occlusion;
-      if ((role !== "auto" && role !== "occluder") || !(m.member instanceof MeshRenderer)) continue;
-      const g = m.group!.index;
-      if (out.hidden[g] || out.levels[g] === LOD_CULLED || !m.meshes || !m.bounds.hasLocal) continue;
-      const info = this.infoOf(m, m.member, m.meshes);
-      const widthPx = role === "auto" ? occluderWidthPx(m.bounds, view, height) : null;
-      if (!effectiveOcclusionRole(role, { geometry: info.geometries.length > 0, opaque: info.opaque, widthPx }).occluder) continue;
-      const s = m.bounds.sphere;
-      const dx = s[0] - ex, dy = s[1] - ey, dz = s[2] - ez;
-      const d = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) - s[3], view.near);
-      candidates.push(m);
-      sizes.push(s[3] / d);
-    }
-    order.length = candidates.length;
-    for (let i = 0; i < order.length; i++) order[i] = i;
-    order.sort((a, b) => sizes[b] - sizes[a]);
+    const nc = this.gatherCandidates(view, scene, out, height);
+    sortIndicesDescending(this.candidateOrder, nc, this.candidateSize, this.sortScratch);
     const scratch = this.occ;
-    let budget = tier.occluderBudget, n = 0, occluders = 0;
-    const occluderSlots: number[] = [];
-    for (const i of order) {
-      const m = candidates[i];
+    const capturing = this.capturing;
+    const occluderSlots = capturing ? (this.occluderSlots = []) : this.occluderSlots;
+    const n = this.gatherOccluders(tier, capturing);
+    const occluders = this.occluderCount;
+    // 5. Occludees.
+    const ng = n > 0 ? this.gatherOccludees(scene, out) : this.clearOccludees();
+    const groups = scratch.groups;
+    const hidden = scratch.hidden;
+    hidden.fill(0, 0, groups.length);
+    let culled = 0, tested = 0, rasterised = false;
+    if (n > 0 && groups.length > 0) {
+      rasterised = true;
+      const camera = this.camera;
+      camera.near = view.near;
+      camera.far = view.far;
+      camera.sx = view.sx;
+      camera.sy = view.sy;
+      camera.eye = view.position;
+      const result = core.occlude(view, camera, scratch.triangles, scratch.errors, scratch.neighbors, scratch.boxes, hidden, n, groups.length);
+      tested = result.tested;
+      for (let k = 0; k < groups.length; k++) {
+        if (!hidden[k]) continue;
+        out.hidden[groups[k]] = 2;
+        culled++;
+      }
+    }
+    // Back-off: under 10 % culled for 60 frames in a row pauses it for 60, then it retries for one frame.
+    if (culled < 0.1 * Math.max(1, groups.length)) {
+      if (++backoff.lowFrames >= BACKOFF_FRAMES) {
+        backoff.pausedFrames = BACKOFF_FRAMES;
+        backoff.lowFrames = BACKOFF_FRAMES - 1;
+      }
+    } else backoff.lowFrames = 0;
+    // The caller's record, refilled each run (the service keeps one per view); a capture keeps a copy of its own.
+    const stats = into;
+    stats.occluders = occluders;
+    stats.triangles = n;
+    stats.tested = tested;
+    stats.culled = culled;
+    stats.ms = performance.now() - stats.ms;
+    if (capturing) {
+      const boxes = new Float32Array(culled * 6);
+      for (let k = 0, c = 0; k < groups.length; k++) if (hidden[k]) boxes.set(scratch.boxes.subarray(k * 6, k * 6 + 6), 6 * c++);
+      this.captures.set(view.key, { key: view.key, kind: view.kind, stats: { ...stats }, depth: rasterised ? core.depth() : null, culled: boxes, occluders: occluderSlots });
+    }
+    return stats;
+  }
+
+  /** This run's occluders, biggest first, into the scratch up to `budget` triangles; returns the triangles (`occluderCount`: the occluders). */
+  private gatherOccluders(tier: Readonly<QualityTier>, capturing: boolean): number {
+    let budget = tier.occluderBudget;
+    const world = this.world, candidates = this.candidates, order = this.candidateOrder, occluderSlots = this.occluderSlots;
+    const scratch = this.occ;
+    let n = 0, occluders = 0;
+    for (let o = 0, nc = this.candidateCount; o < nc; o++) {
+      const m = candidates[order[o]!]!;
       const cache = this.caches.get(m)!;
       const info = cache.info!;
       if (info.triangles > budget) continue;
@@ -235,56 +290,106 @@ export class OcclusionPass {
       }
       n += wo.count;
       occluders++;
-      if (this.capturing) occluderSlots.push(m.slot);
+      if (capturing) occluderSlots.push(m.slot);
     }
-    // 5. Occludees: each drawn group once with its bounds (a lone renderer with its own), unless a member is "none".
-    // Without an occluder nothing can be hidden: skip gathering them.
+    this.occluderCount = occluders;
+    return n;
+  }
+
+  /**
+   * This run's occludees: each drawn group once with its bounds (a lone renderer with its own), unless a member is
+   * "none"; their indices into `occ.groups`, their boxes into `occ.boxes`. Returns how many. (Without an occluder
+   * nothing can be hidden: `clearOccludees` instead.)
+   */
+  private gatherOccludees(scene: OcclusionScene, out: SelectionOut): number {
+    const scratch = this.occ;
     const groups = scratch.groups;
-    groups.length = 0;
-    if (n > 0) for (const g of scene.groups) {
+    let ng = 0;
+    const sceneGroups = scene.groups;
+    for (let k = 0; k < sceneGroups.length; k++) {
+      const g = sceneGroups[k]!;
       const i = g.index;
       if (out.hidden[i] || out.levels[i] === LOD_CULLED || !g.members.length) continue;
       let testable = true, any = false;
-      for (const m of g.members) {
+      for (let j = 0; j < g.members.length; j++) {
+        const m = g.members[j]!;
         if (m.member.occlusion === "none") testable = false;
         if (m.bounds.hasLocal) any = true;
       }
       if (!testable || !any) continue;
-      groups.push(i);
+      if (ng < groups.length) groups[ng] = i;
+      else groups.push(i);
+      ng++;
     }
+    if (groups.length !== ng) groups.length = ng;
     this.growBoxes(groups.length);
     for (let k = 0; k < groups.length; k++) {
       const g = scene.entryAt(groups[k])!;
       const b = g.owner ? g.bounds.world : g.members[0].bounds.world;
-      scratch.boxes.set(b.subarray(0, 6), k * 6);
+      const boxes = scratch.boxes, o = k * 6;
+      boxes[o] = b[0]!;
+      boxes[o + 1] = b[1]!;
+      boxes[o + 2] = b[2]!;
+      boxes[o + 3] = b[3]!;
+      boxes[o + 4] = b[4]!;
+      boxes[o + 5] = b[5]!;
     }
-    const hidden = scratch.hidden.subarray(0, groups.length);
-    hidden.fill(0);
-    let culled = 0, tested = 0, rasterised = false;
-    if (n > 0 && groups.length > 0) {
-      rasterised = true;
-      const result = core.occlude(view, { near: view.near, far: view.far, sx: view.sx, sy: view.sy, eye: view.position }, scratch.triangles.subarray(0, n * 9), scratch.errors.subarray(0, n), scratch.neighbors.subarray(0, n * 3), scratch.boxes.subarray(0, groups.length * 6), hidden);
-      tested = result.tested;
-      for (let k = 0; k < groups.length; k++) {
-        if (!hidden[k]) continue;
-        out.hidden[groups[k]] = 2;
-        culled++;
+    return ng;
+  }
+
+  /** No occludees this run. */
+  private clearOccludees(): number {
+    this.occ.groups.length = 0;
+    return 0;
+  }
+
+  /** This run's occluder candidates (`candidates`) and their sizes on screen (`candidateSize`); returns how many. */
+  private gatherCandidates(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, height: number): number {
+    const candidates = this.candidates;
+    let sizes = this.candidateSize, order = this.candidateOrder;
+    const ex = view.position[0], ey = view.position[1], ez = view.position[2];
+    // Kept lists written by index, their lengths set once at the end: `length = 0` and pushes would make V8 drop their
+    // storage and grow it again every run (`babylon/refill.ts`).
+    let nc = 0;
+    const facts = this.facts, measured = this.measured;
+    const members = scene.members;
+    for (let k = 0; k < members.length; k++) {
+      const m = members[k]!;
+      const role = m.member.occlusion;
+      if ((role !== "auto" && role !== "occluder") || !(m.member instanceof MeshRenderer)) continue;
+      const g = m.group!.index;
+      if (out.hidden[g] || out.levels[g] === LOD_CULLED || !m.meshes || !m.bounds.hasLocal) continue;
+      const info = this.infoOf(m, m.member, m.meshes);
+      // Two kept records, one with a width and one without: a number written where null was is boxed each time.
+      const f = role === "auto" ? measured : facts;
+      f.geometry = info.geometries.length > 0;
+      f.opaque = info.opaque;
+      if (f === measured) {
+        // `occluderWidthPx`, written out: a number a call returns is boxed unless V8 inlines it.
+        const sp = m.bounds.sphere, w = m.bounds.world;
+        const qx = sp[0] - ex, qy = sp[1] - ey, qz = sp[2] - ez;
+        const dist = Math.max(Math.sqrt(qx * qx + qy * qy + qz * qz) - sp[3], view.near);
+        measured.widthPx = (Math.min(w[3] - w[0], w[4] - w[1], w[5] - w[2]) / dist) * view.sy * (height / 2);
       }
-    }
-    // Back-off: under 10 % culled for 60 frames in a row pauses it for 60, then it retries for one frame.
-    if (culled < 0.1 * Math.max(1, groups.length)) {
-      if (++backoff.lowFrames >= BACKOFF_FRAMES) {
-        backoff.pausedFrames = BACKOFF_FRAMES;
-        backoff.lowFrames = BACKOFF_FRAMES - 1;
+      if (!effectiveOcclusionRole(role, f).occluder) continue;
+      const s = m.bounds.sphere;
+      const dx = s[0] - ex, dy = s[1] - ey, dz = s[2] - ez;
+      const d = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) - s[3], view.near);
+      // Each in `order` too, in place: the sort orders them from here (ties keep this order).
+      if (nc < candidates.length) candidates[nc] = m;
+      else candidates.push(m);
+      if (nc === sizes.length) {
+        sizes = this.candidateSize = grownFloats(sizes);
+        order = this.candidateOrder = grownInts(order);
+        this.sortScratch = new Int32Array(order.length);
       }
-    } else backoff.lowFrames = 0;
-    const stats = { occluders, triangles: n, tested, culled, ms: performance.now() - start };
-    if (this.capturing) {
-      const boxes = new Float32Array(culled * 6);
-      for (let k = 0, c = 0; k < groups.length; k++) if (hidden[k]) boxes.set(scratch.boxes.subarray(k * 6, k * 6 + 6), 6 * c++);
-      this.captures.set(view.key, { key: view.key, kind: view.kind, stats, depth: rasterised ? core.depth() : null, culled: boxes, occluders: occluderSlots });
+      sizes[nc] = s[3] / d;
+      order[nc] = nc;
+      nc++;
     }
-    return stats;
+    if (candidates.length !== nc) candidates.length = nc;
+    this.candidateCount = nc;
+    return nc;
   }
 
   /**
@@ -297,8 +402,8 @@ export class OcclusionPass {
     const meshes = entry?.meshes ?? member.lodMeshes();
     if (!meshes) return effectiveOcclusionRole(member.occlusion, { geometry: false, opaque: false, widthPx: null });
     const info = entry ? this.infoOf(entry, member, meshes) : occluderFacts(member, meshes);
-    const last = this.last;
-    const widthPx = entry && last && entry.bounds.hasLocal ? occluderWidthPx(entry.bounds, last.view, last.height) : null;
+    const last = this.lastView;
+    const widthPx = entry && last && entry.bounds.hasLocal ? occluderWidthPx(entry.bounds, last, this.lastHeight) : null;
     return effectiveOcclusionRole(member.occlusion, { geometry: info.geometries.length > 0, opaque: info.opaque, widthPx });
   }
 
@@ -307,7 +412,7 @@ export class OcclusionPass {
     let cache = this.caches.get(m);
     if (!cache) this.caches.set(m, (cache = { info: null, world: null }));
     const info = cache.info;
-    const { path, raw } = materialOf(r);
+    const path = materialPath(r), raw = materialRaw(path);
     if (info && info.meshes === meshes && info.path === path && info.raw === raw) return info;
     return (cache.info = occluderFacts(r, meshes));
   }
@@ -334,6 +439,19 @@ export class OcclusionPass {
   }
 }
 
+/** `a` twice as long, its values kept. */
+function grownFloats(a: Float64Array): Float64Array<ArrayBuffer> {
+  const b = new Float64Array(a.length * 2);
+  b.set(a);
+  return b;
+}
+
+function grownInts(a: Int32Array): Int32Array<ArrayBuffer> {
+  const b = new Int32Array(a.length * 2);
+  b.set(a);
+  return b;
+}
+
 /**
  * What a member's `occlusion` does in a World without the stage (ADR 0543 §6): the same rule as `roleOf` without the
  * width test, since nothing has been drawn with occlusion to measure it by.
@@ -347,23 +465,24 @@ export function occlusionRoleWithout(member: LodMember): EffectiveOcclusionRole 
   return effectiveOcclusionRole(member.occlusion, { geometry: info.geometries.length > 0, opaque: info.opaque, widthPx: null });
 }
 
-/** A renderer's slot 0 material asset path (empty: the models' own surfaces) and the asset's parsed value now. */
-function materialOf(r: MeshRenderer): { path: string; raw: unknown } {
-  const path = r.materials[0] || r.material;
-  let raw: unknown = null;
-  if (path) {
-    try {
-      raw = Assets.get(path);
-    } catch {
-      raw = undefined;
-    }
+/** A renderer's slot 0 material asset path (empty: the models' own surfaces). */
+function materialPath(r: MeshRenderer): string {
+  return r.materials[0] || r.material;
+}
+
+/** The material asset's parsed value now (null without a path, undefined when it can't be read). */
+function materialRaw(path: string): unknown {
+  if (!path) return null;
+  try {
+    return Assets.get(path);
+  } catch {
+    return undefined;
   }
-  return { path, raw };
 }
 
 /** What a renderer drawing `meshes` could occlude with (ADR 0543 §3): its meshes' occluder geometry, their triangles, and whether its material is opaque. */
 function occluderFacts(r: MeshRenderer, meshes: readonly ModelMesh[]): OccluderInfo {
-  const { path, raw } = materialOf(r);
+  const path = materialPath(r), raw = materialRaw(path);
   const geometries: OccluderGeometry[] = [];
   let triangles = 0;
   for (const mesh of meshes) {
@@ -379,7 +498,8 @@ function occluderFacts(r: MeshRenderer, meshes: readonly ModelMesh[]): OccluderI
 /** A renderer's narrowest world-box side on screen, in pixels of a buffer `height` high (the width test, ADR 0543 §3). */
 function occluderWidthPx(b: RendererBounds, view: VisibilityView, height: number): number {
   const s = b.sphere, w = b.world;
-  const d = Math.max(Math.hypot(s[0] - view.position[0], s[1] - view.position[1], s[2] - view.position[2]) - s[3], view.near);
+  const dx = s[0] - view.position[0], dy = s[1] - view.position[1], dz = s[2] - view.position[2];
+  const d = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) - s[3], view.near);
   const narrowest = Math.min(w[3] - w[0], w[4] - w[1], w[5] - w[2]);
   return (narrowest / d) * view.sy * (height / 2);
 }

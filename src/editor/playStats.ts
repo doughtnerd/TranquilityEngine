@@ -149,3 +149,31 @@ export function shadowPagesRow(r: RenderStats): { readonly pages: string; readon
   const bias = r.vsmLodBias ? ` · pool pressure +${r.vsmLodBias.toFixed(2)} levels` : "";
   return { pages: r.vsmPagesRequested.toLocaleString(), detail: `resident ${r.vsmPagesResident.toLocaleString()} · drawn ${r.vsmPagesDrawn.toLocaleString()} · composed ${r.vsmPagesComposed.toLocaleString()}${failed}${bias}` };
 }
+
+/**
+ * The Sampled lights row of a World's render stats (ADR 0783 §10, T25): null without the many-lights pass (the row is
+ * left out). The light table's rows, with the grid's indices, the samples picked, the mean visible-list length and the
+ * pixels whose history was rejected beside them; cells cut by the per-cell cap or a full pool, and reference mode's
+ * frames, only when there are any. Read back from the GPU a few frames late.
+ */
+export function sampledLightsRow(r: RenderStats): { readonly lights: string; readonly detail: string } | null {
+  if (r.sampledLights === 0 && r.lightSamples === 0 && r.lightGridIndices === 0) return null;
+  const capped = r.lightCappedCells ? ` · capped cells ${r.lightCappedCells.toLocaleString()}` : "";
+  const overflow = r.lightPoolOverflowCells ? ` · pool full ${r.lightPoolOverflowCells.toLocaleString()}` : "";
+  const reference = r.lightReferenceFrames ? ` · reference ${r.lightReferenceFrames} frames` : "";
+  return { lights: r.sampledLights.toLocaleString(), detail: `grid ${r.lightGridIndices.toLocaleString()} · samples ${r.lightSamples.toLocaleString()} · list ${r.lightListLength.toFixed(1)} · history resets ${r.lightHistoryResets.toLocaleString()}${capped}${overflow}${reference}` };
+}
+
+/**
+ * The Light rays row (ADR 0783 §10, T25): null without the many-lights pass's rays. Rays traced, then how many each
+ * source answered (screen blocked, screen clear, virtual map, distance field, unknown: lit, a possible leak), the
+ * duplicates shared and the virtual-map pages the samples asked for, the last three only when there are any.
+ */
+export function lightRaysRow(r: RenderStats): { readonly rays: string; readonly detail: string } | null {
+  const rays = r.lightRaysScreenBlocked + r.lightRaysScreenClear + r.lightRaysVirtualMap + r.lightRaysDistanceField + r.lightRaysUnknown;
+  if (rays === 0 && r.lightRaysDuplicate === 0) return null;
+  const n = (v: number): string => v.toLocaleString();
+  const duplicate = r.lightRaysDuplicate ? ` · shared ${n(r.lightRaysDuplicate)}` : "";
+  const pages = r.lightPagesRequested ? ` · pages ${n(r.lightPagesRequested)}` : "";
+  return { rays: n(rays), detail: `screen blocked ${n(r.lightRaysScreenBlocked)} · clear ${n(r.lightRaysScreenClear)} · map ${n(r.lightRaysVirtualMap)} · field ${n(r.lightRaysDistanceField)} · unknown ${n(r.lightRaysUnknown)}${duplicate}${pages}` };
+}

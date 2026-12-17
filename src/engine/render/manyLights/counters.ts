@@ -38,6 +38,7 @@ export class ManyLightsCounterReadback {
     pagesRequested: 0,
     meanListLength: 0,
     historyResets: 0,
+    referenceFrames: 0,
   };
   private readonly readback: GpuReadback;
   private readonly done = (data: ArrayBuffer): void => this.read(data);
@@ -61,6 +62,11 @@ export class ManyLightsCounterReadback {
   /** The table's rows this frame. */
   setLights(count: number): void {
     this.values.lights = count;
+  }
+
+  /** Frames reference mode has accumulated this frame (0 out of it). */
+  setReferenceFrames(frames: number): void {
+    this.values.referenceFrames = frames;
   }
 
   /** Copies `source` (the view's counters buffer) on `commands`, before the view's grid clears it, and maps it once submitted. */

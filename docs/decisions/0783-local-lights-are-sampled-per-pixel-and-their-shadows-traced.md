@@ -644,6 +644,34 @@ Kernels, filters, receivers and anything in the frame graph stay with leads.
   this frame's jitter out (`mlPixelPosition`, `mlViewPixel`; `PARAMS.JITTER`, published per camera by TAA and the
   upscaler, `cameraJitter`). The history reprojects through the motion vectors alone, which carry none.
 
+## As built (2026-12-17, T24 and T25: debug views, reference mode, Profiler rows)
+
+- **Debug views (T24).** After Unreal's MegaLights visualisations (`r.MegaLights.Debug`) and its Light Complexity view.
+  One compute pass at the end of the scene camera's view, after the filters, colours an `rgba16float` image at internal
+  resolution (`manyLights/debug.ts`; the colours are KSL, so a test runs the maths the kernel compiles). A raw WebGPU
+  full-screen pass draws it over the canvas in the camera's rectangle after the frame's passes, as the virtual shadow
+  maps' views do (`babylon/manyLightsDebugView.ts`). Seven views: complexity (lights in the pixel's cell over the cap,
+  as heat), picked (the first light picked, as a hashed colour), lists (the tile's visible-list length, dimmed by the
+  share sampled from it), rays (the source that answered: screen blocked or clear, virtual map, distance field, unknown
+  and lit, so leaks show), before denoising, history (length and confidence), shadow ratio. Overlays are translucent;
+  the lighting views are opaque; sky is clear. The image and its kernel are made the first time a view is chosen.
+- **Reference mode (T24).** On a still camera, the lighting the materials read is the plain mean of up to 64 frames of
+  shaded lighting with the filters off (`manyLights/reference.ts`; sums of 32 B a pixel, made on demand). Unreal takes
+  `r.MegaLights.Reference.NumShadingPass` passes in one frame; this accumulates over frames, which costs one frame's
+  shading and converges in about a second. A cut, a camera move or the mode turning on resets the sums. A pixel with no
+  agreeing sample pixel adds nothing (no estimate is not a zero one).
+- **View menu and Profiler (T25).** The View menu has eight entries: the seven views and "Lights reference". They are
+  disabled, with the reason, on WebGL2 and on a tier whose local lights aren't sampled
+  (`manyLightsViewsUnsupported`). The Profiler gains two rows, Sampled lights and Light rays (`playStats.ts`). Their
+  data is `RenderStats`' 15 new counters, summed over the views that ran the pass and read back from the GPU a few
+  frames late.
+- **Public API unchanged.** The debug views are editor draw modes (`DebugView`, internal), and the counters are on the
+  editor's `RenderStats`, not on `Graphics.frameStats`.
+- **The bench gates stay skipped for that reason.** `compare.mjs` still skips the counter, step-budget and convergence
+  gates (T26 above). Un-skipping them needs two owner decisions: public `FrameStats` counters (the 15 above, or a
+  subset), and a way for the bench to turn reference mode on (a public switch, or a bench-only route through the
+  player).
+
 ## References
 
 - **Narkowicz, Costa**, [MegaLights: Stochastic Direct Lighting in Unreal Engine 5](https://www.advances.realtimerendering.com/s2025/content/MegaLights_Stochastic_Direct_Lighting_2025.pdf),

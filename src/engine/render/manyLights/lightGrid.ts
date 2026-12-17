@@ -24,8 +24,8 @@
  * **Per frame** this records one pass and allocates nothing: the dispatch sizes change only with the viewport, the bind
  * group only with the inputs' `version`.
  *
- * References: Godot 4 (MIT) `cluster_builder_rd.cpp` (tiles × slices); Wronski, "Cull that cone!", 2016; Tatarchuk et
- * al., "MegaLights", SIGGRAPH 2025 Advances (visible light lists, p. 15–16): ideas only.
+ * References: Godot 4 (MIT) `cluster_builder_rd.cpp` (tiles × slices); Wronski, "Cull that cone!", 2016; Narkowicz and
+ * Costa, "MegaLights", SIGGRAPH 2025 Advances (visible light lists, p. 15–16): ideas only.
  */
 import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";

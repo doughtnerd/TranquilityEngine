@@ -57,6 +57,9 @@ const HOLO = "asset:materials/holo.material.json";
 /** The mesh feature, the material library with the parts a sync asks (`materialLibrary.ts`'s helpers), and the model lookups. */
 const FILES = /render\/(babylon\/(meshes|meshBatches|viewChoices|refill|materialLibrary|assetMaterials|probeCopies|rendererCopies|copyTextures|materialCopies|scriptMaterials|modelMaterials)|materialResolution|Material|meshRenderer)\.ts|scene\/(assetPath|shaderGraph|shaderAsset|material|models|Assets|importSettings)\.ts/;
 
+/** Sampled bytes a frame the animated slot overrides' residue may come to (12 copies): about 600 measured, 5.4 KB before. */
+const SLOT_RESIDUE_BYTES = 1024;
+
 describe("a steady frame of classic, decal-refusing, probe-reflecting and animated renderers (W2-A, zero allocation)", () => {
   let engine: Engine;
   let nullEngine: NullEngine;
@@ -198,5 +201,64 @@ describe("a steady frame of classic, decal-refusing, probe-reflecting and animat
     expect(copy.environmentIntensity).toBe(0.75);
     expect(scene.materials.length).toBe(materials);
     expect(drawn()).toBe(before);
+  }, 120_000);
+  // W2-A's open list: a slot override an animation sets every frame (`materials[0].roughness`, ADR 0371) takes its copy
+  // again each sync (`applySlotOverrides`), and the copy's probe copy follows it. Before, over these 240 frames: the
+  // overrides' Map iterator and its entries, a closure, a record of the numbers, and the renderer copies' list of the
+  // override names (the texture-transform warning's test) each time: about 5.4 KB a frame. Left: Babylon's own accessors
+  // putting the copy back to its base (a decorated property's getter is one closure shared by every property, so its
+  // keyed load is megamorphic and boxes each number it reads), about 600 bytes a frame for the 12 copies; bounded here.
+  it("allocates next to nothing taking an animated slot override again each frame, its probe copy following", async () => {
+    const camera = GameObject.create("eye").addComponent(Camera);
+    camera.projection = "perspective";
+    const rocks: MeshRenderer[] = [];
+    for (let i = 0; i < 6; i++) {
+      const r = GameObject.create(`rock${i}`).addBehavior(MeshRenderer, { mesh: ROCK });
+      r.node.transform!.position.set(i - 3, 0, 3);
+      r.setMaterialProperty("roughness", 0.5, 0);
+      rocks.push(r);
+    }
+    const s = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
+    const main = cameraView(camera, 1080, 1080);
+    const views: { camera: null; visibility: typeof main; result: FeatureView["result"] }[] = [{ camera: null, visibility: main, result: null }];
+    const fill = new Refill<AbstractMesh>();
+    let t = 0;
+    const frame = (): void => {
+      // An animation's track: a new value every frame, on each rock's slot 0.
+      const v = 0.3 + 0.1 * (t++ & 3);
+      for (let i = 0; i < rocks.length; i++) rocks[i]!.setMaterialProperty("roughness", v, 0);
+      engine.step(1 / 60);
+      feature.sync(engine.world);
+      views[0]!.result = s.select(main);
+      const drawing = feature.prepareViews(views, s.main)!;
+      fill.begin();
+      drawing.meshes(0, fill);
+      fill.end();
+    };
+    for (let i = 0; i < 20000; i++) frame();
+    const copyOf = (i: number) => scene.materials.find((m) => m.name.endsWith(`:rock${i}:0`)) as PBRMaterial;
+    const probeOf = (i: number) => scene.materials.find((m) => m.name.endsWith(`:rock${i}:0:probe`)) as PBRMaterial | undefined;
+    expect(copyOf(2)).toBeDefined();
+    expect(probeOf(2)).toBeDefined();
+    const materials = scene.materials.length;
+    const measure = () => allocationsIn(/render\/babylon\/(materialOverrides|rendererCopies|probeCopies)\.ts/, () => {
+      for (let i = 0; i < 240; i++) frame();
+    });
+    // Babylon's boxing, seen in the two functions that put a copy back to its base; everything else: nothing.
+    const residue = (e: [string, number]) => /^materialOverrides\.ts:(overrideBuiltin|applySlotOverrides):/.test(e[0]);
+    const residueBytes = (all: [string, number][]) => all.filter(residue).reduce((n, e) => n + e[1], 0);
+    const excess = (all: [string, number][]) => all.some((e) => !residue(e)) || residueBytes(all) > 240 * SLOT_RESIDUE_BYTES;
+    let found = await measure();
+    for (let i = 0; i < 4 && excess(found); i++) {
+      await new Promise((r) => setTimeout(r, 50)); // a busy machine optimises later
+      for (let j = 0; j < 2000; j++) frame();
+      found = await measure();
+    }
+    expect(found.filter((e) => !residue(e))).toEqual([]);
+    expect(residueBytes(found)).toBeLessThanOrEqual(240 * SLOT_RESIDUE_BYTES);
+    expect(scene.materials.length).toBe(materials); // taken again in place, nothing made
+    frame();
+    expect(copyOf(2).roughness).toBeCloseTo(0.3 + 0.1 * ((t - 1) & 3));
+    expect(probeOf(2)!.roughness).toBeCloseTo(copyOf(2).roughness ?? Number.NaN);
   }, 120_000);
 });

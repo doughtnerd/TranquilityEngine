@@ -21,7 +21,6 @@ import { stampSurface } from "./queues";
 import { applySurface, setSurfaceRule, surfaceRuleOf } from "./surfaceState";
 import { liveTextureTransform, setCopyTextureTransform } from "./liveTextureTransforms";
 import { parallaxPlugin, setParallax } from "./parallax";
-import type { TextureTransform } from "./textureTransform";
 
 /** An override's colour value (a hex string or an [r, g, b, a] array), or null. */
 function overrideColor(v: GraphValue | undefined): EngineColor | null {
@@ -88,10 +87,15 @@ function stampCopy(copy: PBRMaterial, base: PBRMaterial): void {
   if (!rule) return;
   if (copy !== base) setSurfaceRule(copy, rule);
   const glass = glassTransmission(copy) > 0;
-  const surface = resolveSurface(rule, { alpha: unglazed(copy).alpha, glass });
+  SURFACE_INPUTS.alpha = unglazed(copy).alpha;
+  SURFACE_INPUTS.glass = glass;
+  const surface = resolveSurface(rule, SURFACE_INPUTS);
   if (glass) stampSurface(copy, surface);
   else applySurface(copy, surface);
 }
+
+/** What `stampCopy` resolves a surface from, set in place (resolving reads it at once). */
+const SURFACE_INPUTS = { alpha: 0.5, glass: false };
 
 /** `applyBuiltinOverrides` but the glass (ADR 0764), which goes on last, over the alpha: returns its transmission. */
 function overrideBuiltin(m: PBRMaterial, base: PBRMaterial, values: Record<string, GraphValue>): number {
@@ -140,9 +144,10 @@ function overrideBuiltin(m: PBRMaterial, base: PBRMaterial, values: Record<strin
   }
   const emission = overrideColor(values.emission);
   if (emission) setLinearColor3(m.emissiveColor, emission);
-  for (const [key, set] of NUMBER_OVERRIDES) {
+  for (let i = 0; i < NUMBER_OVERRIDES.length; i++) {
+    const key = NUMBER_OVERRIDES[i][0];
     const v = values[key];
-    if (typeof v === "number" && !(hair && key === "transmission")) set(m, v); // hair's transmission is its glow (TT), not glass
+    if (typeof v === "number" && !(hair && key === "transmission")) NUMBER_OVERRIDES[i][1](m, v); // hair's transmission is its glow (TT), not glass
   }
   const t = values.transmission;
   if (typeof t === "number" && !hair) transmission = t;
@@ -224,19 +229,48 @@ function applyEyeOverrides(eye: MycoEyePlugin, base: MycoEyePlugin, values: Reco
   eye.values = next;
 }
 
-/** A slot override's numbers (a vector, colour or list of numbers), or null for a number or string. */
-function components(v: MaterialPropertyValue | undefined): readonly number[] | null {
-  if (v === undefined || typeof v === "number" || typeof v === "string") return null;
-  if (v instanceof EngineColor) return [v.r, v.g, v.b, v.a];
-  if (Array.isArray(v)) return v as readonly number[];
+/** The first four numbers of the slot override `components` read last. */
+const PARTS = new Float64Array(4);
+
+/**
+ * How many numbers a slot override has (a vector, colour or list of numbers), its first four written to `PARTS`; 0 for
+ * a number or string. Written in place so a slot animated every frame allocates nothing.
+ */
+function components(v: MaterialPropertyValue | undefined): number {
+  if (v === undefined || typeof v === "number" || typeof v === "string") return 0;
+  if (v instanceof EngineColor) {
+    PARTS[0] = v.r;
+    PARTS[1] = v.g;
+    PARTS[2] = v.b;
+    PARTS[3] = v.a;
+    return 4;
+  }
+  if (Array.isArray(v)) {
+    const list = v as readonly number[];
+    for (let i = 0; i < 4 && i < list.length; i++) PARTS[i] = list[i];
+    return list.length;
+  }
   const x = v as { x: number; y: number; z?: number };
-  return x.z === undefined ? [x.x, x.y] : [x.x, x.y, x.z];
+  PARTS[0] = x.x;
+  PARTS[1] = x.y;
+  if (x.z === undefined) return 2;
+  PARTS[2] = x.z;
+  return 3;
+}
+
+/** A slot override that is a number, else undefined. */
+function slotNumber(values: ReadonlyMap<string, MaterialPropertyValue>, key: string): number | undefined {
+  const v = values.get(key);
+  return typeof v === "number" ? v : undefined;
 }
 
 /** The numeric properties of a slot that `applyBuiltinOverrides` drives; the other names of a slot are handled in {@link applySlotOverrides}. */
 const SLOT_NUMBERS: ReadonlySet<string> = new Set(NUMBER_OVERRIDES.map(([key]) => key));
 
 const NO_VALUES: Record<string, GraphValue> = Object.freeze({});
+
+/** The live texture transform a slot copy gets, set in place (`setCopyTextureTransform` reads it at once). */
+const LIVE: { offset: [number, number]; scale: [number, number]; rotation: number } = { offset: [0.5, 0.5], scale: [0.5, 0.5], rotation: 0.5 };
 
 /**
  * One material slot of a renderer's copy of a model's material (`copy`, a clone of `base` with its own textures), set
@@ -247,37 +281,48 @@ const NO_VALUES: Record<string, GraphValue> = Object.freeze({});
  * `anisotropy` and `dispersion` switch their layer on above 0, which compiles the shader once).
  */
 export function applySlotOverrides(copy: PBRMaterial, base: PBRMaterial, values: ReadonlyMap<string, MaterialPropertyValue>): void {
-  let numbers: Record<string, GraphValue> | null = null;
-  for (const [k, v] of values) if (typeof v === "number" && SLOT_NUMBERS.has(k)) (numbers ??= {})[k] = v;
   const ownBlend = unglazed(base).transparencyMode;
-  const transmission = overrideBuiltin(copy, base, numbers ?? NO_VALUES);
-  const num = (k: string): number | undefined => {
-    const v = values.get(k);
-    return typeof v === "number" ? v : undefined;
-  };
+  let transmission: number;
+  if (hairPlugin(copy)) {
+    // Hair reads `transmission` as its glow (TT) too: hand the numbers on as a record (a hair slot is rare).
+    const numbers: Record<string, GraphValue> = {};
+    values.forEach((v, k) => {
+      if (typeof v === "number" && SLOT_NUMBERS.has(k)) numbers[k] = v;
+    });
+    transmission = overrideBuiltin(copy, base, numbers);
+  } else {
+    // Back to the base, then the numbers straight from the map: no record of them each frame.
+    transmission = overrideBuiltin(copy, base, NO_VALUES);
+    for (let i = 0; i < NUMBER_OVERRIDES.length; i++) {
+      const v = values.get(NUMBER_OVERRIDES[i][0]);
+      if (typeof v === "number") NUMBER_OVERRIDES[i][1](copy, v);
+    }
+    const t = values.get("transmission");
+    if (typeof t === "number") transmission = t;
+  }
   let n: number | undefined;
-  let c: readonly number[] | null;
-  if ((c = components(values.get("color"))) && c.length >= 3) {
-    copy.albedoColor.set(c[0], c[1], c[2]);
-    if (c.length > 3) {
-      own.alpha = c[3];
-      if (c[3] < 1 && followsAlpha(base, ownBlend)) own.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  let c: number;
+  if ((c = components(values.get("color"))) >= 3) {
+    copy.albedoColor.set(PARTS[0], PARTS[1], PARTS[2]);
+    if (c > 3) {
+      own.alpha = PARTS[3];
+      if (PARTS[3] < 1 && followsAlpha(base, ownBlend)) own.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     }
   }
-  if ((c = components(values.get("emission"))) && c.length >= 3) copy.emissiveColor.set(c[0], c[1], c[2]);
-  if ((c = components(values.get("sheenColor"))) && c.length >= 3) copy.sheen.color.set(c[0], c[1], c[2]);
-  if ((c = components(values.get("specularColor"))) && c.length >= 3) copy.metallicReflectanceColor.set(c[0], c[1], c[2]);
+  if (components(values.get("emission")) >= 3) copy.emissiveColor.set(PARTS[0], PARTS[1], PARTS[2]);
+  if (components(values.get("sheenColor")) >= 3) copy.sheen.color.set(PARTS[0], PARTS[1], PARTS[2]);
+  if (components(values.get("specularColor")) >= 3) copy.metallicReflectanceColor.set(PARTS[0], PARTS[1], PARTS[2]);
   copy.subSurface.tintColor.copyFrom(base.subSurface.tintColor);
-  if ((c = components(values.get("attenuationColor"))) && c.length >= 3) copy.subSurface.tintColor.set(c[0], c[1], c[2]);
-  copy.subSurface.tintColorAtDistance = (n = num("attenuationDistance")) !== undefined ? n : base.subSurface.tintColorAtDistance;
-  copy.alphaCutOff = (n = num("alphaCutoff")) !== undefined ? n : base.alphaCutOff;
-  copy.ambientTextureStrength = (n = num("occlusionStrength")) !== undefined ? n : base.ambientTextureStrength;
-  if (copy.bumpTexture && base.bumpTexture) copy.bumpTexture.level = (n = num("normalScale")) !== undefined ? n : base.bumpTexture.level;
-  if (copy.clearCoat.bumpTexture && base.clearCoat.bumpTexture) copy.clearCoat.bumpTexture.level = (n = num("clearcoatNormalScale")) !== undefined ? n : base.clearCoat.bumpTexture.level;
-  if ((n = num("anisotropyRotation")) !== undefined) copy.anisotropy.angle = n;
-  copy.iridescence.minimumThickness = (n = num("iridescenceThicknessMinimum")) !== undefined ? n : base.iridescence.minimumThickness;
-  copy.iridescence.maximumThickness = (n = num("iridescenceThicknessMaximum")) !== undefined ? n : base.iridescence.maximumThickness;
-  if ((n = num("dispersion")) !== undefined) {
+  if (components(values.get("attenuationColor")) >= 3) copy.subSurface.tintColor.set(PARTS[0], PARTS[1], PARTS[2]);
+  copy.subSurface.tintColorAtDistance = (n = slotNumber(values, "attenuationDistance")) !== undefined ? n : base.subSurface.tintColorAtDistance;
+  copy.alphaCutOff = (n = slotNumber(values, "alphaCutoff")) !== undefined ? n : base.alphaCutOff;
+  copy.ambientTextureStrength = (n = slotNumber(values, "occlusionStrength")) !== undefined ? n : base.ambientTextureStrength;
+  if (copy.bumpTexture && base.bumpTexture) copy.bumpTexture.level = (n = slotNumber(values, "normalScale")) !== undefined ? n : base.bumpTexture.level;
+  if (copy.clearCoat.bumpTexture && base.clearCoat.bumpTexture) copy.clearCoat.bumpTexture.level = (n = slotNumber(values, "clearcoatNormalScale")) !== undefined ? n : base.clearCoat.bumpTexture.level;
+  if ((n = slotNumber(values, "anisotropyRotation")) !== undefined) copy.anisotropy.angle = n;
+  copy.iridescence.minimumThickness = (n = slotNumber(values, "iridescenceThicknessMinimum")) !== undefined ? n : base.iridescence.minimumThickness;
+  copy.iridescence.maximumThickness = (n = slotNumber(values, "iridescenceThicknessMaximum")) !== undefined ? n : base.iridescence.maximumThickness;
+  if ((n = slotNumber(values, "dispersion")) !== undefined) {
     copy.subSurface.isDispersionEnabled = n > 0;
     copy.subSurface.dispersion = n;
   } else {
@@ -286,15 +331,15 @@ export function applySlotOverrides(copy: PBRMaterial, base: PBRMaterial, values:
   }
   const live = liveTextureTransform(base);
   if (live) {
-    const offset = components(values.get("textureTransform.offset"));
-    const scale = components(values.get("textureTransform.scale"));
-    const rotation = num("textureTransform.rotation");
-    const t: TextureTransform = {
-      offset: offset && offset.length >= 2 ? [offset[0], offset[1]] : live.offset,
-      scale: scale && scale.length >= 2 ? [scale[0], scale[1]] : live.scale,
-      rotation: rotation ?? live.rotation,
-    };
-    setCopyTextureTransform(copy, base, t);
+    const offset = components(values.get("textureTransform.offset")) >= 2;
+    LIVE.offset[0] = offset ? PARTS[0] : live.offset[0];
+    LIVE.offset[1] = offset ? PARTS[1] : live.offset[1];
+    const scaled = components(values.get("textureTransform.scale")) >= 2;
+    LIVE.scale[0] = scaled ? PARTS[0] : live.scale[0];
+    LIVE.scale[1] = scaled ? PARTS[1] : live.scale[1];
+    const rotation = slotNumber(values, "textureTransform.rotation");
+    LIVE.rotation = rotation ?? live.rotation;
+    setCopyTextureTransform(copy, base, LIVE);
   }
   setGlass(copy, transmission, own.alpha, own.transparencyMode); // ADR 0764: last, over the alpha and the volume tint
   stampCopy(copy, base);

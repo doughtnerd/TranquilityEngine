@@ -17,7 +17,7 @@ import { MeshRenderer } from "../../../engine/render/components";
 import { meshesIfLoaded, type ModelMesh } from "../../../engine/scene/models";
 import { pushWaterFootprint, tuneWaterFootprint, waterDisturbancesEnabled, type WaterFootprint } from "../../../engine/render/water/disturbances";
 import { WaterDisturber } from "../../../engine/render/water/WaterDisturber";
-import { firstSurface, sampleSurface, waterTime, type WaterSurface } from "../../../engine/render/water/WaterSurface";
+import { firstSurface, flatSample, sampleSurfaceInto, waterTime, type SurfaceQuery, type WaterSurface } from "../../../engine/render/water/WaterSurface";
 
 export type WaterPhysics = Pick<typeof PhysicsModule, "Collider" | "BoxCollider" | "SphereCollider" | "CapsuleCollider" | "MeshCollider" | "CharacterController" | "RigidBody" | "Buoyancy">;
 
@@ -47,6 +47,18 @@ const VERTICAL = 0.98;
 const RECT_TO_ELLIPSE = 2 / Math.sqrt(Math.PI);
 /** A `WaterDisturber` without a collider: its radius when `radius` is 0 (m). */
 const DEFAULT_RADIUS = 0.5;
+
+/** Where the water's height is sampled, and the sample, reused: a footprint a frame allocates nothing. */
+const QUERY: SurfaceQuery = { x: 0.5, z: 0.5, time: 0.5 };
+const WATER = flatSample();
+
+/** The water's height at world (x, z) at water time `time`. */
+function heightAt(water: WaterSurface, x: number, z: number, time: number): number {
+  QUERY.x = x;
+  QUERY.z = z;
+  QUERY.time = time;
+  return sampleSurfaceInto(water, QUERY, WATER).height;
+}
 
 /** The footprint the system fills and pushes (pushes copy it). */
 const F: WaterFootprint = { key: {}, x: 0, z: 0, hx: 1, hz: 0, halfLength: 0, halfWidth: 0, depth: 0, profile: "round", vx: 0, vy: 0, vz: 0, strength: 1, foam: 0.5, node: null, group: null };
@@ -162,7 +174,7 @@ function slice(p: WaterPhysics, c: AnyCollider, world: World, water: WaterSurfac
     m[o + 2]! * lx + m[o + 6]! * ly + m[o + 10]! * lz + m[o + 14]!,
   ];
   const [cx, cy, cz] = at(c.center.x, c.center.y, c.center.z);
-  const h = sampleSurface(water, cx, cz, time).height;
+  const h = heightAt(water, cx, cz, time);
   if (c instanceof p.SphereCollider) return sliceSphere(cx, cy, cz, sphereRadius(c.radius, scale), h);
   if (c instanceof p.BoxCollider) {
     const s = [c.size.x, c.size.y, c.size.z];
@@ -183,7 +195,7 @@ function slice(p: WaterPhysics, c: AnyCollider, world: World, water: WaterSurfac
     const box = meshes?.length ? meshBox(meshes) : null;
     if (!box) return false;
     const [bx, by, bz] = at(c.center.x + (box.min[0]! + box.max[0]!) / 2, c.center.y + (box.min[1]! + box.max[1]!) / 2, c.center.z + (box.min[2]! + box.max[2]!) / 2);
-    const hb = sampleSurface(water, bx, bz, time).height;
+    const hb = heightAt(water, bx, bz, time);
     return sliceBox(bx, by, bz, [0, 1, 2].map((i) => col(i).map((v) => (v * (box.max[i]! - box.min[i]!)) / 2)), hb);
   }
   return false;
@@ -226,7 +238,7 @@ function pushDisturbers(p: WaterPhysics | null, world: World, water: WaterSurfac
     const x = m[o + 12]!, y = m[o + 13]!, z = m[o + 14]!;
     const radius = d.radius > 0 ? d.radius : DEFAULT_RADIUS;
     const reach = d.depth > 0 ? d.depth : radius;
-    const h = sampleSurface(water, x, z, time).height;
+    const h = heightAt(water, x, z, time);
     measure(d, x, y, z, now);
     if (!(y - reach < h && y + reach > h) || !round(x, z, radius, h - (y - reach))) continue;
     F.key = d;

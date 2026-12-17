@@ -34,6 +34,7 @@ import type { GpuEncoder } from "../gpuKernels/commands";
 import type { ManyLightsLevel } from "../lights/manyLightRules";
 
 export { MAX_LIGHTS } from "./layout";
+export { REFERENCE_FRAMES } from "./reference";
 
 /** What a light's type is in the table: an area light's shape rides with it (ADR 0785 §3). */
 export type ManyLightType = "point" | "spot" | "area";
@@ -190,7 +191,19 @@ export interface ManyLightsCounters {
   readonly meanListLength: number;
   /** Pixels whose history was rejected. */
   readonly historyResets: number;
+  /**
+   * Frames reference mode has accumulated since the camera last moved (CPU side, this frame; up to `REFERENCE_FRAMES`),
+   * 0 out of reference mode (§10, T24).
+   */
+  readonly referenceFrames: number;
 }
+
+/**
+ * A view's debug image (§10, T24): what the pass did at each pixel, coloured (`debug.ts`'s modes, after Unreal's
+ * MegaLights visualisations): lights in the pixel's grid cell, the light it picked, its tile's visible list, which source
+ * answered its rays, the lighting before the filters, the history's length, the shadow ratio.
+ */
+export type ManyLightsDebugMode = "complexity" | "picked" | "listed" | "trace" | "noisy" | "history" | "ratio";
 
 /**
  * One device's local lights and the per-view passes that sample, trace, shade and denoise them (ADR 0783 §1–§5). The
@@ -230,6 +243,23 @@ export interface ManyLights {
   outputs(view: ManyLightsViewId): ManyLightsOutputs;
   /** `view`'s latest counters (one object per view, updated in place). */
   counters(view: ManyLightsViewId): ManyLightsCounters;
+
+  /**
+   * `view`'s debug image from its next `encodeView` on (null: none). The image is made the first time one is asked for
+   * and kept; `debugImage` hands it out.
+   */
+  setDebug(view: ManyLightsViewId, mode: ManyLightsDebugMode | null): void;
+  /**
+   * `view`'s debug image as the last `encodeView` wrote it: an `rgba16float` texture view at internal resolution from
+   * row 0 (the viewport's bottom), premultiplied-free colour with alpha for blending over the scene; null without a mode.
+   */
+  debugImage(view: ManyLightsViewId): unknown;
+  /**
+   * Reference mode for `view` (§10, T24): from its next `encodeView` on, its lighting is the mean of up to
+   * `REFERENCE_FRAMES` frames of shaded lighting with the filters off, started over whenever the camera moves or cuts.
+   * Turning it off cuts the view's history.
+   */
+  setReference(view: ManyLightsViewId, on: boolean): void;
 
   dispose(): void;
 }

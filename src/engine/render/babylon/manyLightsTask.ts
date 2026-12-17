@@ -42,7 +42,7 @@ import type { GpuDevice } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
 import { manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
 import { createManyLights } from "../manyLights/create";
-import type { ManyLights, ManyLightsTexture, ManyLightsViewId } from "../manyLights/index";
+import type { ManyLights, ManyLightsCounters, ManyLightsDebugMode, ManyLightsTexture, ManyLightsViewId } from "../manyLights/index";
 import type { ManyLightsPlan } from "../passPlan";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import { areaLightTableFloats } from "./areaLightTables";
@@ -114,6 +114,12 @@ class ManyLightsHost {
   private fed = -1;
   /** This module asked for the area lights' LTC tables. */
   private tablesAsked = false;
+  /** The tasks of the scene's graphs (the views whose counters sum, and whose debug image a camera has). */
+  readonly tasks: ManyLightsTask[] = [];
+  /** The camera whose view shows a debug image or runs reference mode (the editor's scene view, T24), and which. */
+  debugCamera: Camera | null = null;
+  debugMode: ManyLightsDebugMode | null = null;
+  reference = false;
   /** Each registered camera and the scene frame it last ran the pass in. */
   private readonly ran = new Map<Camera, number>();
   private swept = -1;
@@ -239,6 +245,10 @@ const scratch = new Matrix();
 
 /** One camera's many-lights pass in a frame graph. */
 class ManyLightsTask extends FrameGraphTask {
+  /** The scene frame this task last ran the pass in (-1: never). */
+  ranFrame = -1;
+  /** Its debug image that frame (null: none), and the internal viewport it covers. */
+  debugImage: unknown = null;
   private readonly state: ViewState = {
     view: new Float32Array(16),
     inverseView: new Float32Array(16),
@@ -275,6 +285,7 @@ class ManyLightsTask extends FrameGraphTask {
     geometry: Readonly<GeometryHandles>,
   ) {
     super(name, graph);
+    host.tasks.push(this);
     this.handles = [geometry.geometryViewDepthTexture, geometry.geometryViewNormalTexture, geometry.geometryReflectivityTexture, geometry.geometryLinearVelocityTexture];
   }
 
@@ -348,20 +359,54 @@ class ManyLightsTask extends FrameGraphTask {
     s.jitterX = jitter.x;
     s.jitterY = jitter.y;
     module.setView(id, s);
+    // T24: the editor's scene view asks for a debug image or reference mode on its own camera only.
+    const shown = host.debugCamera === this.camera;
+    module.setDebug(id, shown ? host.debugMode : null);
+    module.setReference(id, shown && host.reference);
     const e = this._frameGraph.engine as unknown as WebGpuInternals;
     e._endCurrentRenderPass();
     module.encodeView(e._renderEncoder, id, inputs);
     s.cut = false;
+    this.debugImage = module.debugImage(id);
     const outputs = module.outputs(id);
     const scene = host.scene;
     if (outputs.version !== this.outputsVersion) {
       this.outputsVersion = outputs.version;
       setManyLightsView(scene, this.camera, { diffuse: outputs.diffuse as BaseTexture, specular: outputs.specular as BaseTexture });
     }
-    host.ranFor(this.camera, scene.getFrameId());
+    this.ranFrame = scene.getFrameId();
+    host.ranFor(this.camera, this.ranFrame);
+  }
+
+  /** Whether this task ran the pass in scene frame `frame` or later, on the module it holds a view of. */
+  ranSince(frame: number): boolean {
+    return this.ranFrame >= frame && this.view !== null && this.viewGeneration === this.host.generation;
+  }
+
+  /** The view's counters (null when it has no live view). */
+  counters(): ManyLightsCounters | null {
+    const module = this.host.module;
+    return module && this.view !== null && this.viewGeneration === this.host.generation ? module.counters(this.view) : null;
+  }
+
+  /** The debug image's size: the internal viewport this frame. */
+  get width(): number {
+    return this.state.width;
+  }
+
+  get height(): number {
+    return this.state.height;
+  }
+
+  /** The camera the task lights. */
+  get forCamera(): Camera {
+    return this.camera;
   }
 
   override dispose(): void {
+    const tasks = this.host.tasks;
+    const at = tasks.indexOf(this);
+    if (at >= 0) tasks.splice(at, 1);
     const module = this.host.module;
     if (module && this.view !== null && this.viewGeneration === this.host.generation) module.removeView(this.view);
     this.view = null;
@@ -397,22 +442,144 @@ class ManyLightsProvider implements ManyLightsFramePasses {
   }
 }
 
-const provided = new WeakSet<Scene>();
+const hosts = new WeakMap<Scene, ManyLightsHost>();
 
 /**
  * @internal The frame graph, once per scene: registers the scene's `"manyLights"` provider where the engine is WebGPU
  * with compute shaders (elsewhere nothing: the clustered lights, unchanged). Disposed with the scene.
  */
 export function provideManyLights(scene: Scene): void {
-  if (provided.has(scene)) return;
+  if (hosts.has(scene)) return;
   const engine = scene.getEngine();
-  const device = engine.isWebGPU && engine.getCaps().supportComputeShaders ? ((engine as unknown as WebGpuInternals)._device ?? null) : null;
+  const device = manyLightsDevice(engine);
   if (!device) return;
-  provided.add(scene);
   const host = new ManyLightsHost(scene, device);
+  hosts.set(scene, host);
   const remove = provideFramePasses(scene, "manyLights", new ManyLightsProvider(host));
   scene.onDisposeObservable.addOnce(() => {
     remove();
     host.dispose();
   });
+}
+
+/** The device the pass runs on: WebGPU with compute shaders (null elsewhere: the clustered lights, unchanged). */
+function manyLightsDevice(engine: AbstractEngine): GpuDevice | null {
+  return engine.isWebGPU && engine.getCaps().supportComputeShaders ? ((engine as unknown as WebGpuInternals)._device ?? null) : null;
+}
+
+/** @internal Whether the many-lights pass can run on `engine` (WebGPU with compute shaders). */
+export function manyLightsRun(engine: AbstractEngine): boolean {
+  return manyLightsDevice(engine) !== null;
+}
+
+/**
+ * @internal T24: the camera whose view shows the debug image `mode` (null: none) or runs reference mode, set by the
+ * renderer each frame before the graph runs (the editor's scene view; null camera for none). Allocates nothing.
+ */
+export function setManyLightsDebug(scene: Scene, camera: Camera | null, mode: ManyLightsDebugMode | null, reference: boolean): void {
+  const host = hosts.get(scene);
+  if (!host) return;
+  host.debugCamera = mode !== null || reference ? camera : null;
+  host.debugMode = mode;
+  host.reference = reference;
+}
+
+/** @internal Where a camera's debug image is this frame (`manyLightsDebugSource`'s output, filled in place). */
+export interface ManyLightsDebugSource {
+  /** The image's `rgba16float` texture view (internal resolution, row 0 the viewport's bottom). */
+  image: unknown;
+  /** The internal viewport it covers, in texels from its corner. */
+  width: number;
+  height: number;
+}
+
+/**
+ * @internal T24: `camera`'s debug image this frame into `out`; false when it has none (the pass didn't run for it, no
+ * mode asked, WebGL2).
+ */
+export function manyLightsDebugSource(scene: Scene, camera: Camera, out: ManyLightsDebugSource): boolean {
+  const tasks = hosts.get(scene)?.tasks;
+  if (!tasks) return false;
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i]!;
+    if (t.forCamera !== camera || t.debugImage === null || !t.ranSince(scene.getFrameId())) continue;
+    out.image = t.debugImage;
+    out.width = t.width;
+    out.height = t.height;
+    return true;
+  }
+  return false;
+}
+
+type MutableCounters = { -readonly [K in keyof ManyLightsCounters]: ManyLightsCounters[K] };
+
+/** Per scene, the counters summed over its views (one object, refilled in place). */
+const sums = new WeakMap<Scene, MutableCounters>();
+
+/**
+ * @internal §10: the scene's many-lights counters summed over the views that ran the pass this frame or the last (read
+ * back a few frames late; `lights`, the table's rows, is the same for every view: the largest; so are
+ * `meanListLength` and `referenceFrames`: the largest), or null where no view ran it. One object
+ * per scene, refilled in place: allocates nothing after the first call.
+ */
+export function manyLightsCounters(scene: Scene): ManyLightsCounters | null {
+  const tasks = hosts.get(scene)?.tasks;
+  if (!tasks) return null;
+  const since = scene.getFrameId() - 1; // this frame's views, or last frame's between frames
+  let out: MutableCounters | undefined;
+  let any = false;
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i]!;
+    if (!t.ranSince(since)) continue;
+    const c = t.counters();
+    if (!c) continue;
+    if (!out) {
+      out = sums.get(scene);
+      if (!out) sums.set(scene, (out = zeroCounters()));
+    }
+    if (!any) resetCounters(out);
+    any = true;
+    out.lights = Math.max(out.lights, c.lights);
+    out.gridIndices += c.gridIndices;
+    out.cappedCells += c.cappedCells;
+    out.poolOverflowCells += c.poolOverflowCells;
+    out.skippedCells += c.skippedCells;
+    out.samples += c.samples;
+    out.raysScreenBlocked += c.raysScreenBlocked;
+    out.raysScreenClear += c.raysScreenClear;
+    out.raysVirtualMap += c.raysVirtualMap;
+    out.raysDistanceField += c.raysDistanceField;
+    out.raysUnknown += c.raysUnknown;
+    out.raysDuplicate += c.raysDuplicate;
+    out.pagesRequested += c.pagesRequested;
+    out.meanListLength = Math.max(out.meanListLength, c.meanListLength);
+    out.historyResets += c.historyResets;
+    out.referenceFrames = Math.max(out.referenceFrames, c.referenceFrames);
+  }
+  return any ? out! : null;
+}
+
+function zeroCounters(): MutableCounters {
+  const c = {} as MutableCounters;
+  resetCounters(c);
+  return c;
+}
+
+function resetCounters(c: MutableCounters): void {
+  c.lights = 0;
+  c.gridIndices = 0;
+  c.cappedCells = 0;
+  c.poolOverflowCells = 0;
+  c.skippedCells = 0;
+  c.samples = 0;
+  c.raysScreenBlocked = 0;
+  c.raysScreenClear = 0;
+  c.raysVirtualMap = 0;
+  c.raysDistanceField = 0;
+  c.raysUnknown = 0;
+  c.raysDuplicate = 0;
+  c.pagesRequested = 0;
+  c.meanListLength = 0;
+  c.historyResets = 0;
+  c.referenceFrames = 0;
 }
