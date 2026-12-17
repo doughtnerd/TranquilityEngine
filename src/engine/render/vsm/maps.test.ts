@@ -77,6 +77,22 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
     expect(floats(t, 0, MAP.DEPTH_NEAR, 2)).toEqual([-74, 144]);
   });
 
+  it("makes a level's depth range smaller again once the casters shrink well inside it (ADR 0786 §2.4), not for a little", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    t.update(state([0, 0, 0], [], false, DOWN, [-50, -400, -50, 50, 10, 50]));
+    expect(floats(t, 0, MAP.DEPTH_NEAR, 2)).toEqual([-74, 464]);
+    // Casters 100 m nearer the light: room to spare, inside the slack, so nothing is drawn again.
+    t.update(state([0, 0, 0], [], false, DOWN, [-50, -300, -50, 50, 10, 50]));
+    expect(invalidated(t)).toEqual([]);
+    expect(floats(t, 0, MAP.DEPTH_NEAR, 2)).toEqual([-74, 464]);
+    // The far casters gone (a cell streamed out): every level gets the casters' range back, and is drawn again.
+    t.update(state([0, 0, 0], [], false, DOWN, BOUNDS));
+    expect(invalidated(t)).toHaveLength(LEVELS);
+    expect(floats(t, 0, MAP.DEPTH_NEAR, 2)).toEqual([-74, 74]);
+    t.update(state([0, 0, 0], [], false, DOWN, BOUNDS));
+    expect(invalidated(t)).toEqual([]);
+  });
+
   it("gives a sun level's row back to the CPU for the page draws it places (T26); none without a sun", () => {
     const t = new VsmMapTable(layout, tier.firstLevel);
     const out = { map: -1, table: -1, level: 0, originX: 0, originY: 0, depthNear: 0, depthFar: 0, toLight: new Float32Array(16) };

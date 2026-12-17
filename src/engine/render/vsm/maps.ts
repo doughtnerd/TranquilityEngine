@@ -210,9 +210,9 @@ export class VsmMapTable {
         invalidate = true;
       }
       // The level's depth range: the casters' along its light, made again (and the level drawn again) when they
-      // outgrow it or the basis is new (ADR 0782 §1 "Depth range").
+      // outgrow it, shrink well inside it (ADR 0786 §2.4: casters stream out), or the basis is new (0782 §1 "Depth range").
       depthRange(sun.bounds, this.floats, m, this.range);
-      if (invalidate || this.range[0]! < this.floats[at + MAP.DEPTH_NEAR]! || this.range[1]! > this.floats[at + MAP.DEPTH_FAR]!) {
+      if (invalidate || outsideRange(this.range, this.floats[at + MAP.DEPTH_NEAR]!, this.floats[at + MAP.DEPTH_FAR]!)) {
         this.floats[at + MAP.DEPTH_NEAR] = this.range[0]! - DEPTH_MARGIN;
         this.floats[at + MAP.DEPTH_FAR] = this.range[1]! + DEPTH_MARGIN;
         invalidate = true;
@@ -323,6 +323,19 @@ export class VsmMapTable {
 const JUMP = (SUN_JUMP_DEGREES * Math.PI) / 180;
 /** Light-space metres past the casters' depth range before a level's range is made again. */
 const DEPTH_MARGIN = 64;
+
+/**
+ * Light-space metres of room past the margin, at either end, before a level's range is made again smaller (ADR 0786
+ * §2.4): casters that went (a cell streamed out, an HLOD proxy hidden) give back depth precision, while casters moving
+ * about within it don't redraw the level.
+ */
+const DEPTH_SHRINK = 3 * DEPTH_MARGIN;
+
+/** Whether casters' range `r` (min, max) needs a level's range `near…far` made again: outside it, or well inside. */
+function outsideRange(r: Float64Array, near: number, far: number): boolean {
+  if (r[0]! < near || r[1]! > far) return true;
+  return r[0]! - DEPTH_MARGIN - near > DEPTH_SHRINK || far - (r[1]! + DEPTH_MARGIN) > DEPTH_SHRINK;
+}
 
 /** The angle in radians between unit vectors a and b. */
 function angleBetween(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {

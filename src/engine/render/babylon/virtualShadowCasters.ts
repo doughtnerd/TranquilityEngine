@@ -30,7 +30,9 @@
  *   bin, hidden), so a still scene sets nothing. A steady frame allocates nothing: entries, rows and boxes are made when
  *   a mesh first appears, and the frame walks arrays by index.
  *
- * Also the world bounds of every caster seen (grow only), for the sun's depth range (ADR 0782 §1 "Depth range").
+ * Also the world bounds of the casters fed now, for the sun's depth range (ADR 0782 §1 "Depth range"): the union of
+ * their boxes, made again on a frame a caster comes, goes or moves (a mover each frame), so it shrinks when casters go
+ * (a streamed cell or an HLOD proxy hidden, ADR 0786 §2.4). Never per frame otherwise.
  *
  * Relies on Babylon internals: `engine._device`, a vertex buffer's `effectiveByteStride`/`effectiveByteOffset` and
  * `getBuffer().underlyingResource`, `_thinInstanceDataStorage`, a texture's `_hardwareTexture.view`. Re-check on each
@@ -162,10 +164,12 @@ export class VsmCasterFeed {
   private readonly bins = new Map<string, Bin>();
   private frame = 0;
   private readonly sampler: unknown;
-  /** The world box of every caster seen: min x, y, z, max x, y, z (grow only). */
+  /** The world box of the casters fed now: min x, y, z, max x, y, z (empty: none). */
   readonly bounds = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
-  /** Bumped when `bounds` grows. */
+  /** Bumped when `bounds` changes. */
   boundsVersion = 0;
+  /** Whether a caster came, went or moved this frame (`bounds` made again at its end). */
+  private boundsStale = false;
   /** This frame's Babylon-path casters (T26), and their boxes six numbers each (both refilled in place each frame). */
   readonly pageCasters: VsmPageCaster[] = [];
   pageBoxes = new Float32Array(0);
@@ -224,7 +228,35 @@ export class VsmCasterFeed {
         this.live[i] = last;
         last.index = i;
       }
+      this.boundsStale = true;
     }
+    if (this.boundsStale) this.unionBounds();
+  }
+
+  /** `bounds` as the union of the live casters' boxes. */
+  private unionBounds(): void {
+    this.boundsStale = false;
+    const b = this.bounds;
+    let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+    for (let i = 0; i < this.live.length; i++) {
+      const e = this.live[i]!;
+      if (e.casters.length === 0 || !(e.box[0]! <= e.box[3]!)) continue;
+      const x = e.box;
+      if (x[0]! < lx) lx = x[0]!;
+      if (x[1]! < ly) ly = x[1]!;
+      if (x[2]! < lz) lz = x[2]!;
+      if (x[3]! > hx) hx = x[3]!;
+      if (x[4]! > hy) hy = x[4]!;
+      if (x[5]! > hz) hz = x[5]!;
+    }
+    if (b[0] === lx && b[1] === ly && b[2] === lz && b[3] === hx && b[4] === hy && b[5] === hz) return;
+    b[0] = lx;
+    b[1] = ly;
+    b[2] = lz;
+    b[3] = hx;
+    b[4] = hy;
+    b[5] = hz;
+    this.boundsVersion++;
   }
 
   /** Every caster and bin removed. */
@@ -370,7 +402,7 @@ export class VsmCasterFeed {
         else row.world.set(world);
         transformBox(row.world, local.minimum, local.maximum, row.boxMin, row.boxMax);
         row.mirrored = determinant3(row.world) < 0;
-        this.grow(row.boxMin, row.boxMax);
+        this.boundsStale = true;
         for (let k = 0; k < 3; k++) {
           if (row.boxMin[k]! < e.box[k]!) e.box[k] = row.boxMin[k]!;
           if (row.boxMax[k]! > e.box[3 + k]!) e.box[3 + k] = row.boxMax[k]!;
@@ -472,15 +504,6 @@ export class VsmCasterFeed {
     e.parts = [];
   }
 
-  private grow(lo: Float32Array, hi: Float32Array): void {
-    const b = this.bounds;
-    let grew = false;
-    for (let k = 0; k < 3; k++) {
-      if (lo[k]! < b[k]!) ((b[k] = lo[k]!), (grew = true));
-      if (hi[k]! > b[3 + k]!) ((b[3 + k] = hi[k]!), (grew = true));
-    }
-    if (grew) this.boundsVersion++;
-  }
 }
 
 /** A part whose shadow moves by itself here: a moving material, unless a wrapped one past `shadowMovesDistance` (rigid). */

@@ -109,6 +109,22 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     expect([...feed.bounds]).toEqual([9, -1, -1, 11, 1, 1]);
   });
 
+  it("bounds the casters fed now: the union grows with a caster and shrinks when it goes (ADR 0786 §2.4)", () => {
+    const { scene, feed } = setup();
+    const near = CreateBox("near", { size: 2 }, scene);
+    const far = CreateBox("far", { size: 2 }, scene);
+    far.position.set(500, 0, 0);
+    feed.update([near, far]);
+    expect([...feed.bounds]).toEqual([-1, -1, -1, 501, 1, 1]);
+    feed.update([near]);
+    expect([...feed.bounds]).toEqual([-1, -1, -1, 1, 1, 1]);
+    near.position.set(0, 4, 0);
+    feed.update([near]);
+    expect([...feed.bounds]).toEqual([-1, 3, -1, 1, 5, 1]);
+    feed.update([]);
+    expect(feed.bounds[0]! <= feed.bounds[3]!).toBe(false);
+  });
+
   it("sets nothing in a still frame; a mesh that moves becomes a mover in the composite pool, and still again after it settles", () => {
     const { scene, feed, rows, raster, sets } = setup();
     const box = CreateBox("box", { size: 1 }, scene);
