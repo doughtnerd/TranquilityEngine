@@ -60,7 +60,10 @@ export const U = {
   depth: 18,
   /** The view matrix's z row (view depth of a point = dot(row, p) with p.w = 1). */
   viewZ: 19,
-  /** Depth: far, unused ×3. */
+  /**
+   * Depth: far; then the render origin's move since the last step (ADR 0786 §3.2, new − old, x, y, z): a world-space
+   * system subtracts it from its particles' positions (and trail points), so they stay put in the world on a rebase.
+   */
   depth2: 20,
 } as const;
 

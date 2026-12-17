@@ -86,6 +86,10 @@ export class WebGl2Run implements KernelRun {
     });
     const h = this.history;
     if (h) {
+      // A rebase (ADR 0786 §3.2): the state moved with the render origin, but a texture pass can't move the other
+      // blocks in place, so a world-space system's trails start again (their points are a render-space kilometre off).
+      const d = U.depth2 * 4;
+      if (uniforms[U.flags * 4 + 2] === 1 && (uniforms[d + 1] !== 0 || uniforms[d + 2] !== 0 || uniforms[d + 3] !== 0)) clearFloatTargets(this.gl, h.targets);
       // This frame's (position, seed) into its block of the history.
       const yoff = (uniforms[U.spawn * 4 + 3] % this.kernel.trail!) * this.height;
       h.pass.run({ targets: h.targets, viewport: [0, yoff, this.width, this.height] }, (b) => {

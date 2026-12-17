@@ -91,6 +91,15 @@ export class KernelSpawner {
     this.prewarmPending = this.settings.looping && this.settings.prewarm;
   }
 
+  /** The render origin moved by `(dx, dy, dz)` (ADR 0786 §3.2): the last emitter position moves into the new render space. */
+  rebase(dx: number, dy: number, dz: number): void {
+    const l = this.last;
+    if (!l) return;
+    l[0] -= dx;
+    l[1] -= dy;
+    l[2] -= dz;
+  }
+
   /** Stop emitting (live particles finish). */
   stop(): void {
     this.done = true;

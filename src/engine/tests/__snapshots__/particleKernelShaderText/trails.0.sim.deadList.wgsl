@@ -9,6 +9,11 @@
 @group(0) @binding(7) var<storage, read_write> kcount: array<atomic<i32>>;
 @group(0) @binding(8) var<storage, read_write> khist: array<vec4f>;
 fn k_trailWrite(i: u32) { khist[(u32(ku[1].w) % 8u) * 32u + i] = vec4f(a0.xyz, a3.w); }
+fn k_trailShift(i: u32) {
+  let d = ku[20].yzw;
+  if (ku[13].z < 0.5 || all(d == vec3f(0.0))) { return; }
+  for (var b = 0u; b < 8u; b++) { let at = b * 32u + i; khist[at] = vec4f(khist[at].xyz - d, khist[at].w); }
+}
 fn k_lutAt(row: i32, i: i32) -> vec4f { return kl[row * 128 + i]; }
 
 
@@ -395,6 +400,10 @@ fn k_run(spawnHere: f32) {
     k_init();
     return;
   }
+  // A rebase (ADR 0786 §3.2): a world-space particle keeps its place in the world as render space moves under it.
+  if (ku[13].z > 0.5) {
+    a0 = vec4f(a0.xyz - ku[20].yzw, a0.w);
+  }
   if (a1.w < 0.0) {
     a1.w = 0.0;
     return;
@@ -440,6 +449,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   kdst[b + 1u] = a1;
   kdst[b + 2u] = a2;
   kdst[b + 3u] = a3;
+  k_trailShift(i);
   k_trailWrite(i);
 }
 
