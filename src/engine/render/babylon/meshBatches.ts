@@ -61,6 +61,8 @@ import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import { queueOfMaterial, setSortingOffset } from "./queues";
 import { isBlendedQueue } from "../renderQueue";
+import { setMeshGeometryFlag } from "./geometryFlags";
+import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
 
 /** What a drawable is drawn with: the batch it joins. */
 export interface DrawKey {
@@ -82,6 +84,11 @@ export interface DrawKey {
    * another offset draw in another batch. Absent: 0.
    */
   sortingOffset?: number;
+  /**
+   * `MeshRenderer.receiveDecals` (ADR 0785 §6.3): the decal bit is a mesh's, and an instance draws with its source's, so
+   * renderers that refuse decals draw in a batch of their own whose sources carry the bit off. Absent: receives.
+   */
+  receiveDecals?: boolean;
 }
 
 /** One renderer mesh in a batch. */
@@ -136,10 +143,10 @@ const idOf = (o: object): number => {
 
 /** Whether two keys name the same batch (as `drawKey` would, without allocating). */
 export const sameDraw = (a: DrawKey, b: DrawKey): boolean =>
-  a.mode === b.mode && a.src.data === b.src.data && a.material === b.material && a.receiveShadows === b.receiveShadows && a.applyFog === b.applyFog && (a.mode !== "thin" || a.castShadows === b.castShadows) && !a.fade === !b.fade && (a.lightmap ?? null) === (b.lightmap ?? null) && (a.layer ?? 0) === (b.layer ?? 0) && (a.sortingOffset ?? 0) === (b.sortingOffset ?? 0);
+  a.mode === b.mode && a.src.data === b.src.data && a.material === b.material && a.receiveShadows === b.receiveShadows && a.applyFog === b.applyFog && (a.mode !== "thin" || a.castShadows === b.castShadows) && !a.fade === !b.fade && (a.lightmap ?? null) === (b.lightmap ?? null) && (a.layer ?? 0) === (b.layer ?? 0) && (a.sortingOffset ?? 0) === (b.sortingOffset ?? 0) && (a.receiveDecals ?? true) === (b.receiveDecals ?? true);
 
 /** A drawable's batch key. */
-export const drawKey = (k: DrawKey): string => `${k.mode}|${idOf(k.src.data)}|${k.material.uniqueId}|${k.receiveShadows ? 1 : 0}|${k.mode === "thin" && k.castShadows ? 1 : 0}|${k.applyFog ? 1 : 0}${k.fade ? "|fade" : ""}${k.lightmap ? `|lm${idOf(k.lightmap)}` : ""}${k.layer ? `|L${k.layer}` : ""}${k.sortingOffset ? `|S${k.sortingOffset}` : ""}`;
+export const drawKey = (k: DrawKey): string => `${k.mode}|${idOf(k.src.data)}|${k.material.uniqueId}|${k.receiveShadows ? 1 : 0}|${k.mode === "thin" && k.castShadows ? 1 : 0}|${k.applyFog ? 1 : 0}${k.fade ? "|fade" : ""}${k.lightmap ? `|lm${idOf(k.lightmap)}` : ""}${k.layer ? `|L${k.layer}` : ""}${k.sortingOffset ? `|S${k.sortingOffset}` : ""}${k.receiveDecals === false ? "|nd" : ""}`;
 
 interface InstanceBatch {
   kind: "auto";
@@ -1201,6 +1208,7 @@ export class MeshBatches implements CascadeExpander {
     mesh.applyFog = k.applyFog;
     setMeshLayer(mesh, k.layer ?? 0); // ADR 0696: the batch's layer
     setSortingOffset(mesh, k.sortingOffset ?? 0); // ADR 0779 §5: the batch's sorting offset
+    if (k.receiveDecals === false) setMeshGeometryFlag(mesh, GEOMETRY_FLAG_RECEIVES_DECALS, false); // ADR 0785 §6.3: its instances draw with it
     this.made.add(mesh);
     return mesh;
   }

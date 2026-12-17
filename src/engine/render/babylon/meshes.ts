@@ -78,8 +78,6 @@ import { ViewChoices } from "./viewChoices";
 import { Refill, type Sink } from "./refill";
 import { clusterDebugCamera } from "./clusterDebugView";
 import { queueOfMaterial } from "./queues";
-import { setMeshGeometryFlag } from "./geometryFlags";
-import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -248,7 +246,7 @@ function clusterMaterial(m: BabylonMaterial | null | undefined): m is BabylonMat
 /** A renderer mesh's fade and tint drawables when it has none (most, always). */
 const NO_FADES: LevelDrawable[] = [];
 /** The batch a renderer mesh wants this frame, refilled per mesh (ADR 0108). */
-const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null, layer: 0, sortingOffset: 0 };
+const wantedKey: DrawKey = { src: null as unknown as ModelMesh, material: null as unknown as BabylonMaterial, receiveShadows: true, castShadows: true, mode: "auto", applyFog: true, lightmap: null, layer: 0, sortingOffset: 0, receiveDecals: true };
 
 /** A Babylon material in the engine's material terms (diagnostics, ADR 0128). */
 function drawnMaterial(m: BabylonMaterial): DrawnMaterial {
@@ -1037,7 +1035,6 @@ export class BabylonMeshes implements BabylonFeature {
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, level > 0 ? `${r.node.name}:${src.name}:lod${level}` : `${r.node.name}:${src.name}`, e.matrix ? tmpMatrix : undefined);
     d.setOccludable(e.occludable);
-    if (d.mesh) setMeshGeometryFlag(d.mesh, GEOMETRY_FLAG_RECEIVES_DECALS, r.receiveDecals); // ADR 0785 §6.3
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset); // LOD levels share LOD0's UV2 (ADR 0690 §2)
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
@@ -1055,7 +1052,6 @@ export class BabylonMeshes implements BabylonFeature {
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:fade`, e.matrix ? tmpMatrix : undefined);
     d.setOccludable(e.occludable);
-    if (d.mesh) setMeshGeometryFlag(d.mesh, GEOMETRY_FLAG_RECEIVES_DECALS, r.receiveDecals); // ADR 0785 §6.3
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset);
     part[level] = ld = { d, used: this.now, frame: -1 };
     return ld;
@@ -1098,9 +1094,7 @@ export class BabylonMeshes implements BabylonFeature {
     const moved = visible && (sources?.length ?? 0) > 0 && matrixChanged(entry, world16, e * 16);
     if (moved) entry.areas = null;
     const debug = this.lightmapDebug;
-    // ADR 0785 §6.3: the decal bit is a mesh's, so a renderer that refuses decals draws its own mesh, never an instance
-    // of one shared with receivers. (A `DrawKey.receiveDecals` in meshBatches.ts would let refusers instance together.)
-    const mode = r.receiveDecals ? this.instancingFor(r) : "off";
+    const mode = this.instancingFor(r);
     // Its baked lightmap (ADR 0690 §7): null when it has none, or moved since it got one.
     const lightmap = sources?.length ? lightmaps.slotsOf(r) : null;
     let changed = !same;
@@ -1124,6 +1118,9 @@ export class BabylonMeshes implements BabylonFeature {
       key.applyFog = !materials.fogless(base);
       key.layer = r.node.layer; // ADR 0696: another layer is another batch
       key.sortingOffset = Number.isFinite(r.sortingOffset) ? r.sortingOffset : 0; // ADR 0779 §5: so is another sorting offset
+      // ADR 0785 §6.3: the decal bit is a mesh's (an instance draws with its source's), so renderers that refuse decals
+      // draw in batches of their own, never as instances of a mesh shared with receivers; they still instance together.
+      key.receiveDecals = r.receiveDecals;
       const slot = lightmap?.slot(i) ?? null;
       key.lightmap = slot && canLightmap(drawn) ? slot.atlas : null;
       entry!.lightmaps[i] = key.lightmap ? slot : null;
