@@ -32,7 +32,7 @@ import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/ser
 import { makeView } from "../visibility/views";
 import type { ViewKind } from "../visibility/types";
 import type { FeatureView, ViewDrawing } from "./feature";
-import { addClusterLatePass, ClusterDraws, clusterViewDepthDrawn } from "./clusterDraws";
+import { addClusterLatePass, clusterCapture, ClusterDraws, clusterViewDepthDrawn } from "./clusterDraws";
 import { viewDepthDrawn } from "./gpuDraws";
 import { NO_BIN } from "../clusters/index";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
@@ -340,6 +340,36 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     // The frame's culling was recorded into the upload encoder.
     expect(gpu.passes()).toBeGreaterThan(0);
     void game;
+  });
+
+  it("draws clusters in a render texture's view and a probe capture's (ADR 0781 wave 5); previews stay classic", async () => {
+    rock("a", 3);
+    const s = await service();
+    const capture = (): FeatureView => ({ ...view(s, "probe:1", "probe"), camera: null });
+    const drawing = await settle(() => [view(s, "game", "camera"), view(s, "mirror", "texture"), capture(), view(s, "thumb", "preview")]);
+    expect([0, 1, 2, 3].map((i) => listOf(drawing, i).some(isCarrier))).toEqual([true, true, true, false]);
+  });
+
+  it("arms a probe capture's carrier draws with its own view while it draws, then the camera's again", async () => {
+    rock("a", 3);
+    const s = await service();
+    const capture = (): FeatureView => ({ ...view(s, "probe:1", "probe"), camera: null });
+    let game!: FeatureView;
+    const drawing = await settle(() => [(game = view(s, "game", "camera")), capture()]);
+    const carrier = listOf(drawing, 1).find(isCarrier) as Mesh;
+    const context = { indirectDrawBuffer: {} as object, indirectDrawOffset: 0, _indirectDrawData: new Uint32Array(5), _enableIndirectDrawInCompatMode: false, fastBundle: {} as object | undefined };
+    (nullEngine as unknown as { _currentDrawContext: typeof context })._currentDrawContext = context;
+    const [args] = gpu.labelled("cluster args");
+    scene.activeCamera = game.camera; // probes capture with the frame's camera active
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    const camera = context.indirectDrawOffset;
+    clusterCapture(scene, "probe:1");
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    expect(context.indirectDrawBuffer).toBe(args);
+    expect(context.indirectDrawOffset).not.toBe(camera); // the capture's view, not the camera's
+    clusterCapture(scene, null);
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    expect(context.indirectDrawOffset).toBe(camera);
   });
 
   it("keeps a renderer classic when its material can't draw from a bin (blended)", async () => {

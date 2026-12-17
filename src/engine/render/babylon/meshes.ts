@@ -47,6 +47,7 @@ import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.j
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { Component } from "../../core/Component";
 import type { World } from "../../core/World";
@@ -370,6 +371,13 @@ function leaveAll(ld: LevelDrawable, to: { batches: MeshBatches; occludable: boo
 function enableIfDrawn(ld: LevelDrawable, now: { on: boolean; frame: number }): void {
   ld.d.setEnabled(now.on && ld.frame === now.frame);
 }
+/** Whether view `v` draws clusters (ADR 0781 §7, wave 5): a camera's or render texture's, a probe capture's, a debug view's. */
+function drawsClusters(v: FeatureView, debugCamera: Camera | null): boolean {
+  const kind = v.visibility.kind;
+  if (v.camera) return kind === "camera" || kind === "texture" || v.camera === debugCamera;
+  return kind === "probe";
+}
+
 /** `e.meshes` refilled in place from `e.shown` (no new storage while the count holds). */
 function showMeshes(e: MeshEntry): void {
   const shown = e.shown.end(), meshes = e.meshes;
@@ -532,7 +540,8 @@ export class BabylonMeshes implements BabylonFeature {
     for (let k = 0; k < views.length; k++) (lists[k] ??= new Refill()).begin();
     const casterMeshes = this.casterMeshes;
     casterMeshes.begin();
-    // ADR 0781 §7: a game camera's view draws clusters; the scene view, previews, probes and render textures don't.
+    // ADR 0781 §7, wave 5: game cameras', render textures' and probe captures' views draw clusters (a capture has no
+    // camera: its view is found by key while it draws, `clusterCapture`); previews and the scene view don't yet.
     const clusters = this.clusters;
     const clusterViews = this.clusterViews;
     clusterViews.length = views.length;
@@ -541,7 +550,7 @@ export class BabylonMeshes implements BabylonFeature {
     const debugCamera = clusters ? clusterDebugCamera(this.host.scene) : null; // the editor's cluster draw modes (0781 §5)
     for (let k = 0; k < views.length; k++) {
       const v = views[k]!;
-      clusterViews[k] = !!clusters && !!v.camera && (v.visibility.kind === "camera" || v.camera === debugCamera) && clusters.useView(v.camera, v.visibility, pixelError);
+      clusterViews[k] = !!clusters && drawsClusters(v, debugCamera) && clusters.useView(v.camera, v.visibility, pixelError);
       anyClusters ||= clusterViews[k]!;
     }
     // Each view's result, and its outgoing levels during fades (ADR 0542 §4), in lists kept from frame to frame.
