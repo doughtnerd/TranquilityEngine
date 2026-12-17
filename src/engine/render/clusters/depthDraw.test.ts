@@ -165,6 +165,23 @@ describe("ClusterDepthDraw", () => {
     expect(codeOf(gpu, true)).toContain("discard");
   });
 
+  it("blends a kept cube face's movers by the minimum: a pipeline set of its own (ADR 0711 §2)", async () => {
+    const MIN: ClusterDepthTarget = { ...DISTANCE, minBlend: true };
+    const { gpu, draw } = await prepared(MIN);
+    expect(draw.ready(MIN)).toBe(true);
+    expect(draw.ready(DISTANCE)).toBe(false);
+    expect(gpu.pipelines).toHaveLength(2);
+    const min = { operation: "min", srcFactor: "one", dstFactor: "one" };
+    for (const p of gpu.pipelines) expect(p.fragment.targets).toEqual([{ format: "r32float", blend: { color: min, alpha: min } }]);
+    draw.prepare(DISTANCE);
+    await settle();
+    expect(draw.ready(DISTANCE)).toBe(true);
+    expect(gpu.pipelines.slice(2).map((p) => p.fragment.targets)).toEqual([[{ format: "r32float" }], [{ format: "r32float" }]]);
+    // A depth-only target has no colour to blend: the same pipelines with the flag or without.
+    const plain = await prepared({ ...PLAIN, minBlend: true });
+    expect(plain.draw.ready(PLAIN)).toBe(true);
+  });
+
   it("runs the alpha clip in the cutout pipeline only", async () => {
     const { gpu } = await prepared(PLAIN);
     const cutout = codeOf(gpu, true);

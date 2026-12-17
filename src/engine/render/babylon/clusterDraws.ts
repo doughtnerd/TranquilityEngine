@@ -111,7 +111,10 @@ const CAPACITIES: ClusterCapacities = {
   groups: 262_144,
   bins: 1024,
   binMapEntries: 1_048_576,
-  views: 8, // the cameras', four cascades', and a cluster-caster view per virtual shadow view (ADR 0782 T25)
+  // The cameras', four cascades', a cluster-caster view per virtual shadow view (ADR 0782 T25), and up to eight point and
+  // spot light faces a frame (ADR 0781 wave 5, `clusterShadows.ts`'s pool; a face over the pool draws classic). About 8 MiB
+  // of culling buffers each (items 6, candidates 1, visible 1): the eight faces' views cost about 64 MiB more.
+  views: 16,
   visibleClusters: 131_072,
   queueItems: 131_072,
   poolBytes: 4096 * 1024 * 1024,

@@ -9,7 +9,8 @@ import { Observable } from "@babylonjs/core/Misc/observable.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NO_BIN, type ClusterScene, type ClusterViewState } from "../clusters/index";
-import { ClusterShadows, clusterShadowsOf, type ClusterShadowCascades, type ClusterShadowDevice } from "./clusterShadows";
+import { allocationsIn } from "../../tests/allocationProfile";
+import { ClusterShadows, clusterShadowsOf, type ClusterShadowCascades, type ClusterShadowDevice, type ClusterShadowLocal } from "./clusterShadows";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -20,6 +21,8 @@ function fakeCulling() {
   let bins = 0;
   const buffers = { pool: {}, clusters: {}, instances: {}, visible: {}, args: { label: "args" }, version: 1 };
   const culling = {
+    /** Records nothing (an allocation test: what it records would count). */
+    quiet: false,
     lost: false,
     buffers,
     addBin: () => (calls.push(["addBin", bins]), bins++),
@@ -32,10 +35,11 @@ function fakeCulling() {
     },
     removeView: (v: number) => void calls.push(["removeView", v]),
     setView: (v: number, s: ClusterViewState) => {
+      if (culling.quiet) return;
       views[v]!.state = { planes: Array.from(s.planes), clip: Array.from(s.clip), eye: Array.from(s.eye), orthographic: s.orthographic, pixelScale: s.pixelScale, pixelError: s.pixelError, minSize: s.minSize, layers: s.layers, pyramid: s.pyramid };
       calls.push(["setView", v]);
     },
-    encodeEarly: (encoder: unknown, v: number) => void calls.push(["encodeEarly", encoder, v]),
+    encodeEarly: (encoder: unknown, v: number) => void (culling.quiet || calls.push(["encodeEarly", encoder, v])),
     argsOffset: (v: number, b: number) => v * 1000 + b * 16,
   };
   return { culling: culling as unknown as ClusterScene, calls, views };
@@ -52,7 +56,7 @@ function fakeDevice() {
     createCommandEncoder: () => ({}),
     createBindGroupLayout: (d: any) => d,
     createPipelineLayout: (d: any) => d,
-    createRenderPipelineAsync: async (d: any) => ({ pipeline: d.label, depthStencil: d.depthStencil }),
+    createRenderPipelineAsync: async (d: any) => ({ pipeline: d.label, depthStencil: d.depthStencil, targets: d.fragment?.targets }),
     createSampler: (d: any) => (samplers.push(d), { sampler: `${d.addressModeU}/${d.addressModeV}` }),
     queue: {
       writeBuffer: (_b, offset, data, from = 0, size?: number) => {
@@ -69,12 +73,16 @@ function fakeDevice() {
 function fakeEngine() {
   const log: unknown[][] = [];
   const passes: { descriptor: any; calls: unknown[][]; ended: boolean }[] = [];
+  const silent = { setPipeline: () => {}, setBindGroup: () => {}, drawIndirect: () => {}, end: () => {} };
   const engine = {
     frameId: 1,
     useReverseDepthBuffer: false,
-    _endCurrentRenderPass: () => void log.push(["endBabylonPass"]),
+    /** Records nothing (an allocation test). */
+    quiet: false,
+    _endCurrentRenderPass: () => void (engine.quiet || log.push(["endBabylonPass"])),
     _renderEncoder: {
       beginRenderPass: (descriptor: any) => {
+        if (engine.quiet) return silent;
         const p = { descriptor: { ...descriptor, depthStencilAttachment: { ...descriptor.depthStencilAttachment } }, calls: [] as unknown[][], ended: false };
         passes.push(p);
         log.push(["beginRenderPass"]);
@@ -124,6 +132,44 @@ function fakeGenerator(scene: { getEngine(): unknown }) {
   };
   return generator;
 }
+
+/**
+ * A point light's cube (Poisson: the distance metric in a float colour, a depth buffer of six layers) or a spot light's
+ * PCF map, as Babylon's shadow generator has them: the face being drawn looking along +X from (1, 2, 3).
+ */
+function fakeLocal(scene: { getEngine(): unknown }, cube: boolean, filter = cube ? 1 : 7) {
+  const position = new Vector3(1, 2, 3);
+  const view = Matrix.LookAtLH(position, position.add(new Vector3(1, 0, 0)), Vector3.Up());
+  const projection = Matrix.PerspectiveFovLH(cube ? Math.PI / 2 : 0.8, 1, 0.5, 30, true);
+  const texture = (format: string, what: string) => ({ _hardwareTexture: { underlyingResource: { format, createView: (d: any) => ({ [what]: d.baseArrayLayer, count: d.arrayLayerCount, dimension: d.dimension }) } } });
+  const colour = texture("rgba16float", "colour");
+  const map = {
+    isCube: cube,
+    depthStencilTexture: { isCube: cube, ...texture("depth24plus", "depth") },
+    getInternalTexture: () => colour,
+    getRenderSize: () => 512,
+    getScene: () => scene,
+  };
+  return {
+    filter,
+    bias: 0.005,
+    normalBias: 0.01,
+    map,
+    getShadowMap: () => map,
+    transform: view.multiply(projection),
+    getTransformMatrix() {
+      return this.transform;
+    },
+    light: { getDepthMinZ: () => 0.5, getDepthMaxZ: () => 30 },
+    getLight() {
+      return this.light;
+    },
+    _projectionMatrix: projection,
+    _cachedPosition: position,
+    _getCamera: () => null,
+  };
+}
+const local = (g: ReturnType<typeof fakeLocal>) => g as unknown as ClusterShadowLocal;
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const inside = (planes: number[], p: readonly number[]) => {
@@ -176,6 +222,209 @@ describe("ClusterShadows", () => {
     m.alpha = 0.5;
     return m;
   };
+
+  // ADR 0781 wave 5: point and spot lights' maps, face by face (`LocalShadowClusters`, driven by `localShadows.ts`).
+  // First in the file: each test's fakes are new closures, and after the cascades' tests the call sites in `afterFace` see so
+  // many that V8 compiles them differently and the allocation test below counts what that allocates (a running engine has
+  // one of each; measured: the test passes alone and after this describe's tests, and fails after the cascades').
+  describe("point and spot lights' maps", () => {
+    it("draws into a spot light's PCF or PCSS map and a point light's distance cube, once their pipelines are made and something casts", async () => {
+      const spot = fakeLocal(mapScene, false), lamp = fakeLocal(mapScene, true);
+      expect(shadows.canDraw(local(spot))).toBe(false); // no cluster caster yet
+      shadows.shadowBin(opaque("a"));
+      expect(shadows.canDraw(local(spot))).toBe(false); // its pipelines are being made
+      expect(shadows.canDraw(local(lamp))).toBe(false);
+      await settle();
+      expect(shadows.canDraw(local(spot))).toBe(true);
+      expect(shadows.canDraw(local(lamp))).toBe(true);
+      // Kinds it can't draw: a spot's colour-metric map (Poisson), a cube that isn't a distance (PCF), an exponential cube.
+      expect(shadows.canDraw(local(fakeLocal(mapScene, false, 1)))).toBe(false);
+      expect(shadows.canDraw(local(fakeLocal(mapScene, true, 7)))).toBe(false);
+      expect(shadows.canDraw(local(fakeLocal(mapScene, true, 4)))).toBe(false);
+      shadows.setActive(false);
+      expect(shadows.canDraw(local(spot))).toBe(false);
+    });
+
+    it("grants each face drawn this frame a culling view of its own from a pool, made as needed, and no more than the pool", () => {
+      const a = fakeLocal(mapScene, true), b = fakeLocal(mapScene, true);
+      shadows.shadowBin(opaque("a"));
+      shadows.canDraw(local(a));
+      shadows.canDraw(local(b));
+      expect(shadows.claim(local(a), 1, [true, false, true, false, false, false])).toBe(true);
+      expect(port.views.map((v) => v.kind)).toEqual(["shadow", "shadow"]);
+      expect(shadows.claim(local(b), 1, [true, true, true, true, true, true])).toBe(true);
+      expect(port.views).toHaveLength(8);
+      // The pool is spent this frame: a map with one more face to draw casts classic.
+      expect(shadows.claim(local(a), 1, [true, false, false, false, false, false])).toBe(false);
+      // The next frame grants them again, from the same views.
+      expect(shadows.claim(local(a), 2, [true, true, true, true, true, true])).toBe(true);
+      expect(shadows.claim(local(b), 2, [true, true, false, false, false, false])).toBe(true);
+      expect(port.views).toHaveLength(8);
+      expect(shadows.claim(local(b), 2, [true, true, true, true, true, true])).toBe(false);
+    });
+
+    it("culls a granted face once a frame, as Babylon starts it: perspective, its error over the distance from the light", async () => {
+      const g = fakeLocal(mapScene, false);
+      shadows.shadowBin(opaque("a"));
+      shadows.canDraw(local(g));
+      await settle();
+      expect(shadows.canDraw(local(g))).toBe(true);
+      shadows.beforeFace(local(g), 0); // not granted: nothing
+      expect(port.calls.some((c) => c[0] === "encodeEarly")).toBe(false);
+      shadows.claim(local(g), fake.engine.frameId, [true]);
+      shadows.beforeFace(local(g), 0);
+      shadows.beforeFace(local(g), 0); // its readiness check, or the movers' pass: culled already
+      const cull = port.calls.filter((c) => c[0] === "setView" || c[0] === "encodeEarly");
+      expect(cull.map((c) => c[0])).toEqual(["setView", "encodeEarly"]);
+      expect(cull[1]![1]).toBe(fake.engine._renderEncoder);
+      const state = port.views[0]!.state!;
+      expect(state.orthographic).toBe(false);
+      expect(state.eye).toEqual([1, 2, 3]);
+      expect(state.clip).toEqual([...g.getTransformMatrix().m].map(Math.fround));
+      // Pixels per unit of error at distance 1: the map's size × the projection's [1][1] / 2.
+      expect(state.pixelScale).toBeCloseTo((512 * g._projectionMatrix.m[5]!) / 2, 3);
+      expect([state.minSize, state.pyramid]).toEqual([0, null]);
+      // All six sides: in front of the light within its cone and range, not behind it nor past its far plane.
+      expect(state.planes).toHaveLength(24);
+      expect(inside(state.planes, [10, 2, 3])).toBe(true);
+      expect(inside(state.planes, [-5, 2, 3])).toBe(false);
+      expect(inside(state.planes, [40, 2, 3])).toBe(false);
+      expect(inside(state.planes, [10, 20, 3])).toBe(false);
+      // Its depth slot, after the cascades': the face's matrix, the light's position (w = 1), biases, depth values.
+      const slot = gpu.writes.find((w) => w.offset === 16 * 256)!;
+      expect(slot.floats.slice(0, 16)).toEqual([...g.getTransformMatrix().m].map(Math.fround));
+      expect(slot.floats.slice(16)).toEqual([1, 2, 3, 1, Math.fround(0.005), Math.fround(0.01), 0.5, 30.5]);
+      fake.engine.frameId++;
+      shadows.beforeFace(local(g), 0); // granted last frame, not this one
+      expect(port.calls.filter((c) => c[0] === "encodeEarly")).toHaveLength(1);
+    });
+
+    it("draws a spot face's bins into its depth after Babylon's pass", async () => {
+      const g = fakeLocal(mapScene, false);
+      const still = shadows.shadowBin(opaque("a"))!, moving = shadows.shadowBin(opaque("a"), true)!;
+      shadows.canDraw(local(g));
+      await settle();
+      expect(shadows.canDraw(local(g))).toBe(true);
+      shadows.claim(local(g), fake.engine.frameId, [true]);
+      shadows.afterFace(local(g), 0, "all"); // not culled yet: nothing
+      expect(fake.passes).toHaveLength(0);
+      shadows.beforeFace(local(g), 0);
+      shadows.afterFace(local(g), 0, "all");
+      expect(fake.passes).toHaveLength(1);
+      const pass = fake.passes[0]!;
+      expect(pass.descriptor).toEqual({ colorAttachments: [], depthStencilAttachment: { view: { depth: 0, count: 1, dimension: "2d" }, depthLoadOp: "load", depthStoreOp: "store" } });
+      expect(pass.ended).toBe(true);
+      expect(pass.calls.filter((c) => c[0] === "draw").map((c) => c[2])).toEqual([still * 16, moving * 16]); // view 0's
+      expect(pass.calls.find((c) => c[0] === "group" && c[1] === 1)![3]).toEqual([16 * 256]);
+    });
+
+    it("draws a cube face into its colour and depth layers: still bins with the static casters, moving ones over the cache by the minimum", async () => {
+      const g = fakeLocal(mapScene, true);
+      const still = shadows.shadowBin(opaque("a"))!, moving = shadows.shadowBin(opaque("a"), true)!;
+      shadows.canDraw(local(g));
+      await settle();
+      expect(shadows.canDraw(local(g))).toBe(true);
+      shadows.claim(local(g), fake.engine.frameId, [false, false, false, true, false, false]);
+      shadows.beforeFace(local(g), 3);
+      for (const which of ["still", "moving", "all"] as const) shadows.afterFace(local(g), 3, which);
+      expect(fake.passes).toHaveLength(3);
+      for (const p of fake.passes) {
+        expect(p.descriptor.colorAttachments).toEqual([{ view: { colour: 3, count: 1, dimension: "2d" }, loadOp: "load", storeOp: "store" }]);
+        expect(p.descriptor.depthStencilAttachment.view).toEqual({ depth: 3, count: 1, dimension: "2d" });
+      }
+      const drawn = (p: (typeof fake.passes)[number]) => p.calls.filter((c) => c[0] === "draw").map((c) => (c[2] as number) / 16);
+      expect(fake.passes.map(drawn)).toEqual([[still], [moving], [still, moving]]);
+      const blendOf = (p: (typeof fake.passes)[number]) => (p.calls.find((c) => c[0] === "pipeline")![1] as any).targets[0].blend;
+      expect(blendOf(fake.passes[0]!)).toBeUndefined();
+      expect(blendOf(fake.passes[1]!)).toEqual({ color: { operation: "min", srcFactor: "one", dstFactor: "one" }, alpha: { operation: "min", srcFactor: "one", dstFactor: "one" } });
+      expect(blendOf(fake.passes[2]!)).toBeUndefined();
+      expect((fake.passes[0]!.calls.find((c) => c[0] === "pipeline")![1] as any).targets[0].format).toBe("rgba16float");
+      // Faces not granted draw nothing.
+      shadows.afterFace(local(g), 0, "all");
+      expect(fake.passes).toHaveLength(3);
+    });
+
+    it("tells which faces missed a cutout whose texture was loading, once", async () => {
+      const g = fakeLocal(mapScene, true);
+      shadows.shadowBin(cutout("leaf"));
+      shadows.canDraw(local(g));
+      await settle();
+      expect(shadows.canDraw(local(g))).toBe(true);
+      shadows.claim(local(g), fake.engine.frameId, [false, true, false, false, false, false]);
+      shadows.beforeFace(local(g), 1);
+      shadows.afterFace(local(g), 1, "all");
+      expect(shadows.missedFaces(local(g))).toBe(0b10);
+      expect(shadows.missedFaces(local(g))).toBe(0);
+    });
+
+    it("allocates nothing in a steady frame drawing a cube's and a spot's faces (W1-A)", async () => {
+      const lamp = fakeLocal(mapScene, true), spot = fakeLocal(mapScene, false);
+      shadows.shadowBin(opaque("a"));
+      shadows.shadowBin(opaque("a"), true);
+      shadows.canDraw(local(lamp));
+      shadows.canDraw(local(spot));
+      await settle();
+      const drawing = [true, false, true, false, false, true], one = [true];
+      const box = [0.5, 0.25, 0.75, 1.5, 1.25, 1.75];
+      (port.culling as unknown as { quiet: boolean }).quiet = true;
+      fake.engine.quiet = true;
+      const writeBuffer = gpu.device.queue.writeBuffer;
+      gpu.device.queue.writeBuffer = () => {};
+      // The fakes record what they're asked; emptied now and then, outside what's measured.
+      const run = (frames: number): void => {
+        for (let i = 0; i < frames; i++) {
+          const frame = ++fake.engine.frameId;
+          shadows.note(box);
+          shadows.frameBoxes(frame);
+          for (const [g, faces] of [[lamp, drawing], [spot, one]] as const) {
+            if (!shadows.canDraw(local(g)) || !shadows.claim(local(g), frame, faces)) throw new Error("not drawn");
+            for (let f = 0; f < faces.length; f++) {
+              if (!faces[f]) continue;
+              shadows.beforeFace(local(g), f);
+              shadows.afterFace(local(g), f, g === lamp ? "still" : "all");
+              if (g === lamp) shadows.afterFace(local(g), f, "moving");
+            }
+          }
+        }
+        port.calls.length = 0;
+        fake.passes.length = 0;
+        fake.log.length = 0;
+        gpu.writes.length = 0;
+      };
+      run(20000);
+      const measure = () => allocationsIn(/render\/(babylon\/clusterShadows|clusters\/depthDraw)\.ts/, () => run(400));
+      let found = await measure();
+      for (let i = 0; i < 4 && found.length; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        run(2000);
+        found = await measure();
+      }
+      gpu.device.queue.writeBuffer = writeBuffer;
+      expect(found).toEqual([]);
+    });
+
+    it("hands the point and spot lights where still cluster casters came or went, once a frame, and where moving ones stand", () => {
+      const a = [0, 0, 0, 1, 1, 1], b = [5, 5, 5, 6, 6, 6];
+      shadows.note(a);
+      const changed = (frame: number) => {
+        const boxes = shadows.frameBoxes(frame);
+        return boxes.changes.slice(0, boxes.changeCount);
+      };
+      expect(changed(1)).toEqual(a);
+      expect(changed(1)).toEqual(a); // asked again the same frame
+      shadows.note(b);
+      expect(changed(1)).toEqual(a);
+      expect(changed(2)).toEqual(b);
+      expect(changed(3)).toEqual([]);
+      // Past as many as are told apart, the box that holds everything.
+      for (let i = 0; i < 300; i++) shadows.note(a);
+      expect(changed(4)).toEqual([-1e30, -1e30, -1e30, 1e30, 1e30, 1e30]);
+      shadows.mover(b);
+      expect([...shadows.frameBoxes(3).movers]).toEqual(b);
+      shadows.clearMovers();
+      expect([...shadows.frameBoxes(3).movers]).toEqual([]);
+    });
+  });
 
   it("is the scene's own, until a new one is attached or it's disposed", () => {
     expect(clusterShadowsOf(scene)).toBe(shadows);

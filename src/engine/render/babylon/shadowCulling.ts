@@ -118,6 +118,11 @@ export interface CasterSplit {
 
 let lists = 0;
 
+/** A new caster list's id for `CascadeExpander.begin`: each list (a map's cascades, the point and spot lights' maps) its own. */
+export function casterListId(): number {
+  return ++lists;
+}
+
 /**
  * `getCustomRenderList` for a directional shadow map whose layer (cascade) `layer` projects with `transformOf(layer)`.
  * Casters the expander (when given, read each call) claims are replaced by its per-cascade meshes; casters too small
@@ -128,7 +133,7 @@ let lists = 0;
  * a cascaded map's, never a plain directional one's.
  */
 export function cascadeCasterList(transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null = () => null, size: () => CasterSize | null = () => null, view: () => ShadowedView | null = () => null, split: CasterSplit | null = null, clustered: (() => boolean) | null = null): CustomRenderList {
-  const id = ++lists;
+  const id = casterListId();
   const planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
   // The near plane replaced by one every point is in front of (0·p + 1 ≥ 0).
   const tested = [new Plane(0, 0, 0, 1), planes[1], planes[2], planes[3], planes[4], planes[5]];
