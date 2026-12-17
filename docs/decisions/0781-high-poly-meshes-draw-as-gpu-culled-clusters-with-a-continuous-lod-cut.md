@@ -525,6 +525,42 @@ at that distance, nothing missing on any cube face), a probe recaptured while th
   take: `CascadeExpander.castsThroughClusters`, built for 0782). The editor's scene view is unchanged (picking: an owner
   decision).
 
+## As built: local lights' shadows through clusters (render leftovers 2)
+
+Built without a GPU (`claude/render-leftovers2`); with VSM off, a spot or point light's map draws the scene's cluster
+casters through the same depth draw as the cascades.
+
+- **The port.** `localShadows.ts` defines `LocalShadowClusters`; `ClusterShadows` implements it, and `shadowPasses.ts`
+  hands the scene's (`clusterShadowsOf`) and an expander to `localShadowFrame`. `canDraw` says whether a generator can
+  draw clusters now: a WebGPU map, bins to draw, a filter the depth draw has (a spot's PCF or PCSS, a point's Poisson or
+  none: the distance cube), its pipelines made (a kept cube's movers get their own, blended by the minimum,
+  `ClusterDepthTarget.minBlend`).
+- **Views from a pool.** `claim` grants each face drawn this frame a perspective culling view of its own from a pool of
+  eight a frame (`LOCAL_VIEWS`), made as needed; each face needs its own because `writeBuffer`'s values land before the
+  frame's commands run. A map whose faces don't fit is drawn classic for the frame, every face. The culling holds 16
+  views (`clusterDraws.ts`' `CAPACITIES.views`, was 8): about 8 MiB of culling buffers a view, so 64 MiB more.
+- **Culling and drawing a face.** At Babylon's `onBeforeRender` for a face (`beforeFace`): its view-projection's six
+  planes, the error at `settings.pixelError` texels with `pixelScale` the map size × `|projection[1][1]| / 2` and the
+  eye at the light (`_cachedPosition`), the near plane at the light's min Z, the planes pushed out by the normal bias
+  and two texels; it ends Babylon's pass and encodes the early cull. After the face (`afterFace`) its bins draw in a pass
+  of their own on the face's depth layer (and a cube's colour layer), with a depth slot per view (16 + view).
+- **The modes.** ADR 0702's redraw on change: cluster casters' change boxes (`ClusterShadows.note`, handed once a frame
+  by `frameBoxes`) redraw the faces they reach (a spot's cone); a caster whose clustered instances changed redraws (its
+  key's `clusterVersion`); faces that missed a cutout texture redraw. ADR 0711's per-face keep: cluster movers draw in
+  the split map's movers pass, min-blended over the static cache; an unsplit map redraws a face movers are in, and once
+  after they leave.
+- **Classic lists.** Cluster-casting instances leave the local maps' render lists through the expander
+  (`CascadeExpander`, `castsThroughClusters`), as the cascades' do.
+- **Allocation:** a steady frame of decisions and draws allocates nothing (`clusterShadows.test.ts`,
+  `babylonLocalShadows.test.ts`).
+- **Not built:** the editor's scene view (picking: an owner decision, as before). An owner decision: the pool of eight
+  faces a frame and the 16 views are constants; per-tier values would trade memory for more lights' faces.
+
+**Check on GPU:** a point light's cube and a spot over a cluster rock (no missing or doubled faces, no acne or peter-
+panning against Babylon's own casters), a moving cluster caster under a kept cube (min blend over the cache, no trail
+after it leaves), the render-pass order (the early cull encoded at `onBeforeRender` lands before Babylon's draws), the
+cube's per-face depth and colour layer views, nine or more faces a frame (the overflow map draws classic).
+
 ## References
 
 - **Karis, Stubbe, Wihlidal, "Nanite: A Deep Dive"**, SIGGRAPH 2021, Advances in Real-Time Rendering in Games: cluster
