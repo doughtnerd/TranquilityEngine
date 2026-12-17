@@ -7,7 +7,7 @@ import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL, PHYSICAL } from "./layout";
 import { EVICT_FRAMES, LOCAL_ENTRIES, LOCAL_RANK_BASE, MIP_START, PAGES, slotPage } from "./pageMath";
 import { initialPages, initialPhysical, poolLayout } from "./pool";
-import { VSM_RULES } from "./rules";
+import { VSM_CACHE, VSM_RULES } from "./rules";
 
 const ksl = VSM_RULES.js();
 const fn = (name: string) => ksl.fn(name) as (...a: unknown[]) => never;
@@ -323,5 +323,28 @@ describe("SMRT rules (ADR 0782 §5, wave 3 T16)", () => {
     expect(lit(1, 4)).toBe(0.75);
     expect(lit(4, 4)).toBe(0);
     expect(lit(0, 0)).toBe(1);
+  });
+});
+
+describe("debug view rules (ADR 0782, wave 3 T18)", () => {
+  it("tells a composite page, a static page drawn this frame and one kept from earlier", () => {
+    const state = fn("vsmCacheState") as (word: number, composite: boolean) => number;
+    expect(state(ALLOCATED | VALID | 7, false)).toBe(VSM_CACHE.CACHED);
+    expect(state(ALLOCATED | VALID | RENDERED | 7, false)).toBe(VSM_CACHE.DRAWN);
+    expect(state(ALLOCATED | VALID | RENDERED | 7, true)).toBe(VSM_CACHE.COMPOSITE);
+    expect(state(ALLOCATED | VALID, true)).toBe(VSM_CACHE.COMPOSITE);
+  });
+
+  it("packs the state and a hash of the physical page in a byte; neighbouring pages hash apart", () => {
+    const code = fn("vsmDebugCode") as (state: number, page: number) => number;
+    for (const page of [0, 1, 2, 63, 64, 500, 4095])
+      for (const s of [1, 2, 3]) {
+        const c = code(s, page);
+        expect(c).toBeLessThan(256);
+        expect(c & 3).toBe(s);
+        expect(c >> 2).toBe((page * 37) % 64);
+      }
+    const hashes = new Set(Array.from({ length: 64 }, (_, p) => code(1, p) >> 2));
+    expect(hashes.size).toBe(64);
   });
 });

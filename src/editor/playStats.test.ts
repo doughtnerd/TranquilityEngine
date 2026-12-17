@@ -4,7 +4,7 @@ import { Engine } from "../engine";
 import { addEditorOverlay } from "../engine/editor";
 import { FakeRenderSurface } from "../engine/render/fakeViewport";
 import { FrameWindow } from "./frameWindow";
-import { StatsCollector, clusterStatsRow, fieldStatsRow, takeSnapshot } from "./playStats";
+import { StatsCollector, clusterStatsRow, fieldStatsRow, shadowPagesRow, takeSnapshot } from "./playStats";
 import { playStatsTables } from "./contributions";
 import { cleanPlayGizmos, installPlayGizmos, outlineShown, playGizmos, updatePlayGizmos } from "./playGizmos";
 import type { PlaySession } from "./playMode";
@@ -123,7 +123,7 @@ describe("play stats: plugin tables (T34)", () => {
 });
 
 describe("play stats: the Clusters row (ADR 0781 §7)", () => {
-  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0 };
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0 };
 
   it("is left out when no cluster mesh drew", () => {
     expect(clusterStatsRow(base)).toBeNull();
@@ -137,7 +137,7 @@ describe("play stats: the Clusters row (ADR 0781 §7)", () => {
 });
 
 describe("play stats: the Distance field row (ADR 0784 §11)", () => {
-  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0 };
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0 };
 
   it("is left out without a field", () => {
     expect(fieldStatsRow(base)).toBeNull();
@@ -148,5 +148,20 @@ describe("play stats: the Distance field row (ADR 0784 §11)", () => {
     expect(fieldStatsRow({ ...base, fieldInstances: 5, fieldInstancesWithoutField: 2 })!.detail).toBe("bricks merged 0 · pending 0 · atlas 0.0 MB · without a field 2");
     // A field still filling (nothing merged in yet) shows the row.
     expect(fieldStatsRow({ ...base, fieldBricksPending: 900 })!.instances).toBe("0");
+  });
+});
+
+describe("play stats: the Shadow pages row (ADR 0782 §8, wave 3 T19)", () => {
+  const base = { drawCalls: 10, triangles: 5000, lines: 0, points: 0, geometries: 1, textures: 1, programs: 1, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0 };
+
+  it("is left out without virtual shadow maps", () => {
+    expect(shadowPagesRow(base)).toBeNull();
+  });
+
+  it("shows the pages requested, with resident, drawn and composed beside them; failures and pool pressure only when there are any", () => {
+    expect(shadowPagesRow({ ...base, vsmPagesRequested: 1800, vsmPagesResident: 2048, vsmPagesDrawn: 40, vsmPagesComposed: 12 })).toEqual({ pages: (1800).toLocaleString(), detail: `resident ${(2048).toLocaleString()} · drawn 40 · composed 12` });
+    expect(shadowPagesRow({ ...base, vsmPagesRequested: 4100, vsmPagesResident: 4096, vsmPageFailures: 90, vsmLodBias: 0.5 })!.detail).toBe(`resident ${(4096).toLocaleString()} · drawn 0 · composed 0 · no page 90 · pool pressure +0.50 levels`);
+    // The pool still filling from rest (no request read back yet) shows the row.
+    expect(shadowPagesRow({ ...base, vsmPagesResident: 64 })!.pages).toBe("0");
   });
 });

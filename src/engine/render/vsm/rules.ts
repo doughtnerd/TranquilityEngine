@@ -7,7 +7,8 @@
  * (wave 3, T16, ADR 0782 §5): the per-pixel noise that turns each frame (Jimenez's interleaved gradient noise, as
  * 0688's contact shadows), whether a pixel traces, where a ray meets the sun's disc (a golden-angle spiral), how far a
  * ray goes and where its steps fall (geometric spacing), when a step is blocked, how far the rays reach in texels, when
- * the min/max blocks show every ray lit, and the visibility. `PAGE_MATH` comes first.
+ * the min/max blocks show every ray lit, and the visibility; and what the projection writes for the debug views (T18):
+ * the page's cache state and a hash of its physical page in one byte. `PAGE_MATH` comes first.
  * The kernels' WGSL (`marking.ts`, `manage.ts`, `invalidate.ts`, `cull.ts`) holds the plumbing (bindings, atomics,
  * loops over buffers) and calls these for every rule. Renderer-neutral. Internal: not public API.
  *
@@ -19,6 +20,13 @@ import { PAGE_MATH } from "./pageMath";
 
 const { ALLOCATED, VALID, RENDERED, MOVER, MOVER_LAST } = ENTRY_FLAGS;
 const MOVERS = MOVER | MOVER_LAST;
+
+/**
+ * What the page a pixel read holds, for the `vsmCache` debug view (wave 3, T18; Unreal's "cached pages" view):
+ * `CACHED` a static page kept from an earlier frame, `DRAWN` a static page drawn this frame, `COMPOSITE` a composite
+ * page (movers over the static page, made every frame). 0: no page (the mask's alpha holds `vsmDebugCode`).
+ */
+export const VSM_CACHE = { NONE: 0, CACHED: 1, COMPOSITE: 2, DRAWN: 3 } as const;
 
 /** Invocations a workgroup in every 1D kernel (`kernel.ts`'s `WORKGROUP`). */
 const WORKGROUP = 64;
@@ -180,6 +188,18 @@ FN(KB, vsmRaysClear, KF receiver, KF nearest) {
 }
 FN(KF, vsmRaysLit, KU blocked, KU rays) {
   return 1.0 - KF(blocked) / KF(max(rays, 1u));
+}
+FN(KU, vsmCacheState, KU word, KB composite) {
+  if (composite) {
+    return ${VSM_CACHE.COMPOSITE}u;
+  }
+  if ((word & ${RENDERED}u) != 0u) {
+    return ${VSM_CACHE.DRAWN}u;
+  }
+  return ${VSM_CACHE.CACHED}u;
+}
+FN(KU, vsmDebugCode, KU state, KU page) {
+  return state | (((page * 37u) % 64u) << 2u);
 }
 `,
 );

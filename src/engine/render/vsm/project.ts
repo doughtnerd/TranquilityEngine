@@ -35,9 +35,10 @@
  * `vsmRayBlocked`, …), tested as JavaScript. The ray and step counts are ADR 0782 §9's defaults: G0's spike S3 never
  * ran, so they are to be tuned on a GPU.
  *
- * The mask is `rgba8unorm` (r: the sun; g: the share of SMRT rays that ran, for the `vsmRays` debug view; `r8unorm` has
- * no storage form in WebGPU, ADR 0782 §5 names `vsmSun` `r8unorm`), one per view at the view depth's size; pixels with
- * no surface read 1.
+ * The mask is `rgba8unorm` (r: the sun; for the debug views (T18, `babylon/virtualShadowDebugView.ts`), g the share of
+ * SMRT rays that ran, b the level read (1 at the first, 0 for none), a the page's cache state and a hash of its physical
+ * page (`rules.ts`'s `vsmDebugCode`); `r8unorm` has no storage form in WebGPU, ADR 0782 §5 names `vsmSun` `r8unorm`),
+ * one per view at the view depth's size; pixels with no surface read 1 (r) and 0 (g, b, a).
  *
  * References: Sundial (MIT, `increasinglyHuman/poqpoq-sundial` at `124a4fd`) `src/core/minmax.ts:1-20`, ruling 3
  * (separable PCF); Unreal Engine's VSM documentation (normal bias in texels of the level read; SMRT's rays, samples per
@@ -86,7 +87,7 @@ export interface VsmProjectSun {
   readonly frame: number;
 }
 
-/** A view's mask: `rgba8unorm`, r the sun, g the share of SMRT rays that ran (the `vsmRays` debug view). */
+/** A view's mask: `rgba8unorm`, r the sun; g, b and a for the debug views (the head of this file). */
 export interface VsmMask {
   readonly texture: unknown;
   readonly view: unknown;
@@ -261,6 +262,8 @@ struct VsmLookup {
   /** The level read and its map row. */
   level: i32,
   map: u32,
+  /** The entry's static word (its flags, for the debug views' cache state). */
+  word: u32,
 }
 
 /** The first sun level and the last. */
@@ -296,6 +299,7 @@ fn vsmSunPageAt(k: i32, w: vec3f, o: ptr<function, VsmLookup>) -> bool {
   (*o).depth = (p.z - maps[m].depthNear) / range - texel / range;
   (*o).level = k;
   (*o).map = m;
+  (*o).word = word;
   return true;
 }
 
@@ -425,6 +429,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let z = textureLoad(depth, vec2i(px, py), 0).r;
   var sun = 1.0;
   var ran = 0.0;
+  var level = 0.0;
+  var code = 0.0;
   if (vsmIsSurface(z, params.far)) {
     let c = vsmViewPosition(f32(px), f32(py), z);
     let world = (params.toWorld * vec4f(c, 1.0)).xyz;
@@ -446,10 +452,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       } else {
         sun = vsmPcf(o);
       }
+      level = f32(o.level - vsmFirstLevel() + 1) / 255.0;
+      code = f32(vsmDebugCode(vsmCacheState(o.word, o.composite), o.page)) / 255.0;
     }
   }
   // g: the share of the rays that ran (the vsmRays debug view; 0 where the filter is hard or the min/max skipped them).
-  textureStore(mask, vec2i(px, py), vec4f(sun, ran, 1.0, 1.0));
+  // b: the level read, from 1 at the first (0: no page); a: its cache state and page hash (vsmDebugCode). The debug
+  // views read them (virtualShadowDebugView.ts); the lit materials read only r.
+  textureStore(mask, vec2i(px, py), vec4f(sun, ran, level, code));
 }
 `,
 ].join("\n\n");

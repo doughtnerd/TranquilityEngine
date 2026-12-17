@@ -157,6 +157,13 @@ export class FakeViewportAdapter implements ViewportAdapter {
     return this.fieldViewsReason;
   }
 
+  /** What `virtualShadowViewsUnavailable` answers (null: the VSM debug views can be shown, as on WebGPU with them on). */
+  virtualShadowViewsReason: string | null = null;
+
+  virtualShadowViewsUnavailable(): string | null {
+    return this.virtualShadowViewsReason;
+  }
+
   bakeReflectionProbe(_probe: ReflectionProbe): Promise<ArrayBuffer> {
     return this.bakeResult instanceof Error ? Promise.reject(this.bakeResult) : Promise.resolve(this.bakeResult);
   }

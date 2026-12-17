@@ -40,7 +40,7 @@ import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { CONTACT_SHADOW_FLOATS, contactShadowLights, packContactShadowView } from "../lights/contactShadowMarch";
 import { shadowFilterFor } from "../lights/lightRules";
 import type { VirtualShadowRequest, VirtualShadowTier } from "../lights/virtualShadowRules";
-import { createVirtualShadows, type VirtualShadows, type VsmViewId } from "../vsm/index";
+import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmViewId } from "../vsm/index";
 import { coarseLevel } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster } from "../vsm/raster";
@@ -339,12 +339,57 @@ class SceneShadows {
     this.direction[2] = d.z;
   }
 
+  /** What the debug views read of `camera`'s view (`virtualShadowDebugSource`); false when it has no mask yet. */
+  debugSource(camera: TargetCamera, out: VsmDebugSource): boolean {
+    const v = this.views.get(camera);
+    if (!v?.mask) return false;
+    out.mask = this.projection.mask(v.id, v.mask.width, v.mask.height).view; // the view's own (same size: made before)
+    out.viewport = v.viewport;
+    out.staticPool = this.raster.staticPool.view;
+    out.compositePool = this.raster.compositePool.view;
+    out.pools[0] = this.tier.staticPool.width;
+    out.pools[1] = this.tier.staticPool.height;
+    out.pools[2] = this.tier.compositePool.width;
+    out.pools[3] = this.tier.compositePool.height;
+    return true;
+  }
+
   dispose(): void {
     this.feed.dispose();
     this.projection.dispose();
     this.raster.dispose();
     this.shadows.dispose();
   }
+}
+
+/**
+ * @internal What the virtual shadow maps' debug views read (ADR 0782, T18; `virtualShadowDebugView.ts`): a camera's
+ * mask (its GPU texture view; r the sun, g the rays, b the level, a the page's cache state and hash: `vsm/project.ts`)
+ * and the sub-rectangle of it this frame drew (x, y, width, height in texels), the pools' GPU views and their sizes
+ * (static width and height, composite width and height, texels).
+ */
+export interface VsmDebugSource {
+  mask: unknown;
+  viewport: ArrayLike<number>;
+  staticPool: unknown;
+  compositePool: unknown;
+  readonly pools: Float32Array;
+}
+
+/**
+ * @internal Fills `out` with what the debug views read of `camera` in `scene` this frame; false when the scene has no
+ * virtual shadow maps (WebGL2, a tier without them, no sun) or the camera no mask yet. Allocates nothing.
+ */
+export function virtualShadowDebugSource(scene: Scene, camera: TargetCamera, out: VsmDebugSource): boolean {
+  return scenes.get(scene)?.debugSource(camera, out) ?? false;
+}
+
+/**
+ * @internal `scene`'s virtual shadow maps' counters (ADR 0782 §8: read back a few frames late, one object updated in
+ * place), or null without them: the Profiler's shadow pages row (`RenderStats`' `vsm…` fields).
+ */
+export function virtualShadowCounters(scene: Scene): VsmCounters | null {
+  return scenes.get(scene)?.shadows.counters() ?? null;
 }
 
 /** No contact lights: the view packing alone. */

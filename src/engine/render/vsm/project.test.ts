@@ -233,6 +233,14 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     expect(code).toContain("if (vsmTraces(params.rays, params.tanHalf))");
     expect(code).toContain("vsmSmrt(");
     expect(code).toContain("vsmPcf(");
-    expect(code).toMatch(/textureStore\(mask, [^;]*vec4f\(sun, ran, 1\.0, 1\.0\)\)/);
+    expect(code).toMatch(/textureStore\(mask, [^;]*vec4f\(sun, ran, level, code\)\)/);
+  });
+
+  it("writes the level read and the page's cache state and hash for the debug views (T18)", () => {
+    const { modules } = setup();
+    const code = modules.find((m) => m.label === "vsm project")!.code;
+    expect(code).toContain("level = f32(o.level - vsmFirstLevel() + 1) / 255.0;");
+    expect(code).toContain("code = f32(vsmDebugCode(vsmCacheState(o.word, o.composite), o.page)) / 255.0;");
+    expect(code).toContain("(*o).word = word;");
   });
 });
