@@ -1039,3 +1039,11 @@
 - **Needs:** the crowds plugin keeps agents in stable rows (motion vectors); the crowd bakes ship with the export.
 - **Flaky (pre-existing, also at base):** `meshesSteadyFrame` and `viewVisibilitySteadyFrame` under load.
 - **Checks:** typecheck clean after merge; 560 of 562 tests in 70 files (the 2 above need the patched Babylon).
+
+## 2026-12-17: 0786 last gaps merged
+
+- **Built:** stable crowd rows (motion vectors), rebase of particles/trails, water events, grass gusts and fog volumes; HLOD proxy stand-ins into 0543 occlusion, proxy fields into 0784, coarse-level-only proxy casting, shrinking sun depth range.
+- **Not changed, on purpose:** the cluster path's `pyramidClip` (previous matrices and the pyramid share last frame's render space on a rebase frame); an invariant test guards it.
+- **Deviations:** WebGL2 trail history clears on a rebase frame; a paused particle system shifts at its next step; fog and grass add the full origin, wake grain the origin mod 10 km; proxy occluders use the triangle budget left after renderers; merged `model:` proxies don't occlude; a fading proxy is in the field before it occludes.
+- **Owner decisions:** fading-proxy timing; the 192 m shrink slack; proxy field resolution (64).
+- **Checks:** typecheck clean; 343 tests in 21 files.
