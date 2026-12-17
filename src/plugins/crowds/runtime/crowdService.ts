@@ -9,8 +9,8 @@
  * - **The tier** (`Graphics.tier`, §4.8): `crowdDensity` multiplies the Crowd's density, `crowdTierDistances` scales its
  *   tier distances and promote distance, `crowdHeroes` sizes the hero pool, `crowdShadows` which tiers cast. Read when
  *   a crowd starts; a tier change restarts it.
- * - **Restart:** editing a running Crowd's fields, its assets, or the tier stops it and starts it again (agents are not
- *   persisted, §4.3).
+ * - **Restart:** editing a running Crowd's fields or the tier's crowd fields stops it and starts it again (agents are
+ *   not persisted, §4.3).
  *
  * The step allocates nothing once a crowd runs (the sources and rows are written in place). Internal to the plugin.
  */
@@ -43,11 +43,14 @@ interface Running {
   readonly api: CrowdApi;
   readonly frame: CrowdFrame;
   readonly heroes: PrefabHeroPort | null;
-  /** What it was started from (a change restarts it): the fields, the assets' resolved paths and their loaded JSON. */
-  readonly fields: Float64Array;
-  readonly refs: readonly [string, string, string];
-  readonly paths: readonly [string, string];
-  readonly json: readonly [unknown, unknown];
+  /** What it was started from (a change restarts it): the numeric fields and the asset fields. */
+  readonly capacity: number;
+  readonly seed: number;
+  readonly density: number;
+  readonly range: number;
+  readonly set: string;
+  readonly lanes: string;
+  readonly heroPrefab: string;
   readonly castsUpTo: number;
 }
 
@@ -113,7 +116,12 @@ export class CrowdRunner {
   private readonly frames: CrowdFrames;
   private readonly seen = new Set<Crowd>();
   private readonly gone: Crowd[] = [];
-  private tier: Readonly<QualityTier> | null = null;
+  /** The tier's crowd fields the running crowds started with (a change restarts them). */
+  private tierSeen: Readonly<QualityTier> | null = null;
+  private tierDensity = NaN;
+  private tierDistances = NaN;
+  private tierHeroes = NaN;
+  private tierShadows = "";
 
   constructor(private readonly world: World) {
     this.frames = crowdFramesOf(world);
@@ -127,10 +135,26 @@ export class CrowdRunner {
   /** One frame of `dt` seconds: starts, restarts and stops crowds, steps the running ones and writes their rows. */
   update(dt: number): void {
     const tier = Graphics.tier;
-    const tierChanged = tier !== this.tier;
-    this.tier = tier;
+    // The same tier record: nothing to compare (reading its doubles in unoptimised code would box them).
+    const tierChanged = tier !== this.tierSeen && this.tierFieldsChanged(tier);
+    this.tierSeen = tier;
     const crowds = this.world._componentsOfType(Crowd);
     const count = this.readSources();
+    this.stepAll(crowds, count, tierChanged, tier, dt);
+  }
+
+  private tierFieldsChanged(tier: Readonly<QualityTier>): boolean {
+    const changed = tier.crowdDensity !== this.tierDensity || tier.crowdTierDistances !== this.tierDistances || tier.crowdHeroes !== this.tierHeroes || tier.crowdShadows !== this.tierShadows;
+    if (changed) {
+      this.tierDensity = tier.crowdDensity;
+      this.tierDistances = tier.crowdTierDistances;
+      this.tierHeroes = tier.crowdHeroes;
+      this.tierShadows = tier.crowdShadows;
+    }
+    return changed;
+  }
+
+  private stepAll(crowds: readonly Crowd[], count: number, tierChanged: boolean, tier: Readonly<QualityTier>, dt: number): void {
     for (let i = 0; i < crowds.length; i++) {
       const c = crowds[i]!;
       if (!c.isActiveAndEnabled) continue;
@@ -220,7 +244,7 @@ export class CrowdRunner {
     const frame = new CrowdFrame(capacity, frameArchetypes(set.value));
     frames.add(frame);
     c._api = api;
-    const r: Running = { api, frame, heroes, ...startedFrom(c, setJson, lanesJson), castsUpTo: tier.crowdShadows === "all" ? 2 : 1 };
+    const r: Running = { api, frame, heroes, ...startedFrom(c), castsUpTo: tier.crowdShadows === "all" ? 2 : 1 };
     this.running.set(c, r);
     return r;
   }
@@ -235,26 +259,17 @@ export class CrowdRunner {
 }
 
 /** What `c` starts from now. */
-function startedFrom(c: Crowd, setJson: unknown, lanesJson: unknown): Pick<Running, "fields" | "refs" | "paths" | "json"> {
-  return {
-    fields: Float64Array.of(c.capacity, c.seed, c.density, c.range),
-    refs: [c.set, c.lanes, c.heroPrefab],
-    paths: [normalizeAssetPath(c.set), normalizeAssetPath(c.lanes)],
-    json: [setJson, lanesJson],
-  };
+function startedFrom(c: Crowd): Pick<Running, "capacity" | "seed" | "density" | "range" | "set" | "lanes" | "heroPrefab"> {
+  return { capacity: c.capacity, seed: c.seed, density: c.density, range: c.range, set: c.set, lanes: c.lanes, heroPrefab: c.heroPrefab };
 }
 
-/** Whether `c`'s fields or assets changed since `r` started (no allocation: strings compared, paths kept). */
+/**
+ * Whether `c`'s fields changed since `r` started (strings compared by identity first: no allocation). An asset edited
+ * while the crowd runs takes effect at its next start (a field edit, a tier change, the scene loading again): looking
+ * the assets up each frame would normalise their paths each frame.
+ */
 function changed(c: Crowd, r: Running): boolean {
-  const f = r.fields;
-  if (f[0] !== c.capacity || f[1] !== c.seed || f[2] !== c.density || f[3] !== c.range) return true;
-  if (r.refs[0] !== c.set || r.refs[1] !== c.lanes || r.refs[2] !== c.heroPrefab) return true;
-  return loaded(r.paths[0]) !== r.json[0] || loaded(r.paths[1]) !== r.json[1];
-}
-
-/** The loaded JSON at a resolved path, or undefined. */
-function loaded(path: string): unknown {
-  return Assets.has(path) ? Assets.get(path) : undefined;
+  return r.capacity !== c.capacity || r.seed !== c.seed || r.density !== c.density || r.range !== c.range || r.set !== c.set || r.lanes !== c.lanes || r.heroPrefab !== c.heroPrefab;
 }
 
 const runnerOf = (world: World): CrowdRunner | null => world.service<CrowdRunner>(CROWDS);

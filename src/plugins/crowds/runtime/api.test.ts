@@ -217,3 +217,20 @@ describe("crowd queries (ADR 0786 §4.7)", () => {
     expect(Math.min(...runs)).toBe(0);
   });
 });
+
+describe("crowd step timing", () => {
+  it("times steps into stats.simMs only while timed (the clock allocates)", () => {
+    let t = 0;
+    const api = new CrowdApi(buildLaneGraph(street), [walker], { capacity: 64, seed: 5, density: 1, range: 120, now: () => (t += 2) });
+    const source = new Float64Array([100, 0, 0]);
+    api.step(1 / 60, source, 1);
+    expect(api.stats.simMs).toBe(0);
+    expect(t).toBe(0);
+    api.timed = true;
+    api.step(1 / 60, source, 1);
+    expect(api.stats.simMs).toBe(2);
+    api.timed = false;
+    api.step(1 / 60, source, 1);
+    expect(api.stats.simMs).toBe(2);
+  });
+});
