@@ -52,6 +52,7 @@ import { worldLightmaps } from "../lightmaps/worldLightmaps";
 import { EVERYTHING } from "../../core/layers";
 import { setLightLayers } from "./layerMasks";
 import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
+import { lightmapsInactive } from "./lightmapPlugin";
 import { anyManyLightsView, setManyLightsAreas } from "./manyLightsMaterial";
 import { setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun, type BabylonVirtualShadowRequest } from "./virtualShadowTask";
 import { virtualShadowTier } from "../lights/virtualShadowRules";
@@ -834,7 +835,8 @@ export class BabylonLighting implements LightingContributions {
     // A Light that's off stays enabled at zero intensity, so its material variants stay (see `parked`).
     // ADR 0690 §1: a `baked` light's light is in the lightmaps (lightmapped meshes) and the light probes (the rest), so
     // once the World draws with lightmaps it lights nothing at runtime. Before a bake it lights as a real-time light.
-    const on = l.isActiveAndEnabled && slotted && !(l.bakeMode === "baked" && worldLightmaps(world).active);
+    // ADR 0784 §8: while dynamic GI lights the world the lightmaps aren't read, so a `baked` light is live again.
+    const on = l.isActiveAndEnabled && slotted && !(l.bakeMode === "baked" && worldLightmaps(world).active && !lightmapsInactive(this.scene));
     if (!light.isEnabled()) light.setEnabled(true);
     if (!on) {
       light.intensity = 0;
