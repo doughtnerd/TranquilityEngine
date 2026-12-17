@@ -151,6 +151,69 @@ describe("Terrain drawing, renderer-neutral (ADR 0689 §2)", () => {
   });
 });
 
+describe("Terrain tiles in the renderer (ADR 0786 §1.9)", () => {
+  it("matches a tile's patch levels to its neighbour's along their shared edge", async () => {
+    const R = 129; // 4 × 4 patches a side
+    const bumps = new Uint16Array(R * R);
+    for (let j = 0; j < R; j++) for (let i = 0; i < R; i++) bumps[j * R + i] = Math.round((0.5 + 0.5 * Math.sin(i * 0.4) * Math.cos(j * 0.3)) * HEIGHT_MAX);
+    const png = async (data: Uint16Array) => `data:image/png;base64,${Buffer.from(await encodePng({ width: R, height: R, channels: 1, depth: 16, data })).toString("base64")}`;
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "s.json": { format: "myco.scene@1", nodes: [] },
+        "terrain/a.terrain.json": { format: "myco.terrain@1", size: [128, 128], height: 60, heightmap: "asset:terrain/a.png", splat: [], layers: [{}] },
+        "terrain/a.png": await png(bumps),
+        "terrain/b.terrain.json": { format: "myco.terrain@1", size: [128, 128], height: 60, heightmap: "asset:terrain/b.png", splat: [], layers: [{}] },
+        "terrain/b.png": await png(new Uint16Array(R * R)),
+      }),
+    );
+    const engine = await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    const place = (name: string, x: number, tile: number[]) => {
+      const node = GameObject.create(name);
+      node.transform!.position.set(x, 0, 0);
+      return node.addBehavior(Terrain, { terrain: `asset:terrain/${name}.terrain.json`, tile });
+    };
+    const ta = place("a", 0, [0, 0]), tb = place("b", 128, [1, 0]);
+    for (let i = 0; i < 50 && !(ta.loaded && tb.loaded); i++) {
+      await new Promise((r) => setTimeout(r, 5));
+      engine.step(1 / 60);
+    }
+    const run = async (tiles: boolean) => {
+      ta.tile = tiles ? [0, 0] : [];
+      tb.tile = tiles ? [1, 0] : [];
+      const { host } = fakeHost();
+      const selections = new Map<string, { count: number; level: Uint8Array; ix: Int32Array; iz: Int32Array }>();
+      const create = host.create;
+      host.create = (name) => ({ ...create(name), setPatches: (p) => void selections.set(name, p) });
+      // The eye low over the shared edge, on the bumpy tile's side.
+      host.view = (_ctx, out) => {
+        out.eye.set([124, 8, 64]);
+        out.fovY = 1;
+        out.heightPx = 1080;
+        out.orthographic = false;
+        return true;
+      };
+      new TerrainRenderer(host).sync(engine.world);
+      const side = 4;
+      const grid = (name: string) => {
+        const p = selections.get(name)!, out = new Uint8Array(side * side);
+        for (let k = 0; k < p.count; k++) {
+          const cs = side >> p.level[k]!;
+          for (let z = p.iz[k]! * cs; z < (p.iz[k]! + 1) * cs; z++) for (let x = p.ix[k]! * cs; x < (p.ix[k]! + 1) * cs; x++) out[z * side + x] = p.level[k]!;
+        }
+        return out;
+      };
+      const a = grid("a"), b = grid("b");
+      let worst = 0;
+      for (let k = 0; k < side; k++) worst = Math.max(worst, Math.abs(a[k * side + side - 1]! - b[k * side]!));
+      return worst;
+    };
+    expect(await run(false)).toBeGreaterThan(1); // two lone terrains crack at the edge
+    expect(await run(true)).toBeLessThanOrEqual(1);
+  });
+});
+
 describe("Terrain (ADR 0689 §2)", () => {
   it("loads its asset and answers heightAt and normalAt in world space", async () => {
     const { terrain } = await setup();
