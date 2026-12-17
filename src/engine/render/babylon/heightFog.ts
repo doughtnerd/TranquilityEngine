@@ -17,6 +17,9 @@
  * has a closed form, set per frame with `setFogVolumes` (the fog feature chooses them, `render/fogVolumes.ts`)
  * and compiled in with their own define, `MYCO_FOG_VOLUMES`, applied after height fog.
  *
+ * Emissive draws over a fogged image (additive decals, ADR 0785 §6.8) take the fog as a factor only
+ * (`setFogTransmittanceOnly`, `MYCO_FOG_TRANSMITTANCE_ONLY`): attenuated, no fog colour added.
+ *
  * Volumetric fog (ADR 0675) rides them too: while it is on (`setVolumetricFogOn`, the volumetric fog module), opaque
  * surfaces skip their own fog (its apply pass fogs them from the scene depth) and transparent ones and custom shaders
  * compile `MYCO_VOLUMETRIC_FOG`, which reads the camera's integrated froxel atlas (`froxelLookup.ts`) instead of the
@@ -334,6 +337,12 @@ FN(KV3, mycoApplyHeightFog, KV3 c, KV3 p, KV3 eye) {
   VAR(KV4, s) = mycoFogSegment(p, eye);
   return c * s.w + s.xyz;
 }
+// An emissive draw's light seen through fog (ADR 0785 §6.8): attenuated, with no fog light of its own. c is the light
+// after Babylon's distance fog mixed fogColor in at factor f (c = mix(fogColor, own, f); fogColor 0 and f 1 without it).
+FN(KV3, mycoFogTransmitOnly, KV3 c, KV3 fogColor, KF f, KV3 p, KV3 eye) {
+  VAR(KV3, own) = max(c - fogColor * (1.0 - f), KV3(0.0));
+  return own * mycoFogSegment(p, eye).w;
+}
 `,
 );
 
@@ -350,6 +359,23 @@ class HeightFogDefines extends MaterialDefines {
   MYCO_HEIGHT_FOG = false;
   MYCO_FOG_VOLUMES = false;
   MYCO_VOLUMETRIC_FOG = false;
+  MYCO_FOG_TRANSMITTANCE_ONLY = false;
+}
+
+/** PBR materials whose light the fog only attenuates (`setFogTransmittanceOnly`). */
+const transmittanceOnly = new WeakSet<Material>();
+
+/**
+ * @internal Make `material`'s fog a factor only (ADR 0785 §6.8, `mycoFogTransmittanceOnly`): its light is attenuated by
+ * the distance fog, the height fog and the fog volumes (or, with volumetric fog, by the apply pass where its draw takes
+ * part in it) and no fog colour is added, so an additive decal fades into fog like a lit sign and never brightens or
+ * darkens it. For emissive draws over an already-fogged image; PBR materials only.
+ */
+export function setFogTransmittanceOnly(material: Material, on: boolean): void {
+  if (transmittanceOnly.has(material) === on) return;
+  if (on) transmittanceOnly.add(material);
+  else transmittanceOnly.delete(material);
+  material.markAsDirty(16); // Material.MiscDirtyFlag
 }
 
 /** The atlas sampler's declaration, in the plugin's code (its uniform buffer declares the uniforms, not the sampler). */
@@ -387,6 +413,7 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     defines.MYCO_HEIGHT_FOG = !skip && !!states.get(scene)?.on && fogged;
     defines.MYCO_FOG_VOLUMES = !skip && fogVolumesCompiled(scene) && fogged;
     defines.MYCO_VOLUMETRIC_FOG = volumetric && !skip;
+    defines.MYCO_FOG_TRANSMITTANCE_ONLY = fogged && !this.standard && transmittanceOnly.has(this._material);
   }
 
   override fragmentTextures(defines: MaterialDefines): number {
@@ -456,11 +483,21 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
           : `${on}color.rgb = mycoApplyHeightFog(color.rgb, vPositionW, vEyePosition.xyz);\n#endif\n`,
       };
     }
+    // Transmittance only (ADR 0785 §6.8): Babylon's distance fog (`fogFragment`, before this point, its factor `fog`) is
+    // taken back to its factor, and the other fogs' transmittance multiplies.
+    const position = wgsl ? "fragmentInputs.vPositionW, scene.vEyePosition.xyz" : "vPositionW, vEyePosition.xyz";
+    const v4 = wgsl ? "vec4f" : "vec4";
+    const transmit = (fogColor: string, f: string) => `finalColor = ${v4}(mycoFogTransmitOnly(finalColor.rgb, ${fogColor}, ${f}, ${position}), finalColor.a);\n`;
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: definitions,
-      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: wgsl
-        ? `${on}finalColor = vec4f(mycoApplyHeightFog(finalColor.rgb, fragmentInputs.vPositionW, scene.vEyePosition.xyz), finalColor.a);\n#endif\n`
-        : `${on}finalColor = vec4(mycoApplyHeightFog(finalColor.rgb, vPositionW, vEyePosition.xyz), finalColor.a);\n#endif\n`,
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR:
+        "#ifdef MYCO_FOG_TRANSMITTANCE_ONLY\n#ifdef FOG\n" +
+        transmit(wgsl ? "uniforms.vFogColor" : "vFogColor", "fog") +
+        "#else\n" +
+        transmit(wgsl ? "vec3f(0.0)" : "vec3(0.0)", "1.0") +
+        "#endif\n#else\n" +
+        `${on}finalColor = ${v4}(mycoApplyHeightFog(finalColor.rgb, ${position}), finalColor.a);\n#endif\n` +
+        "#endif\n",
     };
   }
 }

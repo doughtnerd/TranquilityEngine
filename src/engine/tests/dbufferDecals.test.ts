@@ -19,6 +19,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import type { CameraView } from "../render/babylon/cameraView";
 import { asDecalMaterial, BabylonDecals } from "../render/babylon/decals";
+import { setHeightFog } from "../render/babylon/heightFog";
 import { pbr } from "../render/babylon/enginePbr";
 import { BabylonFrame } from "../render/babylon/frameGraph";
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
@@ -232,6 +233,49 @@ describe("the decal material in the DBuffer (ADR 0785 §6.2)", () => {
     const m = pbr("e", new Scene(engine));
     asDecalMaterial(m, "additive");
     expect((await shaderText(m)).defines).not.toMatch(/#define MYCO_DECAL_DBUFFER\b/);
+  });
+});
+
+describe("additive decals' fog (ADR 0785 §6.8)", () => {
+  for (const language of ["glsl", "wgsl"] as const)
+    for (const ubo of [false, true]) {
+      it(`attenuates an additive decal by the fog and adds no fog colour (${language}${ubo ? ", uniform buffers" : ""})`, async () => {
+        const engine = nullEngine(language);
+        if (ubo) Object.defineProperty(engine, "supportsUniformBuffers", { get: () => true });
+        disposers.push(() => engine.dispose());
+        const scene = new Scene(engine);
+        scene.fogMode = Scene.FOGMODE_EXP2;
+        setHeightFog(scene, { on: true, density: 0.1, base: 0, falloff: 1, color: [1, 1, 1] });
+        const decals = new BabylonDecals({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });
+        disposers.push(() => decals.dispose());
+        for (const blend of ["additive", "alpha"] as const) decals.createBatch(blend, { material: "", texture: "", blend }).setInstances(1, IDENTITY, new Float32Array([1, 1, 1, 1]), new Float32Array([1, 1, 0, 0]), new Float32Array([0.5, 0]));
+        const box = (blend: string) => scene.meshes.find((m) => m.name === `decals:${blend}`)!;
+        // The emissive box takes fog; a DBuffer box doesn't (its surface's own fog covers it).
+        expect([box("additive").applyFog, box("alpha").applyFog]).toEqual([true, false]);
+        const { fragment, defines } = await shaderText(box("additive").material!, box("additive"));
+        expect(defines).toMatch(/#define MYCO_FOG_TRANSMITTANCE_ONLY\b/);
+        expect(defines).toMatch(/#define FOG\b/);
+        expect(defines).toMatch(/#define MYCO_HEIGHT_FOG\b/);
+        // At the surface the decal lands on (the decal plugin's position), seen from the eye.
+        const eye = language === "wgsl" ? "scene.vEyePosition.xyz" : "vEyePosition.xyz";
+        const back = fragment.indexOf(`mycoFogTransmitOnly(finalColor.rgb, ${language === "wgsl" ? "uniforms.vFogColor" : "vFogColor"}, fog, mycoDecalPos\n, ${eye})`);
+        expect(back).toBeGreaterThan(fragment.indexOf(language === "wgsl" ? "var fog: f32=CalcFogFactor();" : "float fog=CalcFogFactor();"));
+        // Under the define the fog's light isn't added (the full fog is the other branch).
+        const branch = fragment.slice(fragment.indexOf("#ifdef MYCO_FOG_TRANSMITTANCE_ONLY", fragment.indexOf("mycoFogTransmitOnly(") + 1));
+        expect(branch.slice(0, branch.indexOf("#else\n#if defined(MYCO_HEIGHT_FOG)"))).not.toContain("mycoApplyHeightFog");
+        expect(fragment).toContain(`mycoFogTransmitOnly(finalColor.rgb, ${language === "wgsl" ? "vec3f(0.0)" : "vec3(0.0)"}, 1.0, mycoDecalPos\n, ${eye})`);
+      });
+    }
+
+  it("leaves the opaque materials' fog as it was", async () => {
+    const engine = nullEngine("glsl");
+    disposers.push(() => engine.dispose());
+    const scene = new Scene(engine);
+    scene.fogMode = Scene.FOGMODE_EXP2;
+    setHeightFog(scene, { on: true, density: 0.1, base: 0, falloff: 1, color: [1, 1, 1] });
+    const { defines } = await shaderText(pbr("wall", scene));
+    expect(defines).toMatch(/#define MYCO_HEIGHT_FOG\b/);
+    expect(defines).not.toMatch(/#define MYCO_FOG_TRANSMITTANCE_ONLY\b/);
   });
 });
 

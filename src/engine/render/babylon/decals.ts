@@ -17,7 +17,8 @@
  * geometry configuration with the surface's normal and receive flag read from the geometry pass, writing premultiplied
  * planes in place of colour (`dbufferOutputs`); the opaque materials then mix the resolved planes into their surface
  * before lighting (`decalSurface.ts`), so these decals take the surface's shadows, GI and fog. Their boxes are on no
- * layer, so only the DBuffer draws them. `additive` decals stay in the decal queue as above: emissive, unlit, unfogged.
+ * layer, so only the DBuffer draws them. `additive` decals stay in the decal queue as above: emissive and unlit, their
+ * light attenuated by the fog with no fog colour added (§6.8, `setFogTransmittanceOnly`).
  *
  * Shadow maps are not applied to a decal box itself (Babylon works their coordinates out per vertex, from the box): the
  * decal mesh doesn't receive shadows. While a camera has no scene depth yet the material binds a 1×1 stand-in and
@@ -49,6 +50,7 @@ import { DECAL_AFFECTS_ALL, type DecalAffects, type DecalBatch, type DecalBlend,
 import { DBufferDecals, dbufferDrawing } from "./decalBuffer";
 import { readDecalsOn, stopReadingDecalsOn } from "./decalSurface";
 import { dbufferBlendParameters } from "./geometryPasses";
+import { setFogTransmittanceOnly } from "./heightFog";
 import { requestSceneDepth, sceneDepth } from "./sceneDepthRegistry";
 import { placeDecal } from "./layeredQuads";
 import { linearRgba } from "./linearColor";
@@ -446,6 +448,8 @@ export function asDecalMaterial(m: Material, blend: DecalBlend, fallback: (() =>
   // ADR 0785 §6.7: only additive decals stay in the decal queue (emissive, after the opaque pass); alpha and multiply
   // ones draw in the DBuffer, which no queue holds.
   if (blend === "additive") stampDrawRole(m, "decal");
+  // ADR 0785 §6.8: an emissive decal fades into fog like a lit sign: the fog's transmittance only, no fog colour.
+  setFogTransmittanceOnly(m, blend === "additive");
   new MycoDecalPlugin(m, blend, fallback, look);
 }
 
@@ -602,9 +606,10 @@ class BabylonDecalBatch implements DecalBatch {
       const mesh = CreateBox(`decals:${this.name}`, { size: 1 }, this.owner.scene);
       mesh.isPickable = false;
       mesh.receiveShadows = false;
-      // ADR 0785 §6.8: no decal draw is fogged. Alpha and multiply decals are part of the surface (the DBuffer), which
-      // its own fog covers; an additive decal's light is not fogged yet (the transmittance-only fog is still to come).
-      mesh.applyFog = false;
+      // ADR 0785 §6.8: alpha and multiply decals are part of the surface (the DBuffer), which its own fog covers. An
+      // additive decal's light is attenuated by the fog and adds no fog colour (its material's fog is transmittance only,
+      // `asDecalMaterial`); with volumetric fog it draws before the apply pass, which attenuates it once.
+      mesh.applyFog = this.look.blend === "additive";
       mesh.alwaysSelectAsActiveMesh = true; // thin instances anywhere: no box culling
       if (this.look.blend !== "additive") {
         // ADR 0785 §6.2: drawn by the DBuffer alone, from its own list: on no layer, so no camera's culling picks it.
