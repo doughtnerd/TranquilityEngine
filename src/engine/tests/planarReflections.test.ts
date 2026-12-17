@@ -77,6 +77,13 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     n.transform!.eulerAngles = [0, Math.PI, 0];
     return n.addBehavior(PlanarReflectionProbe, { size: new Vector2(4, 3), ...props });
   };
+  /** A receiver at the mirror at `x` (a thin box over its rectangle, `w × h` m): a surface the probe's view lands on. */
+  const receiver = (x = 0, w = 4, h = 3) => {
+    const box = CreateBox("floor", { width: w, height: h, depth: 0.05 }, scene);
+    box.position.set(x, 1, 0);
+    box.computeWorldMatrix(true);
+    return box;
+  };
   /**
    * One frame: the World steps, the feature syncs, the camera's graph draws. A frame whose layout changed builds the
    * graph first (asynchronously, without drawing): it is drawn once built, as the next frame would.
@@ -242,15 +249,38 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     it("the bigger mirror on screen ranks first, and a probe keeps its slot while it stays ranked", async () => {
       Graphics._apply("Medium"); // one view
       const small = mirror(-1, { size: new Vector2(1, 1) });
+      const under = receiver(-1, 8, 6); // covers the small mirror at either size
       await draw();
       const r = planarReceiverView(scene, camera);
       expect(r.data[3 * 4 + 0]).toBeCloseTo(0.5); // half width of the small one
       mirror(1, { size: new Vector2(4, 3) });
+      receiver(1);
       await draw();
       expect(r.data[3 * 4 + 0]).toBeCloseTo(2); // the big one took the slot
       small.size = new Vector2(8, 6);
       await draw();
       expect(r.data[3 * 4 + 0]).toBeCloseTo(4);
+      expect(under.isEnabled()).toBe(true);
+    });
+
+    it("ranks by screen area × the share of it its receivers cover: a mirror nothing receives ranks below a smaller one that is", async () => {
+      Graphics._apply("Medium"); // one view
+      mirror(1, { size: new Vector2(4, 3) }); // big, no receiver
+      mirror(-2.5, { size: new Vector2(1, 1) });
+      const floor = receiver(-2.5, 1, 1);
+      await draw();
+      const r = planarReceiverView(scene, camera);
+      expect(r.data[3 * 4 + 0]).toBeCloseTo(0.5); // the small one, whose receiver is in view
+      floor.setEnabled(false); // its receiver hidden: both 0, the World's order
+      await draw();
+      expect(r.data[3 * 4 + 0]).toBeCloseTo(2);
+      floor.setEnabled(true);
+      await draw();
+      expect(r.data[3 * 4 + 0]).toBeCloseTo(0.5);
+      const big = receiver(1); // the big one's receiver: its share is as whole, its area larger
+      await draw();
+      expect(r.data[3 * 4 + 0]).toBeCloseTo(2);
+      expect(big.isEnabled()).toBe(true);
     });
   });
 
@@ -343,6 +373,9 @@ describe("the planar receivers' shader (ADR 0785 §1.3)", () => {
         expect(f).toContain("mycoPlanarLookup(");
         expect(f).toContain(language === "wgsl" ? "textureSampleLevel(mycoPlanarAtlas, mycoPlanarAtlasSampler" : "textureLod(mycoPlanarAtlas");
         expect(f).toContain(language === "wgsl" ? "uniforms.mycoPlanar[" : "mycoPlanar[");
+        // The Gaussian (§1.2): four taps, each at its own UV and level, averaged.
+        for (const [sx, sy] of [["-1.0", "-1.0"], ["1.0", "-1.0"], ["-1.0", "1.0"], ["1.0", "1.0"]]) expect(f).toContain(`mycoPlanarTap(mycoPl, ${sx}, ${sy})`);
+        for (let k = 0; k < 4; k++) expect(f).toContain(language === "wgsl" ? `textureSampleLevel(mycoPlanarAtlas, mycoPlanarAtlasSampler, mycoT${k}.xy, mycoT${k}.z)` : `textureLod(mycoPlanarAtlas, mycoT${k}.xy, mycoT${k}.z)`);
         // After Babylon's reflection block, mixing into its radiance.
         const read = f.indexOf("#if defined(MYCO_PLANAR) && defined(REFLECTION)");
         expect(read).toBeGreaterThan(f.indexOf("#define CUSTOM_REFLECTION"));

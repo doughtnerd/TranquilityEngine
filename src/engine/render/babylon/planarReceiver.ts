@@ -141,7 +141,7 @@ const definitions = (wgsl: boolean): string =>
   `\n#endif\n`;
 
 /**
- * The read, after Babylon's reflection: the texel at the lookup's UV and mip, un-premultiplied by its coverage (the mips
+ * The read, after Babylon's reflection: the Gaussian at the lookup's UV and mip (four taps, `mycoPlanarTap`), un-premultiplied by its coverage (the mips
  * average covered and empty texels) and scaled by the probe's intensity, mixed over the radiance by the edge fade times
  * the coverage.
  */
@@ -149,7 +149,11 @@ const WGSL = `${ON}
 {
   let mycoPl = mycoPlanarLookup(fragmentInputs.vPositionW, normalW, scene.vEyePosition.xyz, reflectivityOut.roughness);
   if (mycoPl.w > 0.0) {
-    let mycoPc = textureSampleLevel(${PLANAR_ATLAS}, ${PLANAR_ATLAS}Sampler, mycoPl.xy, mycoPl.z);
+    let mycoT0 = mycoPlanarTap(mycoPl, -1.0, -1.0);
+    let mycoT1 = mycoPlanarTap(mycoPl, 1.0, -1.0);
+    let mycoT2 = mycoPlanarTap(mycoPl, -1.0, 1.0);
+    let mycoT3 = mycoPlanarTap(mycoPl, 1.0, 1.0);
+    let mycoPc = 0.25 * (textureSampleLevel(${PLANAR_ATLAS}, ${PLANAR_ATLAS}Sampler, mycoT0.xy, mycoT0.z) + textureSampleLevel(${PLANAR_ATLAS}, ${PLANAR_ATLAS}Sampler, mycoT1.xy, mycoT1.z) + textureSampleLevel(${PLANAR_ATLAS}, ${PLANAR_ATLAS}Sampler, mycoT2.xy, mycoT2.z) + textureSampleLevel(${PLANAR_ATLAS}, ${PLANAR_ATLAS}Sampler, mycoT3.xy, mycoT3.z));
     let mycoPr = mycoPc.rgb / max(mycoPc.a, 1e-4) * mycoPlanarGain;
     reflectionOut.environmentRadiance = vec4f(mix(reflectionOut.environmentRadiance.rgb, mycoPr, mycoPl.w * clamp(mycoPc.a, 0.0, 1.0)), reflectionOut.environmentRadiance.a);
   }
@@ -160,7 +164,11 @@ const GLSL = `${ON}
 {
   vec4 mycoPl = mycoPlanarLookup(vPositionW, normalW, vEyePosition.xyz, reflectivityOut.roughness);
   if (mycoPl.w > 0.0) {
-    vec4 mycoPc = textureLod(${PLANAR_ATLAS}, mycoPl.xy, mycoPl.z);
+    vec3 mycoT0 = mycoPlanarTap(mycoPl, -1.0, -1.0);
+    vec3 mycoT1 = mycoPlanarTap(mycoPl, 1.0, -1.0);
+    vec3 mycoT2 = mycoPlanarTap(mycoPl, -1.0, 1.0);
+    vec3 mycoT3 = mycoPlanarTap(mycoPl, 1.0, 1.0);
+    vec4 mycoPc = 0.25 * (textureLod(${PLANAR_ATLAS}, mycoT0.xy, mycoT0.z) + textureLod(${PLANAR_ATLAS}, mycoT1.xy, mycoT1.z) + textureLod(${PLANAR_ATLAS}, mycoT2.xy, mycoT2.z) + textureLod(${PLANAR_ATLAS}, mycoT3.xy, mycoT3.z));
     vec3 mycoPr = mycoPc.rgb / max(mycoPc.a, 1e-4) * mycoPlanarGain;
     reflectionOut.environmentRadiance.rgb = mix(reflectionOut.environmentRadiance.rgb, mycoPr, mycoPl.w * clamp(mycoPc.a, 0.0, 1.0));
   }
