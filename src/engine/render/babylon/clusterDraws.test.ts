@@ -35,6 +35,8 @@ import type { FeatureView, ViewDrawing } from "./feature";
 import { addClusterLatePass, clusterCapture, ClusterDraws, clusterViewDepthDrawn } from "./clusterDraws";
 import { viewDepthDrawn } from "./gpuDraws";
 import { NO_BIN } from "../clusters/index";
+import { INSTANCE, VIEW, VIEW_FLAGS } from "../clusters/layout";
+import { renderSpace } from "../renderOrigin";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import { clusterShadowsOf } from "./clusterShadows";
 import { cascadeCasterList } from "./shadowCulling";
@@ -286,9 +288,9 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   /** Each view key's camera (a view of the same key next frame is drawn by the same camera). */
   const cameras = new Map<string, FreeCamera>();
   /** A view of `kind` from the origin along +Z, drawn by a camera of its own; tested against depth with `occlusion`. */
-  const view = (s: VisibilityService, key: string, kind: ViewKind, o: { occlusion?: boolean; orthographic?: boolean } = {}): FeatureView => {
+  const view = (s: VisibilityService, key: string, kind: ViewKind, o: { occlusion?: boolean; orthographic?: boolean; position?: [number, number, number] } = {}): FeatureView => {
     const projection = o.orthographic ? "orthographic" : "perspective";
-    const visibility = makeView({ key, kind, position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection, fovY: Math.PI / 2, orthoHalfHeight: 4, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: !!o.occlusion });
+    const visibility = makeView({ key, kind, position: o.position ?? [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection, fovY: Math.PI / 2, orthoHalfHeight: 4, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: !!o.occlusion });
     let camera = cameras.get(key);
     if (!camera) cameras.set(key, (camera = new FreeCamera(key, Vector3.Zero(), scene)));
     return { camera, visibility, result: s.select(visibility) };
@@ -596,6 +598,55 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     lateRuns(second);
     expect(latePass(second).disabled).toBe(true);
     expect(latePass(first).disabled).toBe(false);
+  });
+
+  it("tests last frame's depth across a rebase in last frame's render space: its view and each instance's previous matrix (ADR 0786 §3.2)", async () => {
+    Graphics.quality = "High";
+    rock("a", 3);
+    const s = await service();
+    // The camera sits at the world's origin: in render space it is at minus the render origin, as the rock is.
+    let eye: [number, number, number] = [0, 0, 0];
+    const game = () => view(s, "game", "camera", { occlusion: true, position: eye });
+    await settle(() => [game()]);
+    render([game()]);
+    render([game()]);
+    const floats = (label: string) => {
+      const b = gpu.labelled(label).at(-1)!;
+      return new Float32Array(new Uint32Array(gpu.held(b, b.size >> 2)).buffer);
+    };
+    const views = () => floats("cluster views"), instances = () => floats("cluster instances");
+    /** The row of the occlusion-tested view, and of the rock (the one instance drawn). */
+    const viewAt = (v: Float32Array) => {
+      const u = new Uint32Array(v.buffer);
+      for (let at = 0; at + VIEW.WORDS <= u.length; at += VIEW.WORDS) if (u[at + VIEW.FLAGS]! & VIEW_FLAGS.OCCLUSION) return at;
+      throw new Error("no view tests occlusion");
+    };
+    const rockAt = (f: Float32Array, x: number) => {
+      for (let at = 0; at + INSTANCE.WORDS <= f.length; at += INSTANCE.WORDS) if (Math.abs(f[at + INSTANCE.WORLD + 12]! - x) < 1e-3 && Math.abs(f[at + INSTANCE.WORLD + 14]! - 3) < 1e-3) return at;
+      throw new Error(`no instance at x ${x}`);
+    };
+    /** Where a model-space point lands in clip space through `clip` × `world`. */
+    const project = (f: Float32Array, clip: number, g: Float32Array, world: number, p: readonly number[]) => {
+      const w = [0, 1, 2, 3].map((r) => g[world + r]! * p[0]! + g[world + 4 + r]! * p[1]! + g[world + 8 + r]! * p[2]! + g[world + 12 + r]!);
+      return [0, 1, 2, 3].map((r) => f[clip + r]! * w[0]! + f[clip + 4 + r]! * w[1]! + f[clip + 8 + r]! * w[2]! + f[clip + 12 + r]! * w[3]!);
+    };
+    const corner = [0.4, 0.3, -0.2];
+    const before = views(), beforeRows = instances();
+    const seen = project(before, viewAt(before) + VIEW.CLIP, beforeRows, rockAt(beforeRows, 0) + INSTANCE.WORLD, corner);
+
+    // Rebase: the rock and the camera move by the origin's step in render space, the depth stays as it was drawn.
+    renderSpace(engine.world).moveTo(1024, 0, 0);
+    eye = [-1024, 0, 0];
+    frame();
+    feature.prepareViews([game()], null);
+    const now = views(), rows = instances();
+    const v = viewAt(now), r = rockAt(rows, -1024);
+    // The early phase: last frame's view and the rock's previous matrix, both of last frame's space, see it where its depth was.
+    const early = project(now, v + VIEW.PYRAMID_CLIP, rows, r + INSTANCE.PREVIOUS, corner);
+    for (let i = 0; i < 4; i++) expect(early[i]).toBeCloseTo(seen[i]!, 3);
+    // The late phase: this frame's view and matrix, both of the new space, see it at the same place too.
+    const late = project(now, v + VIEW.CLIP, rows, r + INSTANCE.WORLD, corner);
+    for (let i = 0; i < 4; i++) expect(late[i]).toBeCloseTo(seen[i]!, 2);
   });
 
   const oneDrawnPhase = async (quality: string, o: { occlusion?: boolean; orthographic?: boolean }) => {
