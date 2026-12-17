@@ -53,6 +53,7 @@ import { EVERYTHING } from "../../core/layers";
 import { setLightLayers } from "./layerMasks";
 import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
 import { lightmapsInactive } from "./lightmapPlugin";
+import { addGiLight, beginGiLights, endGiLights } from "./giLightFeed";
 import { anyManyLightsView, setManyLightsAreas } from "./manyLightsMaterial";
 import { setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun, type BabylonVirtualShadowRequest } from "./virtualShadowTask";
 import { virtualShadowTier } from "../lights/virtualShadowRules";
@@ -467,6 +468,7 @@ export class BabylonLighting implements LightingContributions {
     const areasFed = this.manyLights && this.areasFeedable();
     setManyLightsAreas(this.scene, areasFed);
     this.shapedAreas = false;
+    const giLights = beginGiLights(this.scene);
     for (let i = 0; i < worldLights.length; i++) {
       const l = worldLights[i]!;
       const slotted = l.type !== "area" || this.areaLit.has(l);
@@ -480,6 +482,8 @@ export class BabylonLighting implements LightingContributions {
         if (this.resolved.sun) this.applySun(entry.light);
         main = entry.light;
       }
+      // ADR 0784 §4: while GI lights the world, it lights with the same lights (the sun as the sky set it).
+      if (giLights && on) addGiLight(giLights, l.type, entry.light, l.castShadows, l === sun);
       // ADR 0699: a shadow-casting Light keeps its shadow map while it's off, undrawn, as it keeps its light (see `parked`):
       // otherwise turning it on (a lantern lit at dusk, a station's lights) recompiled every material it lights.
       // ADR 0783: a clustered light has no shadow map (under the many-lights pass a shadow-casting one is traced instead).
@@ -560,6 +564,7 @@ export class BabylonLighting implements LightingContributions {
       parked.mapSize = localShadowMapSize(e.type, mapSize);
       shadows.push(parked);
     }
+    endGiLights(giLights);
     setVirtualShadowRequests(this.scene, vsmTier, tier.shadowDistance, vsmRequests.end());
     this.selectContactShadows(world, camera, sun, tier.contactShadows);
     setAreaShapes(this.scene, this.shapedAreas);

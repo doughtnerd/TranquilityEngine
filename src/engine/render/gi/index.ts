@@ -57,7 +57,7 @@ export interface GlobalIlluminationOptions {
    * device's texture the publish kernel writes, `handle` what the probe-volume readers sample (the renderer's own
    * object). Without it the world probes aren't published.
    */
-  readonly volumeTexture?: (k: number, width: number, height: number, depth: number) => { readonly gpu: unknown; readonly handle: unknown };
+  readonly volumeTexture?: (k: number, width: number, height: number, depth: number) => { readonly gpu: unknown; readonly handle: unknown } | null;
 }
 
 /** One frame of the world's lighting (§4, §5). */

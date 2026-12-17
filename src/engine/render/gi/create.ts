@@ -116,9 +116,10 @@ class GpuGlobalIllumination implements GlobalIllumination {
     const [gx, gy, gz] = world.probeGrid;
     for (let k = 0; k < FIELD_CLIPMAPS; k++) {
       const made = options.volumeTexture?.(k, gx * 3, gy, gz) ?? null;
+      const gpu = made?.gpu as { createView(d: unknown): unknown } | null | undefined;
       this.volumeGpu.push(made?.gpu ?? null);
-      this.volumeViews.push(made ? (made.gpu as { createView(d: unknown): unknown }).createView({ dimension: "3d" }) : null);
-      if (made) volumes.push({ box: { center: [0, 0, 0], size: [0, 0, 0] }, counts: [gx, gy, gz], blendDistance: 0, normalBias: 0, intensity: 1, texture: made.handle });
+      this.volumeViews.push(gpu ? gpu.createView({ dimension: "3d" }) : null);
+      if (made && gpu) volumes.push({ box: { center: [0, 0, 0], size: [0, 0, 0] }, counts: [gx, gy, gz], blendDistance: 0, normalBias: 0, intensity: 1, texture: made.handle });
     }
     this.probeVolumes = { kind: "dynamic", volumes, version: 0 };
 
