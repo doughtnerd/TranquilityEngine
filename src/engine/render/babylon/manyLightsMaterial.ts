@@ -28,7 +28,11 @@
  *   same average visibility: Heitz, Hill and McGuire, "Combining Analytic Direct Illumination and Stochastic Shadows"
  *   (I3D 2018), the record's "stochastic shadows only" path. The whole light takes the ratio, not only the extra lobes:
  *   those lobes change the base layer per light too (clear coat's 1 − F over it, the anisotropic and iridescent GGX), so
- *   the pass's isotropic base lighting would be the wrong base for them.
+ *   the pass's isotropic base lighting would be the wrong base for them. The built-in shaders that replace a light's
+ *   lobes (T30) take the same path: hair (`MYCO_HAIR`, Marschner's R, TRT and TT), the eye (`MYCO_EYE`, the caustic
+ *   over the iris, under its clear-coat cornea) and skin when its lobes differ from the base layer per light
+ *   (`MYCO_SKIN_PREINTEGRATED`, `MYCO_SKIN_DUAL`, `MYCO_SSS_POWER`; skin on the subsurface pass with one lobe is the
+ *   base layer's and takes the pass). Their plugins come before this one, so their defines are set when it reads them.
  * - **Blended draws: the froxel ratio** (§7, T29; `MYCO_MANY_LIGHTS_FROXEL`). A draw that doesn't read the pass's
  *   textures (the transparent queues: no geometry-pass depth) by a camera whose pass samples a froxel volume for its fog
  *   (`setManyLightsFroxels`, volumetric fog's task) keeps the container's light in Babylon's loop, its `shadow` multiplied
@@ -156,10 +160,22 @@ function placeholder(scene: Scene, s: SceneState): RawTexture {
   return s.placeholder;
 }
 
-/** Whether `material` has a lobe the pass doesn't shade (§1: the pass shades the isotropic base layer only). */
-function extraLobes(material: Material): boolean {
+/**
+ * The built-in shaders' defines that mean a light's lobes are their own (T30): hair, the eye, and skin's pre-integrated
+ * diffuse, second specular lobe and diffuse shading power (`hairMaterial.ts`, `eyeMaterial.ts`, `skinMaterial.ts`).
+ */
+const OWN_LOBES = ["MYCO_HAIR", "MYCO_EYE", "MYCO_SKIN_PREINTEGRATED", "MYCO_SKIN_DUAL", "MYCO_SSS_POWER"] as const;
+
+/**
+ * Whether `material` has a lobe the pass doesn't shade (§1: the pass shades the isotropic base layer only): one of
+ * Babylon's, or a built-in shader's own (`OWN_LOBES`, read from the draw's `defines`).
+ */
+function extraLobes(material: Material, defines: MaterialDefines): boolean {
   const m = material as PBRMaterial;
-  return !!(m.clearCoat?.isEnabled || m.sheen?.isEnabled || m.anisotropy?.isEnabled || m.iridescence?.isEnabled || m.subSurface?.isTranslucencyEnabled);
+  if (m.clearCoat?.isEnabled || m.sheen?.isEnabled || m.anisotropy?.isEnabled || m.iridescence?.isEnabled || m.subSurface?.isTranslucencyEnabled) return true;
+  const d = defines as unknown as Record<string, unknown>;
+  for (let i = 0; i < OWN_LOBES.length; i++) if (d[OWN_LOBES[i]!] === true) return true;
+  return false;
 }
 
 class ManyLightsDefines extends MaterialDefines {
@@ -307,7 +323,7 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
 
   override prepareDefines(defines: ManyLightsDefines, scene: Scene, mesh: AbstractMesh): void {
     const pass = !drawsGeometryOnly(scene) && manyLightsView(scene, scene.activeCamera) !== null && drawTakesPart(mesh, this._material, "contactShadows");
-    const lobes = pass && extraLobes(this._material);
+    const lobes = pass && extraLobes(this._material, defines);
     defines.MYCO_MANY_LIGHTS = pass && !lobes;
     defines.MYCO_MANY_LIGHTS_RATIO = lobes;
     defines.MYCO_MANY_LIGHTS_AREAS = pass && (states.get(scene)?.areas ?? false);

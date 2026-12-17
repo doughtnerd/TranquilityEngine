@@ -13,6 +13,9 @@ import { describe, expect, it } from "vitest";
 import "../render/babylon/contactShadowMaterial";
 import type { ManyLightsVolume } from "../render/manyLights/index";
 import { manyLightsView, setManyLightsAreas, setManyLightsFroxels, setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import { DEFAULT_EYE_PARAMS, setEye } from "../render/babylon/eyeMaterial";
+import { setHair } from "../render/babylon/hairMaterial";
+import { DEFAULT_SKIN_PARAMS, setSkin } from "../render/babylon/skinMaterial";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 
 /** Lines holding nothing but ";" (a "!"-pattern replacement that stranded one; WebGL2's processing drops them). */
@@ -106,6 +109,42 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         setManyLightsView(scene, camera, null);
         expect(manyLightsView(scene, camera)).toBeNull();
         expect((await shaderText(new PBRMaterial("after", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+
+    it(`keeps hair, eye and skin lobes in Babylon's loop × the pass's ratio (T30) in ${language}${ubo ? " with uniform buffers" : ""}`, async () => {
+      const engine = nullEngine(language);
+      if (ubo) Object.defineProperty(engine, "supportsUniformBuffers", { get: () => true });
+      const scene = new Scene(engine);
+      try {
+        const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
+        scene.activeCamera = camera;
+        new PointLight("a", new Vector3(0, 2, 0), scene);
+        new PointLight("b", new Vector3(2, 0, 0), scene);
+        const box = CreateBox("box", { size: 1 }, scene);
+        const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setManyLightsView(scene, camera, { diffuse: t, specular: t });
+        const shaders: [string, (m: PBRMaterial) => void][] = [
+          ["hair", (m) => setHair(m, { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] })],
+          ["eye", (m) => setEye(m, DEFAULT_EYE_PARAMS)],
+          ["skin", (m) => setSkin(m, { ...DEFAULT_SKIN_PARAMS, translucency: 0 })], // its own lobes without the back-light
+        ];
+        for (const [name, setup] of shaders) {
+          const m = new PBRMaterial(name, scene);
+          setup(m);
+          const text = await shaderText(m, box);
+          expect(text.defines, name).toContain("#define MYCO_MANY_LIGHTS_RATIO");
+          expect(text.defines, name).not.toMatch(/#define MYCO_MANY_LIGHTS\n/);
+          const f = text.fragment;
+          const slots = count(f, /aggShadow\s*\+=\s*shadow\s*;/g);
+          expect(slots, name).toBeGreaterThanOrEqual(2);
+          for (let i = 0; i < slots; i++) {
+            expect(f, `${name}, light ${i}`).toMatch(new RegExp(`#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(CLUSTLIGHT${i}\\)\\nshadow \\*= mycoManyRatio;\\n#endif`));
+          }
+        }
       } finally {
         scene.dispose();
         engine.dispose();
