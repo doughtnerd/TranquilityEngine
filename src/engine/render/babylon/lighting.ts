@@ -240,6 +240,8 @@ export interface LightingOptions {
   studio?: HDRCubeTexture | null;
   /** How light cookies are read (ADR 0785 §2.2; default: the browser's decode of the asset). */
   decodeCookie?: CookieDecoder;
+  /** A render texture asset's texture, for render-texture cookies (ADR 0785 §2.2, ADR 0109; WebGPU). */
+  renderTexture?: (path: string) => BaseTexture | null;
 }
 
 /** A cookie light's pose this frame (`writeCookieRow`), reused. */
@@ -390,7 +392,7 @@ export class BabylonLighting implements LightingContributions {
   ) {
     this.environment = new BabylonEnvironment(scene, this.warnOnce, options.studio);
     this.ies = new BabylonIesProfiles(scene);
-    this.cookies = new BabylonCookieAtlas(scene, { decode: options.decodeCookie, warn: this.warnOnce });
+    this.cookies = new BabylonCookieAtlas(scene, { decode: options.decodeCookie, renderTexture: options.renderTexture, warn: this.warnOnce });
     // The light a World without Lights gets: the default rig's (ADR 0277).
     const { ambient, sun } = addDefaultLights(scene, "myco.default");
     this.defaults = [ambient, sun];

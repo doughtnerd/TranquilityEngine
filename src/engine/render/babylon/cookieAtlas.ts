@@ -11,8 +11,9 @@
  *   size (a tier change) writes them again without reading the files.
  * - **Full atlas.** The allocator evicts the least recently used cookies (none used this frame); a cookie evicted is
  *   written again when it comes back. The renderer warns once; a cookie that can't fit even then draws without it.
- * - **Render textures** (ADR 0109) as cookies need a copy on the GPU each frame they change; not built yet: such a light
- *   draws without its cookie, with a warning once.
+ * - **Render textures** (ADR 0109) as cookies are copied into their slot on the GPU each frame they are used, every level
+ *   (`cookieCopy.ts`; WebGPU only: on WebGL2 such a light draws without its cookie, with a warning once). A render texture
+ *   takes its own rectangle, sized from the render texture, and shows what its camera drew the frame before.
  * - **Size 0** (a tier written before cookies) is no atlas: no texture, every light draws without its cookie.
  *
  * Not public API (ADR 0010).
@@ -27,6 +28,8 @@ import { Assets } from "../../scene/Assets";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import { isRenderTexturePath } from "../renderTexture";
 import { CookieAtlas } from "../lights/cookieAtlas";
+import { cookieCopySize } from "../lights/cookieCopy";
+import { CookieCopies } from "./cookieCopy";
 import { cookieDecodeSize, cookieLevels, pointCookieSide, type CookieImage, type CookieProjection } from "../lights/cookieTexels";
 import { COOKIE_MAX_SIZE, type CookieRect } from "../lights/cookies";
 
@@ -79,6 +82,8 @@ export const decodeCookieImage: CookieDecoder = async (path) => {
 export interface CookieAtlasOptions {
   /** How cookie assets are read (default: the browser's, `decodeCookieImage`). */
   decode?: CookieDecoder;
+  /** A render texture asset's texture (ADR 0109), for render-texture cookies; without it they draw without their cookie. */
+  renderTexture?: (path: string) => BaseTexture | null;
   warn(key: string, message: string): void;
 }
 
@@ -89,6 +94,8 @@ interface CookieKeys {
   readonly directional: string;
   readonly point: string;
   readonly area: string;
+  /** A render texture asset (ADR 0109): copied on the GPU each frame it is used, not decoded. */
+  readonly renderTexture: boolean;
 }
 
 /** @internal The cookie atlas texture of one Babylon scene (ADR 0785 §2.2). */
@@ -100,8 +107,14 @@ export class BabylonCookieAtlas {
   /** Keys whose levels the current texture holds. */
   private readonly written = new Set<string>();
   private readonly evicted: string[] = [];
-  /** Each `cookie` path's normalized file and keys (null: a render texture). */
-  private readonly keys = new Map<string, CookieKeys | null>();
+  /** Each `cookie` path's normalized file and keys. */
+  private readonly keys = new Map<string, CookieKeys>();
+  /** Render-texture cookies' GPU copies, and the frame each key was last copied on. */
+  private readonly copies: CookieCopies;
+  private readonly copied = new Map<string, number>();
+  /** Whether render-texture cookies were warned as not drawn here. */
+  private copyWarned = false;
+  private readonly size2 = [0, 0];
   /** Keys warned as not fitting. */
   private readonly unfit = new Set<string>();
   private readonly decode: CookieDecoder;
@@ -111,6 +124,7 @@ export class BabylonCookieAtlas {
     private readonly options: CookieAtlasOptions,
   ) {
     this.decode = options.decode ?? decodeCookieImage;
+    this.copies = new CookieCopies(scene.getEngine());
   }
 
   /** The atlas's side in texels; 0 without one. */
@@ -136,6 +150,7 @@ export class BabylonCookieAtlas {
     this.atlas = null;
     this.allocator = null;
     this.written.clear();
+    this.copied.clear();
     this.unfit.clear();
     if (!want) return;
     this.allocator = new CookieAtlas(want);
@@ -149,14 +164,14 @@ export class BabylonCookieAtlas {
 
   /**
    * Cookie `path`'s rectangle for a light of `projection`, used on `frame`: placed, and its texels written, the first time
-   * it is asked for after its image is decoded. Null while it loads, without an atlas, for a render texture, or when it
-   * can't fit (each warned once).
+   * it is asked for after its image is decoded; a render texture's copied on the GPU, once a frame. Null while it loads,
+   * without an atlas, for a render texture that can't be copied here, or when it can't fit (each warned once).
    */
   rect(path: string, projection: CookieProjection, frame: number): CookieRect | null {
     const allocator = this.allocator;
     if (!allocator || !path) return null;
     const cookie = this.cookieOf(path);
-    if (!cookie) return null;
+    if (cookie.renderTexture) return this.renderTextureRect(allocator, cookie, projection, frame);
     const file = cookie.file;
     const image = this.image(file);
     if (!image) return null;
@@ -164,22 +179,55 @@ export class BabylonCookieAtlas {
     // A point light's cube is one octahedral square (as tall as a panorama, twice a cube's face).
     const side = pointCookieSide(image.width, image.height);
     const w = projection === "point" ? side : image.width, h = projection === "point" ? side : image.height;
-    const rect = allocator.place(key, w, h, frame, this.evicted);
-    for (const gone of this.evicted) {
-      this.written.delete(gone);
-      this.options.warn(`cookie|full|${this.size}`, `the cookie atlas (${this.size}²) is full; the least recently seen cookies are dropped and drawn again when they come back. Use fewer or smaller cookies, or a tier with a larger atlas.`);
-    }
-    this.evicted.length = 0;
-    if (!rect) {
-      if (this.unfit.has(key)) return null; // warned (no message built each frame)
-      this.unfit.add(key);
-      this.options.warn(`cookie|nofit|${key}|${this.size}`, `the cookie "${file}" doesn't fit in the cookie atlas (${this.size}²) beside the cookies in view; its light draws without it.`);
-      return null;
-    }
+    const rect = this.place(allocator, key, file, w, h, frame);
+    if (!rect) return null;
     if (!this.written.has(key)) {
       this.write(image, projection, rect);
       this.written.add(key);
     }
+    return rect;
+  }
+
+  /** Place `key` (of cookie `file`) at `w × h`, forgetting what it evicted; null when it can't fit (warned once). */
+  private place(allocator: CookieAtlas, key: string, file: string, w: number, h: number, frame: number): CookieRect | null {
+    const rect = allocator.place(key, w, h, frame, this.evicted);
+    for (const gone of this.evicted) {
+      this.written.delete(gone);
+      this.copied.delete(gone);
+      this.copies.forget(gone);
+      this.options.warn(`cookie|full|${this.size}`, `the cookie atlas (${this.size}²) is full; the least recently seen cookies are dropped and drawn again when they come back. Use fewer or smaller cookies, or a tier with a larger atlas.`);
+    }
+    this.evicted.length = 0;
+    if (rect) return rect;
+    if (this.unfit.has(key)) return null; // warned (no message built each frame)
+    this.unfit.add(key);
+    this.options.warn(`cookie|nofit|${key}|${this.size}`, `the cookie "${file}" doesn't fit in the cookie atlas (${this.size}²) beside the cookies in view; its light draws without it.`);
+    return null;
+  }
+
+  /**
+   * A render texture's rectangle (ADR 0109): sized from the render texture, its levels copied from it on the GPU once a
+   * frame. Null where it can't be copied (warned once), before its first copy has been drawn, or when it can't fit.
+   */
+  private renderTextureRect(allocator: CookieAtlas, cookie: CookieKeys, projection: CookieProjection, frame: number): CookieRect | null {
+    const atlas = this.atlas!.getInternalTexture();
+    const source = this.options.renderTexture?.(cookie.file)?.getInternalTexture() ?? null;
+    const why = atlas && source ? this.copies.unavailable(atlas) : null;
+    if (!atlas || !source || why) {
+      if (!this.copyWarned) {
+        this.copyWarned = true;
+        this.options.warn("cookie|rendertexture", `a light's cookie is the render texture "${cookie.file}", and ${why ?? "it isn't in the project"}; its light draws without it.`);
+      }
+      return null;
+    }
+    const key = cookie[projection];
+    cookieCopySize(projection, source.width, source.height, this.size2);
+    const rect = this.place(allocator, key, cookie.file, this.size2[0]!, this.size2[1]!, frame);
+    if (!rect) return null;
+    const last = this.copied.get(key);
+    if (last === frame) return rect;
+    if (!this.copies.draw(key, atlas, source, rect, projection)) return last === undefined ? null : rect;
+    this.copied.set(key, frame);
     return rect;
   }
 
@@ -196,18 +244,14 @@ export class BabylonCookieAtlas {
     return null;
   }
 
-  /**
-   * A light's `cookie` path, normalized, and its allocator keys per projection, made once a path (no string building per
-   * frame); null for a render texture (warned once).
-   */
-  private cookieOf(path: string): CookieKeys | null {
+  /** A light's `cookie` path, normalized, and its allocator keys per projection, made once a path (no string building per frame). */
+  private cookieOf(path: string): CookieKeys {
     let c = this.keys.get(path);
     if (c === undefined) {
       const file = normalizeAssetPath(path);
-      c = isRenderTexturePath(file) ? null : { file, spot: `spot|${file}`, directional: `directional|${file}`, point: `point|${file}`, area: `area|${file}` };
+      c = { file, spot: `spot|${file}`, directional: `directional|${file}`, point: `point|${file}`, area: `area|${file}`, renderTexture: isRenderTexturePath(file) };
       this.keys.set(path, c);
     }
-    if (!c) this.options.warn("cookie|rendertexture", "a light's cookie is a render texture; render-texture cookies aren't drawn yet, so its light draws without it.");
     return c;
   }
 
@@ -235,11 +279,14 @@ export class BabylonCookieAtlas {
       this.allocator?.evict(key);
       this.written.delete(key);
       this.unfit.delete(key);
+      this.copied.delete(key);
+      this.copies.forget(key);
     }
   }
 
   dispose(): void {
     this.setSize(0);
+    this.copies.dispose();
     this.images.clear();
   }
 }

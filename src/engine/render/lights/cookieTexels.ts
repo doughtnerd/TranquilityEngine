@@ -99,7 +99,7 @@ const acc = [0, 0, 0];
 const dir = [0, 0, 0];
 
 /** How a point cookie's image holds its cube (see the module): a panorama, or faces of this many columns and rows. */
-interface CubeLayout {
+export interface CubeLayout {
   readonly columns: number;
   readonly rows: number;
   /** Each face's (column, row, turned half a turn), in the order +X, −X, +Y, −Y, +Z, −Z; empty for a panorama. */
@@ -112,8 +112,8 @@ const STRIP_V: CubeLayout = { columns: 1, rows: 6, faces: [0, 1, 2, 3, 4, 5].map
 const CROSS_H: CubeLayout = { columns: 4, rows: 3, faces: [[2, 1, false], [0, 1, false], [1, 0, false], [1, 2, false], [1, 1, false], [3, 1, false]] };
 const CROSS_V: CubeLayout = { columns: 3, rows: 4, faces: [[2, 1, false], [0, 1, false], [1, 0, false], [1, 2, false], [1, 1, false], [1, 3, true]] };
 
-/** The layout an image of `width × height` holds, by its aspect ratio. */
-function cubeLayout(width: number, height: number): CubeLayout {
+/** The layout an image of `width × height` holds, by its aspect ratio (a panorama has no faces). */
+export function cubeLayout(width: number, height: number): CubeLayout {
   if (width === 6 * height) return STRIP_H;
   if (height === 6 * width) return STRIP_V;
   if (3 * width === 4 * height) return CROSS_H;
@@ -287,6 +287,23 @@ function address(projection: CookieProjection, i: number, j: number, w: number, 
 }
 
 const at = [0, 0];
+const range = [0, 0, 0, 0];
+
+/**
+ * Level `k`'s texels of a cookie's slot (its rectangle and border) that lie wholly inside it (see the module's **Mips**):
+ * `out` = x, y, width, height in atlas texels at that level. False when none do (the chain ends before `rect.mips`).
+ */
+export function cookieLevelRange(rect: CookieRect, k: number, out: number[]): boolean {
+  const step = 2 ** k;
+  const sx = rect.x - COOKIE_BORDER, sy = rect.y - COOKIE_BORDER;
+  const x0 = Math.ceil(sx / step), x1 = Math.floor((sx + rect.width + 2 * COOKIE_BORDER) / step);
+  const y0 = Math.ceil(sy / step), y1 = Math.floor((sy + rect.height + 2 * COOKIE_BORDER) / step);
+  out[0] = x0;
+  out[1] = y0;
+  out[2] = x1 - x0;
+  out[3] = y1 - y0;
+  return x1 > x0 && y1 > y0;
+}
 
 /**
  * Every level of a cookie's slot in the atlas (see the module): level 0 first, each as the atlas texels wholly inside
@@ -312,12 +329,8 @@ export function cookieLevels(image: CookieImage, projection: CookieProjection, r
   const gaussian = projection === "area";
   const levels: CookieLevel[] = [encode(0, px0, py0, pw, sh, prev)];
   for (let k = 1; k < rect.mips; k++) {
-    const step = 1 << k;
-    // Level k's texels wholly inside the slot.
-    const x0 = Math.ceil(sx / step), x1 = Math.floor((sx + sw) / step);
-    const y0 = Math.ceil(sy / step), y1 = Math.floor((sy + sh) / step);
-    const lw = x1 - x0, lh = y1 - y0;
-    if (lw <= 0 || lh <= 0) break;
+    if (!cookieLevelRange(rect, k, range)) break;
+    const x0 = range[0]!, y0 = range[1]!, lw = range[2]!, lh = range[3]!;
     const next = new Float32Array(lw * lh * 3);
     for (let y = 0; y < lh; y++) {
       for (let x = 0; x < lw; x++) {

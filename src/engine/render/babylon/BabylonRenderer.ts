@@ -235,7 +235,8 @@ export class BabylonRenderer {
     this.scene = scene;
     this.layered = new DefaultLayerSweep(scene);
 
-    this.lighting = new BabylonLighting(scene, thumbnail ? { studio: thumbnail.studio } : {});
+    // Render-texture cookies read the render textures made just below, when a frame first asks.
+    this.lighting = new BabylonLighting(scene, { ...(thumbnail ? { studio: thumbnail.studio } : {}), renderTexture: (path) => this.renderTextures.texture(path) });
     this.graphShared.mainLight = this.lighting.mainLight;
     this.frame = new BabylonFrame(scene);
     this.frame.beforeView = (camera, view) => {
