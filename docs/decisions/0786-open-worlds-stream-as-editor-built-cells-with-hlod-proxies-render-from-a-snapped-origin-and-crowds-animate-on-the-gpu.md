@@ -900,3 +900,59 @@ yet; that is wave 2 onward.
 - **To measure (wave 0 spikes):** S1 streaming budgets (defaults kept: 2 ms, 4 cells, 256 colliders, 64 nodes, 8,000
   rows a frame), S2 the cost of double-precision propagation, S3 HLOD error and triangle counts (merged default 0.5 m),
   S4 crowd step ms at 5,000 agents, palette bytes, f16 palettes, the tier 3 gate.
+
+## As built: wave 2 (part A)
+
+T12, T13, T15 and T18 on `claude/m8-wave2a` (2026-12-17). The pieces work through their ports and are tested headless;
+the facade that wires them into a World (T28), the static block's apply half (T14) and the crowd draws (T19) are later
+tasks.
+
+- **T12, the classifier and the build.** `scene/partition/classify.ts` sorts nodes into static, actor groups (an
+  instance goes whole; references join by union-find; a group with a persistent member, or with no bounds, is
+  persistent), persistent, and forced modes inherited; LOD members go to their group's cell. One rule beyond §1.2: a
+  **manager** (an `auto` node that can't be static and has no bounds of its own, such as a root holding a clock
+  behaviour) is persistent alone and doesn't pull its subtree with it; without it a whole city went persistent.
+  Problems: forced static that can't be, a static node referenced, too large for the top level, past the physics
+  extent, a layer on a persistent node. `editor/partition/build.ts` writes draw and collider rows, the `statics`,
+  `lodGroups`, `shapes` and `actors` sections (`cellSections.ts` types them), layer runs, the manifest and the
+  persistent scene, with a content hash and the cache folder `.myco/partition/<hash>`; `tools/partition.mjs` runs it
+  headless (`--status` exits 1 when stale).
+  - Contract extensions to `cellFile.ts`: `DRAW_FLAGS` gained `NO_DECALS`, `NO_DISTANCE_FIELD` and two occlusion-role
+    bits (`OCCLUSION_ROLES`), and the layer bits moved to 8–15; `CellHeader.layerRuns` groups rows by content layer.
+  - Scripts' node names: only string literals passed to `find(` count as references (a scan of every string literal
+    made false references).
+  - The cell's asset table holds full mesh references (`model.glb#mesh`). Terrain colliders stream with their terrain
+    tile (§1.9) and are skipped. Prefabs named by actor fragments aren't in the cell's asset table yet: the persistent
+    scene's load has them; streaming them with the cell is a follow-up.
+  - Night city (copy with partition on): 42 cells, 15,724 draw rows, 0 collider rows, 22,525 static nodes, 1,348 actor
+    nodes, 572 persistent, 375 KB of cells, 3.9 s on the build machine (Node, one thread).
+- **T13, the loader.** `cellLoaderCore.ts` is the worker's work (open: head and TOC; load: range read, inflate, copy into
+  the pooled buffer, check magic, version, key and whole rows, parse and check the JSON sections; cancel: abort, the
+  buffer still comes back); `cellLoader.worker.ts` wires it to `self` with an HTTP range fetch that also accepts a 200.
+  `cellLoader.ts` is the game thread's `CellLoader`: buffers from the pool sized from the TOC, asset references in
+  residency, loaded when both are done, views over the buffer for activation (`cell(key)`). Loads carry an id, so a
+  cell cancelled and wanted again has two loads in flight safely. JSON sections are parsed in the worker and
+  structured-cloned back (S1 measures whether that clone is worth moving).
+- **T15, activation.** `activation.ts` is the `CellActivator`: rows shown in one call, colliders added up to
+  `collidersPerFrame` a frame, actor groups spawned up to `actorNodesPerFrame` nodes a frame (a group bigger than a
+  frame's budget goes alone), all by content layer; deactivation reverses it in the same budgets. Budgets restart when
+  the deadline changes (one per service tick); a hold has none. Allocation-free once a cell's progress record exists.
+  - Deviation: `start()` runs at the World's next step through the ordinary lifecycle, not in per-cell budgeted slices
+    of `runPendingStarts`; `awake` and `onEnable` run as each group is made.
+  - `cellActors.ts` instantiates groups with `instantiateFile` under the partitioned scene's node.
+  - The physics plugin's `cellBodies.ts`: `CellColliders` (one fixed body per cell at origin less the physics origin;
+    mesh shapes through a port, skipped and counted without one) and `BodyFreezer` (dynamic bodies over a cell not
+    active made kinematic with their velocities kept, checked once a second; `dynamicBodies(world)` lists them). The
+    frozen count isn't a Profiler row yet (T30).
+  - Navigation (frozen, needs only): a navmesh tile set per cell, added on activation and removed on deactivation
+    through the same `CellActivator` slices; tiles keyed by cell key; links across cell borders baked with both cells.
+- **T18, crowd kernels.** `render/crowds/rules.ts` holds the decisions in KSL (clip frames and blend, palette cadence,
+  plane and distance culling, LOD slots, the bin map entry, the pyramid level and test), tested as JavaScript.
+  `culling.ts`: clear, count (writing each agent's bin and its `CrowdAgentView`) and scatter at 64 invocations, the
+  prefix sum in one workgroup of 256 (it zeroes counts again for the scatter's cursor), with the `CrowdCulling` host;
+  `palette.ts`: the palette pass (a bone a row per invocation, double-buffered by frame parity, tier 2 copied on its
+  off frames, culled agents skipped) with the `CrowdPalettes` host. WGSL validated by naga.
+  - Deviations: the count, prefix and scatter are crowd-local until the binning move into `gpuKernels/`; occlusion is
+    one phase against last frame's pyramid at this frame's position.
+- **To measure:** S1 the worker's fetch, inflate, parse and clone per cell; activation's colliders and nodes per
+  frame against the 2 ms budget; S4 the palette pass and culling on GPU (0.15 ms and 0.1 ms targets).
