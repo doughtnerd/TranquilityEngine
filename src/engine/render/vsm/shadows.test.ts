@@ -7,7 +7,7 @@ import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { createVirtualShadows, type VsmCapacities, type VsmCasterState, type VsmMapsState, type VsmViewState } from "./index";
-import { BIN, COUNTERS, LIGHT, LIST, LISTS, MAX_SLOTS, NO_PAGE, NONE, PARAMS } from "./layout";
+import { BIN, COUNTERS, LIGHT, LIST, LISTS, MAP_KIND, MAX_SLOTS, NO_PAGE, NONE, PARAMS } from "./layout";
 import { LOCAL_ENTRIES } from "./pageMath";
 import { BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL, CULL_KERNEL } from "./cull";
 import { INVALIDATE_KERNEL } from "./invalidate";
@@ -224,6 +224,36 @@ describe("createVirtualShadows (ADR 0782)", () => {
     expect(made.groups).toBe(groups);
     shadows.markView(enc, view, viewState({ depth: { label: "depth B" } }));
     expect(made.groups).toBe(groups + 1);
+  });
+
+  it("writes the frame's local lights for forward lookups after the views' slots, view-independent (ADR 0782 §5)", () => {
+    const { shadows, enc, buffer } = setup();
+    expect(shadows.firstForwardLight).toBe(CAPACITIES.views * MAX_SLOTS);
+    expect(buffer("vsm lights").size).toBe((CAPACITIES.views * MAX_SLOTS + CAPACITIES.localLights) * LIGHT.WORDS * 4);
+    const point = { id: 7, kind: "point" as const, position: [-4, 1, 0], range: 6, toClip: new Array(96).fill(0), texel: 0.0001, invalidate: false, normalBias: 0.05 };
+    shadows.setMaps({ ...maps, locals: [{ ...maps.locals[0]!, normalBias: 0.03 }, point], localCount: 2 });
+    shadows.encodeFrame(enc);
+    const u = new Uint32Array(buffer("vsm lights").bytes.buffer);
+    const f = new Float32Array(buffer("vsm lights").bytes.buffer);
+    const row = (i: number) => (shadows.firstForwardLight + i) * LIGHT.WORDS;
+    // The spot's one map is the first local row, the point light's six follow; no view has marked yet.
+    expect([u[row(0) + LIGHT.FIRST_MAP], u[row(0) + LIGHT.KIND], u[row(1) + LIGHT.FIRST_MAP], u[row(1) + LIGHT.KIND]]).toEqual([14, MAP_KIND.SPOT, 15, MAP_KIND.POINT]);
+    expect([f[row(0) + LIGHT.POSITION], f[row(0) + LIGHT.POSITION + 2], f[row(0) + LIGHT.RANGE], f[row(1) + LIGHT.POSITION], f[row(1) + LIGHT.RANGE]]).toEqual([1, 3, 15, -4, 6]);
+    expect([f[row(0) + LIGHT.NORMAL_BIAS], f[row(1) + LIGHT.NORMAL_BIAS]]).toEqual([Math.fround(0.03), Math.fround(0.05)]);
+    // A light gone: its row (and any past the frame's lights) reads no maps, so a draw lights it unshadowed.
+    shadows.setMaps({ ...maps, locals: [point], localCount: 1 });
+    shadows.encodeFrame(enc);
+    expect([u[row(0) + LIGHT.FIRST_MAP], u[row(1) + LIGHT.FIRST_MAP]]).toEqual([15, NONE]);
+    expect([f[row(0) + LIGHT.POSITION], f[row(1) + LIGHT.POSITION], f[row(1) + LIGHT.RANGE]]).toEqual([-4, 0, 0]);
+    // A light the map table refuses (no rows left: two maps of seven rows' worth here) reads no maps either.
+    const third = { ...point, id: 9 };
+    shadows.setMaps({ ...maps, locals: [point, third], localCount: 2 });
+    shadows.encodeFrame(enc);
+    expect(u[row(1) + LIGHT.FIRST_MAP]).toBe(NONE);
+    // Views' rows are their own: marking a view leaves the forward rows as they are.
+    const view = shadows.addView()!;
+    shadows.markView(enc, view, viewState());
+    expect(u[row(0) + LIGHT.FIRST_MAP]).toBe(15);
   });
 
   it("records a view's page management and culling: six indirect dispatches, each armed from its list", () => {

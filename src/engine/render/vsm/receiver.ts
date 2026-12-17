@@ -17,10 +17,24 @@
  * at 0, sun level bias, normal bias in texels; `p1`: normal bias in metres, sun levels (the map table's first rows),
  * static and composite pool columns.
  *
- * References: Sundial (MIT, `increasinglyHuman/poqpoq-sundial` at `124a4fd`) `SundialBabylon.ts:1163-1177`.
+ * `mycoVsmLocalLight(record, world, normal, footprint, localBias, normalBias, columns)` (the local lights' forward lookup,
+ * after wave 4): a shadowed spot or point light's visibility at `world`, from its row `record` of the core's light records
+ * (`VirtualShadows.firstForwardLight`, the same lights and maps the views' masks project). The point light's face from
+ * the direction, the mip from the footprint (`footprint` metres a pixel at the point) plus `localBias` (the tier's
+ * `localLodBias` and pool pressure, as marking's), the first mip from there with a page (a live map's last mip always
+ * has one), the receiver moved along its normal by `normalBias` texels of that mip plus the Light's `shadowNormalBias`,
+ * then one texel toward the light, as the projection (`project.ts`'s `vsmLocalShadow`); then one 2 × 2 compare, not the
+ * projection's PCF or SMRT. Lit outside the light's range, outside a spot's square, and for a light with no maps this
+ * frame (`vsmLocalReaches`). `columns`: the static and composite pools' columns. Its one more binding is
+ * `VSM_RECEIVER_LOCAL_DECLARATIONS` (the light records), kept apart so a pass reading only the sun (volumetric fog)
+ * binds nothing more.
+ *
+ * References: Sundial (MIT, `increasinglyHuman/poqpoq-sundial` at `124a4fd`) `SundialBabylon.ts:1163-1177`; Unreal
+ * Engine's VSM documentation (forward-shaded translucency samples the virtual maps directly).
  */
-import { ENTRY_FLAGS, ITEM, LIST, LISTS, MAP, NO_PAGE, PAGE_ENTRY, PAGE_MASK } from "./layout";
-import { PAGE_MATH, PAGE_TEXELS } from "./pageMath";
+import { ENTRY_FLAGS, ITEM, LIGHT, LIST, LISTS, MAP, NO_PAGE, PAGE_ENTRY, PAGE_MASK } from "./layout";
+import { LOCAL_MIPS, PAGE_MATH, PAGE_TEXELS } from "./pageMath";
+import { VSM_LOCAL_MAPS } from "./rules";
 
 /** The names a material binds the lookup's resources under. */
 export const VSM_RECEIVER_BINDINGS = {
@@ -30,6 +44,8 @@ export const VSM_RECEIVER_BINDINGS = {
   items: "mycoVsmItems",
   staticPool: "mycoVsmStaticPool",
   compositePool: "mycoVsmCompositePool",
+  /** The local lookup's: the core's light records (`VsmBuffers.lights`). */
+  lights: "mycoVsmLights",
 } as const;
 
 const N = VSM_RECEIVER_BINDINGS;
@@ -40,8 +56,13 @@ const VALID = ENTRY_FLAGS.ALLOCATED | ENTRY_FLAGS.VALID;
 const hex = (n: number) => `0x${(n >>> 0).toString(16)}u`;
 
 // The vector reads below take whole vec4s of the map row: check the layout still puts each where it reads it.
-if (MAP.TO_LIGHT !== 0 || MAP.KIND !== 16 || MAP.LEVEL !== 17 || MAP.TABLE !== 18 || MAP.ORIGIN_X !== 20 || MAP.ORIGIN_Y !== 21 || MAP.DEPTH_NEAR !== 28 || MAP.DEPTH_FAR !== 29 || PAGE_ENTRY.STATIC !== 0 || PAGE_ENTRY.COMPOSITE !== 1 || ITEM.ENTRY !== 0) {
+if (MAP.TO_LIGHT !== 0 || MAP.KIND !== 16 || MAP.LEVEL !== 17 || MAP.TABLE !== 18 || MAP.ORIGIN_X !== 20 || MAP.ORIGIN_Y !== 21 || MAP.TEXEL !== 24 || MAP.DEPTH_NEAR !== 28 || MAP.DEPTH_FAR !== 29 || PAGE_ENTRY.STATIC !== 0 || PAGE_ENTRY.COMPOSITE !== 1 || ITEM.ENTRY !== 0) {
   throw new Error("vsm receiver: the map, page entry or item layout moved");
+}
+// The local lookup reads a light record as four vec4s: position and range, then (past the rectangle) the depth range,
+// first map and kind, then softness and normal bias.
+if (LIGHT.WORDS !== 16 || LIGHT.POSITION !== 0 || LIGHT.RANGE !== 3 || LIGHT.FIRST_MAP !== 10 || LIGHT.KIND !== 11 || LIGHT.NORMAL_BIAS !== 13) {
+  throw new Error("vsm receiver: the light layout moved");
 }
 
 /** The resources' declarations (a material's processor gives them their groups and bindings). */
@@ -53,8 +74,13 @@ var ${N.staticPool}: texture_depth_2d;
 var ${N.compositePool}: texture_depth_2d;
 `;
 
-/** The page math the lookup uses (`pageMath.ts`'s KSL), then the lookup. */
+/** The local lookup's one more resource (after `VSM_RECEIVER_DECLARATIONS`). */
+export const VSM_RECEIVER_LOCAL_DECLARATIONS = /* wgsl */ `var<storage, read> ${N.lights} : array<vec4f>;
+`;
+
+/** The page math the lookups use (`pageMath.ts`'s KSL, the local maps' rules), then the sun's lookup. */
 export const VSM_RECEIVER_FUNCTIONS = `${PAGE_MATH.text("wgsl")}
+${VSM_LOCAL_MAPS.text("wgsl")}
 
 fn mycoVsmPoolDepth(composite: bool, at: vec2i) -> f32 {
   if (composite) { return textureLoad(${N.compositePool}, at, 0); }
@@ -110,6 +136,76 @@ fn mycoVsmSun(world: vec3f, normal: vec3f, distance: f32, p0: vec4f, p1: vec4f) 
       }
     }
     k += 1;
+  }
+  return 1.0;
+}
+`;
+
+const LIGHT_ROW = LIGHT.WORDS / 4;
+
+/** The local lights' lookup (after `VSM_RECEIVER_FUNCTIONS`, with `VSM_RECEIVER_LOCAL_DECLARATIONS`). */
+export const VSM_RECEIVER_LOCAL_FUNCTIONS = /* wgsl */ `
+fn mycoVsmToClip(m: u32) -> mat4x4f {
+  let row = m * ${MAP_ROW}u;
+  return mat4x4f(${N.maps}[row], ${N.maps}[row + 1u], ${N.maps}[row + 2u], ${N.maps}[row + 3u]);
+}
+
+/** Local map m's page at \`mip\` under clip-space point \`clip\`: the 2 × 2 compare, or −1 where it has no valid page. */
+fn mycoVsmLocalPage(m: u32, mip: i32, clip: vec4f, columns: vec2f) -> f32 {
+  if (clip.w <= 0.0) { return -1.0; }
+  let ndc = clip.xy / clip.w;
+  if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) { return -1.0; }
+  let pages = vsmMipPages(mip);
+  let x = vsmNdcPage(ndc.x, pages);
+  let y = vsmNdcPage(ndc.y, pages);
+  let table = bitcast<u32>(${N.maps}[m * ${MAP_ROW}u + ${MAP.TABLE >> 2}u].${"xyzw"[MAP.TABLE % 4]});
+  let entry = table + u32(vsmLocalEntry(mip, x, y));
+  let word = ${N.pageTable}[entry].x;
+  if ((word & ${hex(VALID)}) != ${hex(VALID)}) { return -1.0; }
+  let c = ${N.pageTable}[entry].y;
+  let composite = c != ${hex(NO_PAGE)} && c < ${N.lists}[${COMPOSE_COUNT}u] && ${N.items}[${N.lists}[${COMPOSE_FIRST}u] + c].x == entry;
+  var page = word & ${hex(PAGE_MASK)};
+  var cols = u32(columns.x);
+  if (composite) {
+    page = c;
+    cols = u32(columns.y);
+  }
+  let pageOrigin = vec2i(vec2u(page % cols, page / cols) * ${PAGE_TEXELS}u);
+  let t = vsmLocalPageTexel(ndc, mip, x, y) - 0.5;
+  let base = vec2i(floor(t));
+  let d = clip.z / clip.w;
+  let lo = vec2i(0);
+  let hi = vec2i(${PAGE_TEXELS - 1});
+  let s00 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base, lo, hi)));
+  let s10 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 0), lo, hi)));
+  let s01 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(0, 1), lo, hi)));
+  let s11 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 1), lo, hi)));
+  return vsmBilinear(vec4f(s00, s10, s01, s11), t - floor(t));
+}
+
+fn mycoVsmLocalLight(record: u32, world: vec3f, normal: vec3f, footprint: f32, localBias: f32, normalBias: f32, columns: vec2f) -> f32 {
+  let at = record * ${LIGHT_ROW}u;
+  let sphere = ${N.lights}[at];
+  let ints = bitcast<vec4u>(${N.lights}[at + ${LIGHT.FIRST_MAP >> 2}u]);
+  let firstMap = ints.${"xyzw"[LIGHT.FIRST_MAP % 4]};
+  let kind = i32(ints.${"xyzw"[LIGHT.KIND % 4]});
+  let lightBias = ${N.lights}[at + ${LIGHT.NORMAL_BIAS >> 2}u].${"xyzw"[LIGHT.NORMAL_BIAS % 4]};
+  if (!vsmLocalReaches(firstMap, world - sphere.xyz, sphere.w)) { return 1.0; }
+  var n = vec3f(0.0);
+  if (dot(normal, normal) > 0.0) { n = normalize(normal); }
+  let m0 = u32(vsmLocalMap(i32(firstMap), kind, world - sphere.xyz));
+  let w0 = (mycoVsmToClip(m0) * vec4f(world, 1.0)).w;
+  if (w0 <= 0.0) { return 1.0; }
+  let texel0 = ${N.maps}[m0 * ${MAP_ROW}u + ${MAP.TEXEL >> 2}u].${"xyzw"[MAP.TEXEL % 4]};
+  for (var k = vsmLocalMip(footprint, w0, texel0, localBias); k < ${LOCAL_MIPS}; k++) {
+    let texel = vsmLocalTexel(texel0, w0, k);
+    let biased = world + n * (normalBias * texel + lightBias);
+    let toLight = sphere.xyz - biased;
+    let distance = length(toLight);
+    if (distance <= texel) { return 1.0; }
+    let m = u32(vsmLocalMap(i32(firstMap), kind, biased - sphere.xyz));
+    let v = mycoVsmLocalPage(m, k, mycoVsmToClip(m) * vec4f(biased + toLight * (texel / distance), 1.0), columns);
+    if (v >= 0.0) { return v; }
   }
   return 1.0;
 }

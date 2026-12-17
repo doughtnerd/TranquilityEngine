@@ -727,6 +727,46 @@ redrawn, a slot traded with hysteresis.
 **References for wave 4:** Unreal Engine's VSM documentation (local lights: a map with mips per spot light, six per
 point light, pages invalidated when the light moves; SMRT for local lights toward the source radius).
 
+## As built: local lights' forward lookup (after wave 4)
+
+Wave 4's open item: blended draws and draws into a target of another size (probe faces, half-resolution passes) lit
+virtually shadowed spot and point lights unshadowed. Built without a GPU as waves 3 and 4 (KSL rules run as JavaScript,
+the receiver's and the lit material's WGSL validated with naga 31, wiring tested on NullEngine and the fake device).
+
+- **Forward records.** The core writes the frame's local lights (`setMaps`' order) after the views' slots in
+  `VsmBuffers.lights`, from `VirtualShadows.firstForwardLight`: position, range, first map, kind and the Light's
+  `shadowNormalBias` (`VsmLocalState.normalBias`, from `VsmLocalMaps.normalBias`, which redraws no page). A light the
+  map table refused, and every row past the frame's lights, has `FIRST_MAP` `NONE`. The rows are view-independent, so
+  any camera and every probe face reads them; the buffer grows by `localLights` rows (1 KB).
+- **The lookup** is `vsm/receiver.ts`'s `mycoVsmLocalLight` (`VSM_RECEIVER_LOCAL_DECLARATIONS`,
+  `VSM_RECEIVER_LOCAL_FUNCTIONS`, kept apart from the sun's so volumetric fog binds nothing more): the projection's
+  `vsmLocalShadow` up to the filter (the face from the direction, the footprint's mip plus `localLodBias` and pool
+  pressure, the first mip with a valid page, the normal bias in that mip's texels plus the Light's, one texel toward the
+  light), then one 2 × 2 compare in place of PCF or SMRT. Its rules are KSL in `vsm/rules.ts`'s `VSM_LOCAL_MAPS`
+  (`vsmLocalReaches`: no maps or out of range reads lit, never black; `vsmLocalPageTexel`; `vsmBilinear`; with
+  `vsmLocalMap` and `vsmLocalTexel` moved there), which the kernels and the receiver share.
+- **The material** (`virtualShadowMaterial.ts`): where the mask doesn't fit (blended, or another target size),
+  `mycoVsmSlots0/1` hold each of the mesh's first eight lights' forward row (`VsmMaterialState.forwardLight`, −1 none),
+  `mycoVsm.z` the local mip bias, and the draw binds the light records as `mycoVsmLights` (five storage buffers in the
+  fragment stage). The mask's slots are read only where it fits.
+- **Footprint of other targets.** A draw into a target that isn't its camera's size took the camera's footprint (finer
+  than a probe face's); it now takes its own, from the scene's projection that draw and the target's height, for the sun's
+  lookup too.
+- **Cost a pixel, per shadowed local light:** 3 record reads, the first face's transform and texel (5 vec4 reads, one
+  transform), then per mip tried the face's transform (4 reads, one transform), a table read, a page-table read (3 more
+  on a composite page) and 4 depth loads: about 17 reads and 4 loads at the first mip, the common case; up to 8 mips.
+  No sampler.
+- **Limits.** A light in no view's slots has no maps, so a probe or blended draw lights it unshadowed (as an opaque draw
+  does); an opaque draw lights a light it has no slot for unshadowed even when another view gave it maps. Probe captures
+  run before the frame's VSM task, so they read the frame before's maps and rows (both of the same frame). Forward
+  draws mark no pages: they read what the views marked, else coarser, down to the always-resident last mip. A hard
+  2 × 2 compare: no soft shadows forward.
+
+**To tune on GPU:** whether forward draws want the 3 × 3 PCF (16 loads) over the 2 × 2; the forward mip bias. Check:
+a glass pane and particles under a spot and a point light (shadow matches the opaque surface behind at the same depth),
+a probe capture beside a shadowed lamp (shadows in the reflection; no black faces), point faces' seams in a blended
+draw, a light parked or past the 16-light capacity (lit, not black).
+
 ## References
 
 - **Unreal Engine documentation:**

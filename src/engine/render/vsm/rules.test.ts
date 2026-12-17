@@ -388,3 +388,38 @@ describe("local-light rules (ADR 0782 §5, wave 4 T23)", () => {
     expect(length(0.05, 0.05, 0.01)).toBe(0.01);
   });
 });
+
+describe("the forward lookup's local rules (ADR 0782 §5 \"Forward lookups\", after wave 4)", () => {
+  it("shadows a point only from a light with maps this frame, within its range: a light without maps reads lit", () => {
+    const reaches = fn("vsmLocalReaches") as (firstMap: number, d: number[], range: number) => boolean;
+    expect(reaches(14, [3, 0, 4], 6)).toBe(true);
+    expect(reaches(14, [3, 0, 4], 5)).toBe(true); // on the range's sphere
+    expect(reaches(14, [3, 0, 4.01], 5)).toBe(false);
+    expect(reaches(NONE, [0, 0, 0], 6)).toBe(false); // refused maps, or no row: lit, never black
+    expect(reaches(0, [0, 1, 0], 6)).toBe(true); // map row 0 is a map
+  });
+
+  it("places an ndc point in its page of a mip, in texels from the page's top-left (rows run down)", () => {
+    const at = fn("vsmLocalPageTexel") as (ndc: number[], mip: number, x: number, y: number) => number[];
+    const page = fn("vsmNdcPage") as (ndc: number, pages: number) => number;
+    // Mip 0: 128 pages a side. The map's centre is page (64, 64)'s bottom-left corner: texel (0, 128).
+    expect(at([0, 0], 0, page(0, 128), page(0, 128))).toEqual([0, 128]);
+    // A quarter page right and up from there.
+    const q = 2 / 128 / 4;
+    const t = at([q, q], 0, page(q, 128), page(q, 128));
+    expect(t[0]).toBeCloseTo(32, 6);
+    expect(t[1]).toBeCloseTo(96, 6);
+    // The last mip is one page: ndc (−1, 1), the map's top-left, is the page's top-left; (1, −1) its bottom-right.
+    expect(at([-1, 1], 7, page(-1, 1), page(1, 1))).toEqual([0, 0]);
+    expect(at([1, -1], 7, page(1, 1), page(-1, 1))).toEqual([128, 128]);
+  });
+
+  it("weights a 2 × 2 compare bilinearly by the fraction past the first texel", () => {
+    const bilinear = fn("vsmBilinear") as (lit: number[], f: number[]) => number;
+    expect(bilinear([1, 1, 1, 1], [0.3, 0.7])).toBe(1);
+    expect(bilinear([0, 0, 0, 0], [0.3, 0.7])).toBe(0);
+    expect(bilinear([1, 0, 1, 0], [0.25, 0.5])).toBeCloseTo(0.75, 9);
+    expect(bilinear([1, 1, 0, 0], [0.25, 0.5])).toBeCloseTo(0.5, 9);
+    expect(bilinear([0, 0, 0, 1], [1, 1])).toBe(1);
+  });
+});
