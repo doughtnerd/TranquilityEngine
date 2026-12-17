@@ -20,6 +20,16 @@ export interface FrameStats {
   /** Internal ÷ output, per axis (1 without upscaling). */
   readonly scale: number;
   readonly backend: "webgpu" | "webgl2" | "none";
+  /**
+   * Cluster mesh instances with at least one cluster drawn, summed over the frame's views (camera and shadow; an
+   * instance in two views counts twice). These three cluster counters (ADR 0788) are read back from the GPU, so they lag
+   * the frame by 2–3 frames; they are 0 where clusters don't draw (WebGL2, a headless game, `Graphics.clusters` off).
+   */
+  readonly clusterInstances: number;
+  /** Clusters drawn, over the frame's views (lags 2–3 frames; see `clusterInstances`). */
+  readonly clusters: number;
+  /** Triangles drawn through clusters, over the frame's views (lags 2–3 frames; see `clusterInstances`). */
+  readonly clusterTriangles: number;
 }
 
 /** The writable form the renderer fills; everyone else sees `FrameStats`. */
@@ -45,6 +55,9 @@ export function createFrameStats(): MutableFrameStats {
     outputHeight: 0,
     scale: 1,
     backend: "none",
+    clusterInstances: 0,
+    clusters: 0,
+    clusterTriangles: 0,
   };
   const state = { read: false };
   let gpuMs = Number.NaN;

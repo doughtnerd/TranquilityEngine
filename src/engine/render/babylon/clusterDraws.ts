@@ -488,11 +488,11 @@ export class ClusterDraws {
 
   /**
    * Whether renderers may draw through clusters: the device is there, the culling hasn't failed to compile and the switch
-   * (`Graphics._clusters`, ADR 0781 §9's A/B) is on; off, renderers release their instances and draw classic. Renderers
+   * (`Graphics.clusters`, ADR 0781 §9's A/B) is on; off, renderers release their instances and draw classic. Renderers
    * that acquire instances draw them in views once it compiled (`useView`).
    */
   get ready(): boolean {
-    return Graphics._clusters && !this.failed && !this.disposed && !(this.culling?.lost ?? false);
+    return Graphics.clusters && !this.failed && !this.disposed && !(this.culling?.lost ?? false);
   }
 
   /** The cluster scene, made the first time a renderer qualifies (its buffers are ≈20 MB at the default capacities). */
@@ -626,7 +626,7 @@ export class ClusterDraws {
 
   /**
    * `camera` draws clusters this frame, as `view` sees it (a game camera's view, ADR 0781 §7). False when the scene has no
-   * room for another view or `Graphics._clusters` is off: the view draws classic. `pixelError` is the LOD bias's factor
+   * room for another view or `Graphics.clusters` is off: the view draws classic. `pixelError` is the LOD bias's factor
    * (`1 / lodBias`); the threshold is it times the tier's `clusterPixelError`.
    */
   useView(camera: Camera, view: VisibilityView, pixelError: number): boolean {
