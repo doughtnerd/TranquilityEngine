@@ -24,7 +24,7 @@ the laptop; each wave's report gives the command.
 | 9 | 0786 wave 2 (T12–T19) | |
 | 10 | 0786 waves 3–4 (T20–T33, T35; T34 waits on the owner's review) | |
 | 2c | Visibility allocations (`visibility/views.ts`, the service, `pass.ts`, levels, pixel rects), `BabylonProbes.captures()`, `applySlotOverrides`, water events; override-copy late textures and `emissiveTexture` following. Records: skinned renderers in the warm set (0080 extension), first-draw define preparation for skinned bodies | |
-| end | affected e2e once, implementation status, master, laptop commands | |
+| end | implementation status, master, laptop commands (owner, 2026-12-17: nothing that renders runs in the cloud session, so the affected e2e specs, captures and bakes are handed over as laptop commands) | |
 
 ## Owner calls flagged, not blocking
 
