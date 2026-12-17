@@ -11,13 +11,15 @@
  *   `HlodMaterialSampler` (the editor's: built-in and model materials from their textures, shader graphs by their GI
  *   colour, 0784's `materialColors`). The normal is the source's interpolated vertex normal (normal-map detail is not
  *   baked), stored in cell space: an object-space normal map, as the proxy is static.
- * - **Atlases** (RGBA8): albedo with coverage (alpha 0 where no ray hit), normal (xyz × 0.5 + 0.5, coverage), ORM
- *   (occlusion, roughness, metallic, coverage) and emissive (linear colour ÷ `emissiveScale`, coverage; the scale is the
- *   brightest channel, so HDR emissive survives 8 bits). Texels no ray hit take their neighbours' values
+ * - **Atlases** (RGBA8): albedo with coverage (alpha 0 where no ray hit; RGB sRGB-encoded, as any colour texture),
+ *   normal (xyz × 0.5 + 0.5, coverage), ORM (occlusion, roughness, metallic, coverage; linear, glTF's packing) and
+ *   emissive (colour ÷ `emissiveScale`, sRGB-encoded, coverage; the scale is the brightest linear channel, so HDR
+ *   emissive survives 8 bits). Texels no ray hit take their neighbours' values
  *   (`render/textures/dilate.ts`, 0766), keeping alpha, so filtering never blends in black.
  *
  * Pure; renderer-free (the sampler is a port). Internal: not public API.
  */
+import { linearToSrgb } from "../../core/colorSpace";
 import { dilateTransparent } from "../../render/textures/dilate";
 import type { VertexStreams } from "../lod/streams";
 import { mergeParts, type HlodPart } from "./merge";
@@ -152,7 +154,7 @@ export function bakeApproximateAtlases(proxy: { readonly streams: VertexStreams;
         hits++;
         sampleHit(source, sampler, hit, s, sn, nx, ny, nz);
         const o = texel * 4;
-        albedo[o] = byte(s.r); albedo[o + 1] = byte(s.g); albedo[o + 2] = byte(s.b); albedo[o + 3] = 255;
+        albedo[o] = srgbByte(s.r); albedo[o + 1] = srgbByte(s.g); albedo[o + 2] = srgbByte(s.b); albedo[o + 3] = 255;
         normal[o] = byte(sn[0]! * 0.5 + 0.5); normal[o + 1] = byte(sn[1]! * 0.5 + 0.5); normal[o + 2] = byte(sn[2]! * 0.5 + 0.5); normal[o + 3] = 255;
         orm[o] = byte(s.occlusion); orm[o + 1] = byte(s.roughness); orm[o + 2] = byte(s.metallic); orm[o + 3] = 255;
         emissiveF[texel * 3] = s.er; emissiveF[texel * 3 + 1] = s.eg; emissiveF[texel * 3 + 2] = s.eb;
@@ -163,7 +165,7 @@ export function bakeApproximateAtlases(proxy: { readonly streams: VertexStreams;
   const emissive = new Uint8Array(n * 4);
   const inv = brightest > 0 ? 1 / brightest : 0;
   for (let i = 0; i < n; i++) {
-    emissive[i * 4] = byte(emissiveF[i * 3]! * inv); emissive[i * 4 + 1] = byte(emissiveF[i * 3 + 1]! * inv); emissive[i * 4 + 2] = byte(emissiveF[i * 3 + 2]! * inv);
+    emissive[i * 4] = srgbByte(emissiveF[i * 3]! * inv); emissive[i * 4 + 1] = srgbByte(emissiveF[i * 3 + 1]! * inv); emissive[i * 4 + 2] = srgbByte(emissiveF[i * 3 + 2]! * inv);
     emissive[i * 4 + 3] = albedo[i * 4 + 3]!;
   }
   for (const atlas of [albedo, normal, orm, emissive]) dilateTransparent(W, H, atlas);
@@ -171,6 +173,7 @@ export function bakeApproximateAtlases(proxy: { readonly streams: VertexStreams;
 }
 
 const byte = (v: number): number => Math.max(0, Math.min(255, Math.round(v * 255)));
+const srgbByte = (v: number): number => byte(linearToSrgb(Math.max(0, Math.min(1, v))));
 
 /** The hit's material sample and its interpolated source normal (facing the ray's start: toward `n`). */
 function sampleHit(source: HlodBakeSource, sampler: HlodMaterialSampler, hit: RayHit, out: HlodMaterialSample, normal: Float64Array, nx: number, ny: number, nz: number): void {
