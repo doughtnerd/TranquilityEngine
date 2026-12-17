@@ -19,7 +19,7 @@
  * Guards (`engine/tests/babylonImports.test.ts`): nothing here imports Babylon; this folder may import
  * `render/distanceField/` (never the reverse).
  */
-import type { GpuEncoder } from "../gpuKernels/commands";
+import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import type { ProbeVolumeSource } from "../probeVolume/selection";
 import type { DistanceField } from "../distanceField/index";
 import type { GiRules } from "./giRules";
@@ -38,11 +38,26 @@ export interface GiMaterialSource {
   takeChanges(): void;
 }
 
+/** What GI reads from the light table each frame (`lights.ts`' `GiLightTable` implements it): `GI_LIGHT` rows. */
+export interface GiLightSource {
+  readonly count: number;
+  readonly f32: Float32Array;
+  readonly u32: Uint32Array;
+  /** Moves when any row changed. */
+  readonly version: number;
+}
+
 /** What `createGlobalIllumination` (wave 3) takes. */
 export interface GlobalIlluminationOptions {
   readonly rules: GiRules;
   /** The field it traces. */
   readonly field: DistanceField;
+  /**
+   * Makes clipmap k's probe-volume texture (`rgba16float` 3D, `width × height × depth`, storage and sampled): `gpu` the
+   * device's texture the publish kernel writes, `handle` what the probe-volume readers sample (the renderer's own
+   * object). Without it the world probes aren't published.
+   */
+  readonly volumeTexture?: (k: number, width: number, height: number, depth: number) => { readonly gpu: unknown; readonly handle: unknown };
 }
 
 /** One frame of the world's lighting (§4, §5). */
@@ -60,6 +75,14 @@ export interface GiFrame {
   readonly preExposure: number;
   /** The environment the sky reads: a cube texture view with mips (the device's own object), or null for black. */
   readonly sky: unknown;
+  /** The sky's intensity (the environment's), whether it is RGBD-encoded (Babylon's prefiltered environments), and the
+   * mip its probes read (a blurred one: the probes' 64 directions are about 0.2 sr each). */
+  readonly skyIntensity?: number;
+  readonly skyRgbd?: boolean;
+  readonly skyMip?: number;
+  /** Read the GPU counters back (only while something shows them), on the frame's commands. */
+  readonly readCounters?: boolean;
+  readonly commands?: GpuCommands;
 }
 
 /** A camera's view this frame (§6–§7), at internal resolution. Textures are the device's own views, opaque here. */
@@ -121,6 +144,8 @@ export interface GlobalIllumination {
 
   /** The material table GI reads each frame (set once; the feed writes into it). */
   setMaterials(table: GiMaterialSource): void;
+  /** The light table GI reads each frame (set once; the renderer refills it every frame). */
+  setLights(table: GiLightSource): void;
   /** Records the world's lighting update. */
   encodeFrame(encoder: GpuEncoder, frame: GiFrame): void;
   /** Records `view`'s gather and reflections. */
