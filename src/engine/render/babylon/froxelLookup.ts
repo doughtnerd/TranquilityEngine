@@ -49,8 +49,8 @@ FN(KV2, mycoFroxelUv, KV3 v, KV4 proj, KV4 proj2) {
   return KV2(x * 0.5 + 0.5, y * 0.5 + 0.5);
 }
 FN(KV2, mycoFroxelAtlasUv, KV2 uv, KF k, KV4 grid) {
-  VAR(KF, tx) = k - grid.z * floor(k / grid.z);
-  VAR(KF, ty) = floor(k / grid.z);
+  VAR(KF, ty) = floor((k + 0.5) / grid.z);
+  VAR(KF, tx) = k - grid.z * ty;
   VAR(KF, x) = tx * grid.x + clamp(uv.x * grid.x, 0.5, grid.x - 0.5);
   VAR(KF, y) = ty * grid.y + clamp(uv.y * grid.y, 0.5, grid.y - 0.5);
   return KV2(x / (grid.x * grid.z), y / (grid.y * grid.w));

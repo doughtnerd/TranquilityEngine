@@ -702,6 +702,22 @@ describe("the integrated lookup (ADR 0675)", () => {
     close(integrated([0.4, 0.6], sliceDepth(5.25, Z, cam.start, cam.end)), lerp(I(4), I(5), 0.25), 6);
     close(integrated([0.4, 0.6], 99), I(Z - 1), 9);
   });
+
+  // The Ultra tier's 128 slices tile 12 × 11. The GPU divides by multiplying with an approximate reciprocal, so k / 12
+  // for k = 12, 24… can land just below the whole number; floored, slice 12 read past the end of the first row, and the
+  // fog showed a band across the ground every twelfth slice. A slice index a hair under k (the same rounding) must still
+  // find slice k's tile.
+  it("finds a slice's tile when the division by the tiles across rounds just below a whole number", () => {
+    const tiles = { x: 12, y: 11 };
+    const grid = [10, 6, tiles.x, tiles.y];
+    const atlasUv = FROXEL_LOOKUP.js({ uniforms: { ...cam.uniforms, mycoVolGrid: grid } }).fn("mycoFroxelAtlasUv") as (uv: V, k: number, g: V) => V;
+    for (let k = 0; k < 128; k++) {
+      for (const slice of [k, k * (1 - 1e-7)]) {
+        const [u, v] = atlasUv([0.5, 0.5], slice, grid);
+        expect([Math.floor(u! * tiles.x), Math.floor(v! * tiles.y)], `slice ${slice}`).toEqual([k % tiles.x, Math.floor(k / tiles.x)]);
+      }
+    }
+  });
 });
 
 describe("the apply-to-opaque pass (ADR 0675)", () => {

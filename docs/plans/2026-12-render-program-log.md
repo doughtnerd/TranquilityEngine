@@ -630,3 +630,23 @@
 - **Test:** `rawStorageBuffer.test.ts` builds the bind group through Babylon's `WebGPUCacheBindGroups.getBindGroups`
   and checks the bound size; with the old construction 2 of its 4 tests fail (0 against 4096).
 - **Gap:** the spec fails only on console errors, and WebGPU validation arrives as warnings; only the pixel count caught it.
+
+## 2026-12-16: the stripes on the ground at Ultra were the fog atlas's twelfth slices (night-city defect C)
+
+- **Symptom:** at Ultra, native and upscaled alike, faint horizontal bands across the street and sidewalks, wider near
+  the camera (the owner's recording, path frames ~60 and ~220), seen intermittently as the camera moved.
+- **Bisect** (captures at 1920×1080, frame 220): still there with SSR off, shadows off, virtual shadows off, GI, traced
+  reflections, AO, reflection probes, contact shadows, SSGI and many lights off. Gone with `volumetricFog` low or medium.
+  Ultra's high is 8-pixel froxels × 128 slices: with 12-pixel froxels and 128 slices still striped; 8-pixel × 96 slices
+  clean. 128 slices tile the atlas 12 × 11 (64 and 96 are 8 × 8 and 10 × 10).
+- **Cause:** the atlas maths floored float quotients of whole numbers: `floor(k / tilesX)` in the lookup (and `px /
+  columns`, `py / rows` in the passes). The GPU divides with an approximate reciprocal, so k / 12 for k = 12, 24… can land
+  just under the whole number; slice 12 then read past the end of the first tile row, and every twelfth slice was a band.
+  Division by 8 is exact, which is why the lower qualities were clean.
+- **Fix:** `froxelLookup.ts` takes the row as `floor((k + 0.5) / tilesX)`; `froxelPasses.ts` does the same for a froxel's
+  tile from its atlas texel and for the GPU cells' tile, row and system.
+- **Test:** `volumetricFog.test.ts`, "finds a slice's tile when the division by the tiles across rounds just below a
+  whole number" (12 × 11 tiles, every slice and a hair under it). Fails before the fix (slice 12 in tile (12, 0)).
+- **After:** frames 60 and 220 at Ultra, native and quality: no bands.
+- **Also tried:** temporal interleaved-gradient-noise SSR march offsets (the earlier experiment's idea): no change to the
+  bands, not kept.

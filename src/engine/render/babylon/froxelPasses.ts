@@ -140,8 +140,8 @@ FN(KV4, mycoFroxelAt, KV2 uv) {
   VAR(KV4, g) = UNI(mycoVolGrid);
   VAR(KF, px) = floor(uv.x * g.x * g.z);
   VAR(KF, py) = floor(uv.y * g.y * g.w);
-  VAR(KF, tx) = floor(px / g.x);
-  VAR(KF, ty) = floor(py / g.y);
+  VAR(KF, tx) = floor((px + 0.5) / g.x);
+  VAR(KF, ty) = floor((py + 0.5) / g.y);
   return KV4(px - tx * g.x, py - ty * g.y, tx + ty * g.z, 0.0);
 }
 FN(KV2, mycoFroxelScreen, KV4 f) {
@@ -201,9 +201,9 @@ FN(KV4, mycoVolCellsAt, KV2 uv) {
   VAR(KV4, n) = mycoVolCellCounts();
   VAR(KF, px) = floor(uv.x * n.x * ${CELL_TEXELS}.0);
   VAR(KF, py) = floor(uv.y * n.y * n.z * ${VOLUMETRIC_GPU_SYSTEMS}.0);
-  VAR(KF, tx) = floor(px / ${CELL_TEXELS}.0);
-  VAR(KF, row) = floor(py / n.y);
-  VAR(KF, system) = floor(row / n.z);
+  VAR(KF, tx) = floor((px + 0.5) / ${CELL_TEXELS}.0);
+  VAR(KF, row) = floor((py + 0.5) / n.y);
+  VAR(KF, system) = floor((row + 0.5) / n.z);
   VAR(KF, cell) = row - system * n.z;
   VAR(KV2, t) = KV2(tx, py - row * n.y);
   VAR(KV2, uv0) = t * ${TILE_FROXELS}.0 / UNI(mycoVolGrid).xy;
