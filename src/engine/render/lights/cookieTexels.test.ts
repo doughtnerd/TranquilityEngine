@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { linearToSrgb, srgbToLinear } from "../../core/colorSpace";
 import { COOKIE_BORDER, type CookieRect } from "./cookies";
 import { cookieMipCount } from "./cookieAtlas";
-import { cookieLevels, type CookieImage, type CookieLevel } from "./cookieTexels";
+import { cookieDecodeSize, cookieLevels, pointCookieSide, type CookieImage, type CookieLevel } from "./cookieTexels";
 
 /** An image `width × height` whose texel (x, y) (rows top down) is `at(x, y)`'s RGBA bytes. */
 const image = (width: number, height: number, at: (x: number, y: number) => [number, number, number, number]): CookieImage => {
@@ -64,6 +64,60 @@ describe("cookieLevels (ADR 0785 §2.2)", () => {
     expect(at(l0!, 11, 15)[2]).toBeGreaterThan(200);
     expect(at(l0!, 15, 11)).toEqual([255, 0, 0, 255]); // near +X: red
     expect(at(l0!, 8, 11)).toEqual([0, 255, 0, 255]); // near −X: green
+  });
+
+  describe("a point light's cube, laid out in one image (Unity's importer layouts, by aspect ratio)", () => {
+    type RGBA = [number, number, number, number];
+    // +X red, −X green, +Y blue, −Y white, +Z yellow, −Z cyan.
+    const COLOURS: RGBA[] = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255], [255, 255, 0, 255], [0, 255, 255, 255]];
+    /** An image of `columns × rows` faces of `f` texels, face i at `cells[i]`; `paint` may override a face's texels. */
+    const cube = (columns: number, rows: number, cells: [number, number][], f = 4, paint?: (face: number, x: number, y: number) => RGBA | null) =>
+      image(columns * f, rows * f, (x, y) => {
+        const i = cells.findIndex(([c, r]) => c === Math.floor(x / f) && r === Math.floor(y / f));
+        return i < 0 ? [0, 0, 0, 255] : (paint?.(i, x % f, y % f) ?? COLOURS[i]!);
+      });
+    const CROSS_H: [number, number][] = [[2, 1], [0, 1], [1, 0], [1, 2], [1, 1], [3, 1]];
+    /** Each axis's place on the 16-texel octahedral square at (8, 8): its centre +Z, its edges' middles ±X and ±Y, a corner −Z. */
+    const expectAxes = (l0: CookieLevel) => {
+      expect(at(l0, 16, 16)).toEqual(COLOURS[4]); // +Z
+      expect(at(l0, 23, 16)).toEqual(COLOURS[0]); // +X
+      expect(at(l0, 8, 16)).toEqual(COLOURS[1]); // −X
+      expect(at(l0, 16, 23)).toEqual(COLOURS[2]); // +Y
+      expect(at(l0, 16, 8)).toEqual(COLOURS[3]); // −Y
+      expect(at(l0, 8, 8)).toEqual(COLOURS[5]); // −Z
+    };
+
+    it("reads a horizontal cross, a vertical cross and six-face strips, each face where the octahedral map puts its axis", () => {
+      expectAxes(cookieLevels(cube(4, 3, CROSS_H), "point", rect(8, 8, 16, 16))[0]!);
+      expectAxes(cookieLevels(cube(3, 4, [[2, 1], [0, 1], [1, 0], [1, 2], [1, 1], [1, 3]]), "point", rect(8, 8, 16, 16))[0]!);
+      expectAxes(cookieLevels(cube(6, 1, [0, 1, 2, 3, 4, 5].map((i) => [i, 0])), "point", rect(8, 8, 16, 16))[0]!);
+      expectAxes(cookieLevels(cube(1, 6, [0, 1, 2, 3, 4, 5].map((i) => [0, i])), "point", rect(8, 8, 16, 16))[0]!);
+    });
+
+    it("reads each face as seen from inside, +Y up: +Z's right half toward +X; a vertical cross's −Z turned half a turn", () => {
+      // +Z: its image's right half red, left half green.
+      const split = cube(4, 3, CROSS_H, 8, (i, x) => (i === 4 ? (x >= 4 ? [255, 0, 0, 255] : [0, 255, 0, 255]) : null));
+      const [l0] = cookieLevels(split, "point", rect(8, 8, 32, 32));
+      expect(at(l0!, 26, 24)).toEqual([255, 0, 0, 255]); // a little toward +X from +Z
+      expect(at(l0!, 21, 24)).toEqual([0, 255, 0, 255]);
+      // −Z in a vertical cross, stored upside down: its image's bottom half (cyan) is the face's top (+Y side).
+      const turned = cube(3, 4, [[2, 1], [0, 1], [1, 0], [1, 2], [1, 1], [1, 3]], 8, (i, _x, y) => (i === 5 ? (y >= 4 ? [0, 255, 255, 255] : [0, 0, 0, 255]) : null));
+      const [t0] = cookieLevels(turned, "point", rect(8, 8, 32, 32));
+      expect(at(t0!, 8, 39)[2]).toBeGreaterThan(at(t0!, 8, 8)[2]!); // −Z toward +Y (top left) cyan, toward −Y black
+    });
+
+    it("sizes the octahedral square at twice a cube's face (a panorama's height), and decodes cubes in whole faces", () => {
+      expect(pointCookieSide(1536, 256)).toBe(512);
+      expect(pointCookieSide(512, 384)).toBe(256);
+      expect(pointCookieSide(1024, 512)).toBe(512);
+      const out = [0, 0];
+      cookieDecodeSize(6000, 1000, 1024, out);
+      expect(out).toEqual([3072, 512]); // faces of 512, the ratio exact
+      cookieDecodeSize(400, 300, 1024, out);
+      expect(out).toEqual([400, 300]);
+      cookieDecodeSize(4000, 1000, 1024, out);
+      expect(out).toEqual([1024, 256]); // not a cube layout: fit to 1024
+    });
   });
 
   it("bakes rgb × a in, linear, and writes alpha 1", () => {
