@@ -80,7 +80,7 @@ export class CasterWatch {
       mesh.computeWorldMatrix();
       const flag = mesh.getWorldMatrix().updateFlag, thin = thinInstancesVersion(mesh), material = mesh.material;
       let s = this.seen.get(mesh);
-      if (!s) this.seen.set(mesh, (s = { flag, thin, material, movedAt: -Infinity, settle: CASCADE_SETTLE_FRAMES, at: frame, still: false, box: [] }));
+      if (!s) this.seen.set(mesh, (s = { flag, thin, material, movedAt: frame - CASCADE_SETTLE_FRAMES, settle: CASCADE_SETTLE_FRAMES, at: frame, still: false, box: [] }));
       s.at = frame;
       if (s.flag !== flag || s.thin !== thin) {
         s.flag = flag;
