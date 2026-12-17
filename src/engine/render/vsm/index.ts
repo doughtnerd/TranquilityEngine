@@ -151,6 +151,10 @@ export interface VsmViewSlot {
   /** Its view-depth range. */
   readonly depthMin: number;
   readonly depthMax: number;
+  /** SMRT's sphere radius in metres (`sourceRadius × shadowSoftness / 0.3`); 0: the hard filter (wave 4). */
+  readonly softness: number;
+  /** The Light's `shadowNormalBias`, metres. */
+  readonly normalBias: number;
 }
 
 /** A texture view the marking reads (the geometry pass's linear view depth, `r32float`/`r16float`, `textureLoad`). */

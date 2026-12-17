@@ -7,7 +7,7 @@ import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { createVirtualShadows } from "./index";
-import { VsmProjection, VSM_MAX_CONE_DEGREES, VSM_NORMAL_BIAS, type VsmProjectView } from "./project";
+import { VsmProjection, VSM_MAX_CONE_DEGREES, VSM_MAX_LOCAL_CONE_DEGREES, VSM_NORMAL_BIAS, type VsmProjectView } from "./project";
 import { VsmRaster } from "./raster";
 
 interface FakeBuffer extends GpuBuffer {
@@ -95,6 +95,7 @@ const view = (over: Partial<VsmProjectView> = {}): VsmProjectView => ({
   far: 1000,
   footprint: 0.002,
   footprintBase: 0,
+  slotCount: 0,
   ...over,
 });
 
@@ -109,7 +110,8 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     const staticMinMax = buffers.find((x) => x.label === "vsm static min max")!;
     const compositeMinMax = buffers.find((x) => x.label === "vsm composite min max")!;
     expect(res(minmax).slice(1)).toEqual([b.lists, b.items, b.pageTable, staticMinMax, compositeMinMax, raster.staticPool.view, raster.compositePool.view]);
-    expect(res(project).slice(1)).toEqual([b.lists, b.items, b.pageTable, b.maps, staticMinMax, compositeMinMax, raster.staticPool.view, raster.compositePool.view]);
+    // Wave 4: the view's slot rows and marking's tile masks for the local lights (8 storage buffers, WebGPU's guarantee).
+    expect(res(project).slice(1)).toEqual([b.lists, b.items, b.pageTable, b.maps, staticMinMax, compositeMinMax, raster.staticPool.view, raster.compositePool.view, b.lights, b.tileMasks]);
     // One vec2f per 4 × 4 block of every page.
     expect(staticMinMax.size).toBe(tier.staticPages * 32 * 32 * 8);
     expect(compositeMinMax.size).toBe(tier.compositePages * 32 * 32 * 8);
@@ -124,6 +126,48 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     expect(b).not.toBe(a);
     expect(textures.find((t) => t === a.texture).destroyed).toBe(true);
     expect(projection.mask(1, 10, 10)).not.toBe(b);
+  });
+
+  it("makes a view's rg32uint local mask beside it, bound at group 1, made and destroyed with it (wave 4, T23)", () => {
+    const { projection, textures, groups } = setup();
+    const a = projection.mask(0, 330, 250);
+    expect([(a.local as { format: string }).format, (a.local as { size: number[] }).size, (a.local as { usage: number }).usage]).toEqual(["rg32uint", [330, 250], 0x08 | 0x04]);
+    projection.encode(encoder().enc, 0, view(), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
+    const group = groups.find((g) => g.label === "vsm project view");
+    expect(group.entries.map((e: { resource: unknown }) => e.resource)).toEqual([DEPTH_A, a.view, a.localView]);
+    projection.mask(0, 100, 100);
+    expect(textures.find((t) => t === a.local).destroyed).toBe(true);
+  });
+
+  it("writes the local lights' mip bias, SMRT counts, the view's slot rows and its tiles a row (wave 4, T23)", () => {
+    const { device, shadows, raster, buffers } = setup();
+    const pressed = Object.create(shadows, { lodBias: { value: 0.5 } }) as typeof shadows;
+    const ultra = VIRTUAL_SHADOW_TIERS.ultra;
+    const projection = new VsmProjection(device, pressed, raster, { tier: ultra, views: 2 });
+    projection.mask(1, 330, 250);
+    projection.encode(encoder().enc, 1, view({ slotCount: 5 }), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
+    const bytes = buffers.filter((b) => b.label === "vsm project").at(-1)!.bytes.buffer;
+    const f = new Float32Array(bytes, 256, 56);
+    const u = new Uint32Array(bytes, 256, 56);
+    expect([f[48], u[49], u[50], u[51], u[52], u[53]]).toEqual([ultra.localLodBias + 0.5, ultra.localRays, ultra.localSteps, 16, 5, Math.ceil(321 / 8)]);
+    expect(f[54]).toBeCloseTo(Math.tan((VSM_MAX_LOCAL_CONE_DEGREES * Math.PI) / 360), 6);
+    // More slots than a view has are cut at 16.
+    projection.encode(encoder().enc, 1, view({ slotCount: 40 }), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
+    expect(new Uint32Array(buffers.filter((b) => b.label === "vsm project").at(-1)!.bytes.buffer, 256, 56)[52]).toBe(16);
+  });
+
+  it("projects each slot of the pixel's tile into its 4 bits of the local mask, lit where it has none (wave 4, T23)", () => {
+    const { modules } = setup();
+    const code = modules.find((m) => m.label === "vsm project")!.code;
+    expect(code).toContain("var local = vec2u(0xffffffffu);");
+    expect(code).toContain("tileMasks[(id.y / 8u) * params.tilesX + id.x / 8u]");
+    expect(code).toContain("vsmLocalShadow(slot, world, normal, footprint, f32(px), f32(py))");
+    expect(code).toContain("local.x = vsmLocalPack(local.x, slot, v)");
+    expect(code).toContain("textureStore(localMask, vec2i(px, py), vec4u(local, 0u, 0u));");
+    // A point light's face from the direction, the footprint's mip and coarser, SMRT when the light has a sphere.
+    expect(code).toContain("vsmLocalMap(i32(light.firstMap), i32(light.kind), w - light.position)");
+    expect(code).toContain("vsmLocalMip(footprint, w0, maps[m0].texel, params.localBias)");
+    expect(code).toContain("if (vsmTraces(params.localRays, tanHalf)) { return vsmLocalSmrt(");
   });
 
   it("records the min/max over both lists' capacities, then a thread a pixel of the internal viewport", () => {

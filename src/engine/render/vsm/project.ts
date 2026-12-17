@@ -1,6 +1,6 @@
 /**
  * The projection of the virtual shadow maps (ADR 0782 §5, wave-2 task T14): per view, after marking and the raster and
- * before the render pass, the sun's hard shadow of every pixel of the view's depth into a mask the lit materials read
+ * before the render pass, the sun's and the view's local lights' shadows of every pixel of the view's depth into masks the lit materials read
  * (`contactShadowMaterial.ts`'s `lightShadow`). Renderer-neutral: a raw device, the core's buffers and the raster's
  * pools. Internal: not public API.
  *
@@ -35,6 +35,17 @@
  * `vsmRayBlocked`, …), tested as JavaScript. The ray and step counts are ADR 0782 §9's defaults: G0's spike S3 never
  * ran, so they are to be tuned on a GPU.
  *
+ * **Local lights** (wave 4, T23; ADR 0782 §5 "up to 16 local lights' shadows"): in the same pass, for each slot its
+ * tile's marking mask holds (one pass over all lights, Unreal's `r.Shadow.Virtual.OnePassProjection`): the light's
+ * map (a point light's face from the direction, `vsmLocalMap`), the mip from the footprint at the pixel's distance
+ * along the map (`vsmLocalMip`, the tier's `localLodBias` plus pool pressure, as marking), the first mip from there
+ * with a page, the receiver moved along its normal by `normalBias` texels of that mip plus the Light's
+ * `shadowNormalBias` and one texel toward the light; then SMRT toward the light's sphere (`LIGHT.SOFTNESS` metres, the
+ * tier's `localRays` × `localSteps`, the cone at most `VSM_MAX_LOCAL_CONE_DEGREES`, steps from two texels out to the
+ * map's near plane through the face each step lies in) or the same 3 × 3 PCF as the sun's. Outside its range, its
+ * spot's square or every page, a light reads lit. Each slot's visibility is 4 bits of the view's `rg32uint` local mask
+ * (`rules.ts`'s `vsmLocalPack`); slots the tile doesn't hold read 15 (lit).
+ *
  * The mask is `rgba8unorm` (r: the sun; for the debug views (T18, `babylon/virtualShadowDebugView.ts`), g the share of
  * SMRT rays that ran, b the level read (1 at the first, 0 for none), a the page's cache state and a hash of its physical
  * page (`rules.ts`'s `vsmDebugCode`); `r8unorm` has no storage form in WebGPU, ADR 0782 §5 names `vsmSun` `r8unorm`),
@@ -51,8 +62,9 @@ import type { VirtualShadowTier } from "../lights/virtualShadowRules";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import type { VirtualShadows, VsmViewId } from "./index";
-import { vsmWgsl } from "./layout";
-import { PAGE_TEXELS } from "./pageMath";
+import { MAX_SLOTS, TILE, vsmWgsl } from "./layout";
+import { LOCAL_MIPS, LOCAL_NEAR, PAGE_TEXELS } from "./pageMath";
+import { fl } from "../shaderSource/shaderSource";
 import type { VsmRaster } from "./raster";
 import { VSM_RULES } from "./rules";
 
@@ -73,6 +85,11 @@ export interface VsmProjectView {
   /** Metres a pixel spans per metre of view depth, and at depth 0 (the marking's footprint). */
   readonly footprint: number;
   readonly footprintBase: number;
+  /**
+   * The view's local lights in slots (wave 4, T23): their rows are the core's (`VirtualShadows.markView` wrote them from
+   * the same view's `slots`), the tiles' masks its marking's. 0 projects no local light (every slot reads lit).
+   */
+  readonly slotCount: number;
 }
 
 /** The sun's settings for the projection (`VirtualShadowRequest`'s). */
@@ -87,10 +104,15 @@ export interface VsmProjectSun {
   readonly frame: number;
 }
 
-/** A view's mask: `rgba8unorm`, r the sun; g, b and a for the debug views (the head of this file). */
+/**
+ * A view's masks: `texture` (`rgba8unorm`, r the sun; g, b and a for the debug views, the head of this file) and
+ * `local` (`rg32uint`, 4 bits a local-light slot, `rules.ts`'s `VSM_LOCAL_MASK`), with a view of each.
+ */
 export interface VsmMask {
   readonly texture: unknown;
   readonly view: unknown;
+  readonly local: unknown;
+  readonly localView: unknown;
   readonly width: number;
   readonly height: number;
 }
@@ -109,7 +131,7 @@ const COMPUTE = 0x4;
 /** A view's uniform slot. */
 const SLOT_BYTES = 256;
 /** `VsmProjectParams`'s words. */
-const PARAM_WORDS = 48;
+const PARAM_WORDS = 56;
 /** Texels a min/max block has a side. */
 const BLOCK = 4;
 /** Blocks a page has a side. */
@@ -121,6 +143,12 @@ export const VSM_NORMAL_BIAS = 0.5;
  * Light's `shadowSoftness` past it would spread rays over more pages than a frame can afford. To tune on a GPU.
  */
 export const VSM_MAX_CONE_DEGREES = 10;
+/**
+ * The widest cone SMRT traces toward a local light's sphere, in degrees (wave 4): a sphere seen from closer than this
+ * allows traces the widest, so a receiver next to a lamp doesn't spread its rays over pages a frame can't afford. To
+ * tune on a GPU.
+ */
+export const VSM_MAX_LOCAL_CONE_DEGREES = 30;
 /** The rays' reach in texels past which the min/max skip isn't tried (it would read too many blocks). */
 const SKIP_REACH = 12;
 
@@ -147,6 +175,14 @@ struct VsmProjectParams {
   steps: u32,
   tanHalf: f32,
   frame: u32,
+  localBias: f32,
+  localRays: u32,
+  localSteps: u32,
+  firstLight: u32,
+  lights: u32,
+  tilesX: u32,
+  localWidest: f32,
+  pad0: u32,
 }
 `;
 
@@ -219,8 +255,11 @@ const PROJECT_WGSL = [
 @group(0) @binding(6) var<storage, read> compositeMinMax: array<vec2f>;
 @group(0) @binding(7) var staticPool: texture_depth_2d;
 @group(0) @binding(8) var compositePool: texture_depth_2d;
+@group(0) @binding(9) var<storage, read> lights: array<VsmLight>;
+@group(0) @binding(10) var<storage, read> tileMasks: array<u32>;
 @group(1) @binding(0) var depth: texture_2d<f32>;
-@group(1) @binding(1) var mask: texture_storage_2d<rgba8unorm, write>;`,
+@group(1) @binding(1) var mask: texture_storage_2d<rgba8unorm, write>;
+@group(1) @binding(2) var localMask: texture_storage_2d<rg32uint, write>;`,
   BLOCKS_WGSL,
   `
 /** The view position of pixel (px, py) at view depth z (marking's rays). */
@@ -271,6 +310,23 @@ fn vsmFirstLevel() -> i32 {
   return i32(maps[params.sunMap].level);
 }
 
+/**
+ * The physical page entry \`entry\` (static word \`word\`) is read from: its composite page when this view composed it
+ * (checked against the compose list, so a stale index is never read), else its static page. Fills o's page and origin.
+ */
+fn vsmPhysical(entry: u32, word: u32, o: ptr<function, VsmLookup>) {
+  let c = pageTable[entry].composite;
+  let composite = c != VSM_NO_PAGE && c < lists[VSM_LIST_COMPOSE].count && items[lists[VSM_LIST_COMPOSE].first + c].entry == entry;
+  (*o).composite = composite;
+  if (composite) {
+    (*o).page = c;
+    (*o).origin = vsmPoolOrigin(c, params.compositeColumns);
+  } else {
+    (*o).page = word & VSM_PAGE_MASK;
+    (*o).origin = vsmPoolOrigin((*o).page, params.staticColumns);
+  }
+}
+
 /** Level k's page under world point w (map row m), when allocated and valid: fills o. */
 fn vsmSunPageAt(k: i32, w: vec3f, o: ptr<function, VsmLookup>) -> bool {
   let m = params.sunMap + u32(k - vsmFirstLevel());
@@ -283,16 +339,7 @@ fn vsmSunPageAt(k: i32, w: vec3f, o: ptr<function, VsmLookup>) -> bool {
   let entry = maps[m].table + u32(vsmSunEntry(x, y));
   let word = pageTable[entry].staticPage;
   if ((word & (VSM_ALLOCATED | VSM_VALID)) != (VSM_ALLOCATED | VSM_VALID)) { return false; }
-  let c = pageTable[entry].composite;
-  let composite = c != VSM_NO_PAGE && c < lists[VSM_LIST_COMPOSE].count && items[lists[VSM_LIST_COMPOSE].first + c].entry == entry;
-  (*o).composite = composite;
-  if (composite) {
-    (*o).page = c;
-    (*o).origin = vsmPoolOrigin(c, params.compositeColumns);
-  } else {
-    (*o).page = word & VSM_PAGE_MASK;
-    (*o).origin = vsmPoolOrigin((*o).page, params.staticColumns);
-  }
+  vsmPhysical(entry, word, o);
   let uv = p.xy / width - vec2f(f32(x), f32(y));
   (*o).texel = vec2f(uv.x, 1.0 - uv.y) * ${PAGE_TEXELS}.0;
   let range = maps[m].depthFar - maps[m].depthNear;
@@ -421,6 +468,109 @@ fn vsmSmrt(o: VsmLookup, biased: vec3f, px: f32, py: f32) -> vec2f {
   return vec2f(vsmRaysLit(blocked, params.rays), 1.0);
 }
 
+
+/**
+ * Local map m's page at \`mip\` under clip-space point \`clip\`, when allocated and valid: fills o (its depth the point's
+ * clip depth; the caller moved the point by the bias first).
+ */
+fn vsmLocalPageAt(m: u32, mip: i32, clip: vec4f, o: ptr<function, VsmLookup>) -> bool {
+  if (clip.w <= 0.0) { return false; }
+  let ndc = clip.xy / clip.w;
+  if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) { return false; }
+  let pages = vsmMipPages(mip);
+  let x = vsmNdcPage(ndc.x, pages);
+  let y = vsmNdcPage(ndc.y, pages);
+  let entry = maps[m].table + u32(vsmLocalEntry(mip, x, y));
+  let word = pageTable[entry].staticPage;
+  if ((word & (VSM_ALLOCATED | VSM_VALID)) != (VSM_ALLOCATED | VSM_VALID)) { return false; }
+  vsmPhysical(entry, word, o);
+  let uv = (ndc * 0.5 + 0.5) * f32(pages) - vec2f(f32(x), f32(y));
+  (*o).texel = vec2f(uv.x, 1.0 - uv.y) * ${PAGE_TEXELS}.0;
+  (*o).depth = clip.z / clip.w;
+  (*o).level = mip;
+  (*o).map = m;
+  (*o).word = word;
+  return true;
+}
+
+/** The light's map (its face for a point light) holding world point w. */
+fn vsmLightMap(light: VsmLight, w: vec3f) -> u32 {
+  return u32(vsmLocalMap(i32(light.firstMap), i32(light.kind), w - light.position));
+}
+
+/** A ray step's stored depth at \`mip\` or the first coarser mip with a page, in the face holding it; false past every mip. */
+fn vsmLocalRayLookup(light: VsmLight, mip: i32, w: vec3f, q: ptr<function, VsmLookup>) -> bool {
+  let m = vsmLightMap(light, w);
+  let clip = maps[m].toLight * vec4f(w, 1.0);
+  for (var k = mip; k < ${LOCAL_MIPS}; k++) {
+    if (vsmLocalPageAt(m, k, clip, q)) { return true; }
+  }
+  return false;
+}
+
+/**
+ * SMRT toward a local light (ADR 0782 §5, wave 4): \`params.localRays\` rays from \`start\` toward points on the light's
+ * sphere (\`tanHalf\` the tangent of its half-angle from there), each marched in \`params.localSteps\` steps spaced
+ * geometrically from two texels out to the light's near plane, through the face each step lies in, at \`mip\` or coarser.
+ */
+fn vsmLocalSmrt(light: VsmLight, mip: i32, start: vec3f, dir: vec3f, distance: f32, texel: f32, tanHalf: f32, px: f32, py: f32) -> f32 {
+  let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(dir.y) > 0.9);
+  let t = normalize(cross(up, dir));
+  let b = cross(dir, t);
+  let shortest = 2.0 * texel;
+  let longest = vsmLocalRayLength(distance, ${fl(LOCAL_NEAR)}, shortest);
+  let noise = vsmNoise(px, py, params.frame);
+  let jitter = vsmNoise(py, px, params.frame + 17u);
+  var blocked = 0u;
+  for (var r = 0u; r < params.localRays; r++) {
+    let offset = vsmRayOffset(r, params.localRays, noise, tanHalf);
+    let direction = dir + t * offset.x + b * offset.y;
+    let j = fract(jitter + f32(r) * 0.618034);
+    for (var s = 0u; s < params.localSteps; s++) {
+      let w = start + direction * vsmRayStep(s, params.localSteps, j, shortest, longest);
+      var q: VsmLookup;
+      if (vsmLocalRayLookup(light, mip, w, &q) && vsmRayBlocked(q.depth, vsmPoolDepth(q, vec2i(floor(q.texel))))) {
+        blocked += 1u;
+        break;
+      }
+    }
+  }
+  return vsmRaysLit(blocked, params.localRays);
+}
+
+/**
+ * View slot \`slot\`'s light's visibility at \`world\` (geometric normal \`normal\` toward the eye): lit outside its range,
+ * outside its spot's square, and where no mip has a page. From the footprint's mip coarser, the first mip with a page,
+ * the receiver moved along its normal by \`normalBias\` texels of that mip plus the Light's \`shadowNormalBias\` metres,
+ * then one texel toward the light (ADR 0782 §5 "Bias"); then SMRT when the light has a sphere and the tier rays, else the
+ * 3 × 3 PCF.
+ */
+fn vsmLocalShadow(slot: u32, world: vec3f, normal: vec3f, footprint: f32, px: f32, py: f32) -> f32 {
+  let light = lights[params.firstLight + slot];
+  if (light.firstMap == VSM_NONE) { return 1.0; }
+  let d = world - light.position;
+  if (dot(d, d) > light.range * light.range) { return 1.0; }
+  let m0 = vsmLightMap(light, world);
+  let w0 = (maps[m0].toLight * vec4f(world, 1.0)).w;
+  if (w0 <= 0.0) { return 1.0; }
+  var o: VsmLookup;
+  for (var k = vsmLocalMip(footprint, w0, maps[m0].texel, params.localBias); k < ${LOCAL_MIPS}; k++) {
+    let texel = vsmLocalTexel(maps[m0].texel, w0, k);
+    let biased = world + normal * (params.normalBias * texel + light.normalBias);
+    let toLight = light.position - biased;
+    let distance = length(toLight);
+    if (distance <= texel) { return 1.0; }
+    let dir = toLight / distance;
+    let m = vsmLightMap(light, biased);
+    if (vsmLocalPageAt(m, k, maps[m].toLight * vec4f(biased + dir * texel, 1.0), &o)) {
+      let tanHalf = vsmLocalTanHalf(light.softness, distance, params.localWidest);
+      if (vsmTraces(params.localRays, tanHalf)) { return vsmLocalSmrt(light, k, biased, dir, distance, texel, tanHalf, px, py); }
+      return vsmPcf(o);
+    }
+  }
+  return 1.0;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.viewport.z || id.y >= params.viewport.w) { return; }
@@ -431,6 +581,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var ran = 0.0;
   var level = 0.0;
   var code = 0.0;
+  // Every slot lit (15) until its light's shadow is projected.
+  var local = vec2u(0xffffffffu);
   if (vsmIsSurface(z, params.far)) {
     let c = vsmViewPosition(f32(px), f32(py), z);
     let world = (params.toWorld * vec4f(c, 1.0)).xyz;
@@ -455,7 +607,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       level = f32(o.level - vsmFirstLevel() + 1) / 255.0;
       code = f32(vsmDebugCode(vsmCacheState(o.word, o.composite), o.page)) / 255.0;
     }
+    // The local lights of the pixel's tile (marking's tile masks, this view's), 4 bits each (\`vsmLocalPack\`).
+    let rows = arrayLength(&tileMasks) / max(params.tilesX, 1u);
+    if (params.lights > 0u && id.y / ${TILE}u < rows) {
+      var slots = tileMasks[(id.y / ${TILE}u) * params.tilesX + id.x / ${TILE}u] & ((1u << min(params.lights, ${MAX_SLOTS}u)) - 1u);
+      let footprint = vsmFootprint(z, params.footprint, params.footprintBase);
+      while (slots != 0u) {
+        let slot = firstTrailingBit(slots);
+        slots &= slots - 1u;
+        let v = vsmLocalShadow(slot, world, normal, footprint, f32(px), f32(py));
+        if (slot < 8u) { local.x = vsmLocalPack(local.x, slot, v); } else { local.y = vsmLocalPack(local.y, slot, v); }
+      }
+    }
   }
+  textureStore(localMask, vec2i(px, py), vec4u(local, 0u, 0u));
   // g: the share of the rays that ran (the vsmRays debug view; 0 where the filter is hard or the min/max skipped them).
   // b: the level read, from 1 at the first (0: no page); a: its cache state and page hash (vsmDebugCode). The debug
   // views read them (virtualShadowDebugView.ts); the lit materials read only r.
@@ -463,6 +628,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `,
 ].join("\n\n");
+
+/** The tangent of `VSM_MAX_LOCAL_CONE_DEGREES / 2`. */
+const LOCAL_WIDEST = Math.tan((VSM_MAX_LOCAL_CONE_DEGREES * Math.PI) / 360);
+
+function destroyMask(mask: VsmMask | null): void {
+  (mask?.texture as { destroy(): void } | undefined)?.destroy();
+  (mask?.local as { destroy(): void } | undefined)?.destroy();
+}
 
 /** One view's state. */
 interface View {
@@ -524,11 +697,12 @@ export class VsmProjection {
         entries: [at(0, this.params, PARAM_WORDS * 4), at(1, b.lists), at(2, b.items), at(3, b.pageTable), at(4, staticMinMax), at(5, compositeMinMax), { binding: 6, resource: raster.staticPool.view }, { binding: 7, resource: raster.compositePool.view }],
       }),
     };
-    const projectLayout = d.createBindGroupLayout!({ entries: [uniform, read(1), read(2), read(3), read(4), read(5), read(6), pool(7), pool(8)] });
+    const projectLayout = d.createBindGroupLayout!({ entries: [uniform, read(1), read(2), read(3), read(4), read(5), read(6), pool(7), pool(8), read(9), read(10)] });
     const viewLayout = d.createBindGroupLayout!({
       entries: [
         { binding: 0, visibility: COMPUTE, texture: { sampleType: "unfilterable-float" } },
         { binding: 1, visibility: COMPUTE, storageTexture: { access: "write-only", format: "rgba8unorm" } },
+        { binding: 2, visibility: COMPUTE, storageTexture: { access: "write-only", format: "rg32uint" } },
       ],
     });
     this.project = {
@@ -546,6 +720,8 @@ export class VsmProjection {
           at(6, compositeMinMax),
           { binding: 7, resource: raster.staticPool.view },
           { binding: 8, resource: raster.compositePool.view },
+          at(9, b.lights),
+          at(10, b.tileMasks),
         ],
       }),
       viewLayout,
@@ -563,9 +739,11 @@ export class VsmProjection {
   mask(view: VsmViewId, width: number, height: number): VsmMask {
     const v = this.view(view);
     if (v.mask && v.mask.width === width && v.mask.height === height) return v.mask;
-    (v.mask?.texture as { destroy(): void } | undefined)?.destroy();
-    const texture = this.device.createTexture({ label: "vsm mask", size: [width, height], format: "rgba8unorm", usage: TEXTURE.STORAGE_BINDING | TEXTURE.TEXTURE_BINDING });
-    v.mask = { texture, view: texture.createView({ label: "vsm mask" }), width, height };
+    destroyMask(v.mask);
+    const usage = TEXTURE.STORAGE_BINDING | TEXTURE.TEXTURE_BINDING;
+    const texture = this.device.createTexture({ label: "vsm mask", size: [width, height], format: "rgba8unorm", usage });
+    const local = this.device.createTexture({ label: "vsm local mask", size: [width, height], format: "rg32uint", usage });
+    v.mask = { texture, view: texture.createView({ label: "vsm mask" }), local, localView: local.createView({ label: "vsm local mask" }), width, height };
     v.group = null;
     return v.mask;
   }
@@ -586,10 +764,11 @@ export class VsmProjection {
         entries: [
           { binding: 0, resource: state.depth },
           { binding: 1, resource: mask.view },
+          { binding: 2, resource: mask.localView },
         ],
       });
     }
-    this.write(v.slot, state, sun);
+    this.write(v.slot, view, state, sun);
     const pass = encoder.beginComputePass();
     pass.setPipeline(this.minmax.pipeline);
     pass.setBindGroup(0, this.minmax.group, this.offsets[v.slot]);
@@ -605,7 +784,7 @@ export class VsmProjection {
   removeView(view: VsmViewId): void {
     const v = this.views[view];
     if (!v) return;
-    (v.mask?.texture as { destroy(): void } | undefined)?.destroy();
+    destroyMask(v.mask);
     v.mask = null;
     v.group = null;
     v.depth = null;
@@ -625,7 +804,7 @@ export class VsmProjection {
     return v;
   }
 
-  private write(slot: number, s: VsmProjectView, sun: VsmProjectSun): void {
+  private write(slot: number, view: VsmViewId, s: VsmProjectView, sun: VsmProjectSun): void {
     const f = this.f, u = this.u, tier = this.options.tier;
     for (let i = 0; i < 16; i++) f[i] = s.toWorld[i]!;
     for (let i = 0; i < 4; i++) {
@@ -656,6 +835,16 @@ export class VsmProjection {
     u[45] = tier.sunSteps;
     f[46] = Math.tan((cone * Math.PI) / 360);
     u[47] = sun.frame >>> 0;
+    // Local lights (wave 4, T23): their mips' bias (pool pressure included, as marking's), SMRT counts, the view's slot
+    // rows in the core's lights buffer and its tiles a row (marking's masks).
+    f[48] = tier.localLodBias + this.shadows.lodBias;
+    u[49] = tier.localRays;
+    u[50] = tier.localSteps;
+    u[51] = view * MAX_SLOTS;
+    u[52] = Math.min(Math.max(s.slotCount, 0), MAX_SLOTS);
+    u[53] = Math.ceil(s.viewport[2]! / TILE);
+    f[54] = LOCAL_WIDEST;
+    u[55] = 0;
     this.device.queue.writeBuffer(this.params, slot * SLOT_BYTES, this.words);
   }
 }

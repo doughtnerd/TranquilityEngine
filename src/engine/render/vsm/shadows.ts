@@ -418,6 +418,8 @@ class Shadows implements VirtualShadows {
       for (let k = 0; k < 4; k++) f[at + LIGHT.RECT + k] = slot.rect[k]!;
       f[at + LIGHT.DEPTH_MIN] = slot.depthMin;
       f[at + LIGHT.DEPTH_MAX] = slot.depthMax;
+      f[at + LIGHT.SOFTNESS] = slot.softness;
+      f[at + LIGHT.NORMAL_BIAS] = slot.normalBias;
       u[at + LIGHT.FIRST_MAP] = first;
       u[at + LIGHT.KIND] = this.maps.kindOf(slot.light);
     }
