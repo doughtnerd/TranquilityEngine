@@ -99,11 +99,20 @@ describe("casters a kept cascade follows (ADR 0741)", () => {
         read();
       }
     };
-    run(3000); // the first frames see each caster and settle; the rest are steady
+    // The first frames see each caster and settle; the rest are steady. 20k frames: a once-a-frame function can stay
+    // unoptimised for thousands of frames, and unoptimised code boxes every fractional number it loads (CPU pass 4).
+    run(20000);
     expect(changed.items).toEqual([]);
-    // Measured twice when the first shows something: V8 optimising mid-run allocates once, a per-frame allocation twice.
+    // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
+    // A caster's `movedAt` was -Infinity until it first moved: a double field, boxed on each load while `read` ran
+    // unoptimised (about 32 B a caster a frame; `--execArgv=--no-opt` showed it every run).
     let found = await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400));
-    if (found.length) found = await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400));
+    for (let i = 0; i < 4 && found.length; i++) {
+      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more frames.
+      await new Promise((r) => setTimeout(r, 50));
+      run(2000);
+      found = await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400));
+    }
     expect(found).toEqual([]);
   });
 

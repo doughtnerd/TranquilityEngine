@@ -10,6 +10,7 @@ import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
+import { allocationsIn } from "../../tests/allocationProfile";
 import { addVirtualShadowView, setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun } from "./virtualShadowTask";
 
 const SUN = { direction: { x: 0, y: -1, z: 0 }, uniqueId: 7 };
@@ -24,6 +25,29 @@ describe("virtual shadow task", () => {
     const hard = virtualShadowRequest(SUN, { ...LIGHT, lightSize: undefined }, false, false);
     expect([hard.filter, hard.softness, hard.drawn]).toEqual(["pcf", 1.06, false]);
     expect(virtualShadowRequest(SUN, { ...LIGHT, type: "spot" }, true, true).softness).toBe(0);
+  });
+
+  it("updates the rig's kept request in place, allocating nothing (W1-A)", async () => {
+    const kept = virtualShadowRequest(SUN, LIGHT, true, true);
+    const other = { direction: { x: 0, y: -1, z: 0 }, uniqueId: 9 };
+    // Every field rewritten from the Light, as a new request would have them.
+    expect(virtualShadowRequest(other, { ...LIGHT, shadowQuality: "pcf", shadowNormalBias: 0.05, lightSize: undefined }, false, true, kept)).toBe(kept);
+    expect(kept).toEqual(virtualShadowRequest(other, { ...LIGHT, shadowQuality: "pcf", shadowNormalBias: 0.05, lightSize: undefined }, false, true));
+    expect(virtualShadowRequest(SUN, LIGHT, true, true, kept)).toEqual(virtualShadowRequest(SUN, LIGHT, true, true));
+    // Before, a new request (about 80 B) a frame: the lighting rig now keeps one per light.
+    const light = { ...LIGHT, shadowSoftness: 1.75 };
+    const run = () => {
+      for (let i = 0; i < 400; i++) virtualShadowRequest(SUN, light, (i & 1) === 0, true, kept);
+    };
+    for (let i = 0; i < 50; i++) run();
+    let found = await allocationsIn(/babylon\/virtualShadowTask\.ts/, run);
+    for (let i = 0; i < 4 && found.length; i++) {
+      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more runs.
+      await new Promise((r) => setTimeout(r, 50));
+      for (let j = 0; j < 5; j++) run();
+      found = await allocationsIn(/babylon\/virtualShadowTask\.ts/, run);
+    }
+    expect(found).toEqual([]);
   });
 
   it("runs on WebGPU with a device only", () => {

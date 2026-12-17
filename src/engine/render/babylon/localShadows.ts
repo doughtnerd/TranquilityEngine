@@ -33,6 +33,7 @@ import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { EventState } from "@babylonjs/core/Misc/observable.js";
 import { CubeFaceCopy } from "./cubeFaceCopy";
+import { Refill } from "./refill";
 
 /** Each mesh's thin-instance version: bumped whenever its instance buffers are rewritten. */
 const thinVersions = new WeakMap<AbstractMesh, number>();
@@ -86,11 +87,18 @@ function copierFor(engine: AbstractEngine): CubeFaceCopy {
 class MapState {
   /** Per face: the light's numbers, then per static caster in the face its id, matrix flag and instance version. */
   keys: number[][] = [];
-  /** Per face, the same numbers this frame (swapped with `keys`, so no arrays are made per frame). */
+  /**
+   * Per face, the same numbers this frame (swapped with `keys`, so no arrays are made per frame), written by index:
+   * `nextLength` counts them, and each is cut once at the end of the frame.
+   */
   next: number[][] = [];
-  /** Per face, its static casters (every caster when the map doesn't split) and its movers. */
-  readonly statics: AbstractMesh[][] = [];
-  readonly movers: AbstractMesh[][] = [];
+  readonly nextLength: number[] = [];
+  /**
+   * Per face, its static casters (every caster when the map doesn't split) and its movers, refilled in place: emptied
+   * with `length = 0` and pushed again, V8 gave their storage back and grew new ones every frame (W1-A, `refill.ts`).
+   */
+  readonly statics: Refill<AbstractMesh>[] = [];
+  readonly movers: Refill<AbstractMesh>[] = [];
   /** Per face: its static casters are drawn this frame; its movers are (the face restored from the cache first). */
   readonly drawStatic: boolean[] = [];
   readonly drawMovers: boolean[] = [];
@@ -123,8 +131,8 @@ class MapState {
   /** The map's `getCustomRenderList`: what the face draws in this render, else nothing. */
   readonly list = (face: number): AbstractMesh[] => {
     this.face = face;
-    if (this.mode === Mode.Movers) return this.drawMovers[face] ? this.movers[face]! : KEEP;
-    return this.drawStatic[face] ? this.statics[face]! : KEEP;
+    if (this.mode === Mode.Movers) return this.drawMovers[face] ? this.movers[face]!.items : KEEP;
+    return this.drawStatic[face] ? this.statics[face]!.items : KEEP;
   };
 
   /**
@@ -164,8 +172,9 @@ class MapState {
     for (let f = 0; f < faces; f++) {
       this.keys.push([]);
       this.next.push([]);
-      this.statics.push([]);
-      this.movers.push([]);
+      this.nextLength.push(0);
+      this.statics.push(new Refill());
+      this.movers.push(new Refill());
       this.drawStatic.push(true);
       this.drawMovers.push(false);
       this.hadMovers.push(false);
@@ -342,7 +351,7 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   let ax = 0, ay = 0, az = 0, sinHalf = 0, cosHalf = -1, angle = 0;
   if (light instanceof SpotLight) {
     const d = light.direction;
-    const len = Math.hypot(d.x, d.y, d.z) || 1;
+    const len = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) || 1; // three-argument `Math.hypot` boxes (CPU pass 4)
     ax = d.x / len; ay = d.y / len; az = d.z / len;
     angle = light.angle;
     sinHalf = Math.sin(Math.min(Math.PI / 2, angle / 2));
@@ -353,14 +362,24 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   const faceSin = Math.sin(faceHalf), faceCos = Math.cos(faceHalf);
 
   const refill = fresh || drawAll || (split && !state.cacheValid);
-  const next = state.next;
+  const next = state.next, nextLength = state.nextLength;
   for (let f = 0; f < faces; f++) {
     const key = next[f]!;
-    key.length = 0;
-    key.push(p.x, p.y, p.z, range, minZ, maxZ);
-    if (cosHalf > -1) key.push(ax, ay, az, angle);
-    state.statics[f]!.length = 0;
-    state.movers[f]!.length = 0;
+    key[0] = p.x;
+    key[1] = p.y;
+    key[2] = p.z;
+    key[3] = range;
+    key[4] = minZ;
+    key[5] = maxZ;
+    if (cosHalf > -1) {
+      key[6] = ax;
+      key[7] = ay;
+      key[8] = az;
+      key[9] = angle;
+      nextLength[f] = 10;
+    } else nextLength[f] = 6;
+    state.statics[f]!.begin();
+    state.movers[f]!.begin();
     state.drawStatic[f] = refill;
   }
 
@@ -371,13 +390,23 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
     const dx = numbers[o]! - p.x, dy = numbers[o + 1]! - p.y, dz = numbers[o + 2]! - p.z;
     const d2 = dx * dx + dy * dy + dz * dz;
     if (d2 > reach * reach) continue;
-    if (cosHalf > -1 && !sphereInCone(dx, dy, dz, Math.sqrt(d2), r, ax, ay, az, sinHalf, cosHalf)) continue;
+    // Fractional numbers handed to a call V8 doesn't inline are boxed (W1-A): the cone and face tests are written out here.
+    if (cosHalf > -1) {
+      // Whether the sphere reaches into the cone along unit axis `a` with half angle θ (its sine and cosine): the
+      // sphere's centre is within θ plus its angular radius, or the apex is inside it.
+      const dist = Math.sqrt(d2);
+      const along = dx * ax + dy * ay + dz * az; // distance along the axis
+      const across = Math.sqrt(Math.max(0, dist * dist - along * along)); // distance from the axis
+      // Rotate the centre by -θ in the (along, across) plane: its distance outside the cone's side, as a signed distance.
+      if (dist > r && across * cosHalf - along * sinHalf > r) continue;
+    }
     const mesh = casters.meshes[i]!;
     const id = numbers[o + 4]!, flag = numbers[o + 5]!, thin = numbers[o + 6]!, animated = numbers[o + 7] === 1;
     let mover = false;
     if (splittable) {
       let motion = state.motion.get(mesh);
-      if (!motion) state.motion.set(mesh, (motion = { flag, thin, frame: -Infinity }));
+      // Never moved: as long ago as settling takes (a small integer; a -Infinity field was loaded boxed while unoptimised).
+      if (!motion) state.motion.set(mesh, (motion = { flag, thin, frame: state.frame - SETTLE_FRAMES }));
       else if (motion.flag !== flag || motion.thin !== thin) {
         motion.flag = flag;
         motion.thin = thin;
@@ -388,21 +417,36 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
       mover = split && moving;
     }
     for (let f = 0; f < faces; f++) {
-      if (cube && !sphereInFace(dx, dy, dz, r, state.axis[f]!, state.sign[f]!, faceSin, faceCos)) continue;
+      if (cube) {
+        // Whether the sphere reaches into the face looking along axis `k` with `sign`, whose frustum's sides are
+        // `faceHalf` from its axis: it is within `r` of the inner side of each of the face's four side planes.
+        const k = state.axis[f]!;
+        const along = state.sign[f]! * (k === 0 ? dx : k === 1 ? dy : dz);
+        const u = Math.abs(k === 0 ? dy : dx), v = Math.abs(k === 2 ? dy : dz);
+        if (u * faceCos - along * faceSin > r || v * faceCos - along * faceSin > r) continue;
+      }
       if (mover) {
         state.movers[f]!.push(mesh);
         continue;
       }
       state.statics[f]!.push(mesh);
-      next[f]!.push(id, flag, thin);
+      const key = next[f]!, k = nextLength[f]!;
+      key[k] = id;
+      key[k + 1] = flag;
+      key[k + 2] = thin;
+      nextLength[f] = k + 3;
       if (animated) state.drawStatic[f] = true; // no split: an animated caster redraws its faces every frame
     }
   }
 
   let anyStatic = false, anyMovers = false;
   for (let f = 0; f < faces; f++) {
-    if (!state.drawStatic[f] && !sameNumbers(next[f]!, state.keys[f]!)) state.drawStatic[f] = true;
-    const has = state.movers[f]!.length > 0;
+    const key = next[f]!;
+    if (key.length !== nextLength[f]) key.length = nextLength[f]!;
+    state.statics[f]!.end();
+    state.movers[f]!.end();
+    if (!state.drawStatic[f] && !sameNumbers(key, state.keys[f]!)) state.drawStatic[f] = true;
+    const has = state.movers[f]!.count > 0;
     state.drawMovers[f] = has || state.hadMovers[f]!;
     state.hadMovers[f] = has;
     anyStatic ||= state.drawStatic[f]!;
@@ -415,29 +459,6 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   state.next = state.keys;
   state.keys = next;
   return anyStatic || anyMovers;
-}
-
-/**
- * Whether a sphere (centre `(dx, dy, dz)` from the light, radius `r`) reaches into the cube face looking along axis `k`
- * with `sign`, whose frustum's sides are `half` from its axis (their sine and cosine): it is within `r` of the inner
- * side of each of the face's four side planes.
- */
-function sphereInFace(dx: number, dy: number, dz: number, r: number, k: number, sign: number, sinHalf: number, cosHalf: number): boolean {
-  const along = sign * (k === 0 ? dx : k === 1 ? dy : dz);
-  const u = Math.abs(k === 0 ? dy : dx), v = Math.abs(k === 2 ? dy : dz);
-  return u * cosHalf - along * sinHalf <= r && v * cosHalf - along * sinHalf <= r;
-}
-
-/**
- * Whether a sphere (centre `(dx, dy, dz)` from the cone's apex, `dist` away, radius `r`) reaches into a cone along unit
- * axis `a` with half angle θ (its sine and cosine): the sphere's centre is within θ plus the sphere's angular radius.
- */
-function sphereInCone(dx: number, dy: number, dz: number, dist: number, r: number, ax: number, ay: number, az: number, sinHalf: number, cosHalf: number): boolean {
-  if (dist <= r) return true; // the apex is inside the sphere
-  const along = dx * ax + dy * ay + dz * az; // distance along the axis
-  const across = Math.sqrt(Math.max(0, dist * dist - along * along)); // distance from the axis
-  // Rotate the centre by -θ in the (along, across) plane: its distance outside the cone's side, as a signed distance.
-  return across * cosHalf - along * sinHalf <= r;
 }
 
 function sameNumbers(a: readonly number[], b: readonly number[]): boolean {

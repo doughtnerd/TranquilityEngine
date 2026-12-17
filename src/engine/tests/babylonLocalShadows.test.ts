@@ -14,6 +14,7 @@ import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalCasters, localShadowFrame, markThinInstancesChanged } from "../render/babylon/localShadows";
+import { allocationsIn } from "./allocationProfile";
 
 describe("point and spot shadow maps drawn on change", () => {
   let engine: NullEngine;
@@ -221,5 +222,39 @@ describe("point and spot shadow maps drawn on change", () => {
     expect(frame(generator, light, casters)).toBe(true);
     camera.maxZ = 100;
     expect(frame(generator, light, casters)).toBe(false);
+  });
+
+  it("allocates nothing in a steady frame, a caster moving within reach of a point and a spot light (W1-A)", async () => {
+    // Before, about 1.9 KB a frame here: each face's numbers and lists were emptied with `length = 0` and pushed again
+    // (V8 gives the storage back), and the spot axis's length was a three-argument `Math.hypot`.
+    const { light, generator } = point();
+    light.position.set(0.3, 0.7, 0.1); // fractional numbers in each face's key
+    const spot = new SpotLight("beam", new Vector3(0.5, 4, 0.25), new Vector3(0.1, -1, 0.2), 1.2, 2, scene);
+    spot.range = 20;
+    const spotGenerator = new ShadowGenerator(64, spot);
+    const meshes = Array.from({ length: 30 }, (_, i) => box(`b${i}`, (i % 6) * 1.5 - 4, 0.25 * (i % 3), Math.floor(i / 6) * 1.5 - 3));
+    const casters = new LocalCasters();
+    let t = 0;
+    const run = (frames: number): void => {
+      for (let i = 0; i < frames; i++) {
+        meshes[0]!.position.x = Math.sin(++t * 0.01) * 2; // one keeps moving across faces
+        scene.incrementRenderId();
+        casters.read(meshes);
+        localShadowFrame(generator, light, casters);
+        localShadowFrame(spotGenerator, spot, casters);
+      }
+    };
+    run(20000); // to the optimised state (CPU pass 4)
+    expect(generator.getShadowMap()!.getCustomRenderList!(0, [], 0)!.length + generator.getShadowMap()!.getCustomRenderList!(1, [], 0)!.length).toBeGreaterThan(0);
+    // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
+    const measure = () => allocationsIn(/render\/babylon\/localShadows\.ts/, () => run(400));
+    let found = await measure();
+    for (let i = 0; i < 4 && found.length; i++) {
+      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more frames.
+      await new Promise((r) => setTimeout(r, 50));
+      run(2000);
+      found = await measure();
+    }
+    expect(found).toEqual([]);
   });
 });

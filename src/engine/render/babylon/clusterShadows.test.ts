@@ -209,7 +209,7 @@ describe("ClusterShadows", () => {
   it("makes a shadow view per cascade and culls them all when the map binds, with this frame's boxes", () => {
     const g = fakeGenerator(mapScene);
     shadows.shadowBin(opaque("a"));
-    expect(shadows.follow(g as unknown as ClusterShadowCascades, [3, 4, 5], 0.01, 0.5, null)).toBe(true);
+    expect(shadows.follow(g as unknown as ClusterShadowCascades, [3, 4, 5], { minSize: 0.01, pixelError: 0.5 }, null)).toBe(true);
     expect(port.views.map((v) => v.kind)).toEqual(["shadow", "shadow"]);
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     const cull = port.calls.filter((c) => c[0] === "setView" || c[0] === "encodeEarly");
@@ -241,7 +241,7 @@ describe("ClusterShadows", () => {
   it("keeps the light side without depth clamping (PCSS), and finds the sides with reversed depth", () => {
     const g = fakeGenerator(mapScene);
     g.filter = 8; // PCSS: no clamp
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, null);
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     const planes = port.views[0]!.state!.planes;
     expect(planes).toHaveLength(24);
@@ -258,7 +258,7 @@ describe("ClusterShadows", () => {
 
   it("culls once a frame, however often the map binds (its readiness check binds it too)", () => {
     const g = fakeGenerator(mapScene);
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, null);
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     expect(port.calls.filter((c) => c[0] === "encodeEarly")).toHaveLength(2);
@@ -272,7 +272,7 @@ describe("ClusterShadows", () => {
     const a = opaque("a"), leaf = cutout("leaf");
     const binA = shadows.shadowBin(a)!, binLeaf = shadows.shadowBin(leaf)!;
     uploaded(leaf, "leaf view");
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, null);
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     expect(shadows.casting).toBe(false); // its pipelines are being made
     await settle();
@@ -319,7 +319,7 @@ describe("ClusterShadows", () => {
     expect(shadows.shadowBin(blended("glass"), true)).toBe(NO_BIN);
     expect(shadows.shadowBin(cutout("decal", 1), true)).toBeNull();
     const kept = keptCascades();
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, kept);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, kept);
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     await settle();
     fake.engine.frameId++;
@@ -341,7 +341,7 @@ describe("ClusterShadows", () => {
     const g = fakeGenerator(mapScene);
     const leaf = cutout("leaf");
     shadows.shadowBin(leaf);
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, null);
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     g.map.onAfterRenderObservable.notifyObservers(0); // not made yet: drawn without them
     const out: number[] = [];
@@ -363,7 +363,7 @@ describe("ClusterShadows", () => {
 
   /** A new frame: the map followed (as `shadowPasses.ts` does each frame) and bound, so this frame's culling runs. */
   const bind = (g: ReturnType<typeof fakeGenerator>, kept: ReturnType<typeof keptCascades> | null = null) => {
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, kept);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, kept);
     fake.engine.frameId++;
     g.map.onBeforeBindObservable.notifyObservers(g.map);
   };
@@ -373,7 +373,7 @@ describe("ClusterShadows", () => {
     const g = fakeGenerator(mapScene);
     shadows.shadowBin(opaque("a"));
     const kept = keptCascades();
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, kept);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, kept);
     const out: number[] = [];
     shadows.note([9, -1, -1, 11, 1, 1]);
     shadows.changes(out);
@@ -415,7 +415,7 @@ describe("ClusterShadows", () => {
   it("draws nothing while no view draws clusters, and redraws every kept cascade when it stops and starts", async () => {
     const g = fakeGenerator(mapScene);
     shadows.shadowBin(opaque("a"));
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, keptCascades());
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, keptCascades());
     g.map.onBeforeBindObservable.notifyObservers(g.map);
     await settle();
     bind(g);
@@ -451,15 +451,15 @@ describe("ClusterShadows", () => {
 
   it("lets a map's views go once it's no longer followed, and hooks a generator's new map", () => {
     const g = fakeGenerator(mapScene);
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, null);
     const next = fakeGenerator(mapScene);
     (g as any).getShadowMap = () => next.map;
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, null);
     expect(g.map.onBeforeBindObservable.hasObservers()).toBe(false);
     expect(next.map.onBeforeBindObservable.hasObservers()).toBe(true);
     // The generator cleared its map's observers (it does when it sets the map up again): hooked again.
     next.map.onBeforeBindObservable.clear();
-    shadows.follow(g as unknown as ClusterShadowCascades, null, 0, 1, null);
+    shadows.follow(g as unknown as ClusterShadowCascades, null, { minSize: 0, pixelError: 1 }, null);
     expect(next.map.onBeforeBindObservable.hasObservers()).toBe(true);
 
     const out: number[] = [];

@@ -36,8 +36,8 @@ import { addDefaultLights, DEFAULT_RIG, DEFAULT_SUN, DEFAULT_SUN_TOWARD } from "
 import { BabylonEnvironment, type EnvironmentFrame } from "./environmentRig";
 import { provideAreaLightTables } from "./areaLightTables";
 import { BabylonIesProfiles } from "./iesTextures";
-import { fitDirectionalShadow } from "../lights/shadowFit";
-import { cascadeNormalBias, contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "../lights/lightRules";
+import { fitDirectionalShadow, type ShadowFit, type ShadowFitInput } from "../lights/shadowFit";
+import { cascadeNormalBias, contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel, type ShadowKernel } from "../lights/lightRules";
 import { CONTACT_LIGHT_FLOATS, contactShadowLights, type ContactShadowLights } from "../lights/contactShadowMarch";
 import { setContactShadowLights } from "./contactShadowMaterial";
 import { cloudShadowAtCamera, setCloudShadow, type CloudShadowMap } from "./cloudShadowMaterial";
@@ -57,8 +57,10 @@ import { virtualShadowTier } from "../lights/virtualShadowRules";
 import { Refill } from "./refill";
 
 /** Scratch vector for `fitShadowArea`. */
-const tmpBack = new Vector3();
 const tmpForward = new Vector3();
+/** A camera's local forward, left- and right-handed (`Vector3.Forward` makes a new vector each call). */
+const FORWARD_LEFT = new Vector3(0, 0, 1);
+const FORWARD_RIGHT = new Vector3(0, 0, -1);
 
 /** A RectAreaLight's edge vectors (Babylon keeps them private; `width`/`height` set only one component each). */
 type RectEdges = { _width: Vector3; _height: Vector3 };
@@ -78,6 +80,13 @@ interface LightEntry {
    * graph sees the same object for as long as the entry casts, whatever its values. `shadow` is this one while it parks.
    */
   request?: ShadowRequest;
+  /** A directional light's plain-map normal bias (ADR 0719) and what it was worked out from, kept from frame to frame. */
+  plainBias?: { normalBias: number; half: number; size: number; kernel: ShadowKernel; value: number };
+  /** Its Light's `shadowSoftness` and the PCF kernel it gives (`shadowKernel`), kept from frame to frame. */
+  softness?: number;
+  kernel?: ShadowKernel;
+  /** Its request for virtual shadow maps (ADR 0782), made once and updated in place each frame after (W1-A). */
+  virtual?: BabylonVirtualShadowRequest;
 }
 
 /** A light entry's shadow request, made once (`LightEntry.request`); `syncLights` sets every field each frame. */
@@ -242,7 +251,7 @@ interface CookiePoseScratch {
 
 /** A unit copy of the matrix column `m[o..o+2]` into `out`; false when it has no length. */
 function unitColumn(m: ArrayLike<number>, o: number, out: [number, number, number]): boolean {
-  const x = m[o]!, y = m[o + 1]!, z = m[o + 2]!, len = Math.hypot(x, y, z);
+  const x = m[o]!, y = m[o + 1]!, z = m[o + 2]!, len = Math.sqrt(x * x + y * y + z * z); // not `Math.hypot`: it boxes three numbers
   if (!(len > 1e-12 && Number.isFinite(len))) return false;
   out[0] = x / len;
   out[1] = y / len;
@@ -312,6 +321,18 @@ export class BabylonLighting implements LightingContributions {
   private readonly requestList = new Refill<ShadowRequest>();
   /** Scratch, refilled each sync: the directional Lights given cascades, and the lights shadowed through virtual maps. */
   private readonly cascadeLights = new Refill<Light>();
+  /** `fitShadowArea`'s input and fit, kept (W1-A). */
+  private readonly shadowFitInput: { eye: [number, number, number]; forward: [number, number, number]; direction: [number, number, number] } & Omit<ShadowFitInput, "eye" | "forward" | "direction"> = {
+    eye: [0, 0, 0],
+    forward: [0, 0, 1],
+    fovY: 1,
+    aspect: 1,
+    distance: 1,
+    maxWidth: 1,
+    direction: [0, -1, 0],
+    mapSize: 1,
+  };
+  private readonly shadowFit: ShadowFit = { center: [0, 0, 0], half: 0 };
   private readonly vsmRequests = new Refill<BabylonVirtualShadowRequest>();
   /** Spot lights' IES profile textures (ADR 0688). */
   private readonly ies: BabylonIesProfiles;
@@ -453,7 +474,7 @@ export class BabylonLighting implements LightingContributions {
       if (casts && vsmTier && l.type === "directional" && l === sun) {
         setShadowEnabled(entry.light, false);
         delete entry.shadow;
-        vsmRequests.push(virtualShadowRequest(entry.light as DirectionalLight, l, on, tier.softShadows));
+        vsmRequests.push((entry.virtual = virtualShadowRequest(entry.light as DirectionalLight, l, on, tier.softShadows, entry.virtual)));
         if (on) any = true;
         continue;
       }
@@ -470,12 +491,26 @@ export class BabylonLighting implements LightingContributions {
         this.cascadedCount++;
       }
       const size = localShadowMapSize(l.type, mapSize);
-      const kernel = shadowKernel(l.shadowSoftness);
+      // Worked out again only when the softness changed (W1-A): a fractional argument is boxed when V8 doesn't inline the call.
+      if (entry.softness !== l.shadowSoftness) {
+        entry.softness = l.shadowSoftness;
+        entry.kernel = shadowKernel(l.shadowSoftness);
+      }
+      const kernel = entry.kernel!;
       let normalBias = l.shadowNormalBias;
       if (!cascaded && light instanceof DirectionalLight) {
         // ADR 0719: the plain map's normal bias grows with its texel, as each cascade's does (`cascadeBias.ts`).
-        const half = this.fitShadowArea(light, l.shadowArea, camera, tier.shadowDistance, size);
-        normalBias = cascadeNormalBias(l.shadowNormalBias, 1 / half, size, kernel);
+        this.fitShadowArea(light, l, camera, tier.shadowDistance, size);
+        // Worked out again only when what it's made of changed (W1-A): a call V8 doesn't inline boxes fractional arguments.
+        const half = this.shadowFit.half, bias = (entry.plainBias ??= { normalBias: NaN, half: NaN, size: 0, kernel: "low", value: 0 });
+        if (bias.normalBias !== l.shadowNormalBias || bias.half !== half || bias.size !== size || bias.kernel !== kernel) {
+          bias.normalBias = l.shadowNormalBias;
+          bias.half = half;
+          bias.size = size;
+          bias.kernel = kernel;
+          bias.value = cascadeNormalBias(l.shadowNormalBias, 1 / half, size, kernel);
+        }
+        normalBias = bias.value;
       }
       const filter = shadowFilterFor(l.shadowQuality, l.type, tier.softShadows);
       // In place (CPU pass 4): the same request each frame, so the frame graph's consumers keep it.
@@ -537,18 +572,23 @@ export class BabylonLighting implements LightingContributions {
    */
   private selectAreaLights(world: World, camera: BabylonCamera | null, max: number): void {
     const { areaCandidates: candidates, areaDistances: distances, areaChosen: chosen, areaLit: lit } = this;
-    candidates.length = 0;
     if (lit.size) lit.clear(); // a Set's clear makes a new table, even an empty one's
 
+    // Indexed loops, and the candidates written by index and cut once (W1-A): `for…of` made an iterator whenever V8
+    // didn't inline around it, and `length = 0` then pushes gave the list's storage back each frame.
     const eye = camera?.globalPosition;
-    for (const l of world._componentsOfType(Light)) {
+    const worldLights = world._componentsOfType(Light);
+    let n = 0;
+    for (let i = 0; i < worldLights.length; i++) {
+      const l = worldLights[i]!;
       if (l.type !== "area" || !l.isActiveAndEnabled) continue;
       const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
-      distances[candidates.length] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
-      candidates.push(l);
+      distances[n] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
+      candidates[n++] = l;
     }
-    selectNearest(distances, candidates.length, max, chosen);
-    for (const i of chosen) lit.add(candidates[i]);
+    if (candidates.length !== n) candidates.length = n;
+    selectNearest(distances, n, max, chosen);
+    for (let i = 0; i < chosen.length; i++) lit.add(candidates[chosen[i]!]!);
   }
 
   /**
@@ -557,30 +597,32 @@ export class BabylonLighting implements LightingContributions {
    */
   private selectContactShadows(world: World, camera: BabylonCamera | null, sun: Light | null, enabled: boolean): void {
     const { contactCandidates: candidates, contactTypes: types, contactDistances: distances, contactChosen: chosen, contactLights: lights } = this;
-    candidates.length = types.length = 0;
-    let sunIndex = -1;
+    // Indexed loops, the lists written by index and cut once, and no three-argument `Math.hypot` (W1-A; see `selectAreaLights`).
+    let sunIndex = -1, n = 0;
     const eye = camera?.globalPosition;
     if (enabled) {
-      for (const l of world._componentsOfType(Light)) {
+      const worldLights = world._componentsOfType(Light);
+      for (let i = 0; i < worldLights.length; i++) {
+        const l = worldLights[i]!;
         if (!l.contactShadows || !l.isActiveAndEnabled || l.type === "ambient" || !this.lights.has(l)) continue;
         if (this.lights.get(l)!.clustered) continue; // ADR 0783: in the container (the many-lights pass traces it): no index of its own
         if (l.type === "area" && !this.areaLit.has(l)) continue;
         const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
-        if (l === sun) sunIndex = candidates.length;
-        distances[candidates.length] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
-        types.push(l.type);
-        candidates.push(l);
+        if (l === sun) sunIndex = n;
+        distances[n] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
+        types[n] = l.type;
+        candidates[n++] = l;
       }
     }
-    const count = contactShadowChannels(types, distances, candidates.length, sunIndex, enabled, chosen, this.contactScratch);
+    if (candidates.length !== n) candidates.length = types.length = n;
+    const count = contactShadowChannels(types, distances, n, sunIndex, enabled, chosen, this.contactScratch);
     const data = this.contactShadows.data;
-    lights.length = 0;
     for (let c = 0; c < count; c++) {
       const l = candidates[chosen[c]];
       const light = this.lights.get(l)!.light;
       const d = c * CONTACT_LIGHT_FLOATS;
       if (light instanceof DirectionalLight) {
-        const v = light.direction, len = Math.hypot(v.x, v.y, v.z) || 1;
+        const v = light.direction, len = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1;
         data[d] = 1;
         data[d + 1] = -v.x / len;
         data[d + 2] = -v.y / len;
@@ -593,8 +635,9 @@ export class BabylonLighting implements LightingContributions {
         data[d + 3] = p.z;
       }
       data[d + 4] = Math.max(0, l.contactShadowLength);
-      lights.push(light);
+      lights[c] = light;
     }
+    if (lights.length !== count) lights.length = count;
     this.contactShadows.count = count;
     setContactShadowLights(this.scene, lights, count);
   }
@@ -610,10 +653,13 @@ export class BabylonLighting implements LightingContributions {
     const { cookieCandidates: candidates, cookieDistances: distances, cookieChosen: chosen, cookieLights: lights, cookies: atlas } = this;
     atlas.setSize(atlasSize);
     const frame = ++this.cookieFrame;
-    candidates.length = 0;
+    // Indexed loops, the lists written by index and cut once (W1-A; see `selectAreaLights`).
+    let n = 0;
     const eye = camera?.globalPosition;
     if (atlas.size > 0) {
-      for (const l of world._componentsOfType(Light)) {
+      const worldLights = world._componentsOfType(Light);
+      for (let i = 0; i < worldLights.length; i++) {
+        const l = worldLights[i]!;
         if (!l.cookie || !l.isActiveAndEnabled) continue;
         const kind = cookieKind(l.type, l.areaShape ?? "rectangle");
         if (kind === "none") continue;
@@ -624,11 +670,12 @@ export class BabylonLighting implements LightingContributions {
         const entry = this.lights.get(l);
         if (!entry || entry.clustered || entry.light.intensity <= 0) continue;
         const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
-        distances[candidates.length] = l.type === "directional" ? -1 : eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
-        candidates.push(l);
+        distances[n] = l.type === "directional" ? -1 : eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
+        candidates[n++] = l;
       }
     }
-    selectNearest(distances, candidates.length, max, chosen);
+    if (candidates.length !== n) candidates.length = n;
+    selectNearest(distances, n, max, chosen);
     if (candidates.length > chosen.length && this.cookieCapWarned !== max) {
       this.cookieCapWarned = max; // the message is built once a cap, not each frame
       this.warnOnce(`cookie|cap|${max}`, `${candidates.length} lights have cookies, more than this quality tier draws (cookieLights ${max}); the farthest light without their cookies.`);
@@ -636,11 +683,9 @@ export class BabylonLighting implements LightingContributions {
     if (this.cookieRows.length < chosen.length * COOKIE_ROW_FLOATS) this.cookieRows = new Float32Array(chosen.length * 2 * COOKIE_ROW_FLOATS);
     const pose = this.cookiePose;
     let count = 0;
-    lights.length = 0;
     const owners = this.cookieOwners;
-    owners.length = 0;
-    for (const i of chosen) {
-      const l = candidates[i]!;
+    for (let c = 0; c < chosen.length; c++) {
+      const l = candidates[chosen[c]!]!;
       const kind = l.type === "directional" ? "directional" : l.type === "point" ? "point" : "spot";
       const rect = atlas.rect(l.cookie, kind, frame);
       if (!rect) continue;
@@ -656,10 +701,12 @@ export class BabylonLighting implements LightingContributions {
       pose.offset[0] = l.cookieOffset.x;
       pose.offset[1] = l.cookieOffset.y;
       writeCookieRow(this.cookieRows, count * COOKIE_ROW_FLOATS, pose, rect, atlas.size);
-      lights.push(this.lights.get(l)!.light);
-      owners.push(l);
+      lights[count] = this.lights.get(l)!.light;
+      owners[count] = l;
       count++;
     }
+    if (lights.length !== count) lights.length = count;
+    if (owners.length !== count) owners.length = count;
     setCookieLights(this.scene, atlas.texture, lights, this.cookieRows, count, owners);
   }
 
@@ -676,13 +723,20 @@ export class BabylonLighting implements LightingContributions {
     return light;
   }
 
-  /** @internal The editor: the way a directional Light shines now, the sky's when the sky drives it; null for other Lights and ones off. */
+  /**
+   * @internal The editor: the way a directional Light shines now, the sky's when the sky drives it; null for other Lights
+   * and ones off. The same array each call, valid until the next (the editor draws each light's wires with it, every frame).
+   */
   lightDirection(l: Light): readonly [number, number, number] | null {
     const light = this.lights.get(l)?.light;
     if (!(light instanceof DirectionalLight) || !l.isActiveAndEnabled) return null;
-    const { x, y, z } = light.direction, n = Math.hypot(x, y, z) || 1;
-    return [x / n, y / n, z / n];
+    const { x, y, z } = light.direction, n = Math.sqrt(x * x + y * y + z * z) || 1, out = this.direction;
+    out[0] = x / n;
+    out[1] = y / n;
+    out[2] = z / n;
+    return out;
   }
+  private readonly direction: [number, number, number] = [0, 0, 0];
 
   private applySun(light: BabylonLight): void {
     const sun = this.resolved.sun;
@@ -926,7 +980,8 @@ export class BabylonLighting implements LightingContributions {
     // Handed over only when changed (CPU pass 4): fractional numbers passed to a call V8 doesn't inline are boxed, a
     // steady light needs nothing redone, and Babylon's setters mark the light's matrices dirty however equal the values.
     const position = shadowLight.position, px = m[o + 12], py = m[o + 13], pz = m[o + 14];
-    if (position.x !== px || position.y !== py || position.z !== pz) shadowLight.position = position.set(px, py, pz);
+    // From the matrix itself, not `set(px, py, pz)` (W1-A): a directional light's plain map moves it each frame (`fitShadowArea`).
+    if (position.x !== px || position.y !== py || position.z !== pz) shadowLight.position = Vector3.FromArrayToRef(m, o + 12, position);
     if (light instanceof DirectionalLight || light instanceof SpotLight) {
       // +Z, where cameras look too. A node scaled to nothing along it has no direction: the light keeps its last one
       // (a zero direction gave NaN shading and a NaN shadow camera).
@@ -965,7 +1020,8 @@ export class BabylonLighting implements LightingContributions {
     light.position = light.position.set(m[o + 12], m[o + 13], m[o + 14]);
     // ADR 0785 §3: the shape rides in the light's own uniforms; its edges are the shape's axes (a tube: length, diameter).
     if (light instanceof MycoAreaLight) light.setShape(l.areaShape ?? "rectangle");
-    const xl = Math.hypot(m[o], m[o + 1], m[o + 2]), yl = Math.hypot(m[o + 4], m[o + 5], m[o + 6]);
+    // Square roots, not `Math.hypot`, which boxes three numbers (W1-A).
+    const xl = Math.sqrt(m[o] * m[o] + m[o + 1] * m[o + 1] + m[o + 2] * m[o + 2]), yl = Math.sqrt(m[o + 4] * m[o + 4] + m[o + 5] * m[o + 5] + m[o + 6] * m[o + 6]);
     if (!(xl > 1e-12 && yl > 1e-12 && Number.isFinite(xl + yl))) return;
     const w = Math.max(0, l.width) / xl, h = Math.max(0, l.height) / yl;
     const edges = light as unknown as RectEdges;
@@ -980,38 +1036,55 @@ export class BabylonLighting implements LightingContributions {
    * reaches `shadowArea` / 2 (at least its own width) toward the light and away from it, so casters outside the view
    * still shadow it. Returns half the box's width.
    */
-  private fitShadowArea(light: DirectionalLight, shadowArea: number, camera: BabylonCamera | null, distance: number, mapSize: number): number {
-    const area = Math.max(1, shadowArea);
-    let half = area / 2;
+  private fitShadowArea(light: DirectionalLight, l: Light, camera: BabylonCamera | null, distance: number, mapSize: number): void {
+    // Its fit's input and output are kept (W1-A): made each frame, they and their arrays were about 320 B a plain-map sun.
+    // The half width is left in `shadowFit.half`: a fractional number handed back from a call V8 doesn't inline is boxed.
+    const area = Math.max(1, l.shadowArea);
+    const fit = this.shadowFit;
+    fit.half = area / 2;
     const center = light.position;
     if (camera && camera.mode === 0) {
       // Camera.PERSPECTIVE_CAMERA
       const eye = camera.globalPosition;
-      camera.getDirectionToRef(Vector3.Forward(this.scene.useRightHandedSystem), tmpForward);
-      const forward = tmpForward;
-      const fit = fitDirectionalShadow({
-        eye: [eye.x, eye.y, eye.z],
-        forward: [forward.x, forward.y, forward.z],
-        fovY: camera.fovMode === 1 ? 2 * Math.atan(Math.tan(camera.fov / 2) / this.scene.getEngine().getAspectRatio(camera)) : camera.fov, // FOVMODE_HORIZONTAL_FIXED
-        aspect: this.scene.getEngine().getAspectRatio(camera),
-        distance,
-        maxWidth: area,
-        direction: [light.direction.x, light.direction.y, light.direction.z],
-        mapSize,
-      });
-      half = fit.half;
-      center.set(fit.center[0], fit.center[1], fit.center[2]);
+      camera.getDirectionToRef(this.scene.useRightHandedSystem ? FORWARD_RIGHT : FORWARD_LEFT, tmpForward);
+      const forward = tmpForward, direction = light.direction, input = this.shadowFitInput;
+      const aspect = this.scene.getEngine().getAspectRatio(camera);
+      input.eye[0] = eye.x;
+      input.eye[1] = eye.y;
+      input.eye[2] = eye.z;
+      input.forward[0] = forward.x;
+      input.forward[1] = forward.y;
+      input.forward[2] = forward.z;
+      input.fovY = camera.fovMode === 1 ? 2 * Math.atan(Math.tan(camera.fov / 2) / aspect) : camera.fov; // FOVMODE_HORIZONTAL_FIXED
+      input.aspect = aspect;
+      input.distance = distance;
+      input.maxWidth = area;
+      input.direction[0] = direction.x;
+      input.direction[1] = direction.y;
+      input.direction[2] = direction.z;
+      input.mapSize = mapSize;
+      fitDirectionalShadow(input, fit);
+    } else {
+      fit.center[0] = center.x;
+      fit.center[1] = center.y;
+      fit.center[2] = center.z;
     }
+    const half = fit.half;
     light.autoUpdateExtends = false;
     light.orthoLeft = light.orthoBottom = -half;
     light.orthoRight = light.orthoTop = half;
     // The shadow camera's box starts behind the centre (casters behind it still shadow); Babylon wants the
-    // near plane in front, so the light moves back along its direction by that distance instead.
+    // near plane in front, so the light moves back along its direction by that distance instead. Worked out here and
+    // handed to Babylon in an array (W1-A): `set` and `scaleToRef` took fractional numbers, boxed whenever V8 didn't
+    // inline them into this frame's large lighting sync.
     const reach = Math.max(half * 2, area / 2);
-    light.position = center.subtractInPlace(light.direction.scaleToRef(reach, tmpBack));
+    const c = fit.center, direction = light.direction;
+    c[0] -= direction.x * reach;
+    c[1] -= direction.y * reach;
+    c[2] -= direction.z * reach;
+    light.position = Vector3.FromArrayToRef(c, 0, center);
     light.shadowMinZ = 0;
     light.shadowMaxZ = reach * 2;
-    return half;
   }
 
   /** Centre and size the skybox for the camera about to draw: its corners stay inside the far plane. */

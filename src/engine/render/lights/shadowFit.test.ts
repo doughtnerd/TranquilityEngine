@@ -32,6 +32,16 @@ describe("fitDirectionalShadow", () => {
     expect(Math.abs(ay - by) % texel < 1e-6 || texel - (Math.abs(ay - by) % texel) < 1e-6).toBe(true);
   });
 
+  it("writes into a given fit, as it would make a new one (the lighting rig keeps its fit, W1-A)", () => {
+    const out = { center: [0, 0, 0] as [number, number, number], half: 0 };
+    for (const input of [base, { ...base, direction: [0, -1, 0] as const }, { ...base, eye: [3.5, 1, -2] as const, maxWidth: 20 }]) {
+      const center = out.center;
+      expect(fitDirectionalShadow(input, out)).toBe(out);
+      expect(out.center).toBe(center);
+      expect(out).toEqual(fitDirectionalShadow(input));
+    }
+  });
+
   it("handles a light pointing straight down", () => {
     const { center, half } = fitDirectionalShadow({ ...base, direction: [0, -1, 0] });
     expect(center.every(Number.isFinite)).toBe(true);

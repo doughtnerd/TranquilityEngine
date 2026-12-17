@@ -11,21 +11,23 @@
  */
 export function selectNearest(distanceSq: ArrayLike<number>, count: number, max: number, out: number[]): number {
   const limit = Math.max(0, Math.min(Math.floor(max), count));
-  out.length = 0;
-  if (limit === 0) return 0;
-  for (let i = 0; i < count; i++) {
+  // `out` is written by index and cut once at the end: emptied with `length = 0` and pushed again, V8 gave its storage
+  // back and grew a new one each frame (W1-A, `babylon/refill.ts`).
+  let n = 0;
+  for (let i = 0; i < count && limit > 0; i++) {
     const d = distanceSq[i];
-    if (out.length === limit && d >= distanceSq[out[limit - 1]]) continue;
+    if (n === limit && d >= distanceSq[out[limit - 1]]) continue;
     // Insert i after every chosen candidate as near or nearer (so ties keep index order), dropping the farthest.
-    let j = out.length < limit ? out.length : limit - 1;
-    if (out.length < limit) out.push(i);
+    let j = n < limit ? n : limit - 1;
+    if (n < limit) n++;
     while (j > 0 && distanceSq[out[j - 1]] > d) {
       out[j] = out[j - 1];
       j--;
     }
     out[j] = i;
   }
-  return out.length;
+  if (out.length !== n) out.length = n;
+  return n;
 }
 
 /** How a Light filters its shadow map. */
@@ -120,18 +122,26 @@ export interface ContactShadowScratch {
  * to the number of channels used, which it returns). Allocates nothing once the arrays have grown.
  */
 export function contactShadowChannels(types: ArrayLike<string>, distanceSq: ArrayLike<number>, count: number, sun: number, enabled: boolean, out: number[], scratch: ContactShadowScratch): number {
-  out.length = 0;
-  if (!enabled) return 0;
-  if (sun >= 0 && sun < count && types[sun] === "directional") out.push(sun);
+  // Written by index, each array cut once at the end (W1-A: `length = 0` and pushes gave the storage back each frame).
+  if (!enabled) {
+    if (out.length) out.length = 0;
+    return 0;
+  }
+  let n = 0;
+  if (sun >= 0 && sun < count && types[sun] === "directional") out[n++] = sun;
   const { index, distance, chosen } = scratch;
-  index.length = distance.length = 0;
+  let k = 0;
   for (let i = 0; i < count; i++) {
     const t = types[i];
     if (t !== "point" && t !== "spot" && t !== "area") continue;
-    index.push(i);
-    distance.push(distanceSq[i]);
+    index[k] = i;
+    distance[k] = distanceSq[i];
+    k++;
   }
-  selectNearest(distance, index.length, CONTACT_SHADOW_CHANNELS - out.length, chosen);
-  for (const c of chosen) out.push(index[c]);
-  return out.length;
+  if (index.length !== k) index.length = k;
+  if (distance.length !== k) distance.length = k;
+  selectNearest(distance, k, CONTACT_SHADOW_CHANNELS - n, chosen);
+  for (let c = 0; c < chosen.length; c++) out[n++] = index[chosen[c]];
+  if (out.length !== n) out.length = n;
+  return n;
 }
