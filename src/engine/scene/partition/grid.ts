@@ -129,9 +129,12 @@ export function unionBounds(a: Bounds6, b: Bounds6): Bounds6 {
   return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2]), Math.max(a[3], b[3]), Math.max(a[4], b[4]), Math.max(a[5], b[5])];
 }
 
-/** What a range query calls for each cell in range: its key and its distance (to the loose box). */
+/**
+ * What a range query calls for each cell in range: its level and grid coordinates (small integers, so no number is
+ * boxed on the way; `cellKey` packs them when a caller needs the key) and its distance to the loose box.
+ */
 export interface CellVisitor {
-  visit(key: CellKey, distance: number): void;
+  visit(level: number, x: number, y: number, z: number, distance: number): void;
 }
 
 /**
@@ -147,12 +150,31 @@ export function cellsInRange(settings: PartitionSettings, level: number, x: numb
   for (let cx = x0; cx <= x1; cx++) {
     for (let cy = y0; cy <= y1; cy++) {
       for (let cz = z0; cz <= z1; cz++) {
-        const key = cellKey(level, cx, cy, cz);
-        const d = distanceToCell(settings, key, x, y, z);
-        if (d <= range) visitor.visit(key, d);
+        const dx = axisGap(x, cx * size - size / 2, (cx + 1) * size + size / 2);
+        const dz = axisGap(z, cz * size - size / 2, (cz + 1) * size + size / 2);
+        const dy = settings.is2D ? 0 : axisGap(y, cy * size - size / 2, (cy + 1) * size + size / 2);
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d <= range) visitor.visit(level, cx, cy, cz, d);
       }
     }
   }
+}
+
+/**
+ * The cells at `level` whose squares a range query's square overlaps (`cellsInRange`'s candidates): their x, y and z
+ * spans, inclusive, as `[x0, x1, y0, y1, z0, z1]` in `out`. For a hot loop that must not pass a distance through a call
+ * (a double argument is boxed when the call isn't inlined): it walks the span and measures each cell itself.
+ */
+export function cellSpan(settings: PartitionSettings, level: number, x: number, y: number, z: number, range: number, out: Int32Array): Int32Array {
+  const size = levelCellSize(settings, level);
+  const reach = range + size / 2;
+  out[0] = Math.floor((x - reach) / size);
+  out[1] = Math.floor((x + reach) / size);
+  out[2] = settings.is2D ? 0 : Math.floor((y - reach) / size);
+  out[3] = settings.is2D ? 0 : Math.floor((y + reach) / size);
+  out[4] = Math.floor((z - reach) / size);
+  out[5] = Math.floor((z + reach) / size);
+  return out;
 }
 
 /** The hysteresis distances (§1.5 step 2): a cell unloads past `unload` and deactivates past `deactivate`. */

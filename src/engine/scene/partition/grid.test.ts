@@ -65,7 +65,7 @@ describe("the loose hierarchical grid", () => {
 describe("range queries", () => {
   const collect = (settings: PartitionSettings, level: number, x: number, y: number, z: number, range: number) => {
     const out = new Map<CellKey, number>();
-    cellsInRange(settings, level, x, y, z, range, { visit: (k, d) => out.set(k, d) });
+    cellsInRange(settings, level, x, y, z, range, { visit: (l, cx, cy, cz, d) => out.set(cellKey(l, cx, cy, cz), d) });
     return out;
   };
 
@@ -94,10 +94,15 @@ describe("range queries", () => {
     expect(near.size).toBe(27);
   });
 
-  it("allocates nothing per cell (a visitor object, no keys as strings)", () => {
+  it("hands the visitor small integer coordinates, which distanceToCell agrees with", () => {
     let n = 0;
-    const visitor = { visit: () => void n++ };
-    cellsInRange(flat, 1, 0, 0, 0, 320, visitor);
+    cellsInRange(flat, 1, 10, 0, -20, 320, {
+      visit: (l, x, y, z, d) => {
+        n++;
+        expect([l, y, Number.isInteger(x), Number.isInteger(z)]).toEqual([1, 0, true, true]);
+        expect(d).toBeCloseTo(distanceToCell(flat, cellKey(l, x, y, z), 10, 0, -20), 9);
+      },
+    });
     expect(n).toBeGreaterThan(0);
   });
 });

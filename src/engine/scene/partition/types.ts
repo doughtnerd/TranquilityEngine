@@ -186,4 +186,6 @@ export interface PartitionStats {
   poolMisses: number;
   /** Bytes resident (cells' buffers and assets). */
   bytesResident: number;
+  /** Cell loads that failed (the loader's `failed`). */
+  loadFailures: number;
 }
