@@ -20,7 +20,7 @@
  * Nothing is allocated in a frame whose lights are the ones of the frame before. Internal: not public API.
  */
 import { RangeAllocator, type Range } from "../gpuKernels/rangeAllocator";
-import type { VsmLocalState, VsmMapsState, VsmSunLevel } from "./index";
+import type { VsmLocalFace, VsmLocalState, VsmMapsState, VsmSunLevel } from "./index";
 import { MAP, MAP_FLAGS, MAP_KIND, NONE } from "./layout";
 import { bandLevel, coarseLevel, LOCAL_ENTRIES, LOCAL_MIPS, LOCAL_RANK_BASE, levelOrigin, levelTexel, POINT_FACES, SUN_ENTRIES, SUN_JUMP_DEGREES } from "./pageMath";
 import type { VsmPoolLayout } from "./pool";
@@ -122,12 +122,25 @@ export class VsmMapTable {
     if (!this.sunLive || i < 0 || i >= this.sunLevels) return false;
     const at = i * MAP.WORDS;
     out.map = i;
+    out.table = this.words[at + MAP.TABLE]!;
     out.level = this.words[at + MAP.LEVEL]!;
     out.originX = this.ints[at + MAP.ORIGIN_X]!;
     out.originY = this.ints[at + MAP.ORIGIN_Y]!;
     out.depthNear = this.floats[at + MAP.DEPTH_NEAR]!;
     out.depthFar = this.floats[at + MAP.DEPTH_FAR]!;
     for (let k = 0; k < 16; k++) out.toLight[k] = this.floats[at + MAP.TO_LIGHT + k]!;
+    return true;
+  }
+
+  /** Face `face` of light `id`'s maps this frame into `out` (`VirtualShadows.localFace`); false without it. */
+  localFace(id: number, face: number, out: VsmLocalFace): boolean {
+    const l = this.locals.get(id);
+    if (!l || l.seen !== this.frame || face < 0 || face >= l.rows.size) return false;
+    const row = this.sunLevels + l.rows.offset + face, at = row * MAP.WORDS;
+    out.map = row;
+    out.table = this.words[at + MAP.TABLE]!;
+    out.texel = this.floats[at + MAP.TEXEL]!;
+    for (let k = 0; k < 16; k++) out.toClip[k] = this.floats[at + MAP.TO_LIGHT + k]!;
     return true;
   }
 

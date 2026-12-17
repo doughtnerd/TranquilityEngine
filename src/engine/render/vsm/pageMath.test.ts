@@ -19,6 +19,8 @@ import {
   LOCAL_ENTRIES,
   localEntry,
   localMip,
+  localPageMatrix,
+  localRect,
   localClip,
   localTexel,
   LOCAL_NEAR,
@@ -151,6 +153,60 @@ describe("local maps (ADR 0782 §1, wave 4 T22)", () => {
     const slab = [0, 1, 2, 3, 4, 5].map((f) => box(m, [-6, -2, -6], [6, -1.5, 6], f * 16));
     expect(slab.map((b) => b[0]! <= b[2]!)).toEqual([true, true, true, false, true, true]);
     expect(slab[0]![3]).toBeLessThan(0); // the +X face's lower half only
+  });
+});
+
+describe("local maps' CPU-placed pages (ADR 0782 T26 for local maps)", () => {
+  const bounds = k("vsmLocalBounds") as unknown as (c0: number[], c1: number[], c2: number[], c3: number[], lo: number[], hi: number[]) => number[];
+
+  it("finds a box's rectangle in a local map as the KSL rule does (localRect against vsmLocalBounds), with its clip w range", () => {
+    const m = new Float32Array(16 * 7);
+    spotClip([1, 2, 3, 1, -0.5, 0.3, 1.2, 25], LOCAL_NEAR, m, 0);
+    pointClip([-2, 1, 4, 0, 0, 0, 0, 20], LOCAL_NEAR, m, 16);
+    let seed = 11;
+    const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    const out = new Float64Array(6);
+    let some = 0;
+    for (let i = 0; i < 400; i++) {
+      const at = (i % 7) * 16;
+      const c = [random() * 12, random() * 12, random() * 12], e = [Math.abs(random()) * 3, Math.abs(random()) * 3, Math.abs(random()) * 3];
+      const lo = [c[0]! - e[0]!, c[1]! - e[1]!, c[2]! - e[2]!], hi = [c[0]! + e[0]!, c[1]! + e[1]!, c[2]! + e[2]!];
+      const [c0, c1, c2, c3] = columns(m, at);
+      const want = bounds(c0!, c1!, c2!, c3!, lo, hi);
+      const got = localRect(m.subarray(at, at + 16), [...lo, ...hi], 0, out);
+      expect(got, `box ${i}`).toBe(!(want[0]! > want[2]!));
+      if (!got) continue;
+      some++;
+      for (let j = 0; j < 4; j++) expect(out[j]).toBeCloseTo(want[j]!, 4);
+      // The w range: of the corners in front (and where edges cross the light's plane).
+      const ws = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => mul(m, at, k & 1 ? hi[0]! : lo[0]!, k & 2 ? hi[1]! : lo[1]!, k & 4 ? hi[2]! : lo[2]!)[3]!).filter((w) => w > 1e-4);
+      if (ws.length === 8) expect([out[4], out[5]]).toEqual([Math.min(...ws), Math.max(...ws)].map((w) => expect.closeTo(w, 4)));
+    }
+    expect(some).toBeGreaterThan(40);
+  });
+
+  it("narrows a local map's projection to one page of a mip, its depth z/w (one minus it when reversed)", () => {
+    const m = new Float32Array(16);
+    spotClip([0, 0, 0, 0, 0, 1, Math.PI / 2, 10], LOCAL_NEAR, m, 0);
+    const page = new Float32Array(16);
+    const mip = 2, pages = mipPages(mip), px = 5, py = 30;
+    // A point inside page (5, 30) of mip 2 (32 pages a side), at the page's ndc corners and centre.
+    const ndc = (p: number) => -1 + (2 * p) / pages;
+    const at = (x: number, y: number, w: number) => [x * w, y * w, w]; // a point at distance w along +z with that ndc
+    for (const reverse of [false, true]) {
+      localPageMatrix(m, mip, px, py, reverse, page, 0);
+      for (const [x, y, wantX, wantY] of [
+        [ndc(px), ndc(py), -1, -1],
+        [ndc(px + 1), ndc(py + 1), 1, 1],
+        [ndc(px + 0.5), ndc(py + 0.25), 0, -0.5],
+      ] as const) {
+        const p = at(x, y, 4);
+        const q = mul(page, 0, p[0]!, p[1]!, p[2]!), r = mul(m, 0, p[0]!, p[1]!, p[2]!);
+        expect(q[0]! / q[3]!).toBeCloseTo(wantX, 4);
+        expect(q[1]! / q[3]!).toBeCloseTo(wantY, 4);
+        expect(q[2]! / q[3]!).toBeCloseTo(reverse ? 1 - r[2]! / r[3]! : r[2]! / r[3]!, 5);
+      }
+    }
   });
 });
 

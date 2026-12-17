@@ -79,11 +79,11 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
 
   it("gives a sun level's row back to the CPU for the page draws it places (T26); none without a sun", () => {
     const t = new VsmMapTable(layout, tier.firstLevel);
-    const out = { map: -1, level: 0, originX: 0, originY: 0, depthNear: 0, depthFar: 0, toLight: new Float32Array(16) };
+    const out = { map: -1, table: -1, level: 0, originX: 0, originY: 0, depthNear: 0, depthFar: 0, toLight: new Float32Array(16) };
     expect(t.sunLevel(0, out)).toBe(false);
     t.update(state([10, 0, -3]));
     expect(t.sunLevel(3, out)).toBe(true);
-    expect({ ...out, toLight: Array.from(out.toLight, (v) => v + 0) }).toEqual({ map: 3, level: tier.firstLevel + 3, originX: levelOrigin(10, 5), originY: levelOrigin(-3, 5), depthNear: -74, depthFar: 74, toLight: [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1] });
+    expect({ ...out, toLight: Array.from(out.toLight, (v) => v + 0) }).toEqual({ map: 3, table: 3 * SUN_ENTRIES, level: tier.firstLevel + 3, originX: levelOrigin(10, 5), originY: levelOrigin(-3, 5), depthNear: -74, depthFar: 74, toLight: [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1] });
     expect(t.sunLevel(LEVELS, out)).toBe(false);
   });
 
@@ -148,6 +148,21 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
     expect([t.firstMap(7), t.firstMap(9)]).toEqual([spot, point]);
     expect(row(t, point).flags).toBe(MAP_FLAGS.LIVE | MAP_FLAGS.INVALIDATE);
     expect(t.firstMap(123)).toBe(NONE);
+  });
+
+  it("gives a local light's faces back to the CPU for the page draws it places (T26 for local maps); none without maps", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    const out = { map: -1, table: -1, texel: 0, toClip: new Float32Array(16) };
+    t.update(state([0, 0, 0], [local(7, "spot"), local(9, "point")]));
+    expect(t.localFace(7, 0, out)).toBe(true);
+    expect([out.map, out.table, out.texel, out.toClip[0]]).toEqual([LEVELS, LEVELS * SUN_ENTRIES, expect.closeTo(0.001, 9), 7]);
+    expect(t.localFace(7, 1, out)).toBe(false); // a spot has one map
+    expect(t.localFace(9, 5, out)).toBe(true);
+    expect([out.map, out.table]).toEqual([LEVELS + 6, LEVELS * SUN_ENTRIES + 6 * LOCAL_ENTRIES]);
+    expect(t.localFace(9, 6, out)).toBe(false);
+    expect(t.localFace(123, 0, out)).toBe(false);
+    t.update(state([0, 0, 0], [local(9, "point")]));
+    expect(t.localFace(7, 0, out)).toBe(false); // gone this frame
   });
 
   it("releases a light that leaves: RELEASE for one frame, then its rows are free for the next light", () => {

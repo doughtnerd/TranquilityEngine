@@ -241,12 +241,30 @@ export interface VsmBuffers {
 export interface VsmSunLevel {
   /** Its row in the map table (`ITEM.MAP`). */
   map: number;
+  /** Its first page-table entry (`MAP.TABLE`): a page's global entry (`ITEM.ENTRY`) is this plus its `sunEntry`. */
+  table: number;
   level: number;
   originX: number;
   originY: number;
   depthNear: number;
   depthFar: number;
   readonly toLight: Float32Array;
+}
+
+/**
+ * A local light's map (a spot light's, or one point face) as the CPU wrote it this frame (`VirtualShadows.localFace`,
+ * filled in place), for draws the CPU places itself (ADR 0782 T26 for local maps, `pageDraws.ts`): page (x, y) of mip m
+ * is global entry `table + localEntry(m, x, y)`, under ndc `ndcPage` of `toClip`'s projection.
+ */
+export interface VsmLocalFace {
+  /** Its row in the map table (`ITEM.MAP`). */
+  map: number;
+  /** Its first page-table entry (`MAP.TABLE`). */
+  table: number;
+  /** Mip 0's texel per metre of clip w (`VsmLocalState.texel`). */
+  texel: number;
+  /** World to clip (column-major; depth 0 at `LOCAL_NEAR`, 1 at the range, w the distance along the face). */
+  readonly toClip: Float32Array;
 }
 
 /** The frame's counters (ADR 0782 §8), read back a few frames late (zeros until they arrive). */
@@ -303,6 +321,11 @@ export interface VirtualShadows {
    * (or past the last level).
    */
   sunLevel(index: number, out: VsmSunLevel): boolean;
+  /**
+   * Face `face` (0 for a spot light; 0–5 for a point light, `cubeFace` order) of local light `light`'s maps (a renderer
+   * light id) as `setMaps` last wrote it, into `out`; false when it has no map this frame or no such face.
+   */
+  localFace(light: number, face: number, out: VsmLocalFace): boolean;
 
   /** A bin drawing `draw`. Null when full. */
   addBin(draw: VsmBinDraw): VsmBinId | null;

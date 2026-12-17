@@ -249,7 +249,8 @@ class SceneShadows {
   private readonly centre = new Float32Array(3);
   /** The sun as the core takes it: its direction, the casters' bounds (the feed's, set in the constructor). */
   private readonly sunState: { direction: ArrayLike<number>; bounds: ArrayLike<number>; invalidate: boolean } = { direction: this.direction, bounds: [], invalidate: false };
-  private readonly mapsState = { sun: null as typeof this.sunState | null, locals: [] as ArrayLike<VsmLocalState>, localCount: 0, shadowDistance: 0, centre: this.centre as ArrayLike<number> };
+  /** The frame's maps (`setMaps`), read by the Babylon-path page draws for its local lights. */
+  readonly mapsState = { sun: null as typeof this.sunState | null, locals: [] as ArrayLike<VsmLocalState>, localCount: 0, shadowDistance: 0, centre: this.centre as ArrayLike<number> };
   private readonly matrix = new Matrix();
 
   constructor(
