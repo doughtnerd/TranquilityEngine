@@ -29,7 +29,7 @@ export const LOCAL_MAX_RANGE = 1000;
 
 /** One light's state and the pose it was made from. */
 interface Kept {
-  readonly state: { -readonly [K in keyof VsmLocalState]: VsmLocalState[K] } & { toClip: Float32Array; position: Float32Array };
+  readonly state: { -readonly [K in keyof VsmLocalState]: VsmLocalState[K] } & { toClip: Float32Array; position: Float32Array; normalBias: number };
   /** `LOCAL_POSE`'s words as last made, then the kind (0 spot, 1 point). */
   readonly pose: Float64Array;
   /** The frame it was last given. */
@@ -53,8 +53,16 @@ export class VsmLocalMaps {
 
   /** The pose `add` reads (`LOCAL_POSE`). */
   readonly pose = new Float64Array(LOCAL_POSE.WORDS);
+  /**
+   * The Light's `shadowNormalBias` (metres) `add` reads, for forward lookups (`VsmLocalState.normalBias`). An array, as
+   * the pose, so a caller passes no fractional number (an argument can box one each call).
+   */
+  readonly normalBias = new Float64Array(1);
 
-  /** Gives light `id` (the renderer's, kept while the light lives) a map this frame from `pose`; a second call for the same id does nothing. */
+  /**
+   * Gives light `id` (the renderer's, kept while the light lives) a map this frame from `pose` and `normalBias`; a second
+   * call for the same id does nothing.
+   */
   add(id: number, kind: "spot" | "point"): void {
     let k = this.kept.get(id);
     if (k && k.seen === this.frame) return;
@@ -69,7 +77,7 @@ export class VsmLocalMaps {
     let changed = true;
     const fresh = !k;
     if (!k) {
-      k = this.spare.pop() ?? { state: { id: 0, kind: "spot", position: new Float32Array(3), range: 0, toClip: new Float32Array(16 * POINT_FACES), texel: 0, invalidate: false }, pose: new Float64Array(LOCAL_POSE.WORDS + 1), seen: 0 };
+      k = this.spare.pop() ?? { state: { id: 0, kind: "spot", position: new Float32Array(3), range: 0, toClip: new Float32Array(16 * POINT_FACES), texel: 0, invalidate: false, normalBias: 0 }, pose: new Float64Array(LOCAL_POSE.WORDS + 1), seen: 0 };
       this.kept.set(id, k);
     } else {
       changed = k.pose[LOCAL_POSE.WORDS] !== (point ? 1 : 0);
@@ -78,6 +86,10 @@ export class VsmLocalMaps {
     k.seen = this.frame;
     const s = k.state;
     s.invalidate = changed;
+    // Stored only when changed: a fractional number stored each frame can box (W1-A). Not part of the pose: a new bias
+    // redraws no page (the maps hold the casters' depth; the bias is the receiver's).
+    const normalBias = this.normalBias[0]!;
+    if (s.normalBias !== normalBias) s.normalBias = normalBias;
     if (changed) {
       // The texel only with the angle: a number field, whose store would box a double on every move.
       if (fresh || k.pose[LOCAL_POSE.ANGLE] !== pose[LOCAL_POSE.ANGLE] || k.pose[LOCAL_POSE.WORDS] !== (point ? 1 : 0)) s.texel = localTexel(point ? POINT_FACE_ANGLE : pose[LOCAL_POSE.ANGLE]!);
@@ -96,6 +108,12 @@ export class VsmLocalMaps {
     if (this.count < states.length) states[this.count] = s;
     else states.push(s);
     this.count++;
+  }
+
+  /** Light `id`'s place in this frame's `states` (its forward row, `VirtualShadows.firstForwardLight`), or −1. */
+  indexOf(id: number): number {
+    for (let i = 0; i < this.count; i++) if (this.states[i]!.id === id) return i;
+    return -1;
   }
 
   /** Ends a frame: lights not given since `begin` are forgotten (their next map is made afresh, `invalidate` set). */

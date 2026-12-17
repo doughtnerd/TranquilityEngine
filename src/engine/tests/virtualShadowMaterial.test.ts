@@ -22,7 +22,7 @@ const texture = (label: string) => ({ label, getInternalTexture: () => null }) a
 
 type Mask = { texture: ThinTexture; local: ThinTexture; width: number; height: number };
 
-function vsmState(sun: unknown, mask: Mask | null, localSlot: (light: unknown) => number = () => -1): VsmMaterialState {
+function vsmState(sun: unknown, mask: Mask | null, localSlot: (light: unknown) => number = () => -1, forwardLight: (light: unknown) => number = () => -1): VsmMaterialState {
   return {
     sun,
     pageTable: storage("page table"),
@@ -41,6 +41,9 @@ function vsmState(sun: unknown, mask: Mask | null, localSlot: (light: unknown) =
     mask: () => mask,
     footprint: (_camera, out) => void ((out[0] = 0.0012), (out[1] = 0)),
     localSlot: (_camera, light) => localSlot(light),
+    lights: storage("lights"),
+    localBias: 1.25,
+    forwardLight,
   };
 }
 
@@ -82,7 +85,7 @@ describe("virtual shadow maps in lit materials (ADR 0782 §5)", () => {
           // Light i's VSM factor goes in before Babylon adds its shadow to the totals.
           const at = f.indexOf(`if (abs(f32(${i}) - uniforms.mycoVsm.x) < 0.5) { shadow *= mycoVsmFactor; }`);
           expect(at, `light ${i}`).toBeGreaterThan(0);
-          expect(f.slice(at).search(/aggShadow\s*\+=\s*shadow/)).toBeLessThan(1200);
+          expect(f.slice(at).search(/aggShadow\s*\+=\s*shadow/)).toBeLessThan(1800);
         }
         // The factor is made once, before the lights: the mask's red, or the lookup at the fragment.
         expect(f.indexOf("var mycoVsmFactor = 1.0;")).toBeLessThan(f.indexOf("shadow *= mycoVsmFactor"));
@@ -92,9 +95,19 @@ describe("virtual shadow maps in lit materials (ADR 0782 §5)", () => {
         for (let i = 0; i < Math.min(lights, 8); i++) {
           const at = f.indexOf(`let mycoVsmSlot = select(uniforms.mycoVsmSlots1[${i} % 4], uniforms.mycoVsmSlots0[${i} % 4], ${i} < 4);`);
           expect(at, `light ${i}'s slot`).toBeGreaterThan(0);
-          expect(f.slice(at).search(/aggShadow\s*\+=\s*shadow/)).toBeLessThan(1200);
+          expect(f.slice(at).search(/aggShadow\s*\+=\s*shadow/)).toBeLessThan(1800);
         }
         expect(f).toContain("shadow *= vsmLocalUnpack(select(mycoVsmLocal.y, mycoVsmLocal.x, mycoVsmS < 8u), mycoVsmS);");
+        // After wave 4: where the mask doesn't fit, each of the first eight lights' forward row, looked up in its maps.
+        expect(f).toContain("fn mycoVsmLocalLight(record: u32,");
+        expect(f).toContain("let mycoVsmFootprint = distance(scene.vEyePosition.xyz, fragmentInputs.vPositionW) * uniforms.mycoVsmView.x + uniforms.mycoVsmView.y;");
+        for (let i = 0; i < Math.min(lights, 8); i++) {
+          expect(f, `light ${i}'s mask only where it fits`).toContain(`if (${i} < 8 && uniforms.mycoVsm.y > 0.5) {`);
+          const at = f.indexOf(`if (${i} < 8 && uniforms.mycoVsm.y < 0.5) {\n  let mycoVsmRecord = select(uniforms.mycoVsmSlots1[${i} % 4], uniforms.mycoVsmSlots0[${i} % 4], ${i} < 4);`);
+          expect(at, `light ${i}'s lookup`).toBeGreaterThan(0);
+          expect(f.slice(at).search(/aggShadow\s*\+=\s*shadow/)).toBeLessThan(1600);
+        }
+        expect(f).toContain("shadow *= mycoVsmLocalLight(u32(mycoVsmRecord), fragmentInputs.vPositionW, geometricNormalW, mycoVsmFootprint, uniforms.mycoVsm.z, uniforms.mycoVsmView.w, uniforms.mycoVsmPools.zw);");
         expect(f).toContain("let mycoVsmTexel = vec2i(clamp(fragmentInputs.position.xy");
         expect(f).toContain("mycoVsmFactor = textureLoad(mycoVsmMask, mycoVsmTexel, 0).r;");
         expect(f).toContain("mycoVsmSun(fragmentInputs.vPositionW, geometricNormalW, distance(scene.vEyePosition.xyz, fragmentInputs.vPositionW), uniforms.mycoVsmView, uniforms.mycoVsmPools)");
@@ -104,6 +117,7 @@ describe("virtual shadow maps in lit materials (ADR 0782 §5)", () => {
           "var<storage, read> mycoVsmMaps : array<vec4f>;",
           "var<storage, read> mycoVsmLists : array<u32>;",
           "var<storage, read> mycoVsmItems : array<vec2u>;",
+          "var<storage, read> mycoVsmLights : array<vec4f>;",
           "var mycoVsmStaticPool: texture_depth_2d;",
           "var mycoVsmCompositePool: texture_depth_2d;",
           "var mycoVsmMask: texture_2d<f32>;",
@@ -122,6 +136,8 @@ describe("virtual shadow maps in lit materials (ADR 0782 §5)", () => {
         const b = await shaderText(blended, box);
         expect(b.defines).not.toContain("#define MYCO_VSM\n");
         expect(b.defines).toContain("#define MYCO_VSM_DIRECT");
+        // Its local lights through the lookup too (after wave 4), not lit unshadowed.
+        expect(b.fragment).toContain("shadow *= mycoVsmLocalLight(u32(mycoVsmRecord)");
         // A mesh that receives no shadows gets neither.
         const shy = CreateBox("shy", { size: 1 }, scene);
         shy.receiveShadows = false;
@@ -175,20 +191,24 @@ describe("virtual shadow maps in lit materials (ADR 0782 §5)", () => {
       scene.setTransformMatrix(camera.getViewMatrix(), camera.getProjectionMatrix());
       const draw = () => material.bindForSubMesh(Matrix.Identity(), box, box.subMeshes[0]!);
       draw();
-      expect(floats.mycoVsm).toEqual([box.lightSources.indexOf(sun), 1, 0, 0]);
+      expect(floats.mycoVsm).toEqual([box.lightSources.indexOf(sun), 1, 1.25, 0]);
       expect(floats.mycoVsmView).toEqual([0.0012, 0, 0.5, 0.5]);
       expect(floats.mycoVsmPools).toEqual([0.02, 14, 32, 16]);
       expect(textures.mycoVsmMask).toBe(mask.texture);
       expect(textures.mycoVsmLocalMask).toBe(mask.local);
       expect([...floats.mycoVsmSlots0!, ...floats.mycoVsmSlots1!]).toEqual([-1, -1, -1, -1, -1, -1, -1, -1]);
       expect([textures.mycoVsmStaticPool, textures.mycoVsmCompositePool]).toEqual([state.staticPool, state.compositePool]);
-      expect(bound).toEqual(["mycoVsmPageTable page table", "mycoVsmMaps maps", "mycoVsmLists lists", "mycoVsmItems items"]);
+      expect(bound).toEqual(["mycoVsmPageTable page table", "mycoVsmMaps maps", "mycoVsmLists lists", "mycoVsmItems items", "mycoVsmLights lights"]);
 
-      // A target of another size (a probe): the lookup, and a white placeholder in the mask's place.
+      // A target of another size (a probe): the lookup, and a white placeholder in the mask's place. Its footprint is the
+      // target's own (the scene's projection this draw over the target's height), not the camera's.
       state = vsmState(sun, { ...mask, width: mask.width + 1 });
       setVirtualShadowMaterials(scene, state);
       draw();
       expect(floats.mycoVsm![1]).toBe(0);
+      const p = scene.getProjectionMatrix().m;
+      expect(floats.mycoVsmView![0]).toBeCloseTo(2 / (Math.abs(p[5]!) * engine.getRenderHeight()), 9);
+      expect(floats.mycoVsmView![1]).toBe(0);
       expect((textures.mycoVsmMask as { name: string }).name).toBe("myco.vsmMaskNone");
       expect((textures.mycoVsmLocalMask as { name: string }).name).toBe("myco.vsmLocalMaskNone");
       // A mesh the sun doesn't light: no index, so no light's shadow is touched.
@@ -196,19 +216,40 @@ describe("virtual shadow maps in lit materials (ADR 0782 §5)", () => {
       draw();
       expect(floats.mycoVsm![0]).toBe(-1);
 
-      // Wave 4 (T23): a local light's slot in the camera at its light index; only the mask has local lights, so a draw
-      // into a target of another size has none. With no sun, only local lights.
+      // Wave 4 (T23): a local light's slot in the camera at its light index. With no sun, only local lights.
       const lamp = scene.getLightByName("lamp");
       const lampAt = box.lightSources.indexOf(lamp!);
-      setVirtualShadowMaterials(scene, vsmState(null, mask, (l) => (l === lamp ? 11 : -1)));
+      const slotOf = (l: unknown) => (l === lamp ? 11 : -1);
+      const rowOf = (l: unknown) => (l === lamp ? 70 : -1);
+      setVirtualShadowMaterials(scene, vsmState(null, mask, slotOf, rowOf));
       draw();
       const want = [-1, -1, -1, -1, -1, -1, -1, -1];
       want[lampAt] = 11;
       expect(floats.mycoVsm![0]).toBe(-1);
       expect([...floats.mycoVsmSlots0!, ...floats.mycoVsmSlots1!]).toEqual(want);
-      setVirtualShadowMaterials(scene, vsmState(null, { ...mask, width: mask.width + 1 }, (l) => (l === lamp ? 11 : -1)));
+      // After wave 4: into a target of another size, the light's forward row for the lookup (the maps any camera reads).
+      setVirtualShadowMaterials(scene, vsmState(null, { ...mask, width: mask.width + 1 }, slotOf, rowOf));
+      draw();
+      want[lampAt] = 70;
+      expect([...floats.mycoVsmSlots0!, ...floats.mycoVsmSlots1!]).toEqual(want);
+      expect(floats.mycoVsm!.slice(1, 3)).toEqual([0, 1.25]);
+      // A light with no maps this frame: no row, so the draw lights it unshadowed.
+      setVirtualShadowMaterials(scene, vsmState(null, { ...mask, width: mask.width + 1 }, slotOf));
       draw();
       expect([...floats.mycoVsmSlots0!, ...floats.mycoVsmSlots1!]).toEqual([-1, -1, -1, -1, -1, -1, -1, -1]);
+
+      // A blended draw into the camera's own target: no mask, the lookup with the forward rows, the camera's footprint.
+      const blended = new PBRMaterial("blended", scene);
+      blended.alpha = 0.5;
+      blended.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      box.material = blended;
+      setVirtualShadowMaterials(scene, vsmState(sun, mask, slotOf, rowOf));
+      await shaderText(blended, box);
+      box.material = blended;
+      blended.bindForSubMesh(Matrix.Identity(), box, box.subMeshes[0]!);
+      expect(floats.mycoVsm).toEqual([box.lightSources.indexOf(sun), 0, 1.25, 0]);
+      expect(floats.mycoVsmView!.slice(0, 2)).toEqual([0.0012, 0]);
+      expect([...floats.mycoVsmSlots0!, ...floats.mycoVsmSlots1!]).toEqual(want);
     } finally {
       setVirtualShadowMaterials(scene, null);
       dispose();
