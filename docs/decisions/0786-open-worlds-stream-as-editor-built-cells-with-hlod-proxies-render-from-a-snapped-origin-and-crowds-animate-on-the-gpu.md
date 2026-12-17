@@ -917,8 +917,9 @@ tasks.
   `lodGroups`, `shapes` and `actors` sections (`cellSections.ts` types them), layer runs, the manifest and the
   persistent scene, with a content hash and the cache folder `.myco/partition/<hash>`; `tools/partition.mjs` runs it
   headless (`--status` exits 1 when stale).
-  - Contract extensions to `cellFile.ts`: `DRAW_FLAGS` gained `NO_DECALS`, `NO_DISTANCE_FIELD` and two occlusion-role
-    bits (`OCCLUSION_ROLES`), and the layer bits moved to 8–15; `CellHeader.layerRuns` groups rows by content layer.
+  - Contract extensions to `cellFile.ts`: `DRAW_FLAGS` gained `MATERIAL_SET`, `NO_DECALS`, `NO_DISTANCE_FIELD` and two
+    occlusion-role bits (5–6, `OCCLUSION_ROLES`) below the layer bits; `CellHeader.layerRuns` groups rows by content
+    layer.
   - Scripts' node names: only string literals passed to `find(` count as references (a scan of every string literal
     made false references).
   - The cell's asset table holds full mesh references (`model.glb#mesh`). Terrain colliders stream with their terrain
