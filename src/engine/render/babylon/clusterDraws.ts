@@ -111,7 +111,7 @@ const CAPACITIES: ClusterCapacities = {
   groups: 262_144,
   bins: 1024,
   binMapEntries: 1_048_576,
-  views: 4,
+  views: 8, // the cameras', four cascades', and a cluster-caster view per virtual shadow view (ADR 0782 T25)
   visibleClusters: 131_072,
   queueItems: 131_072,
   poolBytes: 4096 * 1024 * 1024,
@@ -240,10 +240,12 @@ interface Registered {
   refs: number;
 }
 
-/** A camera's view this frame. */
+/** A camera's view this frame, or a capture's (a probe's: no camera, its visibility key). */
 interface View {
   readonly id: number;
-  readonly camera: Camera;
+  readonly camera: Camera | null;
+  /** What it is found by: its camera, or its capture's visibility key. */
+  readonly key: Camera | string;
   /** `ClusterViewState` as `setView` copies it, refilled each frame. */
   readonly state: { planes: Float32Array; clip: Float32Array; eye: Float32Array; orthographic: boolean; pixelScale: number; pixelError: number; near: number; minSize: number; layers: number; pyramid: ClusterPyramid | null };
   /** The pyramid the early phase tests this frame (`state.pyramid` when it tests one): the shared one or its own. */
@@ -402,6 +404,15 @@ export function clusterDrawsOf(scene: Scene): ClusterDraws | null {
 }
 
 /**
+ * @internal ADR 0781 wave 5: the capture whose visibility key is `key` (a probe's faces) draws now through `scene`'s
+ * carriers, with the cluster view its key named in `useView`; null when it is done. Carriers otherwise draw the active
+ * camera's view.
+ */
+export function clusterCapture(scene: Scene, key: string | null): void {
+  drawsOf.get(scene)?.capture(key);
+}
+
+/**
  * @internal Why `engine` can't draw clusters (ADR 0781 §5: WebGPU with compute and `indirect-first-instance`), or null
  * when it can. Shown where a feature needs clusters (the editor's cluster debug views).
  */
@@ -446,7 +457,9 @@ export class ClusterDraws {
   private readonly carrierBins = new Map<AbstractMesh, Bin>();
   /** Carriers, listed into each cluster view and the late passes (`carriersOf`). */
   private readonly carriers: AbstractMesh[];
-  private readonly views = new Map<Camera, View>();
+  private readonly views = new Map<Camera | string, View>();
+  /** The capture drawing now (`clusterCapture`: a probe's faces), whose view its carriers draw instead of the camera's. */
+  private capturing: View | null = null;
   private readonly viewList: View[] = [];
   private readonly drawnViews: number[] = [];
   /** Instances to upload this frame, and those that moved last frame (their previous matrix settles this one). */
@@ -624,15 +637,22 @@ export class ClusterDraws {
     this.shadows?.setActive(drawing); // its instances are uploaded only while some view draws clusters
   }
 
+  /** Capture `key` (a view `useView` was given without a camera) draws now, or none (null): see `clusterCapture`. */
+  capture(key: string | null): void {
+    this.capturing = key === null ? null : (this.views.get(key) ?? null);
+  }
+
   /**
-   * `camera` draws clusters this frame, as `view` sees it (a game camera's view, ADR 0781 §7). False when the scene has no
-   * room for another view or `Graphics.clusters` is off: the view draws classic. `pixelError` is the LOD bias's factor
-   * (`1 / lodBias`); the threshold is it times the tier's `clusterPixelError`.
+   * `camera` draws clusters this frame, as `view` sees it (a game camera's view, a render texture's, the scene view; ADR
+   * 0781 §7, wave 5), or with no camera a capture does (a probe's, found by `view.key`: `clusterCapture` names it while it
+   * draws). False when the scene has no room for another view or `Graphics.clusters` is off: the view draws classic.
+   * `pixelError` is the LOD bias's factor (`1 / lodBias`); the threshold is it times the tier's `clusterPixelError`.
    */
-  useView(camera: Camera, view: VisibilityView, pixelError: number): boolean {
+  useView(camera: Camera | null, view: VisibilityView, pixelError: number): boolean {
     const culling = this.culling;
     if (!this.ready || !this.compiled || !culling) return false;
-    let v = this.views.get(camera);
+    const key = camera ?? view.key;
+    let v = this.views.get(key);
     if (!v) {
       const id = culling.addView("camera");
       if (id === null) return false;
@@ -640,6 +660,7 @@ export class ClusterDraws {
       v = {
         id,
         camera,
+        key,
         state,
         pyramidState: { buffer: null as unknown as GpuBuffer, clip: new Float32Array(16) },
         visibility: null,
@@ -655,9 +676,9 @@ export class ClusterDraws {
         usedAt: -1,
         live: false,
       };
-      this.views.set(camera, v);
+      this.views.set(key, v);
       this.viewList.push(v);
-      wanted.set(camera, this);
+      if (camera) wanted.set(camera, this);
     }
     const s = v.state;
     s.planes.set(view.planes);
@@ -671,9 +692,9 @@ export class ClusterDraws {
     s.pixelScale = s.orthographic ? height / Math.max(2 * view.orthoHalfHeight, 1e-6) : (height * view.sy) / 2;
     s.pixelError = pixelError * Graphics.tier.clusterPixelError; // the tier's threshold over its LOD bias
     s.near = view.near;
-    s.layers = camera.layerMask >>> 0;
+    s.layers = camera ? camera.layerMask >>> 0 : 0xffffffff; // a capture sees every layer
     v.visibility = view;
-    v.occlusion = !s.orthographic && view.occlusion && Graphics.tier.occlusionBuffer !== "off";
+    v.occlusion = !!camera && !s.orthographic && view.occlusion && Graphics.tier.occlusionBuffer !== "off";
     s.pyramid = v.occlusion ? this.pyramidOf(v) : null;
     if (!v.occlusion) this.dropPyramid(v);
     culling.setView(v.id, s as ClusterViewState);
@@ -766,8 +787,8 @@ export class ClusterDraws {
    * else its own.
    */
   private rebuild(v: View, depth: InternalTexture, resource: { createView(d?: object): unknown }, again: boolean): GpuBuffer {
-    const shared = depthPyramidOf(v.camera);
-    if (shared && shared.pyramidView(v.camera, "drawn") === v.visibility) {
+    const shared = v.camera ? depthPyramidOf(v.camera) : null;
+    if (shared && shared.pyramidView(v.camera!, "drawn") === v.visibility) {
       this.dropPyramid(v);
       if (again) shared.depthDrawn(depth);
       return shared.pyramid;
@@ -778,7 +799,7 @@ export class ClusterDraws {
   /** `v`'s late pass is done (or never ran): it is turned off. */
   private endLate(v: View): void {
     v.late = null;
-    const late = latePasses.get(v.camera);
+    const late = v.camera ? latePasses.get(v.camera) : undefined;
     if (late) late.disabled = true;
   }
 
@@ -828,8 +849,8 @@ export class ClusterDraws {
    */
   private pyramidOf(v: View): ClusterPyramid | null {
     const p = v.pyramidState as { buffer: GpuBuffer; clip: Float32Array };
-    const shared = depthPyramidOf(v.camera);
-    const held = shared?.pyramidView(v.camera, "held");
+    const shared = v.camera ? depthPyramidOf(v.camera) : null;
+    const held = shared?.pyramidView(v.camera!, "held");
     if (shared && held && held.projection === "perspective" && held.key === v.visibility!.key) {
       p.buffer = shared.pyramid;
       p.clip.set(held.viewProjection);
@@ -875,7 +896,7 @@ export class ClusterDraws {
     e._endCurrentRenderPass();
     const own = v.own;
     const source = v.ownSource!;
-    source.set(drawnRect(v.camera, depth, this.drawnRect));
+    source.set(drawnRect(v.camera!, depth, this.drawnRect)); // own pyramids are a camera view's (occlusion needs one)
     pyramids.encode(e._renderEncoder, pyramids.group(v.group, () => [{ binding: 0, view: resource.createView() }, { binding: 1, buffer: own }, { binding: 2, buffer: source.buffer }]), PYRAMID_DISPATCHES);
     v.ownClip.set(v.state.clip);
     v.ownHeld = true;
@@ -1023,10 +1044,11 @@ export class ClusterDraws {
     const culling = this.culling;
     if (!context || !bin || !culling || !this.none) return;
     const camera = this.scene.activeCamera;
-    const v = camera ? this.views.get(camera) : undefined;
+    const capture = this.capturing;
+    const v = capture ?? (camera ? this.views.get(camera) : undefined);
     const live = !!v && v.live;
-    // The height it draws at: its viewport on the target bound, the upscaler's internal one (ADR 0780).
-    if (live) v!.internalHeight = Math.round(camera!.viewport.height * this.scene.getEngine().getRenderHeight());
+    // The height it draws at: its viewport on the target bound, the upscaler's internal one (ADR 0780); a capture's is its size.
+    if (live && !capture) v!.internalHeight = Math.round(camera!.viewport.height * this.scene.getEngine().getRenderHeight());
     const args = (live ? culling.buffers.args : this.none) as object;
     const offset = live ? culling.argsOffset(v!.id, bin.id) : 0;
     const own = context.indirectDrawBuffer;
@@ -1050,9 +1072,10 @@ export class ClusterDraws {
 
   private dropView(v: View, at: number): void {
     this.culling!.removeView(v.id);
-    this.views.delete(v.camera);
+    this.views.delete(v.key);
     this.viewList.splice(at, 1);
-    if (wanted.get(v.camera) === this) wanted.delete(v.camera);
+    if (v.camera && wanted.get(v.camera) === this) wanted.delete(v.camera);
+    if (this.capturing === v) this.capturing = null;
     if (v.late) this.endLate(v);
     this.dropPyramid(v);
   }

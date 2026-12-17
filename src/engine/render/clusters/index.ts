@@ -32,6 +32,13 @@ import type { BufferFactory, GpuBuffer } from "../gpuKernels/webgpu";
 
 export { createClusterScene } from "./culling";
 export { MAX_PLANES, MAX_VISIBLE_SLOTS, NO_BIN } from "./layout";
+/**
+ * For another module's raw depth draws of a view's visible clusters (ADR 0782 T25: the virtual shadow maps' cluster
+ * pairs, `render/vsm/clusterPairs.ts`): the records' WGSL, a draw's argument record (`drawIndirect`'s, one per view and
+ * bin at `ClusterScene.argsOffset`), the vertices a cluster's draw runs, and the pulled vertex stage (`clusterPull`).
+ */
+export { clusterWgsl, CLUSTER_DRAW_VERTICES, DRAW_ARGS as CLUSTER_DRAW_ARGS } from "./layout";
+export { clusterPullWgsl, CLUSTER_DRAW_BINDINGS, CLUSTER_DRAW_LAYOUT } from "./vertexPull";
 
 /**
  * Fixed capacities, set per quality tier (ADR 0781 §3). A table never grows past its capacity: what doesn't fit is

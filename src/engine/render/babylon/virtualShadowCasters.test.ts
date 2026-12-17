@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import type { VsmBinDraw, VsmCasterState } from "../vsm/index";
 import type { VsmRasterBin } from "../vsm/raster";
+import { markShadowMoves } from "./movingShadows";
 import { VsmCasterFeed, type VsmFeedShadows } from "./virtualShadowCasters";
 
 /** A NullEngine whose vertex and index buffers carry a stand-in GPU buffer each (a WebGPU engine's have a GPUBuffer). */
@@ -61,7 +62,21 @@ function setup() {
   const raster = new Map<number, VsmRasterBin>();
   const feed0 = new VsmCasterFeed(core.shadows, { setBin: (bin, draw) => void (draw ? raster.set(bin, draw) : raster.delete(bin)) }, { createSampler: () => ({ label: "sampler" }) });
   // Each update is a frame: Babylon keeps a world matrix computed in the same render.
-  const feed = { update: (meshes: readonly AbstractMesh[]) => (scene.incrementRenderId(), feed0.update(meshes)), get bounds() { return feed0.bounds; }, get binCount() { return feed0.binCount; } };
+  const feed = {
+    update: (meshes: readonly AbstractMesh[], eye?: Vector3, movesDistance?: number) => (scene.incrementRenderId(), feed0.update(meshes, eye, movesDistance)),
+    get bounds() {
+      return feed0.bounds;
+    },
+    get binCount() {
+      return feed0.binCount;
+    },
+    get pageCasters() {
+      return feed0.pageCasters;
+    },
+    get pageBoxes() {
+      return feed0.pageBoxes;
+    },
+  };
   disposers.push(() => (feed0.dispose(), scene.dispose(), engine.dispose()));
   return { engine, scene, feed, raster, ...core };
 }
@@ -220,5 +235,52 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     feed.update([off, hidden, glass]);
     expect(rows.size).toBe(0);
     void Vector3;
+  });
+
+  describe("Babylon-path casters (T26)", () => {
+    /** A material with a shadow-depth shader of its own (a graph's: `graphMaterial.ts` gives it a `ShadowDepthWrapper`). */
+    const wrapped = (name: string, moves: boolean, scene: Scene) => {
+      const m = new PBRMaterial(name, scene);
+      (m as unknown as { shadowDepthWrapper: object }).shadowDepthWrapper = {};
+      if (moves) markShadowMoves(m);
+      return m;
+    };
+
+    it("hides a wrapped material's rows from the raw raster, keeps them moving, and lists it with its box for placed pages", () => {
+      const { scene, feed, rows } = setup();
+      const box = CreateBox("tree", { size: 2 }, scene);
+      box.material = wrapped("bark", false, scene);
+      box.position.set(10, 0, 0);
+      const plain = CreateBox("rock", { size: 1 }, scene);
+      feed.update([box, plain], new Vector3(0, 0, 0), 30);
+      const [tree, rock] = [...rows.values()];
+      expect([tree!.hidden, tree!.mover, rock!.hidden]).toEqual([true, true, false]);
+      expect(feed.pageCasters.map((c) => [c.mesh.name, c.subMeshes.length])).toEqual([["tree", 1]]);
+      expect(Array.from(feed.pageBoxes.slice(0, 6))).toEqual([9, -1, -1, 11, 1, 1]);
+    });
+
+    it("draws a moving graph raw and rigid past shadowMovesDistance, and through placed pages within it", () => {
+      const { scene, feed, rows } = setup();
+      const box = CreateBox("grass", { size: 2 }, scene);
+      box.material = wrapped("wind", true, scene);
+      box.position.set(50, 0, 0);
+      feed.update([box], new Vector3(0, 0, 0), 30);
+      let row = [...rows.values()][0]!;
+      expect([row.hidden, row.mover, feed.pageCasters.length]).toEqual([false, false, 0]);
+      feed.update([box], new Vector3(40, 0, 0), 30);
+      row = [...rows.values()][0]!;
+      expect([row.hidden, row.mover, feed.pageCasters.length]).toEqual([true, true, 1]);
+    });
+
+    it("always takes the Babylon path for a wrapped cutout (its alpha is its graph's), however far", () => {
+      const { scene, feed, rows } = setup();
+      const box = CreateBox("leaves", { size: 2 }, scene);
+      const m = wrapped("leaf", true, scene);
+      m.transparencyMode = PBRMaterial.MATERIAL_ALPHATEST;
+      box.material = m;
+      box.position.set(500, 0, 0);
+      feed.update([box], new Vector3(0, 0, 0), 30);
+      expect([[...rows.values()][0]!.hidden, feed.pageCasters.length]).toEqual([true, 1]);
+    });
   });
 });

@@ -127,4 +127,28 @@ describe("the VSM caster table (ADR 0782 §3–§4)", () => {
     expect(table.upload(commands, ROWS, DIRTY_BUFFER)).toBe(0);
     expect(table.overflowed).toBe(false);
   });
+
+  it("takes boxes of casters without rows (cluster casters, T25): a still change queued with the rows', a mover's after the rows' movers, each frame anew", () => {
+    const { commands, writes } = fakeCommands();
+    const table = new VsmCasterTable(8, 4);
+    const id = table.add()!;
+    table.set(id, caster({ mover: true, boxMin: [5, 0, 0], boxMax: [6, 1, 1] }));
+    table.box([9, 0, 0, 10, 1, 1, 20, 0, 0, 21, 1, 1], 6, false);
+    table.box([30, 0, 0, 31, 1, 1], 0, true);
+    let n = table.upload(commands, ROWS, DIRTY_BUFFER);
+    expect(boxesOf(writes, n)).toEqual([
+      [DIRTY_KIND.STILL, 20, 21],
+      [DIRTY_KIND.MOVER, 5, 6],
+      [DIRTY_KIND.MOVER, 30, 31],
+    ]);
+    // The given mover is this frame's alone; the row's stays a mover.
+    n = table.upload(commands, ROWS, DIRTY_BUFFER);
+    expect(boxesOf(writes, n)).toEqual([[DIRTY_KIND.MOVER, 5, 6]]);
+    // Past the capacity, still boxes invalidate every map; movers are dropped.
+    for (let i = 0; i < 5; i++) table.box([0, 0, 0, 1, 1, 1], 0, false);
+    for (let i = 0; i < 5; i++) table.box([0, 0, 0, 1, 1, 1], 0, true);
+    n = table.upload(commands, ROWS, DIRTY_BUFFER);
+    expect(table.overflowed).toBe(true);
+    expect(n).toBe(4);
+  });
 });

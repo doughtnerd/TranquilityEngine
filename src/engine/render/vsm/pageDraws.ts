@@ -1,0 +1,218 @@
+/**
+ * Page draws placed by the CPU (ADR 0782 §4 "Babylon-path casters", wave-5 task T26): casters no raw pipeline can draw
+ * (graph materials that move their vertices or shape their shadow by their own alpha) are drawn by the renderer's own
+ * shadow-depth shader, one draw per (caster, page), into a scratch atlas of 128² slots, one slot a page; the raster then
+ * merges each slot into its page's composite copy (`VsmRaster.setPageDraws`). Renderer-neutral, no Babylon. Internal:
+ * not public API.
+ *
+ * **Which pages.** The GPU decides which pages exist; the CPU can't wait for it. A caster's pages are those its light-space
+ * box covers at the sun levels marking gives receivers near it: from the level at its nearest distance from the camera to
+ * one past the level at its farthest (`sunLevel` of the footprint there, as marking), clipped to each level's window. A
+ * slot whose page isn't on the frame's compose list merges nowhere (a wasted draw); a composed page no slot covers keeps
+ * the caster's shadow out (its row is hidden from the raw raster). Sun only: local maps draw these casters raw.
+ *
+ * **The cap.** At most `capacity` (the tier's `babylonPageDraws`, 128) draws a frame. Casters are taken in turn from where
+ * the last frame stopped; one that doesn't fit whole waits for the next frame (ADR: "past it they wait a frame"), unless
+ * it is first in line, when it takes what fits.
+ *
+ * **Which casters** (`vsmBabylonPath`): a material with its own shadow-depth shader (Babylon's `shadowDepthWrapper`)
+ * that shapes its shadow by alpha always; one that moves its vertices with time (`shadowMoves`) within
+ * `shadowMovesDistance` of the camera; beyond it, a moving one counts as rigid and draws raw in its rest pose (Unreal's
+ * "World Position Offset Disable Distance"); any other wrapped material (a still vertex offset) always.
+ *
+ * Nothing is allocated per frame: slots, draws and matrices are fixed arrays.
+ */
+import type { VirtualShadows, VsmSunLevel } from "./index";
+import { levelPageWidth, PAGE_TEXELS, pageFirst, pageLast, sunEntry, sunLevel } from "./pageMath";
+
+/** The slot table the merge reads (`u32` words): a header, then `MAP`, `ENTRY` a slot. */
+export const PAGE_DRAWS = { HEADER: 4, COUNT: 0, COLUMNS: 1, REVERSE: 2, PAD: 3, SLOT_WORDS: 2, MAP: 0, ENTRY: 1 } as const;
+
+/**
+ * Whether a caster part takes the Babylon path: `wrapped` (its material has its own shadow-depth shader), `alpha` (that
+ * shader clips by the material's alpha: a cutout), `moves` (its vertices move with time), `distance` from the camera
+ * (metres) and the tier's `shadowMovesDistance`.
+ */
+export function vsmBabylonPath(wrapped: boolean, alpha: boolean, moves: boolean, distance: number, movesDistance: number): boolean {
+  if (!wrapped) return false;
+  if (alpha || !moves) return true;
+  return distance <= movesDistance;
+}
+
+/** What a frame's page draws are planned from: the camera, and how marking picks levels. */
+export interface VsmPageDrawView {
+  /** The camera's world position. */
+  readonly eye: ArrayLike<number>;
+  /** World metres a pixel covers per metre of view depth (perspective), or 0. */
+  readonly footprint: number;
+  /** World metres a pixel covers (orthographic), when `footprint` is 0. */
+  readonly footprintBase: number;
+  /** The level bias marking uses (the tier's `lodBias` and the pool pressure's). */
+  readonly bias: number;
+  /** The renderer's depth is reversed (1 near, 0 far): slots are drawn and cleared that way. */
+  readonly reverse: boolean;
+}
+
+/** One frame's page draws (see the head of this file). */
+export class VsmPageDraws {
+  /** Slots a side of the atlas. */
+  readonly columns: number;
+  /** The atlas's side in texels. */
+  readonly size: number;
+  /** The slot table (`PAGE_DRAWS`), uploaded as it is. */
+  readonly words: Uint32Array;
+  /** Each slot's world-to-clip matrix (column-major 4 × 4, WebGPU depth 0…1): its page's rectangle fills the clip square. */
+  readonly matrices: Float32Array;
+  /** Slots in use. */
+  slotCount = 0;
+  /** The draws, in caster order: the slot and the caster (index into the planned boxes) of each. */
+  readonly drawSlots: Int32Array;
+  readonly drawCasters: Int32Array;
+  drawCount = 0;
+  /** Casters waiting for a later frame (past the cap). */
+  waiting = 0;
+  private cursor = 0;
+  private readonly levels: VsmSunLevel[];
+  private levelCount = 0;
+  private readonly corners = new Float64Array(4);
+
+  constructor(
+    readonly capacity: number,
+    sunLevels: number,
+  ) {
+    this.columns = Math.max(1, Math.ceil(Math.sqrt(capacity)));
+    this.size = this.columns * PAGE_TEXELS;
+    this.words = new Uint32Array(PAGE_DRAWS.HEADER + capacity * PAGE_DRAWS.SLOT_WORDS);
+    this.words[PAGE_DRAWS.COLUMNS] = this.columns;
+    this.matrices = new Float32Array(capacity * 16);
+    this.drawSlots = new Int32Array(capacity);
+    this.drawCasters = new Int32Array(capacity);
+    this.levels = Array.from({ length: sunLevels }, () => ({ map: 0, level: 0, originX: 0, originY: 0, depthNear: 0, depthFar: 1, toLight: new Float32Array(16) }));
+  }
+
+  /** Slot `slot`'s texel origin in the atlas (x, y; rows down). */
+  slotX(slot: number): number {
+    return (slot % this.columns) * PAGE_TEXELS;
+  }
+
+  slotY(slot: number): number {
+    return Math.floor(slot / this.columns) * PAGE_TEXELS;
+  }
+
+  /**
+   * Plan the frame's draws for `count` casters whose world boxes are `boxes` (six numbers each: min x, y, z, max x, y, z)
+   * against `shadows`' sun levels this frame, seen from `view`.
+   */
+  plan(shadows: Pick<VirtualShadows, "sunLevel">, boxes: ArrayLike<number>, count: number, view: VsmPageDrawView): void {
+    this.slotCount = 0;
+    this.drawCount = 0;
+    this.waiting = 0;
+    this.levelCount = 0;
+    while (this.levelCount < this.levels.length && shadows.sunLevel(this.levelCount, this.levels[this.levelCount]!)) this.levelCount++;
+    const words = this.words;
+    words[PAGE_DRAWS.REVERSE] = view.reverse ? 1 : 0;
+    if (this.levelCount > 0 && count > 0) {
+      if (this.cursor >= count) this.cursor = 0;
+      for (let k = 0; k < count; k++) {
+        const c = (this.cursor + k) % count;
+        const slots = this.slotCount, draws = this.drawCount;
+        if (!this.caster(boxes, c, view) && k > 0) {
+          // It doesn't fit whole: it and those after it wait, and it goes first next frame.
+          this.slotCount = slots;
+          this.drawCount = draws;
+          this.waiting = count - k;
+          this.cursor = c;
+          break;
+        }
+      }
+    }
+    words[PAGE_DRAWS.COUNT] = this.slotCount;
+  }
+
+  /** Caster `c`'s draws; false when the cap stopped them (those made are kept). */
+  private caster(boxes: ArrayLike<number>, c: number, view: VsmPageDrawView): boolean {
+    const o = c * 6;
+    const e = view.eye;
+    // Nearest and farthest distances of the box from the eye.
+    let near = 0, far = 0;
+    for (let a = 0; a < 3; a++) {
+      const lo = boxes[o + a]!, hi = boxes[o + 3 + a]!, p = e[a]!;
+      const d = p < lo ? lo - p : p > hi ? p - hi : 0;
+      near += d * d;
+      const f = Math.max(Math.abs(p - lo), Math.abs(p - hi));
+      far += f * f;
+    }
+    const levels = this.levels, first = levels[0]!.level, last = levels[this.levelCount - 1]!.level;
+    const perspective = view.footprint > 0;
+    const lo = sunLevel(perspective ? Math.sqrt(near) * view.footprint : view.footprintBase, first, last, view.bias);
+    const hi = Math.min(sunLevel(perspective ? Math.sqrt(far) * view.footprint : view.footprintBase, first, last, view.bias) + 1, last);
+    const r = this.corners;
+    for (let level = lo; level <= hi; level++) {
+      const l = levels[level - first]!;
+      const pw = levelPageWidth(l.level);
+      lightRect(l.toLight, boxes, o, r);
+      const x0 = pageFirst(r[0]!, pw, l.originX), x1 = pageLast(r[2]!, pw, l.originX);
+      const y0 = pageFirst(r[1]!, pw, l.originY), y1 = pageLast(r[3]!, pw, l.originY);
+      for (let py = y0; py <= y1; py++) {
+        for (let px = x0; px <= x1; px++) {
+          if (this.drawCount >= this.capacity) return false;
+          const slot = this.slot(l, px, py, pw, view.reverse);
+          if (slot < 0) return false;
+          this.drawSlots[this.drawCount] = slot;
+          this.drawCasters[this.drawCount] = c;
+          this.drawCount++;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** The slot of level `l`'s page (`px`, `py`), made when new; −1 when the atlas is full. */
+  private slot(l: VsmSunLevel, px: number, py: number, pw: number, reverse: boolean): number {
+    const entry = sunEntry(px, py), words = this.words;
+    for (let s = 0; s < this.slotCount; s++) {
+      const at = PAGE_DRAWS.HEADER + s * PAGE_DRAWS.SLOT_WORDS;
+      if (words[at + PAGE_DRAWS.MAP] === l.map && words[at + PAGE_DRAWS.ENTRY] === entry) return s;
+    }
+    if (this.slotCount >= this.capacity) return -1;
+    const s = this.slotCount++;
+    const at = PAGE_DRAWS.HEADER + s * PAGE_DRAWS.SLOT_WORDS;
+    words[at + PAGE_DRAWS.MAP] = l.map;
+    words[at + PAGE_DRAWS.ENTRY] = entry;
+    pageMatrix(l, px * pw, py * pw, pw, reverse, this.matrices, s * 16);
+    return s;
+  }
+}
+
+/** The light-space rectangle (min x, min y, max x, max y) of the world box at `b[o…]` through `t` into `out`. */
+function lightRect(t: Float32Array, b: ArrayLike<number>, o: number, out: Float64Array): void {
+  out[0] = out[1] = Infinity;
+  out[2] = out[3] = -Infinity;
+  for (let k = 0; k < 8; k++) {
+    const x = b[o + (k & 1 ? 3 : 0)]!, y = b[o + (k & 2 ? 4 : 1)]!, z = b[o + (k & 4 ? 5 : 2)]!;
+    const lx = t[0]! * x + t[4]! * y + t[8]! * z + t[12]!;
+    const ly = t[1]! * x + t[5]! * y + t[9]! * z + t[13]!;
+    if (lx < out[0]!) out[0] = lx;
+    if (ly < out[1]!) out[1] = ly;
+    if (lx > out[2]!) out[2] = lx;
+    if (ly > out[3]!) out[3] = ly;
+  }
+}
+
+/**
+ * World to clip for the page at light-space (`x0`, `y0`), `pw` metres wide, of level `l`, into `out[at…]` (column-major):
+ * the page fills x and y −1…1 (y up: the slot's top texel row is the page's top, as the pools), depth the level's
+ * `(z − depthNear) / (depthFar − depthNear)`, or one minus it with reversed depth.
+ */
+export function pageMatrix(l: VsmSunLevel, x0: number, y0: number, pw: number, reverse: boolean, out: Float32Array, at: number): void {
+  const t = l.toLight, a = 2 / pw, s = 1 / Math.max(l.depthFar - l.depthNear, 1e-6), zs = reverse ? -s : s;
+  for (let c = 0; c < 4; c++) {
+    out[at + c * 4] = a * t[c * 4]!;
+    out[at + c * 4 + 1] = a * t[c * 4 + 1]!;
+    out[at + c * 4 + 2] = zs * t[c * 4 + 2]!;
+    out[at + c * 4 + 3] = c === 3 ? 1 : 0;
+  }
+  out[at + 12] += -a * x0 - 1;
+  out[at + 13] += -a * y0 - 1;
+  out[at + 14] = reverse ? 1 - s * (t[14]! - l.depthNear) : s * (t[14]! - l.depthNear);
+}

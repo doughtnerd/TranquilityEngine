@@ -33,6 +33,7 @@ import { normalizeAssetPath } from "../../scene/assetPath";
 import { CubeCopier, ProbeCapture } from "./probeCapture";
 import "./rgbdEncode";
 import type { VisibilityView } from "../visibility/types";
+import { clusterCapture } from "./clusterDraws";
 
 /** A capture this frame (ADR 0542 §3): its view's key, the probe's position and its face resolution. */
 export interface ProbeCaptureView {
@@ -471,8 +472,10 @@ export class BabylonProbes {
       const own = lists?.(e.record.key);
       e.own = own ?? null;
       if (own) e.probe.renderList = e.ownList;
+      clusterCapture(this.scene, e.record.key); // its list's cluster carriers draw its capture's view (ADR 0781 wave 5)
       e.probe.capture(this.copier);
     }
+    clusterCapture(this.scene, null);
     this.scene.activeCamera = previous;
     for (const e of this.toRender) {
       // A bake keeps capturing until every mesh it draws had its shaders for the probe's faces (ADR 0697): a frame

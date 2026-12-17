@@ -182,7 +182,8 @@ describe("VsmRaster (ADR 0782 §4)", () => {
     raster.setBin(0, opaque("static"));
     raster.setBin(5, cutout("static"));
     const draws = buffers.find((b) => b.label === "vsm raster draws")!;
-    expect(draws.size).toBe(CAPACITIES.bins * 256);
+    // Two more slots: the cluster pairs' draws, one per pool (T25).
+    expect(draws.size).toBe((CAPACITIES.bins + 2) * 256);
     const at = (bin: number) => [...new Uint32Array(draws.bytes.buffer, bin * 256, 2), ...new Float32Array(draws.bytes.buffer, bin * 256 + 8, 1), ...new Float32Array(draws.bytes.buffer, bin * 256 + 16, 4)];
     expect(at(0)).toEqual([0, 3, 0, 1, 1, 0, 0]);
     expect(at(5)).toEqual([5, 3, expect.closeTo(0.4, 6), 2, 3, 0.5, 0.25]);
@@ -245,11 +246,30 @@ describe("VsmRaster (ADR 0782 §4)", () => {
     expect(bundles[3]!.some((l) => l.includes("drawIndexedIndirect"))).toBe(false);
   });
 
-  it("makes its device objects once: two pools, two uniform buffers, and no compute work", () => {
+  it("makes its device objects once: two pools, two uniform buffers, six modules (the cluster casters' and the page merge's among them), and no compute work", () => {
     const { made, before } = setup();
     expect(made.textures - before.textures).toBe(2);
     expect(made.buffers - before.buffers).toBe(2);
     expect(made.renderPipelines - before.renderPipelines).toBe(2);
-    expect(made.modules - before.modules).toBe(4);
+    expect(made.modules - before.modules).toBe(6);
+  });
+
+  it("merges the page draws' slots last in the composite pool, over the compose list's quads (T26); none once taken away", () => {
+    const { raster, bundles, made } = setup();
+    raster.setBin(1, opaque("composite"));
+    const { encoder } = renderEncoder();
+    const pages = { table: buffer("vsm page slots"), scratch: { label: "scratch" } };
+    raster.setPageDraws(pages);
+    raster.encode(encoder);
+    const [still, movers] = bundles.slice(-2);
+    expect(still!.some((l) => l.includes("merge"))).toBe(false);
+    expect(movers!.slice(-2)).toEqual(["group 0 vsm page merge", "vsm page merge drawIndirect vsm quad args +16"]);
+    const after = { ...made };
+    raster.setPageDraws({ ...pages }); // the same table and atlas: nothing again
+    raster.encode(encoder);
+    expect(made).toEqual(after);
+    raster.setPageDraws(null);
+    raster.encode(encoder);
+    expect(bundles.at(-1)!.some((l) => l.includes("merge"))).toBe(false);
   });
 });

@@ -19,7 +19,7 @@
  */
 import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, storageBufferFactory, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
-import type { VsmBinDraw, VsmBinId, VsmBuffers, VsmCasterId, VsmCasterState, VsmCounters, VsmMapsState, VsmTextureView, VsmViewId, VsmViewState, VirtualShadows, VirtualShadowsOptions } from "./index";
+import type { VsmBinDraw, VsmBinId, VsmBuffers, VsmCasterId, VsmCasterState, VsmCounters, VsmMapsState, VsmSunLevel, VsmTextureView, VsmViewId, VsmViewState, VirtualShadows, VirtualShadowsOptions } from "./index";
 import { VsmCasterTable } from "./casters";
 import { VsmCounterReadback } from "./counters";
 import { VsmPoolPressure } from "./pressure";
@@ -218,6 +218,14 @@ class Shadows implements VirtualShadows {
 
   removeCaster(caster: VsmCasterId): void {
     this.casters.remove(caster);
+  }
+
+  sunLevel(index: number, out: VsmSunLevel): boolean {
+    return this.maps.sunLevel(index, out);
+  }
+
+  dirtyBox(box: ArrayLike<number>, offset: number, mover: boolean): void {
+    this.casters.box(box, offset, mover);
   }
 
   addBin(draw: VsmBinDraw): VsmBinId | null {

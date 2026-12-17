@@ -64,6 +64,8 @@ import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster, type VsmRenderEncoder } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
+import { disposeVirtualShadowClusters, encodeVirtualShadowClusters } from "./virtualShadowClusters";
+import { disposeVirtualShadowPageDraws, encodeVirtualShadowPageDraws } from "./virtualShadowPageDraws";
 import { rawStorageBuffer } from "./rawStorageBuffer";
 import { setVirtualShadowMaterials, type VsmMaterialMask, type VsmMaterialState, type VsmStorage } from "./virtualShadowMaterial";
 import type { ViewportScale } from "./viewportScale";
@@ -212,6 +214,7 @@ class VsmPages implements ManyLightsVirtualMaps {
   constructor(
     private readonly shadows: VirtualShadows,
     private readonly raster: VsmRaster,
+    private readonly casters: (encoder: GpuEncoder, view: VsmViewId) => void,
   ) {
     const b = shadows.buffers;
     this.maps = b.maps;
@@ -227,6 +230,7 @@ class VsmPages implements ManyLightsVirtualMaps {
 
   drawPages(encoder: GpuEncoder): void {
     this.shadows.encodeView(encoder, this.view);
+    this.casters(encoder, this.view); // cluster pairs (T25) and Babylon-path page draws (T26), as `encodeView` does
     // The pass records on Babylon's render encoder (`manyLightsTask.ts`), outside a render pass: the raster opens its own.
     this.raster.encode(encoder as unknown as VsmRenderEncoder);
   }
@@ -260,7 +264,7 @@ class SceneShadows {
     this.projection = new VsmProjection(device, this.shadows, this.raster, { tier, views: VIEWS });
     this.feed = new VsmCasterFeed(this.shadows, this.raster, device);
     this.sunState.bounds = this.feed.bounds;
-    this.pages = new VsmPages(this.shadows, this.raster);
+    this.pages = new VsmPages(this.shadows, this.raster, (encoder, view) => this.encodeCasters(encoder, view));
     void Promise.all([this.shadows.compiled, this.raster.compiled, this.projection.compiled]).then((e) => {
       const errors = e.flat();
       if (errors.length) console.warn(`[myco] virtual shadow maps: their shaders didn't compile:\n${errors.join("\n")}`);
@@ -351,7 +355,7 @@ class SceneShadows {
     const sun = r.sun;
     (this.material as { sun: unknown }).sun = sun ? sun.babylonLight : null;
     (this.material as { lightBias: number }).lightBias = sun ? sun.normalBias : 0;
-    this.feed.update(casters);
+    this.feed.update(casters, camera.globalPosition, this.tier.shadowMovesDistance); // T26: Babylon-path casters near it
     if (sun) this.updateSun(sun);
     const eye = camera.globalPosition;
     this.centre[0] = eye.x;
@@ -458,6 +462,7 @@ class SceneShadows {
     if (v.pulled !== e.frameId) {
       this.shadows.markView(encoder, v.id, state);
       this.shadows.encodeView(encoder, v.id);
+      this.encodeCasters(encoder, v.id);
       this.raster.encode(encoder);
     }
     const s = this.sun;
@@ -466,6 +471,13 @@ class SceneShadows {
     s.softness = sun ? sun.softness : 0;
     s.frame = e.frameId;
     this.projection.encode(encoder, v.id, state, s);
+  }
+
+  /** The casters drawn outside the raw raster into the view's pages this frame: cluster pairs (T25), then the Babylon path's placed pages (T26). */
+  private encodeCasters(encoder: GpuEncoder | VsmRenderEncoder, view: VsmViewId): void {
+    const state = this.viewState;
+    encodeVirtualShadowClusters(this.scene, this, encoder as unknown as GpuEncoder, view, state);
+    encodeVirtualShadowPageDraws(this.scene, this, state);
   }
 
   /**
@@ -611,6 +623,8 @@ class SceneShadows {
   }
 
   dispose(): void {
+    disposeVirtualShadowClusters(this);
+    disposeVirtualShadowPageDraws(this);
     this.feed.dispose();
     this.projection.dispose();
     this.raster.dispose();

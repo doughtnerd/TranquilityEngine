@@ -492,6 +492,23 @@ status; the benchmark gates recorded.
 **Small-model tasks** are the ones whose contract fixes the answer: T3, T6, T7, T11, T12, T17, T19, T21. The kernels,
 the patch and anything in the frame graph stay with leads.
 
+## As built: wave 5 (in part)
+
+- **Render-texture cameras** draw clusters as game cameras do (`meshes.ts`'s `drawsClusters`: kinds `camera` and
+  `texture`; occlusion as the view asks, which is off for render textures by default).
+- **Probe captures** draw clusters: a capture has no camera, so `ClusterDraws.useView` takes a view found by its
+  visibility key (all round, the error at the capture's resolution and 90° faces, every layer, no occlusion), and the
+  probes' `capture` names the capture drawing (`clusterCapture`) so its carriers arm that view's arguments instead of the
+  active camera's.
+- **The virtual shadow maps' cluster casters** (0782 T25) are a shadow view per virtual view; the culling holds 8 views.
+- **Not built:** local lights' shadows (Babylon spot and point maps when virtual maps are off: perspective and cube
+  views, and the point maps' distance depth, in the raw depth draw); the editor's scene view (its picking is synchronous
+  and goes through the renderers' drawn meshes, which a cluster-drawn renderer doesn't have: the id pass's `readId` is
+  asynchronous, so picking would need an asynchronous pick or classic meshes kept for picking: an owner decision).
+
+**Check on GPU:** a mirror (render texture) and a reflection probe capture of a cluster rock (detail as the game view's
+at that distance, nothing missing on any cube face), a probe recaptured while the camera looks away.
+
 ## References
 
 - **Karis, Stubbe, Wihlidal, "Nanite: A Deep Dive"**, SIGGRAPH 2021, Advances in Real-Time Rendering in Games: cluster

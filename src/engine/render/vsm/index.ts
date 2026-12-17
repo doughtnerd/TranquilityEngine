@@ -22,6 +22,7 @@
  * | `counters.ts` | T8 | Counter readback |
  * | `shadows.ts`, test | M4 lead | `createVirtualShadows`: composes the above behind this port (fake-device tests) |
  * | `raster.ts`, `project.ts`, `receiver.ts` | wave 2 (T11, T14, T15) | The raster, the projection, forward lookups |
+ * | `clusterPairs.ts`, test | wave 5 (T25) | Cluster casters crossed with a view's pages (kernels in `cull.ts`), drawn by the raster |
  *
  * Elsewhere in wave 1: T7 `core/graphics.ts` (`virtualShadows`) and the tier inspector; T9
  * `render/lights/virtualShadowRules.ts` (the tier table and the slot rule).
@@ -231,6 +232,23 @@ export interface VsmBuffers {
   readonly requests: GpuBuffer;
 }
 
+/**
+ * A sun level as the CPU wrote it this frame (`VirtualShadows.sunLevel`, filled in place): where its pages are, for draws
+ * the CPU places itself (ADR 0782 T26, `pageDraws.ts`). Light space is `toLight` (column-major, world to light: x and y
+ * across in metres, z along the light); page (x, y) covers `[x, x + 1) × pageWidth` and `[y, y + 1) × pageWidth` there,
+ * within half the window (`HALF_PAGES`) of the origin; depth is `(z − depthNear) / (depthFar − depthNear)`.
+ */
+export interface VsmSunLevel {
+  /** Its row in the map table (`ITEM.MAP`). */
+  map: number;
+  level: number;
+  originX: number;
+  originY: number;
+  depthNear: number;
+  depthFar: number;
+  readonly toLight: Float32Array;
+}
+
 /** The frame's counters (ADR 0782 §8), read back a few frames late (zeros until they arrive). */
 export interface VsmCounters {
   /** Page-table entries requested by marking, summed over the frame's views. */
@@ -273,6 +291,18 @@ export interface VirtualShadows {
   setCaster(caster: VsmCasterId, state: VsmCasterState): void;
   /** Releases a caster; the pages under its box are invalidated. */
   removeCaster(caster: VsmCasterId): void;
+  /**
+   * A world box (min x, y, z, max x, y, z from `offset`) of something that casts but has no caster row (ADR 0782 T25:
+   * cluster casters, drawn from the cluster pipeline's culling): `mover` false, a still one came, went or changed there,
+   * so the pages under it are drawn again; `mover` true, a moving one stands there this frame, so they are composed. Taken
+   * at the next `encodeFrame`, as rows' boxes are (past the dirty capacity, still boxes invalidate every map).
+   */
+  dirtyBox(box: ArrayLike<number>, offset: number, mover: boolean): void;
+  /**
+   * Sun level `index` (0 the first level, `tier.firstLevel`) as `setMaps` last wrote it, into `out`; false without a sun
+   * (or past the last level).
+   */
+  sunLevel(index: number, out: VsmSunLevel): boolean;
 
   /** A bin drawing `draw`. Null when full. */
   addBin(draw: VsmBinDraw): VsmBinId | null;

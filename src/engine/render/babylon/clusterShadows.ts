@@ -45,6 +45,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { ClusterDepthDraw, type ClusterCutout, type ClusterDepthDevice, type ClusterDepthPass, type ClusterDepthTarget } from "../clusters/depthDraw";
 import { NO_BIN, type ClusterBinId, type ClusterScene, type ClusterViewId } from "../clusters/index";
 import type { GpuEncoder } from "../gpuKernels/commands";
+import { Graphics } from "../Graphics";
 import { queueOfMaterial } from "./queues";
 import type { Sink } from "./refill";
 
@@ -170,6 +171,12 @@ interface Followed {
 
 const attached = new WeakMap<object, ClusterShadows>();
 
+/**
+ * Where cluster casters' boxes go besides the kept cascades (ADR 0782 T25: the virtual shadow maps, which hold no caster
+ * row for them): a still one came, went or changed at `box` (`mover` false), or a moving one stands there this frame.
+ */
+export type ClusterCasterBoxes = (box: ArrayLike<number>, offset: number, mover: boolean) => void;
+
 /** The cluster shadows attached to `scene`'s cluster culling, or null. */
 export function clusterShadowsOf(scene: Scene | null): ClusterShadows | null {
   return (scene && attached.get(scene)) ?? null;
@@ -192,6 +199,8 @@ export class ClusterShadows {
   private missed = false;
   private active = true;
   private disposed = false;
+  /** Where the casters' boxes also go (the virtual shadow maps', T25), or null. */
+  private boxes: ClusterCasterBoxes | null = null;
 
   /** Attach `culling` (on `device`) to `scene`'s cascaded maps; the cluster draws call this once they have the culling. */
   static attach(scene: Scene, culling: ClusterScene, device: ClusterShadowDevice): ClusterShadows {
@@ -207,6 +216,29 @@ export class ClusterShadows {
     private readonly device: ClusterShadowDevice,
   ) {
     this.depth = new ClusterDepthDraw(device, SLOTS);
+  }
+
+  /** The cluster culling the casters are drawn from (ADR 0782 T25: the virtual shadow maps cull views of their own in it). */
+  get clusterScene(): ClusterScene {
+    return this.culling;
+  }
+
+  /**
+   * The opaque shadow bin of still casters, or of `moving` ones (null while no surface uses one): what the virtual shadow
+   * maps' cluster pairs draw (T25).
+   */
+  opaqueBin(moving: boolean): ClusterBinId | null {
+    return this.opaque[moving ? 1 : 0]?.id ?? null;
+  }
+
+  /** Whether the instances are uploaded each frame (some view draws clusters): only then may their bins be drawn. */
+  get uploading(): boolean {
+    return this.active && !this.disposed;
+  }
+
+  /** Where the casters' boxes also go from now on (null: nowhere): the virtual shadow maps' invalidation (T25). */
+  setCasterBoxes(boxes: ClusterCasterBoxes | null): void {
+    this.boxes = boxes;
   }
 
   /**
@@ -245,6 +277,9 @@ export class ClusterShadows {
     if (queue !== "opaque" && queue !== "cutout") return NO_BIN;
     const texture = queue === "cutout" ? material.getAlphaTestTexture() : null;
     if (texture && texture.coordinatesIndex !== 0) return null;
+    // Under virtual shadow maps a cluster caster is drawn opaque (ADR 0782 T25 has no cutout cluster pairs yet): a cutout
+    // surface keeps its instance's classic caster.
+    if (queue === "cutout" && Graphics.tier.virtualShadows && this.scene.getEngine().isWebGPU) return null;
     const k = moving ? 1 : 0;
     let bin = texture ? this.cutouts[k]!.get(material) : this.opaque[k];
     if (!bin) {
@@ -275,6 +310,7 @@ export class ClusterShadows {
 
   /** A still cluster caster came or went at world box `box` (six numbers from `o`): the kept cascades it reaches redraw. */
   note(box: ArrayLike<number>, o = 0): void {
+    this.boxes?.(box, o, false);
     const c = this.changed;
     if (c.length && c[0] === EVERYWHERE[0]) return;
     // Past that many (or with no kept cascade asking), the box that holds everything.
@@ -293,6 +329,7 @@ export class ClusterShadows {
 
   /** A moving cluster caster stands at world box `box` this frame: drawn in kept cascades' movers passes, and taken away next frame. */
   mover(box: ArrayLike<number>): void {
+    this.boxes?.(box, 0, true);
     for (let i = 0; i < 6; i++) this.moverBoxes.push(box[i]!);
   }
 

@@ -2,7 +2,7 @@
 // WGSL is laid out here with WGSL's own rules (storage address space), independently of the generator, and each field's
 // byte offset is compared with its word constant.
 import { describe, expect, it } from "vitest";
-import { MAX_POOL_PAGES, RECORDS, vsmWgsl, BIN, BUCKET, CASTER, CASTER_FLAGS, COUNTERS, DIRTY, DRAW_ARGS, ENTRY_FLAGS, ITEM, LIGHT, LIST, LISTS, MAP, NO_PAGE, PAGE_ENTRY, PAGE_MASK, PAIR, PARAMS, PHYSICAL, QUAD_ARGS } from "./layout";
+import { MAX_POOL_PAGES, RECORDS, vsmWgsl, BIN, BUCKET, CASTER, CLUSTER_PAIR_PARAMS, CLUSTER_PAIRS, CASTER_FLAGS, COUNTERS, DIRTY, DRAW_ARGS, ENTRY_FLAGS, ITEM, LIGHT, LIST, LISTS, MAP, NO_PAGE, PAGE_ENTRY, PAGE_MASK, PAIR, PARAMS, PHYSICAL, QUAD_ARGS } from "./layout";
 
 /** WGSL size and alignment (bytes) of the types the structs use. */
 const LAYOUT: Record<string, readonly [size: number, align: number]> = {
@@ -48,6 +48,27 @@ function u32Constants(wgsl: string): Map<string, number> {
 
 /** Each record's word constants by struct name, with the field each constant stands for. */
 const CONSTANTS: Record<string, { words: number; fields: Record<string, number> }> = {
+  VsmClusterPairs: {
+    words: CLUSTER_PAIRS.WORDS,
+    fields: {
+      stillFirst: CLUSTER_PAIRS.STILL_FIRST,
+      stillCount: CLUSTER_PAIRS.STILL_COUNT,
+      movingFirst: CLUSTER_PAIRS.MOVING_FIRST,
+      movingCount: CLUSTER_PAIRS.MOVING_COUNT,
+      rendered: CLUSTER_PAIRS.RENDERED,
+      composed: CLUSTER_PAIRS.COMPOSED,
+      staticPairs: CLUSTER_PAIRS.STATIC,
+      compositePairs: CLUSTER_PAIRS.COMPOSITE,
+      dropped: CLUSTER_PAIRS.DROPPED,
+      capacity: CLUSTER_PAIRS.CAPACITY,
+      pad0: CLUSTER_PAIRS.PAD0,
+      pad1: CLUSTER_PAIRS.PAD1,
+    },
+  },
+  VsmClusterPairParams: {
+    words: CLUSTER_PAIR_PARAMS.WORDS,
+    fields: { stillArgs: CLUSTER_PAIR_PARAMS.STILL_ARGS, movingArgs: CLUSTER_PAIR_PARAMS.MOVING_ARGS, capacity: CLUSTER_PAIR_PARAMS.CAPACITY, pad: CLUSTER_PAIR_PARAMS.PAD },
+  },
   VsmPageEntry: { words: PAGE_ENTRY.WORDS, fields: { staticPage: PAGE_ENTRY.STATIC, composite: PAGE_ENTRY.COMPOSITE } },
   VsmMap: {
     words: MAP.WORDS,
@@ -230,7 +251,8 @@ describe("virtual shadow GPU records (ADR 0782)", () => {
 
   it("makes atomic forms of the records kernels update atomically, with atomic<u32> exactly there", () => {
     const atomic = RECORDS.filter((r) => r.fields.some((f) => f.atomic)).map((r) => r.name).sort();
-    expect(atomic).toEqual(["VsmBin", "VsmBucket", "VsmCounters", "VsmList", "VsmPageEntry"]);
+    expect(atomic).toEqual(["VsmBin", "VsmBucket", "VsmClusterPairs", "VsmCounters", "VsmList", "VsmPageEntry"]);
+    expect(wgsl).toContain("struct VsmClusterPairsAtomic {\n  stillFirst: u32,\n  stillCount: u32,\n  movingFirst: u32,\n  movingCount: u32,\n  rendered: u32,\n  composed: u32,\n  staticPairs: atomic<u32>,\n  compositePairs: atomic<u32>,\n  dropped: atomic<u32>,");
     expect(wgsl).toContain("struct VsmPageEntryAtomic {\n  staticPage: atomic<u32>,\n  composite: u32,\n}");
     expect(wgsl).toContain("struct VsmCountersAtomic {\n  requested: atomic<u32>,");
     expect(wgsl).toContain("  lodBias: f32,\n}");

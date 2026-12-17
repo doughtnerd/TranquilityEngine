@@ -77,6 +77,16 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
     expect(floats(t, 0, MAP.DEPTH_NEAR, 2)).toEqual([-74, 144]);
   });
 
+  it("gives a sun level's row back to the CPU for the page draws it places (T26); none without a sun", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    const out = { map: -1, level: 0, originX: 0, originY: 0, depthNear: 0, depthFar: 0, toLight: new Float32Array(16) };
+    expect(t.sunLevel(0, out)).toBe(false);
+    t.update(state([10, 0, -3]));
+    expect(t.sunLevel(3, out)).toBe(true);
+    expect({ ...out, toLight: Array.from(out.toLight, (v) => v + 0) }).toEqual({ map: 3, level: tier.firstLevel + 3, originX: levelOrigin(10, 5), originY: levelOrigin(-3, 5), depthNear: -74, depthFar: 74, toLight: [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1] });
+    expect(t.sunLevel(LEVELS, out)).toBe(false);
+  });
+
   it("redraws a level in a new basis once the light turns past its band (0.05° doubling a level), one level a frame", () => {
     const t = new VsmMapTable(layout, tier.firstLevel);
     t.update(state([0, 0, 0]));

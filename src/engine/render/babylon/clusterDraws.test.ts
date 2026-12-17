@@ -17,7 +17,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { RenderingGroupInfo } from "@babylonjs/core/Rendering/renderingManager.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Mat4 } from "../../core/mat4";
 import { _startWorldService } from "../../core/worldServices";
 import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
@@ -32,7 +32,7 @@ import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/ser
 import { makeView } from "../visibility/views";
 import type { ViewKind } from "../visibility/types";
 import type { FeatureView, ViewDrawing } from "./feature";
-import { addClusterLatePass, ClusterDraws, clusterViewDepthDrawn } from "./clusterDraws";
+import { addClusterLatePass, clusterCapture, ClusterDraws, clusterViewDepthDrawn } from "./clusterDraws";
 import { viewDepthDrawn } from "./gpuDraws";
 import { NO_BIN } from "../clusters/index";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
@@ -340,6 +340,36 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     // The frame's culling was recorded into the upload encoder.
     expect(gpu.passes()).toBeGreaterThan(0);
     void game;
+  });
+
+  it("draws clusters in a render texture's view and a probe capture's (ADR 0781 wave 5); previews stay classic", async () => {
+    rock("a", 3);
+    const s = await service();
+    const capture = (): FeatureView => ({ ...view(s, "probe:1", "probe"), camera: null });
+    const drawing = await settle(() => [view(s, "game", "camera"), view(s, "mirror", "texture"), capture(), view(s, "thumb", "preview")]);
+    expect([0, 1, 2, 3].map((i) => listOf(drawing, i).some(isCarrier))).toEqual([true, true, true, false]);
+  });
+
+  it("arms a probe capture's carrier draws with its own view while it draws, then the camera's again", async () => {
+    rock("a", 3);
+    const s = await service();
+    const capture = (): FeatureView => ({ ...view(s, "probe:1", "probe"), camera: null });
+    let game!: FeatureView;
+    const drawing = await settle(() => [(game = view(s, "game", "camera")), capture()]);
+    const carrier = listOf(drawing, 1).find(isCarrier) as Mesh;
+    const context = { indirectDrawBuffer: {} as object, indirectDrawOffset: 0, _indirectDrawData: new Uint32Array(5), _enableIndirectDrawInCompatMode: false, fastBundle: {} as object | undefined };
+    (nullEngine as unknown as { _currentDrawContext: typeof context })._currentDrawContext = context;
+    const [args] = gpu.labelled("cluster args");
+    scene.activeCamera = game.camera; // probes capture with the frame's camera active
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    const camera = context.indirectDrawOffset;
+    clusterCapture(scene, "probe:1");
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    expect(context.indirectDrawBuffer).toBe(args);
+    expect(context.indirectDrawOffset).not.toBe(camera); // the capture's view, not the camera's
+    clusterCapture(scene, null);
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    expect(context.indirectDrawOffset).toBe(camera);
   });
 
   it("keeps a renderer classic when its material can't draw from a bin (blended)", async () => {
@@ -788,6 +818,8 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   const placed = (x: number, z: number, mirrored = false) => new Float32Array((mirrored ? Matrix.Scaling(-1, 1, 1) : Matrix.Identity()).multiply(Matrix.Translation(x, 0, z)).m);
 
   it("names each surface's shadow bin: shared by opaque ones, mirrored or not, a cutout's own, none for blended; a UV2 cutout casts classic", async () => {
+    Graphics.virtualShadows = false; // cascades (the virtual maps take no cutout clusters: the next test)
+    onTestFinished(() => void (Graphics.virtualShadows = true));
     const { draws, mesh } = await direct();
     const make = (m: PBRMaterial, z: number, mirrored = false) => {
       const d = draws.acquire(mesh, [m], look, null)!;
@@ -815,6 +847,29 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     expect(decal.castable).toBe(false);
     expect(decal.state.casts).toBe(false);
     expect(shadow(3)).toBe(NO_BIN);
+    draws.dispose();
+  });
+
+  it("casts cutout surfaces through their classic levels under virtual shadow maps, opaque ones through clusters (ADR 0782 T25)", async () => {
+    const { draws, mesh } = await direct();
+    const make = (m: PBRMaterial, z: number) => {
+      const d = draws.acquire(mesh, [m], look, null)!;
+      d.setMatrix(placed(0, z), 0);
+      d.setCasts(true);
+      return d;
+    };
+    const a = make(new PBRMaterial("a", scene), 3);
+    const leaf = make(cutout("leaf", 0), 5);
+    await ticks();
+    const boxes: string[] = [];
+    clusterShadowsOf(scene)!.setCasterBoxes((box, o, mover) => void boxes.push(`${mover ? "mover" : "still"} z ${box[o + 2]}`));
+    draws.encode();
+    expect(boxes).toEqual([expect.stringMatching(/^still z 2\.\d+/)]); // where the opaque caster came: the virtual maps' dirty marking
+    const words = binMap();
+    expect([a.state.casts, leaf.state.casts]).toEqual([true, false]);
+    expect(words[1]).not.toBe(NO_BIN);
+    expect(words[3]).toBe(NO_BIN);
+    expect(clusterShadowsOf(scene)!.opaqueBin(false)).not.toBeNull();
     draws.dispose();
   });
 

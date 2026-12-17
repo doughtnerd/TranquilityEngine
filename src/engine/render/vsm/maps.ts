@@ -20,7 +20,7 @@
  * Nothing is allocated in a frame whose lights are the ones of the frame before. Internal: not public API.
  */
 import { RangeAllocator, type Range } from "../gpuKernels/rangeAllocator";
-import type { VsmLocalState, VsmMapsState } from "./index";
+import type { VsmLocalState, VsmMapsState, VsmSunLevel } from "./index";
 import { MAP, MAP_FLAGS, MAP_KIND, NONE } from "./layout";
 import { bandLevel, coarseLevel, LOCAL_ENTRIES, LOCAL_MIPS, LOCAL_RANK_BASE, levelOrigin, levelTexel, POINT_FACES, SUN_ENTRIES, SUN_JUMP_DEGREES } from "./pageMath";
 import type { VsmPoolLayout } from "./pool";
@@ -116,6 +116,20 @@ export class VsmMapTable {
     this.locals.delete(l.id);
     this.releaseRows(l);
   };
+
+  /** Sun level `i`'s row into `out` (`VirtualShadows.sunLevel`); false without a live sun. */
+  sunLevel(i: number, out: VsmSunLevel): boolean {
+    if (!this.sunLive || i < 0 || i >= this.sunLevels) return false;
+    const at = i * MAP.WORDS;
+    out.map = i;
+    out.level = this.words[at + MAP.LEVEL]!;
+    out.originX = this.ints[at + MAP.ORIGIN_X]!;
+    out.originY = this.ints[at + MAP.ORIGIN_Y]!;
+    out.depthNear = this.floats[at + MAP.DEPTH_NEAR]!;
+    out.depthFar = this.floats[at + MAP.DEPTH_FAR]!;
+    for (let k = 0; k < 16; k++) out.toLight[k] = this.floats[at + MAP.TO_LIGHT + k]!;
+    return true;
+  }
 
   private writeSun(state: VsmMapsState): void {
     const sun = state.sun;
