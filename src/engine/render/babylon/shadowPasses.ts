@@ -140,8 +140,10 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
         if (eye) eye.toArray(eyeAt);
         // The error at one shadow texel, over the tier's LOD bias as the camera views' (`meshes.ts`); ADR 0710's threshold
         // from the camera, as the classic casters'.
-        const pixelError = 1 / Math.max(Graphics.tier.lodBias, 1e-3);
-        clusterShadows.follow(generator as unknown as ClusterShadowCascades, eye ? eyeAt : null, s.casterThreshold, pixelError, cache);
+        // Handed over in a kept object (W1-A): as numbers they were boxed whenever V8 didn't inline `follow`.
+        followSettings.pixelError = 1 / Math.max(Graphics.tier.lodBias, 1e-3);
+        followSettings.minSize = s.casterThreshold;
+        clusterShadows.follow(generator as unknown as ClusterShadowCascades, eye ? eyeAt : null, followSettings, cache);
       }
     } else if (task?.shadowGenerator && s.light.getTypeID() === LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT) {
       cullDirectional(task.shadowGenerator as ShadowGenerator, expander, sizeFor(task, s));
@@ -176,6 +178,8 @@ function settingsOf(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): stri
 }
 /** The camera's place, handed to the cluster shadows' culling (ADR 0710). */
 const eyeAt = new Float32Array(3);
+/** What `ClusterShadows.follow` culls by, set each frame (`ClusterShadowFollow`). */
+const followSettings = { minSize: 0, pixelError: 1 };
 
 /** Each cascaded generator's cache (ADR 0741), and what follows each renderer's casters. */
 const caches = new WeakMap<CascadedShadowGenerator, CascadeCache>();

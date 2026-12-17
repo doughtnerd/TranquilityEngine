@@ -67,6 +67,17 @@ export interface ClusterShadowMap {
 }
 
 /** The parts of Babylon 9.32's cascaded generator this reads (`CascadedShadowGenerator` has them all). */
+/**
+ * What `ClusterShadows.follow` culls a followed map's views by, read each frame: an object the caller keeps, not numbers
+ * (W1-A: fractional numbers handed to a call V8 doesn't inline are boxed, each frame).
+ */
+export interface ClusterShadowFollow {
+  /** The smallest radius over distance from the eye a cluster caster needs (ADR 0710's threshold; 0 without an eye). */
+  readonly minSize: number;
+  /** The error, in shadow texels, a cluster level may make (over the tier's LOD bias). */
+  readonly pixelError: number;
+}
+
 export interface ClusterShadowCascades {
   getShadowMap(): ClusterShadowMap | null;
   readonly numCascades: number;
@@ -298,21 +309,23 @@ export class ClusterShadows {
       this.missed = false;
       for (const n of EVERYWHERE) out.push(n);
     }
-    for (const n of this.changed) out.push(n);
-    this.changed.length = 0;
+    // Indexed, and emptied only when it holds something (W1-A): `for…of` made an iterator whenever V8 didn't inline around it.
+    const changed = this.changed;
+    for (let i = 0; i < changed.length; i++) out.push(changed[i]!);
+    if (changed.length) changed.length = 0;
     this.frame++;
   }
 
   /**
-   * Each frame, for each cascaded map: draw cluster casters into its cascades, culled with the error at `pixelError`
-   * shadow texels and, where `minSize` > 0, only those big enough from `eye` (ADR 0710). `kept` says which pass of a kept
+   * Each frame, for each cascaded map: draw cluster casters into its cascades, culled with the error at `settings.pixelError`
+   * shadow texels and, where `settings.minSize` > 0, only those big enough from `eye` (ADR 0710). `kept` says which pass of a kept
    * cascade is drawn and takes the cluster movers (null: every pass draws whole). False when the scene has no room for its
    * views.
    */
-  follow(generator: ClusterShadowCascades, eye: ArrayLike<number> | null, minSize: number, pixelError: number, kept: ClusterKeptCascades | null): boolean {
+  follow(generator: ClusterShadowCascades, eye: ArrayLike<number> | null, settings: ClusterShadowFollow, kept: ClusterKeptCascades | null): boolean {
     if (this.disposed || this.culling.lost) return false;
     let f: Followed | undefined;
-    for (const g of this.followed) if (g.generator === generator) f = g;
+    for (let i = 0; i < this.followed.length; i++) if (this.followed[i]!.generator === generator) f = this.followed[i];
     if (!f) {
       const made = this.add(generator);
       if (!made) return false;
@@ -332,8 +345,8 @@ export class ClusterShadows {
       f.eye[1] = eye[1]!;
       f.eye[2] = eye[2]!;
     }
-    f.minSize = eye ? minSize : 0;
-    f.pixelError = pixelError;
+    f.minSize = eye ? settings.minSize : 0;
+    f.pixelError = settings.pixelError;
     f.kept = kept;
     if (kept && kept.moreMovers !== f.movers) kept.moreMovers = f.movers;
     f.usedAt = this.frame;
