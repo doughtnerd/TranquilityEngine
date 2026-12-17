@@ -852,3 +852,16 @@
 - **To tune on a GPU:** `GI_RAY_GUIDE`, adaptive and plane thresholds, history lengths, screen steps, colour-history
   mips; check row orientation, sky scaling, storage-texture limits, `RawTexture` storage views.
 - **Checks:** typecheck clean after merge; 288 tests in 20 files; 63 node bench tests.
+
+## 2026-12-17: no-GPU program merged 0783 waves 3–5 (T20–T22, T27–T31) and the public counters
+
+- **T20** VSM pages as a ray source (`VirtualShadows.localMap`); **T21** `shadowMethod` in the slot rule; **T22**
+  sampled lights' requests with empty rectangles; **T27–T29** froxel volume (reservoir-sampled, traced) read by fog
+  and blended draws; **T30** hair/eye/skin ratio lobes (skin always takes it: `MYCO_SKIN_DUAL` is always on);
+  **T31** the distance field as third source, field runs when many lights alone needs it.
+- **Public:** six many-lights `FrameStats` counters (ADR 0788 extended); bench reference mode through a URL-gated
+  `globalThis.__mycoBench` in the player. Counter (±3 %) and turn-convergence (≤ 8 frames to 90 %) gates live.
+- **Risk on a GPU:** trace variants bind 10–11 storage buffers per stage (WebGPU's guaranteed minimum is 8); fog's media
+  pass ~15–16 textures. No 0698 warm-up for the new variants.
+- **Merge:** one conflict in the night-city `FeatureStation.ts` (GI's `"gi"` feature and the lights' hold constants).
+- **Checks:** typecheck clean; 472 tests in 47 files; 65 node bench tests.

@@ -39,6 +39,13 @@ We will make the switch and the counters public.
 - **The bench** sets `Graphics.clusters` for each side of a pair and records the counters; `compare.mjs`'s triangles
   gate reads them.
 
+- **Many-lights counters** (added for ADR 0783's gates, owner-approved 2026-12-17, while this record was still
+  proposed): `sampledLights`, `lightGridIndices`, `lightPagesRequested`, `lightEnergy`, `lightReferenceFrames`,
+  `lightCountersLate`, all numbers. All but `sampledLights` and `lightReferenceFrames` are read back and lag by
+  `lightCountersLate` frames. `lightEnergy` is measured only while read (a luminance-sum pass, with `gpuMs`'s 1 s
+  linger). The bench turns 0783's reference mode on through a frozen `globalThis.__mycoBench` the player sets only
+  when the page URL has `bench`; it is not engine API.
+
 Per-pass GPU time on `FrameStats` (also in the log's list) is left out: no gate needs it, and its shape (which passes,
 how named) wants its own record.
 
