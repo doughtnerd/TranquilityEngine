@@ -1,7 +1,9 @@
 /**
  * The renderer's per-view visibility (ADR 0542 §3, 0543): each frame, its views as the visibility stage sees them
  * (a `ViewKey` from the camera's node and output kind, the frustum and device-pixel height) and, while the World runs
- * the stage, each one's selection, plus one per probe capture. The features that choose drawables per view
+ * the stage, each one's selection, plus one per probe capture and one per planar view that draws this frame (ADR 0785
+ * T25: selected at its own size and culled through its oblique frustum, on the GPU too, as 0781's culling views; its list
+ * goes to its cull, `PlanarView.objects`). The features that choose drawables per view
  * (`prepareViews`) then give each view its object list, the shadow casters and the cascades' expander; without any,
  * every view draws the scene's meshes as before. Internal: the renderer's part, not public API.
  */
@@ -16,6 +18,7 @@ import type { ViewKind } from "../visibility/types";
 import { cameraView as visibilityViewOf, type CameraViewOptions } from "../visibility/views";
 import { EDITOR_LAYER_MASK } from "./editorContext";
 import type { FeatureView } from "./feature";
+import { framePassProviders, type PlanarView } from "./framePasses";
 import type { RenderFeatureSet } from "./featureSet";
 import type { CameraView } from "./cameraView";
 import type { BabylonFrame } from "./frameGraph";
@@ -57,6 +60,8 @@ export class ViewVisibility {
   private readonly objects: ViewObjectLists;
   /** Each probe capture's render list this frame, by its key. */
   private readonly probeLists = new Map<string, AbstractMesh[]>();
+  /** This frame's planar views, after the probe captures in the lists (T25), refilled in place. */
+  private readonly planar = new Refill<PlanarView>();
   private readonly probeList = (key: string): AbstractMesh[] | null => this.probeLists.get(key) ?? null;
 
   constructor(private readonly host: ViewVisibilityHost) {
@@ -125,6 +130,21 @@ export class ViewVisibility {
       const visibility = probeView(captures[k]!);
       fviews.push({ camera: null, visibility, result: service.select(visibility) });
     }
+    // ADR 0785 T25: each camera's planar views that draw this frame, ranked and aimed now (`PlanarFramePasses.views`).
+    const planarPasses = framePassProviders(this.host.scene)?.planar;
+    const planar = this.planar;
+    planar.begin();
+    if (planarPasses) {
+      for (let i = 0; i < views.length; i++) {
+        const pv = planarPasses.views(views[i]!.camera);
+        for (let k = 0; k < pv.length; k++) {
+          const p = pv[k]!;
+          planar.push(p);
+          fviews.push({ camera: p.camera, visibility: p.visibility, result: service.select(p.visibility) });
+        }
+      }
+    }
+    const planarViews = planar.end();
     const list = fviews.end();
     const drawings = features.prepareViews(list, service.main ?? list[0]?.result ?? null);
     if (!drawings.length) return undefined;
@@ -133,6 +153,8 @@ export class ViewVisibility {
     for (let i = 0; i < views.length; i++) views[i]!.objects = lists[i];
     if (this.probeLists.size) this.probeLists.clear();
     for (let k = 0; k < captures.length; k++) this.probeLists.set(captures[k]!.key, lists[views.length + k] as AbstractMesh[]);
+    const firstPlanar = views.length + captures.length;
+    for (let k = 0; k < planarViews.length; k++) planarViews[k]!.objects = lists[firstPlanar + k] as AbstractMesh[];
     frame.cascades = this.cascades.of(drawings);
     this.host.refillCasters();
     return this.probeList;

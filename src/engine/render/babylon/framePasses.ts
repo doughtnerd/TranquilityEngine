@@ -26,7 +26,9 @@ import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraph
 import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import type { VisibilityView } from "../visibility/types";
 import type { CameraPassPlan, DBufferRequest, GiPassPlan, ManyLightsPlan, PlanarPlan, PlanarRequest } from "../passPlan";
 import type { CameraView } from "./cameraView";
 import type { GeometryHandles, PatchedGeometry } from "./geometryPasses";
@@ -64,9 +66,25 @@ export interface FramePassTasks {
 }
 
 /** ADR 0785 §1: planar reflection views. */
+/**
+ * ADR 0785 T25: one planar view that draws this frame, as the frame's visibility sees it (0542 §3): one more view to
+ * select and cull, on the GPU too (0781's culling views, 0740), its frustum the oblique one. `objects` is the list the
+ * visibility chose for it this frame (null: none chosen, the view culls its camera's).
+ */
+export interface PlanarView {
+  readonly camera: TargetCamera;
+  readonly visibility: VisibilityView;
+  objects: readonly AbstractMesh[] | null;
+}
+
 export interface PlanarFramePasses {
   /** The camera's planar views this frame (`PlanarRequest`), or null: none. */
   request(view: CameraView, index: number): PlanarRequest | null;
+  /**
+   * T25: `camera`'s planar views that draw this frame, ranked and aimed now (before the frame's visibility, which
+   * selects and culls each as a view of its own and sets its `objects`). Empty before its graph has views.
+   */
+  views(camera: TargetCamera): readonly PlanarView[];
   /**
    * Adds the camera's views (`plan.planar.views` of them, each drawn with `plan.planar.view`, `planPlanarView`'s plan)
    * after its clear. `objects` is the scene's mesh list (each view culls its own, ADR 0542 §3).

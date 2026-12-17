@@ -343,6 +343,37 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     });
   });
 
+  it("hands the frame's visibility each view that draws, aimed, culled through its oblique frustum, and culls the list chosen for it (T25)", async () => {
+    Graphics._apply("Medium");
+    mirror(0, { clipOffset: 0 });
+    await draw();
+    engine.step(1 / 60);
+    feature.sync(World.require());
+    babylon.endFrame(); // a new engine frame: the views are ranked and aimed again
+    const views = feature.views(camera);
+    expect(views.length).toBe(1);
+    const v = views[0]!;
+    expect(v.camera).toBe(named<FrameGraphObjectRendererTask>("render1000").camera);
+    expect(v.visibility).toMatchObject({ kind: "texture", projection: "perspective", occlusion: false });
+    expect(v.visibility.key).toMatch(/^planar:/);
+    expect(v.objects).toBeNull(); // until the visibility chooses its list
+    // The eye is the mirrored one; inside every plane: what the mirror shows; behind the mirror: outside one (the oblique near).
+    expect(v.visibility.position[2]).toBeCloseTo(5, 4);
+    const inside = (x: number, y: number, z: number) => [0, 1, 2, 3, 4, 5].every((i) => {
+      const p = v.visibility.planes;
+      return p[i * 4]! * x + p[i * 4 + 1]! * y + p[i * 4 + 2]! * z + p[i * 4 + 3]! >= -1e-4;
+    });
+    expect(inside(0, 1, -2)).toBe(true);
+    expect(inside(0, 1, 2)).toBe(false);
+    // Asked again in the same frame (the graph's update): the same list, not ranked again.
+    expect(feature.views(camera)).toBe(views);
+    // The view's cull reads that list once it has one.
+    const cull = named<FrameGraphTask & { view: unknown }>("planar0_0Cull");
+    expect(cull.view).toBe(v);
+    // A camera without planar views has none.
+    expect(feature.views(new TargetCamera("other", new BabylonVector3(0, 0, 0), scene))).toEqual([]);
+  });
+
   it("fills the same receiver record frame after frame (nothing made per frame), every drawn probe in it", async () => {
     Graphics._apply("Ultra");
     for (let i = 0; i < 4; i++) mirror(i * 1.5 - 2.25, { refresh: i === 3 ? "onDemand" : "everyFrame" });
