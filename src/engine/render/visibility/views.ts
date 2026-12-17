@@ -9,6 +9,7 @@
  */
 import type { Camera } from "../components";
 import type { ViewKey, ViewKind, VisibilityView } from "./types";
+import { renderSpace } from "../renderOrigin";
 
 /** A view described by its frame and projection, in world space. The axes are unit length and orthogonal. */
 export interface ViewSpec {
@@ -203,7 +204,7 @@ export function cameraView(camera: Camera, widthPx: number, heightPx: number, op
   v[7] = 1; // up
   v[11] = 1; // forward
   if (node.transform) {
-    const m = node.world.worldMatrix(node.entity), o = node.entity * 16;
+    const m = renderSpace(node.world).matrix(node.world, node.entity), o = node.entity * 16;
     // Columns 0, 1 and 2 of the world matrix, normalised (scale ignored), then its translation.
     for (let c = 0; c < 3; c++) {
       const x = m[o + c * 4]!, y = m[o + c * 4 + 1]!, z = m[o + c * 4 + 2]!;

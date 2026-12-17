@@ -23,6 +23,7 @@ import type { BabylonFeature, DrawnNode, FeatureSyncContext } from "./feature";
 import { SpriteBatcher, type SpriteItem } from "./layeredQuads";
 import type { BabylonMaterials2D, Material2D } from "./materials2D";
 import type { BabylonQuadBatches } from "./quadBatches";
+import { renderSpace } from "../renderOrigin";
 
 /** @internal What the sprite feature needs from the renderer. */
 export interface BabylonSpriteHost {
@@ -199,7 +200,7 @@ export class BabylonSprites implements BabylonFeature {
 
     // Its sort point is the node's world position (the pivot), Unity's default (ADR 0440).
     const e = s.node.entity;
-    const y = world.worldMatrix(e)[e * 16 + 13];
+    const y = renderSpace(world).matrix(world, e)[e * 16 + 13];
     const c = s.color;
     const batch = entry.batch;
     if (batch) {
@@ -256,7 +257,7 @@ export class BabylonSprites implements BabylonFeature {
     Matrix.TranslationToRef(0.5 - px, 0.5 - py, 0, tmpSpriteA);
     Matrix.ScalingToRef(s.flipX ? -w : w, s.flipY ? -h : h, 1, tmpSpriteB);
     tmpSpriteA.multiplyToRef(tmpSpriteB, tmpSpriteC);
-    Matrix.FromArrayToRef(world.worldMatrix(e) as unknown as number[], e * 16, tmpMatrix);
+    Matrix.FromArrayToRef(renderSpace(world).matrix(world, e) as unknown as number[], e * 16, tmpMatrix);
     if (snap > 0) {
       // A pixel-perfect camera's pixel snapping (ADR 0108): the node's position on the texel grid.
       const m = tmpMatrix.m as unknown as number[];

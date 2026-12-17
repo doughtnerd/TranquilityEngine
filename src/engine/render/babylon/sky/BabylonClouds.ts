@@ -30,6 +30,7 @@ import {
   cloudAtlasSize, cloudJitter, cloudTargetSize, matrixRows, packCloudUniforms, type CloudFrameInput,
 } from "../../clouds/cloudFrame";
 import { CLOUD_KERNELS, type CloudKernel } from "../../clouds/cloudShader";
+import { sceneOrigin } from "../sceneRenderSpace";
 
 /** Registers each kernel's fragment shader in Babylon's shader store (once). */
 function registerKernels(): void {
@@ -130,15 +131,28 @@ export class BabylonClouds {
   }
 
   /**
-   * ADR 0723: the shadow map for surfaces to read, once it has been drawn and read back: its texture, the world x and
+   * ADR 0723: the shadow map for surfaces to read, once it has been drawn and read back: its texture, the render-space x and
    * z of its centre (the camera when it was drawn) and its size in metres. Undefined before then.
    */
   get shadowMap(): { readonly texture: BaseTexture; readonly x: number; readonly z: number; readonly extent: number } | undefined {
     if (!this.sampled || !this.shadowTexture) return undefined;
     this.mapView.texture = this.shadowTexture;
-    this.mapView.x = this.shadowCenter[0]!;
-    this.mapView.z = this.shadowCenter[1]!;
+    // The centre is kept in world space; surfaces read the map in render space (ADR 0786 §3.2).
+    const o = sceneOrigin(this.scene);
+    this.mapView.x = this.shadowCenter[0]! - o.x;
+    this.mapView.z = this.shadowCenter[1]! - o.z;
     return this.mapView;
+  }
+
+  /**
+   * The camera's world position (ADR 0786 §3.2: the Babylon camera is in render space): the clouds are laid out in the
+   * world, so they don't move when the render origin does.
+   */
+  private placeCamera(camera: TargetCamera): void {
+    const p = camera.globalPosition, o = sceneOrigin(this.scene);
+    this.cameraPosition[0] = p.x + o.x;
+    this.cameraPosition[1] = p.y + o.y;
+    this.cameraPosition[2] = p.z + o.z;
   }
 
   /** The sky bake's cloud uniforms (`CLOUD_UNIFORMS`, the bake's reduced march) for `input` at the last camera position. */
@@ -182,10 +196,7 @@ export class BabylonClouds {
       const [w, h] = cloudTargetSize(Math.round(engine.getRenderWidth() * vp.width), Math.round(engine.getRenderHeight() * vp.height));
       if (w !== this.width || h !== this.height) this.resize(w, h);
 
-      const p = camera.globalPosition;
-      this.cameraPosition[0] = p.x;
-      this.cameraPosition[1] = p.y;
-      this.cameraPosition[2] = p.z;
+      this.placeCamera(camera);
       this.keep = this.view.update(camera.getViewMatrix().m, camera.getProjectionMatrix().m) && this.marched;
       matrixRows(this.view.inverse, this.matrices, 0);
       matrixRows(this.view.previous, this.matrices, 16);
@@ -237,10 +248,7 @@ export class BabylonClouds {
       this.renderer.saveStates();
       try {
         if (!this.noiseTextures) this.makeNoise();
-        const p = camera.globalPosition;
-        this.cameraPosition[0] = p.x;
-        this.cameraPosition[1] = p.y;
-        this.cameraPosition[2] = p.z;
+        this.placeCamera(camera);
         this.take(input);
         packCloudUniforms(this.input, this.packed);
         this.shadowCenter[0] = this.cameraPosition[0]!;

@@ -25,6 +25,7 @@ import { FieldInstanceTable } from "../distanceField/instances";
 import { INSTANCE_FLAGS, INSTANCE_SOURCE, NONE } from "../distanceField/layout";
 import { MeshRenderer } from "../meshRenderer";
 import { beginMeshLookups, BUILTIN_PREFIX, endMeshLookups, meshesIfLoaded, MODEL_SPACE_SUFFIX, type ModelMesh } from "../../scene/models";
+import { renderSpace } from "../renderOrigin";
 
 /** Each built-in mesh's shape and local box (Unity's sizes, `scene/builtinMeshes.ts`; `shapes.ts` the distances). */
 const BUILTIN_SHAPES: Readonly<Record<string, { kind: number; box: readonly number[] }>> = {
@@ -97,6 +98,9 @@ export class DistanceFieldFeed {
   private readonly matrix = new Float64Array(16);
   private readonly desc = { source: 0, localBox: [0, 0, 0, 0, 0, 0] as number[], coverage: 1, flags: 0, material: NONE };
 
+  /** The render space's rebases the rows were placed in. */
+  private origin = 0;
+
   constructor(
     private readonly field: DistanceField,
     private readonly meshFields: number,
@@ -111,6 +115,10 @@ export class DistanceFieldFeed {
   update(world: World): void {
     this.table.endFrame();
     const stamp = ++this.stamp;
+    const space = renderSpace(world);
+    // ADR 0786 §3.2: a rebase moves every row (render space), as a move of its node does.
+    const rebased = space.frame.epoch !== this.origin;
+    this.origin = space.frame.epoch;
     const renderers = world._componentsOfType(MeshRenderer);
     let inField = 0, without = 0;
     beginMeshLookups();
@@ -128,9 +136,9 @@ export class DistanceFieldFeed {
         if (!entry) {
           entry = this.add(world, r, e, stamp);
           if (!entry) continue;
-        } else if (world.tVersion[e] !== entry.version) {
+        } else if (world.tVersion[e] !== entry.version || rebased) {
           entry.version = world.tVersion[e]!;
-          const m = world.worldMatrix(e);
+          const m = space.matrix(world, e);
           for (let p = 0; p < entry.parts.length; p++) this.table.setMatrix(entry.parts[p]!.row, this.instanceMatrix(m, e * 16, entry.parts[p]!.unpose));
         }
         entry.stamp = stamp;
@@ -191,7 +199,7 @@ export class DistanceFieldFeed {
     const meshes = meshesIfLoaded(ref);
     if (!meshes) return undefined;
     const entry: Entry = { renderer: r, entity: e, ref, version: world.tVersion[e]!, stamp, parts: [], withoutField: 0 };
-    const m = world.worldMatrix(e);
+    const m = renderSpace(world).matrix(world, e);
     if (ref.startsWith(BUILTIN_PREFIX)) {
       const shape = BUILTIN_SHAPES[ref.slice(BUILTIN_PREFIX.length)];
       if (shape) {

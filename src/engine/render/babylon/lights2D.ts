@@ -42,6 +42,7 @@ import { blendStyleIndex, masksOverlap, type LightBlendStyle } from "../lights2D
 import type { Light2DLayout } from "../passPlan";
 import { SPRITE_LIGHT_FALLBACK, spriteLightQuad } from "../lights2D/spriteLight";
 import { LIGHT2D_ATTRIBUTES, LIGHT2D_PASS, LIGHT2D_PASS_DIR, LIGHT2D_SAMPLERS, LIGHT2D_SIZES, LIGHT2D_UNIFORMS, SHADOW2D_ATTRIBUTES, SHADOW2D_PASS, SHADOW2D_SIZES, SHADOW2D_UNIFORMS } from "./lights2DShaders";
+import { renderSpace } from "../renderOrigin";
 
 /** What the rig borrows from the renderer. */
 export interface Lights2DDeps {
@@ -330,7 +331,7 @@ export class BabylonLights2D {
 
   private lightNow(world: World, light: Light2D): LightNow {
     const e = light.node.entity;
-    const t = affineOf(world.worldMatrix(e), e * 16);
+    const t = affineOf(renderSpace(world).matrix(world, e), e * 16);
     const scale = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
     let local: readonly [number, number, number, number];
     if (light.type === "point") local = [-light.outerRadius, -light.outerRadius, light.outerRadius, light.outerRadius];
@@ -383,7 +384,7 @@ export class BabylonLights2D {
   private appendLight(world: World, draw: TextureDraw, n: LightNow, limits: Lights2DLimits): void {
     const l = n.light;
     const e = l.node.entity;
-    const m = world.worldMatrix(e);
+    const m = renderSpace(world).matrix(world, e);
     const t = affineOf(m, e * 16);
     const z = m[e * 16 + 14]!;
     const i = Math.max(l.intensity, 0);
@@ -443,7 +444,7 @@ export class BabylonLights2D {
       for (const l of set) {
         const n = byLight.get(l)!;
         const e = l.node.entity;
-        const t = affineOf(world.worldMatrix(e), e * 16);
+        const t = affineOf(renderSpace(world).matrix(world, e), e * 16);
         const det = t[0] * t[3] - t[1] * t[2];
         const inv = Math.abs(det) < 1e-12 ? [0, 0, 0, 0] : [t[3] / det, -t[1] / det, -t[2] / det, t[0] / det];
         const outer = Math.min(Math.max(l.outerAngle, 0), 360);
@@ -487,7 +488,7 @@ export class BabylonLights2D {
         if (!g.composite && !c.castShadows) return;
         const outline = casterOutline(world, c, textureSize);
         const e = c.node.entity;
-        const m = world.worldMatrix(e);
+        const m = renderSpace(world).matrix(world, e);
         const t = affineOf(m, e * 16);
         z = m[e * 16 + 14]!;
         const det = t[0] * t[3] - t[1] * t[2];

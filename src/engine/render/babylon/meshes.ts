@@ -79,6 +79,7 @@ import { ViewChoices } from "./viewChoices";
 import { Refill, type Sink } from "./refill";
 import { clusterDebugCamera } from "./clusterDebugView";
 import { queueOfMaterial } from "./queues";
+import { renderSpace } from "../renderOrigin";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -155,6 +156,8 @@ interface Synced {
   entity: number;
   /** The node's `tVersion`. */
   moved: number;
+  /** The render space's rebases then (ADR 0786 §3.2): a rebase moves every drawable, as a move does. */
+  origin: number;
   layer: number;
   active: boolean;
   castShadows: boolean;
@@ -1055,10 +1058,12 @@ export class BabylonMeshes implements BabylonFeature {
     const look = this.lookNow(s.look, r);
     if (look.version !== s.version) return false;
     const version = world.tVersion[s.entity];
-    if (version !== s.moved) {
+    const space = renderSpace(world);
+    if (version !== s.moved || space.frame.epoch !== s.origin) {
       if (s.lightmapped || this.host.probes.any) return false;
       s.moved = version;
-      if (s.active && matrixChanged(e, world.worldMatrix(s.entity), s.entity * 16)) {
+      s.origin = space.frame.epoch;
+      if (s.active && matrixChanged(e, space.matrix(world, s.entity), s.entity * 16)) {
         e.areas = null;
         Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
         eachDrawable(e, placeAt, tmpMatrix);
@@ -1210,7 +1215,7 @@ export class BabylonMeshes implements BabylonFeature {
     entry.material = material;
     const visible = r.isActiveAndEnabled;
     const e = r.node.entity;
-    const world16 = world.worldMatrix(e);
+    const world16 = renderSpace(world).matrix(world, e);
     // Refill the drawables' matrices only when the node moved: freezing recomputes their bounds.
     const moved = visible && (sources?.length ?? 0) > 0 && matrixChanged(entry, world16, e * 16);
     if (moved) entry.areas = null;
@@ -1299,7 +1304,7 @@ export class BabylonMeshes implements BabylonFeature {
     // ADR 0049: renderer-wide overrides change the renderer's own copy in place, so it keeps its own look (W2-A).
     const plain = r._plainMaterials;
     const look = plain ? this.lookOf(r) : this.lookNow((entry.ownLook ??= newLook()), r);
-    entry.synced = { plain, look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
+    entry.synced = { plain, look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], origin: renderSpace(world).frame.epoch, layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
   }
 
   /**

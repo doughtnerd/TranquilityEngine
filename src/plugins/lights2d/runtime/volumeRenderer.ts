@@ -15,6 +15,7 @@ import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatche
 import { spriteLightQuad } from "../../../engine/render/lights2D/spriteLight";
 import { MAX_ORDER_IN_LAYER } from "../../../engine/render/sortOrder";
 import { spriteVolume, volumeLayer, volumeMesh, volumeStrength, type VolumeMesh } from "./volumes";
+import { renderSpace } from "../../../engine/render/renderOrigin";
 
 /** What the volumes borrow from the renderer. */
 export interface VolumesHost {
@@ -66,7 +67,7 @@ export class Lights2DVolumes implements BabylonFeature {
       e.batch.setTriangles(built.texture, m.positions, m.uvs, m.indices, m.colors);
     }
     e.batch.setOrder(volumeLayer(world.settings.render.sortingLayers, l.targetSortingLayers), MAX_ORDER_IN_LAYER); // the top of the layer (ADR 0612); unlit: a new batch has no material
-    e.batch.setMatrix(world.worldMatrix(l.node.entity), l.node.entity * 16);
+    e.batch.setMatrix(renderSpace(world).matrix(world, l.node.entity), l.node.entity * 16);
     e.batch.setLayer(l.node.layer); // ADR 0696
     if (!e.shown) e.batch.setVisible(true);
     e.shown = true;

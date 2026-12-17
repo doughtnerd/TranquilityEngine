@@ -21,6 +21,7 @@ import { RendererBounds, computeGroupBounds, newGroupBounds, type GroupBounds } 
 import { lodMemberTypes } from "./lodMember";
 import { automaticHeights, type MeshLevelErrors, type SelectionGroups } from "./select";
 import type { LodMember } from "./types";
+import { renderSpace } from "../renderOrigin";
 
 /** The most levels a group has: heights past this are ignored. */
 export const MAX_LOD_LEVELS = 8;
@@ -84,6 +85,8 @@ export class VisibilityMembership {
   /** How often membership was rebuilt. */
   rebuilds = 0;
   private frame = 0;
+  /** The render space's rebases the bounds were computed in. */
+  private origin = 0;
   private data: MembershipInput = {
     count: 0,
     sphere: new Float32Array(0),
@@ -276,6 +279,10 @@ export class VisibilityMembership {
     const input = this.data;
     input.count = this.groupCount;
     const world = this.world;
+    // ADR 0786 §3.2: bounds are render space; a rebase moves every one, as its node's move would.
+    const space = renderSpace(world);
+    const rebased = space.frame.epoch !== this.origin;
+    this.origin = space.frame.epoch;
     for (let index = 0; index < this.groupCount; index++) {
       const g = this.entries[index];
       if (!g) {
@@ -292,11 +299,11 @@ export class VisibilityMembership {
         // Only what moved (its node's transform version) or whose meshes changed (a load, another mesh).
         const meshes = m.member.lodMeshes();
         const tv = m.entity >= 0 ? versions[m.entity] : 0;
-        if (tv === m.tv && meshes === m.meshes) continue;
+        if (tv === m.tv && meshes === m.meshes && !rebased) continue;
         m.tv = tv;
         m.meshes = meshes;
         const version = m.bounds.localVersion;
-        if (m.bounds.update(meshes, m.entity >= 0 ? world.worldMatrix(m.entity) : IDENTITY, m.entity >= 0 ? m.entity * 16 : 0)) dirty = true;
+        if (m.bounds.update(meshes, m.entity >= 0 ? space.matrix(world, m.entity) : IDENTITY, m.entity >= 0 ? m.entity * 16 : 0)) dirty = true;
         if (m.bounds.localVersion !== version) meshesChanged = true;
       }
       const owner = g.owner;
@@ -304,8 +311,8 @@ export class VisibilityMembership {
         const node = owner.owner;
         const e = node.entity;
         const tv = node.transform ? versions[e] : 0;
-        if (!g.matrix || tv !== g.tv) {
-          const gm = node.transform ? world.worldMatrix(e) : IDENTITY;
+        if (!g.matrix || tv !== g.tv || rebased) {
+          const gm = node.transform ? space.matrix(world, e) : IDENTITY;
           const go = node.transform ? e * 16 : 0;
           g.tv = tv;
           if (!g.matrix || !sameMatrix(g.matrix, gm, go)) {

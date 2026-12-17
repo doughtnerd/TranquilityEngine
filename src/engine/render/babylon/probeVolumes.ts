@@ -44,6 +44,7 @@ import { fillInvalidProbes, probeValidity } from "../probeVolume/validity";
 import type { BabylonFeature, FeatureSyncContext } from "./feature";
 import { CubeCopier, ProbeCapture } from "./probeCapture";
 import { attachProbeVolumes, probeVolumeSource, setProbeVolumes } from "./probeVolumePlugin";
+import { renderSpace } from "../renderOrigin";
 
 /** A probe's cube face size in pixels (ADR 0687). */
 export const PROBE_VOLUME_FACE = 16;
@@ -143,7 +144,7 @@ export class BabylonProbeVolumes implements BabylonFeature {
       }
       if (!v.isActiveAndEnabled) continue;
       if (v.node.transform) {
-        const m = world.worldMatrix(v.node.entity), o = v.node.entity * 16;
+        const m = renderSpace(world).matrix(world, v.node.entity), o = v.node.entity * 16;
         e.box.center[0] = m[o + 12]!;
         e.box.center[1] = m[o + 13]!;
         e.box.center[2] = m[o + 14]!;

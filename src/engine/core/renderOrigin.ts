@@ -90,3 +90,12 @@ export function rebaseCells(delta: number, cellSize: number): number {
   if (Math.abs(n * cellSize - delta) > 1e-9 * Math.max(1, Math.abs(delta))) throw new Error(`render origin: a grid cell of ${cellSize} m doesn't divide a rebase of ${delta} m`);
   return n + 0;
 }
+
+/**
+ * A column-major 4 × 4 transform `m` at `o` that took render-space points of the old origin, made to take the new
+ * origin's: `m × translate(dx, dy, dz)`, `(dx, dy, dz)` the rebase's move (new − old). A point keeps its old image: a kept
+ * previous-frame view-projection (a history's reprojection) needs no reset on a rebase frame (ADR 0786 §3.2).
+ */
+export function rebaseTransform(m: { [i: number]: number }, o: number, dx: number, dy: number, dz: number): void {
+  for (let r = 0; r < 4; r++) m[o + 12 + r] = m[o + 12 + r]! + m[o + r]! * dx + m[o + 4 + r]! * dy + m[o + 8 + r]! * dz;
+}

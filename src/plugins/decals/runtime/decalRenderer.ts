@@ -20,6 +20,7 @@ import { splitSpriteRef } from "../../../engine/scene/importSettings";
 import { wholeOrder } from "../../../engine/core/wholeOrder";
 import { Decal2D, DecalProjector } from "./components";
 import { decalPoolOf, type PooledDecal } from "./Decals";
+import { renderSpace } from "../../../engine/render/renderOrigin";
 
 /** What the decal drawing borrows from the renderer. */
 export interface DecalsHost {
@@ -93,7 +94,7 @@ export class DecalRenderer implements BabylonFeature {
     const view = ctx?.view ?? this.host.viewCamera();
     let eye: [number, number, number] | null = null;
     if (view?.node.transform) {
-      const m = world.worldMatrix(view.node.entity), o = view.node.entity * 16;
+      const m = renderSpace(world).matrix(world, view.node.entity), o = view.node.entity * 16;
       eye = [m[o + 12]!, m[o + 13]!, m[o + 14]!];
     }
     this.ready = true;
@@ -106,7 +107,7 @@ export class DecalRenderer implements BabylonFeature {
     // --- 3D -----------------------------------------------------------------------------------------
     for (const p of world._componentsOfType(DecalProjector)) {
       if (!p.isActiveAndEnabled || !p.node.transform) continue;
-      const e = p.node.entity, m = world.worldMatrix(e);
+      const e = p.node.entity, m = renderSpace(world).matrix(world, e);
       const sx = p.size.x, sy = p.size.y, sz = p.size.z;
       Mat4.compose(tmp, 0, [p.pivot.x, p.pivot.y, p.pivot.z], 0, [0, 0, 0, 1], 0, [sx, sy, sz], 0);
       Mat4.multiply(box, 0, m as unknown as Float64Array, e * 16, tmp, 0);
@@ -128,7 +129,7 @@ export class DecalRenderer implements BabylonFeature {
     // --- 2D -----------------------------------------------------------------------------------------
     for (const c of world._componentsOfType(Decal2D)) {
       if (!c.isActiveAndEnabled || !c.node.transform) continue;
-      const e = c.node.entity, m = world.worldMatrix(e);
+      const e = c.node.entity, m = renderSpace(world).matrix(world, e);
       const receiver = c.clip === "parentSprite" ? c.node.parent : null;
       const placed = this.addQuad(quads, `c${e}`, c.sprite, c.sortingLayer, c.orderInLayer, m, e * 16, c.size ? [c.size.x, c.size.y] : null, c.color, clamp01(c.opacity), receiver, c.material);
       if (placed) {
@@ -254,7 +255,7 @@ export class DecalRenderer implements BabylonFeature {
     }
     const frame = spriteFrame(Assets.importSettings(image), slice, px[0], px[1], { component: s.pixelsPerUnit, project: this.host.pixelsPerUnit() }, s.size);
     const world = node.world, e = node.entity;
-    if (!Mat4.invert(inv, 0, world.worldMatrix(e) as unknown as Float64Array, e * 16)) return null;
+    if (!Mat4.invert(inv, 0, renderSpace(world).matrix(world, e) as unknown as Float64Array, e * 16)) return null;
     const W = (s.flipX ? -1 : 1) * frame.size[0], H = (s.flipY ? -1 : 1) * frame.size[1];
     const [u0, v0, u1, v1] = frame.uv ?? [0, 0, 1, 1];
     const du = u1 - u0, dv = v1 - v0;
@@ -318,7 +319,7 @@ function placeOf(world: World, d: PooledDecal, out: Float64Array): boolean {
   }
   if (!d.parent.isValid || !d.parent.transform) return false;
   const e = d.parent.entity;
-  Mat4.multiply(out, 0, world.worldMatrix(e) as unknown as Float64Array, e * 16, d.matrix, 0);
+  Mat4.multiply(out, 0, renderSpace(world).matrix(world, e) as unknown as Float64Array, e * 16, d.matrix, 0);
   return true;
 }
 

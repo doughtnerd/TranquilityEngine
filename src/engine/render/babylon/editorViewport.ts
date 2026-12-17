@@ -36,6 +36,7 @@ import { BabylonEditorGizmo } from "./editorGizmo";
 import { shapeWorldBox, type DrawnShape } from "./feature";
 import { BabylonEditorGuides } from "./editorGuides";
 import { BabylonEditorIcons } from "./editorIcons";
+import { renderSpace } from "../renderOrigin";
 
 /** Icons (camera, light and particle system) draw above every sprite. */
 const ICON_ORDER = 1e9;
@@ -186,7 +187,9 @@ export class BabylonEditorViewport implements ViewportAdapter {
     if (!this.ctx.world() || !this.hasSize()) return [];
     const hits: { node: GameObject; order: number; distance: number }[] = [];
     const ray = this.rayAt(x, y);
-    const o = ray && new BabylonVector3(...ray.origin), dir = ray && new BabylonVector3(...ray.direction);
+    // ADR 0786 §3.2: the ray is world space, what Babylon draws render space.
+    const f = renderSpace(this.ctx.world()!).frame;
+    const o = ray && new BabylonVector3(ray.origin[0] - f.x, ray.origin[1] - f.y, ray.origin[2] - f.z), dir = ray && new BabylonVector3(...ray.direction);
     const bray = o && dir && new BabylonRay(o, dir, 1e9);
 
     for (const d of this.ctx.drawn()) {
@@ -215,9 +218,12 @@ export class BabylonEditorViewport implements ViewportAdapter {
    * within the line's half width on screen (at least 4 CSS pixels), else null.
    */
   private polylineHit(shape: Extract<DrawnShape, { kind: "polyline" }>, x: number, y: number): number | null {
-    const view = this.view();
-    if (!view) return null;
-    const p = shape.points, n = Math.floor(p.length / 3);
+    const view = this.view(), world = this.ctx.world();
+    if (!view || !world) return null;
+    // The drawn points are render space (ADR 0786 §3.2), the camera world space: back to world space, in doubles.
+    const f = renderSpace(world).frame;
+    const points = shape.points, n = Math.floor(points.length / 3);
+    const p = f.x === 0 && f.y === 0 && f.z === 0 ? points : Array.from({ length: n * 3 }, (_, i) => points[i]! + (i % 3 === 0 ? f.x : i % 3 === 1 ? f.y : f.z));
     const screen: ([number, number, number] | null)[] = [];
     for (let i = 0; i < n; i++) {
       const s = view.worldToScreenPoint(new Vector3(p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!));
@@ -254,7 +260,7 @@ export class BabylonEditorViewport implements ViewportAdapter {
   worldToCanvas(p: readonly number[]): [number, number] | null {
     const view = this.view();
     if (!view || !this.hasSize()) return null;
-    return project(view, p[0], p[1], p[2] ?? 0);
+    return projectWorld(view, p[0], p[1], p[2] ?? 0);
   }
 
   /**
@@ -280,6 +286,9 @@ export class BabylonEditorViewport implements ViewportAdapter {
       else entry.meshes.push(...worldMeshes(d));
     }
 
+    // What Babylon draws is render space (ADR 0786 §3.2), the camera world space: drawn points go back by the origin.
+    const f = renderSpace(world).frame;
+    const project = (camera: Camera, x: number, y: number, z: number) => projectWorld(camera, x + f.x, y + f.y, z + f.z);
     const grow = (rect: ScreenRect, p: [number, number] | null): boolean => {
       if (!p) return false;
       rect.left = Math.min(rect.left, p[0]);
@@ -307,8 +316,8 @@ export class BabylonEditorViewport implements ViewportAdapter {
         }
         return rect;
       }
-      const e = node.entity * 16, m = world.worldMatrix(node.entity);
-      return grow(rect, project(view, m[e + 12], m[e + 13], m[e + 14])) ? rect : null;
+      const e = node.entity * 16, m = world.worldMatrix64(node.entity);
+      return grow(rect, projectWorld(view, m[e + 12]!, m[e + 13]!, m[e + 14]!)) ? rect : null;
     };
 
     const out: { node: GameObject; rect: ScreenRect }[] = [];
@@ -349,7 +358,7 @@ export class BabylonEditorViewport implements ViewportAdapter {
 }
 
 /** A world point on the canvas through `camera`, or null if it's outside the near/far range. */
-function project(camera: Camera, x: number, y: number, z: number): [number, number] | null {
+function projectWorld(camera: Camera, x: number, y: number, z: number): [number, number] | null {
   const s = camera.worldToScreenPoint(new Vector3(x, y, z));
   if (s.z < camera.near || s.z > camera.far) return null;
   return [s.x, s.y];

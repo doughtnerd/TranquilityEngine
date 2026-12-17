@@ -42,6 +42,7 @@ import type { PostFramePasses } from "./framePasses";
 import { FrameGraphLensFlareTask, type LensFlareView } from "./lensFlarePass";
 import type { BabylonLuts } from "./lutTextures";
 import { BabylonPanini } from "./paniniPass";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 /**
  * What the post chain reads from the scene's `post` frame-pass provider (`postFeatures.ts`) beside its requests: a
@@ -293,7 +294,7 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
   // ADR 0686: with automatic exposure, `tone.x` is its compensation on top of the adapted EV.
   if (t.exposure && e?.autoExposure) {
     const pos = v.camera.globalPosition;
-    t.exposure.prepare(e.autoExposure, engine.getDeltaTime() / 1000, pos.x, pos.y, pos.z);
+    t.exposure.prepare(e.autoExposure, engine.getDeltaTime() / 1000, pos.x, pos.y, pos.z, sceneOrigin(v.camera.getScene()));
   }
   const auto = !!(t.exposure && e?.autoExposure);
   f.autoExposure = [auto ? 1 : 0, 0, 0, 0];
