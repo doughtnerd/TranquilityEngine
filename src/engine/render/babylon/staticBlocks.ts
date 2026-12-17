@@ -60,12 +60,6 @@ export interface StaticBlocksHost {
   readonly capacity: number;
 }
 
-/** A view of `listInPasses`: its pass key and whether it draws clusters. */
-export interface StaticPassView {
-  readonly pass: PassKey;
-  readonly clusters: boolean;
-}
-
 /** The counters, written in place. */
 export interface StaticBlocksCounts {
   blocks: number;
@@ -285,10 +279,10 @@ export class BabylonStaticBlocks implements StaticBlockSink {
    * With levels per view (the mesh feature's `prepareViews`, ADR 0542 §3): every shown row into each view's pass, and its
    * casters into the casters pass. A view that draws clusters draws a clustered row's cluster instance instead.
    */
-  listInPasses(views: readonly StaticPassView[], lists: readonly Sink<AbstractMesh>[], casters: Sink<AbstractMesh>): void {
+  listInPasses(views: readonly { readonly visibility: { readonly key: PassKey } }[], clusterViews: readonly boolean[], lists: readonly Sink<AbstractMesh>[], casters: Sink<AbstractMesh>): void {
     const batches = this.host.batches;
     let anyClusters = false;
-    for (let k = 0; k < views.length; k++) anyClusters ||= views[k]!.clusters;
+    for (let k = 0; k < views.length; k++) anyClusters ||= clusterViews[k]!;
     for (let i = 0; i < this.list.length; i++) {
       const b = this.list[i]!;
       for (let j = 0; j < b.parts.length; j++) {
@@ -298,8 +292,8 @@ export class BabylonStaticBlocks implements StaticBlockSink {
         p.cluster?.setCasts(!!on && anyClusters && p.casts);
         if (!on) continue;
         for (let k = 0; k < views.length; k++) {
-          if (p.cluster && views[k]!.clusters) continue;
-          batches.add(p.d, views[k]!.pass, lists[k]!);
+          if (p.cluster && clusterViews[k]) continue;
+          batches.add(p.d, views[k]!.visibility.key, lists[k]!);
         }
         if (p.casts) batches.add(p.d, CASTERS_PASS, casters, true, !!p.cluster?.state.casts);
       }

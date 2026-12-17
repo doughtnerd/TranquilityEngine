@@ -2,6 +2,7 @@
 // result gives (none when hidden or LOD-culled), casters follow the main view's caster levels, thin batches draw
 // through per-pass sources, level drawables are pooled and empty batches kept a while; without a visibility stage
 // nothing changes. On Babylon's NullEngine, with a model whose levels come from the real import pipeline.
+import { staticBlockRoute, STATIC_ROW } from "../staticBlocks";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -148,6 +149,33 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     const shape = [...feature.drawn()][0].shape;
     expect(shape?.kind === "meshes" && drawnTriangles(shape.meshes)).toEqual([tris(0)]);
     expect(feature.diagnostics()).toBeUndefined();
+  });
+
+  it("draws a streamed cell's static rows (ADR 0786 T14) in every view's pass, after the World's first sync takes its static blocks", async () => {
+    const camera = eye();
+    group("rock", 4); // a visibility stage, so the views list per pass
+    const s = await service();
+    const route = staticBlockRoute(engine.world);
+    route.bind(["builtin:cube"]);
+    const words = new Uint32Array(2 * STATIC_ROW.WORDS);
+    const floats = new Float32Array(words.buffer);
+    for (let r = 0; r < 2; r++) {
+      words[r * STATIC_ROW.WORDS + STATIC_ROW.MATERIAL] = 0xffffffff;
+      floats.set([1, 0, 0, r - 0.5, 0, 1, 0, 0, 0, 0, 1, 6], r * STATIC_ROW.WORDS + STATIC_ROW.MATRIX);
+    }
+    route.blocks.show({ key: 9, header: { origin: [0, 0, 0], assets: [0] }, json: { statics: null }, draws: { words, floats, rows: 2 } }, 1);
+    expect(route.blocks.waitingBlocks).toBe(1); // no renderer yet
+    frame();
+    expect(route.attached).not.toBeNull();
+    expect(route.blocks.stats).toMatchObject({ blocks: 1, shown: 1 });
+    const drawing = feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+    const thin = listOf(drawing, 0).filter((m) => (m as Mesh).thinInstanceCount === 2);
+    expect(thin).toHaveLength(1);
+    expect(drawing.owns(thin[0]!)).toBe(true);
+    route.blocks.hide(9);
+    frame();
+    const after = feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+    expect(listOf(after, 0).filter((m) => (m as Mesh).thinInstanceCount === 2)).toHaveLength(0);
   });
 
   it("gives each view the drawable of the level its result chose, and nothing hidden or LOD-culled", async () => {

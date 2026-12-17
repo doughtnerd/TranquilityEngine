@@ -82,7 +82,7 @@ import { queueOfMaterial } from "./queues";
 import { renderSpace } from "../renderOrigin";
 import type { DecalHost } from "../decals";
 import { staticBlockRoute } from "../staticBlocks";
-import { BabylonStaticBlocks, STATIC_ROW_CAPACITY, type StaticPassView } from "./staticBlocks";
+import { BabylonStaticBlocks, STATIC_ROW_CAPACITY } from "./staticBlocks";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -474,7 +474,6 @@ export class BabylonMeshes implements BabylonFeature {
   private readonly clusterViews: boolean[] = [];
   /** Streamed cells' static rows (ADR 0786 §1.6, T14) in the same batches and cluster table, and their views' passes. */
   private readonly statics: BabylonStaticBlocks;
-  private readonly staticViews: { pass: string; clusters: boolean }[] = [];
 
   constructor(private readonly host: BabylonMeshHost) {
     this.batches = new MeshBatches(host.scene);
@@ -531,20 +530,21 @@ export class BabylonMeshes implements BabylonFeature {
       endMeshLookups();
     }
     this.host.materials.endSync();
-    // ADR 0786 T14: the World's streamed static blocks draw here (the first renderer of a World to sync takes them).
-    const route = staticBlockRoute(world);
-    if (!route.attached) route.attach(this.statics);
-    if (route.attached === this.statics) {
-      beginMeshLookups();
-      try {
-        this.statics.frame(world);
-        route.frame();
-      } finally {
-        endMeshLookups();
-      }
-    }
+    this.syncStatics(world);
     this.expire();
     this.batches.flush();
+  }
+
+  /**
+   * ADR 0786 T14: the World's streamed static blocks draw here (the first renderer of a World to sync takes them): placed
+   * again after a rebase, refused ones offered again. Its own method, so `sync` stays small enough to inline its callees.
+   */
+  private syncStatics(world: World): void {
+    const route = staticBlockRoute(world);
+    if (!route.attached) route.attach(this.statics);
+    if (route.attached !== this.statics) return;
+    this.statics.frame(world);
+    route.frame();
   }
 
   /**
@@ -767,14 +767,7 @@ export class BabylonMeshes implements BabylonFeature {
     }
     if (!kept) {
       // ADR 0786 T14: shown static rows in every view's pass and the casters'.
-      const sv = this.staticViews;
-      sv.length = views.length;
-      for (let k = 0; k < views.length; k++) {
-        const v = (sv[k] ??= { pass: "", clusters: false });
-        v.pass = views[k]!.visibility.key;
-        v.clusters = clusterViews[k]!;
-      }
-      this.statics.listInPasses(sv as readonly StaticPassView[], lists, casterMeshes);
+      this.statics.listInPasses(views, clusterViews, lists, casterMeshes);
     }
     this.batches.endPasses();
     clusters?.setDrawing(anyClusters);

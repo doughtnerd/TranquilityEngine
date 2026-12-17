@@ -10,6 +10,8 @@ import { INSTANCE, INSTANCE_FLAGS, INSTANCE_SOURCE, STILL_FRAMES } from "../dist
 import { renderSpace } from "../renderOrigin";
 import { MeshRenderer } from "../components";
 import { DistanceFieldFeed } from "./distanceFieldFeed";
+import { staticContent } from "../staticContent";
+import { STATIC_ROW } from "../staticBlocks";
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -195,5 +197,25 @@ describe("the feed across a render origin rebase (ADR 0786 §3.2, T17)", () => {
     expect(feed.table.changedCount).toBe(2); // uploaded again
     expect(Array.from(feed.takeOriginShift()!)).toEqual([1024, 0, 0]);
     expect(feed.takeOriginShift()).toBeNull();
+  });
+
+  it("holds shown static blocks' rows (ADR 0786 T14) at their cell's origin less the render origin, until they're hidden", async () => {
+    const { feed, world } = await setup();
+    const floats = new Float32Array(2 * STATIC_ROW.WORDS);
+    floats.set([1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0], STATIC_ROW.MATRIX);
+    floats.set([1, 0, 0, 9, 0, 1, 0, 0, 0, 0, 1, 0], STATIC_ROW.WORDS + STATIC_ROW.MATRIX);
+    renderSpace(world).moveTo(4096, 0, 0);
+    const block = { origin: [4100, 1, 0] as [number, number, number], floats, fieldRows: [0, 1], fieldMeshes: ["builtin:cube", "builtin:sphere"], lights: [] };
+    staticContent(world).add(block);
+    feed.update(world);
+    expect(feed.table.count).toBe(2);
+    expect(boxOf(feed, 0)).toEqual([6.5, 0.5, -0.5, 7.5, 1.5, 0.5]);
+    expect(kindOf(feed, 1)).toBe(INSTANCE_SOURCE.SPHERE);
+    feed.table.takeChanges();
+    feed.update(world);
+    expect(feed.table.changedCount).toBe(0);
+    staticContent(world).remove(block);
+    feed.update(world);
+    expect(feed.table.count).toBe(0);
   });
 });
