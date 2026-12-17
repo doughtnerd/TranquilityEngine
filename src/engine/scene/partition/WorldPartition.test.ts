@@ -56,7 +56,7 @@ async function market(): Promise<Record<string, unknown>> {
   ]);
   const settings = { enabled: true, cellSize: 128, loadRange: 200, activateRange: 160, levels: 1 };
   const cell = (key: CellKey, x: number): CellRecord => ({ key: cellKeyText(key, true), bounds: [x, 0, 0, x + 1, 1, 1], offset: 0, length: 0, assets: [], layers: [0] });
-  const manifest: PartitionManifest = { format: PARTITION_FORMAT, settings: { ...settings, is2D: true, physicsOrigin: [0, 0, 0] }, layers: [""], assets: [], cells: [cell(NEAR, 20), cell(FAR, 1300)], hlodCells: [], sceneHash: "test" };
+  const manifest: PartitionManifest = { format: PARTITION_FORMAT, settings: { ...settings, is2D: true, physicsOrigin: [0, 0, 0], hlod: "" }, layers: [""], assets: [], cells: [cell(NEAR, 20), cell(FAR, 1300)], hlodCells: [], sceneHash: "test" };
   const player = { id: "player", name: "Player", components: [{ type: "engine.Transform", data: { position: [0, 0, 0] } }, { type: "engine.StreamingSource", data: { predict: 0 } }] };
   const vendor = { format: "myco.scene@6", nodes: [{ id: "root", name: "Vendor", components: [{ type: "engine.Transform", data: {} }, { type: "test.partition.Marker", data: {} }, { type: "engine.Streaming", data: { mode: "actor", recycle: true } }] }] };
   return {
