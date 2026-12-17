@@ -957,3 +957,38 @@ tasks.
     one phase against last frame's pyramid at this frame's position.
 - **To measure:** S1 the worker's fetch, inflate, parse and clone per cell; activation's colliders and nodes per
   frame against the 2 ms budget; S4 the palette pass and culling on GPU (0.15 ms and 0.1 ms targets).
+
+## As built: renderer tasks
+
+The binning move, T16, T17 and T14's gather half on `claude/m8-render` (2026-12-17). T14's Babylon apply half, T19,
+T25 and T22 are not built.
+
+- **Binning move.** `gpuKernels/binning.ts` holds the prefix sum (`binPrefixWgsl`, Hillis–Steele in one workgroup of
+  `BIN_PREFIX_LANES`) and the scatter slot (`binScatterSlotWgsl`), with the chunking rules in KSL (`BINNING_RULES`).
+  The cluster bin kernels and crowd culling both compile them. `vsm/cull.ts` keeps its own sequential prefix sum.
+- **T16, render space.** `render/renderOrigin.ts`'s `RenderSpace` (one per World) is the packet field: the
+  `BabylonRenderer` picks the origin from the main camera's f64 position each sync. Drawing code reads node matrices
+  through `renderSpace(world).matrix(world, e)` (f32, world − O, from `worldMatrix64`), and a guard test
+  (`tests/renderSpaceGuard.test.ts`) keeps it off `world.worldMatrix`. Kept history follows the origin
+  (`OriginFollower`, `rebaseTransform`): the temporal cut detector, GI and many-lights clip, volumetric fog's previous
+  view and auto exposure. Caches re-place on the origin epoch: meshes, membership, occlusion and the distance-field
+  feed. The editor's guides, icons and world-space lines draw through translate(−O). Picking and gizmo maths stay in
+  world space in doubles.
+  - Deviations: listeners are pulls (epoch or `OriginFollower`), not registrations. Particles' live world-space state
+    isn't shifted on a rebase, so it jumps by the move. World-anchored noise (water foam, fog noise, wind sway)
+    pops on a rebase. Water wakes, impacts and the wave field stay in world space.
+- **T17, integer grid origins.** A rebase moves each grid by whole cells instead of resetting it.
+  - Distance field: `FieldInstanceTable.rebase` and `MergeSchedule.rebase` run through
+    `DistanceFieldFrame.originShift`. A clipmap keeps its texels when the move is whole periods. Otherwise that
+    clipmap re-merges: the 409.6 m clipmap 3 under an odd 1,024 m step, which is an owner decision, below.
+  - GI: probe clipmaps keep their slots and history where the grid divides the move (`GiFrame.originShift`) and
+    re-trace otherwise.
+  - VSM: sun levels are anchored in the world. The translation `R·O − anchor` is computed in doubles and re-anchored
+    past 4 km, which redraws that level. Caster rows and local-light poses move with the space. A re-send within a
+    millimetre on the rebase frame is no change.
+  - No shader changed.
+- **T14, the gather half.** `StaticBlocks` (`render/staticBlocks.ts`) implements activation's `CellRowsPort` over a
+  `StaticBlockSink`, with one call per cell. Show takes a layer mask, and the add command carries the layer runs.
+  `staticRowMatrix` places a row in render space.
+- **Owner decision:** clipmap extents. With powers of two (64, 128, 256, 512 m) every clipmap would keep its texels
+  across any rebase. The current 51.2 m base leaves clipmap 3 re-merging on odd steps.
