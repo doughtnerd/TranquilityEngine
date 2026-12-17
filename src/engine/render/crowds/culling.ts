@@ -8,19 +8,20 @@
  * Kernels (raw WebGPU, `gpuKernels/webgpu.ts`):
  * - `CROWD_CULL_KERNEL`: `clear` (bins' counts to 0), `main` (the test, the agent's bin into `agentBin`, counted), and
  *   `scatter`, at `WORKGROUP` invocations.
- * - `CROWD_PREFIX_KERNEL`: the prefix sum in one workgroup of `PREFIX_WORKGROUP` (a Hillis–Steele scan over chunks of
- *   bins, as 0781's `BIN_PREFIX_KERNEL`); it zeroes each bin's count again, which the scatter uses as its cursor, so
- *   after the scatter the counts are the bins' agents again.
+ * - `CROWD_PREFIX_KERNEL`: the prefix sum in one workgroup of `PREFIX_WORKGROUP` (`gpuKernels/binning.ts`, shared with
+ *   0781's cluster binning); it zeroes each bin's count again, which the scatter uses as its cursor (that module's
+ *   scatter slot), so after the scatter the counts are the bins' agents again.
  * The decisions are `CROWD_RULES` (KSL, tested as JavaScript); this module holds the plumbing.
  *
- * As built (T18): the count, prefix and scatter are crowd-local until 0781's binning kernels move into `gpuKernels/`
- * (the binning move, deferred); occlusion is one phase, against last frame's pyramid through last frame's view, with
+ * As built (T18, then the binning move): the prefix sum and the scatter's slot are `gpuKernels/binning.ts`'s, as 0781's
+ * clusters use them; the count (an agent's bin) is the crowd's. Occlusion is one phase, against last frame's pyramid through last frame's view, with
  * the agent's box at this frame's position (an agent moves centimetres a frame; 0781's late phase is not repeated).
  * Indexed draws' `indexCount`, `firstIndex` and `baseVertex` are the host's (the mesh of the bin), written once.
  *
  * Renderer-neutral, no Babylon. Internal: not public API.
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
+import { BIN_PREFIX_LANES, BINNING_RULES, binPrefixWgsl, binScatterSlotWgsl } from "../gpuKernels/binning";
 import { GpuKernel, type GpuBuffer, type GpuDevice, type GpuDispatch, type GpuKernelSpec, type GpuResource } from "../gpuKernels/webgpu";
 import { wgslStruct, type GpuRecord } from "../gpuKernels/wgslRecords";
 import { levelStart, PYRAMID_HEIGHT, PYRAMID_LEVELS, PYRAMID_WIDTH } from "../visibility/pyramid";
@@ -29,8 +30,8 @@ import { CROWD_NO_BIN, CROWD_RULES } from "./rules";
 
 /** Invocations a workgroup, but the prefix sum's. */
 export const WORKGROUP = 64;
-/** The prefix sum's one workgroup. */
-export const PREFIX_WORKGROUP = 256;
+/** The prefix sum's one workgroup (`gpuKernels/binning.ts`). */
+export const PREFIX_WORKGROUP = BIN_PREFIX_LANES;
 /** Frustum planes the parameters hold. */
 export const CROWD_PLANES = 6;
 
@@ -172,7 +173,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
   if (i >= params.agents) { return; }
   let bin = agentBin[i];
   if (bin == CROWD_NO_BIN) { return; }
-  visible[bins[bin].first + atomicAdd(&bins[bin].count, 1u)] = i;
+  visible[binSlot(bin)] = i;
 }
 `;
 
@@ -182,46 +183,23 @@ const PREFIX_BINDINGS = `
 @group(0) @binding(2) var<storage, read_write> args: array<CrowdDrawArgsAtomic>;
 `;
 
-const PREFIX_BODY = `
-const LANES: u32 = ${PREFIX_WORKGROUP}u;
-var<workgroup> sums: array<u32, ${PREFIX_WORKGROUP}>;
-
-@compute @workgroup_size(${PREFIX_WORKGROUP})
-fn main(@builtin(local_invocation_index) t: u32) {
-  let n = params.bins;
-  let chunk = (n + LANES - 1u) / LANES;
-  let lo = min(t * chunk, n);
-  let hi = min(lo + chunk, n);
-  var total = 0u;
-  for (var b = lo; b < hi; b++) { total += atomicLoad(&bins[b].count); }
-  sums[t] = total;
-  workgroupBarrier();
-  for (var d = 1u; d < LANES; d <<= 1u) {
-    var add = 0u;
-    if (t >= d) { add = sums[t - d]; }
-    workgroupBarrier();
-    sums[t] += add;
-    workgroupBarrier();
-  }
-  var start = sums[t] - total;
-  for (var b = lo; b < hi; b++) {
-    let count = atomicLoad(&bins[b].count);
+const PREFIX_BODY = binPrefixWgsl({
+  bins: "params.bins",
+  count: (b) => `atomicLoad(&bins[${b}].count)`,
+  write: `
     bins[b].first = start;
     atomicStore(&bins[b].count, 0u);
     let a = bins[b].args;
     atomicStore(&args[a].instanceCount, count);
-    args[a].firstInstance = start;
-    start += count;
-  }
-}
-`;
+    args[a].firstInstance = start;`,
+});
 
-const head = (): string => [crowdWgsl(), wgslStruct(CULL_PARAMS, { space: "uniform" }), CROWD_RULES.text("wgsl"), PRELUDE].join("\n\n");
+const head = (): string => [crowdWgsl(), wgslStruct(CULL_PARAMS, { space: "uniform" }), CROWD_RULES.text("wgsl"), BINNING_RULES.text("wgsl"), PRELUDE].join("\n\n");
 
 /** Culling (`main`), `clear` and `scatter`. */
 export const CROWD_CULL_KERNEL: GpuKernelSpec = {
   label: "mycoCrowdCull",
-  code: [head(), BINDINGS, CULL_BODY].join("\n\n"),
+  code: [head(), BINDINGS, binScatterSlotWgsl("binSlot", "bins", "first", "count"), CULL_BODY].join("\n\n"),
   entryPoints: ["main", "clear", "scatter"],
   bindings: [
     { binding: 0, kind: "uniform" },
