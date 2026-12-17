@@ -946,3 +946,19 @@
 - **Owner:** decal and planar items in the warm set; render-texture cookies on WebGL2; the 8-face pool and 16 views as
   tier values; GI clear coat uses the base layer's roughness.
 - **Checks:** typecheck clean; 298 tests in 28 files; 66 node bench tests; cloud shadows 2/2.
+
+## 2026-12-17: no-GPU program merged 0786 wave 3 in part (T21, T23, T26, T28, T29, T30)
+
+- **Public:** `WorldPartition` and its types, `Streaming`, `StreamingSource`, `SourcePriority`, `StreamingMode`,
+  `CrowdShadows` (ADR 0786 accepted). Ten tier fields: `streamingBudgetMs`, `maxLoadingCells`, `collidersPerFrame`,
+  `streamingMemory`, `hlodFadeFrames`, `crowdDensity`, `crowdTierDistances`, `crowdMaxVisible`, `crowdHeroes`,
+  `crowdShadows`.
+- **Deviations:** one partition per World; scene-load readiness doesn't wait for the first cells (`prepare` with
+  `hold`); model release in residency does nothing (no unload in the model cache); partition debug views are an
+  overlay popover, not draw modes; ~130 B a frame residue (`performance.now()` boxing, fractional double maths).
+- **Owner:** tier defaults (estimates until spikes S1/S4); the "Streaming" Add Component category; a task for the
+  crowds plugin manifest and `Crowd` component (not in the build plan; T27 and the crowd profiler need it); whether
+  editor play loads through `SceneManager`.
+- **Flaky:** `viewVisibilitySteadyFrame.test.ts` "allocates nothing in apply" failed 1 run in 3 alone (16 KB once
+  over 20,000 frames, attributed to `apply`), passing 2 of 3; V8 re-optimisation under load, to recheck at the end.
+- **Checks:** typecheck clean after merge; 614 of 615 tests in 62 files (the flake above).
