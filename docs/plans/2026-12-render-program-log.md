@@ -1026,3 +1026,16 @@
   passes trivially; "pool misses" counts frames the lanes asked for the whole capacity.
 - **Owner:** when to make the Crowd the default over the walkers; a hero prefab.
 - **Checks:** typecheck clean after merge; 347 tests in 51 files; 83 node bench tests.
+
+## 2026-12-17: no-GPU program merged the 0786 renderer rest (T14 apply, T19, T25, T22 draw path)
+
+- **Patch:** `MYCO_CROWD` added to `patches/@babylonjs+core+9.32.0.patch` (WGSL processor only); applies cleanly to a
+  pristine 9.32.0. **This checkout's `node_modules` is not re-patched** (the agent's write was blocked), so
+  `crowdVertexPull.test.ts` fails 2 here until `npx patch-package` runs; a fresh `npm install` patches it.
+- **Costs:** each frame uploads last frame's crowd rows too (~160 KB); palettes 2 × capacity × stride × 48 B.
+- **Deviations:** crowds draw in the main view only, no WebGL2; LOD1 draws LOD0; full palette at tier 2; morph targets
+  and non-skinned parts skipped; joint order assumed equal to bone order; crowd shadows stop past
+  `shadowMovesDistance`; the cluster path's `pyramidClip` has no rebase.
+- **Needs:** the crowds plugin keeps agents in stable rows (motion vectors); the crowd bakes ship with the export.
+- **Flaky (pre-existing, also at base):** `meshesSteadyFrame` and `viewVisibilitySteadyFrame` under load.
+- **Checks:** typecheck clean after merge; 560 of 562 tests in 70 files (the 2 above need the patched Babylon).
