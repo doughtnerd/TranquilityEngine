@@ -931,3 +931,18 @@
   prefab paths with each cell; navigation needs one navmesh tile set per cell (frozen, not built).
 - **Coordinator:** added `"partition": "node tools/partition.mjs"` to `package.json`.
 - **Checks:** typecheck clean after merge; 104 tests in 20 files.
+
+## 2026-12-17: no-GPU program merged 0785 wave 3 and render leftovers 2
+
+- **0785 wave 3:** cookies through many lights (one packed word; storage buffers unchanged: sampling 8, shade 5) and
+  froxels, planar views as culling views, render-texture cookies (WebGPU only), the alpha decal's emissive copy,
+  planar debug entries (listed, not drawn), night-city content and bench flags (`compare.mjs` refuses runs whose flags
+  differ).
+- **Render leftovers 2:** local lights' cluster shadows with VSM off; culling views 8 → 16 (~8 MiB each, ~64 MiB more);
+  thick transmission (WGSL; cascades, spot, point cube, sun VSM); `clearcoatRadiance` injection point for GI.
+- **Merges:** `drawModes.ts` doc comment and 0785's appended as-built notes conflicted; both kept.
+- **Coordinator fix:** `cloudShadows.test.ts` had the same stale 200-character window as contact shadows; now checks
+  that only shadow-multiply lines sit between.
+- **Owner:** decal and planar items in the warm set; render-texture cookies on WebGL2; the 8-face pool and 16 views as
+  tier values; GI clear coat uses the base layer's roughness.
+- **Checks:** typecheck clean; 298 tests in 28 files; 66 node bench tests; cloud shadows 2/2.
