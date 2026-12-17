@@ -187,6 +187,46 @@ FN(KU, vsmDirtyKeep, KU kind) {
 FN(KU, vsmDirtyAdd, KU kind) {
   return select(0u, ${MOVER}u, kind == ${DIRTY_KIND.MOVER}u);
 }
+FN(KI, vsmClusterPairSlot, KU x, KU y, KU rendered, KU stillFirst, KU stillCount, KU movingFirst, KU movingCount) {
+  if (y < rendered) {
+    if (x >= stillCount) {
+      return -1;
+    }
+    return KI(stillFirst + x);
+  }
+  if (x >= movingCount) {
+    return -1;
+  }
+  return KI(movingFirst + x);
+}
+FN(KU, vsmClusterPairPool, KU y, KU rendered) {
+  return select(${PAIR_POOL.COMPOSITE}u, ${PAIR_POOL.STATIC}u, y < rendered);
+}
+FN(KI, vsmClusterPairAt, KU pool, KU at, KU capacity) {
+  VAR(KU, room) = capacity / 2u;
+  if (at >= room) {
+    return -1;
+  }
+  if (pool == ${PAIR_POOL.STATIC}u) {
+    return KI(at);
+  }
+  return KI(room + at);
+}
+FN(KU, vsmClusterPairDrawn, KU reserved, KU capacity) {
+  return min(reserved, capacity / 2u);
+}
+FN(KU, vsmClusterPairGroups, KU still, KU moving) {
+  return vsmGroupsX(max(still, moving));
+}
+FN(KU, vsmClusterPairRows, KU rendered, KU composed, KU still, KU moving) {
+  if (moving > 0u && composed > 0u) {
+    return min(rendered + composed, ${MAX_GROUPS}u);
+  }
+  if (still > 0u) {
+    return min(rendered, ${MAX_GROUPS}u);
+  }
+  return 0u;
+}
 FN(KB, vsmCasterTakes, KU flags, KU pool) {
   VAR(KU, need) = ${CASTER_FLAGS.LIVE | CASTER_FLAGS.CASTS}u;
   if ((flags & need) != need || (flags & ${CASTER_FLAGS.HIDDEN}u) != 0u) {

@@ -191,6 +191,22 @@ export const PAIR_POOL = { STATIC: 0, COMPOSITE: 1 } as const;
 export const BIN = { WORDS: 8, COUNT: 0, START: 1, CURSOR: 2, INDEX_COUNT: 3, FIRST_INDEX: 4, BASE_VERTEX: 5, PAD0: 6, PAD1: 7 } as const;
 /** `drawIndexedIndirect`'s arguments, one record per bin. */
 export const DRAW_ARGS = { WORDS: 5, INDEX_COUNT: 0, INSTANCE_COUNT: 1, FIRST_INDEX: 2, BASE_VERTEX: 3, FIRST_INSTANCE: 4 } as const;
+/**
+ * The cluster pairs' header (ADR 0782 §4 "The cluster path", wave-5 task T25; `clusterPairs.ts`), one for the device,
+ * written by `CLUSTER_PREP` for each view:
+ * - `STILL_FIRST`, `STILL_COUNT`, `MOVING_FIRST`, `MOVING_COUNT`: the visible-cluster slots of the view's opaque shadow
+ *   bins in the cluster pipeline (ADR 0781), still casters' and movers'.
+ * - `RENDERED`, `COMPOSED`: the view's render and compose lists' lengths (the pairs' items down).
+ * - `STATIC`, `COMPOSITE` (atomic): pairs reserved in each pool's half of the pair buffer; `DROPPED` (atomic): pairs past
+ *   a half's room. `CAPACITY`: the whole buffer's pairs (each pool has half).
+ */
+export const CLUSTER_PAIRS = { WORDS: 12, STILL_FIRST: 0, STILL_COUNT: 1, MOVING_FIRST: 2, MOVING_COUNT: 3, RENDERED: 4, COMPOSED: 5, STATIC: 6, COMPOSITE: 7, DROPPED: 8, CAPACITY: 9, PAD0: 10, PAD1: 11 } as const;
+/**
+ * The cluster pairs' per-view parameters (a uniform slot of `PARAMS.SLOT_BYTES` a view): the word in the cluster
+ * pipeline's argument buffer where the view's still and moving opaque shadow bins' `drawIndirect` arguments start
+ * (`NONE`: no such bin), and the pair capacity.
+ */
+export const CLUSTER_PAIR_PARAMS = { WORDS: 4, STILL_ARGS: 0, MOVING_ARGS: 1, CAPACITY: 2, PAD: 3 } as const;
 /** `drawIndirect`'s arguments for the clear and compose quads (6 vertices an instance, an instance a page). */
 export const QUAD_ARGS = { WORDS: 4, VERTEX_COUNT: 0, INSTANCE_COUNT: 1, FIRST_VERTEX: 2, FIRST_INSTANCE: 3 } as const;
 /** The quads' records in the quad-arguments buffer. */
@@ -379,6 +395,29 @@ export const RECORDS: readonly GpuRecord[] = [
     name: "VsmDrawArgs",
     words: DRAW_ARGS.WORDS,
     fields: [u32("indexCount", DRAW_ARGS.INDEX_COUNT), u32("instanceCount", DRAW_ARGS.INSTANCE_COUNT), u32("firstIndex", DRAW_ARGS.FIRST_INDEX), i32("baseVertex", DRAW_ARGS.BASE_VERTEX), u32("firstInstance", DRAW_ARGS.FIRST_INSTANCE)],
+  },
+  {
+    name: "VsmClusterPairs",
+    words: CLUSTER_PAIRS.WORDS,
+    fields: [
+      u32("stillFirst", CLUSTER_PAIRS.STILL_FIRST),
+      u32("stillCount", CLUSTER_PAIRS.STILL_COUNT),
+      u32("movingFirst", CLUSTER_PAIRS.MOVING_FIRST),
+      u32("movingCount", CLUSTER_PAIRS.MOVING_COUNT),
+      u32("rendered", CLUSTER_PAIRS.RENDERED),
+      u32("composed", CLUSTER_PAIRS.COMPOSED),
+      u32("staticPairs", CLUSTER_PAIRS.STATIC, true),
+      u32("compositePairs", CLUSTER_PAIRS.COMPOSITE, true),
+      u32("dropped", CLUSTER_PAIRS.DROPPED, true),
+      u32("capacity", CLUSTER_PAIRS.CAPACITY),
+      u32("pad0", CLUSTER_PAIRS.PAD0),
+      u32("pad1", CLUSTER_PAIRS.PAD1),
+    ],
+  },
+  {
+    name: "VsmClusterPairParams",
+    words: CLUSTER_PAIR_PARAMS.WORDS,
+    fields: [u32("stillArgs", CLUSTER_PAIR_PARAMS.STILL_ARGS), u32("movingArgs", CLUSTER_PAIR_PARAMS.MOVING_ARGS), u32("capacity", CLUSTER_PAIR_PARAMS.CAPACITY), u32("pad", CLUSTER_PAIR_PARAMS.PAD)],
   },
   {
     name: "VsmQuadArgs",
