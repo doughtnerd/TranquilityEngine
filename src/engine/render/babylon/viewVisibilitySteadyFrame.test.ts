@@ -3,7 +3,7 @@
 // over 400 frames, sampled; inlined callees count as `apply`'s): a closure for
 // the selection, the views' list and records (`map`, `forEach`), a cleared Map's table, two closures for the probes'
 // exclusions, the feature set's drawing list, and `cascadesOf`'s lists and its object of four closures. (The visibility
-// views themselves, `visibility/views.ts`'s `cameraView`, still make their arrays each frame: open.) Measured with V8's
+// stage itself, views, selection and occlusion, is the second test below.) Measured with V8's
 // sampling heap profiler on Babylon's NullEngine with the mesh feature as the renderer registers it; the lists are the same.
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
