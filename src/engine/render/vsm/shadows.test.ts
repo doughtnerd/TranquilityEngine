@@ -308,6 +308,19 @@ describe("createVirtualShadows (ADR 0782)", () => {
     expect(shadows.counters()).toBe(counters);
   });
 
+  it("leaves no entry an index into an old compose list: cleared each frame start and when its page is reclaimed", () => {
+    // The frame pass: after the entry's word is stepped, its composite page goes, for every live entry it keeps.
+    const frame = manage.FRAME_ENTRIES_KERNEL.code;
+    const step = frame.indexOf("vsmAfterFrame(word, invalidate)");
+    expect(step).toBeGreaterThan(0);
+    expect(frame.indexOf("pageTable[s.entry].composite = VSM_NO_PAGE", step)).toBeGreaterThan(step);
+    // Allocation from the reclaim list: the old owner loses its page and its composite page.
+    const allocate = manage.ALLOCATE_KERNEL.code;
+    const evicted = allocate.indexOf("vsmEvicted(atomicLoad(&pageTable[old].staticPage))");
+    expect(evicted).toBeGreaterThan(0);
+    expect(allocate.indexOf("pageTable[old].composite = VSM_NO_PAGE", evicted)).toBeGreaterThan(evicted);
+  });
+
   it("does nothing once the device is lost", async () => {
     const { shadows, enc, log, lose } = setup();
     lose();

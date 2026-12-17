@@ -6,8 +6,9 @@
  *
  * **Frame start** (`FRAME_ENTRIES`, once a frame, before invalidation and marking; 2D: entries across, maps down):
  * a released map's entries, and a scrolled sun level's entries whose page left the window, give their static page back
- * to the free stack (`EVICTED`); every other live entry loses `RENDERED`, shifts `MOVER` into `MOVER_LAST`, and loses
- * `VALID` when its map is invalidated whole (`INVALIDATED`).
+ * to the free stack (`EVICTED`); every other live entry loses `RENDERED`, shifts `MOVER` into `MOVER_LAST`, loses
+ * `VALID` when its map is invalidated whole (`INVALIDATED`), and loses its composite page (an index into last frame's
+ * compose list, which is gone). An entry whose page is reclaimed loses its composite page too.
  *
  * **A view** (after its marking), in order:
  * 1. `RESET` empties the lists (not `FREE`), the buckets, the bins and the maps' work counts.
@@ -80,6 +81,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) la
   let invalidate = (flags & VSM_MAP_INVALIDATE) != 0u;
   if (invalidate && (word & VSM_VALID) != 0u) { atomicAdd(&counters[0].invalidated, 1u); }
   atomicStore(&pageTable[s.entry].staticPage, vsmAfterFrame(word, invalidate));
+  // Last frame's compose list is gone: no entry keeps an index into it.
+  pageTable[s.entry].composite = VSM_NO_PAGE;
 }
 `,
 );
@@ -291,6 +294,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
     page = pages[lists[VSM_LIST_RECLAIM].first + u32(r)];
     let old = physical[page].owner;
     atomicStore(&pageTable[old].staticPage, vsmEvicted(atomicLoad(&pageTable[old].staticPage)));
+    pageTable[old].composite = VSM_NO_PAGE;
     atomicAdd(&counters[0].evicted, 1u);
   }
   physical[page] = VsmPhysical(item.entry, params.frame);
