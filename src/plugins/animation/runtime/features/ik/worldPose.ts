@@ -7,11 +7,11 @@
 import { Mat4, Quaternion, type QuatLike } from "../../../../../engine/core/math";
 import type { GameObject } from "../../../../../engine/core/GameObject";
 
-/** The decomposition and inverse scratch: f32, as `Transform`'s own, so the numbers carry the same rounding. */
-const dp = new Float32Array(3);
+/** The decomposition and inverse scratch, typed as `Transform`'s own (f64 position and inverse, f32 rotation and scale), so the numbers carry the same rounding. */
+const dp = new Float64Array(3);
 const dq = new Float32Array(4);
 const ds = new Float32Array(3);
-const inv = new Float32Array(16);
+const inv = new Float64Array(16);
 const local = new Quaternion();
 
 /**
@@ -20,7 +20,7 @@ const local = new Quaternion();
  */
 export function worldRotationInto(node: GameObject, out: Quaternion): Quaternion {
   const e = node.entity;
-  Mat4.decompose(node.world.worldMatrix(e), e * 16, dp, 0, dq, 0, ds, 0);
+  Mat4.decompose(node.world.worldMatrix64(e), e * 16, dp, 0, dq, 0, ds, 0);
   return out.set(dq[0]!, dq[1]!, dq[2]!, dq[3]!);
 }
 
@@ -35,7 +35,7 @@ export function setWorldPosition(node: GameObject, x: number, y: number, z: numb
     return;
   }
   // As the setter: a singular parent leaves the inverse scratch as it was.
-  Mat4.invert(inv, 0, world.worldMatrix(parent), parent * 16);
+  Mat4.invert(inv, 0, world.worldMatrix64(parent), parent * 16);
   t.position.set(inv[0]! * x + inv[4]! * y + inv[8]! * z + inv[12]!, inv[1]! * x + inv[5]! * y + inv[9]! * z + inv[13]!, inv[2]! * x + inv[6]! * y + inv[10]! * z + inv[14]!);
 }
 
@@ -50,6 +50,6 @@ export function setWorldRotation(node: GameObject, q: QuatLike): void {
     return;
   }
   // local = inverse(parent) * world (a parent without a Transform has its own parent's world matrix).
-  Mat4.decompose(world.worldMatrix(parent), parent * 16, dp, 0, dq, 0, ds, 0);
+  Mat4.decompose(world.worldMatrix64(parent), parent * 16, dp, 0, dq, 0, ds, 0);
   t.rotation.copy(local.set(-dq[0]!, -dq[1]!, -dq[2]!, dq[3]!).multiply(q).normalize());
 }
