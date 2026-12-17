@@ -42,9 +42,9 @@ import { onceWarner } from "../../core/onceWarnings";
 import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import type { GpuDevice } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
-import { manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
+import { MANY_LIGHTS_TIERS, manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
 import { createManyLights } from "../manyLights/create";
-import type { ManyLights, ManyLightsTexture, ManyLightsViewId, ManyLightsVirtualMaps } from "../manyLights/index";
+import type { ManyLights, ManyLightsTexture, ManyLightsViewId, ManyLightsVirtualMaps, ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
 import type { ManyLightsPlan } from "../passPlan";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import { areaLightTableFloats } from "./areaLightTables";
@@ -108,6 +108,8 @@ class ManyLightsHost {
   generation = 0;
   /** The module's kernels compiled. */
   ready = false;
+  /** The quality's tier samples a froxel volume for fog (§7). */
+  samplesVolume = false;
   /** A compile error: the pass stays off on this scene. */
   failed = false;
   private quality: ManyLightsLevel | null = null;
@@ -151,6 +153,7 @@ class ManyLightsHost {
     if (old) this.commands.submitted(() => old.dispose());
     if (quality !== this.quality) this.maxWidth = this.maxHeight = 0;
     this.quality = quality;
+    this.samplesVolume = MANY_LIGHTS_TIERS[quality].fog === "sampled" && MANY_LIGHTS_TIERS[quality].volumeSamples > 0;
     this.maxWidth = Math.max(this.maxWidth, width);
     this.maxHeight = Math.max(this.maxHeight, height);
     this.module = createManyLights(this.device, this.commands, { quality, maxWidth: this.maxWidth, maxHeight: this.maxHeight, views: MAX_VIEWS, rg11b10: false, textures: this.textures });
@@ -286,6 +289,10 @@ class ManyLightsTask extends FrameGraphTask {
   private viewGeneration = -1;
   private outputsVersion = -1;
   private updated = false;
+  /** The frame the pass last ran (`execute`), for the volume. */
+  private ranFrame = -1;
+  readonly graph: FrameGraph;
+  private volumeVersion = -1;
 
   constructor(
     name: string,
@@ -296,6 +303,8 @@ class ManyLightsTask extends FrameGraphTask {
     geometry: Readonly<GeometryHandles>,
   ) {
     super(name, graph);
+    this.graph = graph;
+    cameraTasks.set(camera, this);
     this.handles = [geometry.geometryViewDepthTexture, geometry.geometryViewNormalTexture, geometry.geometryReflectivityTexture, geometry.geometryLinearVelocityTexture];
   }
 
@@ -384,14 +393,57 @@ class ManyLightsTask extends FrameGraphTask {
       setManyLightsView(scene, this.camera, { diffuse: outputs.diffuse as BaseTexture, specular: outputs.specular as BaseTexture });
     }
     host.ranFor(this.camera, scene.getFrameId());
+    this.ranFrame = scene.getFrameId();
+  }
+
+  /** Whether the pass samples a froxel volume for volumetric fog (the tier's `fog` is `sampled`, ADR 0783 §7). */
+  get samplesVolume(): boolean {
+    return this.host.samplesVolume;
+  }
+
+  /**
+   * T28: the camera's froxel volume for fog grid `grid`, recorded now on the render encoder (after this frame's pass),
+   * or null (the pass didn't run this frame, the module isn't ready, the tier samples no volume). Its texture samples
+   * bilinearly.
+   */
+  encodeVolume(grid: ManyLightsVolumeGrid): ManyLightsVolume | null {
+    const host = this.host;
+    const module = host.module;
+    if (!module || !host.ready || module.lost || this.view === null || this.viewGeneration !== host.generation || this.ranFrame !== host.scene.getFrameId()) return null;
+    const e = this._frameGraph.engine as unknown as WebGpuInternals;
+    e._endCurrentRenderPass();
+    const volume = module.encodeVolume(e._renderEncoder, this.view, grid);
+    if (volume && volume.version !== this.volumeVersion) {
+      this.volumeVersion = volume.version;
+      (volume.texture as BaseTexture).updateSamplingMode(Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
+    }
+    return volume;
   }
 
   override dispose(): void {
+    if (cameraTasks.get(this.camera) === this) cameraTasks.delete(this.camera);
     const module = this.host.module;
     if (module && this.view !== null && this.viewGeneration === this.host.generation) module.removeView(this.view);
     this.view = null;
     super.dispose();
   }
+}
+
+/** Each camera's many-lights task (its latest graph's). */
+const cameraTasks = new WeakMap<Camera, ManyLightsTask>();
+
+/** @internal ADR 0783 §7 (T28): whether `camera`'s many-lights pass in `graph` samples a froxel volume for its fog. */
+export function manyLightsSamplesVolume(camera: Camera, graph: FrameGraph): boolean {
+  const t = cameraTasks.get(camera);
+  return !!t && t.graph === graph && t.samplesVolume;
+}
+
+/**
+ * @internal ADR 0783 §7 (T28): `camera`'s froxel volume for its fog grid `grid` this frame, recorded on the render encoder
+ * (volumetric fog's media pass calls it before it draws, after the many-lights pass ran); null without one.
+ */
+export function encodeManyLightsVolume(camera: Camera, grid: ManyLightsVolumeGrid): ManyLightsVolume | null {
+  return cameraTasks.get(camera)?.encodeVolume(grid) ?? null;
 }
 
 /** The scene's `"manyLights"` provider. */

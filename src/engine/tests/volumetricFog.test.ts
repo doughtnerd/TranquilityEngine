@@ -147,6 +147,8 @@ interface MediaScene {
   probes?: V[][];
   /** The clouds' shadow map (ADR 0728): `mycoVolCloudMap`, `mycoVolCloudSun` and the map's texels. */
   cloud?: { map: V; sun: V; texture: (uv: V) => V };
+  /** ADR 0783 T28: the many-lights froxel volume (`VOL_MANY_LIGHTS`): `mycoVolManyLights`, `mycoVolManyLightsAtlas`, its texels. */
+  manyLights?: { on: V; atlas: V; texture: (uv: V) => V };
 }
 
 /**
@@ -211,7 +213,9 @@ function media(cam: Camera, s: MediaScene = {}) {
   const probes = Array.from({ length: 12 }, ZERO);
   (s.probes ?? []).forEach((rows, n) => rows.forEach((v, r) => (probes[n * 3 + r] = v)));
   textures.mycoVolCloud = s.cloud?.texture ?? ZERO;
+  if (s.manyLights) textures.mycoVolManyLightsVolume = s.manyLights.texture;
   const program = mediaPass(s.code ?? TEST_FOG).source.js({
+    defines: s.manyLights ? ["VOL_MANY_LIGHTS"] : [],
     uniforms: {
       ...cam.uniforms,
       mycoVolTime: [s.time ?? 0, 0, 0, 0],
@@ -233,6 +237,8 @@ function media(cam: Camera, s: MediaScene = {}) {
       mycoVolShadowInfo: [1024, 1 / 1024, 0, 1],
       mycoVolLightInfo: [s.lights?.length ?? 0, TILES_X, TILES_X * TILES_Y, s.gpu?.length ?? 0],
       mycoVolLights: lights,
+      mycoVolManyLights: s.manyLights?.on ?? [0, 0, 0, 0],
+      mycoVolManyLightsAtlas: s.manyLights?.atlas ?? [0, 0, 0, 0],
       mycoVolGpuInfo: gpuInfo,
     },
     textures,
@@ -414,6 +420,27 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const spot = (dir: V): V[] => [[...light, 0], [5, 5, 5, Math.cos(0.2)], [...dir, Math.cos(0.4)]];
     expect(media(cam, { heightFog: fog, lights: [spot(toFroxel)] }).at(2, 1, 4)[0]).toBeCloseTo(expected, 5);
     expect(media(cam, { heightFog: fog, lights: [spot(toFroxel.map((c) => -c))] }).at(2, 1, 4)[0]).toBe(0);
+  });
+
+  it("reads the local lights from the many-lights froxel volume while it's on, between its two nearest slices (ADR 0783 T28)", () => {
+    const cam = camera();
+    const fog = uniformFog(0.04, cam);
+    // The volume: half the grid on each axis, its slices tiled 'across' wide; each texel holds its slice's index.
+    const hx = Math.ceil(X / 2), hy = Math.ceil(Y / 2), hz = Math.ceil(Z / 2), across = Math.ceil(Math.sqrt(hz));
+    const width = hx * across + 3, height = hy * Math.ceil(hz / across) + 5; // a texture larger than the atlas
+    const slice = (uv: V): V => [Math.floor((uv[1]! * height) / hy) * across + Math.floor((uv[0]! * width) / hx), 0.25, 0, 0.5];
+    const manyLights = { on: [1, hx, hy, hz], atlas: [across, width, height, Z], texture: slice };
+    const point: V[] = [[...froxelWorld(cam, 2, 1, 4.5), 0], [5, 5, 5, 1], [0, 0, 1, -2]];
+    const m = media(cam, { heightFog: fog, lights: [point], manyLights });
+    for (const k of [0, 3, 4, Z - 1]) {
+      // Stable sampling reads at the slice's middle, w = k + ½: the volume's continuous slice w·hz/Z − ½, clamped.
+      const kc = Math.min(Math.max(((k + 0.5) * hz) / Z - 0.5, 0), hz - 1);
+      close(m.at(2, 1, k), [0.04 * kc, 0.04 * 0.25, 0, 0.04], 4);
+    }
+    // Off (the module not ready yet), the nearest lights' loop as before.
+    const off = media(cam, { heightFog: fog, lights: [point], manyLights: { ...manyLights, on: [0, hx, hy, hz] } }).at(2, 1, 4);
+    close(off, media(cam, { heightFog: fog, lights: [point] }).at(2, 1, 4), 9);
+    expect(off[0]).toBeGreaterThan(0);
   });
 
   it("adds fog particle spheres binned on the CPU: their density and colour inside, nothing outside", () => {

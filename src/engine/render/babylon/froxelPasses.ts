@@ -354,8 +354,12 @@ FN(KF, mycoVolCloudShadow, KV3 p) {
 const MEDIA_SAMPLES = 4;
 
 /**
- * Pass 1: media and lighting. With the sun's shadow read (`VOL_SUN_CSM`, `VOL_SUN_MAP`), `mycoVolShadowTap(uvz, layer)` is
- * the language glue's (a depth-array or depth texture compared); without, it's lit. With the sun on virtual shadow maps
+ * Pass 1: media and lighting. Under the many-lights pass (ADR 0783 §7, T28; `VOL_MANY_LIGHTS`, WebGPU only) the local
+ * lights' in-scatter is read from its froxel volume (`manyLights/volume.ts`: half this grid on each axis, its slices
+ * tiled as this atlas) while `mycoVolManyLights.x` is 1: x on, y z w the volume's columns, rows and slices;
+ * `mycoVolManyLightsAtlas` its tiles across, its texture's width and height, and this grid's slices. Else, and on
+ * WebGL2, the nearest `VOLUMETRIC_LIGHT_MAX` lights' loop, unshadowed. With the sun's shadow read (`VOL_SUN_CSM`,
+ * `VOL_SUN_MAP`), `mycoVolShadowTap(uvz, layer)` is the language glue's (a depth-array or depth texture compared); without, it's lit. With the sun on virtual shadow maps
  * (`VOL_SUN_VSM`, WebGPU only: ADR 0782 §5, wave 3 T17) the WGSL glue replaces `mycoVolSunShadow` with a 2 × 2 compare at
  * the coarse level (`vsm/receiver.ts`'s lookup, its footprint fixed at that level's texel by `mycoVolVsm`, with
  * `mycoVolVsmPools` its levels and pool columns): the coarse pages are always resident within `shadowDistance`, as
@@ -374,6 +378,8 @@ UNIFORM(KV4, mycoVolVsm);
 UNIFORM(KV4, mycoVolVsmPools);
 UNIFORM(KV4, mycoVolLightInfo);
 UNIFORM(KV4[${VOLUMETRIC_LIGHT_MAX * VOLUMETRIC_LIGHT_VEC4S}], mycoVolLights);
+UNIFORM(KV4, mycoVolManyLights);
+UNIFORM(KV4, mycoVolManyLightsAtlas);
 TEXTURE2D(mycoVolSpheres);
 TEXTURE2D(mycoVolTiles);
 FN(KV4, mycoVolSphereAt, KV3 p, KV4 a, KV4 b, KF falloff) {
@@ -469,6 +475,28 @@ FN(KV3, mycoVolLocalLights, KV3 p, KV3 vdir, KF g) {
   }
   return sum;
 }
+#ifdef VOL_MANY_LIGHTS
+TEXTURE2D(mycoVolManyLightsVolume);
+FN(KV4, mycoVolManyLightsTap, KV2 uv, KF k) {
+  VAR(KV4, m) = UNI(mycoVolManyLights);
+  VAR(KV4, a) = UNI(mycoVolManyLightsAtlas);
+  VAR(KF, ty) = floor((k + 0.5) / max(a.x, 1.0));
+  VAR(KF, tx) = k - ty * max(a.x, 1.0);
+  VAR(KF, x) = tx * m.y + clamp(uv.x * m.y, 0.5, m.y - 0.5);
+  VAR(KF, y) = ty * m.z + clamp(uv.y * m.z, 0.5, m.z - 0.5);
+  return KTEX(mycoVolManyLightsVolume, KV2(x / max(a.y, 1.0), y / max(a.z, 1.0)));
+}
+FN(KV4, mycoVolManyLightsAt, KV2 uv, KF w) {
+  VAR(KV4, m) = UNI(mycoVolManyLights);
+  VAR(KF, kc) = clamp(w * m.w / max(UNI(mycoVolManyLightsAtlas).w, 1.0) - 0.5, 0.0, max(m.w - 1.0, 0.0));
+  VAR(KF, k0) = floor(kc);
+  return mix(mycoVolManyLightsTap(uv, k0), mycoVolManyLightsTap(uv, min(k0 + 1.0, max(m.w - 1.0, 0.0))), kc - k0);
+}
+#else
+FN(KV4, mycoVolManyLightsAt, KV2 uv, KF w) {
+  return KV4(0.0, 0.0, 0.0, 1.0);
+}
+#endif
 FN(KV4, mycoVolMediaAt, KV2 uv) {
   VAR(KV4, f) = mycoFroxelAt(uv);
   if (f.z >= UNI(mycoVolInfo).y) { return KV4(0.0, 0.0, 0.0, 0.0); }
@@ -488,7 +516,8 @@ FN(KV4, mycoVolMediaAt, KV2 uv) {
   h = h + hd;
   VAR(KF, j) = fract(smp.y + fract((h.x + h.y) * h.z) * smp.z);
   VAR(KF, n) = max(smp.x, 1.0);
-  VAR(KV3, p) = mycoFroxelWorld(suv, mycoFroxelDepth(f.z + mix(0.5, j, smp.w), UNI(mycoVolInfo)));
+  VAR(KF, wl) = f.z + mix(0.5, j, smp.w);
+  VAR(KV3, p) = mycoFroxelWorld(suv, mycoFroxelDepth(wl, UNI(mycoVolInfo)));
   mycoVolEmit = KV3(0.0, 0.0, 0.0);
   VAR(KV4, g) = KV4(0.0, 0.0, 0.0, 0.0);
   VAR(KV4, m) = KV4(0.0, 0.0, 0.0, 0.0);
@@ -507,7 +536,15 @@ ${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5
   if (sigma <= 1e-7 && dot(mycoVolEmit, mycoVolEmit) <= 0.0) { return KV4(0.0, 0.0, 0.0, 0.0); }
   VAR(KV3, vdir) = mycoFroxelViewDir(p);
   VAR(KF, aniso) = UNI(mycoVolAlbedo).w;
-  VAR(KV3, light) = mycoVolAmbientAt(p) + mycoVolLocalLights(p, vdir, aniso);
+  // ADR 0783 §7 (T28): under the many-lights pass the local lights' in-scatter is its froxel volume's, shadowed (the
+  // nearest sampling froxels' estimates, blended); else the nearest 8 lights, unshadowed.
+  VAR(KV3, local) = KV3(0.0, 0.0, 0.0);
+  if (UNI(mycoVolManyLights).x > 0.5) {
+    local = mycoVolManyLightsAt(suv, wl).xyz;
+  } else {
+    local = mycoVolLocalLights(p, vdir, aniso);
+  }
+  VAR(KV3, light) = mycoVolAmbientAt(p) + local;
   VAR(KV4, sun) = UNI(mycoVolSun);
   if (sun.x + sun.y + sun.z > 0.0) {
     light = light + sun.xyz * (mycoHGPhase(dot(vdir, UNI(mycoVolSunDir).xyz), aniso) * mycoVolSunShadow(p) * mycoVolCloudShadow(p));
@@ -742,7 +779,7 @@ export function mediaPass(code: FogMediaCode): PassShader {
     entry: "mycoVolMediaAt",
     glsl: SHADOW_GLSL + PROBE_GLSL,
     wgsl: SHADOW_WGSL + PROBE_WGSL,
-    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolVsm", "mycoVolVsmPools", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
+    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolVsm", "mycoVolVsmPools", "mycoVolLightInfo", "mycoVolLights", "mycoVolManyLights", "mycoVolManyLightsAtlas", "mycoVolGpuInfo"],
     // At most 13 textures with the sun's shadow map (WebGPU allows 16 a stage): spheres, tiles, 4 GPU systems and their cells, 4 probe
     // volumes, the cloud shadow map, the shadow map; or 14 with the virtual shadow maps' two pools in its place
     // (`VOL_SUN_VSM`, read with textureLoad: no sampler).
