@@ -41,6 +41,7 @@ import { CONTACT_SHADOW_FLOATS, contactShadowLights, packContactShadowView } fro
 import { shadowFilterFor } from "../lights/lightRules";
 import type { VirtualShadowRequest, VirtualShadowTier } from "../lights/virtualShadowRules";
 import { createVirtualShadows, type VirtualShadows, type VsmViewId } from "../vsm/index";
+import { coarseLevel } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
@@ -177,6 +178,7 @@ class SceneShadows {
       sunBias: tier.lodBias,
       normalBias: VSM_NORMAL_BIAS,
       lightBias: 0,
+      coarseLevel: tier.lastLevel,
       mask: (camera) => views.get(camera)?.mask ?? null,
       footprint: (camera, out) => {
         const v = views.get(camera);
@@ -222,6 +224,8 @@ class SceneShadows {
     this.shadows.encodeFrame(this.engine._renderEncoder);
     // The receivers look up at marking's level: the tier's bias plus this frame's pool pressure (`vsm/pressure.ts`).
     (this.material as { sunBias: number }).sunBias = this.tier.lodBias + this.shadows.lodBias;
+    // Volumetric fog reads the coarse level, the one marking keeps resident (ADR 0782 §5, T17).
+    (this.material as { coarseLevel: number }).coarseLevel = coarseLevel(shadowDistance, this.tier.firstLevel, this.tier.lastLevel);
   }
 
   /** View `v`'s marking, page work, raster and projection, from its depth (`depth`, the geometry pass's). */

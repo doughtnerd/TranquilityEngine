@@ -16,6 +16,7 @@ import { FROXEL_ATLAS, FROXEL_CAMERA, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS, FRO
 import { FOG_MEDIA_UNIFORMS, fogMediaShader } from "./heightFog";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
 import { VIEWPORT_SCALE_KSL, VIEWPORT_SCALE_UNIFORMS } from "./viewportScale";
+import { VSM_RECEIVER_DECLARATIONS, VSM_RECEIVER_FUNCTIONS } from "../vsm/receiver";
 
 /** The most point and spot lights that light the fog (the nearest the camera). */
 export const VOLUMETRIC_LIGHT_MAX = 8;
@@ -354,7 +355,11 @@ const MEDIA_SAMPLES = 4;
 
 /**
  * Pass 1: media and lighting. With the sun's shadow read (`VOL_SUN_CSM`, `VOL_SUN_MAP`), `mycoVolShadowTap(uvz, layer)` is
- * the language glue's (a depth-array or depth texture compared); without, it's lit. The ambient is `PROBE_AMBIENT`'s and
+ * the language glue's (a depth-array or depth texture compared); without, it's lit. With the sun on virtual shadow maps
+ * (`VOL_SUN_VSM`, WebGPU only: ADR 0782 §5, wave 3 T17) the WGSL glue replaces `mycoVolSunShadow` with a 2 × 2 compare at
+ * the coarse level (`vsm/receiver.ts`'s lookup, its footprint fixed at that level's texel by `mycoVolVsm`, with
+ * `mycoVolVsmPools` its levels and pool columns): the coarse pages are always resident within `shadowDistance`, as
+ * Unreal's coarse pages for fog. GLSL never has the define. The ambient is `PROBE_AMBIENT`'s and
  * the sun passes the clouds' shadow map (`CLOUD_SHADOW`), both per froxel (ADR 0728).
  */
 const MEDIA = shaderSource(/* KSL */ `
@@ -365,6 +370,8 @@ UNIFORM(KV4, mycoVolSun);
 UNIFORM(KV4, mycoVolSunDir);
 UNIFORM(KV4[16], mycoVolCascades);
 UNIFORM(KV4, mycoVolShadowInfo);
+UNIFORM(KV4, mycoVolVsm);
+UNIFORM(KV4, mycoVolVsmPools);
 UNIFORM(KV4, mycoVolLightInfo);
 UNIFORM(KV4[${VOLUMETRIC_LIGHT_MAX * VOLUMETRIC_LIGHT_VEC4S}], mycoVolLights);
 TEXTURE2D(mycoVolSpheres);
@@ -409,6 +416,7 @@ FN(KF, mycoVolShadowTap, KV3 uvz, KF layer) {
 }
 #endif
 #endif
+#ifndef VOL_SUN_VSM
 FN(KF, mycoVolSunShadow, KV3 p) {
   VAR(KI, n) = KI(UNI(mycoVolSunDir).w + 0.5);
   VAR(KV4, info) = UNI(mycoVolShadowInfo);
@@ -434,6 +442,7 @@ FN(KF, mycoVolSunShadow, KV3 p) {
   }
   return 1.0;
 }
+#endif
 FN(KV3, mycoVolLocalLights, KV3 p, KV3 vdir, KF g) {
   VAR(KV3, sum) = KV3(0.0, 0.0, 0.0);
   VAR(KI, n) = KI(UNI(mycoVolLightInfo).x + 0.5);
@@ -622,6 +631,14 @@ float mycoVolShadowTap(vec3 uvz, float layer) { return texture(volShadow, uvz); 
 #endif
 `;
 
+/**
+ * The froxel's sun visibility through the virtual shadow maps' coarse level (no normal: a point in the medium; no
+ * darkness: VSM shadows are full, as the lit materials').
+ */
+const VOLUMETRIC_VSM_SUN = /* wgsl */ `fn mycoVolSunShadow(p: vec3f) -> f32 {
+  return mycoVsmSun(p, vec3f(0.0), 0.0, uniforms.mycoVolVsm, uniforms.mycoVolVsmPools);
+}`;
+
 const SHADOW_WGSL = `
 #ifdef VOL_SUN_CSM
 var volShadowSampler: sampler_comparison;
@@ -633,6 +650,10 @@ var volShadowSampler: sampler_comparison;
 var volShadow: texture_depth_2d;
 fn mycoVolShadowTap(uvz: vec3f, layer: f32) -> f32 { return textureSampleCompareLevel(volShadow, volShadowSampler, uvz.xy, uvz.z); }
 #endif
+#endif
+#ifdef VOL_SUN_VSM
+${VSM_RECEIVER_DECLARATIONS}${VSM_RECEIVER_FUNCTIONS}
+${VOLUMETRIC_VSM_SUN}
 #endif
 `;
 
@@ -721,9 +742,10 @@ export function mediaPass(code: FogMediaCode): PassShader {
     entry: "mycoVolMediaAt",
     glsl: SHADOW_GLSL + PROBE_GLSL,
     wgsl: SHADOW_WGSL + PROBE_WGSL,
-    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
+    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolVsm", "mycoVolVsmPools", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
     // At most 13 textures with the sun's shadow map (WebGPU allows 16 a stage): spheres, tiles, 4 GPU systems and their cells, 4 probe
-    // volumes, the cloud shadow map, the shadow map.
+    // volumes, the cloud shadow map, the shadow map; or 14 with the virtual shadow maps' two pools in its place
+    // (`VOL_SUN_VSM`, read with textureLoad: no sampler).
     samplers: ["mycoVolSpheres", "mycoVolTiles", ...VOLUMETRIC_GPU_SAMPLERS, "mycoVolGpuCells", ...VOLUMETRIC_PROBE_SAMPLERS, "mycoVolCloud"],
     defines: "#define VOL_PROBE_TAP\n",
   };

@@ -5,7 +5,8 @@
  * Each camera whose pass plan has the `volumetric` pass (`render/passPlan.ts`) gets, before its render pass:
  * 1. **Media + lighting**: each froxel's extinction from height fog (ADR 0110's density), fog volumes (ADR 0672's),
  *    and fog particle spheres (the `VolumetricMediaSource` port, below), and the light it scatters toward the camera:
- *    albedo × extinction × (sun × Henyey-Greenstein phase × cascaded shadow × the clouds' shadow map + up to 8 point
+ *    albedo × extinction × (sun × Henyey-Greenstein phase × cascaded shadow (on WebGPU with virtual shadow maps, their
+ *    coarse level, ADR 0782 §5) × the clouds' shadow map + up to 8 point
  *    and spot lights × phase × attenuation + ambient, from the light probe volumes holding the froxel or the scene's
  *    ambient outside them, ADR 0728). Output: scattering (rgb) and extinction (a), the mean of four points through the
  *    slice.
@@ -99,6 +100,9 @@ import type { FogMedia } from "./fogMedia";
 import type { VolumetricSampling } from "../components";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { VOLUMETRIC_VIEW_FLOATS, bindFogMedia, setVolumetricFogOn, setVolumetricView } from "./heightFog";
+import { levelTexel } from "../vsm/pageMath";
+import { VSM_RECEIVER_BINDINGS } from "../vsm/receiver";
+import { virtualShadowMaterialState } from "./virtualShadowMaterial";
 
 // --- settings and the particle port ------------------------------------------------------------------------------
 
@@ -205,14 +209,16 @@ export interface VolumetricSun {
 /**
  * @internal The volumetric layout a camera `size` render pixels big gets this frame (null: none): its grid (ADR 0771: the
  * tier's froxels over that size, its textures within `maxTexture` texels a side), temporal, and how the sun's shadow is
- * read (its shadow request among `shadows`: cascades, a plain map, or none). A new size is a new grid, so a new layout:
+ * read (its shadow request among `shadows`: cascades, a plain map; else its virtual shadow maps' coarse level when the
+ * scene's virtual shadows are this sun's (ADR 0782 §5, WebGPU); or none). A new size is a new grid, so a new layout:
  * the frame graph rebuilds and the history starts again.
  */
 export function volumetricLayout(scene: Scene, shadows: readonly { light: unknown; cascaded: boolean }[], sun: VolumetricSun | null, size: { width: number; height: number }, maxTexture?: number): VolumetricLayout | null {
   const s = settingsByScene.get(scene);
   if (!s) return null;
   const request = sun?.light ? shadows.find((r) => r.light === sun.light) : undefined;
-  return { grid: froxelGridFor(size, s.froxels, maxTexture), temporal: s.temporal, shadow: !request ? "none" : request.cascaded ? "cascades" : "map", media: s.media.key };
+  const virtual = !request && !!sun?.light && virtualShadowMaterialState(scene)?.sun === sun.light;
+  return { grid: froxelGridFor(size, s.froxels, maxTexture), temporal: s.temporal, shadow: request ? (request.cascaded ? "cascades" : "map") : virtual ? "virtual" : "none", media: s.media.key };
 }
 
 /** Put a pass's shader in Babylon's shader store, in both languages (once per name). */
@@ -234,7 +240,11 @@ function passEffect(scene: Scene, pass: PassShader, defines = ""): EffectWrapper
     allowEmptySourceTexture: true,
     shaderLanguage: engine.isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
     uniforms: [...pass.uniforms],
-    samplers: [...pass.samplers, ...(defines.includes("VOL_SUN_") ? ["volShadow"] : [])],
+    samplers: [
+      ...pass.samplers,
+      ...(defines.includes("VOL_SUN_CSM") || defines.includes("VOL_SUN_MAP") ? ["volShadow"] : []),
+      ...(defines.includes("VOL_SUN_VSM") ? [VSM_RECEIVER_BINDINGS.staticPool, VSM_RECEIVER_BINDINGS.compositePool] : []),
+    ],
     defines: defines + (pass.defines ?? ""),
   });
 }
@@ -625,6 +635,19 @@ function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextu
   });
 }
 
+/** The media pass's define for each way the sun's shadow is read (`VOL_SUN_VSM` only ever on WebGPU: ADR 0782). */
+const SHADOW_DEFINES: Readonly<Record<VolumetricLayout["shadow"], string>> = {
+  cascades: "#define VOL_SUN_CSM\n",
+  map: "#define VOL_SUN_MAP\n",
+  virtual: "#define VOL_SUN_VSM\n",
+  none: "",
+};
+
+/** An engine that binds a storage buffer on the current draw (`WebGPUEngine`). */
+interface StorageBinding {
+  setStorageBuffer(name: string, buffer: { getBuffer(): unknown } | null): void;
+}
+
 /** Passes 1–3 of one camera (ADR 0675): media and lighting, the temporal blend, the prefix scan. */
 class VolumetricFogTask extends FrameGraphTask {
   private readonly cells: EffectWrapper;
@@ -643,7 +666,7 @@ class VolumetricFogTask extends FrameGraphTask {
   ) {
     super(name, graph);
     const scene = graph.scene;
-    const shadow = view.layout.shadow === "cascades" ? "#define VOL_SUN_CSM\n" : view.layout.shadow === "map" ? "#define VOL_SUN_MAP\n" : "";
+    const shadow = SHADOW_DEFINES[view.layout.shadow];
     // The media pass for the scene's fog graphs now (ADR 0676); another set of graphs is another layout, so a new task.
     const media = settingsByScene.get(scene)?.media;
     if (!media) throw new Error("volumetric fog: no settings for the scene's fog graphs");
@@ -760,9 +783,11 @@ class VolumetricFogTask extends FrameGraphTask {
 
   /**
    * Bind the sun's shadow map and its light matrices (read now, after this frame's shadow task has drawn the map with
-   * them); returns how many cascades (1 for a plain map; 0: unshadowed).
+   * them); returns how many cascades (1 for a plain map; 0: unshadowed). With the sun on virtual shadow maps, the
+   * coarse level's lookup instead (`bindVirtualShadow`).
    */
   private bindShadow(effect: Effect): number {
+    if (this.view.layout.shadow === "virtual") return this.bindVirtualShadow(effect);
     const task = this.view.sunShadow;
     if (!task) return 0;
     const generator = (task as unknown as { _shadowGenerator?: ShadowGenerator | CascadedShadowGenerator })._shadowGenerator;
@@ -782,6 +807,34 @@ class VolumetricFogTask extends FrameGraphTask {
     v.shadowInfo[3] = this._frameGraph.engine.isNDCHalfZRange ? 1 : 0;
     effect.setDepthStencilTexture("volShadow", map);
     return n;
+  }
+
+  /**
+   * ADR 0782 §5 (wave 3, T17): the virtual shadow maps' page table, maps, compose list and pools (`vsm/receiver.ts`'s
+   * resources, the ones the lit materials bind), and the lookup's footprint fixed at the coarse level's texel (×1.5, so
+   * the level rule's floor lands on it), no bias in level or along a normal; its 64 pages are always resident within
+   * `shadowDistance` (Unreal's coarse pages for fog). The virtual-shadow task ran before this pass (`frameGraph.ts`
+   * adds it first), so its state is this frame's. Returns 1 (shadowed) with the state, else 0.
+   */
+  private bindVirtualShadow(effect: Effect): number {
+    const s = virtualShadowMaterialState(this._frameGraph.scene);
+    if (!s) {
+      effect.setFloat4("mycoVolVsmPools", 0, 0, 1, 1); // no levels: lit
+      return 0;
+    }
+    effect.setFloat4("mycoVolVsm", 0, 1.5 * levelTexel(s.coarseLevel), 0, 0);
+    effect.setFloat4("mycoVolVsmPools", 0, s.levels, s.staticColumns, s.compositeColumns);
+    effect.setTexture(VSM_RECEIVER_BINDINGS.staticPool, s.staticPool);
+    effect.setTexture(VSM_RECEIVER_BINDINGS.compositePool, s.compositePool);
+    const engine = this._frameGraph.engine;
+    if ("setStorageBuffer" in engine) {
+      const b = engine as unknown as StorageBinding;
+      b.setStorageBuffer(VSM_RECEIVER_BINDINGS.pageTable, s.pageTable);
+      b.setStorageBuffer(VSM_RECEIVER_BINDINGS.maps, s.maps);
+      b.setStorageBuffer(VSM_RECEIVER_BINDINGS.lists, s.lists);
+      b.setStorageBuffer(VSM_RECEIVER_BINDINGS.items, s.items);
+    }
+    return 1;
   }
 
   override dispose(): void {
