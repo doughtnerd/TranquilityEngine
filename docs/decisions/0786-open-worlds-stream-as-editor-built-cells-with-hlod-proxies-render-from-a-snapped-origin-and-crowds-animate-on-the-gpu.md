@@ -870,3 +870,33 @@ service, activation, the render origin's spread through the renderer, the kernel
   `samples/nightcity/tools/generate.mjs:21-44`, `samples/nightcity/scripts/behaviors/SidewalkWalker.ts`;
   ADRs 0351, 0370 (`:184` the character budget), 0615, 0689 (`:115`), 0754, 0770, 0781 (§3, §6, §7), 0782 (§1,
   `:542`), 0784 (§2, `:694`); [the render program](../plans/2026-12-render-program.md).
+
+## As built: wave 1
+
+Contracts and T1–T11 on `claude/m8-wave1` (2026-12-17). Nothing is wired into the player, the editor or the renderer
+yet; that is wave 2 onward.
+
+- **Contracts:** `scene/partition/types.ts`, `cellFile.ts` (header, rows), `service.ts` (the `PartitionService` port
+  and its loader, activator, clock and view-test ports), `render/staticBlocks.ts`, `render/renderOrigin.ts`,
+  `core/renderOrigin.ts`, `models/hlod/types.ts`, `render/crowds/layout.ts` (WGSL generated from the records),
+  `plugins/crowds/runtime/types.ts`. The binning move to `gpuKernels/` was left to 0781's lead.
+- **T1–T7:** the loose grid (`grid.ts`; keys packed in a safe integer, `cellSpan` for allocation-free range walks); the
+  cell entry and archive (`cellFile.ts`, deflate only when smaller); settings and the `Streaming` and `StreamingSource`
+  components (`settings.ts`, `components.ts`; not exported or in Add Component until T28); the buffer pool
+  (`bufferPool.ts`); the streaming service and its sources (`service.ts`, `sources.ts`; dense per-level tables, no
+  boxed keys); asset residency (`assetResidency.ts`); render-origin maths (`core/renderOrigin.ts`).
+- **T8 (D12):** `World.tPos` and the world matrices are `Float64Array` in their own commit. `worldMatrix(e)` still
+  returns a single-precision copy because the frozen navigation runtime declares a `Float32Array` return
+  (`NavigationWorld.ts:177`); `worldMatrix64(e)` gives the doubles. Positions no longer round to single precision when
+  written.
+- **T9:** the crowd simulation (`lanes.ts`, `grid.ts`, `sim.ts`): population ring, steering with a hash grid, crossings,
+  locomotion clips, tiers with 10 % hysteresis.
+- **T10:** clip palettes through a `PoseSampler` port (`models/crowd/palettes.ts`); the editor's bake drives the
+  animation core through it later. Reduced skeleton by Humanoid roles, weight remap.
+- **T11:** the `merged` HLOD builder (`models/hlod/merge.ts`) and an `hlod` request in the import worker's protocol
+  (`models/lod/workerGenerator.ts`; `worker.ts` only calls it).
+- **Steady-frame tests** (no allocation, best of five sampled runs) cover the service tick, the buffer pool, asset
+  residency's tick and the crowd step.
+- **To measure (wave 0 spikes):** S1 streaming budgets (defaults kept: 2 ms, 4 cells, 256 colliders, 64 nodes, 8,000
+  rows a frame), S2 the cost of double-precision propagation, S3 HLOD error and triangle counts (merged default 0.5 m),
+  S4 crowd step ms at 5,000 agents, palette bytes, f16 palettes, the tier 3 gate.

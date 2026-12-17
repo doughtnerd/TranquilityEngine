@@ -4,7 +4,7 @@
 import { Mathf } from "./mathf";
 
 /** @internal The storage a live view reads and writes. */
-export type Storage = Float32Array | number[];
+export type Storage = Float32Array | Float64Array | number[];
 /** @internal What a live view calls after a write. */
 export type ChangeHook = (() => void) | null;
 

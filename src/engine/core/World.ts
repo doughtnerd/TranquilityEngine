@@ -237,10 +237,20 @@ export class World {
 
   // transforms (struct of arrays)
   /** @internal */ hasTransform = new Uint8Array(0);
-  /** @internal */ tPos = new Float32Array(0);
+  /**
+   * @internal Local positions in double precision (ADR 0786 §3, D12): a node 4 km out still moves by a tenth of a
+   * millimetre a frame. Rotations and scales stay single precision.
+   */
+  tPos = new Float64Array(0);
   /** @internal */ tRot = new Float32Array(0);
   /** @internal */ tScl = new Float32Array(0);
-  /** @internal */ tWorld = new Float32Array(0);
+  /** @internal World matrices in double precision, composed from `tPos` (read through `worldMatrix64`). */
+  tWorld = new Float64Array(0);
+  /**
+   * The single-precision copy `worldMatrix` returns, written whenever a world matrix is computed: what readers that
+   * take a `Float32Array` (and the renderer, until it draws relative to the render origin) see.
+   */
+  private tWorld32 = new Float32Array(0);
   private worldDirty = new Uint8Array(0);
   /** @internal Incremented whenever a node's world transform may have changed. */ tVersion = new Uint32Array(0);
   /**
@@ -250,7 +260,7 @@ export class World {
    */
   structureVersion = 0;
   private transformFacades: (Transform | undefined)[] = [];
-  private readonly scratch = new Float32Array(16);
+  private readonly scratch = new Float64Array(16);
 
   /** Each node's place in a depth-first walk of the tree (`treeOrder`), recomputed when `treeDirty`. */
   private order = new Int32Array(0);
@@ -452,13 +462,13 @@ export class World {
     this.structureVersion++;
     if (keepWorldTransform && this.hasTransform[e]) {
       // Not `this.scratch`: computing the new parent's world matrix below uses it.
-      const world = new Float32Array(16);
-      Mat4.copy(world, 0, this.worldMatrix(e), e * 16);
+      const world = new Float64Array(16);
+      Mat4.copy(world, 0, this.worldMatrix64(e), e * 16);
       this.unlink(e);
       this.link(e, parent);
-      const parentInv = new Float32Array(16);
-      const local = new Float32Array(16);
-      Mat4.invert(parentInv, 0, this.worldMatrix(parent), parent * 16);
+      const parentInv = new Float64Array(16);
+      const local = new Float64Array(16);
+      Mat4.invert(parentInv, 0, this.worldMatrix64(parent), parent * 16);
       Mat4.multiply(local, 0, parentInv, 0, world, 0);
       Mat4.decompose(local, 0, this.tPos, e * 3, this.tRot, e * 4, this.tScl, e * 3);
     } else {
@@ -934,8 +944,14 @@ export class World {
     }
   }
 
-  /** @internal The world matrix storage (`array`, read at `e * 16`), computed on demand. */
+  /** @internal The world matrix storage (`array`, read at `e * 16`), computed on demand; single precision (see `worldMatrix64`). */
   worldMatrix(e: number): Float32Array {
+    if (this.worldDirty[e]) this.computeWorld(e);
+    return this.tWorld32;
+  }
+
+  /** @internal The world matrices in double precision (`array`, read at `e * 16`), computed on demand (ADR 0786 §3). */
+  worldMatrix64(e: number): Float64Array {
     if (this.worldDirty[e]) this.computeWorld(e);
     return this.tWorld;
   }
@@ -974,6 +990,8 @@ export class World {
     } else {
       Mat4.copy(this.tWorld, o, this.tWorld, p * 16);
     }
+    const w = this.tWorld, w32 = this.tWorld32;
+    for (let i = o; i < o + 16; i++) w32[i] = w[i];
     this.worldDirty[e] = 0;
   }
 
@@ -1249,6 +1267,7 @@ export class World {
     const u8 = (a: Uint8Array) => { const n = new Uint8Array(capacity); n.set(a); return n; };
     const i32 = (a: Int32Array) => { const n = new Int32Array(capacity).fill(NONE); n.set(a); return n; };
     const f32 = (a: Float32Array, stride: number) => { const n = new Float32Array(capacity * stride); n.set(a); return n; };
+    const f64 = (a: Float64Array, stride: number) => { const n = new Float64Array(capacity * stride); n.set(a); return n; };
     this.generations = (() => { const n = new Uint32Array(capacity); n.set(this.generations); return n; })();
     this.tVersion = (() => { const n = new Uint32Array(capacity); n.set(this.tVersion); return n; })();
     this.alive = u8(this.alive);
@@ -1265,10 +1284,11 @@ export class World {
     this.nextSibling = i32(this.nextSibling);
     this.prevSibling = i32(this.prevSibling);
     this.order = i32(this.order);
-    this.tPos = f32(this.tPos, 3);
+    this.tPos = f64(this.tPos, 3);
     this.tRot = f32(this.tRot, 4);
     this.tScl = f32(this.tScl, 3);
-    this.tWorld = f32(this.tWorld, 16);
+    this.tWorld = f64(this.tWorld, 16);
+    this.tWorld32 = f32(this.tWorld32, 16);
     this.capacity = capacity;
     for (const t of this.transformFacades) t?._rebind();
     this.data.grow(capacity);

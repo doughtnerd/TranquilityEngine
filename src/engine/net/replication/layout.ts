@@ -393,11 +393,11 @@ export function applyState(layout: Layout, binding: Binding, values: ArrayLike<n
     if (part.kind === "transform") {
       if (skip) return; // a replicated transform is always predicted
       let changed = false;
-      const put = (array: Float32Array, offset: number, v: number) => {
-        if (array[offset] !== Math.fround(v)) {
-          array[offset] = v;
-          changed = true;
-        }
+      // Compares what the array holds after the write (positions are double precision, rotations and scales single).
+      const put = (array: Float32Array | Float64Array, offset: number, v: number) => {
+        const before = array[offset];
+        array[offset] = v;
+        if (array[offset] !== before) changed = true;
       };
       for (let i = 0; i < 3; i++) put(world.tPos, e * 3 + i, values[at++]);
       // Quantized components are a little off unit length; normalize.
