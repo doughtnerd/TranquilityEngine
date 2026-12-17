@@ -13,6 +13,8 @@
 import { formatJson } from "../../engine/core/jsonText";
 import { Mat4 } from "../../engine/core/math";
 import { loadMeshes } from "../../engine/scene/models";
+import { Assets } from "../../engine/scene/Assets";
+import { normalizeAssetPath } from "../../engine/scene/assetPath";
 import { fieldNodeRefs } from "../../engine/scene/nodeReferences";
 import type { ResolvedNode, ResolvedScene } from "../../engine/scene/resolvedScene";
 import { CURRENT_FORMAT_VERSION, rotationFromFile, SCENE_FORMAT, type NodeEntry, type SceneFile } from "../../engine/scene/SceneLoader";
@@ -100,11 +102,14 @@ export function textHash(text: string): string {
 }
 
 /**
- * The hash a build is of (§1.3: the cache is rebuilt when the scene, a prefab it uses, the settings or the scripts
- * change): every file the resolved scene read, the settings, the scripts and the build's version.
+ * The hash a build is of (§1.3: the cache is rebuilt when the scene, a prefab it uses, the settings, the HLOD
+ * description or the scripts change): every file the resolved scene read, the settings, the HLOD description the settings
+ * name (as `Assets` holds it), the scripts and the build's version.
  */
 export function partitionHash(scene: ResolvedScene, settings: PartitionSettings, scripts: readonly string[] = []): string {
-  const parts = [`v${PARTITION_BUILD_VERSION}`, JSON.stringify(settings), ...scene.files.map((f) => `${f}\n${JSON.stringify(scene.raw.get(f) ?? null)}`), ...scripts];
+  const hlod = settings.hlod ? normalizeAssetPath(settings.hlod) : null;
+  const description = hlod && Assets.has(hlod) ? JSON.stringify(Assets.json(hlod)) : "";
+  const parts = [`v${PARTITION_BUILD_VERSION}`, JSON.stringify(settings), description, ...scene.files.map((f) => `${f}\n${JSON.stringify(scene.raw.get(f) ?? null)}`), ...scripts];
   return textHash(parts.join("\u0000"));
 }
 

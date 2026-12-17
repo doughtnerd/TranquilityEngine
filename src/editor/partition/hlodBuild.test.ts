@@ -11,7 +11,7 @@ import { readArchiveToc } from "../../engine/scene/partition/cellFile";
 import { scene } from "../../engine/scene/sceneBuilder";
 import { HlodSelection } from "../../engine/render/hlod/selection";
 import type { HlodBuildPorts } from "./hlodBuild";
-import { buildScenePartition, forgetPartitionBuilds, type PartitionProject } from "./partitionBuilds";
+import { buildScenePartition, currentPartitionHash, forgetPartitionBuilds, type PartitionProject } from "./partitionBuilds";
 
 const SCENE = "scenes/city.scene.json";
 const channels: MessageChannel[] = [];
@@ -113,6 +113,14 @@ describe("the partition Build's HLOD proxies (ADR 0786 §2.2, §2.3)", () => {
     const selection = new HlodSelection({ settings: built.manifest.settings, cells, hlodCells, layers: [{ cells: 1 }, { cells: 4 }, { cells: 16 }] });
     selection.select({ cellShown: () => false, proxyReady: () => true }, 0);
     expect(selection.drawn).toBe(2); // the near proxies, the far one replaced by its ready children
+  });
+
+  it("counts the HLOD description in the build's hash: editing it makes the build stale", async () => {
+    const p = project(new Map());
+    const before = currentPartitionHash(p, SCENE);
+    const raw = Assets.json<{ layers: object[] }>("scenes/city.hlod.json")!;
+    Assets.addSource(Assets.fromObject({ "scenes/city.hlod.json": { layers: raw.layers.slice(0, 1) } }));
+    expect(currentPartitionHash(p, SCENE)).not.toBe(before);
   });
 
   it("builds no HLODs for a scene whose settings name no description", async () => {
