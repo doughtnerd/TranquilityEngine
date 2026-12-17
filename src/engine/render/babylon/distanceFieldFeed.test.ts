@@ -121,6 +121,21 @@ describe("the distance field's feed (ADR 0784 §2, T18)", () => {
     expect(heightmaps.get(0)).toBeNull();
   });
 
+  it("moves a terrain given the same heights again without uploading them, and replaces them when they're new", async () => {
+    const { feed, heightmaps } = await setup();
+    const map = { heights: new Float32Array([0, 1, 2, 3]), columns: 2, rows: 2, cell: 1 };
+    feed.setTerrain("ground", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], map);
+    heightmaps.clear();
+    feed.setTerrain("ground", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1], map);
+    expect(heightmaps.size).toBe(0);
+    expect(feed.table.count).toBe(1);
+    expect(boxOf(feed, 0)).toEqual([5, -4, 0, 6, 3, 1]);
+    const higher = { ...map, heights: new Float32Array([10, 10, 10, 10]) };
+    feed.setTerrain("ground", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1], higher);
+    expect([...heightmaps.values()]).toEqual([higher]);
+    expect(feed.table.count).toBe(1);
+  });
+
   it("lists a mesh without a field as a row that merges nothing, counted, over its vertices' box", async () => {
     const { feed, world } = await setup();
     const crate = readFileSync(new URL("../../../../samples/playground3d/models/crate.obj", import.meta.url)).toString("base64");

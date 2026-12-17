@@ -9,6 +9,8 @@
  *   world, whether a field view is shown, whether the counters are wanted (the Profiler or Stats is open).
  * - `addDistanceFieldTask(graph, scene, camera)`: the frame graph's registration (one task, first in the graph).
  * - `sceneDistanceField(scene)`: the field for its readers (GI, 0783's shadow rays, the debug views), or null.
+ * - `setSceneFieldTerrain(scene, id, matrix, map)`: a terrain's heightmap in the field (the terrain drawing's call), kept
+ *   for the scene across fields.
  *
  * Relies on Babylon internals: `_device` (the GPUDevice) and `_uploadEncoder`. Internal: not public API.
  */
@@ -19,7 +21,7 @@ import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import type { GpuEncoder } from "../gpuKernels/commands";
-import type { DistanceField } from "../distanceField";
+import type { DistanceField, FieldHeightmap } from "../distanceField";
 import { ATLAS_PAGE_SIZE } from "../distanceField/layout";
 import { createDistanceField, FIELD_FEATURE, type FieldDevice } from "../distanceField/merge";
 import type { FieldRules } from "../gi/giRules";
@@ -100,11 +102,44 @@ class SceneField {
     void this.field.compiled.then((errors) => {
       if (errors.length) console.warn(`[myco] distance field: ${errors.join("; ")}`);
     });
-    this.feed = new DistanceFieldFeed(this.field, rules.meshFields);
+    const feed = (this.feed = new DistanceFieldFeed(this.field, rules.meshFields));
+    // The scene's terrains outlive any one field: a new feed starts with them.
+    terrainsOf(this.scene)?.forEach((t, id) => feed.setTerrain(id, t.matrix, t.map));
   }
 }
 
 const fields = new WeakMap<Scene, SceneField>();
+
+/** A terrain the scene's field holds: where it is and its heights (the same object while they don't change). */
+interface FieldTerrain {
+  readonly matrix: Float64Array;
+  map: FieldHeightmap;
+}
+
+/** Each scene's terrains, by id, kept whether or not a field runs. */
+const terrains = new WeakMap<Scene, Map<string, FieldTerrain>>();
+const terrainsOf = (scene: Scene): Map<string, FieldTerrain> | undefined => terrains.get(scene);
+
+/**
+ * A terrain into `scene`'s field under `id` (ADR 0784 §2; the terrain drawing's call, `terrain/terrainDrawing.ts`): its
+ * world matrix (column-major at `offset`) and heights, or null for either to take it out. Kept for the scene, so a field
+ * made later (the tier turns GI on, a field view opens) or remade starts with it. A call with the same `map` object
+ * moves it; a new object (heights or shape changed) replaces its heights. Allocates nothing for a move.
+ */
+export function setSceneFieldTerrain(scene: Scene, id: string, matrix: ArrayLike<number> | null, map: FieldHeightmap | null, offset = 0): void {
+  let all = terrains.get(scene);
+  if (!matrix || !map) {
+    if (!all?.delete(id)) return;
+    fields.get(scene)?.feed?.setTerrain(id, null, null);
+    return;
+  }
+  if (!all) terrains.set(scene, (all = new Map()));
+  let t = all.get(id);
+  if (!t) all.set(id, (t = { matrix: new Float64Array(16), map }));
+  for (let i = 0; i < 16; i++) t.matrix[i] = matrix[offset + i]!;
+  t.map = map;
+  fields.get(scene)?.feed?.setTerrain(id, t.matrix, map);
+}
 
 /**
  * The renderer's call once a frame, before the frame graph runs: the field runs (made, resized or disposed to match)

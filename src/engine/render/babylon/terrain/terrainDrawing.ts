@@ -33,6 +33,8 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { shadowRemappedVariables, shareShadowEffects } from "../graphMaterial";
 import { TERRAIN_SHADER_LAYERS, TerrainMaterialPlugin, type TerrainShaderState } from "./terrainMaterial";
 import { setThinInstanceMatrices } from "../thinInstanceMatrices";
+import type { FieldHeightmap } from "../../distanceField";
+import { setSceneFieldTerrain } from "../distanceFieldTask";
 
 /** Texels a side of each layer's textures in the layer arrays. */
 export const LAYER_TEXTURE_SIZE = 1024;
@@ -91,6 +93,9 @@ export function terrainCameraInfo(camera: TargetCamera | null, out: TerrainCamer
 
 const identity = Matrix.Identity();
 const tmp = new Matrix();
+/** The largest 16-bit height sample (the heights texture's decode, `terrainMaterial.ts`). */
+const HEIGHT_MAX = 65535;
+let fieldTerrains = 0;
 
 /** @internal One terrain's Babylon objects. */
 export class BabylonTerrainDrawing {
@@ -112,6 +117,19 @@ export class BabylonTerrainDrawing {
   private castShadows = false;
   private disposed = false;
   private bounds = { minY: 0, maxY: 1 };
+  // ADR 0784 §2: the terrain in the scene's distance field (`setSceneFieldTerrain`), brought up to date by `setVisible`,
+  // which the feature calls last each frame. Its heights are remade only when the heights or the shape change.
+  private readonly fieldId = `terrain:${++fieldTerrains}`;
+  private fieldSource: Uint16Array | null = null;
+  private fieldResolution = 0;
+  private fieldHeights: Float32Array | null = null;
+  /** The heights the field has (null: to be remade from `fieldSource`). */
+  private fieldMap: FieldHeightmap | null = null;
+  private fieldMoved = true;
+  private inField = false;
+  private readonly fieldMatrix = new Float64Array(16);
+  private fieldScaleX = 1;
+  private fieldScaleZ = 1;
 
   constructor(
     private readonly scene: Scene,
@@ -144,6 +162,7 @@ export class BabylonTerrainDrawing {
     s[2] = height;
     b.minY = minY;
     b.maxY = maxY;
+    this.fieldMap = null;
     this.refreshBounds();
   }
 
@@ -169,6 +188,9 @@ export class BabylonTerrainDrawing {
     }
     this.state.size[3] = n;
     this.state.heights = this.heightTexture;
+    this.fieldSource = data;
+    this.fieldResolution = n;
+    this.fieldMap = null;
   }
 
   /** Upload the splat maps (RGBA8, resolution² texels each). */
@@ -257,6 +279,7 @@ export class BabylonTerrainDrawing {
     else tmp.copyFrom(identity);
     if (tmp.equals(this.matrix)) return;
     this.matrix.copyFrom(tmp);
+    this.fieldMoved = true;
     for (const mesh of this.meshes) mesh?.freezeWorldMatrix(this.matrix);
   }
 
@@ -337,6 +360,41 @@ export class BabylonTerrainDrawing {
   setVisible(visible: boolean): void {
     this.visible = visible;
     for (let mask = 0; mask < 16; mask++) this.meshes[mask]?.setEnabled(visible && (this.meshes[mask]!.thinInstanceCount ?? 0) > 0);
+    this.syncField(visible);
+  }
+
+  /**
+   * The terrain in the scene's distance field while it is shown and has heights (ADR 0784 §2): a heightmap row over its
+   * samples. The field takes one sample spacing, so it gets the smaller of the two axes' and the matrix stretches the
+   * other (a local distance then underestimates the world's, which keeps sphere tracing safe; equal for square cells).
+   */
+  private syncField(visible: boolean): void {
+    if (!visible || !this.fieldSource || this.fieldResolution < 2) {
+      if (this.inField) setSceneFieldTerrain(this.scene, this.fieldId, null, null);
+      this.inField = false;
+      return;
+    }
+    if (this.inField && this.fieldMap && !this.fieldMoved) return;
+    if (!this.fieldMap) {
+      const n = this.fieldResolution, src = this.fieldSource, s = this.state.size, scale = s[2]! / HEIGHT_MAX;
+      let heights = this.fieldHeights;
+      if (!heights || heights.length !== n * n) heights = this.fieldHeights = new Float32Array(n * n);
+      for (let k = 0; k < n * n; k++) heights[k] = src[k]! * scale;
+      const cellX = s[0]! / (n - 1), cellZ = s[1]! / (n - 1), cell = Math.min(cellX, cellZ);
+      this.fieldScaleX = cellX / cell;
+      this.fieldScaleZ = cellZ / cell;
+      // A new object: the field copies the heights, and a new map is how the feed tells new heights from a move.
+      this.fieldMap = { heights, columns: n, rows: n, cell };
+    }
+    const m = this.matrix.m, f = this.fieldMatrix;
+    for (let i = 0; i < 16; i++) f[i] = m[i]!;
+    for (let i = 0; i < 3; i++) {
+      f[i] = f[i]! * this.fieldScaleX;
+      f[8 + i] = f[8 + i]! * this.fieldScaleZ;
+    }
+    setSceneFieldTerrain(this.scene, this.fieldId, f, this.fieldMap);
+    this.inField = true;
+    this.fieldMoved = false;
   }
 
   /** Cast shadows (a shadow-depth wrapper drawing the lifted surface) or not. */
@@ -370,6 +428,7 @@ export class BabylonTerrainDrawing {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.syncField(false);
     for (const mesh of this.meshes) mesh?.dispose(false, false);
     this.meshes.fill(null);
     this.material.shadowDepthWrapper = null;
