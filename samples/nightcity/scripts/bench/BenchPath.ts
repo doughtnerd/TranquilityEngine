@@ -16,7 +16,7 @@
 //
 // Everything here is the public `myco` API and the browser's own; nothing reads engine internals.
 import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type ISystem, type SystemState } from "myco";
-import { FIXED_DT, UPSCALE_MODES, applyMode, applySize, aimCamera, forwardOf, makeOverlay, pathPoints, splinePose } from "./benchCamera";
+import { FIXED_DT, UPSCALE_MODES, applyGiFlags, applyMode, applySize, aimCamera, forwardOf, makeOverlay, pathPoints, splinePose } from "./benchCamera";
 import { POSE_COUNT, readBenchFlags, type BenchFlags } from "./benchFlags";
 import { ModeSamples, REPORT_PREFIX, REPORT_VERSION, isSoftware, readAdapter, type AdapterReport, type BenchReport, type ModeReport } from "./benchReport";
 
@@ -48,6 +48,8 @@ export class BenchPathSystem implements ISystem {
   private active = false;
   private phase: Phase = "start";
   private camera: Camera | null = null;
+  /** The run's `gi=` and `reflections=` as measured (`applyGiFlags`). */
+  private gi: { gi: string | null; reflections: string | null } = { gi: null, reflections: null };
   /** The path's control points (BenchPath's children), or null for the orbit. */
   private points: Vector3[] | null = null;
   private orbitCentre = new Vector3();
@@ -108,6 +110,8 @@ export class BenchPathSystem implements ISystem {
     // ADR 0782 §10, 0783 §11: the run's shadows and lights, same tier (the switches aren't saved).
     if (f.shadows === "vsm" || f.shadows === "cascades") Graphics.virtualShadows = f.shadows === "vsm";
     if (f.lights === "sampled" || f.lights === "clustered") Graphics.manyLights = f.lights === "sampled";
+    // ADR 0784 §12: the run's GI and traced reflections, same tier (the switches aren't saved).
+    this.gi = applyGiFlags(f.gi, f.reflections);
     if (f.size) applySize(f.size);
     this.points = pathPoints(state.world.sceneNodes);
     if (!this.points) {
@@ -217,6 +221,8 @@ export class BenchPathSystem implements ISystem {
       // Only when asked for, so reports from before the flags still compare with runs that don't give them.
       ...(f.shadows === "vsm" || f.shadows === "cascades" ? { shadows: f.shadows } : null),
       ...(f.lights === "sampled" || f.lights === "clustered" ? { lights: f.lights } : null),
+      ...(this.gi.gi !== null ? { gi: this.gi.gi } : null),
+      ...(this.gi.reflections !== null ? { reflections: this.gi.reflections } : null),
     };
     const json = JSON.stringify(report);
     console.log(`${REPORT_PREFIX} ${json}`);

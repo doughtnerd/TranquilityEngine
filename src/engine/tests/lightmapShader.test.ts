@@ -71,7 +71,7 @@ describe("lightmaps in the PBR shader (ADR 0690 §7)", () => {
           // The probe volumes' replacement is there, but compiles out where the lightmap's compiles in.
           expect(f).toContain("#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)");
           // Its samplers too: on WebGPU every declared sampler counts against a stage's 16.
-          expect(f).toContain(language === "wgsl" ? "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nvar mycoPV0Sampler: sampler;" : "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nuniform highp sampler3D mycoPV0;");
+          expect(f).toContain(language === "wgsl" ? "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nvar mycoPV0Sampler: sampler;" : "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nuniform highp sampler3D mycoPV0;");
         } finally {
           scene.dispose();
           engine.dispose();

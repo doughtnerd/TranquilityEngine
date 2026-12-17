@@ -106,7 +106,7 @@ class ProbeVolumeDefines extends MaterialDefines {
 const declarations = (wgsl: boolean): string => {
   let out = "";
   for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) {
-    out += `#if defined(${DEFINE(i)}) && !defined(MYCO_LIGHTMAP)\n`;
+    out += `#if defined(${DEFINE(i)}) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\n`;
     out += wgsl ? `var ${sampler(i)}Sampler: sampler;\nvar ${sampler(i)}: texture_3d<f32>;\n` : `uniform highp sampler3D ${sampler(i)};\n`;
     out += "#endif\n";
   }
@@ -166,11 +166,11 @@ function blend(wgsl: boolean): string {
     : `vec3 mycoProbeIrradiance(vec3 environment, vec3 p, vec3 n) {\n  vec3 sum = vec3(0.0);\n  float left = 1.0;\n  vec4 s;\n${body}  return sum + left * environment;\n}\n`;
 }
 
-const definitions = (wgsl: boolean): string => `${declarations(wgsl)}#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\n${wgsl ? SAMPLE_WGSL : SAMPLE_GLSL}${blend(wgsl)}#endif\n`;
+const definitions = (wgsl: boolean): string => `${declarations(wgsl)}#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\n${wgsl ? SAMPLE_WGSL : SAMPLE_GLSL}${blend(wgsl)}#endif\n`;
 
 /** At the `irradiance` point: the volumes' irradiance in place of the environment's; not on lightmapped meshes, whose lightmap holds it (ADR 0690 §7). */
-const APPLY_WGSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif";
-const APPLY_GLSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, vPositionW, normalW);\n#endif";
+const APPLY_WGSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif";
+const APPLY_GLSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, vPositionW, normalW);\n#endif";
 
 /** @internal Light probe volumes on one PBR material. */
 export class MycoProbeVolumePlugin extends MycoMaterialPlugin {

@@ -16,12 +16,20 @@
 //                        shadow maps and with cascades, paired (FeatureStation.ts)
 //   station=lights       the many-lights station (ADR 0783 §11): the city's seven lighting views, with the lights sampled
 //                        and clustered, paired (FeatureStation.ts)
+//   station=gi           the GI station (ADR 0784 §12, stations 8-17): the city's ten GI views, with global illumination
+//                        traced and off, paired (FeatureStation.ts)
 //   pairs=N              station: how many on/off pairs to run (default 3; each pair alternates which side goes first)
 //   clusters=ab|on|off   station=clusters: both sides (default), or only one (no A/B gate then)
 //   shadows=vsm|cascades the sun's and the shadowed lights' maps (`Graphics.virtualShadows`): on the path and the poses, the
 //                        run's (absent: the tier's); station=shadows: one side only (both, paired, when absent or "ab")
 //   lights=sampled|clustered  the local lights (`Graphics.manyLights`): on the path and the poses, the run's (absent: the
 //                        tier's); station=lights: one side only (both, paired, when absent or "ab")
+//   gi=off|low|medium|high  global illumination (`Graphics.globalIllumination`): off turns it off; a level keeps it on, the
+//                        level being the tier's (a warning when it isn't the one named: choose it with tier=). On the
+//                        path and the poses, the run's (absent: the tier's); station=gi: one side only (both, paired,
+//                        when absent or "ab")
+//   reflections=off|medium|high  traced reflections (`Graphics.tracedReflections`), as gi=: off turns them off, a level
+//                        keeps the tier's; on the path, the poses and station=gi (absent: the tier's)
 //   still=N, turn=N      station=clusters: sampled frames of the still camera (default 120) and of the fast turn (default
 //                        90: one full turn in a second and a half); `frames` is the path's (default 600 in a station),
 //                        `warmup` and `settle` as for the path; station=shadows|lights: `still` is each still view's
@@ -29,10 +37,12 @@
 //   report=post          also POST the report to the server that served the page (tools/nightcity-bench/run.mjs --serve)
 
 export type BenchKind = "path" | "poses";
-export type StationKind = "clusters" | "shadows" | "lights";
+export type StationKind = "clusters" | "shadows" | "lights" | "gi";
 export type ClustersSide = "ab" | "on" | "off";
 export type ShadowsFlag = "ab" | "vsm" | "cascades";
 export type LightsFlag = "ab" | "sampled" | "clustered";
+export type GiFlag = "ab" | "off" | "low" | "medium" | "high";
+export type ReflectionsFlag = "off" | "medium" | "high";
 
 export interface BenchFlags {
   readonly bench: BenchKind;
@@ -53,6 +63,10 @@ export interface BenchFlags {
   readonly shadows: ShadowsFlag | null;
   /** `lights=`, or null when absent. */
   readonly lights: LightsFlag | null;
+  /** `gi=`, or null when absent. */
+  readonly gi: GiFlag | null;
+  /** `reflections=`, or null when absent. */
+  readonly reflections: ReflectionsFlag | null;
   readonly still: number;
   readonly turn: number;
 }
@@ -66,8 +80,8 @@ export function readBenchFlags(search: string): BenchFlags | null {
   const kind = q.get("bench");
   if (kind === null) return null;
   const station = q.get("station");
-  const stationKind = station === "clusters" || station === "shadows" || station === "lights" ? station : null;
-  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows or lights.`);
+  const stationKind = station === "clusters" || station === "shadows" || station === "lights" || station === "gi" ? station : null;
+  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows, lights or gi.`);
   const choice = <T extends string>(key: string, options: readonly T[]): T | null => {
     const v = q.get(key);
     if (v === null) return null;
@@ -105,6 +119,8 @@ export function readBenchFlags(search: string): BenchFlags | null {
     clusters: ((c) => (c === "on" || c === "off" ? c : "ab"))(q.get("clusters")),
     shadows: choice<ShadowsFlag>("shadows", ["ab", "vsm", "cascades"]),
     lights: choice<LightsFlag>("lights", ["ab", "sampled", "clustered"]),
+    gi: choice<GiFlag>("gi", ["ab", "off", "low", "medium", "high"]),
+    reflections: choice<ReflectionsFlag>("reflections", ["off", "medium", "high"]),
     still: count("still", 120, 2),
     turn: count("turn", 90, 2),
   };

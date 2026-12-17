@@ -26,19 +26,31 @@ const isUpscaleMode = (v: unknown): v is UpscaleMode => (UPSCALE_MODES as readon
 /** ADR 0780 §3.3: the one frame stats object, which the game's renderer refreshes each frame. */
 const frameStats = createFrameStats();
 
-/** ADR 0782 §10, 0783 §11: the bench and debugging switches over the tier's `virtualShadows` and `manyLights` (both on by default). */
+/**
+ * ADR 0782 §10, 0783 §11, 0784 §12: the bench and debugging switches over the tier's `virtualShadows`, `manyLights`,
+ * `globalIllumination` and `tracedReflections` (all on by default).
+ */
 let virtualShadowsOn = true;
 let manyLightsOn = true;
+let globalIlluminationOn = true;
+let tracedReflectionsOn = true;
 /** The active tier with the switches applied, made when the tier or a switch changes (`effectiveTier`). */
 let effective: QualityTier | null = null;
 let effectiveFrom: QualityTier | null = null;
 
 /** `current` with the switches that are off applied: `current` itself while both are on, else one copy kept until it changes. */
 function effectiveTier(): QualityTier {
-  if (virtualShadowsOn && manyLightsOn) return current;
+  if (virtualShadowsOn && manyLightsOn && globalIlluminationOn && tracedReflectionsOn) return current;
   if (effective && effectiveFrom === current) return effective;
   effectiveFrom = current;
-  effective = { ...current, ...(virtualShadowsOn ? null : { virtualShadows: false }), ...(manyLightsOn ? null : { manyLights: "off" as const }) };
+  effective = {
+    ...current,
+    ...(virtualShadowsOn ? null : { virtualShadows: false }),
+    ...(manyLightsOn ? null : { manyLights: "off" as const }),
+    // Traced reflections need GI (ADR 0784 §9): with GI off both read off.
+    ...(globalIlluminationOn ? null : { globalIllumination: "off" as const, tracedReflections: "off" as const }),
+    ...(tracedReflectionsOn ? null : { tracedReflections: "off" as const }),
+  };
   return effective;
 }
 
@@ -209,7 +221,44 @@ export class Graphics {
     version++;
   }
 
-  /** The active tier's settings (with `virtualShadows` and `manyLights` off while their switches are). */
+  /**
+   * Whether indirect light is traced against the global distance field where the tier has it (`globalIllumination`,
+   * WebGPU; the default, `true`), or comes from lightmaps, probe volumes and SSGI everywhere (`false`). Like `clusters`,
+   * a debugging and benchmarking switch (ADR 0784 §12: the night-city bench's `gi=`): it needs no tier change,
+   * `Graphics.tier` reads `globalIllumination` and `tracedReflections` "off" while it is off, and it isn't saved.
+   */
+  static get globalIllumination(): boolean {
+    return globalIlluminationOn;
+  }
+
+  static set globalIllumination(on: boolean) {
+    if (on === globalIlluminationOn) return;
+    globalIlluminationOn = on;
+    effective = null;
+    version++;
+  }
+
+  /**
+   * Whether reflections are traced against the distance field where the tier has them (`tracedReflections`, WebGPU with
+   * `globalIllumination` on; the default, `true`), or come from SSR and reflection probes (`false`). Like
+   * `globalIllumination`, a debugging and benchmarking switch (ADR 0784 §12: the night-city bench's `reflections=`): it
+   * needs no tier change, `Graphics.tier` reads `tracedReflections` "off" while it is off, and it isn't saved.
+   */
+  static get tracedReflections(): boolean {
+    return tracedReflectionsOn;
+  }
+
+  static set tracedReflections(on: boolean) {
+    if (on === tracedReflectionsOn) return;
+    tracedReflectionsOn = on;
+    effective = null;
+    version++;
+  }
+
+  /**
+   * The active tier's settings (with `virtualShadows`, `manyLights`, `globalIllumination` and `tracedReflections` off
+   * while their switches are).
+   */
   static get tier(): Readonly<QualityTier> {
     return effectiveTier();
   }

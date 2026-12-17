@@ -29,6 +29,15 @@ describe("the View menu's draw modes", () => {
       ["lightsHistory", "Light history"],
       ["lightsRatio", "Light shadow ratio"],
       ["lightsReference", "Lights reference"],
+      ["giScene", "GI scene"],
+      ["giWorldProbes", "GI world probes"],
+      ["giScreenProbes", "GI screen probes"],
+      ["giTrace", "GI rays"],
+      ["giDiffuse", "GI diffuse"],
+      ["giSpecular", "GI specular"],
+      ["giHistory", "GI history"],
+      ["giReflectionRays", "GI reflection rays"],
+      ["giReference", "GI reference"],
     ]);
   });
 
@@ -97,5 +106,12 @@ describe("the View menu's draw modes", () => {
     expect(on.find((m) => m.mode === "lightsTrace")!.title).toMatch(/red blocked on screen, green clear on screen, blue a virtual shadow map, cyan the distance field, magenta nothing knew/);
     expect(on.find((m) => m.mode === "lightsReference")!.title).toMatch(/64 frames/);
     expect(on.filter((m) => m.mode.startsWith("lights")).every((m) => m.unavailable === null)).toBe(true);
+  });
+
+  it("disables dynamic GI's views alone where GI can't run, with the reason as their tooltip", () => {
+    const reason = "Dynamic GI runs on WebGPU only.";
+    const modes = drawModeChoices(null, null, null, null, reason);
+    expect(modes.filter((m) => m.mode.startsWith("gi")).every((m) => m.unavailable === reason && m.title === reason)).toBe(true);
+    expect(modes.filter((m) => !m.mode.startsWith("gi")).every((m) => m.unavailable === null)).toBe(true);
   });
 });

@@ -22,6 +22,7 @@
 import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import type { ProbeVolumeSource } from "../probeVolume/selection";
 import type { DistanceField } from "../distanceField/index";
+import type { GiDebugMode } from "./debugKernel";
 import type { GiRules } from "./giRules";
 
 /**
@@ -58,6 +59,19 @@ export interface GlobalIlluminationOptions {
    * object). Without it the world probes aren't published.
    */
   readonly volumeTexture?: (k: number, width: number, height: number, depth: number) => { readonly gpu: unknown; readonly handle: unknown } | null;
+  /**
+   * Makes a view's 2D texture (`rgba16float`, `width × height`, storage and sampled, linear filtering): `view` the
+   * device's texture view the kernels bind, `handle` what materials and the debug view read (the renderer's own
+   * object). Without it no view is gathered (`encodeView` records nothing).
+   */
+  readonly viewTexture?: (width: number, height: number, label: string) => GiViewTexture;
+}
+
+/** A view texture GI made through `viewTexture`. */
+export interface GiViewTexture {
+  readonly view: unknown;
+  readonly handle: unknown;
+  destroy(): void;
 }
 
 /** One frame of the world's lighting (§4, §5). */
@@ -100,19 +114,41 @@ export interface GiView {
   readonly normals: unknown;
   readonly velocity: unknown;
   readonly reflectivity: unknown;
-  /** Last frame's finished opaque colour with mips (`babylon/sceneColorHistory.ts`, wave 4). */
+  /** Last frame's finished opaque colour with mips (`babylon/sceneColorHistory.ts`), at this view's size, row 0 at
+   * the bottom; null before the first (the screen trace then finds no hits). */
   readonly sceneColorHistory: unknown;
+  /** Its mips beyond level 0, and the exposure it was pre-multiplied by (last frame's; 0707). */
+  readonly sceneColorMips: number;
+  readonly sceneColorExposure: number;
   /** History is void (a cut, a resize). */
   readonly reset: boolean;
+  /** World to view and view to world (column-major, 16; view space +z forward, the geometry pass's). */
+  readonly view: ArrayLike<number>;
+  readonly inverseView: ArrayLike<number>;
+  /** Near and far planes; `1 / |projection[0]|`, `1 / |projection[5]|`; the frame's jitter in pixels. */
+  readonly near: number;
+  readonly far: number;
+  readonly projectX: number;
+  readonly projectY: number;
+  readonly jitterX: number;
+  readonly jitterY: number;
+  /** A debug view's image to draw this frame (§11), or null. */
+  readonly debug: GiDebugMode | null;
+  /** Reference mode (§11): every direction, filters off, history without end while the camera is still. */
+  readonly reference: boolean;
 }
 
-/** A view's lighting textures (§6): what opaque materials read at the `irradiance` and `probeReflection` points. */
+/**
+ * A view's lighting textures (§6): what opaque materials read at the `irradiance` and `probeReflection` points (the
+ * `viewTexture` handles). `rgba16float`: they are written by compute, and `rg11b10ufloat` is no storage format.
+ */
 export interface GiOutputs {
-  /** Irradiance, pre-exposed, no albedo (`rg11b10ufloat` where renderable, else `rgba16float`). */
+  /** Irradiance over π (the environment irradiance's quantity), no albedo, linear and not pre-exposed (0707: the scene
+   * colour isn't either); alpha the view depth. */
   readonly diffuse: unknown;
   /** Incoming radiance for the pixel's lobe, no BRDF. */
   readonly specular: unknown;
-  /** Bumped when either texture is replaced. */
+  /** Bumped when either texture is replaced (every frame: the outputs are next frame's history, ping-ponged). */
   readonly version: number;
 }
 
@@ -152,6 +188,10 @@ export interface GlobalIllumination {
   encodeView(encoder: GpuEncoder, view: GiView): void;
   /** `view`'s lighting textures (null before its first `encodeView`, or at `low`, which has none). */
   outputs(view: number): GiOutputs | null;
+  /** `view`'s debug image this frame (a `viewTexture`'s, `rgba16float`, row 0 at the bottom), or null: none asked. */
+  debugImage(view: number): GiViewTexture | null;
+  /** Forgets `view` and frees its textures (its camera left the frame). */
+  removeView(view: number): void;
   /** The world-probe clipmaps as probe volumes (§5), for the probe-volume readers. */
   readonly probeVolumes: ProbeVolumeSource;
   readonly counters: GiCounters;

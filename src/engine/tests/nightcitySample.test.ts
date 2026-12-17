@@ -20,6 +20,7 @@ import { parseSky } from "../sky/skyFormat";
 import { cityClock } from "../../../samples/nightcity/scripts/cityClock";
 import { SidewalkWalker } from "../../../samples/nightcity/scripts/behaviors/SidewalkWalker";
 import { NeonSign } from "../../../samples/nightcity/scripts/behaviors/NeonSign";
+import { NON_SIGN_EMISSIVE } from "../../../samples/nightcity/scripts/bench/FeatureStation";
 
 // Every script the sample's scene names registers here.
 import.meta.glob("../../../samples/nightcity/scripts/**/*.ts", { eager: true });
@@ -97,6 +98,9 @@ describe("night city sample", () => {
     // ADR 0782 §9 and 0783 §9: the tiers' virtual shadows and many lights (a tier without them reads them off).
     expect(graphics.tiers.map((t) => t.virtualShadows)).toEqual([false, true, true, true]);
     expect(graphics.tiers.map((t) => t.manyLights)).toEqual(["off", "off", "medium", "high"]);
+    // ADR 0784 §9: GI and traced reflections per tier (the bench's GI station turns them off with the public switches).
+    expect(graphics.tiers.map((t) => t.globalIllumination)).toEqual(["off", "low", "medium", "high"]);
+    expect(graphics.tiers.map((t) => t.tracedReflections)).toEqual(["off", "off", "medium", "high"]);
   });
 
   it("parses its sky, materials, rain, clips and graph with no problems", () => {
@@ -108,6 +112,12 @@ describe("night city sample", () => {
     for (const f of all.filter((x) => x.endsWith(".particles.json"))) expect(parseParticleGraph(json(f), f).problems, f).toEqual([]);
     for (const f of all.filter((x) => x.endsWith(".anim.json"))) expect(parseAnimSource(json(f), f).problems, f).toEqual([]);
     for (const f of all.filter((x) => x.endsWith(".animgraph.json"))) expect(parseAnimGraph(json(f), f).problems, f).toEqual([]);
+    // The GI station's signs view (ADR 0784 §12, station 8) darkens every emissive material but the signs': its list names
+    // real emissive materials, and every emissive material it leaves lit is a sign's (neon, acrylic, hologram, ad panel).
+    const darkened = NON_SIGN_EMISSIVE.map((p) => p.replace("asset:", ""));
+    for (const f of darkened) expect(parseMaterial(json(f), f).settings.emission, f).toBeTruthy();
+    const lit = materials.filter((f) => !darkened.includes(f) && json(f).emission !== undefined);
+    expect(lit.filter((f) => !/\/(sign_|acrylic_|holo_|ad_panel)/.test(f))).toEqual([]);
     // The wet street: smooth where the puddles are (the roughness map), with SSR on the camera.
     const asphalt = parseMaterial(json("materials/asphalt_wet.material.json"), "asphalt").settings;
     expect(asphalt.metalRoughMap).toBe("asset:textures/asphalt_wet_arm.jpg");
@@ -164,12 +174,19 @@ describe("night city sample", () => {
     // The shadow and many-lights stations' views (ADR 0782 §10, 0783 §11), a pose or two each, and the 1,000-light avenue,
     // inactive (so uncounted above) until the many-lights station's avenue view.
     const stations = named("BenchStations").children;
-    expect(stations.map((s) => s.name)).toEqual(["plaza", "walk", "car", "turn", "cut", "moon", "spots", "neon", "avenue", "fog"]);
+    expect(stations.map((s) => s.name)).toEqual(["plaza", "walk", "car", "turn", "cut", "moon", "spots", "neon", "avenue", "fog", "signs", "wet", "garage"]);
     expect(stations.every((s) => s.children.length >= 1 && s.children.length <= 2)).toBe(true);
     const avenue = named("Light Avenue");
     expect(avenue.active).toBe(false);
     expect(avenue.children.length).toBe(1000);
     expect(avenue.children.every((c) => c.getComponent(Light)?.type === "point")).toBe(true);
+    // The GI station's garage (ADR 0784 §12, station 15): inactive until its view, a door the station raises, a light
+    // inside, and the 40 cars it drives past.
+    const garage = named("GI Garage");
+    expect(garage.active).toBe(false);
+    expect(garage.children.filter((c) => c.name === "GI Car").length).toBe(40);
+    expect(garage.children.some((c) => c.name === "Garage Door" && !!c.getComponent(MeshRenderer))).toBe(true);
+    expect(garage.children.some((c) => c.getComponent(Light)?.type === "point")).toBe(true);
     expect(named("Main Camera")).toBeTruthy();
   }, 120_000);
 

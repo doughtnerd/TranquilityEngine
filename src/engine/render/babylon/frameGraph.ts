@@ -103,6 +103,7 @@ import { viewSize, type CameraView } from "./cameraView";
 import { FrameGraphDrawTask, FrameGraphOverlayTask } from "./canvasLayerTasks";
 import { addContactShadowPass, type ContactShadowPass } from "./contactShadowPass";
 import { addDistanceFieldTask } from "./distanceFieldTask";
+import { provideGi } from "./giTask";
 import { addGiWorldTask } from "./giWorldTask";
 import { FrameGraphAmbientOcclusionTask } from "./ambientOcclusionPass";
 import { setScreenAmbientOcclusion } from "./ambientOcclusionMaterial";
@@ -161,6 +162,7 @@ interface Features {
   planar: FeatureRequest["planar"];
   dbuffer: FeatureRequest["dbuffer"];
   manyLights: FeatureRequest["manyLights"];
+  gi: FeatureRequest["gi"];
   lensFlares: boolean;
   sslf: boolean;
   panini: boolean;
@@ -172,10 +174,11 @@ interface Features {
  */
 function featuresOf(providers: Readonly<FramePassProviders> | null, v: CameraView, i: number, kept: Features[]): FeatureRequest | null {
   if (!providers || v.overdraw) return null;
-  const f = (kept[i] ??= { planar: null, dbuffer: null, manyLights: null, lensFlares: false, sslf: false, panini: false });
+  const f = (kept[i] ??= { planar: null, dbuffer: null, manyLights: null, gi: null, lensFlares: false, sslf: false, panini: false });
   f.planar = providers.planar?.request(v, i) ?? null;
   f.dbuffer = providers.dbuffer?.request(v, i) ?? null;
   f.manyLights = providers.manyLights?.request(v, i) ?? null; // ADR 0783 §1
+  f.gi = providers.gi?.request(v, i) ?? null; // ADR 0784 §6–§8
   const post = providers.post?.request(v, i) ?? null;
   f.lensFlares = !!post?.lensFlares;
   f.sslf = !!post?.sslf;
@@ -348,6 +351,7 @@ export class BabylonFrame implements SceneFrame {
     this.luts = new BabylonLuts(scene);
     registerMipBias(); // ADR 0780 §1.5: materials made from now on sample with the upscaler's mip bias
     registerGeometryFlags(); // ADR 0785 §6.6, ADR 0780 §1.4: their geometry pass writes the flags and the reactive value
+    provideGi(scene); // ADR 0784 §6: dynamic GI's gather (asks for nothing while the scene's GI has none)
     provideManyLights(scene); // ADR 0783 §1: the many-lights pass's provider (asks for nothing off WebGPU or below its tiers)
     // A lost WebGL context (a GPU reset, the browser reclaiming memory): Babylon remakes textures, buffers and effects
     // when it comes back, but not a frame graph's resources, so the graph is built again (as Unreal recreates its
@@ -659,6 +663,8 @@ export class BabylonFrame implements SceneFrame {
     if (plan.planar && providers?.planar) added(providers.planar.add(graph, scene, { ...context, planar: plan.planar, objects: passes.objects }));
     // ADR 0783 §1: the many-lights pass, reading the (patched) geometry targets, before the render pass that reads its lighting.
     if (plan.manyLights && providers?.manyLights && surface) added(providers.manyLights.add(graph, scene, { ...context, manyLights: plan.manyLights, geometry: surface }));
+    // ADR 0784 §8: dynamic GI's gather and reflections, after 0783's pass, before the render pass that reads them.
+    if (plan.gi && providers?.gi && surface) added(providers.gi.add(graph, scene, { ...context, gi: plan.gi, geometry: surface }));
 
     // The 2D light textures (ADR 0399): drawn before the render pass, which samples them in the lit 2D material.
     const lights2D = plan.lights2D && this.lights2D ? addLights2DPass(graph, this.lights2D, { index: i, camera, size, plan: plan.lights2D }) : null;
@@ -754,7 +760,9 @@ export class BabylonFrame implements SceneFrame {
       prepass,
       decals: plan.decals,
       transmissive: plan.transmissive,
-      copyEveryFrame: plan.upscale !== null, // ADR 0780 §1.4: the reactive mask reads the opaque image every frame
+      copyEveryFrame: plan.upscale !== null || plan.gi !== null, // ADR 0780 §1.4: the reactive mask reads the opaque image every frame; ADR 0784 §6: so does GI's history
+      // ADR 0784 §6: the finished opaque image into GI's colour history, for the next frame's screen traces.
+      afterSceneColor: plan.gi && providers?.gi ? (copy) => added(providers.gi!.addHistory(graph, scene, { ...context, gi: plan.gi!, opaque: copy.outputTexture })) : undefined,
     });
     let source = drawn.output;
 

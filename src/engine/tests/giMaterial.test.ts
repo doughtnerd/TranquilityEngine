@@ -1,0 +1,86 @@
+// ADR 0784 §6 (T41): dynamic GI's receivers. For an opaque draw by a camera the screen gather lights, the environment's
+// irradiance becomes `giDiffuse` and its radiance `giSpecular`, read at the fragment's pixel, in WGSL and GLSL; the
+// probe volumes compile out under it and planar reflections still mix over it. Other cameras and blended draws keep
+// Babylon's.
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { describe, expect, it } from "vitest";
+import { giView, setGiView } from "../render/babylon/giMaterial";
+import "../render/babylon/planarReceiver";
+import { setProbeVolumes } from "../render/babylon/probeVolumePlugin";
+import { nullEngine, shaderText } from "./pbrShaderSource";
+
+describe("dynamic GI in lit materials (ADR 0784 §6)", () => {
+  for (const language of ["wgsl", "glsl"] as const) {
+    it(`${language}: replaces the environment's irradiance and radiance with the gather's, last, for a camera with the gather`, async () => {
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
+        const probe = new TargetCamera("probe", new Vector3(0, 0, -5), scene);
+        scene.activeCamera = camera;
+        const volume = new Texture("volume.png", scene);
+        setProbeVolumes(scene, 1, new Float32Array(48), [volume]);
+        const box = CreateBox("box", { size: 1 }, scene);
+        expect((await shaderText(new PBRMaterial("off", scene), box)).defines).not.toContain("MYCO_GI");
+
+        const diffuse = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        const specular = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setGiView(scene, camera, { diffuse, specular });
+        expect(giView(scene, camera)?.specular).toBe(specular);
+        expect(giView(scene, probe)).toBeNull();
+        const on = await shaderText(new PBRMaterial("on", scene), box);
+        expect(on.defines).toMatch(/^#define MYCO_GI\b/m);
+        const f = on.fragment;
+        const load = language === "wgsl" ? "textureLoad" : "texelFetch";
+        const intensity = language === "wgsl" ? "uniforms.vLightingIntensity.z" : "vLightingIntensity.z";
+        expect(f).toContain(language === "wgsl" ? "var mycoGiDiffuse: texture_2d<f32>;" : "uniform sampler2D mycoGiDiffuse;");
+        // Irradiance: once, right after Babylon's declaration; the probe volumes' replacement, which Babylon puts after
+        // it, compiles out with the gather (their samplers too).
+        const irradiance = `finalIrradiance = ${load}(mycoGiDiffuse`;
+        expect(f.split(irradiance)).toHaveLength(2);
+        const declared = f.search(language === "wgsl" ? /var\s+finalIrradiance\s*:\s*vec3f\s*=\s*reflectionOut\.environmentIrradiance;/ : /vec3\s+finalIrradiance\s*=\s*reflectionOut\.environmentIrradiance;/);
+        expect(declared).toBeGreaterThan(-1);
+        expect(f.match(language === "wgsl" ? /var\s+finalIrradiance\b/g : /vec3\s+finalIrradiance\b/g)).toHaveLength(1);
+        const gi = f.indexOf(irradiance);
+        expect(gi).toBeGreaterThan(declared);
+        expect(f.slice(gi, f.indexOf("\n", gi))).toContain(`/ max(${intensity}, 1e-4)`);
+        const volumes = f.indexOf("finalIrradiance = mycoProbeIrradiance(");
+        expect(volumes).toBeGreaterThan(-1);
+        expect(f.slice(f.lastIndexOf("#if", volumes), volumes)).toContain("!defined(MYCO_GI)");
+        expect(f).toContain(`#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\n${language === "wgsl" ? "var mycoPV0Sampler" : "uniform highp sampler3D mycoPV0"}`);
+        // Radiance: once, once Babylon's reflection block has sampled the environment, and before the planar
+        // reflections mix their mirror image over it.
+        const radiance = `reflectionOut.environmentRadiance = ${language === "wgsl" ? "vec4f" : "vec4"}(${load}(mycoGiSpecular`;
+        expect(f.split(radiance)).toHaveLength(2);
+        const r = f.indexOf(radiance);
+        expect(r).toBeGreaterThan(f.indexOf("#define CUSTOM_REFLECTION"));
+        expect(r).toBeLessThan(declared);
+        expect(f.slice(r, f.indexOf("\n", r))).toContain(`/ max(${intensity}, 1e-4)`);
+        expect(f.indexOf("#if defined(MYCO_PLANAR) && defined(REFLECTION)", r)).toBeGreaterThan(r);
+
+        // A camera without the gather (a probe) and a blended draw keep Babylon's lighting.
+        scene.activeCamera = probe;
+        expect((await shaderText(new PBRMaterial("probe", scene), box)).defines).not.toContain("MYCO_GI");
+        scene.activeCamera = camera;
+        const blended = new PBRMaterial("blended", scene);
+        blended.alpha = 0.5;
+        blended.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        expect((await shaderText(blended, box)).defines).not.toContain("MYCO_GI");
+
+        // The camera losing the gather compiles it out again.
+        setGiView(scene, camera, null);
+        expect(giView(scene, camera)).toBeNull();
+        expect((await shaderText(new PBRMaterial("after", scene), box)).defines).not.toContain("MYCO_GI");
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+  }
+});

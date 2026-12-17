@@ -62,6 +62,12 @@ const AVENUE_LIGHTS = 1000, AVENUE_X = -PITCH, AVENUE_RANGE = 7;
 const LOCAL_SHADOWS = false;
 /** The stations' camera speeds (m/s): a street walk, and a car along an avenue. */
 const WALK_SPEED = 1.5, CAR_SPEED = 15;
+/**
+ * The GI station's garage (ADR 0784 §12, station 15): a closed room past the city's south edge, east of the boulevard,
+ * lit inside, whose door the station opens toward the boulevard, and the 40 cars the station drives past it. In the
+ * inactive node "GI Garage" until the station's garage view.
+ */
+const GARAGE = { x: 24, z: -(BLOCKS * PITCH) / 2 - 30, w: 12, h: 4.5, d: 10, wall: 0.4 }, GARAGE_CARS = 40;
 
 const rand = rng(SEED);
 const half = (BLOCKS * PITCH) / 2;
@@ -666,6 +672,30 @@ add({ ...node("avenue", "Light Avenue", null, [T()]), active: false });
   }
 }
 
+// The GI station's garage and its traffic (ADR 0784 §12, station 15): a room of built-in cubes whose west wall is a door
+// ("Garage Door", raised by the station), lit by a warm point light and a glowing ceiling panel, and 40 cars ("GI Cars")
+// in the boulevard's two lanes south of the city, which the station drives north past the garage. Inactive until the
+// station's garage view. No random draws, so the rest of the city's files stay as they were.
+add({ ...node("gi-garage", "GI Garage", null, [T()]), active: false });
+{
+  const { x, z, w, h, d, wall } = GARAGE;
+  const box = (id, name, centre, size, mat) => add(node(id, name, "gi-garage", [T(P(centre[0], centre[1], centre[2]), ID, size), meshR("builtin:cube", mat, { occlusion: "none" })]));
+  box("gi-garage-floor", "Garage Floor", [x, -0.05 + CURB, z], [w, 0.1, d], "concrete_damp");
+  box("gi-garage-roof", "Garage Roof", [x, h + wall / 2, z], [w + wall * 2, wall, d + wall * 2], "concrete_damp");
+  box("gi-garage-back", "Garage Back Wall", [x + w / 2 + wall / 2, h / 2, z], [wall, h, d + wall * 2], "concrete_damp");
+  box("gi-garage-north", "Garage North Wall", [x, h / 2, z + d / 2 + wall / 2], [w, h, wall], "concrete_damp");
+  box("gi-garage-south", "Garage South Wall", [x, h / 2, z - d / 2 - wall / 2], [w, h, wall], "concrete_damp");
+  // The door: the west wall, facing the boulevard; the station slides it up.
+  box("gi-garage-door", "Garage Door", [x - w / 2 - wall / 2, h / 2, z], [wall, h, d + wall * 2], "concrete_damp");
+  box("gi-garage-panel", "Garage Ceiling Panel", [x, h - 0.06, z], [w * 0.6, 0.05, d * 0.3], "lamp_glow");
+  add(node("gi-garage-light", "Garage Light", "gi-garage", [T(P(x, h - 0.6, z)), pointLight([1, 0.82, 0.62, 1], 60, 14)]));
+  const paints = Object.keys(PAINTS);
+  for (let k = 0; k < GARAGE_CARS; k++) {
+    const lane = k % 2 ? 3 : -3;
+    add(inst(`gi-car${k}`, "GI Car", `props/car_${paints[k % paints.length]}`, "gi-garage", P(lane, CURB, -half - 55 + Math.floor(k / 2) * 14), yawQ(0)));
+  }
+}
+
 // The shadow and many-lights stations (ADR 0782 §10, 0783 §11; scripts/bench/FeatureStation.ts): a node per view under
 // "BenchStations", whose children are the camera's poses: one for a still view, a turn, or a light's sweep; the start
 // and the end for a walk, a drive or a cut. The station script reads the motion from its own table, by the view's name.
@@ -698,6 +728,12 @@ addStation("avenue", [[AVENUE_X, 2, -half + 10], [AVENUE_X, 3, 0]]);
   const back = alongZ ? [vent[0], 1.8, vent[2] - 14] : [vent[0] - 14, 1.8, vent[2]];
   addStation("fog", [back, [vent[0], 1.5, vent[2]]]);
 }
+// The GI station's own views (ADR 0784 §12; its others are the views above): station 8, the street lit by its signs alone
+// (the station turns the moon, the lamps and the windows off), down the sign wall's street; station 14, the wet avenue,
+// at its smoothest puddles; station 15, the garage across the boulevard, its door opening and 40 cars passing.
+addStation("signs", [[-4, 1.8, -half + 90], [-8, 5, -half + 130]]);
+addStation("wet", [[STREET / 2 - 1, 1.2, plazaZ - 70], [-STREET / 2, 0, plazaZ - 20]]);
+addStation("garage", [[-4, 1.8, GARAGE.z - 6], [GARAGE.x, 2, GARAGE.z]]);
 group("bench-stations", "BenchStations");
 for (const [name, poses] of STATIONS) {
   const id = `station-${name}`;

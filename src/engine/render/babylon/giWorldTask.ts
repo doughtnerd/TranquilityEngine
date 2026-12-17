@@ -7,22 +7,25 @@
  * - the lighting rig hands it the lights it lights (`giLightFeed.ts`);
  * - its world-probe clipmaps are the scene's probe volumes (§5: `probeVolumePlugin.ts`' `setProbeVolumeSource`), so
  *   every probe-volume reader reads dynamic light.
- * The debug views (`giScene`, `giWorldProbes`) are wave 4's (`giDebugView.ts`). Relies on Babylon internals: `_device`,
- * `_uploadEncoder`, `_hardwareTexture`. Internal: not public API.
+ * The cameras' gathers (`giTask.ts`) read it through `sceneGiInUse`; their textures are `viewTexture`'s (storage
+ * `rgba16float` raw textures the materials sample). Counters are read back through frame commands on the upload encoder.
+ * Relies on Babylon internals: `_device`, `_uploadEncoder`, `_hardwareTexture`. Internal: not public API.
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
-import type { GpuEncoder } from "../gpuKernels/commands";
+import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import type { DistanceField } from "../distanceField";
 import { createGlobalIllumination, type GiDevice } from "../gi/create";
 import type { GiRules } from "../gi/giRules";
-import type { GlobalIllumination } from "../gi/index";
+import type { GiViewTexture, GlobalIllumination } from "../gi/index";
 import { GiLightTable } from "../gi/lights";
 import type { ProbeVolumeSource } from "../probeVolume/selection";
 import { Graphics } from "../Graphics";
@@ -43,9 +46,26 @@ interface Internals {
 /** The sun's angular radius' tangent (0.27°): its field shadow rays' cone. */
 const SUN_CONE_TAN = 0.0047;
 
+const commandsOf = new WeakMap<AbstractEngine, FrameCommands>();
+
+/** The engine's frame commands for GI's counter readback: on Babylon's upload encoder, which runs before the frame's passes. */
+function frameCommands(engine: AbstractEngine, device: GiDevice): FrameCommands {
+  let c = commandsOf.get(engine);
+  if (!c) {
+    c = new FrameCommands(device, {
+      encoder: () => (engine as unknown as Internals)._uploadEncoder,
+      afterFrame: (done) => void engine.onEndFrameObservable.addOnce(done),
+    });
+    commandsOf.set(engine, c);
+  }
+  return c;
+}
+
 /** One scene's GI, its feeds and what the frame wants of it. */
 class SceneGi {
   gi: GlobalIllumination | null = null;
+  /** `gi` and the rules it was made for (`sceneGiInUse`), kept. */
+  readonly inUse = { gi: null as unknown as GlobalIllumination, rules: null as unknown as GiRules };
   private rules: GiRules | null = null;
   private field: DistanceField | null = null;
   private materials: GiMaterialFeed | null = null;
@@ -68,6 +88,7 @@ class SceneGi {
     skyRgbd: false,
     skyMip: 0,
     readCounters: false,
+    commands: undefined as FrameCommands | undefined,
   };
   private skySource: unknown = null;
   private skyView: unknown = null;
@@ -99,6 +120,7 @@ class SceneGi {
     f.sunDirection = this.sun.on ? this.sun.direction : null;
     f.sunIrradiance = this.sun.on ? this.sun.irradiance : null;
     f.readCounters = this.readCounters;
+    if (this.readCounters && e._device) f.commands ??= frameCommands(this.scene.getEngine(), e._device);
     this.readSky();
     gi.encodeFrame(e._uploadEncoder, f);
   }
@@ -142,8 +164,10 @@ class SceneGi {
       setGiLights(this.scene, null, null);
       return;
     }
-    this.gi = createGlobalIllumination(device, { rules, field, volumeTexture: (k, w, h, d) => this.volumeTexture(k, w, h, d) });
+    this.gi = createGlobalIllumination(device, { rules, field, volumeTexture: (k, w, h, d) => this.volumeTexture(k, w, h, d), viewTexture: (w, h, label) => this.viewTexture(w, h, label) });
     if (!this.gi) return;
+    this.inUse.gi = this.gi;
+    this.inUse.rules = rules;
     void this.gi.compiled.then((errors) => {
       if (errors.length) console.warn(`[myco] global illumination: ${errors.join("; ")}`);
     });
@@ -170,6 +194,15 @@ class SceneGi {
     this.volumes.push(t);
     const gpu = (t.getInternalTexture() as unknown as { _hardwareTexture?: { underlyingResource?: unknown } | null } | null)?._hardwareTexture?.underlyingResource ?? null;
     return gpu ? { gpu, handle: t } : null;
+  }
+
+  /** A view's texture: `rgba16float`, written by GI's kernels (storage), sampled by the materials and the debug draw. */
+  private viewTexture(width: number, height: number, label: string): GiViewTexture {
+    const t = new RawTexture(null, width, height, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT, Constants.TEXTURE_CREATIONFLAG_STORAGE);
+    t.name = label;
+    const gpu = (t.getInternalTexture() as unknown as { _hardwareTexture?: { underlyingResource?: { createView(): unknown } } | null } | null)?._hardwareTexture?.underlyingResource;
+    if (!gpu) throw new Error("global illumination: Babylon made no GPU texture");
+    return { view: gpu.createView(), handle: t, destroy: () => t.dispose() };
   }
 
   private make3D(width: number, height: number, depth: number): RawTexture3D {
@@ -202,6 +235,12 @@ export function giWorldFrame(scene: Scene, world: World, readCounters: boolean):
 /** The scene's GI for its readers (the gather, the debug views), or null while none runs. */
 export function sceneGlobalIllumination(scene: Scene): GlobalIllumination | null {
   return scenes.get(scene)?.gi ?? null;
+}
+
+/** The scene's GI and the rules it runs (one kept object), or null while none runs (`giTask.ts`). */
+export function sceneGiInUse(scene: Scene): { readonly gi: GlobalIllumination; readonly rules: GiRules } | null {
+  const s = scenes.get(scene);
+  return s?.gi && !s.gi.lost ? s.inUse : null;
 }
 
 /** GI's frame graph task: the world lighting's update, recorded after the field's and before the frame's passes. */

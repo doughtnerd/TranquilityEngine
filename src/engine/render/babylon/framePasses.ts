@@ -16,6 +16,7 @@
  * | `dbuffer` | W2-A, `decalBuffer.ts` | the DBuffer and its resolve, right after the geometry pass and its write-back |
  * | `post` | W2-D, `postChain.ts` and the flare modules | `lensFlareOcclusion` before the upscaler; Panini, flares and SSLF are in the post chain, which reads the plan |
  * | `manyLights` | ADR 0783 T17, `manyLightsTask.ts` | the many-lights pass, after the geometry pass and DBuffer, before the render pass |
+ * | `gi` | ADR 0784 T40, `giTask.ts` | dynamic GI's gather and reflections, after the many-lights pass; the opaque colour's copy for its history, after the scene passes |
  *
  * Not public API (ADR 0010).
  */
@@ -26,7 +27,7 @@ import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGr
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import type { CameraPassPlan, DBufferRequest, ManyLightsPlan, PlanarPlan, PlanarRequest } from "../passPlan";
+import type { CameraPassPlan, DBufferRequest, GiPassPlan, ManyLightsPlan, PlanarPlan, PlanarRequest } from "../passPlan";
 import type { CameraView } from "./cameraView";
 import type { GeometryHandles, PatchedGeometry } from "./geometryPasses";
 import type { ViewportScale } from "./viewportScale";
@@ -115,12 +116,26 @@ export interface ManyLightsFramePasses {
   add(graph: FrameGraph, scene: Scene, o: FramePassContext & { manyLights: ManyLightsPlan; geometry: Readonly<GeometryHandles> }): FramePassTasks;
 }
 
+/** ADR 0784 §6–§8: dynamic GI's screen gather and traced reflections, and the opaque colour kept for them. */
+export interface GiFramePasses {
+  /** The camera's GI passes (`GiPassPlan`), or null: none (the environment and probe volumes light it). */
+  request(view: CameraView, index: number): GiPassPlan | null;
+  /**
+   * Adds the gather after the geometry pass (`geometry`: its targets, patched by the DBuffer's resolve) and the many-lights
+   * pass, before the render pass, whose opaque materials read its lighting behind the graph's back (`giMaterial.ts`).
+   */
+  add(graph: FrameGraph, scene: Scene, o: FramePassContext & { gi: GiPassPlan; geometry: Readonly<GeometryHandles> }): FramePassTasks;
+  /** Adds the copy of the finished opaque image (`opaque`, the scene colour copy's level 0) into the camera's history, after the scene passes. */
+  addHistory(graph: FrameGraph, scene: Scene, o: FramePassContext & { gi: GiPassPlan; opaque: FrameGraphTextureHandle }): FramePassTasks;
+}
+
 /** A scene's providers, one per slot. */
 export interface FramePassProviders {
   planar?: PlanarFramePasses;
   dbuffer?: DBufferFramePasses;
   post?: PostFramePasses;
   manyLights?: ManyLightsFramePasses;
+  gi?: GiFramePasses;
 }
 
 const providers = new WeakMap<Scene, FramePassProviders>();
@@ -141,5 +156,5 @@ export function provideFramePasses<S extends keyof FramePassProviders>(scene: Sc
 /** @internal The providers of `scene` (the frame graph reads them each frame), or null: none. */
 export function framePassProviders(scene: Scene): Readonly<FramePassProviders> | null {
   const p = providers.get(scene);
-  return p && (p.planar || p.dbuffer || p.post || p.manyLights) ? p : null;
+  return p && (p.planar || p.dbuffer || p.post || p.manyLights || p.gi) ? p : null;
 }

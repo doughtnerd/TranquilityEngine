@@ -34,7 +34,7 @@ export interface ProbeBlendState {
 
 /** The blend, after Babylon computes the primary probe's reflection (the `probeReflection` point, ADR 0222). */
 const WGSL = /* wgsl */ `
-#if defined(MYCO_PROBE_BLEND) && defined(REFLECTION) && defined(REFLECTIONMAP_3D)
+#if defined(MYCO_PROBE_BLEND) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && !defined(MYCO_GI)
 {
   var mycoCoords: vec3f;
   if (uniforms.mycoBlendBoxSize.w > 0.5) {
@@ -66,7 +66,7 @@ const WGSL = /* wgsl */ `
 `;
 
 const GLSL = /* glsl */ `
-#if defined(MYCO_PROBE_BLEND) && defined(REFLECTION) && defined(REFLECTIONMAP_3D)
+#if defined(MYCO_PROBE_BLEND) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && !defined(MYCO_GI)
 {
   vec3 mycoCoords;
   if (mycoBlendBoxSize.w > 0.5) {

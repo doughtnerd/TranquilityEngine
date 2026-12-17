@@ -322,6 +322,41 @@ describe("Graphics", () => {
     }
   });
 
+  it("turns the tier's global illumination and traced reflections off with their switches, unsaved, and back on (ADR 0784 §12)", () => {
+    Graphics._configure(defaultGraphics()); // High: GI "medium", traced reflections "medium"
+    try {
+      const high = Graphics.tier;
+      expect(high.globalIllumination).toBe("medium");
+      expect(high.tracedReflections).toBe("medium");
+      let version = Graphics._version;
+      Graphics.tracedReflections = false;
+      expect(Graphics._version).toBeGreaterThan(version);
+      expect(Graphics.tier.tracedReflections).toBe("off");
+      expect(Graphics.tier.globalIllumination).toBe("medium");
+      expect(Graphics.tier).toBe(Graphics.tier); // one object while nothing changes (read every frame)
+      Graphics.tracedReflections = true;
+      expect(Graphics.tier).toBe(high);
+      // GI off turns traced reflections off with it (they need GI, ADR 0784 §9), whatever their own switch says.
+      Graphics.globalIllumination = false;
+      expect(Graphics.tier.globalIllumination).toBe("off");
+      expect(Graphics.tier.tracedReflections).toBe("off");
+      expect(Graphics.tier.manyLights).toBe("medium");
+      expect(Graphics.quality).toBe("High");
+      // The switches hold over a tier change.
+      Graphics._apply("Ultra");
+      expect(Graphics.tier.globalIllumination).toBe("off");
+      version = Graphics._version;
+      Graphics.globalIllumination = false;
+      expect(Graphics._version).toBe(version);
+      Graphics.globalIllumination = true;
+      expect(Graphics.tier.globalIllumination).toBe("high");
+      expect(Graphics.tier.tracedReflections).toBe("high");
+    } finally {
+      Graphics.globalIllumination = true;
+      Graphics.tracedReflections = true;
+    }
+  });
+
   it("rejects an unknown tier, warns, and leaves the quality unchanged", () => {
     Graphics._configure(defaultGraphics());
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

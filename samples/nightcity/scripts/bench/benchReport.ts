@@ -87,6 +87,10 @@ export interface BenchReport {
   readonly shadows?: "vsm" | "cascades";
   /** `lights=` (ADR 0783 §11): absent when the run followed the tier. */
   readonly lights?: "sampled" | "clustered";
+  /** `gi=` (ADR 0784 §12): the level measured (the tier's, or "off"); absent when the run followed the tier. */
+  readonly gi?: string;
+  /** `reflections=` (ADR 0784 §12): the traced reflections' level measured; absent when the run followed the tier. */
+  readonly reflections?: string;
 }
 
 /** The adapter the page got (`GPUAdapterInfo` for WebGPU; the WebGL2 renderer string otherwise). */
@@ -300,10 +304,10 @@ export interface StationReport {
   readonly pairs: readonly StationPair[];
 }
 
-// --- The shadow and many-lights stations (ADR 0782 §10, 0783 §11) -----------------------------------------------------
+// --- The shadow, many-lights and GI stations (ADR 0782 §10, 0783 §11, 0784 §12) ----------------------------------------
 
 /** How a station's view moves the camera (FeatureStation.ts). */
-export type ViewMotion = "still" | "move" | "turn" | "cut" | "moon" | "avenue";
+export type ViewMotion = "still" | "move" | "turn" | "cut" | "moon" | "avenue" | "signs" | "neon" | "garage";
 
 /** One view of a feature station: its name (the BenchStations child it reads), its motion, and its sampled frames. */
 export interface FeatureView {
@@ -324,12 +328,13 @@ export interface FeaturePair {
 
 /**
  * The shadow station's (`bench: "shadows"`: on is virtual shadow maps, off cascades) or the many-lights station's
- * (`bench: "lights"`: on is the lights sampled, off clustered) whole report. `sides` is what was asked for ("ab" runs
+ * (`bench: "lights"`: on is the lights sampled, off clustered) or the GI station's (`bench: "gi"`: on is GI traced at the
+ * tier's level, off is GI off; `reflections` the traced reflections' level measured) whole report. `sides` is what was asked for ("ab" runs
  * both, in pairs); `labels` names the two sides. Both features are WebGPU's: on WebGL2 the two sides draw alike.
  */
 export interface FeatureStationReport {
   readonly version: number;
-  readonly bench: "shadows" | "lights";
+  readonly bench: "shadows" | "lights" | "gi";
   readonly path: "BenchStations";
   readonly scene: string | null;
   readonly views: readonly FeatureView[];
@@ -345,4 +350,6 @@ export interface FeatureStationReport {
   readonly sides: "ab" | "on" | "off";
   readonly labels: { readonly on: string; readonly off: string };
   readonly pairs: readonly FeaturePair[];
+  /** The GI station's traced reflections (`reflections=`, the level measured), absent when it followed the tier. */
+  readonly reflections?: string;
 }
