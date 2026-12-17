@@ -697,3 +697,23 @@
   Owner: set the flames back to contributing and re-bake (~45 min) if their emission should bake.
 - **Follow-ups closed:** `subsurfaceSampleCount` removed (tests run KSL `mycoSssCount`); `viewValues.ts` lists
   `mycoCookies`/`mycoCookieAtlas`; the `lensflare` and `diffusion` asset kinds were already registered (W2-G).
+
+## 2026-12-17: no-GPU program W2-A merged (CPU pass 3's open list)
+
+- **Probe steady frame:** 35.9 KB a frame → 0 (`meshesProbeSteadyFrame.test.ts`, 240 frames after 20k warm-up).
+  - Renderers with property overrides (the night city's holograms) were synced again every frame; they're now kept,
+    and their probe copies follow a changed override once (about 19 KB a frame). The "rebuilt every other frame"
+    premise didn't reproduce.
+  - Material library about 125 B a frame, model and asset lookups about 0.75 KB, `prepareViews` about 15 KB: all 0.
+- **`viewVisibility.apply`:** about 1.8 KB a frame with two views → 0 (`CascadeUnion` replaces `cascadesOf`).
+- **Default-layer sweep** (`DefaultLayerSweep`, `layerMasks.ts`) reads only meshes added since the last sweep.
+- **Shadow readiness** keeps draws that write their own shadow depth (graphs, terrain): about 445 B per caster per map
+  per frame → 0.
+- **`DrawKey.receiveDecals`:** renderers that refuse decals instance together in their own batches.
+- **Not done:** the walker "proxy" define builds are first draws of individual skinned bodies in two passes, not
+  warm-up misses ("Body:Proxy" is a mesh name); preparing them ahead needs an ADR. `SkinnedMeshRenderer` isn't in the
+  warm set (`scene/warmUp.ts`): an ADR 0080 extension.
+- **Open:** `visibility/views.ts` `cameraView`/`makeView` (about 400 KB over 240 frames), the visibility service
+  (`run`, `select`, `occlude`, `selectLevels`, `pixelRect`/`pixelGrid`), `BabylonProbes.captures()`,
+  `applySlotOverrides`'s iterator, water splash and impact events; a probe copy of an override copy doesn't follow
+  late textures; `CopyTextures.follow` misses `emissiveTexture`.

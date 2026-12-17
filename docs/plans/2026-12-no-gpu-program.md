@@ -13,7 +13,7 @@ the laptop; each wave's report gives the command.
 
 | Wave | Work | State |
 |---|---|---|
-| 1 | W1-A lighting/shadow per-frame allocations (CPU pass 4's open list). W1-B the three Vitest failures on master, `subsurfaceSampleCount` test-only export, `viewValues` cookie names, asset kinds | running |
+| 1 | W1-A lighting/shadow per-frame allocations (CPU pass 4's open list). W1-B the three Vitest failures on master, `subsurfaceSampleCount` test-only export, `viewValues` cookie names, asset kinds | merged |
 | 2 | W2-A mesh feature and material-library allocations (CPU pass 3's open list), `DrawKey.receiveDecals`. W2-B `.mycoclusters` by range, page fetches without a promise each, ADR 0788 (`Graphics.clusters`, `FrameStats` counters), 0784 wave-2 leftovers (`setTerrain`, ray counters, `texture3d` in `visibility.ts`), the export's redundant `.sdf` | |
 | 3 | 0782 wave 3: T10 mover rule, T16 SMRT, T17 fog through coarse pages, T18 debug views, T19 menu/Profiler, T20 sun bands and pool-pressure bias, T21 bench flags (and the night city's `virtualShadows`). 0783: T19 extra-lobe ratio, T23 area lights, T24 debug views, T25 menu/Profiler, T26 bench flags (and `manyLights`) | |
 | 4 | 0782 wave 4: T22 spot and point maps, T23 per-camera slots and local SMRT, T24 local lights' requests. 0784 wave 3: T22–T32 | |
@@ -23,6 +23,7 @@ the laptop; each wave's report gives the command.
 | 8 | 0786 contracts and wave 1 (T1–T11) | |
 | 9 | 0786 wave 2 (T12–T19) | |
 | 10 | 0786 waves 3–4 (T20–T33, T35; T34 waits on the owner's review) | |
+| 2c | Visibility allocations (`visibility/views.ts`, the service, `pass.ts`, levels, pixel rects), `BabylonProbes.captures()`, `applySlotOverrides`, water events; override-copy late textures and `emissiveTexture` following. Records: skinned renderers in the warm set (0080 extension), first-draw define preparation for skinned bodies | |
 | end | affected e2e once, implementation status, master, laptop commands | |
 
 ## Owner calls flagged, not blocking
