@@ -64,6 +64,18 @@ how named) wants its own record.
 
 `Graphics._clusters` (removed; its callers move to `Graphics.clusters`).
 
+## As built (2026-12-17)
+
+- `Graphics.clusters` replaces `_clusters`; `clusterDraws.ts` reads it every frame.
+- `BabylonRenderer.writeFrameStats` copies `clusterStatsOf(scene)` (the totals `clusterDraws` gathers from the
+  readback) into `clusterInstances`, `clusters` and `clusterTriangles`, and writes 0 while `Graphics.clusters` is false.
+  WebGL2 and the null engine read 0 because nothing fills the totals there. Test: `src/engine/tests/frameStatsClusters.test.ts`.
+- The bench: `ClusterStation` keeps the "Clusters On" twin active on both sides and flips `Graphics.clusters`
+  (`true` again at the end and on destroy). The "Clusters Off" twin stays in the scene data, inactive.
+  `benchReport.ts` reads the counters from `FrameStats`. `compare.mjs`'s gate 3 also checks that the off side drew
+  no cluster triangles. `run.mjs` is unchanged (`--station clusters`).
+- No guide page documents `Graphics` or `FrameStats`, so no guide page changed.
+
 ## Open questions
 
 - Per-pass GPU time on `FrameStats`.
