@@ -74,9 +74,9 @@ function heldSource(m: ClusterMesh) {
   const waiting = new Map<number, { resolve: (b: Uint8Array) => void; reject: (e: Error) => void }>();
   const reads: number[] = [];
   const source: ClusterPageSource = {
-    read(page) {
+    read(page, tag, landed) {
       reads.push(page);
-      return new Promise((resolve, reject) => waiting.set(page, { resolve, reject }));
+      waiting.set(page, { resolve: (b) => landed(tag, b), reject: () => landed(tag, null) });
     },
   };
   const bytes = (page: number) => new Uint8Array(Math.min(16, m.pages.byteLength[page])).fill(page);
@@ -189,6 +189,41 @@ describe("cluster streaming (ADR 0781 §6)", () => {
     expect(residentPages(s, 0, m)).toEqual([0, 1, 3]);
     expectTopDown(s, 0, m);
     expect(s.stats).toMatchObject({ residentPages: 3, residentBytes: 300, inFlight: 0, loaded: 3 });
+  });
+
+  it("streams a mesh opened by range from its own pageSource when it is given no source", async () => {
+    const m = mesh(TREE(100), false);
+    const held = heldSource(m);
+    const opened = { ...m, pageSource: held.source };
+    const tg = target();
+    const s = new ClusterStreaming(tg.t, { groups: 64, budgetBytes: 10_000 });
+    expect(s.addMesh(0, opened, 0, null)).toBe(true);
+    expect(held.reads).toEqual([0]);
+    await held.land();
+    s.update();
+    expect(residentPages(s, 0, m)).toEqual([0]);
+  });
+
+  it("places a wanted page of an in-memory mesh at the next update, without waiting for a promise", () => {
+    const m = mesh(TREE(100), true);
+    const tg = target();
+    const s = new ClusterStreaming(tg.t, { groups: 64, budgetBytes: 100 });
+    s.addMesh(0, m, 0, null);
+    expect(residentPages(s, 0, m)).toEqual([0]);
+    s.budgetBytes = 10_000;
+    s.marks(marks(64, [0], [1]));
+    s.update(); // no await between the marks and the update
+    expect(residentPages(s, 0, m)).toEqual([0, 1]);
+    // Many fetches through one slot: it is freed by each update and taken again by the next marks.
+    const one = new ClusterStreaming(target().t, { groups: 64, budgetBytes: 100, maxInFlight: 1 });
+    one.addMesh(0, m, 0, null);
+    one.budgetBytes = 10_000;
+    for (const g of [1, 2, 3, 4, 5, 6]) {
+      one.marks(marks(64, [0], [g]));
+      one.update();
+    }
+    expect(residentPages(one, 0, m)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(one.stats).toMatchObject({ inFlight: 0, loaded: 6 });
   });
 
   it("evicts least recently drawn first and, among equals, the finest level, never what is drawn, depended on or a root", async () => {

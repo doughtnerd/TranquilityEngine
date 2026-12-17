@@ -29,7 +29,7 @@ function entryKind(entry: unknown): string {
   const e = entry as { texture?: { viewDimension: string }; sampler?: unknown; buffer?: { type: string } };
   if (e.texture) return `texture_${e.texture.viewDimension}<f32>`;
   if (e.sampler) return "sampler";
-  return "FieldUniforms";
+  return e.buffer?.type === "storage" ? "FieldCountersAtomic" : "FieldUniforms";
 }
 
 describe("the trace library's WGSL (ADR 0784 §3)", () => {
@@ -66,6 +66,17 @@ describe("the trace library's WGSL (ADR 0784 §3)", () => {
     expect(fieldTraceLoadWgsl(0, 0)).not.toContain("FieldVisibility");
   });
 
+  it("counts each ray into the field's counters, behind the countRays switch", () => {
+    const body = (wgsl: string, fn: string) => wgsl.slice(wgsl.indexOf(`fn ${fn}(`), wgsl.indexOf("\n}\n", wgsl.indexOf(`fn ${fn}(`)));
+    const filtered = fieldTraceWgsl(0, 0);
+    expect(body(filtered, "traceDistanceField")).toContain("fieldCountShadow(r);");
+    expect(body(filtered, "traceFieldHit")).toContain("fieldCountHit(r);");
+    expect(body(fieldVisibilitySource().wgsl(1, 0), "traceDistanceField")).toContain("fieldCountShadow(r);");
+    for (const fn of ["fieldCountShadow", "fieldCountHit"]) expect(body(filtered, fn)).toMatch(/^fn \w+\(r: vec4f\) \{\n  if \(fieldUniforms\.globals\.countRays == 0u\) \{\n    return;/);
+    expect(body(filtered, "fieldCountShadow")).toMatch(/raysShadow[\s\S]*raySteps[\s\S]*raysUnknown/);
+    expect(body(filtered, "fieldCountHit")).toMatch(/raysRadiance[\s\S]*raySteps[\s\S]*raysUnknown[\s\S]*raysMissed/);
+  });
+
   it("wraps toroidally through the sampler, and reads mips explicitly", () => {
     expect(FIELD_SAMPLER_DESCRIPTOR).toMatchObject({ addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat", magFilter: "linear", minFilter: "linear" });
     expect(fieldTraceWgsl(0, 0)).toContain("textureSampleLevel(fieldClipmap3, fieldSampler");
@@ -75,12 +86,12 @@ describe("the trace library's WGSL (ADR 0784 §3)", () => {
   it("is 0783's distance-field visibility source: its two functions, its bindings, the prelude included", () => {
     const source = fieldVisibilitySource();
     expect(source.name).toBe("distanceField");
-    expect(source.bindings).toEqual([...Array(FIELD_CLIPMAPS).keys()].map((k) => ({ offset: k, kind: "texture3d" })).concat([{ offset: FIELD_CLIPMAPS, kind: "uniform" as "texture3d" }]));
+    expect(source.bindings).toEqual([...Array(FIELD_CLIPMAPS).keys()].map((k) => ({ offset: k, kind: "texture3d" })).concat([{ offset: FIELD_CLIPMAPS, kind: "uniform" }, { offset: FIELD_CLIPMAPS + 1, kind: "storage" }]));
     const wgsl = source.wgsl(1, 7);
     expect(wgsl.startsWith(distanceFieldWgsl())).toBe(true);
     expect(wgsl).toMatch(/fn traceDistanceField\(origin: vec3f, goal: vec3f, coneTan: f32\) -> MlTrace/);
     expect(wgsl).toMatch(/fn distanceFieldVoxel\(position: vec3f\) -> f32/);
-    expect([...declarations(wgsl, 1).keys()]).toEqual([7, 8, 9, 10, 11]);
+    expect([...declarations(wgsl, 1).keys()]).toEqual([7, 8, 9, 10, 11, 12]);
     expect(wgsl).not.toMatch(/struct MlTrace/);
   });
 });

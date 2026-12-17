@@ -3,7 +3,8 @@
  * table, each frame. Built-in meshes are analytic shapes; model meshes with a mesh field (an `.sdf` companion or a baked
  * v8 model; builds at import stay gated off, D47) read it from the atlas; meshes without one are rows that merge
  * nothing (`INSTANCE_SOURCE.INDEX_MASK` as their mesh), counted, and shown red by the `fieldMeshes` view.
- * Terrain comes in through `setTerrain` (the terrain plugin's hook, not yet called by the plugin). No Babylon: it reads
+ * Terrain comes in through `setTerrain`, which `distanceFieldTask.ts` calls with the terrains the scene's terrain drawings
+ * hand it (`setSceneFieldTerrain`, from `terrain/terrainDrawing.ts`). No Babylon: it reads
  * the scene through the same module interfaces the mesh sync does (`meshesIfLoaded`, the world's matrices and
  * transform versions), never `meshes.ts`. Internal: not public API.
  *
@@ -60,6 +61,8 @@ interface Entry {
 interface Terrain {
   row: number;
   heightmap: number;
+  /** The heights it was put in with: the same object again is a move. */
+  map: FieldHeightmap;
 }
 
 export interface FeedCounts {
@@ -141,6 +144,11 @@ export class DistanceFieldFeed {
    */
   setTerrain(id: string, matrix: ArrayLike<number> | null, map: FieldHeightmap | null): void {
     const old = this.terrains.get(id);
+    // The same heights moved: only the row's matrix changes (the field merges it as a mover); nothing is uploaded again.
+    if (old && matrix && map && old.map === map) {
+      this.table.setMatrix(old.row, matrix);
+      return;
+    }
     if (old) {
       this.table.remove(old.row);
       this.field.setHeightmap(old.heightmap, null);
@@ -158,7 +166,7 @@ export class DistanceFieldFeed {
     // Ground is solid below: the box reaches a band below the lowest sample.
     const box = [0, lo - 4 * map.cell, 0, (map.columns - 1) * map.cell, hi, (map.rows - 1) * map.cell];
     const row = this.table.add(matrix, { source: (INSTANCE_SOURCE.HEIGHTMAP << INSTANCE_SOURCE.KIND_SHIFT) | heightmap, localBox: box, coverage: 1, flags: 0, material: NONE });
-    this.terrains.set(id, { row, heightmap });
+    this.terrains.set(id, { row, heightmap, map });
   }
 
   /** Every row out (the world is gone or the field is replaced). */

@@ -6,7 +6,7 @@ import type { GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import type { MeshField } from "../../models/distanceField/format";
 import { FieldInstanceTable } from "./instances";
-import { BRICK_VOXELS, FIELD_CLIPMAPS, INSTANCE_SOURCE, NONE } from "./layout";
+import { BRICK_VOXELS, FIELD_CLIPMAPS, FIELD_GLOBALS, FIELD_UNIFORMS, INSTANCE_SOURCE, NONE } from "./layout";
 import { createDistanceField, FIELD_FEATURE, fieldBytes, type FieldDevice } from "./merge";
 import { MERGE_BINDINGS } from "./mergeKernel";
 
@@ -15,11 +15,13 @@ interface Made {
   textures: { label: string; size: number[]; usage: number; mipLevelCount?: number }[];
   textureWrites: { origin: unknown; size: unknown }[];
   bufferWrites: { label: string; offset: number; words: number }[];
+  /** Each write of the uniform block's words. */
+  uniforms: Uint32Array[];
   groups: { entries: { binding: number; resource: unknown }[] }[];
 }
 
 function fakeDevice(features: string[] = [FIELD_FEATURE]): { device: FieldDevice; made: Made } {
-  const made: Made = { calls: [], textures: [], textureWrites: [], bufferWrites: [], groups: [] };
+  const made: Made = { calls: [], textures: [], textureWrites: [], bufferWrites: [], uniforms: [], groups: [] };
   const device: FieldDevice = {
     features: new Set(features),
     createBuffer(d) {
@@ -61,7 +63,9 @@ function fakeDevice(features: string[] = [FIELD_FEATURE]): { device: FieldDevice
     },
     queue: {
       writeBuffer(b, offset, data, _dataOffset, size) {
-        made.bufferWrites.push({ label: (b as unknown as { label: string }).label, offset, words: size ?? (data as Uint32Array).length });
+        const label = (b as unknown as { label: string }).label;
+        made.bufferWrites.push({ label, offset, words: size ?? (data as Uint32Array).length });
+        if (label === "distanceField.uniforms") made.uniforms.push(new Uint32Array((data as Uint32Array).buffer.slice(0)));
       },
       writeTexture(destination, _data, _layout, size) {
         made.textureWrites.push({ origin: (destination as { origin: unknown }).origin, size });
@@ -110,6 +114,7 @@ describe("createDistanceField (ADR 0784 §2, D36)", () => {
         expect(t.usage & 0x08).toBe(0x08); // STORAGE_BINDING
       }
       expect(field.bindings.clipmaps).toHaveLength(FIELD_CLIPMAPS);
+      expect((field.bindings.counters as unknown as { label: string }).label).toBe("distanceField.counters");
       expect(field.fieldSize).toBe(size);
       // No atlas page until a mesh field needs one.
       expect(made.textures.filter((t) => t.label.startsWith("distanceField.atlas"))).toHaveLength(0);
@@ -211,6 +216,25 @@ describe("a frame of the field", () => {
     const blind = encoder();
     field.encodeFrame(blind.e, { eye: [0, 0, 0], cut: false, readCounters: true });
     expect(blind.log).not.toContain("copy");
+  });
+
+  it("has the trace library count its rays only while the counters are read, and clears what it counted", () => {
+    const { field, made } = running();
+    const countRays = () => made.uniforms.at(-1)![FIELD_UNIFORMS.GLOBALS + FIELD_GLOBALS.COUNT_RAYS];
+    field.encodeFrame(encoder().e, { eye: [0, 0, 0], cut: true });
+    field.encodeFrame(encoder().e, { eye: [0, 0, 0], cut: false });
+    expect(countRays()).toBe(0);
+    const read = { eye: [0, 0, 0], cut: false, readCounters: true, afterSubmit: () => {} };
+    field.encodeFrame(encoder().e, read);
+    expect(countRays()).toBe(1);
+    // The frame after the last counted one clears its rays, though it has no work and reads nothing.
+    const after = encoder();
+    field.encodeFrame(after.e, { eye: [0, 0, 0], cut: false });
+    expect(countRays()).toBe(0);
+    expect(after.log).toEqual(["clear distanceField.counters"]);
+    const steady = encoder();
+    field.encodeFrame(steady.e, { eye: [0, 0, 0], cut: false });
+    expect(steady.log).toEqual([]);
   });
 
   it("uploads a mesh field into an atlas page when an instance of it comes into the field, and re-merges its bricks", () => {

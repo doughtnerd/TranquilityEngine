@@ -34,8 +34,8 @@
 import { distanceFieldWgsl, FIELD_CLIPMAPS } from "./layout";
 import { FIELD_TRACE_KSL } from "./traceMath";
 
-/** Bindings the filtered library takes: the clipmap textures, the sampler, the uniform block. */
-export const FIELD_TRACE_BINDING_COUNT = FIELD_CLIPMAPS + 2;
+/** Bindings the filtered library takes: the clipmap textures, the sampler, the uniform block, the counters. */
+export const FIELD_TRACE_BINDING_COUNT = FIELD_CLIPMAPS + 3;
 
 /** Where each resource sits, relative to the caller's first binding. */
 export const FIELD_TRACE_BINDINGS = {
@@ -45,10 +45,12 @@ export const FIELD_TRACE_BINDINGS = {
   SAMPLER: FIELD_CLIPMAPS,
   /** `FieldUniforms` (`layout.ts`). */
   UNIFORMS: FIELD_CLIPMAPS + 1,
+  /** `FieldCounters` (`layout.ts`), read-write storage: rays add to it while `countRays` is set. */
+  COUNTERS: FIELD_CLIPMAPS + 2,
 } as const;
 
-/** Bindings the loaded library takes: the clipmap textures, then the uniform block (no sampler). */
-export const FIELD_TRACE_LOAD_BINDINGS = { CLIPMAPS: 0, UNIFORMS: FIELD_CLIPMAPS, COUNT: FIELD_CLIPMAPS + 1 } as const;
+/** Bindings the loaded library takes: the clipmap textures, the uniform block (no sampler), the counters. */
+export const FIELD_TRACE_LOAD_BINDINGS = { CLIPMAPS: 0, UNIFORMS: FIELD_CLIPMAPS, COUNTERS: FIELD_CLIPMAPS + 1, COUNT: FIELD_CLIPMAPS + 2 } as const;
 
 /** The sampler the filtered library reads with (a `GPUSamplerDescriptor`). */
 export const FIELD_SAMPLER_DESCRIPTOR = {
@@ -67,12 +69,16 @@ export const SHADER_STAGE = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 } as const;
 /** Voxels a shadow ray grows surfaces by (from zero at its origin, back to zero at its goal): keeps sub-voxel walls. */
 export const FIELD_SHADOW_EXPAND = 0.5;
 
-/** The bind-group layout entries of the filtered library's bindings from `first`, visible to `visibility`. */
+/**
+ * The bind-group layout entries of the filtered library's bindings from `first`, visible to `visibility` (fragment or
+ * compute: the counters are writable storage, which vertex shaders can't take).
+ */
 export function fieldTraceLayoutEntries(first: number, visibility: number): unknown[] {
   const entries: unknown[] = [];
   for (let k = 0; k < FIELD_CLIPMAPS; k++) entries.push({ binding: first + FIELD_TRACE_BINDINGS.CLIPMAPS + k, visibility, texture: { sampleType: "float", viewDimension: "3d" } });
   entries.push({ binding: first + FIELD_TRACE_BINDINGS.SAMPLER, visibility, sampler: { type: "filtering" } });
   entries.push({ binding: first + FIELD_TRACE_BINDINGS.UNIFORMS, visibility, buffer: { type: "uniform" } });
+  entries.push({ binding: first + FIELD_TRACE_BINDINGS.COUNTERS, visibility, buffer: { type: "storage" } });
   return entries;
 }
 
@@ -81,6 +87,7 @@ export function fieldTraceLoadLayoutEntries(first: number, visibility: number): 
   const entries: unknown[] = [];
   for (let k = 0; k < FIELD_CLIPMAPS; k++) entries.push({ binding: first + FIELD_TRACE_LOAD_BINDINGS.CLIPMAPS + k, visibility, texture: { sampleType: "unfilterable-float", viewDimension: "3d" } });
   entries.push({ binding: first + FIELD_TRACE_LOAD_BINDINGS.UNIFORMS, visibility, buffer: { type: "uniform" } });
+  entries.push({ binding: first + FIELD_TRACE_LOAD_BINDINGS.COUNTERS, visibility, buffer: { type: "storage" } });
   return entries;
 }
 
@@ -119,6 +126,33 @@ fn fieldHolds(k: u32, p: vec3f, margin: f32) -> bool {
 // A stored value (0..1) back to metres at a level whose voxel is voxel metres (mergeRules' fieldDecode).
 fn fieldMetres(value: f32, voxel: f32) -> f32 {
   return (value * 2.0 - 1.0) * FIELD_BAND_VOXELS * voxel;
+}
+
+// A shadow ray's answer (fieldMarchShadow's: blocked, known, steps, how) into the counters, while they're read.
+fn fieldCountShadow(r: vec4f) {
+  if (fieldUniforms.globals.countRays == 0u) {
+    return;
+  }
+  atomicAdd(&fieldCounters.raysShadow, 1u);
+  atomicAdd(&fieldCounters.raySteps, u32(r.z));
+  if (r.y < 0.5) {
+    atomicAdd(&fieldCounters.raysUnknown, 1u);
+  }
+}
+
+// A radiance ray's answer (fieldMarchHit's: t, hit, steps, how; how 1 left the field) into the counters.
+fn fieldCountHit(r: vec4f) {
+  if (fieldUniforms.globals.countRays == 0u) {
+    return;
+  }
+  atomicAdd(&fieldCounters.raysRadiance, 1u);
+  atomicAdd(&fieldCounters.raySteps, u32(r.z));
+  if (r.w > 0.5 && r.w < 1.5) {
+    atomicAdd(&fieldCounters.raysUnknown, 1u);
+  }
+  if (r.y < 0.5) {
+    atomicAdd(&fieldCounters.raysMissed, 1u);
+  }
 }
 `;
 
@@ -197,11 +231,13 @@ const FIELD_FAR: f32 = 1.0e9;
 
 fn traceDistanceField(origin: vec3f, toPoint: vec3f, coneTan: f32) -> FieldVisibility {
   let r = fieldMarchShadow(origin, toPoint, coneTan, FIELD_SHADOW_EXPAND);
+  fieldCountShadow(r);
   return FieldVisibility(r.x, r.y > 0.5);
 }
 
 fn traceFieldHit(origin: vec3f, dir: vec3f, maxT: f32, expand: f32) -> FieldHit {
   let r = fieldMarchHit(origin, dir, maxT, expand);
+  fieldCountHit(r);
   return FieldHit(r.x, r.y > 0.5, u32(r.z));
 }
 `;
@@ -214,6 +250,7 @@ export function fieldTraceWgsl(group: number, first: number): string {
   return `${textureDeclarations(group, first + FIELD_TRACE_BINDINGS.CLIPMAPS)}
 @group(${group}) @binding(${first + FIELD_TRACE_BINDINGS.SAMPLER}) var fieldSampler: sampler;
 @group(${group}) @binding(${first + FIELD_TRACE_BINDINGS.UNIFORMS}) var<uniform> fieldUniforms: FieldUniforms;
+@group(${group}) @binding(${first + FIELD_TRACE_BINDINGS.COUNTERS}) var<storage, read_write> fieldCounters: FieldCountersAtomic;
 ${COMMON_PRIMITIVES}${SAMPLED_PRIMITIVE}${marchWgsl()}${PUBLIC_FUNCTIONS}${FIELD_RESULTS}`;
 }
 
@@ -225,13 +262,14 @@ ${COMMON_PRIMITIVES}${SAMPLED_PRIMITIVE}${marchWgsl()}${PUBLIC_FUNCTIONS}${FIELD
 export function fieldTraceLoadWgsl(group: number, first: number): string {
   return `${textureDeclarations(group, first + FIELD_TRACE_LOAD_BINDINGS.CLIPMAPS)}
 @group(${group}) @binding(${first + FIELD_TRACE_LOAD_BINDINGS.UNIFORMS}) var<uniform> fieldUniforms: FieldUniforms;
+@group(${group}) @binding(${first + FIELD_TRACE_LOAD_BINDINGS.COUNTERS}) var<storage, read_write> fieldCounters: FieldCountersAtomic;
 ${COMMON_PRIMITIVES}${LOADED_PRIMITIVE}${marchWgsl()}${PUBLIC_FUNCTIONS}`;
 }
 
-/** A binding of `fieldVisibilitySource`: a 3D texture read with `textureLoad`, or the uniform block. */
+/** A binding of `fieldVisibilitySource`: a 3D texture read with `textureLoad`, the uniform block, or the counters. */
 export interface FieldVisibilityBinding {
   readonly offset: number;
-  readonly kind: "texture3d" | "uniform";
+  readonly kind: "texture3d" | "uniform" | "storage";
 }
 
 /**
@@ -240,9 +278,8 @@ export interface FieldVisibilityBinding {
  * `distanceFieldVoxel(position) -> f32`, over the loaded library. Its WGSL starts with `distanceFieldWgsl()`, so the
  * kernel need include nothing else; `MlTrace` is the kernel's.
  *
- * Its clipmaps bind as `kind: "texture3d"`, a kind 0783's contract doesn't have yet (its `"texture"` is a 2D view):
- * 0783's T31 adds it (`{ texture: { sampleType: "unfilterable-float", viewDimension: "3d" } }`, compute visibility).
- * Bind `DistanceField.bindings.clipmaps[0 … 3]` and its `uniforms` at the offsets.
+ * Bind `DistanceField.bindings.clipmaps[0 … 3]` (`texture3d`), its `uniforms` (`uniform`) and its `counters`
+ * (`storage`, read-write: the source's rays count as shadow rays) at the offsets.
  */
 export function fieldVisibilitySource(): {
   readonly name: "distanceField";
@@ -252,6 +289,7 @@ export function fieldVisibilitySource(): {
   const bindings: FieldVisibilityBinding[] = [];
   for (let k = 0; k < FIELD_CLIPMAPS; k++) bindings.push({ offset: FIELD_TRACE_LOAD_BINDINGS.CLIPMAPS + k, kind: "texture3d" });
   bindings.push({ offset: FIELD_TRACE_LOAD_BINDINGS.UNIFORMS, kind: "uniform" });
+  bindings.push({ offset: FIELD_TRACE_LOAD_BINDINGS.COUNTERS, kind: "storage" });
   return {
     name: "distanceField",
     bindings,
@@ -259,6 +297,7 @@ export function fieldVisibilitySource(): {
 ${fieldTraceLoadWgsl(group, firstBinding)}
 fn traceDistanceField(origin: vec3f, goal: vec3f, coneTan: f32) -> MlTrace {
   let r = fieldMarchShadow(origin, goal, coneTan, FIELD_SHADOW_EXPAND);
+  fieldCountShadow(r);
   return MlTrace(r.x, r.y > 0.5);
 }
 

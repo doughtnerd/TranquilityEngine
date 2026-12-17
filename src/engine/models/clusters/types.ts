@@ -290,6 +290,25 @@ export interface ClusterMesh {
    * section. Either way the renderer streams pages into its pool by need and budget (`render/clusters/streaming.ts`).
    */
   readonly pageBytes: Uint8Array | null;
+  /**
+   * Where pages come from when `pageBytes` is null: a file opened by range (`pageSource.ts`'s `openClusterFile`) sets
+   * it, and the renderer's streaming reads each page from it as marks want it. Absent on meshes built in memory (which
+   * are plain typed arrays, so a worker can transfer them).
+   */
+  readonly pageSource?: ClusterPageSource;
+}
+
+/** Called once per `ClusterPageSource.read`: the `tag` it was given and the page's bytes, or null when it couldn't be read. */
+export type ClusterPageLanded = (tag: number, bytes: Uint8Array | null) => void;
+
+/**
+ * A mesh's pages, read one at a time (ADR 0781 §6; the sources are `pageSource.ts`'s). Callback-shaped, not a promise, so
+ * a fetch costs its reader nothing per call: the streaming side keeps one `landed` for every fetch and tells them apart
+ * by `tag`. `landed` may run during `read` (pages in memory) or later (a range read).
+ */
+export interface ClusterPageSource {
+  /** Reads page `page` (`pages.byteLength[page]` bytes) and calls `landed(tag, bytes)` once, with null on failure. */
+  read(page: number, tag: number, landed: ClusterPageLanded): void;
 }
 
 /** What the page split (`pages.ts`) gives back: the DAG's clusters and groups reordered by page, and the pages. */

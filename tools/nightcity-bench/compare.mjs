@@ -23,9 +23,11 @@
 //   (software), GPU time p50 (a real GPU; frame time p50 where there's no GPU time) has a mean no more than its spread
 //   (the sample standard deviation over the pairs; with one pair, `pairedFloor` of the off time);
 // - triangles drawn stay flat: the densest frame of any view draws at most `trianglesSpread` times the cluster
-//   triangles of the emptiest.
+//   triangles of the emptiest (`Graphics.frameStats.clusterTriangles`, ADR 0788, over the on side's frames); and the off
+//   side (`Graphics.clusters` false) draws no cluster triangles at all, so the A/B really compared on with off.
 // The last two need clusters: on a WebGL2 run (clusters are WebGPU's) they're skipped with a printed reason, as the
-// triangles gate is where the build's frame stats carry no cluster counters. A skipped gate never fails.
+// triangles gate is for a report from a build whose frame stats carry no cluster counters (before ADR 0788). A skipped
+// gate never fails.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isMainModule } from "../isMainModule.mjs";
@@ -217,8 +219,19 @@ export function compareStation(report, baseline, { profile, thresholds = THRESHO
     for (const p of report.pairs ?? []) for (const side of ["on"]) for (const view of STATION_VIEWS) if (p[side]?.[view]?.clusters) frames.push({ view, ...p[side][view].clusters.triangles });
     const onRuns = (report.pairs ?? []).flatMap((p) => (p.on ? [p.on] : []));
     if (!onRuns.length) skipped.push({ gate: "triangles flat", reason: "no run with clusters on" });
-    else if (!frames.length) skipped.push({ gate: "triangles flat", reason: "this build's frame stats carry no cluster counters (clusterTriangles), so the triangles drawn can't be read" });
+    else if (!frames.length) skipped.push({ gate: "triangles flat", reason: "this report's frame stats carry no cluster counters (clusterTriangles, public since ADR 0788): a build from before it, so the triangles drawn can't be read" });
     else {
+      // ADR 0788: the off side is `Graphics.clusters` false, which draws no clusters; a cluster triangle there means the
+      // switch didn't take and the A/B compared clusters with clusters. The renderer writes the counters as 0 while the
+      // switch is off, so the readback's lag can't carry the on side's counts into it.
+      let offMax = 0, offView = null;
+      for (const p of report.pairs ?? []) {
+        for (const view of STATION_VIEWS) {
+          const t = p.off?.[view]?.clusters?.triangles;
+          if (t && t.max > offMax) (offMax = t.max), (offView = view);
+        }
+      }
+      if ((report.pairs ?? []).some((p) => p.off)) checks.push({ mode: offView ?? "all", metric: "cluster triangles with clusters off", now: offMax, base: 0, ratio: Number.NaN, limit: "0 (the switch took)", pass: offMax === 0 });
       const lo = frames.reduce((a, f) => (f.min < a.min ? f : a)), hi = frames.reduce((a, f) => (f.max > a.max ? f : a));
       if (hi.max === 0) checks.push({ mode: "all", metric: "cluster triangles", now: 0, base: 0, ratio: Number.NaN, limit: "clusters drew", pass: false });
       else {

@@ -6,16 +6,18 @@
 //   still  the camera held at `ClusterStill`'s pose (`still` frames)
 //   turn   the camera at `ClusterTurn`'s pose turning once round (`turn` frames), the worst case for occlusion
 //
-// and does so with clusters on and with them off, in pairs: the district is built twice from one placement ("Clusters On",
-// whose models are imported as cluster meshes, and "Clusters Off", whose models draw their classic levels), and a run
-// activates one of them. Pair k runs on then off when k is even, off then on when it is odd, so drift in the machine
-// doesn't favour one side. Each run warms up first, then each view holds `settle` frames before its samples (the cluster
-// counters come back from the GPU a few frames late). The report is one console line, `[nightcity-bench] {json}`, a
-// `StationReport` (benchReport.ts); tools/nightcity-bench/compare.mjs reads it.
+// and does so with clusters on and with them off, in pairs: the district's cluster models ("Clusters On", imported as
+// cluster meshes) draw every run, and a run sets the public switch `Graphics.clusters` (ADR 0788) for its side: on, they
+// draw through the GPU-culled cluster pipeline; off, their classic levels. Same models, same frames: only the switch
+// differs. ("Clusters Off", the district's twin built without the cluster import setting, stays inactive: it was the A/B
+// before the switch was public.) Pair k runs on then off when k is even, off then on when it is odd, so drift in the
+// machine doesn't favour one side. Each run warms up first, then each view holds `settle` frames before its samples (the
+// cluster counters, `Graphics.frameStats.clusterTriangles` and the rest, come back from the GPU a few frames late). The
+// report is one console line, `[nightcity-bench] {json}`, a `StationReport` (benchReport.ts);
+// tools/nightcity-bench/compare.mjs reads it.
 //
-// The twins are the A/B until the player has a setting for clusters (ADR 0781 §7's tier settings); then a run switches
-// that and the second set of models goes. Public `myco` API and the browser's own only; like BenchPath.ts it is a system
-// that runs after every script's lateUpdate and needs no node in the scene.
+// Public `myco` API and the browser's own only; like BenchPath.ts it is a system that runs after every script's
+// lateUpdate and needs no node in the scene.
 import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type GameObject, type ISystem, type SystemState } from "myco";
 import { FIXED_DT, applyMode, applySize, findNode, forwardOf, makeOverlay, pathPoints, setView, splinePose } from "./benchCamera";
 import { readBenchFlags, type BenchFlags } from "./benchFlags";
@@ -61,6 +63,7 @@ export class ClusterStationSystem implements ISystem {
   private turn: FixedView | null = null;
   private station: GameObject | null = null;
   private city: GameObject | null = null;
+  /** The district's cluster models (both sides draw them) and their classic twin (kept inactive). */
   private twins: Record<Side, GameObject | null> = { on: null, off: null };
   /** Every run of the plan, in order: which pair and which side. */
   private plan: { pair: number; side: Side }[] = [];
@@ -104,7 +107,10 @@ export class ClusterStationSystem implements ISystem {
   }
 
   onDestroy(): void {
-    if (this.active && this.phase !== "done") Time.timeScale = 1;
+    if (this.active && this.phase !== "done") {
+      Time.timeScale = 1;
+      Graphics.clusters = true;
+    }
   }
 
   // --- Phases ---------------------------------------------------------------------------------------------------------
@@ -173,8 +179,9 @@ export class ClusterStationSystem implements ISystem {
 
   private beginRun(f: BenchFlags): void {
     const { side } = this.plan[this.run]!;
-    this.twins.on!.setActive(side === "on");
-    this.twins.off!.setActive(side === "off");
+    this.twins.on!.setActive(true);
+    this.twins.off!.setActive(false);
+    Graphics.clusters = side === "on";
     this.phase = "warmup";
     this.frame = 0;
     this.view = 0;
@@ -241,6 +248,7 @@ export class ClusterStationSystem implements ISystem {
     if (++this.run < this.plan.length) return this.beginRun(f);
     this.phase = "done";
     Time.timeScale = 1;
+    Graphics.clusters = true;
     void this.finish(f);
   }
 

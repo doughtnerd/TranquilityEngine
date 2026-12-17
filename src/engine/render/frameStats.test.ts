@@ -24,6 +24,9 @@ describe("Graphics.frameStats", () => {
       outputHeight: 0,
       scale: 1,
       backend: "none",
+      clusterInstances: 0,
+      clusters: 0,
+      clusterTriangles: 0,
     });
   });
 

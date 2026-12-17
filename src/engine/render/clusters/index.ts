@@ -181,9 +181,9 @@ export interface ClusterScene {
 
   /**
    * Registers `mesh`: its cull data goes into the tables, its pages into the pool by need and budget
-   * (`streaming.ts`, ADR 0781 §6). Pages come from `pages` (a range-read file, `models/clusters/pageSource.ts`) or, by
-   * default, from `mesh.pageBytes`; with those in memory its root pages are placed now and as many more as the budget
-   * has room for. Null when it doesn't fit the capacities or its roots don't fit the pool: the caller draws it
+   * (`streaming.ts`, ADR 0781 §6). Pages come from `pages`, else `mesh.pageSource` (a file opened by range,
+   * `models/clusters/pageSource.ts`), else `mesh.pageBytes`; with those in memory its root pages are placed now and as
+   * many more as the budget has room for. Null when it doesn't fit the capacities or its roots don't fit the pool: the caller draws it
    * classically.
    */
   addMesh(mesh: ClusterMesh, pages?: ClusterPageSource): ClusterMeshId | null;

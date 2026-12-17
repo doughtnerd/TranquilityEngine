@@ -105,6 +105,18 @@ describe("writeWebBuild", () => {
     expect(written.manifest.files).toContain("models/crate.obj.mycomesh");
   });
 
+  it("leaves out a model's .sdf when its baked file carries the fields, and ships it when it doesn't (ADR 0784 §1)", async () => {
+    const { options, file, project } = setup();
+    const models = { "project.json": "{}", "models/crate.obj": "o crate\n", "models/crate.obj.sdf": new Uint8Array([5]), "models/rock.obj": "o rock\n", "models/rock.obj.sdf": new Uint8Array([6]) };
+    const bake = async (path: string) => ({ bytes: new Uint8Array([77]), dropped: [], carriesFields: path === "models/crate.obj" });
+    const written = await writeWebBuild(plan(Object.keys(models)), { ...options, project: source(models), bake });
+    expect(file("project/models/crate.obj.sdf")).toBeUndefined();
+    expect(written.manifest.files).not.toContain("models/crate.obj.sdf");
+    expect(project.reads).not.toContain("models/crate.obj.sdf");
+    expect(file("project/models/rock.obj.sdf")).toEqual(new Uint8Array([6]));
+    expect(written.manifest.files).toContain("models/rock.obj.sdf");
+  });
+
   it("writes a processed image once, in place of its copy, without reading the original for the copy", async () => {
     const { options, file, project, progress, writes } = setup();
     await writeWebBuild(plan(), options);

@@ -28,14 +28,11 @@ export interface RangeSummary {
 }
 
 /**
- * What the engine may add to `Graphics.frameStats` (ADR 0781 §7): the cluster pipeline's counters (RenderStats' names) and
- * the GPU time of each pass by name (ms; absent or NaN where the adapter has no timestamp queries). They are not in the
- * public `FrameStats` yet, so the bench reads them when a build carries them and records nothing when it doesn't.
+ * What the engine may add to `Graphics.frameStats`: the GPU time of each pass by name (ms; absent or NaN where the adapter
+ * has no timestamp queries). It is not in the public `FrameStats` (ADR 0788 leaves it to a record of its own), so the
+ * bench reads it when a build carries it and records nothing when it doesn't. The cluster counters are public (ADR 0788).
  */
 interface ExtraStats {
-  readonly clusterInstances?: number;
-  readonly clusters?: number;
-  readonly clusterTriangles?: number;
   readonly passMs?: Readonly<Record<string, number>> | null;
 }
 
@@ -62,7 +59,7 @@ export interface ModeReport {
   readonly internal: readonly [number, number];
   readonly output: readonly [number, number];
   readonly scale: number;
-  /** The cluster counters, or null when the build's frame stats carry none (or no frame had any). */
+  /** The cluster counters (`Graphics.frameStats`, ADR 0788), or null from a build whose frame stats carry none. */
   readonly clusters?: ClusterReport | null;
   /** GPU time per pass by name, or null when the build or the adapter gives none. */
   readonly passMs?: Readonly<Record<string, Percentiles>> | null;
@@ -166,11 +163,12 @@ export class ModeSamples {
     this.tris[i] = stats.triangles;
     if (Number.isFinite(stats.gpuMs)) this.gpu[this.gpuN++] = stats.gpuMs;
     const extra = stats as FrameStats & ExtraStats;
-    if (typeof extra.clusterTriangles === "number") {
+    // ADR 0788: 0 where clusters don't draw (WebGL2, `Graphics.clusters` off); a build from before it has none.
+    if (typeof stats.clusterTriangles === "number") {
       const c = this.clusterN++;
-      this.clusterInst[c] = extra.clusterInstances ?? 0;
-      this.clusterVis[c] = extra.clusters ?? 0;
-      this.clusterTris[c] = extra.clusterTriangles;
+      this.clusterInst[c] = stats.clusterInstances;
+      this.clusterVis[c] = stats.clusters;
+      this.clusterTris[c] = stats.clusterTriangles;
     }
     const passes = extra.passMs;
     if (passes) {

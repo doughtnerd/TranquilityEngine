@@ -59,9 +59,10 @@ export function storageBufferFactory(device: GpuDevice, extraUsage = 0): BufferF
  * What a binding holds: `read` a read-only storage buffer (`var<storage, read>`), `storage` a
  * read-write one (`var<storage, read_write>`, atomics too), `texture` an unfilterable float texture
  * (`texture_2d<f32>`, read with `textureLoad`), `writeTexture` a write-only `rgba16float` storage texture
- * (`texture_storage_2d<rgba16float, write>`, written with `textureStore`; ADR 0783's lighting textures).
+ * (`texture_storage_2d<rgba16float, write>`, written with `textureStore`; ADR 0783's lighting textures), `texture3d`
+ * an unfilterable float 3D texture (`texture_3d<f32>`, the distance field's clipmaps), `uniform` a uniform buffer.
  */
-export type GpuBindingKind = "read" | "storage" | "texture" | "writeTexture";
+export type GpuBindingKind = "read" | "storage" | "texture" | "writeTexture" | "texture3d" | "uniform";
 
 export interface GpuBinding {
   binding: number;
@@ -101,7 +102,9 @@ export function bindGroupLayoutEntries(bindings: readonly GpuBinding[]): unknown
       ? { binding, visibility: COMPUTE, texture: { sampleType: "unfilterable-float" } }
       : kind === "writeTexture"
         ? { binding, visibility: COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } }
-        : { binding, visibility: COMPUTE, buffer: { type: kind === "read" ? "read-only-storage" : "storage" } },
+        : kind === "texture3d"
+          ? { binding, visibility: COMPUTE, texture: { sampleType: "unfilterable-float", viewDimension: "3d" } }
+          : { binding, visibility: COMPUTE, buffer: { type: kind === "read" ? "read-only-storage" : kind === "uniform" ? "uniform" : "storage" } },
   );
 }
 

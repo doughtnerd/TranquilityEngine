@@ -146,8 +146,10 @@ export const CLIPMAP_FLAGS = {
  * - `STEPS` (u32): the most steps a ray takes (`fieldSteps`: 64; 32 at `low`).
  * - `COARSE_DISTANCE` (f32): past this distance along a ray only the coarse mip is read (§3's lever; 8 m).
  * - `FRAME` (u32): the frame number (stochastic coverage, jitter).
+ * - `COUNT_RAYS` (u32): 1 while something reads the counters (`readCounters`): the trace library then adds its rays to
+ *   `FIELD_COUNTERS` (atomics, so off otherwise). `SPARE` pads the block to 16 bytes.
  */
-export const FIELD_GLOBALS = { WORDS: 4, CLIPMAP_COUNT: 0, STEPS: 1, COARSE_DISTANCE: 2, FRAME: 3 } as const;
+export const FIELD_GLOBALS = { WORDS: 8, CLIPMAP_COUNT: 0, STEPS: 1, COARSE_DISTANCE: 2, FRAME: 3, COUNT_RAYS: 4, SPARE: 5 } as const;
 
 /** The uniform block `FieldUniforms`: `FIELD_CLIPMAPS` clipmaps, then the globals. */
 export const FIELD_UNIFORMS = { WORDS: FIELD_CLIPMAPS * CLIPMAP.WORDS + FIELD_GLOBALS.WORDS, CLIPMAPS: 0, GLOBALS: FIELD_CLIPMAPS * CLIPMAP.WORDS } as const;
@@ -305,7 +307,16 @@ export const UNIFORM_RECORDS: readonly GpuRecord[] = [
   {
     name: "FieldGlobals",
     words: FIELD_GLOBALS.WORDS,
-    fields: [field("clipmapCount", FIELD_GLOBALS.CLIPMAP_COUNT, "u32"), field("steps", FIELD_GLOBALS.STEPS, "u32"), field("coarseDistance", FIELD_GLOBALS.COARSE_DISTANCE, "f32"), field("frame", FIELD_GLOBALS.FRAME, "u32")],
+    fields: [
+      field("clipmapCount", FIELD_GLOBALS.CLIPMAP_COUNT, "u32"),
+      field("steps", FIELD_GLOBALS.STEPS, "u32"),
+      field("coarseDistance", FIELD_GLOBALS.COARSE_DISTANCE, "f32"),
+      field("frame", FIELD_GLOBALS.FRAME, "u32"),
+      field("countRays", FIELD_GLOBALS.COUNT_RAYS, "u32"),
+      field("spare0", FIELD_GLOBALS.SPARE, "u32"),
+      field("spare1", FIELD_GLOBALS.SPARE + 1, "u32"),
+      field("spare2", FIELD_GLOBALS.SPARE + 2, "u32"),
+    ],
   },
 ];
 

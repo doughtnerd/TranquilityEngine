@@ -428,13 +428,13 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     const carrier = listOf(drawing, 0)[0]!;
     expect(isCarrier(carrier)).toBe(true);
     try {
-      Graphics._clusters = false;
+      Graphics.clusters = false;
       frame();
       const off = feature.prepareViews([view(s, "game", "camera")], null);
       expect(listOf(off, 0).length).toBeGreaterThan(0);
       expect(listOf(off, 0).some(isCarrier)).toBe(false);
     } finally {
-      Graphics._clusters = true;
+      Graphics.clusters = true;
     }
     frame();
     const on = feature.prepareViews([view(s, "game", "camera")], null);

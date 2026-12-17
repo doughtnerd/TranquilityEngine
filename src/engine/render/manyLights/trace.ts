@@ -293,7 +293,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     { binding: 5, kind: "texture" },
   ];
   for (const b of visibility.bindings) {
-    if (b.kind !== "read" && b.kind !== "texture") throw new Error(`many lights trace: a source's ${b.kind} binding isn't supported yet`);
+    if (b.kind === "depthTexture") throw new Error(`many lights trace: a source's ${b.kind} binding isn't supported yet`);
     bindings.push({ binding: b.binding, kind: b.kind });
   }
   return { code, bindings };

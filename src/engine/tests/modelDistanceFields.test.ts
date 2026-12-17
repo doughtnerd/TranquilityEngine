@@ -38,7 +38,9 @@ describe("mesh distance fields at import (ADR 0784 §1)", () => {
     use({ [PATH]: dataUrl(Buffer.from(CUBE)) });
     // Builds run only through an installed host while BUILD_MESH_FIELDS is off (decision D47); the editor installs one once GI reads fields.
     setDistanceFieldHost({ generate: buildMeshField, cache: memoryDistanceFieldCache() });
-    const { bytes } = await bakeModelFile(PATH);
+    const { bytes, carriesFields } = await bakeModelFile(PATH);
+    // Every mesh's field is in the baked file: the game never reads the model's `.sdf`, so the export leaves it out.
+    expect(carriesFields).toBe(true);
     const baked = decodeBakedModel(bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => p)!;
     const [cube] = baked.meshes;
     const f = cube.distanceField!.field;
@@ -61,9 +63,19 @@ describe("mesh distance fields at import (ADR 0784 §1)", () => {
 
   it("bakes none when the sidecar turns them off", async () => {
     use({ [PATH]: dataUrl(Buffer.from(CUBE)), [`${PATH}.meta.json`]: { format: "myco.import@1", distanceField: "off" } });
-    const { bytes } = await bakeModelFile(PATH);
+    const { bytes, carriesFields } = await bakeModelFile(PATH);
     const baked = decodeBakedModel(bytes.buffer as ArrayBuffer, { ...defaultImportSettings(), distanceField: "off" }, (p) => p)!;
     expect(baked.meshes[0].distanceField).toBeUndefined();
+    expect(carriesFields).toBe(true); // off: no field is ever read
+  });
+
+  it("says the baked file lacks a field when the export couldn't build it, so the model's .sdf ships", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    // No host and BUILD_MESH_FIELDS off (D47): the export builds no field, and a game reads the stored `.sdf`.
+    use({ [PATH]: dataUrl(Buffer.from(CUBE)) });
+    const { bytes, carriesFields } = await bakeModelFile(PATH);
+    expect(decodeBakedModel(bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => p)!.meshes[0].distanceField).toBeUndefined();
+    expect(carriesFields).toBe(false);
   });
 
   it("the editor stores <model>.sdf through its host, and a game reads it, or says once that it's stale", async () => {

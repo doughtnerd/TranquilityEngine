@@ -221,8 +221,8 @@ const runOf = (v) => ({ path: v(0), still: v(1), turn: v(2) });
  * A cluster-station report: a pair per entry of `on` and `off` (CPU p50 in ms for every view, or a function of the view
  * index), on WebGPU on a real GPU unless `over` says otherwise.
  */
-function stationReport({ on = [8, 8, 8], off = [10, 10, 10], gpu = false, tris = [3_000_000, 3_300_000, 3_600_000], over = {} } = {}) {
-  const side = (cpu, k) => runOf(() => view(cpu, { gpu: gpu ? cpu * 0.5 : null, tris }));
+function stationReport({ on = [8, 8, 8], off = [10, 10, 10], gpu = false, tris = [3_000_000, 3_300_000, 3_600_000], offTris = tris && [0, 0, 0], over = {} } = {}) {
+  const side = (cpu, t) => runOf(() => view(cpu, { gpu: gpu ? cpu * 0.5 : null, tris: t }));
   return {
     version: 1,
     bench: "clusters",
@@ -240,7 +240,7 @@ function stationReport({ on = [8, 8, 8], off = [10, 10, 10], gpu = false, tris =
     adapter: { vendor: "x", architecture: "y", description: "A GPU", webgl: "", fallback: false },
     software: false,
     clusters: "ab",
-    pairs: on.map((cpu, k) => ({ order: k % 2 ? ["off", "on"] : ["on", "off"], on: side(cpu, k), off: side(off[k], k) })),
+    pairs: on.map((cpu, k) => ({ order: k % 2 ? ["off", "on"] : ["on", "off"], on: side(cpu, tris), off: side(off[k], offTris) })),
     ...over,
   };
 }
@@ -251,7 +251,7 @@ test("station: clusters faster than off, triangles flat, and no baseline: passes
   const r = compareStation(stationReport({ gpu: true }), null);
   assert.deepEqual(r.mismatch, []);
   assert.deepEqual(r.regressions, []);
-  assert.deepEqual(r.checks.map((c) => `${c.mode} ${c.metric}`), ["path on vs off gpuMs p50", "still on vs off gpuMs p50", "turn on vs off gpuMs p50", "all triangles densest/emptiest"]);
+  assert.deepEqual(r.checks.map((c) => `${c.mode} ${c.metric}`), ["path on vs off gpuMs p50", "still on vs off gpuMs p50", "turn on vs off gpuMs p50", "all cluster triangles with clusters off", "all triangles densest/emptiest"]);
   assert.deepEqual(skippedGates(r), ["frame time"]);
   assert.match(r.skipped[0].reason, /no baseline/);
   const text = formatStationComparison(r);
@@ -324,12 +324,24 @@ test("station: a view that drew no cluster triangle fails the triangles gate ins
   assert.equal(compareStation(hole, null).checks.at(-1).ratio, Infinity);
 });
 
+test("station: a cluster triangle with clusters off (Graphics.clusters false, ADR 0788) fails: the switch didn't take", () => {
+  const report = stationReport();
+  report.pairs[1].off.turn = view(10, { tris: [0, 0, 1_200] });
+  const r = compareStation(report, null);
+  assert.deepEqual(failed(r), ["turn cluster triangles with clusters off"]);
+  assert.match(formatStationComparison(r), /FAIL turn\s+cluster triangles with clusters off/);
+  // Only one side measured (clusters=on): nothing to check on the off side.
+  const onOnly = stationReport({ over: { clusters: "on" } });
+  for (const p of onOnly.pairs) delete p.off;
+  assert.ok(!compareStation(onOnly, null).checks.some((c) => c.metric === "cluster triangles with clusters off"));
+});
+
 test("station: no cluster counters in the build's frame stats skips the triangles gate, with its reason", () => {
   const r = compareStation(stationReport({ tris: null }), null);
   assert.deepEqual(r.regressions, []);
   assert.deepEqual(skippedGates(r), ["frame time", "triangles flat"]);
   assert.match(r.skipped[1].reason, /no cluster counters/);
-  assert.match(formatStationComparison(r), /skip triangles flat: this build's frame stats carry no cluster counters/);
+  assert.match(formatStationComparison(r), /skip triangles flat: this report's frame stats carry no cluster counters \(clusterTriangles, public since ADR 0788\)/);
   // The A/B gate doesn't need them.
   assert.equal(r.checks.filter((c) => c.metric.startsWith("on vs off")).length, 3);
 });

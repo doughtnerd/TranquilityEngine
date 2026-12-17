@@ -8,7 +8,8 @@ import { loadMeshes } from "../scene/models";
 import { DEFAULT_LOD_SETTINGS } from "../scene/lod/types";
 import type { ClusterSettings } from "../scene/clusters/types";
 import { decodeBakedModel } from "./bakedModel";
-import { decodeClusterFile } from "./clusters/clusterFile";
+import { decodeClusterFile, readClusterFileHeader } from "./clusters/clusterFile";
+import { memoryByteSource, openClusterFile } from "./clusters/pageSource";
 import { buildClusterMesh } from "./clusters/index";
 import { clusterCacheKey, setLodHost, memoryLodCache } from "./lod/cache";
 import { generateLods } from "./lod/generate";
@@ -141,7 +142,7 @@ describe("cluster meshes of a model (ADR 0781 §1, §2)", () => {
     expect(header(plain.bytes).json.settings.clusters).toBeNull();
   }, 60_000);
 
-  it("load in a game from the baked files alone, every array a view of the cluster file's bytes", async () => {
+  it("load in a game from the baked files alone; a cluster file with no ranges (a data: URL) is read once, its tables views of it", async () => {
     use({ "models/shipped-rock.obj": OBJ_URL, "models/shipped-rock.obj.meta.json": SIDECAR });
     const { bytes, clusters } = await bakeModelFile("models/shipped-rock.obj");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -156,12 +157,75 @@ describe("cluster meshes of a model (ADR 0781 §1, §2)", () => {
     expect(warn).not.toHaveBeenCalled();
     expect(mesh.lods!.levels).toHaveLength(4);
     const c = mesh.lods!.clusters!.mesh;
-    const buffer = c.pageBytes!.buffer;
+    // ADR 0781 §6: pages stream from the page source, never held as one block.
+    expect(c.pageBytes).toBeNull();
+    expect(c.pageSource).toBeDefined();
+    const buffer = c.clusters.boxes.buffer;
     expect(buffer.byteLength).toBe(clusters!.byteLength);
     for (const table of [c.clusters, c.groups, c.bvh, c.pages]) {
       for (const array of Object.values(table)) if (ArrayBuffer.isView(array)) expect(array.buffer).toBe(buffer);
     }
     expect(c.clusters.count).toBe(decodeClusterFile(clusters!.slice().buffer).meshes[0].data.clusters.count);
+  }, 60_000);
+
+  it("load in a game by HTTP range: the cluster file's header, JSON and resident section, then each page as it is read", async () => {
+    use({ "models/served-rock.obj": OBJ_URL, "models/served-rock.obj.meta.json": SIDECAR });
+    const { bytes, clusters } = await bakeModelFile("models/served-rock.obj");
+    const file = clusters!;
+    const whole = decodeClusterFile(file.slice().buffer).meshes[0].data;
+    const ranges: [number, number][] = [];
+    const served = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(".mycomesh")) return new Response(bytes.slice());
+      if (!url.endsWith(".mycoclusters")) return new Response("", { status: 404 });
+      const m = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get("range") ?? "")!;
+      ranges.push([Number(m[1]), Number(m[2]) + 1]);
+      return new Response(file.slice(Number(m[1]), Number(m[2]) + 1), { status: 206 });
+    });
+    vi.stubGlobal("fetch", served);
+    try {
+      use({
+        "models/served-rock.obj": "data:text/plain;base64,",
+        "models/served-rock.obj.mycomesh": "https://game.test/models/served-rock.obj.mycomesh",
+        "models/served-rock.obj.mycoclusters": "https://game.test/models/served-rock.obj.mycoclusters",
+        "models/served-rock.obj.meta.json": SIDECAR,
+      });
+      const [mesh] = await loadMeshes("asset:models/served-rock.obj");
+      const c = mesh.lods!.clusters!.mesh;
+      expect(c.pageBytes).toBeNull();
+      // Nothing past the resident section was read: no page yet.
+      const [pageStart] = readClusterFileHeader(file.slice().buffer).json.pages;
+      expect(ranges.length).toBe(3);
+      for (const [, end] of ranges) expect(end).toBeLessThanOrEqual(pageStart);
+      // A page read lands its bytes, one range each.
+      const last = whole.pages.count - 1;
+      const page = await new Promise<Uint8Array | null>((resolve) => c.pageSource!.read(last, 0, (_, b) => resolve(b)));
+      const at = whole.pages.byteOffset[last];
+      expect(Array.from(page!)).toEqual(Array.from(whole.pageBytes!.subarray(at, at + whole.pages.byteLength[last])));
+      expect(ranges.length).toBe(4);
+      expect(ranges[3][1] - ranges[3][0]).toBe(whole.pages.byteLength[last]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 60_000);
+
+  it("refuse a cluster file opened by range whose resident section isn't the bake's, or a bake that predates range reads", async () => {
+    use({ "models/ranged-rock.obj": OBJ_URL, "models/ranged-rock.obj.meta.json": SIDECAR });
+    const { bytes, clusters } = await bakeModelFile("models/ranged-rock.obj");
+    const warnings: string[] = [];
+    const warn = (m: string) => void warnings.push(m);
+    const open = (b: Uint8Array) => openClusterFile(memoryByteSource(b.slice()));
+    expect(decodeBakedModel(bytes.slice().buffer, settings(), (p) => p, { clusters: await open(clusters!), warn })!.meshes[0].lods!.clusters).toBeDefined();
+    expect(warnings).toEqual([]);
+    const other = clusters!.slice();
+    const [residentAt] = readClusterFileHeader(other.slice().buffer).json.resident;
+    other[residentAt] ^= 0xff; // a byte of the first table changed
+    expect(decodeBakedModel(bytes.slice().buffer, settings(), (p) => p, { clusters: await open(other), warn })!.meshes[0].lods!.clusters).toBeUndefined();
+    const older = rewritten(bytes, 8, (json) => void delete (json.clusters as Record<string, unknown>).residentHash);
+    expect(decodeBakedModel(older, settings(), (p) => p, { clusters: await open(clusters!), warn })!.meshes[0].lods!.clusters).toBeUndefined();
+    // Read whole, the older bake still checks by its whole-file hash.
+    expect(decodeBakedModel(older, settings(), (p) => p, { clusters: clusters!.slice().buffer, warn })!.meshes[0].lods!.clusters).toBeDefined();
+    expect(warnings).toEqual([expect.stringMatching(/ranged-rock\.obj\.mycoclusters wasn't baked with this model/), expect.stringMatching(/ranged-rock\.obj\.mycoclusters was baked before cluster files were read by range; export the game again/)]);
   }, 60_000);
 
   it("draw classic with a warning when the named cluster file is missing or from another bake", async () => {

@@ -543,13 +543,16 @@ describe("the cluster scene's culling (ADR 0781 §4)", () => {
     // A mesh read by range: its root page is fetched and placed at the first upload after it lands.
     let land: (bytes: Uint8Array) => void = () => {};
     const ranged = { ...mesh(1, 1, 64), pageBytes: null } as ClusterMesh;
-    const id = s.scene.addMesh(ranged, { read: () => new Promise<Uint8Array>((resolve) => (land = resolve)) })!;
+    const id = s.scene.addMesh(ranged, { read: (_page, tag, landed) => (land = (bytes) => landed(tag, bytes)) })!;
     s.scene.upload();
     expect(s.tables.calls.filter((c) => c.startsWith("setPage"))).toEqual([]);
     land(new Uint8Array(64));
-    await Promise.resolve();
     s.scene.upload();
     expect(s.tables.calls.filter((c) => c.startsWith("setPage"))).toEqual([`setPage ${id} 0 0`]);
+    // Given no source, a mesh opened by range streams from its own `pageSource`.
+    const own = s.scene.addMesh({ ...ranged, pageSource: { read: (_page, tag, landed) => landed(tag, new Uint8Array(64)) } })!;
+    s.scene.upload();
+    expect(s.tables.calls.filter((c) => c.startsWith(`setPage ${own} 0 `))).toHaveLength(1);
 
     // An in-memory mesh whose page 1 refines page 0, under a 100-byte budget: only the root goes in.
     const t = setup();

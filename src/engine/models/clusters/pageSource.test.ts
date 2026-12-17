@@ -7,7 +7,12 @@ import { buildClusterHierarchy } from "./hierarchy";
 import { packClusterPages } from "./pages";
 import { blobByteSource, httpByteSource, memoryByteSource, memoryPageSource, openClusterFile, type ByteSource } from "./pageSource";
 import { quantizeClusterMesh } from "./quantize";
-import { CLUSTER_NONE, CLUSTER_STREAM, type ClusterMesh } from "./types";
+import { CLUSTER_NONE, CLUSTER_STREAM, type ClusterMesh, type ClusterPageSource } from "./types";
+
+/** Page `page` of `source` with the tag it landed with (sources are callback-shaped: one \`landed\` call a read). */
+function readPage(source: ClusterPageSource, page: number, tag = 0): Promise<{ tag: number; bytes: Uint8Array | null }> {
+  return new Promise((resolve) => source.read(page, tag, (t, bytes) => resolve({ tag: t, bytes })));
+}
 
 /** A version-1 mesh of `clusters` one-group clusters (one page), as the page split encodes it. */
 function version1Mesh(seed: number): ClusterMesh {
@@ -77,12 +82,16 @@ describe("cluster page sources (ADR 0781 §6)", () => {
       for (let m = 0; m < want.length; m++) {
         for (let p = 0; p < want[m].length; p++) {
           const before = reads.length;
-          expect(Array.from(await opened.pages(m).read(p))).toEqual(want[m][p]);
+          const got = await readPage(opened.pages(m), p, 40 + p);
+          expect(got.tag).toBe(40 + p);
+          expect(Array.from(got.bytes!)).toEqual(want[m][p]);
+          expect(opened.content.meshes[m].data.pageSource).toBe(opened.pages(m));
           expect(reads.length).toBe(before + 1); // one range a page
           expect(reads.at(-1)![1]).toBe(opened.content.meshes[m].data.pages.byteLength[p]);
         }
       }
-      await expect(opened.pages(0).read(1)).rejects.toThrow(/page 1 of 1/);
+      expect((await readPage(opened.pages(0), 1)).bytes).toBeNull(); // past the last page: lands null, nothing read
+      expect(opened.byteLength).toBe(bytes.byteLength);
     });
   }
 
@@ -96,7 +105,7 @@ describe("cluster page sources (ADR 0781 §6)", () => {
     const data = opened.content.meshes[0].data;
     const quantized = quantizeClusterMesh(v1);
     expect(data.pageBytes).not.toBeNull();
-    expect(Array.from(await opened.pages(0).read(0))).toEqual(Array.from(quantized.pageBytes!));
+    expect(Array.from((await readPage(opened.pages(0), 0)).bytes!)).toEqual(Array.from(quantized.pageBytes!));
   });
 
   it("refuses what isn't a cluster file, a page past the end and a short or failed HTTP answer", async () => {
@@ -111,10 +120,34 @@ describe("cluster page sources (ADR 0781 §6)", () => {
     expect(Array.from(await httpByteSource("u", rangeServer(bytes, true)).read(30, 2))).toEqual([30, 31]);
   });
 
-  it("serves an in-memory mesh's pages (a mesh built in the editor)", async () => {
+  it("fetches a file whose server ignores ranges once, and serves every later read from that answer", async () => {
+    const bytes = file(meshes());
+    let fetches = 0;
+    const server = rangeServer(bytes, false);
+    const opened = await openClusterFile(httpByteSource("https://game.test/a.mycoclusters", (url, init) => (fetches++, server(url, init))));
+    const want = pagesOf(bytes);
+    for (let m = 0; m < want.length; m++) for (let p = 0; p < want[m].length; p++) expect(Array.from((await readPage(opened.pages(m), p)).bytes!)).toEqual(want[m][p]);
+    expect(fetches).toBe(1);
+  });
+
+  it("lands null for a page whose range read fails, and reads the next one", async () => {
+    const bytes = file(meshes());
+    let down = false;
+    const server = rangeServer(bytes, true);
+    const opened = await openClusterFile(httpByteSource("u", (url, init) => (down ? Promise.resolve(new Response("", { status: 503 })) : server(url, init))));
+    down = true;
+    expect(await readPage(opened.pages(0), 0, 5)).toEqual({ tag: 5, bytes: null });
+    down = false;
+    expect(Array.from((await readPage(opened.pages(0), 0, 6)).bytes!)).toEqual(pagesOf(bytes)[0][0]);
+  });
+
+  it("serves an in-memory mesh's pages (a mesh built in the editor) during the read itself, no promise to wait for", () => {
     const [mesh] = meshes();
     const pages = memoryPageSource(mesh);
-    expect(Array.from(await pages.read(0))).toEqual(Array.from(mesh.pageBytes!.subarray(0, mesh.pages.byteLength[0])));
+    const landed: [number, number[] | null][] = [];
+    pages.read(0, 3, (tag, bytes) => landed.push([tag, bytes && Array.from(bytes)]));
+    pages.read(9, 4, (tag, bytes) => landed.push([tag, bytes && Array.from(bytes)]));
+    expect(landed).toEqual([[3, Array.from(mesh.pageBytes!.subarray(0, mesh.pages.byteLength[0]))], [4, null]]);
     expect(() => memoryPageSource({ ...mesh, pageBytes: null })).toThrow(/aren't in memory/);
   });
 });

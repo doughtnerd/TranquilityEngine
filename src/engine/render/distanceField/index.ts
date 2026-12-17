@@ -114,6 +114,8 @@ export interface DistanceFieldBindings {
   readonly clipmaps: readonly unknown[];
   readonly sampler: unknown;
   readonly uniforms: GpuBuffer;
+  /** The counters (`layout.ts`' `FieldCounters`, read-write storage): the library adds its rays while they're read. */
+  readonly counters: GpuBuffer;
   /** Bumped whenever any of the above is replaced, so callers rebuild their bind groups. */
   readonly version: number;
 }

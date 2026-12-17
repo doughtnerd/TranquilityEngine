@@ -719,6 +719,12 @@ export class BabylonRenderer {
     s.outputHeight = v ? v.outputHeight : engine.getRenderHeight();
     s.scale = v ? v.scale : 1;
     s.backend = engine.isWebGPU ? "webgpu" : (engine as unknown as { _gl?: unknown })._gl ? "webgl2" : "none";
+    // ADR 0788: the cluster counters from the readback `RenderStats` reads (zeros where clusters never drew); 0 while the
+    // switch is off, as the totals stop being gathered then and would hold the last frame that drew clusters.
+    const clusters = clusterStatsOf(this.scene), on = Graphics.clusters;
+    s.clusterInstances = on ? clusters.visibleInstances : 0;
+    s.clusters = on ? clusters.visibleClusters : 0;
+    s.clusterTriangles = on ? clusters.triangles : 0;
     this.lastFrameBegan = began;
     this.frameBegan = -1;
   }
