@@ -79,7 +79,8 @@ describe("the virtual shadow maps' debug views (ADR 0782, T18)", () => {
     expect(virtualShadowDebugMode("vsmCache")).toBe(VSM_DEBUG_MODE.CACHE);
     expect(virtualShadowDebugMode("vsmPool")).toBe(VSM_DEBUG_MODE.POOL);
     expect(virtualShadowDebugMode("vsmRays")).toBe(VSM_DEBUG_MODE.RAYS);
-    expect(virtualShadowDebugMode("lit")).toBeNull();
+    expect(virtualShadowDebugMode("none")).toBeNull();
+    expect(virtualShadowDebugMode("clusters")).toBeNull();
   });
 
   it("makes the pipeline once and draws nothing until it is made", async () => {
