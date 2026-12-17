@@ -15,7 +15,7 @@ var<workgroup> tileRays: atomic<u32>;
 
 // Whether this pixel traces this frame (rate and roughness).
 fn giPixelTraces(px: vec2u, s: GiPixel) -> bool {
-  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky)) {
+  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky, s.planar)) {
     return false;
   }
   return (view.flags & GI_VIEW_REFLECTIONS_FULL) != 0u || giQuarterTraces(px.x, px.y, view.frame);

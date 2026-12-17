@@ -9,6 +9,7 @@
  * `screenProbeTrace`, `screenProbeFilter`, `gatherIntegrate`, `reflectionTrace` and `reflectionResolve` (traced
  * reflections only), `gatherHistory`, and a debug view's entry while one is shown. At `low` only `giDebugWorld` runs.
  */
+import { GEOMETRY_FLAG_RULES } from "../geometryFlags";
 import { GI_BINDINGS, giWorldKernelWgsl } from "./worldKernels";
 import { GI_DEBUG_WGSL } from "./debugKernel";
 import { GATHER_RULES, GATHER_WGSL } from "./gather";
@@ -116,6 +117,7 @@ export function giViewKernelWgsl(): string {
     PROBE_FILTER_RULES.text("wgsl"),
     GATHER_RULES.text("wgsl"),
     GATHER_HISTORY_RULES.text("wgsl"),
+    GEOMETRY_FLAG_RULES.text("wgsl"),
     REFLECTION_RAY_RULES.text("wgsl"),
     REFLECTION_DENOISE_RULES.text("wgsl"),
     SCREEN_PROBES_WGSL,

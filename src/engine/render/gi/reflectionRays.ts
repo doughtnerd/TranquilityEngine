@@ -3,7 +3,9 @@
  * kernel (`reflections.ts`) and run as JavaScript by `reflectionRays.test.ts`. Renderer-neutral, no Babylon. Internal:
  * not public API.
  *
- * - **Which pixels trace** (`giReflectionTraces`, `giQuarterTraces`): at or below `maxRoughnessToTrace`; at `full`
+ * - **Which pixels trace** (`giReflectionTraces`, `giQuarterTraces`): at or below `maxRoughnessToTrace`, and not a
+ *   planar probe's receiver (ADR 0785 §1.4, T24: the geometry pass's flag, `render/geometryFlags.ts`; the planar view is
+ *   that pixel's reflection, so it costs no ray); at `full`
  *   every such pixel, at `quarter` one of each 2 × 2 a frame, in turn. The kernel runs in 8 × 8 tiles and a tile with
  *   no such pixel returns at once (p. 186).
  * - **The ray**: the GGX lobe's visible normals (Heitz, "Sampling the GGX Distribution of Visible Normals", JCGT 7(4),
@@ -14,9 +16,10 @@
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
 export const REFLECTION_RAY_RULES: ShaderSource = shaderSource(/* KSL */ `
-// Whether a pixel traces a reflection ray at all (not the sky, not rougher than maxRoughness).
-FN(KB, giReflectionTraces, KF roughness, KF maxRoughness, KB sky) {
-  return !sky && roughness <= maxRoughness;
+// Whether a pixel traces a reflection ray at all (not the sky, not a planar probe's receiver, not rougher than
+// maxRoughness).
+FN(KB, giReflectionTraces, KF roughness, KF maxRoughness, KB sky, KB planar) {
+  return !sky && !planar && roughness <= maxRoughness;
 }
 
 // At quarter rate: whether pixel (x, y) is this frame's pixel of its 2 x 2 (each in turn over four frames).

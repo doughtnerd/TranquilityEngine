@@ -75,6 +75,36 @@ describe("screen-space reflections in the internal viewport (ADR 0780 §2.2)", (
     });
   }
 
+  for (const language of ["glsl", "wgsl"] as const) {
+    it(`leaves a planar probe's receivers alone: no ray, and the image under them kept (ADR 0785 §1.4, T24; ${language})`, async () => {
+      const { passes, dispose } = make(language);
+      try {
+        const wgsl = language === "wgsl";
+        const trace = (await ready(passes.trace)).fragmentSourceCode;
+        const combine = (await ready(passes.combine)).fragmentSourceCode;
+        const flags = wgsl ? "textureLoad(normalSampler,vec2<i32>(input.vUV*texSize),0).a" : "texelFetch(normalSampler,ivec2(vUV*texSize),0).a";
+        const out = (v: string) => (wgsl ? `fragmentOutputs.color=${v};return fragmentOutputs;` : `gl_FragColor=${v};return;`);
+        for (const code of [trace, combine]) {
+          expect(code).toMatch(wgsl ? /fn mycoPlanarReceiverPixel\(flags: f32\) -> bool/ : /bool mycoPlanarReceiverPixel\(float flags\)/);
+          // Tested at the pixel, right after its normal is read (texSize the drawn rectangle's, as the viewport sets it).
+          const at = code.indexOf(`if (mycoPlanarReceiverPixel(${flags})) {`);
+          expect(at).toBeGreaterThan(code.indexOf("csNormal"));
+          expect(at).toBeLessThan(code.indexOf("csReflectedVector") < 0 ? code.indexOf("reflectionMultiplier") : code.indexOf("csReflectedVector"));
+        }
+        // The trace starts no ray there: the blurred reflections hold nothing at the pixel (the frame always blurs).
+        const traced = trace.slice(trace.indexOf("if (mycoPlanarReceiverPixel("));
+        expect(traced.slice(0, traced.indexOf("}"))).toContain(out(wgsl ? "vec4f(0.)" : "vec4(0.)"));
+        expect(traced.indexOf(out(wgsl ? "vec4f(0.)" : "vec4(0.)"))).toBeLessThan(traced.indexOf("traceScreenSpaceRay1"));
+        // The combiner leaves the image as it is (the planar receiver's own reflection), not darkened under an empty one.
+        const combined = combine.slice(combine.indexOf("if (mycoPlanarReceiverPixel("));
+        expect(combined.slice(0, combined.indexOf("}"))).toContain(out("color"));
+        expect(combined.indexOf(out("color"))).toBeLessThan(combined.indexOf("colorMultiplier"));
+      } finally {
+        dispose();
+      }
+    });
+  }
+
   it("binds this frame's and last frame's sub-rectangles to every pass, read live", async () => {
     const { viewport, passes, dispose } = make("glsl");
     try {

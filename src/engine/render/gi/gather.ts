@@ -51,6 +51,8 @@ struct GiPixel {
   toEye: vec3f,
   roughness: f32,
   f0: vec3f,
+  // A planar probe's receiver (ADR 0785 §1.4): the geometry pass's flag in the normal's alpha.
+  planar: bool,
 }
 
 fn giPixelAt(px: vec2u) -> GiPixel {
@@ -63,8 +65,10 @@ fn giPixelAt(px: vec2u) -> GiPixel {
   }
   s.view = giPixelPosition(vec2f(px), d);
   s.world = giToWorld(s.view);
-  let n = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let nt = textureLoad(normalTex, vec2i(px), 0);
+  let n = nt.xyz;
   s.viewNormal = n / max(length(n), 1e-6);
+  s.planar = mycoPlanarReceiverPixel(nt.a);
   s.normal = giNormalToWorld(s.viewNormal);
   s.toEye = normalize(view.eye - s.world);
   let r = textureLoad(reflectivityTex, vec2i(px), 0);
