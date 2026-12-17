@@ -12,6 +12,10 @@ import { MeshRenderer } from "../components";
 import { DistanceFieldFeed } from "./distanceFieldFeed";
 import { staticContent } from "../staticContent";
 import { STATIC_ROW } from "../staticBlocks";
+import { writeHlodProxyEntry } from "../../models/hlod/proxyFile";
+import { cellKey, cellKeyText } from "../../scene/partition/grid";
+import type { PartitionHlodSetup } from "../../scene/partition/ports";
+import { HlodProxyView } from "../hlod/proxies";
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -215,6 +219,38 @@ describe("the feed across a render origin rebase (ADR 0786 §3.2, T17)", () => {
     feed.update(world);
     expect(feed.table.changedCount).toBe(0);
     staticContent(world).remove(block);
+    feed.update(world);
+    expect(feed.table.count).toBe(0);
+  });
+
+  it("holds a drawn HLOD proxy (ADR 0786 §2.4) as still rows at its origin less the render origin, with the field its entry carries", async () => {
+    const { feed, world } = await setup();
+    const box = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2]);
+    const field = { key: "slab", field: { dims: [2, 2, 2] as const, mipDims: [1, 1, 1] as const, min: [-1, -1, -1] as const, voxel: 2, flags: 0, triangles: 4, voxels: new Uint8Array(8), mip: new Uint8Array(1) } };
+    const streams = { positions: box, normals: null, uvs: null, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] };
+    const meshes = [{ material: "a", streams, indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }, { material: "b", streams, indices: new Uint32Array([0, 1, 2]) }];
+    const bytes = writeHlodProxyEntry({ cell: "0,0,0", layer: "near", origin: [5000, 10, -3000], meshes, sourceTriangles: 3, triangles: 3, bounds: [0, 0, 0, 2, 2, 2] }, null, { fields: [field, null] });
+    const view = new HlodProxyView(world, { settings: { cellSize: 128 } as PartitionHlodSetup["settings"], cells: [{ key: cellKeyText(cellKey(0, 0, 0, 0), true) }], hlodCells: [{ layer: 0, key: "0,0,0", bounds: [0, 0, 0, 0, 0, 0], offset: 0, length: 0 }], layers: [{ cells: 1 }] });
+    let cellShown = false;
+    const input = { cellShown: () => cellShown, proxyReady: () => true, proxyBytes: () => bytes };
+    renderSpace(world).moveTo(4096, 0, -2048);
+    view.select(input, 0);
+    feed.update(world);
+    // The mesh with a field merges it (a mesh number), the one without merges nothing; both at origin − O.
+    expect(feed.table.count).toBe(2);
+    const source = (row: number) => feed.table.u32[row * INSTANCE.WORDS + INSTANCE.SOURCE]!;
+    expect(source(0) >>> INSTANCE_SOURCE.KIND_SHIFT).toBe(INSTANCE_SOURCE.MESH);
+    expect(source(0) & INSTANCE_SOURCE.INDEX_MASK).not.toBe(INSTANCE_SOURCE.INDEX_MASK);
+    expect(source(1) & INSTANCE_SOURCE.INDEX_MASK).toBe(INSTANCE_SOURCE.INDEX_MASK);
+    expect(boxOf(feed, 0)).toEqual([903, 9, -953, 907, 13, -949]); // the field's box: min + dims × voxel
+    // Still: a steady frame changes nothing.
+    feed.table.takeChanges();
+    view.select(input, 0);
+    feed.update(world);
+    expect(feed.table.changedCount).toBe(0);
+    // Its cell shown, the proxy isn't drawn: out of the field.
+    cellShown = true;
+    view.select(input, 0);
     feed.update(world);
     expect(feed.table.count).toBe(0);
   });
