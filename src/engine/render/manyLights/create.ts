@@ -25,6 +25,7 @@ import { MANY_LIGHTS_TIERS, type ManyLightsTier } from "../lights/manyLightRules
 import { ManyLightsCounterReadback } from "./counters";
 import { Denoise, denoiseKernel } from "./denoise";
 import { CHAIN_LEVELS, DepthChain, DEPTH_CHAIN_KERNEL } from "./depthChain";
+import { energyBlocks, ManyLightsEnergy, type EnergyInputs } from "./energy";
 import { ManyLightsDebug, ML_DEBUG_MODE, type DebugInputs } from "./debug";
 import type { ManyLightDescription, ManyLights, ManyLightsCounters, ManyLightsDebugMode, ManyLightsOptions, ManyLightsOutputs, ManyLightsTexture, ManyLightsViewId, ManyLightsViewInputs, ManyLightsViewState, ManyLightsVirtualMaps, ManyLightsVolume, ManyLightsVolumeGrid } from "./index";
 import { PARAMS, SAMPLE, VIEW_FLAGS } from "./layout";
@@ -108,6 +109,10 @@ class View {
   readonly lastView = new Float32Array(16);
   /** Cut the history at the next `setView` (reference mode was turned off). */
   restart = false;
+  /** Whether the lighting's energy is measured (§11), and its pass (made on first use). */
+  measureEnergy = false;
+  energy: ManyLightsEnergy | null = null;
+  energyInputs: EnergyInputs | null = null;
   // The kernels' inputs, rewritten in place when a bound resource changes.
   readonly gridInputs: { params: GpuBuffer; lights: GpuBuffer; chain: GpuBuffer; samples: GpuBuffer; version: number };
   readonly samplingInputs: Parameters<Sampling["encode"]>[1];
@@ -216,6 +221,7 @@ class View {
     this.readback.dispose();
     for (const t of this.textures) t.destroy();
     this.debug?.dispose();
+    this.energy?.dispose();
     this.debugTexture?.destroy();
     this.referencePass?.dispose();
   }
@@ -379,7 +385,7 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       if (v.width === 0 || v.height === 0) return;
       v.words[PARAMS.LIGHT_COUNT] = table.count;
       commands.write(v.params, 0, v.words);
-      v.readback.request(commands, v.grid.buffers.counters);
+      v.readback.request(commands, v.grid.buffers.counters, v.measureEnergy ? energyBlocks(v.width, v.height) : 0);
       if (inputs.version !== v.boundInputs || table.version !== v.boundTable) {
         v.boundInputs = inputs.version;
         v.boundTable = table.version;
@@ -419,6 +425,10 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
         v.referenceFrames = Math.min(REFERENCE_FRAMES, v.referenceFrames + 1);
       } else v.denoise.encode(encoder, v.denoiseInputs, v.width, v.height);
       v.readback.setReferenceFrames(v.reference ? v.referenceFrames : 0);
+      if (v.measureEnergy) {
+        const inputs = (v.energyInputs ??= { params: v.params, diffuse: v.textures[0].storage, specular: v.textures[1].storage, counters: v.grid.buffers.counters, version: 0 });
+        (v.energy ??= new ManyLightsEnergy(device)).encode(encoder, inputs, v.width, v.height);
+      }
       if (v.debugMode >= 0) encodeDebug(encoder, v);
       v.volumeInputs.virtualMaps = v.traceInputs.virtualMaps;
       v.volumeInputs.distanceField = v.traceInputs.distanceField;
@@ -457,6 +467,10 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       v.reference = on;
       v.referenceFrames = 0;
       if (!on) v.restart = true;
+    },
+
+    setEnergy(id: ManyLightsViewId, on: boolean): void {
+      viewOf(id).measureEnergy = on;
     },
 
     dispose(): void {

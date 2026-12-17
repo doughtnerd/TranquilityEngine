@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compare, compareFeatureStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
+import { compare, compareFeatureStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, framesToReference, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
 
 /** A report with one mode, `over` replacing any of its numbers. */
 function report({ software = true, gpu = null, cpu = 10, draws = 400, tris = 100_000, modes, ...rest } = {}) {
@@ -510,6 +510,40 @@ test("lights station: sampled no slower than clustered at the avenue, the avenue
   // Sampled slower than clustered at the avenue.
   const slow = (v) => (v === "avenue" ? 11 : 10);
   assert.deepEqual(failed(compareFeatureStation(featureReport("lights", { on: [slow, slow, slow] }), null)), ["avenue sampled vs clustered gpuMs p50"]);
+});
+
+/** `report` with every run of `side` changed by `edit(run, viewName)` (in place; returns the report). */
+function editRuns(report, side, edit) {
+  for (const p of report.pairs) if (p[side]) for (const [name, run] of Object.entries(p[side])) edit(run, name);
+  return report;
+}
+const lightCounts = (rows, grid, pages) => ({ samples: 90, rows: { min: rows, p50: rows, max: rows }, gridIndices: { min: grid, p50: grid, max: grid }, pagesRequested: { min: pages, p50: pages, max: pages } });
+
+test("lights station: the counters at each sampled view within ±3 % of the baseline's (ADR 0783 §11)", () => {
+  const counted = (scale = 1) => editRuns(featureReport("lights"), "on", (run) => (run.lights = lightCounts(520, Math.round(9000 * scale), 40)));
+  const same = compareFeatureStation(counted(), counted());
+  assert.deepEqual(same.regressions, []);
+  assert.equal(same.checks.filter((c) => c.metric.endsWith("p50") && c.limit === "±3%").length, LIGHT_VIEWS.length * 3);
+  assert.ok(!skippedGates(same).includes("counters"));
+  assert.deepEqual(failed(compareFeatureStation(counted(1.05), counted())), LIGHT_VIEWS.map((v) => `sampled ${v} gridIndices p50`));
+  // A baseline from a build without the counters, or none: skipped with the reason.
+  assert.match(compareFeatureStation(counted(), featureReport("lights")).skipped.find((s) => s.gate === "counters").reason, /no many-lights counters/);
+  assert.match(compareFeatureStation(counted(), null).skipped.find((s) => s.gate === "counters").reason, /no baseline/);
+});
+
+test("lights station: at most 8 frames after the turn to 90 % of the reference's energy, the worst sampled run counting", () => {
+  assert.equal(framesToReference({ energy: [null, 0.5, 0.8, 0.95, 1], reference: 1 }, 0.9), 3);
+  assert.equal(framesToReference({ energy: [0.1, 0.2], reference: 1 }, 0.9), 3); // never: its frames plus one
+  assert.equal(framesToReference({ energy: [1], reference: 0 }, 0.9), null);
+  const turning = (frames) => editRuns(featureReport("lights"), "on", (run, view) => view === "turn" && (run.convergence = { energy: Array.from({ length: 24 }, (_, k) => (k >= frames ? 1 : 0.5)), reference: 1, referenceFrames: 64 }));
+  const fast = compareFeatureStation(turning(6), null);
+  assert.deepEqual(fast.regressions, []);
+  assert.deepEqual(fast.checks.filter((c) => c.mode === "turn").map((c) => [c.metric, c.now]), [["sampled frames to 90 % of the reference", 6]]);
+  assert.ok(!skippedGates(fast).includes("turn convergence"));
+  assert.deepEqual(failed(compareFeatureStation(turning(12), null)), ["turn sampled frames to 90 % of the reference"]);
+  // Without the record (no route to reference mode) or off a real GPU: skipped, with the reason.
+  assert.match(compareFeatureStation(featureReport("lights"), null).skipped.find((s) => s.gate === "turn convergence").reason, /no route to reference mode/);
+  assert.match(compareFeatureStation(turning(6).software ? turning(6) : { ...turning(6), software: true }, null).skipped.find((s) => s.gate === "turn convergence").reason, /software rendering/);
 });
 
 test("feature stations: the steps' GPU time per pass is held to the record's budget at the first three views", () => {

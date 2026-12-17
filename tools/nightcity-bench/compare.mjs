@@ -316,7 +316,7 @@ const FEATURE_SAME = ["bench", "path", "views", "tier", "upscaling", "backend", 
  */
 export const FEATURE_LIMITS = Object.freeze({
   shadows: Object.freeze({ passPrefix: "virtualShadows", stepsMs: 2.2, stepViews: Object.freeze(["plaza", "walk", "car"]) }),
-  lights: Object.freeze({ passPrefix: "manyLights", stepsMs: 4.0, stepViews: Object.freeze(["plaza", "walk", "car"]), flatness: 0.15 }),
+  lights: Object.freeze({ passPrefix: "manyLights", stepsMs: 4.0, stepViews: Object.freeze(["plaza", "walk", "car"]), flatness: 0.15, turnFrames: 8, turnShare: 0.9 }),
   // ADR 0784 §10's diffuse total (field, voxel lighting, world probes, screen probes, gather, filter), §12's stations 9–11.
   gi: Object.freeze({ passPrefix: "gi", stepsMs: 3.5, stepViews: Object.freeze(["plaza", "walk", "car"]), turnFrames: 16, followFrames: 20 }),
 });
@@ -327,6 +327,38 @@ const FEATURE_TEXT = Object.freeze({
   lights: { labels: { on: "sampled", off: "clustered" }, needs: "the many-lights pass needs", counters: "light table, grid or page", adr: "0783 §10" },
   gi: { labels: { on: "gi", off: "off" }, needs: "global illumination needs", counters: "field instance, merged brick or traced probe", adr: "0784 §11" },
 });
+
+/** The many-lights counters the container gate holds, as the runs carry them (`ModeReport.lights`, benchReport.ts). */
+const LIGHT_COUNTERS = ["rows", "gridIndices", "pagesRequested"];
+
+/**
+ * Frames after the turn until the lighting's energy reaches `share` of the reference's (`convergence.energy`: per frame
+ * after the turn, null where no counters described it; `convergence.reference`), or null without a reference. A run that
+ * never gets there counts its held frames plus one.
+ */
+export function framesToReference(convergence, share) {
+  const ref = convergence?.reference;
+  if (!(ref > 0)) return null;
+  const energy = convergence.energy ?? [];
+  for (let k = 0; k < energy.length; k++) if (energy[k] !== null && energy[k] >= share * ref) return k;
+  return energy.length + 1;
+}
+
+/** The turn gate (ADR 0783 §11, station 4): each sampled run's turn view, the worst run's frames to the reference. */
+function turnConvergence(report, views, limit, label, blocked, checks, skipped) {
+  const gate = "turn convergence";
+  if (!views.includes("turn")) return skipped.push({ gate, reason: "the report has no turn view" });
+  if (blocked) return skipped.push({ gate, reason: blocked });
+  const runs = runsOf(report, "on", "turn");
+  if (!runs.length) return skipped.push({ gate, reason: `no ${label.on} run of the turn` });
+  const frames = runs.map((r) => framesToReference(r.convergence, limit.turnShare));
+  if (frames.some((f) => f === null)) {
+    const reason = runs.some((r) => r.convergence) ? "reference mode gave no energy at the turn's end (the pass didn't run, or the lighting is black there)" : "the turn view has no convergence record: the player had no route to reference mode (a page without `?bench=`, or a build from before ADR 0783's waves 3–5)";
+    return skipped.push({ gate, reason });
+  }
+  const worst = Math.max(...frames);
+  checks.push({ mode: "turn", metric: `${label.on} frames to ${Math.round(limit.turnShare * 100)} % of the reference`, now: worst, base: limit.turnFrames, ratio: worst / limit.turnFrames, limit: `≤ ${limit.turnFrames} frames`, pass: worst <= limit.turnFrames });
+}
 
 /** A feature station's views by name, in order (the report's `views`, or none). */
 const viewNames = (report) => (report.views ?? []).map((v) => v.name);
@@ -343,13 +375,16 @@ function sideStat(report, side, view, read) {
  * Compare a shadow- or many-lights-station `report` with `baseline` (null: none), as `compareStation` does the cluster
  * station's. Gates:
  * - frame time against the baseline, per side and view (M2's limits, as the cluster station);
- * - counters (container): pages requested and drawn (shadows) or table rows, grid indices and requested pages (lights)
- *   within ±3 % at fixed poses: the frame stats carry none yet, so skipped with its reason until they do;
+ * - counters (container): lights, table rows, grid indices and requested pages (`Graphics.frameStats`' `sampledLights`,
+ *   `lightGridIndices`, `lightPagesRequested`; the run's `lights` per view) at each view of the sampled side within ±3 %
+ *   of the baseline's (p50 over the samples, median over the pairs); shadows, pages requested and drawn: the frame stats
+ *   carry none yet, so skipped with its reason until they do;
  * - on a real GPU: shadows, `vsm` GPU p95 no worse than `cascades` at every view (paired, within the pairs' spread);
  *   lights, `sampled` no slower than `clustered` at the avenue (paired, GPU p50), and the avenue's GPU p50 within 15 % of
  *   the plaza's with the lights sampled; both, the feature's steps (per-pass GPU times) within the record's budget at
  *   the first three views, skipped where the frame stats carry no per-pass times;
- * - lights' frames to 90 % of the reference after the turn need reference mode (ADR 0783 §10): skipped until it exists.
+ * - lights, on a real GPU: at most `turnFrames` frames after the turn until the lighting's energy reaches `turnShare` of
+ *   reference mode's at the same pose (the turn view's `convergence`, per sampled run; the worst run counts).
  * Both features are WebGPU's: on WebGL2 the two sides draw alike, so the A/B gates are skipped with that reason. Software
  * rendering's times say nothing of GPU cost, so there the A/B gates are skipped too (the container's gates are the
  * counters and CPU time).
@@ -383,8 +418,25 @@ export function compareFeatureStation(report, baseline, { profile, thresholds = 
     }
   }
 
-  // Gate 2 (container): the feature's counters at fixed poses. Not in the frame stats yet (ADR 0782 §8, 0783 §10, 0784 §11).
-  skipped.push({ gate: "counters", reason: `the frame stats carry no ${text.counters} counters yet (ADR ${text.adr}), so they can't be held within ±${Math.round(thresholds.counts * 100)}%` });
+  // Gate 2 (container): the feature's counters at fixed poses. Many lights' are in the frame stats (ADR 0783 §10); the
+  // shadows' and GI's not yet (ADR 0782 §8, 0784 §11).
+  if (feature !== "lights") skipped.push({ gate: "counters", reason: `the frame stats carry no ${text.counters} counters yet (ADR ${text.adr}), so they can't be held within ±${Math.round(thresholds.counts * 100)}%` });
+  else if (!baseline) skipped.push({ gate: "counters", reason: "no baseline to compare with (--update-baseline records this report as one)" });
+  else if (mismatch.length) skipped.push({ gate: "counters", reason: "the report and the baseline can't be compared (see above)" });
+  else {
+    let gated = 0, missing = false;
+    for (const view of views) {
+      const now = runsOf(report, "on", view), base = runsOf(baseline, "on", view);
+      if (!now.length || !base.length) continue;
+      if (!now.every((r) => r.lights) || !base.every((r) => r.lights)) {
+        missing = true;
+        continue;
+      }
+      for (const key of LIGHT_COUNTERS) checks.push(within(`${label.on} ${view}`, `${key} p50`, median(now.map((r) => r.lights[key].p50)), median(base.map((r) => r.lights[key].p50)), thresholds.counts));
+      gated++;
+    }
+    if (!gated) skipped.push({ gate: "counters", reason: missing ? "a run's frame stats carry no many-lights counters (sampledLights, public since ADR 0783's waves 3–5): a build from before them" : `the report and the baseline have no ${label.on} view in common` });
+  }
 
   // The owner's gates need both features able to run, and GPU time.
   const blocked =
@@ -440,7 +492,7 @@ export function compareFeatureStation(report, baseline, { profile, thresholds = 
       if (!avenue || !plaza) skipped.push({ gate: "avenue flat", reason: `no ${label.on} run of the avenue and the plaza` });
       else checks.push({ mode: "avenue", metric: `${label.on} ${metric} p50 vs plaza`, now: avenue.mean, base: plaza.mean, ratio: avenue.mean / plaza.mean, limit: `≤×${1 + limit.flatness}`, pass: avenue.mean <= plaza.mean * (1 + limit.flatness) + 1e-9 });
     }
-    skipped.push({ gate: "turn convergence", reason: "frames to 90 % of the reference's energy need reference mode (ADR 0783 §10), which isn't built yet" });
+    turnConvergence(report, views, limit, label, blocked, checks, skipped);
   }
   // The feature's steps within budget at the first three views.
   if (blocked) skipped.push({ gate: "steps within budget", reason: blocked });

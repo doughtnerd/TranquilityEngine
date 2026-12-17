@@ -276,6 +276,13 @@ export interface ManyLightsCounters {
    * 0 out of reference mode (§10, T24).
    */
   readonly referenceFrames: number;
+  /**
+   * The mean luminance (pre-exposed, Rec. 709) of the lighting the materials read, diffuse and specular, over the
+   * internal viewport (§11's turn gate, `energy.ts`); 0 while not measured (`setEnergy`).
+   */
+  readonly energy: number;
+  /** Frames between the frame the GPU counters above describe and the latest `encodeView` (the readback's lag). */
+  readonly late: number;
 }
 
 /**
@@ -346,6 +353,8 @@ export interface ManyLights {
    * Turning it off cuts the view's history.
    */
   setReference(view: ManyLightsViewId, on: boolean): void;
+  /** Measure `view`'s lighting energy (`ManyLightsCounters.energy`) from its next `encodeView` on: one small pass. */
+  setEnergy(view: ManyLightsViewId, on: boolean): void;
 
   dispose(): void;
 }

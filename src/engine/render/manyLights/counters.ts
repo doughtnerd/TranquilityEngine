@@ -12,6 +12,7 @@
 import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import { GpuReadback, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import type { ManyLightsCounters } from "./index";
+import { ENERGY_SCALE } from "./energy";
 import { COUNTERS } from "./layout";
 
 type MutableCounters = { -readonly [K in keyof ManyLightsCounters]: ManyLightsCounters[K] };
@@ -39,14 +40,28 @@ export class ManyLightsCounterReadback {
     meanListLength: 0,
     historyResets: 0,
     referenceFrames: 0,
+    energy: 0,
+    late: 0,
   };
   private readonly readback: GpuReadback;
   private readonly done = (data: ArrayBuffer): void => this.read(data);
   private readonly resolveSlot: (() => void)[] = [];
   private pending = -1;
   private source: GpuBuffer | null = null;
+  /** Requests so far (one an `encodeView`); per slot, the frame its copy describes and that frame's energy blocks. */
+  private frames = 0;
+  private readonly slotFrame = new Float64Array(SLOTS);
+  private readonly slotBlocks = new Float64Array(SLOTS);
+  /** The frame the counters describe (-1: none yet), and the blocks of the frame last encoded (0: energy not measured). */
+  private measured = -1;
+  private blocks = 0;
+  private reading = 0;
   private readonly copy = (encoder: GpuEncoder): void => {
     this.pending = this.source ? this.readback.record(encoder, this.source) : -1;
+    if (this.pending >= 0) {
+      this.slotFrame[this.pending] = this.frames - 2;
+      this.slotBlocks[this.pending] = this.blocks;
+    }
   };
 
   /** `poolCapacity`: the view's grid's (`LightGrid.poolCapacity`). */
@@ -56,7 +71,11 @@ export class ManyLightsCounterReadback {
   ) {
     this.counters = this.values;
     this.readback = new GpuReadback(device, COUNTERS.WORDS * 4, "many lights counters", SLOTS);
-    for (let s = 0; s < SLOTS; s++) this.resolveSlot.push(() => this.readback.resolve(s, this.done));
+    for (let s = 0; s < SLOTS; s++)
+      this.resolveSlot.push(() => {
+        this.reading = s;
+        this.readback.resolve(s, this.done);
+      });
   }
 
   /** The table's rows this frame. */
@@ -69,10 +88,16 @@ export class ManyLightsCounterReadback {
     this.values.referenceFrames = frames;
   }
 
-  /** Copies `source` (the view's counters buffer) on `commands`, before the view's grid clears it, and maps it once submitted. */
-  request(commands: GpuCommands, source: GpuBuffer): void {
+  /**
+   * Copies `source` (the view's counters buffer, last frame's) on `commands`, before the view's grid clears it, and maps
+   * it once submitted. `blocks`: this frame's energy blocks (`energy.ts`' `energyBlocks`), 0 when it isn't measured.
+   */
+  request(commands: GpuCommands, source: GpuBuffer, blocks = 0): void {
     this.source = source;
+    this.frames++;
+    if (this.measured >= 0) this.values.late = this.frames - 1 - this.measured;
     commands.record(this.copy);
+    this.blocks = blocks;
     if (this.pending >= 0) commands.submitted(this.resolveSlot[this.pending]!);
   }
 
@@ -99,5 +124,9 @@ export class ManyLightsCounterReadback {
     const tiles = w[COUNTERS.LIST_TILES]!;
     c.meanListLength = tiles > 0 ? w[COUNTERS.LIST_ENTRIES]! / tiles : 0;
     c.historyResets = w[COUNTERS.HISTORY_RESETS]!;
+    const blocks = this.slotBlocks[this.reading]!;
+    c.energy = blocks > 0 ? w[COUNTERS.ENERGY]! / (ENERGY_SCALE * blocks) : 0;
+    this.measured = this.slotFrame[this.reading]!;
+    c.late = this.frames - 1 - this.measured;
   }
 }

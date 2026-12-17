@@ -185,6 +185,7 @@ export const VIEW_FLAGS = { CUT: 1, DEPTH_SKIP: 2 } as const;
  * - `PAGES_REQUESTED`: virtual-map pages the samples asked for (wave 3).
  * - `LIST_ENTRIES`, `LIST_TILES`: visible-list entries written and tiles with a list (their mean length).
  * - `HISTORY_RESETS`: pixels whose history was rejected (wave 2).
+ * - `ENERGY`: the lighting's mean luminance per 8 × 8 block, fixed point, summed (`energy.ts`; only while measured).
  */
 export const COUNTERS = {
   WORDS: 16,
@@ -203,7 +204,7 @@ export const COUNTERS = {
   LIST_ENTRIES: 12,
   LIST_TILES: 13,
   HISTORY_RESETS: 14,
-  PAD: 15,
+  ENERGY: 15,
 } as const;
 
 /** "No index" in any record. */
@@ -296,7 +297,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("listEntries", COUNTERS.LIST_ENTRIES, true),
       u32("listTiles", COUNTERS.LIST_TILES, true),
       u32("historyResets", COUNTERS.HISTORY_RESETS, true),
-      u32("pad", COUNTERS.PAD),
+      u32("energy", COUNTERS.ENERGY, true),
     ],
   },
 ];

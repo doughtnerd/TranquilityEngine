@@ -145,6 +145,27 @@ describe("createManyLights", () => {
     ml.encodeView(plain, v, inputs);
     expect(plain.log.filter((l) => l.startsWith("pipeline main")).length).toBe(steps.filter((l) => l.startsWith("pipeline main")).length - 1);
   });
+  it("measures the lighting's energy after the filters only while asked, on the view's counters (§11)", () => {
+    const { gpu, ml } = setup();
+    ml.setLights([light(0)], 1);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    const plain = gpu.encoder();
+    ml.encodeView(plain, v, inputs);
+    ml.setEnergy(v, true);
+    ml.setView(v, state());
+    const enc = gpu.encoder();
+    ml.encodeView(enc, v, inputs);
+    const passes = (e: typeof enc) => e.log.filter((l) => l.startsWith("pipeline"));
+    expect(passes(enc)).toEqual([...passes(plain), "pipeline main"]);
+    const energy = gpu.groups.at(-1)!;
+    expect(energy.entries).toHaveLength(4);
+    ml.setEnergy(v, false);
+    ml.setView(v, state());
+    const off = gpu.encoder();
+    ml.encodeView(off, v, inputs);
+    expect(passes(off)).toEqual(passes(plain));
+  });
   it("hands the scene's distance field to the trace and the volume (T31)", () => {
     const grid = { columns: 160, rows: 90, slices: 64, start: 0.5, end: 100, anisotropy: 0.2, frame: 3 };
     const { gpu, ml } = setup("medium");

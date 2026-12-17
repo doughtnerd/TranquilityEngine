@@ -126,6 +126,8 @@ class ManyLightsHost {
   debugCamera: Camera | null = null;
   debugMode: ManyLightsDebugMode | null = null;
   reference = false;
+  /** Whether the views measure their lighting's energy (`Graphics.frameStats.lightEnergy` is read, §11). */
+  energy = false;
   /** Each registered camera and the scene frame it last ran the pass in. */
   private readonly ran = new Map<Camera, number>();
   private swept = -1;
@@ -400,6 +402,7 @@ class ManyLightsTask extends FrameGraphTask {
     const shown = host.debugCamera === this.camera;
     module.setDebug(id, shown ? host.debugMode : null);
     module.setReference(id, shown && host.reference);
+    module.setEnergy(id, host.energy);
     const e = this._frameGraph.engine as unknown as WebGpuInternals;
     e._endCurrentRenderPass();
     module.encodeView(e._renderEncoder, id, inputs);
@@ -563,6 +566,12 @@ export function setManyLightsDebug(scene: Scene, camera: Camera | null, mode: Ma
   host.reference = reference;
 }
 
+/** @internal §11: whether the scene's views measure their lighting's energy, set by the renderer after each frame. */
+export function setManyLightsEnergy(scene: Scene, on: boolean): void {
+  const host = hosts.get(scene);
+  if (host) host.energy = on;
+}
+
 /** @internal Where a camera's debug image is this frame (`manyLightsDebugSource`'s output, filled in place). */
 export interface ManyLightsDebugSource {
   /** The image's `rgba16float` texture view (internal resolution, row 0 the viewport's bottom). */
@@ -634,6 +643,8 @@ export function manyLightsCounters(scene: Scene): ManyLightsCounters | null {
     out.meanListLength = Math.max(out.meanListLength, c.meanListLength);
     out.historyResets += c.historyResets;
     out.referenceFrames = Math.max(out.referenceFrames, c.referenceFrames);
+    out.energy += c.energy;
+    out.late = Math.max(out.late, c.late);
   }
   return any ? out! : null;
 }
@@ -661,4 +672,6 @@ function resetCounters(c: MutableCounters): void {
   c.meanListLength = 0;
   c.historyResets = 0;
   c.referenceFrames = 0;
+  c.energy = 0;
+  c.late = 0;
 }
