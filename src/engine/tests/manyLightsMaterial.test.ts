@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 // The contact-shadow plugin owns the `lightShadow` point and carries the ratio's per-light statement (as in the engine).
 import "../render/babylon/contactShadowMaterial";
 import type { ManyLightsVolume } from "../render/manyLights/index";
-import { manyLightsView, setManyLightsAreas, setManyLightsFroxels, setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import { manyLightsView, setManyLightsAreas, setManyLightsFed, setManyLightsFroxels, setManyLightsView } from "../render/babylon/manyLightsMaterial";
 import { DEFAULT_EYE_PARAMS, setEye } from "../render/babylon/eyeMaterial";
 import { setHair } from "../render/babylon/hairMaterial";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "../render/babylon/skinMaterial";
@@ -90,7 +90,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
           const g = t.fragment;
           const slots = count(g, /aggShadow\s*\+=\s*shadow\s*;/g);
           for (let i = 0; i < slots; i++) {
-            expect(g, `${lobe}, light ${i}`).toMatch(new RegExp(`#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(CLUSTLIGHT${i}\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*(?:#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(AREALIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS_AREAS\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*)?aggShadow\\+=shadow;`));
+            expect(g, `${lobe}, light ${i}`).toMatch(new RegExp(`#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(CLUSTLIGHT${i}\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*(?:#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(AREALIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS_AREAS\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*)?#if defined\\(MYCO_ML_FED${i}\\) && !defined\\(MYCO_MANY_LIGHTS\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*aggShadow\\+=shadow;`));
           }
           const read = language === "wgsl" ? "let mycoManyRatio = textureLoad(mycoManyLightsDiffuse" : "float mycoManyRatio = texelFetch(mycoManyLightsDiffuse";
           expect(count(g, new RegExp(read.replace(/[()]/g, "\\$&"), "g")), lobe).toBe(1);
@@ -219,7 +219,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         const f = on.fragment;
         const lights = count(f, /aggShadow\s*\+=\s*shadow\s*;/g);
         for (let i = 0; i < lights; i++) {
-          expect(f).toMatch(new RegExp(`#ifdef LIGHT${i}\\s*#if defined\\(SHADOWONLY\\)[^\\n]*\\|\\| defined\\(CLUSTLIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS\\) \\|\\| defined\\(AREALIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS\\) && defined\\(MYCO_MANY_LIGHTS_AREAS\\)\\s*#else`));
+          expect(f).toMatch(new RegExp(`#ifdef LIGHT${i}\\s*#if defined\\(SHADOWONLY\\)[^\\n]*\\|\\| defined\\(CLUSTLIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS\\) \\|\\| defined\\(AREALIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS\\) && defined\\(MYCO_MANY_LIGHTS_AREAS\\) \\|\\| defined\\(MYCO_MANY_LIGHTS\\) && defined\\(MYCO_ML_FED${i}\\)\\s*#else`));
         }
         // An extra-lobe material keeps them, shadowed by the ratio like the container's light.
         const coated = new PBRMaterial("coated", scene);
@@ -231,6 +231,51 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         setManyLightsView(scene, camera, null);
         expect((await shaderText(new PBRMaterial("no pass", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
         setManyLightsAreas(scene, false);
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+    it(`compiles a fed scene light (a cookie light the pass holds) out of opaque draws by its index, ADR 0785 T20, in ${language}${ubo ? " with uniform buffers" : ""}`, async () => {
+      const engine = nullEngine(language);
+      if (ubo) Object.defineProperty(engine, "supportsUniformBuffers", { get: () => true });
+      const scene = new Scene(engine);
+      try {
+        const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
+        scene.activeCamera = camera;
+        const plainLight = new PointLight("plain", new Vector3(0, 2, 0), scene);
+        const cookieLight = new PointLight("cookie", new Vector3(2, 0, 0), scene);
+        const box = CreateBox("box", { size: 1 }, scene);
+        const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setManyLightsView(scene, camera, { diffuse: t, specular: t });
+        expect((await shaderText(new PBRMaterial("none fed", scene), box)).defines).not.toContain("MYCO_ML_FED");
+        setManyLightsFed(scene, [cookieLight]);
+        const on = await shaderText(new PBRMaterial("fed", scene), box);
+        const fed = box.lightSources.indexOf(cookieLight), plain = box.lightSources.indexOf(plainLight);
+        expect(fed).toBeGreaterThanOrEqual(0);
+        expect(on.defines).toContain(`#define MYCO_ML_FED${fed}`);
+        expect(on.defines).not.toContain(`MYCO_ML_FED${plain}`);
+        expect(on.fragment).toMatch(new RegExp(`#ifdef LIGHT${fed}\\s*#if defined\\(SHADOWONLY\\)[^\\n]*\\|\\| defined\\(MYCO_MANY_LIGHTS\\) && defined\\(MYCO_ML_FED${fed}\\)\\s*#else`));
+        // A blended draw keeps it, with its forward cookie (no froxel volume here: no ratio either).
+        const blended = new PBRMaterial("blended", scene);
+        blended.alpha = 0.5;
+        blended.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        expect((await shaderText(blended, box)).defines).not.toContain("MYCO_ML_FED");
+        // An extra-lobe material keeps it in Babylon's loop, shadowed by the ratio as the container's light is.
+        const coated = new PBRMaterial("coated", scene);
+        coated.clearCoat.isEnabled = true;
+        const c = await shaderText(coated, box);
+        expect(c.defines).toContain(`#define MYCO_ML_FED${fed}`);
+        expect(c.fragment).toMatch(new RegExp(`#if defined\\(MYCO_ML_FED${fed}\\) && !defined\\(MYCO_MANY_LIGHTS\\)\\nshadow \\*= mycoManyRatio;\\n#endif`));
+        // The same set again marks nothing; a new one marks the materials dirty.
+        let marked = 0;
+        const mark = scene.markAllMaterialsAsDirty.bind(scene);
+        scene.markAllMaterialsAsDirty = (flag: number) => (marked++, mark(flag));
+        setManyLightsFed(scene, [cookieLight]);
+        expect(marked).toBe(0);
+        setManyLightsFed(scene, []);
+        expect(marked).toBe(1);
+        expect((await shaderText(new PBRMaterial("unfed", scene), box)).defines).not.toContain("MYCO_ML_FED");
       } finally {
         scene.dispose();
         engine.dispose();

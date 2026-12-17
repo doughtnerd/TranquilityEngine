@@ -54,7 +54,7 @@ import { setLightLayers } from "./layerMasks";
 import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
 import { lightmapsInactive } from "./lightmapPlugin";
 import { addGiLight, beginGiLights, endGiLights } from "./giLightFeed";
-import { anyManyLightsView, setManyLightsAreas } from "./manyLightsMaterial";
+import { anyManyLightsView, setManyLightsAreas, setManyLightsFed } from "./manyLightsMaterial";
 import { setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun, type BabylonVirtualShadowRequest } from "./virtualShadowTask";
 import { virtualShadowTier } from "../lights/virtualShadowRules";
 import { Refill } from "./refill";
@@ -90,6 +90,8 @@ interface LightEntry {
   kernel?: ShadowKernel;
   /** Its request for virtual shadow maps (ADR 0782), made once and updated in place each frame after (W1-A). */
   virtual?: BabylonVirtualShadowRequest;
+  /** ADR 0785 T20: its place in this frame's many-lights feed (−1: not fed), for its cookie (`selectCookies`). */
+  feedSlot?: number;
 }
 
 /** A light entry's shadow request, made once (`LightEntry.request`); `syncLights` sets every field each frame. */
@@ -293,6 +295,8 @@ export class BabylonLighting implements LightingContributions {
    * render-texture or probe-only scenes), those lights keep their shadow maps.
    */
   private manyLightsTraced = false;
+  /** ADR 0785 T20: this frame's fed cookie lights (scene lights, not clustered), reused (`setManyLightsFed`). */
+  private readonly fedCookieLights: BabylonLight[] = [];
   /** Clustered lights whose Light went away: dark, near zero range, for the next Light of their type. */
   private readonly clusterParked: LightEntry[] = [];
   private readonly defaults: BabylonLight[];
@@ -465,11 +469,14 @@ export class BabylonLighting implements LightingContributions {
     this.virtualLocal = vsmTier !== null;
     this.selectAreaLights(world, camera, tier.areaLights);
     // ADR 0783 T23: under the pass the lit area lights are fed to it (and compiled out of opaque draws with it) only
-    // while every one of them can be: one with a cookie or a restricted layer mask keeps them all forward lights.
+    // while every one of them can be: one with a restricted layer mask keeps them all forward lights. A cookie doesn't
+    // (ADR 0785 T20: the pass reads a rectangle's cookie too).
     const areasFed = this.manyLights && this.areasFeedable();
     setManyLightsAreas(this.scene, areasFed);
     this.shapedAreas = false;
     const giLights = beginGiLights(this.scene);
+    const fedCookies = this.fedCookieLights;
+    let fedCookieCount = 0;
     for (let i = 0; i < worldLights.length; i++) {
       const l = worldLights[i]!;
       const slotted = l.type !== "area" || this.areaLit.has(l);
@@ -477,7 +484,15 @@ export class BabylonLighting implements LightingContributions {
       if (!slotted && !this.lights.has(l)) continue;
       const on = this.syncLight(world, l, slotted);
       const entry = this.lights.get(l)!;
-      if (feed && on && (entry.clustered || (areasFed && l.type === "area" && slotted))) feed.add(l, entry.light as PointLight | SpotLight | RectAreaLight, l.castShadows && !!mapSize);
+      // ADR 0785 T20: a point or spot light with a cookie is a scene light (`wantsCluster`) the pass holds all the same;
+      // opaque draws with the pass compile its forward copy out, whether it's on or not (no recompile as it turns on).
+      const fedCookie = !!feed && !entry.clustered && !!l.cookie && (l.type === "point" || l.type === "spot") && feedsLight(l) && (l.cullingMask | 0) === EVERYTHING;
+      if (fedCookie) fedCookies[fedCookieCount++] = entry.light;
+      entry.feedSlot = -1;
+      if (feed && on && (entry.clustered || fedCookie || (areasFed && l.type === "area" && slotted))) {
+        entry.feedSlot = feed.count;
+        feed.add(l, entry.light as PointLight | SpotLight | RectAreaLight, l.castShadows && !!mapSize);
+      }
       if (on && l.type === "area" && (l.areaShape ?? "rectangle") !== "rectangle") this.shapedAreas = true;
       if (on && l === sun) {
         if (this.resolved.sun) this.applySun(entry.light);
@@ -487,8 +502,10 @@ export class BabylonLighting implements LightingContributions {
       if (giLights && on) addGiLight(giLights, l.type, entry.light, l.castShadows, l === sun);
       // ADR 0699: a shadow-casting Light keeps its shadow map while it's off, undrawn, as it keeps its light (see `parked`):
       // otherwise turning it on (a lantern lit at dusk, a station's lights) recompiled every material it lights.
-      // ADR 0783: a clustered light has no shadow map (under the many-lights pass a shadow-casting one is traced instead).
-      const casts = l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize && slotted && !entry.clustered;
+      // ADR 0783: a clustered light has no shadow map (under the many-lights pass a shadow-casting one is traced instead),
+      // nor a fed cookie light once a camera reads the pass (ADR 0785 T20: traced as the clustered ones are).
+      const tracedCookie = fedCookie && this.manyLightsTraced;
+      const casts = l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize && slotted && !entry.clustered && !tracedCookie;
       // ADR 0782 wave 4 (T24): spot and point lights too, through local maps; Babylon makes them no shadow map.
       if (casts && vsmTier && ((l.type === "directional" && l === sun) || l.type === "spot" || l.type === "point")) {
         setShadowEnabled(entry.light, false);
@@ -500,7 +517,7 @@ export class BabylonLighting implements LightingContributions {
       // ADR 0783 T22: a shadow-casting spot or point light the many-lights pass holds (clustered, no shadow map) traces
       // virtual maps where the tier has them: its request is `sampled` (the samples request its pages; its slots ordered
       // by its `shadowMethod`).
-      if (!casts && vsmTier && this.manyLightsTraced && entry.clustered && l.castShadows && !!mapSize && slotted && (l.type === "spot" || l.type === "point")) {
+      if (!casts && vsmTier && this.manyLightsTraced && (entry.clustered || tracedCookie) && l.castShadows && !!mapSize && slotted && (l.type === "spot" || l.type === "point")) {
         vsmRequests.push((entry.virtual = virtualShadowRequest(entry.light as SpotLight | PointLight, l, on, tier.softShadows, entry.virtual, true)));
       }
       setShadowEnabled(entry.light, casts);
@@ -556,6 +573,8 @@ export class BabylonLighting implements LightingContributions {
       if (parksShadow(l.type)) entry.shadow = request;
       else delete entry.shadow;
     }
+    if (fedCookies.length !== fedCookieCount) fedCookies.length = fedCookieCount;
+    setManyLightsFed(this.scene, fedCookies);
     // ADR 0700 §4: parked lights that cast keep their maps, undrawn, as Unity's shadowed-light slots: the next
     // shadow-casting Light of their type takes one and recompiles nothing. A tier without shadows lets them go.
     for (let i = 0; i < this.parked.length; i++) {
@@ -618,7 +637,7 @@ export class BabylonLighting implements LightingContributions {
     for (let i = 0; i < chosen.length; i++) lit.add(candidates[chosen[i]!]!);
   }
 
-  /** ADR 0783 T23: whether the pass can hold every area light `selectAreaLights` chose (no cookie, every layer). */
+  /** ADR 0783 T23: whether the pass can hold every area light `selectAreaLights` chose (every layer; cookies too, ADR 0785 T20). */
   private areasFeedable(): boolean {
     const { areaCandidates: candidates, areaChosen: chosen } = this;
     for (let i = 0; i < chosen.length; i++) {
@@ -684,10 +703,12 @@ export class BabylonLighting implements LightingContributions {
    * scene's own), at most the tier's `cookieLights`, directional lights first, then nearest the camera; past the cap a
    * light draws without its cookie (warned once). Each gets its rectangle in the atlas (sized by the tier's
    * `cookieAtlas`; 0 is none) and its row in the materials' table (`cookieLights.ts`). A cookie still loading, or that
-   * can't fit, leaves its light without one this frame.
+   * can't fit, leaves its light without one this frame. The many-lights pass's fed cookie lights take the same
+   * rectangles (ADR 0785 T20, `ManyLightsFeed.setCookie`).
    */
   private selectCookies(world: World, camera: BabylonCamera | null, atlasSize: number, max: number): void {
     const { cookieCandidates: candidates, cookieDistances: distances, cookieChosen: chosen, cookieLights: lights, cookies: atlas } = this;
+    const feed = this.manyLights ? manyLightsFeed(this.scene) : null;
     atlas.setSize(atlasSize);
     const frame = ++this.cookieFrame;
     // Indexed loops, the lists written by index and cut once (W1-A; see `selectAreaLights`).
@@ -734,13 +755,27 @@ export class BabylonLighting implements LightingContributions {
       pose.offset[0] = l.cookieOffset.x;
       pose.offset[1] = l.cookieOffset.y;
       writeCookieRow(this.cookieRows, count * COOKIE_ROW_FLOATS, pose, rect, atlas.size);
-      lights[count] = this.lights.get(l)!.light;
+      const entry = this.lights.get(l)!;
+      lights[count] = entry.light;
       owners[count] = l;
       count++;
+      if (feed && (entry.feedSlot ?? -1) >= 0) feed.setCookie(entry.feedSlot!, rect, pose.right, pose.up, pose.forward);
     }
     if (lights.length !== count) lights.length = count;
     if (owners.length !== count) owners.length = count;
     setCookieLights(this.scene, atlas.texture, lights, this.cookieRows, count, owners);
+    // ADR 0785 T20: the many-lights pass has no cap (one table row a light): a fed cookie light past `cookieLights` still
+    // gets its rectangle for the pass, without a forward row (opaque draws keep its cookie, blended ones lose it).
+    if (!feed) return;
+    for (let c = 0; c < n; c++) {
+      const l = candidates[c]!;
+      const slot = this.lights.get(l)!.feedSlot ?? -1;
+      if (slot < 0 || feed.lights[slot]!.cookie) continue;
+      const rect = atlas.rect(l.cookie, l.type === "point" ? "point" : l.type === "area" ? "area" : "spot", frame);
+      const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+      if (!rect || !unitColumn(m, o, pose.right) || !unitColumn(m, o + 4, pose.up) || !unitColumn(m, o + 8, pose.forward)) continue;
+      feed.setCookie(slot, rect, pose.right, pose.up, pose.forward);
+    }
   }
 
   /**

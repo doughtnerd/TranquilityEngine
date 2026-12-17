@@ -8,8 +8,13 @@
  *   `defined(CLUSTLIGHT{X}) && defined(MYCO_MANY_LIGHTS)` to the `#if` that opens the light's body, so its colour, its
  *   cluster walk, its totals and every plugin's per-light code are gone, while its uniforms and textures stay declared
  *   and bound (Babylon's light lists stop at the first light that isn't defined, so `LIGHT{X}` itself stays on). The
- *   other lights (the sun, area lights, shadow-mapped and IES or cookie lights the pass doesn't hold) are Babylon's, as
- *   before. While the pass runs, every light in the container is fed to it (`manyLightsFeed.ts`).
+ *   other lights (the sun, area lights, shadow-mapped and IES lights the pass doesn't hold) are Babylon's, as before.
+ *   While the pass runs, every light in the container is fed to it (`manyLightsFeed.ts`).
+ * - **Fed scene lights** (ADR 0785 T20, `MYCO_ML_FED{X}`): a point or spot light with a cookie is a scene light of its
+ *   own (the container can't carry a cookie) that the pass holds too, cookie and all (`setManyLightsFed`). A draw with
+ *   the pass compiles light {X}'s body out when the draw's mesh has such a light at index {X} of its `lightSources`
+ *   (`MYCO_ML_FED0` … `MYCO_ML_FED7`, its materials' `maxSimultaneousLights`), so the light isn't counted twice;
+ *   blended draws keep it, with its forward cookie. The set changing marks the materials dirty.
  * - **What goes in:** at the `lightTotals` point, once every light is summed, the pass's diffuse (irradiance without
  *   albedo, shadowed) is added to `diffuseBase` and its specular (shadowed GGX radiance) to `specularBase`, read at the
  *   fragment's pixel: Babylon then applies albedo, the lighting intensity and ambient occlusion as it does to every
@@ -87,13 +92,15 @@ interface SceneState {
   placeholder: RawTexture | null;
   /** The rig feeds the pass every lit area light (`setManyLightsAreas`). */
   areas: boolean;
+  /** ADR 0785 T20: the fed scene lights (`setManyLightsFed`), Babylon lights. */
+  readonly fed: Set<unknown>;
 }
 
 const states = new WeakMap<Scene, SceneState>();
 
 function stateOf(scene: Scene): SceneState {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { cameras: new Map(), froxels: new Map(), placeholder: null, areas: false }));
+  if (!s) states.set(scene, (s = { cameras: new Map(), froxels: new Map(), placeholder: null, areas: false, fed: new Set() }));
   return s;
 }
 
@@ -132,6 +139,22 @@ export function setManyLightsAreas(scene: Scene, on: boolean): void {
   const s = stateOf(scene);
   if (s.areas === on) return;
   s.areas = on;
+  scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal The lighting rig (ADR 0785 T20): the scene lights (Babylon lights, not the clustered container) the pass
+ * holds as well, the point and spot lights with a cookie. Opaque draws with the pass compile their bodies out
+ * (`MYCO_ML_FED{X}`). A change of the set marks the scene's materials dirty; the same set again changes nothing.
+ */
+export function setManyLightsFed(scene: Scene, lights: readonly unknown[]): void {
+  if (lights.length === 0 && !states.has(scene)) return;
+  const s = stateOf(scene);
+  let same = s.fed.size === lights.length;
+  for (let i = 0; same && i < lights.length; i++) same = s.fed.has(lights[i]);
+  if (same) return;
+  s.fed.clear();
+  for (let i = 0; i < lights.length; i++) s.fed.add(lights[i]);
   scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
 }
 
@@ -186,7 +209,19 @@ class ManyLightsDefines extends MaterialDefines {
   MYCO_MANY_LIGHTS_AREAS = false;
   /** A blended draw by a camera with a froxel volume: the container's light × the froxel ratio (T29). */
   MYCO_MANY_LIGHTS_FROXEL = false;
+  /** ADR 0785 T20: under the pass, the mesh's light {X} is a fed scene light (`setManyLightsFed`). */
+  MYCO_ML_FED0 = false;
+  MYCO_ML_FED1 = false;
+  MYCO_ML_FED2 = false;
+  MYCO_ML_FED3 = false;
+  MYCO_ML_FED4 = false;
+  MYCO_ML_FED5 = false;
+  MYCO_ML_FED6 = false;
+  MYCO_ML_FED7 = false;
 }
+
+/** The `MYCO_ML_FED{X}` defines, by light index. */
+const FED_DEFINES = ["MYCO_ML_FED0", "MYCO_ML_FED1", "MYCO_ML_FED2", "MYCO_ML_FED3", "MYCO_ML_FED4", "MYCO_ML_FED5", "MYCO_ML_FED6", "MYCO_ML_FED7"] as const;
 
 const DIFFUSE = "mycoManyLightsDiffuse";
 const SPECULAR = "mycoManyLightsSpecular";
@@ -271,14 +306,19 @@ export function manyLightsRatioPerLight(): string {
     "#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(AREALIGHT{X}) && defined(MYCO_MANY_LIGHTS_AREAS)",
     "shadow *= mycoManyRatio;",
     "#endif",
+    // ADR 0785 T20: a fed scene light (set only with the ratio or the froxel ratio once its body is in: under the pass
+    // proper it compiles out).
+    "#if defined(MYCO_ML_FED{X}) && !defined(MYCO_MANY_LIGHTS)",
+    "shadow *= mycoManyRatio;",
+    "#endif",
   ].join("\n");
 }
 
 /**
- * The condition under which a light's body compiles out: the clustered container's under the pass, and an area light's
- * while the rig feeds the pass every area light (T23).
+ * The condition under which a light's body compiles out: the clustered container's under the pass, an area light's
+ * while the rig feeds the pass every area light (T23), and a fed scene light's (ADR 0785 T20).
  */
-const SKIP = "defined(CLUSTLIGHT{X}) && defined(MYCO_MANY_LIGHTS) || defined(AREALIGHT{X}) && defined(MYCO_MANY_LIGHTS) && defined(MYCO_MANY_LIGHTS_AREAS)";
+const SKIP = "defined(CLUSTLIGHT{X}) && defined(MYCO_MANY_LIGHTS) || defined(AREALIGHT{X}) && defined(MYCO_MANY_LIGHTS) && defined(MYCO_MANY_LIGHTS_AREAS) || defined(MYCO_MANY_LIGHTS) && defined(MYCO_ML_FED{X})";
 
 /**
  * A blended draw's froxel ratio (T29): the camera's volume and the fog's lookup; a camera that lost its volume binds the
@@ -330,6 +370,12 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
     // T29: a draw that doesn't read the textures, by a camera with the pass and a froxel volume.
     const camera = scene.activeCamera;
     defines.MYCO_MANY_LIGHTS_FROXEL = !pass && !drawsGeometryOnly(scene) && !!camera && manyLightsView(scene, camera) !== null && !!states.get(scene)?.froxels.has(camera) && !drawTakesPart(mesh, this._material, "contactShadows");
+    // ADR 0785 T20: the mesh's fed scene lights, by their index in its light list (Babylon's `{X}`): compiled out under
+    // the pass, shadowed by the ratio with extra lobes or by the froxel ratio when blended, as the container's light is.
+    const fed = states.get(scene)?.fed;
+    const sources = mesh.lightSources;
+    const any = (pass || defines.MYCO_MANY_LIGHTS_FROXEL) && !!fed && fed.size > 0;
+    for (let i = 0; i < FED_DEFINES.length; i++) defines[FED_DEFINES[i]!] = any && i < sources.length && fed!.has(sources[i]);
   }
 
   override fragmentTextures(defines: MaterialDefines): number {
