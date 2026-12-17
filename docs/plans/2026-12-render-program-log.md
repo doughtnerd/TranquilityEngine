@@ -789,3 +789,20 @@
 - **To tune on a GPU:** light-grid size, cell lights, hysteresis 0.9, voxel sizes, terrain albedo 0.25, sun cone,
   sky mip rule, SH scale. Check the plaza at GI low on WebGPU: sun bounce, sign emissive, wall leaks, probe blotches.
 - **Checks:** typecheck clean after merge; 58 tests in 14 files; 62 node bench tests; naga on the new WGSL.
+
+## 2026-12-17: no-GPU program merged 0782 wave 4 (T22–T24)
+
+- **T22:** local clip matrices in `vsm/pageMath.ts` from typed-array poses; KSL `vsmLocalBounds` (fixes a bug: a box
+  corner behind the light took the whole face).
+- **T23:** `vsm/locals.ts` (`VsmLocalLights`, `VsmViewLocals` 16 slots a camera, `VsmLocalMaps`); the task runs with
+  local lights and no sun; `rg32uint` local mask, 4 bits a slot; local SMRT capped at 30° or 3×3 PCF; materials bind
+  `mycoVsmSlots0/1`.
+- **T24:** with `Graphics.virtualShadows` on WebGPU, shadowed spot and point lights get VSM requests, no Babylon map.
+- **Found:** the VSM sun path allocated ~50 B a frame (request numbers re-stored, a fractional helper return); fixed,
+  caught by a new `lightingVirtualSteadyFrame.test.ts` (must stay in its own file). `contactShadows.test.ts` fails 2
+  tests at base `41178bb1` (pre-existing).
+- **Owner:** blended and probe draws get unshadowed local lights under VSM (no local forward lookup); 16 local maps
+  across cameras; the sun's SMRT cone lacks the /0.3 that 0688 and 0783 imply; only a mesh's first 8 lights get slots.
+- **To tune on a GPU:** local cone cap, `LOCAL_NEAR` 0.05 m, `LOCAL_FRONT`, local bias and step, rays and steps,
+  capacity, slot-rectangle widening. Check face seams, spot edges, slot swaps without flicker.
+- **Checks:** typecheck clean after merge; 176 tests in 18 files; naga 27/27.
