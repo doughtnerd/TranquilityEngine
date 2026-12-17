@@ -822,3 +822,9 @@
 - **Not done:** `core/behaviourLifecycle.sendMessage` allocates a Set and a copy per event (core, left alone).
 - **Owner:** debug image 8 B a pixel and reference sums 32 B a pixel, both on demand.
 - **Checks:** typecheck clean after merge; 354 tests in 39 files.
+
+## 2026-12-17: owner decisions
+
+- **Yes:** many-lights counters go on public `FrameStats` and the `compare.mjs` gates are un-skipped (queued to the
+  0783 waves 3–5 lead); water events' ~6.5 KB a frame residue accepted for now; on-demand debug image (8 B a pixel)
+  and reference sums (32 B a pixel) accepted.
