@@ -89,6 +89,20 @@ export interface CellHeader {
   /** The cell's asset table: indices into `PartitionManifest.assets`. A row's asset index is into this table. */
   readonly assets: readonly number[];
   readonly sections: readonly CellSectionInfo[];
+  /**
+   * The content layers' runs (wave 2, T12): the build writes draw and collider rows grouped by content layer, run after
+   * run, each `{ layer, draws, colliders }` (a manifest layer index and its row counts); actor groups and `statics`
+   * entries carry their own `layer`. Absent: every row is on the default layer.
+   */
+  readonly layerRuns?: readonly LayerRun[];
+}
+
+/** One content layer's run of rows in a cell (`CellHeader.layerRuns`). */
+export interface LayerRun {
+  /** Index into `PartitionManifest.layers`. */
+  readonly layer: number;
+  readonly draws: number;
+  readonly colliders: number;
 }
 
 /** A cell header before its sections are placed (what the build hands `writeCellEntry`). */
@@ -117,8 +131,17 @@ export interface CellEntry {
  */
 export const DRAW_ROW = { BYTES: 64, WORDS: 16, ASSET: 0, MESH: 1, MATERIAL: 2, FLAGS: 3, MATRIX: 4 } as const;
 
-/** `DRAW_ROW.FLAGS` bits: casts and receives shadows, the layer mask (bits 8–15), the LOD group (bits 16–31, id + 1; 0 none). */
-export const DRAW_FLAGS = { CASTS: 1, RECEIVES: 2, LAYER_SHIFT: 8, LAYER_MASK: 0xff00, LOD_SHIFT: 16 } as const;
+/**
+ * `DRAW_ROW.FLAGS` bits: casts and receives shadows; `MATERIAL_SET`: `MATERIAL` indexes the `statics` section's
+ * `materialSets` (a material per slot) instead of the asset table; `NO_DECALS` (`MeshRenderer.receiveDecals` off) and
+ * `NO_DISTANCE_FIELD` (`MeshRenderer.distanceField` off); `MeshRenderer.occlusion` in bits 5–6 (`OCCLUSION_ROLES`'
+ * index); the node's render layer (bits 8–15); the LOD group (bits 16–31, its index in the `lodGroups` section + 1;
+ * 0 none). `MATERIAL_SET` to the occlusion bits are wave 2's (T12).
+ */
+export const DRAW_FLAGS = { CASTS: 1, RECEIVES: 2, MATERIAL_SET: 4, NO_DECALS: 8, NO_DISTANCE_FIELD: 16, OCCLUSION_SHIFT: 5, OCCLUSION_MASK: 0x60, LAYER_SHIFT: 8, LAYER_MASK: 0xff00, LOD_SHIFT: 16 } as const;
+
+/** `MeshRenderer.occlusion`'s values, in the order `DRAW_FLAGS`' occlusion bits number them. */
+export const OCCLUSION_ROLES = ["auto", "occluder", "occludee", "none"] as const;
 
 /**
  * A static collider row (§1.3), 64 bytes.
