@@ -17,6 +17,7 @@
     "preview": "vite preview --config vite.editor.config.ts",
     "server": "node src/server/cli.mjs",
     "export": "node src/export/cli.mjs",
+    "partition": "node tools/partition.mjs",
     "nav:bake": "node src/nav-cli/cli.mjs",
     "rewrite": "node src/rewrite-cli/cli.mjs",
     "audio:migrate": "node src/migrate-cli/cli.mjs",

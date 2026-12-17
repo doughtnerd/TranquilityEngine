@@ -917,3 +917,17 @@
 - **Owner:** `NORMALISE_MAX = 2` (brighten past the capture, or darken only?); a clear-coat injection point so the
   cornea follows GI; raising the culling's view capacity (point lights need 6 views each).
 - **Checks:** typecheck clean after merge; 427 tests in 42 files.
+
+## 2026-12-17: no-GPU program merged 0786 wave 2A (T12, T13, T15, T18)
+
+- **Built:** classifier and editor build with a headless `npm run partition` (night city: 42 cells, 15,724 draw rows,
+  22,525 static nodes, 1,348 actor nodes, 572 persistent, 375 KB, 3.9 s); cell loader worker (range reads, pooled
+  buffers, cancellable); activation within budgets, physics cell colliders and body freezer; crowd culling, binning and
+  palette kernels.
+- **Contract extended:** `DRAW_FLAGS` (`MATERIAL_SET`, `NO_DECALS`, `NO_DISTANCE_FIELD`, occlusion roles),
+  `CellHeader.layerRuns`.
+- **Owner:** the classifier's manager rule (a root with a script no longer pulls the city into actors) and the
+  `find("…")`-only reference heuristic; `start()` through the normal lifecycle rather than per-cell slices; streaming
+  prefab paths with each cell; navigation needs one navmesh tile set per cell (frozen, not built).
+- **Coordinator:** added `"partition": "node tools/partition.mjs"` to `package.json`.
+- **Checks:** typecheck clean after merge; 104 tests in 20 files.
