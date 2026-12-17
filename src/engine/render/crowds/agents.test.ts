@@ -58,7 +58,7 @@ describe("crowd agent table (T19)", () => {
     expect(t.syncFrames(frames)).toBe(true);
     expect(t.archetypes.map((e) => [e.source.model, e.clipBase])).toEqual([["walker", 0], ["runner", 2], ["walker", 3]]);
     t.setBakes("walker", bakes(3, [["idle", 2], ["walk", 4]]));
-    expect(t.write(frames, 0, 0, 0)).toBe(3);
+    expect(t.write(frames, [0, 0, 0])).toBe(3);
 
     // Walker of crowd a: clips by its own order (walk = 1, idle = 0), archetype 0, casting, drawn.
     const r0 = row(t, 0);
@@ -82,7 +82,7 @@ describe("crowd agent table (T19)", () => {
 
     // The runner's bakes arrive: its agent draws; its palettes follow the walker's.
     t.setBakes("runner", bakes(5, [["run", 2]]));
-    t.write(frames, 0, 0, 0);
+    t.write(frames, [0, 0, 0]);
     expect(t.hidden(1)).toBe(false);
     expect(clip(2)).toEqual([18, 2, 5]);
     expect(t.stride).toBe(5);
@@ -97,10 +97,10 @@ describe("crowd agent table (T19)", () => {
     t.setBakes("walker", bakes(1, [["walk", 2]]));
     writeAgentRow(a.f32, a.u32, 0, 10, 1, -20, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0);
     a.count = 1;
-    t.write(frames, 0, 0, 0);
+    t.write(frames, [0, 0, 0]);
     expect(t.previousCount).toBe(0);
     // The renderer rebased to (1024, 0, 0) before the simulation wrote again: rows still at the old origin move by −1024.
-    t.write(frames, 1024, 0, 0);
+    t.write(frames, [1024, 0, 0]);
     expect([row(t, 0).x, row(t, 0).z]).toEqual([10 - 1024, -20]);
     // Last frame's row, written at origin 0, is in the new render space too.
     expect(t.previousCount).toBe(1);
@@ -108,7 +108,7 @@ describe("crowd agent table (T19)", () => {
     // The simulation now writes at the new origin: no move.
     a.origin[0] = 1024;
     writeAgentRow(a.f32, a.u32, 0, 10 - 1024 + 0.5, 1, -20, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0);
-    t.write(frames, 1024, 0, 0);
+    t.write(frames, [1024, 0, 0]);
     expect(row(t, 0).x).toBe(10 - 1024 + 0.5);
     expect(row(t, 0, true).x).toBe(10 - 1024);
   });
@@ -121,9 +121,9 @@ describe("crowd agent table (T19)", () => {
     t.syncFrames(frames);
     t.setBakes("walker", bakes(2, [["idle", 2], ["walk", 4]], [["walk", 3, 8]], ["idle", "walk"]));
     a.count = 1;
-    t.write(frames, 0, 0, 0);
-    t.write(frames, 0, 0, 0);
-    const table = t.frameTable(1, 2, 3, 3, 64);
+    t.write(frames, [0, 0, 0]);
+    t.write(frames, [0, 0, 0]);
+    const table = t.frameTable([1, 2, 3], 3, 64);
     const r = (i: number) => [...table.subarray(i * 4, i * 4 + 4)];
     expect(r(CROWD_TABLE.EYE)).toEqual([1, 2, 3, 1]);
     expect(r(CROWD_TABLE.COUNTS)).toEqual([64, 2, 1, 1]);
@@ -159,10 +159,12 @@ describe("crowd agent table (T19)", () => {
     a.count = 64;
     const layout = t.layoutVersion;
     const before = [t.rowsF32, t.previousF32, t.table];
+    const origin = new Float64Array(3), eye = new Float64Array([0, 1.6, 0]);
     for (let k = 0; k < 10; k++) {
       t.syncFrames(frames);
-      t.write(frames, k * 1024, 0, 0);
-      t.frameTable(0, 0, 0, k, 64);
+      origin[0] = k * 1024;
+      t.write(frames, origin);
+      t.frameTable(eye, k, 64);
     }
     expect(t.layoutVersion).toBe(layout);
     expect([t.rowsF32, t.previousF32, t.table].every((x) => before.includes(x))).toBe(true);

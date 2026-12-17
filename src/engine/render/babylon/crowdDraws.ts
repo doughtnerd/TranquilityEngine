@@ -24,7 +24,16 @@
  * only in the geometry pass's previous frame, or casting, has one), the palette pass, and the copies. Allocation-free
  * once the layout is made; the layout (buffers, bins, carriers) is made again when crowds start or stop or bakes arrive.
  *
- * Not built: crowds in other views than the main one, shadows from crowds (T25: carriers aren't casters yet), the WebGL2
+ * **Shadows** (T25, `render/crowds/shadows.ts`): each skinned carrier has a caster twin, drawn only by shadow passes (a
+ * shadow-depth effect is bound) with the records of a third culling that bins the agents the crowds mark `CASTS` within
+ * range of the camera (no frustum: a caster off screen casts on screen). The twin's material is a clone of the part's
+ * with a `ShadowDepthWrapper`, so the shadow-depth effect is the material's own vertex stage with the fill, and it is
+ * marked as moving (`markShadowMoves`): 0782's caster feed draws it into placed pages through Babylon (its T26 path),
+ * composed each frame, and the cascades draw it with their generators. Its world box is the box around the casting
+ * agents (`CrowdCasterBounds`), held in its world matrix over a unit local box (the fill ignores the mesh's world), so
+ * the pages dirtied are where the casters stand. The mesh feature lists the twins as casters (`castersInto`).
+ *
+ * Not built: crowds in other views than the main one, the WebGL2
  * and no-`indirect-first-instance` fallback (§4.5: crowds don't draw there), separate LOD meshes (LOD1 draws LOD0) and the
  * reduced far skeleton (tier 2 skins with the full palette, made every second frame).
  *
@@ -37,6 +46,7 @@ import { StorageBuffer } from "@babylonjs/core/Buffers/storageBuffer.js";
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
+import { ShadowDepthWrapper } from "@babylonjs/core/Materials/shadowDepthWrapper.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
@@ -62,6 +72,7 @@ import { crowdFramesOf, type CrowdViewTest } from "../crowds/frames";
 import { AGENT_VIEW, AGENT_WORDS, BIN, DRAW_ARGS } from "../crowds/layout";
 import { CrowdPalettes, PALETTE_PARAMS } from "../crowds/palette";
 import { CROWD_LOD, CROWD_NO_BIN } from "../crowds/rules";
+import { CrowdCasterBounds } from "../crowds/shadows";
 import { CrowdViewHistory } from "../crowds/view";
 import { BUFFER, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import type { GpuEncoder } from "../gpuKernels/commands";
@@ -73,6 +84,7 @@ import { markCrowdCarrier, canDrawCrowds, type CrowdDrawStorage } from "./crowdV
 import { depthPyramidOf } from "./gpuDraws";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { meshOf } from "./modelVertices";
+import { markShadowMoves } from "./movingShadows";
 
 /** The most agent rows the draws hold (every running crowd's together). */
 export const CROWD_DRAW_CAPACITY = 16_384;
@@ -89,6 +101,8 @@ interface Internals {
   _device?: GpuDevice;
   _uploadEncoder: GpuEncoder;
   _currentDrawContext?: DrawContext;
+  /** The effect bound for the draw about to run (a shadow pass's has the shadow generator's defines). */
+  _currentEffect?: { defines?: string } | null;
   _bufferManager?: { releaseBuffer(buffer: object): boolean };
 }
 
@@ -108,6 +122,8 @@ interface Carrier {
   readonly bin: number;
   readonly verts: StorageBuffer;
   readonly storage: { [name: string]: StorageBuffer | null };
+  /** A caster twin (T25): drawn by shadow passes alone, with the casters culling's records. */
+  readonly caster: boolean;
 }
 
 /** What an archetype draws with, made once its model and bakes are there. */
@@ -142,6 +158,8 @@ function skinnedParts(meshes: readonly ModelMesh[]): { mesh: ModelMesh; first: n
 export class CrowdDraws {
   private readonly table = new CrowdAgentTable(CROWD_DRAW_CAPACITY);
   private readonly models = new Map<string, ModelState>();
+  /** Models still waiting for their meshes and bakes (walked by index each frame: no iterator). */
+  private readonly waiting: { model: string; state: ModelState }[] = [];
   private readonly modelList: string[] = [];
   private readonly drawn = new Map<number, Drawn>();
   private readonly carriers: Carrier[] = [];
@@ -162,6 +180,11 @@ export class CrowdDraws {
   private readonly origin = new Float64Array(3);
   private readonly cullView = { clip: new Float32Array(16) as ArrayLike<number>, pyramidClip: null as ArrayLike<number> | null, planes: this.planeWords as ArrayLike<number>, eye: this.eye, near: 0.1 };
   private readonly rangeView = { clip: new Float32Array(16), pyramidClip: null, planes: new Float32Array(0), eye: this.eye, near: 0.1 };
+  /** The casters culling's view (T25): every agent marked to cast, binned by its distance to the camera. */
+  private readonly casterView = { clip: new Float32Array(16), pyramidClip: null, planes: new Float32Array(0), eye: this.eye, near: 0.1, casters: true };
+  private readonly casterBounds = new CrowdCasterBounds();
+  /** The caster twins' materials by the part's material, for this layout. */
+  private readonly casterMaterials = new Map<Material, Material>();
   private readonly counts = { agents: 0, bins: 0, variants: 1, lod1: LOD1_DISTANCE, maxDistance: 0, radius: 0.3, height: AGENT_HEIGHT };
   /** The main view's test, which the crowds read to keep spawns out of sight (§4.3). */
   private readonly viewTest: CrowdViewTest;
@@ -198,7 +221,13 @@ export class CrowdDraws {
   /** Append its carriers to a view's list when `camera` draws that view and is the main view's (the only one crowds draw in). */
   carriersInto(camera: Camera | null, out: { push(mesh: AbstractMesh): unknown }): void {
     if (camera === null || camera !== this.camera) return;
-    for (const c of this.carriers) out.push(c.mesh);
+    for (const c of this.carriers) if (!c.caster) out.push(c.mesh);
+  }
+
+  /** Append its caster twins (T25) to the frame's shadow casters, while some agent casts. */
+  castersInto(out: { push(mesh: AbstractMesh): unknown }): void {
+    if (!this.casterBounds.casters || !this.compiled || this.failed) return;
+    for (const c of this.carriers) if (c.caster) out.push(c.mesh);
   }
 
   /** Agents drawn into the main view's bins last frame: the rows uploaded (the GPU's counts aren't read back). */
@@ -230,13 +259,13 @@ export class CrowdDraws {
     this.loadModels();
     if (table.layoutVersion !== this.layoutVersion) this.relayout();
     const gpu = this.gpu;
-    const count = table.write(frames, space.x, space.y, space.z);
+    const count = table.write(frames, this.origin);
     if (!gpu || !this.compiled || this.failed || !camera) return;
     const queue = gpu.device.queue;
     const W = AGENT_WORDS.WORDS * 4;
     if (count) queue.writeBuffer(gpu.agents.buffer, 0, table.rowsU32, 0, count * W / 4);
     if (table.previousCount) queue.writeBuffer(gpu.previous.buffer, 0, table.previousU32, 0, table.previousCount * W / 4);
-    const t = table.frameTable(this.eye[0], this.eye[1], this.eye[2], this.frame, gpu.capacity);
+    const t = table.frameTable(this.eye, this.frame, gpu.capacity);
     queue.writeBuffer(gpu.table.buffer, 0, t, 0, 8);
     const c = this.counts;
     c.agents = count;
@@ -247,15 +276,19 @@ export class CrowdDraws {
     if (cull !== gpu.cull) this.cullView.pyramidClip = null;
     cull.prepare(this.cullView, c);
     gpu.range.prepare(this.rangeView, c);
+    gpu.casters.prepare(this.casterView, c);
+    if (this.casterBounds.update(table.rowsF32, table.rowsU32, count, c)) this.placeCasters();
     gpu.palettesPass.prepare(count, this.frame);
     const encoder = (this.scene.getEngine() as unknown as Internals)._uploadEncoder;
     cull.encode(encoder);
     gpu.range.encode(encoder);
+    gpu.casters.encode(encoder);
     gpu.palettesPass.encode(encoder);
     for (const carrier of this.carriers) {
       const from = carrier.bin * RECORD_BYTES, to = carrier.record * RECORD_BYTES;
-      encoder.copyBufferToBuffer(gpu.args, from + 4, gpu.drawArgs, to + 4, 4);
-      encoder.copyBufferToBuffer(gpu.args, from + 16, gpu.drawArgs, to + 16, 4);
+      const args = carrier.caster ? gpu.casterArgs : gpu.args;
+      encoder.copyBufferToBuffer(args, from + 4, gpu.drawArgs, to + 4, 4);
+      encoder.copyBufferToBuffer(args, from + 16, gpu.drawArgs, to + 16, 4);
     }
     this.frame++;
   }
@@ -290,6 +323,7 @@ export class CrowdDraws {
     this.eye[2] = at.z;
     this.cullView.near = camera.minZ;
     this.rangeView.near = camera.minZ;
+    this.casterView.near = camera.minZ;
     // Last frame's depth, when the instance culling held this camera's (ADR 0740), moved with a rebase.
     const shared = depthPyramidOf(camera);
     const held = shared?.pyramidView(camera, "held") ?? null;
@@ -306,6 +340,7 @@ export class CrowdDraws {
       if (this.models.has(model)) continue;
       const state: ModelState = { bakes: null, failed: false, meshes: null };
       this.models.set(model, state);
+      this.waiting.push({ model, state });
       const a = this.table.archetypes.find((e) => e.source.model === model)!.source;
       void loadMeshes(model).catch(() => undefined);
       // `Assets.bytes` throws for a file that isn't there: as a rejection, through a promise.
@@ -327,12 +362,18 @@ export class CrowdDraws {
 
   /** Models whose meshes and bakes arrived since the last frame join the table (a new layout). */
   private loadModels(): void {
-    for (const [model, state] of this.models) {
-      if (state.failed || state.meshes) continue;
+    const waiting = this.waiting;
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      const { model, state } = waiting[i]!;
+      if (state.failed) {
+        waiting.splice(i, 1);
+        continue;
+      }
       if (!state.bakes) continue;
       const meshes = meshesIfLoaded(model);
       if (!meshes || meshes.length === 0) continue;
       state.meshes = meshes;
+      waiting.splice(i, 1);
       this.table.setBakes(model, state.bakes);
     }
   }
@@ -478,14 +519,71 @@ export class CrowdDraws {
       carrier.instancedBuffers["mycoCrowd"] = 0;
       const storage: { [name: string]: StorageBuffer | null } = {};
       const record = records.length / DRAW_ARGS.words;
-      const c: Carrier = { mesh: carrier, record, bin: plan.bin, verts: vertsBuffer, storage };
-      gpu.bindInto(storage, vertsBuffer);
+      const c: Carrier = { mesh: carrier, record, bin: plan.bin, verts: vertsBuffer, storage, caster: false };
+      gpu.bindInto(storage, vertsBuffer, false);
       markCrowdCarrier(carrier, { normals: true, buffers: storage as CrowdDrawStorage });
       carrier.onBeforeDrawObservable.add(() => this.arm(c));
       records.push(g.count, 0, g.start, 0, 0);
       this.carriers.push(c);
       this.carrierOf.set(carrier, c);
+      if (plan.mode === CROWD_MODE.SKINNED) this.addCaster(gpu, carrier, g, plan.bin, vertsBuffer, records);
     });
+  }
+
+  /** `carrier`'s caster twin (T25, see the module comment): same vertices and range, the casters' visible list. */
+  private addCaster(gpu: Gpu, carrier: Mesh, g: { start: number; count: number; material: Material }, bin: number, verts: StorageBuffer, records: number[]): void {
+    const twin = carrier.clone(`${carrier.name}:caster`) as Mesh;
+    const vertices = twin.getTotalVertices();
+    twin.subMeshes = [];
+    new SubMesh(0, 0, vertices, g.start, g.count, twin, undefined, false);
+    twin.material = this.casterMaterial(g.material);
+    twin.isPickable = false;
+    twin.receiveShadows = false;
+    twin.alwaysSelectAsActiveMesh = false;
+    // A unit box, placed over the casting agents by its world matrix (`placeCasters`).
+    twin.setBoundingInfo(new BoundingInfo(new Vector3(0, 0, 0), new Vector3(1, 1, 1)));
+    twin.doNotSyncBoundingInfo = false;
+    twin.unfreezeWorldMatrix();
+    twin.registerInstancedBuffer("mycoCrowd", 1);
+    twin.instancedBuffers["mycoCrowd"] = 0;
+    const storage: { [name: string]: StorageBuffer | null } = {};
+    const c: Carrier = { mesh: twin, record: records.length / DRAW_ARGS.words, bin, verts, storage, caster: true };
+    gpu.bindInto(storage, verts, true);
+    markCrowdCarrier(twin, { normals: true, buffers: storage as CrowdDrawStorage });
+    twin.onBeforeDrawObservable.add(() => this.arm(c));
+    records.push(g.count, 0, g.start, 0, 0);
+    this.carriers.push(c);
+    this.carrierOf.set(twin, c);
+    this.placeCasters();
+  }
+
+  /** A part material's caster clone: its own shadow-depth effect (the vertex stage with the fill), moving. */
+  private casterMaterial(material: Material): Material {
+    let m = this.casterMaterials.get(material);
+    if (m) return m;
+    m = material.clone(`${material.name}:crowd caster`)!;
+    m.shadowDepthWrapper = new ShadowDepthWrapper(m, this.scene);
+    markShadowMoves(m);
+    this.casterMaterials.set(material, m);
+    return m;
+  }
+
+  /** The caster twins' world boxes: the casting agents' (`CrowdCasterBounds`), or a point while none casts. */
+  private placeCasters(): void {
+    const b = this.casterBounds.box;
+    const empty = !(b[0]! <= b[3]!);
+    for (const c of this.carriers) {
+      if (!c.caster) continue;
+      const m = c.mesh;
+      if (empty) {
+        m.position.set(0, 0, 0);
+        m.scaling.set(1e-3, 1e-3, 1e-3);
+      } else {
+        m.position.set(b[0]!, b[1]!, b[2]!);
+        m.scaling.set(Math.max(b[3]! - b[0]!, 1e-3), Math.max(b[4]! - b[1]!, 1e-3), Math.max(b[5]! - b[2]!, 1e-3));
+      }
+      m.computeWorldMatrix(true);
+    }
   }
 
   /** An archetype's impostor card material: the colour atlas, cut out at half coverage. */
@@ -509,7 +607,10 @@ export class CrowdDraws {
     const context = e._currentDrawContext;
     const gpu = this.gpu;
     if (!context || !gpu) return;
-    const live = this.compiled && !this.failed && this.camera !== null && this.scene.activeCamera === this.camera;
+    // A shadow pass binds a shadow generator's effect (its defines always name `SM_USEDISTANCE`): only casters draw there,
+    // and casters draw nowhere else.
+    const shadow = e._currentEffect?.defines?.includes("SM_USEDISTANCE") ?? false;
+    const live = this.compiled && !this.failed && this.camera !== null && shadow === c.caster && (c.caster || this.scene.activeCamera === this.camera);
     const args = (live ? gpu.drawArgs : gpu.none) as object;
     const offset = live ? c.record * RECORD_BYTES : 0;
     const own = context.indirectDrawBuffer;
@@ -535,6 +636,8 @@ export class CrowdDraws {
     for (const v of verts) v.dispose();
     this.carriers.length = 0;
     this.carrierOf.clear();
+    for (const m of this.casterMaterials.values()) m.dispose(false, false);
+    this.casterMaterials.clear();
   }
 }
 
@@ -579,6 +682,10 @@ class Gpu {
   readonly baked: GpuBuffer;
   readonly cull: CrowdCulling;
   readonly range: CrowdCulling;
+  /** T25: the agents marked to cast, binned with the same bin map into their own arguments and visible list. */
+  readonly casters: CrowdCulling;
+  readonly casterArgs: GpuBuffer;
+  readonly casterVisible: Shared;
   readonly palettesPass: CrowdPalettes;
   readonly capacity: number;
   readonly bins: number;
@@ -648,13 +755,28 @@ class Gpu {
     const binWords = new Uint32Array(bins * BIN.words);
     for (let b = 0; b < bins; b++) binWords[b * BIN.words + 7] = b;
     device.queue.writeBuffer(rangeBins, 0, binWords);
+    const casterBins = make(bins * BIN.words * 4, "crowd caster bins");
+    device.queue.writeBuffer(casterBins, 0, binWords);
+    this.casterArgs = make(bins * RECORD_BYTES, "crowd caster arguments");
+    this.casterVisible = new Shared(scene, capacity * 4, "crowd caster visible");
+    this.casters = new CrowdCulling(device, {
+      params: make(CULL_PARAMS.words * 4, "crowd caster params", BUFFER.UNIFORM | BUFFER.COPY_DST),
+      agents: this.agents.buffer,
+      binMap: this.binMap,
+      bins: casterBins,
+      args: this.casterArgs,
+      visible: this.casterVisible.buffer,
+      views: make(capacity * AGENT_VIEW.words * 4, "crowd caster views"),
+      agentBin: make(capacity * 4, "crowd caster agent bins"),
+      pyramid: this.emptyPyramid,
+    });
     const rowAgents = make(capacity * 4, "crowd palette rows");
     device.queue.writeBuffer(rowAgents, 0, Uint32Array.from({ length: capacity }, (_, i) => i));
     this.palettesPass = new CrowdPalettes(device, { params: make(PALETTE_PARAMS.words * 4, "crowd palette params", BUFFER.UNIFORM | BUFFER.COPY_DST), agents: this.agents.buffer, rowAgents, clips: this.clips, baked: this.baked, agentBin: rangeAgentBin, palettes: this.palettes.buffer }, capacity, stride);
   }
 
   get ready(): Promise<string[]> {
-    return Promise.all([this.cull.ready, this.range.ready, this.palettesPass.ready]).then((e) => e.flat());
+    return Promise.all([this.cull.ready, this.range.ready, this.casters.ready, this.palettesPass.ready]).then((e) => e.flat());
   }
 
   /** The carriers' draw records (`DRAW_ARGS`; instance count and first instance copied in each frame). */
@@ -681,9 +803,9 @@ class Gpu {
     return c.compiled ? c.culling : this.cull;
   }
 
-  /** The fill's buffers for a carrier, by binding name. */
-  bindInto(out: { [name: string]: StorageBuffer | null }, verts: StorageBuffer): void {
-    const by: Record<string, StorageBuffer> = { crowdAgents: this.agents.storage, crowdPrevious: this.previous.storage, crowdVisible: this.visible.storage, crowdPalettes: this.palettes.storage, crowdVerts: verts, crowdTable: this.table.storage };
+  /** The fill's buffers for a carrier (a caster twin reads the casters' visible list), by binding name. */
+  bindInto(out: { [name: string]: StorageBuffer | null }, verts: StorageBuffer, caster: boolean): void {
+    const by: Record<string, StorageBuffer> = { crowdAgents: this.agents.storage, crowdPrevious: this.previous.storage, crowdVisible: (caster ? this.casterVisible : this.visible).storage, crowdPalettes: this.palettes.storage, crowdVerts: verts, crowdTable: this.table.storage };
     for (const b of CROWD_FILL_BINDINGS) out[b.name] = by[b.name] ?? null;
   }
 
@@ -691,8 +813,9 @@ class Gpu {
     this.cull.dispose();
     for (const c of this.withPyramid.values()) c.culling.dispose();
     this.range.dispose();
+    this.casters.dispose();
     this.palettesPass.dispose();
-    for (const s of [this.agents, this.previous, this.visible, this.palettes, this.table]) s.storage.dispose();
+    for (const s of [this.agents, this.previous, this.visible, this.casterVisible, this.palettes, this.table]) s.storage.dispose();
     for (const b of this.own) b.destroy();
   }
 }

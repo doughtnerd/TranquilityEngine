@@ -918,6 +918,7 @@ export class BabylonMeshes implements BabylonFeature {
    * with levels per view, the casters `prepareViews` chose (ADR 0542 §3).
    */
   casters(out: Sink<AbstractMesh>): void {
+    this.crowds?.castersInto(out); // ADR 0786 T25: the crowds' caster twins
     if (this.perView) {
       const list = this.casterMeshes.items;
       for (let i = 0; i < list.length; i++) out.push(list[i]!);

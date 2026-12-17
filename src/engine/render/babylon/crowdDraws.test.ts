@@ -25,7 +25,10 @@ import { makeView } from "../visibility/views";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { FeatureSyncContext, FeatureView } from "./feature";
 import { BabylonMeshes } from "./meshes";
+import { CULL_FLAGS, CULL_PARAM_WORDS } from "../crowds/culling";
 import { CrowdDraws } from "./crowdDraws";
+import { shadowMoves } from "./movingShadows";
+import { allocationsIn } from "../../tests/allocationProfile";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 
 interface FakeBuffer {
@@ -216,10 +219,11 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
     expect(meshesIfLoaded(MODEL)!.length).toBeGreaterThan(0);
     crowd();
     await settle();
-    // One skinned carrier per material of the skinned part, and the impostor card.
-    expect(draws.carrierCount).toBe(2);
-    const carriers = scene.meshes.filter((m) => draws.owns(m)) as Mesh[];
-    expect(carriers.map((m) => m.name).sort()).toEqual([`crowd:${MODEL}:Body:0`, `crowd:${MODEL}:impostor`]);
+    // One skinned carrier per material of the skinned part with its caster twin (T25), and the impostor card.
+    expect(draws.carrierCount).toBe(3);
+    const all = scene.meshes.filter((m) => draws.owns(m)) as Mesh[];
+    expect(all.map((m) => m.name).sort()).toEqual([`crowd:${MODEL}:Body:0`, `crowd:${MODEL}:Body:0:caster`, `crowd:${MODEL}:impostor`]);
+    const carriers = all.filter((m) => !m.name.endsWith(":caster"));
     expect(carriers.every((m) => m.material?.pluginManager?.getPlugin("MycoCrowdFill"))).toBe(true);
 
     // The rows went up: three, with the promoted one hidden.
@@ -232,17 +236,23 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
     gpu.steps.length = gpu.copies.length = 0;
     draws.sync(engine.world, camera);
     const culling = ["mycoCrowdCull clear", "mycoCrowdCull", "mycoCrowdBinPrefix", "mycoCrowdCull scatter"];
-    expect(gpu.steps).toEqual([...culling, ...culling, "mycoCrowdPalette"]);
+    // The main view's, the range's, the casters' (T25).
+    expect(gpu.steps).toEqual([...culling, ...culling, ...culling, "mycoCrowdPalette"]);
+    // Records: the skinned carrier (bin 0), its twin (the casters' bin 0), the card (bin 1).
     expect(gpu.copies).toEqual([
       ["crowd bin arguments", 4, "crowd draw arguments", 4, 4],
       ["crowd bin arguments", 16, "crowd draw arguments", 16, 4],
-      ["crowd bin arguments", 20 + 4, "crowd draw arguments", 20 + 4, 4],
-      ["crowd bin arguments", 20 + 16, "crowd draw arguments", 20 + 16, 4],
+      ["crowd caster arguments", 4, "crowd draw arguments", 20 + 4, 4],
+      ["crowd caster arguments", 16, "crowd draw arguments", 20 + 16, 4],
+      ["crowd bin arguments", 20 + 4, "crowd draw arguments", 40 + 4, 4],
+      ["crowd bin arguments", 20 + 16, "crowd draw arguments", 40 + 16, 4],
     ]);
     // The records' own words: the index range of each carrier.
     const records = gpu.u32(gpu.labelled("crowd draw arguments").at(-1)!);
-    expect([records[0], records[2]]).toEqual([carriers.find((m) => m.name.endsWith(":0"))!.subMeshes[0]!.indexCount, 0]);
-    expect([records[5], records[7]]).toEqual([6, 0]);
+    const indexCount = carriers.find((m) => m.name.endsWith(":0"))!.subMeshes[0]!.indexCount;
+    expect([records[0], records[2]]).toEqual([indexCount, 0]);
+    expect([records[5], records[7]]).toEqual([indexCount, 0]);
+    expect([records[10], records[12]]).toEqual([6, 0]);
     // The fill's table: the eye in render space, this frame's palette half.
     const table = gpu.f32(gpu.labelled("crowd table")[0]!);
     expect([table[0], table[1], table[2]].map((v) => Math.round(v! * 10) / 10 + 0)).toEqual([0, 1.6, -10]);
@@ -258,7 +268,7 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
     expect(context.indirectDrawOffset).toBe(0);
     const card = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":impostor")) as Mesh;
     card.onBeforeDrawObservable.notifyObservers(card);
-    expect(context.indirectDrawOffset).toBe(20);
+    expect(context.indirectDrawOffset).toBe(40);
     // Another camera (the scene view, a probe): no instance.
     scene.activeCamera = new FreeCamera("other", Vector3.Zero(), scene);
     carrier.onBeforeDrawObservable.notifyObservers(carrier);
@@ -291,7 +301,7 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
         feature.sync(engine.world, ctx);
         await new Promise((r) => setTimeout(r, 0));
       }
-      const owned = scene.meshes.filter((m) => m.name.startsWith("crowd:")); // the fixture's own `draws` never synced: these are the feature's
+      const owned = scene.meshes.filter((m) => m.name.startsWith("crowd:") && !m.name.endsWith(":caster")); // the fixture's own `draws` never synced: these are the feature's
       expect(owned.length).toBe(2);
       const other = new FreeCamera("other", Vector3.Zero(), scene);
       const view = (key: string, c: FreeCamera): FeatureView => {
@@ -309,8 +319,72 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
       };
       expect(list(0)).toEqual(owned.map((m) => m.name).sort());
       expect(list(1)).toEqual([]);
+      // The caster twin is among the frame's shadow casters (T25).
+      const casters: AbstractMesh[] = [];
+      feature.casters({ push: (m: AbstractMesh) => void casters.push(m) } as never);
+      expect(casters.map((m) => m.name)).toContain(`crowd:${MODEL}:Body:0:caster`);
     } finally {
       feature.dispose();
     }
+  });
+
+  it("casts the agents marked to cast through caster twins: culled for casting, boxed over them, drawn in shadow passes alone", async () => {
+    crowd();
+    await settle();
+    const twin = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":caster")) as Mesh;
+    const carrier = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":0")) as Mesh;
+    // The frame's casters are the twins; the views' lists are the carriers.
+    const casters: AbstractMesh[] = [];
+    draws.castersInto(casters);
+    expect(casters).toEqual([twin]);
+    const listed: AbstractMesh[] = [];
+    draws.carriersInto(camera, listed);
+    expect(listed).not.toContain(twin);
+    // Its own material: the part's, with its own shadow-depth effect (the fill in it), and moving.
+    expect(twin.material).not.toBe(carrier.material);
+    expect(twin.material!.shadowDepthWrapper).toBeTruthy();
+    expect(carrier.material!.shadowDepthWrapper).toBeFalsy();
+    expect(shadowMoves(twin.material)).toBe(true);
+    expect(twin.material!.pluginManager?.getPlugin("MycoCrowdFill")).toBeTruthy();
+    // Its box is the one casting agent's capsule (radius 0.35, height 1.9), not the hidden one's nor the other's.
+    twin.computeWorldMatrix(true);
+    const box = twin.getBoundingInfo().boundingBox;
+    const r = (v: Vector3) => [v.x, v.y, v.z].map((x) => Math.round(x * 100) / 100 + 0);
+    expect([r(box.minimumWorld), r(box.maximumWorld)]).toEqual([[-0.35, 0, -0.35], [0.35, 1.9, 0.35]]);
+    // The casters' culling bins only agents marked to cast.
+    const params = gpu.u32(gpu.labelled("crowd caster params")[0]!);
+    expect(params[CULL_PARAM_WORDS.FLAGS]! & CULL_FLAGS.CASTERS).toBe(CULL_FLAGS.CASTERS);
+    // Out of a shadow pass the twin draws nothing; in one (a shadow generator's effect) it draws its record, and the
+    // carrier nothing.
+    const drawArgs = gpu.labelled("crowd draw arguments").at(-1)!;
+    const none = gpu.labelled("crowd no draw")[0];
+    twin.onBeforeDrawObservable.notifyObservers(twin);
+    expect(context.indirectDrawBuffer).toBe(none);
+    Object.assign(nullEngine, { _currentEffect: { defines: "#define SM_FLOAT 1\n#define SM_USEDISTANCE 0\n" } });
+    twin.onBeforeDrawObservable.notifyObservers(twin);
+    expect([context.indirectDrawBuffer, context.indirectDrawOffset]).toEqual([drawArgs, 20]);
+    carrier.onBeforeDrawObservable.notifyObservers(carrier);
+    expect(context.indirectDrawBuffer).toBe(none);
+  });
+
+  it("allocates nothing in a steady frame (rows, cullings, casters' box, palettes, copies)", async () => {
+    const frame = crowd();
+    await settle();
+    // A quiet device from here: what the fake records would be counted as the draws' allocations.
+    Object.assign(gpu.device.queue, { writeBuffer: () => {} });
+    Object.assign(gpu.encoder, { copyBufferToBuffer: () => {} });
+    gpu.steps.push = () => 0;
+    let t = 0;
+    const run = (): void => {
+      for (let i = 0; i < 200; i++) {
+        frame.f32[0] = Math.sin(t++) * 0.01; // the casting agent walks: its box moves
+        draws.sync(engine.world, camera);
+      }
+    };
+    for (let i = 0; i < 25; i++) run();
+    const runs: [string, number][][] = [];
+    for (let k = 0; k < 5; k++) runs.push(await allocationsIn(/crowdDraws\.ts|crowds\/(agents|shadows|culling|palette|view|fill)\.ts/, run));
+    const fewest = runs.reduce((a, b) => (b.reduce((n, [, x]) => n + x, 0) < a.reduce((n, [, x]) => n + x, 0) ? b : a));
+    expect(fewest).toEqual([]);
   });
 });

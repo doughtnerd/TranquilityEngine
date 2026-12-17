@@ -110,10 +110,11 @@ export class CrowdAgentTable {
   }
 
   /**
-   * This frame's rows from `frames` (after `syncFrames`), in the render space of origin `(ox, oy, oz)`; last frame's are
-   * kept as `previous`. Returns the rows written.
+   * This frame's rows from `frames` (after `syncFrames`), in the render space of `origin` (x, y, z); last frame's are
+   * kept as `previous`. Returns the rows written. (Vectors come in arrays: a double passed as an argument is boxed.)
    */
-  write(frames: CrowdFrames, ox: number, oy: number, oz: number): number {
+  write(frames: CrowdFrames, origin: ArrayLike<number>): number {
+    const ox = origin[0]!, oy = origin[1]!, oz = origin[2]!;
     // Last frame's rows become `previous`, moved into this frame's render space if the origin moved.
     const f32 = this.previousF32, u32 = this.previousU32;
     this.previousF32 = this.rowsF32;
@@ -178,11 +179,11 @@ export class CrowdAgentTable {
    * The fill's table for this frame: the eye (render space), the palette half written this frame, palette rows a half
    * (`capacity`). The layout rows (archetypes, clips, tints) were written with the layout.
    */
-  frameTable(ex: number, ey: number, ez: number, parity: number, capacity: number): Float32Array {
+  frameTable(eye: ArrayLike<number>, parity: number, capacity: number): Float32Array {
     const t = this.table;
-    t[0] = ex;
-    t[1] = ey;
-    t[2] = ez;
+    t[0] = eye[0]!;
+    t[1] = eye[1]!;
+    t[2] = eye[2]!;
     t[3] = parity & 1;
     t[4] = capacity;
     t[5] = this.stride;
