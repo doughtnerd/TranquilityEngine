@@ -106,5 +106,5 @@ Log of builds, measurements and findings. Newest last.
   stores them all and finishes (`bakePool.ts`). The browser editor's single worker (`bakeWorkerCore.ts`, ADR 0695) is
   replaced; `tools/bake-lightmaps.mjs` runs Node worker threads (`--threads N`).
 - Tech demo: 124 s on 32 threads, 3649 M rays (29 M rays/s); one thread took about 44 minutes. Same bytes as one thread.
-- Checked in Chrome on the dev server (31 module Workers, a 128² atlas byte-identical to the inline core); the built
-  editor's bundling of the worker is not checked.
+- Checked in Chrome on the dev server (31 module Workers) and in the built editor (its bundled `bakePoolWorker` asset
+  and wasm, 4 Workers): a 128² atlas byte-identical to the inline core.
