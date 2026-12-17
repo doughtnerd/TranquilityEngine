@@ -1,7 +1,8 @@
 /**
  * @internal The colour texture of a built-in material's copy (ADR 0049, 0107, 0371, 0566): a `texture` value a script
  * Material or a renderer's overrides give it, loaded onto it when it arrives, and the one rule for a copy taken before
- * its base's textures loaded: it takes the base's normal map, and the base's colour texture unless it asks for its own.
+ * its base's textures loaded: it takes the base's maps (normal, emission, metal-roughness, occlusion), and the base's
+ * colour texture unless it asks for its own.
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
@@ -46,13 +47,27 @@ export class CopyTextures {
   }
 
   /**
-   * A copy taken before its base's textures loaded takes them when they arrive: the normal map, and the colour texture
-   * unless it has a `texture` value of its own. A texture the copy already has is kept (Babylon's clone gave it its own
+   * A copy taken before its base's textures loaded takes them when they arrive (`followTextures`): its maps, and the
+   * colour texture unless it has a `texture` value of its own. A texture the copy already has is kept (Babylon's clone gave it its own
    * copy of the base's, which a slot's live texture transform moves, ADR 0371).
    */
   follow(copy: PBRMaterial, base: PBRMaterial): void {
     if (copy === base) return;
-    if (!copy.albedoTexture && base.albedoTexture && !this.ownsTexture(copy)) copy.albedoTexture = base.albedoTexture;
-    if (!copy.bumpTexture && base.bumpTexture) copy.bumpTexture = base.bumpTexture;
+    followTextures(copy, base, this.ownsTexture(copy));
   }
+}
+
+/**
+ * @internal The rule `CopyTextures.follow` applies, for a copy of `base` taken before `base`'s textures loaded: each map
+ * the copy lacks and `base` now has, it takes (its colour texture only when `ownColour` is false: a `texture` value of
+ * its own). The normal map, emission, metal-roughness and occlusion maps: a glTF's emissive map (the night city's signs)
+ * loads late as its colour does. A reflection probe's copy of a copy (`probeCopies.ts`, no texture values) follows its
+ * base the same way.
+ */
+export function followTextures(copy: PBRMaterial, base: PBRMaterial, ownColour: boolean): void {
+  if (!copy.albedoTexture && base.albedoTexture && !ownColour) copy.albedoTexture = base.albedoTexture;
+  if (!copy.bumpTexture && base.bumpTexture) copy.bumpTexture = base.bumpTexture;
+  if (!copy.emissiveTexture && base.emissiveTexture) copy.emissiveTexture = base.emissiveTexture;
+  if (!copy.metallicTexture && base.metallicTexture) copy.metallicTexture = base.metallicTexture;
+  if (!copy.ambientTexture && base.ambientTexture) copy.ambientTexture = base.ambientTexture;
 }

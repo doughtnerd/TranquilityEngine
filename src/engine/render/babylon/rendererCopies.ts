@@ -8,7 +8,7 @@
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import type { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import type { MaterialSlot } from "../../scene/models";
+import type { MaterialSlot, SurfaceInfo } from "../../scene/models";
 import type { MaterialPropertyValue, MeshRenderer } from "../components";
 import { graphValues, overrideWarnings, type MaterialWarning } from "../materialResolution";
 import type { BabylonGraphMaterial } from "./graphMaterial";
@@ -30,11 +30,42 @@ interface CopyEntry extends HeldCopy {
   stamp: number;
 }
 
-/** A renderer's slot copies, and the multi-materials made of them. */
-interface SlotCopies {
-  slots: Map<number, CopyEntry>;
-  multis: Map<object, Map<string, MultiMaterial>>;
+/**
+ * A renderer's slot copies, the multi-materials made of them, and what `modelBaseMaterial` asks for them: one object
+ * kept with the renderer and set again each call, so drawing an animated slot allocates nothing.
+ */
+class SlotCopies implements SlotAdjust {
+  readonly slots = new Map<number, CopyEntry>();
+  readonly multis = new Map<object, Map<string, MultiMaterial>>();
+  /** The slot override version whose slots the copies were last pruned to. */
+  pruned = -1;
+  /** The model's slots of the call now. */
+  list: readonly MaterialSlot[] = [];
+
+  constructor(
+    readonly owner: RendererCopies,
+    readonly r: MeshRenderer,
+    readonly copies: MaterialCopies,
+  ) {}
+
+  material(surface: SurfaceInfo, m: BabylonMaterial): BabylonMaterial {
+    const list = this.list;
+    let i = 0;
+    while (i < list.length && list[i].surface !== surface) i++;
+    const values = i < list.length ? this.r._slotMaterialProperties.get(i) : undefined;
+    return values ? this.owner.slotCopy(this.r, this.slots, i, m, values) : m;
+  }
 }
+
+/** Frees the copy of a slot whose overrides were cleared (a `forEach` callback over `this.slots`: no closure). */
+function pruneSlot(this: SlotCopies, e: CopyEntry, slot: number): void {
+  if (this.r._slotMaterialProperties.has(slot)) return;
+  this.copies.release(e);
+  this.slots.delete(slot);
+}
+
+/** The names a slot's live texture transform takes (`applySlotOverrides`). */
+const TRANSFORM_KEYS = ["textureTransform.offset", "textureTransform.scale", "textureTransform.rotation"] as const;
 
 /** @internal */
 export class RendererCopies {
@@ -103,21 +134,14 @@ export class RendererCopies {
       if (held) this.releaseSlots(r);
       return undefined;
     }
-    if (!held) this.slotEntries.set(r, (held = { slots: new Map(), multis: new Map() }));
-    for (const [i, e] of held.slots) {
-      if (overrides.has(i)) continue;
-      this.deps.copies.release(e);
-      held.slots.delete(i);
+    if (!held) this.slotEntries.set(r, (held = new SlotCopies(this, r, this.deps.copies)));
+    if (held.pruned !== r._slotMaterialPropertiesVersion) {
+      // A slot whose overrides were cleared frees its copy (checked when the overrides change, not every frame).
+      held.pruned = r._slotMaterialPropertiesVersion;
+      held.slots.forEach(pruneSlot, held);
     }
-    const own = held;
-    return {
-      multis: own.multis,
-      material: (surface, m) => {
-        const i = slots.findIndex((s) => s.surface === surface);
-        const values = i < 0 ? undefined : overrides.get(i);
-        return values ? this.slotCopy(r, own.slots, i, m, values) : m;
-      },
-    };
+    held.list = slots;
+    return held;
   }
 
   /** A renderer went: free its copies. */
@@ -152,8 +176,8 @@ export class RendererCopies {
     this.slotEntries.delete(r);
   }
 
-  /** Slot `slot`'s copy of `base` with `values` applied (made on first use), or `base` for a material that can't be copied. */
-  private slotCopy(r: MeshRenderer, copies: Map<number, CopyEntry>, slot: number, base: BabylonMaterial, values: ReadonlyMap<string, MaterialPropertyValue>): BabylonMaterial {
+  /** @internal Slot `slot`'s copy of `base` with `values` applied (made on first use), or `base` for a material that can't be copied. */
+  slotCopy(r: MeshRenderer, copies: Map<number, CopyEntry>, slot: number, base: BabylonMaterial, values: ReadonlyMap<string, MaterialPropertyValue>): BabylonMaterial {
     let e = copies.get(slot);
     if (e && e.base !== base) {
       this.deps.copies.release(e);
@@ -176,7 +200,7 @@ export class RendererCopies {
       } else if (e.material instanceof PBRMaterial && base instanceof PBRMaterial) {
         applySlotOverrides(e.material, base, values);
         this.deps.copies.bump(e.material); // its probe copies follow
-        if (!hasLiveTextureTransform(base) && [...values.keys()].some((k) => k.startsWith("textureTransform."))) {
+        if (!hasLiveTextureTransform(base) && (values.has(TRANSFORM_KEYS[0]) || values.has(TRANSFORM_KEYS[1]) || values.has(TRANSFORM_KEYS[2]))) {
           this.deps.warn({ key: `slotTransform|${base.name}`, message: `"${r.node.name}" animates the texture transform of slot ${slot}, but its material keeps none live (only a glTF material whose transform an animation drives does); the animation is ignored.` });
         }
       }

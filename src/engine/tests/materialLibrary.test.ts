@@ -370,6 +370,22 @@ describe("the Babylon material library (ADR 0127)", () => {
       expect(copy.albedoColor.g).toBeCloseTo(1); // still tinted
     });
 
+    it("keeps an override copy following a base's emissive, metal-roughness and occlusion maps that load after it was taken", () => {
+      const r = box("sign");
+      r.setMaterialProperty("emission", Color.from("#ff00ff")); // a script animates its glow: its own copy
+      const copy = drawn(r) as PBRMaterial;
+      const base = lib.material(RED) as PBRMaterial;
+      expect(copy).not.toBe(base);
+      base.emissiveTexture = new Texture(null, scene); // the glTF's emissive map arrives
+      base.metallicTexture = new Texture(null, scene);
+      base.ambientTexture = new Texture(null, scene);
+      drawn(r);
+      expect(copy.emissiveTexture).toBe(base.emissiveTexture);
+      expect(copy.metallicTexture).toBe(base.metallicTexture);
+      expect(copy.ambientTexture).toBe(base.ambientTexture);
+      expect(copy.emissiveColor.r).toBeCloseTo(1); // still its own glow
+    });
+
     it("keeps a script instance that sets no texture off the asset's colour texture that loads later (ADR 0566)", () => {
       const a = box("a");
       a.materialInstance.setTexture("texture", "");
@@ -616,6 +632,23 @@ describe("the Babylon material library (ADR 0127)", () => {
       expect(drawn(r)).toBe(own); // updated in place
       expect(lib.probeCopy(own, hit(map))).toBe(copy); // the same copy, not a new clone
       expect(copy.alpha).toBeCloseTo(0.2);
+      expect(copy.reflectionTexture).toBe(map);
+    });
+
+    it("keeps a probe copy of a renderer's override copy following the maps that load after both were taken", () => {
+      const r = box("sign");
+      const map = new Texture(null, scene);
+      r.setMaterialProperty("emission", Color.from("#ff00ff"));
+      const own = drawn(r) as PBRMaterial;
+      const copy = lib.probeCopy(own, hit(map));
+      const base = lib.material(RED) as PBRMaterial;
+      base.albedoTexture = new Texture(null, scene); // the asset's textures arrive
+      base.emissiveTexture = new Texture(null, scene);
+      expect(drawn(r)).toBe(own); // the override copy follows them (its stamp unchanged)
+      expect(own.emissiveTexture).toBe(base.emissiveTexture);
+      expect(lib.probeCopy(own, hit(map))).toBe(copy);
+      expect(copy.albedoTexture).toBe(base.albedoTexture);
+      expect(copy.emissiveTexture).toBe(base.emissiveTexture);
       expect(copy.reflectionTexture).toBe(map);
     });
 
