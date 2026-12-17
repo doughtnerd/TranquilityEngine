@@ -610,6 +610,40 @@ Kernels, filters, receivers and anything in the frame graph stay with leads.
 
 **Guard:** `render/manyLights/` imports no Babylon (the `babylonImports` guard, extended to the folder).
 
+## As built (2026-12-17, wave 3: T19's rest, T23, T26, the jitter)
+
+- **T19, extra lobes.** A material with a lobe the pass doesn't shade (clear coat, sheen, anisotropy, iridescence,
+  translucency) defines `MYCO_MANY_LIGHTS_RATIO`: the container's lights stay in its loop and each one's `shadow` is
+  multiplied by the ratio in the diffuse texture's alpha (D53), appended at the `lightShadow` point after the contact
+  shadows (`manyLightsRatioPerLight`). §1's table says the standard lobes come from the textures and only the extra
+  lobes take the ratio; as built, the **whole light** takes it (Heitz, Hill and McGuire 2018's "stochastic shadows
+  only"), because those lobes change the base layer per light too (clear coat's 1 − F over it, anisotropic and
+  iridescent GGX), so the textures' isotropic base would be wrong for them. Babylon multiplies every lobe by `shadow`.
+- **T19, ineligible cameras.** The rig traces shadow-casting point and spot lights in the container (D52) only while
+  some camera's draws read the pass (`anyManyLightsView`); until then they keep their shadow maps. Not yet handled: in a
+  frame where the main camera runs the pass, probes, planar reflections and render-texture views still see those
+  lights unshadowed.
+- **T23, area lights.** The tier's lit area lights (rectangle, disc, tube; `areaLights` nearest) are fed to the pass
+  while every one of them can be: one with a cookie or a restricted layer mask keeps them all forward lights, so the
+  materials' compile-out (`MYCO_MANY_LIGHTS_AREAS`, `AREALIGHT{X}`) is one switch. Sampling picks one of the light's
+  2 × 2 cells from the visible list's mask, a hidden cell at a quarter of a lit one's weight
+  (`AREA_HIDDEN_SHARE`, `mlAreaCellPick`), and divides the sample's weight by the cell's probability × 4; the trace
+  aims at a point of that cell (`mlAreaPoint`, the twin of `areaShapes.ts`'s sampler); shade evaluates the whole light
+  with the engine's LTC tables, copied once into a storage buffer (`ManyLights.setAreaTables`). Importance weighs an
+  area light by its unshadowed diffuse form factor with the identity LTC (no table in sampling). Babylon has no area
+  falloff, so an area light's range is unbounded in the grid.
+- **T26 and 0782 T21, the bench.** The A/B switches are public, like `Graphics.clusters` (0788):
+  `Graphics.virtualShadows` and `Graphics.manyLights`, unsaved, `Graphics.tier` reading the fields off while they are
+  off. **A public API change this record didn't list; it needs the owner's review.** The night city's tiers set both
+  per §9 and 0782 §9. The generator writes the stations' views (`BenchStations`) and a 1,000-light avenue, inactive but
+  for its view; `FeatureStation.ts` runs §11's seven views in pairs; `compare.mjs` gates them, skipping the counter,
+  step-budget and convergence gates with their reasons while the frame stats carry no counters, per-pass GPU times or
+  reference mode. §11's content line ("lamps, signs and windows get `castShadows`") is a generator constant left off:
+  off the pass the rig has no cap on shadowed point lights, so 400 would each be a scene light with a cube map.
+- **Jitter.** The geometry pass draws jittered with the render pass, so the surface rebuild and the screen march take
+  this frame's jitter out (`mlPixelPosition`, `mlViewPixel`; `PARAMS.JITTER`, published per camera by TAA and the
+  upscaler, `cameraJitter`). The history reprojects through the motion vectors alone, which carry none.
+
 ## References
 
 - **Narkowicz, Costa**, [MegaLights: Stochastic Direct Lighting in Unreal Engine 5](https://www.advances.realtimerendering.com/s2025/content/MegaLights_Stochastic_Direct_Lighting_2025.pdf),
