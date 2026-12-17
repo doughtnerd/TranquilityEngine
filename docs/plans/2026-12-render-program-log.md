@@ -685,3 +685,15 @@
   tier switches and editor previews could hit it.
 - **Open:** `fitShadowArea`'s Babylon setters box about 30 B under `--no-turbo-inlining` only; `virtualShadowRules.ts`
   keeps one 3-argument `hypot`.
+
+## 2026-12-17: no-GPU program W1-B merged (master's failing tests, hygiene)
+
+- **Create menus:** `assetActions.test.ts` and `shellContributions.test.ts` were stale after M7 W2-G's deliberate
+  entries (Lens Flare under Rendering; Planar Reflection Probe and Lens Flare after Reflection Probe). Expectations
+  updated; Particle System still follows Reflection Probe.
+- **Tech demo lightmaps:** the lantern flames added on 2026-12-15 copied `contributeGI: true` from the house parts (13
+  extra statics); now false. The input hash also moved with ADR 0774's cloud retune (the bake's sky includes the
+  clouds), so the lightmaps and probes were re-baked on the CPU: 673 renderers, 2,645 s, hash `c3bdf5ac9d3d87c9`.
+  Owner: set the flames back to contributing and re-bake (~45 min) if their emission should bake.
+- **Follow-ups closed:** `subsurfaceSampleCount` removed (tests run KSL `mycoSssCount`); `viewValues.ts` lists
+  `mycoCookies`/`mycoCookieAtlas`; the `lensflare` and `diffusion` asset kinds were already registered (W2-G).
