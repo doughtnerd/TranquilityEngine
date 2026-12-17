@@ -39,7 +39,8 @@ import { BUILTIN_PREFIX, DEFAULT_SLOT, loadMeshes, materialSlots, storeLightmapU
 import { lightmapsFolderOf } from "../../../engine/scene/scenePath";
 import { loadBakeCore, MATERIAL_FLOATS, NOT_LIGHTMAPPED, PROBE_FLOATS, type BakeScene } from "./bakeCore";
 import { bakeEnvironment } from "./environmentMap";
-import { materialColors, materialSettingsOf, sceneInputs, type StaticRenderer } from "./sceneInputs";
+import { materialColors } from "../../../engine/render/gi/materialColors";
+import { materialSettingsOf, sceneInputs, type StaticRenderer } from "./sceneInputs";
 
 /** The project a bake reads and writes (the editor's open project fits it). */
 export interface LightmapProject {
