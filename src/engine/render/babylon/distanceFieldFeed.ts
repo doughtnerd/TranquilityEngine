@@ -26,6 +26,7 @@ import { INSTANCE_FLAGS, INSTANCE_SOURCE, NONE } from "../distanceField/layout";
 import { MeshRenderer } from "../meshRenderer";
 import { beginMeshLookups, BUILTIN_PREFIX, endMeshLookups, meshesIfLoaded, MODEL_SPACE_SUFFIX, type ModelMesh } from "../../scene/models";
 import { OriginFollower, renderSpace, type RenderOriginFrame } from "../renderOrigin";
+import { staticContent, staticRowMatrix64 } from "../staticContent";
 
 const WORLD_ORIGIN: RenderOriginFrame = { x: 0, y: 0, z: 0, rebased: false, dx: 0, dy: 0, dz: 0, epoch: 0 };
 
@@ -106,6 +107,11 @@ export class DistanceFieldFeed {
   private readonly freeHeightmaps: number[] = [];
   private nextHeightmap = 0;
   private readonly matrix = new Float64Array(16);
+  /** Static blocks' rows (T14), the content version they were made from, and scratch for placing them. */
+  private readonly staticParts: Part[] = [];
+  private staticVersion = -1;
+  private readonly rowMatrix = new Float64Array(16);
+  private readonly renderAt = new Float64Array(3);
   private readonly desc = { source: 0, localBox: [0, 0, 0, 0, 0, 0] as number[], coverage: 1, flags: 0, material: NONE };
 
   /** The render origin the rows are in (ADR 0786 §3.2), and the move not yet handed to the field (`takeOriginShift`). */
@@ -193,6 +199,7 @@ export class DistanceFieldFeed {
     }
     // Renderers that left: swap-removed from the back.
     for (let i = this.entries.length - 1; i >= 0; i--) if (this.entries[i]!.stamp !== stamp) this.drop(i);
+    this.syncStatic(world);
     this.counts.renderers = inField;
     this.counts.meshesWithoutField = without;
   }
@@ -234,8 +241,96 @@ export class DistanceFieldFeed {
     this.terrains.set(id, { row, heightmap, map, matrix: Float64Array.from({ length: 16 }, (_, i) => matrix[i]!) });
   }
 
+  /**
+   * ADR 0786 §2.4 (T14): the shown static blocks' rows (`render/staticContent.ts`), still instances like a renderer's.
+   * Read again whenever the shown set changes (a cell shown or hidden: rows removed and added, never per frame); a rebase
+   * moves them with the table. A row whose model hasn't loaded is tried again next frame.
+   */
+  private syncStatic(world: World): void {
+    const content = staticContent(world);
+    if (content.version === this.staticVersion) return;
+    this.dropStatic();
+    this.staticVersion = content.version;
+    const f = renderSpace(world).frame;
+    const at = this.renderAt;
+    at[0] = f.x;
+    at[1] = f.y;
+    at[2] = f.z;
+    beginMeshLookups();
+    try {
+      for (let b = 0; b < content.blocks.length; b++) {
+        const block = content.blocks[b]!;
+        for (let j = 0; j < block.fieldRows.length; j++) {
+          const ref = block.fieldMeshes[j]!;
+          const meshes = meshesIfLoaded(ref);
+          if (!meshes) {
+            this.staticVersion = -1; // its model still loads: read the blocks again next frame
+            continue;
+          }
+          staticRowMatrix64(block.floats, block.fieldRows[j]!, block.origin, at, this.rowMatrix);
+          this.addStaticRow(ref, meshes, this.rowMatrix);
+        }
+      }
+    } finally {
+      endMeshLookups();
+    }
+  }
+
+  /** One static row's parts: a built-in shape, or each model mesh with a field (or without one, counted as merging nothing). */
+  private addStaticRow(ref: string, meshes: readonly ModelMesh[], m: Float64Array): void {
+    if (ref.startsWith(BUILTIN_PREFIX)) {
+      const shape = BUILTIN_SHAPES[ref.slice(BUILTIN_PREFIX.length)];
+      if (!shape) return;
+      this.describe(shape.kind << INSTANCE_SOURCE.KIND_SHIFT, shape.box, shape.kind === INSTANCE_SOURCE.PLANE || shape.kind === INSTANCE_SOURCE.QUAD ? INSTANCE_FLAGS.TWO_SIDED : 0);
+      this.staticPart(m, -1, null);
+      return;
+    }
+    const single = meshes.length === 1 && ref.includes("#") && !ref.endsWith(MODEL_SPACE_SUFFIX);
+    const twin = single ? (meshesIfLoaded(ref + MODEL_SPACE_SUFFIX)?.[0] ?? null) : null;
+    for (let i = 0; i < meshes.length; i++) {
+      const mesh = meshes[i]!;
+      const stored = ((twin ?? mesh) as FieldedMesh).distanceField?.field ?? null;
+      const number = stored ? this.meshFor(stored) : -1;
+      const unpose = twin && twin.data !== mesh.data ? inversePose(twin) : null;
+      if (!stored || number < 0) {
+        this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | INSTANCE_SOURCE.INDEX_MASK, positionBox(twin ?? mesh), 0);
+        this.staticPart(m, -1, unpose);
+        continue;
+      }
+      const fd = stored;
+      this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | number, [fd.min[0], fd.min[1], fd.min[2], fd.min[0] + fd.dims[0] * fd.voxel, fd.min[1] + fd.dims[1] * fd.voxel, fd.min[2] + fd.dims[2] * fd.voxel], 0);
+      this.staticPart(m, number, unpose);
+    }
+  }
+
+  /** A static row's instance at `m` (times `unpose`), with the description `describe` set. */
+  private staticPart(m: Float64Array, mesh: number, unpose: Float64Array | null): void {
+    if (unpose) Mat4.multiply(this.matrix, 0, m, 0, unpose, 0);
+    else this.matrix.set(m);
+    const row = this.table.add(this.matrix, this.desc);
+    this.ownRow(row, null, -1);
+    this.staticParts.push({ row, mesh, unpose });
+  }
+
+  private dropStatic(): void {
+    const parts = this.staticParts;
+    for (let i = 0; i < parts.length; i++) {
+      this.table.remove(parts[i]!.row);
+      this.ownRow(parts[i]!.row, null, -1);
+      if (parts[i]!.mesh >= 0) this.releaseMesh(parts[i]!.mesh);
+    }
+    parts.length = 0;
+  }
+
+  /** Static rows in the field now. */
+  get staticRows(): number {
+    return this.staticParts.length;
+  }
+
   /** Every row out (the world is gone or the field is replaced). */
   clear(): void {
+    this.dropStatic();
+    this.staticVersion = -1;
     for (let i = this.entries.length - 1; i >= 0; i--) this.drop(i);
     for (const id of [...this.terrains.keys()]) this.setTerrain(id, null, null);
   }

@@ -1,7 +1,7 @@
 /**
  * What the rest of the engine provides a streamed World through (ADR 0786 §1.5, §1.6): the partition's core stays free
  * of the renderer and of physics, so they plug in here. The render side gives the main camera's position (the default
- * source), the tier's budgets and, once the static blocks' apply half exists (T14), the rows port; the physics plugin
+ * source), the tier's budgets and the rows port (T14's static blocks); the physics plugin
  * gives cell colliders and the body freezer. Each provider adds its part and gets an undo; a missing part is simply not
  * there (no rows drawn, no colliders, the default budgets). Renderer-free. Internal: not public API.
  */
@@ -41,6 +41,8 @@ export interface PartitionHlodInput {
   cellShown(cell: number): boolean;
   /** HLOD proxy `hlod` is loaded and ready. */
   proxyReady(hlod: number): boolean;
+  /** A loaded proxy's entry (`models/hlod/proxyFile.ts`), for the renderer to decode and draw (T22); null otherwise. */
+  proxyBytes(hlod: number): Uint8Array | null;
 }
 
 /** A streamed World's HLOD selection (§2.1): which loaded proxies draw, crossfaded. */
@@ -54,8 +56,11 @@ export interface PartitionHlodView {
 export interface PartitionPorts {
   /** The World's physics for cells (none: no colliders). */
   physics?(world: World, settings: PartitionSettings): PartitionPhysics | null;
-  /** Shows and hides cells' static rows (T14's static blocks; none yet: rows aren't drawn). */
-  rows?(world: World): CellRowsPort | null;
+  /**
+   * Shows and hides cells' static rows (T14's static blocks; none: rows aren't drawn). `assets` is the manifest's asset
+   * table (`PartitionManifest.assets`), which a cell's own table indexes.
+   */
+  rows?(world: World, assets: readonly string[]): CellRowsPort | null;
   /** The default streaming source: the World's main camera. */
   camera?(world: World): PointSource | null;
   /** Whether a cell's box is in the main view (cells in view load first). */

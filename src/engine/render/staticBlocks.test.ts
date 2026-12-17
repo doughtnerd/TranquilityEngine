@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { CellRowsPort } from "../scene/partition/activation";
 import type { LoadedCell } from "../scene/partition/cellLoader";
-import { STATIC_ROW, StaticBlocks, staticRowLayer, staticRowMatrix, type StaticBlockAdd, type StaticBlockCell, type StaticBlockSink } from "./staticBlocks";
+import { STATIC_ROW, StaticBlockRoute, StaticBlocks, staticRowLayer, staticRowMatrix, type StaticBlockAdd, type StaticBlockCell, type StaticBlockSink } from "./staticBlocks";
 
 function recordingSink(capacity = Infinity) {
   const calls: string[] = [];
@@ -78,5 +78,42 @@ describe("static blocks, the gather half (ADR 0786 §1.5, T14)", () => {
     const runs = cell(1, 4).header.layerRuns;
     expect([0, 1, 2, 3].map((r) => staticRowLayer(runs, r))).toEqual([0, 0, 0, 2]);
     expect(staticRowLayer(undefined, 3)).toBe(0);
+  });
+
+  it("offers a refused block again each retry until the sink takes it, and forgets it when its cell hides", () => {
+    const { sink, calls } = recordingSink(4);
+    const blocks = new StaticBlocks(sink, () => []);
+    blocks.show(cell(1, 3), 1);
+    blocks.show(cell(2, 3), 0b11);
+    blocks.retry();
+    expect(blocks.stats.refused).toBe(2);
+    expect(blocks.waitingBlocks).toBe(1);
+    blocks.release(1);
+    blocks.retry();
+    expect(calls.slice(-2)).toEqual(["add 2 2 3 ", "show 2 3"]);
+    expect(blocks.waitingBlocks).toBe(0);
+    blocks.show(cell(3, 9), 1);
+    expect(blocks.waitingBlocks).toBe(1);
+    blocks.hide(3);
+    expect(blocks.waitingBlocks).toBe(0);
+  });
+
+  it("routes a World's blocks to the attached apply half: refused while none is, added at its first frame, re-added to a new one", () => {
+    const route = new StaticBlockRoute();
+    route.bind(["m.glb#a", "m.glb#b", "n.glb"]);
+    const c = { ...cell(5, 2), header: { ...cell(5, 2).header, assets: [2, 0] } };
+    route.blocks.show(c, 1);
+    expect(route.blocks.waitingBlocks).toBe(1);
+    const first = recordingSink();
+    route.attach(first.sink);
+    route.frame();
+    expect(first.calls).toEqual(["add 1 5 2 n.glb,m.glb#a", "show 1 1"]);
+    const second = recordingSink();
+    route.attach(second.sink);
+    route.frame();
+    expect(second.calls).toEqual(["add 2 5 2 n.glb,m.glb#a", "show 2 1"]);
+    expect(route.blocks.ready(5)).toBe(true);
+    route.attach(null);
+    expect(route.blocks.ready(5)).toBe(false);
   });
 });

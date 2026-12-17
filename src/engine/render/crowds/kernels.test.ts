@@ -96,6 +96,10 @@ describe("crowd culling (ADR 0786 §4.5 step 2, T18)", () => {
     // No pyramid: no occlusion test.
     culling.prepare({ ...view, pyramidClip: null }, counts);
     expect(new Uint32Array(log.writes[1]!.bytes.buffer)[W.FLAGS]).toBe(0);
+    // A casters pass (T25): only agents marked to cast are binned, the decision compiled into the kernel.
+    culling.prepare({ ...view, pyramidClip: null, casters: true }, counts);
+    expect(new Uint32Array(log.writes[2]!.bytes.buffer)[W.FLAGS]).toBe(CULL_FLAGS.CASTERS);
+    expect(CROWD_CULL_KERNEL.code).toMatch(/crowdSkipsPass\(crowdFlags\(a\), select\(0u, 1u, \(params.flags & CULL_CASTERS\) != 0u\)\)/);
   });
 
   it("allocates nothing in a steady frame", async () => {

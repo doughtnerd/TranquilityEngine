@@ -537,7 +537,7 @@ index cc6717c..45aa57c 100644
      // GLSL types
      bool: 1,
 diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
-index 53b08a8..1fb65e8 100644
+index 53b08a8..7f9c953 100644
 --- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 @@ -6,6 +6,7 @@ import { RemoveComments, InjectStartingAndEndingCode } from "../../Misc/codeStri
@@ -584,15 +584,16 @@ index 53b08a8..1fb65e8 100644
  /** @internal */
  export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
      constructor() {
-@@ -65,6 +95,7 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -65,6 +95,8 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          this._varyingsWGSL = [];
          this._varyingNamesWGSL = [];
          this._stridedUniformArrays = [];
 +        this._mycoPulled = false; // Myco patch (ADR 0781)
++        this._mycoCrowd = null; // Myco patch (ADR 0786)
      }
      preProcessShaderCode(code) {
          // Same check as in webgpuShaderProcessorsGLSL to avoid same ubDelcaration to be injected twice.
-@@ -110,6 +141,16 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -110,6 +142,32 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          if (match !== null) {
              const attributeType = match[2];
              const name = match[1];
@@ -606,10 +607,26 @@ index 53b08a8..1fb65e8 100644
 +                this._mycoPulled = true;
 +                return "";
 +            }
++            const crowd = WebGPUShaderProcessorWGSL.MycoCrowdFill;
++            if (crowd && "MYCO_CROWD" in preProcessors) {
++                // Myco patch (ADR 0786 §4.5): a crowd draw is an ordinary indexed mesh, but its agent's matrices and its skinned
++                // position, normal and tangent come from the crowd buffers: those inputs get no location (`crowd.attribute`
++                // gives their statement), the others keep theirs. Every input is copied through the private inputs, so the
++                // statements after the conversions (`crowd.after`) may change the kept ones (the tint, the impostor's UV).
++                const inputs = this._mycoCrowd ?? (this._mycoCrowd = {});
++                inputs[name] = attributeType;
++                this._hasNonFloatAttribute = true;
++                const fill = crowd.attribute(name, attributeType);
++                if (fill) {
++                    this._attributesWGSL.push(`${name} : ${attributeType},`);
++                    this._attributesConversionCodeWGSL.push(fill);
++                    return "";
++                }
++            }
              const location = this._webgpuProcessingContext.getAttributeNextLocation(attributeType, this._getArraySize(name, attributeType, preProcessors)[2]);
              this._webgpuProcessingContext.availableAttributes[name] = location;
              this._webgpuProcessingContext.orderedAttributes[location] = name;
-@@ -298,9 +339,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -298,9 +356,38 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          vertexCode = this._processCustomBuffers(vertexCode, true);
          fragmentCode = this._processCustomBuffers(fragmentCode, false);
          // Builds the leftover UBOs.
@@ -635,10 +652,20 @@ index 53b08a8..1fb65e8 100644
 +            vertexCode = pull.code + vertexCode;
 +            this._attributesConversionCodeWGSL.unshift(pull.main);
 +        }
++        if (this._mycoCrowd) {
++            // Myco patch (ADR 0786 §4.5): the crowd buffers, read-only in the vertex stage, in a bind group of their own
++            // (`crowd.group`), declared with the code that reads them; `crowd.main(inputs)` runs first in `main`, and
++            // `crowd.after(inputs)` once the inputs are converted.
++            const crowd = WebGPUShaderProcessorWGSL.MycoCrowdFill;
++            crowd.buffers.forEach((name, bindingIndex) => this._addBufferBindingDescription(name, { binding: { groupIndex: crowd.group, bindingIndex } }, "read-only-storage" /* WebGPUConstants.BufferBindingType.ReadOnlyStorage */, true));
++            vertexCode = crowd.code + vertexCode;
++            this._attributesConversionCodeWGSL.unshift(crowd.main(this._mycoCrowd));
++            this._attributesConversionCodeWGSL.push(crowd.after(this._mycoCrowd));
++        }
          // Vertex code
          vertexCode = vertexCode.replace(/#define /g, "//#define ");
          vertexCode = this._processStridedUniformArrays(vertexCode);
-@@ -477,10 +537,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -477,10 +564,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          this._webgpuProcessingContext.vertexBufferKindToNumberOfComponents = {};
          return { vertexCode, fragmentCode };
      }
@@ -669,7 +696,7 @@ index 53b08a8..1fb65e8 100644
              const type = leftOverUniform.type.replace(/^(.*?)(<.*>)?$/, "$1");
              const size = WebGPUShaderProcessor.UniformSizes[type];
              if (leftOverUniform.length > 0) {
-@@ -503,10 +581,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -503,10 +608,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          }
          ubo += "};\n";
          ubo = `${stridedArrays}\n${ubo}`;
@@ -682,7 +709,7 @@ index 53b08a8..1fb65e8 100644
          const samplerRegexp = /var\s+(\w+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/gm;
          // eslint-disable-next-line no-constant-condition
          while (true) {
-@@ -596,4 +675,9 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -596,4 +702,16 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          return code;
      }
  }
@@ -691,6 +718,13 @@ index 53b08a8..1fb65e8 100644
 + * `render/babylon/clusterVertexPull.ts`: `{ group, buffers, code, main, attribute(name, type) }`. Null: no pulling.
 + */
 +WebGPUShaderProcessorWGSL.MycoClusterPull = null;
++/**
++ * Myco patch (ADR 0786 §4.5): how a vertex stage whose defines have `MYCO_CROWD` fills its inputs, set by
++ * `render/babylon/crowdVertexPull.ts`: `{ group, buffers, code, attribute(name, type), main(inputs), after(inputs) }`, where
++ * `attribute` gives the statement of an input filled from the crowd buffers (or null: it keeps its vertex buffer) and
++ * `inputs` maps each input's name to its WGSL type. Null: no crowd fill.
++ */
++WebGPUShaderProcessorWGSL.MycoCrowdFill = null;
  //# sourceMappingURL=webgpuShaderProcessorsWGSL.pure.js.map
 \ No newline at end of file
 diff --git a/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js b/node_modules/@babylonjs/core/Engines/abstractEngine.pure.js

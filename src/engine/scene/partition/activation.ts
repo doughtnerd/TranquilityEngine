@@ -29,6 +29,11 @@ export interface CellRowsPort {
   /** Shows the cell's rows on the layers in `layers` (a bit mask of `PartitionManifest.layers`). */
   show(cell: LoadedCell, layers: number): void;
   hide(key: CellKey): void;
+  /**
+   * The cell unloads: whatever was prepared for its rows goes (T14: its block leaves the render tables), before its
+   * buffers go back to the pool. Called by the partition runtime, not by activation; optional.
+   */
+  release?(key: CellKey): void;
 }
 
 /** A cell's static colliders on one fixed body. */

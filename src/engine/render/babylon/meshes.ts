@@ -80,6 +80,11 @@ import { Refill, type Sink } from "./refill";
 import { clusterDebugCamera } from "./clusterDebugView";
 import { queueOfMaterial } from "./queues";
 import { renderSpace } from "../renderOrigin";
+import type { DecalHost } from "../decals";
+import { staticBlockRoute } from "../staticBlocks";
+import { BabylonStaticBlocks, STATIC_ROW_CAPACITY } from "./staticBlocks";
+import { CrowdDraws } from "./crowdDraws";
+import { BabylonHlodProxies } from "./hlodProxies";
 
 /** @internal What the mesh feature takes from the renderer. */
 export interface BabylonMeshHost {
@@ -89,7 +94,9 @@ export interface BabylonMeshHost {
    * Materials and textures (ADR 0127), shared with the renderer; its `editorPicking` option decides
    * whether thin batches draw as instances (ADR 0108, 0129 `drawPolicy`).
    */
-  readonly materials: Pick<BabylonMaterialLibrary, "beginSync" | "endSync" | "release" | "meshMaterials" | "probeCopy" | "isGraph" | "fogless" | "instancing">;
+  readonly materials: Pick<BabylonMaterialLibrary, "beginSync" | "endSync" | "release" | "meshMaterials" | "probeCopy" | "isGraph" | "fogless" | "instancing" | "slotMaterials" | "material">;
+  /** Decal volumes (ADR 0395): streamed cells' static decal projectors draw through it (ADR 0786 T14). Absent: none. */
+  readonly decals?: DecalHost;
   /** Reflection probes (ADR 0054): whether any exist, and the one a world position lies in. */
   readonly probes: { readonly any: boolean; /** Grows when `lookup` may answer differently. */ readonly version: number; lookup(x: number, y: number, z: number): ProbeHit | null };
   /** A mesh drew with a probe's reflection this frame (the renderer counts them for diagnostics). Optional. */
@@ -467,24 +474,36 @@ export class BabylonMeshes implements BabylonFeature {
   /** The cluster draws (ADR 0781 §5), on WebGPU; and whether each view of the last `prepareViews` draws clusters. */
   private readonly clusters: ClusterDraws | null;
   private readonly clusterViews: boolean[] = [];
+  /** Each view's camera at the last `prepareViews` (crowds draw in the main view's alone). */
+  private readonly viewCameras: (Camera | null)[] = [];
+  /** Streamed cells' static rows (ADR 0786 §1.6, T14) in the same batches and cluster table, and their views' passes. */
+  private readonly statics: BabylonStaticBlocks;
+  /** ADR 0786 T19: the World's crowds (`crowdFramesOf`), drawn in the main view; null where the engine can't (WebGL2). */
+  private readonly crowds: CrowdDraws | null;
+  /** ADR 0786 T22: the World's decoded HLOD proxies (`hlodProxiesOf`), drawn as static meshes and casters. */
+  private readonly hlod: BabylonHlodProxies;
 
   constructor(private readonly host: BabylonMeshHost) {
     this.batches = new MeshBatches(host.scene);
     this.leaving = { batches: this.batches, occludable: true };
     this.clusters = ClusterDraws.create(host.scene, () => {}); // renderers move to it at the sync after it's ready
+    this.crowds = CrowdDraws.create(host.scene, host.materials);
+    this.hlod = new BabylonHlodProxies(host.scene, host.materials);
+    this.statics = new BabylonStaticBlocks({ batches: this.batches, clusters: this.clusters, materials: host.materials, decals: host.decals ?? null, capacity: STATIC_ROW_CAPACITY });
     this.drawing = {
-      owns: (mesh) => this.batches.owns(mesh) || !!this.clusters?.owns(mesh),
+      owns: (mesh) => this.batches.owns(mesh) || !!this.clusters?.owns(mesh) || !!this.crowds?.owns(mesh),
       meshes: (i, out) => {
         const list = this.viewLists[i]?.items;
         if (list) for (let k = 0; k < list.length; k++) out.push(list[k]!);
         if (this.clusterViews[i]) this.clusters!.carriersInto(out);
+        this.crowds?.carriersInto(this.viewCameras[i] ?? null, out); // ADR 0786 T19: the main view only
       },
       cascades: this.batches,
     };
   }
 
   /** Every MeshRenderer, then the script Material instances no renderer drew any more (ADR 0107). */
-  sync(world: World, _ctx?: FeatureSyncContext): void {
+  sync(world: World, ctx?: FeatureSyncContext): void {
     this.world = world;
     this.tick(world);
     this.perView = this.preparedAt === this.syncs;
@@ -522,8 +541,23 @@ export class BabylonMeshes implements BabylonFeature {
       endMeshLookups();
     }
     this.host.materials.endSync();
+    this.syncStatics(world);
+    this.crowds?.sync(world, ctx?.viewCamera ?? null);
+    this.hlod.sync(world);
     this.expire();
     this.batches.flush();
+  }
+
+  /**
+   * ADR 0786 T14: the World's streamed static blocks draw here (the first renderer of a World to sync takes them): placed
+   * again after a rebase, refused ones offered again. Its own method, so `sync` stays small enough to inline its callees.
+   */
+  private syncStatics(world: World): void {
+    const route = staticBlockRoute(world);
+    if (!route.attached) route.attach(this.statics);
+    if (route.attached !== this.statics) return;
+    this.statics.frame(world);
+    route.frame();
   }
 
   /**
@@ -548,6 +582,9 @@ export class BabylonMeshes implements BabylonFeature {
     const clusters = this.clusters;
     const clusterViews = this.clusterViews;
     clusterViews.length = views.length;
+    const viewCameras = this.viewCameras;
+    viewCameras.length = views.length;
+    for (let k = 0; k < views.length; k++) viewCameras[k] = views[k]!.camera;
     let anyClusters = false;
     const pixelError = 1 / Math.max(Graphics.tier.lodBias, 1e-3); // a finer tier refines further
     const debugCamera = clusters ? clusterDebugCamera(this.host.scene) : null; // the editor's cluster draw modes (0781 §5)
@@ -581,6 +618,7 @@ export class BabylonMeshes implements BabylonFeature {
     other = keepAt(listedFor, 2, this.batches.generation) || other;
     other = keepAt(listedFor, 3, views.length) || other;
     for (let k = 0; k < views.length; k++) other = keepAt(listedFor, 4 + k, views[k]!.visibility.key) || other;
+    other = keepAt(listedFor, 4 + views.length, this.statics.version) || other; // ADR 0786 T14: static blocks shown or hidden
     if (tinting) listedFor.length = 0; // tinted lists are made again next frame
     const kept = !tinting && !other;
     if (!kept) this.batches.beginPasses();
@@ -743,6 +781,10 @@ export class BabylonMeshes implements BabylonFeature {
       this.sweep(r, e, frame);
       if (!tinting && slot >= 0 && allThin(e.keys)) e.chosen = choose(e, slot, membership, r.occlusion);
     }
+    if (!kept) {
+      // ADR 0786 T14: shown static rows in every view's pass and the casters'.
+      this.statics.listInPasses(views, clusterViews, lists, casterMeshes);
+    }
     this.batches.endPasses();
     clusters?.setDrawing(anyClusters);
     if (anyClusters) clusters!.encode();
@@ -862,8 +904,13 @@ export class BabylonMeshes implements BabylonFeature {
   }
 
   dispose(): void {
+    const world = this.world;
+    this.statics.dispose();
+    if (world && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.batches.dispose();
     this.clusters?.dispose();
+    this.crowds?.dispose();
+    this.hlod.dispose();
     this.meshRenderers.clear();
     this.entries.length = 0;
     for (const m of this.tintMaterials.values()) m.dispose();
@@ -877,6 +924,8 @@ export class BabylonMeshes implements BabylonFeature {
    * with levels per view, the casters `prepareViews` chose (ADR 0542 §3).
    */
   casters(out: Sink<AbstractMesh>): void {
+    this.crowds?.castersInto(out); // ADR 0786 T25: the crowds' caster twins
+    this.hlod.castersInto(out); // T22: the drawn HLOD proxies
     if (this.perView) {
       const list = this.casterMeshes.items;
       for (let i = 0; i < list.length; i++) out.push(list[i]!);

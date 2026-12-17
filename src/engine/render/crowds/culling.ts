@@ -27,6 +27,7 @@ import { wgslStruct, type GpuRecord } from "../gpuKernels/wgslRecords";
 import { levelStart, PYRAMID_HEIGHT, PYRAMID_LEVELS, PYRAMID_WIDTH } from "../visibility/pyramid";
 import { crowdWgsl } from "./layout";
 import { CROWD_NO_BIN, CROWD_RULES } from "./rules";
+import { CROWD_SHADOW_RULES } from "./shadows";
 
 /** Invocations a workgroup, but the prefix sum's. */
 export const WORKGROUP = 64;
@@ -39,6 +40,8 @@ export const CROWD_PLANES = 6;
 export const CULL_FLAGS = {
   /** Test agents against the depth pyramid (the view has one from last frame). */
   OCCLUSION: 1,
+  /** A casters pass (T25, `shadows.ts`): only agents marked `CASTS`. */
+  CASTERS: 2,
 } as const;
 
 /**
@@ -75,6 +78,7 @@ const WORKGROUP: u32 = ${WORKGROUP}u;
 const CROWD_NO_BIN: u32 = 0x${CROWD_NO_BIN.toString(16)}u;
 const CROWD_PLANES: u32 = ${CROWD_PLANES}u;
 const CULL_OCCLUSION: u32 = ${CULL_FLAGS.OCCLUSION}u;
+const CULL_CASTERS: u32 = ${CULL_FLAGS.CASTERS}u;
 
 fn itemOf(id: vec3u, grid: vec3u) -> u32 {
   return id.x + id.y * grid.x * WORKGROUP;
@@ -132,7 +136,7 @@ fn occluded(lo: vec3f, hi: vec3f) -> bool {
 /** Agent \`i\`'s bin this frame, or \`CROWD_NO_BIN\`. */
 fn binOf(i: u32) -> u32 {
   let a = agents[i];
-  if ((crowdFlags(a) & CROWD_FLAG_HIDDEN) != 0u) { return CROWD_NO_BIN; }
+  if (crowdSkipsPass(crowdFlags(a), select(0u, 1u, (params.flags & CULL_CASTERS) != 0u))) { return CROWD_NO_BIN; }
   let r = params.radius;
   let centre = a.position + vec3f(0.0, params.height * 0.5, 0.0);
   let bound = max(r, params.height * 0.5);
@@ -194,7 +198,7 @@ const PREFIX_BODY = binPrefixWgsl({
     args[a].firstInstance = start;`,
 });
 
-const head = (): string => [crowdWgsl(), wgslStruct(CULL_PARAMS, { space: "uniform" }), CROWD_RULES.text("wgsl"), BINNING_RULES.text("wgsl"), PRELUDE].join("\n\n");
+const head = (): string => [crowdWgsl(), wgslStruct(CULL_PARAMS, { space: "uniform" }), CROWD_RULES.text("wgsl"), CROWD_SHADOW_RULES.text("wgsl"), BINNING_RULES.text("wgsl"), PRELUDE].join("\n\n");
 
 /** Culling (`main`), `clear` and `scatter`. */
 export const CROWD_CULL_KERNEL: GpuKernelSpec = {
@@ -260,6 +264,8 @@ export interface CrowdCullView {
   readonly planes: ArrayLike<number>;
   readonly eye: readonly [number, number, number];
   readonly near: number;
+  /** A casters pass (T25): only agents marked `CASTS` are binned. */
+  readonly casters?: boolean;
 }
 
 /** What `CrowdCulling.prepare` takes besides the view. */
@@ -324,7 +330,7 @@ export class CrowdCulling {
     u[W.AGENTS] = counts.agents;
     u[W.BINS] = counts.bins;
     u[W.VARIANTS] = counts.variants;
-    u[W.FLAGS] = view.pyramidClip ? CULL_FLAGS.OCCLUSION : 0;
+    u[W.FLAGS] = (view.pyramidClip ? CULL_FLAGS.OCCLUSION : 0) | (view.casters ? CULL_FLAGS.CASTERS : 0);
     f[W.LOD1] = counts.lod1;
     f[W.MAX_DISTANCE] = counts.maxDistance;
     f[W.RADIUS] = counts.radius;

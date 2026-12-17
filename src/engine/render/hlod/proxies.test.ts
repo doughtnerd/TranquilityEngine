@@ -1,0 +1,79 @@
+// ADR 0786 §2.3–§2.4 (T22): the HLOD view decodes loaded proxy entries (a few a frame), selects over the decoded ones
+// only (a loaded but undecoded proxy isn't ready: the coarser one stays), and drops a proxy's meshes when it unloads.
+import { describe, expect, it, vi } from "vitest";
+import { World } from "../../core/World";
+import { writeHlodProxyEntry } from "../../models/hlod/proxyFile";
+import type { HlodProxy } from "../../models/hlod/types";
+import { cellKey, cellKeyText } from "../../scene/partition/grid";
+import type { PartitionHlodInput, PartitionHlodSetup } from "../../scene/partition/ports";
+import type { HlodCellRecord } from "../../scene/partition/types";
+import { HLOD_DECODES_A_FRAME, hlodProxiesOf, HlodProxyView } from "./proxies";
+
+/** A merged proxy of one triangle drawn with `material`, at `origin`. */
+function proxy(cell: string, origin: [number, number, number], material: string): Uint8Array {
+  const p: HlodProxy = {
+    cell,
+    layer: "near",
+    origin,
+    meshes: [{ material, streams: { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), uvs: null, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] }, indices: new Uint32Array([0, 1, 2]) }],
+    sourceTriangles: 10,
+    triangles: 1,
+    bounds: [0, 0, 0, 1, 1, 0],
+  };
+  return writeHlodProxyEntry(p, null);
+}
+
+// Four partition cells; a "near" proxy per cell and one "far" over all four.
+const cells = [0, 1].flatMap((x) => [0, 1].map((z) => ({ key: cellKeyText(cellKey(0, x, 0, z), true) })));
+const hlodCells: HlodCellRecord[] = [];
+for (let x = 0; x < 2; x++) for (let z = 0; z < 2; z++) hlodCells.push({ layer: 0, key: `0,${x},${z}`, bounds: [0, 0, 0, 0, 0, 0], offset: 0, length: 0 });
+hlodCells.push({ layer: 1, key: "1,0,0", bounds: [0, 0, 0, 0, 0, 0], offset: 0, length: 0 });
+const FAR = 4;
+const setup = { settings: { cellSize: 128 } as PartitionHlodSetup["settings"], cells, hlodCells, layers: [{ cells: 1 }, { cells: 2 }] };
+
+/** The runtime's answers: no cell shown; `bytes` the loaded entries. */
+function input(bytes: (Uint8Array | null)[]): PartitionHlodInput {
+  return { cellShown: () => false, proxyReady: (h) => !!bytes[h], proxyBytes: (h) => bytes[h] ?? null };
+}
+
+describe("HLOD proxies (ADR 0786 §2.3, T22)", () => {
+  it("decodes each loaded proxy's header and meshes, a few a frame, and selects only decoded proxies", () => {
+    const world = new World();
+    const view = new HlodProxyView(world, setup);
+    const out = hlodProxiesOf(world);
+    const bytes: (Uint8Array | null)[] = [proxy("0,0,0", [0, 0, 0], "materials/a.material.json"), proxy("0,0,1", [0, 0, 128], "m"), proxy("0,1,0", [128, 0, 0], "m"), proxy("0,1,1", [128, 0, 128], "m"), proxy("1,0,0", [1024, 0, 2048], "materials/far.material.json")];
+    const at = input(bytes);
+    view.select(at, 0);
+    // Two decoded this frame (near 0 and 1), which draw; the far proxy isn't decoded yet, so it isn't ready.
+    expect(out.decoded.filter(Boolean)).toHaveLength(HLOD_DECODES_A_FRAME);
+    expect(out.decoded[0]!.header.materials).toEqual(["materials/a.material.json"]);
+    expect(Array.from(out.decoded[0]!.meshes[0]!.data.positions)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    expect(view.drawn).toBe(2);
+    expect(out.opacity[FAR]).toBe(0);
+    view.select(at, 0);
+    view.select(at, 0);
+    // All decoded: the near layer replaces the far one.
+    expect(out.decoded.every(Boolean)).toBe(true);
+    expect(out.decoded[FAR]!.header.origin).toEqual([1024, 0, 2048]);
+    expect([...out.opacity]).toEqual([1, 1, 1, 1, 0]);
+    // A near proxy unloads: its meshes go, and the far one draws again (its children aren't all ready).
+    const version = out.version;
+    bytes[2] = null;
+    view.select(at, 0);
+    expect(out.decoded[2]).toBeNull();
+    expect(out.version).toBeGreaterThan(version);
+    expect(out.opacity[FAR]).toBe(1);
+  });
+
+  it("warns once for an entry it can't read and never tries it again while loaded", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const world = new World();
+    const view = new HlodProxyView(world, setup);
+    const bytes: (Uint8Array | null)[] = [new Uint8Array(32), null, null, null, null];
+    view.select(input(bytes), 0);
+    view.select(input(bytes), 0);
+    expect(hlodProxiesOf(world).failed).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+});
