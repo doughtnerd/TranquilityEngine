@@ -321,6 +321,81 @@ export function pointClip(pose: ArrayLike<number>, near: number, out: Float32Arr
   for (let f = 0; f < POINT_FACES; f++) localClip(pose, FACE_FRAMES, f * FRAME_WORDS, near, out, at + f * 16);
 }
 
+/**
+ * Where the world box at `b[o…]` lies in a local map whose world to clip is `m` (column-major): `out` gets its ndc
+ * rectangle (x0, y0, x1, y1) clamped to the map, then the least and greatest clip w of its part in front of the light;
+ * false when no part of it is in front, within the range and inside the map. The CPU mirror of the KSL rule
+ * `vsmLocalBounds` below, which marking's invalidation uses: corners in front, and where the box's edges
+ * cross w = `LOCAL_FRONT`. Allocates nothing.
+ */
+export function localRect(m: ArrayLike<number>, b: ArrayLike<number>, o: number, out: Float64Array): boolean {
+  let x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30, w0 = Infinity, w1 = -Infinity;
+  let inRange = false;
+  for (let c = 0; c < 8; c++) {
+    const px = b[o + (c & 1 ? 3 : 0)]!, py = b[o + (c & 2 ? 4 : 1)]!, pz = b[o + (c & 4 ? 5 : 2)]!;
+    const cx = m[0]! * px + m[4]! * py + m[8]! * pz + m[12]!;
+    const cy = m[1]! * px + m[5]! * py + m[9]! * pz + m[13]!;
+    const cz = m[2]! * px + m[6]! * py + m[10]! * pz + m[14]!;
+    const cw = m[3]! * px + m[7]! * py + m[11]! * pz + m[15]!;
+    const front = cw > LOCAL_FRONT_W;
+    if (front) {
+      const x = cx / cw, y = cy / cw;
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+      if (cw < w0) w0 = cw;
+      if (cw > w1) w1 = cw;
+    }
+    if (cz <= cw) inRange = true;
+    for (let bit = 1; bit < 8; bit *= 2) {
+      if (c & bit) continue;
+      const d = c + bit;
+      const qx = b[o + (d & 1 ? 3 : 0)]!, qy = b[o + (d & 2 ? 4 : 1)]!, qz = b[o + (d & 4 ? 5 : 2)]!;
+      const qw = m[3]! * qx + m[7]! * qy + m[11]! * qz + m[15]!;
+      if (front === qw > LOCAL_FRONT_W) continue;
+      const t = (LOCAL_FRONT_W - cw) / (qw - cw);
+      const ex = cx + (m[0]! * qx + m[4]! * qy + m[8]! * qz + m[12]! - cx) * t;
+      const ey = cy + (m[1]! * qx + m[5]! * qy + m[9]! * qz + m[13]! - cy) * t;
+      const ew = cw + (qw - cw) * t;
+      const x = ex / ew, y = ey / ew;
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+      if (ew < w0) w0 = ew;
+      if (ew > w1) w1 = ew;
+    }
+  }
+  x0 = Math.max(x0, -1);
+  y0 = Math.max(y0, -1);
+  x1 = Math.min(x1, 1);
+  y1 = Math.min(y1, 1);
+  out[0] = x0;
+  out[1] = y0;
+  out[2] = x1;
+  out[3] = y1;
+  out[4] = w0;
+  out[5] = w1;
+  return inRange && x0 <= x1 && y0 <= y1;
+}
+
+/**
+ * World to clip for page (`px`, `py`) of `mip` of a local map whose world to clip is `m` (column-major), into
+ * `out[at…]`: the face's projection with the page's ndc square scaled to fill x and y −1…1 (y up, as the pools), depth
+ * the map's own z/w (0 at `LOCAL_NEAR`, 1 at the range), or 1 − z/w with reversed depth.
+ */
+export function localPageMatrix(m: ArrayLike<number>, mip: number, px: number, py: number, reverse: boolean, out: Float32Array, at: number): void {
+  const pages = mipPages(mip), cx = 2 * px + 1 - pages, cy = 2 * py + 1 - pages;
+  for (let c = 0; c < 4; c++) {
+    const x = m[c * 4]!, y = m[c * 4 + 1]!, z = m[c * 4 + 2]!, w = m[c * 4 + 3]!;
+    out[at + c * 4] = pages * x - cx * w;
+    out[at + c * 4 + 1] = pages * y - cy * w;
+    out[at + c * 4 + 2] = reverse ? w - z : z;
+    out[at + c * 4 + 3] = w;
+  }
+}
+
 /** A page's render rank (0 finest … `RANK_COUNT − 1` coarsest): its map's rank base plus its mip, clamped. */
 export function rankOf(rankBase: number, mip: number): number {
   return Math.min(rankBase + mip, RANK_COUNT - 1);
@@ -338,6 +413,8 @@ export function ageBucket(age: number, evictFrames: number): number {
 
 /** A box corner counts as in front of a local map's light past this clip w (metres); edges are clipped there. */
 const LOCAL_FRONT = "1.0e-4";
+/** `LOCAL_FRONT` as a number, for `localRect`. */
+const LOCAL_FRONT_W = 1.0e-4;
 
 /**
  * The same rules in KSL, for the kernels (`PAGE_MATH.text("wgsl")`) and the tests (`PAGE_MATH.js()`). Integers are

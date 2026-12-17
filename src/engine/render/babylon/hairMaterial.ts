@@ -14,7 +14,8 @@
  *   tangent), made perpendicular to the final normal, and the lobe parameters. A hair shader graph (the `hair` target)
  *   writes the same globals after this, at the same point (its plugin's priority is higher);
  * - `directDiffuse`, `directSpecular`: each light's lighting, in the unrolled and the clustered loops;
- * - `finalDiffuse`: the environment's specular, both lobes.
+ * - `finalDiffuse`: the environment's specular, both lobes (under dynamic GI's gather, `MYCO_GI`, the gather's specular
+ *   for both; its diffuse is the gather's through Babylon's irradiance, ADR 0784 §6).
  *
  * Babylon's anisotropy is switched on at strength 0 on hair materials: that gives every hair pixel Babylon's tangent
  * frame (`TBN`, from the mesh's tangents or its UVs) and an `anisotropicOut` whose normal the environment lookup bends.
@@ -203,8 +204,15 @@ function environment(language: PbrLanguage): string {
     "{",
     wgsl ? "var hairLobe: anisotropicOutParams = anisotropicOut;" : "anisotropicOutParams hairLobe = anisotropicOut;",
     ...(wgsl ? [] : ["#ifdef REFLECTIONMAP_3D", "vec3 hairCoords;", "#else", "vec2 hairCoords;", "#endif", "vec4 hairEnvR;", "vec4 hairEnvTRT;"]),
+    // ADR 0784 §6: under dynamic GI's gather both highlights read its specular (Babylon's radiance, which `giMaterial.ts`
+    // replaced), not the environment's cube.
+    "#ifdef MYCO_GI",
+    wgsl ? "let hairEnvR: vec3f = reflectionOut.environmentRadiance.rgb;" : "hairEnvR = reflectionOut.environmentRadiance;",
+    wgsl ? "let hairEnvTRT: vec3f = hairEnvR;" : "hairEnvTRT = hairEnvR;",
+    "#else",
     sample("R", "mycoHairShifts.x", "mycoHairRough.x"),
     sample("TRT", "mycoHairShifts.y", "mycoHairRough.y"),
+    "#endif",
     wgsl
       ? "finalRadianceScaled = (hairEnvR * mycoHairIblR(mycoHairT, viewDirectionW) + hairEnvTRT * mycoHairIblTRT(mycoHairT, viewDirectionW, surfaceAlbedo)) * uniforms.vLightingIntensity.z;"
       : "finalRadianceScaled = (hairEnvR.rgb * mycoHairIblR(mycoHairT, viewDirectionW) + hairEnvTRT.rgb * mycoHairIblTRT(mycoHairT, viewDirectionW, surfaceAlbedo)) * vLightingIntensity.z;",

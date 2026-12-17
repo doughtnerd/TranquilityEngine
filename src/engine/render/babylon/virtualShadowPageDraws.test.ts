@@ -10,8 +10,9 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
-import type { VirtualShadows, VsmSunLevel } from "../vsm/index";
+import type { VirtualShadows, VsmLocalFace, VsmMapsState, VsmSunLevel } from "../vsm/index";
 import { PAGE_DRAWS } from "../vsm/pageDraws";
+import { LOCAL_NEAR, localTexel, spotClip, SUN_ENTRIES } from "../vsm/pageMath";
 import type { VsmPageCaster } from "./virtualShadowCasters";
 import { VirtualShadowPageDraws } from "./virtualShadowPageDraws";
 
@@ -34,14 +35,22 @@ function setup() {
     // World space is light space: x, y across, z along; levels 2…15 around the origin, depth 0…100.
     sunLevel: (i: number, out: VsmSunLevel) => {
       if (i > 13) return false;
-      Object.assign(out, { map: i, level: 2 + i, originX: 0, originY: 0, depthNear: 0, depthFar: 100 });
+      Object.assign(out, { map: i, table: i * SUN_ENTRIES, level: 2 + i, originX: 0, originY: 0, depthNear: 0, depthFar: 100 });
       out.toLight.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+      return true;
+    },
+    // Light 7: a spot at the origin along +x (60°, 40 m), map row 20.
+    localFace: (light: number, face: number, out: VsmLocalFace) => {
+      if (light !== 7 || face !== 0) return false;
+      Object.assign(out, { map: 20, table: 500000, texel: localTexel(Math.PI / 3) });
+      spotClip([0, 0, 0, 1, 0, 0, Math.PI / 3, 40], LOCAL_NEAR, out.toClip, 0);
       return true;
     },
   } as unknown as VirtualShadows;
   const pages: unknown[] = [];
   const feed = { pageCasters: [] as VsmPageCaster[], pageBoxes: new Float32Array(0) };
-  const owner = { shadows, raster: { setPageDraws: (p: unknown) => void pages.push(p) }, tier: VIRTUAL_SHADOW_TIERS.high, feed };
+  const mapsState = { locals: [] as { id: number }[] as unknown as VsmMapsState["locals"], localCount: 0 };
+  const owner = { shadows, raster: { setPageDraws: (p: unknown) => void pages.push(p) }, tier: VIRTUAL_SHADOW_TIERS.high, feed, mapsState };
   const draws = new VirtualShadowPageDraws(scene, device, owner);
   // What the draws set on the engine and the scene (public calls), logged.
   const log: string[] = [];
@@ -50,7 +59,7 @@ function setup() {
   const setTransform = scene.setTransformMatrix.bind(scene);
   scene.setTransformMatrix = (view: Matrix, projection: Matrix) => (log.push(`page ${view.m[12]!.toFixed(3)} ${view.m[13]!.toFixed(3)}`), setTransform(view, projection));
   disposers.push(() => (draws.dispose(), scene.dispose(), engine.dispose()));
-  return { engine, scene, draws, feed, writes, pages, log, buffers: () => buffers };
+  return { engine, scene, draws, feed, writes, pages, log, mapsState, buffers: () => buffers };
 }
 
 const view = { eye: [0, 0.5, 0.5], footprint: 0.001, footprintBase: 0 };
@@ -73,7 +82,7 @@ describe("Babylon-path casters' page draws on Babylon (ADR 0782 §4, T26)", () =
     draws.encode(view, 1);
     // Two slots: level 6's page (10, 0), level 7's (5, 0).
     expect(writes).toHaveLength(1);
-    expect(writes[0]!.slice(0, PAGE_DRAWS.HEADER + 4)).toEqual([2, 12, 0, 0, 4, 10, 5, 5]);
+    expect(writes[0]!.slice(0, PAGE_DRAWS.HEADER + 4)).toEqual([2, 12, 0, 0, 4, 4 * SUN_ENTRIES + 10, 5, 5 * SUN_ENTRIES + 5]);
     // Slot 0 at texel (0, 0), slot 1 at (128, 0); each page's corner at the clip square's corner.
     expect(log.filter((l) => l.startsWith("viewport ") && !l.endsWith(" 1536"))).toEqual(["viewport 0 0 128", "viewport 128 0 128"]);
     const m = draws.plan.matrices;
@@ -86,6 +95,26 @@ describe("Babylon-path casters' page draws on Babylon (ADR 0782 §4, T26)", () =
     expect([writes.length, log.length]).toEqual([1, before]);
     draws.encode(view, 2);
     expect(writes).toHaveLength(2);
+  });
+
+  it("draws the casters into the frame's local lights' pages too, after the sun's, with perspective page matrices", () => {
+    const { scene, draws, feed, writes, log, mapsState } = setup();
+    const mesh = CreateBox("tree", { size: 0.6 }, scene);
+    feed.pageCasters.push({ mesh, subMeshes: mesh.subMeshes, box: new Float32Array([10.2, 0.2, 0.2, 10.8, 0.8, 0.8]) });
+    feed.pageBoxes = new Float32Array([10.2, 0.2, 0.2, 10.8, 0.8, 0.8]);
+    mapsState.locals = [{ id: 7 }] as unknown as VsmMapsState["locals"];
+    mapsState.localCount = 1;
+    draws.encode(view, 1);
+    const words = writes[0]!;
+    const count = words[PAGE_DRAWS.COUNT]!;
+    const maps = Array.from({ length: count }, (_, s) => words[PAGE_DRAWS.HEADER + s * 2]!);
+    expect(maps.slice(0, 2)).toEqual([4, 5]);
+    expect(maps.length).toBeGreaterThan(2);
+    expect(new Set(maps.slice(2))).toEqual(new Set([20]));
+    // A local slot's matrix projects: its w row isn't (0, 0, 0, 1).
+    const m = draws.plan.matrices, s = 2;
+    expect([m[s * 16 + 3], m[s * 16 + 15]]).not.toEqual([0, 1]);
+    expect(log.filter((l) => l.startsWith("viewport ") && !l.endsWith(" 1536"))).toHaveLength(count);
   });
 
   it("uploads an empty table once its casters are gone, so the merge draws nothing", () => {

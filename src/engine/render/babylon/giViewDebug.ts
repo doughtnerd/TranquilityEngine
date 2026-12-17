@@ -16,13 +16,35 @@
  * re-check on each Babylon upgrade. Not public API (ADR 0010).
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import type { World } from "../../core/World";
+import { giCameraPlan } from "../gi/giRules";
+import { Graphics } from "../Graphics";
+import { sceneGiRules, worldIndirectLighting } from "./distanceFieldRules";
 import type { ViewRect } from "../framePlan";
 import type { GiDebugMode } from "../gi/debugKernel";
 import { BUFFER, type GpuBuffer } from "../gpuKernels/webgpu";
 import type { DebugView } from "../renderPolicy";
 import { giDebugSource, type GiDebugSource } from "./giTask";
 import type { VsmDebugDevice, VsmDebugEngine } from "./virtualShadowDebugView";
+
+/**
+ * @internal Why dynamic GI's debug views and reference mode (ADR 0784 §11) can't be shown in the scene view, as a
+ * sentence for the View menu, or null when they can: WebGPU, `Graphics.globalIllumination` on, a scene that doesn't keep
+ * its bake (`Environment.indirectLighting`), a tier with GI and TAA (the pass's camera plan, `giCameraPlan`: at `low` the
+ * world views alone run, which the menu doesn't tell apart).
+ */
+export function giViewsUnsupported(engine: AbstractEngine, world: World | null): string | null {
+  const webgpu = engine.isWebGPU && !!(engine as unknown as { _device?: unknown })._device;
+  if (!webgpu) return "Global illumination runs on WebGPU only.";
+  if (!Graphics.globalIllumination) return "Global illumination is switched off (Graphics.globalIllumination).";
+  const tier = Graphics.tier;
+  const rules = sceneGiRules(tier, true, world ? worldIndirectLighting(world) : "auto");
+  if (rules.globalIllumination === "off") return tier.globalIllumination === "off" ? "This graphics tier has no dynamic global illumination." : "This scene keeps its baked indirect light (its Environment's Indirect lighting is Baked).";
+  if (!giCameraPlan(rules, tier.antialias, true, true)) return "The global illumination pass needs TAA anti-aliasing on this graphics tier.";
+  return null;
+}
 
 /** @internal The GI debug image a scene-view draw mode stands for, or null (reference mode and other modes draw none). */
 export function giDebugMode(view: DebugView): GiDebugMode | null {

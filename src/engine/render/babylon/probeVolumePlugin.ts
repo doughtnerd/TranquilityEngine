@@ -15,6 +15,13 @@
  *
  * The plugin is registered for every PBR material made once this module loads (`RegisterMaterialPlugin`), and
  * `attachProbeVolumes` adds it to a scene's existing ones (the feature loads lazily, after some were made).
+ *
+ * ADR 0784 §7 (T47): while the volumes are dynamic GI's world probes (`setProbeVolumeSource`), a material that isn't
+ * gathered by GI's screen pass (`MYCO_GI`: blended surfaces, and every surface at `low`) also scales its reflection
+ * (the scene environment's or its probe's, blended with a neighbour by `probeBlend.ts` before this point) by the world
+ * probes' irradiance over the cube's own spherical harmonics, both in the reflected direction
+ * (`probeVolume/normalisation.ts`), so a capture darkens when the lights go out. Outside every volume the lookup falls
+ * back to the cube's own irradiance and the scale is 1.
  */
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
@@ -26,6 +33,7 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { PROBE_NORMALISE_GLSL, PROBE_NORMALISE_WGSL } from "../probeVolume/normalisation";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW, type ProbeVolumeSource } from "../probeVolume/selection";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
@@ -77,8 +85,11 @@ const sources = new WeakMap<Scene, ProbeVolumeSource<BaseTexture>>();
  * every reader of `sceneProbeVolumes` (materials, water, particles, fog) follows with no change of its own.
  */
 export function setProbeVolumeSource(scene: Scene, source: ProbeVolumeSource<BaseTexture> | null): void {
+  const was = sources.get(scene)?.kind === "dynamic";
   if (source) sources.set(scene, source);
   else sources.delete(scene);
+  // The reflections' normalisation (`MYCO_PV_NORMALISE`) follows a dynamic source: recompile when it comes or goes.
+  if ((source?.kind === "dynamic") !== was) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
 }
 
 /** @internal The scene's dynamic probe-volume source (`setProbeVolumeSource`), or null for its baked volumes. */
@@ -96,6 +107,7 @@ class ProbeVolumeDefines extends MaterialDefines {
   MYCO_PV2 = false;
   MYCO_PV3 = false;
   MYCO_PV4 = false;
+  MYCO_PV_NORMALISE = false;
 }
 
 /**
@@ -166,11 +178,53 @@ function blend(wgsl: boolean): string {
     : `vec3 mycoProbeIrradiance(vec3 environment, vec3 p, vec3 n) {\n  vec3 sum = vec3(0.0);\n  float left = 1.0;\n  vec4 s;\n${body}  return sum + left * environment;\n}\n`;
 }
 
-const definitions = (wgsl: boolean): string => `${declarations(wgsl)}#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\n${wgsl ? SAMPLE_WGSL : SAMPLE_GLSL}${blend(wgsl)}#endif\n`;
+/** Where the reflection's normalisation compiles in: the volumes are GI's, the cube has its spherical harmonics in the fragment. */
+const NORMALISED = "defined(MYCO_PV_NORMALISE) && defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && defined(USESPHERICALFROMREFLECTIONMAP) && !defined(REALTIME_FILTERING)";
+
+const definitions = (wgsl: boolean): string =>
+  `${declarations(wgsl)}#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\n${wgsl ? SAMPLE_WGSL : SAMPLE_GLSL}${blend(wgsl)}#endif\n` +
+  `#if ${NORMALISED}\n${wgsl ? PROBE_NORMALISE_WGSL : PROBE_NORMALISE_GLSL}#endif\n`;
+
+/**
+ * ADR 0784 §7 (T47): the reflection scaled by the world probes' irradiance over the cube's, in the reflected direction
+ * taken into the cube's space as Babylon takes the normal for its irradiance (`pbrBlockReflection`), with the cube's
+ * colour and intensity. The world-probe lookup falls back to the cube's irradiance outside the volumes (scale 1).
+ */
+const NORMALISE_WGSL = /* wgsl */ `#if ${NORMALISED}
+{
+  let mycoR = reflect(-viewDirectionW, normalW);
+  var mycoCubeDir = (uniforms.reflectionMatrix * vec4f(mycoR, 0.0)).xyz;
+#ifdef REFLECTIONMAP_OPPOSITEZ
+  mycoCubeDir.z *= -1.0;
+#endif
+#ifdef INVERTCUBICMAP
+  mycoCubeDir.y *= -1.0;
+#endif
+  let mycoCubeIrr = computeEnvironmentIrradiance(mycoCubeDir) * uniforms.vReflectionColor.rgb * uniforms.vReflectionInfos.x;
+  let mycoScale = mycoProbeNormalise(mycoProbeIrradiance(mycoCubeIrr, fragmentInputs.vPositionW, mycoR), mycoCubeIrr);
+  reflectionOut.environmentRadiance = vec4f(reflectionOut.environmentRadiance.rgb * mycoScale, reflectionOut.environmentRadiance.a);
+}
+#endif`;
+
+const NORMALISE_GLSL = /* glsl */ `#if ${NORMALISED}
+{
+  vec3 mycoR = reflect(-viewDirectionW, normalW);
+  vec3 mycoCubeDir = (reflectionMatrix * vec4(mycoR, 0.0)).xyz;
+#ifdef REFLECTIONMAP_OPPOSITEZ
+  mycoCubeDir.z *= -1.0;
+#endif
+#ifdef INVERTCUBICMAP
+  mycoCubeDir.y *= -1.0;
+#endif
+  vec3 mycoCubeIrr = computeEnvironmentIrradiance(mycoCubeDir) * vReflectionColor.rgb * vReflectionInfos.x;
+  float mycoScale = mycoProbeNormalise(mycoProbeIrradiance(mycoCubeIrr, vPositionW, mycoR), mycoCubeIrr);
+  reflectionOut.environmentRadiance = vec4(reflectionOut.environmentRadiance.rgb * mycoScale, reflectionOut.environmentRadiance.a);
+}
+#endif`;
 
 /** At the `irradiance` point: the volumes' irradiance in place of the environment's; not on lightmapped meshes, whose lightmap holds it (ADR 0690 §7). */
-const APPLY_WGSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif";
-const APPLY_GLSL = "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, vPositionW, normalW);\n#endif";
+const APPLY_WGSL = `#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif\n${NORMALISE_WGSL}`;
+const APPLY_GLSL = `#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, vPositionW, normalW);\n#endif\n${NORMALISE_GLSL}`;
 
 /** @internal Light probe volumes on one PBR material. */
 export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
@@ -199,6 +253,7 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
     defines.MYCO_PV2 = n >= 2;
     defines.MYCO_PV3 = n >= 3;
     defines.MYCO_PV4 = n >= 4;
+    defines.MYCO_PV_NORMALISE = n >= 1 && sources.get(scene)?.kind === "dynamic";
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

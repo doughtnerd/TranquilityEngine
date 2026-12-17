@@ -1,9 +1,10 @@
 /**
- * Babylon-path casters in the virtual shadow maps (ADR 0782 §4, wave-5 task T26): casters whose material has a
+ * Babylon-path casters in the virtual shadow maps (ADR 0782 §4, wave-5 task T26, local maps after it): casters whose material has a
  * shadow-depth shader of its own (a graph's vertex offset or alpha, Babylon's `shadowDepthWrapper`) are drawn by
  * Babylon's shadow-depth effect, one draw per (caster, page) with a viewport per page, into a scratch depth atlas of 128²
  * slots; the raster merges each slot into its page's composite copy (`VsmRaster.setPageDraws`). The core places the
- * draws (`vsm/pageDraws.ts`: the pages, the cap of `babylonPageDraws` a frame, the matrices); the caster feed lists the
+ * draws (`vsm/pageDraws.ts`: the sun's and the frame's local lights' pages, the cap of `babylonPageDraws` a frame, the
+ * matrices, perspective for a spot map or point face); the caster feed lists the
  * casters (`VsmCasterFeed.pageCasters`) and hides their rows from the raw raster.
  *
  * - **The effect** is a `ShadowGenerator`'s (PCF: a depth attachment, no colour) on a directional light of its own that
@@ -30,7 +31,7 @@ import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { BUFFER, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import type { VirtualShadowTier } from "../lights/virtualShadowRules";
-import type { VirtualShadows } from "../vsm/index";
+import type { VirtualShadows, VsmMapsState } from "../vsm/index";
 import { PAGE_DRAWS, VsmPageDraws } from "../vsm/pageDraws";
 import { PAGE_TEXELS } from "../vsm/pageMath";
 import type { VsmRaster, VsmRasterPages } from "../vsm/raster";
@@ -40,8 +41,10 @@ import type { VsmCasterFeed, VsmPageCaster } from "./virtualShadowCasters";
 export interface VsmPageOwner {
   readonly shadows: VirtualShadows;
   readonly raster: Pick<VsmRaster, "setPageDraws">;
-  readonly tier: Pick<VirtualShadowTier, "lodBias" | "babylonPageDraws" | "firstLevel" | "lastLevel">;
+  readonly tier: Pick<VirtualShadowTier, "lodBias" | "localLodBias" | "babylonPageDraws" | "firstLevel" | "lastLevel">;
   readonly feed: Pick<VsmCasterFeed, "pageCasters" | "pageBoxes">;
+  /** The frame's maps as given to `setMaps` (its local lights get the Babylon-path casters too). */
+  readonly mapsState: Pick<VsmMapsState, "locals" | "localCount">;
 }
 
 /** The view the frame's draws are placed for (the frame's first: the virtual shadow task's view state). */
@@ -107,7 +110,7 @@ export class VirtualShadowPageDraws {
   private pages: VsmRasterPages | null = null;
   private frame = -1;
   private disposed = false;
-  private readonly view = { eye: [] as ArrayLike<number>, footprint: 0, footprintBase: 0, bias: 0, reverse: false };
+  private readonly view = { eye: [] as ArrayLike<number>, footprint: 0, footprintBase: 0, bias: 0, localBias: 0, reverse: false };
 
   constructor(
     private readonly scene: Scene,
@@ -131,9 +134,10 @@ export class VirtualShadowPageDraws {
     v.footprint = input.footprint;
     v.footprintBase = input.footprintBase;
     v.bias = o.tier.lodBias + o.shadows.lodBias;
+    v.localBias = o.tier.localLodBias + o.shadows.lodBias;
     v.reverse = engine.useReverseDepthBuffer;
     const plan = this.plan;
-    plan.plan(o.shadows, feed.pageBoxes, count, v);
+    plan.plan(o.shadows, feed.pageBoxes, count, v, o.mapsState.locals, o.mapsState.localCount);
     this.device.queue.writeBuffer(this.table, 0, plan.words.buffer, plan.words.byteOffset, (PAGE_DRAWS.HEADER + plan.slotCount * PAGE_DRAWS.SLOT_WORDS) * 4);
     if (plan.drawCount === 0) return;
     const g = (this.generator ??= this.makeGenerator());

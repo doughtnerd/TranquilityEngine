@@ -6,7 +6,8 @@
  *
  * Per view (`viewLayout.ts`): the probe records and maps, the adaptive buffer, and `rgba16float` textures through the
  * caller's `viewTexture`: the gather's two, two pairs of outputs (this frame's are next frame's history), the
- * reflection hits, rays and resolve, and the debug image when one is asked. Two sets of view bind groups, one a parity.
+ * reflection hits, rays and resolve, the bilateral's result (the view's specular while reflections are traced), and the
+ * debug image when one is asked. Two sets of view bind groups, one a parity.
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, type GpuBuffer } from "../gpuKernels/webgpu";
@@ -36,8 +37,10 @@ export interface GiWorldGroups {
   readonly version: number;
 }
 
-type ViewTextures = "gatherDiffuse" | "gatherSpecular" | "diffuse0" | "specular0" | "diffuse1" | "specular1" | "reflection" | "reflectionRay" | "resolved";
-const VIEW_TEXTURES: readonly ViewTextures[] = ["gatherDiffuse", "gatherSpecular", "diffuse0", "specular0", "diffuse1", "specular1", "reflection", "reflectionRay", "resolved"];
+type ViewTextures = "gatherDiffuse" | "gatherSpecular" | "diffuse0" | "specular0" | "diffuse1" | "specular1" | "reflection" | "reflectionRay" | "resolved" | "filtered";
+const VIEW_TEXTURES: readonly ViewTextures[] = ["gatherDiffuse", "gatherSpecular", "diffuse0", "specular0", "diffuse1", "specular1", "reflection", "reflectionRay", "resolved", "filtered"];
+/** The textures only traced reflections make. */
+const traced = (t: ViewTextures): boolean => t === "reflection" || t === "reflectionRay" || t === "resolved" || t === "filtered";
 
 /** One camera's state. */
 class ViewState {
@@ -120,6 +123,7 @@ export class GiViewPass {
         return this.adaptive;
       case "reflectionTrace":
       case "reflectionResolve":
+      case "reflectionBilateral":
         return this.gathers && this.reflections !== "off";
       default:
         return this.gathers;
@@ -160,9 +164,11 @@ export class GiViewPass {
         this.run(pass, s, p, "reflectionResolve", px, py);
       }
       this.run(pass, s, p, "gatherHistory", px, py);
+      if (this.reflections !== "off") this.run(pass, s, p, "reflectionBilateral", px, py);
       s.hadFrame = true;
       s.outputs.diffuse = (p ? s.textures.diffuse1 : s.textures.diffuse0)!.handle;
-      s.outputs.specular = (p ? s.textures.specular1 : s.textures.specular0)!.handle;
+      // The bilateral's result while reflections are traced; the history keeps the unfiltered accumulation.
+      s.outputs.specular = (this.reflections !== "off" ? s.textures.filtered : p ? s.textures.specular1 : s.textures.specular0)!.handle;
       s.outputs.version++;
     }
     if (v.debug !== null) this.run(pass, s, p, worldDebug ? "giDebugWorld" : "giDebugView", px, py);
@@ -223,7 +229,7 @@ export class GiViewPass {
     const textures: Partial<Record<ViewTextures, GiViewTexture>> = {};
     for (const t of VIEW_TEXTURES) {
       if (!this.gathers) break;
-      if ((t === "reflection" || t === "reflectionRay" || t === "resolved") && this.reflections === "off") continue;
+      if (traced(t) && this.reflections === "off") continue;
       textures[t] = make(s.width, s.height, `gi.${t}${v.id}`);
     }
     s.textures = textures;
@@ -335,6 +341,8 @@ export class GiViewPass {
         // Without traced reflections the history pass still declares the resolve (its branch never reads it).
         [V.RESOLVED, view(t.resolved ?? t.gatherSpecular)],
         [V.DEBUG_OUT, view(s.debug ?? undefined)],
+        [V.SPECULAR_CURRENT, specularOut],
+        [V.FILTERED_OUT, view(t.filtered)],
       ]);
       for (const [entry, pipeline] of this.pipelines) {
         if ((entry === "giDebugWorld" || entry === "giDebugView") && !s.debug) continue;

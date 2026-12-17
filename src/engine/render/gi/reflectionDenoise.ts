@@ -8,12 +8,20 @@
  *   is the estimate. It writes the radiance and the weighted hit distance (for the history's reprojection).
  * - **Temporal accumulation** is the gather's (`gatherHistory.ts`): a smooth pixel's specular history is read where its
  *   reflection was last frame (the virtual point behind the surface at the hit's distance), not where the surface was.
- * - **The bilateral pass** for high variance and new history is not built: the reuse's neighbourhood and the history's
- *   clamp stand in for it until a GPU says otherwise.
+ * - **The bilateral pass** (`reflectionBilateral`, after the history; Lumen 2022 p. 181): a traced pixel whose history
+ *   is new (fewer than `GI_BILATERAL_FRAMES` frames) or whose 3 × 3 neighbourhood is noisy (luminance deviation over
+ *   mean past `GI_BILATERAL_DEVIATION`) is blended, by how new or noisy (`giBilateralAmount`), toward a 5 × 5 average
+ *   weighted by distance, depth, normal and luminance likeness (`giBilateralWeight`). Its result is the view's
+ *   specular; the history keeps the unfiltered accumulation, so the filter never feeds back into itself.
  *
- * KSL rule (`REFLECTION_DENOISE_RULES`): the reuse weight.
+ * KSL rules (`REFLECTION_DENOISE_RULES`): the reuse weight, the bilateral's amount and weight.
  */
-import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+
+/** History younger than this many frames is new: the bilateral takes it whole on its first frame, none from here on. */
+export const GI_BILATERAL_FRAMES = 4;
+/** The neighbourhood's luminance deviation over its mean past which a pixel is noisy (a GPU-tuned constant). */
+export const GI_BILATERAL_DEVIATION = 0.5;
 
 export const REFLECTION_DENOISE_RULES: ShaderSource = shaderSource(/* KSL */ `
 // A neighbour's ray's weight at this pixel: this pixel's GGX lobe at the ray's half vector (cos nh), over the ray's pdf,
@@ -25,7 +33,85 @@ FN(KF, giReuseWeight, KF alpha, KF nh, KF pdf, KF depthGap, KF normalCos) {
   VAR(KF, likeness) = clamp(1.0 - depthGap / 0.05, 0.0, 1.0) * clamp((normalCos - 0.9) / 0.1, 0.0, 1.0);
   return giGgxD(alpha, nh) / pdf * likeness;
 }
+
+CONST(KF, GI_BILATERAL_FRAMES) = ${fl(GI_BILATERAL_FRAMES)};
+CONST(KF, GI_BILATERAL_DEVIATION) = ${fl(GI_BILATERAL_DEVIATION)};
+
+// How much of the bilateral a traced pixel takes: all of it on its first frame of history, none from
+// GI_BILATERAL_FRAMES frames on, unless its neighbourhood is noisy (deviation over mean past GI_BILATERAL_DEVIATION,
+// all of it at twice that).
+FN(KF, giBilateralAmount, KF frames, KF deviation) {
+  VAR(KF, fresh) = clamp((GI_BILATERAL_FRAMES - frames) / (GI_BILATERAL_FRAMES - 1.0), 0.0, 1.0);
+  VAR(KF, noisy) = clamp((deviation - GI_BILATERAL_DEVIATION) / GI_BILATERAL_DEVIATION, 0.0, 1.0);
+  return max(fresh, noisy);
+}
+
+// A neighbour's weight in the bilateral: a Gaussian of its squared pixel distance (sigma 1.5 px), the surfaces' likeness
+// (as the reuse's), and an edge stop on the relative luminance gap.
+FN(KF, giBilateralWeight, KF distance2, KF depthGap, KF normalCos, KF lumaGap) {
+  VAR(KF, likeness) = clamp(1.0 - depthGap / 0.05, 0.0, 1.0) * clamp((normalCos - 0.9) / 0.1, 0.0, 1.0);
+  return exp(-distance2 / 4.5) * likeness / (1.0 + 4.0 * lumaGap);
+}
 `);
+
+export const REFLECTION_BILATERAL_WGSL = /* wgsl */ `
+fn giLuma(c: vec3f) -> f32 {
+  return dot(c, vec3f(0.2126, 0.7152, 0.0722));
+}
+
+@compute @workgroup_size(8, 8)
+fn reflectionBilateral(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2u(view.size);
+  if (id.x >= size.x || id.y >= size.y) {
+    return;
+  }
+  let px = vec2i(id.xy);
+  let centre = textureLoad(specularCurrentTex, px, 0);
+  let s = giPixelAt(id.xy);
+  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky)) {
+    textureStore(filteredOut, px, centre);
+    return;
+  }
+  // The neighbourhood's luminance deviation over its mean.
+  var mean = 0.0;
+  var square = 0.0;
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let q = clamp(px + vec2i(i, j), vec2i(0), vec2i(size) - vec2i(1));
+      let l = giLuma(textureLoad(specularCurrentTex, q, 0).rgb);
+      mean += l;
+      square += l * l;
+    }
+  }
+  mean /= 9.0;
+  let deviation = sqrt(max(square / 9.0 - mean * mean, 0.0)) / max(mean, 1e-4);
+  let amount = giBilateralAmount(centre.a, deviation);
+  if (amount <= 0.0) {
+    textureStore(filteredOut, px, centre);
+    return;
+  }
+  let luma = giLuma(centre.rgb);
+  var sum = centre.rgb;
+  var weight = 1.0;
+  for (var j = -2; j <= 2; j++) {
+    for (var i = -2; i <= 2; i++) {
+      let q = px + vec2i(i, j);
+      if ((i == 0 && j == 0) || any(q < vec2i(0)) || any(q >= vec2i(size))) {
+        continue;
+      }
+      let c = textureLoad(specularCurrentTex, q, 0).rgb;
+      let otherDepth = textureLoad(depthTex, q, 0).r;
+      let otherNormal = giNormalToWorld(textureLoad(normalTex, q, 0).xyz);
+      let gap = abs(otherDepth - s.depth) / max(s.depth, 1e-4);
+      let lumaGap = abs(giLuma(c) - luma) / max(luma, 1e-4);
+      let w = giBilateralWeight(f32(i * i + j * j), gap, dot(otherNormal, s.normal), lumaGap);
+      sum += c * w;
+      weight += w;
+    }
+  }
+  textureStore(filteredOut, px, vec4f(mix(centre.rgb, sum / weight, amount), centre.a));
+}
+`;
 
 export const REFLECTION_DENOISE_WGSL = /* wgsl */ `
 @compute @workgroup_size(8, 8)

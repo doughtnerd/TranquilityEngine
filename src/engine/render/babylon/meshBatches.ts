@@ -919,6 +919,20 @@ export class MeshBatches implements CascadeExpander {
     this.changed.length = 0;
   }
 
+  /** `CascadeExpander`: a casters source's listing count (bumped when an instance starts or stops casting through clusters). */
+  clusterVersion(mesh: AbstractMesh): number {
+    const b = this.casterOwner.get(mesh);
+    if (b) return b.listed;
+    return this.clusteredMeshes.has(mesh) ? 1 : 0;
+  }
+
+  /** `CascadeExpander`: the casters source's instance `instance` is the drawable listed there (`upload` keeps list order). */
+  castsThroughClusters(mesh: AbstractMesh, instance: number): boolean {
+    const b = this.casterOwner.get(mesh);
+    if (!b) return this.clusteredMeshes.has(mesh);
+    return b.passes.get(CASTERS_PASS)?.list[instance]?.clustered ?? false;
+  }
+
   /** Append the source meshes that draw something in `pass` (after `endPasses`). */
   passMeshes(pass: PassKey, out: Sink<AbstractMesh>): void {
     if (!this.drawing) {

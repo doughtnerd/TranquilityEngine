@@ -9,7 +9,15 @@
  * box covers at the sun levels marking gives receivers near it: from the level at its nearest distance from the camera to
  * one past the level at its farthest (`sunLevel` of the footprint there, as marking), clipped to each level's window. A
  * slot whose page isn't on the frame's compose list merges nowhere (a wasted draw); a composed page no slot covers keeps
- * the caster's shadow out (its row is hidden from the raw raster). Sun only: local maps draw these casters raw.
+ * the caster's shadow out (its row is hidden from the raw raster). A slot names its page by map row and global
+ * page-table entry (the level's or map's `table` plus the page's own entry), as the compose list's items do.
+ *
+ * **Local maps** (spot maps and point faces, `VirtualShadows.localFace`; after wave 5): a caster's pages in each face are
+ * those its box covers in front of the light (`localRect`, the CPU mirror of `vsmLocalBounds`), at the mips marking gives
+ * receivers near it: from the mip at its nearest distance from the camera and its farthest clip w, to one past the mip at
+ * its farthest distance and its nearest w (`localMip`, the tier's `localLodBias` plus pool pressure). A slot's matrix is
+ * the face's projection narrowed to the page (`localPageMatrix`): perspective, depth z/w as the raster writes it. The
+ * sun's draws come first, then each light's faces, under the same cap.
  *
  * **The cap.** At most `capacity` (the tier's `babylonPageDraws`, 128) draws a frame. Casters are taken in turn from where
  * the last frame stopped; one that doesn't fit whole waits for the next frame (ADR: "past it they wait a frame"), unless
@@ -22,8 +30,8 @@
  *
  * Nothing is allocated per frame: slots, draws and matrices are fixed arrays.
  */
-import type { VirtualShadows, VsmSunLevel } from "./index";
-import { levelPageWidth, PAGE_TEXELS, pageFirst, pageLast, sunEntry, sunLevel } from "./pageMath";
+import type { VirtualShadows, VsmLocalFace, VsmSunLevel } from "./index";
+import { levelPageWidth, LOCAL_MIPS, LOCAL_NEAR, localEntry, localMip, localPageMatrix, localRect, mipPages, ndcPage, PAGE_TEXELS, pageFirst, pageLast, sunEntry, sunLevel } from "./pageMath";
 
 /** The slot table the merge reads (`u32` words): a header, then `MAP`, `ENTRY` a slot. */
 export const PAGE_DRAWS = { HEADER: 4, COUNT: 0, COLUMNS: 1, REVERSE: 2, PAD: 3, SLOT_WORDS: 2, MAP: 0, ENTRY: 1 } as const;
@@ -49,6 +57,8 @@ export interface VsmPageDrawView {
   readonly footprintBase: number;
   /** The level bias marking uses (the tier's `lodBias` and the pool pressure's). */
   readonly bias: number;
+  /** The mip bias marking uses for local maps (the tier's `localLodBias` and the pool pressure's); 0 when absent. */
+  readonly localBias?: number;
   /** The renderer's depth is reversed (1 near, 0 far): slots are drawn and cleared that way. */
   readonly reverse: boolean;
 }
@@ -74,11 +84,18 @@ export class VsmPageDraws {
   private cursor = 0;
   private readonly levels: VsmSunLevel[];
   private levelCount = 0;
-  private readonly corners = new Float64Array(4);
+  /** The frame's local faces (every face of every light given to `plan` that has maps), filled in place. */
+  private readonly faces: VsmLocalFace[];
+  private faceCount = 0;
+  private readonly corners = new Float64Array(6);
+  /** Whether `slotFor` made its slot (its matrix is to be written). */
+  private made = false;
 
   constructor(
     readonly capacity: number,
     sunLevels: number,
+    /** Local faces a frame at most (16 point lights' six faces by default, the core's `LOCAL_LIGHTS`). */
+    localFaces = 96,
   ) {
     this.columns = Math.max(1, Math.ceil(Math.sqrt(capacity)));
     this.size = this.columns * PAGE_TEXELS;
@@ -87,7 +104,8 @@ export class VsmPageDraws {
     this.matrices = new Float32Array(capacity * 16);
     this.drawSlots = new Int32Array(capacity);
     this.drawCasters = new Int32Array(capacity);
-    this.levels = Array.from({ length: sunLevels }, () => ({ map: 0, level: 0, originX: 0, originY: 0, depthNear: 0, depthFar: 1, toLight: new Float32Array(16) }));
+    this.levels = Array.from({ length: sunLevels }, () => ({ map: 0, table: 0, level: 0, originX: 0, originY: 0, depthNear: 0, depthFar: 1, toLight: new Float32Array(16) }));
+    this.faces = Array.from({ length: localFaces }, () => ({ map: 0, table: 0, texel: 0, toClip: new Float32Array(16) }));
   }
 
   /** Slot `slot`'s texel origin in the atlas (x, y; rows down). */
@@ -101,17 +119,24 @@ export class VsmPageDraws {
 
   /**
    * Plan the frame's draws for `count` casters whose world boxes are `boxes` (six numbers each: min x, y, z, max x, y, z)
-   * against `shadows`' sun levels this frame, seen from `view`.
+   * against `shadows`' sun levels this frame and the maps of the first `lightCount` local lights of `lights` (by renderer
+   * light id, `VirtualShadows.localFace`: the frame's `setMaps` locals), seen from `view`.
    */
-  plan(shadows: Pick<VirtualShadows, "sunLevel">, boxes: ArrayLike<number>, count: number, view: VsmPageDrawView): void {
+  plan(shadows: Pick<VirtualShadows, "sunLevel" | "localFace">, boxes: ArrayLike<number>, count: number, view: VsmPageDrawView, lights: ArrayLike<{ readonly id: number }> = NO_LIGHTS, lightCount = 0): void {
     this.slotCount = 0;
     this.drawCount = 0;
     this.waiting = 0;
     this.levelCount = 0;
     while (this.levelCount < this.levels.length && shadows.sunLevel(this.levelCount, this.levels[this.levelCount]!)) this.levelCount++;
+    const faces = this.faces;
+    let n = 0;
+    for (let i = 0; i < lightCount; i++) {
+      for (let f = 0; n < faces.length && shadows.localFace(lights[i]!.id, f, faces[n]!); f++) n++;
+    }
+    this.faceCount = n;
     const words = this.words;
     words[PAGE_DRAWS.REVERSE] = view.reverse ? 1 : 0;
-    if (this.levelCount > 0 && count > 0) {
+    if ((this.levelCount > 0 || this.faceCount > 0) && count > 0) {
       if (this.cursor >= count) this.cursor = 0;
       for (let k = 0; k < count; k++) {
         const c = (this.cursor + k) % count;
@@ -129,7 +154,7 @@ export class VsmPageDraws {
     words[PAGE_DRAWS.COUNT] = this.slotCount;
   }
 
-  /** Caster `c`'s draws; false when the cap stopped them (those made are kept). */
+  /** Caster `c`'s draws (the sun's, then each local face's); false when the cap stopped them (those made are kept). */
   private caster(boxes: ArrayLike<number>, c: number, view: VsmPageDrawView): boolean {
     const o = c * 6;
     const e = view.eye;
@@ -142,47 +167,80 @@ export class VsmPageDraws {
       const f = Math.max(Math.abs(p - lo), Math.abs(p - hi));
       far += f * f;
     }
-    const levels = this.levels, first = levels[0]!.level, last = levels[this.levelCount - 1]!.level;
     const perspective = view.footprint > 0;
-    const lo = sunLevel(perspective ? Math.sqrt(near) * view.footprint : view.footprintBase, first, last, view.bias);
-    const hi = Math.min(sunLevel(perspective ? Math.sqrt(far) * view.footprint : view.footprintBase, first, last, view.bias) + 1, last);
+    const nearPixel = perspective ? Math.sqrt(near) * view.footprint : view.footprintBase;
+    const farPixel = perspective ? Math.sqrt(far) * view.footprint : view.footprintBase;
     const r = this.corners;
-    for (let level = lo; level <= hi; level++) {
-      const l = levels[level - first]!;
-      const pw = levelPageWidth(l.level);
-      lightRect(l.toLight, boxes, o, r);
-      const x0 = pageFirst(r[0]!, pw, l.originX), x1 = pageLast(r[2]!, pw, l.originX);
-      const y0 = pageFirst(r[1]!, pw, l.originY), y1 = pageLast(r[3]!, pw, l.originY);
-      for (let py = y0; py <= y1; py++) {
-        for (let px = x0; px <= x1; px++) {
-          if (this.drawCount >= this.capacity) return false;
-          const slot = this.slot(l, px, py, pw, view.reverse);
-          if (slot < 0) return false;
-          this.drawSlots[this.drawCount] = slot;
-          this.drawCasters[this.drawCount] = c;
-          this.drawCount++;
+    if (this.levelCount > 0) {
+      const levels = this.levels, first = levels[0]!.level, last = levels[this.levelCount - 1]!.level;
+      const lo = sunLevel(nearPixel, first, last, view.bias);
+      const hi = Math.min(sunLevel(farPixel, first, last, view.bias) + 1, last);
+      for (let level = lo; level <= hi; level++) {
+        const l = levels[level - first]!;
+        const pw = levelPageWidth(l.level);
+        lightRect(l.toLight, boxes, o, r);
+        const x0 = pageFirst(r[0]!, pw, l.originX), x1 = pageLast(r[2]!, pw, l.originX);
+        const y0 = pageFirst(r[1]!, pw, l.originY), y1 = pageLast(r[3]!, pw, l.originY);
+        for (let py = y0; py <= y1; py++) {
+          for (let px = x0; px <= x1; px++) {
+            if (this.drawCount >= this.capacity) return false;
+            const slot = this.slotFor(l.map, l.table + sunEntry(px, py));
+            if (slot < 0) return false;
+            if (this.made) pageMatrix(l, px * pw, py * pw, pw, view.reverse, this.matrices, slot * 16);
+            this.draw(slot, c);
+          }
+        }
+      }
+    }
+    const bias = view.localBias ?? 0;
+    for (let i = 0; i < this.faceCount; i++) {
+      const f = this.faces[i]!;
+      if (!localRect(f.toClip, boxes, o, r)) continue;
+      const lo = localMip(nearPixel, r[5]!, f.texel, bias);
+      const hi = Math.min(localMip(farPixel, Math.max(r[4]!, LOCAL_NEAR), f.texel, bias) + 1, LOCAL_MIPS - 1);
+      for (let mip = lo; mip <= hi; mip++) {
+        const pages = mipPages(mip);
+        const x0 = ndcPage(r[0]!, pages), x1 = ndcPage(r[2]!, pages);
+        const y0 = ndcPage(r[1]!, pages), y1 = ndcPage(r[3]!, pages);
+        for (let py = y0; py <= y1; py++) {
+          for (let px = x0; px <= x1; px++) {
+            if (this.drawCount >= this.capacity) return false;
+            const slot = this.slotFor(f.map, f.table + localEntry(mip, px, py));
+            if (slot < 0) return false;
+            if (this.made) localPageMatrix(f.toClip, mip, px, py, view.reverse, this.matrices, slot * 16);
+            this.draw(slot, c);
+          }
         }
       }
     }
     return true;
   }
 
-  /** The slot of level `l`'s page (`px`, `py`), made when new; −1 when the atlas is full. */
-  private slot(l: VsmSunLevel, px: number, py: number, pw: number, reverse: boolean): number {
-    const entry = sunEntry(px, py), words = this.words;
+  private draw(slot: number, caster: number): void {
+    this.drawSlots[this.drawCount] = slot;
+    this.drawCasters[this.drawCount] = caster;
+    this.drawCount++;
+  }
+
+  /** The slot of map row `map`'s page at global entry `entry`, made when new (`made`); −1 when the atlas is full. */
+  private slotFor(map: number, entry: number): number {
+    const words = this.words;
+    this.made = false;
     for (let s = 0; s < this.slotCount; s++) {
       const at = PAGE_DRAWS.HEADER + s * PAGE_DRAWS.SLOT_WORDS;
-      if (words[at + PAGE_DRAWS.MAP] === l.map && words[at + PAGE_DRAWS.ENTRY] === entry) return s;
+      if (words[at + PAGE_DRAWS.MAP] === map && words[at + PAGE_DRAWS.ENTRY] === entry) return s;
     }
     if (this.slotCount >= this.capacity) return -1;
     const s = this.slotCount++;
     const at = PAGE_DRAWS.HEADER + s * PAGE_DRAWS.SLOT_WORDS;
-    words[at + PAGE_DRAWS.MAP] = l.map;
+    words[at + PAGE_DRAWS.MAP] = map;
     words[at + PAGE_DRAWS.ENTRY] = entry;
-    pageMatrix(l, px * pw, py * pw, pw, reverse, this.matrices, s * 16);
+    this.made = true;
     return s;
   }
 }
+
+const NO_LIGHTS: ArrayLike<{ readonly id: number }> = [];
 
 /** The light-space rectangle (min x, min y, max x, max y) of the world box at `b[o…]` through `t` into `out`. */
 function lightRect(t: Float32Array, b: ArrayLike<number>, o: number, out: Float64Array): void {

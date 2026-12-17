@@ -1,11 +1,13 @@
 // ADR 0687 §1: light probe volumes in Babylon's PBR shaders, read from the text Babylon compiles (ADR 0225). With
 // volumes, a PBR material compiles one 3D sampler per volume and replaces `finalIrradiance` (the environment's diffuse
-// irradiance) right where Babylon sets it; without, it compiles none of it.
+// irradiance) right where Babylon sets it; without, it compiles none of it. ADR 0784 §7 (T47): while the volumes are
+// GI's world probes (a dynamic source), it also normalises the reflection by them, after Babylon's irradiance.
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it } from "vitest";
-import { probeVolumeCount, setProbeVolumes } from "../render/babylon/probeVolumePlugin";
+import { probeVolumeCount, setProbeVolumes, setProbeVolumeSource } from "../render/babylon/probeVolumePlugin";
+import type { ProbeVolumeSource } from "../render/probeVolume/selection";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 
 /** Whether `{`/`}` and `(`/`)` balance in `code`. */
@@ -63,6 +65,46 @@ describe("light probe volumes in the PBR shader (ADR 0687)", () => {
         engine.dispose();
       }
     });
+
+    for (const ubo of [false, true]) {
+      it(`${language}${ubo ? " (uniform buffers)" : ""}: normalises the reflection by GI's world probes while they are the volumes, not baked ones (ADR 0784 T47)`, async () => {
+        const engine = nullEngine(language);
+        if (ubo) Object.defineProperty(engine, "supportsUniformBuffers", { get: () => true });
+        const scene = new Scene(engine);
+        try {
+          const volume = new Texture("volume.png", scene);
+          setProbeVolumes(scene, 1, new Float32Array(48), [volume]);
+          const material = new PBRMaterial("lit", scene);
+          const baked = await shaderText(material);
+          expect(baked.defines).toMatch(/^#define MYCO_PV1\b/m);
+          expect(baked.defines).not.toMatch(/MYCO_PV_NORMALISE/);
+          setProbeVolumeSource(scene, { kind: "dynamic", volumes: [], version: 0 } as unknown as ProbeVolumeSource<Texture>);
+          // The same material recompiles when the source turns dynamic.
+          const text = await shaderText(material);
+          expect(text.defines).toMatch(/^#define MYCO_PV_NORMALISE\b/m);
+          const f = text.fragment;
+          const defined = f.indexOf(language === "wgsl" ? "fn mycoProbeNormalise(" : "float mycoProbeNormalise(");
+          const declared = f.search(language === "wgsl" ? /var\s+finalIrradiance\s*:\s*vec3f\s*=\s*reflectionOut\.environmentIrradiance;/ : /vec3\s+finalIrradiance\s*=\s*reflectionOut\.environmentIrradiance;/);
+          const applied = f.indexOf("mycoScale = mycoProbeNormalise(mycoProbeIrradiance(mycoCubeIrr");
+          expect(defined).toBeGreaterThan(-1);
+          expect(defined).toBeLessThan(declared);
+          expect(applied).toBeGreaterThan(declared);
+          expect(f.match(/reflectionOut\.environmentRadiance = vec4f?\(reflectionOut\.environmentRadiance\.rgb \* mycoScale/g)).toHaveLength(1);
+          // Before Babylon reads the radiance into the final lit components, so the scale reaches the image.
+          const read = f.search(language === "wgsl" ? /var\s+finalRadiance\s*:\s*vec3f\s*=\s*reflectionOut\.environmentRadiance\.rgb/ : /vec3\s+finalRadiance\s*=\s*reflectionOut\.environmentRadiance\.rgb/);
+          expect(read).toBeGreaterThan(applied);
+          // The cube's irradiance as Babylon spells it in main (its harmonics function, its colour and intensity).
+          expect(f).toContain(language === "wgsl" ? "computeEnvironmentIrradiance(mycoCubeDir) * uniforms.vReflectionColor.rgb * uniforms.vReflectionInfos.x" : "computeEnvironmentIrradiance(mycoCubeDir) * vReflectionColor.rgb * vReflectionInfos.x");
+          // The block is whole: from its opening brace (the line before the cube direction) to the brace before its #endif.
+          expect(balanced(f.slice(f.lastIndexOf("{", f.lastIndexOf("mycoR = reflect(", applied)), f.indexOf("#endif", applied)))).toBe(true);
+          setProbeVolumeSource(scene, null);
+          expect((await shaderText(material)).defines).not.toMatch(/MYCO_PV_NORMALISE/);
+        } finally {
+          scene.dispose();
+          engine.dispose();
+        }
+      });
+    }
 
     it(`${language}: compiles none of it in a scene without volumes`, async () => {
       const engine = nullEngine(language);

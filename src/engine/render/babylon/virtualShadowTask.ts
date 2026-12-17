@@ -63,8 +63,8 @@ import { LOCAL_MAX_RANGE, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "..
 import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster, type VsmRenderEncoder } from "../vsm/raster";
-import { VsmCasterFeed } from "./virtualShadowCasters";
-import { disposeVirtualShadowClusters, encodeVirtualShadowClusters } from "./virtualShadowClusters";
+import { VsmCasterFeed, type VsmClusteredCasters } from "./virtualShadowCasters";
+import { disposeVirtualShadowClusters, encodeVirtualShadowClusters, virtualShadowClustersDrawn } from "./virtualShadowClusters";
 import { disposeVirtualShadowPageDraws, encodeVirtualShadowPageDraws } from "./virtualShadowPageDraws";
 import { rawStorageBuffer } from "./rawStorageBuffer";
 import { setVirtualShadowMaterials, type VsmMaterialMask, type VsmMaterialState, type VsmStorage } from "./virtualShadowMaterial";
@@ -249,7 +249,8 @@ class SceneShadows {
   private readonly centre = new Float32Array(3);
   /** The sun as the core takes it: its direction, the casters' bounds (the feed's, set in the constructor). */
   private readonly sunState: { direction: ArrayLike<number>; bounds: ArrayLike<number>; invalidate: boolean } = { direction: this.direction, bounds: [], invalidate: false };
-  private readonly mapsState = { sun: null as typeof this.sunState | null, locals: [] as ArrayLike<VsmLocalState>, localCount: 0, shadowDistance: 0, centre: this.centre as ArrayLike<number> };
+  /** The frame's maps (`setMaps`), read by the Babylon-path page draws for its local lights. */
+  readonly mapsState = { sun: null as typeof this.sunState | null, locals: [] as ArrayLike<VsmLocalState>, localCount: 0, shadowDistance: 0, centre: this.centre as ArrayLike<number> };
   private readonly matrix = new Matrix();
 
   constructor(
@@ -348,14 +349,16 @@ class SceneShadows {
   }
 
   /** The frame's work, once: casters, every view's slots, maps, `encodeFrame`. */
-  beginFrame(r: Requests, casters: readonly AbstractMesh[], camera: TargetCamera): void {
+  beginFrame(r: Requests, casters: readonly AbstractMesh[], camera: TargetCamera, clusters: VsmClusteredCasters | null): void {
     const frame = this.engine.frameId;
     if (frame === this.frame) return;
     this.frame = frame;
     const sun = r.sun;
     (this.material as { sun: unknown }).sun = sun ? sun.babylonLight : null;
     (this.material as { lightBias: number }).lightBias = sun ? sun.normalBias : 0;
-    this.feed.update(casters, camera.globalPosition, this.tier.shadowMovesDistance); // T26: Babylon-path casters near it
+    // T26: Babylon-path casters near it. 0781 §7: instances casting through clusters (T25) leave the raw raster while
+    // the cluster pairs draw them.
+    this.feed.update(casters, camera.globalPosition, this.tier.shadowMovesDistance, clusters && virtualShadowClustersDrawn(this.scene) ? clusters : null);
     if (sun) this.updateSun(sun);
     const eye = camera.globalPosition;
     this.centre[0] = eye.x;
@@ -709,6 +712,8 @@ export interface VirtualShadowViewInputs {
   readonly casters: readonly AbstractMesh[];
   /** The camera's internal viewport (ADR 0780 §2.2). */
   readonly viewport?: ViewportScale;
+  /** Which casters' instances cast through clusters (the frame's cascade expander, read each frame), or none. */
+  readonly clusters?: () => VsmClusteredCasters | null;
 }
 
 /** @internal A view's virtual shadow task (see the head of this file). */
@@ -772,7 +777,7 @@ export class FrameGraphVirtualShadowTask extends FrameGraphTask {
         made.dispose();
       });
     }
-    s.beginFrame(r, this.inputs.casters, this.inputs.camera);
+    s.beginFrame(r, this.inputs.casters, this.inputs.camera, this.inputs.clusters?.() ?? null);
     setVirtualShadowMaterials(scene, s.material);
     return s;
   }

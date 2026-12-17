@@ -14,7 +14,8 @@
  * - `directDiffuse` (without the subsurface pass): each light's diffuse through the pre-integrated lookup at its
  *   unclamped N·L and the pixel's curvature, per channel scaled by the profile's shape distance;
  * - `directSpecular`: each light's specular times the dual-lobe factor;
- * - `finalDiffuse`: the environment's specular mixed with a second prefiltered read at the second roughness;
+ * - `finalDiffuse`: the environment's specular mixed with a second prefiltered read at the second roughness (not under
+ *   dynamic GI's gather, `MYCO_GI`, whose specular serves both lobes and whose diffuse is Babylon's irradiance, ADR 0784 §6);
  * - `CUSTOM_FRAGMENT_MAIN_END` (with the subsurface pass): `subsurfaceFragmentOutput` writes the pixel's diffuse light
  *   before albedo (Babylon's irradiance over the albedo) and its profile id into the render pass's diffuse target.
  *
@@ -299,7 +300,9 @@ function environment(language: PbrLanguage): string {
   const wgsl = language === "wgsl";
   const u = GLUE[language].uniform;
   return [
-    "#if defined(MYCO_SKIN_DUAL) && defined(REFLECTION)",
+    // ADR 0784 §6: under dynamic GI's gather (`MYCO_GI`) the primary lobe's radiance is already the gather's specular, and
+    // the cube's second read would bring the environment back: the gather's specular stands for both lobes.
+    "#if defined(MYCO_SKIN_DUAL) && defined(REFLECTION) && !defined(MYCO_GI)",
     "{",
     ...(wgsl
       ? ["let skinCoords = createReflectionCoords(fragmentInputs.vPositionW, normalW", "#ifdef ANISOTROPIC", ", anisotropicOut", "#endif", ");"]

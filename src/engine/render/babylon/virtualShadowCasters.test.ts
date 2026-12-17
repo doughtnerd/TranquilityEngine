@@ -15,7 +15,7 @@ import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import type { VsmBinDraw, VsmCasterState } from "../vsm/index";
 import type { VsmRasterBin } from "../vsm/raster";
 import { markShadowMoves } from "./movingShadows";
-import { VsmCasterFeed, type VsmFeedShadows } from "./virtualShadowCasters";
+import { VsmCasterFeed, type VsmClusteredCasters, type VsmFeedShadows } from "./virtualShadowCasters";
 
 /** A NullEngine whose vertex and index buffers carry a stand-in GPU buffer each (a WebGPU engine's have a GPUBuffer). */
 class BufferedNullEngine extends NullEngine {
@@ -63,7 +63,7 @@ function setup() {
   const feed0 = new VsmCasterFeed(core.shadows, { setBin: (bin, draw) => void (draw ? raster.set(bin, draw) : raster.delete(bin)) }, { createSampler: () => ({ label: "sampler" }) });
   // Each update is a frame: Babylon keeps a world matrix computed in the same render.
   const feed = {
-    update: (meshes: readonly AbstractMesh[], eye?: Vector3, movesDistance?: number) => (scene.incrementRenderId(), feed0.update(meshes, eye, movesDistance)),
+    update: (meshes: readonly AbstractMesh[], eye?: Vector3, movesDistance?: number, clusters: VsmClusteredCasters | null = null) => (scene.incrementRenderId(), feed0.update(meshes, eye, movesDistance, clusters)),
     get bounds() {
       return feed0.bounds;
     },
@@ -207,6 +207,36 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     expect(Array.from(all[0]!.world).slice(12, 15)).toEqual([5, 1, 0]);
     expect(Array.from(all[0]!.boxMin)).toEqual([4.5, 0.5, -0.5]);
     expect([all[0]!.mirrored, all[1]!.mirrored]).toEqual([false, true]);
+  });
+
+  it("hides the rows of instances that cast through clusters while the cluster casters draw, and shows them again after (0781 §7, T25)", () => {
+    const { scene, feed, rows, sets } = setup();
+    const crate = CreateBox("crate", { size: 1 }, scene);
+    const matrices = new Float32Array(48);
+    for (let i = 0; i < 3; i++) Matrix.Translation(i * 3, 0, 0).copyToArray(matrices, i * 16);
+    crate.thinInstanceSetBuffer("matrix", matrices, 16);
+    const rock = CreateBox("rock", { size: 1 }, scene); // a mesh drawable's own mesh
+    rock.position.x = 20;
+    // Instance 1 of the crate's casters and the rock cast through clusters; `version` bumps when that changes.
+    const through = new Set(["crate:1", "rock:0"]);
+    let version = 7;
+    const port: VsmClusteredCasters = { clusterVersion: () => version, castsThroughClusters: (m, i) => through.has(`${m.name}:${i}`) };
+    const hidden = () => [...rows.values()].map((r) => `${r.world[12]}:${r.hidden}`).sort();
+    feed.update([crate, rock]);
+    expect(hidden()).toEqual(["0:false", "20:false", "3:false", "6:false"]); // no port: the cluster casters aren't drawn
+    feed.update([crate, rock], undefined, undefined, port);
+    expect(hidden()).toEqual(["0:false", "20:true", "3:true", "6:false"]);
+    // A steady frame writes nothing; a changed version rewrites the mesh's rows.
+    const before = sets();
+    feed.update([crate, rock], undefined, undefined, port);
+    expect(sets()).toBe(before);
+    through.delete("crate:1");
+    version++;
+    feed.update([crate, rock], undefined, undefined, port);
+    expect(hidden()).toEqual(["0:false", "20:true", "3:false", "6:false"]);
+    // The cluster casters stop being drawn: every row shows, where it stood.
+    feed.update([crate, rock]);
+    expect(hidden()).toEqual(["0:false", "20:false", "3:false", "6:false"]);
   });
 
   it("frees a mesh's casters and its bins when it leaves the caster list", () => {

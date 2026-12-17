@@ -509,6 +509,22 @@ the patch and anything in the frame graph stay with leads.
 **Check on GPU:** a mirror (render texture) and a reflection probe capture of a cluster rock (detail as the game view's
 at that distance, nothing missing on any cube face), a probe recaptured while the camera looks away.
 
+## As built: the render-program leftovers (after wave 5)
+
+- **Local lights' shadows, the depth draw's part** (`clusters/depthDraw.ts`): a slot's light may be a position
+  (`ClusterDepthState.lightPosition`, the slot's fourth light word), so the normal bias leans toward the light as
+  Babylon's does for spot and point lights (`SM_DIRECTIONINLIGHTDATA 0`); a spot's PCF map is a plain (unclamped) target
+  drawn with its perspective matrix. A `distance` target (`ClusterDepthTarget.distance`, a float colour format) is a
+  point light's Poisson cube face: the fragment writes Babylon's distance metric (`SM_USEDISTANCE`, `SM_FLOAT`) into the
+  colour attachment and the depth keeps the nearest, with no depth bias. Every variant naga-validated.
+- **Still not built** (with VSM off): following spot and point generators in `ClusterShadows` (a perspective shadow view
+  a spot map, six a point map: `pixelScale` the map size × `projection[1][1] / 2`, error distance from the light; the
+  culling's 8 views would need raising for point lights), drawing into `localShadows.ts`' modes (ADR 0702's redraw on
+  change, fed by `ClusterShadows.note`; ADR 0711's per-face keep, static cache and min-blended movers), and leaving
+  cluster-casting instances out of the local maps' classic render lists (the expander route `localShadowFrame` would
+  take: `CascadeExpander.castsThroughClusters`, built for 0782). The editor's scene view is unchanged (picking: an owner
+  decision).
+
 ## References
 
 - **Karis, Stubbe, Wihlidal, "Nanite: A Deep Dive"**, SIGGRAPH 2021, Advances in Real-Time Rendering in Games: cluster
