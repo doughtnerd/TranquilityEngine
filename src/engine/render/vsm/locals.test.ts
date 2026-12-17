@@ -176,6 +176,19 @@ describe("VsmViewLocals (ADR 0782 §7)", () => {
     expect(Array.from(again.methods.subarray(0, 4))).toEqual([0, 0, 0, 0]);
   });
 
+  it("gives a light the many-lights pass samples its slot with an empty rectangle: no pixel-range marking (ADR 0783 T22)", () => {
+    const v = new VsmViewLocals();
+    const all = lights([[1, 0, 0, 20, 2], [3, 0, 0, 10, 1]]);
+    all.sampled[1] = 1; // light 3
+    v.update(all, VP, VIEW, EYE);
+    expect(held(v)).toEqual([3, 1]); // it keeps its slot (and so its maps)
+    v.texels(90, 90);
+    expect(Array.from(v.slots[0]!.rect)).toEqual([0, 0, 0, 0]);
+    expect(v.slots[1]!.rect[2]! > v.slots[1]!.rect[0]!).toBe(true);
+    // `add` starts every light unsampled again.
+    expect(Array.from(lights([[1, 0, 0, 20, 2], [3, 0, 0, 10, 1]], all).sampled.subarray(0, 2))).toEqual([0, 0]);
+  });
+
   it("puts a light above the view's centre in the top rows (depth texels run down)", () => {
     const v = new VsmViewLocals();
     v.update(lights([[1, 0, 5, 10, 1]]), VP, VIEW, EYE); // ndc y 4/11 … 6/9

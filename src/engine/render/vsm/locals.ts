@@ -170,6 +170,11 @@ export class VsmLocalLights {
   normalBias = new Float32Array(8);
   /** Each light's place in line for a slot (`virtualShadowRules.ts`'s `SLOT_METHOD`; ADR 0783 T21), `AUTO` by default. */
   methods = new Uint8Array(8);
+  /**
+   * 1 for a light the many-lights pass samples (ADR 0783 T22): its samples request its pages, so its slots mark no
+   * pixel range (an empty `rect`) and the local mask never holds it. 0 by default.
+   */
+  sampled = new Uint8Array(8);
 
   /** Starts the frame's list. */
   clear(): void {
@@ -189,12 +194,14 @@ export class VsmLocalLights {
     this.ids[i] = id;
     this.points[i] = kind === "point" ? 1 : 0;
     this.methods[i] = SLOT_METHOD.AUTO;
+    this.sampled[i] = 0;
     return i;
   }
 
   private grow(n: number): void {
-    const ids = new Int32Array(n), points = new Uint8Array(n), poses = new Float64Array(n * LOCAL_POSE.WORDS), softness = new Float32Array(n), normalBias = new Float32Array(n), methods = new Uint8Array(n);
+    const ids = new Int32Array(n), points = new Uint8Array(n), poses = new Float64Array(n * LOCAL_POSE.WORDS), softness = new Float32Array(n), normalBias = new Float32Array(n), methods = new Uint8Array(n), sampled = new Uint8Array(n);
     methods.set(this.methods);
+    sampled.set(this.sampled);
     ids.set(this.ids);
     points.set(this.points);
     poses.set(this.poses);
@@ -206,6 +213,7 @@ export class VsmLocalLights {
     this.softness = softness;
     this.normalBias = normalBias;
     this.methods = methods;
+    this.sampled = sampled;
   }
 }
 
@@ -236,6 +244,8 @@ export class VsmViewLocals {
   private rects = new Float32Array(48);
   /** Each slot's ndc rectangle (4 each), for `texels`. */
   private readonly ndc: Float32Array;
+  /** Each slot's light is sampled (`VsmLocalLights.sampled`): `texels` gives it an empty rectangle. */
+  private readonly sampledSlots: Uint8Array;
 
   constructor(slots = MAX_SLOTS) {
     this.rule = new VirtualShadowSlots(slots);
@@ -243,6 +253,7 @@ export class VsmViewLocals {
     for (let i = 0; i < slots; i++) list.push({ light: -1, rect: new Float32Array(4), depthMin: 0, depthMax: 0, softness: 0, normalBias: 0 });
     this.slots = list;
     this.ndc = new Float32Array(slots * 4);
+    this.sampledSlots = new Uint8Array(slots);
   }
 
   /** The slot `light` holds this frame, or −1. */
@@ -298,6 +309,7 @@ export class VsmViewLocals {
       slot.depthMax = this.rects[r + 5]!;
       slot.softness = lights.softness[i]!;
       slot.normalBias = lights.normalBias[i]!;
+      this.sampledSlots[s] = lights.sampled[i]!;
       used = s + 1;
     }
     this.slotCount = used;
@@ -305,11 +317,15 @@ export class VsmViewLocals {
 
   /**
    * The slots' rectangles in depth texels of a `width` × `height` viewport from the texture's top left (x0, y0, x1, y1;
-   * exclusive; y down), widened to whole texels.
+   * exclusive; y down), widened to whole texels. A sampled light's is empty (0, 0, 0, 0: no tile meets it, ADR 0783 T22).
    */
   texels(width: number, height: number): void {
     for (let s = 0; s < this.slotCount; s++) {
       const rect = this.slots[s]!.rect, n = s * 4;
+      if (this.sampledSlots[s]) {
+        rect.fill(0);
+        continue;
+      }
       rect[0] = Math.max(0, Math.floor((this.ndc[n]! * 0.5 + 0.5) * width));
       rect[1] = Math.max(0, Math.floor((0.5 - this.ndc[n + 3]! * 0.5) * height));
       rect[2] = Math.min(width, Math.ceil((this.ndc[n + 2]! * 0.5 + 0.5) * width));

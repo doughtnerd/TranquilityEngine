@@ -156,7 +156,7 @@ describe("the trace kernel", () => {
     const gpu = fakeGpu();
     const trace = new Trace(gpu.device);
     const b = (label: string) => ({ label, destroy() {} });
-    const inputs: TraceInputs = { params: b("params"), lights: b("lights"), samples: b("samples"), counters: b("counters"), depth: {}, normals: {}, chain: b("chain"), version: 1 };
+    const inputs: TraceInputs = { params: b("params"), lights: b("lights"), samples: b("samples"), counters: b("counters"), depth: {}, normals: {}, chain: b("chain"), version: 1, virtualMaps: null };
     trace.encode(gpu.encoder(), inputs, 854, 480);
     const made = gpu.made.length;
     const enc = gpu.encoder();

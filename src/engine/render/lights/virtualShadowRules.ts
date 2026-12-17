@@ -85,6 +85,11 @@ export interface VirtualShadowRequest {
    * samples it, else `auto` (the method has no effect without the pass). Absent: `auto`.
    */
   readonly shadowMethod?: LightShadowMethod;
+  /**
+   * A local light the many-lights pass samples and traces (ADR 0783 T22): its samples request its pages, so no view
+   * marks its pixel range and the local mask never holds it. Absent: false.
+   */
+  readonly sampled?: boolean;
 }
 
 /**

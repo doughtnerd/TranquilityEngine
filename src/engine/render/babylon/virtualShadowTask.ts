@@ -14,9 +14,14 @@
  * unshadowed), each view marks its slots' pixels and projects them into its local mask, and lit materials read their
  * slot of it (`virtualShadowMaterial.ts`). A light in no slot is lit unshadowed.
  *
- * **0783 under `manyLights`** (T22, this file's next writer): keep the slots and maps (the samples trace the pages), give
- * marking each slot with an empty `rect` (no pixel-range marking; the sampling pass sets request bits through
- * `VsmBuffers.requests`, T20) and the projection `slotCount` 0 (no local mask; materials read every slot as lit).
+ * **0783 under `manyLights`** (T22): the lights the pass samples (`sampled` requests: the shadow-casting spot and point
+ * lights it holds) keep their slots and maps, ordered by their `shadowMethod` (T21), but their slots carry an empty
+ * `rect` (`VsmViewLocals.texels`): no pixel-range marking, and the local mask never holds them (the materials light
+ * them through the pass, not the mask). The pass's task runs before this one, so it pulls its camera's view early
+ * (`virtualShadowMapsFor`): the frame's work, the view's marking (the sun, and lights it doesn't sample), then its
+ * samples request their pages (`VsmBuffers.requests`, T20), then `drawPages` records the page work and raster, then
+ * its trace reads them. This task then projects alone. Lights the pass doesn't hold (cookies, IES, layer masks) keep
+ * 0782's marking and mask.
  *
  * **Per scene** (made on the first frame with a request; again when the tier changes): the core (`vsm/shadows.ts`), the
  * raster (`vsm/raster.ts`), the projection (`vsm/project.ts`) and the caster feed (`virtualShadowCasters.ts`), and what
@@ -50,12 +55,14 @@ import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { CONTACT_SHADOW_FLOATS, contactShadowLights, packContactShadowView } from "../lights/contactShadowMarch";
 import { PHYSICAL_SOFTNESS, shadowFilterFor } from "../lights/lightRules";
-import type { VirtualShadowRequest, VirtualShadowTier } from "../lights/virtualShadowRules";
+import type { LightShadowMethod } from "../lights/manyLightRules";
+import { slotMethod, type VirtualShadowRequest, type VirtualShadowTier } from "../lights/virtualShadowRules";
+import type { ManyLightsVirtualMaps } from "../manyLights/index";
 import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmLocalState, type VsmViewId, type VsmViewSlot } from "../vsm/index";
 import { LOCAL_MAX_RANGE, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "../vsm/locals";
 import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
-import { VsmRaster } from "../vsm/raster";
+import { VsmRaster, type VsmRenderEncoder } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
 import { rawStorageBuffer } from "./rawStorageBuffer";
 import { setVirtualShadowMaterials, type VsmMaterialMask, type VsmMaterialState, type VsmStorage } from "./virtualShadowMaterial";
@@ -88,6 +95,8 @@ export interface VirtualShadowLight {
   readonly lightSize?: number;
   /** Spot and point: the emitter's radius, metres (0 when absent: hard). */
   readonly sourceRadius?: number;
+  /** Spot and point: ADR 0783's Shadow Method (read only when `sampled`; `auto` when absent). */
+  readonly shadowMethod?: LightShadowMethod;
 }
 
 /**
@@ -100,13 +109,18 @@ export interface VirtualShadowLight {
  * call returning a fractional number boxes it), and 0 (the hard filter)
  * unless the Light asks for `pcss` and the tier has soft shadows; point lights too (SMRT has no cube-map limit, unlike
  * Babylon's PCSS, `shadowFilterFor`).
+ *
+ * `sampled` (ADR 0783 T22): the many-lights pass samples and traces the light (a spot or point light it holds), so its
+ * pages come from the samples' requests and its `shadowMethod` orders the slots (`auto` otherwise).
  */
-export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["babylonLight"], l: VirtualShadowLight, drawn: boolean, softShadows: boolean, into?: BabylonVirtualShadowRequest): BabylonVirtualShadowRequest {
+export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["babylonLight"], l: VirtualShadowLight, drawn: boolean, softShadows: boolean, into?: BabylonVirtualShadowRequest, sampled = false): BabylonVirtualShadowRequest {
   const kind = l.type === "spot" || l.type === "point" ? l.type : "directional";
   const sun = kind === "directional";
   const filter = sun ? shadowFilterFor(l.shadowQuality, l.type, softShadows) : l.shadowQuality === "pcss" && softShadows ? "pcss" : "pcf";
   const softness = sun ? (l.lightSize ?? 0.53) * l.shadowSoftness : filter === "pcss" ? (Math.max(0, l.sourceRadius ?? 0) * Math.max(0, Math.min(1, l.shadowSoftness))) / PHYSICAL_SOFTNESS : 0;
-  if (!into) return { babylonLight, light: babylonLight.uniqueId, kind, drawn, slot: -1, filter, normalBias: l.shadowNormalBias, softness };
+  const traced = sampled && !sun;
+  const shadowMethod = traced ? (l.shadowMethod ?? "auto") : "auto";
+  if (!into) return { babylonLight, light: babylonLight.uniqueId, kind, drawn, slot: -1, filter, normalBias: l.shadowNormalBias, softness, shadowMethod, sampled: traced };
   const r = into as { -readonly [K in keyof BabylonVirtualShadowRequest]: BabylonVirtualShadowRequest[K] };
   r.babylonLight = babylonLight;
   r.light = babylonLight.uniqueId;
@@ -114,6 +128,8 @@ export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["
   r.drawn = drawn;
   r.slot = -1;
   r.filter = filter;
+  r.shadowMethod = shadowMethod;
+  r.sampled = traced;
   // Numbers stored only when changed: storing a fractional number in a field can box it each frame (W1-A).
   if (r.normalBias !== l.shadowNormalBias) r.normalBias = l.shadowNormalBias;
   if (r.softness !== softness) r.softness = softness;
@@ -147,6 +163,8 @@ interface View {
   readonly viewport: Uint32Array;
   /** Its local-light slots. */
   readonly locals: VsmViewLocals;
+  /** The frame the many-lights pass pulled its marking and page work (`SceneShadows.pull`), else older. */
+  pulled: number;
   /** Its camera's world to clip, view depth row, near and far, for the slots (`localScreenRect`). */
   readonly viewProjection: Matrix;
   readonly depthRow: Float64Array;
@@ -171,6 +189,48 @@ const VIEWS = 4;
  * refused maps and lit unshadowed there.
  */
 const LOCAL_LIGHTS = 16;
+
+/** Each `VsmPages` made: a new scene state's buffers and pools are new ones. */
+let pagesMade = 0;
+
+/** A scene's maps as the many-lights pass reads them (ADR 0783 T20, T22): its buffers and pools, and one view's page work. */
+class VsmPages implements ManyLightsVirtualMaps {
+  readonly maps: GpuBuffer;
+  readonly pageTable: GpuBuffer;
+  readonly lists: GpuBuffer;
+  readonly items: GpuBuffer;
+  readonly requests: GpuBuffer;
+  readonly staticPool: unknown;
+  readonly compositePool: unknown;
+  readonly staticColumns: number;
+  readonly compositeColumns: number;
+  localBias = 0;
+  readonly version = ++pagesMade;
+  /** The view whose page work `drawPages` records (the last pulled). */
+  view = 0 as VsmViewId;
+
+  constructor(
+    private readonly shadows: VirtualShadows,
+    private readonly raster: VsmRaster,
+  ) {
+    const b = shadows.buffers;
+    this.maps = b.maps;
+    this.pageTable = b.pageTable;
+    this.lists = b.lists;
+    this.items = b.items;
+    this.requests = b.requests;
+    this.staticPool = raster.staticPool.view;
+    this.compositePool = raster.compositePool.view;
+    this.staticColumns = raster.staticPool.columns;
+    this.compositeColumns = raster.compositePool.columns;
+  }
+
+  drawPages(encoder: GpuEncoder): void {
+    this.shadows.encodeView(encoder, this.view);
+    // The pass records on Babylon's render encoder (`manyLightsTask.ts`), outside a render pass: the raster opens its own.
+    this.raster.encode(encoder as unknown as VsmRenderEncoder);
+  }
+}
 
 /** One scene's virtual shadow maps (see the head of this file). */
 class SceneShadows {
@@ -200,6 +260,7 @@ class SceneShadows {
     this.projection = new VsmProjection(device, this.shadows, this.raster, { tier, views: VIEWS });
     this.feed = new VsmCasterFeed(this.shadows, this.raster, device);
     this.sunState.bounds = this.feed.bounds;
+    this.pages = new VsmPages(this.shadows, this.raster);
     void Promise.all([this.shadows.compiled, this.raster.compiled, this.projection.compiled]).then((e) => {
       const errors = e.flat();
       if (errors.length) console.warn(`[myco] virtual shadow maps: their shaders didn't compile:\n${errors.join("\n")}`);
@@ -262,6 +323,7 @@ class SceneShadows {
       eye: new Float32Array(3),
       viewport: new Uint32Array(4),
       locals: new VsmViewLocals(this.tier.slots),
+      pulled: -1,
       viewProjection: new Matrix(),
       depthRow: new Float64Array(6),
     };
@@ -325,6 +387,8 @@ class SceneShadows {
       p[o + LOCAL_POSE.RANGE] = Math.min(b.range ?? LOCAL_MAX_RANGE, LOCAL_MAX_RANGE);
       lights.softness[at] = q.softness;
       lights.normalBias[at] = q.normalBias;
+      lights.methods[at] = slotMethod(q.shadowMethod ?? "auto");
+      lights.sampled[at] = q.sampled ? 1 : 0;
     }
     this.view(camera);
     this.views.forEach(this.slotView);
@@ -371,10 +435,54 @@ class SceneShadows {
     }
   };
 
-  /** View `v`'s marking, page work, raster and projection, from its depth (`depth`, the geometry pass's). */
+  /**
+   * View `v`'s marking, page work, raster and projection, from its depth (`depth`, the geometry pass's). A view the
+   * many-lights pass pulled this frame (`pull`) has marked and drawn its pages already: it projects alone.
+   */
   encodeView(v: View, depth: InternalTexture, viewport: ViewportScale | undefined, sun: BabylonVirtualShadowRequest | null): void {
+    if (!this.prepareView(v, depth, viewport)) return;
+    const state = this.viewState;
+    const e = this.engine;
+    e._endCurrentRenderPass();
+    const encoder = e._renderEncoder;
+    if (v.pulled !== e.frameId) {
+      this.shadows.markView(encoder, v.id, state);
+      this.shadows.encodeView(encoder, v.id);
+      this.raster.encode(encoder);
+    }
+    const s = this.sun;
+    s.normalBias = sun ? sun.normalBias : 0;
+    s.filter = sun ? sun.filter : "pcf";
+    s.softness = sun ? sun.softness : 0;
+    s.frame = e.frameId;
+    this.projection.encode(encoder, v.id, state, s);
+  }
+
+  /**
+   * ADR 0783 T22: the many-lights pass's view `v`, before its samples request pages: marks its depth (the sun's pages,
+   * and the pixel ranges of slotted lights it doesn't sample) and returns the maps whose `drawPages` records the page
+   * work and raster after its requests. The view's own task then projects alone. Null without its depth.
+   */
+  pull(v: View, depth: InternalTexture, viewport: ViewportScale | undefined): ManyLightsVirtualMaps | null {
+    if (!this.prepareView(v, depth, viewport)) return null;
+    const e = this.engine;
+    e._endCurrentRenderPass();
+    this.shadows.markView(e._renderEncoder, v.id, this.viewState);
+    v.pulled = e.frameId;
+    const pages = this.pages;
+    pages.view = v.id;
+    const bias = this.tier.localLodBias + this.shadows.lodBias;
+    if (pages.localBias !== bias) pages.localBias = bias; // stored only when changed (W1-A)
+    return pages;
+  }
+
+  /** The maps as the many-lights pass reads them (`pull`). */
+  private readonly pages: VsmPages;
+
+  /** Fills `viewState` with `v` this frame; false without its depth's GPU texture. */
+  private prepareView(v: View, depth: InternalTexture, viewport: ViewportScale | undefined): boolean {
     const gpuTexture = (depth._hardwareTexture as { underlyingResource?: { createView(d?: object): unknown } } | null)?.underlyingResource;
-    if (!gpuTexture) return;
+    if (!gpuTexture) return false;
     if (v.depthTexture !== gpuTexture) {
       v.depthTexture = gpuTexture;
       v.depthView = gpuTexture.createView({ label: "vsm view depth" });
@@ -405,18 +513,7 @@ class SceneShadows {
     state.far = v.camera.maxZ;
     state.slots = v.locals.slots;
     state.slotCount = v.locals.slotCount;
-    const e = this.engine;
-    e._endCurrentRenderPass();
-    const encoder = e._renderEncoder;
-    this.shadows.markView(encoder, v.id, state);
-    this.shadows.encodeView(encoder, v.id);
-    this.raster.encode(encoder);
-    const s = this.sun;
-    s.normalBias = sun ? sun.normalBias : 0;
-    s.filter = sun ? sun.filter : "pcf";
-    s.softness = sun ? sun.softness : 0;
-    s.frame = e.frameId;
-    this.projection.encode(encoder, v.id, state, s);
+    return true;
   }
 
   private readonly sun: { -readonly [K in keyof VsmProjectSun]: VsmProjectSun[K] } = { normalBias: 0, filter: "pcf", softness: 0, frame: 0 };
@@ -599,6 +696,7 @@ export class FrameGraphVirtualShadowTask extends FrameGraphTask {
     private readonly inputs: VirtualShadowViewInputs,
   ) {
     super(name, frameGraph);
+    viewTasks.set(inputs.camera, this);
   }
 
   override getClassName(): string {
@@ -613,9 +711,33 @@ export class FrameGraphVirtualShadowTask extends FrameGraphTask {
   }
 
   private execute(): void {
+    const s = this.begin();
+    if (!s) return;
+    const { camera, depth, viewport } = this.inputs;
+    const v = s.view(camera);
+    const internal = this._frameGraph.textureManager.getTextureFromHandle(depth);
+    if (v && internal) s.encodeView(v, internal, viewport, requests.get(this.scene)!.sun);
+  }
+
+  /**
+   * @internal ADR 0783 T22: the many-lights pass of this task's camera, before its samples request pages (its task runs
+   * before this one): the frame's work, this view's marking, and the maps it traces; null when the scene has no virtual
+   * shadow maps this frame or the view none (past the capacity, no depth yet).
+   */
+  pull(): ManyLightsVirtualMaps | null {
+    const s = this.begin();
+    if (!s) return null;
+    const { camera, depth, viewport } = this.inputs;
+    const v = s.view(camera);
+    const internal = this._frameGraph.textureManager.getTextureFromHandle(depth);
+    return v && internal ? s.pull(v, internal, viewport) : null;
+  }
+
+  /** The scene's maps with the frame's work recorded (once a frame, by whichever view asks first), or null without requests. */
+  private begin(): SceneShadows | null {
     const scene = this.scene;
     const r = requests.get(scene);
-    if (!r?.tier || (!r.sun && r.localCount === 0)) return;
+    if (!r?.tier || (!r.sun && r.localCount === 0)) return null;
     let s = scenes.get(scene);
     if (!s) {
       s = new SceneShadows(scene, scene.getEngine() as unknown as Internals, r.tier);
@@ -626,13 +748,37 @@ export class FrameGraphVirtualShadowTask extends FrameGraphTask {
         made.dispose();
       });
     }
-    const { camera, depth, casters, viewport } = this.inputs;
-    s.beginFrame(r, casters, camera);
+    s.beginFrame(r, this.inputs.casters, this.inputs.camera);
     setVirtualShadowMaterials(scene, s.material);
-    const v = s.view(camera);
-    const internal = this._frameGraph.textureManager.getTextureFromHandle(depth);
-    if (v && internal) s.encodeView(v, internal, viewport, r.sun);
+    return s;
   }
+
+  override dispose(): void {
+    if (viewTasks.get(this.inputs.camera) === this) viewTasks.delete(this.inputs.camera);
+    super.dispose();
+  }
+}
+
+/** Each camera's virtual shadow task (the latest graph's). */
+const viewTasks = new WeakMap<TargetCamera, FrameGraphVirtualShadowTask>();
+
+/**
+ * @internal ADR 0783 T22: the many-lights pass of `camera`, when it runs (before its virtual shadow task): the maps its
+ * samples request and trace, with this view marked (`FrameGraphVirtualShadowTask.pull`); null where the camera has no
+ * virtual shadow task or the scene no maps this frame.
+ */
+export function virtualShadowMapsFor(camera: TargetCamera): ManyLightsVirtualMaps | null {
+  return viewTasks.get(camera)?.pull() ?? null;
+}
+
+/**
+ * @internal ADR 0783 T20: local light `light`'s (a Babylon light's `uniqueId`) first map row in `scene`'s map table this
+ * frame (`VirtualShadows.localMap`), or −1 (no map, or no maps). Valid once the frame's work is recorded (after
+ * `virtualShadowMapsFor`).
+ */
+export function virtualShadowLocalMap(scene: Scene, light: number): number {
+  const s = scenes.get(scene);
+  return s ? s.shadows.localMap(light) : -1;
 }
 
 /**

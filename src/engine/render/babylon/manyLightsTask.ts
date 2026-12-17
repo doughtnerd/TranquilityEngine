@@ -15,8 +15,10 @@
  *   once; the camera's view, its last frame's view-projection, its cut (`CameraCutDetector`, as TAA's) and exposure are
  *   copied in place. **When the pass runs** (`execute`): the geometry targets' GPU views (made again only for a new
  *   texture), this frame's internal sub-rectangle (`ViewportScale`, from its bottom-left: texture row 0, as the kernels
- *   read and write), then the compute passes on Babylon's render encoder, outside any render pass. Then the camera's
- *   draws read the pass's textures (`manyLightsMaterial.ts`'s `setManyLightsView`).
+ *   read and write), the camera's virtual shadow maps where it has them (`virtualShadowMapsFor`, T22: this runs before
+ *   the camera's virtual shadow task, so it records the frame's map work and the view's marking first; then each fed
+ *   shadow-casting light's map row goes to the table), then the compute passes on Babylon's render encoder, outside any
+ *   render pass. Then the camera's draws read the pass's textures (`manyLightsMaterial.ts`'s `setManyLightsView`).
  * - **A camera that stops running the pass** (the graph rebuilt without it, the tier switched off) is taken out of the
  *   materials' registry at the next frame's first request, so they compile the clustered loop back in. A graph rebuilt
  *   with the camera keeps it registered: its new view brings new textures and nothing recompiles.
@@ -42,7 +44,7 @@ import type { GpuDevice } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
 import { manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
 import { createManyLights } from "../manyLights/create";
-import type { ManyLights, ManyLightsTexture, ManyLightsViewId } from "../manyLights/index";
+import type { ManyLights, ManyLightsTexture, ManyLightsViewId, ManyLightsVirtualMaps } from "../manyLights/index";
 import type { ManyLightsPlan } from "../passPlan";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import { areaLightTableFloats } from "./areaLightTables";
@@ -52,6 +54,7 @@ import type { GeometryHandles } from "./geometryPasses";
 import { setManyLightsView } from "./manyLightsMaterial";
 import { manyLightsFeed } from "./manyLightsFeed";
 import { cameraJitter } from "./taaJitter";
+import { virtualShadowLocalMap, virtualShadowMapsFor } from "./virtualShadowTask";
 import type { ViewportScale } from "./viewportScale";
 
 /** The views one module holds: the cameras of a frame that run the pass. */
@@ -166,6 +169,22 @@ class ManyLightsHost {
     });
   }
 
+  /**
+   * ADR 0783 T20, T22: each fed shadow-casting light's first virtual map row this frame (`maps` null: none), the table
+   * given the lights again when a row changed. After the frame's virtual shadow work (`virtualShadowMapsFor`).
+   */
+  mapLights(maps: ManyLightsVirtualMaps | null): void {
+    const feed = manyLightsFeed(this.scene);
+    const module = this.module;
+    if (!module) return;
+    let changed = false;
+    for (let i = 0; i < feed.count; i++) {
+      const row = maps !== null && feed.lights[i]!.castShadows ? virtualShadowLocalMap(this.scene, feed.ids[i]!) : -1;
+      if (feed.setVirtualMap(i, row)) changed = true;
+    }
+    if (changed) module.setLights(feed.lights, feed.count);
+  }
+
   /** This frame's lights, from the rig's feed, once a frame. */
   feedLights(): void {
     const feed = manyLightsFeed(this.scene);
@@ -233,6 +252,8 @@ interface Inputs {
   reflectivity: unknown;
   velocity: unknown;
   version: number;
+  /** The frame's virtual shadow maps (ADR 0783 T20, T22), null without. */
+  virtualMaps: ManyLightsVirtualMaps | null;
 }
 
 const scratch = new Matrix();
@@ -257,7 +278,7 @@ class ManyLightsTask extends FrameGraphTask {
   /** This frame's world to clip, the next frame's `previousClip`. */
   private readonly clip = new Float32Array(16);
   private readonly cuts = new CameraCutDetector();
-  private readonly inputs: Inputs = { depth: null, normals: null, reflectivity: null, velocity: null, version: 0 };
+  private readonly inputs: Inputs = { depth: null, normals: null, reflectivity: null, velocity: null, version: 0, virtualMaps: null };
   /** The GPU textures behind `inputs`, to see a new one. */
   private readonly sources: (GpuTextureLike | null)[] = [null, null, null, null];
   private readonly handles: readonly FrameGraphTextureHandle[];
@@ -348,6 +369,10 @@ class ManyLightsTask extends FrameGraphTask {
     s.jitterX = jitter.x;
     s.jitterY = jitter.y;
     module.setView(id, s);
+    // T22: the camera's virtual shadow work first (its task runs after this one), then the lights' map rows.
+    const maps = virtualShadowMapsFor(this.camera);
+    host.mapLights(maps);
+    inputs.virtualMaps = maps;
     const e = this._frameGraph.engine as unknown as WebGpuInternals;
     e._endCurrentRenderPass();
     module.encodeView(e._renderEncoder, id, inputs);
