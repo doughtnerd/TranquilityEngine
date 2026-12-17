@@ -1,0 +1,688 @@
+/**
+ * GI's world kernels (ADR 0784 §4–§5), one WGSL module with five entry points, each a pipeline with its own automatic
+ * layout (WebGPU keeps only the bindings an entry point uses, so each stays within the 8 storage buffers a stage may
+ * bind). Renderer-neutral, no Babylon. Internal: not public API.
+ *
+ * - `lightGrid` (T25): one invocation a cell of the world light grid lists the lights whose range reaches it (the
+ *   first `cellLights`; Lumen p. 86's light grid, built on the GPU from GI's own table, `lights.ts`).
+ * - `voxelSurface` (T22): one workgroup a brick the field merged this frame finds, for each lighting voxel inside it
+ *   and each of its six faces, the instance a ray entering through that face meets first and how deep (Lumen p. 80–83:
+ *   24 bits of instance, 8 of depth), from the brick's own instance list (`instanceDistance.ts`). Bricks rebuilt from
+ *   their stash (`FROM_STASH`, `RESTORE`) keep their surfaces: their list holds the movers only.
+ * - `voxelLight` (T26): one invocation a face in this frame's phase lights the surface it sees: the sun with a field
+ *   shadow ray, `voxelLights` local lights drawn from its grid cell by a weighted reservoir with a shadow ray each, and
+ *   the world probes' irradiance (one bounce a frame, so bounces build up over frames, as Lumen's). Emission is not
+ *   stored: `giHitLighting` adds the material's at read time, so a sign's flicker shows the next frame.
+ * - `probeTrace` (T27): one workgroup a scheduled world probe relocates it out of geometry (thread 0), traces its 64
+ *   octahedral directions through the field (`traceFieldHit`; hits lit by `giHitLighting`, misses by the sky), blends
+ *   them into its history by its hysteresis, and projects the result onto L1 SH (`octahedral.ts`' convention).
+ * - `probePublish` (T28): one invocation a probe copies its SH into its clipmap's probe-volume texture, in 0687's box
+ *   layout (`probeVolume/pack.ts`), unwrapping the toroidal grid, so every probe-volume reader reads the world probes.
+ *
+ * Buffers (storage): `voxelSurface` and `voxelRadiance` hold `4 × 6 × N³` words (faces' slabs side by side, the
+ * clipmaps one after another; one word a face: `layout.ts`' `VOXEL_SURFACE`, and radiance as `giPackRadiance`), not
+ * 3D textures: 6N exceeds `maxTextureDimension3D` at 48 and up, and a read-write `rgba16float` storage texture isn't
+ * core WebGPU. `probeData` holds `PROBE_WORDS` words a probe (64 radiance words, 12 SH floats, the `WORLD_PROBE`
+ * state).
+ */
+import { distanceFieldWgsl } from "../distanceField/layout";
+import { fieldInstanceDeclarations, fieldInstanceWgsl } from "../distanceField/instanceDistance";
+import { MERGE_RULES } from "../distanceField/mergeRules";
+import { fieldShapesWgsl } from "../distanceField/shapes";
+import { fieldTraceWgsl } from "../distanceField/traceShader";
+import { giWgsl, PROBE_OCT_SIZE, WORLD_PROBE } from "./layout";
+import { giLightWgsl } from "./lights";
+import { octahedralWgsl } from "./octahedral";
+import { GI_WORLD_RULES } from "./worldRules";
+
+/** Words a world probe holds in `probeData`: its 8 × 8 radiance, 12 SH floats, its `WORLD_PROBE` state. */
+export const PROBE_RADIANCE_WORDS = PROBE_OCT_SIZE * PROBE_OCT_SIZE;
+export const PROBE_SH_WORD = PROBE_RADIANCE_WORDS;
+export const PROBE_STATE_WORD = PROBE_SH_WORD + 12;
+export const PROBE_WORDS = PROBE_STATE_WORD + WORLD_PROBE.WORDS;
+
+/** A schedule word's top bit: the probe entered with a scroll (its history is the slot's previous probe's). */
+export const GI_SCHEDULE_ENTERED = 0x80000000;
+
+/** Workgroup sizes. */
+export const GI_WORKGROUP = 64;
+
+/** The kernels' entry points. */
+export const GI_ENTRY = ["lightGrid", "voxelSurface", "voxelLight", "probeTrace", "probePublish"] as const;
+export type GiEntry = (typeof GI_ENTRY)[number];
+
+/** Group 0's bindings (GI's own resources). */
+export const GI_BINDINGS = {
+  PARAMS: 0,
+  MATERIALS: 1,
+  LIGHTS: 2,
+  CELLS: 3,
+  SURFACE: 4,
+  RADIANCE: 5,
+  PROBES: 6,
+  SCHEDULE: 7,
+  COUNTERS: 8,
+  SKY: 9,
+  SKY_SAMPLER: 10,
+  BRICKS: 11,
+  PAIRS: 12,
+  SOLID_ANGLES: 13,
+  /** The four probe-volume textures (`rgba16float` 3D storage, write). */
+  VOLUMES: 14,
+  /** `instanceDistance.ts`' globals from here. */
+  INSTANCE: 18,
+} as const;
+
+/** Group 1: the field's trace library (`fieldTraceWgsl(1, 0)`). */
+export const GI_TRACE_GROUP = 1;
+
+/** `GiWorldParams`, in words. */
+export const GI_PARAMS = {
+  WORDS: 128,
+  VOXEL_CLIPMAPS: 0,
+  PROBE_CLIPMAPS: 48,
+  SUN_DIRECTION: 96,
+  SUN_CONE_TAN: 99,
+  SUN_COLOR: 100,
+  PRE_EXPOSURE: 103,
+  GRID_ORIGIN: 104,
+  GRID_CELL: 107,
+  GRID_SIZE: 108,
+  CELL_LIGHTS: 111,
+  LIGHT_COUNT: 112,
+  VOXEL_LIGHTS: 113,
+  FRAME: 114,
+  FACE_TOTAL: 115,
+  FACE_FIRST: 116,
+  SCHEDULED: 120,
+  PROBES_PER_CLIPMAP: 121,
+  SKY_INTENSITY: 122,
+  HYSTERESIS: 123,
+  BRICKS: 124,
+  VOXELS_PER_BRICK: 125,
+  SKY_MIPS: 126,
+  SKY_RGBD: 127,
+} as const;
+
+/**
+ * Which group-0 bindings each entry point reads, in binding order (its automatic layout has exactly these), and
+ * whether it traces the field (group 1).
+ */
+export const GI_ENTRY_BINDINGS: Readonly<Record<GiEntry, { readonly group0: readonly number[]; readonly traces: boolean }>> = {
+  lightGrid: { group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.LIGHTS, GI_BINDINGS.CELLS], traces: false },
+  voxelSurface: {
+    group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.SURFACE, GI_BINDINGS.BRICKS, GI_BINDINGS.PAIRS, ...Array.from({ length: 13 }, (_, i) => GI_BINDINGS.INSTANCE + i)],
+    traces: false,
+  },
+  voxelLight: { group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.LIGHTS, GI_BINDINGS.CELLS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.COUNTERS], traces: true },
+  probeTrace: {
+    group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.SCHEDULE, GI_BINDINGS.COUNTERS, GI_BINDINGS.SKY, GI_BINDINGS.SKY_SAMPLER, GI_BINDINGS.SOLID_ANGLES],
+    traces: true,
+  },
+  probePublish: { group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.PROBES, GI_BINDINGS.VOLUMES, GI_BINDINGS.VOLUMES + 1, GI_BINDINGS.VOLUMES + 2, GI_BINDINGS.VOLUMES + 3], traces: false },
+};
+
+const BODY = /* wgsl */ `
+struct GiWorldParams {
+  voxelClipmaps: array<GiVoxelClipmap, 4>,
+  probeClipmaps: array<GiProbeClipmap, 4>,
+  sunDirection: vec3f,
+  sunConeTan: f32,
+  sunColor: vec3f,
+  preExposure: f32,
+  gridOrigin: vec3f,
+  gridCell: f32,
+  gridSize: vec3u,
+  cellLights: u32,
+  lightCount: u32,
+  voxelLights: u32,
+  frame: u32,
+  faceTotal: u32,
+  faceFirst: vec4u,
+  scheduled: u32,
+  probesPerClipmap: u32,
+  skyIntensity: f32,
+  hysteresis: f32,
+  bricks: u32,
+  voxelsPerBrick: u32,
+  skyMips: f32,
+  skyRgbd: u32,
+}
+
+const GI_PROBE_WORDS: u32 = ${PROBE_WORDS}u;
+const GI_PROBE_SH: u32 = ${PROBE_SH_WORD}u;
+const GI_PROBE_STATE: u32 = ${PROBE_STATE_WORD}u;
+const GI_SKY_FAR: f32 = 1.0e4;
+const GI_SCHEDULE_ENTERED: u32 = 0x80000000u;
+const GI_SCHEDULE_SLOT_MASK: u32 = 0x7fffffffu;
+
+@group(0) @binding(${GI_BINDINGS.PARAMS}) var<uniform> params: GiWorldParams;
+@group(0) @binding(${GI_BINDINGS.MATERIALS}) var<storage, read> materials: array<GiMaterial>;
+@group(0) @binding(${GI_BINDINGS.LIGHTS}) var<storage, read> lights: array<GiLight>;
+@group(0) @binding(${GI_BINDINGS.CELLS}) var<storage, read_write> cells: array<u32>;
+@group(0) @binding(${GI_BINDINGS.SURFACE}) var<storage, read_write> surfaceWords: array<u32>;
+@group(0) @binding(${GI_BINDINGS.RADIANCE}) var<storage, read_write> radianceWords: array<u32>;
+@group(0) @binding(${GI_BINDINGS.PROBES}) var<storage, read_write> probeData: array<u32>;
+@group(0) @binding(${GI_BINDINGS.SCHEDULE}) var<storage, read> schedule: array<u32>;
+@group(0) @binding(${GI_BINDINGS.COUNTERS}) var<storage, read_write> giCounters: GiCountersAtomic;
+@group(0) @binding(${GI_BINDINGS.SKY}) var skyTexture: texture_cube<f32>;
+@group(0) @binding(${GI_BINDINGS.SKY_SAMPLER}) var skySampler: sampler;
+@group(0) @binding(${GI_BINDINGS.BRICKS}) var<storage, read> bricks: array<FieldBrick>;
+@group(0) @binding(${GI_BINDINGS.PAIRS}) var<storage, read> pairs: array<u32>;
+@group(0) @binding(${GI_BINDINGS.SOLID_ANGLES}) var<storage, read> solidAngles: array<f32>;
+@group(0) @binding(${GI_BINDINGS.VOLUMES}) var volume0: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(${GI_BINDINGS.VOLUMES + 1}) var volume1: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(${GI_BINDINGS.VOLUMES + 2}) var volume2: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(${GI_BINDINGS.VOLUMES + 3}) var volume3: texture_storage_3d<rgba16float, write>;
+
+// --- Lighting voxels ------------------------------------------------------------------------------------------------
+
+fn giVoxelCount(k: u32) -> u32 {
+  let n = params.voxelClipmaps[k].size;
+  return n * n * n;
+}
+
+// Clipmap k's first word in voxelSurface and voxelRadiance.
+fn giClipmapBase(k: u32) -> u32 {
+  var base = 0u;
+  for (var c = 0u; c < k; c++) {
+    base += ${"GI_VOXEL_FACES"} * giVoxelCount(c);
+  }
+  return base;
+}
+
+// The word of world voxel w's face f in clipmap k (toroidal).
+fn giFaceWord(k: u32, w: vec3i, f: u32) -> u32 {
+  let n = i32(params.voxelClipmaps[k].size);
+  let t = vec3u(u32(giWrap(w.x, n)), u32(giWrap(w.y, n)), u32(giWrap(w.z, n)));
+  let un = u32(n);
+  return giClipmapBase(k) + f * un * un * un + t.x + un * (t.y + un * t.z);
+}
+
+// Whether clipmap k holds world voxel w.
+fn giHoldsVoxel(k: u32, w: vec3i) -> bool {
+  let c = params.voxelClipmaps[k];
+  let rel = w - c.originVoxel;
+  let n = i32(c.size);
+  return (c.flags & GI_CLIPMAP_VALID) != 0u && all(rel >= vec3i(0)) && all(rel < vec3i(n));
+}
+
+// The finest clipmap whose voxels hold p with a voxel to spare, or 4.
+fn giClipmapAt(p: vec3f) -> u32 {
+  for (var k = 0u; k < 4u; k++) {
+    let c = params.voxelClipmaps[k];
+    let q = p / c.voxel - vec3f(c.originVoxel);
+    let n = f32(c.size);
+    if ((c.flags & GI_CLIPMAP_VALID) != 0u && all(q >= vec3f(1.0)) && all(q < vec3f(n - 1.0))) {
+      return k;
+    }
+  }
+  return 4u;
+}
+
+// The light a ray in direction dir finds at p (a field hit): the lighting voxels' faces facing back along dir,
+// trilinear between voxel centres, each face weighted by dir's component squared, empty faces left out; the hit's
+// emission added from its material (pre-exposed). Black outside the voxels.
+fn giHitLighting(p: vec3f, dir: vec3f) -> vec3f {
+  let k = giClipmapAt(p);
+  if (k == 4u) {
+    return vec3f(0.0);
+  }
+  let voxel = params.voxelClipmaps[k].voxel;
+  let q = p / voxel - vec3f(0.5);
+  let base = vec3i(floor(q));
+  let frac = q - floor(q);
+  let axisWeight = dir * dir;
+  var sum = vec3f(0.0);
+  var weight = 0.0;
+  for (var corner = 0u; corner < 8u; corner++) {
+    let o = vec3i(i32(corner & 1u), i32((corner >> 1u) & 1u), i32((corner >> 2u) & 1u));
+    let wt = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) * select(1.0 - frac.z, frac.z, o.z == 1);
+    let w = base + o;
+    for (var a = 0u; a < 3u; a++) {
+      let f = giFaceFacing(dir, a);
+      let word = giFaceWord(k, w, f);
+      let surface = surfaceWords[word];
+      if (surface == GI_SURFACE_EMPTY) {
+        continue;
+      }
+      let ww = wt * axisWeight[a];
+      let row = surface & GI_SURFACE_INSTANCE_MASK;
+      var emitted = vec3f(0.0);
+      if (row < arrayLength(&materials)) {
+        emitted = materials[row].emissive * params.preExposure;
+      }
+      sum += (giUnpackRadiance(radianceWords[word]) + emitted) * ww;
+      weight += ww;
+    }
+  }
+  if (weight <= 0.0) {
+    return vec3f(0.0);
+  }
+  return sum / weight;
+}
+
+// --- World probes ---------------------------------------------------------------------------------------------------
+
+fn giProbeSpacing(k: u32) -> vec3f {
+  let s = params.probeClipmaps[k].spacing;
+  return vec3f(s, s, s);
+}
+
+// Probe slot (toroidal texel t) of clipmap k: its world probe coordinate.
+fn giWorldProbe(k: u32, t: vec3u) -> vec3i {
+  let c = params.probeClipmaps[k];
+  let g = vec3i(c.grid);
+  let rel = vec3i(giWrap(i32(t.x) - c.originProbe.x, g.x), giWrap(i32(t.y) - c.originProbe.y, g.y), giWrap(i32(t.z) - c.originProbe.z, g.z));
+  return c.originProbe + rel;
+}
+
+fn giProbeSlot(k: u32, w: vec3i) -> u32 {
+  let g = vec3i(params.probeClipmaps[k].grid);
+  let t = vec3u(u32(giWrap(w.x, g.x)), u32(giWrap(w.y, g.y)), u32(giWrap(w.z, g.z)));
+  return k * params.probesPerClipmap + t.x + u32(g.x) * (t.y + u32(g.y) * t.z);
+}
+
+fn giProbePosition(k: u32, w: vec3i) -> vec3f {
+  return (vec3f(w) + vec3f(0.5)) * giProbeSpacing(k);
+}
+
+fn giProbeSh(slot: u32, c: u32) -> vec4f {
+  let at = slot * GI_PROBE_WORDS + GI_PROBE_SH + c * 4u;
+  return vec4f(bitcast<f32>(probeData[at]), bitcast<f32>(probeData[at + 1u]), bitcast<f32>(probeData[at + 2u]), bitcast<f32>(probeData[at + 3u]));
+}
+
+// The world probes' irradiance at p for normal n: trilinear over the finest probe clipmap holding p, invalid probes
+// left out. Black outside them.
+fn giProbeIrradiance(p: vec3f, n: vec3f) -> vec3f {
+  for (var k = 0u; k < 4u; k++) {
+    let c = params.probeClipmaps[k];
+    if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
+      continue;
+    }
+    let q = p / giProbeSpacing(k) - vec3f(0.5);
+    let base = vec3i(floor(q));
+    let rel = base - c.originProbe;
+    if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
+      continue;
+    }
+    let frac = q - floor(q);
+    var sum = vec3f(0.0);
+    var weight = 0.0;
+    for (var corner = 0u; corner < 8u; corner++) {
+      let o = vec3i(i32(corner & 1u), i32((corner >> 1u) & 1u), i32((corner >> 2u) & 1u));
+      let slot = giProbeSlot(k, base + o);
+      let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + ${WORLD_PROBE.FLAGS}u];
+      if ((state & GI_PROBE_VALID) == 0u || (state & GI_PROBE_INVALID) != 0u) {
+        continue;
+      }
+      let wt = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) * select(1.0 - frac.z, frac.z, o.z == 1);
+      sum += vec3f(giShL1Evaluate(giProbeSh(slot, 0u), n), giShL1Evaluate(giProbeSh(slot, 1u), n), giShL1Evaluate(giProbeSh(slot, 2u), n)) * wt;
+      weight += wt;
+    }
+    if (weight > 0.0) {
+      return sum / weight;
+    }
+    return vec3f(0.0);
+  }
+  return vec3f(0.0);
+}
+
+fn giSky(dir: vec3f) -> vec3f {
+  let s = textureSampleLevel(skyTexture, skySampler, dir, params.skyMips);
+  var rgb = s.rgb;
+  if (params.skyRgbd != 0u) {
+    rgb = pow(s.rgb, vec3f(2.2)) / max(s.a, 1.0 / 255.0);
+  }
+  return rgb * params.skyIntensity * params.preExposure;
+}
+
+// --- lightGrid ------------------------------------------------------------------------------------------------------
+
+@compute @workgroup_size(${GI_WORKGROUP})
+fn lightGrid(@builtin(global_invocation_id) id: vec3u) {
+  let g = params.gridSize;
+  let cell = id.x;
+  if (cell >= g.x * g.y * g.z) {
+    return;
+  }
+  let c = vec3u(cell % g.x, (cell / g.x) % g.y, cell / (g.x * g.y));
+  let lo = params.gridOrigin + vec3f(c) * params.gridCell;
+  let hi = lo + vec3f(params.gridCell);
+  let first = cell * (params.cellLights + 1u);
+  var count = 0u;
+  for (var i = 0u; i < params.lightCount && count < params.cellLights; i++) {
+    let l = lights[i];
+    if (l.range <= 0.0 || giSphereTouchesBox(l.position, l.range, lo, hi)) {
+      cells[first + 1u + count] = i;
+      count++;
+    }
+  }
+  cells[first] = count;
+}
+
+// --- voxelSurface ---------------------------------------------------------------------------------------------------
+
+@compute @workgroup_size(${GI_WORKGROUP})
+fn voxelSurface(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+  if (wid.x >= params.bricks) {
+    return;
+  }
+  let brick = bricks[wid.x];
+  if ((brick.coord & (FIELD_BRICK_FROM_STASH | FIELD_BRICK_RESTORE)) != 0u) {
+    return;
+  }
+  let coord = fieldUnpackBrickCoord(brick.coord);
+  let k = coord.w;
+  let c = params.voxelClipmaps[k];
+  let m = params.voxelsPerBrick;
+  let n = i32(c.size);
+  let bricksPerAxis = n / i32(m);
+  let originBrick = c.originVoxel / i32(m);
+  let worldBrick = vec3i(
+    fieldWorldBrick(i32(coord.x), originBrick.x, bricksPerAxis),
+    fieldWorldBrick(i32(coord.y), originBrick.y, bricksPerAxis),
+    fieldWorldBrick(i32(coord.z), originBrick.z, bricksPerAxis));
+  let fieldVoxel = c.voxel / (8.0 / f32(m));
+  let cap = c.voxel * 2.0;
+  let tasks = m * m * m * GI_VOXEL_FACES;
+  for (var task = lid; task < tasks; task += ${GI_WORKGROUP}u) {
+    let f = task % GI_VOXEL_FACES;
+    let v = task / GI_VOXEL_FACES;
+    let local = vec3i(i32(v % m), i32((v / m) % m), i32(v / (m * m)));
+    let w = worldBrick * i32(m) + local;
+    let normal = giFaceNormal(f);
+    let entry = (vec3f(w) + vec3f(0.5) + normal * 0.5) * c.voxel;
+    var t = 0.0;
+    var found = GI_SURFACE_EMPTY;
+    for (var step = 0u; step < 8u && t <= c.voxel; step++) {
+      let p = entry - normal * t;
+      var nearest = cap;
+      var row = GI_NONE;
+      for (var i = 0u; i < brick.pairs; i++) {
+        let r = pairs[brick.firstPair + i];
+        let d = fieldInstanceDistance(r, p, fieldVoxel, cap, k);
+        if (d < nearest) {
+          nearest = d;
+          row = r;
+        }
+      }
+      if (row != GI_NONE && nearest < fieldVoxel * 0.5) {
+        let depth = u32(clamp(t / c.voxel, 0.0, 1.0) * 255.0);
+        found = (row & GI_SURFACE_INSTANCE_MASK) | (depth << GI_SURFACE_DEPTH_SHIFT);
+        break;
+      }
+      t += max(nearest, c.voxel * 0.125);
+    }
+    surfaceWords[giFaceWord(k, w, f)] = found;
+  }
+}
+
+// --- voxelLight -----------------------------------------------------------------------------------------------------
+
+// A sun or light's visibility from p toward goal: 1 unblocked, or where the field doesn't know.
+fn giVisible(p: vec3f, goal: vec3f, coneTan: f32) -> f32 {
+  let v = traceDistanceField(p, goal, coneTan);
+  if (!v.known) {
+    return 1.0;
+  }
+  return 1.0 - v.blocked;
+}
+
+// Light l's irradiance at p on normal n, unshadowed.
+fn giLightAt(l: GiLight, p: vec3f, n: vec3f) -> vec3f {
+  let toLight = l.position - p;
+  let d = length(toLight);
+  let dir = toLight / max(d, 1.0e-4);
+  let ndl = max(dot(n, dir), 0.0);
+  var cone = 1.0;
+  if (l.kind == GI_LIGHT_KIND_SPOT) {
+    cone = giSpotCone(dot(-dir, l.direction), l.cosOuter, l.cosInner);
+  }
+  return l.color * (giLightFalloff(d, l.range) * cone * ndl);
+}
+
+@compute @workgroup_size(${GI_WORKGROUP})
+fn voxelLight(@builtin(global_invocation_id) id: vec3u) {
+  let g = id.x;
+  if (g >= params.faceTotal) {
+    return;
+  }
+  var k = 0u;
+  for (var c = 1u; c < 4u; c++) {
+    if (g >= params.faceFirst[c]) {
+      k = c;
+    }
+  }
+  let clip = params.voxelClipmaps[k];
+  let i = (g - params.faceFirst[k]) * max(clip.period, 1u) + clip.phase;
+  let count = giVoxelCount(k);
+  if (i >= GI_VOXEL_FACES * count) {
+    return;
+  }
+  let word = giClipmapBase(k) + i;
+  let surface = surfaceWords[word];
+  if (surface == GI_SURFACE_EMPTY) {
+    radianceWords[word] = 0u;
+    return;
+  }
+  let f = i / count;
+  let linear = i % count;
+  let un = clip.size;
+  let t = vec3i(i32(linear % un), i32((linear / un) % un), i32(linear / (un * un)));
+  let n = i32(un);
+  let w = clip.originVoxel + vec3i(giWrap(t.x - clip.originVoxel.x, n), giWrap(t.y - clip.originVoxel.y, n), giWrap(t.z - clip.originVoxel.z, n));
+  let normal = giFaceNormal(f);
+  let depth = f32(surface >> GI_SURFACE_DEPTH_SHIFT) / 255.0;
+  let p = (vec3f(w) + vec3f(0.5) + normal * (0.5 - depth)) * clip.voxel;
+  let origin = p + normal * (clip.voxel * 0.5);
+  var irradiance = vec3f(0.0);
+  // The sun.
+  let ndl = dot(normal, params.sunDirection);
+  if (ndl > 0.0 && any(params.sunColor > vec3f(0.0))) {
+    irradiance += params.sunColor * (ndl * giVisible(origin, origin + params.sunDirection * GI_SKY_FAR, params.sunConeTan));
+  }
+  // Local lights: voxelLights picks from the cell's list, each by a weighted reservoir, one shadow ray each.
+  let cellPos = (p - params.gridOrigin) / params.gridCell;
+  if (params.lightCount > 0u && all(cellPos >= vec3f(0.0)) && all(cellPos < vec3f(params.gridSize))) {
+    let cell = vec3u(cellPos);
+    let first = (cell.x + params.gridSize.x * (cell.y + params.gridSize.y * cell.z)) * (params.cellLights + 1u);
+    let listed = cells[first];
+    for (var s = 0u; s < params.voxelLights; s++) {
+      var sum = 0.0;
+      var pick = GI_NONE;
+      var pickWeight = 0.0;
+      for (var j = 0u; j < listed; j++) {
+        let e = giLightAt(lights[cells[first + 1u + j]], p, normal);
+        let wj = dot(e, vec3f(0.2126, 0.7152, 0.0722));
+        sum += wj;
+        if (giReservoirTake(sum, wj, giHash(word * 7919u + params.frame * 131u + s * 31u + j))) {
+          pick = cells[first + 1u + j];
+          pickWeight = wj;
+        }
+      }
+      if (pick != GI_NONE && pickWeight > 0.0) {
+        let l = lights[pick];
+        var vis = 1.0;
+        if ((l.flags & GI_LIGHT_FLAG_SHADOWS) != 0u) {
+          vis = giVisible(origin, l.position, 0.0);
+        }
+        irradiance += giLightAt(l, p, normal) * (vis * sum / pickWeight / f32(params.voxelLights));
+      }
+    }
+  }
+  // One bounce: the world probes' irradiance (last frames' light).
+  irradiance += giProbeIrradiance(origin, normal);
+  let row = surface & GI_SURFACE_INSTANCE_MASK;
+  var albedo = vec3f(1.0);
+  if (row < arrayLength(&materials)) {
+    albedo = materials[row].albedo;
+  }
+  radianceWords[word] = giPackRadiance(albedo * irradiance);
+  atomicAdd(&giCounters.facesLit, 1u);
+}
+
+// --- probeTrace -----------------------------------------------------------------------------------------------------
+
+var<workgroup> probeOrigin: vec3f;
+var<workgroup> probeSkip: u32;
+var<workgroup> probeBlend: f32;
+var<workgroup> shR: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
+var<workgroup> shG: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
+var<workgroup> shB: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
+
+@compute @workgroup_size(${PROBE_RADIANCE_WORDS})
+fn probeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+  // A schedule word: the probe slot, and in the top bit whether it entered with a scroll (its history is another probe's).
+  let scheduled = schedule[min(wid.x, params.scheduled - 1u)];
+  let slot = scheduled & GI_SCHEDULE_SLOT_MASK;
+  let entered = (scheduled & GI_SCHEDULE_ENTERED) != 0u;
+  let k = slot / params.probesPerClipmap;
+  let local = slot % params.probesPerClipmap;
+  let grid = params.probeClipmaps[k].grid;
+  let t = vec3u(local % grid.x, (local / grid.x) % grid.y, local / (grid.x * grid.y));
+  let spacing = params.probeClipmaps[k].spacing;
+  let stateAt = slot * GI_PROBE_WORDS + GI_PROBE_STATE;
+  if (lid == 0u) {
+    let home = giProbePosition(k, giWorldProbe(k, t));
+    var flags = select(probeData[stateAt + ${WORLD_PROBE.FLAGS}u], 0u, entered);
+    // Relocation: out of geometry along the axis that leads farthest from it (DDGI's relocation, Majercik et al. 2021).
+    var best = home;
+    var bestDistance = fieldDistance(home);
+    if (bestDistance < spacing * 0.25) {
+      for (var a = 0u; a < 6u; a++) {
+        let candidate = home + giFaceNormal(a) * (spacing * 0.45);
+        let d = fieldDistance(candidate);
+        if (d > bestDistance) {
+          bestDistance = d;
+          best = candidate;
+        }
+      }
+    }
+    flags &= ~(GI_PROBE_MOVED | GI_PROBE_INVALID | GI_PROBE_FAR);
+    if (any(best != home)) {
+      flags |= GI_PROBE_MOVED;
+      atomicAdd(&giCounters.probesMoved, 1u);
+    }
+    if (bestDistance < spacing * 0.05) {
+      flags |= GI_PROBE_INVALID;
+      atomicAdd(&giCounters.probesInvalid, 1u);
+    }
+    if (bestDistance > spacing * 2.0) {
+      flags |= GI_PROBE_FAR;
+    }
+    // A far probe is traced a frame in four (its slot's turn).
+    let farSkip = (flags & GI_PROBE_FAR) != 0u && (flags & GI_PROBE_VALID) != 0u && ((params.frame + slot) % 4u) != 0u;
+    let skip = farSkip || (flags & GI_PROBE_INVALID) != 0u;
+    let fresh = entered || (flags & GI_PROBE_VALID) == 0u || (flags & GI_PROBE_NEW) != 0u;
+    probeBlend = select(params.hysteresis, 0.0, fresh);
+    probeOrigin = best;
+    probeSkip = select(0u, 1u, skip);
+    if (!skip) {
+      flags = (flags | GI_PROBE_VALID) & ~GI_PROBE_NEW;
+      probeData[stateAt + ${WORLD_PROBE.LAST_FRAME}u] = params.frame;
+      atomicAdd(&giCounters.probesTraced, 1u);
+    }
+    let offset = best - home;
+    probeData[stateAt + ${WORLD_PROBE.OFFSET}u] = bitcast<u32>(offset.x);
+    probeData[stateAt + ${WORLD_PROBE.OFFSET + 1}u] = bitcast<u32>(offset.y);
+    probeData[stateAt + ${WORLD_PROBE.OFFSET + 2}u] = bitcast<u32>(offset.z);
+    probeData[stateAt + ${WORLD_PROBE.FLAGS}u] = flags;
+    probeData[stateAt + ${WORLD_PROBE.HYSTERESIS}u] = bitcast<u32>(probeBlend);
+  }
+  if (workgroupUniformLoad(&probeSkip) != 0u || wid.x >= params.scheduled) {
+    return;
+  }
+  let texel = vec2u(lid % ${PROBE_OCT_SIZE}u, lid / ${PROBE_OCT_SIZE}u);
+  let dir = giOctTexelDirection(texel, ${PROBE_OCT_SIZE}u);
+  let origin = probeOrigin;
+  let hit = traceFieldHit(origin, dir, GI_SKY_FAR, 0.0);
+  var radiance = vec3f(0.0);
+  if (hit.hit) {
+    radiance = giHitLighting(origin + dir * hit.t, dir);
+  } else {
+    radiance = giSky(dir);
+  }
+  let at = slot * GI_PROBE_WORDS + lid;
+  let blended = mix(radiance, giUnpackRadiance(probeData[at]), probeBlend);
+  probeData[at] = giPackRadiance(max(blended, vec3f(0.0)));
+  // L1 SH: the solid-angle-weighted sums of radiance and radiance times direction, then 0687's convolution.
+  let w = solidAngles[lid];
+  shR[lid] = vec4f(1.0, dir) * (blended.x * w);
+  shG[lid] = vec4f(1.0, dir) * (blended.y * w);
+  shB[lid] = vec4f(1.0, dir) * (blended.z * w);
+  workgroupBarrier();
+  if (lid == 0u) {
+    var r = vec4f(0.0);
+    var gg = vec4f(0.0);
+    var b = vec4f(0.0);
+    for (var j = 0u; j < ${PROBE_RADIANCE_WORDS}u; j++) {
+      r += shR[j];
+      gg += shG[j];
+      b += shB[j];
+    }
+    // Y00² and (2/3)·Y1² (octahedral.ts' projectOctToL1).
+    let scale = vec4f(0.07957747154594767, 0.15915494309189535, 0.15915494309189535, 0.15915494309189535);
+    let sh = array<vec4f, 3>(r * scale, gg * scale, b * scale);
+    let shAt = slot * GI_PROBE_WORDS + GI_PROBE_SH;
+    for (var c = 0u; c < 3u; c++) {
+      for (var s = 0u; s < 4u; s++) {
+        probeData[shAt + c * 4u + s] = bitcast<u32>(sh[c][s]);
+      }
+    }
+  }
+}
+
+// --- probePublish ---------------------------------------------------------------------------------------------------
+
+fn giWriteVolume(k: u32, texel: vec3u, value: vec4f) {
+  switch k {
+    case 0u: { textureStore(volume0, texel, value); }
+    case 1u: { textureStore(volume1, texel, value); }
+    case 2u: { textureStore(volume2, texel, value); }
+    default: { textureStore(volume3, texel, value); }
+  }
+}
+
+@compute @workgroup_size(${GI_WORKGROUP})
+fn probePublish(@builtin(global_invocation_id) id: vec3u) {
+  let k = id.x / params.probesPerClipmap;
+  if (k >= 4u) {
+    return;
+  }
+  let c = params.probeClipmaps[k];
+  let i = id.x % params.probesPerClipmap;
+  // Box order: probe (x, y, z) counted from the clipmap's first probe.
+  let b = vec3u(i % c.grid.x, (i / c.grid.x) % c.grid.y, i / (c.grid.x * c.grid.y));
+  let slot = giProbeSlot(k, c.originProbe + vec3i(b));
+  let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + ${WORLD_PROBE.FLAGS}u];
+  let valid = (state & GI_PROBE_VALID) != 0u && (state & GI_PROBE_INVALID) == 0u;
+  for (var ch = 0u; ch < 3u; ch++) {
+    var value = vec4f(0.0);
+    if (valid) {
+      value = giProbeSh(slot, ch);
+    }
+    giWriteVolume(k, vec3u(ch * c.grid.x + b.x, b.y, b.z), value);
+  }
+}
+`;
+
+let code: string | null = null;
+
+/** The module (entry points `GI_ENTRY`). */
+export function giWorldKernelWgsl(): string {
+  code ??= [
+    distanceFieldWgsl(),
+    fieldShapesWgsl(),
+    MERGE_RULES.text("wgsl"),
+    fieldInstanceDeclarations(0, GI_BINDINGS.INSTANCE),
+    fieldInstanceWgsl(),
+    fieldTraceWgsl(GI_TRACE_GROUP, 0),
+    giWgsl(),
+    giLightWgsl(),
+    GI_WORLD_RULES.text("wgsl"),
+    octahedralWgsl(),
+    BODY,
+  ].join("\n\n");
+  return code;
+}
