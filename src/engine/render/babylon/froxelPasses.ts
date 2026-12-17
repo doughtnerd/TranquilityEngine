@@ -17,11 +17,20 @@ import { FOG_MEDIA_UNIFORMS, fogMediaShader } from "./heightFog";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
 import { VIEWPORT_SCALE_KSL, VIEWPORT_SCALE_UNIFORMS } from "./viewportScale";
 import { VSM_RECEIVER_DECLARATIONS, VSM_RECEIVER_FUNCTIONS } from "../vsm/receiver";
+import { COOKIE_LOOKUP, COOKIE_ROW_VEC4S } from "../lights/cookieRows";
 
 /** The most point and spot lights that light the fog (the nearest the camera). */
 export const VOLUMETRIC_LIGHT_MAX = 8;
 /** vec4s per light in `VolumetricFogSettings.lights`: (position, range), (colour × intensity, cos inner), (direction, cos outer). */
 export const VOLUMETRIC_LIGHT_VEC4S = 3;
+
+/**
+ * ADR 0785 §2.4, T22: the media pass's cookie table, `COOKIE_ROW_VEC4S` vec4s per packed light in the lights' order
+ * (`writeCookieRow`, kind 0 without one), and its atlas. The atlas is declared without `VOL_MANY_LIGHTS` only (its
+ * volume lights the froxels then, and a stage has 16 textures); the table always (a uniform buffer's layout is fixed).
+ */
+export const VOLUMETRIC_COOKIES = "mycoVolCookies";
+export const VOLUMETRIC_COOKIE_ATLAS = "mycoVolCookieAtlas";
 // The GPU systems' limits and the cell texture's layout (the grid's maths since ADR 0771 sizes grids by them).
 export { VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, gpuCellsSize } from "../volumetricGrid";
 const CELL_TEXELS = GPU_CELL_TEXELS;
@@ -358,7 +367,9 @@ const MEDIA_SAMPLES = 4;
  * lights' in-scatter is read from its froxel volume (`manyLights/volume.ts`: half this grid on each axis, its slices
  * tiled as this atlas) while `mycoVolManyLights.x` is 1: x on, y z w the volume's columns, rows and slices;
  * `mycoVolManyLightsAtlas` its tiles across, its texture's width and height, and this grid's slices. Else, and on
- * WebGL2, the nearest `VOLUMETRIC_LIGHT_MAX` lights' loop, unshadowed. With the sun's shadow read (`VOL_SUN_CSM`,
+ * WebGL2, the nearest `VOLUMETRIC_LIGHT_MAX` lights' loop, unshadowed, each × its cookie (ADR 0785 §2.4, T22:
+ * `mycoVolCookies`' row through `COOKIE_LOOKUP`, at the froxel's point, the level the froxel's footprint across the grid
+ * spans on the cookie; kind 0 none). With the sun's shadow read (`VOL_SUN_CSM`,
  * `VOL_SUN_MAP`), `mycoVolShadowTap(uvz, layer)` is the language glue's (a depth-array or depth texture compared); without, it's lit. With the sun on virtual shadow maps
  * (`VOL_SUN_VSM`, WebGPU only: ADR 0782 §5, wave 3 T17) the WGSL glue replaces `mycoVolSunShadow` with a 2 × 2 compare at
  * the coarse level (`vsm/receiver.ts`'s lookup, its footprint fixed at that level's texel by `mycoVolVsm`, with
@@ -449,6 +460,23 @@ FN(KF, mycoVolSunShadow, KV3 p) {
   return 1.0;
 }
 #endif
+UNIFORM(KV4[${VOLUMETRIC_LIGHT_MAX * COOKIE_ROW_VEC4S}], mycoVolCookies);
+#ifndef VOL_MANY_LIGHTS
+TEXTURE2D(mycoVolCookieAtlas);
+#endif
+GLOBAL(KV3, mycoVolFootX);
+GLOBAL(KV3, mycoVolFootY);
+FN(KV3, mycoVolCookie, KI i, KV3 p) {
+#ifdef VOL_MANY_LIGHTS
+  return KV3(1.0, 1.0, 1.0);
+#else
+  VAR(KI, b) = i * ${COOKIE_ROW_VEC4S};
+  VAR(KV4, r1) = UNI(mycoVolCookies)[b + 1];
+  if (r1.w < 0.5) { return KV3(1.0, 1.0, 1.0); }
+  VAR(KV4, l) = mycoCookieLookup(UNI(mycoVolCookies)[b], r1, UNI(mycoVolCookies)[b + 2], UNI(mycoVolCookies)[b + 3], UNI(mycoVolCookies)[b + 4], p, mycoVolFootX, mycoVolFootY);
+  return mycoCookieValue(KTEXLOD(mycoVolCookieAtlas, KV2(l.x, l.y), l.z)) * l.w;
+#endif
+}
 FN(KV3, mycoVolLocalLights, KV3 p, KV3 vdir, KF g) {
   VAR(KV3, sum) = KV3(0.0, 0.0, 0.0);
   VAR(KI, n) = KI(UNI(mycoVolLightInfo).x + 0.5);
@@ -471,7 +499,9 @@ FN(KV3, mycoVolLocalLights, KV3 p, KV3 vdir, KF g) {
       VAR(KF, cone) = clamp((cd - l2.w) / max(l1.w - l2.w, 1e-3), 0.0, 1.0);
       att = att * cone * cone;
     }
-    sum = sum + l1.xyz * (att * mycoHGPhase(dot(vdir, l), g));
+    VAR(KV3, c) = l1.xyz;
+    if (att > 0.0) { c = c * mycoVolCookie(i, p); }
+    sum = sum + c * (att * mycoHGPhase(dot(vdir, l), g));
   }
   return sum;
 }
@@ -542,6 +572,10 @@ ${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5
   if (UNI(mycoVolManyLights).x > 0.5) {
     local = mycoVolManyLightsAt(suv, wl).xyz;
   } else {
+    // ADR 0785 T22: the cookies' footprint, the froxel's: its neighbours across the grid at this depth.
+    VAR(KF, depth) = mycoFroxelDepth(wl, UNI(mycoVolInfo));
+    mycoVolFootX = mycoFroxelWorld(suv + KV2(1.0 / UNI(mycoVolGrid).x, 0.0), depth) - p;
+    mycoVolFootY = mycoFroxelWorld(suv + KV2(0.0, 1.0 / UNI(mycoVolGrid).y), depth) - p;
     local = mycoVolLocalLights(p, vdir, aniso);
   }
   VAR(KV3, light) = mycoVolAmbientAt(p) + local;
@@ -775,14 +809,15 @@ export function mediaPass(code: FogMediaCode): PassShader {
   if (code.volumes.length === 0) throw new Error("mediaPass: a set of fog graphs needs at least one fog-volume graph");
   return {
     name: `mycoVolMedia_${code.key}`,
-    source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, GPU_CELLS, code.code, graphMediaKsl(code), PROBE_AMBIENT, CLOUD_SHADOW, MEDIA),
+    source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, GPU_CELLS, code.code, graphMediaKsl(code), PROBE_AMBIENT, CLOUD_SHADOW, COOKIE_LOOKUP, MEDIA),
     entry: "mycoVolMediaAt",
     glsl: SHADOW_GLSL + PROBE_GLSL,
     wgsl: SHADOW_WGSL + PROBE_WGSL,
-    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolVsm", "mycoVolVsmPools", "mycoVolLightInfo", "mycoVolLights", "mycoVolManyLights", "mycoVolManyLightsAtlas", "mycoVolGpuInfo"],
+    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolProbeInfo", "mycoVolProbes", "mycoVolCloudMap", "mycoVolCloudSun", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolVsm", "mycoVolVsmPools", "mycoVolLightInfo", "mycoVolLights", "mycoVolManyLights", "mycoVolManyLightsAtlas", "mycoVolGpuInfo", VOLUMETRIC_COOKIES],
     // At most 13 textures with the sun's shadow map (WebGPU allows 16 a stage): spheres, tiles, 4 GPU systems and their cells, 4 probe
     // volumes, the cloud shadow map, the shadow map; or 14 with the virtual shadow maps' two pools in its place
-    // (`VOL_SUN_VSM`, read with textureLoad: no sampler).
+    // (`VOL_SUN_VSM`, read with textureLoad: no sampler). One more: the cookie atlas (`VOLUMETRIC_COOKIE_ATLAS`, added by
+    // the effect without `VOL_MANY_LIGHTS`) or the many-lights volume (with it), so 15 at most.
     samplers: ["mycoVolSpheres", "mycoVolTiles", ...VOLUMETRIC_GPU_SAMPLERS, "mycoVolGpuCells", ...VOLUMETRIC_PROBE_SAMPLERS, "mycoVolCloud"],
     defines: "#define VOL_PROBE_TAP\n",
   };

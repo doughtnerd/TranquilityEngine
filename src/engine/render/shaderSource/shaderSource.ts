@@ -12,7 +12,9 @@
  * - `FN(R, name, T a, T b) {` for a function (R may be `void`); parameters are never assigned (WGSL
  *   parameters are immutable);
  * - `UNIFORM(T, name);` declares a uniform and `UNI(name)` reads it (`uniforms.name` in Babylon's WGSL,
- *   `name` in GLSL); `TEXTURE2D(name);` declares a texture and `KTEX(name, uv)` samples it at level 0.
+ *   `name` in GLSL); `TEXTURE2D(name);` declares a texture and `KTEX(name, uv)` samples it at level 0,
+ *   `KTEXLOD(name, uv, lod)` at level `lod` (filtered between levels as the sampler says; in JavaScript the texture
+ *   function is given the level as its second argument).
  *   With `{ declarations: "omit" }` the declarations are left out (a material plugin's uniform buffer and
  *   samplers declare them);
  * - `KBITU(i)` reinterprets an int as uint; `select(f, t, cond)` (scalar `cond`), `atan2(y, x)` and
@@ -164,6 +166,7 @@ function translate(src: string, dialect: ShaderDialect, options: ShaderTextOptio
     omit ? "" : dialect === "glsl" ? `uniform sampler2D ${n};\n` : `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;\n`,
   );
   s = s.replace(/\bUNI\((\w+)\)/g, (_m, n: string) => (dialect === "glsl" ? n : `uniforms.${n}`));
+  s = replaceCalls(s, "KTEXLOD", ([n, uv, lod]) => (dialect === "glsl" ? `textureLod(${n}, ${uv}, ${lod})` : `textureSampleLevel(${n}, ${n}Sampler, ${uv}, ${lod})`));
   s = replaceCalls(s, "KTEX", ([n, uv]) => (dialect === "glsl" ? `textureLod(${n}, ${uv}, 0.0)` : `textureSampleLevel(${n}, ${n}Sampler, ${uv}, 0.0)`));
   // Array constructors: `T[N](` → `array<T, N>(` in WGSL; GLSL spells them the same as KSL.
   if (dialect === "wgsl") s = s.replace(/\b(\w+)\[(\d+)\]\(/g, (m, t: string, n: string) => (t in TYPES.wgsl ? `array<${t}, ${n}>(` : m));

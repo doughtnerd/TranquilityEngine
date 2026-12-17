@@ -51,6 +51,19 @@ FN(KF, rlen, KV2 v) {
     expect(g).toContain("inversesqrt(dot(v, v))");
   });
 
+  it("samples a texture at a level with KTEXLOD, in WGSL, GLSL and JavaScript (the level handed to the texture)", () => {
+    const lod = shaderSource(/* KSL */ `
+TEXTURE2D(atlas);
+FN(KV4, tap, KV2 uv, KF level) {
+  return KTEXLOD(atlas, uv, level * 2.0) + KTEX(atlas, uv);
+}
+`);
+    expect(lod.text("wgsl")).toContain("textureSampleLevel(atlas, atlasSampler, uv, level * 2.0) + textureSampleLevel(atlas, atlasSampler, uv, 0.0)");
+    expect(lod.text("glsl")).toContain("textureLod(atlas, uv, level * 2.0) + textureLod(atlas, uv, 0.0)");
+    const tap = lod.js({ textures: { atlas: (uv, level) => [uv[0]!, uv[1]!, level, 1] } }).fn("tap");
+    expect(tap([0.25, 0.5], 1.5)).toEqual([0.5, 1, 3, 2]);
+  });
+
   it("leaves declarations out for a material plugin's uniform buffer", () => {
     for (const d of ["wgsl", "glsl"] as const) {
       const t = src.text(d, { declarations: "omit" });

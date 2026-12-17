@@ -9,7 +9,8 @@ import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { describe, expect, it, vi } from "vitest";
-import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, gpuCellsSize, mediaPass, type FogMediaCode } from "../render/babylon/froxelPasses";
+import { COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S, writeCookieRow } from "../render/lights/cookieRows";
+import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, gpuCellsSize, mediaPass, type FogMediaCode } from "../render/babylon/froxelPasses";
 import { FROXEL_LOOKUP } from "../render/babylon/froxelLookup";
 import { FogMediaBuilder, type FogMedia } from "../render/babylon/fogMedia";
 import { FOG_VOLUME_MAX, } from "../render/fogVolumes";
@@ -147,6 +148,8 @@ interface MediaScene {
   probes?: V[][];
   /** The clouds' shadow map (ADR 0728): `mycoVolCloudMap`, `mycoVolCloudSun` and the map's texels. */
   cloud?: { map: V; sun: V; texture: (uv: V) => V };
+  /** ADR 0785 T22: the lights' cookie rows (`COOKIE_ROW_FLOATS` each, in the lights' order) and the atlas's texels at a level. */
+  cookies?: { rows: Float32Array; atlas: (uv: V, lod: number) => V };
   /** ADR 0783 T28: the many-lights froxel volume (`VOL_MANY_LIGHTS`): `mycoVolManyLights`, `mycoVolManyLightsAtlas`, its texels. */
   manyLights?: { on: V; atlas: V; texture: (uv: V) => V };
 }
@@ -214,6 +217,8 @@ function media(cam: Camera, s: MediaScene = {}) {
   (s.probes ?? []).forEach((rows, n) => rows.forEach((v, r) => (probes[n * 3 + r] = v)));
   textures.mycoVolCloud = s.cloud?.texture ?? ZERO;
   if (s.manyLights) textures.mycoVolManyLightsVolume = s.manyLights.texture;
+  if (s.cookies) textures[VOLUMETRIC_COOKIE_ATLAS] = s.cookies.atlas as (uv: V) => V;
+  const cookieRows = Array.from({ length: VOLUMETRIC_LIGHT_MAX * COOKIE_ROW_VEC4S }, (_, r) => (s.cookies ? [...s.cookies.rows.subarray(r * 4, r * 4 + 4)] : [0, 0, 0, 0]));
   const program = mediaPass(s.code ?? TEST_FOG).source.js({
     defines: s.manyLights ? ["VOL_MANY_LIGHTS"] : [],
     uniforms: {
@@ -240,6 +245,7 @@ function media(cam: Camera, s: MediaScene = {}) {
       mycoVolManyLights: s.manyLights?.on ?? [0, 0, 0, 0],
       mycoVolManyLightsAtlas: s.manyLights?.atlas ?? [0, 0, 0, 0],
       mycoVolGpuInfo: gpuInfo,
+      [VOLUMETRIC_COOKIES]: cookieRows.map((r) => [r[0] ?? 0, r[1] ?? 0, r[2] ?? 0, r[3] ?? 0]),
     },
     textures,
   });
@@ -420,6 +426,39 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const spot = (dir: V): V[] => [[...light, 0], [5, 5, 5, Math.cos(0.2)], [...dir, Math.cos(0.4)]];
     expect(media(cam, { heightFog: fog, lights: [spot(toFroxel)] }).at(2, 1, 4)[0]).toBeCloseTo(expected, 5);
     expect(media(cam, { heightFog: fog, lights: [spot(toFroxel.map((c) => -c))] }).at(2, 1, 4)[0]).toBe(0);
+  });
+
+  it("multiplies a local light by its cookie at the froxel, at the level the froxel's footprint spans (ADR 0785 T22)", () => {
+    const cam = camera();
+    const fog = uniformFog(0.04, cam);
+    const p = froxelWorld(cam, 2, 1, 4.5);
+    const light: V = [p[0]! + 1, p[1]! + 2, p[2]!];
+    const forward = [p[0]! - light[0]!, p[1]! - light[1]!, p[2]! - light[2]!].map((c) => c / Math.sqrt(5)) as [number, number, number];
+    const spot: V[] = [[...light, 0], [5, 5, 5, Math.cos(0.2)], [...forward, Math.cos(0.4)]];
+    // The cookie's axes: any two unit vectors across the beam.
+    const right = [forward[1]!, -forward[0]!, 0].map((c) => c / Math.hypot(forward[0]!, forward[1]!)) as [number, number, number];
+    const up: [number, number, number] = [forward[1]! * right[2] - forward[2]! * right[1], forward[2]! * right[0] - forward[0]! * right[2], forward[0]! * right[1] - forward[1]! * right[0]];
+    const rows = new Float32Array(VOLUMETRIC_LIGHT_MAX * COOKIE_ROW_FLOATS);
+    const rect = { x: 64, y: 32, width: 64, height: 64, mips: 5 };
+    writeCookieRow(rows, 0, { kind: "spot", origin: [...light] as [number, number, number], right, up, forward, spotAngle: (0.8 * 180) / Math.PI, size: [10, 10], offset: [0, 0] }, rect, 256);
+    const reads: [V, number][] = [];
+    const atlas = (uv: V, lod: number): V => (reads.push([uv, lod]), [0.5, 0.25, 1, 0.8]); // rgb × a: (0.4, 0.2, 0.8)
+    const plain = media(cam, { heightFog: fog, lights: [spot] }).at(2, 1, 4);
+    const cookied = media(cam, { heightFog: fog, lights: [spot], cookies: { rows, atlas } }).at(2, 1, 4);
+    close(cookied, [plain[0]! * 0.4, plain[1]! * 0.2, plain[2]! * 0.8, plain[3]!], 6);
+    // Where it read: the forward lookup's (`COOKIE_LOOKUP`) at the froxel, its footprint the next froxels across the grid.
+    const lookup = COOKIE_LOOKUP.js().fn("mycoCookieLookup");
+    const row = (k: number) => [...rows.subarray(k * 4, k * 4 + 4)];
+    const sub = (a: V, b: V) => a.map((c, i) => c - b[i]!);
+    const expected = lookup(row(0), row(1), row(2), row(3), row(4), p, sub(froxelWorld(cam, 3, 1, 4.5), p), sub(froxelWorld(cam, 2, 2, 4.5), p)) as V;
+    expect(reads.length).toBe(1);
+    close(reads[0]![0], [expected[0]!, expected[1]!], 6);
+    expect(reads[0]![1]).toBeCloseTo(expected[2]!, 5);
+    expect(expected[3]).toBe(1); // inside the cookie's square
+    // A light without a cookie (kind 0) reads none and isn't changed; a froxel the light doesn't reach reads none either.
+    reads.length = 0;
+    close(media(cam, { heightFog: fog, lights: [spot], cookies: { rows: new Float32Array(rows.length), atlas } }).at(2, 1, 4), plain, 9);
+    expect(reads.length).toBe(0);
   });
 
   it("reads the local lights from the many-lights froxel volume while it's on, between its two nearest slices (ADR 0783 T28)", () => {

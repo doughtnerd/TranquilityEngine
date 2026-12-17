@@ -95,7 +95,7 @@ import { sceneProbeVolumes } from "./probeVolumePlugin";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
 import { FROXEL_ATLAS } from "./froxelLookup";
 import { ViewportScale } from "./viewportScale";
-import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_GPU_SAMPLERS, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_PROBE_SAMPLERS, gpuCellsSize, mediaPass, type PassShader } from "./froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_GPU_SAMPLERS, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_PROBE_SAMPLERS, gpuCellsSize, mediaPass, type PassShader } from "./froxelPasses";
 import type { FogMedia } from "./fogMedia";
 import type { VolumetricSampling } from "../components";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
@@ -250,7 +250,7 @@ function passEffect(scene: Scene, pass: PassShader, defines = ""): EffectWrapper
       ...pass.samplers,
       ...(defines.includes("VOL_SUN_CSM") || defines.includes("VOL_SUN_MAP") ? ["volShadow"] : []),
       ...(defines.includes("VOL_SUN_VSM") ? [VSM_RECEIVER_BINDINGS.staticPool, VSM_RECEIVER_BINDINGS.compositePool] : []),
-      ...(defines.includes("VOL_MANY_LIGHTS") ? [MANY_LIGHTS_VOLUME] : []),
+      ...(defines.includes("VOL_MANY_LIGHTS") ? [MANY_LIGHTS_VOLUME] : pass.uniforms.includes(VOLUMETRIC_COOKIES) ? [VOLUMETRIC_COOKIE_ATLAS] : []),
     ],
     defines: defines + (pass.defines ?? ""),
   });
@@ -589,14 +589,9 @@ export class BabylonVolumetricView {
   }
 }
 
-/** The media pass's cookie table: `VolumetricFogSettings.cookies`, a row per packed light (ADR 0785 §2.4). */
-export const VOLUMETRIC_COOKIES = "mycoVolCookies";
-/** The media pass's cookie atlas sampler. */
-export const VOLUMETRIC_COOKIE_ATLAS = "mycoVolCookieAtlas";
-
 /**
  * ADR 0785 §2.4: the fog lights' cookies, where the media pass's shader declares the table and the atlas (the froxel read
- * itself is `froxelPasses.ts`'s, task T22: it reads light i's row at `VOLUMETRIC_COOKIES[i × COOKIE_ROW_VEC4S + k]` with
+ * itself is `froxelPasses.ts`'s, T22: it reads light i's row at `VOLUMETRIC_COOKIES[i × COOKIE_ROW_VEC4S + k]` with
  * `COOKIE_LOOKUP`, kind 0 none). A shader without them is left alone.
  */
 function bindCookies(effect: Effect, fs: VolumetricFogSettings | undefined, none: BaseTexture): void {
