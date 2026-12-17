@@ -1002,3 +1002,15 @@
 - **Laptop:** `npm run bench:nightcity -- --station partition --open [--update-baseline]` (generates a 6×6 world,
   partitions in ~7 min, exports and serves it).
 - **Checks:** typecheck clean after merge; 287 tests in 42 files (export, terrain, partition); 81 node bench tests.
+
+## 2026-12-17: no-GPU program merged 0786 wave 3 rest (crowds plugin, T20, T24, T27)
+
+- **Public:** `Crowd` and `CrowdRaycastHit`, `CrowdReaction`, `CrowdStats`, `CrowdVector`, `CrowdHeroStats`.
+- **Deviations:** T20's rays are a TypeScript BVH behind `HlodRayCaster` (lb-core's wasm has no ray query); the normal
+  atlas is object space from vertex normals; T24's far mesh is the model's own skinned mesh.
+- **Owner:** crowds in the Animation category; `Crowd.range` separate from activation range; set and lane edits apply
+  at the next start; a tier change restarts crowds; `CrowdApi.timed` off by default (the clock allocates); HLOD atlas
+  cap 1024 at texel ≥ 1, else 2048.
+- **Bakes:** tested on tiny synthetic meshes only (no rendering in the cloud session). Laptop: Bake crowd on a
+  `*.crowdset.json` in `/editor.html?sample=nightcity`.
+- **Checks:** typecheck clean after merge; 450 tests in 57 files.
