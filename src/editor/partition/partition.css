@@ -1,0 +1,20 @@
+/* The World Partition panel (ADR 0786 §1.8): theme tokens only. */
+.partition-panel { display: flex; flex-direction: column; gap: 6px; padding: 6px; min-height: 0; height: 100%; }
+.partition-head { display: flex; align-items: center; gap: 8px; }
+.partition-status { flex: 1; color: var(--muted); }
+.partition-status.current { color: var(--success); }
+.partition-status.stale { color: var(--warning); }
+.partition-error { color: var(--danger); margin: 0; }
+.partition-summary { color: var(--muted); margin: 0; }
+.partition-problems { margin: 0; padding-left: 18px; color: var(--warning); max-height: 8em; overflow: auto; }
+.partition-map { flex: 1; min-height: 120px; width: 100%; background: var(--bg-sunken); border: 1px solid var(--border); }
+.partition-map rect { stroke: var(--border-strong); stroke-width: 0.5; vector-effect: non-scaling-stroke; cursor: pointer; }
+.partition-map rect:hover { stroke: var(--accent); }
+.partition-map .pm-content { fill: var(--accent); }
+.partition-map .pm-faint { fill: var(--faint); }
+.partition-map .pm-warning { fill: var(--warning); }
+.partition-map .pm-accent { fill: var(--accent); }
+.partition-map .pm-success { fill: var(--success); }
+.partition-map .pm-accent2 { fill: var(--accent2); fill-opacity: 0.4; }
+.partition-map .pm-link { fill: var(--link); fill-opacity: 0.4; }
+.partition-map .pm-danger { fill: var(--danger); fill-opacity: 0.4; }
