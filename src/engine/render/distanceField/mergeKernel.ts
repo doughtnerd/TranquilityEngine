@@ -26,6 +26,7 @@
 import { distanceFieldWgsl, MAX_ATLAS_PAGES } from "./layout";
 import { MERGE_RULES } from "./mergeRules";
 import { fieldShapesWgsl } from "./shapes";
+import { fieldInstanceWgsl } from "./instanceDistance";
 
 /** Invocations a workgroup (a brick). */
 export const MERGE_WORKGROUP = 64;
@@ -63,8 +64,6 @@ export function mergeLayoutEntries(): unknown[] {
   return entries;
 }
 
-const atlasSwitch = (): string =>
-  `switch page {\n${Array.from({ length: MAX_ATLAS_PAGES }, (_, p) => `    case ${p}u: { return textureSampleLevel(atlasPage${p}, atlasSampler, uvw, 0.0).x; }`).join("\n")}\n    default: { return 1.0; }\n  }`;
 
 const BODY = /* wgsl */ `
 struct MergeParams {
@@ -92,7 +91,6 @@ ${Array.from({ length: MAX_ATLAS_PAGES }, (_, p) => `@group(0) @binding(${MERGE_
 @group(0) @binding(${MERGE_BINDINGS.OUT + 2}) var fieldOut2: texture_storage_3d<r8unorm, write>;
 
 const MERGE_LIST: u32 = ${MERGE_LIST}u;
-const MERGE_FAR: f32 = 1.0e9;
 
 var<workgroup> fineList: array<u32, ${MERGE_LIST}>;
 var<workgroup> anyList: array<u32, ${MERGE_LIST}>;
@@ -100,83 +98,6 @@ var<workgroup> fineCount: atomic<u32>;
 var<workgroup> anyCount: atomic<u32>;
 var<workgroup> mip1Bytes: array<u32, 64>;
 var<workgroup> mip2Bytes: array<u32, 8>;
-
-fn mergeAtlas(page: u32, uvw: vec3f) -> f32 {
-  ${atlasSwitch()}
-}
-
-// A mesh field's local distance at local (mesh units): level 0, or its mip when useMip or level 0 isn't resident.
-fn mergeMeshLocal(entry: FieldEntry, local: vec3f, useMip: bool) -> f32 {
-  var page = entry.page;
-  var texel = entry.texel;
-  var dims = entry.dims;
-  var voxel = entry.voxel;
-  if (useMip || page == FIELD_NONE) {
-    page = entry.mipPage;
-    texel = entry.mipTexel;
-    dims = (entry.dims + vec3u(1u)) / 2u;
-    voxel = entry.voxel * 2.0;
-  }
-  if (page == FIELD_NONE) {
-    return MERGE_FAR;
-  }
-  // Texel-centre coordinates, clamped to the box's outermost centres (the sampler never reads a neighbour's box).
-  let c = (local - entry.localMin) / voxel - vec3f(0.5);
-  let clamped = clamp(c, vec3f(0.0), vec3f(dims) - vec3f(1.0));
-  let outside = length(c - clamped) * voxel;
-  let uvw = (vec3f(texel) + clamped + vec3f(0.5)) / f32(FIELD_ATLAS_PAGE_SIZE);
-  return fieldMeshLocal(mergeAtlas(page, uvw), voxel, outside);
-}
-
-// A heightmap's local distance at local: the height above it along the slope (shapes.ts' sampleHeightmap, bilinear,
-// clamped to its edges).
-fn mergeHeightmap(map: FieldHeightmap, local: vec3f) -> f32 {
-  let columns = f32(map.columns);
-  let rows = f32(map.rows);
-  let fx = clamp(local.x / map.cell, 0.0, columns - 1.0);
-  let fz = clamp(local.z / map.cell, 0.0, rows - 1.0);
-  let x0 = min(u32(floor(fx)), map.columns - 2u);
-  let z0 = min(u32(floor(fz)), map.rows - 2u);
-  let tx = fx - f32(x0);
-  let tz = fz - f32(z0);
-  let at = map.first + z0 * map.columns + x0;
-  let h00 = heights[at];
-  let h10 = heights[at + 1u];
-  let h01 = heights[at + map.columns];
-  let h11 = heights[at + map.columns + 1u];
-  let h = mix(mix(h00, h10, tx), mix(h01, h11, tx), tz);
-  let gradient = vec2f(mix(h10 - h00, h11 - h01, tz), mix(h01 - h00, h11 - h10, tx)) / map.cell;
-  return fieldHeightfieldDistance(local.y, h, gradient);
-}
-
-// An instance's world distance at p (a lower bound); its box's distance when that is already past cap.
-fn mergeInstanceDistance(row: u32, p: vec3f, voxel: f32, cap: f32) -> f32 {
-  let inst = instances[row];
-  let boxDistance = fieldBoxDistance(p, inst.boxMin, inst.boxMax);
-  if (boxDistance >= cap) {
-    return boxDistance;
-  }
-  let p1 = vec4f(p, 1.0);
-  let local = vec3f(dot(inst.worldToLocal[0], p1), dot(inst.worldToLocal[1], p1), dot(inst.worldToLocal[2], p1));
-  let kind = inst.source >> FIELD_SOURCE_KIND_SHIFT;
-  let index = inst.source & FIELD_SOURCE_INDEX_MASK;
-  var d = MERGE_FAR;
-  if (kind == FIELD_SOURCE_MESH) {
-    // An instance whose mesh has no field (FIELD_SOURCE_INDEX_MASK, the feed's) is in the table for the views only.
-    if (index < arrayLength(&entries)) {
-      let entry = entries[index];
-      d = mergeMeshLocal(entry, local, fieldUseMeshMip(params.clipmap, entry.flags));
-    }
-  } else if (kind == FIELD_SOURCE_HEIGHTMAP) {
-    d = mergeHeightmap(heightmaps[index], local);
-  } else if (kind != FIELD_SOURCE_NONE) {
-    d = fieldSdShape(kind, local, fieldSheetThickness(voxel, inst.scaleMin));
-  }
-  if (d >= MERGE_FAR * 0.5) {
-    return MERGE_FAR;
-  }
-  return fieldInstanceBound(d, inst.scaleMin, boxDistance);
-}
 
 fn mergeIsMoving(row: u32) -> bool {
   return (instances[row].flags & FIELD_INSTANCE_FLAG_MOVING) != 0u;
@@ -191,14 +112,14 @@ fn mergeAt(p: vec3f, voxel: f32, cap: f32, fine: bool, brick: FieldBrick, fromSt
   if (kept <= MERGE_LIST) {
     for (var i = 0u; i < kept; i++) {
       let row = select(anyList[i], fineList[i], fine);
-      let d = mergeInstanceDistance(row, p, voxel, cap);
+      let d = fieldInstanceDistance(row, p, voxel, cap, params.clipmap);
       if (mergeIsMoving(row)) { moving = min(moving, d); } else { still = min(still, d); }
     }
   } else {
     for (var i = 0u; i < brick.pairs; i++) {
       let row = pairs[brick.firstPair + i];
       if (fromStash && !mergeIsMoving(row)) { continue; }
-      let d = mergeInstanceDistance(row, p, voxel, cap);
+      let d = fieldInstanceDistance(row, p, voxel, cap, params.clipmap);
       if (mergeIsMoving(row)) { moving = min(moving, d); } else { still = min(still, d); }
     }
   }
@@ -242,7 +163,7 @@ fn main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid:
       if (fromStash && !mergeIsMoving(row)) { continue; }
       let inst = instances[row];
       let gap = fieldBoxGap(inst.boxMin, inst.boxMax, lo, hi);
-      let atCentre = mergeInstanceDistance(row, centre, voxel, halfDiagonal + cap);
+      let atCentre = fieldInstanceDistance(row, centre, voxel, halfDiagonal + cap, params.clipmap);
       if (fieldKeepAny(gap, atCentre, halfDiagonal, voxel)) {
         let a = atomicAdd(&anyCount, 1u);
         if (a < MERGE_LIST) { anyList[a] = row; }
@@ -340,21 +261,12 @@ fn main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid:
     if (stashStill) { atomicAdd(&counters.bricksStashed, 1u); }
   }
 }
-
-// A BRICK_COORD's texel brick (x, y, z) and clipmap (w).
-fn fieldUnpackBrickCoord(coord: u32) -> vec4u {
-  return vec4u(
-    coord & FIELD_BRICK_AXIS_MASK,
-    (coord >> FIELD_BRICK_AXIS_BITS) & FIELD_BRICK_AXIS_MASK,
-    (coord >> (2u * FIELD_BRICK_AXIS_BITS)) & FIELD_BRICK_AXIS_MASK,
-    (coord >> FIELD_BRICK_CLIPMAP_SHIFT) & FIELD_BRICK_CLIPMAP_MASK);
-}
 `;
 
 let code: string | null = null;
 
 /** The merge kernel's WGSL module (entry point `main`). */
 export function mergeKernelWgsl(): string {
-  code ??= [distanceFieldWgsl(), fieldShapesWgsl(), MERGE_RULES.text("wgsl"), BODY].join("\n\n");
+  code ??= [distanceFieldWgsl(), fieldShapesWgsl(), MERGE_RULES.text("wgsl"), BODY, fieldInstanceWgsl()].join("\n\n");
   return code;
 }
