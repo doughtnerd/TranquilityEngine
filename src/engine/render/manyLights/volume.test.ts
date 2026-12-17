@@ -64,7 +64,9 @@ describe("the froxel volume's rules (ADR 0783 §7)", () => {
 
 describe("the volume kernel (ADR 0783 §7)", () => {
   it("binds the view's params, lights, its own params and texture, then the screen's chain, then the map's in its variants", () => {
-    const kinds = (v: number) => volumeKernel(v).bindings.map((b) => `${b.binding}:${b.kind}`);
+    // The cookie atlas and its sampler (ADR 0785 T22) sit past every source's bindings.
+    const kinds = (v: number) => volumeKernel(v).bindings.map((b) => `${b.binding}:${b.kind}`).filter((k) => !k.startsWith("64:") && !k.startsWith("65:"));
+    expect(volumeKernel(0).bindings.slice(-2).map((b) => `${b.binding}:${b.kind}`)).toEqual(["64:filterTexture", "65:sampler"]);
     expect(kinds(0)).toEqual(["0:read", "1:read", "2:read", "3:writeTexture", "4:read"]);
     expect(kinds(TRACE_VARIANT.VIRTUAL_MAP)).toEqual([...kinds(0), "5:read", "6:read", "7:read", "8:read", "9:depthTexture", "10:depthTexture", "11:read"]);
     // Only a variant with the map reads its coarse mips (the froxel's footprint).
@@ -75,7 +77,7 @@ describe("the volume kernel (ADR 0783 §7)", () => {
 
 describe("Volume (ADR 0783 §7)", () => {
   const b = (label: string) => ({ label, destroy() {} });
-  const inputs = { params: b("params"), lights: b("lights"), chain: b("chain"), version: 1, virtualMaps: null, distanceField: null as TraceDistanceField | null };
+  const inputs = { params: b("params"), lights: b("lights"), chain: b("chain"), version: 1, virtualMaps: null, distanceField: null as TraceDistanceField | null, cookieAtlas: { atlas: 1 } as unknown, cookieSampler: {} as unknown };
 
   function setup() {
     const gpu = fakeGpu();
@@ -113,7 +115,7 @@ describe("Volume (ADR 0783 §7)", () => {
     const withField = { ...inputs, distanceField: field };
     volume.encode(gpu.encoder(), withField, GRID);
     const entries = gpu.groups.at(-1)!.entries;
-    expect(entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 64, 65]);
     expect(entries[5]!.resource).toEqual({ k: 0 });
     expect(volumeKernel(TRACE_VARIANT.DISTANCE_FIELD).code).toContain("fn traceDistanceField(origin: vec3f, goal: vec3f, coneTan: f32) -> MlTrace {\n  let r = fieldMarchShadow(");
     const steady = gpu.made.length;

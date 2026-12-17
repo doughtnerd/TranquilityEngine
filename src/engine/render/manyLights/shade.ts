@@ -17,14 +17,20 @@
  * Babylon's `LTCUv`), times the sample's weight, which holds its cell's ¼ / p (`sampling.ts`).
  *
  * **Bindings** (group 0): params, lights, samples (read), raw (read-write), the depth, normal and reflectivity
- * textures, and the LTC tables (read).
+ * textures, the LTC tables (read), and the cookie atlas and its sampler. Storage buffers: 5.
+ *
+ * **Cookies** (ADR 0785 §2.4, T20): a spot's or point light's terms are multiplied by its cookie at the pixel's footprint
+ * on it (`mlLightCookie`, the forward loop's read, the footprint from the surface's step to the next pixel,
+ * `mlSurfaceStep`); a rectangle area light's diffuse and specular each by its cookie's prefiltered chain read for that
+ * lobe (`mlAreaCookieAt`, Heitz and Hill 2016 §6, as the forward path). The shadow ratio then holds the cookie too.
  *
  * References: Narkowicz and Costa, "MegaLights", SIGGRAPH 2025 Advances, p. 24–25 (ideas only).
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { shaderSource } from "../shaderSource/shaderSource";
-import { manyLightsMathWgsl, MAX_SAMPLES, SURFACE_WGSL } from "./sampling";
+import { LIGHT_COOKIES } from "./lightEval";
+import { COOKIE_WGSL, cookieBindingsWgsl, manyLightsMathWgsl, MAX_SAMPLES, SURFACE_WGSL } from "./sampling";
 
 /** Bytes of a pixel's raw lighting. */
 export const RAW_BYTES = 16;
@@ -90,6 +96,7 @@ const WORKGROUP = 64;
 
 const SHADE_WGSL = /* wgsl */ `
 ${manyLightsMathWgsl()}
+${LIGHT_COOKIES.text("wgsl")}
 ${UPSAMPLE.text("wgsl")}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
@@ -100,8 +107,10 @@ ${UPSAMPLE.text("wgsl")}
 @group(0) @binding(5) var normalTex: texture_2d<f32>;
 @group(0) @binding(6) var reflectivityTex: texture_2d<f32>;
 @group(0) @binding(7) var<storage, read> ltc: array<vec4f>;
+${cookieBindingsWgsl(8, 9)}
 
 ${SURFACE_WGSL}
+${COOKIE_WGSL}
 
 /** Babylon's LTC table \`base\` (LTC1 at 0, LTC2 after it) at \`LTCUv\`'s (roughness, √(1 − N·V)), bilinear and clamped. */
 fn ltcTexel(base: u32, s: MlSurface) -> vec4f {
@@ -170,6 +179,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     return;
   }
   let n = min(params.samples, ${MAX_SAMPLES}u);
+  // The surface's step to the next pixel across and up (\`mlSurfaceStep\`), a cookie's footprint (ADR 0785 T20).
+  let pc = vec2f(px) + vec2f(0.5) - params.jitter;
+  let steps = array<vec3f, 2>(
+    mlSurfaceStep(s.position, s.normal, mlViewRay(pc.x + 1.0, pc.y, params.size, params.projectX, params.projectY)),
+    mlSurfaceStep(s.position, s.normal, mlViewRay(pc.x, pc.y + 1.0, params.size, params.projectX, params.projectY)),
+  );
   var diffuse = vec3f(0.0);
   var specular = vec3f(0.0);
   var shadowed = 0.0;
@@ -196,8 +211,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       // (\`lightEval.ts\`); the sample's weight carries its cell's ¼ / p, so blocked cells take their share of it.
       var minv = mat3x3f(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
       var fresnel = vec2f(0.0);
+      var t1 = vec4f(1.0, 0.0, 0.0, 1.0);
       if (ltc[${LTC_READY}u].x > 0.5) {
-        let t1 = ltcTexel(0u, s);
+        t1 = ltcTexel(0u, s);
         fresnel = ltcTexel(${LTC_TEXELS}u, s).xy;
         minv = mat3x3f(t1.x, 0.0, t1.y, 0.0, 1.0, 0.0, t1.z, 0.0, t1.w);
       }
@@ -205,11 +221,29 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       d = light.color * (ff.x * smp.weight);
       let c = light.color;
       sp = vec3f(mlAreaSpecularChannel(c.x, s.f0.x, s.f90, fresnel, ff.y), mlAreaSpecularChannel(c.y, s.f0.y, s.f90, fresnel, ff.y), mlAreaSpecularChannel(c.z, s.f0.z, s.f90, fresnel, ff.y)) * smp.weight;
+      if (light.cookie != ML_NONE) {
+        // ADR 0785 §2.4 (T20): the rectangle emits its cookie, each lobe reading its prefiltered chain where its
+        // footprint falls (\`mlAreaCookieAt\`, the forward path's fetch); the width edge is Babylon's, the table's −X.
+        let toLight = mlLightPosition(light) - s.position;
+        let we = (params.view * vec4f(light.axisX, 0.0)).xyz * -1.0;
+        let he = (params.view * vec4f(light.axisY, 0.0)).xyz;
+        let size = mlCookieAtlasSize();
+        d = d * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 0.0), 1.0));
+        sp = sp * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 1.0), 1.0));
+      }
     } else {
       let t = mlLightTerms(light, s);
       let f = vec3f(mlFresnel(t.z, s.f0.x, s.f90), mlFresnel(t.z, s.f0.y, s.f90), mlFresnel(t.z, s.f0.z, s.f90));
       d = light.color * (t.x * smp.weight);
       sp = light.color * f * (t.y * smp.weight);
+      if (light.cookie != ML_NONE) {
+        // ADR 0785 §2.4 (T20): × the cookie at the pixel's footprint on it, as the forward light loop multiplies.
+        let right = (params.view * vec4f(light.axisX, 0.0)).xyz;
+        let up = (params.view * vec4f(light.axisY, 0.0)).xyz;
+        let ck = mlLightCookie(light, mlLightPosition(light), right, up, mlLightDirection(light), s.position, steps[0], steps[1], false);
+        d = d * ck;
+        sp = sp * ck;
+      }
     }
     let lum = mlLuminance(d + sp);
     unshadowed = unshadowed + lum;
@@ -243,6 +277,8 @@ export const SHADE_KERNEL: GpuKernelSpec = {
     { binding: 5, kind: "texture" },
     { binding: 6, kind: "texture" },
     { binding: 7, kind: "read" },
+    { binding: 8, kind: "filterTexture" },
+    { binding: 9, kind: "sampler" },
   ],
   workgroup: WORKGROUP,
 };
@@ -257,6 +293,9 @@ export interface ShadeInputs {
   reflectivity: unknown;
   /** Babylon's LTC tables for area lights (`LTC_WORDS` floats: LTC1, LTC2, then the loaded flag). */
   ltc: GpuBuffer;
+  /** The cookie atlas (or a stand-in texel) and its sampler (ADR 0785 T20). */
+  cookieAtlas: unknown;
+  cookieSampler: unknown;
   version: number;
 }
 
@@ -278,6 +317,8 @@ export class Shade {
       { binding: 5, view: b.normals },
       { binding: 6, view: b.reflectivity },
       { binding: 7, buffer: b.ltc },
+      { binding: 8, view: b.cookieAtlas },
+      { binding: 9, view: b.cookieSampler },
     ];
   };
 

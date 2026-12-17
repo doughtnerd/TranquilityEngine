@@ -50,13 +50,13 @@ describe("the shade kernel", () => {
     const gpu = fakeGpu();
     const shade = new Shade(gpu.device);
     const b = (label: string) => ({ label, destroy() {} });
-    const inputs: ShadeInputs = { params: b("p"), lights: b("l"), samples: b("s"), raw: b("r"), depth: {}, normals: {}, reflectivity: {}, ltc: b("ltc"), version: 3 };
+    const inputs: ShadeInputs = { params: b("p"), lights: b("l"), samples: b("s"), raw: b("r"), depth: {}, normals: {}, reflectivity: {}, ltc: b("ltc"), cookieAtlas: { atlas: 1 }, cookieSampler: {}, version: 3 };
     shade.encode(gpu.encoder(), inputs, 1707, 960);
     const made = gpu.made.length;
     const enc = gpu.encoder();
     shade.encode(enc, inputs, 1707, 960);
     expect(gpu.made.length).toBe(made);
     expect(enc.log).toEqual(["begin", "pipeline main", "group", `dispatch ${Math.ceil((1707 * 960) / 64)} 1`, "end"]);
-    expect(gpu.groups.at(-1)!.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(gpu.groups.at(-1)!.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 });

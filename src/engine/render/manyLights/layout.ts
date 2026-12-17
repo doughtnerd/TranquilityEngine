@@ -30,11 +30,14 @@ import { wgslStruct, wgslWordConstants, type GpuRecord, type RecordField } from 
  * - `SOURCE_RADIUS` (f32): the sphere a point or spot sample's point is picked on, metres (`sourceRadius ×
  *   shadowSoftness / 0.3`, §3); 0 for a hard shadow.
  * - `AXIS_X`, `AXIS_Y` (vec3f): an area light's half-axes in world space (half width along the node's X, half height along
- *   its Y; a tube's half length and, as `AXIS_Y`'s length, its radius). Zero for point and spot lights.
+ *   its Y; a tube's half length and, as `AXIS_Y`'s length, its radius). A point or spot light with a cookie: its node's
+ *   unit X and Y (the cookie's u and v, ADR 0785 §2.3), with `DIRECTION` its node's +Z. Zero otherwise.
  * - `CONE_SCALE`, `CONE_OFFSET` (f32): a spot's glTF cone, as Babylon's `lightAngleScale` and `lightAngleOffset`
  *   (`spotLight.pure.js:331-332`): `saturate(dot(−DIRECTION, L) × scale + offset)²`. A point light has 0 and 1.
  * - `IES` (u32): its row of the IES atlas (`lights/iesAtlas.ts`), `NONE` without a profile.
- * - `COOKIE` (u32): its cookie rectangle (M7), `NONE` for now.
+ * - `COOKIE` (u32): its cookie's rectangle in the atlas (ADR 0785 §2.4, T20), packed as `COOKIE_PACKED` says, `NONE`
+ *   without a cookie. The rectangle's sides are powers of two (`lights/cookieAtlas.ts`), so the word holds it whole; its
+ *   levels follow from its sides (`cookieMipCount`), the atlas's size is the bound texture's.
  * - `FLAGS` (u32): `LIGHT_FLAGS`, with an area light's shape in `LIGHT_FLAGS.SHAPE_*`.
  * - `VIRTUAL_MAP` (u32): its virtual shadow map's index (0782), `NONE` without one.
  */
@@ -62,6 +65,12 @@ export const LIGHT_TYPE = { POINT: 0, SPOT: 1, AREA: 2 } as const;
  * (rectangle 0, disc 1, tube 2).
  */
 export const LIGHT_FLAGS = { CASTS_SHADOWS: 1, VIRTUAL_MAP: 2, SHAPE_SHIFT: 8, SHAPE_MASK: 3 } as const;
+/**
+ * Fields of `LIGHT.COOKIE` (ADR 0785 §2.4, T20): the rectangle's corner in atlas texels, x (bits 0–12) and y (bits 13–25),
+ * and log₂ of its width and height less log₂ of the smallest side (`COOKIE_MIN_MIP_SIZE`, 4), 3 bits each (bits 26–28
+ * and 29–31): sides 4 to 512 texels in an atlas of up to 8192.
+ */
+export const COOKIE_PACKED = { X_MASK: 0x1fff, Y_SHIFT: 13, SIDE_MASK: 7, WIDTH_SHIFT: 26, HEIGHT_SHIFT: 29, MIN_LOG2: 2 } as const;
 /** The range a light with none (`range` 0) is given: Babylon's clustered container bounds such lights at 16 km too. */
 export const UNLIMITED_RANGE = 16384;
 

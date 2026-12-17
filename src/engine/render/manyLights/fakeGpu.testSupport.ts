@@ -54,6 +54,14 @@ export function fakeGpu(): FakeGpu {
       made.push("createPipelineLayout");
       return {};
     },
+    createTexture(d: { label?: string }) {
+      made.push("createTexture");
+      return { label: d.label ?? "", createView: () => ({ view: d.label ?? "" }), destroy() {} };
+    },
+    createSampler(d: { label?: string; mipmapFilter?: string }) {
+      made.push("createSampler");
+      return { sampler: d.label ?? "", mipmapFilter: d.mipmapFilter };
+    },
     createCommandEncoder() {
       throw new Error("the kernels record into the caller's encoder");
     },

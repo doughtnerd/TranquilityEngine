@@ -35,7 +35,9 @@
  * by the shape's analytic LTC integral: shadowing apart from shading, as the talk's p. 32 (Heitz et al. 2018).
  */
 import { AREA_SHAPE_FUNCTIONS } from "../lights/areaShapes";
+import { AREA_COOKIE_LOOKUP } from "../lights/cookieRows";
 import { shaderSource } from "../shaderSource/shaderSource";
+import { COOKIE_PACKED } from "./layout";
 
 /** Babylon's `Epsilon` (`helperFunctions`) and `MINIMUMVARIANCE` (`pbrHelperFunctions`). */
 export const BABYLON_EPSILON = 0.0000001;
@@ -230,6 +232,83 @@ FN(KV3, mlAreaPoint, KF shape, KV3 center, KV3 halfX, KV3 halfY, KV2 uv) {
     }
   }
   return center + x * a + y * b + z * along;
+}
+`,
+);
+
+/**
+ * A light's cookie in the many-lights kernels (ADR 0785 §2.4, T20, T22), in KSL over the forward path's own read
+ * (`lights/cookieRows.ts`' `COOKIE_LOOKUP` and `AREA_COOKIE_LOOKUP`), so a cookie lands on the same texel whichever path
+ * lights the pixel. The light table holds the rectangle packed in one word (`layout.ts`' `COOKIE_PACKED`) and the rest
+ * of the forward row comes from the light's own fields: the origin is its position, a spot's or point light's u and v
+ * axes ride in its half-axes and its +Z is its direction, a spot's cone half-angle is its glTF cone's outer edge.
+ *
+ * - `mlCookieRect(packed, atlasSize)`: the rectangle in atlas UV (the forward row's `r0`).
+ * - `mlCookieLevels(packed)`: (the rectangle's larger side in texels, its last level), `r2.w` and `r3.w`: the last level
+ *   is where its shorter side is 4 texels (`cookieMipCount`), the "4 × 4 mip" sampling weighs by.
+ * - `mlSpotTanHalf(coneScale, coneOffset)`: tan of the cone's half-angle, from the table's glTF cone (`r4.w`).
+ * - `mlCookieLookupAt(...)`: `mycoCookieLookup` for a spot (kind 1) or point light (2), in any space the arguments
+ *   share (the kernels' view space): (atlas u, atlas v, level, inside).
+ * - `mlCookieCoarse(l, packed)`: a lookup moved to the rectangle's last level, its mean over a few texels around the
+ *   direction: what sampling's importance reads, so the dark parts of a cookie draw few samples.
+ * - `mlAreaCookieAt(...)`: a rectangle area light's textured fetch for one LTC lobe (`mycoAreaCookieLookup`), its
+ *   rectangle's width edge `w` (Babylon's, the table's −`AXIS_X`) and height edge `h` (`AXIS_Y`).
+ * - `mlSurfaceStep(p, N, ray)`: where the neighbouring pixel's ray (`mlViewRay`, z = 1, from the eye at the origin)
+ *   meets the surface's tangent plane at `p`, less `p`: the position's screen derivative a fragment shader's `dpdx`
+ *   gives, for a compute kernel's cookie footprint. Clamped to 1/8–8 times the step at `p`'s depth, so a surface seen
+ *   edge-on doesn't read the last level everywhere.
+ */
+export const LIGHT_COOKIES = shaderSource(
+  AREA_COOKIE_LOOKUP,
+  /* KSL */ `
+FN(KV4, mlCookieRect, KU word, KF atlasSize) {
+  VAR(KF, x) = KF(word & ${COOKIE_PACKED.X_MASK}u);
+  VAR(KF, y) = KF((word >> ${COOKIE_PACKED.Y_SHIFT}u) & ${COOKIE_PACKED.X_MASK}u);
+  VAR(KF, w) = exp2(KF(((word >> ${COOKIE_PACKED.WIDTH_SHIFT}u) & ${COOKIE_PACKED.SIDE_MASK}u) + ${COOKIE_PACKED.MIN_LOG2}u));
+  VAR(KF, h) = exp2(KF(((word >> ${COOKIE_PACKED.HEIGHT_SHIFT}u) & ${COOKIE_PACKED.SIDE_MASK}u) + ${COOKIE_PACKED.MIN_LOG2}u));
+  return KV4(x, y, w, h) / atlasSize;
+}
+
+FN(KV2, mlCookieLevels, KU word) {
+  VAR(KU, lw) = (word >> ${COOKIE_PACKED.WIDTH_SHIFT}u) & ${COOKIE_PACKED.SIDE_MASK}u;
+  VAR(KU, lh) = (word >> ${COOKIE_PACKED.HEIGHT_SHIFT}u) & ${COOKIE_PACKED.SIDE_MASK}u;
+  return KV2(exp2(KF(max(lw, lh) + ${COOKIE_PACKED.MIN_LOG2}u)), KF(min(lw, lh)));
+}
+
+FN(KF, mlSpotTanHalf, KF coneScale, KF coneOffset) {
+  VAR(KF, c) = clamp(0.0 - coneOffset / max(coneScale, 0.000001), 0.0001, 1.0);
+  return sqrt(max(1.0 - c * c, 0.0)) / c;
+}
+
+FN(KV4, mlCookieLookupAt, KU word, KF atlasSize, KF kind, KV3 origin, KV3 right, KV3 up, KV3 forward, KF tanHalf, KV3 p, KV3 dpx, KV3 dpy) {
+  VAR(KV2, lv) = mlCookieLevels(word);
+  VAR(KV4, r1) = KV4(origin.x, origin.y, origin.z, kind);
+  VAR(KV4, r2) = KV4(right.x, right.y, right.z, lv.x);
+  VAR(KV4, r3) = KV4(up.x, up.y, up.z, lv.y);
+  VAR(KV4, r4) = KV4(forward.x, forward.y, forward.z, tanHalf);
+  return mycoCookieLookup(mlCookieRect(word, atlasSize), r1, r2, r3, r4, p, dpx, dpy);
+}
+
+FN(KV4, mlCookieCoarse, KV4 l, KU word) {
+  return KV4(l.x, l.y, mlCookieLevels(word).y, l.w);
+}
+
+FN(KV3, mlAreaCookieAt, KU word, KF atlasSize, KV3 toLight, KV3 w, KV3 h, KV3 n, KV3 v, KV4 t1, KF specular) {
+  VAR(KV2, lv) = mlCookieLevels(word);
+  VAR(KV4, r2) = KV4(0.0, 0.0, 0.0, lv.x);
+  VAR(KV4, r3) = KV4(0.0, 0.0, 0.0, lv.y);
+  return mycoAreaCookieLookup(toLight, w, h, n, v, t1, specular, mlCookieRect(word, atlasSize), r2, r3);
+}
+
+FN(KV3, mlSurfaceStep, KV3 p, KV3 N, KV3 ray) {
+  VAR(KF, ahead) = p.z / max(ray.z, 0.000001);
+  VAR(KF, d) = dot(N, ray);
+  VAR(KF, t) = ahead;
+  if (abs(d) > 0.000001) {
+    t = dot(N, p) / d;
+  }
+  t = clamp(t, ahead * 0.125, ahead * 8.0);
+  return ray * t - p;
 }
 `,
 );
