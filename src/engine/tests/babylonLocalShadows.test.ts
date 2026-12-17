@@ -249,7 +249,12 @@ describe("point and spot shadow maps drawn on change", () => {
     // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
     const measure = () => allocationsIn(/render\/babylon\/localShadows\.ts/, () => run(400));
     let found = await measure();
-    for (let i = 0; i < 2 && found.length; i++) found = await measure();
+    for (let i = 0; i < 4 && found.length; i++) {
+      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more frames.
+      await new Promise((r) => setTimeout(r, 50));
+      run(2000);
+      found = await measure();
+    }
     expect(found).toEqual([]);
   });
 });

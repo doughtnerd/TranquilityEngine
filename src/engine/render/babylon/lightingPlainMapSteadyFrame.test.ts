@@ -80,7 +80,12 @@ describe("a steady frame of the lighting rig with a plain-map sun and contact sh
     });
     // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
     let found = await measure();
-    for (let i = 0; i < 2 && found.length; i++) found = await measure();
+    for (let i = 0; i < 4 && found.length; i++) {
+      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more frames.
+      await new Promise((r) => setTimeout(r, 50));
+      for (let j = 0; j < 2000; j++) frame();
+      found = await measure();
+    }
     expect(found).toEqual([]);
   });
 });

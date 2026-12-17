@@ -41,7 +41,12 @@ describe("virtual shadow task", () => {
     };
     for (let i = 0; i < 50; i++) run();
     let found = await allocationsIn(/babylon\/virtualShadowTask\.ts/, run);
-    for (let i = 0; i < 2 && found.length; i++) found = await allocationsIn(/babylon\/virtualShadowTask\.ts/, run);
+    for (let i = 0; i < 4 && found.length; i++) {
+      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more runs.
+      await new Promise((r) => setTimeout(r, 50));
+      for (let j = 0; j < 5; j++) run();
+      found = await allocationsIn(/babylon\/virtualShadowTask\.ts/, run);
+    }
     expect(found).toEqual([]);
   });
 
