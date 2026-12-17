@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Graphics } from "./Graphics";
 import { defaultGraphics } from "../core/graphics";
-import { createFrameStats, takeGpuMsRead } from "./frameStats";
+import { createFrameStats, takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "./frameStats";
 
 // ADR 0780 §3.3: `Graphics.frameStats` is one public object, reused for every frame (the renderer writes it in place,
 // which `BabylonRenderer` does after each game frame; the night-city bench reads it through this getter).
@@ -27,6 +27,12 @@ describe("Graphics.frameStats", () => {
       clusterInstances: 0,
       clusters: 0,
       clusterTriangles: 0,
+      sampledLights: 0,
+      lightGridIndices: 0,
+      lightPagesRequested: 0,
+      lightEnergy: 0,
+      lightReferenceFrames: 0,
+      lightCountersLate: 0,
     });
   });
 
@@ -43,6 +49,22 @@ describe("Graphics.frameStats", () => {
     expect(takeGpuMsRead(stats)).toBe(false); // asked: cleared
     void { ...stats }; // a copy (the editor's Stats view) reads it too
     expect(takeGpuMsRead(stats)).toBe(true);
+  });
+
+  // ADR 0783 §11: the many-lights pass measures its lighting's energy only while someone reads it.
+  it("notes reads of lightEnergy apart from gpuMs, and carries the many-lights counters (zeros without them)", () => {
+    const stats = createFrameStats();
+    writeLightStats(stats, { lights: 520, gridIndices: 9000, pagesRequested: 40, energy: 1.25, referenceFrames: 64, late: 3 });
+    expect(takeLightEnergyRead(stats)).toBe(false); // a write isn't a read
+    expect([stats.sampledLights, stats.lightGridIndices, stats.lightPagesRequested, stats.lightReferenceFrames, stats.lightCountersLate]).toEqual([520, 9000, 40, 64, 3]);
+    expect(takeLightEnergyRead(stats)).toBe(false);
+    void stats.gpuMs;
+    expect(takeLightEnergyRead(stats)).toBe(false);
+    expect(stats.lightEnergy).toBe(1.25);
+    expect(takeLightEnergyRead(stats)).toBe(true);
+    expect(takeLightEnergyRead(stats)).toBe(false);
+    writeLightStats(stats, null);
+    expect({ ...stats }).toMatchObject({ sampledLights: 0, lightGridIndices: 0, lightPagesRequested: 0, lightEnergy: 0, lightReferenceFrames: 0, lightCountersLate: 0 });
   });
 
   it("keeps the value the renderer writes, and a write isn't a read", () => {

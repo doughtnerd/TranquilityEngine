@@ -114,6 +114,23 @@ describe("the many-lights feed (ADR 0783 §2)", () => {
     expect(feed.areas).toBe(0);
   });
 
+  it("keeps each fed light's Babylon id and its virtual map row, a change reported once (ADR 0783 T22)", () => {
+    const feed = new ManyLightsFeed();
+    const p = new PointLight("p", new Vector3(1, 2, 3), scene);
+    const s = new SpotLight("s", new Vector3(0, 5, 0), new Vector3(0, -1, 0), 1, 1, scene);
+    feed.begin();
+    feed.add(light({ type: "point" }), p, true);
+    feed.add(light({ type: "spot" }), s, true);
+    expect(feed.ids.slice(0, 2)).toEqual([p.uniqueId, s.uniqueId]);
+    expect(feed.lights[1]!.virtualMap).toBe(-1);
+    expect(feed.setVirtualMap(1, 14)).toBe(true);
+    expect(feed.lights[1]!.virtualMap).toBe(14);
+    expect(feed.setVirtualMap(1, 14)).toBe(false);
+    feed.begin();
+    feed.add(light({ type: "spot" }), s, true);
+    expect(feed.ids[0]).toBe(s.uniqueId);
+  });
+
   it("keeps one feed per scene", () => {
     expect(manyLightsFeed(scene)).toBe(manyLightsFeed(scene));
     const other = new Scene(babylon);

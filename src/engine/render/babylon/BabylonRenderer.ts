@@ -97,10 +97,11 @@ import { fieldDebugMode, GiDebugView } from "./giDebugView";
 import { VirtualShadowDebugView, virtualShadowDebugMode } from "./virtualShadowDebugView";
 import { virtualShadowCounters } from "./virtualShadowTask";
 import { ManyLightsDebugView, manyLightsDebugMode } from "./manyLightsDebugView";
-import { manyLightsCounters, setManyLightsDebug } from "./manyLightsTask";
+import { manyLightsCounters, setManyLightsDebug, setManyLightsEnergy } from "./manyLightsTask";
+import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
-import { takeGpuMsRead } from "../frameStats";
+import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { DynamicResolutionFeed } from "../dynamicResolution";
 
 /**
@@ -195,6 +196,8 @@ export class BabylonRenderer {
   private gpuTime: GpuPassTimer | null = null;
   /** Until when (performance.now, ms) the GPU is timed: `GPU_TIMING_LINGER_MS` after the last read of `frameStats.gpuMs`. */
   private gpuWantedUntil = -1;
+  /** Until when the many-lights pass measures its lighting's energy (`Graphics.frameStats.lightEnergy` was read). */
+  private energyWantedUntil = -1;
   /** ADR 0780 §2.3: dynamic resolution, fed after each of the game's frames; its scale goes to the next frame's cameras. */
   private readonly resolution = new DynamicResolutionFeed();
   /** When this frame's renderer work began (its sync), and when the previous frame's did; -1 for none (ms). */
@@ -663,7 +666,8 @@ export class BabylonRenderer {
     // ADR 0783 (T24): the many-lights pass's debug image or reference mode, on the scene view's camera; the image is
     // drawn over it after the frame.
     const lightsMode = this.policy.sceneView && first ? manyLightsDebugMode(this.policy.debugView) : null;
-    const lightsReference = !!(this.policy.sceneView && first) && this.policy.debugView === "lightsReference";
+    // ADR 0783 §11: the night-city bench's route turns reference mode on for the game's camera (`manyLightsBench.ts`).
+    const lightsReference = this.policy.sceneView ? !!first && this.policy.debugView === "lightsReference" : !!first && benchLightsReference();
     setManyLightsDebug(this.scene, first?.camera ?? null, lightsMode, lightsReference);
     const lightsDebug = lightsMode !== null ? (this.lightsDebug ??= ManyLightsDebugView.of(this.scene)) : null;
     // ADR 0784 §11 (T42): dynamic GI's debug image or reference mode, on the scene view's camera; drawn over it after the frame.
@@ -755,6 +759,11 @@ export class BabylonRenderer {
     s.clusterInstances = on ? clusters.visibleInstances : 0;
     s.clusters = on ? clusters.visibleClusters : 0;
     s.clusterTriangles = on ? clusters.triangles : 0;
+    // ADR 0783 §10–11: the many-lights counters (zeros where no view ran the pass); the lighting's energy is measured
+    // only while someone reads it, as GPU time is.
+    writeLightStats(s, manyLightsCounters(this.scene));
+    if (takeLightEnergyRead(s)) this.energyWantedUntil = now + GPU_TIMING_LINGER_MS;
+    setManyLightsEnergy(this.scene, now < this.energyWantedUntil);
     this.lastFrameBegan = began;
     this.frameBegan = -1;
   }

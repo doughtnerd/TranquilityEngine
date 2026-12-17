@@ -497,6 +497,12 @@ export class BabylonLighting implements LightingContributions {
         if (on) any = true;
         continue;
       }
+      // ADR 0783 T22: a shadow-casting spot or point light the many-lights pass holds (clustered, no shadow map) traces
+      // virtual maps where the tier has them: its request is `sampled` (the samples request its pages; its slots ordered
+      // by its `shadowMethod`).
+      if (!casts && vsmTier && this.manyLightsTraced && entry.clustered && l.castShadows && !!mapSize && slotted && (l.type === "spot" || l.type === "point")) {
+        vsmRequests.push((entry.virtual = virtualShadowRequest(entry.light as SpotLight | PointLight, l, on, tier.softShadows, entry.virtual, true)));
+      }
       setShadowEnabled(entry.light, casts);
       if (on) any = true;
       if (!casts) {

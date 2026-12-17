@@ -360,6 +360,11 @@ class Shadows implements VirtualShadows {
     return bin * DRAW_ARGS.WORDS * 4;
   }
 
+  localMap(light: number): number {
+    const first = this.maps.firstMap(light);
+    return first === NONE ? -1 : first;
+  }
+
   get lodBias(): number {
     return this.pressure.offset;
   }

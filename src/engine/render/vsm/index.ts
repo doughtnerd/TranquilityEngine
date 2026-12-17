@@ -300,6 +300,12 @@ export interface VirtualShadows {
   readonly firstForwardLight: number;
   /** The byte offset in `buffers.drawArgs` of `bin`'s arguments. */
   argsOffset(bin: VsmBinId): number;
+  /**
+   * Local light `light`'s first map row in `buffers.maps` this frame (a spot light's map, a point light's face 0, its
+   * other faces after it), or −1 when it has no map (after `setMaps`). ADR 0783 T20: the many-lights samples trace a
+   * light's pages from this row.
+   */
+  localMap(light: number): number;
   /** The frame's latest counters (one object, updated in place). */
   counters(): VsmCounters;
   /**

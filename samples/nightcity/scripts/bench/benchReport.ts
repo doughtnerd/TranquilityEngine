@@ -45,6 +45,30 @@ export interface ClusterReport {
   readonly triangles: RangeSummary;
 }
 
+/**
+ * The many-lights counters over a view's sampled frames (`Graphics.frameStats`, ADR 0783 §10): the lights in the table
+ * (`sampledLights`), the grid's light indices and the shadow pages the lights' rays requested. The last two lag the frame
+ * by `lightCountersLate` frames; at a still view that is the same frame's.
+ */
+export interface LightsReport {
+  /** Frames that had counters. */
+  readonly samples: number;
+  readonly rows: RangeSummary;
+  readonly gridIndices: RangeSummary;
+  readonly pagesRequested: RangeSummary;
+}
+
+/**
+ * How the lighting caught up after the turn (ADR 0783 §11): the lighting's energy (`lightEnergy`) at each frame after the
+ * turn's last pose (index 0: that frame; null where no counters described it), and the energy of reference mode at the
+ * same pose once it had accumulated `referenceFrames` frames.
+ */
+export interface ConvergenceReport {
+  readonly energy: readonly (number | null)[];
+  readonly reference: number;
+  readonly referenceFrames: number;
+}
+
 /** One mode's numbers in the report. */
 export interface ModeReport {
   readonly samples: number;
@@ -61,6 +85,10 @@ export interface ModeReport {
   readonly scale: number;
   /** The cluster counters (`Graphics.frameStats`, ADR 0788), or null from a build whose frame stats carry none. */
   readonly clusters?: ClusterReport | null;
+  /** The many-lights counters (`Graphics.frameStats`, ADR 0783 §10), or null from a build whose frame stats carry none. */
+  readonly lights?: LightsReport | null;
+  /** The many-lights station's turn, with the lights sampled and a route to reference mode (FeatureStation.ts). */
+  readonly convergence?: ConvergenceReport;
   /** GPU time per pass by name, or null when the build or the adapter gives none. */
   readonly passMs?: Readonly<Record<string, Percentiles>> | null;
 }
@@ -147,6 +175,11 @@ export class ModeSamples {
   private readonly clusterInst: Float64Array;
   private readonly clusterVis: Float64Array;
   private readonly clusterTris: Float64Array;
+  /** The many-lights counters per frame that had them (`lightN` of them). */
+  private lightN = 0;
+  private readonly lightRows: Float64Array;
+  private readonly lightGrid: Float64Array;
+  private readonly lightPages: Float64Array;
   /** GPU time per pass: a buffer per pass name, made the first time the pass is seen (the only allocation while sampling). */
   private readonly passes = new Map<string, { values: Float64Array; n: number }>();
 
@@ -154,6 +187,9 @@ export class ModeSamples {
     this.clusterInst = new Float64Array(capacity);
     this.clusterVis = new Float64Array(capacity);
     this.clusterTris = new Float64Array(capacity);
+    this.lightRows = new Float64Array(capacity);
+    this.lightGrid = new Float64Array(capacity);
+    this.lightPages = new Float64Array(capacity);
     this.cpu = new Float64Array(capacity);
     this.gpu = new Float64Array(capacity);
     this.frame = new Float64Array(capacity);
@@ -177,6 +213,14 @@ export class ModeSamples {
       this.clusterInst[c] = stats.clusterInstances;
       this.clusterVis[c] = stats.clusters;
       this.clusterTris[c] = stats.clusterTriangles;
+    }
+    // ADR 0783 §10: 0 where the lights aren't sampled; a build from before it has none. Never `lightEnergy`: reading it
+    // turns the energy pass on (FeatureStation.ts reads it at the turn alone).
+    if (typeof stats.lightGridIndices === "number") {
+      const l = this.lightN++;
+      this.lightRows[l] = stats.sampledLights;
+      this.lightGrid[l] = stats.lightGridIndices;
+      this.lightPages[l] = stats.lightPagesRequested;
     }
     const passes = extra.passMs;
     if (passes) {
@@ -214,6 +258,7 @@ export class ModeSamples {
       output: this.output,
       scale: round(this.scale),
       clusters: this.clusterN > 0 ? { samples: this.clusterN, instances: range(this.clusterInst, this.clusterN), visible: range(this.clusterVis, this.clusterN), triangles: range(this.clusterTris, this.clusterN) } : null,
+      lights: this.lightN > 0 ? { samples: this.lightN, rows: range(this.lightRows, this.lightN), gridIndices: range(this.lightGrid, this.lightN), pagesRequested: range(this.lightPages, this.lightN) } : null,
       passMs: this.passes.size > 0 ? Object.fromEntries([...this.passes].map(([name, p]) => [name, percentiles(p.values, p.n)])) : null,
     };
   }

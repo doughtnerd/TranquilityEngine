@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { ManyLightsCounterReadback } from "./counters";
+import { ENERGY_SCALE } from "./energy";
 import { COUNTERS } from "./layout";
 
 interface FakeBuffer extends GpuBuffer {
@@ -66,12 +67,33 @@ describe("many-lights counters (ADR 0783 §10)", () => {
       meanListLength: 2.5,
       historyResets: 13,
       referenceFrames: 0,
+      energy: 0,
+      late: 1,
     });
     // Reference mode's frames are the CPU's (T24), kept through a readback.
     readback.setReferenceFrames(17);
     readback.request(gpu.commands, gpu.source);
     await gpu.submit();
     expect(counters.referenceFrames).toBe(17);
+  });
+  it("give the lighting's mean luminance over the blocks the frame measured, and how many frames late they are (§11)", async () => {
+    const gpu = fakeGpu();
+    const readback = new ManyLightsCounterReadback(gpu.device, 10);
+    // Frame 0 measures 100 blocks; its words are copied at frame 1, which measures none.
+    readback.request(gpu.commands, gpu.source, 100);
+    gpu.set({ ENERGY: 100 * 2.5 * ENERGY_SCALE });
+    readback.request(gpu.commands, gpu.source, 0);
+    await gpu.submit();
+    expect(readback.counters.energy).toBeCloseTo(2.5);
+    expect(readback.counters.late).toBe(1);
+    // Two more frames encode before the next copy arrives: the same counters are three frames old.
+    readback.request(gpu.commands, gpu.source, 0);
+    readback.request(gpu.commands, gpu.source, 0);
+    expect(readback.counters.late).toBe(3);
+    await gpu.submit();
+    // That copy was of frame 2, which measured nothing: no energy.
+    expect(readback.counters.energy).toBe(0);
+    expect(readback.counters.late).toBe(1);
   });
   it("count what the pool stored: past its capacity, the capacity", async () => {
     const gpu = fakeGpu();

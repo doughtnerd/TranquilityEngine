@@ -672,6 +672,58 @@ Kernels, filters, receivers and anything in the frame graph stay with leads.
   subset), and a way for the bench to turn reference mode on (a public switch, or a bench-only route through the
   player).
 
+## As built (2026-12-17, waves 3–5: T20–T22, T27–T31, the public counters)
+
+- **T20, the virtual map as the rays' second source.** A sample of a light with a 0782 local map requests the page
+  under its origin in the core's request mask; the maps' page work and raster run between the requests and the trace,
+  and the trace marches the light's pages in a kernel variant (`TRACE_VARIANT`). `VirtualShadows.localMap` gives a
+  light's first map row (the one port addition).
+- **T21, `Light.shadowMethod` in the slot rule.** `shadowMap` lights rank before `auto` ones (nearest first in each);
+  traced lights take no slot; a holder of a better method keeps its slot, one of the last slot's method within the
+  hysteresis.
+- **T22, sampled lights skip the local mask.** The rig gives the shadow-casting spot and point lights the pass holds
+  virtual shadow requests marked `sampled` (one six-line block in `babylon/lighting.ts`). Their slots carry an empty
+  rectangle, so no view marks their pixels and the local mask never holds them. The pass's task pulls its camera's
+  virtual shadow work before its samples request pages, then records the page work and raster between requests and
+  trace. Deviation: the volume (T27) reads only resident pages of these maps; its froxels request none.
+- **T27, the froxel volume.** `manyLights/volume.ts`: half the fog's grid on each axis, in the fog's atlas layout. Each
+  sampling froxel picks the tier's `volumeSamples` lights by reservoir sampling over a strided walk of the table (the
+  light grid holds surfaces' cells, not the air in front of them), weighed by in-scatter luminance (glTF falloff, cone,
+  Henyey–Greenstein). It traces them through the screen, the virtual map's coarse mips and the field, and writes the
+  shadowed in-scatter and the lit share. Deviation: area and IES lights don't light the fog through the volume.
+- **T28, the fog reads it.** Under `VOL_MANY_LIGHTS` (WebGPU, a camera whose pass samples a volume) the media pass reads
+  the local lights' in-scatter from the volume, bilinear in a tile and blended between its two nearest slices, in place
+  of its eight-light loop. The loop stays for WebGL2 and the frames before the volume exists. The media pass now binds
+  about 15–16 textures (a GPU check against the adapter's per-stage limit).
+- **T29, blended draws.** The fog's task registers the camera's volume with the material plugin
+  (`setManyLightsFroxels`). Blended draws by that camera compile `MYCO_MANY_LIGHTS_FROXEL` and multiply each container
+  light's shadow by the volume's ratio at the fragment (`babylon/manyLightsFroxel.ts`, KSL: the fog's projection and
+  slice distribution, blended between the two nearest slices).
+- **T30, hair, eye and skin.** The plugin reads the built-in shaders' defines (`MYCO_HAIR`, `MYCO_EYE`,
+  `MYCO_SKIN_PREINTEGRATED`, `MYCO_SKIN_DUAL`, `MYCO_SSS_POWER`) as extra lobes, so their own per-light lobes stay and
+  take the ratio; their materials' files are untouched. Deviation from §1's table: skin always takes the ratio path,
+  because the skin shader always defines its second specular lobe.
+- **T31, the distance field as the third source.** `manyLights/sdfSource.ts` puts the field's trace library behind the
+  visibility contract; the trace and volume kernels' field variants bind its clipmaps, uniforms and counters after the
+  maps. With the field at the receiver the screen trace is short (`SCREEN_REACH` 0.2 m or two voxels, with a thin
+  5 cm thickness), a clear answer from it is only "clear so far", and the field traces on from its end (after Unreal's
+  MegaLights, which hands short screen traces to distance-field or hardware rays). The field now runs for many lights
+  alone (`distanceFieldRules.ts`). Not built: a separate `screenStepsWithField` budget, and the pipelines' warm-up
+  (0698) for the new variants. The trace variants bind 10–11 storage buffers per stage; WebGPU guarantees 8 and the
+  engine requests the adapter's maximum, so this is a GPU check.
+- **Public counters (§10–11; the owner's decision of 2026-12-17).** `Graphics.frameStats` gains six flat numbers, as
+  0788's do: `sampledLights`, `lightGridIndices`, `lightPagesRequested`, `lightEnergy`, `lightReferenceFrames` and
+  `lightCountersLate`. All but `sampledLights` and `lightReferenceFrames` are read back from the GPU and lag the frame by
+  `lightCountersLate`. `lightEnergy` is the mean luminance of the sampled lights' lighting, from a compute pass after
+  the filters that adds each 8 × 8 block's luminance into a counters word (`manyLights/energy.ts`). It runs only while
+  the field is read, as GPU timing does.
+- **The bench's route to reference mode.** Not public API: the player installs `globalThis.__mycoBench.lightsReference`
+  only on a page opened with `?bench=` (`lights/manyLightsBench.ts`), and reference mode then runs on the game's first
+  camera. The lights station's turn, with the lights sampled, holds its last pose and records the energy, then reference
+  mode's energy after 64 frames, with the city's clock stopped. `compare.mjs` now gates the counters at each sampled
+  view (within ±3 % of the baseline) and the turn (at most 8 frames to 90 % of the reference). It still skips the frame
+  time and step-budget gates, which need per-pass GPU times.
+
 ## References
 
 - **Narkowicz, Costa**, [MegaLights: Stochastic Direct Lighting in Unreal Engine 5](https://www.advances.realtimerendering.com/s2025/content/MegaLights_Stochastic_Direct_Lighting_2025.pdf),

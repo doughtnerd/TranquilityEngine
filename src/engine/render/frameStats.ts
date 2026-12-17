@@ -30,13 +30,33 @@ export interface FrameStats {
   readonly clusters: number;
   /** Triangles drawn through clusters, over the frame's views (lags 2–3 frames; see `clusterInstances`). */
   readonly clusterTriangles: number;
+  /**
+   * Local lights sampled per pixel this frame (rows of the many-lights light table, ADR 0783). These six many-lights
+   * counters are 0 where the pass doesn't run (WebGL2, `Graphics.manyLights` off, a tier without it, a headless game);
+   * all but this one and `lightReferenceFrames` are read back from the GPU and lag the frame by `lightCountersLate`.
+   */
+  readonly sampledLights: number;
+  /** Light indices the many-lights grid stored, summed over the frame's views (lags; see `sampledLights`). */
+  readonly lightGridIndices: number;
+  /** Virtual shadow map pages the sampled lights' rays requested, summed over the views (lags; see `sampledLights`). */
+  readonly lightPagesRequested: number;
+  /**
+   * The mean luminance of the sampled lights' lighting (pre-exposed, diffuse and specular, over the internal viewport),
+   * summed over the views; measured only while read: the first read after a quiet spell gives 0, then the value a few
+   * frames on (lags; see `sampledLights`).
+   */
+  readonly lightEnergy: number;
+  /** Frames the many-lights reference mode has accumulated on a still camera (0 out of it; up to 64). */
+  readonly lightReferenceFrames: number;
+  /** Frames between the frame the many-lights GPU counters describe and this one. */
+  readonly lightCountersLate: number;
 }
 
 /** The writable form the renderer fills; everyone else sees `FrameStats`. */
 export type MutableFrameStats = { -readonly [K in keyof FrameStats]: FrameStats[K] };
 
-/** Per stats object: whether its `gpuMs` was read since the renderer last asked (`takeGpuMsRead`). */
-const gpuReads = new WeakMap<FrameStats, { read: boolean }>();
+/** Per stats object: whether its `gpuMs` and its `lightEnergy` were read since the renderer last asked. */
+const gpuReads = new WeakMap<FrameStats, { read: boolean; energyRead: boolean }>();
 
 /**
  * A fresh stats object. Its `gpuMs` notes each read, so the renderer times the GPU only while someone reads it (timing
@@ -58,8 +78,14 @@ export function createFrameStats(): MutableFrameStats {
     clusterInstances: 0,
     clusters: 0,
     clusterTriangles: 0,
+    sampledLights: 0,
+    lightGridIndices: 0,
+    lightPagesRequested: 0,
+    lightEnergy: 0,
+    lightReferenceFrames: 0,
+    lightCountersLate: 0,
   };
-  const state = { read: false };
+  const state = { read: false, energyRead: false };
   let gpuMs = Number.NaN;
   Object.defineProperty(stats, "gpuMs", {
     enumerable: true,
@@ -71,8 +97,27 @@ export function createFrameStats(): MutableFrameStats {
       gpuMs = ms;
     },
   });
+  let lightEnergy = 0;
+  Object.defineProperty(stats, "lightEnergy", {
+    enumerable: true,
+    get: () => {
+      state.energyRead = true;
+      return lightEnergy;
+    },
+    set: (v: number) => {
+      lightEnergy = v;
+    },
+  });
   gpuReads.set(stats, state);
   return stats;
+}
+
+/** Whether `stats.lightEnergy` was read since the last call (the renderer's question each frame); clears it. */
+export function takeLightEnergyRead(stats: FrameStats): boolean {
+  const state = gpuReads.get(stats);
+  if (!state?.energyRead) return false;
+  state.energyRead = false;
+  return true;
 }
 
 /** Whether `stats.gpuMs` was read since the last call (the renderer's question each frame); clears it. Allocates nothing. */
@@ -81,4 +126,24 @@ export function takeGpuMsRead(stats: FrameStats): boolean {
   if (!state?.read) return false;
   state.read = false;
   return true;
+}
+
+/** The many-lights counters the frame stats carry (`manyLights/index.ts`' `ManyLightsCounters`, structurally). */
+export interface FrameLightCounters {
+  readonly lights: number;
+  readonly gridIndices: number;
+  readonly pagesRequested: number;
+  readonly energy: number;
+  readonly referenceFrames: number;
+  readonly late: number;
+}
+
+/** Copy the frame's many-lights counters (null where no view ran the pass: zeros) into `stats`. Allocates nothing. */
+export function writeLightStats(stats: MutableFrameStats, c: FrameLightCounters | null): void {
+  stats.sampledLights = c ? c.lights : 0;
+  stats.lightGridIndices = c ? c.gridIndices : 0;
+  stats.lightPagesRequested = c ? c.pagesRequested : 0;
+  stats.lightEnergy = c ? c.energy : 0;
+  stats.lightReferenceFrames = c ? c.referenceFrames : 0;
+  stats.lightCountersLate = c ? c.late : 0;
 }

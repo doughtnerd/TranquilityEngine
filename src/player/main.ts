@@ -21,6 +21,7 @@ import { LEGACY_AUDIO_MESSAGE, projectWithAudio } from "../engine/audio/project/
 import { AUDIO_PROJECT_FILE } from "../engine/audio/project/types";
 import { installAudioMedia } from "../plugins/audio/runtime/media/mediaTable";
 import { installBuildStrings } from "../engine/localisation/runtime/boot";
+import { setBenchLightsReference } from "../engine/render/lights/manyLightsBench";
 import type { NetworkInterfaceAddress } from "../engine/debugLink/pairing/address";
 
 /** A build file's URL, from its "/"-separated path. */
@@ -152,6 +153,9 @@ async function boot(): Promise<void> {
       }
     }
   }
+  // ADR 0783 §11: a page opened with the night-city bench's flags (`?bench=`) gets the bench's route to the many-lights
+  // reference mode (`lights/manyLightsBench.ts`); no other page has it.
+  if (new URLSearchParams(location.search).has("bench")) (globalThis as { __mycoBench?: unknown }).__mycoBench = Object.freeze({ lightsReference: setBenchLightsReference });
   runtime.start();
   (window as { engine?: Engine }).engine = runtime;
   container.querySelector("canvas")?.focus(); // keyboard input without a click first

@@ -8,6 +8,8 @@
  *    staged on `commands` (they land before the frame's encoder runs);
  * 2. the depth chain, the grid and the visible lists (from last frame's samples, which sampling then overwrites, so one
  *    samples buffer serves both frames), sampling, the trace, shading, the temporal and spatial filters.
+ * With the frame's virtual maps (`ManyLightsViewInputs.virtualMaps`, T20) the samples request their pages after
+ * sampling (`vsmSource.ts`), the maps' own work and raster run (`drawPages`), and the trace reads the pages.
  * A cut, the first frame and a change of viewport size start the view over (`VIEW_FLAGS.CUT`: no lists, no history).
  *
  * **Memory a view holds** at its largest `W × H` internal viewport: the chain (`chainSize`, ≈ 11 B a pixel), the grid
@@ -23,8 +25,9 @@ import { MANY_LIGHTS_TIERS, type ManyLightsTier } from "../lights/manyLightRules
 import { ManyLightsCounterReadback } from "./counters";
 import { Denoise, denoiseKernel } from "./denoise";
 import { CHAIN_LEVELS, DepthChain, DEPTH_CHAIN_KERNEL } from "./depthChain";
+import { energyBlocks, ManyLightsEnergy, type EnergyInputs } from "./energy";
 import { ManyLightsDebug, ML_DEBUG_MODE, type DebugInputs } from "./debug";
-import type { ManyLightDescription, ManyLights, ManyLightsCounters, ManyLightsDebugMode, ManyLightsOptions, ManyLightsOutputs, ManyLightsTexture, ManyLightsViewId, ManyLightsViewInputs, ManyLightsViewState } from "./index";
+import type { ManyLightDescription, ManyLights, ManyLightsCounters, ManyLightsDebugMode, ManyLightsOptions, ManyLightsOutputs, ManyLightsTexture, ManyLightsViewId, ManyLightsViewInputs, ManyLightsViewState, ManyLightsVirtualMaps, ManyLightsVolume, ManyLightsVolumeGrid } from "./index";
 import { PARAMS, SAMPLE, VIEW_FLAGS } from "./layout";
 import { gridSize, LIGHT_GRID_KERNEL, LightGrid } from "./lightGrid";
 import { LightTable } from "./lightTable";
@@ -32,7 +35,9 @@ import { blueNoiseRanks } from "./noise";
 import { Sampling, sampleGrid, SAMPLING_KERNEL } from "./sampling";
 import { LTC_SIZE, LTC_WORDS, RAW_BYTES, Shade, SHADE_KERNEL } from "./shade";
 import { ManyLightsReference, REFERENCE_FRAMES, type ReferenceInputs } from "./reference";
-import { Trace, traceKernel } from "./trace";
+import { Trace, traceKernels, type TraceVirtualMaps } from "./trace";
+import { Volume, volumeKernels, type VolumeInputs } from "./volume";
+import { VsmRequests, VSM_REQUEST_KERNEL, type VsmRequestInputs } from "./vsmSource";
 
 /** A light whose pre-exposed grey contribution at a pixel is under this isn't weighed (`PARAMS.THRESHOLD`). */
 export const LIGHT_THRESHOLD = 0.001;
@@ -69,8 +74,15 @@ class View {
   readonly raw: GpuBuffer;
   readonly sampling: Sampling;
   readonly trace: Trace;
+  /** The samples' page requests and the virtual-map source's parameters (T20). */
+  readonly vsm: VsmRequests;
   readonly shade: Shade;
   readonly denoise: Denoise;
+  /** The froxel volume (T27), where the tier samples one. */
+  readonly volume: Volume | null;
+  readonly volumeInputs: VolumeInputs;
+  /** `encodeView` ran since the last `setView` (the volume reads what it wrote). */
+  encoded = false;
   readonly readback: ManyLightsCounterReadback;
   readonly textures: [ManyLightsTexture, ManyLightsTexture];
   readonly outputs: MutableOutputs;
@@ -97,10 +109,20 @@ class View {
   readonly lastView = new Float32Array(16);
   /** Cut the history at the next `setView` (reference mode was turned off). */
   restart = false;
+  /** Whether the lighting's energy is measured (§11), and its pass (made on first use). */
+  measureEnergy = false;
+  energy: ManyLightsEnergy | null = null;
+  energyInputs: EnergyInputs | null = null;
   // The kernels' inputs, rewritten in place when a bound resource changes.
   readonly gridInputs: { params: GpuBuffer; lights: GpuBuffer; chain: GpuBuffer; samples: GpuBuffer; version: number };
   readonly samplingInputs: Parameters<Sampling["encode"]>[1];
   readonly traceInputs: Parameters<Trace["encode"]>[1];
+  readonly requestInputs: VsmRequestInputs;
+  /** What the trace binds of the frame's virtual maps (copied when they change). */
+  readonly traceMaps: { -readonly [K in keyof TraceVirtualMaps]: TraceVirtualMaps[K] };
+  /** The virtual maps `traceMaps` was copied from, and their version then. */
+  mapsFrom: ManyLightsVirtualMaps | null = null;
+  mapsVersion = -1;
   readonly shadeInputs: Parameters<Shade["encode"]>[1];
   readonly denoiseInputs: Parameters<Denoise["encode"]>[1];
 
@@ -124,15 +146,21 @@ class View {
     this.raw = storage("raw lighting", maxWidth * maxHeight * RAW_BYTES);
     this.sampling = new Sampling(device);
     this.trace = new Trace(device);
+    this.vsm = new VsmRequests(device);
     this.shade = new Shade(device);
     this.denoise = new Denoise(device, quality, maxWidth, maxHeight);
+    this.volume = tier.volumeSamples > 0 ? new Volume(device, makeTexture, (t) => commands.submitted(() => t.destroy())) : null;
     this.readback = new ManyLightsCounterReadback(device, this.grid.poolCapacity);
     this.textures = [makeTexture(maxWidth, maxHeight, "many lights diffuse"), makeTexture(maxWidth, maxHeight, "many lights specular")];
     this.outputs = { diffuse: this.textures[0].sampled, specular: this.textures[1].sampled, ratio: this.textures[0].sampled, version: 1 };
     const g = this.grid.buffers;
     this.gridInputs = { params: this.params, lights, chain: this.chain.buffer, samples: this.samples, version: 0 };
     this.samplingInputs = { params: this.params, lights, cells: g.cells, pool: g.pool, lists: g.lists, noise, samples: this.samples, counters: g.counters, depth: null, normals: null, reflectivity: null, version: 0 };
-    this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0 };
+    this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0, virtualMaps: null, distanceField: null };
+    this.requestInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, version: 0 };
+    this.volumeInputs = { params: this.params, lights, chain: this.chain.buffer, version: 0, virtualMaps: null, distanceField: null };
+    const none = null as unknown as GpuBuffer;
+    this.traceMaps = { maps: none, pageTable: none, lists: none, items: none, staticPool: null, compositePool: null, params: this.vsm.params, version: 0 };
     this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, ltc, version: 0 };
     this.denoiseInputs = { params: this.params, raw: this.raw, counters: g.counters, depth: null, normals: null, reflectivity: null, velocity: null, diffuse: this.textures[0].storage, specular: this.textures[1].storage, version: 0 };
   }
@@ -153,6 +181,13 @@ class View {
     t.depth = inputs.depth;
     t.normals = inputs.normals;
     t.version = v;
+    this.volumeInputs.lights = lights;
+    this.volumeInputs.version = v;
+    const r = this.requestInputs;
+    r.lights = lights;
+    r.depth = inputs.depth;
+    r.normals = inputs.normals;
+    r.version = v;
     const sh = this.shadeInputs;
     sh.lights = lights;
     sh.depth = inputs.depth;
@@ -179,11 +214,14 @@ class View {
     this.raw.destroy();
     this.sampling.dispose();
     this.trace.dispose();
+    this.vsm.dispose();
     this.shade.dispose();
     this.denoise.dispose();
+    this.volume?.dispose();
     this.readback.dispose();
     for (const t of this.textures) t.destroy();
     this.debug?.dispose();
+    this.energy?.dispose();
     this.debugTexture?.destroy();
     this.referencePass?.dispose();
   }
@@ -219,7 +257,9 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
     lost = true;
   });
   // Compiled once per device (the views' kernels share these modules).
-  const probes = [DEPTH_CHAIN_KERNEL, LIGHT_GRID_KERNEL, SAMPLING_KERNEL, traceKernel(), SHADE_KERNEL, denoiseKernel(options.quality)].map((spec) => new GpuKernel(device, spec));
+  // Every trace variant, the request kernel and the volume's variants too (T20, T27, T31): no pipeline is made mid-frame
+  // when maps, fog or a field arrive.
+  const probes = [DEPTH_CHAIN_KERNEL, LIGHT_GRID_KERNEL, SAMPLING_KERNEL, ...traceKernels(), VSM_REQUEST_KERNEL, ...(tier.volumeSamples > 0 ? volumeKernels() : []), SHADE_KERNEL, denoiseKernel(options.quality)].map((spec) => new GpuKernel(device, spec));
   const compiled = Promise.all(probes.map((k) => k.ready)).then((all) => all.flat());
 
   const write = (buffer: GpuBuffer, words: Uint32Array): void => commands.write(buffer, 0, words);
@@ -296,6 +336,7 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       v.cut = state.cut || resized || v.frame === 0 || v.restart;
       v.restart = false;
       v.referenceFrames = !v.reference || v.cut || moved ? 0 : v.referenceFrames;
+      v.encoded = false;
       f[PARAMS.SIZE] = state.width;
       f[PARAMS.SIZE + 1] = state.height;
       f[PARAMS.INVERSE_SIZE] = 1 / Math.max(1, state.width);
@@ -344,7 +385,7 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       if (v.width === 0 || v.height === 0) return;
       v.words[PARAMS.LIGHT_COUNT] = table.count;
       commands.write(v.params, 0, v.words);
-      v.readback.request(commands, v.grid.buffers.counters);
+      v.readback.request(commands, v.grid.buffers.counters, v.measureEnergy ? energyBlocks(v.width, v.height) : 0);
       if (inputs.version !== v.boundInputs || table.version !== v.boundTable) {
         v.boundInputs = inputs.version;
         v.boundTable = table.version;
@@ -354,6 +395,27 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       v.chain.encode(encoder, inputs.depth, inputs.version, v.width, v.height, v.far);
       v.grid.encode(encoder, v.gridInputs, v.width, v.height);
       v.sampling.encode(encoder, v.samplingInputs, s.width, s.height);
+      const maps = inputs.virtualMaps ?? null;
+      if (maps) {
+        // T20: the samples' page requests, then the maps' page work and raster, then the trace reads the pages.
+        commands.write(v.vsm.params, 0, v.vsm.paramWords(maps));
+        v.vsm.encode(encoder, v.requestInputs, maps, s.width, s.height);
+        maps.drawPages(encoder);
+        if (maps !== v.mapsFrom || maps.version !== v.mapsVersion) {
+          v.mapsFrom = maps;
+          v.mapsVersion = maps.version;
+          const t = v.traceMaps;
+          t.maps = maps.maps;
+          t.pageTable = maps.pageTable;
+          t.lists = maps.lists;
+          t.items = maps.items;
+          t.staticPool = maps.staticPool;
+          t.compositePool = maps.compositePool;
+          t.version++;
+        }
+      }
+      v.traceInputs.virtualMaps = maps ? v.traceMaps : null;
+      v.traceInputs.distanceField = inputs.distanceField ?? null;
       v.trace.encode(encoder, v.traceInputs, s.width, s.height);
       v.shade.encode(encoder, v.shadeInputs, v.width, v.height);
       if (v.reference) {
@@ -363,8 +425,23 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
         v.referenceFrames = Math.min(REFERENCE_FRAMES, v.referenceFrames + 1);
       } else v.denoise.encode(encoder, v.denoiseInputs, v.width, v.height);
       v.readback.setReferenceFrames(v.reference ? v.referenceFrames : 0);
+      if (v.measureEnergy) {
+        const inputs = (v.energyInputs ??= { params: v.params, diffuse: v.textures[0].storage, specular: v.textures[1].storage, counters: v.grid.buffers.counters, version: 0 });
+        (v.energy ??= new ManyLightsEnergy(device)).encode(encoder, inputs, v.width, v.height);
+      }
       if (v.debugMode >= 0) encodeDebug(encoder, v);
+      v.volumeInputs.virtualMaps = v.traceInputs.virtualMaps;
+      v.volumeInputs.distanceField = v.traceInputs.distanceField;
+      v.encoded = true;
       v.frame = (v.frame + 1) % 0x40000000;
+    },
+
+    encodeVolume(encoder: GpuEncoder, id: ManyLightsViewId, grid: ManyLightsVolumeGrid): ManyLightsVolume | null {
+      if (lost) return null;
+      const v = viewOf(id);
+      if (!v.volume || !v.encoded || grid.columns <= 0 || grid.rows <= 0 || grid.slices <= 0) return null;
+      commands.write(v.volume.params, 0, v.volume.paramWords(grid, v.tier.volumeSamples));
+      return v.volume.encode(encoder, v.volumeInputs, grid);
     },
 
     outputs(id: ManyLightsViewId): ManyLightsOutputs {
@@ -390,6 +467,10 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       v.reference = on;
       v.referenceFrames = 0;
       if (!on) v.restart = true;
+    },
+
+    setEnergy(id: ManyLightsViewId, on: boolean): void {
+      viewOf(id).measureEnergy = on;
     },
 
     dispose(): void {

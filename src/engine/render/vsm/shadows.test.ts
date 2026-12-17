@@ -218,6 +218,8 @@ describe("createVirtualShadows (ADR 0782)", () => {
     // Wave 4: the projection's filter and bias for the light (SMRT's sphere, the Light's normal bias).
     expect([lf[row + LIGHT.SOFTNESS], lf[row + LIGHT.NORMAL_BIAS]]).toEqual([0.25, expect.closeTo(0.03, 6)]);
     expect(lights[row + LIGHT.WORDS + LIGHT.FIRST_MAP]).toBe(NONE); // light 999 isn't in setMaps
+    // ADR 0783 T20: the same first row through the port, for the many-lights samples; −1 for a light without maps.
+    expect([shadows.localMap(42), shadows.localMap(999)]).toEqual([14, -1]);
     // The same depth next frame: its bind group is kept; a new one is bound when the texture changes.
     const groups = made.groups;
     shadows.markView(enc, view, viewState());

@@ -108,6 +108,102 @@ describe("createManyLights", () => {
       "pipeline spatial",
     ]);
   });
+  it("with the frame's virtual maps: requests their pages after sampling, has them drawn, then traces them (T20)", () => {
+    const { gpu, ml } = setup();
+    ml.setLights([light(0), { ...light(2), virtualMap: 3 }], 2);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    const enc = gpu.encoder();
+    const b = (label: string) => ({ label, destroy() {} });
+    const maps = {
+      maps: b("vsm maps"),
+      pageTable: b("vsm table"),
+      lists: b("vsm lists"),
+      items: b("vsm items"),
+      requests: b("vsm requests"),
+      staticPool: { pool: "static" },
+      compositePool: { pool: "composite" },
+      staticColumns: 16,
+      compositeColumns: 8,
+      localBias: 0.5,
+      version: 1,
+      drawPages: (e: typeof enc) => e.log.push("drawPages"),
+    };
+    ml.encodeView(enc, v, { ...inputs, virtualMaps: maps });
+    const steps = enc.log.filter((l) => l.startsWith("pipeline") || l === "drawPages");
+    const lists = steps.indexOf("pipeline lists");
+    expect(steps.slice(lists + 1, lists + 6)).toEqual(["pipeline main", "pipeline main", "drawPages", "pipeline main", "pipeline main"]);
+    // The request kernel binds the core's request mask; the trace binds the pools after the chain.
+    expect(gpu.groups.some((g) => g.entries.some((e) => e.binding === 7 && (e.resource as { buffer?: unknown }).buffer === maps.requests))).toBe(true);
+    const trace = gpu.groups.find((g) => g.entries.some((e) => e.binding === 11 && e.resource === maps.staticPool))!;
+    expect(trace.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    const words = gpu.commands.writes.filter((w) => w.buffer.label === "many lights vsm params").at(-1)!.words;
+    expect([words[0], words[1], new Float32Array(new Uint32Array(words).buffer)[2]]).toEqual([16, 8, 0.5]);
+    // Without them nothing requests and nothing draws pages.
+    const plain = gpu.encoder();
+    ml.setView(v, state());
+    ml.encodeView(plain, v, inputs);
+    expect(plain.log.filter((l) => l.startsWith("pipeline main")).length).toBe(steps.filter((l) => l.startsWith("pipeline main")).length - 1);
+  });
+  it("measures the lighting's energy after the filters only while asked, on the view's counters (§11)", () => {
+    const { gpu, ml } = setup();
+    ml.setLights([light(0)], 1);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    const plain = gpu.encoder();
+    ml.encodeView(plain, v, inputs);
+    ml.setEnergy(v, true);
+    ml.setView(v, state());
+    const enc = gpu.encoder();
+    ml.encodeView(enc, v, inputs);
+    const passes = (e: typeof enc) => e.log.filter((l) => l.startsWith("pipeline"));
+    expect(passes(enc)).toEqual([...passes(plain), "pipeline main"]);
+    const energy = gpu.groups.at(-1)!;
+    expect(energy.entries).toHaveLength(4);
+    ml.setEnergy(v, false);
+    ml.setView(v, state());
+    const off = gpu.encoder();
+    ml.encodeView(off, v, inputs);
+    expect(passes(off)).toEqual(passes(plain));
+  });
+  it("hands the scene's distance field to the trace and the volume (T31)", () => {
+    const grid = { columns: 160, rows: 90, slices: 64, start: 0.5, end: 100, anisotropy: 0.2, frame: 3 };
+    const { gpu, ml } = setup("medium");
+    ml.setLights([light(0)], 1);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    const b = (label: string) => ({ label, destroy() {} });
+    const field = { clipmaps: [{ k: 0 }, { k: 1 }, { k: 2 }, { k: 3 }], uniforms: b("field uniforms"), counters: b("field counters"), version: 1 };
+    ml.encodeView(gpu.encoder(), v, { ...inputs, distanceField: field });
+    ml.encodeVolume(gpu.encoder(), v, grid);
+    const bound = gpu.groups.filter((g) => g.entries.some((e) => (e.resource as { buffer?: unknown }).buffer === field.counters));
+    // The trace (after its chain at 6) and the volume (after its chain at 4).
+    expect(bound.map((g) => g.entries.find((e) => e.resource === field.clipmaps[0])!.binding)).toEqual([7, 5]);
+  });
+  it("records the froxel volume after the view's passes, with its maps; none before them or on a tier without it (T27)", () => {
+    const grid = { columns: 160, rows: 90, slices: 64, start: 0.5, end: 100, anisotropy: 0.2, frame: 3 };
+    const { gpu, ml, textures } = setup("medium");
+    ml.setLights([light(0)], 1);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    expect(ml.encodeVolume(gpu.encoder(), v, grid)).toBeNull(); // not encoded this frame
+    ml.encodeView(gpu.encoder(), v, inputs);
+    const enc = gpu.encoder();
+    const volume = ml.encodeVolume(enc, v, grid)!;
+    expect(enc.log.filter((l) => l.startsWith("pipeline"))).toEqual(["pipeline main"]);
+    expect(volume).toMatchObject({ columns: 80, rows: 45, slices: 32, version: 1 });
+    expect(textures.at(-1)).toBe("many lights volume 480x270");
+    expect(gpu.commands.writes.at(-1)!.buffer.label).toBe("many lights volume params");
+    // The next frame wants its own encodeView first.
+    ml.setView(v, state());
+    expect(ml.encodeVolume(gpu.encoder(), v, grid)).toBeNull();
+    const low = setup("low");
+    const lv = low.ml.addView()!;
+    low.ml.setView(lv, state());
+    low.ml.encodeView(low.gpu.encoder(), lv, inputs);
+    expect(low.ml.encodeVolume(low.gpu.encoder(), lv, grid)).toBeNull();
+  });
+
   it("writes the view's parameters: tiles, the tier, the sample grid, the cut on the first frame", () => {
     for (const q of ["low", "medium", "high"] as ManyLightsLevel[]) {
       const { gpu, ml } = setup(q);

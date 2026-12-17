@@ -28,7 +28,17 @@
  *   same average visibility: Heitz, Hill and McGuire, "Combining Analytic Direct Illumination and Stochastic Shadows"
  *   (I3D 2018), the record's "stochastic shadows only" path. The whole light takes the ratio, not only the extra lobes:
  *   those lobes change the base layer per light too (clear coat's 1 − F over it, the anisotropic and iridescent GGX), so
- *   the pass's isotropic base lighting would be the wrong base for them.
+ *   the pass's isotropic base lighting would be the wrong base for them. The built-in shaders that replace a light's
+ *   lobes (T30) take the same path: hair (`MYCO_HAIR`, Marschner's R, TRT and TT), the eye (`MYCO_EYE`, the caustic
+ *   over the iris, under its clear-coat cornea) and skin when its lobes differ from the base layer per light
+ *   (`MYCO_SKIN_PREINTEGRATED`, `MYCO_SKIN_DUAL`, `MYCO_SSS_POWER`; skin on the subsurface pass with one lobe is the
+ *   base layer's and takes the pass). Their plugins come before this one, so their defines are set when it reads them.
+ * - **Blended draws: the froxel ratio** (§7, T29; `MYCO_MANY_LIGHTS_FROXEL`). A draw that doesn't read the pass's
+ *   textures (the transparent queues: no geometry-pass depth) by a camera whose pass samples a froxel volume for its fog
+ *   (`setManyLightsFroxels`, volumetric fog's task) keeps the container's light in Babylon's loop, its `shadow` multiplied
+ *   by the volume's ratio at the fragment's world position (`MANY_LIGHTS_FROXEL`: the fog's projection and slice
+ *   distribution, blended between the volume's two nearest slices): a froxel wide, but smoke, glass and particles go
+ *   dark in an alley's shade. Without volumetric fog there is no volume and they stay unshadowed, as before.
  *
  * Not public API (ADR 0010).
  */
@@ -47,7 +57,9 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import type { ManyLightsVolume } from "../manyLights/index";
 import { drawsGeometryOnly } from "./geometryOnly";
+import { MANY_LIGHTS_FROXEL, MANY_LIGHTS_FROXELS as FROXELS } from "./manyLightsFroxel";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 import { drawTakesPart } from "./queues";
@@ -58,8 +70,20 @@ export interface ManyLightsViewTextures {
   readonly specular: BaseTexture;
 }
 
+/**
+ * A camera's froxel volume as blended draws read it (T29): the volume (`ManyLightsVolume`), its texture, and volumetric
+ * fog's lookup floats for the camera (`heightFog.ts`'s `VOLUMETRIC_VIEW_FLOATS`: info, grid, the view's rows,
+ * projection terms), read at each draw.
+ */
+export interface ManyLightsFroxels {
+  readonly texture: BaseTexture;
+  readonly volume: ManyLightsVolume;
+  readonly lookup: Float32Array;
+}
+
 interface SceneState {
   readonly cameras: Map<Camera, ManyLightsViewTextures>;
+  readonly froxels: Map<Camera, ManyLightsFroxels>;
   placeholder: RawTexture | null;
   /** The rig feeds the pass every lit area light (`setManyLightsAreas`). */
   areas: boolean;
@@ -69,7 +93,7 @@ const states = new WeakMap<Scene, SceneState>();
 
 function stateOf(scene: Scene): SceneState {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { cameras: new Map(), placeholder: null, areas: false }));
+  if (!s) states.set(scene, (s = { cameras: new Map(), froxels: new Map(), placeholder: null, areas: false }));
   return s;
 }
 
@@ -83,6 +107,19 @@ export function setManyLightsView(scene: Scene, camera: Camera, textures: ManyLi
   if (textures) s.cameras.set(camera, textures);
   else s.cameras.delete(camera);
   if (!!was !== !!textures) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal Volumetric fog's task (ADR 0783 T29): `camera`'s blended draws take the container's light × the froxel
+ * ratio of `froxels` (null: no volume any more). Gaining or losing it marks the scene's materials dirty.
+ */
+export function setManyLightsFroxels(scene: Scene, camera: Camera, froxels: ManyLightsFroxels | null): void {
+  if (!froxels && !states.has(scene)) return;
+  const s = stateOf(scene);
+  const was = s.froxels.get(camera);
+  if (froxels) s.froxels.set(camera, froxels);
+  else s.froxels.delete(camera);
+  if (!!was !== !!froxels) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
 }
 
 /**
@@ -123,10 +160,22 @@ function placeholder(scene: Scene, s: SceneState): RawTexture {
   return s.placeholder;
 }
 
-/** Whether `material` has a lobe the pass doesn't shade (§1: the pass shades the isotropic base layer only). */
-function extraLobes(material: Material): boolean {
+/**
+ * The built-in shaders' defines that mean a light's lobes are their own (T30): hair, the eye, and skin's pre-integrated
+ * diffuse, second specular lobe and diffuse shading power (`hairMaterial.ts`, `eyeMaterial.ts`, `skinMaterial.ts`).
+ */
+const OWN_LOBES = ["MYCO_HAIR", "MYCO_EYE", "MYCO_SKIN_PREINTEGRATED", "MYCO_SKIN_DUAL", "MYCO_SSS_POWER"] as const;
+
+/**
+ * Whether `material` has a lobe the pass doesn't shade (§1: the pass shades the isotropic base layer only): one of
+ * Babylon's, or a built-in shader's own (`OWN_LOBES`, read from the draw's `defines`).
+ */
+function extraLobes(material: Material, defines: MaterialDefines): boolean {
   const m = material as PBRMaterial;
-  return !!(m.clearCoat?.isEnabled || m.sheen?.isEnabled || m.anisotropy?.isEnabled || m.iridescence?.isEnabled || m.subSurface?.isTranslucencyEnabled);
+  if (m.clearCoat?.isEnabled || m.sheen?.isEnabled || m.anisotropy?.isEnabled || m.iridescence?.isEnabled || m.subSurface?.isTranslucencyEnabled) return true;
+  const d = defines as unknown as Record<string, unknown>;
+  for (let i = 0; i < OWN_LOBES.length; i++) if (d[OWN_LOBES[i]!] === true) return true;
+  return false;
 }
 
 class ManyLightsDefines extends MaterialDefines {
@@ -135,10 +184,23 @@ class ManyLightsDefines extends MaterialDefines {
   MYCO_MANY_LIGHTS_RATIO = false;
   /** Under the pass (either form), the rig feeds it the area lights too (`setManyLightsAreas`). */
   MYCO_MANY_LIGHTS_AREAS = false;
+  /** A blended draw by a camera with a froxel volume: the container's light × the froxel ratio (T29). */
+  MYCO_MANY_LIGHTS_FROXEL = false;
 }
 
 const DIFFUSE = "mycoManyLightsDiffuse";
 const SPECULAR = "mycoManyLightsSpecular";
+/** The froxel ratio's uniforms (vec4s), in `mycoManyFroxelRatio`'s argument order after the point. */
+const FROXEL_UNIFORMS = ["mycoManyFroxelView0", "mycoManyFroxelView1", "mycoManyFroxelView2", "mycoManyFroxelProj", "mycoManyFroxelProj2", "mycoManyFroxelInfo", "mycoManyFroxelLayout", "mycoManyFroxelAtlas"] as const;
+
+const FROXEL_WGSL = `#ifdef MYCO_MANY_LIGHTS_FROXEL
+${MANY_LIGHTS_FROXEL.text("wgsl")}
+#endif
+`;
+const FROXEL_GLSL = `#ifdef MYCO_MANY_LIGHTS_FROXEL
+${MANY_LIGHTS_FROXEL.text("glsl")}
+#endif
+`;
 
 const WGSL_DEFINITIONS = `#if defined(MYCO_MANY_LIGHTS) || defined(MYCO_MANY_LIGHTS_RATIO)
 var ${DIFFUSE}Sampler: sampler;
@@ -180,20 +242,29 @@ specularBase += texelFetch(${SPECULAR}, mycoManyPixel, 0).rgb;
 const WGSL_BEFORE_LIGHTS = `#ifdef MYCO_MANY_LIGHTS_RATIO
 let mycoManyRatio = textureLoad(${DIFFUSE}, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), vec2f(textureDimensions(${DIFFUSE})) - 1.0)), 0).a;
 #endif
+#ifdef MYCO_MANY_LIGHTS_FROXEL
+let mycoManyRatio = mycoManyFroxelRatio(fragmentInputs.vPositionW, ${FROXEL_UNIFORMS.map((u) => `uniforms.${u}`).join(", ")});
+#endif
 `;
 const GLSL_BEFORE_LIGHTS = `#ifdef MYCO_MANY_LIGHTS_RATIO
 float mycoManyRatio = texelFetch(${DIFFUSE}, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(${DIFFUSE}, 0) - 1), 0).a;
 #endif
+#ifdef MYCO_MANY_LIGHTS_FROXEL
+float mycoManyRatio = mycoManyFroxelRatio(vPositionW, ${FROXEL_UNIFORMS.join(", ")});
+#endif
 `;
 
 /**
- * @internal Light {X}'s statement at the `lightShadow` point (ADR 0783 §1, the ratio for extra lobes): the container's
- * light is shadowed by the pass's ratio. The contact-shadow plugin, which owns the point, appends it (Babylon would
+ * @internal Light {X}'s statement at the `lightShadow` point (ADR 0783 §1, the ratio for extra lobes; §7, the froxel
+ * ratio for blended draws, T29): the container's light is shadowed by the pass's ratio. The contact-shadow plugin, which owns the point, appends it (Babylon would
  * duplicate the light loop for a second plugin's code there); compiled out without `MYCO_MANY_LIGHTS_RATIO`. The same
  * text in both languages.
  */
 export function manyLightsRatioPerLight(): string {
   return [
+    "#if defined(MYCO_MANY_LIGHTS_FROXEL) && defined(CLUSTLIGHT{X})",
+    "shadow *= mycoManyRatio;",
+    "#endif",
     "#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(CLUSTLIGHT{X})",
     "shadow *= mycoManyRatio;",
     "#endif",
@@ -208,6 +279,32 @@ export function manyLightsRatioPerLight(): string {
  * while the rig feeds the pass every area light (T23).
  */
 const SKIP = "defined(CLUSTLIGHT{X}) && defined(MYCO_MANY_LIGHTS) || defined(AREALIGHT{X}) && defined(MYCO_MANY_LIGHTS) && defined(MYCO_MANY_LIGHTS_AREAS)";
+
+/**
+ * A blended draw's froxel ratio (T29): the camera's volume and the fog's lookup; a camera that lost its volume binds the
+ * placeholder (a ratio of 1) until the draw compiles again.
+ */
+function bindFroxels(ubo: UniformBuffer, scene: Scene): void {
+  const camera = scene.activeCamera;
+  const s = stateOf(scene);
+  const f = camera ? s.froxels.get(camera) : undefined;
+  if (!f) {
+    ubo.updateFloat4("mycoManyFroxelLayout", 1, 1, 1, 1);
+    ubo.updateFloat4("mycoManyFroxelAtlas", 1, 1, 0, 0);
+    ubo.setTexture(FROXELS, placeholder(scene, s));
+    return;
+  }
+  const L = f.lookup, v = f.volume;
+  ubo.updateFloat4("mycoManyFroxelView0", L[8]!, L[9]!, L[10]!, L[11]!);
+  ubo.updateFloat4("mycoManyFroxelView1", L[12]!, L[13]!, L[14]!, L[15]!);
+  ubo.updateFloat4("mycoManyFroxelView2", L[16]!, L[17]!, L[18]!, L[19]!);
+  ubo.updateFloat4("mycoManyFroxelProj", L[20]!, L[21]!, L[22]!, L[23]!);
+  ubo.updateFloat4("mycoManyFroxelProj2", L[24]!, L[25]!, L[26]!, L[27]!);
+  ubo.updateFloat4("mycoManyFroxelInfo", L[1]!, L[2]!, L[3]!, 0);
+  ubo.updateFloat4("mycoManyFroxelLayout", v.columns, v.rows, v.slices, v.tilesAcross);
+  ubo.updateFloat4("mycoManyFroxelAtlas", v.width, v.height, 0, 0);
+  ubo.setTexture(FROXELS, f.texture);
+}
 
 /** @internal The many-lights pass on one PBR material (ADR 0783 §1). */
 export class MycoManyLightsPlugin extends MycoMaterialPlugin {
@@ -226,24 +323,35 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
 
   override prepareDefines(defines: ManyLightsDefines, scene: Scene, mesh: AbstractMesh): void {
     const pass = !drawsGeometryOnly(scene) && manyLightsView(scene, scene.activeCamera) !== null && drawTakesPart(mesh, this._material, "contactShadows");
-    const lobes = pass && extraLobes(this._material);
+    const lobes = pass && extraLobes(this._material, defines);
     defines.MYCO_MANY_LIGHTS = pass && !lobes;
     defines.MYCO_MANY_LIGHTS_RATIO = lobes;
     defines.MYCO_MANY_LIGHTS_AREAS = pass && (states.get(scene)?.areas ?? false);
+    // T29: a draw that doesn't read the textures, by a camera with the pass and a froxel volume.
+    const camera = scene.activeCamera;
+    defines.MYCO_MANY_LIGHTS_FROXEL = !pass && !drawsGeometryOnly(scene) && !!camera && manyLightsView(scene, camera) !== null && !!states.get(scene)?.froxels.has(camera) && !drawTakesPart(mesh, this._material, "contactShadows");
   }
 
   override fragmentTextures(defines: MaterialDefines): number {
     const d = defines as unknown as ManyLightsDefines;
-    return d.MYCO_MANY_LIGHTS ? 2 : d.MYCO_MANY_LIGHTS_RATIO ? 1 : 0;
+    return d.MYCO_MANY_LIGHTS ? 2 : d.MYCO_MANY_LIGHTS_RATIO || d.MYCO_MANY_LIGHTS_FROXEL ? 1 : 0;
   }
 
   override getSamplers(samplers: string[]): void {
-    samplers.push(DIFFUSE, SPECULAR);
+    samplers.push(DIFFUSE, SPECULAR, FROXELS);
+  }
+
+  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
+    return { ubo: FROXEL_UNIFORMS.map((name) => ({ name, size: 4, type: "vec4" })), fragment: "" };
   }
 
   /** Every draw: the camera's textures (a draw whose camera lost the pass reads black until it compiles without it). */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
     const d = subMesh?.materialDefines as ManyLightsDefines | null;
+    if (d?.MYCO_MANY_LIGHTS_FROXEL) {
+      bindFroxels(ubo, scene);
+      return;
+    }
     if (!d?.MYCO_MANY_LIGHTS && !d?.MYCO_MANY_LIGHTS_RATIO) return;
     const t = manyLightsView(scene, scene.activeCamera);
     // A camera that lost the pass: no lighting from it, and a ratio of 1 (unshadowed), until the draw compiles again.
@@ -256,7 +364,7 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
     if (shaderType !== "fragment") return null;
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
+      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS + FROXEL_WGSL : GLSL_DEFINITIONS + FROXEL_GLSL,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? WGSL_BEFORE_LIGHTS : GLSL_BEFORE_LIGHTS,
       ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { lightSkip: SKIP, lightTotals: wgsl ? WGSL_TOTALS : GLSL_TOTALS }),
     };

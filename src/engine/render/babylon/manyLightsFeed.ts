@@ -47,7 +47,7 @@ interface FedLight {
   castShadows: boolean;
   sourceRadius: number;
   shadowSoftness: number;
-  readonly virtualMap: number;
+  virtualMap: number;
 }
 
 
@@ -82,6 +82,19 @@ export class ManyLightsFeed {
   frame = 0;
   /** Area lights among this frame's (the task fetches the LTC tables for the first). */
   areas = 0;
+  /** Each fed light's Babylon light `uniqueId` (the virtual shadow maps' light id, ADR 0783 T22). */
+  readonly ids: number[] = [];
+
+  /**
+   * ADR 0783 T22: fed light `i`'s first row in the virtual shadow maps' map table this frame (−1: none); true when it
+   * changed (the task then hands the table the lights again).
+   */
+  setVirtualMap(i: number, row: number): boolean {
+    const s = this.slots[i]!;
+    if (s.virtualMap === row) return false;
+    s.virtualMap = row;
+    return true;
+  }
 
   /** Start this frame's list. */
   begin(): void {
@@ -100,6 +113,7 @@ export class ManyLightsFeed {
       s = { type: "point", position: [0, 0, 0], direction: [0, 0, 1], axisX: [1, 0, 0], axisY: [0, 1, 0], areaShape: "rectangle", width: 0, height: 0, range: 0, color: [0, 0, 0], spotAngle: 60, spotSoftness: 0, iesRow: -1, castShadows: false, sourceRadius: 0, shadowSoftness: 0, virtualMap: -1 };
       this.slots.push(s);
     }
+    this.ids[this.count] = light.uniqueId;
     this.count++;
     s.type = l.type === "spot" ? "spot" : l.type === "area" ? "area" : "point";
     const p = light.position;

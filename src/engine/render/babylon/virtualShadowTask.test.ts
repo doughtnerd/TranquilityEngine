@@ -11,7 +11,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { allocationsIn } from "../../tests/allocationProfile";
-import { addVirtualShadowView, setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun } from "./virtualShadowTask";
+import { addVirtualShadowView, setVirtualShadowRequests, virtualShadowLocalMap, virtualShadowMapsFor, virtualShadowRequest, virtualShadowsRun } from "./virtualShadowTask";
 
 const SUN = { direction: { x: 0, y: -1, z: 0 }, uniqueId: 7 };
 const LIGHT = { type: "directional", shadowQuality: "pcss" as const, shadowNormalBias: 0.02, shadowSoftness: 2, lightSize: 0.5 };
@@ -41,6 +41,29 @@ describe("virtual shadow task", () => {
     // Hard: the Light asks for PCF, or the tier has no soft shadows.
     expect([virtualShadowRequest(lamp, { ...spot, shadowQuality: "pcf" }, true, true).softness, virtualShadowRequest(lamp, spot, true, false).filter]).toEqual([0, "pcf"]);
     expect(virtualShadowRequest(lamp, spot, true, false).softness).toBe(0);
+  });
+
+  it("marks a local light the many-lights pass samples, with its Light's shadowMethod; auto otherwise (ADR 0783 T22)", () => {
+    const lamp = { uniqueId: 12, position: { x: 1, y: 2, z: 3 }, range: 8 };
+    const spot = { type: "spot", shadowQuality: "pcf" as const, shadowNormalBias: 0.03, shadowSoftness: 0.3, shadowMethod: "shadowMap" as const };
+    const sampled = virtualShadowRequest(lamp, spot, true, true, undefined, true);
+    expect([sampled.sampled, sampled.shadowMethod]).toEqual([true, "shadowMap"]);
+    const plain = virtualShadowRequest(lamp, spot, true, true);
+    expect([plain.sampled, plain.shadowMethod]).toEqual([false, "auto"]);
+    // Kept requests follow it both ways; the sun is never sampled.
+    expect(virtualShadowRequest(lamp, { ...spot, shadowMethod: "traced" }, true, true, plain, true)).toMatchObject({ sampled: true, shadowMethod: "traced" });
+    expect(virtualShadowRequest(lamp, spot, true, true, plain)).toMatchObject({ sampled: false, shadowMethod: "auto" });
+    expect(virtualShadowRequest(SUN, LIGHT, true, true, undefined, true)).toMatchObject({ sampled: false, shadowMethod: "auto" });
+  });
+
+  it("gives the many-lights pass no maps where the camera has no virtual shadow task or the scene no maps (T22)", () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const camera = new FreeCamera("c", new Vector3(0, 1, -5), scene);
+    expect(virtualShadowMapsFor(camera)).toBeNull();
+    expect(virtualShadowLocalMap(scene, 12)).toBe(-1);
+    scene.dispose();
+    engine.dispose();
   });
 
   it("updates the rig's kept request in place, allocating nothing (W1-A)", async () => {

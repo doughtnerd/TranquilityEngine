@@ -15,8 +15,10 @@
  *   once; the camera's view, its last frame's view-projection, its cut (`CameraCutDetector`, as TAA's) and exposure are
  *   copied in place. **When the pass runs** (`execute`): the geometry targets' GPU views (made again only for a new
  *   texture), this frame's internal sub-rectangle (`ViewportScale`, from its bottom-left: texture row 0, as the kernels
- *   read and write), then the compute passes on Babylon's render encoder, outside any render pass. Then the camera's
- *   draws read the pass's textures (`manyLightsMaterial.ts`'s `setManyLightsView`).
+ *   read and write), the camera's virtual shadow maps where it has them (`virtualShadowMapsFor`, T22: this runs before
+ *   the camera's virtual shadow task, so it records the frame's map work and the view's marking first; then each fed
+ *   shadow-casting light's map row goes to the table), then the compute passes on Babylon's render encoder, outside any
+ *   render pass. Then the camera's draws read the pass's textures (`manyLightsMaterial.ts`'s `setManyLightsView`).
  * - **A camera that stops running the pass** (the graph rebuilt without it, the tier switched off) is taken out of the
  *   materials' registry at the next frame's first request, so they compile the clustered loop back in. A graph rebuilt
  *   with the camera keeps it registered: its new view brings new textures and nothing recompiles.
@@ -40,18 +42,20 @@ import { onceWarner } from "../../core/onceWarnings";
 import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import type { GpuDevice } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
-import { manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
+import { MANY_LIGHTS_TIERS, manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
 import { createManyLights } from "../manyLights/create";
-import type { ManyLights, ManyLightsCounters, ManyLightsDebugMode, ManyLightsTexture, ManyLightsViewId } from "../manyLights/index";
+import type { ManyLights, ManyLightsCounters, ManyLightsDebugMode, ManyLightsDistanceField, ManyLightsTexture, ManyLightsViewId, ManyLightsVirtualMaps, ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
 import type { ManyLightsPlan } from "../passPlan";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import { areaLightTableFloats } from "./areaLightTables";
 import type { CameraView } from "./cameraView";
 import { provideFramePasses, type FramePassContext, type FramePassTasks, type ManyLightsFramePasses } from "./framePasses";
 import type { GeometryHandles } from "./geometryPasses";
+import { sceneDistanceField } from "./distanceFieldTask";
 import { setManyLightsView } from "./manyLightsMaterial";
 import { manyLightsFeed } from "./manyLightsFeed";
 import { cameraJitter } from "./taaJitter";
+import { virtualShadowLocalMap, virtualShadowMapsFor } from "./virtualShadowTask";
 import type { ViewportScale } from "./viewportScale";
 
 /** The views one module holds: the cameras of a frame that run the pass. */
@@ -105,6 +109,8 @@ class ManyLightsHost {
   generation = 0;
   /** The module's kernels compiled. */
   ready = false;
+  /** The quality's tier samples a froxel volume for fog (§7). */
+  samplesVolume = false;
   /** A compile error: the pass stays off on this scene. */
   failed = false;
   private quality: ManyLightsLevel | null = null;
@@ -120,6 +126,8 @@ class ManyLightsHost {
   debugCamera: Camera | null = null;
   debugMode: ManyLightsDebugMode | null = null;
   reference = false;
+  /** Whether the views measure their lighting's energy (`Graphics.frameStats.lightEnergy` is read, §11). */
+  energy = false;
   /** Each registered camera and the scene frame it last ran the pass in. */
   private readonly ran = new Map<Camera, number>();
   private swept = -1;
@@ -154,6 +162,7 @@ class ManyLightsHost {
     if (old) this.commands.submitted(() => old.dispose());
     if (quality !== this.quality) this.maxWidth = this.maxHeight = 0;
     this.quality = quality;
+    this.samplesVolume = MANY_LIGHTS_TIERS[quality].fog === "sampled" && MANY_LIGHTS_TIERS[quality].volumeSamples > 0;
     this.maxWidth = Math.max(this.maxWidth, width);
     this.maxHeight = Math.max(this.maxHeight, height);
     this.module = createManyLights(this.device, this.commands, { quality, maxWidth: this.maxWidth, maxHeight: this.maxHeight, views: MAX_VIEWS, rg11b10: false, textures: this.textures });
@@ -170,6 +179,22 @@ class ManyLightsHost {
       }
       this.ready = true;
     });
+  }
+
+  /**
+   * ADR 0783 T20, T22: each fed shadow-casting light's first virtual map row this frame (`maps` null: none), the table
+   * given the lights again when a row changed. After the frame's virtual shadow work (`virtualShadowMapsFor`).
+   */
+  mapLights(maps: ManyLightsVirtualMaps | null): void {
+    const feed = manyLightsFeed(this.scene);
+    const module = this.module;
+    if (!module) return;
+    let changed = false;
+    for (let i = 0; i < feed.count; i++) {
+      const row = maps !== null && feed.lights[i]!.castShadows ? virtualShadowLocalMap(this.scene, feed.ids[i]!) : -1;
+      if (feed.setVirtualMap(i, row)) changed = true;
+    }
+    if (changed) module.setLights(feed.lights, feed.count);
   }
 
   /** This frame's lights, from the rig's feed, once a frame. */
@@ -239,6 +264,10 @@ interface Inputs {
   reflectivity: unknown;
   velocity: unknown;
   version: number;
+  /** The frame's virtual shadow maps (ADR 0783 T20, T22), null without. */
+  virtualMaps: ManyLightsVirtualMaps | null;
+  /** The scene's distance field (ADR 0783 T31), null while none runs. */
+  distanceField: ManyLightsDistanceField | null;
 }
 
 const scratch = new Matrix();
@@ -267,7 +296,7 @@ class ManyLightsTask extends FrameGraphTask {
   /** This frame's world to clip, the next frame's `previousClip`. */
   private readonly clip = new Float32Array(16);
   private readonly cuts = new CameraCutDetector();
-  private readonly inputs: Inputs = { depth: null, normals: null, reflectivity: null, velocity: null, version: 0 };
+  private readonly inputs: Inputs = { depth: null, normals: null, reflectivity: null, velocity: null, version: 0, virtualMaps: null, distanceField: null };
   /** The GPU textures behind `inputs`, to see a new one. */
   private readonly sources: (GpuTextureLike | null)[] = [null, null, null, null];
   private readonly handles: readonly FrameGraphTextureHandle[];
@@ -275,6 +304,8 @@ class ManyLightsTask extends FrameGraphTask {
   private viewGeneration = -1;
   private outputsVersion = -1;
   private updated = false;
+  readonly graph: FrameGraph;
+  private volumeVersion = -1;
 
   constructor(
     name: string,
@@ -285,6 +316,8 @@ class ManyLightsTask extends FrameGraphTask {
     geometry: Readonly<GeometryHandles>,
   ) {
     super(name, graph);
+    this.graph = graph;
+    cameraTasks.set(camera, this);
     host.tasks.push(this);
     this.handles = [geometry.geometryViewDepthTexture, geometry.geometryViewNormalTexture, geometry.geometryReflectivityTexture, geometry.geometryLinearVelocityTexture];
   }
@@ -359,10 +392,17 @@ class ManyLightsTask extends FrameGraphTask {
     s.jitterX = jitter.x;
     s.jitterY = jitter.y;
     module.setView(id, s);
+    // T22: the camera's virtual shadow work first (its task runs after this one), then the lights' map rows.
+    const maps = virtualShadowMapsFor(this.camera);
+    host.mapLights(maps);
+    inputs.virtualMaps = maps;
+    // T31: the scene's field, when it runs (its task records its update before the frame's passes).
+    inputs.distanceField = sceneDistanceField(host.scene)?.bindings ?? null;
     // T24: the editor's scene view asks for a debug image or reference mode on its own camera only.
     const shown = host.debugCamera === this.camera;
     module.setDebug(id, shown ? host.debugMode : null);
     module.setReference(id, shown && host.reference);
+    module.setEnergy(id, host.energy);
     const e = this._frameGraph.engine as unknown as WebGpuInternals;
     e._endCurrentRenderPass();
     module.encodeView(e._renderEncoder, id, inputs);
@@ -376,6 +416,30 @@ class ManyLightsTask extends FrameGraphTask {
     }
     this.ranFrame = scene.getFrameId();
     host.ranFor(this.camera, this.ranFrame);
+  }
+
+  /** Whether the pass samples a froxel volume for volumetric fog (the tier's `fog` is `sampled`, ADR 0783 §7). */
+  get samplesVolume(): boolean {
+    return this.host.samplesVolume;
+  }
+
+  /**
+   * T28: the camera's froxel volume for fog grid `grid`, recorded now on the render encoder (after this frame's pass),
+   * or null (the pass didn't run this frame, the module isn't ready, the tier samples no volume). Its texture samples
+   * bilinearly.
+   */
+  encodeVolume(grid: ManyLightsVolumeGrid): ManyLightsVolume | null {
+    const host = this.host;
+    const module = host.module;
+    if (!module || !host.ready || module.lost || this.view === null || this.viewGeneration !== host.generation || this.ranFrame !== host.scene.getFrameId()) return null;
+    const e = this._frameGraph.engine as unknown as WebGpuInternals;
+    e._endCurrentRenderPass();
+    const volume = module.encodeVolume(e._renderEncoder, this.view, grid);
+    if (volume && volume.version !== this.volumeVersion) {
+      this.volumeVersion = volume.version;
+      (volume.texture as BaseTexture).updateSamplingMode(Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
+    }
+    return volume;
   }
 
   /** Whether this task ran the pass in scene frame `frame` or later, on the module it holds a view of. */
@@ -404,6 +468,7 @@ class ManyLightsTask extends FrameGraphTask {
   }
 
   override dispose(): void {
+    if (cameraTasks.get(this.camera) === this) cameraTasks.delete(this.camera);
     const tasks = this.host.tasks;
     const at = tasks.indexOf(this);
     if (at >= 0) tasks.splice(at, 1);
@@ -412,6 +477,23 @@ class ManyLightsTask extends FrameGraphTask {
     this.view = null;
     super.dispose();
   }
+}
+
+/** Each camera's many-lights task (its latest graph's). */
+const cameraTasks = new WeakMap<Camera, ManyLightsTask>();
+
+/** @internal ADR 0783 §7 (T28): whether `camera`'s many-lights pass in `graph` samples a froxel volume for its fog. */
+export function manyLightsSamplesVolume(camera: Camera, graph: FrameGraph): boolean {
+  const t = cameraTasks.get(camera);
+  return !!t && t.graph === graph && t.samplesVolume;
+}
+
+/**
+ * @internal ADR 0783 §7 (T28): `camera`'s froxel volume for its fog grid `grid` this frame, recorded on the render encoder
+ * (volumetric fog's media pass calls it before it draws, after the many-lights pass ran); null without one.
+ */
+export function encodeManyLightsVolume(camera: Camera, grid: ManyLightsVolumeGrid): ManyLightsVolume | null {
+  return cameraTasks.get(camera)?.encodeVolume(grid) ?? null;
 }
 
 /** The scene's `"manyLights"` provider. */
@@ -482,6 +564,12 @@ export function setManyLightsDebug(scene: Scene, camera: Camera | null, mode: Ma
   host.debugCamera = mode !== null || reference ? camera : null;
   host.debugMode = mode;
   host.reference = reference;
+}
+
+/** @internal §11: whether the scene's views measure their lighting's energy, set by the renderer after each frame. */
+export function setManyLightsEnergy(scene: Scene, on: boolean): void {
+  const host = hosts.get(scene);
+  if (host) host.energy = on;
 }
 
 /** @internal Where a camera's debug image is this frame (`manyLightsDebugSource`'s output, filled in place). */
@@ -555,6 +643,8 @@ export function manyLightsCounters(scene: Scene): ManyLightsCounters | null {
     out.meanListLength = Math.max(out.meanListLength, c.meanListLength);
     out.historyResets += c.historyResets;
     out.referenceFrames = Math.max(out.referenceFrames, c.referenceFrames);
+    out.energy += c.energy;
+    out.late = Math.max(out.late, c.late);
   }
   return any ? out! : null;
 }
@@ -582,4 +672,6 @@ function resetCounters(c: MutableCounters): void {
   c.meanListLength = 0;
   c.historyResets = 0;
   c.referenceFrames = 0;
+  c.energy = 0;
+  c.late = 0;
 }

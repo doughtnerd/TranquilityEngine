@@ -103,6 +103,9 @@ import { VOLUMETRIC_VIEW_FLOATS, bindFogMedia, setVolumetricFogOn, setVolumetric
 import { levelTexel } from "../vsm/pageMath";
 import { VSM_RECEIVER_BINDINGS } from "../vsm/receiver";
 import { virtualShadowMaterialState } from "./virtualShadowMaterial";
+import type { ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
+import { setManyLightsFroxels } from "./manyLightsMaterial";
+import { encodeManyLightsVolume, manyLightsSamplesVolume } from "./manyLightsTask";
 
 // --- settings and the particle port ------------------------------------------------------------------------------
 
@@ -229,6 +232,9 @@ function registerPass(pass: PassShader): void {
 }
 for (const pass of Object.values(VOLUMETRIC_PASSES)) registerPass(pass);
 
+/** The many-lights froxel volume's sampler in the media pass (ADR 0783 T28, under `VOL_MANY_LIGHTS`). */
+const MANY_LIGHTS_VOLUME = "mycoVolManyLightsVolume";
+
 function passEffect(scene: Scene, pass: PassShader, defines = ""): EffectWrapper {
   const engine = scene.getEngine();
   return new EffectWrapper({
@@ -244,6 +250,7 @@ function passEffect(scene: Scene, pass: PassShader, defines = ""): EffectWrapper
       ...pass.samplers,
       ...(defines.includes("VOL_SUN_CSM") || defines.includes("VOL_SUN_MAP") ? ["volShadow"] : []),
       ...(defines.includes("VOL_SUN_VSM") ? [VSM_RECEIVER_BINDINGS.staticPool, VSM_RECEIVER_BINDINGS.compositePool] : []),
+      ...(defines.includes("VOL_MANY_LIGHTS") ? [MANY_LIGHTS_VOLUME] : []),
     ],
     defines: defines + (pass.defines ?? ""),
   });
@@ -439,6 +446,9 @@ export class BabylonVolumetricView {
    * World's settings, the ambient light and the sun; gather, bin and upload the particles; and publish the camera's
    * lookup for transparent materials.
    */
+  /** The grid as the many-lights froxel volume takes it (ADR 0783 T28; one object, filled in place by `prepare`). */
+  readonly manyLightsGrid: { -readonly [K in keyof ManyLightsVolumeGrid]: ManyLightsVolumeGrid[K] } = { columns: 0, rows: 0, slices: 0, start: 0, end: 0, anisotropy: 0, frame: 0 };
+
   prepare(sun: VolumetricSun | null): void {
     const settings = settingsByScene.get(this.scene);
     if (!settings || this.disposed) return;
@@ -469,6 +479,15 @@ export class BabylonVolumetricView {
     cellJitter(this.frames, this.layout.temporal, v.jitter);
     v.skyDepth = cam.maxZ > 0 ? cam.maxZ * 0.999 : 1e30;
     v.albedo.set([settings.albedo[0], settings.albedo[1], settings.albedo[2], Math.min(0.9, Math.max(-0.9, settings.anisotropy))]);
+    // ADR 0783 T28: the grid as the many-lights froxel volume takes it (fractions stored only when changed, W1-A).
+    const g = this.manyLightsGrid;
+    g.columns = gx;
+    g.rows = gy;
+    g.slices = gz;
+    if (g.start !== start) g.start = start;
+    if (g.end !== end) g.end = end;
+    if (g.anisotropy !== v.albedo[3]) g.anisotropy = v.albedo[3]!;
+    g.frame = this.frames;
     ambientRadiance(this.scene, v.ambient);
     const k = Math.min(1, Math.max(0, settings.ambient));
     v.ambient[0]! *= k;
@@ -656,6 +675,10 @@ class VolumetricFogTask extends FrameGraphTask {
   private readonly mediaValues: FogMedia;
   private readonly temporal: EffectWrapper | null;
   private readonly scan: EffectWrapper;
+  /** ADR 0783 T28: the camera's many-lights pass samples a froxel volume, which the media pass reads (`VOL_MANY_LIGHTS`). */
+  private readonly manyLights: boolean;
+  /** This frame's volume (null until the module is ready, and on frames the pass didn't run). */
+  private manyLightsVolume: ManyLightsVolume | null = null;
 
   constructor(
     name: string,
@@ -674,7 +697,8 @@ class VolumetricFogTask extends FrameGraphTask {
     registerPass(pass);
     this.mediaValues = media;
     this.cells = passEffect(scene, VOLUMETRIC_PASSES.cells);
-    this.media = passEffect(scene, pass, MEDIA_DEFINES + shadow);
+    this.manyLights = manyLightsSamplesVolume(view.camera, graph);
+    this.media = passEffect(scene, pass, MEDIA_DEFINES + shadow + (this.manyLights ? "#define VOL_MANY_LIGHTS\n" : ""));
     this.temporal = textures.temporal ? passEffect(scene, VOLUMETRIC_PASSES.temporal) : null;
     this.scan = passEffect(scene, VOLUMETRIC_PASSES.scan);
   }
@@ -702,6 +726,16 @@ class VolumetricFogTask extends FrameGraphTask {
       bindCamera(effect, view.frame);
       bindSystems(effect);
     }, () => view.frame.gpu.length > 0);
+    // ADR 0783 T28: the many-lights froxel volume, recorded before the media pass reads it (outside any render pass).
+    if (this.manyLights) {
+      const pass = g.addPass(`${this.name}_manyLights`);
+      pass.setExecuteFunc(() => {
+        const m = encodeManyLightsVolume(view.camera, view.manyLightsGrid);
+        // T29: blended draws read the same volume for the container's shadowing (`manyLightsMaterial.ts`).
+        if (m && m !== this.manyLightsVolume) setManyLightsFroxels(view.camera.getScene(), view.camera, { texture: m.texture as BaseTexture, volume: m, lookup: view.frame.lookup });
+        this.manyLightsVolume = m;
+      });
+    }
     // Pass 1: media and lighting.
     fullScreenPass(g, `${this.name}_media`, lit, shadowTask ? [cells, shadowTask.outputTexture] : [cells], this.media, (context, effect) => {
       const v = view.frame;
@@ -736,6 +770,7 @@ class VolumetricFogTask extends FrameGraphTask {
       effect.setFloat4("mycoVolShadowInfo", v.shadowInfo[0]!, v.shadowInfo[1]!, v.shadowInfo[2]!, v.shadowInfo[3]!);
       effect.setFloat4("mycoVolLightInfo", v.lightInfo[0]!, v.lightInfo[1]!, v.lightInfo[2]!, v.lightInfo[3]!);
       effect.setFloatArray4("mycoVolLights", v.lights);
+      this.bindManyLights(effect);
       bindCookies(effect, fs, view.particleTextures.none);
       bindSystems(effect);
       context.bindTextureHandle(effect, "mycoVolGpuCells", cells);
@@ -779,6 +814,22 @@ class VolumetricFogTask extends FrameGraphTask {
         if (last) context.setTextureSamplingMode(target, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
       });
     }
+  }
+
+  /**
+   * ADR 0783 T28: the many-lights froxel volume and its layout (`froxelPasses.ts`'s `mycoVolManyLights`), on while there
+   * is one this frame; else off (the nearest lights' loop) with a placeholder bound in its place.
+   */
+  private bindManyLights(effect: Effect): void {
+    const m = this.manyLights ? this.manyLightsVolume : null;
+    if (!m) {
+      effect.setFloat4("mycoVolManyLights", 0, 1, 1, 1);
+      if (this.manyLights) effect.setTexture(MANY_LIGHTS_VOLUME, this.view.particleTextures.none);
+      return;
+    }
+    effect.setFloat4("mycoVolManyLights", 1, m.columns, m.rows, m.slices);
+    effect.setFloat4("mycoVolManyLightsAtlas", m.tilesAcross, m.width, m.height, this.view.layout.grid[2]);
+    effect.setTexture(MANY_LIGHTS_VOLUME, m.texture as BaseTexture);
   }
 
   /**
@@ -838,6 +889,7 @@ class VolumetricFogTask extends FrameGraphTask {
   }
 
   override dispose(): void {
+    if (this.manyLightsVolume) setManyLightsFroxels(this.view.camera.getScene(), this.view.camera, null);
     this.cells.dispose();
     this.media.dispose();
     this.temporal?.dispose();

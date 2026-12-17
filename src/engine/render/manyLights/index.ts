@@ -31,7 +31,9 @@
  * copies what it's given; callers may reuse their arrays and state objects.
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
+import type { GpuBuffer } from "../gpuKernels/webgpu";
 import type { ManyLightsLevel } from "../lights/manyLightRules";
+import type { TraceDistanceField } from "./sdfSource";
 
 export { MAX_LIGHTS } from "./layout";
 export { REFERENCE_FRAMES } from "./reference";
@@ -70,7 +72,10 @@ export interface ManyLightDescription {
   /** `Light.sourceRadius` and `Light.shadowSoftness`: samples pick points on a sphere of `radius × softness / 0.3`. */
   readonly sourceRadius: number;
   readonly shadowSoftness: number;
-  /** Its virtual shadow map's index (0782), or -1 without one. */
+  /**
+   * Its virtual shadow map's first row in 0782's map table this frame (a spot light's map, a point light's face 0;
+   * `VirtualShadows.localMap`), or -1 without one. Read only while the view's `virtualMaps` are given (T20).
+   */
   readonly virtualMap: number;
 }
 
@@ -106,6 +111,41 @@ export interface ManyLightsTexture {
 
 /** Makes a `width × height` lighting texture (`rgba16float`, storage and sampled). */
 export type ManyLightsTextureFactory = (width: number, height: number, label: string) => ManyLightsTexture;
+
+/** Volumetric fog's froxel grid for a view this frame (§7, T27; `render/volumetricGrid.ts`'s conventions). */
+export interface ManyLightsVolumeGrid {
+  /** Froxels across and down, and slices. */
+  readonly columns: number;
+  readonly rows: number;
+  readonly slices: number;
+  /** The slices' view-depth range, metres (Unreal's distribution, `sliceDepth`). */
+  readonly start: number;
+  readonly end: number;
+  /** Henyey–Greenstein's `g` (the fog's anisotropy). */
+  readonly anisotropy: number;
+  /** The fog's frame counter (the sampling points' jitter). */
+  readonly frame: number;
+}
+
+/**
+ * A view's froxel volume (§7, T27): half the fog's grid on each axis, its slices tiled as the fog's atlas
+ * (`tilesAcross` × `tilesDown` tiles of `columns × rows`, slice k at tile (k mod across, ⌊k / across⌋)), in an
+ * `rgba16float` texture of `width × height` texels (the used part from its top left): rgb the local lights' shadowed
+ * in-scatter (radiance per unit of scattering, the phase applied, not pre-exposed), a the froxel ratio.
+ */
+export interface ManyLightsVolume {
+  /** The renderer's texture (`ManyLightsTextureFactory`'s `sampled`). */
+  readonly texture: unknown;
+  readonly columns: number;
+  readonly rows: number;
+  readonly slices: number;
+  readonly tilesAcross: number;
+  readonly tilesDown: number;
+  readonly width: number;
+  readonly height: number;
+  /** Bumped when the texture is replaced. */
+  readonly version: number;
+}
 
 /** A view registered with `addView`. */
 export type ManyLightsViewId = number;
@@ -150,6 +190,46 @@ export interface ManyLightsViewInputs {
   readonly velocity: unknown;
   /** Bumped whenever any view above is a new texture, so the module rebuilds its bind groups. */
   readonly version: number;
+  /**
+   * The frame's virtual shadow maps for this view (ADR 0783 §4b, T20), or null/absent without them: samples of lights
+   * with a map (`ManyLightDescription.virtualMap`) then request their pages and trace them.
+   */
+  readonly virtualMaps?: ManyLightsVirtualMaps | null;
+  /**
+   * The scene's global distance field (ADR 0784; `DistanceField.bindings`), or null/absent without one: rays the screen
+   * and the maps don't answer trace it, and the screen trace is short where it covers the receiver (§4a, §4c, T31).
+   */
+  readonly distanceField?: ManyLightsDistanceField | null;
+}
+
+/** The field's resources the rays bind (`distanceField/index.ts`' `DistanceFieldBindings` fits it). */
+export type ManyLightsDistanceField = TraceDistanceField;
+
+/**
+ * 0782's virtual shadow maps as the pass reads them (T20): the core's buffers (`vsm/index.ts`'s `VsmBuffers`) and pools,
+ * this frame's settings, and the call that manages and draws the view's pages. `encodeView` records, in order: sampling,
+ * the samples' page requests into `requests` (the core's request mask, after its `markView` for the view), then
+ * `drawPages` (the core's `encodeView` and the raster, on the same encoder), then the trace, which reads the pages.
+ */
+export interface ManyLightsVirtualMaps {
+  /** `array<VsmMap>`, `array<VsmPageEntry>`, `array<VsmList>`, `array<VsmItem>` (read) and the request mask (read-write). */
+  readonly maps: GpuBuffer;
+  readonly pageTable: GpuBuffer;
+  readonly lists: GpuBuffer;
+  readonly items: GpuBuffer;
+  readonly requests: GpuBuffer;
+  /** The static and composite pools' depth texture views (`depth32float`, `textureLoad`). */
+  readonly staticPool: unknown;
+  readonly compositePool: unknown;
+  /** Pages each pool has a row. */
+  readonly staticColumns: number;
+  readonly compositeColumns: number;
+  /** Local maps' mip bias this frame: the tier's `localLodBias` plus pool pressure (what marking uses). */
+  readonly localBias: number;
+  /** Bumped whenever a buffer or pool above is replaced. */
+  readonly version: number;
+  /** Records the core's page work and raster for the view on `encoder` (between the requests and the trace). */
+  drawPages(encoder: GpuEncoder): void;
 }
 
 /**
@@ -196,6 +276,13 @@ export interface ManyLightsCounters {
    * 0 out of reference mode (§10, T24).
    */
   readonly referenceFrames: number;
+  /**
+   * The mean luminance (pre-exposed, Rec. 709) of the lighting the materials read, diffuse and specular, over the
+   * internal viewport (§11's turn gate, `energy.ts`); 0 while not measured (`setEnergy`).
+   */
+  readonly energy: number;
+  /** Frames between the frame the GPU counters above describe and the latest `encodeView` (the readback's lag). */
+  readonly late: number;
 }
 
 /**
@@ -239,6 +326,12 @@ export interface ManyLights {
    * visible lists, shading and denoising, reading `inputs` and writing `outputs(view)`.
    */
   encodeView(encoder: GpuEncoder, view: ManyLightsViewId, inputs: ManyLightsViewInputs): void;
+  /**
+   * Records `view`'s froxel volume for volumetric fog's grid `grid` (§7, T27; `volume.ts`), after its `encodeView` this
+   * frame and on the same encoder (it reads the view's table, depth chain and maps). Null when the tier samples no
+   * volume (`volumeSamples` 0) or the view wasn't encoded this frame. The object is the view's, updated in place.
+   */
+  encodeVolume(encoder: GpuEncoder, view: ManyLightsViewId, grid: ManyLightsVolumeGrid): ManyLightsVolume | null;
   /** The textures `view`'s materials read (the same object each call, updated in place). */
   outputs(view: ManyLightsViewId): ManyLightsOutputs;
   /** `view`'s latest counters (one object per view, updated in place). */
@@ -260,6 +353,8 @@ export interface ManyLights {
    * Turning it off cuts the view's history.
    */
   setReference(view: ManyLightsViewId, on: boolean): void;
+  /** Measure `view`'s lighting energy (`ManyLightsCounters.energy`) from its next `encodeView` on: one small pass. */
+  setEnergy(view: ManyLightsViewId, on: boolean): void;
 
   dispose(): void;
 }

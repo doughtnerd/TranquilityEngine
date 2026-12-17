@@ -10,6 +10,7 @@
  * 1440p, for 6 % fewer pages), and the raster clips by discard (1.8× faster than clip distances on RDNA 3.5).
  */
 import { selectNearest, type ShadowFilter } from "./lightRules";
+import type { LightShadowMethod } from "./manyLightRules";
 import type { ShadowQuality } from "../../core/graphics";
 
 /** The tiers' `shadows` values that have virtual shadow maps (`low` and `off` keep cascades). */
@@ -79,6 +80,16 @@ export interface VirtualShadowRequest {
   readonly normalBias: number;
   /** SMRT: the sun's cone in degrees, or a local light's source radius in metres, scaled by `shadowSoftness`. */
   readonly softness: number;
+  /**
+   * A local light's place in line for a slot (ADR 0783 §4, T21): its Light's `shadowMethod` while the many-lights pass
+   * samples it, else `auto` (the method has no effect without the pass). Absent: `auto`.
+   */
+  readonly shadowMethod?: LightShadowMethod;
+  /**
+   * A local light the many-lights pass samples and traces (ADR 0783 T22): its samples request its pages, so no view
+   * marks its pixel range and the local mask never holds it. Absent: false.
+   */
+  readonly sampled?: boolean;
 }
 
 /**
@@ -92,6 +103,23 @@ export interface VirtualShadowCandidates {
   readonly ids: Int32Array | number[];
   /** Each candidate's distance to its sphere. */
   readonly distances: Float32Array | number[];
+  /**
+   * Each candidate's `SLOT_METHOD` (ADR 0783 §4, T21: its Light's `shadowMethod` while the many-lights pass samples
+   * it); all `AUTO` when absent.
+   */
+  readonly methods?: Uint8Array | number[];
+}
+
+/**
+ * How a candidate takes a slot (ADR 0783 §4's `Light.shadowMethod`, Unreal's per-light Shadow Method): `SHADOW_MAP`
+ * lights are first in line (nearest first among them), `AUTO` lights take the slots left (nearest first, 0782 §7),
+ * `TRACED` lights never take one. The rig gives every light `AUTO` while the many-lights pass doesn't sample it.
+ */
+export const SLOT_METHOD = { AUTO: 0, SHADOW_MAP: 1, TRACED: 2 } as const;
+
+/** `SLOT_METHOD` of a Light's `shadowMethod`. */
+export function slotMethod(method: LightShadowMethod): number {
+  return method === "shadowMap" ? SLOT_METHOD.SHADOW_MAP : method === "traced" ? SLOT_METHOD.TRACED : SLOT_METHOD.AUTO;
 }
 
 /** A light keeps its slot until it is this much farther than the 16th nearest candidate (ADR 0782 §7: 25 %). */
@@ -188,40 +216,65 @@ export function sphereDistance(cx: number, cy: number, cz: number, lx: number, l
 export class VirtualShadowSlots {
   /** The light id in each slot, −1 for a free slot. */
   readonly lights: Int32Array;
-  /** The nearest candidates this frame, nearest first (indices into the candidates). */
+  /** The nearest candidates this frame, nearest first (indices into `keys`). */
   private readonly nearest: number[] = [];
+  /**
+   * The candidates that may take a slot (not `TRACED`), as their index in the candidates, and each one's rank key: its
+   * distance for `AUTO`, `−1 / (1 + distance)` for `SHADOW_MAP` (below every `AUTO` key, nearest first among them).
+   */
+  private eligible = new Int32Array(16);
+  private keys = new Float64Array(16);
 
   constructor(readonly slots = 16) {
     this.lights = new Int32Array(slots).fill(-1);
   }
 
   /**
-   * This frame's slots from `candidates`: lights already holding a slot keep it while they are candidates within
-   * `SLOT_HYSTERESIS` × the `slots`-th nearest candidate's distance; free slots go to the nearest others, lowest slot
-   * first. Lights past the slots are lit unshadowed (ADR 0782 §7). Returns the slots in use.
+   * This frame's slots from `candidates`: `SHADOW_MAP` lights rank before `AUTO` ones, each nearest first, and `TRACED`
+   * lights take none (ADR 0783 §4, T21). Lights already holding a slot keep it while they are candidates ranked within
+   * the `slots`-th one (the same method and within `SLOT_HYSTERESIS` × its distance, or a method ahead of it); free
+   * slots go to the best ranked others, lowest slot first. Lights past the slots are lit unshadowed (ADR 0782 §7).
+   * Returns the slots in use.
    */
   update(candidates: VirtualShadowCandidates): number {
-    const { ids, distances } = candidates;
+    const { ids, distances, methods } = candidates;
     const n = Math.max(0, candidates.count);
-    const chosen = selectNearest(distances, n, this.slots, this.nearest);
-    const limit = chosen === this.slots ? distances[this.nearest[chosen - 1]!]! * SLOT_HYSTERESIS : Infinity;
+    if (this.eligible.length < n) {
+      this.eligible = new Int32Array(Math.max(n, this.eligible.length * 2));
+      this.keys = new Float64Array(this.eligible.length);
+    }
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const method = methods ? methods[i]! : SLOT_METHOD.AUTO;
+      if (method === SLOT_METHOD.TRACED) continue;
+      this.eligible[m] = i;
+      this.keys[m] = method === SLOT_METHOD.SHADOW_MAP ? -1 / (1 + distances[i]!) : distances[i]!;
+      m++;
+    }
+    const chosen = selectNearest(this.keys, m, this.slots, this.nearest);
+    // The last slot's rank: a holder of a better method stays; one of its method within the hysteresis of its distance.
+    const lastKey = chosen === this.slots ? this.keys[this.nearest[chosen - 1]!]! : Infinity;
+    const lastFirst = lastKey < 0;
+    const limit = chosen === this.slots ? distances[this.eligible[this.nearest[chosen - 1]!]!]! * SLOT_HYSTERESIS : Infinity;
     // Holders stay while they're candidates within the limit.
     for (let s = 0; s < this.slots; s++) {
       const id = this.lights[s]!;
       if (id < 0) continue;
       let keep = false;
-      for (let i = 0; i < n; i++) {
+      for (let e = 0; e < m; e++) {
+        const i = this.eligible[e]!;
         if (ids[i] === id) {
-          keep = distances[i]! <= limit;
+          const first = this.keys[e]! < 0;
+          keep = first !== lastFirst ? first : distances[i]! <= limit;
           break;
         }
       }
       if (!keep) this.lights[s] = -1;
     }
-    // Free slots to the nearest others.
+    // Free slots to the best ranked others.
     let free = 0;
     for (let c = 0; c < chosen; c++) {
-      const id = ids[this.nearest[c]!]!;
+      const id = ids[this.eligible[this.nearest[c]!]!]!;
       if (this.slotOf(id) >= 0) continue;
       while (free < this.slots && this.lights[free]! >= 0) free++;
       if (free === this.slots) break;

@@ -32,6 +32,13 @@
 // The GI station's views are §12's stations 8-17: signs (8), plaza (9), walk (10), car (11), turn (12), neon (13, a third
 // of the wall's signs animated by the city's clock), wet (14), garage (15), cut (16), fog (17).
 //
+// The lights station's turn, with the lights sampled, also records how the lighting catches up (ADR 0783 §11): after its
+// samples it holds the turn's last pose, reading the lighting's energy (`Graphics.frameStats.lightEnergy`) for HOLD frames,
+// then switches the player's reference mode on through the bench's route (`globalThis.__mycoBench`, which the player
+// installs on a page opened with `?bench=`), waits for it to accumulate REFERENCE_FRAMES frames and reads its energy; the
+// turn's report carries both as `convergence`. Without the route (another player) it records nothing, and compare.mjs
+// skips the gate with its reason. The held frames aren't samples.
+//
 // Every view is by frame index (the city's clock and the camera advance a fixed step a frame), so every run sees the same
 // frames at any frame rate. Pair k runs on then off when k is even, off then on when it is odd. Each run warms up first,
 // then each view holds `settle` frames (at least MIN_SETTLE) before its samples. The report is one console line,
@@ -42,7 +49,7 @@
 import { Camera, Color, Graphics, Light, Material, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type GameObject, type ISystem, Quaternion, type SystemState } from "myco";
 import { FIXED_DT, applyGiFlags, applyMode, applySize, findNode, forwardOf, makeOverlay, setView } from "./benchCamera";
 import { readBenchFlags, type BenchFlags } from "./benchFlags";
-import { ModeSamples, REPORT_PREFIX, REPORT_VERSION, isSoftware, readAdapter, type AdapterReport, type FeaturePair, type FeatureRun, type FeatureStationReport, type FeatureView, type ModeReport, type ViewMotion } from "./benchReport";
+import { ModeSamples, REPORT_PREFIX, REPORT_VERSION, isSoftware, readAdapter, type AdapterReport, type ConvergenceReport, type FeaturePair, type FeatureRun, type FeatureStationReport, type FeatureView, type ModeReport, type ViewMotion } from "./benchReport";
 
 const PREFIX = "[nightcity-bench]";
 /** A held first frame draws the UI at most (a few quads); a frame of the city draws far more. */
@@ -89,6 +96,11 @@ const TURN_RADIANS = Math.PI, TURN_SECONDS = 0.5;
 /** Seconds of a walk and a drive (the generator's poses are this far apart at their speeds), a cut's, and the moon's sweep. */
 const MOVE_SECONDS = 10, CUT_SECONDS = 2, MOON_SECONDS = 4;
 
+/** The turn's convergence (ADR 0783 §11): frames held at the last pose, read from LEAD frames before it. */
+const HOLD = 24, LEAD = 6;
+/** Reference mode's frames before its energy counts (it accumulates up to 64), and the most frames to wait for them. */
+const REFERENCE_FRAMES = 64, REFERENCE_WAIT = 600;
+
 type Feature = "shadows" | "lights" | "gi";
 type Side = "on" | "off";
 type Phase = "start" | "found" | "warmup" | "measure" | "done";
@@ -125,6 +137,68 @@ function applySide(feature: Feature, side: Side): void {
 const flags: BenchFlags | null = typeof location === "undefined" ? null : readBenchFlags(location.search);
 /** The one World the station runs in (the first one with a main camera), claimed on its first frame. */
 let claimed = false;
+
+/** The bench's route to reference mode, when the player installed one (src/player/main.ts; no other page has it). */
+interface BenchRoute {
+  lightsReference?(on: boolean): void;
+}
+const benchRoute = (): BenchRoute | null => (globalThis as { __mycoBench?: BenchRoute }).__mycoBench ?? null;
+
+/**
+ * The turn's convergence record: the energy at each frame after the turn's last pose, then reference mode's. `tick`
+ * counts the station's frames; the frame stats read at tick t describe the frame placed at t − 1, and their energy the one
+ * `lightCountersLate` frames before that. Its buffer is sized once.
+ */
+class TurnConvergence {
+  private readonly energy = new Float64Array(HOLD);
+  /** The tick that placed the turn's last pose; the tick reference mode reached its frames (-1: not yet). */
+  private end = 0;
+  private referenceAt = -1;
+  private reference = 0;
+  private referenceFrames = 0;
+  private waited = 0;
+
+  /** The turn's last pose is placed at `tick`. */
+  begin(tick: number): void {
+    this.energy.fill(Number.NaN);
+    this.end = tick;
+    this.referenceAt = -1;
+    this.reference = 0;
+    this.referenceFrames = 0;
+    this.waited = 0;
+  }
+
+  /** Read this tick's stats (from LEAD frames before the end, so the energy pass is on by the turn's end). */
+  observe(tick: number): void {
+    const stats = Graphics.frameStats;
+    const energy = stats.lightEnergy;
+    const k = tick - 1 - stats.lightCountersLate - this.end;
+    if (k >= 0 && k < HOLD && energy > 0) this.energy[k] = energy; // 0: no counters described that frame
+  }
+
+  /** One frame of the reference: true while it still waits. Turns the route on at the first, off at the last. */
+  referenceFrame(tick: number, route: BenchRoute): boolean {
+    if (this.waited++ === 0) route.lightsReference?.(true);
+    const stats = Graphics.frameStats;
+    const energy = stats.lightEnergy;
+    if (this.referenceAt < 0 && stats.lightReferenceFrames >= REFERENCE_FRAMES) this.referenceAt = tick - 1;
+    // The energy of a frame at or after the one that had the frames (the counters lag).
+    if (this.referenceAt >= 0 && tick - 1 - stats.lightCountersLate >= this.referenceAt && energy > 0) {
+      this.reference = energy;
+      this.referenceFrames = stats.lightReferenceFrames;
+    } else if (this.waited < REFERENCE_WAIT) return true;
+    route.lightsReference?.(false);
+    return false;
+  }
+
+  /** The record (null when reference mode gave nothing: no counters, or it never accumulated). */
+  report(): ConvergenceReport | null {
+    if (!(this.reference > 0)) return null;
+    const energy: (number | null)[] = [];
+    for (let k = 0; k < HOLD; k++) energy.push(Number.isNaN(this.energy[k]!) ? null : this.energy[k]!);
+    return { energy, reference: this.reference, referenceFrames: this.referenceFrames };
+  }
+}
 
 /** A fixed pose: where the camera is and which way it looks (radians). */
 interface Pose {
@@ -169,6 +243,11 @@ export class FeatureStationSystem implements ISystem {
   private view = 0;
   private frame = 0;
   private measuredLast = false;
+  /** The station's frames while measuring (TurnConvergence's clock), and the turn's convergence when it records one. */
+  private tick = 0;
+  private readonly turn = new TurnConvergence();
+  /** Frames since the turn's samples ended (-1: not converging). */
+  private held = -1;
   private samples: ModeSamples | null = null;
   private current: Record<string, ModeReport> = {};
   private readonly pairs: { order: Side[]; on: FeatureRun | null; off: FeatureRun | null }[] = [];
@@ -294,6 +373,7 @@ export class FeatureStationSystem implements ISystem {
     this.frame = 0;
     this.view = 0;
     this.measuredLast = false;
+    this.held = -1;
     this.current = {};
     this.samples = null;
     this.enterView(this.views[0]!);
@@ -324,21 +404,44 @@ export class FeatureStationSystem implements ISystem {
   /** One frame of the measured part: read the last frame's stats if it was a sample, then place this one. */
   private measureFrame(f: BenchFlags): void {
     this.fixStep();
+    this.tick++;
     if (this.measuredLast) this.samples!.add(Graphics.frameStats);
     const view = this.views[this.view]!;
     const settle = Math.max(f.settle, MIN_SETTLE);
-    if (this.frame >= settle + view.frames) return this.endView(f);
+    const converges = this.converges(view);
+    if (converges && this.frame >= settle + view.frames - LEAD) this.turn.observe(this.tick);
+    if (this.frame >= settle + view.frames) {
+      if (converges && this.holdFrame(view)) return;
+      return this.endView(f);
+    }
     const settling = this.frame < settle;
     const i = settling ? 0 : this.frame - settle;
+    if (converges && i === view.frames - 1) this.turn.begin(this.tick);
     this.place(view, i, settling);
     this.measuredLast = !settling;
     if (this.frame % 30 === 0) this.status(`run ${this.run + 1} / ${this.plan.length} (${this.label(this.plan[this.run]!.side)}): ${view.name} ${this.frame} / ${settle + view.frames}`, this.frame % 300 === 0);
     this.frame++;
   }
 
+  /** Whether this view records the turn's convergence: the lights station's turn, sampled, with a route to reference mode. */
+  private converges(view: View): boolean {
+    return this.feature === "lights" && view.motion === "turn" && this.plan[this.run]!.side === "on" && benchRoute() !== null;
+  }
+
+  /** One frame held at the turn's last pose (not a sample): HOLD frames, then reference mode's. True while it holds. */
+  private holdFrame(view: View): boolean {
+    this.measuredLast = false;
+    Time.timeScale = 0; // the city holds still too, so the reference sees the frame the held energy saw
+    this.place(view, view.frames - 1, false);
+    if (++this.held < HOLD + LEAD) return true; // the last held frames' energy arrives late
+    return this.turn.referenceFrame(this.tick, benchRoute()!);
+  }
+
   private endView(f: BenchFlags): void {
     const view = this.views[this.view]!;
-    this.current[view.name] = this.samples!.report();
+    const convergence = this.held >= 0 ? this.turn.report() : null;
+    this.held = -1;
+    this.current[view.name] = convergence ? { ...this.samples!.report(), convergence } : this.samples!.report();
     this.samples = null;
     this.frame = 0;
     this.measuredLast = false;
@@ -506,6 +609,7 @@ export class FeatureStationSystem implements ISystem {
   /** The switches and the scene as they were: the feature on, the avenue off, the moon back, real time. */
   private restore(): void {
     Time.timeScale = 1;
+    benchRoute()?.lightsReference?.(false);
     applySide(this.feature, "on");
     this.avenue?.setActive(false);
     if (this.moonStart && this.moon?.transform) this.moon.transform.rotation = this.moonStart;
