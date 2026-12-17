@@ -46,6 +46,8 @@ import { setGiView } from "./giMaterial";
 import { sceneGiInUse } from "./giWorldTask";
 import { cameraJitter } from "./taaJitter";
 import type { ViewportScale } from "./viewportScale";
+import { rebaseTransform } from "../../core/renderOrigin";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 /** Babylon's WebGPU internals this file uses. */
 interface WebGpuInternals {
@@ -182,7 +184,10 @@ class GiTask extends FrameGraphTask {
     const view = c.getViewMatrix();
     const projection = c.getProjectionMatrix();
     const p = c.globalPosition;
-    this.cut = this.cuts.step(p.x, p.y, p.z, view.m, projection.m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE) || !this.updated;
+    const cuts = this.cuts;
+    this.cut = cuts.step(p.x, p.y, p.z, view.m, projection.m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE, sceneOrigin(c.getScene())) || !this.updated;
+    // ADR 0786 §3.2: last frame's view-projection in this frame's render space on a rebase frame (no reset).
+    rebaseTransform(this.clip, 0, cuts.origin.dx, cuts.origin.dy, cuts.origin.dz);
     const transform = c.getTransformationMatrix();
     this.previousClip.set(this.cut ? transform.m : this.clip);
     this.clip.set(transform.m);

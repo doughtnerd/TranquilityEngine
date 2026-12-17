@@ -34,6 +34,7 @@ import type { BabylonFeature, BabylonFeatureHost, FeatureSyncContext } from "./f
 import { provideFramePasses, type FramePassContext, type FramePassTasks, type PostFeatureRequest, type PostFramePasses } from "./framePasses";
 import { FrameGraphLensFlareOcclusionTask } from "./lensFlareOcclusion";
 import { LensFlareView, type FlareSource } from "./lensFlarePass";
+import { renderSpace } from "../renderOrigin";
 
 export const POST_FEATURES_SPEC: RenderFeatureSpec = { name: "lensFlares", phase: "effects", types: [LensFlare], lazy: false };
 
@@ -169,7 +170,7 @@ export class BabylonPostFeatures implements BabylonFeature, PostFramePasses {
   /** `s`'s pose and light from its node this frame. */
   private fill(world: World, s: FlareSource, light: Light | null): void {
     const e = s.flare.node.entity;
-    const m = world.worldMatrix(e);
+    const m = renderSpace(world).matrix(world, e);
     const o = e * 16;
     s.x = m[o + 12]!;
     s.y = m[o + 13]!;

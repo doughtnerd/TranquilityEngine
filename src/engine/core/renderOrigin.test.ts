@@ -1,6 +1,6 @@
 // ADR 0786 §3.2–3.3: the render origin's maths.
 import { describe, expect, it } from "vitest";
-import { chooseRenderOrigin, gridCell, gridCellOffset, needsRebase, rebaseCells, REBASE_DISTANCE, RENDER_ORIGIN_GRID, snapToOriginGrid, toRenderMatrix, toRenderPoint } from "./renderOrigin";
+import { chooseRenderOrigin, gridCell, gridCellOffset, needsRebase, rebaseCells, rebaseTransform, REBASE_DISTANCE, RENDER_ORIGIN_GRID, snapToOriginGrid, toRenderMatrix, toRenderPoint } from "./renderOrigin";
 
 describe("the render origin (ADR 0786 §3.3)", () => {
   it("snaps to the 1,024 m grid, halves away from zero", () => {
@@ -85,5 +85,23 @@ describe("the render origin (ADR 0786 §3.3)", () => {
     expect(rebaseCells(-2048, 512)).toBe(-4);
     expect(rebaseCells(0, 3)).toBe(0);
     expect(() => rebaseCells(1024, 3)).toThrow(/doesn't divide/);
+  });
+
+  it("gives a kept view-projection the new origin's render space, so every point keeps its image", () => {
+    // A perspective view-projection looking down −z from (100, 5, 300), column-major (render space of the old origin).
+    const m = [1.2, 0, 0, 0, 0, 1.6, 0, 0, 0, 0, -1.001, -1, -120, -8, 299.7, 300.2];
+    const kept = Float64Array.from(m);
+    rebaseTransform(kept, 0, 1024, 0, -2048);
+    const apply = (a: ArrayLike<number>, x: number, y: number, z: number) => [0, 1, 2, 3].map((r) => a[r]! * x + a[4 + r]! * y + a[8 + r]! * z + a[12 + r]!);
+    // A world point at old render position p is at p − d in the new render space.
+    for (const [x, y, z] of [[10, 2, -40], [-300, 0, 5], [0, 0, 0]] as const) {
+      const before = apply(m, x, y, z), after = apply(kept, x - 1024, y, z + 2048);
+      after.forEach((v, i) => expect(v).toBeCloseTo(before[i]!, 6));
+    }
+    // At an offset, and no move leaves it as it was.
+    const two = new Float32Array(32);
+    two.set(m, 16);
+    rebaseTransform(two, 16, 0, 0, 0);
+    expect([...two.subarray(16)]).toEqual([...Float32Array.from(m)]);
   });
 });

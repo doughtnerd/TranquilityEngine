@@ -18,6 +18,7 @@ import { loadOcclusionCore, type OcclusionCoreLoader, type WasmOcclusionCore } f
 import { occluderGeometry, opaqueMaterial, worldOccluder, type OccluderGeometry, type WorldOccluder } from "./occluders";
 import { sortIndicesDescending } from "../../../core/sortIndices";
 import { effectiveOcclusionRole, type EffectiveOcclusionRole } from "./role";
+import { renderSpace } from "../../renderOrigin";
 
 /**
  * One view's last occlusion run for the editor's debug view (ADR 0543 §6): its statistics, the core's buffer and the
@@ -84,7 +85,7 @@ interface OccluderInfo {
 /** A member's cached occluder: its facts, and its triangles in world space for a `tVersion` and meshes. */
 interface OccluderCache {
   info: OccluderInfo | null;
-  world: { tv: number; meshes: readonly ModelMesh[]; triangles: WorldOccluder } | null;
+  world: { tv: number; origin: number; meshes: readonly ModelMesh[]; triangles: WorldOccluder } | null;
 }
 
 /** Frames of low culling before occlusion pauses, and frames it pauses for (ADR 0543 §4). */
@@ -268,6 +269,7 @@ export class OcclusionPass {
     let budget = tier.occluderBudget;
     const world = this.world, candidates = this.candidates, order = this.candidateOrder, occluderSlots = this.occluderSlots;
     const scratch = this.occ;
+    const space = renderSpace(world);
     let n = 0, occluders = 0;
     for (let o = 0, nc = this.candidateCount; o < nc; o++) {
       const m = candidates[order[o]!]!;
@@ -276,9 +278,11 @@ export class OcclusionPass {
       if (info.triangles > budget) continue;
       budget -= info.triangles;
       const tv = m.entity >= 0 ? world.tVersion[m.entity] : 0;
-      if (!cache.world || cache.world.tv !== tv || cache.world.meshes !== m.meshes) {
-        const mat = m.entity >= 0 ? world.worldMatrix(m.entity) : IDENTITY;
-        cache.world = { tv, meshes: m.meshes!, triangles: worldOccluder(info.geometries, mat, m.entity >= 0 ? m.entity * 16 : 0) };
+      // ADR 0786 §3.2: the triangles are render space; a rebase remakes them, as a move does.
+      const origin = space.frame.epoch;
+      if (!cache.world || cache.world.tv !== tv || cache.world.meshes !== m.meshes || cache.world.origin !== origin) {
+        const mat = m.entity >= 0 ? space.matrix(world, m.entity) : IDENTITY;
+        cache.world = { tv, origin, meshes: m.meshes!, triangles: worldOccluder(info.geometries, mat, m.entity >= 0 ? m.entity * 16 : 0) };
       }
       const wo = cache.world.triangles;
       this.growOccluders(n + wo.count);

@@ -60,6 +60,8 @@ import { slotMethod, type VirtualShadowRequest, type VirtualShadowTier } from ".
 import type { ManyLightsVirtualMaps } from "../manyLights/index";
 import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmLocalState, type VsmViewId, type VsmViewSlot } from "../vsm/index";
 import { LOCAL_MAX_RANGE, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "../vsm/locals";
+import { OriginFollower } from "../renderOrigin";
+import { sceneOrigin } from "./sceneRenderSpace";
 import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster, type VsmRenderEncoder } from "../vsm/raster";
@@ -260,7 +262,7 @@ class SceneShadows {
   ) {
     const device = engine._device!;
     const commands = new FrameCommands(device, { encoder: () => engine._uploadEncoder, afterFrame: (done) => void (engine as unknown as AbstractEngine).onEndFrameObservable.addOnce(done) });
-    this.shadows = createVirtualShadows(device, commands, { tier, capacities: { localLights: LOCAL_LIGHTS, casters: 65536, dirty: 4096, bins: 1024, views: VIEWS, tiles: 65536 } });
+    this.shadows = createVirtualShadows(device, commands, { tier, capacities: { localLights: LOCAL_LIGHTS, casters: 65536, dirty: 4096, bins: 1024, views: VIEWS, tiles: 65536 }, renderOrigin: () => sceneOrigin(scene) });
     this.raster = new VsmRaster(device, this.shadows, { tier, bins: 1024, clipDistances: !!device.features?.has("clip-distances") });
     this.projection = new VsmProjection(device, this.shadows, this.raster, { tier, views: VIEWS });
     this.feed = new VsmCasterFeed(this.shadows, this.raster, device);
@@ -380,6 +382,8 @@ class SceneShadows {
 
   private readonly lights = new VsmLocalLights();
   private readonly localMaps = new VsmLocalMaps();
+  /** The render origin the local maps' poses are in (ADR 0786 §3.2). */
+  private readonly origin = new OriginFollower();
 
   /**
    * The frame's local lights: the drawn requests' poses, every view's slots from them (the frame's camera's view made
@@ -409,6 +413,8 @@ class SceneShadows {
     this.view(camera);
     this.views.forEach(this.slotView);
     const maps = this.localMaps;
+    const o = this.origin;
+    if (o.follow(sceneOrigin(this.scene))) maps.rebase(o.dx, o.dy, o.dz);
     maps.begin();
     this.views.forEach(this.mapView);
     maps.end();

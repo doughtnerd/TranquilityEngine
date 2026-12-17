@@ -36,6 +36,8 @@ export class VsmCasterTable {
   private readonly boxWords: Uint32Array;
   private readonly boxViews: (Uint32Array | undefined)[] = [];
   private stillCount = 0;
+  /** A rebase since the last upload (`rebase`). */
+  private rebasing = false;
   private overflow = false;
   /** Movers' boxes given by `box` this frame (six numbers each), written after the rows' movers. */
   private readonly moverBoxes: Float32Array;
@@ -99,6 +101,34 @@ export class VsmCasterTable {
   }
 
   /**
+   * The render origin moved by (`dx`, `dy`, `dz`) m (new − old; ADR 0786 §3.2): every live row's matrix and box move by
+   * the opposite, as the space did, and are uploaded again; still boxes not yet uploaded move too. Not a change of any
+   * caster: nothing is dirtied (the maps' pages don't move with the space, `maps.ts`). Until the next `upload`, a row
+   * its feed sets again at the same place in the new space (differing from the moved one by f32 rounding, at most
+   * `SAME_BOX`) is taken without dirtying either.
+   */
+  rebase(dx: number, dy: number, dz: number): void {
+    this.rebasing = true;
+    const f = this.rowFloats;
+    for (let id = 0; id < this.extent; id++) {
+      const at = id * CASTER.WORDS;
+      if ((this.rows[at + CASTER.FLAGS]! & CASTER_FLAGS.LIVE) === 0) continue;
+      f[at + CASTER.WORLD + 12] -= dx; f[at + CASTER.WORLD + 13] -= dy; f[at + CASTER.WORLD + 14] -= dz;
+      f[at + CASTER.BOX_MIN] -= dx; f[at + CASTER.BOX_MIN + 1] -= dy; f[at + CASTER.BOX_MIN + 2] -= dz;
+      f[at + CASTER.BOX_MAX] -= dx; f[at + CASTER.BOX_MAX + 1] -= dy; f[at + CASTER.BOX_MAX + 2] -= dz;
+      if (!this.changed[id]) {
+        this.changed[id] = 1;
+        this.changedIds[this.changedCount++] = id;
+      }
+    }
+    for (let i = 0; i < Math.min(this.stillCount, this.dirtyCapacity); i++) {
+      const b = i * DIRTY.WORDS;
+      this.boxes[b + DIRTY.BOX_MIN] -= dx; this.boxes[b + DIRTY.BOX_MIN + 1] -= dy; this.boxes[b + DIRTY.BOX_MIN + 2] -= dz;
+      this.boxes[b + DIRTY.BOX_MAX] -= dx; this.boxes[b + DIRTY.BOX_MAX + 1] -= dy; this.boxes[b + DIRTY.BOX_MAX + 2] -= dz;
+    }
+  }
+
+  /**
    * A box of a caster without a row (min x, y, z, max x, y, z from `o`): a still one's change (queued as a row's still
    * boxes are) or where a mover stands this frame (written after the rows' movers, while there is room).
    */
@@ -131,6 +161,7 @@ export class VsmCasterTable {
    * every mover's) into `dirty`; returns how many boxes it wrote.
    */
   upload(commands: GpuCommands, rows: GpuBuffer, dirty: GpuBuffer): number {
+    this.rebasing = false;
     for (let i = 0; i < this.changedCount; i++) {
       const id = this.changedIds[i]!;
       this.changed[id] = 0;
@@ -168,6 +199,15 @@ export class VsmCasterTable {
     let same = true;
     for (let k = 0; k < CASTER.WORDS && same; k++) same = this.rows[at + k] === next[k];
     if (same) return;
+    if (this.rebasing && samePlace(this.rows, this.rowFloats, at, next, this.scratchFloats)) {
+      // The same caster at the same place, rounded differently (set again after a rebase): uploaded, nothing dirtied.
+      this.rows.set(next, at);
+      if (!this.changed[id]) {
+        this.changed[id] = 1;
+        this.changedIds[this.changedCount++] = id;
+      }
+      return;
+    }
     const wasStill = still(this.rows[at + CASTER.FLAGS]!);
     const isStill = still(next[CASTER.FLAGS]!);
     const moved = !sameBox(this.rowFloats, at, this.scratchFloats);
@@ -224,3 +264,16 @@ function sameBox(rows: Float32Array, at: number, row: Float32Array): boolean {
   }
   return true;
 }
+
+/** Whether row `at` is `next` but for its translation and box moving by at most `SAME_BOX` m. */
+function samePlace(rows: Uint32Array, floats: Float32Array, at: number, next: Uint32Array, nextFloats: Float32Array): boolean {
+  for (let k = 0; k < CASTER.WORDS; k++) {
+    if (rows[at + k] === next[k]) continue;
+    const placed = (k >= CASTER.WORLD + 12 && k < CASTER.WORLD + 15) || (k >= CASTER.BOX_MIN && k < CASTER.BOX_MIN + 3) || (k >= CASTER.BOX_MAX && k < CASTER.BOX_MAX + 3);
+    if (!placed || !(Math.abs(floats[at + k]! - nextFloats[k]!) <= SAME_BOX)) return false;
+  }
+  return true;
+}
+
+/** How far (m) a caster set again on a rebase frame may sit from its moved row and still be the same place. */
+const SAME_BOX = 1e-3;

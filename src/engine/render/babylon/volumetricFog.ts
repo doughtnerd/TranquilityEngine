@@ -106,6 +106,8 @@ import { virtualShadowMaterialState } from "./virtualShadowMaterial";
 import type { ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
 import { setManyLightsFroxels } from "./manyLightsMaterial";
 import { encodeManyLightsVolume, manyLightsSamplesVolume } from "./manyLightsTask";
+import { OriginFollower } from "../renderOrigin";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 // --- settings and the particle port ------------------------------------------------------------------------------
 
@@ -447,6 +449,8 @@ export class BabylonVolumetricView {
    * lookup for transparent materials.
    */
   /** The grid as the many-lights froxel volume takes it (ADR 0783 T28; one object, filled in place by `prepare`). */
+  /** The render origin last frame's view rows are in (ADR 0786 §3.2). */
+  private readonly origin = new OriginFollower();
   readonly manyLightsGrid: { -readonly [K in keyof ManyLightsVolumeGrid]: ManyLightsVolumeGrid[K] } = { columns: 0, rows: 0, slices: 0, start: 0, end: 0, anisotropy: 0, frame: 0 };
 
   prepare(sun: VolumetricSun | null): void {
@@ -457,6 +461,12 @@ export class BabylonVolumetricView {
     const [gx, gy, gz] = this.layout.grid;
     v.prev.set(v.lookup);
     v.prevValid = this.layout.temporal && this.frames > 0;
+    // ADR 0786 §3.2: on a rebase, last frame's view rows take this frame's render space (view × translate(move)).
+    const o = this.origin;
+    if (o.follow(sceneOrigin(this.scene))) {
+      const P = v.prev;
+      for (let r = 0; r < 3; r++) P[8 + r * 4 + 3] = P[8 + r * 4 + 3]! + P[8 + r * 4]! * o.dx + P[8 + r * 4 + 1]! * o.dy + P[8 + r * 4 + 2]! * o.dz;
+    }
     const view = cam.getViewMatrix();
     const proj = cam.getProjectionMatrix();
     const { start, end } = sliceRange(cam.minZ, cam.maxZ, settings.distance);

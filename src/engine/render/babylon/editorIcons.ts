@@ -24,6 +24,7 @@ import { Camera, FogVolume, Light, ParticleSystem } from "../components";
 import type { EditorColors } from "../editorViewport";
 import { b8, g8, LineBatch, OVERLAY_GROUP, overlayMaterial, r8, type View } from "./editorBatches";
 import type { BabylonEditorContext } from "./editorContext";
+import { renderSpace } from "../renderOrigin";
 
 /** The click radius around an icon, CSS pixels. */
 const ICON_PICK_RADIUS = 16;
@@ -370,6 +371,8 @@ export interface IconStyle {
 export class BabylonEditorIcons {
   private readonly utility: Scene;
   private readonly sets: IconSet[];
+  /** The render origin the icons were last placed less (ADR 0786 §3.2). */
+  private readonly origin = new Float64Array(3);
   private readonly lights: IconSet;
   private readonly seen = new Set<IconComponent>();
 
@@ -391,8 +394,14 @@ export class BabylonEditorIcons {
   private syncSet(world: World, view: View | null, set: IconSet, display: WireDraw["display"]): void {
     const { kind, icons } = set, seen = this.seen;
     seen.clear();
+    // ADR 0786 §3.2: icons and wires are worked out in world space (the view is), and drawn less the render origin.
+    const f = renderSpace(world).frame;
+    this.origin[0] = f.x;
+    this.origin[1] = f.y;
+    this.origin[2] = f.z;
     const wireKind = kind.wires;
     const wires = wireKind ? (set.wires ??= new LineBatch(this.utility, wireKind.mesh, OVERLAY_GROUP.wires, true)) : null;
+    wires?.mesh.position.set(-f.x, -f.y, -f.z);
     wires?.begin();
     for (const c of world._componentsOfType(kind.type)) {
       if (!world.inEditMode(c.node.entity)) continue; // the editor's own camera has no icon
@@ -404,8 +413,8 @@ export class BabylonEditorIcons {
       const visible = c.node.activeInHierarchy;
       icon.isVisible = visible;
       if (!visible) continue;
-      const e = c.node.entity, m = world.worldMatrix(e), o = e * 16;
-      placeIcon(icon, view, m[o + 12], m[o + 13], m[o + 14], kind.size);
+      const e = c.node.entity, m = world.worldMatrix64(e), o = e * 16;
+      placeIcon(icon, view, m[o + 12]!, m[o + 13]!, m[o + 14]!, kind.size, f);
       if (wires && wireKind) {
         const selected = this.style.isOutlined(c.node);
         const rgb = selected ? this.style.colors.outline : this.style.colors.cameraGizmo;
@@ -476,8 +485,8 @@ export class BabylonEditorIcons {
     if (!view) return;
     for (const [c, icon] of set.icons) {
       if (!icon.isVisible) continue;
-      const p = icon.position;
-      const s = view.worldToScreenPoint(new EngineVector3(p.x, p.y, p.z));
+      const p = icon.position, origin = this.origin;
+      const s = view.worldToScreenPoint(new EngineVector3(p.x + origin[0]!, p.y + origin[1]!, p.z + origin[2]!));
       if (s.z >= view.near && s.z <= view.far) visit(c.node, s.x, s.y);
     }
   }
@@ -501,8 +510,8 @@ function viewHeight(v: View | null, x: number, y: number, z: number): number {
 }
 
 /** Face an icon to the view, a constant size on screen (`size`, a fraction of the view's height). */
-function placeIcon(icon: Mesh, v: View | null, x: number, y: number, z: number, size: number): void {
-  icon.position.set(x, y, z);
+function placeIcon(icon: Mesh, v: View | null, x: number, y: number, z: number, size: number, origin: { readonly x: number; readonly y: number; readonly z: number }): void {
+  icon.position.set(x - origin.x, y - origin.y, z - origin.z);
   if (!v) return;
   const s = size * viewHeight(v, x, y, z);
   icon.scaling.set(s, s, 1);

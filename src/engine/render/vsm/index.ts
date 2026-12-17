@@ -64,6 +64,11 @@ export interface VirtualShadowsOptions {
   readonly capacities: VsmCapacities;
   /** Makes the buffers wave 2's draws bind (Babylon wraps them); default plain storage buffers on the device. */
   readonly factory?: BufferFactory;
+  /**
+   * The render origin (world metres) positions are relative to this frame (ADR 0786 §3.2); default the world origin.
+   * When it moves, the caster rows move with it without invalidating, and the sun's levels stay anchored in the world.
+   */
+  readonly renderOrigin?: () => { readonly x: number; readonly y: number; readonly z: number };
 }
 
 /** A caster registered with `addCaster`. */

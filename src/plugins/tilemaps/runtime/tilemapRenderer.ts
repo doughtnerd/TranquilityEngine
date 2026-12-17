@@ -45,6 +45,7 @@ import { Tilemap } from "./Tilemap";
 import { tileAnimationTiming, tileFrameAt, tileFrameRemaining, type TileAnimationTiming } from "./tileAnimation";
 import { tileAnchor, type TileDef, type Tileset } from "./tileset";
 import { onceWarner } from "../../../engine/core/onceWarnings";
+import { renderSpace } from "../../../engine/render/renderOrigin";
 
 /** @internal The world position (x, y) of the camera that draws the view, or null when there is none (ADR 0441 parallax). */
 export type ViewPosition = (world: World) => readonly [number, number] | null;
@@ -189,7 +190,7 @@ export class TilemapRenderer implements BabylonFeature {
     while (entry.layers.length > layers.length) disposeLayer(entry.layers.pop()!);
 
     const e = map.node.entity;
-    const wm = world.worldMatrix(e).subarray(e * 16, e * 16 + 16);
+    const wm = renderSpace(world).matrix(world, e).subarray(e * 16, e * 16 + 16);
     const grid = map._grid();
     const gridKey = map._gridKey();
     // ADR 0437, 0444: the map's animation clock, advanced by this frame's scaled time × speed; the edit World shows first frames (null).
@@ -521,6 +522,6 @@ export const createTilemapsFeature: BabylonFeatureFactory = (host) =>
     const camera = host.viewCamera();
     if (!camera?.node) return null;
     const e = camera.node.entity;
-    const m = world.worldMatrix(e);
+    const m = renderSpace(world).matrix(world, e);
     return [m[e * 16 + 12], m[e * 16 + 13]];
   });

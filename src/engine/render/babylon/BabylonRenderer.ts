@@ -104,6 +104,8 @@ import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./feat
 import { onceWarner } from "../../core/onceWarnings";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { DynamicResolutionFeed } from "../dynamicResolution";
+import { renderSpace } from "../renderOrigin";
+import { setSceneRenderSpace } from "./sceneRenderSpace";
 
 /**
  * How long GPU timing keeps running after the last read of `Graphics.frameStats.gpuMs` (ms): longer than the Stats view's
@@ -503,6 +505,9 @@ export class BabylonRenderer {
     // The main view before the content phase too: the terrain chooses its patches and grows its details from it there,
     // and without it drew only its coarsest patch and no details outside the editor (whose view is set otherwise).
     this.resolveView(world, ctx);
+    // ADR 0786 §3.2: the frame's render origin, from the main view's camera, before anything is gathered; on a rebase the
+    // cameras are placed again in the new render space.
+    if (this.beginRenderSpace(world, ctx)) this.resolveView(world, ctx);
     this.reflecting = 0; // the mesh feature counts this frame's meshes drawn with a probe as it syncs
     // 2D lights first (ADR 0399): a new layout of layer batches refreshes the 2D materials (ADR 0418) before the content draws.
     this.lights2D.enabled = this.policy.lighting2D !== false;
@@ -512,6 +517,21 @@ export class BabylonRenderer {
       this.afterPhase(phase, world, ctx);
     }
     this.tools?.sync(world);
+  }
+
+  /**
+   * Starts the World's render space for this frame from the main view's camera (world space, doubles; ADR 0786 §3.2):
+   * the origin stays, or rebases to the 1,024 m grid point nearest the camera. True on a rebase frame.
+   */
+  private beginRenderSpace(world: World, ctx: FeatureSyncContext): boolean {
+    const space = renderSpace(world);
+    const node = ctx.view?.node;
+    if (!node?.transform) {
+      const f = space.frame;
+      return space.begin(f.x, f.y, f.z);
+    }
+    const e = node.entity, m = world.worldMatrix64(e), o = e * 16;
+    return space.begin(m[o + 12]!, m[o + 13]!, m[o + 14]!);
   }
 
   /** What reflection probes capture: the scene's meshes minus editor-only ones. */
@@ -831,6 +851,7 @@ export class BabylonRenderer {
   }
 
   private claim(world: World): void {
+    if (!this.owner) setSceneRenderSpace(this.scene, renderSpace(world)); // ADR 0786 §3.2
     this.owner ??= world;
     if (this.owner !== world) throw new Error(`This render surface draws World "${this.owner.name}"; World "${world.name}" needs its own (ADR 0032).`);
   }

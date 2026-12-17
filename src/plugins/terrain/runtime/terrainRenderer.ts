@@ -26,6 +26,7 @@ import { DetailField, type DetailFrame, type TerrainDetailsPort } from "./detail
 import { PatchSelection, type TerrainTree, type TerrainView } from "./quadtree";
 import { Terrain } from "./Terrain";
 import type { TerrainData } from "./terrainData";
+import { renderSpace } from "../../../engine/render/renderOrigin";
 
 type Casters = Parameters<NonNullable<BabylonFeature["casters"]>>[0];
 
@@ -128,7 +129,7 @@ export class TerrainRenderer implements BabylonFeature {
         continue;
       }
       this.upload(entry, data);
-      const e = t.node.entity, m = t.node.transform ? world.worldMatrix(e) : null, o = e * 16;
+      const e = t.node.entity, m = t.node.transform ? renderSpace(world).matrix(world, e) : null, o = e * 16;
       entry.drawing.setMatrix(m, o);
       const sel = entry.selection!;
       const shape = entry.shape;

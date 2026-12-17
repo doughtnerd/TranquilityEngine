@@ -23,6 +23,7 @@ import type { SkinnedDraw, SkinnedDraws } from "../../../../../engine/render/ski
 import { Skeleton } from "../../components/Skeleton";
 import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
 import { skinningMatrices, skinningVersion } from "../../skeletonInstances";
+import { renderSpace } from "../../../../../engine/render/renderOrigin";
 
 /** @internal Where a skeleton's skinning matrices come from (row-major 3×4, 12 floats a bone, model × inverse bind). */
 export interface SkinningMatrixSource {
@@ -349,7 +350,7 @@ export class SkinningSync<M> {
     }
     // Placement: the skeleton node's world matrix (else the renderer's own).
     const placeNode = p.skeleton ?? r.node;
-    const wm = world.worldMatrix(placeNode.entity);
+    const wm = renderSpace(world).matrix(world, placeNode.entity);
     const o = placeNode.entity * 16;
     let moved = !e.placed;
     if (e.placed) for (let k = 0; k < 16 && !moved; k++) moved = e.placed[k] !== wm[o + k];
@@ -378,9 +379,9 @@ export class SkinningSync<M> {
     local[5] = c.z + s.z / 2;
     if (!skeleton || skeleton === r.node) return copyInto(local, out);
     // scratch[0..16) = skeleton⁻¹, [16..32) = renderer world, [32..48) = skeleton⁻¹ × renderer.
-    const wm = world.worldMatrix(skeleton.entity);
+    const wm = renderSpace(world).matrix(world, skeleton.entity);
     if (!Mat4.invert(scratch, 0, wm, skeleton.entity * 16)) return copyInto(local, out);
-    const rm = world.worldMatrix(r.node.entity);
+    const rm = renderSpace(world).matrix(world, r.node.entity);
     const ro = r.node.entity * 16;
     for (let k = 0; k < 16; k++) scratch[16 + k] = rm[ro + k]!;
     Mat4.multiply(scratch, 32, scratch, 0, scratch, 16);

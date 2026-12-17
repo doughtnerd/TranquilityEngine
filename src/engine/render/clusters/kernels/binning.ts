@@ -12,10 +12,14 @@
  * draws recorded before it have already read (GPU order): the geometry pass draws the early phase, its late pass the late
  * phase, and the render pass the merge, each bin once (ADR 0781 §4).
  *
+ * The prefix sum and the scatter's slot are `gpuKernels/binning.ts`'s, shared with crowd culling (ADR 0786 §4.5); the
+ * count (a cluster's bin) and the arguments written are the clusters'.
+ *
  * Bevy writes one list for its one hardware-raster draw (`cull_clusters.wesl:263-274`); bins per material are ours.
  * Internal: not public API.
  */
-import { clusterKernel, PREFIX_WORKGROUP, WORKGROUP } from "./shared";
+import { BIN_PREFIX_LANES, BINNING_RULES, binPrefixWgsl, binScatterSlotWgsl } from "../../gpuKernels/binning";
+import { clusterKernel, WORKGROUP } from "./shared";
 
 /** A visible cluster's bin in view `v`, or `CLUSTER_NONE`. Needs `views`, `instances`, `clusters` and `binMap`. */
 const BIN_OF_WGSL = `
@@ -61,43 +65,19 @@ export const BIN_PREFIX_KERNEL = clusterKernel(
     ["args", "storage"],
   ],
   false,
-  [],
-  `
-const LANES: u32 = ${PREFIX_WORKGROUP}u;
-var<workgroup> sums: array<u32, ${PREFIX_WORKGROUP}>;
-
-@compute @workgroup_size(${PREFIX_WORKGROUP})
-fn main(@builtin(local_invocation_index) t: u32) {
-  let n = params.bins;
-  let chunk = (n + LANES - 1u) / LANES;
-  let lo = min(t * chunk, n);
-  let hi = min(lo + chunk, n);
-  var total = 0u;
-  for (var b = lo; b < hi; b++) { total += atomicLoad(&bins[params.firstBin + b].count); }
-  sums[t] = total;
-  workgroupBarrier();
-  for (var d = 1u; d < LANES; d <<= 1u) {
-    var add = 0u;
-    if (t >= d) { add = sums[t - d]; }
-    workgroupBarrier();
-    sums[t] += add;
-    workgroupBarrier();
-  }
-  var start = sums[t] - total;
-  let first = views[params.view].visibleFirst;
-  for (var b = lo; b < hi; b++) {
-    let at = params.firstBin + b;
-    let count = atomicLoad(&bins[at].count);
-    bins[at].start = start;
-    args[at].vertexCount = CLUSTER_DRAW_VERTICES;
-    atomicStore(&args[at].instanceCount, count);
-    args[at].firstVertex = 0u;
-    args[at].firstInstance = first + start;
-    start += count;
-  }
-}
-`,
-  PREFIX_WORKGROUP,
+  [BINNING_RULES.text("wgsl")],
+  binPrefixWgsl({
+    bins: "params.bins",
+    count: (b) => `atomicLoad(&bins[params.firstBin + ${b}].count)`,
+    write: `
+      let at = params.firstBin + b;
+      bins[at].start = start;
+      args[at].vertexCount = CLUSTER_DRAW_VERTICES;
+      atomicStore(&args[at].instanceCount, count);
+      args[at].firstVertex = 0u;
+      args[at].firstInstance = views[params.view].visibleFirst + start;`,
+  }),
+  BIN_PREFIX_LANES,
 );
 
 export const BIN_SCATTER_KERNEL = clusterKernel(
@@ -113,7 +93,7 @@ export const BIN_SCATTER_KERNEL = clusterKernel(
     ["visible", "storage"],
   ],
   false,
-  [BIN_OF_WGSL],
+  [BIN_OF_WGSL, binScatterSlotWgsl("binSlot", "bins", "start", "cursor")],
   `
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid: vec3u) {
@@ -124,8 +104,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
   let v = params.view;
   let bin = binOf(v, item);
   if (bin == CLUSTER_NONE) { return; }
-  let at = params.firstBin + bin;
-  visible[views[v].visibleFirst + bins[at].start + atomicAdd(&bins[at].cursor, 1u)] = item;
+  visible[views[v].visibleFirst + binSlot(params.firstBin + bin)] = item;
 }
 `,
 );

@@ -17,6 +17,7 @@ import { LineRenderer } from "./LineRenderer";
 import { buildRibbon, type RibbonInput, type RibbonMesh } from "./ribbon";
 import type { RibbonRenderer } from "./RibbonRenderer";
 import { TrailRenderer } from "./TrailRenderer";
+import { renderSpace } from "../../../engine/render/renderOrigin";
 
 /** What the line drawing borrows from the renderer. */
 export interface LinesHost {
@@ -129,9 +130,11 @@ export class LinesRenderer implements BabylonFeature {
     };
     if (!c.isActiveAndEnabled || !c.node.transform) return hide();
 
-    const node = world.worldMatrix(c.node.entity), at = c.node.entity * 16;
+    const space = renderSpace(world);
+    const node = space.matrix(world, c.node.entity), at = c.node.entity * 16;
     const local = c instanceof LineRenderer && !c.useWorldSpace;
-    const matrix = local ? node.subarray(at, at + 16) : IDENTITY;
+    // ADR 0786 §3.2: world-space points (world-space lines, trails) draw through `translate(−O)` into render space.
+    const matrix = local ? node.subarray(at, at + 16) : space.atWorldOrigin ? IDENTITY : space.fromWorld;
     const { points, params, closed } = c instanceof LineRenderer ? lineSource(c) : trailSource(c as TrailRenderer);
     if (points.length < 6) return hide();
 
@@ -192,7 +195,7 @@ export class LinesRenderer implements BabylonFeature {
     }
     let widest = 0;
     for (let i = 0; i < n; i++) widest = Math.max(widest, halfWidths[i]!);
-    e.drawn = { component: c, points: local ? transformed(points, matrix) : Float32Array.from(points), halfWidth: widest, closed, order };
+    e.drawn = { component: c, points: local || matrix !== IDENTITY ? transformed(points, matrix) : Float32Array.from(points), halfWidth: widest, closed, order };
   }
 
   private draw3D(e: Entry, c: RibbonRenderer, mesh: RibbonMesh, matrix: ArrayLike<number>): void {

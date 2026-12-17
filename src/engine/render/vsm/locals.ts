@@ -27,6 +27,9 @@ import { LOCAL_NEAR, LOCAL_POSE, localTexel, pointClip, POINT_FACE_ANGLE, POINT_
  */
 export const LOCAL_MAX_RANGE = 1000;
 
+/** How far (m) a light given again on a rebase frame may sit from its moved pose and keep its maps. */
+const SAME_PLACE = 1e-3;
+
 /** One light's state and the pose it was made from. */
 interface Kept {
   readonly state: { -readonly [K in keyof VsmLocalState]: VsmLocalState[K] } & { toClip: Float32Array; position: Float32Array; normalBias: number };
@@ -44,6 +47,30 @@ export class VsmLocalMaps {
   private readonly kept = new Map<number, Kept>();
   private readonly spare: Kept[] = [];
   private frame = 0;
+
+  /** A rebase this frame (`rebase`): poses within `SAME_PLACE` of a light's moved one are the same pose. */
+  private rebasing = false;
+
+  /**
+   * The render origin moved by (`dx`, `dy`, `dz`) m (new − old; ADR 0786 §3.2): every kept light's pose and maps move
+   * by the opposite, as the space did, without invalidating (its casters moved alike, so its pages hold). Until `end`, a
+   * light given at the same place in the new space (f32 rounding apart, at most `SAME_PLACE`) keeps its maps.
+   */
+  rebase(dx: number, dy: number, dz: number): void {
+    if (dx === 0 && dy === 0 && dz === 0) return;
+    this.rebasing = true;
+    this.kept.forEach((k) => {
+      const p = k.pose, s = k.state;
+      p[LOCAL_POSE.X] -= dx;
+      p[LOCAL_POSE.Y] -= dy;
+      p[LOCAL_POSE.Z] -= dz;
+      s.position[0] = p[LOCAL_POSE.X]!;
+      s.position[1] = p[LOCAL_POSE.Y]!;
+      s.position[2] = p[LOCAL_POSE.Z]!;
+      if (p[LOCAL_POSE.WORDS] === 1) pointClip(p, LOCAL_NEAR, s.toClip, 0);
+      else spotClip(p, LOCAL_NEAR, s.toClip, 0);
+    });
+  }
 
   /** Starts a frame: no light given yet. */
   begin(): void {
@@ -81,7 +108,7 @@ export class VsmLocalMaps {
       this.kept.set(id, k);
     } else {
       changed = k.pose[LOCAL_POSE.WORDS] !== (point ? 1 : 0);
-      for (let i = 0; i < LOCAL_POSE.WORDS && !changed; i++) changed = k.pose[i] !== pose[i];
+      for (let i = 0; i < LOCAL_POSE.WORDS && !changed; i++) changed = k.pose[i] !== pose[i] && !(this.rebasing && i <= LOCAL_POSE.Z && Math.abs(k.pose[i]! - pose[i]!) <= SAME_PLACE);
     }
     k.seen = this.frame;
     const s = k.state;
@@ -118,6 +145,7 @@ export class VsmLocalMaps {
 
   /** Ends a frame: lights not given since `begin` are forgotten (their next map is made afresh, `invalidate` set). */
   end(): void {
+    this.rebasing = false;
     if (this.kept.size === this.count) return;
     this.kept.forEach(this.sweep);
   }

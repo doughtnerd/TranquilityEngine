@@ -138,6 +138,28 @@ export class FieldInstanceTable implements FieldInstanceSource {
     if (!moving) this.dirtyRowBox(row);
   }
 
+  /**
+   * The render origin moved by (`dx`, `dy`, `dz`) m (new − old; ADR 0786 §3.2): every row's matrix and box move by
+   * the opposite, as the space did. Not a move: no instance becomes a mover and no box goes dirty, since the field's
+   * clipmaps move with the space (`MergeSchedule.rebase`). The rows are marked changed (uploaded again); dirty boxes
+   * not yet taken move too.
+   */
+  rebase(dx: number, dy: number, dz: number): void {
+    if (dx === 0 && dy === 0 && dz === 0) return;
+    for (let row = 0; row < this.used; row++) {
+      if (!this.live[row]) continue;
+      const at = row * 12 + 9;
+      this.matrices[at] -= dx;
+      this.matrices[at + 1] -= dy;
+      this.matrices[at + 2] -= dz;
+      this.writeRow(row);
+    }
+    for (let i = 0; i < this.dirtyBoxCount; i++) {
+      const b = this.dirtyBoxes, at = i * 6;
+      b[at] -= dx; b[at + 1] -= dy; b[at + 2] -= dz; b[at + 3] -= dx; b[at + 4] -= dy; b[at + 5] -= dz;
+    }
+  }
+
   /** Ends the frame: an instance unchanged for `STILL_FRAMES` frames settles (still again, its box dirty). */
   endFrame(): void {
     for (let i = this.movingCount - 1; i >= 0; i--) {

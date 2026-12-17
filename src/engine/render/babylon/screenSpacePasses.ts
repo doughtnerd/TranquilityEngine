@@ -36,6 +36,7 @@ import { cameraJitter } from "./taaJitter";
 import { FrameGraphMycoTAATask } from "./temporalAA";
 import { FrameGraphMycoUpscaleTask } from "./upscaler";
 import type { ViewportScale } from "./viewportScale";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 /** A camera's screen-space GI and reflections over its opaque image, each null without it. */
 export interface ScreenSpaceLighting {
@@ -242,7 +243,7 @@ export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, eng
     const c = v.camera;
     const viewMatrix = c.getViewMatrix().m;
     const pos = c.globalPosition;
-    const cut = p.cut.step(pos.x, pos.y, pos.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE);
+    const cut = p.cut.step(pos.x, pos.y, pos.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE, sceneOrigin(c.getScene())); // ADR 0786 §3.2: a rebase isn't a cut
     p.taa?.prepare(cut);
     p.taa?.writeJitter(jitter);
     // ADR 0707: the exposure the finish pass applies (the compensation with automatic exposure).

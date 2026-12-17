@@ -18,6 +18,7 @@ import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, DrawnDe
 import { BabylonParticles, type BabylonParticleHost } from "../../../engine/render/babylon/particles";
 import { WARM_PREFIX, type WarmCustom, type WarmItem } from "../../../engine/render/babylon/warmUp";
 import { normalizeAssetPath } from "../../../engine/scene/assetPath";
+import { renderSpace } from "../../../engine/render/renderOrigin";
 
 declare module "../../../engine/render/RenderSurface" {
   interface RenderFeatureDiagnostics {
@@ -33,7 +34,7 @@ function particleHost(host: BabylonFeatureHost): BabylonParticleHost {
     particlePreview: () => host.policy().particlePreview,
     worldMatrix: (c) => {
       const e = c.node.entity;
-      return host.world()!.worldMatrix(e).subarray(e * 16, e * 16 + 16);
+      return renderSpace(host.world()!).matrix(host.world()!, e).subarray(e * 16, e * 16 + 16);
     },
     texture: (path) => host.materials.loadTexture(path),
     tierScale: () => PARTICLE_SCALE[Graphics.tier.particles],

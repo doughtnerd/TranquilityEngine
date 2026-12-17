@@ -96,6 +96,8 @@ import { pbrInjections } from "./pbrInjection";
 import { leaveOutOfPlanarViews } from "./planarReceiver";
 import { surfaceOf } from "../surfaceRules";
 import { stampSurface } from "./queues";
+import { renderSpace } from "../renderOrigin";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 /** A reflection probe's map and strength (ADR 0054), or null for the scene's environment only. */
 export type BabylonWaterProbe = (x: number, y: number, z: number) => { texture: BaseTexture; intensity: number } | null;
@@ -549,7 +551,7 @@ export class BabylonWater {
       mesh.setEnabled(visible);
       if (!visible) continue;
       const e = w.node.entity;
-      mesh.freezeWorldMatrix(w.node.transform ? Matrix.FromArray(world.worldMatrix(e) as unknown as number[], e * 16) : IDENTITY);
+      mesh.freezeWorldMatrix(w.node.transform ? Matrix.FromArray(renderSpace(world).matrix(world, e) as unknown as number[], e * 16) : IDENTITY);
       this.applyState(w, entry, time);
       this.chooseGrid(entry, maxCurvature(w._pack(time)), camera);
       this.applyWakes(entry, wakes, time);
@@ -652,14 +654,16 @@ export class BabylonWater {
     return frame;
   }
 
-  /** Where the camera looks on the water (its view ray meeting the surface's plane), else straight below it; null without a camera. */
+  /** Where the camera looks on the water (its view ray meeting the surface's plane), else straight below it, world XZ; null without a camera. */
   private focus(camera: TargetCamera | null, surface: WaterSurface): { x: number; z: number } | null {
     if (!camera) return null;
-    const p = camera.globalPosition;
+    // World space, as the wake field is laid out: the camera is render space (ADR 0786 §3.2).
+    const o = sceneOrigin(this.scene);
+    const r = camera.globalPosition, px = r.x + o.x, py = r.y + o.y, pz = r.z + o.z;
     const d = camera.getDirection(Vector3.Forward(this.scene.useRightHandedSystem));
     const y = surface.node.transform?.worldPosition.y ?? 0;
-    const t = d.y < -0.05 ? (y - p.y) / d.y : -1;
-    return t > 0 && t < 500 ? { x: p.x + d.x * t, z: p.z + d.z * t } : { x: p.x, z: p.z };
+    const t = d.y < -0.05 ? (y - py) / d.y : -1;
+    return t > 0 && t < 500 ? { x: px + d.x * t, z: pz + d.z * t } : { x: px, z: pz };
   }
 
   private applyWakes(entry: WaterEntry, frame: WakeFrame | null, time: number): void {
@@ -668,7 +672,9 @@ export class BabylonWater {
     const field = gpu || (!!frame?.field && !!this.wakeField);
     const trails = field && this.wakeTrail ? frame!.trailCount : 0;
     s.wake = [field ? 1 : 0, trails, ...wakeTimes(time)];
-    s.wakeArea = frame && field ? [frame.fieldOrigin[0], frame.fieldOrigin[1], frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1];
+    // ADR 0786 §3.2: the field is laid out in world XZ, the surface's pixels are render space.
+    const o = sceneOrigin(this.scene);
+    s.wakeArea = frame && field ? [frame.fieldOrigin[0] - o.x, frame.fieldOrigin[1] - o.z, frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1];
     this.wakeBlank ??= RawTexture.CreateRGBATexture(new Float32Array(4), 1, 1, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
     s.wakeTrail = trails > 0 ? this.wakeTrail : this.wakeBlank;
     this.fieldBlank ??= new RawTexture(new Uint16Array(4), 1, 1, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);

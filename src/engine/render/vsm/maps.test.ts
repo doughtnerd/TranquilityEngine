@@ -212,3 +212,43 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
     expect(row(t, 0).flags).toBe(MAP_FLAGS.LIVE);
   });
 });
+
+describe("the sun's levels across a render origin rebase (ADR 0786 §3.2, T17)", () => {
+  const SUN = [0.3, -0.8, 0.52];
+  const camera = [5000.3, 2, 7000.2];
+  const at = (o: number[]) => state([camera[0]! - o[0]!, camera[1]! - o[1]!, camera[2]! - o[2]!], [], false, SUN, [-50 + camera[0]! - o[0]!, -10, -50 + camera[2]! - o[2]!, 50 + camera[0]! - o[0]!, 10, 50 + camera[2]! - o[2]!]);
+  /** World point `p`'s light-space coordinate in level row `r`, through the row's matrix from render space at `o`. */
+  const light = (t: VsmMapTable, r: number, p: number[], o: number[]) => {
+    const m = floats(t, r, MAP.TO_LIGHT, 16);
+    const x = p[0]! - o[0]!, y = p[1]! - o[1]!, z = p[2]! - o[2]!;
+    return [0, 1, 2].map((k) => m[k]! * x + m[4 + k]! * y + m[8 + k]! * z + m[12 + k]!);
+  };
+
+  it("keeps every level's window and pages: a world point keeps its light coordinate", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    const o1 = [5120, 0, 7168], o2 = [6144, 0, 7168];
+    t.update(at(o1), o1);
+    t.update(at(o1), o1);
+    const before = Array.from({ length: LEVELS }, (_, i) => row(t, i));
+    const p = [5010.25, 1, 7003.5];
+    const lp = light(t, 0, p, o1);
+    t.update(at(o2), o2);
+    for (let i = 0; i < LEVELS; i++) {
+      expect(row(t, i).flags).toBe(MAP_FLAGS.LIVE);
+      expect([row(t, i).ox, row(t, i).oy]).toEqual([before[i]!.ox, before[i]!.oy]);
+    }
+    light(t, 0, p, o2).forEach((v, k) => expect(v).toBeCloseTo(lp[k]!, 3));
+    // Small numbers: the matrix's translation is R·O − anchor, here R·(1,024, 0, 0).
+    expect(Math.max(...floats(t, 0, MAP.TO_LIGHT + 12, 3).map(Math.abs))).toBeLessThanOrEqual(1024);
+  });
+
+  it("re-anchors a level whose light space drifted past a few kilometres (drawn again)", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    const o1 = [5120, 0, 7168], far = [5120 + 6 * 1024, 0, 7168];
+    t.update(at(o1), o1);
+    t.update(at(o1), o1);
+    t.update(at(far), far);
+    expect(invalidated(t)).toEqual(Array.from({ length: LEVELS }, (_, i) => i));
+    expect(Math.max(...floats(t, 0, MAP.TO_LIGHT + 12, 3).map(Math.abs))).toBe(0);
+  });
+});

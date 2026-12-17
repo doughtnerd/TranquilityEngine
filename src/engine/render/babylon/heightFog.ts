@@ -52,6 +52,7 @@ import { compiledWith } from "./effectDefines";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { drawTakesPart, materialTakesPart } from "./queues";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 /** A scene's height fog: off, or its values (colour linear). */
 export interface HeightFogState {
@@ -146,7 +147,7 @@ export function setHeightFog(scene: Scene, next: HeightFogState): void {
   const toggled = s.on !== next.on;
   s.on = next.on;
   s.density = next.density;
-  s.base = next.base;
+  s.base = next.base - sceneOrigin(scene).y; // ADR 0786 §3.2: the base height in render space, as fragments are
   s.falloff = next.falloff;
   s.color[0] = next.color[0];
   s.color[1] = next.color[1];

@@ -179,6 +179,8 @@ class GpuGlobalIllumination implements GlobalIllumination {
     const placed = merge.frame >= 0;
     this.uploadMaterials();
     const lightsChanged = this.uploadLights();
+    const shift = frame.originShift;
+    if (shift) this.world.rebase(shift[0]!, shift[1]!, shift[2]!);
     this.world.plan(frame.eye, frame.cut, this.frameNumber, placed ? merge.origins : null, this.paramWords);
     this.writeFrame(frame, merge.frame === merge.latest ? sum(merge.clipmapBricks) : 0);
     const gridMoved = this.placeGrid(frame.eye);
@@ -283,7 +285,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
   /** The light grid around the eye, as wide as field clipmap 1, snapped to its cells; true when it moved. */
   private placeGrid(eye: ArrayLike<number>): boolean {
     const f = this.paramsF32, u = this.paramsU32;
-    const cell = (this.world.fieldVoxel(1) * this.fieldSize) / LIGHT_GRID[0];
+    const cell = (this.world.fieldVoxels[1]! * this.fieldSize) / LIGHT_GRID[0];
     let moved = false;
     for (let a = 0; a < 3; a++) {
       const origin = (Math.floor(eye[a]! / cell) - LIGHT_GRID[a]! / 2) * cell;

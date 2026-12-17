@@ -20,6 +20,7 @@ import { b8, g8, LineBatch, OVERLAY_GROUP, overlayMaterial, partOfMesh, r8, type
 import { EDITOR_LAYER_MASK, type BabylonEditorContext } from "./editorContext";
 import { shapeWorldBox } from "./feature";
 import type { IconStyle } from "./editorIcons";
+import { renderSpace } from "../renderOrigin";
 
 const DEFAULT_EDITOR_COLORS: EditorColors = { background: 0x24272d, grid: 0x3a3f47, gridCenter: 0x5a606b, outline: 0x4c8dff, cameraGizmo: 0xc9ccd1 };
 /** An overlay handle's size on screen, CSS pixels. */
@@ -316,6 +317,22 @@ export class BabylonEditorGuides implements IconStyle {
       if (this.provider || this.overlayLines?.visible || this.overlaySegments.length > 0) this.syncOverlay(view); // one more pass clears it when removed
       if (this.outlined.size > 0 || this.spriteOutlines.some((o) => o.batch.visible) || this.boxOutlines.some((o) => o.batch.visible)) this.syncOutlines();
     }
+    this.followOrigin();
+  }
+
+  /**
+   * ADR 0786 §3.2: the grid, the axes and the overlay are world space (providers give world points, the view is world
+   * space) and draw less the render origin; outlines follow Babylon meshes, already in render space.
+   */
+  private followOrigin(): void {
+    const world = this.ctx.world();
+    const f = world ? renderSpace(world).frame : null;
+    const x = f ? -f.x : 0, y = f ? -f.y : 0, z = f ? -f.z : 0;
+    this.grid?.mesh.position.set(x, y, z);
+    this.axes?.mesh.position.set(x, y, z);
+    this.overlayLines?.mesh.position.set(x, y, z);
+    this.handles?.mesh.position.set(x, y, z);
+    for (let i = 0; i < this.overlaySegments.length; i++) this.overlaySegments[i]!.batch.mesh.position.set(x, y, z);
   }
 
   // --- Overlay ----------------------------------------------------------------------------------

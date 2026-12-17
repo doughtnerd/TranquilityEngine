@@ -29,6 +29,7 @@ import { COOKIE_ROW_FLOATS, cookieOf, cookieTable } from "./cookieLights";
 import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } from "./froxelPasses";
 import { FogMediaBuilder } from "./fogMedia";
 import { emptyFogGraphValues, setVolumetricFog, type VolumetricFogSettings } from "./volumetricFog";
+import { renderSpace } from "../renderOrigin";
 
 /** √2.2: Babylon's PBR raises the fog factor to 2.2, which for exponential-squared fog is the density × √2.2 (ADR 0708). */
 const PBR_FOG_POWER_SQRT = Math.sqrt(2.2);
@@ -233,7 +234,7 @@ export class FogFeature implements BabylonFeature {
         const rows = cookieTable(s).rows;
         for (let k = 0, from = ci * COOKIE_ROW_FLOATS; k < COOKIE_ROW_FLOATS; k++) f.cookie[k] = rows[from + k]!;
       } else f.cookie[7] = 0;
-      const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+      const m = renderSpace(world).matrix(world, l.node.entity), o = l.node.entity * 16;
       const x = m[o + 12]!, y = m[o + 13]!, z = m[o + 14]!;
       const range = Math.max(0, l.range);
       const d = Math.hypot(x - eye[0]!, y - eye[1]!, z - eye[2]!);
@@ -336,7 +337,7 @@ export class FogFeature implements BabylonFeature {
       if (!v.isActiveAndEnabled || !(v.density > 0) || (v.volumetricOnly && !volumetric)) continue;
       const g = (this.gathered[candidates.length] ??= { center: ORIGIN, radius: 0, rows: new Float32Array(12), density: 0, falloff: 0, color: [1, 1, 1], material: "", noise: 0, noiseScale: 1, wind: [0, 0, 0] });
       const node = v.node, e = node.entity;
-      const bounds = node.transform ? fogVolumeShape(world.worldMatrix(e), e * 16, v.radius, g.rows, 0) : fogVolumeShape(IDENTITY, 0, v.radius, g.rows, 0);
+      const bounds = node.transform ? fogVolumeShape(renderSpace(world).matrix(world, e), e * 16, v.radius, g.rows, 0) : fogVolumeShape(IDENTITY, 0, v.radius, g.rows, 0);
       if (!bounds) continue;
       g.center = bounds.center;
       g.radius = bounds.radius;

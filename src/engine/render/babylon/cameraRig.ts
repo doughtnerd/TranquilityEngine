@@ -26,6 +26,7 @@ import { viewportRect } from "../viewportRect";
 import type { CameraView } from "./cameraView";
 import type { BabylonRenderTextures } from "./renderTextures";
 import { cameraLayerMask } from "./layerMasks";
+import { renderSpace } from "../renderOrigin";
 
 interface CameraEntry {
   camera: TargetCamera;
@@ -257,7 +258,7 @@ export class BabylonCameras {
     }
     setClipPlanes(camera, c);
     const e = c.node.entity;
-    Matrix.FromArrayToRef(world.worldMatrix(e) as unknown as ArrayLike<number> as number[], e * 16, tmpMatrix);
+    Matrix.FromArrayToRef(renderSpace(world).matrix(world, e) as unknown as ArrayLike<number> as number[], e * 16, tmpMatrix);
     tmpMatrix.decompose(tmpScale, tmpQuat, tmpPos);
     applyViewOffset(world, e, tmpQuat, tmpPos); // camera shake and other view-only offsets (ADR 0436), before snapping
     const snap = c._pixelSnap();

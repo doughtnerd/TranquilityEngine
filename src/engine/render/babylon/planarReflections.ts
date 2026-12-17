@@ -85,6 +85,7 @@ import type { VisibilityView } from "../visibility/types";
 import { setMeshGeometryFlag } from "./geometryFlags";
 import { dropPlanarReceiverView, drawsInPlanarViews, planarReceiverView, setPlanarReceivers, type PlanarReceiverView } from "./planarReceiver";
 import { addScenePasses } from "./scenePasses";
+import { renderSpace } from "../renderOrigin";
 
 /** Frames a retired atlas is kept before it is disposed (a graph built before may still draw into it). */
 const RETIRE_FRAMES = 3;
@@ -362,7 +363,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
       if (live && !s.live) s.enables++;
       s.live = live;
       if (!live) continue;
-      this.place(s, world.worldMatrix(p.node.entity), p.node.entity * 16);
+      this.place(s, renderSpace(world).matrix(world, p.node.entity), p.node.entity * 16); // ADR 0786 §3.2: render space
       this.live.push(s);
     }
     setPlanarReceivers(this.scene, this.live.length > 0);

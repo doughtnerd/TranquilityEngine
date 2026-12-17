@@ -34,6 +34,7 @@ import { CubeCopier, ProbeCapture } from "./probeCapture";
 import "./rgbdEncode";
 import type { VisibilityView } from "../visibility/types";
 import { clusterCapture } from "./clusterDraws";
+import { renderSpace } from "../renderOrigin";
 
 /** A capture this frame (ADR 0542 §3): its view's key, the probe's position and its face resolution. */
 export interface ProbeCaptureView {
@@ -244,7 +245,7 @@ export class BabylonProbes {
         this.entries.set(p, (entry = made));
       }
       entry.stamp = stamp;
-      const m = world.worldMatrix(p.node.entity);
+      const m = renderSpace(world).matrix(world, p.node.entity);
       const o = p.node.entity * 16;
       const cx = m[o + 12]!, cy = m[o + 13]!, cz = m[o + 14]!;
       const box = entry.box;

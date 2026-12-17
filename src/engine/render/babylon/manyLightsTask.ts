@@ -58,6 +58,8 @@ import { cookieTable } from "./cookieLights";
 import { cameraJitter } from "./taaJitter";
 import { virtualShadowLocalMap, virtualShadowMapsFor } from "./virtualShadowTask";
 import type { ViewportScale } from "./viewportScale";
+import { rebaseTransform } from "../../core/renderOrigin";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 /** The views one module holds: the cameras of a frame that run the pass. */
 const MAX_VIEWS = 8;
@@ -347,7 +349,10 @@ class ManyLightsTask extends FrameGraphTask {
     const projection = c.getProjectionMatrix();
     const s = this.state;
     const p = c.globalPosition;
-    s.cut = this.cuts.step(p.x, p.y, p.z, view.m, projection.m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE) || !this.updated;
+    const cuts = this.cuts;
+    s.cut = cuts.step(p.x, p.y, p.z, view.m, projection.m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE, sceneOrigin(c.getScene())) || !this.updated;
+    // ADR 0786 §3.2: last frame's view-projection in this frame's render space on a rebase frame (no reset).
+    rebaseTransform(this.clip, 0, cuts.origin.dx, cuts.origin.dy, cuts.origin.dz);
     s.view.set(view.m);
     view.invertToRef(scratch);
     s.inverseView.set(scratch.m);

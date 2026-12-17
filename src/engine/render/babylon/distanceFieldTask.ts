@@ -29,6 +29,7 @@ import { Graphics } from "../Graphics";
 import { isFieldDebugView, type DebugView } from "../renderPolicy";
 import { DistanceFieldFeed } from "./distanceFieldFeed";
 import { distanceFieldRules, worldIndirectLighting } from "./distanceFieldRules";
+import { sceneOrigin } from "./sceneRenderSpace";
 
 interface Internals {
   readonly isWebGPU?: boolean;
@@ -56,7 +57,7 @@ class SceneField {
   private cut = true;
   private readonly eye = [0, 0, 0];
   private readonly afterSubmit = (done: () => void): void => void this.scene.getEngine().onEndFrameObservable.addOnce(done);
-  private readonly frame = { eye: this.eye as ArrayLike<number>, cut: true, readCounters: false, afterSubmit: this.afterSubmit };
+  private readonly frame = { eye: this.eye as ArrayLike<number>, cut: true, originShift: null as ArrayLike<number> | null, readCounters: false, afterSubmit: this.afterSubmit };
 
   constructor(private readonly scene: Scene) {}
 
@@ -80,6 +81,7 @@ class SceneField {
     this.eye[1] = p.y;
     this.eye[2] = p.z;
     this.frame.cut = this.cut;
+    this.frame.originShift = feed.takeOriginShift();
     this.frame.readCounters = this.readCounters;
     this.cut = false;
     field.encodeFrame(e._uploadEncoder, this.frame);
@@ -102,7 +104,7 @@ class SceneField {
     void this.field.compiled.then((errors) => {
       if (errors.length) console.warn(`[myco] distance field: ${errors.join("; ")}`);
     });
-    const feed = (this.feed = new DistanceFieldFeed(this.field, rules.meshFields));
+    const feed = (this.feed = new DistanceFieldFeed(this.field, rules.meshFields, () => sceneOrigin(this.scene)));
     // The scene's terrains outlive any one field: a new feed starts with them.
     terrainsOf(this.scene)?.forEach((t, id) => feed.setTerrain(id, t.matrix, t.map));
   }

@@ -58,6 +58,7 @@ import { anyManyLightsView, setManyLightsAreas, setManyLightsFed } from "./manyL
 import { setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun, type BabylonVirtualShadowRequest } from "./virtualShadowTask";
 import { virtualShadowTier } from "../lights/virtualShadowRules";
 import { Refill } from "./refill";
+import { renderSpace } from "../renderOrigin";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpForward = new Vector3();
@@ -630,7 +631,7 @@ export class BabylonLighting implements LightingContributions {
     for (let i = 0; i < worldLights.length; i++) {
       const l = worldLights[i]!;
       if (l.type !== "area" || !l.isActiveAndEnabled) continue;
-      const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+      const m = renderSpace(world).matrix(world, l.node.entity), o = l.node.entity * 16;
       distances[n] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
       candidates[n++] = l;
     }
@@ -665,7 +666,7 @@ export class BabylonLighting implements LightingContributions {
         if (!l.contactShadows || !l.isActiveAndEnabled || l.type === "ambient" || !this.lights.has(l)) continue;
         if (this.lights.get(l)!.clustered) continue; // ADR 0783: in the container (the many-lights pass traces it): no index of its own
         if (l.type === "area" && !this.areaLit.has(l)) continue;
-        const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+        const m = renderSpace(world).matrix(world, l.node.entity), o = l.node.entity * 16;
         if (l === sun) sunIndex = n;
         distances[n] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
         types[n] = l.type;
@@ -725,7 +726,7 @@ export class BabylonLighting implements LightingContributions {
         if (kind === "none") continue;
         const entry = this.lights.get(l);
         if (!entry || entry.clustered || entry.light.intensity <= 0) continue;
-        const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+        const m = renderSpace(world).matrix(world, l.node.entity), o = l.node.entity * 16;
         distances[n] = l.type === "directional" ? -1 : eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
         candidates[n++] = l;
       }
@@ -745,7 +746,7 @@ export class BabylonLighting implements LightingContributions {
       const kind = l.type === "directional" ? "directional" : l.type === "point" ? "point" : l.type === "area" ? "area" : "spot";
       const rect = atlas.rect(l.cookie, kind, frame);
       if (!rect) continue;
-      const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+      const m = renderSpace(world).matrix(world, l.node.entity), o = l.node.entity * 16;
       if (!unitColumn(m, o, pose.right) || !unitColumn(m, o + 4, pose.up) || !unitColumn(m, o + 8, pose.forward)) continue;
       pose.kind = kind;
       pose.origin[0] = m[o + 12]!;
@@ -774,7 +775,7 @@ export class BabylonLighting implements LightingContributions {
       const slot = this.lights.get(l)!.feedSlot ?? -1;
       if (slot < 0 || feed.lights[slot]!.cookie) continue;
       const rect = atlas.rect(l.cookie, l.type === "point" ? "point" : l.type === "area" ? "area" : "spot", frame);
-      const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+      const m = renderSpace(world).matrix(world, l.node.entity), o = l.node.entity * 16;
       if (!rect || !unitColumn(m, o, pose.right) || !unitColumn(m, o + 4, pose.up) || !unitColumn(m, o + 8, pose.forward)) continue;
       feed.setCookie(slot, rect, pose.right, pose.up, pose.forward);
     }
@@ -1037,7 +1038,7 @@ export class BabylonLighting implements LightingContributions {
 
   /** Place `light` at `l`'s node and set its type's shape. */
   private pose(world: World, l: Light, light: BabylonLight, color: Color3): boolean {
-    const m = world.worldMatrix(l.node.entity);
+    const m = renderSpace(world).matrix(world, l.node.entity);
     const o = l.node.entity * 16;
     if (light instanceof HemisphericLight) {
       light.groundColor.copyFrom(color); // an ambient light: the same from every direction

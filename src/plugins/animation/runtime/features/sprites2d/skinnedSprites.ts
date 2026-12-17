@@ -29,6 +29,7 @@ import type { GameObject } from "../../../../../engine/core/GameObject";
 import { Skeleton2D } from "../../components/Skeleton2D";
 import { skinningMatrices, skinningVersion } from "../../skeletonInstances";
 import { sliceSkin, type SliceSkinSource } from "./skins";
+import { renderSpace } from "../../../../../engine/render/renderOrigin";
 
 /** @internal Where a skeleton node's skinning matrices come from (row-major 3×4 per bone, D10) and a version that changes with them. */
 export interface Skin2DMatrixSource {
@@ -160,8 +161,8 @@ export class SkinnedSprites {
     const skel = e?.skeletonNode;
     if (!e?.outline || !e.run || !skel || e.skinned === null) return null;
     const world = r.node.world;
-    const sm = world.worldMatrix(skel.entity), so = skel.entity * 16;
-    const nm = world.worldMatrix(r.node.entity), no = r.node.entity * 16;
+    const sm = renderSpace(world).matrix(world, skel.entity), so = skel.entity * 16;
+    const nm = renderSpace(world).matrix(world, r.node.entity), no = r.node.entity * 16;
     // Node-local from world: the inverse of the node's 2D affine.
     const [a, b, c, d, tx, ty] = [nm[no]!, nm[no + 1]!, nm[no + 4]!, nm[no + 5]!, nm[no + 12]!, nm[no + 13]!];
     const det = a * d - b * c;
@@ -237,7 +238,7 @@ export class SkinnedSprites {
       }
     }
     // In a y-sorted layer (ADR 0440) its sort point is the sprite node's world position, as a plain sprite's.
-    sortPoint.y = world.worldMatrix(r.node.entity)[r.node.entity * 16 + 13]!;
+    sortPoint.y = renderSpace(world).matrix(world, r.node.entity)[r.node.entity * 16 + 13]!;
     e.batch.setOrder(r.sortingLayer, r.orderInLayer, sortPoint);
     const color = r.color, tint = e.tint;
     if (tint.r !== color.r || tint.g !== color.g || tint.b !== color.b) {
@@ -258,7 +259,7 @@ export class SkinnedSprites {
       this.skin(e, this.matrices.matrices(world, node));
       e.skinned = version;
     }
-    e.batch.setMatrix(world.worldMatrix(node.entity), node.entity * 16);
+    e.batch.setMatrix(renderSpace(world).matrix(world, node.entity), node.entity * 16);
     return e;
   }
 

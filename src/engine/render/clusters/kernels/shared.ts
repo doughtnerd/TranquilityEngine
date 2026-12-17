@@ -17,10 +17,8 @@
 import { RECORDS, clusterWgsl } from "../layout";
 import { levelStart, PYRAMID_HEIGHT, PYRAMID_LEVELS, PYRAMID_WIDTH } from "../../visibility/pyramid";
 
-/** Invocations a workgroup, in every kernel but the prefix sum. */
+/** Invocations a workgroup, in every kernel but the prefix sum (`gpuKernels/binning.ts`'s `BIN_PREFIX_LANES`). */
 export const WORKGROUP = 64;
-/** Invocations of the prefix sum's single workgroup. */
-export const PREFIX_WORKGROUP = 256;
 /** Lanes a BVH node takes: one a slot (Bevy `cull_bvh.wesl:102`, 8 threads a node). */
 export const NODE_LANES = 8;
 

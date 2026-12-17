@@ -29,6 +29,7 @@ import { composeMatrix, localPoseFromMatrix, matrixFrom, type LocalPose } from "
 import type { GizmoHandlers, GizmoOptions } from "../editorViewport";
 import type { BabylonEditorContext } from "./editorContext";
 import { gizmoRootScale } from "./gizmoSize";
+import { renderSpace } from "../renderOrigin";
 
 type AnyGizmo = PositionGizmo | RotationGizmo | ScaleGizmo;
 type Mode = GizmoOptions["mode"];
@@ -147,7 +148,9 @@ export class BabylonEditorGizmo {
     if (nodes.length === 0) return;
     const proxy = this.proxy;
     const rotation = proxy.rotationQuaternion!;
-    const worldOf = (n: GameObject) => Matrix.FromArray(world.worldMatrix(n.entity), n.entity * 16);
+    // ADR 0786 §3.2: the proxy is a Babylon node, in render space.
+    const space = renderSpace(world);
+    const worldOf = (n: GameObject) => Matrix.FromArray(space.matrix(world, n.entity), n.entity * 16);
     if (nodes.length === 1) {
       worldOf(nodes[0]).decompose(proxy.scaling, rotation, proxy.position);
     } else {
@@ -286,15 +289,23 @@ export class BabylonEditorGizmo {
 
   // --- Drags ---------------------------------------------------------------------------------------
 
-  /** The proxy's world matrix (Babylon stores a transform's 16 floats in the engine's order). */
-  private proxyMatrix(): Float64Array {
-    return matrixFrom(this.proxy.computeWorldMatrix(true).asArray());
+  /**
+   * The proxy's world matrix (Babylon stores a transform's 16 floats in the engine's order), back in world space from
+   * render space (ADR 0786 §3.2): drags, snapping to the grid and the poses written are world space, in doubles.
+   */
+  private proxyMatrix(world: World): Float64Array {
+    const m = matrixFrom(this.proxy.computeWorldMatrix(true).asArray());
+    const space = renderSpace(world);
+    if (space.atWorldOrigin) return m;
+    const out = new Float64Array(16);
+    Mat4.multiply(out, 0, space.toWorld, 0, m, 0);
+    return out;
   }
 
   private matrices(world: World): { proxy: Float64Array; targets: Float64Array[] } {
     return {
-      proxy: this.proxyMatrix(),
-      targets: this.targets.map((n) => matrixFrom(world.worldMatrix(n.entity), n.entity * 16)),
+      proxy: this.proxyMatrix(world),
+      targets: this.targets.map((n) => matrixFrom(world.worldMatrix64(n.entity), n.entity * 16)),
     };
   }
 
@@ -348,7 +359,7 @@ export class BabylonEditorGizmo {
   private poses(): LocalPose[] | null {
     const start = this.start, world = this.world;
     if (!start || !world || !this.targets.every((n) => n.isValid)) return null;
-    const now = this.snapped(this.proxyMatrix(), start.proxy);
+    const now = this.snapped(this.proxyMatrix(world), start.proxy);
     const startInverse = new Float64Array(16);
     Mat4.invert(startInverse, 0, start.proxy, 0);
     const delta = new Float64Array(16);
@@ -359,7 +370,7 @@ export class BabylonEditorGizmo {
       if (this.targets.length === 1) moved.set(now);
       else Mat4.multiply(moved, 0, delta, 0, start.targets[i], 0);
       const parent = node.parent;
-      const parentWorld = parent ? matrixFrom(world.worldMatrix(parent.entity), parent.entity * 16) : null;
+      const parentWorld = parent ? matrixFrom(world.worldMatrix64(parent.entity), parent.entity * 16) : null;
       return localPoseFromMatrix(parentWorld, moved);
     });
   }

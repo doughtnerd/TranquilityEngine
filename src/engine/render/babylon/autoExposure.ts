@@ -34,6 +34,7 @@ import { EXPOSURE_HISTOGRAM_BINS, METERING_MODE_CODE } from "../exposure";
 import { EXPOSURE_ADAPT_WGSL, EXPOSURE_HISTOGRAM_WGSL, EXPOSURE_KERNELS, EXPOSURE_LUMINANCE_SIZE, EXPOSURE_PARAMS, EXPOSURE_UNIFORMS } from "../exposureShaders";
 import type { AutoExposure } from "../postEffects";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
+import type { RenderOriginFrame } from "../renderOrigin";
 
 /** Where a pass reads the adapted EV100 (x): a plain texture (WebGPU) or the graph's history texture (WebGL2). */
 export interface AdaptedEv {
@@ -195,9 +196,9 @@ export class BabylonAutoExposure {
     adapt.handles.push({ name: EXPOSURE_KERNELS.adapt.samplers[0]!, handle: history });
   }
 
-  /** This frame's settings, time step (seconds) and camera position (a jump is a cut). No allocation. */
-  prepare(a: AutoExposure, dt: number, x: number, y: number, z: number): void {
-    if (this.cuts.step(x, y, z, NO_MATRIX, NO_MATRIX, TAA_RESET_DISTANCE)) this.fresh = true;
+  /** This frame's settings, time step (seconds) and camera position (a jump is a cut; render space, of `origin`). No allocation. */
+  prepare(a: AutoExposure, dt: number, x: number, y: number, z: number, origin?: RenderOriginFrame): void {
+    if (this.cuts.step(x, y, z, NO_MATRIX, NO_MATRIX, TAA_RESET_DISTANCE, origin)) this.fresh = true; // ADR 0786 §3.2: a rebase isn't a jump
     this.range[0] = a.minEv;
     this.range[1] = a.maxEv;
     this.range[2] = METERING_MODE_CODE[a.metering];
