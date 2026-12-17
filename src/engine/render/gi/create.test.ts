@@ -18,7 +18,7 @@ import type { GiDebugMode } from "./debugKernel";
 import type { GiRules } from "./giRules";
 import type { GiView, GiViewTexture } from "./index";
 import { GI_VIEW_ENTRY_BINDINGS, type GiViewEntry } from "./viewKernels";
-import { GI_VIEW_GROUP } from "./viewLayout";
+import { GI_VIEW_BINDINGS, GI_VIEW_GROUP } from "./viewLayout";
 
 const buffer = (label: string) => ({ label, destroy() {} }) as unknown as GpuBuffer;
 
@@ -281,8 +281,8 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
 
   it("adds adaptive probes at high, and traced reflections when they're on", () => {
     for (const [tier, expected] of [
-      [tiers.high, ["gi.screenProbePlace", "gi.screenProbeAdaptive", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory"]],
-      [tiers.mediumReflections, ["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory"]],
+      [tiers.high, ["gi.screenProbePlace", "gi.screenProbeAdaptive", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.reflectionBilateral"]],
+      [tiers.mediumReflections, ["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.reflectionBilateral"]],
     ] as const) {
       const { gi, step } = running(tier);
       step(1);
@@ -309,6 +309,28 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     expect(second.specular).not.toBe(first.specular);
     expect(second.version).toBeGreaterThan(first.version);
     expect([first.diffuse, second.diffuse].sort()).toEqual(["gi.diffuse00.handle", "gi.diffuse10.handle"]);
+  });
+
+  it("hands out the bilateral's result as the specular while reflections are traced, filtering this frame's history output (T45)", () => {
+    const { gi, made, step, textures } = running(tiers.mediumReflections);
+    step(1);
+    gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+    gi.encodeView(encoder().e, cameraView());
+    expect(textures.filter((t) => t.startsWith("gi.filtered"))).toEqual(["gi.filtered0 320x180"]);
+    const first = { ...gi.outputs(0)! };
+    gi.encodeFrame(encoder().e, frame([0, 1, 0]));
+    gi.encodeView(encoder().e, cameraView());
+    const second = gi.outputs(0)!;
+    expect([first.specular, second.specular]).toEqual(["gi.filtered0.handle", "gi.filtered0.handle"]);
+    expect(second.diffuse).not.toBe(first.diffuse);
+    // Per parity, the bilateral reads the specular the history pass writes that frame, and writes the filtered texture.
+    const of = (entry: string) => made.groups.filter((g) => g.label === `gi.${entry}.view`).map((g) => new Map(g.entries.map((x) => [x.binding, x.resource])));
+    const history = of("gatherHistory"), bilateral = of("reflectionBilateral");
+    expect(bilateral).toHaveLength(2);
+    for (let parity = 0; parity < 2; parity++) {
+      expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.SPECULAR_CURRENT)).toBe(history[parity]!.get(GI_VIEW_BINDINGS.SPECULAR_OUT));
+      expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.FILTERED_OUT)).toBe("gi.filtered0.view");
+    }
   });
 
   it("makes nothing on a steady frame of a view, and its buffers and textures again only when it's resized", () => {
@@ -377,7 +399,7 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
       const { e, log } = encoder();
       gi.encodeView(e, cameraView({ debug: mode }));
       expect(viewEntries(log).at(-1)).toBe("gi.giDebugView");
-      expect(viewEntries(log).at(-2)).toBe("gi.gatherHistory");
+      expect(viewEntries(log).at(-2)).toBe("gi.reflectionBilateral");
     }
     gi.removeView(0);
     expect(gi.outputs(0)).toBeNull();

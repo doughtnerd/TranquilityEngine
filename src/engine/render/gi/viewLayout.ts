@@ -124,6 +124,9 @@ export const GI_VIEW_BINDINGS = {
   /** Reflection rays' directions (octahedral xy) and pdf, written then read. */
   REFLECTION_RAY_OUT: 23,
   REFLECTION_RAY: 24,
+  /** This frame's specular output read back (the bilateral's input) and the bilateral's result, the view's specular. */
+  SPECULAR_CURRENT: 25,
+  FILTERED_OUT: 26,
 } as const;
 
 /** A probe's place in its buffers. */
