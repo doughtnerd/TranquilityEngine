@@ -62,7 +62,14 @@ export interface RenderPolicy {
  * pass, WebGPU only): a colour per cluster, per triangle of each cluster, or per cluster LOD level; a distance field
  * debug view (ADR 0784 §11); a virtual shadow maps debug view (ADR 0782, below); or a many-lights debug view (ADR 0783).
  */
-export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate" | VsmDebugView | ManyLightsDebugView | GiDebugView;
+export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate" | VsmDebugView | ManyLightsDebugView | GiDebugView | PlanarDebugView;
+
+/**
+ * @internal Planar reflections' debug views (ADR 0785 §6, T25): `planarVisibility` colours what each planar view's culling
+ * view (ADR 0781) kept, `planarProbes` shows each planar probe's plane, its slot and the texture it drew. Registered
+ * entries only: no renderer draws them yet, so the View menu offers them disabled and `setDebugView` keeps "none" for them.
+ */
+export type PlanarDebugView = "planarVisibility" | "planarProbes";
 
 /**
  * @internal Dynamic GI's debug views and reference mode (ADR 0784 §11, T42, after Lumen's visualisations; WebGPU with
