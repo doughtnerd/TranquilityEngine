@@ -4,8 +4,8 @@ import type { GameObject } from "./GameObject";
 import { LocalToWorld } from "./LocalToWorld";
 import { frame2DFromMatrix, localAngle2D } from "./frame2d";
 
-const tmpA = new Float32Array(16);
-const tmpP = new Float32Array(3);
+const tmpA = new Float64Array(16);
+const tmpP = new Float64Array(3);
 const tmpQ = new Float32Array(4);
 const tmpS = new Float32Array(3);
 
@@ -97,7 +97,7 @@ export class Transform {
 
   /** World-space position. Returns a copy; assigning moves the node. */
   get worldPosition(): Vector3 {
-    const m = this.world.worldMatrix(this.e), o = this.e * 16;
+    const m = this.world.worldMatrix64(this.e), o = this.e * 16;
     return new Vector3(m[o + 12], m[o + 13], m[o + 14]);
   }
   set worldPosition(v: Vec3Input) {
@@ -107,7 +107,7 @@ export class Transform {
       this._position.copy(p);
       return;
     }
-    Mat4.invert(tmpA, 0, this.world.worldMatrix(parent), parent * 16);
+    Mat4.invert(tmpA, 0, this.world.worldMatrix64(parent), parent * 16);
     this._position.set(...Mat4.transformPoint(tmpA, 0, p.x, p.y, p.z));
   }
 
@@ -117,7 +117,7 @@ export class Transform {
    * and keeps its mirroring.
    */
   get worldRotation2D(): number {
-    return frame2DFromMatrix(this.world.worldMatrix(this.e), this.e * 16).angle;
+    return frame2DFromMatrix(this.world.worldMatrix64(this.e), this.e * 16).angle;
   }
   set worldRotation2D(angle: number) {
     this.rotation2D = this.localAngleFor2D(angle);
@@ -125,16 +125,16 @@ export class Transform {
 
   /** The local Z rotation that gives the node world angle `angle` (its 2D frame's) and keeps its world scale and mirroring. */
   private localAngleFor2D(angle: number): number {
-    const frame = frame2DFromMatrix(this.world.worldMatrix(this.e), this.e * 16);
+    const frame = frame2DFromMatrix(this.world.worldMatrix64(this.e), this.e * 16);
     // A parent without a Transform still has a world matrix (its own parent's), which this node's local frame is in.
     const parent = this.world.parentEntity(this.e);
     const s = this._scale;
-    return localAngle2D(angle, frame.scale, parent >= 0 ? this.world.worldMatrix(parent) : null, parent * 16, [s.x, s.y]);
+    return localAngle2D(angle, frame.scale, parent >= 0 ? this.world.worldMatrix64(parent) : null, parent * 16, [s.x, s.y]);
   }
 
   /** World-space rotation. Returns a copy; assigning turns the node. */
   get worldRotation(): Quaternion {
-    Mat4.decompose(this.world.worldMatrix(this.e), this.e * 16, tmpP, 0, tmpQ, 0, tmpS, 0);
+    Mat4.decompose(this.world.worldMatrix64(this.e), this.e * 16, tmpP, 0, tmpQ, 0, tmpS, 0);
     return new Quaternion(tmpQ[0], tmpQ[1], tmpQ[2], tmpQ[3]);
   }
   set worldRotation(q: Quaternion) {
@@ -144,14 +144,14 @@ export class Transform {
       return;
     }
     // A parent without a Transform has its own parent's world matrix: the rotation is relative to that.
-    Mat4.decompose(this.world.worldMatrix(parent), parent * 16, tmpP, 0, tmpQ, 0, tmpS, 0);
+    Mat4.decompose(this.world.worldMatrix64(parent), parent * 16, tmpP, 0, tmpQ, 0, tmpS, 0);
     // local = inverse(parent) * world
     this._rotation.copy(new Quaternion(-tmpQ[0], -tmpQ[1], -tmpQ[2], tmpQ[3]).multiply(q).normalize());
   }
 
   /** World-space scale (lossy, from matrix column lengths). */
   get worldScale(): Vector3 {
-    const m = this.world.worldMatrix(this.e), o = this.e * 16;
+    const m = this.world.worldMatrix64(this.e), o = this.e * 16;
     return new Vector3(Math.hypot(m[o], m[o + 1], m[o + 2]), Math.hypot(m[o + 4], m[o + 5], m[o + 6]), Math.hypot(m[o + 8], m[o + 9], m[o + 10]));
   }
 
@@ -172,7 +172,7 @@ export class Transform {
    * points between this node's space and world space.
    */
   get localToWorld(): LocalToWorld {
-    return new LocalToWorld(this.world.worldMatrix(this.e), this.e * 16);
+    return new LocalToWorld(this.world.worldMatrix64(this.e), this.e * 16);
   }
 
   /** @internal Set world x/y and the 2D frame's angle in one go, keeping the node's mirroring (physics write-back, ADR 0301). */
@@ -182,7 +182,7 @@ export class Transform {
     if (parent <= 0 || !this.world.hasTransform[parent]) {
       // Fast path: parent has no transform, so local == world (apart from inherited identity).
       if (parent > 0) {
-        Mat4.invert(tmpA, 0, this.world.worldMatrix(parent), parent * 16);
+        Mat4.invert(tmpA, 0, this.world.worldMatrix64(parent), parent * 16);
         [a[o], a[o + 1]] = Mat4.transformPoint(tmpA, 0, x, y, a[o + 2]);
       } else {
         a[o] = x;

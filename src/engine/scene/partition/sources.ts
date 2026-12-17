@@ -37,7 +37,7 @@ export class StreamingSources {
       if (!c.isActiveAndEnabled) continue;
       const e = c.node.entity;
       if (!world.hasTransform[e]) continue;
-      const m = world.worldMatrix(e), o = e * 16;
+      const m = world.worldMatrix64(e), o = e * 16;
       const s = this.track(e, m[o + 12]!, m[o + 13]!, m[o + 14]!, dt);
       s.rangeScale = c.rangeScale > 0 ? c.rangeScale : 0;
       s.priority = c.priority;
