@@ -427,6 +427,7 @@ export class BabylonMeshes implements BabylonFeature {
   private stats: VisibilityStats | null = null;
   /** The occlusion totals over this frame's views at the last `prepareViews`, or null when no view ran it. */
   private occlusion: OcclusionTotals | null = null;
+  private readonly occlusionTotals: OcclusionTotals = { views: 0, occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 };
   /** The debug tints' materials by colour (0xRRGGBB, and whether flat). */
   private readonly tintMaterials = new Map<string, StandardMaterial>();
   private readonly drawing: ViewDrawing;
@@ -745,7 +746,11 @@ export class BabylonMeshes implements BabylonFeature {
       const v = views[k]!;
       const o = v.result ? service.stats(v.visibility.key)?.occlusion : null;
       if (!o) continue;
-      occ ??= { views: 0, occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 };
+      if (!occ) {
+        // The kept record (`diagnostics` copies it): a frame that ran occlusion makes nothing.
+        occ = this.occlusionTotals;
+        occ.views = occ.occluders = occ.triangles = occ.tested = occ.culled = occ.ms = 0;
+      }
       occ.views++;
       occ.occluders += o.occluders;
       occ.triangles += o.triangles;

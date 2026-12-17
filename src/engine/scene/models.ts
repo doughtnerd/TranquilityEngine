@@ -320,15 +320,28 @@ function importModel(path: string, url: string, settings: ImportSettings): Promi
  * Rejects if the file can't be read or parsed.
  */
 export function loadModel(ref: string): Promise<ModelData> {
-  const path = splitSpriteRef(normalizeAssetPath(ref)).path;
+  // Asked once a frame for each model drawn (`meshesIfLoaded`): `splitSpriteRef` keeps each reference's parts, and the
+  // stored files' paths are kept per model, so a loaded model's check makes no strings (W2-A).
+  const path = splitSpriteRef(ref).path;
   const url = Assets.url(path);
   const sidecar = sidecarValue(path);
-  const storedPath = path + LIGHTMAP_UV_SUFFIX;
-  const storedUvs = Assets.has(storedPath) ? Assets.url(storedPath) : "";
-  const impostorPath = path + IMPOSTOR_SUFFIX;
-  const storedImpostor = Assets.has(impostorPath) ? Assets.json(impostorPath) : undefined;
+  let stored = storedPaths.get(path);
+  if (!stored) storedPaths.set(path, (stored = [path + LIGHTMAP_UV_SUFFIX, path + IMPOSTOR_SUFFIX]));
+  const storedUvs = Assets.has(stored[0]) ? Assets.url(stored[0]) : "";
+  const storedImpostor = Assets.has(stored[1]) ? Assets.json(stored[1]) : undefined;
   const cached = cache.get(path);
   if (cached && cached.url === url && cached.sidecar === sidecar && cached.storedUvs === storedUvs && cached.storedImpostor === storedImpostor) return cached.promise;
+  return startLoad(path, url, sidecar, storedUvs, storedImpostor, cached);
+}
+
+/** A model's stored lightmap UV and impostor files' paths (`loadModel`). */
+const storedPaths = new Map<string, readonly [string, string]>();
+
+/**
+ * Load the model at `path` anew (`loadModel`). Apart from it: the closures here hold the entry, and V8 makes a function's
+ * closure context on every call, a loaded model's early return included.
+ */
+function startLoad(path: string, url: string, sidecar: object | undefined, storedUvs: string, storedImpostor: unknown, cached: CacheEntry | undefined): Promise<ModelData> {
   const entry: CacheEntry = { url, sidecar, storedUvs, storedImpostor, data: null, error: null, promise: null! };
   entry.promise = importModel(path, url, Assets.importSettings(path)).then(
     (data) => {
@@ -413,7 +426,7 @@ export function endMeshLookups(): void {
 function resolveMeshes(ref: string): readonly ModelMesh[] | null {
   if (!ref) return [];
   if (ref.startsWith(BUILTIN_PREFIX)) return builtinMeshes(ref);
-  const { path, slice } = splitSpriteRef(normalizeAssetPath(ref));
+  const { path, slice } = splitSpriteRef(ref); // normalised by it, and kept per reference
   let promise: Promise<ModelData>;
   try {
     if (!Assets.has(path)) {
@@ -624,7 +637,18 @@ export function drawnVariant(ref: string, variant: string): string | undefined {
 }
 
 /** @internal The names of a model's meshes (what `#name` can refer to), once loaded. */
+/** Each built-in reference's meshes (`builtin:cube`): asked once a frame per reference, without slicing its name again. */
+const builtinRefs = new Map<string, readonly ModelMesh[]>();
+
 function builtinMeshes(ref: string): readonly ModelMesh[] {
+  const known = builtinRefs.get(ref);
+  if (known) return known;
+  const meshes = builtinMeshesOf(ref);
+  if (meshes.length) builtinRefs.set(ref, meshes);
+  return meshes;
+}
+
+function builtinMeshesOf(ref: string): readonly ModelMesh[] {
   const name = ref.slice(BUILTIN_PREFIX.length) as BuiltinMesh;
   if (!BUILTIN_MESHES.includes(name)) {
     warnOnce(`Unknown built-in mesh "${ref}"; use one of ${BUILTIN_MESHES.map((m) => BUILTIN_PREFIX + m).join(", ")}.`);

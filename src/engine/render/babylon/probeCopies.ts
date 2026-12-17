@@ -39,8 +39,12 @@ export class ProbeCopies {
   /** The blended copies a sync made, each with whether a renderer drew it this sync. */
   private readonly synced = new Map<PBRMaterial, boolean>();
   private syncing = false;
-  /** Each copy's base stamp when it last took its base's values: a copy of a copy changed in place (a renderer's overrides) follows it. */
-  private readonly baseStamps = new WeakMap<PBRMaterial, number>();
+  /**
+   * Each copy's base stamp when it last took its base's values (a copy of a copy changed in place, a renderer's
+   * overrides, follows it; -1: not yet), and the probe intensity it was given. Kept here rather than read back from
+   * Babylon's `environmentIntensity` accessor, whose number comes back boxed (W2-A).
+   */
+  private readonly states = new WeakMap<PBRMaterial, { stamp: number; intensity: number }>();
 
   constructor(private readonly copies: MaterialCopies) {}
 
@@ -81,14 +85,18 @@ export class ProbeCopies {
     // The base changed in place since the copy was taken (a renderer's or slot's overrides set again, a script
     // Material's values): the copy takes its values again, as the base took them from its own asset.
     const stamp = this.copies.stamp(base);
-    if (this.baseStamps.get(m) !== stamp) {
-      if (this.baseStamps.has(m)) {
+    const state = this.states.get(m)!;
+    if (state.stamp !== stamp) {
+      if (state.stamp >= 0) {
         applySlotOverrides(m, base, NO_OVERRIDES);
         if (m.albedoTexture !== base.albedoTexture) m.albedoTexture = base.albedoTexture; // a `texture` value
       }
-      this.baseStamps.set(m, stamp);
+      state.stamp = stamp;
     }
-    if (m.environmentIntensity !== hit.intensity) m.environmentIntensity = hit.intensity;
+    if (state.intensity !== hit.intensity) {
+      state.intensity = hit.intensity;
+      m.environmentIntensity = hit.intensity;
+    }
     if (b) {
       const plugin = m.pluginManager?.getPlugin<MycoProbeBlendPlugin>("MycoProbeBlend");
       if (plugin) {
@@ -117,6 +125,7 @@ export class ProbeCopies {
   private make(base: PBRMaterial, hit: ProbeHit, copies: BaseCopies): PBRMaterial {
     const b = hit.blend;
     const made = this.copies.clone(base, `${base.name}:probe`);
+    this.states.set(made, { stamp: -1, intensity: made.environmentIntensity });
     // Nothing draws with the copy yet: no submesh to mark dirty (ADR 0698 §3).
     unmarked(made.getScene(), () => {
       made.reflectionTexture = hit.texture;
