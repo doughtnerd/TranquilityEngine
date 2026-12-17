@@ -3,8 +3,10 @@
  * implementation. A frame (`encodeFrame`, after the field's) uploads the changed material rows and the lights, plans
  * the clipmaps and the probe schedule (`worldSchedule.ts`), and records `worldKernels.ts`' passes: the light grid when
  * the lights or its place changed, the voxel surface of the bricks the field merged this frame, the frame's share of
- * voxel lighting, the scheduled world probes, and the probe volumes' publish. `encodeView` (the gather, wave 4) records
- * nothing yet, and `outputs` is null. Renderer-neutral, no Babylon. Internal: not public API.
+ * voxel lighting, the scheduled world probes, and the probe volumes' publish. A view (`encodeView`, per camera before
+ * its render pass) records the screen-probe gather and traced reflections (`viewPass.ts`, waves 4–5) and a debug view's
+ * image. The counters are copied at the start of the next frame's `encodeFrame`, before they are cleared, so they hold
+ * a whole frame: the world's and every view's. Renderer-neutral, no Babylon. Internal: not public API.
  *
  * GPU memory at the tiers' sizes (4 clipmaps): voxel surface and radiance `2 × 4 × 6 × N³ × 4` bytes (21 MB at 48³,
  * 50 MB at 64³), world probes `4 × probes × PROBE_WORDS × 4` bytes (1.9 MB at 24 × 12 × 24, 4.4 MB at 32 × 16 × 32),
@@ -18,12 +20,13 @@ import { fieldInstanceBindings } from "../distanceField/instanceDistance";
 import { FIELD_TRACE_BINDINGS } from "../distanceField/traceShader";
 import type { ProbeVolumeEntry, ProbeVolumeSource } from "../probeVolume/selection";
 import { GiCounterReadback } from "./counters";
-import type { GiCounters, GiFrame, GiLightSource, GiMaterialSource, GiOutputs, GiView, GlobalIllumination, GlobalIlluminationOptions } from "./index";
+import type { GiCounters, GiFrame, GiLightSource, GiMaterialSource, GiOutputs, GiView, GiViewTexture, GlobalIllumination, GlobalIlluminationOptions } from "./index";
 import { GI_COUNTERS, GI_MATERIAL, PROBE_OCT_SIZE, VOXEL_FACES } from "./layout";
 import { GI_LIGHT } from "./lights";
 import { octTexelSolidAngle } from "./octahedral";
 import { GI_BINDINGS, GI_ENTRY, GI_ENTRY_BINDINGS, GI_PARAMS, GI_TRACE_GROUP, GI_WORKGROUP, giWorldKernelWgsl, PROBE_WORDS, type GiEntry } from "./worldKernels";
 import { WorldSchedule } from "./worldSchedule";
+import { GiViewPass, type GiWorldGroups } from "./viewPass";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** The WebGPU calls GI makes beyond `GpuDevice`'s. */
@@ -75,6 +78,17 @@ class GpuGlobalIllumination implements GlobalIllumination {
   private disposed = false;
   private readonly voxelLights: number;
   private readonly fieldSize: number;
+  private readonly options: GlobalIlluminationOptions;
+  /** The views' passes: made with the module when the tier gathers, else the first time a world debug view is asked. */
+  private viewPass: GiViewPass | null = null;
+  /** The world's group-0 resources and the trace library's entries, as the view entries bind them. */
+  private readonly worldResources = new Map<number, unknown>();
+  private readonly worldTrace: { binding: number; resource: unknown }[] = [];
+  private readonly worldGroups: GiWorldGroups & { version: number } = {
+    resource: (binding) => this.worldResources.get(binding),
+    traceEntries: this.worldTrace,
+    version: 0,
+  };
 
   constructor(
     private readonly device: GiDevice,
@@ -83,6 +97,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
     const world = options.rules.world!;
     const fieldRules = options.rules.field!;
     this.field = options.field;
+    this.options = options;
     this.voxelLights = world.voxelLights;
     this.fieldSize = fieldRules.fieldSize;
     this.world = new WorldSchedule({ fieldSize: fieldRules.fieldSize, voxelsPerBrick: world.voxelsPerBrick, probeGrid: world.probeGrid, probesPerFrame: world.probesPerFrame });
@@ -125,10 +140,15 @@ class GpuGlobalIllumination implements GlobalIllumination {
 
     const module = device.createShaderModule({ label: "gi.world", code: giWorldKernelWgsl() });
     for (const entry of GI_ENTRY) this.pipelines.set(entry, device.createComputePipeline({ label: `gi.${entry}`, layout: "auto", compute: { module, entryPoint: entry } }));
-    this.compiled =
+    const worldErrors: Promise<string[]> =
       typeof module.getCompilationInfo === "function"
         ? module.getCompilationInfo().then((info: { messages: { type: string; message: string; lineNum: number }[] }) => info.messages.filter((m) => m.type === "error").map((m) => `${m.lineNum}: ${m.message}`))
         : Promise.resolve([]);
+    if (options.rules.gather && options.viewTexture) {
+      this.viewPass = new GiViewPass(device, options.rules, this.worldGroups, options.viewTexture);
+      const views = this.viewPass.compiled;
+      this.compiled = Promise.all([worldErrors, views]).then(([a, b]) => [...a, ...b]);
+    } else this.compiled = worldErrors;
     if (device.lost) void device.lost.then(() => (this.lost = true));
   }
 
@@ -169,7 +189,9 @@ class GpuGlobalIllumination implements GlobalIllumination {
     }
     if (this.groupsStale) this.makeGroups();
 
+    // Last frame's counters (its world and every view since), before they start again.
     const counted = frame.readCounters === true && frame.commands !== undefined;
+    if (counted) this.readback.request(frame.commands as GpuCommands, this.buffers.counters);
     encoder.clearBuffer(this.buffers.counters);
     const pass = encoder.beginComputePass();
     const lightCount = this.paramsU32[GI_PARAMS.LIGHT_COUNT]!;
@@ -180,21 +202,39 @@ class GpuGlobalIllumination implements GlobalIllumination {
     if (placed && this.world.scheduled > 0) this.run(pass, "probeTrace", this.world.scheduled);
     if (this.volumeViews[0]) this.run(pass, "probePublish", Math.ceil(this.world.probeTotal / GI_WORKGROUP));
     pass.end();
-    if (counted) this.readback.request(frame.commands as GpuCommands, this.buffers.counters);
   }
 
-  encodeView(_encoder: GpuEncoder, _view: GiView): void {
-    // Wave 4: the screen-probe gather and reflections.
+  encodeView(encoder: GpuEncoder, view: GiView): void {
+    if (this.lost || this.disposed || !this.options.viewTexture || this.frameNumber === 0) return;
+    if (!this.viewPass) {
+      if (view.debug === null) return;
+      // A world debug view at `low`: the view module, made once.
+      this.viewPass = new GiViewPass(this.device, this.options.rules, this.worldGroups, this.options.viewTexture);
+      void this.viewPass.compiled.then((errors) => {
+        if (errors.length) console.warn(`[myco] global illumination views: ${errors.join("; ")}`);
+      });
+    }
+    if (this.groupsStale) this.makeGroups();
+    this.viewPass.encode(encoder, view, this.frameNumber);
   }
 
-  outputs(_view: number): GiOutputs | null {
-    return null;
+  outputs(view: number): GiOutputs | null {
+    return this.viewPass?.outputs(view) ?? null;
+  }
+
+  debugImage(view: number): GiViewTexture | null {
+    return this.viewPass?.debugImage(view) ?? null;
+  }
+
+  removeView(view: number): void {
+    this.viewPass?.remove(view);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.readback.dispose();
+    this.viewPass?.dispose();
     for (const b of Object.values(this.buffers)) b.destroy();
     this.params.destroy();
   }
@@ -320,12 +360,17 @@ class GpuGlobalIllumination implements GlobalIllumination {
       [inst.sampler, merge.sampler],
     ]);
     for (let k = 0; k < FIELD_CLIPMAPS; k++) resources.set(GI_BINDINGS.VOLUMES + k, this.volumeViews[k]);
+    this.worldResources.clear();
+    for (const [binding, resource] of resources) this.worldResources.set(binding, resource);
     for (let p = 0; p < merge.atlasPages.length; p++) resources.set(inst.atlas + p, merge.atlasPages[p]);
     const trace: { binding: number; resource: unknown }[] = [];
     for (let k = 0; k < FIELD_CLIPMAPS; k++) trace.push({ binding: FIELD_TRACE_BINDINGS.CLIPMAPS + k, resource: fb.clipmaps[k] });
     trace.push({ binding: FIELD_TRACE_BINDINGS.SAMPLER, resource: fb.sampler });
     trace.push({ binding: FIELD_TRACE_BINDINGS.UNIFORMS, resource: { buffer: fb.uniforms } });
     trace.push({ binding: FIELD_TRACE_BINDINGS.COUNTERS, resource: { buffer: fb.counters } });
+    this.worldTrace.length = 0;
+    this.worldTrace.push(...trace);
+    this.worldGroups.version++;
     for (const entry of GI_ENTRY) {
       const spec = GI_ENTRY_BINDINGS[entry];
       if (entry === "probePublish" && !this.volumeViews[0]) continue;

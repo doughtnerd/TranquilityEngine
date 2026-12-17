@@ -1,0 +1,79 @@
+/**
+ * Traced reflections' ray choice (ADR 0784 §7, T43; Lumen 2022 p. 182–186), in KSL: compiled into the reflection
+ * kernel (`reflections.ts`) and run as JavaScript by `reflectionRays.test.ts`. Renderer-neutral, no Babylon. Internal:
+ * not public API.
+ *
+ * - **Which pixels trace** (`giReflectionTraces`, `giQuarterTraces`): at or below `maxRoughnessToTrace`; at `full`
+ *   every such pixel, at `quarter` one of each 2 × 2 a frame, in turn. The kernel runs in 8 × 8 tiles and a tile with
+ *   no such pixel returns at once (p. 186).
+ * - **The ray**: the GGX lobe's visible normals (Heitz, "Sampling the GGX Distribution of Visible Normals", JCGT 7(4),
+ *   2018), so no sample faces away from the eye, in the pixel's tangent frame (Duff et al., "Building an Orthonormal
+ *   Basis, Revisited", JCGT 6(1), 2017); its pdf over reflected directions is `D_v(H) / (4 V·H)` (`giVndfPdf`), which
+ *   the spatial reuse (`reflectionDenoise.ts`) divides by.
+ */
+import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+
+export const REFLECTION_RAY_RULES: ShaderSource = shaderSource(/* KSL */ `
+// Whether a pixel traces a reflection ray at all (not the sky, not rougher than maxRoughness).
+FN(KB, giReflectionTraces, KF roughness, KF maxRoughness, KB sky) {
+  return !sky && roughness <= maxRoughness;
+}
+
+// At quarter rate: whether pixel (x, y) is this frame's pixel of its 2 x 2 (each in turn over four frames).
+FN(KB, giQuarterTraces, KU x, KU y, KU frame) {
+  VAR(KU, k) = frame % 4u;
+  VAR(KU, ox) = k & 1u;
+  VAR(KU, oy) = (k >> 1u) ^ (k & 1u);
+  return (x & 1u) == ox && (y & 1u) == oy;
+}
+
+// GGX's normal distribution at cos(N, H) = nh for alpha = roughness squared.
+FN(KF, giGgxD, KF alpha, KF nh) {
+  VAR(KF, a2) = max(alpha * alpha, 1e-8);
+  VAR(KF, d) = nh * nh * (a2 - 1.0) + 1.0;
+  return a2 / (3.14159265358979 * d * d);
+}
+
+// Smith's masking for GGX at cos(N, V) = nv.
+FN(KF, giSmithG1, KF alpha, KF nv) {
+  VAR(KF, a2) = alpha * alpha;
+  return 2.0 * nv / max(nv + sqrt(a2 + (1.0 - a2) * nv * nv), 1e-8);
+}
+
+// A visible normal of the GGX lobe (alpha) seen from ve (tangent space, z the normal) for u1, u2 in [0, 1) (Heitz 2018).
+FN(KV3, giSampleVndf, KV3 ve, KF alpha, KF u1, KF u2) {
+  VAR(KV3, vh) = normalize(KV3(alpha * ve.x, alpha * ve.y, ve.z));
+  VAR(KF, lensq) = vh.x * vh.x + vh.y * vh.y;
+  VAR(KV3, t1) = KV3(1.0, 0.0, 0.0);
+  if (lensq > 0.0) {
+    t1 = KV3(-vh.y, vh.x, 0.0) * inversesqrt(lensq);
+  }
+  VAR(KV3, t2) = cross(vh, t1);
+  VAR(KF, r) = sqrt(u1);
+  VAR(KF, phi) = 6.28318530717959 * u2;
+  VAR(KF, p1) = r * cos(phi);
+  VAR(KF, p2) = r * sin(phi);
+  VAR(KF, s) = 0.5 * (1.0 + vh.z);
+  p2 = (1.0 - s) * sqrt(max(1.0 - p1 * p1, 0.0)) + s * p2;
+  VAR(KV3, nh) = t1 * p1 + t2 * p2 + vh * sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2));
+  return normalize(KV3(alpha * nh.x, alpha * nh.y, max(nh.z, 0.0)));
+}
+
+// The pdf of the reflected direction from a visible normal h (tangent space, ve the view): D_v(h) / (4 v.h).
+FN(KF, giVndfPdf, KV3 ve, KV3 h, KF alpha) {
+  VAR(KF, vh) = max(dot(ve, h), 1e-6);
+  VAR(KF, dv) = giSmithG1(alpha, max(ve.z, 1e-6)) * vh * giGgxD(alpha, max(h.z, 0.0)) / max(ve.z, 1e-6);
+  return dv / (4.0 * vh);
+}
+
+// An orthonormal basis around unit n (Duff et al. 2017): columns tangent, bitangent, n.
+FN(KM3, giBasis, KV3 n) {
+  VAR(KF, sgn) = 1.0;
+  if (n.z < 0.0) {
+    sgn = -1.0;
+  }
+  VAR(KF, a) = -1.0 / (sgn + n.z);
+  VAR(KF, b) = n.x * n.y * a;
+  return KM3(KV3(1.0 + sgn * n.x * n.x * a, sgn * b, -sgn * n.x), KV3(b, sgn + n.y * n.y * a, -n.y), n);
+}
+`);

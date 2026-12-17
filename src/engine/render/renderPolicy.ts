@@ -62,7 +62,22 @@ export interface RenderPolicy {
  * pass, WebGPU only): a colour per cluster, per triangle of each cluster, or per cluster LOD level; a distance field
  * debug view (ADR 0784 §11); a virtual shadow maps debug view (ADR 0782, below); or a many-lights debug view (ADR 0783).
  */
-export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate" | VsmDebugView | ManyLightsDebugView;
+export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate" | VsmDebugView | ManyLightsDebugView | GiDebugView;
+
+/**
+ * @internal Dynamic GI's debug views and reference mode (ADR 0784 §11, T42, after Lumen's visualisations; WebGPU with
+ * the tier's GI on): `giScene` the voxel lighting seen through the field (pink where no voxel covers it),
+ * `giWorldProbes` the world probes as spheres (green rim moved, red invalid), `giScreenProbes` each screen probe's map
+ * and place, `giTrace` which source answered each probe's rays, `giDiffuse` and `giSpecular` the gather's lighting,
+ * `giHistory` its history's length, `giReflectionRays` the pixels that trace reflections; `giReference` shades the scene with
+ * reference mode's gather (every direction, filters off, history without end on a still camera).
+ */
+export type GiDebugView = "giScene" | "giWorldProbes" | "giScreenProbes" | "giTrace" | "giDiffuse" | "giSpecular" | "giHistory" | "giReflectionRays" | "giReference";
+
+/** @internal Whether a draw mode is one of dynamic GI's debug views or its reference mode (ADR 0784 §11). */
+export function isGiDebugView(view: DebugView): view is GiDebugView {
+  return view === "giScene" || view === "giWorldProbes" || view === "giScreenProbes" || view === "giTrace" || view === "giDiffuse" || view === "giSpecular" || view === "giHistory" || view === "giReflectionRays" || view === "giReference";
+}
 
 /**
  * @internal The many-lights pass's debug views and reference mode (ADR 0783 §10, T24, after Unreal's MegaLights

@@ -91,6 +91,11 @@ export interface FeatureRequest {
    * an eligible camera) resolved by its task (`babylon/manyLightsTask.ts`).
    */
   readonly manyLights?: ManyLightsPlan | null;
+  /**
+   * ADR 0784 §6–§8: dynamic GI's screen gather and traced reflections, or null: the camera's GI level (WebGPU, the tier's
+   * `globalIllumination` at `medium` or `high`, `taa`, an eligible camera) resolved by its task (`babylon/giTask.ts`).
+   */
+  readonly gi?: GiPassPlan | null;
 }
 
 /** ADR 0785 §1.5: a camera's planar views: how many and their size, never which probes. */
@@ -241,7 +246,9 @@ export interface CameraPassPlan {
   readonly manyLights: ManyLightsPlan | null;
   /**
    * ADR 0784 §6–§8: dynamic GI's screen gather (`gi`) and traced reflections (`giReflections`) for this camera, before
-   * its render pass, or null without (GI off or `low`, WebGL2, cameras without the pass). Filled by T40.
+   * its render pass, or null without (GI off or `low`, WebGL2, cameras without the pass). Only on a `taa` camera. It
+   * needs the geometry pass with normals, reflectivity and linear motion, and the finished opaque image every frame
+   * (`sceneColor`, kept for the next frame's screen traces); it takes SSGI's place, and with reflections SSR's (§8).
    */
   readonly gi: GiPassPlan | null;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
@@ -390,20 +397,24 @@ export function planCameraPasses(
   const velocity = needsVelocity(effects);
   const motionBlur = !!effects?.motionBlur;
   const contact = Math.max(0, Math.floor(contactShadows));
-  const ssr = effects?.ssr ?? null;
-  const ssgi = effects?.ssgi ?? null;
+  // ADR 0784 §8: dynamic GI's gather takes SSGI's job, and its traced reflections SSR's.
+  const gi: GiPassPlan | null = taa && features?.gi ? { gather: features.gi.gather, reflections: features.gi.reflections } : null;
+  const ssr = gi && gi.reflections !== "off" ? null : (effects?.ssr ?? null);
+  const ssgi = gi ? null : (effects?.ssgi ?? null);
   const sss = Math.max(0, Math.floor(subsurface));
   const planarViews = Math.max(0, Math.floor(features?.planar?.views ?? 0));
   const planar: PlanarPlan | null = planarViews > 0 ? { views: planarViews, scale: features!.planar!.scale, view: planPlanarView({ msaa: features!.planar!.msaa }) } : null;
   const dbuffer = features?.dbuffer ? { tint: features.dbuffer.tint } : null;
   const flares = !!features?.lensFlares;
   const manyLights: ManyLightsPlan | null = taa && features?.manyLights ? { quality: features.manyLights.quality, rg11b10: features.manyLights.rg11b10 } : null;
-  const geometry = !!manyLights || sss > 0 || depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0 || !!dbuffer || flares;
+  const geometry = !!manyLights || !!gi || sss > 0 || depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0 || !!dbuffer || flares;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
   if (dbuffer) passes.push("dbuffer", "decalResolve"); // ADR 0785 §6.3 step 2a
   if (manyLights) passes.push("manyLights"); // ADR 0783 §1: reads the (resolved) geometry targets, written for the render pass
+  if (gi) passes.push("gi"); // ADR 0784 §8: after 0783's pass, before the render pass whose opaque materials read it
+  if (gi && gi.reflections !== "off") passes.push("giReflections");
   if (planar) passes.push("planar"); // ADR 0785 §1: its own views, which read none of the camera's targets
   if (contact > 0) passes.push("contactShadows");
   const lit = lights2D && lights2D.batches.length > 0 ? lights2D : null;
@@ -413,14 +424,14 @@ export function planCameraPasses(
   passes.push("render");
   // ADR 0780 §1.4: the upscaler's reactive mask compares the final image with the opaque one, so an upscaling camera
   // always splits and always copies the finished opaque image.
-  const split = sss > 0 || !!ssgi || !!ssr || !!volumetric || transmissive || upscaling;
+  const split = sss > 0 || !!ssgi || !!ssr || !!volumetric || transmissive || upscaling || !!gi;
   // ADR 0779 §2 step 5: on the opaque image, before anything finishes it; ADR 0785 §6.8: with the DBuffer, emissive decals only.
   if (split && decals) passes.push(dbuffer ? "decalEmissive" : "decals");
   if (sss > 0) passes.push("subsurface");
   if (ssgi) passes.push("ssgi"); // ADR 0762: on the opaque image, before the transparent surfaces draw
   if (ssr) passes.push("ssr");
   if (volumetric) passes.push("volumetricApply");
-  if (transmissive || upscaling) passes.push("sceneColor"); // ADR 0779 §2 step 7: the finished opaque image, for the transmissive queue (and ADR 0780 §1.4's reactive mask)
+  if (transmissive || upscaling || gi) passes.push("sceneColor"); // ADR 0779 §2 step 7: the finished opaque image, for the transmissive queue (and ADR 0780 §1.4's reactive mask)
   if (lowRes) passes.push("lowres");
   if (flares) passes.push("lensFlareOcclusion"); // ADR 0785 §4.2: the geometry pass's depth at internal resolution
   if (upscaling) passes.push("reactive", "upscale");
@@ -438,7 +449,7 @@ export function planCameraPasses(
   if (fxaa) passes.push("fxaa");
   const plan = {
     passes,
-    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi || !!dbuffer || !!manyLights, velocity, blurVelocity: motionBlur, reflectivity: !!ssr || !!manyLights, albedo: !!ssgi || sss > 0, reactive: upscaling && velocity } : null,
+    geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi || !!dbuffer || !!manyLights || !!gi, velocity, blurVelocity: motionBlur, reflectivity: !!ssr || !!manyLights || !!gi, albedo: !!ssgi || sss > 0, reactive: upscaling && velocity } : null,
     multisample: !ao && !taa && sss === 0,
     aoRatio: ao ? AO_SETTINGS[ao.quality].ratio : null,
     ssrRatio: ssr ? SSR_SETTINGS[ssr.quality].ratio : null,
@@ -456,7 +467,7 @@ export function planCameraPasses(
     planar,
     dbuffer,
     manyLights,
-    gi: null,
+    gi,
   };
   return { ...plan, key: layoutKey(plan) };
 }
@@ -511,6 +522,10 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
           return p.dbuffer!.tint ? "dbuffer(tint)" : "dbuffer";
         case "manyLights":
           return `manyLights(${p.manyLights!.quality}${p.manyLights!.rg11b10 ? ",rg11b10" : ""})`;
+        case "gi":
+          return `gi(${p.gi!.gather})`;
+        case "giReflections":
+          return `giReflections(${p.gi!.reflections})`;
         case "render":
           return p.multisample ? "render(msaa)" : "render";
         case "ao":

@@ -828,6 +828,47 @@ Exit: `low` on WebGPU; fog and blended surfaces lit by the clipmaps; the first A
 | T47 Reflection-probe normalisation for blended surfaces | `babylon/probes.ts`, `babylon/probeBlend.ts` (one writer) | Large |
 | T48 Views: `giSpecular`, `giReflectionRays` | `babylon/giDebugView.ts` (after T42) | **Small** |
 
+*As built (waves 4–5, without a GPU; every kernel validated with naga, numbers to tune on one):*
+- *Kernels* (`render/gi/`, one module `giViewKernelWgsl()` of ten entries, `viewKernels.ts`): `screenProbePlace` and
+  `screenProbeAdaptive` (T33, `screenProbes.ts`: a probe every 16 px on the nearest non-sky pixel of its cell, jittered
+  per frame; a second level every 8 px where the corners' planes disagree, `GI_ADAPTIVE_THRESHOLD`); `screenProbeTrace`
+  (T34–T35, `probeRayMath.ts`, `probeTrace.ts`: last frame's probe map reprojected through velocity and plane weights
+  guides 75 % of the rays by a workgroup CDF, the rest uniform; each ray screen first, then the field, then the world
+  probes, then the sky; counters per source); `screenProbeFilter` (T36, `probeFilter.ts`: 3 × 3 neighbours by plane and
+  15° angle weights, then L1 SH); `gatherIntegrate` (T37, `gather.ts`: SH diffuse and the rough specular from the
+  probe maps, world probes where no probe covers a pixel); `reflectionTrace` and `reflectionResolve` (T43–T45,
+  `reflectionRays.ts`, `reflections.ts`, `reflectionDenoise.ts`: 8 × 8 tile skip above `maxRoughnessToTrace`, a VNDF
+  sample (Heitz 2018), a ratio estimator over 3 × 3, or 5 × 5 at the quarter rate); `gatherHistory` (T38,
+  `gatherHistory.ts`: velocity reprojection, depth rejection, a 3 × 3 clamp, 16 frames, 256 in reference mode; a
+  smooth pixel's specular history read at its reflection's virtual image). Decisions are KSL rules tested as JS
+  (`gatherRules.test.ts`, `reflectionRays.test.ts`); the views' side of the port (`viewPass.ts`) is tested on a fake
+  device (`create.test.ts`: entries, bindings, dispatch counts, ping-pong, no device call and no allocation on a steady
+  frame).
+- *T39* is `gi/colorHistory.ts` (renderer-neutral) driven from `babylon/giTask.ts`, not `babylon/sceneColorHistory.ts`:
+  the scene colour copy's level 0 into a kept `rgba16float` texture, 5 box-filtered mips, before the blended queues'
+  pass (which keeps the copy alive: `scenePasses.ts`' `afterSceneColor`); a GI camera always splits and copies.
+- *T40* `babylon/giTask.ts`: the `"gi"` frame-pass slot (`framePasses.ts`) after 0783's; `passPlan.ts` adds `gi`,
+  `giReflections`, drops SSGI with the gather and SSR with traced reflections (T46), forces normals, reflectivity,
+  motion and the opaque copy; cameras by `giCameraPlan` (`gi/giRules.ts`). GI's textures are storage `rgba16float` raw
+  textures (`giWorldTask.ts`' `viewTexture`); the counters are read back through frame commands (wave 3's open item).
+- *T41* `babylon/giMaterial.ts`: layer 2 at `irradiance` and `probeReflection`, divided by the material's environment
+  intensity. Babylon puts a higher layer's code of an "after" point first, so the probe volumes' replacement and a
+  probe copy's blend compile out under `MYCO_GI` (`probeVolumePlugin.ts`, `probeBlend.ts`); planar reflections still mix
+  over the gather's specular. Hair, skin and eye materials are 0783's files and don't read it yet.
+- *T42, T48* and the world views: draw modes `giScene`, `giWorldProbes`, `giScreenProbes`, `giTrace`, `giDiffuse`,
+  `giSpecular`, `giHistory`, `giReflectionRays`, `giReference` (`renderPolicy.ts`, `editor/drawModes.ts`), the image
+  drawn by `babylon/giViewDebug.ts`. At `low` the scene view's camera runs the pass for the world views alone.
+- *Public:* `Graphics.globalIllumination` and `Graphics.tracedReflections` (booleans, default on, unsaved; off forces the
+  tier's setting `off`; GI off forces traced reflections off), and the night city's GI station (`--station gi`).
+- *Deviations:* the screen trace marches depth linearly (0783's depth chain is in `manyLights/`, which `gi/` may not
+  import); solid angles per texel are approximated in the kernel (a ninth storage buffer); outputs are `rgba16float`
+  (compute writes them) and linear, not pre-exposed; no bilateral pass after the reflections' resolve; the colour history
+  is read with this frame's view size under a dynamic resolution change.
+- *Open:* T47 (reflection-probe normalisation) isn't built; the editor menu has no GI-specific reason for disabling the
+  views (`drawModeChoices`' `giReason` is wired to nothing yet); the world's `encodeFrame` still allocates about 0.5 KB a
+  frame under Vitest (wave 3's `writeFrame`, `placeGrid`); probe priority is still round-robin and stashed bricks' surfaces
+  aren't relit; every constant (`GI_RAY_GUIDE`, thresholds, history lengths, step counts) wants a GPU.
+
 **Wave 6: detail and the finish:** whichever of cards, emissive lights and capsules G0 and the stations choose, each
 with its own short record or an amendment here; warm-up of both modules' pipelines (0698); the e2e captures, run once
 by the coordinator; §10 re-measured; implementation status; the gates recorded.

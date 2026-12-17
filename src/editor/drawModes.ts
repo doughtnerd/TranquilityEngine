@@ -8,7 +8,7 @@ export interface DrawModeChoice {
   readonly unavailable: string | null;
 }
 
-const MODES: readonly { mode: DebugView; label: string; title: string; clusters?: true; field?: true; vsm?: true; lights?: true }[] = [
+const MODES: readonly { mode: DebugView; label: string; title: string; clusters?: true; field?: true; vsm?: true; lights?: true; gi?: true }[] = [
   { mode: "none", label: "Shaded", title: "Draw the scene as it looks" },
   { mode: "overdraw", label: "Transparent overdraw", title: "Colour each pixel by how many transparent layers cover it (particles, sprites, water, glass); opaque geometry shows dark grey" },
   { mode: "lightmapDensity", label: "Lightmap texel density", title: "Colour each Contribute GI renderer by its lightmap texels per metre against the scene's target, with a checker of its texels" },
@@ -33,6 +33,15 @@ const MODES: readonly { mode: DebugView; label: string; title: string; clusters?
   { mode: "lightsHistory", label: "Light history", title: "Colour each pixel by its lighting history: red one frame, green the longest; blue where its samples came from the visible list", lights: true },
   { mode: "lightsRatio", label: "Light shadow ratio", title: "Show the local lights' shadow ratio (shadowed over unshadowed light) that clear coat, sheen and other extra lobes multiply by: white lit, black shadowed", lights: true },
   { mode: "lightsReference", label: "Lights reference", title: "Shade the scene with reference lighting: 64 frames of the local lights accumulated with the filters off; hold the camera still while it converges", lights: true },
+  { mode: "giScene", label: "GI scene", title: "Trace the distance field and show the light GI's voxels hold where each ray lands; pink where no voxel covers it", gi: true },
+  { mode: "giWorldProbes", label: "GI world probes", title: "Show GI's world probes as spheres lit by their light; a green rim where a probe moved out of a wall, red where it is invalid", gi: true },
+  { mode: "giScreenProbes", label: "GI screen probes", title: "Show each screen probe's gathered light as a tile in its 16 × 16 cell, with a dot where the probe sits: white, yellow for an extra probe placed on an edge", gi: true },
+  { mode: "giTrace", label: "GI rays", title: "Colour each probe tile by what answered its rays: green the screen, blue the distance field, yellow the world probes, cyan the sky, grey history or fill", gi: true },
+  { mode: "giDiffuse", label: "GI diffuse", title: "Show the indirect diffuse light GI gathered for each pixel, before albedo", gi: true },
+  { mode: "giSpecular", label: "GI specular", title: "Show the indirect specular light GI gathered or traced for each pixel, before the BRDF", gi: true },
+  { mode: "giHistory", label: "GI history", title: "Show each pixel's GI history: black one frame, white the longest", gi: true },
+  { mode: "giReflectionRays", label: "GI reflection rays", title: "Colour each pixel green where it traces a reflection ray (brighter where one was traced this frame), red where it takes the gather's rough light", gi: true },
+  { mode: "giReference", label: "GI reference", title: "Shade the scene with reference GI: every direction, the filters off, accumulated while the camera is still", gi: true },
 ];
 
 /**
@@ -41,11 +50,11 @@ const MODES: readonly { mode: DebugView; label: string; title: string; clusters?
  * they can't be chosen, the distance field views `fieldReason` (`fieldViewsUnavailable`: WebGPU with r8unorm storage
  * textures), the virtual shadow maps views `vsmReason` (`virtualShadowViewsUnavailable`: WebGPU, a tier with virtual
  * shadow maps), the many-lights views and reference mode `lightsReason` (`manyLightsViewsUnavailable`: WebGPU, a tier
- * that samples its local lights).
+ * that samples its local lights), dynamic GI's views and reference mode `giReason` (ADR 0784 §11).
  */
-export function drawModeChoices(clusterReason: string | null, fieldReason: string | null, vsmReason: string | null, lightsReason: string | null): DrawModeChoice[] {
+export function drawModeChoices(clusterReason: string | null, fieldReason: string | null, vsmReason: string | null, lightsReason: string | null, giReason: string | null = null): DrawModeChoice[] {
   return MODES.map((m) => {
-    const reason = m.clusters ? clusterReason : m.field ? fieldReason : m.vsm ? vsmReason : m.lights ? lightsReason : null;
+    const reason = m.clusters ? clusterReason : m.field ? fieldReason : m.vsm ? vsmReason : m.lights ? lightsReason : m.gi ? giReason : null;
     return { mode: m.mode, label: m.label, title: reason ?? m.title, unavailable: reason };
   });
 }

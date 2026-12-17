@@ -308,7 +308,7 @@ export function formatStationComparison(result) {
 /** The benches that are feature stations (`FeatureStation.ts`): seven views, the feature on and off, in pairs. */
 export const FEATURE_BENCHES = Object.freeze(["shadows", "lights", "gi"]);
 /** What must match for two feature-station reports to be compared. */
-const FEATURE_SAME = ["bench", "path", "views", "tier", "upscaling", "backend", "size", "dynamic"];
+const FEATURE_SAME = ["bench", "path", "views", "tier", "upscaling", "backend", "size", "dynamic", "reflections"];
 /**
  * The owner-machine limits of the two records: the steps' GPU total at the first three stations (0782 §9 "walking"
  * 2.2 ms; 0783 §9 opaque total before M6, 4.0 ms), read from the frame stats' per-pass GPU times whose names start with

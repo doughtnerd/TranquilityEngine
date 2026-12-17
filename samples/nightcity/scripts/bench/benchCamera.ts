@@ -23,6 +23,21 @@ export function applyMode(mode: string): boolean {
   return true;
 }
 
+/**
+ * ADR 0784 §12: a run's `gi=` and `reflections=` through their public switches (`Graphics.globalIllumination`,
+ * `Graphics.tracedReflections`; not saved): "off" turns one off, a level keeps it on at the tier's own level (a switch
+ * can't choose a level: the tier does; a warning when the tier's isn't the one named). What the run measured is
+ * returned (the tier's levels with the switches applied), or null for a flag that was absent. Call after the tier.
+ */
+export function applyGiFlags(gi: string | null, reflections: string | null): { gi: string | null; reflections: string | null } {
+  if (gi !== null && gi !== "ab") Graphics.globalIllumination = gi !== "off";
+  if (reflections !== null) Graphics.tracedReflections = reflections !== "off";
+  const tier = Graphics.tier;
+  if (gi !== null && gi !== "ab" && gi !== "off" && tier.globalIllumination !== gi) console.warn(`[nightcity-bench] gi=${gi}: tier ${Graphics.quality}'s global illumination is ${tier.globalIllumination}; measuring that (choose the level with tier=).`);
+  if (reflections !== null && reflections !== "off" && tier.tracedReflections !== reflections) console.warn(`[nightcity-bench] reflections=${reflections}: tier ${Graphics.quality}'s traced reflections are ${tier.tracedReflections}; measuring that (choose the level with tier=).`);
+  return { gi: gi === null || gi === "ab" ? null : tier.globalIllumination, reflections: reflections === null ? null : tier.tracedReflections };
+}
+
 /** The first node named `name` in the scene's trees (depth first), or null. */
 export function findNode(nodes: readonly GameObject[], name: string): GameObject | null {
   for (const n of nodes) {

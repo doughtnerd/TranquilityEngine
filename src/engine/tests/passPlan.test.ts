@@ -545,3 +545,50 @@ describe("the many-lights pass (ADR 0783 §1, T17)", () => {
     expect(p.passes.indexOf("manyLights")).toBeLessThan(p.passes.indexOf("render"));
   });
 });
+
+describe("dynamic GI's passes (ADR 0784 §8, T40)", () => {
+  const taa = effects({ antialias: "taa" });
+  const plan = (e: PostEffects | null, gi: FeatureRequest["gi"], manyLights: FeatureRequest["manyLights"] = null) =>
+    planCameraPasses(e, false, null, false, null, 0, 0, false, false, false, null, { gi, manyLights });
+
+  it("gathers after the many-lights pass and before the render pass, forcing normals, reflectivity, motion and the opaque copy", () => {
+    const p = plan(taa, { gather: "screenProbes", reflections: "off" }, { quality: "medium", rg11b10: false });
+    expect(p.passes.slice(0, 5)).toEqual(["clear", "geometry", "manyLights", "gi", "render"]);
+    expect(p.passes).not.toContain("giReflections");
+    expect(p.geometry).toMatchObject({ normals: true, reflectivity: true, velocity: true });
+    expect(p.split).toBe(true);
+    expect(p.passes).toContain("sceneColor");
+    expect(p.gi).toEqual({ gather: "screenProbes", reflections: "off" });
+    const r = plan(taa, { gather: "adaptiveProbes", reflections: "quarter" });
+    expect(r.passes.slice(0, 5)).toEqual(["clear", "geometry", "gi", "giReflections", "render"]);
+  });
+  it("takes SSGI's place, and SSR's with traced reflections", () => {
+    const e = effects({ antialias: "taa", ssgi: { intensity: 1, radius: 5, quality: "low" }, ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" } });
+    const gather = plan(e, { gather: "screenProbes", reflections: "off" });
+    expect(gather.passes).not.toContain("ssgi");
+    expect(gather.ssgi).toBeNull();
+    expect(gather.passes).toContain("ssr");
+    const traced = plan(e, { gather: "screenProbes", reflections: "full" });
+    expect(traced.passes).not.toContain("ssr");
+    expect(traced.ssrRatio).toBeNull();
+  });
+  it("needs TAA, and is off (the key as before) when its task asks for none", () => {
+    for (const e of [null, effects({ antialias: "fxaa" })]) {
+      const p = plan(e, { gather: "screenProbes", reflections: "full" });
+      expect(p.gi).toBeNull();
+      expect(p.key).toBe(planCameraPasses(e).key);
+    }
+    expect(plan(taa, null).key).toBe(planCameraPasses(taa).key);
+  });
+  it("keys on the gather's mode and the reflections' rate", () => {
+    const keys = new Set([
+      plan(taa, { gather: "screenProbes", reflections: "off" }).key,
+      plan(taa, { gather: "adaptiveProbes", reflections: "off" }).key,
+      plan(taa, { gather: "adaptiveProbes", reflections: "quarter" }).key,
+      plan(taa, { gather: "adaptiveProbes", reflections: "full" }).key,
+      plan(taa, null).key,
+    ]);
+    expect(keys.size).toBe(5);
+    expect(plan(taa, { gather: "adaptiveProbes", reflections: "quarter" }).key).toContain("gi(adaptiveProbes) giReflections(quarter)");
+  });
+});

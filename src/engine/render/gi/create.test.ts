@@ -14,6 +14,11 @@ import { GI_MATERIAL } from "./layout";
 import { GiLightTable, GI_LIGHT_KIND } from "./lights";
 import { GiMaterialTable } from "./materials";
 import { GI_ENTRY, GI_ENTRY_BINDINGS } from "./worldKernels";
+import type { GiDebugMode } from "./debugKernel";
+import type { GiRules } from "./giRules";
+import type { GiView, GiViewTexture } from "./index";
+import { GI_VIEW_ENTRY_BINDINGS, type GiViewEntry } from "./viewKernels";
+import { GI_VIEW_GROUP } from "./viewLayout";
 
 const buffer = (label: string) => ({ label, destroy() {} }) as unknown as GpuBuffer;
 
@@ -92,37 +97,77 @@ function fakeField() {
 
 function encoder() {
   const log: string[] = [];
+  const bound: Record<string, unknown[]> = {};
+  let current = "";
   const e: GpuEncoder = {
     beginComputePass() {
       return {
-        setPipeline: (p: { label: string }) => log.push(p.label),
-        setBindGroup: () => {},
+        setPipeline: (p: { label: string }) => {
+          current = p.label;
+          bound[current] = [];
+          log.push(p.label);
+        },
+        setBindGroup: (g: number, group: unknown) => void (bound[current]![g] = group),
         dispatchWorkgroups: (x: number) => log.push(`dispatch ${x}`),
         end: () => {},
       };
     },
-    copyBufferToBuffer: () => {},
+    copyBufferToBuffer: (source: GpuBuffer) => void log.push(`copy ${(source as unknown as { label: string }).label}`),
     copyBufferToTexture: () => {},
-    clearBuffer: () => {},
+    clearBuffer: (b: GpuBuffer) => void log.push(`clear ${(b as unknown as { label: string }).label}`),
     finish: () => ({}),
   };
-  return { e, log };
+  return { e, log, bound };
 }
 
 const frame = (eye: number[], cut = false): GiFrame => ({ eye, cut, sunDirection: [0, 1, 0], sunIrradiance: [3, 3, 3], sunConeTan: 0.01, preExposure: 1, sky: null });
 const rules = giRules("medium", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" });
 
-function running() {
+function running(tier: GiRules = rules) {
   const { device, made } = fakeDevice();
   const { field, merge, step } = fakeField();
   const volumes: number[][] = [];
-  const gi = createGlobalIllumination(device, { rules, field, volumeTexture: (k, w, h, d) => (volumes.push([k, w, h, d]), { gpu: { createView: (v: unknown) => ({ volume: k, v }) }, handle: `volume${k}` }) })!;
+  const textures: string[] = [];
+  const viewTexture = (w: number, h: number, label: string): GiViewTexture => {
+    textures.push(`${label} ${w}x${h}`);
+    return { view: `${label}.view`, handle: `${label}.handle`, destroy: () => void textures.push(`destroy ${label}`) };
+  };
+  const gi = createGlobalIllumination(device, { rules: tier, field, viewTexture, volumeTexture: (k, w, h, d) => (volumes.push([k, w, h, d]), { gpu: { createView: (v: unknown) => ({ volume: k, v }) }, handle: `volume${k}` }) })!;
   const materials = new GiMaterialTable(4);
   const lights = new GiLightTable();
   gi.setMaterials(materials);
   gi.setLights(lights);
-  return { gi, made, merge, step, materials, lights, volumes };
+  return { gi, made, merge, step, materials, lights, volumes, textures };
 }
+
+const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+/** A camera's view (a kept object, as the task's). */
+const cameraView = (o: { id?: number; width?: number; height?: number; debug?: GiDebugMode | null; reset?: boolean } = {}): GiView & { reset: boolean; debug: GiDebugMode | null } => ({
+  id: o.id ?? 0,
+  width: o.width ?? 320,
+  height: o.height ?? 180,
+  clip: identity,
+  previousClip: identity,
+  eye: [0, 1, 0],
+  depth: "depth",
+  normals: "normals",
+  velocity: "velocity",
+  reflectivity: "reflectivity",
+  sceneColorHistory: "colorHistory",
+  sceneColorMips: 4,
+  sceneColorExposure: 1,
+  reset: o.reset ?? false,
+  view: identity,
+  inverseView: identity,
+  near: 0.1,
+  far: 1000,
+  projectX: 1,
+  projectY: 0.5625,
+  jitterX: 0,
+  jitterY: 0,
+  debug: o.debug ?? null,
+  reference: false,
+});
 
 describe("createGlobalIllumination (ADR 0784 §4–§5, wave 3)", () => {
   it("is null without world lighting, and makes one module with a pipeline per entry point, laid out automatically", () => {
@@ -130,8 +175,9 @@ describe("createGlobalIllumination (ADR 0784 §4–§5, wave 3)", () => {
     const off = giRules("off", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" });
     expect(createGlobalIllumination(device, { rules: off, field: fakeField().field })).toBeNull();
     const { made, volumes } = running();
-    expect(made.calls.filter((c) => c === "createShaderModule")).toHaveLength(1);
-    expect(made.pipelines.map((p) => [p.entryPoint, p.layout])).toEqual(GI_ENTRY.map((e) => [e, "auto"]));
+    // The world's module, and (the tier gathers) the views'.
+    expect(made.calls.filter((c) => c === "createShaderModule")).toHaveLength(2);
+    expect(made.pipelines.slice(0, GI_ENTRY.length).map((p) => [p.entryPoint, p.layout])).toEqual(GI_ENTRY.map((e) => [e, "auto"]));
     // A probe-volume texture a clipmap: 3 × 32 × 16 × 32 (0687's packed layout).
     expect(volumes).toEqual([0, 1, 2, 3].map((k) => [k, 96, 16, 32]));
   });
@@ -144,7 +190,7 @@ describe("createGlobalIllumination (ADR 0784 §4–§5, wave 3)", () => {
     step(10);
     const { e, log } = encoder();
     gi.encodeFrame(e, frame([0, 1, 0], true));
-    expect(log).toEqual(["gi.lightGrid", "dispatch 256", "gi.voxelSurface", "dispatch 10", "gi.voxelLight", expect.stringMatching(/^dispatch \d+$/), "gi.probeTrace", "dispatch 2048", "gi.probePublish", "dispatch 1024"]);
+    expect(log.filter((l) => !l.startsWith("clear "))).toEqual(["gi.lightGrid", "dispatch 256", "gi.voxelSurface", "dispatch 10", "gi.voxelLight", expect.stringMatching(/^dispatch \d+$/), "gi.probeTrace", "dispatch 2048", "gi.probePublish", "dispatch 1024"]);
     for (const entry of GI_ENTRY) {
       const group = made.groups.find((g) => g.label === `gi.${entry}`)!;
       expect(group.entries.map((x) => x.binding)).toEqual([...GI_ENTRY_BINDINGS[entry].group0]);
@@ -195,5 +241,156 @@ describe("createGlobalIllumination (ADR 0784 §4–§5, wave 3)", () => {
     gi.encodeFrame(encoder().e, frame([40, 1, 0]));
     expect(source.version).toBeGreaterThan(version);
     expect(v0.box.center[0]).toBeGreaterThan(30);
+  });
+});
+
+describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–5)", () => {
+  const tiers = {
+    medium: giRules("medium", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" }),
+    mediumReflections: giRules("medium", "medium", { webgpu: true, manyLights: false, indirectLighting: "auto" }),
+    high: giRules("high", "high", { webgpu: true, manyLights: false, indirectLighting: "auto" }),
+    low: giRules("low", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" }),
+  };
+  const viewEntries = (log: string[]) => log.filter((l) => l.startsWith("gi.") && !GI_ENTRY.includes(l.slice(3) as never));
+
+  it("gathers a view at medium: probes placed, traced, filtered, integrated and filtered in time, each with its world, field and view groups", () => {
+    const { gi, made, step } = running(tiers.medium);
+    step(1);
+    gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+    expect(gi.outputs(0)).toBeNull();
+    const { e, log, bound } = encoder();
+    gi.encodeView(e, cameraView());
+    expect(viewEntries(log)).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory"]);
+    // 320 x 180: 20 x 12 grid probes (16 px cells), 8 x 8 workgroups of cells and pixels.
+    expect(log[log.indexOf("gi.screenProbePlace") + 1]).toBe("dispatch 3");
+    expect(log[log.indexOf("gi.screenProbeTrace") + 1]).toBe("dispatch 240");
+    expect(log[log.indexOf("gi.gatherIntegrate") + 1]).toBe("dispatch 40");
+    for (const entry of ["screenProbePlace", "screenProbeTrace", "screenProbeFilter", "gatherIntegrate", "gatherHistory"] as GiViewEntry[]) {
+      const spec = GI_VIEW_ENTRY_BINDINGS[entry];
+      const group = made.groups.find((g) => g.label === `gi.${entry}.view`)!;
+      expect(group.entries.map((x) => x.binding)).toEqual([...spec.view]);
+      expect(group.entries.every((x) => x.resource !== undefined && x.resource !== null)).toBe(true);
+      const world = made.groups.find((g) => g.label === `gi.${entry}.world`)!;
+      expect(world.entries.map((x) => x.binding)).toEqual([...spec.group0]);
+      expect(world.entries.every((x) => x.resource !== undefined && x.resource !== null)).toBe(true);
+      expect(made.groups.find((g) => g.label === `gi.${entry}.field`)!.entries.length > 0).toBe(spec.traces);
+      expect(bound[`gi.${entry}`]).toHaveLength(GI_VIEW_GROUP + 1);
+    }
+    expect(gi.outputs(0)).not.toBeNull();
+  });
+
+  it("adds adaptive probes at high, and traced reflections when they're on", () => {
+    for (const [tier, expected] of [
+      [tiers.high, ["gi.screenProbePlace", "gi.screenProbeAdaptive", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory"]],
+      [tiers.mediumReflections, ["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory"]],
+    ] as const) {
+      const { gi, step } = running(tier);
+      step(1);
+      gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+      const { e, log } = encoder();
+      gi.encodeView(e, cameraView());
+      expect(viewEntries(log)).toEqual(expected);
+      // High: 240 grid probes and up to 120 adaptive ones are traced.
+      if (tier === tiers.high) expect(log[log.indexOf("gi.screenProbeTrace") + 1]).toBe("dispatch 360");
+    }
+  });
+
+  it("hands out this frame's outputs, the other pair the next frame (each is the next frame's history)", () => {
+    const { gi, step, textures } = running(tiers.medium);
+    step(1);
+    gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+    gi.encodeView(encoder().e, cameraView());
+    expect(textures.filter((t) => !t.startsWith("destroy")).sort()).toEqual(["gi.diffuse00 320x180", "gi.diffuse10 320x180", "gi.gatherDiffuse0 320x180", "gi.gatherSpecular0 320x180", "gi.specular00 320x180", "gi.specular10 320x180"]);
+    const first = { ...gi.outputs(0)! };
+    gi.encodeFrame(encoder().e, frame([0, 1, 0]));
+    gi.encodeView(encoder().e, cameraView());
+    const second = gi.outputs(0)!;
+    expect(second.diffuse).not.toBe(first.diffuse);
+    expect(second.specular).not.toBe(first.specular);
+    expect(second.version).toBeGreaterThan(first.version);
+    expect([first.diffuse, second.diffuse].sort()).toEqual(["gi.diffuse00.handle", "gi.diffuse10.handle"]);
+  });
+
+  it("makes nothing on a steady frame of a view, and its buffers and textures again only when it's resized", () => {
+    const { gi, made, step, textures } = running(tiers.high);
+    step(1);
+    gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+    const v = cameraView();
+    gi.encodeView(encoder().e, v);
+    gi.encodeFrame(encoder().e, frame([0, 1, 0]));
+    gi.encodeView(encoder().e, v);
+    const calls = made.calls.length, made0 = textures.length;
+    // One encoder and one frame, kept: what the loop allocates is GI's.
+    const pass = { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} };
+    const quiet: GpuEncoder = { beginComputePass: () => pass, copyBufferToBuffer() {}, copyBufferToTexture() {}, clearBuffer() {}, finish: () => null };
+    const kept = frame([0, 1, 0]);
+    made.writes.push = () => 0; // the fake device's own log
+    const steady = () => {
+      for (let i = 0; i < 200; i++) {
+        step(0);
+        gi.encodeFrame(quiet, kept);
+        gi.encodeView(quiet, v);
+      }
+    };
+    steady();
+    expect(made.calls.length).toBe(calls);
+    expect(textures.length).toBe(made0);
+    const gc = globalThis as { gc?: () => void };
+    if (gc.gc) {
+      // The heap check needs --expose-gc: 2000 steady encodes of the view after a warm-up stay under 384 KB, about
+      // 250 KB of which is the test runner's own, so an object of 64 bytes a frame would fail it.
+      const views = () => {
+        for (let i = 0; i < 2000; i++) gi.encodeView(quiet, v);
+      };
+      views();
+      gc.gc();
+      const before = process.memoryUsage().heapUsed;
+      views();
+      expect(process.memoryUsage().heapUsed - before).toBeLessThan(384 * 1024);
+    }
+    gi.encodeView(encoder().e, cameraView({ width: 640, height: 360 }));
+    expect(textures.filter((t) => t.startsWith("destroy")).length).toBeGreaterThan(0);
+    expect(textures.at(-1)).toMatch(/640x360$/);
+  });
+
+  it("at low draws only the world's debug views (giScene, giWorldProbes), into a debug image, and gathers nothing", () => {
+    const { gi, step } = running(tiers.low);
+    step(1);
+    gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+    const quiet = encoder();
+    gi.encodeView(quiet.e, cameraView());
+    expect(viewEntries(quiet.log)).toEqual([]);
+    expect(gi.outputs(0)).toBeNull();
+    const shown = encoder();
+    gi.encodeView(shown.e, cameraView({ debug: "giScene" }));
+    expect(viewEntries(shown.log)).toEqual(["gi.giDebugWorld"]);
+    expect(gi.debugImage(0)?.handle).toBe("gi.debug0.handle");
+    gi.encodeView(encoder().e, cameraView({ debug: null }));
+    expect(gi.debugImage(0)).toBeNull();
+  });
+
+  it("draws the gather's debug views after the gather, and frees a removed view's textures", () => {
+    const { gi, step, textures } = running(tiers.mediumReflections);
+    step(1);
+    gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+    for (const mode of ["giScreenProbes", "giTrace", "giDiffuse", "giSpecular", "giHistory", "giReflectionRays"] as const) {
+      const { e, log } = encoder();
+      gi.encodeView(e, cameraView({ debug: mode }));
+      expect(viewEntries(log).at(-1)).toBe("gi.giDebugView");
+      expect(viewEntries(log).at(-2)).toBe("gi.gatherHistory");
+    }
+    gi.removeView(0);
+    expect(gi.outputs(0)).toBeNull();
+    expect(textures.filter((t) => t.startsWith("destroy gi.diffuse00"))).toHaveLength(1);
+  });
+
+  it("copies last frame's counters (world and views) before clearing them for this frame", () => {
+    const { gi, step } = running(tiers.medium);
+    step(1);
+    const { e, log } = encoder();
+    const commands = { record: (work: (enc: GpuEncoder) => void) => work(e), write: () => {}, submitted: () => {} };
+    gi.encodeFrame(e, { ...frame([0, 1, 0], true), readCounters: true, commands });
+    expect(log.indexOf("copy gi.counters")).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf("copy gi.counters")).toBeLessThan(log.indexOf("clear gi.counters"));
   });
 });

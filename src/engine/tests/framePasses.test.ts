@@ -241,6 +241,59 @@ describe("the many-lights slot (ADR 0783 §1)", () => {
   });
 });
 
+describe("dynamic GI's slot (ADR 0784 §6–§8)", () => {
+  it("is empty off WebGPU: no task, even on Ultra with TAA", async () => {
+    const s = setup(effects({ antialias: "taa" }));
+    await s.draw();
+    expect(s.names().some((n) => /^gi\d|^giColorHistory/.test(n))).toBe(false);
+  });
+
+  it("adds the gather after the many-lights pass and before the render pass, and the colour history after the opaque copy, before the blended queues", async () => {
+    const s = setup(effects({ antialias: "taa", ssgi: { intensity: 1, radius: 5, quality: "low" } }));
+    const order: string[] = [];
+    provideFramePasses(s.scene, "manyLights", { request: () => ({ quality: "medium", rg11b10: false }), add: () => (order.push("manyLights"), { reads: [] }) });
+    const plan = Object.freeze({ gather: "adaptiveProbes" as const, reflections: "quarter" as const });
+    let gatherNames: string[] = [];
+    let historyNames: string[] = [];
+    let opaque: FrameGraphTextureHandle | null = null;
+    const update = vi.fn();
+    const add = vi.fn((_graph: FrameGraph, _scene: Scene, o: { gi: unknown; geometry: Readonly<Record<string, FrameGraphTextureHandle>> }) => {
+      gatherNames = s.names();
+      order.push("gi");
+      expect(o.gi).toEqual(plan);
+      return { reads: [o.geometry.geometryViewNormalTexture!], update };
+    });
+    const addHistory = vi.fn((_graph: FrameGraph, _scene: Scene, o: { opaque: FrameGraphTextureHandle }) => {
+      historyNames = s.names();
+      opaque = o.opaque;
+      return { reads: [] };
+    });
+    provideFramePasses(s.scene, "gi", { request: () => plan, add, addHistory });
+    await s.draw();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["manyLights", "gi"]);
+    expect(gatherNames).toContain("geometry0");
+    expect(gatherNames).not.toContain("render0");
+    // SSGI gives way to the gather; the opaque image is copied every frame, and the history added after the copy.
+    expect(s.names().some((n) => n.startsWith("ssgi"))).toBe(false);
+    expect(historyNames).toContain("sceneColor0");
+    expect(historyNames).not.toContain("renderTransparent0");
+    expect(opaque).toBe(s.named<{ outputTexture: FrameGraphTextureHandle }>("sceneColor0").outputTexture);
+    const geometry = s.named<FrameGraphGeometryRendererTask>("geometry0");
+    expect(s.named<{ reads: FrameGraphTextureHandle[] }>("render0").reads).toContain(geometry.geometryViewNormalTexture);
+    await s.draw();
+    expect(update).toHaveBeenCalledWith(s.view);
+  });
+
+  it("isn't added without TAA", async () => {
+    const s = setup(effects());
+    const add = vi.fn();
+    provideFramePasses(s.scene, "gi", { request: () => ({ gather: "screenProbes", reflections: "off" }), add, addHistory: vi.fn() });
+    await s.draw();
+    expect(add).not.toHaveBeenCalled();
+  });
+});
+
 describe("the reactive mask's composition channel (ADR 0780 §1.4)", () => {
   it("reads the materials' reactive from an RGBA linear motion target on an upscaling camera", async () => {
     const s = setup(effects({ antialias: "taa" }), "Ultra", "quality");

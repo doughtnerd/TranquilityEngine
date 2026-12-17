@@ -554,6 +554,12 @@ test("feature stations: the frame-time gate against a baseline, per side and vie
   assert.match(other.mismatch.join(), /views:/);
 });
 
+test("GI station: a run with other traced reflections than its baseline can't compare (ADR 0784 §12, reflections=)", () => {
+  const base = featureReport("gi", { over: { reflections: "medium" } });
+  assert.deepEqual(compareFeatureStation(featureReport("gi", { over: { reflections: "medium" } }), base).mismatch, []);
+  assert.match(compareFeatureStation(featureReport("gi", { over: { reflections: "off" } }), base).mismatch.join(), /reflections:/);
+});
+
 test("the command on a feature-station report prints its table's gates and PASS or FAIL", () => {
   const dir = mkdtempSync(join(tmpdir(), "nightcity-feature-"));
   const now = join(dir, "now.json");

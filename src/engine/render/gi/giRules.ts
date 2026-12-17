@@ -179,3 +179,26 @@ function compute(setting: GiSetting, reflectionSetting: GiSetting, context: GiCo
     ssrReplaced: rays !== "off",
   });
 }
+
+/** A camera's GI passes (`passPlan.ts`' `GiPassPlan`): the gather's mode and the reflections' ray rate. */
+export interface GiCameraPlan {
+  readonly gather: Exclude<GatherMode, "worldProbes">;
+  readonly reflections: ReflectionRays;
+}
+
+/** The plans `giCameraPlan` returns, kept (a frame graph asks every frame and must not allocate). */
+const CAMERA_PLANS: Readonly<Record<string, GiCameraPlan>> = Object.freeze(
+  Object.fromEntries((["screenProbes", "adaptiveProbes"] as const).flatMap((gather) => (["off", "quarter", "full"] as const).map((reflections) => [`${gather}:${reflections}`, Object.freeze({ gather, reflections })]))),
+);
+
+/**
+ * §6–§8: the passes a camera runs under `rules`, or null: none. The gather needs the world's lighting, the gather's
+ * rules (`medium`, `high`), `taa` (the upscaler finishes its noise) and an eligible camera (perspective, drawn to the
+ * screen, not the overdraw view). `worldDebug`: the camera shows a world debug view (`giScene`, `giWorldProbes`), which at
+ * `low` asks for the pass to draw its image with no gather.
+ */
+export function giCameraPlan(rules: GiRules | null, antialias: string, eligibleCamera: boolean, worldDebug: boolean): GiCameraPlan | null {
+  if (!rules?.world || antialias !== "taa" || !eligibleCamera) return null;
+  if (!rules.gather || rules.gather.mode === "worldProbes") return worldDebug ? CAMERA_PLANS["screenProbes:off"]! : null;
+  return CAMERA_PLANS[`${rules.gather.mode}:${rules.reflections?.rays ?? "off"}`]!;
+}

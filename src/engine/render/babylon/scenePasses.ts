@@ -151,6 +151,8 @@ export interface ScenePassOptions {
    * pass splits and the copy is made in every frame, whether or not a transmissive draw is in view.
    */
   copyEveryFrame?: boolean;
+  /** ADR 0784 §6: called once the copy is added, before the blended queues' pass (which keeps the copy alive past it). */
+  afterSceneColor?: (sceneColor: FrameGraphSceneColorTask) => void;
 }
 
 /** Adds camera `o.index`'s render pass (and, split, its transparent pass) to `graph`. */
@@ -199,6 +201,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   const decals = o.decals ? addDecalPass(graph, scene, o, render, lists) : null;
   o.splitTransparent?.(render.outputTexture, render);
   const sceneColor = o.transmissive || o.copyEveryFrame ? addSceneColorCopy(graph, i, render, lists, !!o.copyEveryFrame, !!o.transmissive) : null;
+  if (sceneColor) o.afterSceneColor?.(sceneColor);
   const transparent = overImage(new FrameGraphSceneRendererTask(`renderTransparent${i}`, graph, scene, { enableClusteredLights: true }), scene, o, render);
   transparent.objectList = lists.blended;
   transparent.renderDepthOnlyMeshes = false;

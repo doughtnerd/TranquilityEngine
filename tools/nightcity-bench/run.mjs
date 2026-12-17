@@ -58,7 +58,8 @@
 // cut, fog) with GI at a level and off (`--gi ab`: medium and off; one side: --gi off|low|medium|high), and gates the GI
 // steps' GPU total within §10's 3.5 ms at the plaza, the walk and the car; its counters, the car's pending bricks and the
 // turn's and the neon block's frames to 90 % of the reference are skipped with their reason until the frame stats and
-// reference mode carry them. The page side (FeatureStation.ts and a public GI switch) is still to come.
+// reference mode carry them. The page side is FeatureStation.ts over the public switches `Graphics.globalIllumination`
+// and `Graphics.tracedReflections` (a level names the tier's: choose it with --tier; `--reflections` holds for both sides).
 // Capture mode (images for correctness, never timing; capture.mjs): `--capture DIR` writes PNGs of the path at fixed
 // frames, a pair each (frame F and F + 1), in a browser on this machine's GPU as --open does, with features turned off one
 // at a time: --at F1,F2,… (path frames of --frames, default 1800), --warm N (frames driven along the path before each,

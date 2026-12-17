@@ -25,7 +25,7 @@ import type { World } from "../core/World";
 import { visibilityService, type OcclusionDebug } from "./visibility/service";
 import { DEFAULT_LIGHTMAP_SETTINGS } from "./lightmaps/settings";
 import type { LightmapDebugSettings } from "./lightmaps/debugView";
-import { isClusterDebugView, isFieldDebugView, isManyLightsDebugView, isVirtualShadowDebugView, lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
+import { isClusterDebugView, isFieldDebugView, isGiDebugView, isManyLightsDebugView, isVirtualShadowDebugView, lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
 
 /** @internal Editor gizmo settings (ADR 0022). */
 export interface GizmoOptions {
@@ -457,7 +457,7 @@ export class ViewportHandle implements EditorViewport {
     const was = this.lightmapDebug;
     // Kept when nothing changed (the editor sets it again on every edit, for the target).
     this.lightmapDebug = !mode ? null : was?.mode === mode && was.texelsPerUnit === texelsPerUnit ? was : Object.freeze({ mode, texelsPerUnit });
-    const kept = view === "overdraw" || mode || isClusterDebugView(view) || isFieldDebugView(view) || isVirtualShadowDebugView(view) || isManyLightsDebugView(view);
+    const kept = view === "overdraw" || mode || isClusterDebugView(view) || isFieldDebugView(view) || isVirtualShadowDebugView(view) || isManyLightsDebugView(view) || isGiDebugView(view);
     this.policy.setPolicy({ debugView: kept ? view : "none", lightmapDebug: this.lightmapDebug });
   }
 

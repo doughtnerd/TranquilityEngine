@@ -43,7 +43,9 @@
         "cookieLights": 4,
         "screenSpaceLensFlare": false,
         "virtualShadows": false,
-        "manyLights": "off"
+        "manyLights": "off",
+        "globalIllumination": "off",
+        "tracedReflections": "off"
       },
       {
         "name": "Medium",
@@ -55,7 +57,9 @@
         "cookieLights": 8,
         "screenSpaceLensFlare": false,
         "virtualShadows": true,
-        "manyLights": "off"
+        "manyLights": "off",
+        "globalIllumination": "low",
+        "tracedReflections": "off"
       },
       {
         "name": "High",
@@ -67,7 +71,9 @@
         "cookieLights": 16,
         "screenSpaceLensFlare": true,
         "virtualShadows": true,
-        "manyLights": "medium"
+        "manyLights": "medium",
+        "globalIllumination": "medium",
+        "tracedReflections": "medium"
       },
       {
         "name": "Ultra",
@@ -79,7 +85,9 @@
         "cookieLights": 32,
         "screenSpaceLensFlare": true,
         "virtualShadows": true,
-        "manyLights": "high"
+        "manyLights": "high",
+        "globalIllumination": "high",
+        "tracedReflections": "high"
       }
     ]
   },

@@ -1,8 +1,11 @@
-// The night-city bench's shadow and many-lights stations (ADR 0782 §10, ADR 0783 §11): with `?bench=path&station=shadows`
-// or `station=lights` it measures the city's stations, seven views each, with the feature on and off, in pairs:
+// The night-city bench's shadow, many-lights and GI stations (ADR 0782 §10, ADR 0783 §11, ADR 0784 §12): with
+// `?bench=path&station=shadows`, `station=lights` or `station=gi` it measures the city's stations (seven views for the
+// first two, ten for GI) with the feature on and off, in pairs:
 //
 //   shadows  on: virtual shadow maps (`Graphics.virtualShadows` true); off: cascades and shadow maps (false)
 //   lights   on: the local lights sampled per pixel, their shadows traced (`Graphics.manyLights` true); off: clustered (false)
+//   gi       on: indirect light traced at the tier's level (`Graphics.globalIllumination` true); off: lightmaps, probe
+//            volumes and SSGI (false). `reflections=` sets traced reflections for both sides (`Graphics.tracedReflections`)
 //
 // Same tier, same frames: only the public switch differs (as the cluster station flips `Graphics.clusters`). Both features
 // are WebGPU's: on WebGL2 both sides draw alike, and compare.mjs skips the A/B gates with its reason.
@@ -19,7 +22,15 @@
 //   spots   still, the 16 shadowed floodlights in view     (shadows: slots, local projection)
 //   neon    still on the sign wall, a third of its signs animated (lights: response to changing lights)
 //   avenue  still down the 1,000-light avenue, "Light Avenue" switched on for the view (lights: flatness against plaza)
-//   fog     still in the street with the most steam vents  (lights: froxel sampling)
+//   fog     still in the street with the most steam vents  (lights: froxel sampling; gi: station 17, froxel ambient)
+//   signs   still down the sign wall's street with every light component off and the windows, storefronts, lamp heads
+//           and car lights dark: the street lit by its emissive signs alone (gi: station 8)
+//   wet     still over the wet street's puddles           (gi: station 14, reflections' worst share of smooth pixels)
+//   garage  still across the boulevard from "GI Garage", switched on for the view: its door rises over the view and
+//           its 40 cars drive north at 15 m/s (gi: station 15, the stash and light through the opening)
+//
+// The GI station's views are §12's stations 8-17: signs (8), plaza (9), walk (10), car (11), turn (12), neon (13, a third
+// of the wall's signs animated by the city's clock), wet (14), garage (15), cut (16), fog (17).
 //
 // Every view is by frame index (the city's clock and the camera advance a fixed step a frame), so every run sees the same
 // frames at any frame rate. Pair k runs on then off when k is even, off then on when it is odd. Each run warms up first,
@@ -28,8 +39,8 @@
 //
 // Public `myco` API and the browser's own only; like BenchPath.ts it is a system that runs after every script's
 // lateUpdate and needs no node in the scene.
-import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type GameObject, type ISystem, Quaternion, type SystemState } from "myco";
-import { FIXED_DT, applyMode, applySize, findNode, forwardOf, makeOverlay, setView } from "./benchCamera";
+import { Camera, Color, Graphics, Light, Material, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type GameObject, type ISystem, Quaternion, type SystemState } from "myco";
+import { FIXED_DT, applyGiFlags, applyMode, applySize, findNode, forwardOf, makeOverlay, setView } from "./benchCamera";
 import { readBenchFlags, type BenchFlags } from "./benchFlags";
 import { ModeSamples, REPORT_PREFIX, REPORT_VERSION, isSoftware, readAdapter, type AdapterReport, type FeaturePair, type FeatureRun, type FeatureStationReport, type FeatureView, type ModeReport, type ViewMotion } from "./benchReport";
 
@@ -44,6 +55,31 @@ const MIN_SETTLE = 8;
 const STATIONS_NODE = "BenchStations";
 /** The node the avenue view switches on. */
 const AVENUE_NODE = "Light Avenue";
+/** The node the garage view switches on (tools/generate.mjs: the room, its door and the 40 cars). */
+const GARAGE_NODE = "GI Garage";
+/** The garage's door, the cars' name, how far the door rises over the view (m) and the cars' speed (m/s, north). */
+const GARAGE_DOOR = "Garage Door", GARAGE_CAR = "GI Car", DOOR_RISE = 4.4, GARAGE_CAR_SPEED = 15;
+/** The cars' loop along the boulevard (z, m): a car passing its end comes back at its start. */
+const GARAGE_LOOP: readonly [number, number] = [-360, -80];
+/**
+ * The emissive materials that aren't signs (tools/generate.mjs): the signs view darkens them, so the street is lit by
+ * its signs alone (ADR 0784 §12, station 8, the Matrix night mode of Lumen p. 164).
+ */
+export const NON_SIGN_EMISSIVE: readonly string[] = [
+  "facade_office",
+  "facade_tenement",
+  "facade_neon",
+  "facade_tower",
+  "shop_warm",
+  "shop_cool",
+  "shop_pink",
+  "shop_green",
+  "lamp_glow",
+  "headlight",
+  "taillight",
+  "vending_screen",
+  "beacon_red",
+].map((name) => `asset:materials/${name}.material.json`);
 /** The node holding the moon's light, which the moon view turns. */
 const MOON_NODE = "Moon";
 /** The moon's sweep (ADR 0782 §10): degrees a second about the world's up axis. */
@@ -53,7 +89,7 @@ const TURN_RADIANS = Math.PI, TURN_SECONDS = 0.5;
 /** Seconds of a walk and a drive (the generator's poses are this far apart at their speeds), a cut's, and the moon's sweep. */
 const MOVE_SECONDS = 10, CUT_SECONDS = 2, MOON_SECONDS = 4;
 
-type Feature = "shadows" | "lights";
+type Feature = "shadows" | "lights" | "gi";
 type Side = "on" | "off";
 type Phase = "start" | "found" | "warmup" | "measure" | "done";
 
@@ -61,17 +97,19 @@ type Phase = "start" | "found" | "warmup" | "measure" | "done";
 const STATION_VIEWS: Record<Feature, readonly (readonly [string, ViewMotion])[]> = {
   shadows: [["plaza", "still"], ["walk", "move"], ["car", "move"], ["turn", "turn"], ["cut", "cut"], ["moon", "moon"], ["spots", "still"]],
   lights: [["plaza", "still"], ["walk", "move"], ["car", "move"], ["turn", "turn"], ["neon", "still"], ["avenue", "avenue"], ["fog", "still"]],
+  gi: [["signs", "signs"], ["plaza", "still"], ["walk", "move"], ["car", "move"], ["turn", "turn"], ["neon", "still"], ["wet", "still"], ["garage", "garage"], ["cut", "cut"], ["fog", "still"]],
 };
-const LABELS: Record<Feature, { readonly on: string; readonly off: string }> = { shadows: { on: "vsm", off: "cascades" }, lights: { on: "sampled", off: "clustered" } };
+const LABELS: Record<Feature, { readonly on: string; readonly off: string }> = { shadows: { on: "vsm", off: "cascades" }, lights: { on: "sampled", off: "clustered" }, gi: { on: "gi", off: "off" } };
 
 /** A view's frames: still views take `still=`, the others their motion's seconds at the fixed step. */
 function viewFrames(motion: ViewMotion, still: number): number {
-  const seconds = motion === "move" ? MOVE_SECONDS : motion === "turn" ? TURN_SECONDS : motion === "cut" ? CUT_SECONDS : motion === "moon" ? MOON_SECONDS : 0;
+  const seconds = motion === "move" || motion === "garage" ? MOVE_SECONDS : motion === "turn" ? TURN_SECONDS : motion === "cut" ? CUT_SECONDS : motion === "moon" ? MOON_SECONDS : 0;
   return seconds > 0 ? Math.max(2, Math.round(seconds / FIXED_DT)) : still;
 }
 
 /** The sides a flag asks for: both for "ab" or none, else the one named. */
 function sidesOf(feature: Feature, f: BenchFlags): "ab" | Side {
+  if (feature === "gi") return f.gi === null || f.gi === "ab" ? "ab" : f.gi === "off" ? "off" : "on";
   const v = feature === "shadows" ? f.shadows : f.lights;
   if (v === null || v === "ab") return "ab";
   return v === LABELS[feature].on ? "on" : "off";
@@ -80,7 +118,8 @@ function sidesOf(feature: Feature, f: BenchFlags): "ab" | Side {
 /** Set the feature's switch for a side. */
 function applySide(feature: Feature, side: Side): void {
   if (feature === "shadows") Graphics.virtualShadows = side === "on";
-  else Graphics.manyLights = side === "on";
+  else if (feature === "lights") Graphics.manyLights = side === "on";
+  else Graphics.globalIllumination = side === "on";
 }
 
 const flags: BenchFlags | null = typeof location === "undefined" ? null : readBenchFlags(location.search);
@@ -111,6 +150,18 @@ export class FeatureStationSystem implements ISystem {
   private views: View[] = [];
   private avenue: GameObject | null = null;
   private moon: GameObject | null = null;
+  private roots: readonly GameObject[] = [];
+  private garage: GameObject | null = null;
+  private door: GameObject | null = null;
+  /** The garage's cars and where each starts (z), put back after the view. */
+  private cars: GameObject[] = [];
+  private carStarts: number[] = [];
+  private doorStart = 0;
+  /** The light components the signs view turned off, to turn back on. */
+  private darkened: Light[] = [];
+  /** The GI station's labels (on: the tier's GI level) and its traced reflections' level measured, or null. */
+  private labels: { on: string; off: string } = LABELS.shadows;
+  private reflections: string | null = null;
   /** The moon's rotation at the start, put back after each moon view. */
   private moonStart: Quaternion | null = null;
   private plan: { pair: number; side: Side }[] = [];
@@ -132,8 +183,8 @@ export class FeatureStationSystem implements ISystem {
 
   onCreate(): void {
     const station = flags?.station;
-    this.active = (station === "shadows" || station === "lights") && !claimed;
-    if (station === "shadows" || station === "lights") this.feature = station;
+    this.active = (station === "shadows" || station === "lights" || station === "gi") && !claimed;
+    if (station === "shadows" || station === "lights" || station === "gi") this.feature = station;
   }
 
   onUpdate(state: SystemState): void {
@@ -174,10 +225,18 @@ export class FeatureStationSystem implements ISystem {
     if (!camera) return;
     this.camera = camera;
     const roots = state.world.sceneNodes;
+    this.roots = roots;
     const stations = findNode(roots, STATIONS_NODE);
     this.avenue = findNode(roots, AVENUE_NODE);
     this.moon = findNode(roots, MOON_NODE);
     this.moonStart = this.moon?.transform?.rotation.clone() ?? null;
+    this.garage = findNode(roots, GARAGE_NODE);
+    if (this.garage) {
+      this.door = findNode(this.garage.children, GARAGE_DOOR);
+      this.doorStart = this.door?.transform?.position.y ?? 0;
+      this.cars = this.garage.children.filter((c) => c.name === GARAGE_CAR && !!c.transform);
+      this.carStarts = this.cars.map((c) => c.transform!.position.z);
+    }
     const missing: string[] = [];
     for (const [name, motion] of STATION_VIEWS[this.feature]) {
       const node = stations?.children.find((c) => c.name === name);
@@ -190,6 +249,7 @@ export class FeatureStationSystem implements ISystem {
     }
     if (this.feature === "lights" && !this.avenue) missing.push(AVENUE_NODE);
     if (this.feature === "shadows" && !this.moon?.transform) missing.push(MOON_NODE);
+    if (this.feature === "gi" && (!this.garage || !this.door?.transform)) missing.push(GARAGE_NODE);
     if (missing.length) {
       console.warn(`${PREFIX} this scene lacks the ${this.feature} station's ${missing.join(", ")} (the night-city sample's main scene has them, under "${STATIONS_NODE}"). Nothing to measure.`);
       this.phase = "done";
@@ -201,6 +261,15 @@ export class FeatureStationSystem implements ISystem {
     if (applyMode(mode)) this.upscaling = mode === "native" ? "nativeAA" : mode;
     else console.warn(`${PREFIX} ${mode} isn't an upscaling mode: measuring nativeAA.`);
     const sides = sidesOf(this.feature, f);
+    this.labels = LABELS[this.feature];
+    if (this.feature === "gi") {
+      // ADR 0784 §12: the reflections for both sides, and "on" named after the tier's GI level (`gi=` can't choose one).
+      const measured = applyGiFlags(f.gi === "ab" || f.gi === "off" ? null : f.gi, f.reflections);
+      this.reflections = measured.reflections;
+      const level = Graphics.tier.globalIllumination;
+      this.labels = { on: level === "off" ? "gi" : level, off: "off" };
+      if (level === "off") console.warn(`${PREFIX} tier ${Graphics.quality} has no global illumination: both sides draw alike (choose a tier with it: tier=High).`);
+    }
     for (let p = 0; p < f.pairs; p++) {
       const order: Side[] = sides === "ab" ? (p % 2 === 0 ? ["on", "off"] : ["off", "on"]) : [sides];
       this.pairs.push({ order, on: null, off: null });
@@ -307,8 +376,9 @@ export class FeatureStationSystem implements ISystem {
       adapter,
       software: isSoftware(adapter, stats.backend),
       sides: sidesOf(this.feature, f),
-      labels: LABELS[this.feature],
+      labels: this.labels,
       pairs: this.pairs as FeaturePair[],
+      ...(this.reflections !== null ? { reflections: this.reflections } : null),
     };
     const json = JSON.stringify(report);
     console.log(`${REPORT_PREFIX} ${json}`);
@@ -329,11 +399,52 @@ export class FeatureStationSystem implements ISystem {
 
   private enterView(view: View): void {
     if (view.motion === "avenue") this.avenue?.setActive(true);
+    if (view.motion === "garage") this.garage?.setActive(true);
+    if (view.motion === "signs") this.darken(true);
   }
 
   private leaveView(view: View): void {
     if (view.motion === "avenue") this.avenue?.setActive(false);
     if (view.motion === "moon" && this.moonStart) this.moon!.transform!.rotation = this.moonStart;
+    if (view.motion === "garage") this.resetGarage();
+    if (view.motion === "signs") this.darken(false);
+  }
+
+  /** Station 8: every light component and the non-sign emissive materials off (`on`), or back as they were. */
+  private darken(on: boolean): void {
+    if (on) {
+      const visit = (nodes: readonly GameObject[]): void => {
+        for (const n of nodes) {
+          for (const light of n.getComponents(Light))
+            if (light.enabled) {
+              light.enabled = false;
+              this.darkened.push(light);
+            }
+          visit(n.children);
+        }
+      };
+      visit(this.roots);
+      for (const path of NON_SIGN_EMISSIVE) Material.shared(path).setColor("emission", Color.black);
+      return;
+    }
+    for (const light of this.darkened) light.enabled = true;
+    this.darkened.length = 0;
+    for (const path of NON_SIGN_EMISSIVE) Material.shared(path).clear("emission");
+  }
+
+  /** The garage off, its door shut and its cars back where they started. */
+  private resetGarage(): void {
+    this.garage?.setActive(false);
+    const door = this.door?.transform;
+    if (door) {
+      const p = door.position;
+      door.position = this.at.set(p.x, this.doorStart, p.z);
+    }
+    for (let k = 0; k < this.cars.length; k++) {
+      const t = this.cars[k]!.transform!;
+      const p = t.position;
+      t.position = this.at.set(p.x, p.y, this.carStarts[k]!);
+    }
   }
 
   /** Put the camera (and the moon) where `view` is at its sampled frame `i`; `settling`: the frames before its samples. */
@@ -354,6 +465,23 @@ export class FeatureStationSystem implements ISystem {
         const p = settling ? from : to!;
         return setView(camera, p.at, p.yaw, p.pitch);
       }
+      case "garage": {
+        setView(camera, from.at, from.yaw, from.pitch);
+        // The door rises over the sampled frames; the cars drive north the whole view, looping along the boulevard.
+        const door = this.door?.transform;
+        if (door) {
+          const p = door.position;
+          door.position = this.at.set(p.x, this.doorStart + (settling ? 0 : DOOR_RISE * t), p.z);
+        }
+        const [z0, z1] = GARAGE_LOOP, span = z1 - z0;
+        const travelled = settling ? 0 : GARAGE_CAR_SPEED * i * FIXED_DT;
+        for (let k = 0; k < this.cars.length; k++) {
+          const c = this.cars[k]!.transform!;
+          const p = c.position;
+          c.position = this.at.set(p.x, p.y, z0 + ((((this.carStarts[k]! - z0 + travelled) % span) + span) % span));
+        }
+        return;
+      }
       case "moon": {
         setView(camera, from.at, from.yaw, from.pitch);
         const moon = this.moon?.transform;
@@ -372,7 +500,7 @@ export class FeatureStationSystem implements ISystem {
   // --- Helpers --------------------------------------------------------------------------------------------------------
 
   private label(side: Side): string {
-    return LABELS[this.feature][side];
+    return this.labels[side];
   }
 
   /** The switches and the scene as they were: the feature on, the avenue off, the moon back, real time. */
@@ -381,6 +509,12 @@ export class FeatureStationSystem implements ISystem {
     applySide(this.feature, "on");
     this.avenue?.setActive(false);
     if (this.moonStart && this.moon?.transform) this.moon.transform.rotation = this.moonStart;
+    if (this.darkened.length) this.darken(false);
+    if (this.garage) this.resetGarage();
+    if (this.feature === "gi") {
+      Graphics.globalIllumination = true;
+      Graphics.tracedReflections = true;
+    }
   }
 
   /** Content advances by FIXED_DT next frame (the scale applies to the real step the next frame gets). */

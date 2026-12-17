@@ -2,7 +2,7 @@
 // lights and a baked scene.
 import { describe, expect, it } from "vitest";
 import { defaultGraphics } from "../../core/graphics";
-import { giRules, type GiContext, type GiSetting } from "./giRules";
+import { giCameraPlan, giRules, type GiContext, type GiSetting } from "./giRules";
 
 const WEBGPU: GiContext = { webgpu: true, manyLights: false, indirectLighting: "auto" };
 const MB = 1024 * 1024;
@@ -81,5 +81,22 @@ describe("giRules", () => {
     expect(giRules("medium", "medium", { ...WEBGPU })).toBe(a);
     expect(Object.isFrozen(a)).toBe(true);
     expect(giRules("medium", "high", WEBGPU)).not.toBe(a);
+  });
+});
+
+describe("giCameraPlan (ADR 0784 §6–§8)", () => {
+  const ctx = { webgpu: true, manyLights: false, indirectLighting: "auto" } as const;
+  it("gives a camera the gather of its tier and the reflections' rate, the same object every frame", () => {
+    expect(giCameraPlan(giRules("medium", "off", ctx), "taa", true, false)).toEqual({ gather: "screenProbes", reflections: "off" });
+    expect(giCameraPlan(giRules("high", "high", ctx), "taa", true, false)).toEqual({ gather: "adaptiveProbes", reflections: "full" });
+    expect(giCameraPlan(giRules("high", "medium", ctx), "taa", true, false)).toBe(giCameraPlan(giRules("high", "medium", ctx), "taa", true, false));
+  });
+  it("gives none without TAA, to an ineligible camera, with GI off, or at low unless a world debug view is shown", () => {
+    expect(giCameraPlan(giRules("high", "high", ctx), "fxaa", true, false)).toBeNull();
+    expect(giCameraPlan(giRules("high", "high", ctx), "taa", false, false)).toBeNull();
+    expect(giCameraPlan(giRules("off", "off", ctx), "taa", true, true)).toBeNull();
+    expect(giCameraPlan(null, "taa", true, true)).toBeNull();
+    expect(giCameraPlan(giRules("low", "off", ctx), "taa", true, false)).toBeNull();
+    expect(giCameraPlan(giRules("low", "off", ctx), "taa", true, true)).toEqual({ gather: "screenProbes", reflections: "off" });
   });
 });
