@@ -58,7 +58,8 @@ describe("crowd agent table (T19)", () => {
     expect(t.syncFrames(frames)).toBe(true);
     expect(t.archetypes.map((e) => [e.source.model, e.clipBase])).toEqual([["walker", 0], ["runner", 2], ["walker", 3]]);
     t.setBakes("walker", bakes(3, [["idle", 2], ["walk", 4]]));
-    expect(t.write(frames, [0, 0, 0])).toBe(3);
+    // Crowd b's rows start after crowd a's capacity (4): rows 2 and 3 hold no agent.
+    expect(t.write(frames, [0, 0, 0])).toBe(5);
 
     // Walker of crowd a: clips by its own order (walk = 1, idle = 0), archetype 0, casting, drawn.
     const r0 = row(t, 0);
@@ -67,9 +68,9 @@ describe("crowd agent table (T19)", () => {
     const r1 = row(t, 1);
     expect([r1.archetype, r1.flags & AGENT_FLAGS.HIDDEN]).toEqual([1, AGENT_FLAGS.HIDDEN]);
     // Crowd b's walker is archetype 2, its clips from 3; "jog" isn't baked, so the agent is hidden.
-    const r2 = row(t, 2);
+    const r2 = row(t, 4);
     expect([r2.archetype, r2.clipA, r2.flags & AGENT_FLAGS.HIDDEN]).toEqual([2, 4, AGENT_FLAGS.HIDDEN]);
-    expect([t.hidden(0), t.hidden(1), t.hidden(2)]).toEqual([false, true, true]);
+    expect([0, 1, 2, 3, 4].map((i) => t.hidden(i))).toEqual([false, true, true, true, true]);
 
     // The clip table: walker's walk is the model's second clip, 2 frames × 3 bones after its first.
     const clip = (g: number) => [...t.clipWords.subarray(g * CLIP.words, g * CLIP.words + 3)];
@@ -111,6 +112,38 @@ describe("crowd agent table (T19)", () => {
     t.write(frames, [1024, 0, 0]);
     expect(row(t, 0).x).toBe(10 - 1024 + 0.5);
     expect(row(t, 0, true).x).toBe(10 - 1024);
+  });
+
+  it("keeps each crowd's rows in place while another crowd's population changes, and drops history when crowds start or stop", () => {
+    const frames = new CrowdFrames();
+    const a = new CrowdFrame(3, [archetype("walker", ["walk"])]);
+    const b = new CrowdFrame(2, [archetype("walker", ["walk"])]);
+    frames.add(a);
+    frames.add(b);
+    const t = new CrowdAgentTable(8);
+    t.syncFrames(frames);
+    t.setBakes("walker", bakes(1, [["walk", 2]]));
+    for (let i = 0; i < 3; i++) writeAgentRow(a.f32, a.u32, i, i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0);
+    writeAgentRow(b.f32, b.u32, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0);
+    a.count = 3;
+    b.count = 1;
+    t.write(frames, [0, 0, 0]);
+    expect(row(t, 3).x).toBe(100);
+    // Crowd a's high-water mark falls to 1: crowd b's agent stays at row 3, the rows between are hidden.
+    a.count = 1;
+    expect(t.write(frames, [0, 0, 0])).toBe(4);
+    expect(row(t, 3).x).toBe(100);
+    expect(row(t, 3, true).x).toBe(100);
+    expect([t.hidden(1), t.hidden(2), t.hidden(3)]).toEqual([true, true, false]);
+    expect(t.previousCount).toBe(4);
+    // A crowd stops: the rows are laid out again, so this frame reads no history.
+    frames.remove(a);
+    t.syncFrames(frames);
+    t.write(frames, [0, 0, 0]);
+    expect(row(t, 0).x).toBe(100);
+    expect(t.previousCount).toBe(0);
+    t.write(frames, [0, 0, 0]);
+    expect(t.previousCount).toBe(1);
   });
 
   it("writes the fill's table: eye, parity, counts, archetypes' tints and clip base, clips' VAT and impostor entries", () => {

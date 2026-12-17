@@ -9,8 +9,12 @@
  *   records point into one buffer of every model's baked palettes (`baked`), so the palette pass samples any agent;
  * - **what can't draw is hidden:** an agent of an archetype whose bakes haven't loaded, or whose clip the bake lacks, is
  *   written `HIDDEN` (culling skips it);
+ * - **stable rows:** each crowd's rows start at the sum of the earlier crowds' capacities, so an agent's row (its slot,
+ *   which the crowds plugin keeps, `plugins/crowds/runtime/upload.ts`) doesn't move when another crowd's population
+ *   does; the rows between one crowd's count and the next crowd's start are written `HIDDEN`;
  * - **last frame's rows** are kept (`previous`, moved into this frame's render space on a rebase) for motion vectors: row
- *   `i` last frame stands for row `i` now.
+ *   `i` last frame stands for row `i` now. When crowds start or stop the rows are laid out again, and that frame has no
+ *   history (`previousCount` 0).
  * The fill's table (`fill.ts`'s `CROWD_TABLE`) and the culling's bin map (`crowdBinMap`) are built here too.
  * Allocation-free per frame (layouts are rebuilt only when crowds start or stop, or bakes arrive). Renderer-neutral, no
  * Babylon. Internal: not public API.
@@ -68,6 +72,8 @@ export class CrowdAgentTable {
   private readonly bakesByModel = new Map<string, CrowdBakes>();
   private readonly frameBases: number[] = [];
   private framesVersion = -1;
+  /** The layout of crowds changed since the last `write`: last frame's rows are other agents'. */
+  private relaidRows = false;
   private readonly written = new Float64Array(3);
   private writtenYet = false;
 
@@ -99,6 +105,7 @@ export class CrowdAgentTable {
   syncFrames(frames: CrowdFrames): boolean {
     if (frames.version === this.framesVersion) return false;
     this.framesVersion = frames.version;
+    this.relaidRows = true;
     this.archetypes.length = 0;
     this.frameBases.length = 0;
     for (const f of frames.list) {
@@ -121,7 +128,8 @@ export class CrowdAgentTable {
     this.previousU32 = this.rowsU32;
     this.rowsF32 = f32;
     this.rowsU32 = u32;
-    this.previousCount = this.count;
+    this.previousCount = this.relaidRows ? 0 : this.count;
+    this.relaidRows = false;
     const w = this.written;
     if (this.writtenYet && (w[0] !== ox || w[1] !== oy || w[2] !== oz)) {
       const dx = w[0]! - ox, dy = w[1]! - oy, dz = w[2]! - oz, p = this.previousF32;
@@ -138,9 +146,13 @@ export class CrowdAgentTable {
     this.writtenYet = true;
     const list = frames.list, archetypes = this.archetypes, cap = this.capacity, found = this.clipFound;
     const W = AGENT_WORDS.WORDS;
-    let n = 0;
-    for (let fi = 0; fi < list.length && n < cap; fi++) {
+    const hiddenRow = HIDDEN_BITS >>> 0;
+    let n = 0, start = 0;
+    for (let fi = 0; fi < list.length && start < cap; fi++) {
       const frame = list[fi]!;
+      // The rows between the last crowd's count and this crowd's first row hold no agent.
+      for (; n < start; n++) u32[n * W + AGENT_WORDS.ARCHETYPE] = hiddenRow;
+      start += frame.capacity;
       const base = this.frameBases[fi] ?? 0;
       const sx = frame.origin[0]! - ox, sy = frame.origin[1]! - oy, sz = frame.origin[2]! - oz;
       const shifted = sx !== 0 || sy !== 0 || sz !== 0;

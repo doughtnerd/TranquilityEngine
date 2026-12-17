@@ -42,6 +42,11 @@ export const AGENT_FLAGS = {
   HIDDEN: 1,
   /** Casts into the virtual shadow maps (tiers 0–1, or 2 with `crowdShadows: "all"`). */
   CASTS: 2,
+  /**
+   * The row's agent is not the one this row held last frame (its slot was freed and reused): no history, so the fill
+   * reads it still rather than drawing a motion vector from another agent's place.
+   */
+  NEW: 4,
 } as const;
 
 /** The tiers (§4.4). */
@@ -128,6 +133,7 @@ const CONSTANTS: readonly WgslConstant[] = [
   ["CROWD_TIERS", CROWD_TIERS, "u32"],
   ["CROWD_FLAG_HIDDEN", AGENT_FLAGS.HIDDEN, "u32"],
   ["CROWD_FLAG_CASTS", AGENT_FLAGS.CASTS, "u32"],
+  ["CROWD_FLAG_NEW", AGENT_FLAGS.NEW, "u32"],
 ];
 
 /** The WGSL helpers that unpack an agent row, the inverse of `writeAgentRow`. */

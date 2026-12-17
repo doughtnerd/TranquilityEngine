@@ -2,6 +2,7 @@
 // statements the Babylon patch puts in a crowd variant's `main`. The whole fill is naga-validated in a stand-in vertex stage
 // (the coordinator's check list); the material's own stage is checked in `babylon/crowdVertexPull.test.ts`.
 import { describe, expect, it } from "vitest";
+import { AGENT_FLAGS } from "./layout";
 import { CROWD_FILL_BINDINGS, CROWD_FILL_KSL, CROWD_FILL_RULES, crowdAfter, crowdAttribute, crowdFillWgsl, crowdMain } from "./fill";
 
 const ksl = CROWD_FILL_KSL.js();
@@ -55,6 +56,16 @@ describe("crowd vertex fill (T19)", () => {
     const t = fold([4, 0, 0], [5, 1, 0], [4.9, 1.2, -0.1]);
     close(t, [3.9, 0.2, -0.1]);
     close([t[0]! + 1, t[1]! + 1, t[2]!], [4.9, 1.2, -0.1]);
+  });
+
+  it("reads history only from last frame's same agent: within its count, not a reused slot, not hidden last frame", () => {
+    const has = f<(row: number, count: number, flags: number, previous: number) => boolean>("crowdHasHistory");
+    expect(has(3, 4, AGENT_FLAGS.CASTS, AGENT_FLAGS.CASTS)).toBe(true);
+    expect(has(4, 4, 0, 0)).toBe(false);
+    expect(has(3, 4, AGENT_FLAGS.NEW, 0)).toBe(false);
+    expect(has(3, 4, 0, AGENT_FLAGS.HIDDEN)).toBe(false);
+    expect(crowdFillWgsl(3)).toContain("crowdHasHistory(row, u32(crowdTable[1].z), crowdFlags(a), crowdFlags(crowdPrevious[row]))");
+    expect(CROWD_FILL_RULES.text("glsl")).toContain("bool crowdHasHistory(uint row, uint previousCount, uint flags, uint previousFlags)");
   });
 
   it("fills the agent's matrices and the skinned position, normal and tangent; other inputs keep their buffers", () => {
