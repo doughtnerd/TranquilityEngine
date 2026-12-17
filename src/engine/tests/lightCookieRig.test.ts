@@ -171,12 +171,17 @@ describe("light cookies and area shapes in the lighting rig (ADR 0785 §2.4, §3
     }
   });
 
-  it("lights an area Light with a cookie without it, warning once (textured area lights aren't built)", async () => {
+  it("gives a rectangle area Light its cookie (an area row, the rectangle's centre its origin); a disc takes none", async () => {
     Graphics.quality = "High";
-    light({ type: "area", cookie: "blinds.png" }, "panel");
+    light({ type: "area", cookie: "blinds.png" }, "panel", [1, 2, 3]);
+    light({ type: "area", areaShape: "disc", cookie: "blinds.png" }, "disc", [4, 0, 0]);
     await settle();
-    expect(warned("area light has a cookie")).toBe(true);
-    expect(cookieOf(scene, byName("panel"))).toBe(-1);
+    expect(warned("area light has a cookie")).toBe(false);
+    const panel = row("panel")!;
+    expect(panel[7]).toBe(COOKIE_KINDS.area);
+    expect([...panel.subarray(4, 7)]).toEqual([1, 2, 3]);
+    expect(panel[11]).toBe(16); // the rectangle's side in texels: the prefiltered chain's level 0
+    expect(row("disc")).toBeNull();
   });
 
   it("makes every area light a MycoAreaLight carrying its shape, rectangles 0", () => {

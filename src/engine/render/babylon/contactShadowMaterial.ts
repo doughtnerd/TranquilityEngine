@@ -187,6 +187,7 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
     if (shaderType !== "fragment") return null;
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+    const ubo = this._material.getScene().getEngine().supportsUniformBuffers;
     // ADR 0782 §5: the sun's virtual shadow maps are WebGPU only (WebGL2 keeps cascades), so GLSL gets none of their code.
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? `${WGSL_DEFINITIONS}${VSM_WGSL_DEFINITIONS}` : GLSL_DEFINITIONS,
@@ -196,8 +197,8 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
       // the virtual shadow maps' (ADR 0782 §5), the cloud shadows' (ADR 0723) and the many-lights ratio (ADR 0783 §1) ride here.
       ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", {
         lightShadow: wgsl
-          ? `${cookiePerLight("wgsl")}\n${VSM_WGSL_SHADOW}\n${WGSL_SHADOW}\n${cloudShadowPerLight("wgsl")}\n${manyLightsRatioPerLight()}`
-          : `${cookiePerLight("glsl")}\n${GLSL_SHADOW}\n${cloudShadowPerLight("glsl")}\n${manyLightsRatioPerLight()}`,
+          ? `${cookiePerLight("wgsl", ubo)}\n${VSM_WGSL_SHADOW}\n${WGSL_SHADOW}\n${cloudShadowPerLight("wgsl")}\n${manyLightsRatioPerLight()}`
+          : `${cookiePerLight("glsl", ubo)}\n${GLSL_SHADOW}\n${cloudShadowPerLight("glsl")}\n${manyLightsRatioPerLight()}`,
       }),
     };
   }

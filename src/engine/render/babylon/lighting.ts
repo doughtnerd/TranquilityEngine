@@ -242,7 +242,7 @@ export interface LightingOptions {
 
 /** A cookie light's pose this frame (`writeCookieRow`), reused. */
 interface CookiePoseScratch {
-  kind: "spot" | "point" | "directional";
+  kind: "spot" | "point" | "directional" | "area";
   origin: [number, number, number];
   right: [number, number, number];
   up: [number, number, number];
@@ -674,7 +674,7 @@ export class BabylonLighting implements LightingContributions {
   }
 
   /**
-   * ADR 0785 §2.4: this frame's forward cookie lights (spot, point and directional Lights with a `cookie`, lit and of the
+   * ADR 0785 §2.4: this frame's forward cookie lights (spot, point, directional and rectangle area Lights with a `cookie`, lit and of the
    * scene's own), at most the tier's `cookieLights`, directional lights first, then nearest the camera; past the cap a
    * light draws without its cookie (warned once). Each gets its rectangle in the atlas (sized by the tier's
    * `cookieAtlas`; 0 is none) and its row in the materials' table (`cookieLights.ts`). A cookie still loading, or that
@@ -694,10 +694,6 @@ export class BabylonLighting implements LightingContributions {
         if (!l.cookie || !l.isActiveAndEnabled) continue;
         const kind = cookieKind(l.type, l.areaShape ?? "rectangle");
         if (kind === "none") continue;
-        if (l.type === "area") {
-          this.warnOnce("cookie|area", "an area light has a cookie; textured area lights aren't drawn yet, so it lights without it.");
-          continue;
-        }
         const entry = this.lights.get(l);
         if (!entry || entry.clustered || entry.light.intensity <= 0) continue;
         const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
@@ -717,7 +713,7 @@ export class BabylonLighting implements LightingContributions {
     const owners = this.cookieOwners;
     for (let c = 0; c < chosen.length; c++) {
       const l = candidates[chosen[c]!]!;
-      const kind = l.type === "directional" ? "directional" : l.type === "point" ? "point" : "spot";
+      const kind = l.type === "directional" ? "directional" : l.type === "point" ? "point" : l.type === "area" ? "area" : "spot";
       const rect = atlas.rect(l.cookie, kind, frame);
       if (!rect) continue;
       const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;

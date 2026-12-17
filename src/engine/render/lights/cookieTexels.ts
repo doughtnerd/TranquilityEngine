@@ -15,13 +15,19 @@
  *   the image is read as an equirectangular panorama (longitude about +Y from +Z, latitude up), drawn into the
  *   octahedral square (§2.2: the `cookie` field takes 2D textures, so a point light's "cube" comes as a panorama).
  *
+ * - area: clamp to the edge, as a spot; the rectangle emits the image as drawn, seen from in front.
+ *
  * **Mips.** The atlas's own mip grid: level k's texel i covers level-0 texels `[i·2ᵏ, (i+1)·2ᵏ)`, whatever the slot's
  * alignment, and is the mean of the four level k−1 texels under it (in linear light). Only texels wholly inside the
  * cookie's slot are written, so a neighbour's texels are never touched; down to the rectangle's last mip
- * (`CookieRect.mips`, where its shorter side is `COOKIE_MIN_MIP_SIZE`).
+ * (`CookieRect.mips`, where its shorter side is `COOKIE_MIN_MIP_SIZE`). An area cookie's levels are prefiltered instead
+ * (§2.2): each is a Gaussian of the one before (the separable binomial [1 3 3 1] / 8 over the 4 × 4 texels around the
+ * 2 × 2 under it, clamped to the slot), so a level is the image blurred by about its texel's size, the filtered fetch
+ * textured LTC needs (Heitz and Hill 2016 §6).
  *
  * References: HDRP's cookie atlas (HDRP Asset: Cookies, 2D Atlas Size, Last Valid Mip); Cigolle et al. 2014 (octahedral
- * maps, their edge fold).
+ * maps, their edge fold); Heitz and Hill 2016, "Real-Time Area Lighting: a Journey from Research to Production", §6
+ * (prefiltered textures for textured LTC).
  */
 import { linearToSrgb, srgbToLinear } from "../../core/colorSpace";
 import { COOKIE_BORDER, pointCookieDirection, type CookieRect } from "./cookies";
@@ -34,7 +40,7 @@ export interface CookieImage {
 }
 
 /** How a cookie is projected, which sets its border's addressing (see the module). */
-export type CookieProjection = "spot" | "directional" | "point";
+export type CookieProjection = "spot" | "directional" | "point" | "area";
 
 /** One mip level's texels to write: atlas texel coordinates at that level, RGBA8 sRGB, rows bottom to top. */
 export interface CookieLevel {
@@ -143,7 +149,7 @@ function rectTexels(img: CookieImage, projection: CookieProjection, width: numbe
 
 /** Rectangle texel (i, j), possibly outside it, to the one its border repeats, by the projection's addressing; into `at`. */
 function address(projection: CookieProjection, i: number, j: number, w: number, h: number, at: number[]): void {
-  if (projection === "spot") {
+  if (projection === "spot" || projection === "area") {
     at[0] = i < 0 ? 0 : i >= w ? w - 1 : i;
     at[1] = j < 0 ? 0 : j >= h ? h - 1 : j;
   } else if (projection === "directional") {
@@ -187,7 +193,8 @@ export function cookieLevels(image: CookieImage, projection: CookieProjection, r
       prev[d + 2] = own[s + 2]!;
     }
   }
-  let px0 = sx, py0 = sy, pw = sw;
+  let px0 = sx, py0 = sy, pw = sw, ph = sh;
+  const gaussian = projection === "area";
   const levels: CookieLevel[] = [encode(0, px0, py0, pw, sh, prev)];
   for (let k = 1; k < rect.mips; k++) {
     const step = 1 << k;
@@ -202,6 +209,10 @@ export function cookieLevels(image: CookieImage, projection: CookieProjection, r
         // The four level k−1 texels under it, inside the previous level's range (it is wholly inside the slot too).
         const cx = 2 * (x0 + x) - px0, cy = 2 * (y0 + y) - py0;
         const d = (y * lw + x) * 3;
+        if (gaussian) {
+          gaussianTexel(prev, pw, ph, cx, cy, next, d);
+          continue;
+        }
         for (let c = 0; c < 3; c++) {
           next[d + c] =
             (prev[(cy * pw + cx) * 3 + c]! + prev[(cy * pw + cx + 1) * 3 + c]! + prev[((cy + 1) * pw + cx) * 3 + c]! + prev[((cy + 1) * pw + cx + 1) * 3 + c]!) / 4;
@@ -213,8 +224,30 @@ export function cookieLevels(image: CookieImage, projection: CookieProjection, r
     px0 = x0;
     py0 = y0;
     pw = lw;
+    ph = lh;
   }
   return levels;
+}
+
+/** The binomial weights of an area cookie's mip step (see the module): a Gaussian of about one texel of the new level. */
+const BINOMIAL = [1 / 8, 3 / 8, 3 / 8, 1 / 8] as const;
+
+/**
+ * An area cookie's level-k texel over the 2 × 2 level k−1 texels at (cx, cy) of `prev` (`pw × ph`): the separable
+ * [1 3 3 1] / 8 kernel over the 4 × 4 around them, clamped to the level's texels (wholly inside the slot), into `out[d…]`.
+ */
+function gaussianTexel(prev: Float32Array, pw: number, ph: number, cx: number, cy: number, out: Float32Array, d: number): void {
+  out[d] = out[d + 1] = out[d + 2] = 0;
+  for (let b = 0; b < 4; b++) {
+    const y = Math.min(ph - 1, Math.max(0, cy - 1 + b));
+    for (let a = 0; a < 4; a++) {
+      const x = Math.min(pw - 1, Math.max(0, cx - 1 + a));
+      const w = BINOMIAL[a]! * BINOMIAL[b]!, s = (y * pw + x) * 3;
+      out[d] += prev[s]! * w;
+      out[d + 1] += prev[s + 1]! * w;
+      out[d + 2] += prev[s + 2]! * w;
+    }
+  }
 }
 
 /** A level's linear texels as RGBA8 sRGB, alpha 1. */

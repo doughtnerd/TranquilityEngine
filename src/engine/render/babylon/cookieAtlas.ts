@@ -87,6 +87,7 @@ interface CookieKeys {
   readonly spot: string;
   readonly directional: string;
   readonly point: string;
+  readonly area: string;
 }
 
 /** @internal The cookie atlas texture of one Babylon scene (ADR 0785 §2.2). */
@@ -202,7 +203,7 @@ export class BabylonCookieAtlas {
     let c = this.keys.get(path);
     if (c === undefined) {
       const file = normalizeAssetPath(path);
-      c = isRenderTexturePath(file) ? null : { file, spot: `spot|${file}`, directional: `directional|${file}`, point: `point|${file}` };
+      c = isRenderTexturePath(file) ? null : { file, spot: `spot|${file}`, directional: `directional|${file}`, point: `point|${file}`, area: `area|${file}` };
       this.keys.set(path, c);
     }
     if (!c) this.options.warn("cookie|rendertexture", "a light's cookie is a render texture; render-texture cookies aren't drawn yet, so its light draws without it.");
@@ -228,7 +229,7 @@ export class BabylonCookieAtlas {
   forget(path: string): void {
     const file = normalizeAssetPath(path);
     this.images.delete(file);
-    for (const projection of ["spot", "directional", "point"] as const) {
+    for (const projection of ["spot", "directional", "point", "area"] as const) {
       const key = `${projection}|${file}`;
       this.allocator?.evict(key);
       this.written.delete(key);

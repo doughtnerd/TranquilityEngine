@@ -114,4 +114,23 @@ describe("cookieLevels (ADR 0785 §2.2)", () => {
       }
     }
   });
+
+  it("prefilters an area light's levels with a Gaussian (the binomial [1 3 3 1] / 8 over 4 × 4), clamped to the slot", () => {
+    // Left half black, right half white, on 16 texels at a slot aligned to level 1's grid.
+    const halves = image(16, 16, (x) => (x < 8 ? [0, 0, 0, 255] : [255, 255, 255, 255]));
+    const r = rect(16, 16, 16, 16);
+    const box = cookieLevels(halves, "spot", r)[1]!;
+    const gauss = cookieLevels(halves, "area", r)[1]!;
+    const lin = (l: CookieLevel, x: number, y: number): number => srgbToLinear(at(l, x, y)[0]! / 255);
+    // Level 1 texel 11 covers level-0 texels 22–23 (rectangle texels 6–7, black): the box keeps it black; the Gaussian
+    // reaches texel 24 (white) with weight 1/8.
+    expect(lin(box, 11, 12)).toBe(0);
+    expect(lin(gauss, 11, 12)).toBeCloseTo(1 / 8, 2);
+    expect(lin(gauss, 12, 12)).toBeCloseTo(7 / 8, 2);
+    // Far from the edge both are flat; the border clamps (as a spot's).
+    expect(lin(gauss, 9, 12)).toBe(0);
+    expect(lin(gauss, 14, 12)).toBeCloseTo(1, 2);
+    const [l0] = cookieLevels(halves, "area", r);
+    expect(at(l0!, 16 - COOKIE_BORDER, 20)).toEqual(at(l0!, 16, 20));
+  });
 });

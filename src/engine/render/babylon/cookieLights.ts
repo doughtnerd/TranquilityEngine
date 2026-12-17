@@ -8,8 +8,11 @@
  *   to its totals: each is multiplied by the cookie's colour. The shadow is left alone (a cookie never changes what casts
  *   its shadow, §2.3), and IES, the cone and the falloff are already in them, so the three multiply. The contact-shadow
  *   plugin owns that point and appends this plugin's statement (`cookiePerLight`), as it does the cloud shadows'.
- * - **Which lights:** spot (a 2D cookie through the cone, Godot's projector), point (an octahedral square) and
- *   directional (tiled on the light's plane, HDRP's). A cookie light is one of the scene's own lights, never in the
+ * - **Which lights:** spot (a 2D cookie through the cone, Godot's projector), point (an octahedral square),
+ *   directional (tiled on the light's plane, HDRP's) and rectangle area lights, which emit theirs: Babylon's
+ *   `emissionTexture` reads a whole texture, not an atlas rectangle, so the statement does the textured LTC fetch itself
+ *   (`AREA_COOKIE_LOOKUP`, Heitz and Hill 2016 §6, as Godot's `area_lights_inc.glsl`): the diffuse lobe and the specular
+ *   lobe each read the cookie's prefiltered chain where their footprint falls on the rectangle, and scale that lobe. A cookie light is one of the scene's own lights, never in the
  *   clustered container (it can't carry per-light textures; `lighting.ts`), so it has an index of its own.
  * - **The table:** per light index of the draw's mesh (its place in `lightSources`, at most 8), `COOKIE_ROW_VEC4S` vec4s
  *   (`writeCookieRow`): the atlas rectangle, the light's frame, its projection's parameters, and its mip range. Written
@@ -37,7 +40,7 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S } from "../lights/cookieRows";
+import { AREA_COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S } from "../lights/cookieRows";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 
@@ -131,10 +134,21 @@ const GLSL_READ = `vec3 mycoCookie(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, 
   return mycoCookieValue(textureLod(${ATLAS}, l.xy, l.z)) * l.w;
 }`;
 
+/** An area light's read: the cookie for one LTC lobe (`AREA_COOKIE_LOOKUP`), at its prefiltered level. */
+const WGSL_AREA_READ = `fn mycoAreaCookie(toLight: vec3f, w: vec3f, h: vec3f, n: vec3f, v: vec3f, t1: vec4f, specular: f32, r0: vec4f, r2: vec4f, r3: vec4f) -> vec3f {
+  let l = mycoAreaCookieLookup(toLight, w, h, n, v, t1, specular, r0, r2, r3);
+  return mycoCookieValue(textureSampleLevel(${ATLAS}, ${ATLAS}Sampler, l.xy, l.z));
+}`;
+const GLSL_AREA_READ = `vec3 mycoAreaCookie(vec3 toLight, vec3 w, vec3 h, vec3 n, vec3 v, vec4 t1, float specular, vec4 r0, vec4 r2, vec4 r3) {
+  vec3 l = mycoAreaCookieLookup(toLight, w, h, n, v, t1, specular, r0, r2, r3);
+  return mycoCookieValue(textureLod(${ATLAS}, l.xy, l.z));
+}`;
+
+// AREA_COOKIE_LOOKUP carries COOKIE_LOOKUP.
 const definitions = (wgsl: boolean): string =>
   wgsl
-    ? `#ifdef MYCO_COOKIES\nvar ${ATLAS}Sampler: sampler;\nvar ${ATLAS}: texture_2d<f32>;\n${COOKIE_LOOKUP.text("wgsl")}\n${WGSL_READ}\n#endif\n`
-    : `#ifdef MYCO_COOKIES\nuniform sampler2D ${ATLAS};\n${COOKIE_LOOKUP.text("glsl")}\n${GLSL_READ}\n#endif\n`;
+    ? `#ifdef MYCO_COOKIES\nvar ${ATLAS}Sampler: sampler;\nvar ${ATLAS}: texture_2d<f32>;\n${AREA_COOKIE_LOOKUP.text("wgsl")}\n${WGSL_READ}\n${WGSL_AREA_READ}\n#endif\n`
+    : `#ifdef MYCO_COOKIES\nuniform sampler2D ${ATLAS};\n${AREA_COOKIE_LOOKUP.text("glsl")}\n${GLSL_READ}\n${GLSL_AREA_READ}\n#endif\n`;
 
 // The world position's screen derivatives, once, before the lights (outside the loop's branches).
 const WGSL_BEFORE_LIGHTS = "#ifdef MYCO_COOKIES\nlet mycoCookieDpx = dpdx(fragmentInputs.vPositionW);\nlet mycoCookieDpy = dpdy(fragmentInputs.vPositionW);\n#endif\n";
@@ -147,15 +161,29 @@ const row = (wgsl: boolean, k: number): string => (wgsl ? `uniforms.${TABLE}[{X}
  * @internal Light {X}'s statement at the `lightShadow` point (see the module). The contact-shadow plugin, which owns the
  * point, appends it (compiled out without `MYCO_COOKIES`).
  */
-export function cookiePerLight(language: "wgsl" | "glsl"): string {
+export function cookiePerLight(language: "wgsl" | "glsl", ubo: boolean): string {
   const wgsl = language === "wgsl";
   const rows = [0, 1, 2, 3, 4].map((k) => row(wgsl, k)).join(", ");
   const p = wgsl ? "fragmentInputs.vPositionW" : "vPositionW";
   const v4 = wgsl ? "vec4f" : "vec4";
+  const decl = wgsl ? "let" : "vec3";
+  // An area light (its own branch of Babylon's loop): the light's rectangle from its uniforms, LTC1 as Babylon reads it.
+  const light = (name: string): string => (ubo ? `light{X}.${name}` : `${name}{X}`);
+  const t1uv = "LTCUv(normalW, viewDirectionW, roughness)";
+  const t1 = wgsl ? `textureSampleLevel(areaLightsLTC1Sampler, areaLightsLTC1SamplerSampler, ${t1uv}, 0.0)` : `textureLod(areaLightsLTC1Sampler, ${t1uv}, 0.0)`;
+  const area = (specular: string): string =>
+    `mycoAreaCookie(${light("vLightData")}.xyz - ${p}, ${light("vLightWidth")}.xyz, ${light("vLightHeight")}.xyz, normalW, viewDirectionW, mycoCkT1, ${specular}, ${row(wgsl, 0)}, ${row(wgsl, 2)}, ${row(wgsl, 3)})`;
   return [
     "#ifdef MYCO_COOKIES",
     `if (${row(wgsl, 1)}.w > 0.5) {`,
-    `${wgsl ? "let" : "vec3"} mycoCk = mycoCookie(${rows}, ${p}, mycoCookieDpx, mycoCookieDpy);`,
+    "#ifdef AREALIGHT{X}",
+    `${wgsl ? "let" : "vec4"} mycoCkT1 = ${t1};`,
+    `info.diffuse *= ${area("0.0")};`,
+    "#ifdef SPECULARTERM",
+    `info.specular *= ${area("1.0")};`,
+    "#endif",
+    "#else",
+    `${decl} mycoCk = mycoCookie(${rows}, ${p}, mycoCookieDpx, mycoCookieDpy);`,
     "info.diffuse *= mycoCk;",
     "#ifdef SPECULARTERM",
     "info.specular *= mycoCk;",
@@ -168,6 +196,7 @@ export function cookiePerLight(language: "wgsl" | "glsl"): string {
     "#endif",
     "#ifdef SS_TRANSLUCENCY",
     "info.diffuseTransmission *= mycoCk;",
+    "#endif",
     "#endif",
     "}",
     "#endif",
