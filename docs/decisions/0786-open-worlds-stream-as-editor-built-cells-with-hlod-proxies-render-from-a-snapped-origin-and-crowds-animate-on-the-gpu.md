@@ -1158,3 +1158,57 @@ or rendered: bakes are tested on tiny synthetic inputs; the real runs are on a d
   crowd1000, crowd2500 and crowd5000 at pose 3, 60 s at 5,000, overhead and the walk at 1,000, then the 250 walkers
   against 250 agents, densities divided by the tier's `crowdDensity`. Pool misses are frames the lanes asked for the
   whole capacity; no `heroPrefab` yet (a hero needs a lane-following mover), so promotions and refusals read 0.
+
+## As built: renderer tasks (rest)
+
+T14's apply half, T19, T25 and the T22 draw path on `claude/m8-render2` (2026-12-17). Nothing was rendered: the checks
+are unit tests on NullEngine and a fake WebGPU device, and naga on the WGSL. The GPU checks are on a desktop.
+
+- **T14 apply half.** `babylon/staticBlocks.ts` takes cells' static rows into the mesh batches and the cluster table
+  through the static block route, with their lights, decals and distance-field rows.
+  - Gaps: a LOD group draws LOD0. Probes and fog volumes are skipped. Decals have no distance fade.
+- **T19.**
+  - The `MYCO_CROWD` vertex fill is in the Babylon patch (`WebGPUShaderProcessorWGSL.MycoCrowdFill`). It pulls the
+    position, normal, tangent and world matrices from storage buffers in group 3, keeps UV and colour, and runs before
+    `main`.
+  - `render/crowds/fill.ts` holds the fill's rules (KSL), its WGSL and its table. `render/crowds/agents.ts` holds the
+    agent table: rows moved into this frame's render space, last frame's rows kept. `render/crowds/view.ts` moves the
+    held pyramid's matrix on a rebase.
+  - `babylon/crowdVertexPull.ts` is the material plugin. `babylon/crowdDraws.ts` handles the bakes, the bins (skinned,
+    VAT, impostor), the carriers with `drawIndexedIndirect` records, and the main view's, range and caster cullings.
+    It also runs the palettes.
+  - The mesh feature owns the carriers and lists them in the main view only.
+  - Deviations:
+    - Crowds draw in the main view only.
+    - There is no WebGL2 path.
+    - LOD1 draws LOD0.
+    - Tier 2 uses the full palette, not the reduced skeleton.
+    - Morph targets and non-skinned parts are skipped.
+    - The impostor's normal atlas is unused.
+    - The tint is vertex colour red times the slot count.
+- **T25.**
+  - The KSL rule `crowdSkipsPass` (`render/crowds/shadows.ts`) and `CULL_FLAGS.CASTERS` bin only agents marked `CASTS`.
+  - Each skinned carrier has a caster twin, drawn only while a shadow-depth effect is bound. The twin's material is a
+    `ShadowDepthWrapper` clone, marked as moving, so 0782's feed draws the twin through its Babylon-path page draws.
+  - The twin's box is the casting agents' box (`CrowdCasterBounds`).
+  - Motion vectors come from the fill (last frame's row and palette). They need stable rows, below.
+- **T22.**
+  - `render/hlod/proxies.ts` is the partition's HLOD view. It decodes loaded entries (two a frame), selects over the
+    decoded proxies only, and drops a proxy's meshes when it unloads. `PartitionHlodInput` gains `proxyBytes`.
+  - `babylon/hlodProxies.ts` draws proxies as static meshes at `origin − O`, crossfaded, and lists them as shadow
+    casters, so their boxes grow the sun's depth range.
+    - A merged proxy draws its material assets.
+    - An approximate proxy draws its albedo, ORM and emissive atlases. The emissive is scaled by `emissiveScale`.
+    - The object-space normal atlas is not bound.
+  - `models/hlod/standIn.ts` builds a trimmed 512-triangle occluder stand-in.
+  - Not built:
+    - The stand-in isn't written into proxy entries or fed to 0543's buffer.
+    - Proxies have no mesh fields.
+    - Casting isn't limited to coarse levels.
+    - The depth range doesn't shrink.
+- **Plugin change needed (crowds):** motion vectors read row *i* of last frame as the same agent. `upload.ts` compacts
+  rows, so an agent changes rows between frames. Keep agents at stable slots, with undrawn rows `HIDDEN`, or carry an
+  id.
+- **Not built:** the rebase gaps. Particles' live state isn't shifted on a rebase. Water wakes, impacts and the wave
+  field don't follow render space. World-anchored noise is still read from render position, not render position plus
+  origin.
