@@ -1212,3 +1212,36 @@ are unit tests on NullEngine and a fake WebGPU device, and naga on the WGSL. The
 - **Not built:** the rebase gaps. Particles' live state isn't shifted on a rebase. Water wakes, impacts and the wave
   field don't follow render space. World-anchored noise is still read from render position, not render position plus
   origin.
+
+## As built: the last gaps
+
+On `claude/m8-final` (2026-12-17). Nothing was rendered: unit tests on NullEngine and a fake WebGPU device, KSL rules as
+JavaScript, naga on the changed WGSL.
+
+- **Stable crowd rows (T25 follow-up).** `plugins/crowds/runtime/upload.ts`'s `CrowdUpload` writes agent slot *i* to
+  row *i*; free and undrawn slots are `HIDDEN`. A slot whose generation changed gets `AGENT_FLAGS.NEW`, and the fill
+  rule `crowdHasHistory` gives it no motion vector. `render/crowds/agents.ts` starts each crowd at the sum of the
+  earlier crowds' capacities, so rows don't move when another crowd changes size.
+- **Rebase gaps (T16).**
+  - Particles: world-space systems shift their live state, trails and rate-over-distance spawners by the origin move
+    (`U.depth2.yzw`, in the KSL kernel, the JS kernel and WGSL trails). WebGL2 trail history is cleared on a shift
+    frame, not moved.
+  - Water: wakes, white water and bursts are placed in render space. Wake grain reads `p + origin`, with the origin
+    taken modulo 10 km, the grain's period.
+  - Grass gusts and fog-volume graphs read world position as render position plus the full origin. Their hashes
+    aren't periodic.
+  - Clusters: no change was needed. The early phase projects each instance's *previous* matrix through `pyramidClip`,
+    and both are last frame's render space on a rebase frame. A crowd-style rebase of `pyramidClip` would misplace
+    every instance. A test in `clusterDraws.test.ts` pins this.
+- **T22 feeds.**
+  - The builders' thread makes each proxy mesh's trimmed stand-in and its 0784 mesh field (`models/hlod/feeds.ts`).
+    The entry stores them as a model's: `lods.occluder` with LOD0 as the only level, and `distanceField`. The header
+    gains `casterTexel`, the layer's `error` or `texel`.
+  - Occlusion (0543): `visibility/occlusion/pass.ts` adds the stand-ins of proxies drawn whole (opacity 1) at
+    `origin − O`, within the budget the renderers left. A merged proxy needs an opaque material asset. Model-surface
+    references don't occlude.
+  - Distance field (0784): `distanceFieldFeed.ts` holds drawn proxies (opacity > 0) as still rows with their fields.
+  - Shadows (0782): a caster row's last word is now `MIN_LEVEL`. The cull kernel skips sun maps finer than that level
+    (`vsmLevelTakes`). A proxy's casters get `sunLevelForTexel(casterTexel)`.
+  - The caster feed's bounds are now the union of the casters fed now, not grow-only. A sun level's depth range is
+    made again when the casters sit more than three margins inside it.
