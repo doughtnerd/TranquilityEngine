@@ -68,6 +68,24 @@ function expectedPlace(w: SidewalkWalker): [number, number] {
   return [w.centerX + x!, w.centerZ + z!];
 }
 
+/** Whether a binary glTF's first UV set reaches outside 0–1 on any mesh (so its textures must repeat). */
+function glbUvsLeaveOneTile(path: string): boolean {
+  const b = readFileSync(join(SAMPLE, path));
+  const length = b.readUInt32LE(12);
+  const gltf = JSON.parse(b.subarray(20, 20 + length).toString("utf8"));
+  const bin = b.subarray(20 + length + 8);
+  for (const mesh of gltf.meshes)
+    for (const prim of mesh.primitives) {
+      const index = prim.attributes.TEXCOORD_0;
+      if (index === undefined) continue;
+      const a = gltf.accessors[index], view = gltf.bufferViews[a.bufferView];
+      const start = bin.byteOffset + (view.byteOffset ?? 0) + (a.byteOffset ?? 0);
+      const uv = new Float32Array(bin.buffer.slice(start, start + a.count * 8));
+      if (uv.some((x) => x < -1e-4 || x > 1 + 1e-4)) return true;
+    }
+  return false;
+}
+
 describe("night city sample", () => {
   it("has project settings with the engine's four tiers, Ultra by default, and no problems", () => {
     const project = json("project.json");
@@ -178,6 +196,25 @@ describe("night city sample", () => {
     const credits = readFileSync(join(SAMPLE, "CREDITS.md"), "utf8");
     expect(credits.slice(credits.indexOf("## Attribution required"), credits.indexOf("## CC0"))).toMatch(/Rigged Figure.*Cesium.*CC BY 4\.0/s);
     for (const set of ["Asphalt026C", "Concrete034"]) expect(credits).toContain(set);
+  });
+
+  it("repeats every texture a surface reads past one tile (images clamp by default, ADR 0040)", async () => {
+    const project = await readProject(SAMPLE);
+    Assets.clearSources();
+    Assets.addSource(project.assets);
+    const pairs = new Set<string>();
+    for (const scene of ["scenes/main.scene.json", "scenes/station.scene.json"])
+      for (const n of json(scene).nodes as { components?: { type: string; data: { mesh?: string; material?: string } }[] }[])
+        for (const c of n.components ?? []) if (c.type === "engine.MeshRenderer" && c.data.mesh?.endsWith(".glb") && c.data.material) pairs.add(`${c.data.mesh}|${c.data.material}`);
+    const tiled = [...pairs].filter((p) => glbUvsLeaveOneTile(p.split("|")[0]!.replace(/^asset:/, "")));
+    expect(tiled.length).toBeGreaterThan(3); // the road, the sidewalks, the buildings
+    const clamped: string[] = [];
+    for (const p of tiled) {
+      const material: Record<string, unknown> = json(p.split("|")[1]!.replace(/^asset:/, ""));
+      for (const v of Object.values(material))
+        if (typeof v === "string" && v.startsWith("asset:textures/") && Assets.importSettings(v.slice("asset:".length)).wrap !== "repeat") clamped.push(v);
+    }
+    expect([...new Set(clamped)].sort()).toEqual([]);
   });
 
   it(`stays under its ${SIZE_LIMIT_MB} MB size tripwire`, () => {

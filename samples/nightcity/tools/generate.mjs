@@ -713,6 +713,16 @@ write("scenes/station.scene.json", sceneText({ format: SCENE_FORMAT, nodes: [sta
 // Materials last (their files are listed with the rest).
 for (const [name, m] of materials) write(`materials/${name}.material.json`, m, m.texture?.includes("asphalt") || m.texture?.includes("concrete") ? "material: ambientCG maps, made wet by prepare-assets.mjs (see Third-party art)" : "material");
 
+// The tiled surfaces' maps repeat: the road, the sidewalks and the facades take their UVs in metres (one tile every few
+// metres), and an image clamps unless its import settings say otherwise (ADR 0040), which smeared the edge texels down
+// every sidewalk and up every tall facade.
+const TILED = ["asphalt_wet", "concrete_damp", ...Object.keys(facadeMaps).map((style) => `facade_${style}`)];
+for (const name of TILED)
+  for (const map of ["texture", "normalMap", "metalRoughMap", "emissionMap"]) {
+    const ref = materials.get(name)[map];
+    if (ref) write(`${ref.slice("asset:".length)}.meta.json`, { format: "myco.import@1", wrap: "repeat" }, "import settings: repeats across a tiled surface");
+  }
+
 // =====================================================================================================================
 // Counts, LICENSES.md
 // =====================================================================================================================

@@ -650,3 +650,20 @@
 - **After:** frames 60 and 220 at Ultra, native and quality: no bands.
 - **Also tried:** temporal interleaved-gradient-noise SSR march offsets (the earlier experiment's idea): no change to the
   bands, not kept.
+
+## 2026-12-16: the sidewalks, road and facades sampled clamped textures (night city)
+
+- **Symptom:** the owner, flying from the start position: the sidewalk's texture smeared into long streaks down its
+  length, in a band along the curb; "like the walls in the golden hour demo" (that was the eaves decal, whose texture
+  also clamped until `village.mjs` gave it a repeat sidecar).
+- **Bisect** (the owner's pose, native, Ultra): streaks with SSR, planar reflections, AA, post-processing off and
+  anisotropy 1; a test pattern on the sidewalk drew as one colour; the sidewalk's UVs scaled into 0–1 drew normally.
+- **Cause:** an image clamps unless its import settings say otherwise (ADR 0040's default). The night city's ground and
+  facade maps had no sidecars, and their surfaces take UVs in metres (0–20 on a sidewalk, up to ~75 on the road, several
+  tiles on any facade over 24 m × 28 m), so everything past the first tile read the edge texels: the sidewalk's
+  streaks, a road without its puddle map (smooth mirror everywhere), tall facades without their upper windows.
+- **Fix:** `generate.mjs` writes `wrap: "repeat"` sidecars for the asphalt, concrete and facade maps.
+- **Test:** `nightcitySample.test.ts`, "repeats every texture a surface reads past one tile": every scene mesh whose
+  UVs leave 0–1 has only repeating textures in its material. Failed before the fix on all 18 maps.
+- **After:** the owner's pose and bench frame 1: concrete and asphalt texture down the whole street, puddles in the
+  road's reflections. The bench's images and baselines change with it (the road's roughness map now applies).

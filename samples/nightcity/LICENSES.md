@@ -390,18 +390,36 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `scenes/main.scene.json` | the city (this generator) |
 | `scenes/station.scene.json` | the cluster station (this generator) |
 | `skies/night-city.sky.json` | the night sky (moon, clouds lit by the city, few stars) |
+| `textures/asphalt_wet_arm.jpg.meta.json` | import settings: repeats across a tiled surface |
+| `textures/asphalt_wet_color.jpg.meta.json` | import settings: repeats across a tiled surface |
+| `textures/asphalt_wet_normal.jpg.meta.json` | import settings: repeats across a tiled surface |
+| `textures/concrete_damp_arm.jpg.meta.json` | import settings: repeats across a tiled surface |
+| `textures/concrete_damp_color.jpg.meta.json` | import settings: repeats across a tiled surface |
+| `textures/concrete_damp_normal.jpg.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_neon_albedo.png` | generated facade (neon): window grid, procedural |
+| `textures/facade_neon_albedo.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_neon_arm.png` | generated facade (neon): window grid, procedural, occlusion/roughness/metalness |
+| `textures/facade_neon_arm.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_neon_emission.png` | generated facade (neon): window grid, procedural, lit windows |
+| `textures/facade_neon_emission.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_office_albedo.png` | generated facade (office): window grid, procedural |
+| `textures/facade_office_albedo.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_office_arm.png` | generated facade (office): window grid, procedural, occlusion/roughness/metalness |
+| `textures/facade_office_arm.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_office_emission.png` | generated facade (office): window grid, procedural, lit windows |
+| `textures/facade_office_emission.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_tenement_albedo.png` | generated facade (tenement): window grid, procedural |
+| `textures/facade_tenement_albedo.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_tenement_arm.png` | generated facade (tenement): window grid, procedural, occlusion/roughness/metalness |
+| `textures/facade_tenement_arm.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_tenement_emission.png` | generated facade (tenement): window grid, procedural, lit windows |
+| `textures/facade_tenement_emission.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_tower_albedo.png` | generated facade (tower): window grid, procedural |
+| `textures/facade_tower_albedo.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_tower_arm.png` | generated facade (tower): window grid, procedural, occlusion/roughness/metalness |
+| `textures/facade_tower_arm.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_tower_emission.png` | generated facade (tower): window grid, procedural, lit windows |
+| `textures/facade_tower_emission.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/hologram_0.png` | generated hologram face: invented glyphs and scanlines with alpha, procedural |
 | `textures/hologram_1.png` | generated hologram face: invented glyphs and scanlines with alpha, procedural |
 | `textures/raindrop.png` | generated rain streak sprite, procedural |
