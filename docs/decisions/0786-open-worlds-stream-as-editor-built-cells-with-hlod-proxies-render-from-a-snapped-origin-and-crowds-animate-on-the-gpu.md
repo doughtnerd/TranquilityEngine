@@ -1073,3 +1073,46 @@ T25 and T22 are not built.
 - **T35.** `scene/partition/recycle.ts`: `Streaming.recycle` opts a prefab instance into a pool per prefab and overrides
   (16 each by default); a recycled instance is parked inactive and comes back with its subtree's active flags, local
   poses and components' declared fields as they were made, and its new pose. Data components keep their values.
+
+## As built: wave 3 (rest)
+
+The crowds plugin, T27, T24 and T20 on `claude/m8-crowds-hlod` (2026-12-17). Nothing here was run against a real scene
+or rendered: bakes are tested on tiny synthetic inputs; the real runs are on a desktop.
+
+- **Crowds plugin.** `myco.crowds` (category Animation, depends on `myco.animation`). `Crowd` component (`set`,
+  `lanes`, `capacity` 5,000, `seed`, `density`, `range` 256 m, `heroPrefab`) on scene data and prefabs, with the
+  `CrowdApi` queries on it (`running`, `count`, `stats`, `overlap`, `raycast`, `promote`, `demote`, `agentPosition`,
+  `react`). The World service `myco.crowds` (game, play, server; not the editor World) starts each enabled Crowd once
+  its assets are loaded, steps it around the World's streaming sources (else the main camera), restarts it when its
+  fields or the tier's crowd fields change, and writes one 32-byte row per drawn agent into `crowdFramesOf(world)`
+  (`render/crowds/frames.ts`), the port the renderer draws from: rows relative to the origin the renderer fills,
+  `HIDDEN` on promoted agents, `CASTS` up to tier 1 (`crowdShadows: "near"`) or 2 (`"all"`), fade 1. Heroes are
+  `heroPrefab` instances (`heroPrefabs.ts`, the Animator playing the agent's clip). `CrowdApi.timed` turns on the
+  step's clock (off by default: it allocates). Asset edits to a running crowd's set or lanes apply at its next start.
+  Range is the Crowd's own field, not the partition's activation range.
+- **T27.** Asset kinds `crowdset` (New Crowd Set; Inspector: archetypes, model, weight, radius, variants with one
+  swatch per slot, clips with their model clip, speed and baked length, tier distances kept in order, Bake crowd) and
+  `crowdlanes` (New Crowd Lanes; no lane editor yet: lanes come from a generator or JSON), and the bake's files.
+  Bake crowd (`bakeCrowd.ts`, ports in `bakePorts.ts`): per model, every skinned part merged, palettes for the set's
+  clips (`models/crowd/trackSampler.ts` samples the imported clips' bone tracks), the reduced skeleton, VAT and
+  impostor; each clip's length and in-place speed written back. The scene toolbar's "Crowds" popover: lanes (walk,
+  crossings, closed crossings) and, in play, agents by tier as editor overlay segments. Play Stats "Crowds" table
+  (reading it turns on step timing). Not built: a per-tier agent preview in the scene view (it needs the T19 draws), a
+  lane editor.
+- **T24.** `models/crowd/`: `crowdFile.ts` (container: magic, version, JSON header, 4-aligned sections),
+  `clipsFile.ts` (`.crowdclips`: full and reduced palettes, kept bones), `vat.ts` (`.crowdvat`: positions and normals
+  as RGBA32F, rows wrapped at 4,096 texels), `impostor.ts` (`.crowdimpostor`: a CPU raster of 8 directions × 16 frames
+  per clip, 64 × 128 tiles, colour + coverage and view-space normal). `render/crowds/impostor.ts` holds the rules both
+  sides share (layout, `CROWD_FAR_RULES` in KSL: VAT texel, impostor direction, frame, tile and rect). The far mesh is
+  the model's own skinned mesh (no separate far LOD yet).
+- **T20.** `models/hlod/approximate.ts` (one mesh: every surface merged and simplified to `texel`, downward and
+  unreachable faces culled by CPU rays, xatlas UVs into an atlas sized by area, at most 2,048², 1,024² at 1 m a texel
+  or coarser), `bake.ts` (texels rasterised in UV space, a ray in along the normal from `2 × texel` out, the hit
+  material sampled through `HlodMaterialSampler`; albedo + coverage, object-space normal, ORM, emissive ÷
+  `emissiveScale`; dilated) and `rays.ts`.
+  - Deviation: the rays use a TypeScript BVH behind the `HlodRayCaster` port, not the lightmap core: its wasm build
+    exposes only the atlas and probe jobs. A ray-query entry point in `lb-core` can fill the port later.
+  - Deviation: the normal atlas is object space from the sources' vertex normals; normal-map detail isn't baked.
+  - Not yet: the import worker's `hlod` request still builds only `merged`; routing `approximate` needs the editor's
+    material sampler (textures decoded in the worker, shader graphs' GI colour) and the proxy writer naming the baked
+    material and its four textures.

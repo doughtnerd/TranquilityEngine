@@ -38,6 +38,7 @@ export * from "./plugins/audio/runtime/public";
 export * from "./plugins/subtitles/runtime/public";
 export * from "./plugins/animation/runtime/public";
 export * from "./plugins/ragdoll/runtime/public";
+export * from "./plugins/crowds/runtime/public";
 export * from "./plugins/terrain/runtime/public";
 
 // The Navigation plugin's names are listed here only while navigation code is frozen (CLAUDE.md); they move to its

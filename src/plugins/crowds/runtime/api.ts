@@ -68,6 +68,11 @@ export class CrowdApi {
   readonly sim: CrowdSim;
   readonly heroes: HeroPool | null;
   readonly stats: CrowdStats;
+  /**
+   * Whether steps are timed into `stats.simMs` (the clock returns a fresh double, which allocates): on while a Profiler
+   * reads the crowd; off, `simMs` keeps its last value.
+   */
+  timed = false;
   private readonly height: number;
   private readonly maxRadius: number;
   private readonly radiusOf: Float32Array;
@@ -107,7 +112,7 @@ export class CrowdApi {
 
   /** One frame: reactions run down, the simulation steps, heroes are promoted and demoted. */
   step(dt: number, sources: Float64Array, sourceCount: number): void {
-    const start = this.now();
+    const start = this.timed ? this.now() : 0;
     this.calmDown(dt);
     this.sim.step(dt, sources, sourceCount);
     this.heroes?.update(sources, sourceCount);
@@ -115,7 +120,7 @@ export class CrowdApi {
     this.sim.grid.rebuild(a.count, a.x, a.z, a.state);
     this.stats.agents = this.sim.stats.agents;
     this.stats.target = this.sim.stats.target;
-    this.stats.simMs = this.now() - start;
+    if (this.timed) this.stats.simMs = this.now() - start;
   }
 
   /** Live agents, promoted included. */

@@ -1,0 +1,14 @@
+/* The crowd-set Inspector and the scene view's crowd overlay popover (ADR 0786 §4, T27). Theme tokens only. */
+.crowd-set-inspector h4 { margin: 8px 0 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.crowd-set-inspector h3 { display: flex; align-items: center; justify-content: space-between; }
+.crowd-set-inspector input[type="number"],
+.crowd-set-inspector input[type="text"] { background: var(--input-bg); color: var(--text); border: 1px solid var(--border); border-radius: 3px; font: inherit; padding: 1px 4px; min-width: 0; }
+.crowd-set-inspector input[type="number"] { width: 64px; }
+.crowd-variant { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.crowd-clip { display: grid; grid-template-columns: 1fr 1.4fr 56px auto auto; align-items: center; gap: 4px; margin-bottom: 4px; }
+.crowd-baked { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.crowd-remove { background: none; border: none; color: var(--muted); cursor: pointer; padding: 0 4px; }
+.crowd-remove:hover:not(:disabled) { color: var(--danger); }
+.crowd-actions { display: flex; gap: 6px; margin: 4px 0; }
+.crowd-overlay-form .crowd-legend { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; margin-top: 4px; font-size: 11px; color: var(--muted); }
+.crowd-overlay-form .crowd-swatch { width: 10px; height: 10px; border-radius: 2px; align-self: center; }

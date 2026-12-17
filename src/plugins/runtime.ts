@@ -5,6 +5,7 @@ import { animationRuntimePlugin } from "./animation/runtime";
 import { audioRuntimePlugin } from "./audio/runtime";
 import { cameraShakeRuntimePlugin } from "./camera-shake/runtime";
 import { FIRST_PARTY_KEYS, type FirstPartyPlugin } from "./catalogue";
+import { crowdsRuntimePlugin } from "./crowds/runtime";
 import { decalsRuntimePlugin } from "./decals/runtime";
 import { environmentRuntimePlugin } from "./environment/runtime";
 import { lightmapsRuntimePlugin } from "./lightmaps/runtime";
@@ -52,6 +53,7 @@ const RUNTIME_HALVES: { readonly [K in FirstPartyPlugin]: RuntimePlugin } = {
   subtitles: subtitlesRuntimePlugin,
   animation: animationRuntimePlugin,
   ragdoll: ragdollRuntimePlugin,
+  crowds: crowdsRuntimePlugin,
   terrain: terrainRuntimePlugin,
 };
 
