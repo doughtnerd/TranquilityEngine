@@ -782,6 +782,26 @@ Exit: the night city's field in `fieldDistance`; counters gated; 0783's T31 can 
 
 Exit: `low` on WebGPU; fog and blended surfaces lit by the clipmaps; the first A/B in the build log.
 
+*As built (wave 3, without a GPU; numbers to tune on one):*
+- *Files differ from the table:* T25–T27 are one WGSL module, `gi/worldKernels.ts` (entries `lightGrid`,
+  `voxelSurface`, `voxelLight`, `probeTrace`, `probePublish`), with the KSL rules in `gi/worldRules.ts`, the light rows
+  in `gi/lights.ts`, the round-robin in `gi/worldSchedule.ts` and the port's factory in `gi/create.ts`
+  (`createGlobalIllumination`). T22's instance distance moved from `merge.ts` into a library,
+  `distanceField/instanceDistance.ts`, and `DistanceField` gained a read-only `merge` (this frame's merged bricks,
+  clipmap origins and the instance buffers). T28 put the source port in `probeVolumePlugin.ts`
+  (`setProbeVolumeSource`); T31's lights come through `babylon/giLightFeed.ts` from `lighting.ts`'s light loop.
+  `giScene` and `giWorldProbes` aren't built.
+- *Voxel lighting* sits in the field's bricks, `voxelsPerBrick` field voxels to a lighting voxel: 48³ for `low`
+  and `medium`, 64³ for `high` (not §4's 48/64/80, so a lighting voxel is a whole number of field voxels); surface
+  and radiance buffers are 21 MB at 48³ and 50 MB at 64³. Radiance is packed as log2 11/11/10 bits; emissive is added
+  where a hit is read, not stored.
+- *Defaults until G0:* a 32 × 16 × 32 light grid of 32 lights a cell, probe hysteresis 0.9, terrain albedo 0.25,
+  the sun's cone 0.0047 rad. Area lights are points; pre-exposure is 1.
+- *Open:* surfaces in stashed or restored bricks keep their values (movers aren't voxel-lit); the counters aren't
+  read back by the task; probe priority is round-robin with entered probes first; T32's page side (the stations in
+  `FeatureStation.ts` and a public GI switch beside `Graphics.manyLights`) isn't built, so `--station gi` has its gates
+  in `compare.mjs` but no page to run.
+
 **Wave 4: the screen gather; `medium` and `high`** (parallel):
 
 | Task | Files | Model |
