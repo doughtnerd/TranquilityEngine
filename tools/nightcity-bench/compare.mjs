@@ -700,6 +700,22 @@ export function formatPartitionReport(report) {
   return lines.join("\n");
 }
 
+/** A crowd station's report as a few lines for a terminal. */
+export function formatCrowdReport(report) {
+  const ms = (p) => (p ? `${p.p50.toFixed(2)} / ${p.p95.toFixed(2)} / ${p.p99.toFixed(2)}` : "n/a");
+  const lines = [`[nightcity-bench] crowd station, tier ${report.tier}, ${report.backend}${report.software ? " (SOFTWARE rendering)" : ""}${report.crowdRan === false ? ", THE CROWD NEVER RAN" : ""}`, "  view          cpu ms p50/p95/p99     gpu ms p50/p95/p99     agents (visible)   sim ms p50 (max)   promoted / demoted / refused"];
+  const row = (name, v) => {
+    const c = v.crowd;
+    const agents = c ? `${c.agents} (${c.visible})` : v.mode === "walkers" ? "250 walkers" : "none";
+    return `  ${name.padEnd(13)} ${ms(v.cpuMs).padEnd(22)} ${ms(v.gpuMs).padEnd(22)} ${agents.padEnd(18)} ${(c ? `${c.simMs.p50.toFixed(2)} (${c.simMs.max.toFixed(2)})` : "").padEnd(18)} ${c ? `${c.promotions} / ${c.demotions} / ${c.refusals}` : ""}`;
+  };
+  for (const [name, v] of Object.entries(report.views ?? {})) lines.push(row(name, v));
+  for (const side of ["walkers", "crowd"]) if (report.ab?.[side]) lines.push(row(`a/b ${side}`, report.ab[side]));
+  const a = report.allocations;
+  if (a) lines.push(`  ${a.seconds} s at ${a.agents} agents: ${a.poolMisses} pool misses, ${a.heroRefusals} hero refusals`);
+  return lines.join("\n");
+}
+
 /** Read a saved report: a JSON file, or a log holding the `[nightcity-bench] {json}` line. */
 export function readReport(path) {
   const text = readFileSync(path, "utf8");

@@ -7,6 +7,7 @@
 import type { BufferPoolStats } from "./bufferPool";
 import type { CellLoaderStats } from "./cellLoader";
 import type { ResidencyStats } from "./assetResidency";
+import type { RecycleStats } from "./recycle";
 import { CellStateCode, type PartitionStats } from "./types";
 
 /** A streamed World's counters (`WorldPartition.stats`), updated each frame. */
@@ -39,11 +40,19 @@ export interface WorldPartitionStats {
   /** HLOD proxies loaded, and drawn (in place of cells that aren't active, §2.1). */
   hlodLoaded: number;
   hlodDrawn: number;
+  /** Recycled prefab instances (`Streaming.recycle`, T35): taken back for a cell instead of instantiating. */
+  recycleReused: number;
+  /** Opted-in instances made by instantiating their prefab (a pool that ran dry, or the first time). */
+  recycleMade: number;
+  /** Parks refused because the prefab's pool was full (the instance was destroyed). */
+  recycleRefused: number;
+  /** Instances parked now, waiting for a cell. */
+  recyclePooled: number;
 }
 
 /** A record with every counter at zero. */
 export function createPartitionStats(): WorldPartitionStats {
-  return { unloaded: 0, loading: 0, loaded: 0, active: 0, cellsPending: 0, framesOverBudget: 0, frameMs: 0, poolMisses: 0, bytesResident: 0, assetsInUse: 0, assetsIdle: 0, loadFailures: 0, frozenBodies: 0, hlodLoaded: 0, hlodDrawn: 0 };
+  return { unloaded: 0, loading: 0, loaded: 0, active: 0, cellsPending: 0, framesOverBudget: 0, frameMs: 0, poolMisses: 0, bytesResident: 0, assetsInUse: 0, assetsIdle: 0, loadFailures: 0, frozenBodies: 0, hlodLoaded: 0, hlodDrawn: 0, recycleReused: 0, recycleMade: 0, recycleRefused: 0, recyclePooled: 0 };
 }
 
 /** What `refreshPartitionStats` reads. */
@@ -55,6 +64,8 @@ export interface StatsSources {
   readonly frozenBodies: number;
   /** HLOD proxies loaded and drawn, and their bytes (none: 0). */
   readonly hlod?: { readonly loaded: number; readonly drawn: number; readonly bytes: number } | null;
+  /** The actor recycler's counters (none: 0). */
+  readonly recycle?: Readonly<RecycleStats> | null;
 }
 
 const S = CellStateCode;
@@ -79,6 +90,11 @@ export function refreshPartitionStats(out: WorldPartitionStats, from: StatsSourc
   out.frozenBodies = from.frozenBodies;
   out.hlodLoaded = from.hlod?.loaded ?? 0;
   out.hlodDrawn = from.hlod?.drawn ?? 0;
+  const r = from.recycle;
+  out.recycleReused = r?.reused ?? 0;
+  out.recycleMade = r?.made ?? 0;
+  out.recycleRefused = r?.refused ?? 0;
+  out.recyclePooled = r?.pooled ?? 0;
 }
 
 /** One Profiler row: a label, a formatted value and an optional muted detail. */
@@ -101,5 +117,6 @@ export function partitionStatsRows(s: Readonly<WorldPartitionStats>): PartitionS
     { label: "load failures", value: String(s.loadFailures) },
     { label: "frozen bodies", value: String(s.frozenBodies) },
     { label: "HLOD proxies drawn", value: String(s.hlodDrawn), detail: `${s.hlodLoaded} loaded` },
+    { label: "instances recycled", value: String(s.recycleReused), detail: `${s.recyclePooled} parked, ${s.recycleMade} made, ${s.recycleRefused} refused` },
   ];
 }

@@ -1,0 +1,42 @@
+{
+  "format": "myco.crowdset@1",
+  "archetypes": [
+    {
+      "model": "asset:models/RiggedFigure.glb",
+      "variants": [
+        [
+          "#2b3f5c"
+        ],
+        [
+          "#5c2b3f"
+        ],
+        [
+          "#3f4f2f"
+        ],
+        [
+          "#5a5a5e"
+        ]
+      ],
+      "clips": [
+        {
+          "name": "idle",
+          "clip": "asset:clips/idle.anim.json",
+          "speed": 0
+        },
+        {
+          "name": "walk",
+          "clip": "asset:clips/walk.anim.json",
+          "speed": 1.322
+        }
+      ],
+      "tierDistances": [
+        6,
+        40,
+        120,
+        250
+      ],
+      "weight": 1,
+      "radius": 0.3
+    }
+  ]
+}

@@ -6,6 +6,7 @@
 .partition-status.stale { color: var(--warning); }
 .partition-error { color: var(--danger); margin: 0; }
 .partition-summary { color: var(--muted); margin: 0; }
+.partition-hlod-report { margin: 0; padding-left: 18px; color: var(--muted); }
 .partition-problems { margin: 0; padding-left: 18px; color: var(--warning); max-height: 8em; overflow: auto; }
 .partition-map { flex: 1; min-height: 120px; width: 100%; background: var(--bg-sunken); border: 1px solid var(--border); }
 .partition-map rect { stroke: var(--border-strong); stroke-width: 0.5; vector-effect: non-scaling-stroke; cursor: pointer; }

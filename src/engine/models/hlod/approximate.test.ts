@@ -108,7 +108,7 @@ describe("the approximate bake", () => {
     expect(Array.from(a.normal.subarray(0, 4))).toEqual([128, 255, 128, 255]);
     expect(Array.from(a.orm.subarray(0, 4))).toEqual([255, 255, 0, 255]);
     expect(a.emissiveScale).toBe(4);
-    expect(Array.from(a.emissive.subarray(0, 4))).toEqual([255, 128, 0, 255]);
+    expect(Array.from(a.emissive.subarray(0, 4))).toEqual([255, 188, 0, 255]); // 2 ÷ 4 = 0.5 linear, 188 in sRGB
   });
 
   it("leaves texels no ray hits uncovered, with their neighbours' colour", () => {

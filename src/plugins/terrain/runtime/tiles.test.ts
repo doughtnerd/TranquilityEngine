@@ -170,4 +170,11 @@ describe("terrain tile seams (ADR 0786 §1.9)", () => {
     expect(c.data[N]).toBe(0); // only the shared row
     expect(() => weldTileSeams(a, flatHeightmap(33), TileSide.PosX)).toThrow(/can't be welded/);
   });
+
+  it("keeps the first tile's samples when it alone was edited", () => {
+    const a = flatHeightmap(N, 3000), b = flatHeightmap(N, 1000);
+    expect(weldTileSeams(a, b, TileSide.PosZ, "a")).toBe(N);
+    for (let k = 0; k < N; k++) expect([a.data[(N - 1) * N + k], b.data[k]]).toEqual([3000, 3000]);
+    expect(b.data[N]).toBe(1000);
+  });
 });

@@ -47,6 +47,7 @@ const { readProject } = await src("node/projectFolder.ts");
 const { resolveScene } = await src("engine/scene/resolvedScene.ts");
 const { readPartitionSettings } = await src("engine/scene/partition/settings.ts");
 const { buildPartition, partitionCacheFolder, partitionFiles, partitionHash, partitionStale, PARTITION_FILES } = await src("editor/partition/build.ts");
+const { addHlods, inThreadHlodPorts } = await src("editor/partition/hlodBuild.ts");
 
 const project = await readProject(projectDir);
 Assets.clearSources();
@@ -74,7 +75,8 @@ if (statusOnly) {
 }
 
 const started = performance.now();
-const build = await buildPartition({ scenePath, scene, settings, scripts });
+// HLOD proxies too when the settings name a description (ADR 0786 §2.2), built in this thread.
+const { build, report: hlodReport } = await addHlods(await buildPartition({ scenePath, scene, settings, scripts }), inThreadHlodPorts());
 for (const f of partitionFiles(build)) {
   const path = join(out, f.path);
   await mkdir(dirname(path), { recursive: true });
@@ -83,5 +85,6 @@ for (const f of partitionFiles(build)) {
 const r = build.report;
 console.log(`${scenePath}: ${r.cells} cells, ${r.drawRows} draw rows, ${r.colliderRows} collider rows, ${r.actorNodes} actor nodes, ${r.persistentNodes} persistent nodes, ${r.staticNodes.length} nodes went static`);
 console.log(`  ${(build.archive.byteLength / 1024).toFixed(1)} KB of cells, layers: ${build.manifest.layers.map((l) => l || "(default)").join(", ")}; ${((performance.now() - started) / 1000).toFixed(1)} s`);
+for (const l of hlodReport ?? []) console.log(`  HLOD ${l.layer} (${l.builder}): ${l.skipped ?? `${l.proxies} proxies, ${l.triangles} of ${l.sourceTriangles} triangles, ${(l.textureBytes / 1024).toFixed(1)} KB of atlases, ${(l.ms / 1000).toFixed(1)} s`}`);
 for (const p of r.problems) console.log(`  problem: ${p.message}`);
 console.log(`  wrote ${out}`);

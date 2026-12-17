@@ -1,5 +1,5 @@
 // Tests for tools/nightcity-bench/run.mjs's stations, its `--shadows` and `--lights` flags (ADR 0782 §10, 0783 §11), the
-// partition station's flags and the server's range reads (ADR 0786 §1.10).
+// partition and crowd stations' flags and the server's range reads (ADR 0786 §1.10, §4.10).
 // Run: node --test tools/nightcity-bench/run.test.mjs (or `npm run test:tools`).
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -18,7 +18,7 @@ test("--station shadows and lights open a real browser and pass their side flag 
 });
 
 test("the flags are checked: a station's own side flag only, ab only on a station", () => {
-  assert.throws(() => parseArgs(["--station", "fog"]), /--station is clusters, shadows, lights, gi or partition/);
+  assert.throws(() => parseArgs(["--station", "fog"]), /--station is clusters, shadows, lights, gi, partition or crowds/);
   assert.throws(() => parseArgs(["--shadows", "maybe"]), /--shadows is vsm or cascades/);
   assert.throws(() => parseArgs(["--lights", "ab"]), /belong to --station shadows, lights and gi/);
   assert.throws(() => parseArgs(["--station", "shadows", "--lights", "sampled"]), /drop --lights/);
@@ -58,6 +58,18 @@ test("--station partition generates a 6 × 6 world by default and passes its lap
   assert.throws(() => parseArgs(["--station", "partition", "--pairs", "2"]), /aren't the partition station's/);
   const gpu = { software: false, adapter: { description: "Radeon 8060S", vendor: "", architecture: "", webgl: "" } };
   assert.equal(basename(defaultBaseline("nightcity", { bench: "partition", ...gpu })), "baseline-partition-radeon-8060s.json");
+});
+
+test("--station crowds runs the crowd station on the city in a real browser, with a baseline of its own", () => {
+  const o = parseArgs(["--station", "crowds", "--still", "240"]);
+  assert.equal(o.how, "open");
+  assert.equal(o.world, undefined); // the sample's city, not the bench world
+  assert.match(benchQuery(o.page), /station=crowds&.*still=240/);
+  assert.throws(() => parseArgs(["--station", "crowds", "--world", "2"]), /--world belongs to --station partition/);
+  assert.throws(() => parseArgs(["--station", "crowds", "--laps", "2"]), /--laps belongs to --station partition/);
+  assert.throws(() => parseArgs(["--station", "crowds", "--pairs", "2"]), /aren't the crowd station's/);
+  const gpu = { software: false, adapter: { description: "Radeon 8060S", vendor: "", architecture: "", webgl: "" } };
+  assert.equal(basename(defaultBaseline("nightcity", { bench: "crowds", ...gpu })), "baseline-crowds-radeon-8060s.json");
 });
 
 test("byteRange reads a Range header as the archive's range reads send it", () => {
