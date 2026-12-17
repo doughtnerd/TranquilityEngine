@@ -1656,8 +1656,7 @@
             "mesh": "builtin:sphere",
             "material": "asset:materials/lantern_flame.material.json",
             "castShadows": false,
-            "contributeGI": true,
-            "lightmapScale": 0.25
+            "contributeGI": false
           }
         }
       ]

@@ -66,8 +66,9 @@ FN(KF, mycoSssRadius, KF u) {
   return -3.0 * log(max(big - 1.0 / big, 0.000000001));
 }
 
-// Golubev's adaptive count: 0 under one pixel of filter radius, else a sample per four pixels of its disk, at most the
-// tier's \`ceiling\`.
+// Golubev's adaptive count (ADR 0785 §5.3; HDRP's SubsurfaceScattering.compute, Golubev 2018): 0 under one pixel of
+// filter radius (HDRP's Max Radius rule: the blur is skipped), else a sample per four pixels of its disk (HDRP's
+// SSS_PIXELS_PER_SAMPLE), at least 1 and at most the tier's \`ceiling\` (\`SUBSURFACE_SAMPLES\`).
 FN(KI, mycoSssCount, KF radiusPixels, KI ceiling) {
   if (radiusPixels < 1.0) { return 0; }
   return min(ceiling, max(1, KI(floor(3.14159265 * radiusPixels * radiusPixels * 0.25))));

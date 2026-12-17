@@ -4,6 +4,7 @@
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
+import { WebGPUShaderProcessor } from "@babylonjs/core/Engines/WebGPU/webgpuShaderProcessor.js";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { type Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
@@ -54,9 +55,9 @@ function blockOf(label: string, values: Record<string, number>): Block {
 }
 
 /** A compiled shader whose own block holds `values`, and which reads the fog's colour of the view, written by name as WebGPU's pipeline context does. */
-function shader(values: Record<string, number>, defines = "#define FOG") {
+function shader(values: Record<string, number>, defines = "#define FOG", textureNames: string[] = []) {
   const block = blockOf("LeftOver", values);
-  const pipeline = { uniformBuffer: block, viewBuffer: viewBlock, shaderProcessingContext: { textureNames: [] } };
+  const pipeline = { uniformBuffer: block, viewBuffer: viewBlock, shaderProcessingContext: { textureNames } };
   const write = (name: string, v: number[]) => {
     if (name in values) block.updateUniform(name, v, values[name]!);
     else if (name in VIEW) viewBlock.updateUniform(name, v, VIEW[name]!);
@@ -293,6 +294,17 @@ describe("kept materials (ADR 0735)", () => {
       b.material.unbind();
       expect([engine.getDepthWrite(), engine.getDepthFunction()]).toEqual([true, Constants.LEQUAL]);
     }
+  });
+
+  it("keeps draws lit by cookie lights: the cookie table is a value of the view and the atlas a texture of it (ADR 0785 §2)", () => {
+    const isViewValue = (WebGPUShaderProcessor as unknown as { MycoIsViewValue: (name: string) => boolean }).MycoIsViewValue;
+    expect(isViewValue("mycoCookies")).toBe(true);
+    const s = shader(VALUES, "#define FOG", ["mycoCookieAtlas"]);
+    const a = thing(s), b = thing(s);
+    const atlas = {}; // the scene's one cookie atlas, bound by each draw's material
+    for (const t of [a, b]) (t.own.textures as Record<string, unknown>).mycoCookieAtlas = { texture: atlas };
+    settle(a, b);
+    expect(pass(a, b).binds).toBe(1);
   });
 
   it("always binds a shader with a value it doesn't know", () => {
