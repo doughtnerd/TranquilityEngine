@@ -3,7 +3,7 @@
 // view sees it (the slot rule's candidates and marking's tile rectangles).
 import { describe, expect, it } from "vitest";
 import { allocationsIn } from "../../tests/allocationProfile";
-import { LOCAL_MAX_RANGE, localScreenRect, VsmLocalMaps } from "./locals";
+import { LOCAL_MAX_RANGE, localScreenRect, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "./locals";
 import { LOCAL_NEAR, LOCAL_POSE, localTexel, pointClip, POINT_FACE_ANGLE, spotClip } from "./pageMath";
 
 interface Pose {
@@ -113,7 +113,7 @@ describe("localScreenRect (ADR 0782 §2, §7)", () => {
   const VP = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, -0.1, 0];
   const out = new Float32Array(6);
   const rect = (cx: number, cy: number, cz: number, r: number, far = 100) =>
-    localScreenRect(VP, [0, 0, 1, 0, 0.1, far], [cx, cy, cz, r], out) ? [...out].map((v) => Math.round(v * 1000) / 1000) : null;
+    localScreenRect(VP, [0, 0, 1, 0, 0.1, far], [0, cx, cy, cz, 0, 0, 0, 0, r], 1, out, 0) ? [...out].map((v) => Math.round(v * 1000) / 1000) : null;
 
   it("bounds a sphere in front of the view by its box's projection, with its depth range", () => {
     expect(rect(0, 0, 10, 1)).toEqual([-1 / 9, -1 / 9, 1 / 9, 1 / 9, 9, 11].map((v) => Math.round(v * 1000) / 1000));
@@ -125,5 +125,92 @@ describe("localScreenRect (ADR 0782 §2, §7)", () => {
     expect(rect(0, 0, -10, 1)).toBeNull(); // behind
     expect(rect(0, 0, 150, 10)).toBeNull(); // past far
     expect(rect(0, 0, 0.5, 2)).toEqual([-1, -1, 1, 1, 0, 2.5]); // the eye inside it
+  });
+});
+
+describe("VsmViewLocals (ADR 0782 §7)", () => {
+  // The camera above: at the origin looking down +z, 90°, near 0.1, far 100.
+  const VP = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, -0.1, 0];
+  const VIEW = [0, 0, 1, 0, 0.1, 100];
+  const EYE = [0, 0, 0];
+
+  function lights(list: [id: number, x: number, y: number, z: number, range: number][], into = new VsmLocalLights()): VsmLocalLights {
+    into.clear();
+    for (const [id, x, y, z, range] of list) {
+      const i = into.add(id, "point");
+      const p = i * LOCAL_POSE.WORDS;
+      into.poses[p + LOCAL_POSE.X] = x;
+      into.poses[p + LOCAL_POSE.Y] = y;
+      into.poses[p + LOCAL_POSE.Z] = z;
+      into.poses[p + LOCAL_POSE.RANGE] = range;
+      into.softness[i] = id / 100;
+      into.normalBias[i] = id / 1000;
+    }
+    return into;
+  }
+  const held = (v: VsmViewLocals) => v.slots.slice(0, v.slotCount).map((s) => s.light);
+
+  it("slots the lights the view sees, nearest first, with their rectangles in depth texels, depth range, softness and bias", () => {
+    const v = new VsmViewLocals();
+    v.update(lights([[1, 0, 0, 20, 2], [2, 0, 0, -20, 2], [3, 0, 0, 10, 1]]), VP, VIEW, EYE);
+    expect(held(v)).toEqual([3, 1]); // 2 is behind the camera
+    v.texels(90, 90);
+    const s = v.slots[0]!;
+    // ndc ±1/9 of a 90-texel square: texels 40 … 50 both ways (y down), widened to whole texels past float32's rounding.
+    expect(Array.from(s.rect).map((t, i) => t - [40, 40, 50, 50][i]!)).toEqual([-1, -1, 1, 1]);
+    expect([s.depthMin, s.depthMax, s.softness]).toEqual([9, 11, Math.fround(0.03)]);
+    expect(s.normalBias).toBeCloseTo(0.003, 6);
+    expect([v.slotOf(3), v.slotOf(1), v.slotOf(2)]).toEqual([0, 1, -1]);
+  });
+
+  it("puts a light above the view's centre in the top rows (depth texels run down)", () => {
+    const v = new VsmViewLocals();
+    v.update(lights([[1, 0, 5, 10, 1]]), VP, VIEW, EYE); // ndc y 4/11 … 6/9
+    v.texels(99, 99);
+    const r = v.slots[0]!.rect;
+    expect([r[1], r[3]]).toEqual([Math.floor((0.5 - 6 / 18) * 99), Math.ceil((0.5 - 4 / 22) * 99)]);
+  });
+
+  it("keeps a light's slot while it stays a candidate; a freed slot below the last holds no light", () => {
+    const v = new VsmViewLocals();
+    v.update(lights([[1, 0, 0, 20, 2], [3, 0, 0, 10, 1]]), VP, VIEW, EYE);
+    expect(held(v)).toEqual([3, 1]);
+    v.update(lights([[1, 0, 0, 20, 2], [3, 0, 0, 30, 1]]), VP, VIEW, EYE); // 3 now farther than 1: both keep their slots
+    expect(held(v)).toEqual([3, 1]);
+    v.update(lights([[1, 0, 0, 20, 2]]), VP, VIEW, EYE);
+    expect(held(v)).toEqual([-1, 1]);
+    expect(v.slotOf(3)).toBe(-1);
+  });
+
+  it("gives 16 slots to the 16 nearest of more", () => {
+    const v = new VsmViewLocals();
+    const list: [number, number, number, number, number][] = [];
+    for (let i = 0; i < 40; i++) list.push([100 + i, 0, 0, 5 + i, 1]);
+    v.update(lights(list), VP, VIEW, EYE);
+    expect(v.slotCount).toBe(16);
+    expect(held(v).sort((a, b) => a - b)).toEqual(list.slice(0, 16).map((l) => l[0]));
+  });
+
+  it("allocates nothing in a steady frame", async () => {
+    const v = new VsmViewLocals();
+    const table = new VsmLocalLights();
+    const list: [number, number, number, number, number][] = [];
+    for (let i = 0; i < 24; i++) list.push([i, i - 12, 0, 8 + i, 2]);
+    lights(list, table);
+    const run = () => {
+      for (let i = 0; i < 200; i++) {
+        table.poses[LOCAL_POSE.X] = (i % 7) * 0.1;
+        v.update(table, VP, VIEW, EYE);
+        v.texels(1280, 720);
+      }
+    };
+    for (let i = 0; i < 20; i++) run();
+    let found = await allocationsIn(/vsm\/locals\.ts|virtualShadowRules\.ts|lightRules\.ts/, run);
+    for (let i = 0; i < 4 && found.length; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      for (let j = 0; j < 5; j++) run();
+      found = await allocationsIn(/vsm\/locals\.ts|virtualShadowRules\.ts|lightRules\.ts/, run);
+    }
+    expect(JSON.stringify(found)).toBe("[]");
   });
 });

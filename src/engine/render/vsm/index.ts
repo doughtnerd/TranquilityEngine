@@ -215,6 +215,14 @@ export interface VsmBuffers {
   readonly tileMasks: GpuBuffer;
   /** `array<VsmLight>`: each view's slots (`view × 16 + slot`). */
   readonly lights: GpuBuffer;
+  /**
+   * `array<atomic<u32>>`: the frame's request mask, one bit per page-table entry (`kernel.ts`'s `REQUEST_WGSL`,
+   * `vsmRequest(e)`; a local map's entries from its `VsmMap.table`, mip by `pageMath.ts`'s `MIP_START`). The port for
+   * requests from outside the core (ADR 0783 §5b, T20: the many-lights sampling pass requests the pages its samples
+   * read): such a pass may only set bits, for `view`'s lights, after `markView(view)` and before `encodeView(view)` on
+   * the same encoder; `encodeView` reads and clears them.
+   */
+  readonly requests: GpuBuffer;
 }
 
 /** The frame's counters (ADR 0782 §8), read back a few frames late (zeros until they arrive). */

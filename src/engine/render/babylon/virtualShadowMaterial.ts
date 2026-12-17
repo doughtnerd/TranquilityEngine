@@ -15,6 +15,10 @@
  *   contact shadows' table is. Its Babylon light has no shadow generator on this path, so its `shadow` is 1 before.
  * - **Bound per draw:** the mask (a texture, no sampler), the page table, maps, lists and items (storage buffers), and
  *   both pools (`texture_depth_2d`), with the camera's footprint and the biases as three `vec4` uniforms.
+ * - **Local lights** (wave 4, T23): a shadowed spot or point light's shadow is the camera's local mask (`rg32uint`, four
+ *   bits a slot: `vsm/rules.ts`'s `vsmLocalPack`), read under `MYCO_VSM` when the mask fits. Each of the mesh's first
+ *   eight lights' slot in the camera (−1: none) rides in two `vec4` uniforms (`mycoVsmSlots0`, `mycoVsmSlots1`).
+ *   The lookup has no local lights yet: a blended draw, or one into a target of another size, lights them unshadowed.
  *
  * Relies on Babylon internals: `WebGPUEngine.setStorageBuffer` binding by name on the current draw, and a wrapped
  * texture's hardware view (`_hardwareTexture.view`). Re-check on each Babylon upgrade. Not public API (ADR 0010).
@@ -32,6 +36,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { DataBuffer } from "@babylonjs/core/Buffers/dataBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { VSM_RECEIVER_BINDINGS, VSM_RECEIVER_DECLARATIONS, VSM_RECEIVER_FUNCTIONS } from "../vsm/receiver";
+import { VSM_LOCAL_MASK } from "../vsm/rules";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { drawTakesPart } from "./queues";
 
@@ -43,13 +48,15 @@ export interface VsmStorage {
 /** A camera's mask this frame. */
 export interface VsmMaterialMask {
   readonly texture: ThinTexture;
+  /** Its local lights' shadows (`rg32uint`, 4 bits a slot), the same size. */
+  readonly local: ThinTexture;
   readonly width: number;
   readonly height: number;
 }
 
 /** What the scene's materials read (the virtual-shadow task's, `virtualShadowTask.ts`). */
 export interface VsmMaterialState {
-  /** The sun's Babylon light. */
+  /** The sun's Babylon light, or null when only local lights cast through virtual maps. */
   readonly sun: unknown;
   readonly pageTable: VsmStorage;
   readonly maps: VsmStorage;
@@ -74,6 +81,8 @@ export interface VsmMaterialState {
   mask(camera: TargetCamera): VsmMaterialMask | null;
   /** `camera`'s footprint: metres a pixel spans per metre of distance, then at distance 0. */
   footprint(camera: TargetCamera, out: [number, number]): void;
+  /** The slot (0…15) Babylon light `light` holds in `camera`'s local mask this frame, or −1. */
+  localSlot(camera: TargetCamera, light: unknown): number;
 }
 
 const states = new WeakMap<Scene, VsmMaterialState>();
@@ -110,19 +119,24 @@ export function virtualShadowDefines(defines: VsmDefines, scene: Scene, mesh: Ab
   defines.MYCO_VSM_DIRECT = on;
 }
 
-/** Textures a draw with `defines` binds: the mask, and both pools for the lookup. */
+/** Textures a draw with `defines` binds: both masks, and both pools for the lookup. */
 export function virtualShadowTextures(defines: VsmDefines): number {
-  return (defines.MYCO_VSM ? 1 : 0) + (defines.MYCO_VSM_DIRECT ? 2 : 0);
+  return (defines.MYCO_VSM ? 2 : 0) + (defines.MYCO_VSM_DIRECT ? 2 : 0);
 }
 
 /** The uniforms (vec4 each). */
-export const VSM_UNIFORMS = ["mycoVsm", "mycoVsmView", "mycoVsmPools"] as const;
+export const VSM_UNIFORMS = ["mycoVsm", "mycoVsmView", "mycoVsmPools", "mycoVsmSlots0", "mycoVsmSlots1"] as const;
 const MASK = "mycoVsmMask";
+const LOCAL_MASK = "mycoVsmLocalMask";
+/** The mesh's lights with a slot uniform (the lit materials' `maxSimultaneousLights`). */
+const SLOT_LIGHTS = 8;
 const ON = "#if defined(MYCO_VSM) || defined(MYCO_VSM_DIRECT)";
 
 /** WGSL: the declarations and functions. */
 export const VSM_WGSL_DEFINITIONS = `#ifdef MYCO_VSM
 var ${MASK}: texture_2d<f32>;
+var ${LOCAL_MASK}: texture_2d<u32>;
+${VSM_LOCAL_MASK.text("wgsl")}
 #endif
 #ifdef MYCO_VSM_DIRECT
 ${VSM_RECEIVER_DECLARATIONS}${VSM_RECEIVER_FUNCTIONS}#endif
@@ -132,9 +146,12 @@ ${VSM_RECEIVER_DECLARATIONS}${VSM_RECEIVER_FUNCTIONS}#endif
 export const VSM_WGSL_BEFORE_LIGHTS = `${ON}
 var mycoVsmFactor = 1.0;
 #ifdef MYCO_VSM
+var mycoVsmLocal = vec2u(0xffffffffu);
 if (uniforms.mycoVsm.y > 0.5) {
   let mycoVsmDims = vec2f(textureDimensions(${MASK}));
-  mycoVsmFactor = textureLoad(${MASK}, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), mycoVsmDims - 1.0)), 0).r;
+  let mycoVsmTexel = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), mycoVsmDims - 1.0));
+  mycoVsmFactor = textureLoad(${MASK}, mycoVsmTexel, 0).r;
+  mycoVsmLocal = textureLoad(${LOCAL_MASK}, mycoVsmTexel, 0).rg;
 }
 #endif
 #ifdef MYCO_VSM_DIRECT
@@ -145,8 +162,22 @@ if (uniforms.mycoVsm.y < 0.5 && uniforms.mycoVsm.x >= 0.0) {
 #endif
 `;
 
-/** WGSL, at light `{X}`'s `lightShadow`. */
-export const VSM_WGSL_SHADOW = `${ON}\nif (abs(f32({X}) - uniforms.mycoVsm.x) < 0.5) { shadow *= mycoVsmFactor; }\n#endif`;
+/**
+ * WGSL, at light `{X}`'s `lightShadow`: the sun's factor, or a local light's slot of the local mask (all ones where the
+ * mask doesn't fit, `mycoVsmLocal`'s start).
+ */
+export const VSM_WGSL_SHADOW = `${ON}
+if (abs(f32({X}) - uniforms.mycoVsm.x) < 0.5) { shadow *= mycoVsmFactor; }
+#ifdef MYCO_VSM
+if ({X} < ${SLOT_LIGHTS}) {
+  let mycoVsmSlot = select(uniforms.mycoVsmSlots1[{X} % 4], uniforms.mycoVsmSlots0[{X} % 4], {X} < 4);
+  if (mycoVsmSlot >= 0.0) {
+    let mycoVsmS = u32(mycoVsmSlot);
+    shadow *= vsmLocalUnpack(select(mycoVsmLocal.y, mycoVsmLocal.x, mycoVsmS < 8u), mycoVsmS);
+  }
+}
+#endif
+#endif`;
 
 /** An engine that binds a storage buffer on the current draw (`WebGPUEngine`). */
 interface StorageBinding {
@@ -154,7 +185,20 @@ interface StorageBinding {
 }
 
 const footprint: [number, number] = [0, 0];
+const slots = new Float32Array(SLOT_LIGHTS);
 const placeholders = new WeakMap<Scene, RawTexture>();
+const localPlaceholders = new WeakMap<Scene, RawTexture>();
+
+/** A texel with every slot lit (15s), bound as the local mask by draws that don't read it. */
+function localPlaceholder(scene: Scene): RawTexture {
+  let t = localPlaceholders.get(scene);
+  if (!t) {
+    t = new RawTexture(new Uint32Array([0xffffffff, 0xffffffff]), 1, 1, Constants.TEXTUREFORMAT_RG_INTEGER, scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_UNSIGNED_INTEGER);
+    t.name = "myco.vsmLocalMaskNone";
+    localPlaceholders.set(scene, t);
+  }
+  return t;
+}
 
 /** A white texel, bound as the mask by draws that read the lookup instead. */
 function placeholder(scene: Scene): RawTexture {
@@ -176,12 +220,16 @@ export function bindVirtualShadows(ubo: UniformBuffer, scene: Scene, engine: Abs
   const s = states.get(scene);
   const camera = scene.activeCamera as TargetCamera | null;
   let index = -1;
-  if (s) {
-    const sources = subMesh.getMesh().lightSources;
-    for (let i = 0; i < sources.length; i++) if (sources[i] === s.sun) index = i;
-  }
   const mask = s && camera && defines.MYCO_VSM ? s.mask(camera) : null;
   const fits = !!mask && mask.width === engine.getRenderWidth() && mask.height === engine.getRenderHeight();
+  slots.fill(-1);
+  if (s) {
+    const sources = subMesh.getMesh().lightSources;
+    for (let i = 0; i < sources.length; i++) {
+      if (s.sun && sources[i] === s.sun) index = i;
+      else if (fits && i < SLOT_LIGHTS) slots[i] = s.localSlot(camera!, sources[i]);
+    }
+  }
   // Neither the mask nor the lookup: lit (no sun index).
   if (!fits && !defines.MYCO_VSM_DIRECT) index = -1;
   ubo.updateFloat4("mycoVsm", index, fits ? 1 : 0, 0, 0);
@@ -189,7 +237,12 @@ export function bindVirtualShadows(ubo: UniformBuffer, scene: Scene, engine: Abs
   else footprint[0] = footprint[1] = 0;
   ubo.updateFloat4("mycoVsmView", footprint[0], footprint[1], s?.sunBias ?? 0, s?.normalBias ?? 0);
   ubo.updateFloat4("mycoVsmPools", s?.lightBias ?? 0, s ? s.levels : 0, s?.staticColumns ?? 1, s?.compositeColumns ?? 1);
-  if (defines.MYCO_VSM) ubo.setTexture(MASK, fits ? mask.texture : placeholder(scene));
+  ubo.updateFloat4("mycoVsmSlots0", slots[0]!, slots[1]!, slots[2]!, slots[3]!);
+  ubo.updateFloat4("mycoVsmSlots1", slots[4]!, slots[5]!, slots[6]!, slots[7]!);
+  if (defines.MYCO_VSM) {
+    ubo.setTexture(MASK, fits ? mask.texture : placeholder(scene));
+    ubo.setTexture(LOCAL_MASK, fits ? mask.local : localPlaceholder(scene));
+  }
   if (defines.MYCO_VSM_DIRECT && s) {
     ubo.setTexture(VSM_RECEIVER_BINDINGS.staticPool, s.staticPool);
     ubo.setTexture(VSM_RECEIVER_BINDINGS.compositePool, s.compositePool);
