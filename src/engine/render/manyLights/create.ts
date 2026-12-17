@@ -23,13 +23,15 @@ import { MANY_LIGHTS_TIERS, type ManyLightsTier } from "../lights/manyLightRules
 import { ManyLightsCounterReadback } from "./counters";
 import { Denoise, denoiseKernel } from "./denoise";
 import { CHAIN_LEVELS, DepthChain, DEPTH_CHAIN_KERNEL } from "./depthChain";
-import type { ManyLightDescription, ManyLights, ManyLightsCounters, ManyLightsOptions, ManyLightsOutputs, ManyLightsTexture, ManyLightsViewId, ManyLightsViewInputs, ManyLightsViewState } from "./index";
+import { ManyLightsDebug, ML_DEBUG_MODE, type DebugInputs } from "./debug";
+import type { ManyLightDescription, ManyLights, ManyLightsCounters, ManyLightsDebugMode, ManyLightsOptions, ManyLightsOutputs, ManyLightsTexture, ManyLightsViewId, ManyLightsViewInputs, ManyLightsViewState } from "./index";
 import { PARAMS, SAMPLE, VIEW_FLAGS } from "./layout";
 import { gridSize, LIGHT_GRID_KERNEL, LightGrid } from "./lightGrid";
 import { LightTable } from "./lightTable";
 import { blueNoiseRanks } from "./noise";
 import { Sampling, sampleGrid, SAMPLING_KERNEL } from "./sampling";
 import { LTC_SIZE, LTC_WORDS, RAW_BYTES, Shade, SHADE_KERNEL } from "./shade";
+import { ManyLightsReference, REFERENCE_FRAMES, type ReferenceInputs } from "./reference";
 import { Trace, traceKernel } from "./trace";
 
 /** A light whose pre-exposed grey contribution at a pixel is under this isn't weighed (`PARAMS.THRESHOLD`). */
@@ -38,6 +40,17 @@ export const LIGHT_THRESHOLD = 0.001;
 export const NO_FAR_PLANE = 10000;
 /** WebGPU `GPUTextureUsage`: TEXTURE_BINDING | STORAGE_BINDING. */
 const TEXTURE_USAGE = 0x04 | 0x08;
+
+/** The debug image's mode for each debug view (`ML_DEBUG_MODE`). */
+const DEBUG_MODES: Readonly<Record<ManyLightsDebugMode, number>> = Object.freeze({
+  complexity: ML_DEBUG_MODE.COMPLEXITY,
+  picked: ML_DEBUG_MODE.PICKED,
+  listed: ML_DEBUG_MODE.LISTED,
+  trace: ML_DEBUG_MODE.TRACE,
+  noisy: ML_DEBUG_MODE.NOISY,
+  history: ML_DEBUG_MODE.HISTORY,
+  ratio: ML_DEBUG_MODE.RATIO,
+});
 
 interface MutableOutputs {
   diffuse: unknown;
@@ -71,6 +84,19 @@ class View {
   boundInputs = -1;
   boundTable = -1;
   bindVersion = 0;
+  /** The debug image's mode (`ML_DEBUG_MODE`), -1 without; its pass and texture, made on first use. */
+  debugMode = -1;
+  debug: ManyLightsDebug | null = null;
+  debugTexture: ManyLightsTexture | null = null;
+  debugInputs: DebugInputs | null = null;
+  /** Reference mode (T24): on, its pass (made on first use), frames accumulated, and last frame's view matrix. */
+  reference = false;
+  referencePass: ManyLightsReference | null = null;
+  referenceInputs: ReferenceInputs | null = null;
+  referenceFrames = 0;
+  readonly lastView = new Float32Array(16);
+  /** Cut the history at the next `setView` (reference mode was turned off). */
+  restart = false;
   // The kernels' inputs, rewritten in place when a bound resource changes.
   readonly gridInputs: { params: GpuBuffer; lights: GpuBuffer; chain: GpuBuffer; samples: GpuBuffer; version: number };
   readonly samplingInputs: Parameters<Sampling["encode"]>[1];
@@ -139,6 +165,10 @@ class View {
     d.reflectivity = inputs.reflectivity;
     d.velocity = inputs.velocity;
     d.version = v;
+    if (this.debugInputs) {
+      this.debugInputs.depth = inputs.depth;
+      this.debugInputs.version = v;
+    }
   }
 
   dispose(): void {
@@ -153,6 +183,9 @@ class View {
     this.denoise.dispose();
     this.readback.dispose();
     for (const t of this.textures) t.destroy();
+    this.debug?.dispose();
+    this.debugTexture?.destroy();
+    this.referencePass?.dispose();
   }
 }
 
@@ -188,6 +221,17 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
   // Compiled once per device (the views' kernels share these modules).
   const probes = [DEPTH_CHAIN_KERNEL, LIGHT_GRID_KERNEL, SAMPLING_KERNEL, traceKernel(), SHADE_KERNEL, denoiseKernel(options.quality)].map((spec) => new GpuKernel(device, spec));
   const compiled = Promise.all(probes.map((k) => k.ready)).then((all) => all.flat());
+
+  const write = (buffer: GpuBuffer, words: Uint32Array): void => commands.write(buffer, 0, words);
+
+  /** The view's debug image, after its passes (the pass and its texture made the first time). */
+  const encodeDebug = (encoder: GpuEncoder, v: View): void => {
+    const texture = (v.debugTexture ??= makeTexture(options.maxWidth, options.maxHeight, "many lights debug"));
+    const g = v.grid.buffers;
+    const inputs = (v.debugInputs ??= { params: v.params, cells: g.cells, samples: v.samples, lists: g.lists, raw: v.raw, histories: v.denoise.histories, depth: v.denoiseInputs.depth, diffuse: v.textures[0].storage, image: texture.storage, version: v.bindVersion });
+    const debug = (v.debug ??= new ManyLightsDebug(device));
+    debug.encode(encoder, write, inputs, v.debugMode, v.denoise.latest, v.width, v.height);
+  };
 
   const viewOf = (id: ManyLightsViewId): View => {
     const v = views[id];
@@ -237,12 +281,21 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       copyMatrix(f, PARAMS.INVERSE_VIEW, state.inverseView);
       copyMatrix(f, PARAMS.PREVIOUS_CLIP, state.previousClip);
       const resized = state.width !== v.width || state.height !== v.height;
+      // Reference mode starts over whenever the camera moves at all (a still camera, §10), cuts or resizes.
+      let moved = false;
+      for (let i = 0; i < 16; i++) {
+        const m = f[PARAMS.VIEW + i]!;
+        if (m !== v.lastView[i]) moved = true;
+        v.lastView[i] = m;
+      }
       v.previousWidth = v.width;
       v.previousHeight = v.height;
       v.width = state.width;
       v.height = state.height;
       v.far = state.far;
-      v.cut = state.cut || resized || v.frame === 0;
+      v.cut = state.cut || resized || v.frame === 0 || v.restart;
+      v.restart = false;
+      v.referenceFrames = !v.reference || v.cut || moved ? 0 : v.referenceFrames;
       f[PARAMS.SIZE] = state.width;
       f[PARAMS.SIZE + 1] = state.height;
       f[PARAMS.INVERSE_SIZE] = 1 / Math.max(1, state.width);
@@ -303,7 +356,14 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       v.sampling.encode(encoder, v.samplingInputs, s.width, s.height);
       v.trace.encode(encoder, v.traceInputs, s.width, s.height);
       v.shade.encode(encoder, v.shadeInputs, v.width, v.height);
-      v.denoise.encode(encoder, v.denoiseInputs, v.width, v.height);
+      if (v.reference) {
+        const pass = (v.referencePass ??= new ManyLightsReference(device, options.maxWidth, options.maxHeight));
+        const r = (v.referenceInputs ??= { params: v.params, raw: v.raw, diffuse: v.textures[0].storage, specular: v.textures[1].storage, version: 0 });
+        pass.encode(encoder, write, r, v.referenceFrames === 0, v.width, v.height);
+        v.referenceFrames = Math.min(REFERENCE_FRAMES, v.referenceFrames + 1);
+      } else v.denoise.encode(encoder, v.denoiseInputs, v.width, v.height);
+      v.readback.setReferenceFrames(v.reference ? v.referenceFrames : 0);
+      if (v.debugMode >= 0) encodeDebug(encoder, v);
       v.frame = (v.frame + 1) % 0x40000000;
     },
 
@@ -313,6 +373,23 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
 
     counters(id: ManyLightsViewId): ManyLightsCounters {
       return viewOf(id).readback.counters;
+    },
+
+    setDebug(id: ManyLightsViewId, mode: ManyLightsDebugMode | null): void {
+      viewOf(id).debugMode = mode === null ? -1 : DEBUG_MODES[mode];
+    },
+
+    debugImage(id: ManyLightsViewId): unknown {
+      const v = viewOf(id);
+      return v.debugMode >= 0 && v.debugTexture ? v.debugTexture.storage : null;
+    },
+
+    setReference(id: ManyLightsViewId, on: boolean): void {
+      const v = viewOf(id);
+      if (v.reference === on) return;
+      v.reference = on;
+      v.referenceFrames = 0;
+      if (!on) v.restart = true;
     },
 
     dispose(): void {
