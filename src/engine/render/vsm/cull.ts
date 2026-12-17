@@ -16,6 +16,12 @@
  * The bins and their arguments are the current view's: the raster draws a view's pages before the next view's
  * `encodeView` resets them.
  *
+ * **Cluster pairs** (wave 5, T25; driven by `clusterPairs.ts`): `CLUSTER_PREP` (one workgroup: the view's two opaque
+ * cluster shadow bins' visible counts and first slots, read from the cluster pipeline's draw arguments, into the
+ * header), `CLUSTER_PAIRS` (indirect: visible clusters across, render then compose items down; still clusters into
+ * render-list pages, moving ones into compose-list pages, by box-over-page overlap; static pairs from the front half of
+ * `pairs`, composite from the back) and `CLUSTER_FINISH` (the raster's two `drawIndirect` records).
+ *
  * References: Bevy `meshlet` binning (MIT/Apache-2.0, `79896718`), as `render/clusters/kernels/binning.ts`.
  */
 import { CLUSTER_DRAW_VERTICES, clusterWgsl } from "../clusters/index";

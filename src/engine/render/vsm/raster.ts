@@ -25,6 +25,11 @@
  * rigid draw of this frame's pose: the opaque program over that buffer's layout. A cutout bin adds the UV stream and
  * the material's alpha texture, its channel, UV transform and cutoff (the plain threshold, as cascades use; 0779 §3).
  *
+ * **Cluster casters** (wave 5, T25, `setClusters`): after each pool's bins, one `drawIndirect` of the cluster pairs
+ * (`clusterPairs.ts`), instance `i` the pool's pair `i`, its vertex pulled from the cluster pipeline's buffers
+ * (`render/clusters/`'s `clusterPull`), placed and clipped as a classic caster's vertex. Bundles are recorded again when
+ * the cluster buffers are replaced (`ClusterDrawBuffers.version`).
+ *
  * **Pipelines** are cached by program and vertex layout (stride and format: the attribute is read at offset 0 and the
  * layout's offset is the vertex buffer's binding offset), so a scene has a handful.
  *

@@ -111,7 +111,7 @@ const CAPACITIES: ClusterCapacities = {
   groups: 262_144,
   bins: 1024,
   binMapEntries: 1_048_576,
-  views: 4,
+  views: 8, // the cameras', four cascades', and a cluster-caster view per virtual shadow view (ADR 0782 T25)
   visibleClusters: 131_072,
   queueItems: 131_072,
   poolBytes: 4096 * 1024 * 1024,

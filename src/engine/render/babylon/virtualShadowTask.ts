@@ -57,6 +57,7 @@ import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
+import { disposeVirtualShadowClusters, encodeVirtualShadowClusters } from "./virtualShadowClusters";
 import { rawStorageBuffer } from "./rawStorageBuffer";
 import { setVirtualShadowMaterials, type VsmMaterialMask, type VsmMaterialState, type VsmStorage } from "./virtualShadowMaterial";
 import type { ViewportScale } from "./viewportScale";
@@ -420,6 +421,7 @@ class SceneShadows {
     const encoder = e._renderEncoder;
     this.shadows.markView(encoder, v.id, state);
     this.shadows.encodeView(encoder, v.id);
+    encodeVirtualShadowClusters(this.scene, this, encoder, v.id, state); // cluster casters' pairs (T25)
     this.raster.encode(encoder);
     const s = this.sun;
     s.normalBias = sun ? sun.normalBias : 0;
@@ -514,6 +516,7 @@ class SceneShadows {
   }
 
   dispose(): void {
+    disposeVirtualShadowClusters(this);
     this.feed.dispose();
     this.projection.dispose();
     this.raster.dispose();

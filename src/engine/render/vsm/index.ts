@@ -22,6 +22,7 @@
  * | `counters.ts` | T8 | Counter readback |
  * | `shadows.ts`, test | M4 lead | `createVirtualShadows`: composes the above behind this port (fake-device tests) |
  * | `raster.ts`, `project.ts`, `receiver.ts` | wave 2 (T11, T14, T15) | The raster, the projection, forward lookups |
+ * | `clusterPairs.ts`, test | wave 5 (T25) | Cluster casters crossed with a view's pages (kernels in `cull.ts`), drawn by the raster |
  *
  * Elsewhere in wave 1: T7 `core/graphics.ts` (`virtualShadows`) and the tier inspector; T9
  * `render/lights/virtualShadowRules.ts` (the tier table and the slot rule).
