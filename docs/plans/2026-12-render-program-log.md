@@ -838,3 +838,17 @@
 - **Cost:** ~17 buffer reads and 4 depth loads per shadowed local light per forward pixel, up to 8 lights a mesh.
 - **Limits:** probe captures read the previous frame's maps; forward draws mark no pages; no soft forward filtering.
 - **Checks:** typecheck clean after merge; 166 tests in 14 files; naga 28/28.
+
+## 2026-12-17: no-GPU program merged 0784 waves 4–5 (T33–T46, T48) and wave-3 leftovers
+
+- **Kernels** in `render/gi/`: screen probes, ray maths, probe trace, filter, gather, history, view kernels (ten entry
+  points), reflection rays, reflections, reflection denoise; WGSL valid under naga.
+- **Wiring:** `gi` frame-pass slot (`GiFramePasses`), `giCameraPlan`, plan passes (SSGI out; SSR out with traced
+  reflections), `giMaterial.ts` at layer 2, colour history copied before the transparent pass, nine GI views.
+- **Public:** `Graphics.globalIllumination`, `Graphics.tracedReflections`; ADR 0789 extended while still proposed.
+- **Deviations:** linear depth march for the screen trace (`gi/` can't import `manyLights/`); approximated texel solid
+  angles (8 storage buffers); outputs linear `rgba16float`, not pre-exposed (0707); two booleans, not a level override.
+- **Not built:** T47, the bilateral reflection pass, GI in hair/skin/eye, a GI reason for disabled editor views.
+- **To tune on a GPU:** `GI_RAY_GUIDE`, adaptive and plane thresholds, history lengths, screen steps, colour-history
+  mips; check row orientation, sky scaling, storage-texture limits, `RawTexture` storage views.
+- **Checks:** typecheck clean after merge; 288 tests in 20 files; 63 node bench tests.

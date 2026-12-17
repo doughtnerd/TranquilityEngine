@@ -4,7 +4,7 @@
 - **Date:** 2026-12-17
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0782, 0783, 0788
+- **Related:** 0782, 0783, 0784, 0788
 
 ## Context
 
@@ -25,6 +25,11 @@ We will add two public switches to `Graphics`, shaped like `Graphics.clusters`:
   `manyLights: "off"`), so every reader of the tier agrees; turning it back on restores the tier's own value.
 - The bench's `FeatureStation` (`station=shadows`, `station=lights`) and `BenchPath`'s `shadows=` and `lights=` flags
   use them.
+- **`Graphics.globalIllumination: boolean`** and **`Graphics.tracedReflections: boolean`** (default `true`, added for
+  ADR 0784's GI station while this record was still proposed): `false` forces the tier's `globalIllumination` or
+  `tracedReflections` to `"off"`; turning GI off also forces traced reflections off. Unsaved, reflected in
+  `Graphics.tier`, and a change bumps the graphics version like the others. The bench's `station=gi` and the
+  `--gi`/`--reflections` flags use them.
 
 ## Alternatives considered
 
