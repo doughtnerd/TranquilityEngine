@@ -821,10 +821,20 @@ const noop = (): void => {};
 
 const NO_VIEWS: readonly PlanarView[] = Object.freeze([]);
 
-/** A planar view's visibility view, filled by `fillVisibility` (kind `texture`: the render-texture camera path, §1.2). */
+/**
+ * A planar view's visibility view, filled by `fillVisibility` (kind `texture`: the render-texture camera path, §1.2),
+ * selecting one level coarser than its screen height says (§1.2's `lodBias` +1, `PLANAR_LEVEL_OFFSET`).
+ */
 function emptyVisibility(key: string): MutableVisibility {
-  return { key, kind: "texture", position: [0, 0, 0], viewProjection: new Float32Array(16), planes: new Float32Array(24), projection: "perspective", fovY: 1, orthoHalfHeight: 0, heightPx: 1, persistent: true, occlusion: false, near: 0.1, far: 1000, sx: 1, sy: 1 };
+  return { key, kind: "texture", position: [0, 0, 0], viewProjection: new Float32Array(16), planes: new Float32Array(24), projection: "perspective", fovY: 1, orthoHalfHeight: 0, heightPx: 1, persistent: true, occlusion: false, near: 0.1, far: 1000, sx: 1, sy: 1, levelOffset: PLANAR_LEVEL_OFFSET };
 }
+
+/**
+ * §1.2: a mirrored view draws its LOD groups one level coarser than their height in it chooses (the ADR's `lodBias` +1;
+ * HDRP's planar probes likewise take a LOD bias of their own in their frame settings). A reflection is seen at a slant
+ * and through a rougher surface; the level saves about a third of its vertices (§1.5's estimate).
+ */
+const PLANAR_LEVEL_OFFSET = 1;
 
 /**
  * T25: `v` from the mirrored view's camera just aimed: its eye, its view-projection, its frustum's six planes (Babylon's,

@@ -355,6 +355,7 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     const v = views[0]!;
     expect(v.camera).toBe(named<FrameGraphObjectRendererTask>("render1000").camera);
     expect(v.visibility).toMatchObject({ kind: "texture", projection: "perspective", occlusion: false });
+    expect(v.visibility.levelOffset).toBe(1); // §1.2: selected with lodBias +1, one level coarser
     expect(v.visibility.key).toMatch(/^planar:/);
     expect(v.objects).toBeNull(); // until the visibility chooses its list
     // The eye is the mirrored one; inside every plane: what the mirror shows; behind the mirror: outside one (the oblique near).

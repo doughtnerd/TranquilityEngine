@@ -100,6 +100,18 @@ describe("selectLevels", () => {
     expect(levelAt(0.5, { heights: HEIGHTS }, { ...TIER, lodFirstLevel: 7 })).toBe(2);
   });
 
+  it("draws a view's levelOffset levels coarser (a planar view's lodBias +1), clamped to the last level, never culling what the height draws", () => {
+    const planar = (offset: number) => ({ ...view({ persistent: false }), levelOffset: offset });
+    expect(levelAt(0.5, { heights: HEIGHTS }, TIER, planar(1))).toBe(1); // h = 1: level 0 in other views
+    expect(levelAt(2, { heights: HEIGHTS }, TIER, planar(1))).toBe(2); // h = 0.25: level 1
+    expect(levelAt(5, { heights: HEIGHTS }, TIER, planar(1))).toBe(2); // h = 0.1: already the last level
+    expect(levelAt(11, { heights: HEIGHTS }, TIER, planar(1))).toBe(LOD_CULLED); // culled stays culled
+    expect(levelAt(0.5, { heights: [0] }, TIER, planar(1))).toBe(0); // one level: drawn
+    expect(levelAt(0.5, { heights: HEIGHTS }, { ...TIER, lodFirstLevel: 1 }, planar(1))).toBe(1); // the tier's first level stays a floor, not added to
+    expect(levelAt(0.5, { heights: HEIGHTS, force: 0 }, TIER, planar(1))).toBe(0); // forceLevel still wins
+    expect(levelAt(0.5, { heights: HEIGHTS }, TIER, planar(0))).toBe(0);
+  });
+
   it("lets forceLevel win over distance, culling and the first level", () => {
     expect(levelAt(0.5, { heights: HEIGHTS, force: 2 })).toBe(2);
     expect(levelAt(100, { heights: HEIGHTS, force: 1 })).toBe(1);
