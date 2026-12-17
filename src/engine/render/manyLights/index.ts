@@ -110,6 +110,41 @@ export interface ManyLightsTexture {
 /** Makes a `width × height` lighting texture (`rgba16float`, storage and sampled). */
 export type ManyLightsTextureFactory = (width: number, height: number, label: string) => ManyLightsTexture;
 
+/** Volumetric fog's froxel grid for a view this frame (§7, T27; `render/volumetricGrid.ts`'s conventions). */
+export interface ManyLightsVolumeGrid {
+  /** Froxels across and down, and slices. */
+  readonly columns: number;
+  readonly rows: number;
+  readonly slices: number;
+  /** The slices' view-depth range, metres (Unreal's distribution, `sliceDepth`). */
+  readonly start: number;
+  readonly end: number;
+  /** Henyey–Greenstein's `g` (the fog's anisotropy). */
+  readonly anisotropy: number;
+  /** The fog's frame counter (the sampling points' jitter). */
+  readonly frame: number;
+}
+
+/**
+ * A view's froxel volume (§7, T27): half the fog's grid on each axis, its slices tiled as the fog's atlas
+ * (`tilesAcross` × `tilesDown` tiles of `columns × rows`, slice k at tile (k mod across, ⌊k / across⌋)), in an
+ * `rgba16float` texture of `width × height` texels (the used part from its top left): rgb the local lights' shadowed
+ * in-scatter (radiance per unit of scattering, the phase applied, not pre-exposed), a the froxel ratio.
+ */
+export interface ManyLightsVolume {
+  /** The renderer's texture (`ManyLightsTextureFactory`'s `sampled`). */
+  readonly texture: unknown;
+  readonly columns: number;
+  readonly rows: number;
+  readonly slices: number;
+  readonly tilesAcross: number;
+  readonly tilesDown: number;
+  readonly width: number;
+  readonly height: number;
+  /** Bumped when the texture is replaced. */
+  readonly version: number;
+}
+
 /** A view registered with `addView`. */
 export type ManyLightsViewId = number;
 
@@ -262,6 +297,12 @@ export interface ManyLights {
    * visible lists, shading and denoising, reading `inputs` and writing `outputs(view)`.
    */
   encodeView(encoder: GpuEncoder, view: ManyLightsViewId, inputs: ManyLightsViewInputs): void;
+  /**
+   * Records `view`'s froxel volume for volumetric fog's grid `grid` (§7, T27; `volume.ts`), after its `encodeView` this
+   * frame and on the same encoder (it reads the view's table, depth chain and maps). Null when the tier samples no
+   * volume (`volumeSamples` 0) or the view wasn't encoded this frame. The object is the view's, updated in place.
+   */
+  encodeVolume(encoder: GpuEncoder, view: ManyLightsViewId, grid: ManyLightsVolumeGrid): ManyLightsVolume | null;
   /** The textures `view`'s materials read (the same object each call, updated in place). */
   outputs(view: ManyLightsViewId): ManyLightsOutputs;
   /** `view`'s latest counters (one object per view, updated in place). */

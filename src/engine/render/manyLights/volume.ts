@@ -1,0 +1,393 @@
+/**
+ * The froxel volume (ADR 0783 §7, T27): volumetric fog's local lights, sampled and traced per froxel. Internal.
+ *
+ * **The grid** is half volumetric fog's on each axis (`volumeGrid`): one *sampling froxel* covers 2 × 2 × 2 of the fog's,
+ * laid out as the fog's atlas is (`volumetricGrid.ts`'s `froxelAtlas`: slices as tiles, nearly square). Each frame a
+ * sampling froxel's point moves within its block (the frame's Halton step plus a hash of the froxel), which the fog's
+ * temporal blend (0771) averages; the media pass reads the volume between sampling froxels (bilinear in a tile, the two
+ * nearest slices blended), so each fog froxel gathers from its nearest sampling froxels (the talk's p. 63).
+ *
+ * **Sampling** (`volume` kernel, one thread per sampling froxel): the froxel's point in the world (the fog's slice
+ * distribution, `mlVolumeDepth`, and the view's rays, `mlViewRay`); `samples` lights (the tier's `volumeSamples`) picked
+ * by weighted reservoir sampling over every `mlVolumeStride`-th light of the table from a random start (at most
+ * `VOLUME_CANDIDATES` a froxel), each weighed by its in-scatter's luminance there: colour × the glTF falloff × the cone
+ * × Henyey–Greenstein's phase toward the eye (the fog's own loop, `froxelPasses.ts`, with Babylon's falloff, as the
+ * surfaces have). Points and spots without an IES profile; area lights don't light the fog (nor did its loop).
+ * **Deviation:** the record picks from the froxel's grid cell; the light grid skips the empty air in front of the
+ * surfaces (its depth skip), which is where fog is, so the froxels walk the table with a stride instead.
+ *
+ * **Tracing** each pick through the visibility contract (`visibility.ts`) from the froxel's point toward a point on the
+ * light: the screen, then the light's virtual map, read at the froxel's footprint (`mlVsmFootprintScale`: the coarse
+ * mips; it reads what the surfaces' requests made resident and requests none), then the field. A light that casts no
+ * shadows is lit.
+ *
+ * **It writes** (`rgba16float`, storage) rgb: the estimate of the sampled lights' shadowed in-scatter, `Σ V·f / p / n`
+ * (radiance per unit of scattering, the phase applied, not pre-exposed: what the fog's `mycoVolLocalLights` returned),
+ * and a: the share of the picks that were lit (1 with none), the *froxel ratio* blended materials multiply their
+ * clustered lights by (§7).
+ *
+ * **Bindings** (group 0): params (`MlParams`, the view's), lights, the volume's parameters (`MlVolumeParams`), the output
+ * storage texture, then the sources' (the screen's chain, then the map's in the variants that have it,
+ * `TRACE_VARIANT`).
+ *
+ * References: Tatarchuk et al., "MegaLights", SIGGRAPH 2025 Advances, p. 58–63 (volume sampling and gathering);
+ * Wronski, "Volumetric Fog", SIGGRAPH 2014 (froxels). Ideas only.
+ */
+import type { GpuEncoder } from "../gpuKernels/commands";
+import { BUFFER, GpuKernel, type GpuBinding, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
+import { shaderSource } from "../shaderSource/shaderSource";
+import { DEPTH_DISTRIBUTION_SCALE, halton } from "../volumetricGrid";
+import type { ManyLightsTexture, ManyLightsVolume, ManyLightsVolumeGrid } from "./index";
+import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
+import { GOAL_SHORTEN, traceSources, TRACE_VARIANT, type TraceVirtualMaps } from "./trace";
+import { visibilityWgsl, type VisibilitySources } from "./visibility";
+
+/** The most lights a sampling froxel weighs (the stride grows past it). */
+export const VOLUME_CANDIDATES = 64;
+
+/** `MlVolumeParams` as words (all `f32`). */
+export const VOLUME_PARAMS = {
+  WORDS: 16,
+  COLUMNS: 0,
+  ROWS: 1,
+  SLICES: 2,
+  START: 3,
+  END: 4,
+  ANISOTROPY: 5,
+  SAMPLES: 6,
+  CANDIDATES: 7,
+  HALF_X: 8,
+  HALF_Y: 9,
+  HALF_Z: 10,
+  TILES_ACROSS: 11,
+  JITTER_X: 12,
+  JITTER_Y: 13,
+  JITTER_Z: 14,
+  FRAME: 15,
+} as const;
+
+/** The volume's rules (KSL; the tests run them as JavaScript). */
+export const VOLUME_RULES = shaderSource(/* KSL */ `
+FN(KF, mlVolumeDepth, KF w, KF slices, KF start, KF end) {
+  VAR(KF, s) = max(start, 1e-4);
+  VAR(KF, e) = max(end, s * 1.0001);
+  VAR(KF, scale) = (exp2(slices / ${DEPTH_DISTRIBUTION_SCALE}.0) - 1.0) / (e - s);
+  return s + (exp2(w / ${DEPTH_DISTRIBUTION_SCALE}.0) - 1.0) / scale;
+}
+
+FN(KV3, mlVolumePoint, KV3 cell, KV3 jitter, KV3 extent, KF slices) {
+  return KV3((cell.x + jitter.x) / extent.x, (cell.y + jitter.y) / extent.y, (cell.z + jitter.z) * slices / extent.z);
+}
+
+FN(KV2, mlVolumeTexel, KF i, KF j, KF k, KF halfX, KF halfY, KF tilesAcross) {
+  VAR(KF, ty) = floor((k + 0.5) / tilesAcross);
+  VAR(KF, tx) = k - ty * tilesAcross;
+  return KV2(tx * halfX + i, ty * halfY + j);
+}
+
+FN(KU, mlVolumeStride, KU count, KU candidates) {
+  VAR(KU, c) = max(candidates, 1u);
+  return max(1u, (count + c - 1u) / c);
+}
+
+FN(KF, mlHenyeyGreenstein, KF cosTheta, KF g) {
+  VAR(KF, g2) = g * g;
+  VAR(KF, d) = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+  return (1.0 - g2) / (12.566370614359172 * d * sqrt(d));
+}
+
+FN(KF, mlVolumeRatio, KF lit, KF picked) {
+  if (picked < 0.5) {
+    return 1.0;
+  }
+  return clamp(lit / picked, 0.0, 1.0);
+}
+`);
+
+/** The sampling froxels of a fog grid of `columns × rows × slices`: half on each axis, rounded up, and their atlas. */
+export function volumeGrid(columns: number, rows: number, slices: number): { x: number; y: number; z: number; tilesAcross: number; tilesDown: number; width: number; height: number } {
+  const x = Math.max(1, Math.ceil(columns / 2)), y = Math.max(1, Math.ceil(rows / 2)), z = Math.max(1, Math.ceil(slices / 2));
+  const tilesAcross = Math.max(1, Math.ceil(Math.sqrt(z)));
+  const tilesDown = Math.max(1, Math.ceil(z / tilesAcross));
+  return { x, y, z, tilesAcross, tilesDown, width: x * tilesAcross, height: y * tilesDown };
+}
+
+const WORKGROUP = 64;
+/** The volume kernel's own bindings; the sources' follow from here. */
+const FIRST_SOURCE_BINDING = 4;
+
+const PARAMS_STRUCT = /* wgsl */ `
+struct MlVolumeParams {
+  columns: f32,
+  rows: f32,
+  slices: f32,
+  start: f32,
+  end: f32,
+  anisotropy: f32,
+  samples: f32,
+  candidates: f32,
+  extent: vec3f,
+  tilesAcross: f32,
+  jitter: vec3f,
+  frame: f32,
+}
+`;
+
+function volumeWgsl(sources: VisibilitySources, mapped: boolean): { code: string; bindings: GpuBinding[] } {
+  const visibility = visibilityWgsl(sources, 0, FIRST_SOURCE_BINDING);
+  const code = /* wgsl */ `
+${manyLightsMathWgsl()}
+${VOLUME_RULES.text("wgsl")}
+${PARAMS_STRUCT}
+
+@group(0) @binding(0) var<storage, read> params: MlParams;
+@group(0) @binding(1) var<storage, read> lights: array<MlLight>;
+@group(0) @binding(2) var<storage, read> vparams: MlVolumeParams;
+@group(0) @binding(3) var volumeOut: texture_storage_2d<rgba16float, write>;
+
+${visibility.code}
+
+/** The light's in-scatter toward the eye at \`p\` (world), \`vdir\` from the eye: rgb, and its luminance in w. */
+fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f) -> vec4f {
+  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
+    return vec4f(0.0);
+  }
+  let d = light.position - p;
+  let d2 = dot(d, d);
+  let l = d / max(sqrt(d2), 1e-4);
+  let range = max(light.range, 1e-4);
+  var att = mlDistanceFalloff(d2, 1.0 / (range * range));
+  if (light.kind == ML_LIGHT_SPOT) {
+    att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
+  }
+  let f = light.color * (att * mlHenyeyGreenstein(dot(vdir, l), vparams.anisotropy));
+  return vec4f(f, mlLuminance(f));
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+  let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
+  let hx = u32(vparams.extent.x);
+  let hy = u32(vparams.extent.y);
+  let hz = u32(vparams.extent.z);
+  if (i >= hx * hy * hz) {
+    return;
+  }
+  let frame = u32(vparams.frame);
+  let cell = vec3f(f32(i % hx), f32((i / hx) % hy), f32(i / (hx * hy)));
+  let jitter = fract(vparams.jitter + vec3f(mlHashNumber(i, 0u, 0u, frame), mlHashNumber(i, 0u, 1u, frame), mlHashNumber(i, 0u, 2u, frame)));
+  let uvw = mlVolumePoint(cell, jitter, vparams.extent, vparams.slices);
+  let z = mlVolumeDepth(uvw.z, vparams.slices, vparams.start, vparams.end);
+  let pv = mlViewRay(uvw.x * params.size.x, uvw.y * params.size.y, params.size, params.projectX, params.projectY) * z;
+  let p = (params.inverseView * vec4f(pv, 1.0)).xyz;
+  let vdir = normalize(p - params.inverseView[3].xyz);
+  ${mapped ? "mlVsmFootprintScale = params.size.y / max(vparams.extent.y, 1.0);" : ""}
+
+  let n = min(u32(vparams.samples), ${MAX_SAMPLES}u);
+  let count = params.lightCount;
+  let stride = mlVolumeStride(count, u32(vparams.candidates));
+  var picks: array<vec4f, ${MAX_SAMPLES}>;
+  for (var k = 0u; k < n; k = k + 1u) {
+    picks[k] = mlReservoirStart(mlSampleNumber(mlHashNumber(i, 1u, 0u, frame), k, n));
+  }
+  for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
+    let w = mlVolumeInScatter(lights[j], p, vdir).w;
+    for (var k = 0u; k < n; k = k + 1u) {
+      picks[k] = mlReservoirStep(picks[k], f32(j), w);
+    }
+  }
+
+  var shadowed = vec3f(0.0);
+  var lit = 0.0;
+  var picked = 0.0;
+  for (var k = 0u; k < n; k = k + 1u) {
+    let r = picks[k];
+    if (r.x <= 0.0 || r.z < 0.0) {
+      continue;
+    }
+    let index = u32(r.z);
+    let light = lights[index];
+    let f = mlVolumeInScatter(light, p, vdir);
+    var visible = 1.0;
+    if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
+      var goal = light.position;
+      if (light.sourceRadius > 0.0) {
+        goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
+      }
+      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, p, mlShortenGoal(p, goal, ${GOAL_SHORTEN}), 0.0).x;
+    }
+    // f / p over the candidates, × the stride (each candidate stands for \`stride\` lights), over the n picks.
+    shadowed = shadowed + f.xyz * (visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
+    lit = lit + visible;
+    picked = picked + 1.0;
+  }
+  let texel = mlVolumeTexel(cell.x, cell.y, cell.z, vparams.extent.x, vparams.extent.y, vparams.tilesAcross);
+  textureStore(volumeOut, vec2i(texel), vec4f(shadowed, mlVolumeRatio(lit, picked)));
+}
+`;
+  const bindings: GpuBinding[] = [
+    { binding: 0, kind: "read" },
+    { binding: 1, kind: "read" },
+    { binding: 2, kind: "read" },
+    { binding: 3, kind: "writeTexture" },
+  ];
+  for (const b of visibility.bindings) bindings.push({ binding: b.binding, kind: b.kind });
+  return { code, bindings };
+}
+
+/** The volume kernel of trace variant `variant` (`TRACE_VARIANT`: the same sources as the surfaces' trace). */
+export function volumeKernel(variant: number): GpuKernelSpec {
+  const { code, bindings } = volumeWgsl(traceSources(variant), (variant & TRACE_VARIANT.VIRTUAL_MAP) !== 0);
+  return { label: "many lights volume", code, entryPoints: ["main"], bindings, workgroup: WORKGROUP };
+}
+
+/** Every variant's volume kernel, by variant: compiled with the module. */
+export function volumeKernels(): GpuKernelSpec[] {
+  const specs: GpuKernelSpec[] = [];
+  for (let v = 0; v < TRACE_VARIANT.COUNT; v++) specs.push(volumeKernel(v));
+  return specs;
+}
+
+/** What the volume reads: the view's params, the light table, the depth chain, the frame's maps (or null). */
+export interface VolumeInputs {
+  params: GpuBuffer;
+  lights: GpuBuffer;
+  chain: GpuBuffer;
+  /** Bumped when one above is replaced. */
+  version: number;
+  virtualMaps: TraceVirtualMaps | null;
+}
+
+type Resource = { binding: number; buffer?: GpuBuffer; view?: unknown };
+
+/** What `Volume.encode` hands out, updated in place. */
+type MutableVolume = { -readonly [K in keyof ManyLightsVolume]: ManyLightsVolume[K] };
+
+/** One view's froxel volume: its parameters, its texture (made, and made again larger, on demand) and its kernels. */
+export class Volume {
+  /** `MlVolumeParams`. */
+  readonly params: GpuBuffer;
+  /** The parameter words (`VOLUME_PARAMS`), filled by `paramWords`. */
+  private readonly floats = new Float32Array(VOLUME_PARAMS.WORDS);
+  private readonly kernels: GpuKernel[] = [];
+  private readonly groups: unknown[] = [];
+  private readonly boundVersion: number[] = [];
+  private readonly boundMaps: number[] = [];
+  private readonly boundTexture: number[] = [];
+  private readonly dispatches = [{ entry: "main", items: 0 }];
+  private texture: ManyLightsTexture | null = null;
+  private width = 0;
+  private height = 0;
+  private bound: VolumeInputs | null = null;
+  private variant = 0;
+  private readonly list: Resource[] = [];
+  readonly output: MutableVolume = { texture: null, columns: 0, rows: 0, slices: 0, tilesAcross: 1, tilesDown: 1, width: 0, height: 0, version: 0 };
+  private readonly resources = (): Resource[] => {
+    const b = this.bound!, l = this.list;
+    l.length = 0;
+    l.push({ binding: 0, buffer: b.params }, { binding: 1, buffer: b.lights }, { binding: 2, buffer: this.params }, { binding: 3, view: this.texture!.storage }, { binding: FIRST_SOURCE_BINDING, buffer: b.chain });
+    const m = b.virtualMaps;
+    if (this.variant & TRACE_VARIANT.VIRTUAL_MAP && m) {
+      const next = FIRST_SOURCE_BINDING + 1;
+      l.push(
+        { binding: next, buffer: m.maps },
+        { binding: next + 1, buffer: m.pageTable },
+        { binding: next + 2, buffer: m.lists },
+        { binding: next + 3, buffer: m.items },
+        { binding: next + 4, view: m.staticPool },
+        { binding: next + 5, view: m.compositePool },
+        { binding: next + 6, buffer: m.params },
+      );
+    }
+    return l;
+  };
+
+  constructor(
+    device: GpuDevice,
+    private readonly makeTexture: (width: number, height: number, label: string) => ManyLightsTexture,
+    private readonly retire: (texture: ManyLightsTexture) => void,
+  ) {
+    this.params = device.createBuffer({ size: VOLUME_PARAMS.WORDS * 4, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights volume params" });
+    for (let v = 0; v < TRACE_VARIANT.COUNT; v++) {
+      this.kernels.push(new GpuKernel(device, volumeKernel(v)));
+      this.groups.push(null);
+      this.boundVersion.push(-1);
+      this.boundMaps.push(-1);
+      this.boundTexture.push(-1);
+    }
+  }
+
+  get ready(): Promise<string[]> {
+    return Promise.all(this.kernels.map((k) => k.ready)).then((e) => e.flat());
+  }
+
+  /**
+   * This frame's parameters for fog grid `grid` and `samples` picks a froxel (written into the kept words, which the
+   * caller uploads): the sampling grid, its atlas, the frame's jitter (Halton 2, 3, 5 over 8 frames).
+   */
+  paramWords(grid: ManyLightsVolumeGrid, samples: number): Float32Array {
+    const f = this.floats, h = volumeGrid(grid.columns, grid.rows, grid.slices);
+    f[VOLUME_PARAMS.COLUMNS] = grid.columns;
+    f[VOLUME_PARAMS.ROWS] = grid.rows;
+    f[VOLUME_PARAMS.SLICES] = grid.slices;
+    f[VOLUME_PARAMS.START] = grid.start;
+    f[VOLUME_PARAMS.END] = grid.end;
+    f[VOLUME_PARAMS.ANISOTROPY] = grid.anisotropy;
+    f[VOLUME_PARAMS.SAMPLES] = samples;
+    f[VOLUME_PARAMS.CANDIDATES] = VOLUME_CANDIDATES;
+    f[VOLUME_PARAMS.HALF_X] = h.x;
+    f[VOLUME_PARAMS.HALF_Y] = h.y;
+    f[VOLUME_PARAMS.HALF_Z] = h.z;
+    f[VOLUME_PARAMS.TILES_ACROSS] = h.tilesAcross;
+    const step = grid.frame & 7;
+    f[VOLUME_PARAMS.JITTER_X] = halton(step + 1, 2);
+    f[VOLUME_PARAMS.JITTER_Y] = halton(step + 1, 3);
+    f[VOLUME_PARAMS.JITTER_Z] = halton(step + 1, 5);
+    f[VOLUME_PARAMS.FRAME] = grid.frame & 0xffffff;
+    return f;
+  }
+
+  /** Records the volume for `grid` (after `paramWords` was uploaded) and returns it. */
+  encode(encoder: GpuEncoder, inputs: VolumeInputs, grid: ManyLightsVolumeGrid): ManyLightsVolume {
+    const h = volumeGrid(grid.columns, grid.rows, grid.slices);
+    const o = this.output;
+    if (!this.texture || h.width > this.width || h.height > this.height) {
+      if (this.texture) this.retire(this.texture);
+      this.width = Math.max(this.width, h.width);
+      this.height = Math.max(this.height, h.height);
+      this.texture = this.makeTexture(this.width, this.height, "many lights volume");
+      o.texture = this.texture.sampled;
+      o.version++;
+    }
+    o.columns = h.x;
+    o.rows = h.y;
+    o.slices = h.z;
+    o.tilesAcross = h.tilesAcross;
+    o.tilesDown = h.tilesDown;
+    o.width = this.width;
+    o.height = this.height;
+    const maps = inputs.virtualMaps;
+    const v = maps ? TRACE_VARIANT.VIRTUAL_MAP : 0;
+    const kernel = this.kernels[v]!;
+    const mapsVersion = maps ? maps.version : -1;
+    if (inputs.version !== this.boundVersion[v] || mapsVersion !== this.boundMaps[v] || o.version !== this.boundTexture[v] || inputs !== this.bound || this.groups[v] === null) {
+      this.boundVersion[v] = inputs.version;
+      this.boundMaps[v] = mapsVersion;
+      this.boundTexture[v] = o.version;
+      this.bound = inputs;
+      this.variant = v;
+      kernel.invalidate();
+      this.groups[v] = kernel.group("volume", this.resources);
+    }
+    this.dispatches[0]!.items = h.x * h.y * h.z;
+    kernel.encode(encoder, this.groups[v], this.dispatches);
+    return o;
+  }
+
+  dispose(): void {
+    for (const k of this.kernels) k.dispose();
+    this.params.destroy();
+    if (this.texture) this.texture.destroy();
+    this.texture = null;
+  }
+}

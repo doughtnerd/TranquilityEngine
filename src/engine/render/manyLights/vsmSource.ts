@@ -91,12 +91,15 @@ function sharedWgsl(): string {
 
 /**
  * The receiver's footprint in metres at world point `p` (the trace kernel's pixel footprint: view depth × 2 tan(fovY/2)
- * / height). Needs the including kernel's `params` (`MlParams`).
+ * / height), times `mlVsmFootprintScale` (1; the froxel volume sets it to a froxel's height in pixels, T27, so its rays
+ * read the coarse mips). Needs the including kernel's `params` (`MlParams`).
  */
 const FOOTPRINT_WGSL = /* wgsl */ `
+var<private> mlVsmFootprintScale: f32 = 1.0;
+
 fn mlVsmFootprint(p: vec3f) -> f32 {
   let z = max((params.view * vec4f(p, 1.0)).z, 0.0);
-  return z * 2.0 * params.projectY / max(params.size.y, 1.0);
+  return z * 2.0 * params.projectY / max(params.size.y, 1.0) * mlVsmFootprintScale;
 }
 `;
 

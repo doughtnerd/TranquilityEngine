@@ -144,6 +144,30 @@ describe("createManyLights", () => {
     ml.encodeView(plain, v, inputs);
     expect(plain.log.filter((l) => l.startsWith("pipeline main")).length).toBe(steps.filter((l) => l.startsWith("pipeline main")).length - 1);
   });
+  it("records the froxel volume after the view's passes, with its maps; none before them or on a tier without it (T27)", () => {
+    const grid = { columns: 160, rows: 90, slices: 64, start: 0.5, end: 100, anisotropy: 0.2, frame: 3 };
+    const { gpu, ml, textures } = setup("medium");
+    ml.setLights([light(0)], 1);
+    const v = ml.addView()!;
+    ml.setView(v, state());
+    expect(ml.encodeVolume(gpu.encoder(), v, grid)).toBeNull(); // not encoded this frame
+    ml.encodeView(gpu.encoder(), v, inputs);
+    const enc = gpu.encoder();
+    const volume = ml.encodeVolume(enc, v, grid)!;
+    expect(enc.log.filter((l) => l.startsWith("pipeline"))).toEqual(["pipeline main"]);
+    expect(volume).toMatchObject({ columns: 80, rows: 45, slices: 32, version: 1 });
+    expect(textures.at(-1)).toBe("many lights volume 480x270");
+    expect(gpu.commands.writes.at(-1)!.buffer.label).toBe("many lights volume params");
+    // The next frame wants its own encodeView first.
+    ml.setView(v, state());
+    expect(ml.encodeVolume(gpu.encoder(), v, grid)).toBeNull();
+    const low = setup("low");
+    const lv = low.ml.addView()!;
+    low.ml.setView(lv, state());
+    low.ml.encodeView(low.gpu.encoder(), lv, inputs);
+    expect(low.ml.encodeVolume(low.gpu.encoder(), lv, grid)).toBeNull();
+  });
+
   it("writes the view's parameters: tiles, the tier, the sample grid, the cut on the first frame", () => {
     for (const q of ["low", "medium", "high"] as ManyLightsLevel[]) {
       const { gpu, ml } = setup(q);
