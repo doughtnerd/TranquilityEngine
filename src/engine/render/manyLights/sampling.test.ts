@@ -118,7 +118,8 @@ describe("the sampling kernel", () => {
     const code = SAMPLING_KERNEL.code;
     for (const b of SAMPLING_KERNEL.bindings) {
       const decl = new RegExp(`@binding\\(${b.binding}\\) var(<storage, read>|<storage, read_write>)? \\w+: (texture_2d<f32>|\\S+)`).exec(code)![0];
-      if (b.kind === "texture") expect(decl).toContain("texture_2d<f32>");
+      if (b.kind === "texture" || b.kind === "filterTexture") expect(decl).toContain("texture_2d<f32>");
+      else if (b.kind === "sampler") expect(decl).toContain("sampler");
       else expect(decl).toContain(b.kind === "read" ? "<storage, read>" : "<storage, read_write>");
     }
     expect(code).toContain(`var listed: array<vec4f, ${MAX_SAMPLES}>`);
@@ -128,14 +129,14 @@ describe("the sampling kernel", () => {
     const gpu = fakeGpu();
     const sampling = new Sampling(gpu.device);
     const b = (label: string) => ({ label, destroy() {} });
-    const inputs: SamplingInputs = { params: b("p"), lights: b("l"), cells: b("c"), pool: b("pool"), lists: b("lists"), noise: b("n"), samples: b("s"), counters: b("k"), depth: {}, normals: {}, reflectivity: {}, version: 1 };
+    const inputs: SamplingInputs = { params: b("p"), lights: b("l"), cells: b("c"), pool: b("pool"), lists: b("lists"), noise: b("n"), samples: b("s"), counters: b("k"), depth: {}, normals: {}, reflectivity: {}, cookieAtlas: { atlas: 1 }, cookieSampler: {}, version: 1 };
     sampling.encode(gpu.encoder(), inputs, 854, 480);
     const made = gpu.made.length;
     const enc = gpu.encoder();
     sampling.encode(enc, inputs, 854, 480);
     expect(gpu.made.length).toBe(made);
     expect(enc.log).toEqual(["begin", "pipeline main", "group", `dispatch ${Math.ceil((854 * 480) / 64)} 1`, "end"]);
-    expect(gpu.groups.at(-1)!.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(gpu.groups.at(-1)!.entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     sampling.encode(gpu.encoder(), { ...inputs, version: 2 }, 854, 480);
     expect(gpu.made.slice(made)).toEqual(["createBindGroup"]);
   });

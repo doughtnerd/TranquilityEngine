@@ -32,6 +32,7 @@
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
+import type { CookieRect } from "../lights/cookies";
 import type { ManyLightsLevel } from "../lights/manyLightRules";
 import type { TraceDistanceField } from "./sdfSource";
 
@@ -49,11 +50,20 @@ export interface ManyLightDescription {
   readonly type: ManyLightType;
   /** World position (an area light's centre). */
   readonly position: ArrayLike<number>;
-  /** Unit direction it shines along: a spot's and an area light's node +Z. Ignored for point lights. */
+  /** Unit direction it shines along: a spot's and an area light's node +Z (a point light's too, read with a cookie). */
   readonly direction: ArrayLike<number>;
-  /** An area light's unit X and Y axes (its node's, normalised). Ignored for point and spot lights. */
+  /**
+   * An area light's unit X and Y axes (its node's, normalised); a point or spot light's node X and Y, read only with a
+   * cookie (its u and v, ADR 0785 §2.3).
+   */
   readonly axisX: ArrayLike<number>;
   readonly axisY: ArrayLike<number>;
+  /**
+   * Its cookie's rectangle in the cookie atlas this frame (ADR 0785 §2.4, T20; a spot's 2D cookie, a point light's
+   * octahedral square, a rectangle area light's prefiltered chain), or null/absent without one. The kernels bind the
+   * atlas (`ManyLightsViewState.cookieAtlas`).
+   */
+  readonly cookie?: CookieRect | null;
   /** An area light's shape and size in metres (`Light.areaShape`, `width`, `height`). */
   readonly areaShape: "rectangle" | "disc" | "tube";
   readonly width: number;
@@ -314,6 +324,13 @@ export interface ManyLights {
    * calls do nothing). Until then area lights shade their diffuse only.
    */
   setAreaTables(ltc1: ArrayLike<number>, ltc2: ArrayLike<number>): void;
+
+  /**
+   * The cookie atlas (ADR 0785 §2.2, T20): a filterable `texture_2d<f32>` view with its mips (`rgba8unorm-srgb`), which
+   * the lights' `cookie` rectangles index, or null without one (lights' cookies are then not read). Bind groups follow
+   * when the view changes.
+   */
+  setCookieAtlas(atlas: unknown): void;
 
   /** A view. Null when full. */
   addView(): ManyLightsViewId | null;

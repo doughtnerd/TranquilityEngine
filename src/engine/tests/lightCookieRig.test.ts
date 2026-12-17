@@ -5,6 +5,7 @@ import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import type { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer.js";
 import type { Light as BabylonLight } from "@babylonjs/core/Lights/light.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +15,8 @@ import { MycoAreaLight } from "../render/babylon/areaLightShapes";
 import { COOKIE_KINDS, COOKIE_ROW_FLOATS, cookieOf, cookieTable } from "../render/babylon/cookieLights";
 import { setGiLights, type GiSun } from "../render/babylon/giLightFeed";
 import { BabylonLighting } from "../render/babylon/lighting";
+import { manyLightsFeed } from "../render/babylon/manyLightsFeed";
+import { setManyLightsView } from "../render/babylon/manyLightsMaterial";
 import { GI_LIGHT, GI_LIGHT_KIND, GiLightTable } from "../render/gi/lights";
 import type { CookieImage } from "../render/lights/cookieTexels";
 
@@ -196,5 +199,38 @@ describe("light cookies and area shapes in the lighting rig (ADR 0785 §2.4, §3
     disc.areaShape = "rectangle";
     sync();
     expect(shape("disc")).toBe(0);
+  });
+
+  it("feeds cookie point and spot lights to the many-lights pass with their rectangle, traced, scene lights all the same (ADR 0785 T20)", async () => {
+    // A WebGPU device with compute shaders, as the pass needs; the container's storage buffers go nowhere.
+    Object.defineProperty(babylon, "isWebGPU", { get: () => true });
+    babylon.getCaps().supportComputeShaders = true;
+    Object.assign(babylon, { _device: {}, _storageBuffers: [], createStorageBuffer: () => ({}), updateStorageBuffer: () => {}, clearStorageBuffer: () => {} });
+    Graphics.quality = "High"; // manyLights with TAA, shadow maps, cookies
+    light({ type: "spot", cookie: "blinds.png", castShadows: true, spotAngle: 50 }, "beam", [1, 2, 3]);
+    light({ type: "point", cookie: "glass.png" }, "glass", [4, 0, 0]);
+    light({ type: "point" }, "lantern", [8, 0, 0]);
+    const camera = new TargetCamera("view", new Vector3(0, 0, -5), scene);
+    camera.computeWorldMatrix();
+    const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+    setManyLightsView(scene, camera, { diffuse: t, specular: t });
+    await settle(camera);
+    const feed = manyLightsFeed(scene);
+    const fed = (name: string) => {
+      const babylonLight = byName(name) ?? container()!.lights.find((l) => l.name === `light:${name}`)!;
+      const i = feed.ids.slice(0, feed.count).indexOf(babylonLight.uniqueId);
+      return i < 0 ? null : feed.lights[i]!;
+    };
+    expect(container()!.lights.map((l) => l.name)).toEqual(["light:lantern"]); // the cookie lights are scene lights
+    const size = cookieTable(scene).atlas!.getSize().width;
+    for (const name of ["beam", "glass"]) {
+      const d = fed(name), r = row(name)!;
+      expect(d, name).not.toBeNull();
+      // The very rectangle the forward row reads (its r0, in atlas UV).
+      expect([d!.cookie!.x / size, d!.cookie!.y / size, d!.cookie!.width / size, d!.cookie!.height / size], name).toEqual([...r.subarray(0, 4)]);
+    }
+    expect(fed("lantern")!.cookie ?? null).toBeNull();
+    expect(fed("beam")!.castShadows).toBe(true);
+    expect(byName("beam")!.shadowEnabled).toBe(false); // traced by the pass, as the container's are: no shadow map
   });
 });

@@ -448,6 +448,13 @@ test("a path run with shadows= or lights= compares only with a baseline of the s
   assert.deepEqual(compare(report(), report()).mismatch, []); // reports from before the flags
 });
 
+test("a path run with ADR 0785's planar=, cookies=, tubes= or decals= compares only with a baseline of the same setting", () => {
+  for (const flag of ["planar", "cookies", "tubes", "decals"]) {
+    assert.deepEqual(compare(report({ [flag]: "off" }), report({ [flag]: "off" })).mismatch, []);
+    assert.match(compare(report({ [flag]: "off" }), report()).mismatch.join(), new RegExp(`${flag}: undefined in the baseline, "off" now`));
+  }
+});
+
 // --- The shadow and many-lights stations (ADR 0782 §10, 0783 §11) -------------------------------------------------------
 
 const SHADOW_VIEWS = ["plaza", "walk", "car", "turn", "cut", "moon", "spots"];

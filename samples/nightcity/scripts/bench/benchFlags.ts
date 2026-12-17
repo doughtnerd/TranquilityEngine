@@ -34,6 +34,11 @@
 //                        90: one full turn in a second and a half); `frames` is the path's (default 600 in a station),
 //                        `warmup` and `settle` as for the path; station=shadows|lights: `still` is each still view's
 //                        sampled frames (default 120), the other views' come from their motion (FeatureStation.ts)
+//   planar=on|off        ADR 0785 §8, on the path and the poses: the city's planar reflection probes (shop windows, the
+//                        station 8 mirror) left on or turned off, so each feature's cost is an A/B in the build log
+//   cookies=on|off       the floodlights' and fan lights' cookies kept or cleared
+//   tubes=on|off         the signs' tube lights on or off
+//   decals=on|off        the street's manhole decals (colour and normal) on or off
 //   report=post          also POST the report to the server that served the page (tools/nightcity-bench/run.mjs --serve)
 
 export type BenchKind = "path" | "poses";
@@ -43,6 +48,11 @@ export type ShadowsFlag = "ab" | "vsm" | "cascades";
 export type LightsFlag = "ab" | "sampled" | "clustered";
 export type GiFlag = "ab" | "off" | "low" | "medium" | "high";
 export type ReflectionsFlag = "off" | "medium" | "high";
+/** ADR 0785 §8: one of the city's features as built (`on`) or turned off. */
+export type FeatureFlag = "on" | "off";
+/** The ADR 0785 features the bench can turn off, by flag. */
+export const CONTENT_FLAGS = ["planar", "cookies", "tubes", "decals"] as const;
+export type ContentFlag = (typeof CONTENT_FLAGS)[number];
 
 export interface BenchFlags {
   readonly bench: BenchKind;
@@ -67,6 +77,8 @@ export interface BenchFlags {
   readonly gi: GiFlag | null;
   /** `reflections=`, or null when absent. */
   readonly reflections: ReflectionsFlag | null;
+  /** ADR 0785 §8: `planar=`, `cookies=`, `tubes=` and `decals=`, each null when absent (the city as built). */
+  readonly content: Readonly<Record<ContentFlag, FeatureFlag | null>>;
   readonly still: number;
   readonly turn: number;
 }
@@ -121,6 +133,12 @@ export function readBenchFlags(search: string): BenchFlags | null {
     lights: choice<LightsFlag>("lights", ["ab", "sampled", "clustered"]),
     gi: choice<GiFlag>("gi", ["ab", "off", "low", "medium", "high"]),
     reflections: choice<ReflectionsFlag>("reflections", ["off", "medium", "high"]),
+    content: {
+      planar: choice<FeatureFlag>("planar", ["on", "off"]),
+      cookies: choice<FeatureFlag>("cookies", ["on", "off"]),
+      tubes: choice<FeatureFlag>("tubes", ["on", "off"]),
+      decals: choice<FeatureFlag>("decals", ["on", "off"]),
+    },
     still: count("still", 120, 2),
     turn: count("turn", 90, 2),
   };

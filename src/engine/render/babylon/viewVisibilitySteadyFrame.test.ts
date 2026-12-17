@@ -8,6 +8,7 @@
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MESHES_SPEC } from "../../../plugins/meshes/runtime";
@@ -25,6 +26,8 @@ import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 import type { ProbeCaptureView } from "./probes";
 import { ViewVisibility } from "./viewVisibility";
+import { provideFramePasses, type PlanarFramePasses, type PlanarView } from "./framePasses";
+import { makeView } from "../visibility/views";
 
 const FILES = /render\/babylon\/(viewVisibility|viewObjects|featureSet)\.ts/;
 /** The visibility stage under it: views, selection, occlusion, membership, and the camera's pixel size. */
@@ -127,6 +130,58 @@ describe("a steady frame of the per-view visibility (W2-A, zero allocation)", ()
     expect(visibility.of(views[1])).toBeUndefined();
     expect(visibility.of(views[0])?.visibility.key).toBe(`${eye.gameObject.id}/camera`);
   }, 120_000);
+  it("selects each planar view as a view of its own and hands it its list (ADR 0785 T25)", async () => {
+    const eye = GameObject.create("eye").addComponent(Camera);
+    eye.projection = "perspective";
+    for (let i = 0; i < 6; i++) {
+      // Three in front of the camera (+Z), three behind it.
+      const node = GameObject.create(`g${i}`);
+      node.transform!.position.set(0, 0, i < 3 ? 5 + i : -5 - i);
+      node.addComponent(LODGroup).fade = "none";
+      GameObject.create(`r${i}`, { parent: node }).addBehavior(MeshRenderer, { mesh: "builtin:cube" });
+    }
+    await _startWorldService(engine.world, VISIBILITY_SERVICE_ID);
+    const features = new RenderFeatureSet([eagerFeature(MESHES_SPEC, meshes)], [], null as unknown as BabylonFeatureHost);
+    const noCaptures: ProbeCaptureView[] = [];
+    const visibility = new ViewVisibility({
+      engine: nullEngine,
+      scene,
+      frame: { cascades: null } as { cascades: null },
+      probes: { captures: () => noCaptures },
+      features,
+      policy: () => ({ sceneView: false, sceneVisibility: SCENE_VISIBILITY_OFF }),
+      refillCasters: () => {},
+    });
+    const main: CameraView = { camera: new TargetCamera("eye", new Vector3(0, 0, -1), scene), viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: null, effects: null, toneMapping: "neutral", exposure: 1 };
+    // A planar view of the main camera looking the other way (a mirror behind it): it sees what the camera doesn't.
+    const planarView: PlanarView = {
+      camera: new TargetCamera("planar", new Vector3(0, 0, 0), scene),
+      visibility: makeView({ key: "planar:test:0", kind: "texture", position: [0, 0, 0], right: [-1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1], projection: "perspective", fovY: 1, orthoHalfHeight: 0, near: 0.1, far: 100, widthPx: 320, heightPx: 180, persistent: true, occlusion: false }),
+      objects: null,
+    };
+    const asked: unknown[] = [];
+    const planar = { request: () => null, add: () => ({ reads: [] }), views: (camera: unknown) => (asked.push(camera), camera === main.camera ? [planarView] : []) } as unknown as PlanarFramePasses;
+    const unprovide = provideFramePasses(scene, "planar", planar);
+    const rect = { x: 0, y: 0, width: 1, height: 1 };
+    const planned = [{ camera: eye, output: { kind: "canvas" as const, rect }, editorContent: false }];
+    for (let i = 0; i < 3; i++) {
+      engine.step(1 / 60);
+      meshes.sync(engine.world);
+      visibility.apply(engine.world, planned, [main]);
+    }
+    unprovide();
+    expect(asked).toContain(main.camera);
+    expect(planarView.objects).not.toBeNull();
+    // Each view draws its own pass source (its key in the name), holding the instances its own selection kept: the
+    // camera the three in front, the planar view the three behind.
+    const zs = (list: readonly unknown[] | null | undefined) =>
+      (list as Mesh[]).flatMap((m) => m.thinInstanceGetWorldMatrices().slice(0, m.thinInstanceCount).map((w) => Math.sign(w.m[14]!)));
+    expect((main.objects as Mesh[]).map((m) => m.name)).toEqual(["batch:cube:/camera"].map((n) => n.replace("/", `${eye.gameObject.id}/`)));
+    expect((planarView.objects as Mesh[]).map((m) => m.name)).toEqual(["batch:cube:planar:test:0"]);
+    expect(zs(main.objects)).toEqual([1, 1, 1]);
+    expect(zs(planarView.objects)).toEqual([-1, -1, -1]);
+  });
+
   // The open part of the note above: the visibility stage itself (`visibility/views.ts`'s `cameraView`, the service's
   // `run`, `select` and `gather`, occlusion's `occlude`, the camera's pixel size). Before, with the main camera, a second
   // camera and occlusion on (the High tier), sampled over these 400 frames: see the commit that made this pass.

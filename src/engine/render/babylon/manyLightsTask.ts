@@ -54,6 +54,7 @@ import type { GeometryHandles } from "./geometryPasses";
 import { sceneDistanceField } from "./distanceFieldTask";
 import { setManyLightsView } from "./manyLightsMaterial";
 import { manyLightsFeed } from "./manyLightsFeed";
+import { cookieTable } from "./cookieLights";
 import { cameraJitter } from "./taaJitter";
 import { virtualShadowLocalMap, virtualShadowMapsFor } from "./virtualShadowTask";
 import type { ViewportScale } from "./viewportScale";
@@ -120,6 +121,9 @@ class ManyLightsHost {
   private fed = -1;
   /** This module asked for the area lights' LTC tables. */
   private tablesAsked = false;
+  /** ADR 0785 T20: the cookie atlas's GPU texture the module was last given, and its view (made once a texture). */
+  private cookieSource: GpuTextureLike | null = null;
+  private cookieView: unknown = null;
   /** The tasks of the scene's graphs (the views whose counters sum, and whose debug image a camera has). */
   readonly tasks: ManyLightsTask[] = [];
   /** The camera whose view shows a debug image or runs reference mode (the editor's scene view, T24), and which. */
@@ -204,6 +208,14 @@ class ManyLightsHost {
     if (!module || feed.frame === this.fed) return;
     this.fed = feed.frame;
     module.setLights(feed.lights, feed.count);
+    // ADR 0785 T20: the scene's cookie atlas, which the fed lights' rectangles point into (a new view only when Babylon
+    // made a new texture: the atlas resized).
+    const gpu = gpuTextureOf(cookieTable(this.scene).atlas?.getInternalTexture() as never);
+    if (gpu !== this.cookieSource) {
+      this.cookieSource = gpu;
+      this.cookieView = gpu ? gpu.createView() : null;
+    }
+    module.setCookieAtlas(this.cookieView);
     if (feed.areas > 0 && !this.tablesAsked) {
       // T23: the first area light asks for Babylon's LTC tables, the materials' copy (area lights shade their diffuse
       // only until they come).

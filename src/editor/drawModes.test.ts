@@ -1,6 +1,9 @@
 // ADR 0674, 0690 §8, 0781 §5, 0784 §11, 0782, 0783 §10: the View menu's draw modes; the cluster and distance field views offered only where they draw.
 import { describe, expect, it } from "vitest";
-import { drawModeChoices } from "./drawModes";
+import { drawModeChoices, type DrawModeChoice } from "./drawModes";
+
+/** Every mode but planar reflections' views, which are listed before they draw (ADR 0785, T25). */
+const drawn = (m: DrawModeChoice): boolean => !m.mode.startsWith("planar");
 
 describe("the View menu's draw modes", () => {
   it("lists shaded, overdraw, the lightmap views and the cluster views, in order", () => {
@@ -38,11 +41,13 @@ describe("the View menu's draw modes", () => {
       ["giHistory", "GI history"],
       ["giReflectionRays", "GI reflection rays"],
       ["giReference", "GI reference"],
+      ["planarVisibility", "Planar reflection culling"],
+      ["planarProbes", "Planar reflection probes"],
     ]);
   });
 
   it("offers every mode where clusters draw (WebGPU)", () => {
-    expect(drawModeChoices(null, null, null, null).every((m) => m.unavailable === null)).toBe(true);
+    expect(drawModeChoices(null, null, null, null).filter(drawn).every((m) => m.unavailable === null)).toBe(true);
     expect(drawModeChoices(null, null, null, null).find((m) => m.mode === "clusterLevels")!.title).toMatch(/level of detail/);
   });
 
@@ -55,7 +60,7 @@ describe("the View menu's draw modes", () => {
       [reason, reason],
       [reason, reason],
     ]);
-    expect(modes.filter((m) => !m.mode.startsWith("cluster")).every((m) => m.unavailable === null)).toBe(true);
+    expect(modes.filter((m) => drawn(m) && !m.mode.startsWith("cluster")).every((m) => m.unavailable === null)).toBe(true);
   });
 
   it("disables the distance field views alone where the field can't run, with the reason as their tooltip", () => {
@@ -67,7 +72,7 @@ describe("the View menu's draw modes", () => {
       ["fieldMeshes", reason, reason],
       ["fieldUpdate", reason, reason],
     ]);
-    expect(modes.filter((m) => !m.mode.startsWith("field")).every((m) => m.unavailable === null)).toBe(true);
+    expect(modes.filter((m) => drawn(m) && !m.mode.startsWith("field")).every((m) => m.unavailable === null)).toBe(true);
     // Both reasons at once: each group carries its own.
     const both = drawModeChoices("no clusters", "no field", null, null);
     expect(both.find((m) => m.mode === "clusters")!.unavailable).toBe("no clusters");
@@ -87,7 +92,7 @@ describe("the View menu's draw modes", () => {
     const modes = drawModeChoices(null, null, reason, null);
     const vsm = modes.filter((m) => m.mode.startsWith("vsm"));
     expect(vsm.map((m) => [m.mode, m.unavailable, m.title])).toEqual(["vsmLevel", "vsmPage", "vsmCache", "vsmPool", "vsmRays"].map((mode) => [mode, reason, reason]));
-    expect(modes.filter((m) => !m.mode.startsWith("vsm")).every((m) => m.unavailable === null)).toBe(true);
+    expect(modes.filter((m) => drawn(m) && !m.mode.startsWith("vsm")).every((m) => m.unavailable === null)).toBe(true);
     // Where they run, each says what its colours mean.
     const on = drawModeChoices("no clusters", "no field", null, null);
     expect(on.find((m) => m.mode === "vsmCache")!.title).toMatch(/green kept from an earlier frame, red drawn this frame, yellow/);
@@ -100,7 +105,7 @@ describe("the View menu's draw modes", () => {
     const lights = modes.filter((m) => m.mode.startsWith("lights"));
     expect(lights.map((m) => m.mode)).toEqual(["lightsComplexity", "lightsPicked", "lightsListed", "lightsTrace", "lightsNoisy", "lightsHistory", "lightsRatio", "lightsReference"]);
     expect(lights.every((m) => m.unavailable === reason && m.title === reason)).toBe(true);
-    expect(modes.filter((m) => !m.mode.startsWith("lights")).every((m) => m.unavailable === null)).toBe(true);
+    expect(modes.filter((m) => drawn(m) && !m.mode.startsWith("lights")).every((m) => m.unavailable === null)).toBe(true);
     // Where the pass runs, each says what its colours mean, whatever the other groups' reasons.
     const on = drawModeChoices("no clusters", "no field", "no vsm", null);
     expect(on.find((m) => m.mode === "lightsTrace")!.title).toMatch(/red blocked on screen, green clear on screen, blue a virtual shadow map, cyan the distance field, magenta nothing knew/);
@@ -112,6 +117,14 @@ describe("the View menu's draw modes", () => {
     const reason = "Dynamic GI runs on WebGPU only.";
     const modes = drawModeChoices(null, null, null, null, reason);
     expect(modes.filter((m) => m.mode.startsWith("gi")).every((m) => m.unavailable === reason && m.title === reason)).toBe(true);
-    expect(modes.filter((m) => !m.mode.startsWith("gi")).every((m) => m.unavailable === null)).toBe(true);
+    expect(modes.filter((m) => drawn(m) && !m.mode.startsWith("gi")).every((m) => m.unavailable === null)).toBe(true);
+  });
+
+  it("lists planar reflections' views disabled, with why, whatever the other groups' reasons (ADR 0785, T25)", () => {
+    for (const modes of [drawModeChoices(null, null, null, null, null), drawModeChoices("a", "b", "c", "d", "e")]) {
+      const planar = modes.filter((m) => m.mode.startsWith("planar"));
+      expect(planar.map((m) => m.mode)).toEqual(["planarVisibility", "planarProbes"]);
+      expect(planar.every((m) => m.unavailable !== null && m.title === m.unavailable && /planar/i.test(m.unavailable))).toBe(true);
+    }
   });
 });

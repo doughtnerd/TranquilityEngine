@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Assets, Engine, FogVolume, GameObject, Light, LODGroup, MeshRenderer, ReflectionProbe, SceneManager, SkinnedMeshRenderer } from "../../myco";
+import { Assets, DecalProjector, Engine, FogVolume, GameObject, Light, LODGroup, MeshRenderer, PlanarReflectionProbe, ReflectionProbe, SceneManager, SkinnedMeshRenderer } from "../../myco";
 import { readProject } from "../../node/projectFolder";
 import { parseGraphics } from "../core/graphics";
 import { settingsIssues } from "../core/settings";
@@ -20,7 +20,10 @@ import { parseSky } from "../sky/skyFormat";
 import { cityClock } from "../../../samples/nightcity/scripts/cityClock";
 import { SidewalkWalker } from "../../../samples/nightcity/scripts/behaviors/SidewalkWalker";
 import { NeonSign } from "../../../samples/nightcity/scripts/behaviors/NeonSign";
+import { FanLight } from "../../../samples/nightcity/scripts/behaviors/FanLight";
 import { NON_SIGN_EMISSIVE } from "../../../samples/nightcity/scripts/bench/FeatureStation";
+import { readBenchFlags } from "../../../samples/nightcity/scripts/bench/benchFlags";
+import { applyContentFlags } from "../../../samples/nightcity/scripts/bench/benchCamera";
 
 // Every script the sample's scene names registers here.
 import.meta.glob("../../../samples/nightcity/scripts/**/*.ts", { eager: true });
@@ -146,7 +149,8 @@ describe("night city sample", () => {
     const points = lights.filter((l) => l.type === "point"), spots = lights.filter((l) => l.type === "spot");
     expect(points.length).toBe(400);
     expect(points.every((l) => !l.castShadows && l.range > 0)).toBe(true);
-    expect(spots.filter((l) => !l.castShadows).length).toBe(120);
+    // 120 headlights and downlights, and ADR 0785's 8 ceiling-fan lights (their cookie turned by FanLight).
+    expect(spots.filter((l) => !l.castShadows).length).toBe(128);
     expect(spots.filter((l) => l.castShadows).length).toBe(16);
     expect(spots.every((l) => l.range > 0)).toBe(true);
     const moon = lights.filter((l) => l.type === "directional");
@@ -159,6 +163,20 @@ describe("night city sample", () => {
     expect(allOf(SidewalkWalker).length).toBe(250);
     expect(allOf(FogVolume).length).toBeGreaterThanOrEqual(40);
     expect(allOf(ReflectionProbe).length).toBeGreaterThanOrEqual(16);
+    // ADR 0785 §8: cookies on the 16 floodlights and the 8 fan lights, tube lights in 24 signs, planar probes on 4 shop
+    // windows of the wet avenue and a mirror on the sign wall's street, and 24 manhole decals with normal maps.
+    expect([...new Set(spots.filter((l) => l.castShadows).map((l) => l.cookie))]).toEqual(["textures/cookies/floodlight_grille.png"]);
+    const fans = allOf(FanLight);
+    expect(fans.length).toBe(8);
+    expect(fans.every((f) => f.node.getComponent(Light)?.cookie === "textures/cookies/fan_blades.png")).toBe(true);
+    const tubes = lights.filter((l) => l.type === "area");
+    expect(tubes.length).toBe(24);
+    expect(tubes.every((l) => l.areaShape === "tube" && l.width > l.height)).toBe(true);
+    const mirrors = allOf(PlanarReflectionProbe);
+    expect(mirrors.map((p) => p.node.name).sort()).toEqual(["Shop Window Probe", "Shop Window Probe", "Shop Window Probe", "Shop Window Probe", "Station 8 Mirror"]);
+    const manholes = allOf(DecalProjector);
+    expect(manholes.length).toBe(24);
+    expect(manholes.every((d) => d.blend === "alpha" && d.normalMap.endsWith("textures/decals/manhole_normal.png"))).toBe(true);
     const renderers = allOf(MeshRenderer);
     // ~600 buildings (+ crowns, storefronts) and ~6,000 props of several parts each: thousands of renderers drawing few meshes.
     expect(renderers.filter((r) => r.mesh.includes("models/building_")).length).toBeGreaterThan(600);
@@ -216,6 +234,35 @@ describe("night city sample", () => {
     const t = cityClock.time;
     engine.step(0.25);
     expect(cityClock.time).toBeCloseTo(t + 0.25, 9);
+  }, 120_000);
+
+  it("turns each ADR 0785 feature off for the bench's A/B (planar=, cookies=, tubes=, decals=), and turns the fans' cookies by the clock", async () => {
+    expect(readBenchFlags("?bench=path")!.content).toEqual({ planar: null, cookies: null, tubes: null, decals: null });
+    const flags = readBenchFlags("?bench=path&planar=off&cookies=off&tubes=on&decals=off")!;
+    expect(flags.content).toEqual({ planar: "off", cookies: "off", tubes: "on", decals: "off" });
+    const engine = await startScene();
+    cityClock.fixedStep = 1 / 60;
+    // A fan's light turns about its own axis (its forward stays down), by the clock.
+    const fan = allOf(FanLight)[0]!;
+    engine.step(1 / 60);
+    const before = fan.transform.rotation.clone();
+    for (let i = 0; i < 30; i++) engine.step(1 / 60);
+    const after = fan.transform.rotation;
+    expect(Math.abs(before.x * after.x + before.y * after.y + before.z * after.z + before.w * after.w)).toBeLessThan(0.999);
+    // Its forward axis (the rotation matrix's third column) is where it was: the light still points down.
+    const forward = (q: { x: number; y: number; z: number; w: number }) => [2 * (q.x * q.z + q.w * q.y), 2 * (q.y * q.z - q.w * q.x), 1 - 2 * (q.x * q.x + q.y * q.y)];
+    forward(after).forEach((v, i) => expect(v).toBeCloseTo(forward(before)[i]!, 5));
+    expect(forward(after)[1]).toBeCloseTo(-1, 5);
+
+    const roots = SceneManager.activeScene!.children;
+    const given = applyContentFlags(roots, flags.content);
+    expect(given).toEqual({ planar: "off", cookies: "off", tubes: "on", decals: "off" });
+    expect(allOf(PlanarReflectionProbe)).toEqual([]);
+    expect(allOf(DecalProjector)).toEqual([]);
+    expect(allOf(Light).filter((l) => l.type === "area").length).toBe(24); // tubes=on: kept
+    expect(allOf(Light).filter((l) => l.cookie !== "")).toEqual([]);
+    // The city as built: nothing given, nothing changed.
+    expect(applyContentFlags(roots, readBenchFlags("?bench=path")!.content)).toEqual({});
   }, 120_000);
 
   it("lists every art file in LICENSES.md and credits the CC BY Rigged Figure", () => {

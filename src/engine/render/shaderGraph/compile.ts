@@ -100,7 +100,15 @@ export interface CompiledShaderGraph {
      * Decal graphs (ADR 0785 §6.7): the Ambient Occlusion's expression and the four opacities' (Base Color, Normal, Mask,
      * Emission; each 0–1, times the decal's alpha and fades). Absent or null for other targets.
      */
-    decal?: { ao: string; opacity: [baseColor: string, normal: string, mask: string, emission: string] } | null;
+    decal?: {
+      ao: string;
+      opacity: [baseColor: string, normal: string, mask: string, emission: string];
+      /**
+       * Whether it emits light: its Emission wired, or its inline Emission not black, and its Emission Opacity wired or
+       * above 0. An alpha decal that emits draws a second, emissive copy at step 5 (ADR 0785 §6.8).
+       */
+      emits: boolean;
+    } | null;
     /**
      * Eye graphs (ADR 0691 §4): every eye output's expression; `prelude`, the lines that compute them, which go before
      * the eye's refraction (`body` then holds the rest, whose UV reads see the refracted UV); and the inline values the
@@ -382,6 +390,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
       decal = {
         ao: fragment.surface(output, port("decalAo")),
         opacity: [fragment.surface(output, port("baseColorOpacity")), fragment.surface(output, port("normalOpacity")), fragment.surface(output, port("maskOpacity")), fragment.surface(output, port("emissionOpacity"))],
+        emits: decalEmits(connected("emission"), output.inputs?.emission ?? port("emission").default, connected("emissionOpacity"), output.inputs?.emissionOpacity ?? port("emissionOpacity").default),
       };
     }
     if (physicalTarget) {
@@ -541,4 +550,10 @@ export function shaderGraphListing(c: CompiledShaderGraph): string {
     indent(surface.join("\n")),
     "",
   ].join("\n");
+}
+
+/** Whether a decal graph emits light (see `decal.emits`), from its Emission and Emission Opacity ports. */
+function decalEmits(emissionWired: boolean, emission: unknown, opacityWired: boolean, opacity: unknown): boolean {
+  const lit = emissionWired || (Array.isArray(emission) ? emission.some((x) => typeof x === "number" && x > 0) : true);
+  return lit && (opacityWired || !(typeof opacity === "number" && opacity <= 0));
 }

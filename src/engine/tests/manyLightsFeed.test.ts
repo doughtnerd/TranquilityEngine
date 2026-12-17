@@ -39,14 +39,15 @@ describe("the many-lights feed (ADR 0783 §2)", () => {
     expect(manyLightsRunning(babylon, { manyLights: "high", antialias: "taa" })).toBeNull();
   });
 
-  it("holds points and spots without IES profile or cookie, and area lights of every shape without a cookie (T23)", () => {
+  it("holds points and spots without IES profile, and area lights of every shape (T23), cookies or not (ADR 0785 T20)", () => {
     expect(feedsLight(light({ type: "point" }))).toBe(true);
     expect(feedsLight(light({ type: "spot" }))).toBe(true);
     expect(feedsLight(light({ type: "directional" }))).toBe(false);
     for (const areaShape of ["rectangle", "disc", "tube"]) expect(feedsLight(light({ type: "area", areaShape }))).toBe(true);
-    expect(feedsLight({ type: "area", iesProfile: null, cookie: "window.png" } as never)).toBe(false);
+    expect(feedsLight({ type: "area", iesProfile: null, cookie: "window.png" } as never)).toBe(true);
     expect(feedsLight({ type: "spot", iesProfile: "lamp.ies", cookie: null } as never)).toBe(false);
-    expect(feedsLight({ type: "point", iesProfile: null, cookie: "c.png" } as never)).toBe(false);
+    expect(feedsLight({ type: "point", iesProfile: null, cookie: "c.png" } as never)).toBe(true);
+    expect(feedsLight({ type: "spot", iesProfile: null, cookie: "c.png" } as never)).toBe(true);
   });
 
   it("describes each fed light from the posed Babylon light, rewriting its slot in place", () => {
@@ -129,6 +130,27 @@ describe("the many-lights feed (ADR 0783 §2)", () => {
     feed.begin();
     feed.add(light({ type: "spot" }), s, true);
     expect(feed.ids[0]).toBe(s.uniqueId);
+  });
+
+  it("takes a fed light's cookie for the frame: its rectangle, and a point light's axes as its pose (ADR 0785 T20)", () => {
+    const feed = new ManyLightsFeed();
+    const p = new PointLight("p", new Vector3(1, 2, 3), scene);
+    const s = new SpotLight("s", new Vector3(0, 5, 0), new Vector3(0, -1, 0), 1, 1, scene);
+    const point = light({ type: "point", cookie: "glass.png" });
+    const spot = light({ type: "spot", cookie: "blinds.png" });
+    const rect = { x: 64, y: 128, width: 32, height: 16, mips: 3 };
+    feed.begin();
+    feed.add(point, p, false);
+    feed.add(spot, s, false);
+    expect(feed.lights[0]!.cookie ?? null).toBeNull(); // none until the rig's cookie selection gives it one
+    feed.setCookie(0, rect, [0, 0, 1], [0, 1, 0], [-1, 0, 0]);
+    feed.setCookie(1, rect, [1, 0, 0], [0, 0, 1], [0, 1, 0]);
+    expect(feed.lights[0]).toMatchObject({ cookie: rect, axisX: [0, 0, 1], axisY: [0, 1, 0], direction: [-1, 0, 0] });
+    expect(feed.lights[1]).toMatchObject({ cookie: rect, axisX: [1, 0, 0], axisY: [0, 0, 1], direction: [0, -1, 0] }); // a spot keeps its own direction
+    // The next frame starts without: a light whose cookie went (or left the atlas) loses it.
+    feed.begin();
+    feed.add(point, p, false);
+    expect(feed.lights[0]!.cookie).toBeNull();
   });
 
   it("keeps one feed per scene", () => {

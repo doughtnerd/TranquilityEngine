@@ -33,6 +33,7 @@ export interface GpuDevice {
   createBindGroup(d: any): any;
   createCommandEncoder(): any;
   createTexture?(d: any): any;
+  createSampler?(d?: any): any;
   createBindGroupLayout?(d: any): any;
   createPipelineLayout?(d: any): any;
   queue: { writeBuffer(b: GpuBuffer, offset: number, data: ArrayBufferView | ArrayBufferLike, dataOffset?: number, size?: number): void; submit(c: any[]): void; onSubmittedWorkDone?(): Promise<void> };
@@ -62,9 +63,10 @@ export function storageBufferFactory(device: GpuDevice, extraUsage = 0): BufferF
  * (`texture_storage_2d<rgba16float, write>`, written with `textureStore`; ADR 0783's lighting textures), `texture3d`
  * an unfilterable float 3D texture (`texture_3d<f32>`, the distance field's clipmaps), `depthTexture` a depth texture
  * (`texture_depth_2d`, read with `textureLoad`; ADR 0783's virtual-map source reads 0782's pools), `uniform` a uniform
- * buffer.
+ * buffer, `filterTexture` a filterable float texture (`texture_2d<f32>` read with `textureSampleLevel`; ADR 0785's cookie
+ * atlas) and `sampler` a filtering sampler.
  */
-export type GpuBindingKind = "read" | "storage" | "texture" | "writeTexture" | "texture3d" | "depthTexture" | "uniform";
+export type GpuBindingKind = "read" | "storage" | "texture" | "writeTexture" | "texture3d" | "depthTexture" | "uniform" | "filterTexture" | "sampler";
 
 export interface GpuBinding {
   binding: number;
@@ -108,7 +110,11 @@ export function bindGroupLayoutEntries(bindings: readonly GpuBinding[]): unknown
           ? { binding, visibility: COMPUTE, texture: { sampleType: "unfilterable-float", viewDimension: "3d" } }
           : kind === "depthTexture"
             ? { binding, visibility: COMPUTE, texture: { sampleType: "depth" } }
-            : { binding, visibility: COMPUTE, buffer: { type: kind === "read" ? "read-only-storage" : kind === "uniform" ? "uniform" : "storage" } },
+            : kind === "filterTexture"
+              ? { binding, visibility: COMPUTE, texture: { sampleType: "float" } }
+              : kind === "sampler"
+                ? { binding, visibility: COMPUTE, sampler: { type: "filtering" } }
+                : { binding, visibility: COMPUTE, buffer: { type: kind === "read" ? "read-only-storage" : kind === "uniform" ? "uniform" : "storage" } },
   );
 }
 

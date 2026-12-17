@@ -79,7 +79,8 @@ import {
 import { packPlanarProbe, PLANAR_MAX_VIEWS, type PlanarProbeUniforms } from "../planarSample";
 import type { CameraView } from "./cameraView";
 import type { BabylonFeature } from "./feature";
-import { provideFramePasses, type FramePassContext, type FramePassTasks, type PlanarFramePasses } from "./framePasses";
+import { provideFramePasses, type FramePassContext, type FramePassTasks, type PlanarFramePasses, type PlanarView } from "./framePasses";
+import type { VisibilityView } from "../visibility/types";
 import { setMeshGeometryFlag } from "./geometryFlags";
 import { dropPlanarReceiverView, drawsInPlanarViews, planarReceiverView, setPlanarReceivers, type PlanarReceiverView } from "./planarReceiver";
 import { addScenePasses } from "./scenePasses";
@@ -165,7 +166,12 @@ interface Slot {
   cull: FrameGraphPlanarCullTask | null;
   render: FrameGraphObjectRendererTask | null;
   color: FrameGraphTextureHandle | null;
+  /** T25: the view as the frame's visibility sees it (refilled when it is aimed), and the list chosen for it. */
+  readonly view: PlanarView & { readonly visibility: MutableVisibility };
 }
+
+/** A visibility view refilled in place. */
+type MutableVisibility = { -readonly [K in keyof VisibilityView]: VisibilityView[K] } & { position: [number, number, number]; planes: Float32Array; viewProjection: Float32Array };
 
 /** One camera's planar views: its atlas, slots and ranking scratch. */
 interface CameraPlanar {
@@ -183,6 +189,12 @@ interface CameraPlanar {
   receiver: PlanarReceiverView;
   /** The frame it was last asked for views (a camera not asked any more is dropped). */
   asked: number;
+  /** T25: the engine frame it was last ranked and aimed in (`prepare`), whether a drawn probe wants mips, the views drawn. */
+  prepared: number;
+  /** …and the feature's sync it was in (a frame is one engine frame and one sync). */
+  preparedSync: number;
+  mipsWanted: boolean;
+  readonly drawn: PlanarView[];
 }
 
 /** What a camera asks (`PlanarRequest`), kept per camera. */
@@ -207,11 +219,15 @@ const SIZE = [0, 0];
 /**
  * The cull of a mirrored view (Babylon's `FrameGraphCullObjectsTask`, into a list kept from frame to frame): what the
  * camera's object list holds that is enabled, visible, on the view's layers and in its frustum (the oblique near plane
- * leaves out what is behind the mirror), less what never draws in a planar view (`drawsInPlanarViews`: water).
+ * leaves out what is behind the mirror), less what never draws in a planar view (`drawsInPlanarViews`: water). Its
+ * input is the list the frame's visibility chose for the view (T25: selected and GPU-culled as a view of its own) when
+ * there is one, else the camera's.
  */
 class FrameGraphPlanarCullTask extends FrameGraphTask {
   objectList!: FrameGraphObjectList;
   camera!: PlanarCamera;
+  /** T25: the view's own list when the visibility chose one (its selection and GPU culling view), else the camera's. */
+  view!: PlanarView;
   private readonly meshes: AbstractMesh[] = [];
   readonly outputObjectList: FrameGraphObjectList = { meshes: this.meshes, particleSystems: null, spriteManagers: null };
 
@@ -238,7 +254,7 @@ class FrameGraphPlanarCullTask extends FrameGraphTask {
       const camera = this.camera;
       camera._updateFrustumPlanes();
       const planes = camera._frustumPlanes;
-      const meshes = this.objectList.meshes ?? this.scene.meshes;
+      const meshes = this.view.objects ?? this.objectList.meshes ?? this.scene.meshes;
       for (let i = 0; i < meshes.length; i++) {
         const mesh = meshes[i];
         if (mesh.isBlocked || !mesh.isReady() || !mesh.isEnabled() || mesh.scaling.hasAZeroComponent) continue;
@@ -484,6 +500,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
       const cull = new FrameGraphPlanarCullTask(`${name}Cull`, graph, scene);
       cull.objectList = o.objects;
       cull.camera = slot.camera;
+      cull.view = slot.view;
       graph.addTask(cull);
       const passes = addScenePasses(graph, scene, {
         index: VIEW_INDEX_BASE + o.index * PLANAR_MAX_VIEWS + k,
@@ -521,15 +538,63 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     return { reads: [atlas], update: (view) => this.update(c, view) };
   }
 
-  /** Every frame before the graph runs: rank, give slots, choose what draws, set the views, fill the receivers. */
+  views(camera: TargetCamera): readonly PlanarView[] {
+    const c = this.cameras.get(camera);
+    if (!c || c.views === 0) return NO_VIEWS;
+    this.prepare(c, camera);
+    return c.drawn;
+  }
+
+  /** Every frame before the graph runs: rank and aim (`prepare`, once a frame), then fill the receivers. */
   private update(c: CameraPlanar, view: CameraView): void {
     c.asked = this.frame;
-    const camera = view.camera;
+    this.prepare(c, view.camera);
+    const slots = c.slots;
+    const views = c.views;
+    let count = 0;
+    const receiver = c.receiver;
+    for (let k = 0; k < views; k++) {
+      const slot = slots[k];
+      const probe = slot.probe;
+      if (slot.ranked && probe) {
+        const p = probe.component;
+        const u = slot.uniforms;
+        u.intensity = p.intensity;
+        u.maxRoughness = p.maxRoughness;
+        u.influenceDepth = probe.slab.influenceDepth;
+        u.halfWidth = probe.slab.halfWidth;
+        u.halfHeight = probe.slab.halfHeight;
+        u.maxMip = p.roughReflections ? c.mips - 1 : 0;
+        for (let i = 0; i < 16; i++) u.worldToLocal[i] = probe.worldToLocal[i];
+        for (let i = 0; i < 4; i++) u.plane[i] = probe.plane[i];
+        packPlanarProbe(receiver.data, count++, u);
+      }
+      if (slot.clear) slot.clear.disabled = !slot.draws;
+      if (slot.cull) slot.cull.disabled = !slot.draws;
+      if (slot.render) slot.render.disabled = !slot.draws;
+    }
+    receiver.count = count;
+    if (c.compose) {
+      c.compose.mips = c.mipsWanted;
+      let any = c.compose.fresh;
+      for (let k = 0; k < views && !any; k++) any = slots[k].draws;
+      c.compose.disabled = !any;
+    }
+  }
+
+  /**
+   * Once a frame (the visibility's `views` or the graph's update, whichever comes first): rank the probes, give
+   * slots, choose which draw (refresh), aim them, and list them with their visibility views (T25).
+   */
+  private prepare(c: CameraPlanar, camera: TargetCamera): void {
+    const engine = this.scene.getEngine();
+    if (c.prepared === engine.frameId && c.preparedSync === this.frame) return;
+    c.prepared = engine.frameId;
+    c.preparedSync = this.frame;
     const live = this.live;
     const slots = c.slots;
     const views = c.views;
     const frame = this.frame;
-    const engine = this.scene.getEngine();
     camera.getViewMatrix();
     camera.getProjectionMatrix();
     const vp = camera.getTransformationMatrix().m;
@@ -576,12 +641,13 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     }
 
     // Refresh: which slots draw this frame; their views.
-    let count = 0;
     let mips = false;
-    const receiver = c.receiver;
+    const drawn = c.drawn;
+    drawn.length = 0; // a kept list: its storage stays
     for (let k = 0; k < views; k++) {
       const slot = slots[k];
       const probe = slot.probe;
+      slot.view.objects = null; // until the frame's visibility chooses its list
       if (slot.ranked && probe) {
         const p = probe.component;
         slot.draws =
@@ -595,29 +661,11 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
           // never reaches here).
           slot.valid = true;
           if (p.roughReflections && c.mips > 1) mips = true;
+          drawn.push(slot.view);
         }
-        const u = slot.uniforms;
-        u.intensity = p.intensity;
-        u.maxRoughness = p.maxRoughness;
-        u.influenceDepth = probe.slab.influenceDepth;
-        u.halfWidth = probe.slab.halfWidth;
-        u.halfHeight = probe.slab.halfHeight;
-        u.maxMip = p.roughReflections ? c.mips - 1 : 0;
-        for (let i = 0; i < 16; i++) u.worldToLocal[i] = probe.worldToLocal[i];
-        for (let i = 0; i < 4; i++) u.plane[i] = probe.plane[i];
-        packPlanarProbe(receiver.data, count++, u);
       }
-      if (slot.clear) slot.clear.disabled = !slot.draws;
-      if (slot.cull) slot.cull.disabled = !slot.draws;
-      if (slot.render) slot.render.disabled = !slot.draws;
     }
-    receiver.count = count;
-    if (c.compose) {
-      c.compose.mips = mips;
-      let any = c.compose.fresh;
-      for (let k = 0; k < views && !any; k++) any = slots[k].draws;
-      c.compose.disabled = !any;
-    }
+    c.mipsWanted = mips;
   }
 
   /** Slot `slot`'s view of `probe` from `camera` this frame: its camera, and the view-projection the receivers read. */
@@ -654,12 +702,13 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     Matrix.FromArrayToRef(OBLIQUE, 0, PROJ);
     VIEW.multiplyToArray(PROJ, slot.uniforms.viewProjection, 0);
     slot.uniforms.mipK = planarMipK(c.height, fovY);
+    fillVisibility(slot.view.visibility, slot.camera, c.height);
   }
 
   private cameraFor(camera: TargetCamera): CameraPlanar {
     let c = this.cameras.get(camera);
     if (!c) {
-      c = { camera, slots: [], views: 0, atlas: null, width: 0, height: 0, mips: 1, compose: null, candidates: [], rank: [], receiver: planarReceiverView(this.scene, camera), asked: this.frame };
+      c = { camera, slots: [], views: 0, atlas: null, width: 0, height: 0, mips: 1, compose: null, candidates: [], rank: [], receiver: planarReceiverView(this.scene, camera), asked: this.frame, prepared: -1, preparedSync: -1, mipsWanted: false, drawn: [] };
       this.cameras.set(camera, c);
     }
     return c;
@@ -696,7 +745,9 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
         cull: null,
         render: null,
         color: null,
+        view: { camera: null!, visibility: emptyVisibility(`planar:${c.camera.uniqueId}:${k}`), objects: null },
       };
+      (slot.view as { camera: TargetCamera }).camera = slot.camera;
       c.slots[k] = slot;
     }
     return slot;
@@ -767,6 +818,43 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
 }
 
 const noop = (): void => {};
+
+const NO_VIEWS: readonly PlanarView[] = Object.freeze([]);
+
+/** A planar view's visibility view, filled by `fillVisibility` (kind `texture`: the render-texture camera path, §1.2). */
+function emptyVisibility(key: string): MutableVisibility {
+  return { key, kind: "texture", position: [0, 0, 0], viewProjection: new Float32Array(16), planes: new Float32Array(24), projection: "perspective", fovY: 1, orthoHalfHeight: 0, heightPx: 1, persistent: true, occlusion: false, near: 0.1, far: 1000, sx: 1, sy: 1 };
+}
+
+/**
+ * T25: `v` from the mirrored view's camera just aimed: its eye, its view-projection, its frustum's six planes (Babylon's,
+ * inside where a·x + b·y + c·z + d ≥ 0 as the visibility's: the oblique near plane on the mirror among them, so what is
+ * behind the mirror is culled), its field of view and `heightPx` (the slot's height). No occlusion: the view has no
+ * depth of its own until it draws.
+ */
+function fillVisibility(v: MutableVisibility, camera: PlanarCamera, heightPx: number): void {
+  camera._updateFrustumPlanes();
+  const planes = camera._frustumPlanes;
+  for (let i = 0; i < 6; i++) {
+    const p = planes[i]!;
+    v.planes[i * 4] = p.normal.x;
+    v.planes[i * 4 + 1] = p.normal.y;
+    v.planes[i * 4 + 2] = p.normal.z;
+    v.planes[i * 4 + 3] = p.d;
+  }
+  v.viewProjection.set(camera.getTransformationMatrix().m);
+  const eye = camera.globalPosition;
+  v.position[0] = eye.x;
+  v.position[1] = eye.y;
+  v.position[2] = eye.z;
+  const proj = camera.getProjectionMatrix().m;
+  v.sx = Math.abs(proj[0]!);
+  v.sy = Math.abs(proj[5]!);
+  v.fovY = camera.fov;
+  v.near = camera.minZ;
+  v.far = camera.maxZ;
+  v.heightPx = Math.max(1, heightPx);
+}
 
 /** Scratch for `unit`. */
 const AXIS: [number, number, number] = [0, 0, 0];

@@ -32,6 +32,7 @@ Every count is a constant at the head of `tools/generate.mjs`.
 | Volumetric fog | Exponential and height fog, volumetric, lit by the lamps and the moon; 40 steam vents and 24 back-court hazes as fog volumes |
 | Crowd | 250 walkers (the Rigged Figure, four jackets) looping round their blocks' sidewalks, blending idle, walk and brisk walk by speed (`scripts/behaviors/SidewalkWalker.ts`) |
 | Glass | Glass storefronts and bus shelters (thin transmission), acrylic emblems (transmission), holograms (alpha blended, emissive), rain (GPU particles following the camera) |
+| Surfaces and light shapes ([ADR 0785](../../docs/decisions/0785-planar-reflections-cookies-area-shapes-lens-effects-diffusion-profiles-and-decals-that-modify-surfaces.md) §8) | Planar reflection probes on four shop windows of the wet avenue and a mirror behind a shop's glass on the sign wall's street (**Planar Probes**); a grille cookie on the 16 floodlights and a turning fan-blade cookie on 8 ceiling-fan spot lights over the boulevard's east sidewalk (**Fan Lights**, `scripts/behaviors/FanLight.ts`); 24 tube lights along the signs nearest the sign wall's street (**Sign Tubes**); 24 manhole covers down the boulevard whose decals change the road's colour, normal and smoothness (**Street Decals**). The bench's `planar=off`, `cookies=off`, `tubes=off` and `decals=off` turn each off for an A/B (`scripts/bench/benchFlags.ts`) |
 
 ## The benchmark's data
 

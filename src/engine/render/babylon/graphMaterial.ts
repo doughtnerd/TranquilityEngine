@@ -550,6 +550,17 @@ function graphSupports(c: CompiledShaderGraph, language: ShaderLanguage): boolea
   return language === ShaderLanguage.WGSL ? !c.noWgsl : language === ShaderLanguage.GLSL && !!c.glsl;
 }
 
+/** Materials (and their copies) drawing a decal graph that emits light (ADR 0785 §6.8, `decalGraphEmits`). */
+const emittingDecals = new WeakSet<Material>();
+
+/**
+ * @internal Whether `material` draws a decal graph that emits light (its compiled `decal.emits`): an alpha decal of it
+ * draws a second, emissive copy at step 5 (ADR 0785 §6.8, `decals.ts`).
+ */
+export function decalGraphEmits(material: Material): boolean {
+  return emittingDecals.has(material);
+}
+
 /** The material plugin carrying one compiled graph or shader asset (WGSL, and GLSL for shader assets that ship it). */
 class MycoGraphPlugin extends MycoMaterialPlugin {
   constructor(
@@ -565,6 +576,7 @@ class MycoGraphPlugin extends MycoMaterialPlugin {
     // ADR 0785 §6.7: a decal graph's opacities and occlusion, which the decal plugin's DBuffer writes read (`decals.ts`).
     super(material, "MycoGraph", 200, { [`MYCO_GRAPH_${depth ? "DEPTH_" : ""}${compiled.key.replace(/[^A-Za-z0-9_]/g, "_")}`]: true, ...(compiled.fragment.decal && !depth ? { MYCO_DECAL_GRAPH: true } : {}), ...Object.fromEntries(allKeywordDefines(compiled.keywords ?? []).map((d) => [d, false])) });
     this.register();
+    if (compiled.fragment.decal?.emits && !depth) emittingDecals.add(material);
   }
 
   override getClassName(): string {

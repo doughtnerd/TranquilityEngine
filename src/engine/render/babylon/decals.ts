@@ -28,7 +28,8 @@
  * of a material asset or shader graph per (asset, blend) from the material library (ADR 0127), never the asset. A graph
  * of the `decal` target (§6.7, `MYCO_DECAL_GRAPH`) also scales each DBuffer plane's weight by its opacity output (Base
  * Color, Normal, Mask) and gives the mask plane its Ambient Occlusion; on an additive decal it emits its Emission times
- * its Emission Opacity. An alpha decal's Emission isn't drawn: the emissive copy at step 5 isn't built.
+ * its Emission Opacity. An alpha decal whose graph emits (`decal.emits`) also draws an emissive copy at step 5 (§6.8): the
+ * same decals in a second box with the graph's additive look, emitting its Emission, as an additive decal of it would.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -53,6 +54,7 @@ import { DECAL_AFFECTS_ALL, type DecalAffects, type DecalBatch, type DecalBlend,
 import { DBufferDecals, dbufferDrawing } from "./decalBuffer";
 import { readDecalsOn, stopReadingDecalsOn } from "./decalSurface";
 import { dbufferBlendParameters } from "./geometryPasses";
+import { decalGraphEmits } from "./graphMaterial";
 import { setFogTransmittanceOnly } from "./heightFog";
 import { requestSceneDepth, sceneDepth } from "./sceneDepthRegistry";
 import { placeDecal } from "./layeredQuads";
@@ -604,6 +606,11 @@ class BabylonDecalBatch implements DecalBatch {
   private order = 0;
   private visible = false;
   private disposed = false;
+  /**
+   * ADR 0785 §6.8: an alpha decal whose graph emits light: its emissive copy at step 5, the same decals in a second box
+   * with the graph's additive look (made the first time the batch's material is found to emit).
+   */
+  private emissive: { readonly key: string; readonly shared: SharedLook; mesh: Mesh | null } | null = null;
 
   constructor(
     private readonly owner: BabylonDecals,
@@ -644,7 +651,43 @@ class BabylonDecalBatch implements DecalBatch {
       if (this.shared.material && mesh.material !== this.shared.material) mesh.material = this.shared.material;
       mesh.setEnabled(this.visible && count > 0 && !!this.shared.material);
     }
+    this.syncEmissive(count);
     this.owner.updateDepth();
+  }
+
+  /** ADR 0785 §6.8: the emissive copy of an alpha decal whose graph emits, made, filled and shown as the batch is. */
+  private syncEmissive(count: number): void {
+    if (!this.emissive) {
+      const m = this.shared.material;
+      if (this.look.blend !== "alpha" || !this.look.material || !m || !decalGraphEmits(m)) return;
+      const { key, look } = this.owner.acquire({ ...this.look, blend: "additive" });
+      this.emissive = { key, shared: look, mesh: null };
+    }
+    const e = this.emissive;
+    if (count > 0 && !e.mesh && this.buffers) {
+      const mesh = CreateBox(`decals:${this.name}:emissive`, { size: 1 }, this.owner.scene);
+      mesh.isPickable = false;
+      mesh.receiveShadows = false;
+      mesh.applyFog = true; // as an additive decal's: the fog's transmittance only (its material's), or the volumetric apply's
+      mesh.alwaysSelectAsActiveMesh = true;
+      placeDecal(mesh, this.order);
+      this.bind(mesh);
+      e.mesh = mesh;
+    }
+    const mesh = e.mesh;
+    if (!mesh) return;
+    mesh.thinInstanceCount = count;
+    this.owner.refresh(e.key);
+    if (e.shared.material && mesh.material !== e.shared.material) mesh.material = e.shared.material;
+    mesh.setEnabled(this.visible && count > 0 && !!e.shared.material && !!this.shared.material);
+  }
+
+  /** Point `mesh` at the batch's buffers: its matrices, colours and the five attributes. */
+  private bind(mesh: Mesh): void {
+    const b = this.buffers!;
+    setThinInstanceMatrices(mesh, b.matrix);
+    mesh.thinInstanceSetBuffer("instanceColor", b.color, 4, false);
+    EXTRA.forEach((kind, i) => mesh.setVerticesBuffer(this.extra!.createVertexBuffer(kind, i * 4, 4, EXTRA_STRIDE, true)));
   }
 
   /** Writes the decals to the GPU, unless it has them. */
@@ -657,12 +700,10 @@ class BabylonDecalBatch implements DecalBatch {
       this.capacity = Math.max(8, count * 2);
       const n = this.capacity;
       this.buffers = { matrix: new Float32Array(n * 16), color: new Float32Array(n * 4), extra: new Float32Array(n * EXTRA_STRIDE) };
-      const b = this.buffers;
-      setThinInstanceMatrices(mesh, b.matrix);
-      mesh.thinInstanceSetBuffer("instanceColor", b.color, 4, false);
       const old = this.extra;
-      this.extra = new Buffer(this.owner.scene.getEngine(), b.extra, true, EXTRA_STRIDE, false, true);
-      EXTRA.forEach((kind, i) => mesh.setVerticesBuffer(this.extra!.createVertexBuffer(kind, i * 4, 4, EXTRA_STRIDE, true)));
+      this.extra = new Buffer(this.owner.scene.getEngine(), this.buffers.extra, true, EXTRA_STRIDE, false, true);
+      this.bind(mesh);
+      if (this.emissive?.mesh) this.bind(this.emissive.mesh);
       old?.dispose();
     }
     const b = this.buffers!;
@@ -688,17 +729,26 @@ class BabylonDecalBatch implements DecalBatch {
     mesh.thinInstanceCount = count;
     mesh.thinInstanceBufferUpdated("matrix");
     mesh.thinInstanceBufferUpdated("instanceColor");
+    const glow = this.emissive?.mesh;
+    if (glow) {
+      glow.thinInstanceCount = count;
+      glow.thinInstanceBufferUpdated("matrix");
+      glow.thinInstanceBufferUpdated("instanceColor");
+    }
     this.extra!.updateDirectly(b.extra, 0, count);
   }
 
   setOrder(order: number): void {
     this.order = order;
     if (this.mesh) placeDecal(this.mesh, order);
+    if (this.emissive?.mesh) placeDecal(this.emissive.mesh, order);
   }
 
   setVisible(visible: boolean): void {
     this.visible = visible;
     this.mesh?.setEnabled(visible && this.count > 0 && !!this.shared.material);
+    const e = this.emissive;
+    e?.mesh?.setEnabled(visible && this.count > 0 && !!e.shared.material && !!this.shared.material);
   }
 
   loaded(): boolean {
@@ -716,6 +766,11 @@ class BabylonDecalBatch implements DecalBatch {
     if (this.mesh) this.owner.dbufferMesh(this.mesh, false);
     this.mesh?.dispose(false, false);
     this.mesh = null;
+    if (this.emissive) {
+      this.emissive.mesh?.dispose(false, false);
+      this.owner.release(this.emissive.key);
+      this.emissive = null;
+    }
     this.extra?.dispose();
     this.extra = null;
     this.count = 0;

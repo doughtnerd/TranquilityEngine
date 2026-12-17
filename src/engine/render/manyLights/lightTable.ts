@@ -10,6 +10,8 @@
  *   A range of 0 is `UNLIMITED_RANGE`. An area light's half-axes are its axes × half its width and height. A point or
  *   spot sample's sphere is `sourceRadius × shadowSoftness / 0.3` (§3: the shadow-map softness the editor shows at 0.3
  *   is the radius itself).
+ * - **Cookies** (ADR 0785 §2.4, T20): a light's atlas rectangle packs into `LIGHT.COOKIE` (`COOKIE_PACKED`); a point or
+ *   spot light's cookie axes (its node's X and Y) go in the half-axes it doesn't otherwise use.
  * - **Growth**: the buffer starts at `initialCapacity` rows and doubles when a frame brings more lights (to
  *   `MAX_LIGHTS`), a new buffer each time, and `version` counts the replacements so the kernels' bind groups follow.
  * - **Per frame** nothing is allocated when no light changed; a change uploads the rows from the first changed to the
@@ -18,12 +20,30 @@
 import type { GpuCommands } from "../gpuKernels/commands";
 import { BUFFER, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import { AREA_SHAPE_IDS } from "../lights/areaShapes";
+import type { CookieRect } from "../lights/cookies";
 import type { ManyLightDescription } from "./index";
-import { LIGHT, LIGHT_FLAGS, LIGHT_TYPE, MAX_LIGHTS, NONE, UNLIMITED_RANGE } from "./layout";
+import { COOKIE_PACKED, LIGHT, LIGHT_FLAGS, LIGHT_TYPE, MAX_LIGHTS, NONE, UNLIMITED_RANGE } from "./layout";
 
 /** The shadow softness at which a sample's sphere is the light's `sourceRadius` (the inspector's default). */
 const SOFTNESS_AT_RADIUS = 0.3;
 const TYPES = { point: LIGHT_TYPE.POINT, spot: LIGHT_TYPE.SPOT, area: LIGHT_TYPE.AREA } as const;
+
+/** log₂ of a power-of-two side, as `COOKIE_PACKED`'s 3 bits (sides 4–512). */
+function sideBits(side: number): number {
+  const b = Math.round(Math.log2(Math.max(side, 1))) - COOKIE_PACKED.MIN_LOG2;
+  return Math.min(Math.max(b, 0), COOKIE_PACKED.SIDE_MASK);
+}
+
+/** A cookie rectangle as `LIGHT.COOKIE` holds it (`COOKIE_PACKED`). */
+function packCookie(rect: CookieRect): number {
+  return (
+    ((rect.x & COOKIE_PACKED.X_MASK) |
+      ((rect.y & COOKIE_PACKED.X_MASK) << COOKIE_PACKED.Y_SHIFT) |
+      (sideBits(rect.width) << COOKIE_PACKED.WIDTH_SHIFT) |
+      (sideBits(rect.height) << COOKIE_PACKED.HEIGHT_SHIFT)) >>>
+    0
+  );
+}
 
 /** Packs `light` into `row` (a `LIGHT.WORDS` float view, with `bits` its u32 view). */
 function pack(light: ManyLightDescription, row: Float32Array, bits: Uint32Array): void {
@@ -58,7 +78,13 @@ function pack(light: ManyLightDescription, row: Float32Array, bits: Uint32Array)
     row[LIGHT.CONE_OFFSET] = 1;
   }
   bits[LIGHT.IES] = light.iesRow >= 0 ? light.iesRow : NONE;
-  bits[LIGHT.COOKIE] = NONE;
+  const cookie = light.cookie;
+  bits[LIGHT.COOKIE] = cookie ? packCookie(cookie) : NONE;
+  if (cookie && type !== LIGHT_TYPE.AREA) {
+    // ADR 0785 §2.3, T20: a point or spot cookie projects along the node's axes (the direction is its +Z).
+    put(LIGHT.AXIS_X, light.axisX);
+    put(LIGHT.AXIS_Y, light.axisY);
+  }
   if (light.virtualMap >= 0) flags |= LIGHT_FLAGS.VIRTUAL_MAP;
   bits[LIGHT.FLAGS] = flags;
   bits[LIGHT.VIRTUAL_MAP] = light.virtualMap >= 0 ? light.virtualMap : NONE;

@@ -4,6 +4,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CookieImage } from "../lights/cookieTexels";
+import { cookieLevelRange } from "../lights/cookieTexels";
 import { COOKIE_BORDER } from "../lights/cookies";
 import { BabylonCookieAtlas } from "./cookieAtlas";
 
@@ -138,7 +139,7 @@ describe("the cookie atlas texture (ADR 0785 §2.2)", () => {
     expect(warnings.filter((w) => w.startsWith("cookie|nofit"))).toHaveLength(1);
   });
 
-  it("refuses a render texture as a cookie (not built yet), warning, and warns when a cookie can't load", async () => {
+  it("draws a render texture's cookie without it where it can't be copied (WebGL2), warning, and warns when a cookie can't load", async () => {
     atlas.setSize(1024);
     expect(await settle("view.rendertexture.json", "spot", 1)).toBeNull();
     expect(decoded).toEqual([]);
@@ -154,5 +155,64 @@ describe("the cookie atlas texture (ADR 0785 §2.2)", () => {
     expect(atlas.count).toBe(0);
     expect(await settle("b.png", "spot", 2)).not.toBeNull();
     expect(decoded).toEqual(["b.png", "b.png"]);
+  });
+
+  it("copies a render texture's cookie into its slot on WebGPU, a pass a level over its texels inside the slot, once a frame", async () => {
+    // A WebGPU engine's internals, recorded: the device, the frame's encoder and the passes it begins.
+    const made: string[] = [];
+    const passes: { level: number; load: string; viewport: number[]; draws: number }[] = [];
+    const view = (level: number) => ({ level });
+    const texture = (format: string, levels: number) => ({ format, usage: 0x1f, mipLevelCount: levels, createView: (d?: { baseMipLevel?: number }) => view(d?.baseMipLevel ?? -1) });
+    const pipeline = { getBindGroupLayout: () => ({}) };
+    Object.defineProperty(engine, "isWebGPU", { value: true });
+    Object.assign(engine, {
+      _device: {
+        createShaderModule: () => (made.push("module"), {}),
+        createSampler: () => (made.push("sampler"), {}),
+        createRenderPipelineAsync: () => (made.push("pipeline"), Promise.resolve(pipeline)),
+        createBuffer: (d: { size: number }) => (made.push("buffer"), { size: d.size, destroy() {} }),
+        createBindGroup: () => (made.push("group"), {}),
+        queue: { writeBuffer: () => made.push("write"), submit() {} },
+      },
+      _endCurrentRenderPass: () => {},
+      _renderEncoder: {
+        beginRenderPass: (d: { colorAttachments: { view: { level: number }; loadOp: string }[] }) => {
+          const p = { level: d.colorAttachments[0]!.view.level, load: d.colorAttachments[0]!.loadOp, viewport: [] as number[], draws: 0 };
+          passes.push(p);
+          return { setPipeline() {}, setBindGroup() {}, setViewport: (...v: number[]) => (p.viewport = v.slice(0, 4)), draw: () => p.draws++, end() {} };
+        },
+      },
+    });
+    const source = { width: 256, height: 256, _hardwareTexture: { underlyingResource: texture("rgba8unorm", 1) } };
+    atlas.dispose();
+    atlas = new BabylonCookieAtlas(scene, { decode, warn: (key) => warnings.push(key), renderTexture: (path) => (path === "view.rendertexture.json" ? ({ getInternalTexture: () => source } as never) : null) });
+    atlas.setSize(1024);
+    (atlas.texture!.getInternalTexture() as unknown as { _hardwareTexture: object })._hardwareTexture = { underlyingResource: texture("rgba8unorm-srgb", 11) };
+
+    // The first frame asks for the program; the light draws without its cookie until a copy has been drawn.
+    expect(atlas.rect("view.rendertexture.json", "spot", 1)).toBeNull();
+    await Promise.resolve();
+    await Promise.resolve();
+    const rect = atlas.rect("view.rendertexture.json", "spot", 2)!;
+    expect(rect).not.toBeNull();
+    expect([rect.width, rect.height]).toEqual([256, 256]);
+    expect(decoded).toEqual([]); // never read as an image
+    const range = [0, 0, 0, 0];
+    const expected = [];
+    for (let l = 0; l < rect.mips && cookieLevelRange(rect, l, range); l++) expected.push({ level: l, load: "load", viewport: [...range], draws: 1 });
+    expect(expected).toHaveLength(rect.mips);
+    expect(passes).toEqual(expected);
+    // Asked again the same frame (another light, or the fog): not drawn again.
+    expect(atlas.rect("view.rendertexture.json", "spot", 2)).toBe(rect);
+    expect(passes).toHaveLength(rect.mips);
+    // The next frame draws it again, making nothing on the device.
+    const before = made.length;
+    expect(atlas.rect("view.rendertexture.json", "spot", 3)).toBe(rect);
+    expect(passes).toHaveLength(2 * rect.mips);
+    expect(made.length).toBe(before);
+    expect(warnings.filter((w) => w.startsWith("cookie|rendertexture"))).toEqual([]);
+    // A render texture not in the project: warned, drawn without.
+    expect(atlas.rect("gone.rendertexture.json", "spot", 3)).toBeNull();
+    expect(warnings).toContain("cookie|rendertexture");
   });
 });

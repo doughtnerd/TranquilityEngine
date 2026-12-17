@@ -15,8 +15,8 @@ export interface KslJsOptions {
   defines?: readonly string[];
   /** Uniform values by name (`UNI(name)`), read at each access, so they may change between calls. */
   uniforms?: Record<string, KslValue>;
-  /** Textures by name (`KTEX(name, uv)`): uv → rgba. */
-  textures?: Record<string, (uv: number[]) => number[]>;
+  /** Textures by name (`KTEX(name, uv)`, `KTEXLOD(name, uv, lod)`): uv (and the level, 0 for `KTEX`) → rgba. */
+  textures?: Record<string, (uv: number[], lod: number) => number[]>;
 }
 
 /** A compiled KSL text. */
@@ -1007,18 +1007,21 @@ class Compiler {
       if (!s || s.kind !== "uniform") this.fail(`no UNIFORM ${id.name}`);
       return this.expr(id);
     }
-    if (name === "KTEX") {
+    if (name === "KTEX" || name === "KTEXLOD") {
       const id = args[0];
-      if (id?.k !== "id" || !this.unit.textures.has(id.name)) this.fail("KTEX(texture, uv): no TEXTURE2D of that name");
+      if (id?.k !== "id" || !this.unit.textures.has(id.name)) this.fail(`${name}(texture, uv): no TEXTURE2D of that name`);
       const uv = this.expr(args[1]);
-      this.expect(uv.t, "v2", "KTEX uv");
+      this.expect(uv.t, "v2", `${name} uv`);
+      const lod = name === "KTEXLOD" ? this.expr(args[2]) : null;
+      if (lod) this.expect(lod.t, "f", "KTEXLOD lod");
       const textures = this.options.textures ?? {};
       const tex = id.name;
       const uvEv = uv.ev;
+      const lodEv = lod?.ev;
       return { ev: (f) => {
         const t = textures[tex];
         if (!t) this.fail(`no texture ${tex} given`);
-        return t(uvEv(f));
+        return t(uvEv(f), lodEv ? (lodEv(f) as number) : 0);
       }, t: "v4" };
     }
     const compiled = args.map((a) => this.expr(a));

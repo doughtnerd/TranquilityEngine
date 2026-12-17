@@ -8,7 +8,7 @@ export interface DrawModeChoice {
   readonly unavailable: string | null;
 }
 
-const MODES: readonly { mode: DebugView; label: string; title: string; clusters?: true; field?: true; vsm?: true; lights?: true; gi?: true }[] = [
+const MODES: readonly { mode: DebugView; label: string; title: string; clusters?: true; field?: true; vsm?: true; lights?: true; gi?: true; planar?: true }[] = [
   { mode: "none", label: "Shaded", title: "Draw the scene as it looks" },
   { mode: "overdraw", label: "Transparent overdraw", title: "Colour each pixel by how many transparent layers cover it (particles, sprites, water, glass); opaque geometry shows dark grey" },
   { mode: "lightmapDensity", label: "Lightmap texel density", title: "Colour each Contribute GI renderer by its lightmap texels per metre against the scene's target, with a checker of its texels" },
@@ -42,6 +42,8 @@ const MODES: readonly { mode: DebugView; label: string; title: string; clusters?
   { mode: "giHistory", label: "GI history", title: "Show each pixel's GI history: black one frame, white the longest", gi: true },
   { mode: "giReflectionRays", label: "GI reflection rays", title: "Colour each pixel green where it traces a reflection ray (brighter where one was traced this frame), red where it takes the gather's rough light", gi: true },
   { mode: "giReference", label: "GI reference", title: "Shade the scene with reference GI: every direction, the filters off, accumulated while the camera is still", gi: true },
+  { mode: "planarVisibility", label: "Planar reflection culling", title: "Colour what each planar reflection's culling view kept: one colour per reflection plane", planar: true },
+  { mode: "planarProbes", label: "Planar reflection probes", title: "Show each planar reflection probe's plane, its texture slot and the reflection it drew", planar: true },
 ];
 
 /**
@@ -51,11 +53,15 @@ const MODES: readonly { mode: DebugView; label: string; title: string; clusters?
  * textures), the virtual shadow maps views `vsmReason` (`virtualShadowViewsUnavailable`: WebGPU, a tier with virtual
  * shadow maps), the many-lights views and reference mode `lightsReason` (`manyLightsViewsUnavailable`: WebGPU, a tier
  * that samples its local lights), dynamic GI's views and reference mode `giReason` (`giViewsUnavailable`: WebGPU, GI on
- * for the scene, a tier with GI and TAA; ADR 0784 §11).
+ * for the scene, a tier with GI and TAA; ADR 0784 §11). Planar reflections' views (ADR 0785, T25) are listed but not
+ * drawn yet, so they always carry a reason.
  */
+/** Why planar reflections' debug views can't be chosen: their entries exist (ADR 0785, T25), their drawing doesn't yet. */
+const PLANAR_VIEWS_UNAVAILABLE = "Planar reflection views aren't drawn yet.";
+
 export function drawModeChoices(clusterReason: string | null, fieldReason: string | null, vsmReason: string | null, lightsReason: string | null, giReason: string | null = null): DrawModeChoice[] {
   return MODES.map((m) => {
-    const reason = m.clusters ? clusterReason : m.field ? fieldReason : m.vsm ? vsmReason : m.lights ? lightsReason : m.gi ? giReason : null;
+    const reason = m.clusters ? clusterReason : m.field ? fieldReason : m.vsm ? vsmReason : m.lights ? lightsReason : m.gi ? giReason : m.planar ? PLANAR_VIEWS_UNAVAILABLE : null;
     return { mode: m.mode, label: m.label, title: reason ?? m.title, unavailable: reason };
   });
 }

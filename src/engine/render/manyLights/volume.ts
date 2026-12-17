@@ -12,7 +12,10 @@
  * by weighted reservoir sampling over every `mlVolumeStride`-th light of the table from a random start (at most
  * `VOLUME_CANDIDATES` a froxel), each weighed by its in-scatter's luminance there: colour × the glTF falloff × the cone
  * × Henyey–Greenstein's phase toward the eye (the fog's own loop, `froxelPasses.ts`, with Babylon's falloff, as the
- * surfaces have). Points and spots without an IES profile; area lights don't light the fog (nor did its loop).
+ * surfaces have). Points and spots without an IES profile; area lights don't light the fog (nor did its loop). A light
+ * with a cookie (ADR 0785 §2.4, T22) multiplies it in, read at the sampling froxel's footprint (its width at its depth,
+ * so the beam takes the cookie's shape at the detail the volume holds) and at its last level while weighing (64
+ * candidates a froxel each read one texel then).
  * **Deviation:** the record picks from the froxel's grid cell; the light grid skips the empty air in front of the
  * surfaces (its depth skip), which is where fog is, so the froxels walk the table with a stride instead.
  *
@@ -38,7 +41,8 @@ import { BUFFER, GpuKernel, type GpuBinding, type GpuBuffer, type GpuDevice, typ
 import { shaderSource } from "../shaderSource/shaderSource";
 import { DEPTH_DISTRIBUTION_SCALE, halton } from "../volumetricGrid";
 import type { ManyLightsTexture, ManyLightsVolume, ManyLightsVolumeGrid } from "./index";
-import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
+import { LIGHT_COOKIES } from "./lightEval";
+import { COOKIE_WGSL, cookieBindingsWgsl, manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
 import { pushFieldResources, type TraceDistanceField } from "./sdfSource";
 import { VIRTUAL_MAP_SOURCE } from "./vsmSource";
 import { GOAL_SHORTEN, traceSources, traceVariant, TRACE_VARIANT, type TraceVirtualMaps } from "./trace";
@@ -117,6 +121,8 @@ export function volumeGrid(columns: number, rows: number, slices: number): { x: 
 const WORKGROUP = 64;
 /** The volume kernel's own bindings; the sources' follow from here. */
 const FIRST_SOURCE_BINDING = 4;
+/** The cookie atlas and its sampler (ADR 0785 T22), past every source's bindings. */
+const COOKIE_BINDING = 64;
 
 const PARAMS_STRUCT = /* wgsl */ `
 struct MlVolumeParams {
@@ -139,6 +145,7 @@ function volumeWgsl(sources: VisibilitySources, mapped: boolean): { code: string
   const visibility = visibilityWgsl(sources, 0, FIRST_SOURCE_BINDING);
   const code = /* wgsl */ `
 ${manyLightsMathWgsl()}
+${LIGHT_COOKIES.text("wgsl")}
 ${VOLUME_RULES.text("wgsl")}
 ${PARAMS_STRUCT}
 
@@ -146,11 +153,18 @@ ${PARAMS_STRUCT}
 @group(0) @binding(1) var<storage, read> lights: array<MlLight>;
 @group(0) @binding(2) var<storage, read> vparams: MlVolumeParams;
 @group(0) @binding(3) var volumeOut: texture_storage_2d<rgba16float, write>;
-
+${cookieBindingsWgsl(COOKIE_BINDING, COOKIE_BINDING + 1)}
 ${visibility.code}
+${COOKIE_WGSL}
 
-/** The light's in-scatter toward the eye at \`p\` (world), \`vdir\` from the eye: rgb, and its luminance in w. */
-fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f) -> vec4f {
+/** The sampling froxel's footprint across and up (world), the cookies' level (ADR 0785 §2.4, T22). */
+var<private> froxelStep: array<vec3f, 2>;
+
+/**
+ * The light's in-scatter toward the eye at \`p\` (world), \`vdir\` from the eye: rgb, and its luminance in w. A cookie
+ * multiplies it (ADR 0785 §2.4, T22), at the froxel's footprint, or its last level while weighing (\`coarse\`).
+ */
+fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec4f {
   if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
     return vec4f(0.0);
   }
@@ -162,7 +176,10 @@ fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f) -> vec4f {
   if (light.kind == ML_LIGHT_SPOT) {
     att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
   }
-  let f = light.color * (att * mlHenyeyGreenstein(dot(vdir, l), vparams.anisotropy));
+  var f = light.color * (att * mlHenyeyGreenstein(dot(vdir, l), vparams.anisotropy));
+  if (light.cookie != ML_NONE) {
+    f = f * mlLightCookie(light, light.position, light.axisX, light.axisY, light.direction, p, froxelStep[0], froxelStep[1], coarse);
+  }
   return vec4f(f, mlLuminance(f));
 }
 
@@ -183,6 +200,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let pv = mlViewRay(uvw.x * params.size.x, uvw.y * params.size.y, params.size, params.projectX, params.projectY) * z;
   let p = (params.inverseView * vec4f(pv, 1.0)).xyz;
   let vdir = normalize(p - params.inverseView[3].xyz);
+  froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
+  froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
   ${mapped ? "mlVsmFootprintScale = params.size.y / max(vparams.extent.y, 1.0);" : ""}
 
   let n = min(u32(vparams.samples), ${MAX_SAMPLES}u);
@@ -193,7 +212,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     picks[k] = mlReservoirStart(mlSampleNumber(mlHashNumber(i, 1u, 0u, frame), k, n));
   }
   for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
-    let w = mlVolumeInScatter(lights[j], p, vdir).w;
+    let w = mlVolumeInScatter(lights[j], p, vdir, true).w;
     for (var k = 0u; k < n; k = k + 1u) {
       picks[k] = mlReservoirStep(picks[k], f32(j), w);
     }
@@ -209,7 +228,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     }
     let index = u32(r.z);
     let light = lights[index];
-    let f = mlVolumeInScatter(light, p, vdir);
+    let f = mlVolumeInScatter(light, p, vdir, false);
     var visible = 1.0;
     if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
       var goal = light.position;
@@ -234,6 +253,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     { binding: 3, kind: "writeTexture" },
   ];
   for (const b of visibility.bindings) bindings.push({ binding: b.binding, kind: b.kind });
+  bindings.push({ binding: COOKIE_BINDING, kind: "filterTexture" }, { binding: COOKIE_BINDING + 1, kind: "sampler" });
   return { code, bindings };
 }
 
@@ -260,6 +280,9 @@ export interface VolumeInputs {
   virtualMaps: TraceVirtualMaps | null;
   /** The scene's distance field, or null (T31). */
   distanceField: TraceDistanceField | null;
+  /** The cookie atlas (or a stand-in texel) and its sampler (ADR 0785 T22). */
+  cookieAtlas: unknown;
+  cookieSampler: unknown;
 }
 
 type Resource = { binding: number; buffer?: GpuBuffer; view?: unknown };
@@ -306,6 +329,7 @@ export class Volume {
       next += VIRTUAL_MAP_SOURCE.bindings.length;
     }
     if (this.variant & TRACE_VARIANT.DISTANCE_FIELD && b.distanceField) pushFieldResources(l, next, b.distanceField);
+    l.push({ binding: COOKIE_BINDING, view: b.cookieAtlas }, { binding: COOKIE_BINDING + 1, view: b.cookieSampler });
     return l;
   };
 

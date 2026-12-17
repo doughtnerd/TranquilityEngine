@@ -21,7 +21,9 @@
  * (`SAMPLE_PACKED.CELL`), its weight × ¼ / p(cell) (`lightEval.ts`); trace and shade rebuild the point from it.
  *
  * **Bindings** (group 0): params, lights, cells, pool, lists (read), blue-noise ranks (read), samples (`MlSample`,
- * read-write), counters (`MlCountersAtomic`), and the depth, normal and reflectivity textures.
+ * read-write), counters (`MlCountersAtomic`), the depth, normal and reflectivity textures, and the cookie atlas and its
+ * sampler (ADR 0785 T20: a light with a cookie weighs its last level at the surface's direction, `cookieWeight`). Storage
+ * buffers: 8, the WebGPU minimum; the atlas adds a texture and a sampler, no buffer.
  *
  * References: Narkowicz and Costa, "MegaLights", SIGGRAPH 2025 Advances, p. 14–24; Efraimidis and Spirakis 2006;
  * Ogaki 2021 (warping). Ideas only.
@@ -34,7 +36,7 @@ import { CHAIN_MATH } from "./depthChain";
 import { GRID_MATH } from "./gridMath";
 import { GUIDING } from "./guiding";
 import { manyLightsWgsl } from "./layout";
-import { LIGHT_EVAL } from "./lightEval";
+import { LIGHT_COOKIES, LIGHT_EVAL } from "./lightEval";
 import { BLUE_NOISE } from "./noise";
 import { SAMPLING_MATH } from "./samplingMath";
 
@@ -140,10 +142,53 @@ fn mlAreaLightTerms(light: MlLight, s: MlSurface, minv: mat3x3f) -> vec2f {
 }
 `;
 
+/**
+ * WGSL: a light's cookie (ADR 0785 §2.4, T20, T22; `lightEval.ts`' `LIGHT_COOKIES`, included before it). Needs
+ * `cookieAtlas` (`texture_2d<f32>`) and `cookieSampler` declared by the kernel. `mlLightCookie` takes the light's origin
+ * and axes in the space `p`, `dpx` and `dpy` are in (the kernels' view space, the volume's world): white without a
+ * cookie; a spot's or point light's cookie at the footprint's level (`coarse`: at its last level); an area light's mean
+ * (the shade pass reads a rectangle's per lobe itself, `mlAreaCookieAt`).
+ */
+export const COOKIE_WGSL = /* wgsl */ `
+fn mlCookieAtlasSize() -> f32 {
+  return f32(textureDimensions(cookieAtlas).x);
+}
+
+fn mlCookieRead(l: vec4f) -> vec3f {
+  return mycoCookieValue(textureSampleLevel(cookieAtlas, cookieSampler, l.xy, l.z)) * l.w;
+}
+
+fn mlLightCookie(light: MlLight, origin: vec3f, right: vec3f, up: vec3f, forward: vec3f, p: vec3f, dpx: vec3f, dpy: vec3f, coarse: bool) -> vec3f {
+  if (light.cookie == ML_NONE) {
+    return vec3f(1.0);
+  }
+  var kind = 4.0;
+  var tanHalf = 1.0;
+  if (light.kind == ML_LIGHT_POINT) {
+    kind = 2.0;
+  }
+  if (light.kind == ML_LIGHT_SPOT) {
+    kind = 1.0;
+    tanHalf = mlSpotTanHalf(light.coneScale, light.coneOffset);
+  }
+  var l = mlCookieLookupAt(light.cookie, mlCookieAtlasSize(), kind, origin, right, up, forward, tanHalf, p, dpx, dpy);
+  if (coarse) {
+    l = mlCookieCoarse(l, light.cookie);
+  }
+  return mlCookieRead(l);
+}
+`;
+
+/** The cookie atlas's bindings in a kernel (ADR 0785 T20): the texture and its sampler. */
+export function cookieBindingsWgsl(texture: number, sampler: number): string {
+  return `@group(0) @binding(${texture}) var cookieAtlas: texture_2d<f32>;\n@group(0) @binding(${sampler}) var cookieSampler: sampler;\n`;
+}
+
 const WORKGROUP = 64;
 
 const SAMPLING_WGSL = /* wgsl */ `
 ${manyLightsMathWgsl()}
+${LIGHT_COOKIES.text("wgsl")}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
 @group(0) @binding(1) var<storage, read> lights: array<MlLight>;
@@ -156,10 +201,24 @@ ${manyLightsMathWgsl()}
 @group(0) @binding(8) var depthTex: texture_2d<f32>;
 @group(0) @binding(9) var normalTex: texture_2d<f32>;
 @group(0) @binding(10) var reflectivityTex: texture_2d<f32>;
-
+${cookieBindingsWgsl(11, 12)}
 const ML_MAX_SAMPLES = ${MAX_SAMPLES}u;
 
 ${SURFACE_WGSL}
+${COOKIE_WGSL}
+
+/**
+ * The light's cookie at the surface for its weight (ADR 0785 §2.4, T20): its last level, 4 texels across, at the
+ * surface's direction (an area light's mean): dark parts of a cookie draw few samples.
+ */
+fn cookieWeight(light: MlLight, s: MlSurface) -> f32 {
+  if (light.cookie == ML_NONE) {
+    return 1.0;
+  }
+  let right = (params.view * vec4f(light.axisX, 0.0)).xyz;
+  let up = (params.view * vec4f(light.axisY, 0.0)).xyz;
+  return mlLuminance(mlLightCookie(light, mlLightPosition(light), right, up, mlLightDirection(light), s.position, vec3f(0.0), vec3f(0.0), true));
+}
 
 /** The light's importance at the surface: its grey unshadowed luminance, pre-exposed, against the threshold. */
 fn importanceOf(light: MlLight, s: MlSurface) -> f32 {
@@ -170,11 +229,11 @@ fn importanceOf(light: MlLight, s: MlSurface) -> f32 {
     // The diffuse form factor (the identity's LTC); specular weighed as that times the surface's reflectance (no LTC
     // table here: the weight only steers the pick, the estimate stays unbiased).
     let ff = mlAreaLightTerms(light, s, mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)).x;
-    return mlImportance(mlLuminance(light.color) * ff * (1.0 + max(s.f0.x, max(s.f0.y, s.f0.z))) * params.exposure, params.threshold);
+    return mlImportance(mlLuminance(light.color) * ff * (1.0 + max(s.f0.x, max(s.f0.y, s.f0.z))) * cookieWeight(light, s) * params.exposure, params.threshold);
   }
   let t = mlLightTerms(light, s);
   let f = mlFresnel(t.z, max(s.f0.x, max(s.f0.y, s.f0.z)), s.f90);
-  return mlImportance(mlLuminance(light.color) * (t.x + t.y * f) * params.exposure, params.threshold);
+  return mlImportance(mlLuminance(light.color) * (t.x + t.y * f) * cookieWeight(light, s) * params.exposure, params.threshold);
 }
 
 /**
@@ -301,7 +360,11 @@ export const SAMPLING_KERNEL: GpuKernelSpec = {
   label: "many lights sampling",
   code: SAMPLING_WGSL,
   entryPoints: ["main"],
-  bindings: Array.from({ length: 11 }, (_, binding) => ({ binding, kind: binding >= 8 ? ("texture" as const) : binding === 6 || binding === 7 ? ("storage" as const) : ("read" as const) })),
+  bindings: [
+    ...Array.from({ length: 11 }, (_, binding) => ({ binding, kind: binding >= 8 ? ("texture" as const) : binding === 6 || binding === 7 ? ("storage" as const) : ("read" as const) })),
+    { binding: 11, kind: "filterTexture" },
+    { binding: 12, kind: "sampler" },
+  ],
   workgroup: WORKGROUP,
 };
 
@@ -323,6 +386,9 @@ export interface SamplingInputs {
   depth: unknown;
   normals: unknown;
   reflectivity: unknown;
+  /** The cookie atlas (or a stand-in texel) and its sampler (ADR 0785 T20). */
+  cookieAtlas: unknown;
+  cookieSampler: unknown;
   version: number;
 }
 
@@ -335,7 +401,7 @@ export class Sampling {
   private bound: SamplingInputs | null = null;
   private readonly resources = (): { binding: number; buffer?: GpuBuffer; view?: unknown }[] => {
     const b = this.bound!;
-    return [b.params, b.lights, b.cells, b.pool, b.lists, b.noise, b.samples, b.counters, b.depth, b.normals, b.reflectivity].map((r, binding) => (binding >= 8 ? { binding, view: r } : { binding, buffer: r as GpuBuffer }));
+    return [b.params, b.lights, b.cells, b.pool, b.lists, b.noise, b.samples, b.counters, b.depth, b.normals, b.reflectivity, b.cookieAtlas, b.cookieSampler].map((r, binding) => (binding >= 8 ? { binding, view: r } : { binding, buffer: r as GpuBuffer }));
   };
 
   constructor(device: GpuDevice) {

@@ -45,6 +45,8 @@ export const LIGHT_THRESHOLD = 0.001;
 export const NO_FAR_PLANE = 10000;
 /** WebGPU `GPUTextureUsage`: TEXTURE_BINDING | STORAGE_BINDING. */
 const TEXTURE_USAGE = 0x04 | 0x08;
+/** WebGPU `GPUTextureUsage.TEXTURE_BINDING`. */
+const TEXTURE_BINDING = 0x04;
 
 /** The debug image's mode for each debug view (`ML_DEBUG_MODE`). */
 const DEBUG_MODES: Readonly<Record<ManyLightsDebugMode, number>> = Object.freeze({
@@ -95,6 +97,7 @@ class View {
   frame = 0;
   boundInputs = -1;
   boundTable = -1;
+  boundCookies = -1;
   bindVersion = 0;
   /** The debug image's mode (`ML_DEBUG_MODE`), -1 without; its pass and texture, made on first use. */
   debugMode = -1;
@@ -155,18 +158,18 @@ class View {
     this.outputs = { diffuse: this.textures[0].sampled, specular: this.textures[1].sampled, ratio: this.textures[0].sampled, version: 1 };
     const g = this.grid.buffers;
     this.gridInputs = { params: this.params, lights, chain: this.chain.buffer, samples: this.samples, version: 0 };
-    this.samplingInputs = { params: this.params, lights, cells: g.cells, pool: g.pool, lists: g.lists, noise, samples: this.samples, counters: g.counters, depth: null, normals: null, reflectivity: null, version: 0 };
+    this.samplingInputs = { params: this.params, lights, cells: g.cells, pool: g.pool, lists: g.lists, noise, samples: this.samples, counters: g.counters, depth: null, normals: null, reflectivity: null, cookieAtlas: null, cookieSampler: null, version: 0 };
     this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0, virtualMaps: null, distanceField: null };
     this.requestInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, version: 0 };
-    this.volumeInputs = { params: this.params, lights, chain: this.chain.buffer, version: 0, virtualMaps: null, distanceField: null };
+    this.volumeInputs = { params: this.params, lights, chain: this.chain.buffer, version: 0, virtualMaps: null, distanceField: null, cookieAtlas: null, cookieSampler: null };
     const none = null as unknown as GpuBuffer;
     this.traceMaps = { maps: none, pageTable: none, lists: none, items: none, staticPool: null, compositePool: null, params: this.vsm.params, version: 0 };
-    this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, ltc, version: 0 };
+    this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, ltc, cookieAtlas: null, cookieSampler: null, version: 0 };
     this.denoiseInputs = { params: this.params, raw: this.raw, counters: g.counters, depth: null, normals: null, reflectivity: null, velocity: null, diffuse: this.textures[0].storage, specular: this.textures[1].storage, version: 0 };
   }
 
-  /** Point every kernel's inputs at this frame's textures and the table's buffer. */
-  rebind(inputs: ManyLightsViewInputs, lights: GpuBuffer): void {
+  /** Point every kernel's inputs at this frame's textures, the table's buffer and the cookie atlas (ADR 0785 T20). */
+  rebind(inputs: ManyLightsViewInputs, lights: GpuBuffer, cookies: unknown, cookieSampler: unknown): void {
     const v = ++this.bindVersion;
     this.gridInputs.lights = lights;
     this.gridInputs.version = v;
@@ -175,6 +178,8 @@ class View {
     s.depth = inputs.depth;
     s.normals = inputs.normals;
     s.reflectivity = inputs.reflectivity;
+    s.cookieAtlas = cookies;
+    s.cookieSampler = cookieSampler;
     s.version = v;
     const t = this.traceInputs;
     t.lights = lights;
@@ -182,6 +187,8 @@ class View {
     t.normals = inputs.normals;
     t.version = v;
     this.volumeInputs.lights = lights;
+    this.volumeInputs.cookieAtlas = cookies;
+    this.volumeInputs.cookieSampler = cookieSampler;
     this.volumeInputs.version = v;
     const r = this.requestInputs;
     r.lights = lights;
@@ -193,6 +200,8 @@ class View {
     sh.depth = inputs.depth;
     sh.normals = inputs.normals;
     sh.reflectivity = inputs.reflectivity;
+    sh.cookieAtlas = cookies;
+    sh.cookieSampler = cookieSampler;
     sh.version = v;
     const d = this.denoiseInputs;
     d.depth = inputs.depth;
@@ -250,6 +259,12 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
   // Area lights' LTC tables (T23): zeros, so area lights shade diffuse only, until `setAreaTables` writes them once.
   const ltc = device.createBuffer({ size: LTC_WORDS * 4, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights LTC tables" });
   let ltcSet = false;
+  // The cookie atlas (ADR 0785 T20, T22): the renderer's view, or a white texel no light's cookie points into; its
+  // sampler filters across texels and levels (the reads pick their level).
+  const noCookies: unknown = device.createTexture?.({ size: [1, 1, 1], format: "rgba8unorm", usage: TEXTURE_BINDING, label: "many lights no cookies" }).createView() ?? null;
+  const cookieSampler: unknown = device.createSampler?.({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", label: "many lights cookies" }) ?? null;
+  let cookieAtlas: unknown = null;
+  let cookieVersion = 0;
   const makeTexture = options.textures ?? deviceTextures(device);
   const views: (View | null)[] = new Array(Math.max(1, options.views)).fill(null);
   let lost = false;
@@ -303,6 +318,12 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       data[2 * texels] = 1;
       commands.write(ltc, 0, data);
       ltcSet = true;
+    },
+
+    setCookieAtlas(atlas: unknown): void {
+      if ((atlas ?? null) === cookieAtlas) return;
+      cookieAtlas = atlas ?? null;
+      cookieVersion++;
     },
 
     addView(): ManyLightsViewId | null {
@@ -386,10 +407,11 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       v.words[PARAMS.LIGHT_COUNT] = table.count;
       commands.write(v.params, 0, v.words);
       v.readback.request(commands, v.grid.buffers.counters, v.measureEnergy ? energyBlocks(v.width, v.height) : 0);
-      if (inputs.version !== v.boundInputs || table.version !== v.boundTable) {
+      if (inputs.version !== v.boundInputs || table.version !== v.boundTable || cookieVersion !== v.boundCookies) {
         v.boundInputs = inputs.version;
         v.boundTable = table.version;
-        v.rebind(inputs, table.buffer);
+        v.boundCookies = cookieVersion;
+        v.rebind(inputs, table.buffer, cookieAtlas ?? noCookies, cookieSampler);
       }
       const s = sampleGrid(v.width, v.height, v.tier);
       v.chain.encode(encoder, inputs.depth, inputs.version, v.width, v.height, v.far);

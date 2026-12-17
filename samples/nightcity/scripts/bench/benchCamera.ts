@@ -1,6 +1,7 @@
 // What the night-city bench's drivers share (ADR 0780 §3.2; ADR 0781 §9): the path's spline, the camera's placing, the
 // size the page is held at, the upscaling modes and the progress overlay. Public `myco` API and the browser's own only.
-import { Graphics, Vector3, type Camera, type GameObject } from "myco";
+import { GameObject, Graphics, Light, Vector3, type Camera } from "myco";
+import type { ContentFlag, FeatureFlag } from "./benchFlags";
 
 /** The fixed step animated content advances by while benchmarking (s). */
 export const FIXED_DT = 1 / 60;
@@ -127,3 +128,29 @@ export function makeOverlay(): HTMLElement | null {
   document.body.appendChild(el);
   return el;
 }
+
+/** The root group of each ADR 0785 feature the bench can turn off (tools/generate.mjs). */
+const CONTENT_GROUPS: Readonly<Record<Exclude<ContentFlag, "cookies">, string>> = { planar: "Planar Probes", tubes: "Sign Tubes", decals: "Street Decals" };
+
+/**
+ * ADR 0785 §8: turn off the features the run's flags say `off` (the city's planar probes, its lights' cookies, its tube
+ * lights, its street decals), through the public API: a feature's group made inactive, or every light's cookie cleared.
+ * Returns the flags that were given (for the report), so a run that kept the city as built reports none.
+ */
+export function applyContentFlags(roots: readonly GameObject[], flags: Readonly<Record<ContentFlag, FeatureFlag | null>>): Partial<Record<ContentFlag, FeatureFlag>> {
+  const given: Partial<Record<ContentFlag, FeatureFlag>> = {};
+  for (const key of ["planar", "tubes", "decals"] as const) {
+    const flag = flags[key];
+    if (flag === null) continue;
+    given[key] = flag;
+    const group = findNode(roots, CONTENT_GROUPS[key]);
+    if (!group) console.warn(`[nightcity-bench] ${key}=${flag}: the scene has no "${CONTENT_GROUPS[key]}" group.`);
+    else if (flag === "off") group.setActive(false);
+  }
+  if (flags.cookies !== null) {
+    given.cookies = flags.cookies;
+    if (flags.cookies === "off") for (const light of GameObject.findObjectsOfType(Light)) light.cookie = "";
+  }
+  return given;
+}
+

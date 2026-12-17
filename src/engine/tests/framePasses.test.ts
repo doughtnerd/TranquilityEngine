@@ -165,7 +165,7 @@ describe("the planar and post slots (§1, §4)", () => {
   it("adds the planar views with their plan, and the flares' occlusion from the view depth before the upscaler", async () => {
     const s = setup(effects({ antialias: "taa", bloom: { intensity: 1, threshold: 0.9, radius: 0.85 } }), "Ultra", "quality");
     const planar: PlanarRequest = { views: 2, scale: 0.5, msaa: true };
-    const views: PlanarFramePasses = { request: () => planar, add: vi.fn(() => ({ reads: [] })) };
+    const views: PlanarFramePasses = { request: () => planar, views: () => [], add: vi.fn(() => ({ reads: [] })) };
     const occlusion = vi.fn((graph: FrameGraph) => ({ reads: [target(graph, "flareOcclusion")] }));
     const flares = { lensFlares: true, sslf: true, panini: false };
     const post: PostFramePasses = { request: () => flares, addOcclusion: (graph, _scene, o) => {

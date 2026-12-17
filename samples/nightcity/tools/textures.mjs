@@ -159,3 +159,76 @@ export function rainTexture() {
     }
   return write("textures/raindrop.png", encodePng(w, h, 4, px), "generated rain streak sprite, procedural");
 }
+
+// --- ADR 0785: light cookies and the street's decals (procedural, no random draws) -----------------------------------
+
+const smooth = (e0, e1, x) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+/** A floodlight's grille as a cookie (ADR 0785 §2): five louvres across a round lens, darker towards its rim. */
+export function floodlightCookie() {
+  const n = 128, px = new Uint8Array(n * n * 3);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const u = (x + 0.5) / n - 0.5, v = (y + 0.5) / n - 0.5, r = Math.hypot(u, v) * 2;
+      const lens = 1 - smooth(0.82, 0.98, r);
+      const louvre = Math.abs(((v + 0.5) * 6) % 1 - 0.5) * 2; // 0 at a louvre's centre line, 1 between
+      const bars = smooth(0.12, 0.28, louvre);
+      const k = Math.round(255 * lens * (0.25 + 0.75 * bars) * (0.85 + 0.15 * (1 - r)));
+      px.set([k, k, Math.min(255, Math.round(k * 1.02))], (y * n + x) * 3);
+    }
+  return write("textures/cookies/floodlight_grille.png", encodePng(n, n, 3, px), "generated floodlight grille cookie, procedural");
+}
+
+/** A ceiling fan's shadow as a cookie: four blades and a hub dark over a soft disc of light. */
+export function fanCookie() {
+  const n = 128, px = new Uint8Array(n * n * 3);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const u = (x + 0.5) / n - 0.5, v = (y + 0.5) / n - 0.5, r = Math.hypot(u, v) * 2, a = Math.atan2(v, u);
+      const disc = 1 - smooth(0.7, 1, r);
+      // A blade every quarter turn, swept a little, from the hub to 0.8 of the radius.
+      const phase = (((a + r * 0.6) / (Math.PI / 2)) % 1 + 1) % 1;
+      const blade = r > 0.12 && r < 0.8 ? 1 - smooth(0.11, 0.14, Math.abs(phase - 0.5)) : 0;
+      const hub = r < 0.12 ? 1 : 0;
+      const k = Math.round(255 * disc * (1 - 0.9 * Math.max(blade, hub)));
+      px.set([k, k, k], (y * n + x) * 3);
+    }
+  return write("textures/cookies/fan_blades.png", encodePng(n, n, 3, px), "generated ceiling fan cookie, procedural");
+}
+
+/**
+ * A manhole cover's decal (ADR 0785 §6): its colour with alpha (iron, a rim and a grid of raised studs) and its normal
+ * map (OpenGL convention, +Y up), so the decal changes the street's normal as well as its colour.
+ */
+export function manholeDecal() {
+  const n = 128, colour = new Uint8Array(n * n * 4), normal = new Uint8Array(n * n * 3);
+  // The cover's height: a raised rim, a recessed groove inside it, studs on a grid.
+  const height = (u, v) => {
+    const r = Math.hypot(u, v) * 2;
+    const rim = smooth(0.84, 0.88, r) * (1 - smooth(0.94, 0.98, r));
+    const groove = -0.5 * smooth(0.78, 0.8, r) * (1 - smooth(0.82, 0.84, r));
+    const su = Math.abs(((u + 0.5) * 9) % 1 - 0.5), sv = Math.abs(((v + 0.5) * 9) % 1 - 0.5);
+    const stud = r < 0.74 ? 0.6 * (1 - smooth(0.18, 0.3, Math.hypot(su, sv))) : 0;
+    return rim + groove + stud;
+  };
+  const e = 1 / n;
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const u = (x + 0.5) / n - 0.5, v = 0.5 - (y + 0.5) / n, r = Math.hypot(u, v) * 2;
+      const inside = 1 - smooth(0.96, 1, r);
+      const h = height(u, v);
+      const grey = Math.round(48 + 40 * h);
+      colour.set([grey, Math.round(grey * 0.92), Math.round(grey * 0.86), Math.round(255 * inside)], (y * n + x) * 4);
+      const dx = (height(u + e, v) - height(u - e, v)) / (2 * e), dy = (height(u, v + e) - height(u, v - e)) / (2 * e);
+      const k = 0.012; // metres of relief a unit of height: a few millimetres over the cover's metre
+      const nx = -dx * k, ny = -dy * k, len = Math.hypot(nx, ny, 1);
+      normal.set([Math.round((nx / len * 0.5 + 0.5) * 255), Math.round((ny / len * 0.5 + 0.5) * 255), Math.round((1 / len * 0.5 + 0.5) * 255)], (y * n + x) * 3);
+    }
+  return {
+    colour: write("textures/decals/manhole_color.png", encodePng(n, n, 4, colour), "generated manhole cover decal, procedural"),
+    normal: write("textures/decals/manhole_normal.png", encodePng(n, n, 3, normal), "generated manhole cover decal normal map, procedural"),
+  };
+}

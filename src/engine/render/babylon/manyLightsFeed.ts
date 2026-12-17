@@ -11,8 +11,11 @@
  * draws, cameras without the pass, and materials with lobes it can't shade (those multiply it by the pass's shadow
  * ratio, `manyLightsMaterial.ts`).
  *
- * **It holds** points and spots of every layer without an IES profile or a cookie, and (T23) the rig's lit area lights
- * of every shape without a cookie (`feedsLight`): IES spots and cookie lights stay forward lights.
+ * **It holds** points and spots of every layer without an IES profile, and (T23) the rig's lit area lights of every
+ * shape (`feedsLight`): IES spots stay forward lights. **Cookies** (ADR 0785 §2.4, T20): a point or spot Light with a
+ * cookie is a scene light, not a clustered one (the container can't carry a cookie), and is fed all the same; opaque
+ * draws with the pass compile its forward copy out (`setManyLightsFed`, `manyLightsMaterial.ts`), blended draws keep it.
+ * The rig gives each fed cookie light its atlas rectangle and node axes (`setCookie`) after its cookie selection.
  *
  * **Per frame** nothing is allocated once the feed has seen the most lights: one description object a slot, rewritten in
  * place (the table compares rows and uploads only what changed).
@@ -26,6 +29,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { QualityTier } from "../../core/graphics";
 import type { Light } from "../components";
 import type { AreaShape } from "../lights/areaShapes";
+import type { CookieRect } from "../lights/cookies";
 import type { ManyLightDescription } from "../manyLights/index";
 import { manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
 
@@ -48,6 +52,8 @@ interface FedLight {
   sourceRadius: number;
   shadowSoftness: number;
   virtualMap: number;
+  /** ADR 0785 T20: its cookie's atlas rectangle this frame (`setCookie`), or null. */
+  cookie: CookieRect | null;
 }
 
 
@@ -58,12 +64,12 @@ export function manyLightsRunning(engine: AbstractEngine, tier: Pick<QualityTier
 }
 
 /**
- * Whether the pass can hold `l`: a point or spot Light without IES profile or cookie, or an area Light of any shape
- * without a cookie (T23; the rig feeds area lights only while every lit one can be fed, `lighting.ts`).
+ * Whether the pass can hold `l`: a point or spot Light without IES profile, or an area Light of any shape (T23; the rig
+ * feeds area lights only while every lit one can be fed, `lighting.ts`). A cookie doesn't keep it out (ADR 0785 T20).
  */
-export function feedsLight(l: Pick<Light, "type" | "iesProfile" | "cookie">): boolean {
+export function feedsLight(l: Pick<Light, "type" | "iesProfile">): boolean {
   if (l.type !== "point" && l.type !== "spot" && l.type !== "area") return false;
-  return !(l.type === "spot" && l.iesProfile) && !l.cookie;
+  return !(l.type === "spot" && l.iesProfile);
 }
 
 /** A Babylon area light's edge vectors (private in Babylon; the rig poses them, `lighting.ts`'s `poseArea`). */
@@ -96,6 +102,21 @@ export class ManyLightsFeed {
     return true;
   }
 
+  /**
+   * ADR 0785 T20: fed light `i`'s cookie this frame, its rectangle in the scene's cookie atlas and its node's unit X, Y
+   * and Z axes (the forward row's pose, `writeCookieRow`). A point light's Z becomes its direction (a spot's is its own).
+   */
+  setCookie(i: number, rect: CookieRect, right: ArrayLike<number>, up: ArrayLike<number>, forward: ArrayLike<number>): void {
+    const s = this.slots[i]!;
+    s.cookie = rect;
+    if (s.type === "area") return; // its axes are its edges'
+    for (let k = 0; k < 3; k++) {
+      s.axisX[k] = right[k]!;
+      s.axisY[k] = up[k]!;
+      if (s.type === "point") s.direction[k] = forward[k]!;
+    }
+  }
+
   /** Start this frame's list. */
   begin(): void {
     this.count = 0;
@@ -110,12 +131,13 @@ export class ManyLightsFeed {
   add(l: Light, light: PointLight | SpotLight | RectAreaLight, castShadows: boolean): void {
     let s = this.slots[this.count];
     if (!s) {
-      s = { type: "point", position: [0, 0, 0], direction: [0, 0, 1], axisX: [1, 0, 0], axisY: [0, 1, 0], areaShape: "rectangle", width: 0, height: 0, range: 0, color: [0, 0, 0], spotAngle: 60, spotSoftness: 0, iesRow: -1, castShadows: false, sourceRadius: 0, shadowSoftness: 0, virtualMap: -1 };
+      s = { type: "point", position: [0, 0, 0], direction: [0, 0, 1], axisX: [1, 0, 0], axisY: [0, 1, 0], areaShape: "rectangle", width: 0, height: 0, range: 0, color: [0, 0, 0], spotAngle: 60, spotSoftness: 0, iesRow: -1, castShadows: false, sourceRadius: 0, shadowSoftness: 0, virtualMap: -1, cookie: null };
       this.slots.push(s);
     }
     this.ids[this.count] = light.uniqueId;
     this.count++;
     s.type = l.type === "spot" ? "spot" : l.type === "area" ? "area" : "point";
+    s.cookie = null; // until the rig's cookie selection sets it (`setCookie`)
     const p = light.position;
     s.position[0] = p.x;
     s.position[1] = p.y;
