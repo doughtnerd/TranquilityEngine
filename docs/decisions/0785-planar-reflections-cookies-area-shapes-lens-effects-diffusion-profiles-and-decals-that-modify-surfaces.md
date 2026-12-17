@@ -1059,3 +1059,56 @@ validated with naga where a module is standalone), wiring tested on NullEngine.
   the atlas would need rendering per level, clamped to the slot); thick transmission from shadow-map thickness (a
   per-light depth read at `lightShadow`, WGSL only: WebGL2's comparison samplers can't read depth); the alpha decal's
   emissive copy; the planar visibility and `planarProbes` views.
+
+## As built: wave 3, the leftovers and wave 4's content
+
+Built without a GPU, the same way as wave 2: kernel decisions in KSL tested as JavaScript, WGSL checked with naga,
+wiring on NullEngine or a fake WebGPU device. This section updates the "Not built" list above: render-texture cookies
+and the alpha decal's emissive copy are now built, and the planar views have menu entries only.
+
+- **T20, cookies with many lights.** A point or spot light's atlas rectangle is packed into one light-table word
+  (`manyLights/layout.ts`' `LIGHT.COOKIE`, `COOKIE_PACKED`: x and y, with log₂ sides 4–512). Its cookie axes go in
+  the half-axes a point or spot light doesn't use. `manyLights/lightEval.ts`' `LIGHT_COOKIES`
+  (`mlCookieLookupAt`, `mlAreaCookieAt`, `mlCookieCoarse`) calls the forward path's own `mycoCookieLookup` and
+  `mycoAreaCookieLookup`, so a cookie lands on the same texel whichever path lights the pixel. Sampling weighs a light
+  by its cookie's last level, the coarse mean around the direction, so the dark parts of a cookie draw few samples.
+  Shade multiplies the cookie in. The atlas adds a texture and a sampler (`ManyLights.setCookieAtlas`) and no
+  storage buffer: sampling stays at 8, shade at 5. The container can't carry a cookie, so a point or spot light with a
+  cookie stays a scene light and is fed to the pass as well (`manyLightsFeed.ts`). Opaque draws with the pass compile
+  that light's forward body out (`MYCO_ML_FED0` … `MYCO_ML_FED7`, `manyLightsMaterial.ts`). Blended draws keep it,
+  with its forward cookie. A fed cookie light past the cookie cap still gets its rectangle in the pass.
+- **T21, disc and tube lights in the grid and the sampler**, were already built by ADR 0783 T23. Nothing was added.
+- **T22, cookies in the froxels.** The many-lights volume variants read the cookie at the froxel's footprint (its
+  step at that depth, clamped to 1/8–8 times). The forward froxel media loop reads the scene lights' cookie rows
+  (`froxelPasses.ts`). KSL gains `KTEXLOD`, a texture read at an explicit level, for compute kernels.
+- **T25, planar views.** Each planar probe's mirrored camera is a view of its own (`planar:<id>:<k>`): selected and
+  culled by `viewVisibility.ts`, GPU culling views included (`PlanarFramePasses.views`). The ADR 0782 forward lookups
+  needed no change in a planar view. The probe's lodBias +1 (§1.3) isn't applied to the view yet.
+- **Planar debug views.** `DebugView` gains `planarVisibility` and `planarProbes`. The editor's Draw modes menu lists
+  them ("Planar reflection culling", "Planar reflection probes"), always disabled with "Planar reflection views aren't
+  drawn yet." Picking one through the API keeps the view at "none".
+- **Render-texture cookies (§2.1), WebGPU only.** A cookie path that names a render texture is copied into its atlas
+  slot on the GPU once a frame, every level. There is one raw render pass per level onto that level's view, with the
+  viewport on the level's texels wholly inside the slot (`cookieTexels.ts`' `cookieLevelRange`). The copy's maths
+  (`lights/cookieCopy.ts`, KSL `COOKIE_COPY`) is the same projection as the CPU path (`cookieLevels`): area, spot,
+  repeating directional, or a point light's cube from a strip, a cross or a panorama, into the octahedral square. It
+  is tested against the CPU path to within 3 bytes. The pass lives in `babylon/cookieCopy.ts`. The copy reads the
+  texture as it was the frame before. Each level is a box filter of up to 4 × 4 taps from the source, not the area
+  light's binomial chain. A render texture without mips aliases at coarse levels. On WebGL2 the light draws without
+  its cookie, with one warning.
+- **The alpha decal's emissive copy (§6.8).** A compiled decal graph reports `decal.emits` when its Emission is wired
+  or not black and its Emission Opacity is wired or above 0. An alpha decal whose graph emits draws a second box at
+  step 5 with the same buffers, blended additively, with transmittance-only fog (`babylon/decals.ts`). This is decided
+  at compile time: an inline Emission that is black when the graph compiles isn't drawn, even if it changes at runtime.
+- **Warm-up (ADR 0698).** The many-lights pipelines (every trace variant, the request kernel and the volume variants)
+  were already compiled up front (`manyLights/create.ts`). The material variants these features add (cookies, fed
+  lights, planar receivers, decal looks) warm through the existing pass draws. The warm set has no decal, planar probe
+  or cookie items, so a decal or planar probe that first appears mid-play still compiles then.
+- **The night city (§8).** Planar probes on four shop windows and a mirror (**Planar Probes**). A grille cookie on the
+  floodlights. Eight turning fan-blade cookies on spot lights (**Fan Lights**, `FanLight.ts`). 24 tube lights by the
+  signs (**Sign Tubes**). 24 manhole decals with colour and normal (**Street Decals**). The bench flags `planar=`,
+  `cookies=`, `tubes=` and `decals=` (`on` or `off`) turn each off for an A/B. The flags go into the report, and
+  `compare.mjs` refuses to compare runs whose flags differ.
+- **Still to check on a GPU:** cluster draws in mirrored views; the cookie footprint and sampling weights in the
+  many-lights pass; the planar GPU cull; the render-texture copy (the encoder at sync time, row order, sRGB detection);
+  the emissive copy's look; and the night city's tube lights and planar content.
