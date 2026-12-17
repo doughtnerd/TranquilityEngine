@@ -17,6 +17,10 @@
  * at 0, sun level bias, normal bias in texels; `p1`: normal bias in metres, sun levels (the map table's first rows),
  * static and composite pool columns.
  *
+ * `mycoVsmSunDepths(world, distance, p0, p1)` (ADR 0785 §5.3, thick transmission): the sun's map at `world`, unbiased and
+ * at the nearest texel of the first level with a page: x the pixel's depth, y the map's (both 0…1 over the level's
+ * light-space z range), z that range in metres; z −1 where no level has a page. Thickness is (x − y) × z.
+ *
  * `mycoVsmLocalLight(record, world, normal, footprint, localBias, normalBias, columns)` (the local lights' forward lookup,
  * after wave 4): a shadowed spot or point light's visibility at `world`, from its row `record` of the core's light records
  * (`VirtualShadows.firstForwardLight`, the same lights and maps the views' masks project). The point light's face from
@@ -138,6 +142,48 @@ fn mycoVsmSun(world: vec3f, normal: vec3f, distance: f32, p0: vec4f, p1: vec4f) 
     k += 1;
   }
   return 1.0;
+}
+
+fn mycoVsmSunDepths(world: vec3f, distance: f32, p0: vec4f, p1: vec4f) -> vec3f {
+  let levels = i32(p1.y);
+  if (levels <= 0) { return vec3f(0.0, 0.0, -1.0); }
+  let first = i32(bitcast<u32>(${N.maps}[${MAP.LEVEL >> 2}u].${"xyzw"[MAP.LEVEL % 4]}));
+  let last = first + levels - 1;
+  var k = vsmSunLevel(distance * p0.x + p0.y, first, last, p0.z);
+  loop {
+    if (k > last) { return vec3f(0.0, 0.0, -1.0); }
+    let row = u32(k - first) * ${MAP_ROW}u;
+    let toLight = mat4x4f(${N.maps}[row], ${N.maps}[row + 1u], ${N.maps}[row + 2u], ${N.maps}[row + 3u]);
+    let ints = bitcast<vec4u>(${N.maps}[row + ${MAP.KIND >> 2}u]);
+    let origin = bitcast<vec4i>(${N.maps}[row + ${MAP.ORIGIN_X >> 2}u]);
+    let depthRange = ${N.maps}[row + ${MAP.DEPTH_NEAR >> 2}u].xy;
+    let p = toLight * vec4f(world, 1.0);
+    let width = vsmLevelPageWidth(k);
+    let x = i32(floor(p.x / width));
+    let y = i32(floor(p.y / width));
+    if (vsmInWindow(x, origin.x) && vsmInWindow(y, origin.y)) {
+      let entry = ints.z + u32(vsmSunEntry(x, y));
+      let word = ${N.pageTable}[entry].x;
+      if ((word & ${hex(VALID)}) == ${hex(VALID)}) {
+        let c = ${N.pageTable}[entry].y;
+        let composite = c != ${hex(NO_PAGE)} && c < ${N.lists}[${COMPOSE_COUNT}u] && ${N.items}[${N.lists}[${COMPOSE_FIRST}u] + c].x == entry;
+        var page = word & ${hex(PAGE_MASK)};
+        var columns = u32(p1.z);
+        if (composite) {
+          page = c;
+          columns = u32(p1.w);
+        }
+        let pageOrigin = vec2i(vec2u(page % columns, page / columns) * ${PAGE_TEXELS}u);
+        let uv = p.xy / width - vec2f(f32(x), f32(y));
+        let t = vec2f(uv.x, 1.0 - uv.y) * ${PAGE_TEXELS}.0;
+        let at = clamp(vec2i(floor(t)), vec2i(0), vec2i(${PAGE_TEXELS - 1}));
+        let range = depthRange.y - depthRange.x;
+        return vec3f((p.z - depthRange.x) / range, mycoVsmPoolDepth(composite, pageOrigin + at), range);
+      }
+    }
+    k += 1;
+  }
+  return vec3f(0.0, 0.0, -1.0);
 }
 `;
 
