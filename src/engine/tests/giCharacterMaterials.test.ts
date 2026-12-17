@@ -1,6 +1,7 @@
 // ADR 0784 §6: dynamic GI in the character materials (hair, skin, eye; ADR 0691). Their diffuse is Babylon's irradiance,
 // which the gather replaces (`giMaterial.ts`); their own environment specular, which reads the environment's cube again
-// at `finalDiffuse`, reads the gather's specular instead under `MYCO_GI`, in WGSL and GLSL.
+// at `finalDiffuse`, reads the gather's specular instead under `MYCO_GI`, in WGSL and GLSL; so does the eye's cornea, Babylon's
+// clear coat (`pbrInjection.ts`'s `clearcoatRadiance`).
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
@@ -53,6 +54,20 @@ describe("dynamic GI in hair, skin and eye materials (ADR 0784 §6)", () => {
       expect(f.indexOf("#endif", cube)).toBeLessThan(sum);
       // The gather's radiance is Babylon's, after the GI plugin replaced it and before hair reads it.
       expect(f.indexOf("reflectionOut.environmentRadiance = " + (language === "wgsl" ? "vec4f" : "vec4") + "(" + (language === "wgsl" ? "textureLoad" : "texelFetch") + "(mycoGiSpecular")).toBeLessThan(read);
+    });
+
+    it(`${language}: the eye's cornea (Babylon's clear coat) reflects the gather's specular instead of the cube`, async () => {
+      const text = await underGi(language, (m) => {
+        setSkin(m, { ...DEFAULT_SKIN_PARAMS, scatteringRadius: 1 });
+        setEye(m, { ...DEFAULT_EYE_PARAMS, limbalRingColor: [...DEFAULT_EYE_PARAMS.limbalRingColor] });
+      });
+      expect(text.defines).toMatch(/^#define MYCO_GI\b/m);
+      expect(text.defines).toMatch(/^#define CLEARCOAT\b/m);
+      const f = text.fragment;
+      const coat = f.indexOf(`environmentClearCoatRadiance = ${language === "wgsl" ? "vec4f(textureLoad" : "vec4(texelFetch"}(mycoGiSpecular`);
+      expect(coat).toBeGreaterThan(f.lastIndexOf("sampleReflectionTexture(", coat));
+      expect(f.lastIndexOf("clearCoatReflectionCoords", coat)).toBeGreaterThan(-1);
+      expect(f.indexOf("outParams.finalClearCoatRadianceScaled=", coat)).toBeGreaterThan(coat);
     });
 
     for (const [name, setup] of [
