@@ -1,7 +1,7 @@
 // ADR 0784 §9 (T19): the field runs on WebGPU when the tier's GI isn't off, at the tier's size, or for a field debug
 // view (at the smallest size); never on WebGL2. Every value of `globalIllumination`.
 import { describe, expect, it } from "vitest";
-import { distanceFieldRules } from "./distanceFieldRules";
+import { distanceFieldRules, sceneGiRules } from "./distanceFieldRules";
 
 const tier = (globalIllumination: "off" | "low" | "medium" | "high", manyLights: "off" | "medium" = "off") => ({ globalIllumination, tracedReflections: "off" as const, manyLights });
 
@@ -26,6 +26,25 @@ describe("the distance field's rules (ADR 0784 §9, T19)", () => {
       expect(distanceFieldRules(tier(gi), false, false)).toBeNull();
       expect(distanceFieldRules(tier(gi), false, true)).toBeNull();
     }
+  });
+
+  it("is off for a scene whose indirect lighting is baked, unless a field view asks (ADR 0784 §8)", () => {
+    for (const gi of ["low", "medium", "high"] as const) expect(distanceFieldRules(tier(gi), true, false, "baked")).toBeNull();
+    expect(distanceFieldRules(tier("high"), true, true, "baked")!.fieldSize).toBe(128);
+    // Auto is the default: the tier decides.
+    expect(distanceFieldRules(tier("high"), true, false, "auto")!.fieldSize).toBe(256);
+  });
+
+  it("gives a scene's GI rules: baked turns GI and its lightmap rule off on every tier, WebGL2 reads off", () => {
+    const high = sceneGiRules(tier("high"), true, "auto");
+    expect(high.globalIllumination).toBe("high");
+    expect(high.bakedLightingInactive).toBe(true);
+    const baked = sceneGiRules(tier("high"), true, "baked");
+    expect(baked.globalIllumination).toBe("off");
+    expect(baked.bakedLightingInactive).toBe(false);
+    expect(sceneGiRules(tier("high"), false).globalIllumination).toBe("off");
+    // The same answer object each time: a frame's call allocates nothing.
+    expect(sceneGiRules(tier("medium"), true, "auto")).toBe(sceneGiRules(tier("medium"), true, "auto"));
   });
 
   it("merges half the field's bricks a frame, so a camera cut fills in two frames", () => {

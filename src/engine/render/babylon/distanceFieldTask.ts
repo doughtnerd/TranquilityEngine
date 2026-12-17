@@ -28,7 +28,7 @@ import type { FieldRules } from "../gi/giRules";
 import { Graphics } from "../Graphics";
 import { isFieldDebugView, type DebugView } from "../renderPolicy";
 import { DistanceFieldFeed } from "./distanceFieldFeed";
-import { distanceFieldRules } from "./distanceFieldRules";
+import { distanceFieldRules, worldIndirectLighting } from "./distanceFieldRules";
 
 interface Internals {
   readonly isWebGPU?: boolean;
@@ -147,7 +147,7 @@ export function setSceneFieldTerrain(scene: Scene, id: string, matrix: ArrayLike
  */
 export function distanceFieldFrame(scene: Scene, world: World, view: DebugView, readCounters: boolean): void {
   const engine = scene.getEngine() as unknown as Internals;
-  const rules = distanceFieldRules(Graphics.tier, engine.isWebGPU === true && !!engine._device, isFieldDebugView(view));
+  const rules = distanceFieldRules(Graphics.tier, engine.isWebGPU === true && !!engine._device, isFieldDebugView(view), worldIndirectLighting(world));
   let f = fields.get(scene);
   if (!f) {
     if (!rules) return;

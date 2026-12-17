@@ -545,7 +545,21 @@ export class Environment extends Component {
   @field(Number) skyboxBlur = 0;
   /** Rotation of the environment around the Y axis, in degrees. */
   @field(Number) rotation = 0;
+  /**
+   * Where the scene's bounced light comes from (ADR 0784 §8). `auto`: on quality tiers with dynamic global illumination
+   * (WebGPU), it is traced each frame and the scene's lightmaps and baked light probes aren't read; elsewhere the bake
+   * lights it. `baked`: the bake lights it on every tier, for a scene whose bake was tuned.
+   */
+  @field(String, {
+    choices: ["auto", "baked"],
+    description:
+      "Where bounced light comes from. Auto: on quality tiers with dynamic global illumination it is traced every frame, so lights, doors and emissive signs change it, and the scene's lightmaps and baked light probes aren't used; elsewhere the bake lights the scene. Baked: always the bake, for a scene whose lightmaps were tuned.",
+  })
+  indirectLighting: IndirectLighting = "auto";
 }
+
+/** Where a scene's bounced light comes from (ADR 0784 §8; `Environment.indirectLighting`). */
+export type IndirectLighting = "auto" | "baked";
 
 /** How analytic fog's colour is used (ADR 0701; `Fog.colorMode`). */
 export type FogColorMode = "constant" | "lit";
