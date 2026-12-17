@@ -18,6 +18,7 @@ import { bakeMeshes } from "./bake";
 import { withImpostor } from "./impostor";
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
 import { CLUSTERS_SUFFIX } from "./clusters/clusterFile";
+import { httpByteSource, memoryByteSource, openClusterFile, type ByteSource } from "./clusters/pageSource";
 import { clusterHost, memoryClusterCache, withClusters, type ClusterHost } from "./meshClusters";
 import { BUILD_MESH_FIELDS, distanceFieldHost, memoryDistanceFieldCache, type DistanceFieldHost } from "./distanceField/cache";
 import { withDistanceFields, type FieldStore } from "./distanceField/meshFields";
@@ -33,6 +34,15 @@ const WHITE_PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAA
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
   const bytes = await fetchAssetBytes(url);
   return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+}
+
+/**
+ * Where a baked model's cluster file is read from (ADR 0781 §6): an HTTP(S) or relative URL by `Range` (an exported
+ * game's server); a `file:`, `blob:` or `data:` URL, which has no ranges, read whole once and served from memory.
+ */
+async function clusterByteSource(url: string): Promise<ByteSource> {
+  if (/^(file|blob|data):/i.test(url)) return memoryByteSource(new Uint8Array(await fetchBytes(url)));
+  return httpByteSource(url);
 }
 
 /**
@@ -171,8 +181,9 @@ export async function parseModel(path: string, url: string, settings: ImportSett
     try {
       const bakedBytes = await fetchBytes(Assets.url(path + BAKED_SUFFIX));
       const clusterPath = path + CLUSTERS_SUFFIX;
-      const clusterBytes = settings.clusters && Assets.has(clusterPath) ? await fetchBytes(Assets.url(clusterPath)).catch(() => null) : null;
-      const baked = decodeBakedModel(bakedBytes, settings, (p) => Assets.url(p), { clusters: clusterBytes, warn: (m) => warnOnce(`${path}: ${m}`) });
+      // ADR 0781 §6: opened by range (header, JSON, resident section); streaming reads its pages as it wants them.
+      const clusterFile = settings.clusters && Assets.has(clusterPath) ? await openClusterFile(await clusterByteSource(Assets.url(clusterPath))).catch(() => null) : null;
+      const baked = decodeBakedModel(bakedBytes, settings, (p) => Assets.url(p), { clusters: clusterFile, warn: (m) => warnOnce(`${path}: ${m}`) });
       // ADR 0784 §1: a baked file from before mesh fields (version 7) reads them from the model's `.sdf`.
       if (baked) return withImpostor(path, await withDistanceFields(baked, settings.distanceField, null, fieldStore(path)), settings, warnOnce);
       warnOnce(`${path}${BAKED_SUFFIX} was baked with other import settings; loading ${path} instead.`);

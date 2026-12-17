@@ -26,10 +26,13 @@
  * from there. A mesh read by range places nothing at once: its roots are fetched like any page, and it draws once they
  * land.
  *
- * Per frame `update` and `marks` allocate nothing; each fetch makes its promise and callback.
+ * **Fetches.** A mesh read by range has its `pageSource` (or the one `addMesh` is given); a mesh in memory has its
+ * `pageBytes`. Each fetch takes one of `maxInFlight` slots (mesh, page, generation), passed to the source as its tag; one
+ * `landed` callback, made with the streaming, records every arrival by slot. So per frame `update` and `marks` allocate
+ * nothing, and a fetch allocates no promise or closure here: a page from memory lands at once, and what a range read
+ * allocates is its byte source's own I/O (`models/clusters/pageSource.ts`).
  */
-import type { ClusterPageSource } from "../../models/clusters/pageSource";
-import type { ClusterMesh } from "../../models/clusters/types";
+import type { ClusterMesh, ClusterPageLanded, ClusterPageSource } from "../../models/clusters/types";
 import { MARKS } from "./layout";
 
 /** Where pages go: the pool and the tables. */
@@ -96,12 +99,22 @@ export class ClusterStreaming {
   private frame = 0;
   /** The frame the latest marks were taken in (-1: none yet). */
   private markFrame = -1;
-  // Fetches that landed since the last `update` (at most `maxInFlight`).
+  // Fetch slots (`maxInFlight` of them): each travelling fetch's mesh, page and generation, its bytes once landed.
+  private readonly slotMesh: Int32Array;
+  private readonly slotPage: Int32Array;
+  private readonly slotGeneration: Int32Array;
+  private readonly slotBytes: (Uint8Array | null)[];
+  /** Free slots, a stack of `freeSlotCount`. */
+  private readonly freeSlots: Int32Array;
+  private freeSlotCount: number;
+  /** Slots that landed since the last `update`, `arrived` of them. */
+  private readonly arrivedSlots: Int32Array;
   private arrived = 0;
-  private readonly arrivedMesh: Int32Array;
-  private readonly arrivedPage: Int32Array;
-  private readonly arrivedGeneration: Int32Array;
-  private readonly arrivedBytes: (Uint8Array | null)[];
+  /** Every fetch's callback, made once: the source's tag is the slot. */
+  private readonly landed: ClusterPageLanded = (slot, bytes) => {
+    this.slotBytes[slot] = bytes;
+    this.arrivedSlots[this.arrived++] = slot;
+  };
   // `pickVictim`'s answer.
   private victimMesh = -1;
   private victimPage = -1;
@@ -113,22 +126,27 @@ export class ClusterStreaming {
     this.budgetBytes = options.budgetBytes;
     this.maxInFlight = Math.max(1, options.maxInFlight ?? 16);
     this.meshOfGroup = new Int32Array(options.groups).fill(-1);
-    this.arrivedMesh = new Int32Array(this.maxInFlight);
-    this.arrivedPage = new Int32Array(this.maxInFlight);
-    this.arrivedGeneration = new Int32Array(this.maxInFlight);
-    this.arrivedBytes = new Array<Uint8Array | null>(this.maxInFlight).fill(null);
+    const slots = this.maxInFlight;
+    this.slotMesh = new Int32Array(slots);
+    this.slotPage = new Int32Array(slots);
+    this.slotGeneration = new Int32Array(slots);
+    this.slotBytes = new Array<Uint8Array | null>(slots).fill(null);
+    this.freeSlots = Int32Array.from({ length: slots }, (_, i) => slots - 1 - i);
+    this.freeSlotCount = slots;
+    this.arrivedSlots = new Int32Array(slots);
   }
 
   /**
    * Registers `mesh` as handle `id`, its groups from global group `groupBase`, its pages from `source` (null: from
-   * `mesh.pageBytes`; with neither, it never has pages). With `pageBytes`, places its roots now (false, nothing kept, when the pool can't take them) and
-   * fills the budget's room coarsest first.
+   * `mesh.pageSource`, the file it was opened from by range, else `mesh.pageBytes`; with none, it never has pages). With
+   * `pageBytes`, places its roots now (false, nothing kept, when the pool can't take them) and fills the budget's room
+   * coarsest first.
    */
   addMesh(id: number, mesh: ClusterMesh, groupBase: number, source: ClusterPageSource | null): boolean {
     const pages = mesh.pages.count;
     const m: MeshState = {
       mesh,
-      source,
+      source: source ?? mesh.pageSource ?? null,
       groupBase,
       generation: (this.retired.get(id) ?? 0) + 1,
       state: new Uint8Array(pages),
@@ -150,7 +168,7 @@ export class ClusterStreaming {
           return false;
         }
       }
-    } else if (source) {
+    } else if (m.source) {
       for (let p = 0; p < pages; p++) if (this.isRoot(m, p)) this.request(id, p);
     }
     this.meshOfGroup.fill(id, groupBase, groupBase + mesh.groups.count);
@@ -200,11 +218,13 @@ export class ClusterStreaming {
     const arrived = this.arrived;
     this.arrived = 0;
     for (let i = 0; i < arrived; i++) {
-      const id = this.arrivedMesh[i], page = this.arrivedPage[i], bytes = this.arrivedBytes[i];
-      this.arrivedBytes[i] = null;
+      const slot = this.arrivedSlots[i];
+      const id = this.slotMesh[slot], page = this.slotPage[slot], bytes = this.slotBytes[slot];
+      this.slotBytes[slot] = null;
+      this.freeSlots[this.freeSlotCount++] = slot;
       this.stats.inFlight--;
       const m = this.meshes[id];
-      if (!m || m.generation !== this.arrivedGeneration[i]) continue;
+      if (!m || m.generation !== this.slotGeneration[slot]) continue;
       if (!bytes || !this.makeRoom(m.mesh.pages.byteLength[page]) || !this.placeWithRoom(id, page, bytes)) {
         this.abandon(m, page);
         this.stats.dropped++;
@@ -247,16 +267,13 @@ export class ClusterStreaming {
     m.state[page] = LOADING;
     this.hold(m, page, 1);
     this.stats.inFlight++;
-    const generation = m.generation;
-    const land = (bytes: Uint8Array | null): void => {
-      const i = this.arrived++;
-      this.arrivedMesh[i] = id;
-      this.arrivedPage[i] = page;
-      this.arrivedGeneration[i] = generation;
-      this.arrivedBytes[i] = bytes;
-    };
-    const read = m.source ? m.source.read(page) : Promise.resolve(this.memoryPage(m, page));
-    read.then(land, () => land(null));
+    // `inFlight` is below `maxInFlight`, so a slot is free; it's freed again when `update` takes its arrival.
+    const slot = this.freeSlots[--this.freeSlotCount];
+    this.slotMesh[slot] = id;
+    this.slotPage[slot] = page;
+    this.slotGeneration[slot] = m.generation;
+    if (m.source) m.source.read(page, slot, this.landed);
+    else this.landed(slot, this.memoryPage(m, page));
   }
 
   private memoryPage(m: MeshState, page: number): Uint8Array {

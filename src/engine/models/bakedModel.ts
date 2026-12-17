@@ -28,7 +28,7 @@
  *   //   (ADR 0543 §3: hole-trimmed; a stand-in without its per-triangle arrays loads as none)
  *   // "bounds": [minX, minY, minZ, maxX, maxY, maxZ], "pixelError": 1
  *   // ADR 0781 §2: the model's cluster meshes, in a file of their own beside this one (absent: none was built)
- *   "clusters": { "file": "robot.fbx.mycoclusters", "hash": "…", "bytes": 123456 }
+ *   "clusters": { "file": "robot.fbx.mycoclusters", "hash": "…", "bytes": 123456, "residentHash": "…" }
  *   // ADR 0784 §1: per mesh with a distance field, its two levels one byte a voxel (`models/distanceField/format.ts`)
  *   // "distanceField": { "key", "dims", "mipDims", "min", "voxel", "flags", "triangles", "voxels": [offset, count], "mip": … }
  * }
@@ -44,7 +44,11 @@
  * from another export is caught). A version 6 file still loads as it is when the model asks for no clusters; one whose
  * model asks for them was baked without them, so it is refused like any file baked with other settings and the model
  * loads from its file (a stored bake is rebuilt by the next export, which always bakes afresh). A missing or mismatched
- * cluster file is not fatal: the model draws its classic levels, with a warning.
+ * cluster file is not fatal: the model draws its classic levels, with a warning. A game opens the cluster file by range
+ * (ADR 0781 §6: header, JSON and resident section, then pages as streaming wants them), so it can't hash the whole file:
+ * `residentHash` (`hashArrays` over the resident section, which holds every table, the page table included) and the
+ * length the file's JSON gives check it instead. An entry without `residentHash` (an older bake) can't be checked by
+ * range and is refused the same way, with a warning; the next export writes it.
  *
  * Version 8 (ADR 0784 §1) keeps version 7's layout and adds the `distanceField` setting and each mesh's field, stored as
  * it is (not meshoptimizer-coded as in `.sdf`: the file's arrays are views, and a build is served compressed). A version
@@ -61,7 +65,8 @@ import { parseTracks, trackToJson } from "../animation/tracks";
 import { LenientReader } from "../animation/shared";
 import { attachLods } from "./lod/meshLods";
 import type { Bounds6 } from "../scene/lod/types";
-import { decodeClusterFile, encodeClusterFile, type ClusterFileMesh } from "./clusters/clusterFile";
+import { decodeClusterFile, encodeClusterFile, readClusterFileHeader, type ClusterFileMesh } from "./clusters/clusterFile";
+import type { OpenedClusterFile } from "./clusters/pageSource";
 import { hashArrays } from "./lod/streams";
 import { meshWithClusters } from "./meshClusters";
 import { meshWithField } from "./distanceField/meshFields";
@@ -119,7 +124,7 @@ interface BakedJson {
     boneMap: Record<string, string>;
     boneMapSource: ModelAnimation["boneMapSource"];
   };
-  clusters?: { file: string; hash: string; bytes: number };
+  clusters?: { file: string; hash: string; bytes: number; residentHash?: string };
 }
 
 /** The animation settings a baked model was made with, as compared on load. */
@@ -142,8 +147,11 @@ export interface BakedModelOptions {
 
 /** @internal How `decodeBakedModel` reads the cluster file the baked model names. */
 export interface BakedModelReadOptions {
-  /** The `.mycoclusters` file's bytes, or null when there is none; its arrays are read as views of them (no copies). */
-  readonly clusters?: ArrayBuffer | null;
+  /**
+   * The `.mycoclusters` file: its bytes (its arrays read as views of them, no copies), the file opened by range
+   * (`openClusterFile`: its pages stream from it), or null when there is none.
+   */
+  readonly clusters?: ArrayBuffer | OpenedClusterFile | null;
   /** Where a missing or mismatched cluster file is reported (the model then draws its classic levels). */
   readonly warn?: (message: string) => void;
 }
@@ -269,7 +277,7 @@ export function encodeBakedModel(data: ModelData, settings: BakeSettings, option
           },
         }
       : {}),
-    ...(clusters ? { clusters: { file: options.clusterFile!, hash: hashArrays([clusters]), bytes: clusters.byteLength } } : {}),
+    ...(clusters ? { clusters: { file: options.clusterFile!, hash: hashArrays([clusters]), bytes: clusters.byteLength, residentHash: residentHashOf(clusters) } } : {}),
   };
   let text = new TextEncoder().encode(JSON.stringify(json));
   if (text.length % 4) {
@@ -412,24 +420,37 @@ function fieldJson(stored: StoredMeshField, array: (a: Uint8Array) => Range | un
   return { key: stored.key, dims: [...f.dims], mipDims: [...f.mipDims], min: [...f.min], voxel: f.voxel, flags: f.flags, triangles: f.triangles, voxels: array(f.voxels)!, mip: array(f.mip)! };
 }
 
+/** `hashArrays` over a cluster file's resident section (what a file opened by range is checked by). */
+function residentHashOf(file: Uint8Array): string {
+  const [offset, length] = readClusterFileHeader(file.slice().buffer).json.resident;
+  return hashArrays([file.subarray(offset, offset + length)]);
+}
+
 /**
- * `meshes` with the cluster meshes of the file `named` names (ADR 0781 §2), each mesh's arrays views of `options.clusters`.
- * A file that is missing, isn't the one baked with this model (hash or length), or can't be read leaves the meshes
- * classic, with a warning.
+ * `meshes` with the cluster meshes of the file `named` names (ADR 0781 §2): views of `options.clusters` read whole, or
+ * the meshes of the file opened by range (their pages streamed from it, §6). A file that is missing, isn't the one baked
+ * with this model (hash or length; by range, the resident section's hash), or can't be read leaves the meshes classic,
+ * with a warning.
  */
 function withBakedClusters(meshes: ModelMesh[], named: NonNullable<BakedJson["clusters"]>, options: BakedModelReadOptions): void {
   const warn = options.warn ?? (() => {});
-  const bytes = options.clusters;
-  if (!bytes) {
+  const file = options.clusters;
+  if (!file) {
     warn(`its cluster file ${named.file} is missing; it draws its classic levels.`);
     return;
   }
-  if (bytes.byteLength !== named.bytes || hashArrays([new Uint8Array(bytes)]) !== named.hash) {
+  const opened = "content" in file ? file : null;
+  if (opened && !named.residentHash) {
+    warn(`${named.file} was baked before cluster files were read by range; export the game again. It draws its classic levels.`);
+    return;
+  }
+  const same = opened ? opened.byteLength === named.bytes && hashArrays([opened.resident]) === named.residentHash : file.byteLength === named.bytes && hashArrays([new Uint8Array(file as ArrayBuffer)]) === named.hash;
+  if (!same) {
     warn(`${named.file} wasn't baked with this model (another export's?); it draws its classic levels.`);
     return;
   }
   try {
-    for (const { mesh, key, data } of decodeClusterFile(bytes).meshes) {
+    for (const { mesh, key, data } of opened ? opened.content.meshes : decodeClusterFile(file as ArrayBuffer).meshes) {
       const target = meshes[mesh];
       if (target) meshes[mesh] = meshWithClusters(target, { key, mesh: data });
     }

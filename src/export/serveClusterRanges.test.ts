@@ -59,7 +59,8 @@ describe("serve.mjs and cluster page ranges (ADR 0781 §6)", () => {
         expect(opened.content.meshes[0].data.pageBytes).toBeNull();
         for (let p = 0; p < whole.pages.count; p++) {
           const at = whole.pages.byteOffset[p];
-          expect(Array.from(await opened.pages(0).read(p))).toEqual(Array.from(whole.pageBytes!.subarray(at, at + whole.pages.byteLength[p])));
+          const page = await new Promise<Uint8Array | null>((resolve) => opened.pages(0).read(p, p, (_, bytes) => resolve(bytes)));
+          expect(Array.from(page!)).toEqual(Array.from(whole.pageBytes!.subarray(at, at + whole.pages.byteLength[p])));
         }
         // Every read a 206: the file is never sent whole.
         expect(statuses).toEqual(new Array(3 + whole.pages.count).fill(206));
