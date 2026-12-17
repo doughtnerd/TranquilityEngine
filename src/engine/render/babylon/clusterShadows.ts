@@ -26,8 +26,19 @@
  *
  * **Who casts.** The scene's cluster draws attach the culling (`ClusterShadows.attach`), bin each surface with
  * `shadowBin`, mark which instances cast and settle them. While `drawsInto` a map, the classic casters of instances that
- * cast through clusters leave its cascades (`shadowCulling.ts`, `meshBatches.ts`); plain directional maps, point and spot
- * lights draw the instances' classic levels, as before.
+ * cast through clusters leave its cascades (`shadowCulling.ts`, `meshBatches.ts`); plain directional maps draw the
+ * instances' classic levels, as before.
+ *
+ * **Point and spot lights** (ADR 0781 wave 5; `LocalShadowClusters`, the port `localShadows.ts` drives). Each face a
+ * light's map draws this frame (ADR 0702 draws a map only when something in it changed, ADR 0711 a cube face by face) gets
+ * a shadow view of its own from a pool of `LOCAL_VIEWS`, granted per frame (`claim`; a map that can't have one for every
+ * face it draws casts classic that frame), culled when Babylon starts the face (perspective: the error at one texel at
+ * its distance from the light, `pixelScale` the map's size × the projection's [1][1] / 2) and drawn when Babylon's pass
+ * on it ends: a spot light's PCF or PCSS map into its depth, a point light's Poisson or unfiltered cube face as its
+ * distance metric into the face's colour beside its depth. The ADR 0702 and 0711 decisions see the cluster casters too:
+ * where still ones came or went (`note`) and where moving ones stand (`mover`) redraw the faces they reach, and a kept
+ * cube face (ADR 0711 §2) draws its still bins with its static casters and its moving bins over the face restored from
+ * its cache, blended by the minimum. The classic casters of instances that cast through clusters leave such a map's list.
  *
  * Relies on Babylon 9.32 internals (`_renderEncoder`, `_endCurrentRenderPass`, a texture's `_hardwareTexture`, the cascaded
  * generator's `_cachedDirection`, `_getCamera`, the map's `_currentLayer`): re-check on each Babylon upgrade.
@@ -43,9 +54,10 @@ import type { InternalTexture } from "@babylonjs/core/Materials/Textures/interna
 import type { Observable, Observer } from "@babylonjs/core/Misc/observable.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { ClusterDepthDraw, type ClusterCutout, type ClusterDepthDevice, type ClusterDepthPass, type ClusterDepthTarget } from "../clusters/depthDraw";
-import { NO_BIN, type ClusterBinId, type ClusterScene, type ClusterViewId } from "../clusters/index";
+import { NO_BIN, type ClusterBinId, type ClusterScene, type ClusterViewId, type ClusterViewState } from "../clusters/index";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { Graphics } from "../Graphics";
+import type { LocalClusterBoxes, LocalClusterCasters, LocalShadowClusters } from "./localShadows";
 import { queueOfMaterial } from "./queues";
 import type { Sink } from "./refill";
 
@@ -92,6 +104,33 @@ export interface ClusterShadowCascades {
   getLight(): { getDepthMinZ(camera: unknown): number; getDepthMaxZ(camera: unknown): number };
 }
 
+/** The parts of Babylon 9.32's shadow generator a point or spot light's map is drawn with (`ShadowGenerator` has them all). */
+export interface ClusterShadowLocal {
+  getShadowMap(): ClusterShadowLocalMap | null;
+  readonly filter: number;
+  readonly bias: number;
+  readonly normalBias: number;
+  /** The face's world-to-clip matrix, as Babylon set it for the face it draws. */
+  getTransformMatrix(): MatrixLike;
+  getLight(): { getDepthMinZ(camera: never): number; getDepthMaxZ(camera: never): number };
+}
+
+/** The parts of such a map (Babylon's `RenderTargetTexture`). */
+export interface ClusterShadowLocalMap {
+  readonly depthStencilTexture: InternalTexture | null;
+  getInternalTexture(): InternalTexture | null;
+  getRenderSize(): number;
+  getScene(): Scene | null;
+  readonly isCube: boolean;
+}
+
+/** Its internals, read alongside: the face's projection and the light's position, as the generator worked them out. */
+interface LocalInternals {
+  _projectionMatrix: MatrixLike;
+  _cachedPosition: { x: number; y: number; z: number };
+  _getCamera(): unknown;
+}
+
 /** Its internals, read alongside. */
 interface CascadeInternals {
   _cachedDirection: { x: number; y: number; z: number };
@@ -108,6 +147,15 @@ interface EngineInternals {
 const FILTER_PCSS = 8;
 /** Babylon's `ShadowGenerator.FILTER_PCF`: the two filters that read the depth attachment (`SM_DEPTHTEXTURE`). */
 const FILTER_PCF = 7;
+/** Babylon's `ShadowGenerator.FILTER_NONE` and `FILTER_POISSONSAMPLING`: a cube's filters that hold the distance metric. */
+const FILTER_NONE = 0;
+const FILTER_POISSON = 1;
+/**
+ * Point and spot lights' faces culled at once, a frame (ADR 0781 wave 5): with a camera and a sun's cascades, a point
+ * light redrawing all six faces and two spots. A culling view's buffers are sized for the scene's busiest (8 MiB each,
+ * `clusterDraws.ts`' capacities, which hold room for these).
+ */
+const LOCAL_VIEWS = 8;
 /** Shadow-map texels of padding around a cascade's box. */
 const PAD_TEXELS = 2;
 /** The cascades held at once (a slot each): four suns of four cascades. */
@@ -169,6 +217,41 @@ interface Followed {
   pixelError: number;
 }
 
+/** A point or spot light's map drawn with cluster casters: its targets, its faces' passes and the views they were granted. */
+interface LocalFollowed {
+  readonly generator: ClusterShadowLocal;
+  map: ClusterShadowLocalMap | null;
+  /** Its target, and a kept cube face's movers' (the colour blended by the minimum). */
+  readonly target: { format: string; depthClamp: boolean; reverseDepth: boolean; distance: string | undefined; minBlend: boolean };
+  readonly movers: { format: string; depthClamp: boolean; reverseDepth: boolean; distance: string | undefined; minBlend: boolean };
+  depth: unknown;
+  colour: unknown;
+  readonly passes: { colorAttachments: { view: unknown; loadOp: "load"; storeOp: "store" }[]; depthStencilAttachment: { view: unknown; depthLoadOp: "load"; depthStoreOp: "store"; stencilLoadOp?: "load"; stencilStoreOp?: "store" } }[];
+  /** Per face: the pool view it was granted this frame (-1: none), and the engine frame it was culled in. */
+  readonly faceView: number[];
+  readonly culledAt: number[];
+  grantedAt: number;
+  /** Faces whose cluster draws were missed (a cutout's texture loading), a bit each: drawn again next frame. */
+  missed: number;
+  /** The `boxes` frame it was last asked about. */
+  usedAt: number;
+}
+
+/** A face's culling: as a cascade's, perspective. */
+interface LocalViewState {
+  planes: Float32Array;
+  readonly six: Float32Array;
+  readonly clip: Float32Array;
+  readonly eye: Float32Array;
+  readonly orthographic: false;
+  pixelScale: number;
+  pixelError: number;
+  near: number;
+  readonly minSize: 0;
+  readonly layers: number;
+  readonly pyramid: null;
+}
+
 const attached = new WeakMap<object, ClusterShadows>();
 
 /**
@@ -182,8 +265,8 @@ export function clusterShadowsOf(scene: Scene | null): ClusterShadows | null {
   return (scene && attached.get(scene)) ?? null;
 }
 
-/** @internal One scene's cluster casters in its cascaded shadow maps. */
-export class ClusterShadows {
+/** @internal One scene's cluster casters in its cascaded shadow maps, and in its point and spot lights' maps. */
+export class ClusterShadows implements LocalShadowClusters {
   private readonly depth: ClusterDepthDraw;
   /** The opaque bins and each cutout material's, still ([0]) and moving ([1]). */
   private readonly opaque: (ShadowBin | null)[] = [null, null];
@@ -192,6 +275,8 @@ export class ClusterShadows {
   private readonly followed: Followed[] = [];
   private readonly samplers: unknown[] = [];
   private readonly state = { viewProjection: null as unknown as ArrayLike<number>, lightDirection: new Float32Array(3), bias: 0, normalBias: 0, depthValues: new Float32Array(2) };
+  /** A point or spot light's face's values: the light a position. */
+  private readonly localDepth = { viewProjection: null as unknown as ArrayLike<number>, lightDirection: new Float32Array(3), lightPosition: true, bias: 0, normalBias: 0, depthValues: new Float32Array(2) };
   /** Where still cluster casters came or went since `changes`; where moving ones stand this frame (six numbers each). */
   private readonly changed: number[] = [];
   private readonly moverBoxes: number[] = [];
@@ -201,6 +286,23 @@ export class ClusterShadows {
   private disposed = false;
   /** Where the casters' boxes also go (the virtual shadow maps', T25), or null. */
   private boxes: ClusterCasterBoxes | null = null;
+  /** Point and spot lights' maps, their pool of views (made as needed) and what this frame granted. */
+  private readonly locals: LocalFollowed[] = [];
+  private readonly localViews: ClusterViewId[] = [];
+  private readonly localStates: LocalViewState[] = [];
+  private localUsed = 0;
+  private localFrame = -1;
+  /**
+   * What the local maps see: where still casters came or went since the last frame asked (`noted`, its first
+   * `notedCount` numbers, copied in), and the movers. Written by index, never emptied: V8 gives an emptied array's
+   * storage back, and the next push grows a new one (W1-A).
+   */
+  private readonly noted: number[] = [];
+  private notedCount = 0;
+  private readonly local: { readonly changes: number[]; changeCount: number; readonly movers: number[] } = { changes: [], changeCount: 0, movers: this.moverBoxes };
+  private boxesFrame = -1;
+  /** The pixel error the local faces cull with (the cascades' `follow` sets it; one texel over the tier's LOD bias). */
+  private localError = 1;
 
   /** Attach `culling` (on `device`) to `scene`'s cascaded maps; the cluster draws call this once they have the culling. */
   static attach(scene: Scene, culling: ClusterScene, device: ClusterShadowDevice): ClusterShadows {
@@ -215,7 +317,7 @@ export class ClusterShadows {
     private readonly culling: ClusterScene,
     private readonly device: ClusterShadowDevice,
   ) {
-    this.depth = new ClusterDepthDraw(device, SLOTS);
+    this.depth = new ClusterDepthDraw(device, SLOTS + LOCAL_VIEWS);
   }
 
   /** The cluster culling the casters are drawn from (ADR 0782 T25: the virtual shadow maps cull views of their own in it). */
@@ -311,6 +413,7 @@ export class ClusterShadows {
   /** A still cluster caster came or went at world box `box` (six numbers from `o`): the kept cascades it reaches redraw. */
   note(box: ArrayLike<number>, o = 0): void {
     this.boxes?.(box, o, false);
+    this.notedCount = noteInto(this.noted, this.notedCount, box, o);
     const c = this.changed;
     if (c.length && c[0] === EVERYWHERE[0]) return;
     // Past that many (or with no kept cascade asking), the box that holds everything.
@@ -383,7 +486,7 @@ export class ClusterShadows {
       f.eye[2] = eye[2]!;
     }
     f.minSize = eye ? settings.minSize : 0;
-    f.pixelError = settings.pixelError;
+    f.pixelError = this.localError = settings.pixelError;
     f.kept = kept;
     if (kept && kept.moreMovers !== f.movers) kept.moreMovers = f.movers;
     f.usedAt = this.frame;
@@ -407,11 +510,167 @@ export class ClusterShadows {
     this.disposed = true;
     if (attached.get(this.scene) === this) attached.delete(this.scene);
     for (const f of [...this.followed]) this.unfollow(f.generator);
+    for (const v of this.localViews) this.culling.removeView(v);
+    this.localViews.length = 0;
+    this.locals.length = 0;
     for (const b of this.bins) this.culling.removeBin(b.id);
     this.bins.length = 0;
     for (const c of this.cutouts) c.clear();
     this.opaque[0] = this.opaque[1] = null;
     this.depth.dispose();
+  }
+
+  /** `LocalShadowClusters`: this frame's boxes; the first ask of a frame takes what was noted since the last. */
+  frameBoxes(frame: number): LocalClusterBoxes {
+    if (frame !== this.boxesFrame) {
+      this.boxesFrame = frame;
+      const changes = this.local.changes, noted = this.noted, n = this.notedCount;
+      for (let i = 0; i < n; i++) {
+        if (i < changes.length) changes[i] = noted[i]!;
+        else changes.push(noted[i]!);
+      }
+      this.local.changeCount = n;
+      this.notedCount = 0;
+      // A map no longer asked about (its light went, or stopped casting) lets go of its passes.
+      const locals = this.locals;
+      for (let i = locals.length - 1; i >= 0; i--) if (frame - locals[i]!.usedAt > FOLLOW_FRAMES) locals.splice(i, 1);
+    }
+    return this.local;
+  }
+
+  /** `LocalShadowClusters`: a spot light's PCF or PCSS map, or a point light's distance cube, its pipelines made. */
+  canDraw(generator: ClusterShadowLocal): boolean {
+    if (!this.active || this.disposed || this.culling.lost || this.bins.length === 0) return false;
+    const map = generator.getShadowMap();
+    const engine = map?.getScene()?.getEngine() as (AbstractEngine & EngineInternals) | undefined;
+    if (!map || !engine) return false;
+    const cube = map.isCube;
+    const filter = generator.filter;
+    if (cube ? filter !== FILTER_POISSON && filter !== FILTER_NONE : filter !== FILTER_PCF && filter !== FILTER_PCSS) return false;
+    const depth = resourceOf(map.depthStencilTexture);
+    const colour = cube ? resourceOf(map.getInternalTexture()) : null;
+    if (!depth || (cube && !colour)) return false;
+    let f = this.localOf(generator);
+    if (!f) this.locals.push((f = localFollowed(generator)));
+    f.usedAt = this.boxesFrame;
+    const t = f.target, m = f.movers;
+    t.format = m.format = depth.format;
+    t.reverseDepth = m.reverseDepth = engine.useReverseDepthBuffer;
+    t.distance = m.distance = colour ? colour.format : undefined;
+    this.depth.prepare(t);
+    if (cube) this.depth.prepare(m);
+    if (f.map !== map || f.depth !== depth || f.colour !== colour) attachFaces(f, map, depth, colour);
+    return this.depth.ready(t) && (!cube || this.depth.ready(m));
+  }
+
+  /** `LocalShadowClusters`: faces of the map whose cluster draws were missed, forgotten once asked. */
+  missedFaces(generator: ClusterShadowLocal): number {
+    const f = this.localOf(generator);
+    if (!f) return 0;
+    const missed = f.missed;
+    f.missed = 0;
+    return missed;
+  }
+
+  /** `LocalShadowClusters`: a view from the pool for each face drawn this frame; none when there aren't enough. */
+  claim(generator: ClusterShadowLocal, frame: number, drawing: readonly boolean[]): boolean {
+    const f = this.localOf(generator);
+    if (!f) return false;
+    if (frame !== this.localFrame) {
+      this.localFrame = frame;
+      this.localUsed = 0;
+    }
+    let count = 0;
+    for (let face = 0; face < drawing.length; face++) if (drawing[face]) count++;
+    f.grantedAt = frame;
+    f.faceView.fill(-1);
+    if (this.localUsed + count > LOCAL_VIEWS) return false;
+    while (this.localViews.length < this.localUsed + count) {
+      const id = this.culling.addView("shadow");
+      if (id === null) return false;
+      this.localViews.push(id);
+      const six = new Float32Array(24);
+      this.localStates.push({ planes: six, six, clip: new Float32Array(16), eye: new Float32Array(3), orthographic: false, pixelScale: 1, pixelError: 1, near: 0.1, minSize: 0, layers: ALL_LAYERS, pyramid: null });
+    }
+    for (let face = 0; face < drawing.length; face++) if (drawing[face]) f.faceView[face] = this.localUsed++;
+    return true;
+  }
+
+  /**
+   * `LocalShadowClusters`: Babylon is about to draw face `face` (the generator has set its matrices): the face's view is
+   * culled, once a frame, before Babylon's pass on it begins, and its depth values set.
+   */
+  beforeFace(generator: ClusterShadowLocal, face: number): void {
+    const f = this.localOf(generator);
+    const engine = f?.map?.getScene()?.getEngine() as (AbstractEngine & EngineInternals) | undefined;
+    if (!f || !engine || f.grantedAt !== engine.frameId || f.culledAt[face] === engine.frameId) return;
+    const v = f.faceView[face] ?? -1;
+    if (v < 0) return;
+    f.culledAt[face] = engine.frameId;
+    const internals = generator as unknown as LocalInternals;
+    const transform = generator.getTransformMatrix().m, projection = internals._projectionMatrix.m;
+    const p = internals._cachedPosition;
+    const camera = internals._getCamera(), light = generator.getLight();
+    const minZ = light.getDepthMinZ(camera as never), maxZ = light.getDepthMaxZ(camera as never);
+    const s = this.localStates[v]!;
+    s.clip.set(transform as ArrayLike<number>);
+    s.eye[0] = p.x;
+    s.eye[1] = p.y;
+    s.eye[2] = p.z;
+    // Pixels per unit of error at distance 1; the error divides by the distance from the light, no nearer than its near.
+    const size = f.map!.getRenderSize(), scale = Math.abs(projection[5]!);
+    s.pixelScale = (size * scale) / 2;
+    s.pixelError = this.localError;
+    s.near = Math.max(minZ, 1e-3);
+    // Padded by the normal bias's reach and two texels at the far side (a texel there is the widest).
+    PAD[0] = Math.abs(generator.normalBias) + (PAD_TEXELS * 2 * maxZ) / Math.max(size * scale, 1e-6);
+    cascadePlanes(transform, false, engine.useReverseDepthBuffer, s.six); // all six: no depth clamping
+    const st = this.localDepth;
+    st.viewProjection = transform;
+    st.lightDirection[0] = p.x;
+    st.lightDirection[1] = p.y;
+    st.lightDirection[2] = p.z;
+    st.bias = generator.bias;
+    st.normalBias = generator.normalBias;
+    st.depthValues[0] = minZ;
+    st.depthValues[1] = minZ + maxZ;
+    this.depth.setSlot(SLOTS + v, this.localDepth);
+    this.culling.setView(this.localViews[v]!, s as unknown as ClusterViewState);
+    engine._endCurrentRenderPass();
+    this.culling.encodeEarly(engine._renderEncoder as unknown as GpuEncoder, this.localViews[v]!);
+  }
+
+  /**
+   * `LocalShadowClusters`: Babylon's pass on face `face` ended, having drawn `which` casters: the face's bins drawn after
+   * it, in a pass of their own on the face (its depth, and a cube's colour), a kept cube face's movers blended by the minimum.
+   */
+  afterFace(generator: ClusterShadowLocal, face: number, which: LocalClusterCasters): void {
+    const f = this.localOf(generator);
+    const engine = f?.map?.getScene()?.getEngine() as (AbstractEngine & EngineInternals) | undefined;
+    if (!f || !engine || f.culledAt[face] !== engine.frameId || this.bins.length === 0) return;
+    const v = f.faceView[face] ?? -1;
+    if (v < 0) return;
+    const target = which === "moving" ? f.movers : f.target;
+    engine._endCurrentRenderPass();
+    const pass = engine._renderEncoder.beginRenderPass(f.passes[face]!);
+    const view = this.localViews[v]!, buffers = this.culling.buffers, bins = this.bins;
+    for (let i = 0; i < bins.length; i++) {
+      const bin = bins[i]!;
+      if (which !== "all" && bin.moving !== (which === "moving")) continue;
+      const cutout = bin.cutout ? this.cutoutOf(bin) : null;
+      if (bin.cutout && !cutout) {
+        f.missed |= 1 << face; // its texture is loading: the face is drawn again when it's there
+        continue;
+      }
+      this.depth.draw(pass, target, SLOTS + v, buffers, this.culling.argsOffset(view, bin.id), bin.material, cutout);
+    }
+    pass.end();
+  }
+
+  private localOf(generator: ClusterShadowLocal): LocalFollowed | null {
+    const locals = this.locals;
+    for (let i = 0; i < locals.length; i++) if (locals[i]!.generator === generator) return locals[i]!;
+    return null;
   }
 
   private add(generator: ClusterShadowCascades): Followed | null {
@@ -501,7 +760,8 @@ export class ClusterShadows {
       s.pixelError = f.pixelError;
       s.minSize = f.minSize;
       // The normal bias moves a caster's vertices up to its length: a cluster that far outside still reaches the box.
-      const count = cascadePlanes(transform.m, t.depthClamp, t.reverseDepth, (PAD_TEXELS * height) / g.mapSize + Math.abs(g.normalBias), s.six);
+      PAD[0] = (PAD_TEXELS * height) / g.mapSize + Math.abs(g.normalBias);
+      const count = cascadePlanes(transform.m, t.depthClamp, t.reverseDepth, s.six);
       s.planes = count === 6 ? s.six : s.five; // the culling reads the count from the length
       this.culling.setView(f.views[i]!, s);
     }
@@ -608,13 +868,72 @@ export class ClusterShadows {
 
 const clampWrap = (w: number): number => (w === 0 || w === 2 ? w : 1);
 
+/** A texture's WebGPU resource (format and views), or null. */
+function resourceOf(texture: InternalTexture | null | undefined): { format: string; createView(d: object): unknown } | null {
+  return (texture?._hardwareTexture as { underlyingResource?: { format: string; createView(d: object): unknown } | null } | null | undefined)?.underlyingResource ?? null;
+}
+
+/** `f`'s faces' passes on `map`'s new textures: a layer of the depth (each face's, when it has six) and of the colour. */
+function attachFaces(f: LocalFollowed, map: ClusterShadowLocalMap, depth: { format: string; createView(d: object): unknown }, colour: { createView(d: object): unknown } | null): void {
+  f.map = map;
+  f.depth = depth;
+  f.colour = colour;
+  const stencil = depth.format.includes("stencil");
+  const layered = map.isCube && !!map.depthStencilTexture?.isCube;
+  const at = (texture: { createView(d: object): unknown }, layer: number) => texture.createView({ dimension: "2d", baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: 0, mipLevelCount: 1 });
+  for (let face = 0; face < (map.isCube ? 6 : 1); face++) {
+    const pass = f.passes[face]!;
+    pass.depthStencilAttachment = { view: at(depth, layered ? face : 0), depthLoadOp: "load", depthStoreOp: "store", ...(stencil ? { stencilLoadOp: "load" as const, stencilStoreOp: "store" as const } : {}) };
+    pass.colorAttachments = colour ? [{ view: at(colour, face), loadOp: "load", storeOp: "store" }] : [];
+  }
+}
+
+function localFollowed(generator: ClusterShadowLocal): LocalFollowed {
+  const passes: LocalFollowed["passes"] = [];
+  for (let face = 0; face < 6; face++) passes.push({ colorAttachments: [], depthStencilAttachment: { view: null, depthLoadOp: "load", depthStoreOp: "store" } });
+  return {
+    generator,
+    map: null,
+    target: { format: "", depthClamp: false, reverseDepth: false, distance: undefined, minBlend: false },
+    movers: { format: "", depthClamp: false, reverseDepth: false, distance: undefined, minBlend: true },
+    depth: null,
+    colour: null,
+    passes,
+    faceView: [-1, -1, -1, -1, -1, -1],
+    culledAt: [-1, -1, -1, -1, -1, -1],
+    grantedAt: -1,
+    missed: 0,
+    usedAt: -1,
+  };
+}
+
 /**
- * The inward planes of an orthographic cascade from its world-to-clip matrix `m` (Babylon's array: clip row r is
- * `m[r], m[4 + r], m[8 + r], m[12 + r]`; WebGPU's z from 0 to w), normalised and moved `pad` outwards, into `out`: the
- * four sides (x ≥ -w, x ≤ w, y ≥ -w, y ≤ w), the far side, and the near (light) side unless the depth is clamped, which
- * draws what lies before it too. Returns the count. Reversed depth puts the near side at z = w.
+ * Write box `box[o]` (six numbers) into `c` after its first `count` numbers, by index; past `MOST_CHANGES`, the box that
+ * holds everything instead. Returns the new count.
  */
-function cascadePlanes(m: ArrayLike<number>, clamped: boolean, reversed: boolean, pad: number, out: Float32Array): number {
+function noteInto(c: number[], count: number, box: ArrayLike<number>, o: number): number {
+  if (count && c[0] === EVERYWHERE[0]) return count;
+  const whole = count >= MOST_CHANGES * 6;
+  const at = whole ? 0 : count;
+  for (let i = 0; i < 6; i++) {
+    const n = whole ? EVERYWHERE[i]! : box[o + i]!;
+    if (at + i < c.length) c[at + i] = n;
+    else c.push(n);
+  }
+  return at + 6;
+}
+
+/** `cascadePlanes`' padding, handed over in a typed array: a fractional argument to a call V8 doesn't inline is boxed (W1-A). */
+const PAD = new Float64Array(1);
+
+/**
+ * The inward planes of a cascade or a light's face from its world-to-clip matrix `m` (Babylon's array: clip row r is
+ * `m[r], m[4 + r], m[8 + r], m[12 + r]`; WebGPU's z from 0 to w), normalised and moved `PAD[0]` outwards, into `out`:
+ * the four sides (x ≥ -w, x ≤ w, y ≥ -w, y ≤ w), the far side, and the near (light) side unless the depth is clamped,
+ * which draws what lies before it too. Returns the count. Reversed depth puts the near side at z = w.
+ */
+function cascadePlanes(m: ArrayLike<number>, clamped: boolean, reversed: boolean, out: Float32Array): number {
+  const pad = PAD[0]!;
   let n = 0;
   for (let p = 0; p < 6; p++) {
     // Sides: w ± x, w ± y. Then the far side and the near one: z ≥ 0 is (0, 0, 1, 0) · row, z ≤ w is w - z.
@@ -632,7 +951,7 @@ function cascadePlanes(m: ArrayLike<number>, clamped: boolean, reversed: boolean
       else if (i === 2) c = v;
       else d = v;
     }
-    const len = Math.hypot(a, b, c) || 1;
+    const len = Math.sqrt(a * a + b * b + c * c) || 1; // a three-argument `Math.hypot` boxes (CPU pass 4)
     out[n * 4] = a / len;
     out[n * 4 + 1] = b / len;
     out[n * 4 + 2] = c / len;

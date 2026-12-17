@@ -21,7 +21,9 @@
  *
  * Translucency is Babylon's diffuse transmission (`subSurface.isTranslucencyEnabled`, `translucency` its intensity, the
  * thickness map in green, tinted by the scattering colour), as light from behind only: `directDiffuse` and
- * `TRANSLUCENCY` keep the whole front diffuse and leave out the environment seen through the skin.
+ * `TRANSLUCENCY` keep the whole front diffuse and leave out the environment seen through the skin. A `thick` profile
+ * (ADR 0785 §5.3) takes the thickness from the lights' shadow maps on WebGPU (`MYCO_SSS_THICK`,
+ * `skinThickTransmissionPerLight`, at `lightShadow` through the contact-shadow plugin, which owns that point).
  *
  * **The frame's profiles and visibility** (`SkinScene`, one per Babylon scene): every live skin plugin registers
  * itself, and its profile goes in the scene's `SubsurfaceProfileTable` (rebuilt only when a profile changes), which
@@ -48,6 +50,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { defaultMaterialSettings, type MaterialSettings, type SubsurfaceMode } from "../../scene/material";
 import { Graphics } from "../Graphics";
 import { SKIN_SHADING } from "../skinShading";
+import { THICK_TRANSMISSION_RULES } from "../thickTransmission";
 import {
   anonymousDiffusionProfile,
   bakePreintegratedSkin,
@@ -122,6 +125,11 @@ class SkinDefines extends MaterialDefines {
   MYCO_SSS_POWER = false;
   /** ADR 0785 §5.2: the `subsurface` shader's mask (a value below 1 or a map). */
   MYCO_SSS_MASK = false;
+  /**
+   * ADR 0785 §5.3: the profile's `thick` transmission takes its thickness from the lights' shadow maps (WGSL only:
+   * `skinThickTransmissionPerLight`).
+   */
+  MYCO_SSS_THICK = false;
   MYCO_SSS_MASKMAP = false;
 }
 
@@ -211,6 +219,7 @@ function definitions(language: PbrLanguage): string {
     GLOBALS.text(language),
     SKIN_SHADING.text(language),
     `#ifdef MYCO_SKIN_PREINTEGRATED\n${g.sampler(LUT_SAMPLER)}\n${preintegrated(language)}\n#endif`,
+    ...(language === "wgsl" ? [`#ifdef MYCO_SSS_THICK\n${THICK_TRANSMISSION_RULES.text("wgsl")}\n#endif`] : []),
   ].join("\n");
 }
 
@@ -328,6 +337,95 @@ function environment(language: PbrLanguage): string {
     "}",
     "#endif",
   ].join("\n");
+}
+
+/**
+ * ADR 0785 §5.3, thick transmission (WGSL; WebGL2 keeps the thickness map's: its comparison samplers can't read depth):
+ * light `{X}`'s statement at the `lightShadow` point, which the contact-shadow plugin owns and appends this to. Where the
+ * light's shadow map holds the pixel, the thickness is the distance from where the light first met the object to the
+ * pixel (`thickTransmission.ts`' rules): a sun cascade (the cascade Babylon chose, PCF or PCSS), a plain directional or
+ * spot map (PCF or PCSS: a depth texture, read with `textureLoad`), a point light's cube (Poisson or unfiltered: the
+ * distance metric), or the sun's virtual shadow maps (ADR 0782, `mycoVsmSunDepths`). The profile's transmittance at that
+ * thickness (no thinner than its range's low end) is added to the transmitted light unshadowed, since the thickness
+ * already holds what's between the light and the pixel: Babylon multiplies its own by `shadow`, which a back face facing
+ * away from the light always is, so its share is zeroed. The statement runs first at the point, before the factors the
+ * other plugins put on `shadow` or the light: the cloud shadows' (ADR 0723) it takes itself (the sun under a cloud
+ * transmits less); a light cookie's (ADR 0785 §2.4) and contact shadows' (ADR 0688, screen-space detail the thickness
+ * already holds) it leaves out. Elsewhere (no map, outside it, an exponential or Poisson-filtered 2D map, a local light's
+ * virtual map) the thickness map's transmittance stays, shadowed as Babylon does.
+ */
+export function skinThickTransmissionPerLight(): string {
+  return `#if defined(MYCO_SSS_THICK) && defined(SS_TRANSLUCENCY) && !defined(SS_TRANSLUCENCY_LEGACY)
+{
+var mycoThickMap: f32 = -1.0;
+#ifdef SHADOW{X}
+#if defined(SHADOWCSM{X})
+#if defined(SHADOWPCF{X}) || defined(SHADOWPCSS{X})
+if (index{X} >= 0 && index{X} < SHADOWCSMNUM_CASCADES{X}) {
+let mycoThickClip = vPositionFromLight{X}[index{X}];
+let mycoThickSize = vec2f(textureDimensions(shadowTexture{X}));
+let mycoThickUv = clamp(0.5 * mycoThickClip.xy / mycoThickClip.w + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+let mycoThickDepth = textureLoad(shadowTexture{X}, vec2i(min(mycoThickUv * mycoThickSize, mycoThickSize - 1.0)), index{X}, 0);
+let mycoThickM = uniforms.lightMatrix{X}[index{X}];
+let mycoThickGrad = dot(vec3f(mycoThickM[0].z, mycoThickM[1].z, mycoThickM[2].z), normalize(light{X}.vLightData.xyz));
+if (abs(mycoThickGrad) > 0.0) {
+mycoThickMap = mycoThickOrtho(mycoThickClip.z / mycoThickClip.w, mycoThickDepth, 1.0 / mycoThickGrad);
+}
+}
+#endif
+#elif defined(SHADOWCUBE{X})
+#if !defined(SHADOWESM{X}) && !defined(SHADOWCLOSEESM{X})
+{
+var mycoThickDir = fragmentInputs.vPositionW - light{X}.vLightData.xyz;
+let mycoThickAway = length(mycoThickDir);
+mycoThickDir = normalize(mycoThickDir);
+mycoThickDir.y = -mycoThickDir.y;
+#ifndef SHADOWFLOAT
+let mycoThickValue = unpack(textureSampleLevel(shadowTexture{X}, shadowTexture{X}Sampler, mycoThickDir, 0.0));
+#else
+let mycoThickValue = textureSampleLevel(shadowTexture{X}, shadowTexture{X}Sampler, mycoThickDir, 0.0).x;
+#endif
+mycoThickMap = mycoThickDistance(mycoThickAway, mycoThickValue, light{X}.depthValues);
+}
+#endif
+#elif defined(SHADOWPCF{X}) || defined(SHADOWPCSS{X})
+{
+let mycoThickClip = fragmentInputs.vPositionFromLight{X};
+let mycoThickUv = 0.5 * mycoThickClip.xy / mycoThickClip.w + vec2f(0.5);
+if (mycoThickClip.w > 0.0 && all(mycoThickUv >= vec2f(0.0)) && all(mycoThickUv <= vec2f(1.0))) {
+let mycoThickSize = vec2f(textureDimensions(shadowTexture{X}));
+let mycoThickDepth = textureLoad(shadowTexture{X}, vec2i(min(mycoThickUv * mycoThickSize, mycoThickSize - 1.0)), 0);
+#ifdef DIRLIGHT{X}
+let mycoThickGrad = dot(vec3f(uniforms.lightMatrix{X}[0].z, uniforms.lightMatrix{X}[1].z, uniforms.lightMatrix{X}[2].z), normalize(light{X}.vLightData.xyz));
+if (abs(mycoThickGrad) > 0.0) {
+mycoThickMap = mycoThickOrtho(mycoThickClip.z / mycoThickClip.w, mycoThickDepth, 1.0 / mycoThickGrad);
+}
+#else
+mycoThickMap = mycoThickPerspective(uniforms.lightMatrix{X} * vec4f(light{X}.vLightData.xyz, 1.0), mycoThickClip, mycoThickDepth, distance(fragmentInputs.vPositionW, light{X}.vLightData.xyz));
+#endif
+}
+}
+#endif
+#endif
+#ifdef MYCO_VSM_DIRECT
+if (uniforms.mycoVsm.y < 0.5 && abs(f32({X}) - uniforms.mycoVsm.x) < 0.5) {
+let mycoThickVsm = mycoVsmSunDepths(fragmentInputs.vPositionW, distance(scene.vEyePosition.xyz, fragmentInputs.vPositionW), uniforms.mycoVsmView, uniforms.mycoVsmPools);
+if (mycoThickVsm.z > 0.0) {
+mycoThickMap = mycoThickOrtho(mycoThickVsm.x, mycoThickVsm.y, mycoThickVsm.z);
+}
+}
+#endif
+let mycoThickness = mycoThickChoose(mycoThickMap, uniforms.vThicknessParam.x);
+if (mycoThickness >= 0.0) {
+var mycoThickT = transmittanceBRDF_Burley(uniforms.vTranslucencyColor.rgb, uniforms.vDiffusionDistance, mycoThickness) * subSurfaceOut.translucencyIntensity;
+#ifdef MYCO_CLOUD_SHADOW
+if (abs(f32({X}) - uniforms.mycoCloudMap.w) < 0.5) { mycoThickT *= mycoCloudLit; }
+#endif
+diffuseTransmissionBase += computeDiffuseTransmittedLighting(preInfo, diffuse{X}.rgb, mycoThickT);
+info.diffuseTransmission = vec3f(0.0);
+}
+}
+#endif`;
 }
 
 /** The plugin's code in one language, for Babylon's `getCustomCode`. */
@@ -576,8 +674,8 @@ export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMemb
       return;
     }
     // ADR 0785 §5.3: the profile's transmission through Babylon's translucency. `thin` and `thick` both read the
-    // thickness map remapped by the profile's thickness range (millimetres to world units by its world scale);
-    // `thick`'s shadow-map thickness isn't built (see `subsurfaceMaterial.ts`). The skin shader keeps its
+    // thickness map remapped by the profile's thickness range (millimetres to world units by its world scale); `thick`
+    // takes the shadow maps' thickness where a light has one (WGSL, `MYCO_SSS_THICK`). The skin shader keeps its
     // `translucency` as the strength; the `subsurface` shader transmits fully.
     const strength = this.params.subsurface ? 1 : this.params.translucency;
     const toWorld = METRES_PER_MM / (profile.worldScale > 0 ? profile.worldScale : 1);
@@ -661,7 +759,7 @@ export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMemb
     }
   }
 
-  override prepareDefines(defines: SkinDefines): void {
+  override prepareDefines(defines: SkinDefines, scene: Scene): void {
     const scatters = this.on && this.scatters;
     const sss = (this.compiledScattered = scatters && scattered());
     defines.MYCO_SKIN = this.on;
@@ -674,6 +772,7 @@ export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMemb
     defines.MYCO_SSS_POWER = this.on && this.profile.diffuseShadingPower !== 1;
     defines.MYCO_SSS_MASK = sss && this.masked;
     defines.MYCO_SSS_MASKMAP = sss && !!this.params.subsurface && !!this.mask;
+    defines.MYCO_SSS_THICK = this.on && this.profile.transmission === "thick" && !!(this._material as PBRMaterial).subSurface?.isTranslucencyEnabled && scene.getEngine().isWebGPU;
   }
 
   override getSamplers(samplers: string[]): void {

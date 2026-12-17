@@ -21,6 +21,13 @@
  * depth buffer needs restoring). A villager walking past a fire costs one copy and the villager's own draws per face it
  * is in. Only maps that hold blendable distances split this way (point lights' Poisson or unfiltered maps in half
  * float); others draw a face's movers with its static casters, as above.
+ *
+ * ADR 0781 wave 5: with a scene's cluster casters (`LocalShadowClusters`, `clusterShadows.ts`) a map whose kind they can
+ * draw (a spot light's PCF or PCSS map, a point light's distance cube) has them drawn into each face it draws, after
+ * Babylon's casters, and the classic casters of instances that cast through clusters leave its lists (the expander's
+ * sources without them, ADR 0542 §3). Where still cluster casters came or went, and where moving ones stand, count as
+ * the classic casters' changes and movers do. A frame that can't have a culling view for every face it draws draws the
+ * map classic.
  */
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -34,6 +41,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { EventState } from "@babylonjs/core/Misc/observable.js";
 import { CubeFaceCopy } from "./cubeFaceCopy";
 import { Refill } from "./refill";
+import { casterListId, type CascadeExpander } from "./shadowCulling";
 
 /** Each mesh's thin-instance version: bumped whenever its instance buffers are rewritten. */
 const thinVersions = new WeakMap<AbstractMesh, number>();
@@ -46,6 +54,37 @@ export function markThinInstancesChanged(mesh: AbstractMesh): void {
 /** How many times `mesh`'s thin instances were marked as changed. */
 export function thinInstancesVersion(mesh: AbstractMesh): number {
   return thinVersions.get(mesh) ?? 0;
+}
+
+/** Which cluster casters a face's draw takes: with every caster, a kept face's static ones, or its movers. */
+export type LocalClusterCasters = "all" | "still" | "moving";
+
+/** A frame's cluster caster boxes, six numbers each (min x, y, z, max x, y, z). */
+export interface LocalClusterBoxes {
+  /** Where still cluster casters came, went or changed since the last frame: the first `changeCount` numbers. */
+  readonly changes: readonly number[];
+  readonly changeCount: number;
+  /** Where moving ones stand this frame. */
+  readonly movers: readonly number[];
+}
+
+/**
+ * The scene's cluster casters in point and spot lights' maps (ADR 0781 wave 5), as `localShadowFrame` and a map's hooks
+ * drive them (`ClusterShadows` is one).
+ */
+export interface LocalShadowClusters {
+  /** This frame's boxes (`frame`: the engine's frame id); asked first, once or more a frame. */
+  frameBoxes(frame: number): LocalClusterBoxes;
+  /** Whether cluster casters can be drawn into `generator`'s map (its kind, its pipelines made, something to draw). */
+  canDraw(generator: ShadowGenerator): boolean;
+  /** The faces (a bit each) whose cluster casters weren't all drawn last time, forgotten once asked. */
+  missedFaces(generator: ShadowGenerator): number;
+  /** A culling view for each face with `drawing[face]` this frame: false (and none) when there aren't that many left. */
+  claim(generator: ShadowGenerator, frame: number, drawing: readonly boolean[]): boolean;
+  /** Babylon is about to draw face `face` of the map, its matrices set: its cluster casters are culled (once a frame). */
+  beforeFace(generator: ShadowGenerator, face: number): void;
+  /** Babylon drew face `face` with `which` casters: the face's cluster casters of that kind are drawn into it. */
+  afterFace(generator: ShadowGenerator, face: number, which: LocalClusterCasters): void;
 }
 
 /** A face's list when it keeps what it drew last: nothing is drawn into it, and it isn't cleared. */
@@ -127,6 +166,20 @@ class MapState {
   /** The map the hooks are on: a generator makes a new one when its size or filter changes. */
   map: RenderTargetTexture | null = null;
   generator: ShadowGenerator | null = null;
+  /** The cluster casters drawn into the map this frame (ADR 0781 wave 5), or null: classic only. */
+  clusters: LocalShadowClusters | null = null;
+  /** The map's own render is running (its hooks also fire while Babylon checks it's ready). */
+  rendering = false;
+  /** Per face: cluster movers reached it last frame (a face that doesn't split draws once more, so their shadows go). */
+  readonly hadClusterMovers: boolean[] = [];
+  /** Per face, whether it draws this frame (for claiming views), refilled in place. */
+  readonly drawing: boolean[] = [];
+  /** Per face: cluster movers reach it this frame. */
+  readonly clusterMovers: boolean[] = [];
+  /** The light's position, range, cone (axis, sine, cosine) and cube faces' sine and cosine, for `facesReached`. */
+  readonly reach = new Float64Array(11);
+  /** What the expander hands for one caster, after a first slot that stays (see its use). */
+  readonly substitute: (AbstractMesh | null)[] = [null];
 
   /** The map's `getCustomRenderList`: what the face draws in this render, else nothing. */
   readonly list = (face: number): AbstractMesh[] => {
@@ -158,15 +211,22 @@ class MapState {
     scene.resetCachedMaterial();
   };
 
-  /** After the generator's own: the face's view-projection, which the cache copy reads. */
+  /** After the generator's own: the face's view-projection, which the cache copy reads; the face's cluster casters culled. */
   readonly beforeFace = (face: number): void => {
     if (this.split && this.map) this.viewProj[face]!.copyFrom(this.map.getScene()!.getTransformMatrix());
+    if (this.rendering && this.clusters && this.drawsFace(face)) this.clusters.beforeFace(this.generator!, face);
   };
 
-  /** After a face: blending off again. */
-  readonly afterFace = (): void => {
+  /** After a face: its cluster casters of the casters drawn, then blending off again. */
+  readonly afterFace = (face: number): void => {
+    if (this.rendering && this.clusters && this.drawsFace(face)) this.clusters.afterFace(this.generator!, face, this.mode === Mode.All ? "all" : this.mode === Mode.Static ? "still" : "moving");
     if (this.mode === Mode.Movers && this.map) this.map.getScene()!.getEngine().setAlphaMode(Constants.ALPHA_DISABLE, true);
   };
+
+  /** Whether face `face` is drawn in this render (its casters, or its movers over the cache). */
+  private drawsFace(face: number): boolean {
+    return this.mode === Mode.Movers ? this.drawMovers[face]! : this.drawStatic[face]!;
+  }
 
   constructor(faces: number) {
     for (let f = 0; f < faces; f++) {
@@ -179,6 +239,9 @@ class MapState {
       this.drawMovers.push(false);
       this.hadMovers.push(false);
       this.viewProj.push(new Matrix());
+      this.hadClusterMovers.push(false);
+      this.drawing.push(false);
+      this.clusterMovers.push(false);
     }
   }
 
@@ -193,25 +256,35 @@ class MapState {
     map.onDisposeObservable.addOnce(() => this.disposeCache());
     const render = map.render.bind(map);
     map.render = (...args: Parameters<typeof render>): void => {
-      if (!this.split) {
-        this.mode = Mode.All;
-        render(...args);
-        return;
+      this.rendering = true;
+      try {
+        this.renderSplit(render, args);
+      } finally {
+        this.rendering = false;
       }
-      const scene = map.getScene()!;
-      if (this.anyStatic) {
-        this.mode = Mode.Static;
-        render(...args);
-        this.fillCache();
-        scene.incrementRenderId();
-        scene.resetCachedMaterial();
-      }
-      if (this.anyMovers) {
-        this.mode = Mode.Movers;
-        render(...args);
-      }
-      this.mode = Mode.All;
     };
+  }
+
+  /** The map's render: a split map draws its static casters, fills the cache, then its movers. */
+  private renderSplit(render: (...args: Parameters<RenderTargetTexture["render"]>) => void, args: Parameters<RenderTargetTexture["render"]>): void {
+    if (!this.split) {
+      this.mode = Mode.All;
+      render(...args);
+      return;
+    }
+    const scene = this.map!.getScene()!;
+    if (this.anyStatic) {
+      this.mode = Mode.Static;
+      render(...args);
+      this.fillCache();
+      scene.incrementRenderId();
+      scene.resetCachedMaterial();
+    }
+    if (this.anyMovers) {
+      this.mode = Mode.Movers;
+      render(...args);
+    }
+    this.mode = Mode.All;
   }
 
   /** Copy the faces whose static casters were just drawn into the cache. */
@@ -308,9 +381,11 @@ const CASTER_NUMBERS = 8;
  * This frame's casters for a point or spot light's map, and whether it must be drawn: false when every face would draw
  * what it drew last. The map's `getCustomRenderList` hands Babylon, per face, only the casters within reach that the
  * face can see, and nothing for a face that keeps what it drew (ADR 0711), which isn't cleared either. `drawAll` draws
- * every face (the warm-up compiles the shadow-depth variants of every caster).
+ * every face (the warm-up compiles the shadow-depth variants of every caster). `clusters` (ADR 0781 wave 5): the scene's
+ * cluster casters, drawn into the map when they can be, the casters that `expander` stands for then without the
+ * instances that cast through them.
  */
-export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight, casters: LocalCasters, drawAll = false): boolean {
+export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight, casters: LocalCasters, drawAll = false, clusters: LocalShadowClusters | null = null, expander: CascadeExpander | null = null): boolean {
   // A directional light's map follows the camera: it's drawn every frame, its casters as Babylon chooses.
   if (!(light instanceof PointLight || light instanceof SpotLight)) return true;
   const cube = light.needCube();
@@ -361,104 +436,209 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   const faceHalf = Math.min(Math.PI / 2, (light instanceof PointLight ? light.shadowAngle : Math.PI / 2) / 2);
   const faceSin = Math.sin(faceHalf), faceCos = Math.cos(faceHalf);
 
+  // ADR 0781 wave 5: the cluster casters, when the map's kind can take them; the frame's boxes asked for first.
+  const frameId = map?.getScene()?.getEngine().frameId ?? 0;
+  const boxes = clusters ? clusters.frameBoxes(frameId) : null;
+  let clustered = !!clusters && clusters.canDraw(generator);
+  const missed = clustered ? clusters!.missedFaces(generator) : 0;
+  const listId = expander ? (localListIds.get(expander) ?? setListId(expander)) : 0;
+  const reach = state.reach;
+  reach[0] = p.x; reach[1] = p.y; reach[2] = p.z; reach[3] = range;
+  reach[4] = ax; reach[5] = ay; reach[6] = az; reach[7] = sinHalf; reach[8] = cosHalf; reach[9] = faceSin; reach[10] = faceCos;
+
   const refill = fresh || drawAll || (split && !state.cacheValid);
   const next = state.next, nextLength = state.nextLength;
-  for (let f = 0; f < faces; f++) {
-    const key = next[f]!;
-    key[0] = p.x;
-    key[1] = p.y;
-    key[2] = p.z;
-    key[3] = range;
-    key[4] = minZ;
-    key[5] = maxZ;
-    if (cosHalf > -1) {
-      key[6] = ax;
-      key[7] = ay;
-      key[8] = az;
-      key[9] = angle;
-      nextLength[f] = 10;
-    } else nextLength[f] = 6;
-    state.statics[f]!.begin();
-    state.movers[f]!.begin();
-    state.drawStatic[f] = refill;
-  }
-
-  const numbers = casters.numbers;
-  for (let i = 0, o = 0; i < casters.meshes.length; i++, o += CASTER_NUMBERS) {
-    const r = numbers[o + 3]!;
-    const reach = range + r;
-    const dx = numbers[o]! - p.x, dy = numbers[o + 1]! - p.y, dz = numbers[o + 2]! - p.z;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 > reach * reach) continue;
-    // Fractional numbers handed to a call V8 doesn't inline are boxed (W1-A): the cone and face tests are written out here.
-    if (cosHalf > -1) {
-      // Whether the sphere reaches into the cone along unit axis `a` with half angle θ (its sine and cosine): the
-      // sphere's centre is within θ plus its angular radius, or the apex is inside it.
-      const dist = Math.sqrt(d2);
-      const along = dx * ax + dy * ay + dz * az; // distance along the axis
-      const across = Math.sqrt(Math.max(0, dist * dist - along * along)); // distance from the axis
-      // Rotate the centre by -θ in the (along, across) plane: its distance outside the cone's side, as a signed distance.
-      if (dist > r && across * cosHalf - along * sinHalf > r) continue;
-    }
-    const mesh = casters.meshes[i]!;
-    const id = numbers[o + 4]!, flag = numbers[o + 5]!, thin = numbers[o + 6]!, animated = numbers[o + 7] === 1;
-    let mover = false;
-    if (splittable) {
-      let motion = state.motion.get(mesh);
-      // Never moved: as long ago as settling takes (a small integer; a -Infinity field was loaded boxed while unoptimised).
-      if (!motion) state.motion.set(mesh, (motion = { flag, thin, frame: state.frame - SETTLE_FRAMES }));
-      else if (motion.flag !== flag || motion.thin !== thin) {
-        motion.flag = flag;
-        motion.thin = thin;
-        motion.frame = state.frame;
-      }
-      const moving = animated || state.frame - motion.frame < SETTLE_FRAMES;
-      if (moving) state.sawMovers = true;
-      mover = split && moving;
-    }
+  // Decided with the cluster casters, then once more without them when the frame can't have their views.
+  for (;;) {
     for (let f = 0; f < faces; f++) {
-      if (cube) {
-        // Whether the sphere reaches into the face looking along axis `k` with `sign`, whose frustum's sides are
-        // `faceHalf` from its axis: it is within `r` of the inner side of each of the face's four side planes.
-        const k = state.axis[f]!;
-        const along = state.sign[f]! * (k === 0 ? dx : k === 1 ? dy : dz);
-        const u = Math.abs(k === 0 ? dy : dx), v = Math.abs(k === 2 ? dy : dz);
-        if (u * faceCos - along * faceSin > r || v * faceCos - along * faceSin > r) continue;
-      }
-      if (mover) {
-        state.movers[f]!.push(mesh);
-        continue;
-      }
-      state.statics[f]!.push(mesh);
-      const key = next[f]!, k = nextLength[f]!;
-      key[k] = id;
-      key[k + 1] = flag;
-      key[k + 2] = thin;
-      nextLength[f] = k + 3;
-      if (animated) state.drawStatic[f] = true; // no split: an animated caster redraws its faces every frame
+      const key = next[f]!;
+      key[0] = p.x;
+      key[1] = p.y;
+      key[2] = p.z;
+      key[3] = range;
+      key[4] = minZ;
+      key[5] = maxZ;
+      key[6] = clustered ? 1 : 0; // a map that starts or stops drawing them draws every face
+      if (cosHalf > -1) {
+        key[7] = ax;
+        key[8] = ay;
+        key[9] = az;
+        key[10] = angle;
+        nextLength[f] = 11;
+      } else nextLength[f] = 7;
+      state.statics[f]!.begin();
+      state.movers[f]!.begin();
+      state.drawStatic[f] = refill || (clustered && (missed & (1 << f)) !== 0);
+      state.drawMovers[f] = false;
     }
+    // The casters the expander stands for, without the instances drawn through clusters (one list for every light).
+    if (clustered && expander) expander.begin(listId, 0, "all", NO_PLANES, null, null, true);
+
+    const numbers = casters.numbers;
+    for (let i = 0, o = 0; i < casters.meshes.length; i++, o += CASTER_NUMBERS) {
+      const r = numbers[o + 3]!;
+      const reachR = range + r;
+      const dx = numbers[o]! - p.x, dy = numbers[o + 1]! - p.y, dz = numbers[o + 2]! - p.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > reachR * reachR) continue;
+      // Fractional numbers handed to a call V8 doesn't inline are boxed (W1-A): the cone and face tests are written out here.
+      if (cosHalf > -1) {
+        // Whether the sphere reaches into the cone along unit axis `a` with half angle θ (its sine and cosine): the
+        // sphere's centre is within θ plus its angular radius, or the apex is inside it.
+        const dist = Math.sqrt(d2);
+        const along = dx * ax + dy * ay + dz * az; // distance along the axis
+        const across = Math.sqrt(Math.max(0, dist * dist - along * along)); // distance from the axis
+        // Rotate the centre by -θ in the (along, across) plane: its distance outside the cone's side, as a signed distance.
+        if (dist > r && across * cosHalf - along * sinHalf > r) continue;
+      }
+      const mesh = casters.meshes[i]!;
+      const id = numbers[o + 4]!, flag = numbers[o + 5]!, thin = numbers[o + 6]!, animated = numbers[o + 7] === 1;
+      // Drawn as itself, or (its instances casting through clusters left out) as the expander's source for it, or not at all.
+      let drawn: AbstractMesh | null = mesh;
+      let version = 0;
+      if (clustered && expander) {
+        // Cut back to its first slot, never emptied: V8 gives an emptied array's storage back, and a push grows a new one (W1-A).
+        const sub = state.substitute;
+        sub.length = 1;
+        if (expander.expand(mesh, sub as AbstractMesh[])) drawn = sub.length > 1 ? sub[1]! : null;
+        version = expander.clusterVersion(mesh);
+      }
+      let mover = false;
+      if (splittable) {
+        let motion = state.motion.get(mesh);
+        // Never moved: as long ago as settling takes (a small integer; a -Infinity field was loaded boxed while unoptimised).
+        if (!motion) state.motion.set(mesh, (motion = { flag, thin, frame: state.frame - SETTLE_FRAMES }));
+        else if (motion.flag !== flag || motion.thin !== thin) {
+          motion.flag = flag;
+          motion.thin = thin;
+          motion.frame = state.frame;
+        }
+        const moving = animated || state.frame - motion.frame < SETTLE_FRAMES;
+        if (moving) state.sawMovers = true;
+        mover = split && moving;
+      }
+      for (let f = 0; f < faces; f++) {
+        if (cube) {
+          // Whether the sphere reaches into the face looking along axis `k` with `sign`, whose frustum's sides are
+          // `faceHalf` from its axis: it is within `r` of the inner side of each of the face's four side planes.
+          const k = state.axis[f]!;
+          const along = state.sign[f]! * (k === 0 ? dx : k === 1 ? dy : dz);
+          const u = Math.abs(k === 0 ? dy : dx), v = Math.abs(k === 2 ? dy : dz);
+          if (u * faceCos - along * faceSin > r || v * faceCos - along * faceSin > r) continue;
+        }
+        if (mover) {
+          if (drawn) state.movers[f]!.push(drawn);
+          continue;
+        }
+        if (drawn) state.statics[f]!.push(drawn);
+        const key = next[f]!, k = nextLength[f]!;
+        key[k] = id;
+        key[k + 1] = flag;
+        key[k + 2] = thin;
+        key[k + 3] = version; // which of its instances cast through clusters (0 without them)
+        nextLength[f] = k + 4;
+        if (animated) state.drawStatic[f] = true; // no split: an animated caster redraws its faces every frame
+      }
+    }
+
+    // The cluster casters: where still ones came or went redraws the faces it reaches; moving ones are movers.
+    if (clustered) {
+      const changes = boxes!.changes, changeCount = boxes!.changeCount;
+      for (let o = 0; o < changeCount; o += 6) {
+        const reached = facesReached(state, changes, o, faces);
+        for (let f = 0; f < faces; f++) if (reached & (1 << f)) state.drawStatic[f] = true;
+      }
+      const moving = boxes!.movers;
+      for (let f = 0; f < faces; f++) state.clusterMovers[f] = false;
+      for (let o = 0; o < moving.length; o += 6) {
+        const reached = facesReached(state, moving, o, faces);
+        if (!reached) continue;
+        if (splittable) state.sawMovers = true;
+        for (let f = 0; f < faces; f++) if (reached & (1 << f)) state.clusterMovers[f] = true;
+      }
+    }
+
+    for (let f = 0; f < faces; f++) {
+      const key = next[f]!;
+      if (key.length !== nextLength[f]) key.length = nextLength[f]!;
+      if (!state.drawStatic[f] && !sameNumbers(key, state.keys[f]!)) state.drawStatic[f] = true;
+      const clusterMoved = clustered && state.clusterMovers[f]!;
+      const has = state.movers[f]!.count > 0 || (split && clusterMoved);
+      state.drawMovers[f] = has || state.hadMovers[f]!;
+      // A face that doesn't split draws its cluster movers with the rest, and once more after they left.
+      if (!split && clustered && (clusterMoved || state.hadClusterMovers[f]!)) state.drawStatic[f] = true;
+    }
+    // Blurred exponential maps blur the whole cube after it draws, so a face kept as it was would be blurred again.
+    let anyStatic = false;
+    for (let f = 0; f < faces; f++) anyStatic ||= state.drawStatic[f]!;
+    if (anyStatic && (generator.useBlurExponentialShadowMap || generator.useBlurCloseExponentialShadowMap)) state.drawStatic.fill(true);
+    if (!clustered) break;
+    // A view for each face drawn: else the frame is decided again without the cluster casters.
+    for (let f = 0; f < faces; f++) state.drawing[f] = state.drawStatic[f]! || state.drawMovers[f]!;
+    if (clusters!.claim(generator, frameId, state.drawing)) break;
+    clustered = false;
   }
 
   let anyStatic = false, anyMovers = false;
   for (let f = 0; f < faces; f++) {
-    const key = next[f]!;
-    if (key.length !== nextLength[f]) key.length = nextLength[f]!;
     state.statics[f]!.end();
     state.movers[f]!.end();
-    if (!state.drawStatic[f] && !sameNumbers(key, state.keys[f]!)) state.drawStatic[f] = true;
-    const has = state.movers[f]!.count > 0;
-    state.drawMovers[f] = has || state.hadMovers[f]!;
+    const has = state.movers[f]!.count > 0 || (split && clustered && state.clusterMovers[f]!);
     state.hadMovers[f] = has;
+    state.hadClusterMovers[f] = clustered && state.clusterMovers[f]!;
     anyStatic ||= state.drawStatic[f]!;
     anyMovers ||= state.drawMovers[f]!;
   }
-  // Blurred exponential maps blur the whole cube after it draws, so a face kept as it was would be blurred again.
-  if (anyStatic && (generator.useBlurExponentialShadowMap || generator.useBlurCloseExponentialShadowMap)) state.drawStatic.fill(true);
+  state.clusters = clustered ? clusters : null;
   state.anyStatic = anyStatic;
   state.anyMovers = anyMovers;
   state.next = state.keys;
   state.keys = next;
   return anyStatic || anyMovers;
+}
+
+/** Planes for the expander's local list: none, every caster reaches it (the light's own tests choose). */
+const NO_PLANES: never[] = [];
+/** Each expander's list id for local maps (`casterListId`): one source per caster for every point and spot light. */
+const localListIds = new WeakMap<CascadeExpander, number>();
+function setListId(expander: CascadeExpander): number {
+  const id = casterListId();
+  localListIds.set(expander, id);
+  return id;
+}
+
+/**
+ * The faces (a bit each) of `state`'s light that the box at `boxes[o]` (six numbers) reaches, through its bounding
+ * sphere, as the casters' own tests: within reach, the cone, each cube face. Its numbers read from `state.reach`, a
+ * typed array, so none is boxed on the way in (W1-A).
+ */
+function facesReached(state: MapState, boxes: readonly number[], o: number, faces: number): number {
+  const q = state.reach;
+  const cx = (boxes[o]! + boxes[o + 3]!) / 2, cy = (boxes[o + 1]! + boxes[o + 4]!) / 2, cz = (boxes[o + 2]! + boxes[o + 5]!) / 2;
+  const ex = (boxes[o + 3]! - boxes[o]!) / 2, ey = (boxes[o + 4]! - boxes[o + 1]!) / 2, ez = (boxes[o + 5]! - boxes[o + 2]!) / 2;
+  const r = Math.sqrt(ex * ex + ey * ey + ez * ez);
+  const dx = cx - q[0]!, dy = cy - q[1]!, dz = cz - q[2]!;
+  const d2 = dx * dx + dy * dy + dz * dz;
+  const reach = q[3]! + r;
+  if (d2 > reach * reach) return 0;
+  const cosHalf = q[8]!;
+  if (cosHalf > -1) {
+    const dist = Math.sqrt(d2);
+    const along = dx * q[4]! + dy * q[5]! + dz * q[6]!;
+    const across = Math.sqrt(Math.max(0, dist * dist - along * along));
+    if (dist > r && across * cosHalf - along * q[7]! > r) return 0;
+  }
+  if (faces === 1) return 1;
+  const faceSin = q[9]!, faceCos = q[10]!;
+  let mask = 0;
+  for (let f = 0; f < faces; f++) {
+    const k = state.axis[f]!;
+    const along = state.sign[f]! * (k === 0 ? dx : k === 1 ? dy : dz);
+    const u = Math.abs(k === 0 ? dy : dx), v = Math.abs(k === 2 ? dy : dz);
+    if (u * faceCos - along * faceSin > r || v * faceCos - along * faceSin > r) continue;
+    mask |= 1 << f;
+  }
+  return mask;
 }
 
 function sameNumbers(a: readonly number[], b: readonly number[]): boolean {

@@ -13,7 +13,8 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LocalCasters, localShadowFrame, markThinInstancesChanged } from "../render/babylon/localShadows";
+import { LocalCasters, localShadowFrame, markThinInstancesChanged, type LocalShadowClusters } from "../render/babylon/localShadows";
+import type { CascadeExpander } from "../render/babylon/shadowCulling";
 import { allocationsIn } from "./allocationProfile";
 
 describe("point and spot shadow maps drawn on change", () => {
@@ -256,5 +257,243 @@ describe("point and spot shadow maps drawn on change", () => {
       found = await measure();
     }
     expect(found).toEqual([]);
+  });
+
+  // ADR 0781 wave 5: the scene's cluster casters in point and spot lights' maps (`clusterShadows.ts` is the real port).
+  describe("cluster casters", () => {
+    /** The port: what it hands and what's asked of it. */
+    function fakeClusters() {
+      const boxes = {
+        changes: [] as number[],
+        movers: [] as number[],
+        get changeCount() {
+          return boxes.changes.length;
+        },
+      };
+      const calls: unknown[][] = [];
+      const port = {
+        can: true,
+        room: 8,
+        missed: 0,
+        /** Records nothing (the allocation test: what the fakes record would count). */
+        quiet: false,
+        frameBoxes: () => boxes,
+        canDraw: () => port.can,
+        missedFaces: () => {
+          const m = port.missed;
+          port.missed = 0;
+          return m;
+        },
+        claim: (_g: unknown, _frame: number, drawing: readonly boolean[]) => {
+          let n = 0;
+          for (let f = 0; f < drawing.length; f++) if (drawing[f]) n++;
+          if (!port.quiet) calls.push(["claim", n]);
+          return n <= port.room;
+        },
+        beforeFace: (_g: unknown, face: number) => void (port.quiet || calls.push(["before", face])),
+        afterFace: (_g: unknown, face: number, which: string) => void (port.quiet || calls.push(["after", face, which])),
+      };
+      return { port, boxes, calls, clusters: port as unknown as LocalShadowClusters };
+    }
+
+    /**
+     * The expander: "batch" stands for many and comes back as its source without the instances that cast through
+     * clusters; "statue" is a mesh drawn through clusters, left out; others are left to the map.
+     */
+    function fakeExpander() {
+      const without = CreateBox("batch without clusters", { size: 1 }, scene);
+      const begun: unknown[][] = [];
+      const versions = new Map<string, number>();
+      const expander = {
+        quiet: false,
+        begin: (list: number, layer: number, which: string, planes: readonly unknown[], size: unknown, boxes: unknown, clustered: boolean) => void (expander.quiet || begun.push([list, layer, which, planes.length, size, boxes, clustered])),
+        expand: (mesh: AbstractMesh, out: AbstractMesh[]) => {
+          if (mesh.name === "batch") return out.push(without), true;
+          return mesh.name === "statue";
+        },
+        claims: (mesh: AbstractMesh) => mesh.name === "batch",
+        changes: () => {},
+        clusterVersion: (mesh: AbstractMesh) => versions.get(mesh.name) ?? 0,
+        castsThroughClusters: () => false,
+      };
+      return { expander: expander as unknown as CascadeExpander, begun, versions };
+    }
+
+    const clusteredFrame = (generator: ShadowGenerator, light: IShadowLight, casters: readonly AbstractMesh[], c: ReturnType<typeof fakeClusters>, e: ReturnType<typeof fakeExpander>): boolean => {
+      scene.incrementRenderId();
+      return localShadowFrame(generator, light, new LocalCasters().read(casters), false, c.clusters, e.expander);
+    };
+    const faceOf = (light: PointLight, x: number, y: number, z: number) => [0, 1, 2, 3, 4, 5].find((f) => light.getShadowDirection(f).equals(new Vector3(x, y, z)))!;
+    /** Which faces Babylon would clear (draw) now. */
+    const drawnFaces = (generator: ShadowGenerator): number[] => {
+      const map = generator.getShadowMap()!;
+      const out: number[] = [];
+      for (let f = 0; f < 6; f++) {
+        map.getCustomRenderList!(f, [], 0);
+        let did = false;
+        const clear = vi.spyOn(engine, "clear").mockImplementation(() => void (did = true));
+        map.onClearObservable.notifyObservers(engine);
+        clear.mockRestore();
+        if (did) out.push(f);
+      }
+      return out;
+    };
+
+    it("leaves out of the map's lists the instances that cast through clusters: a batch's source without them, a clustered mesh not at all", () => {
+      const { light, generator, listed } = point();
+      const casters = [box("batch", 2), box("statue", 3), box("crate", 4)];
+      const c = fakeClusters(), e = fakeExpander();
+      clusteredFrame(generator, light, casters, c, e);
+      expect(listed()).toEqual(["batch without clusters", "crate"]);
+      // One list for every point and spot light, every caster in it (the light's own tests choose).
+      expect(e.begun[0]!.slice(1)).toEqual([0, "all", 0, null, null, true]);
+      // A map the cluster casters can't be drawn into keeps every caster's classic levels.
+      c.port.can = false;
+      clusteredFrame(generator, light, casters, c, e);
+      expect(listed()).toEqual(["batch", "statue", "crate"]);
+    });
+
+    it("draws a face again when which of a caster's instances cast through clusters changes", () => {
+      const { light, generator } = point();
+      const casters = [box("batch", 2)];
+      const c = fakeClusters(), e = fakeExpander();
+      clusteredFrame(generator, light, casters, c, e);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+      e.versions.set("batch", 1);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(true);
+      expect(drawnFaces(generator)).toEqual([faceOf(light, 1, 0, 0)]);
+    });
+
+    it("draws again the faces a still cluster caster came or went in, and only those", () => {
+      const { light, generator } = point();
+      const c = fakeClusters(), e = fakeExpander();
+      const casters = [box("crate", -4)];
+      clusteredFrame(generator, light, casters, c, e);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+      c.boxes.changes.push(3.5, -0.5, -0.5, 4.5, 0.5, 0.5); // east of the light
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(true);
+      expect(drawnFaces(generator)).toEqual([faceOf(light, 1, 0, 0)]);
+      c.boxes.changes.length = 0;
+      c.boxes.changes.push(40, 0, 0, 41, 1, 1); // out of reach
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+    });
+
+    it("draws again a spot light's map only for cluster casters within its cone", () => {
+      const light = new SpotLight("beam", Vector3.Zero(), new Vector3(0, 0, 1), 0.5, 2, scene);
+      light.range = 50;
+      const generator = new ShadowGenerator(64, light);
+      const c = fakeClusters(), e = fakeExpander();
+      const casters = [box("crate", 0, 0, 5)];
+      clusteredFrame(generator, light, casters, c, e);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+      c.boxes.changes.push(20, 0, 10, 21, 1, 11); // beside the cone
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+      c.boxes.changes.length = 0;
+      c.boxes.changes.push(0, 0, 10, 1, 1, 11);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(true);
+    });
+
+    it("draws a face again while a moving cluster caster is in it, and once after it left", () => {
+      const { light, generator } = point();
+      const c = fakeClusters(), e = fakeExpander();
+      const casters = [box("crate", -4)];
+      clusteredFrame(generator, light, casters, c, e);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+      c.boxes.movers.push(0, 3.5, -0.5, 1, 4.5, 0.5); // above the light
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(true);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(true);
+      expect(drawnFaces(generator)).toEqual([faceOf(light, 0, 1, 0)]);
+      c.boxes.movers.length = 0;
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(true); // its shadow taken away
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+    });
+
+    it("draws again faces whose cluster casters were missed", () => {
+      const { light, generator } = point();
+      const c = fakeClusters(), e = fakeExpander();
+      const casters = [box("crate", -4)];
+      clusteredFrame(generator, light, casters, c, e);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+      c.port.missed = 1 << 2;
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(true);
+      expect(drawnFaces(generator)).toEqual([2]);
+    });
+
+    it("claims a culling view for each face it draws, and draws the map classic, every face, when it can't have them", () => {
+      const { light, generator, listed } = point();
+      const c = fakeClusters(), e = fakeExpander();
+      const casters = [box("statue", 3), box("crate", 4)];
+      clusteredFrame(generator, light, casters, c, e);
+      expect(c.calls.filter((x) => x[0] === "claim")).toEqual([["claim", 6]]);
+      expect(listed()).toEqual(["crate"]);
+      clusteredFrame(generator, light, casters, c, e);
+      expect(c.calls.filter((x) => x[0] === "claim")).toEqual([["claim", 6], ["claim", 0]]);
+      c.port.room = 0;
+      c.boxes.changes.push(3.5, -0.5, -0.5, 4.5, 0.5, 0.5);
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(true);
+      expect(listed()).toEqual(["statue", "crate"]);
+      expect(drawnFaces(generator)).toEqual([0, 1, 2, 3, 4, 5]); // classic now: every face again
+    });
+
+    it("allocates nothing in a steady frame with cluster casters, one moving, in a point and a spot light's maps (W1-A)", async () => {
+      const { light, generator } = point();
+      light.position.set(0.3, 0.7, 0.1);
+      const spot = new SpotLight("beam", new Vector3(0.5, 4, 0.25), new Vector3(0.1, -1, 0.2), 1.2, 2, scene);
+      spot.range = 20;
+      const spotGenerator = new ShadowGenerator(64, spot);
+      const c = fakeClusters(), e = fakeExpander();
+      c.port.quiet = true;
+      (e.expander as unknown as { quiet: boolean }).quiet = true;
+      const meshes = [box("batch", 2), box("statue", -2), ...Array.from({ length: 20 }, (_, i) => box(`b${i}`, (i % 5) * 1.5 - 4, 0.25 * (i % 3), Math.floor(i / 5) * 1.5 - 3))];
+      const casters = new LocalCasters();
+      c.boxes.movers.push(0, 0, 0, 1, 1, 1);
+      let t = 0;
+      const run = (frames: number): void => {
+        for (let i = 0; i < frames; i++) {
+          const x = Math.sin(++t * 0.01) * 3; // a cluster caster moving across faces
+          c.boxes.movers[0] = x;
+          c.boxes.movers[3] = x + 1;
+          scene.incrementRenderId();
+          casters.read(meshes);
+          localShadowFrame(generator, light, casters, false, c.clusters, e.expander);
+          localShadowFrame(spotGenerator, spot, casters, false, c.clusters, e.expander);
+        }
+      };
+      run(20000);
+      const measure = () => allocationsIn(/render\/babylon\/localShadows\.ts/, () => run(400));
+      let found = await measure();
+      for (let i = 0; i < 4 && found.length; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        run(2000);
+        found = await measure();
+      }
+      expect(found).toEqual([]);
+    });
+
+    it("culls and draws the cluster casters of the face the map draws, only while it renders, and not when it keeps it", () => {
+      const light = new SpotLight("beam", Vector3.Zero(), new Vector3(0, 0, 1), 0.8, 2, scene);
+      light.range = 20;
+      const generator = new ShadowGenerator(64, light);
+      const c = fakeClusters(), e = fakeExpander();
+      const casters = [box("crate", 0, 0, 4)];
+      clusteredFrame(generator, light, casters, c, e);
+      const map = generator.getShadowMap()!;
+      const faceCalls = () => c.calls.filter((x) => x[0] !== "claim");
+      // Babylon's readiness check notifies the face too: nothing then.
+      map.onBeforeRenderObservable.notifyObservers(0);
+      map.onAfterRenderObservable.notifyObservers(0);
+      expect(faceCalls()).toEqual([]);
+      map.render();
+      expect(faceCalls()).toEqual([["before", 0], ["after", 0, "all"]]);
+      // A frame that keeps the face draws none of it.
+      expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
+      map.render();
+      expect(faceCalls()).toHaveLength(2);
+      // Nor while the map is drawn classic.
+      c.port.can = false;
+      clusteredFrame(generator, light, casters, c, e);
+      map.render();
+      expect(faceCalls()).toHaveLength(2);
+    });
   });
 });

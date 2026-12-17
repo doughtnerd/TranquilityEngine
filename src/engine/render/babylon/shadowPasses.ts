@@ -105,7 +105,9 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
     // ADR 0702: a point or spot light's map draws its casters within reach, and only when one of them or the light changed.
     if (drawn && task && !(task instanceof FrameGraphCascadedShadowGeneratorTask) && task.shadowGenerator && task.objectList?.meshes) {
       if (read !== task.objectList.meshes) localCasters.read((read = task.objectList.meshes));
-      drawn = localShadowFrame(task.shadowGenerator as ShadowGenerator, s.light, localCasters, drawUndrawn) || drawUndrawn;
+      // ADR 0781 wave 5: the scene's cluster casters drawn into the map too, when they can be (`clusterShadows.ts`).
+      const clusters = clusterShadowsOf(s.light.getScene());
+      drawn = localShadowFrame(task.shadowGenerator as ShadowGenerator, s.light, localCasters, drawUndrawn, clusters, clusters ? expander() : null) || drawUndrawn;
     }
     if (task && task.disabled === drawn) task.disabled = !drawn;
     if (task) shadowFilter(task, s); // ADR 0688

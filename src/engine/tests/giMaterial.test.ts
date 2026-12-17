@@ -82,5 +82,35 @@ describe("dynamic GI in lit materials (ADR 0784 §6)", () => {
         engine.dispose();
       }
     });
+
+    it(`${language}: a clear coat reflects the gather's specular, not the cube, inside Babylon's clear coat block`, async () => {
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
+        scene.activeCamera = camera;
+        const t = () => RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setGiView(scene, camera, { diffuse: t(), specular: t() });
+        const m = new PBRMaterial("coated", scene);
+        m.clearCoat.isEnabled = true;
+        const f = (await shaderText(m, CreateBox("box", { size: 1 }, scene))).fragment;
+        const load = language === "wgsl" ? "textureLoad" : "texelFetch";
+        const coat = `environmentClearCoatRadiance = ${language === "wgsl" ? "vec4f" : "vec4"}(${load}(mycoGiSpecular`;
+        expect(f.split(coat)).toHaveLength(2);
+        const at = f.indexOf(coat);
+        // Inside the clear coat block, after Babylon sampled the cube for the coat and before its reflectance scales it.
+        const block = f.lastIndexOf(language === "wgsl" ? "fn clearcoatBlock(" : "clearcoatOutParams clearcoatBlock(", at);
+        expect(block).toBeGreaterThan(-1);
+        expect(f.indexOf("environmentClearCoatRadiance", block)).toBeLessThan(at);
+        expect(f.lastIndexOf("sampleReflectionTexture(", at)).toBeGreaterThan(block);
+        expect(f.indexOf("outParams.finalClearCoatRadianceScaled=", at)).toBeGreaterThan(at);
+        expect(f.slice(f.lastIndexOf("#ifdef", at), at)).toBe("#ifdef MYCO_GI\n");
+        // The material's environment intensity is the block's parameter there (Babylon multiplies it in after).
+        expect(f.slice(at, f.indexOf("\n", at))).toContain("/ max(vLightingIntensity.z, 1e-4)");
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
   }
 });

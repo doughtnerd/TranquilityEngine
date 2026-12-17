@@ -8,7 +8,9 @@
  *   (`probeVolumePlugin.ts`); the lightmap's (layer 0) is T29's (lightmaps inactive under GI);
  * - at the `probeReflection` point (layer 2), `reflectionOut.environmentRadiance` becomes `giSpecular` (incoming
  *   radiance for the pixel's lobe). Planar reflections (layer 1) still mix their mirror image over it; a probe copy's
- *   blend (layer 0, `probeBlend.ts`) compiles out under `MYCO_GI`.
+ *   blend (layer 0, `probeBlend.ts`) compiles out under `MYCO_GI`;
+ * - at the `clearcoatRadiance` point, the clear coat's `environmentClearCoatRadiance` (the eye's cornea, ADR 0691 §4, and
+ *   any PBR clear coat) becomes `giSpecular` too, so a coat doesn't bring back the cube the gather replaced.
  * Babylon's energy conservation, albedo, ambient occlusion and environment BRDF then apply as they do to probes. Both are
  * divided by the material's environment intensity (`vLightingIntensity.z`), which Babylon multiplies them by after: the
  * gather already holds the sky at the scene's environment intensity (`giWorldTask.ts`), and its bounced light is not the
@@ -125,6 +127,18 @@ reflectionOut.environmentRadiance = vec4f(textureLoad(${SPECULAR}, vec2i(clamp(f
 export const GI_RADIANCE_GLSL = `#ifdef MYCO_GI
 reflectionOut.environmentRadiance = vec4(texelFetch(${SPECULAR}, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(${SPECULAR}, 0) - 1), 0).rgb / max(vLightingIntensity.z, 1e-4), reflectionOut.environmentRadiance.a);
 #endif`;
+/**
+ * The `clearcoatRadiance` point's code: a clear coat (the eye's cornea, a car's paint) reflects the gather's
+ * specular too, not the cube. The gather traced the base layer's lobe (the geometry pass keeps one roughness), so a
+ * smooth coat over a rough base reflects the base's blur: the coat's own lobe isn't traced (see ADR 0784's as-built).
+ * It runs inside Babylon's `clearcoatBlock`, which takes the lighting intensity as a parameter.
+ */
+const GI_CLEARCOAT_WGSL = `#ifdef MYCO_GI
+environmentClearCoatRadiance = vec4f(textureLoad(${SPECULAR}, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), vec2f(textureDimensions(${SPECULAR})) - 1.0)), 0).rgb / max(vLightingIntensity.z, 1e-4), environmentClearCoatRadiance.a);
+#endif`;
+const GI_CLEARCOAT_GLSL = `#ifdef MYCO_GI
+environmentClearCoatRadiance = vec4(texelFetch(${SPECULAR}, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(${SPECULAR}, 0) - 1), 0).rgb / max(vLightingIntensity.z, 1e-4), environmentClearCoatRadiance.a);
+#endif`;
 
 /** @internal Dynamic GI's receiver on one PBR material (ADR 0784 §6). */
 export class MycoGiPlugin extends MycoMaterialPlugin {
@@ -171,6 +185,7 @@ export class MycoGiPlugin extends MycoMaterialPlugin {
       CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
       ...pbrInjections(lang, "fragment", { irradiance: wgsl ? GI_IRRADIANCE_WGSL : GI_IRRADIANCE_GLSL }, { layer: 2 }),
       ...pbrInjections(lang, "fragment", { probeReflection: wgsl ? GI_RADIANCE_WGSL : GI_RADIANCE_GLSL }, { layer: 2 }),
+      ...pbrInjections(lang, "fragment", { clearcoatRadiance: wgsl ? GI_CLEARCOAT_WGSL : GI_CLEARCOAT_GLSL }),
     };
   }
 }

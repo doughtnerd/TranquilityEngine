@@ -1112,3 +1112,23 @@ and the alpha decal's emissive copy are now built, and the planar views have men
 - **Still to check on a GPU:** cluster draws in mirrored views; the cookie footprint and sampling weights in the
   many-lights pass; the planar GPU cull; the render-texture copy (the encoder at sync time, row order, sRGB detection);
   the emissive copy's look; and the night city's tube lights and planar content.
+
+## As built: thick transmission from shadow-map thickness (render leftovers 2)
+
+- **The rules** (`render/thickTransmission.ts`, KSL tested as JavaScript): the thickness between a pixel and the
+  shadow map's nearest surface toward the light, for a perspective map (the depth back-projected along the light's
+  ray, any of Babylon's depth conventions), an orthographic one (depth difference × units per depth) and a point light's
+  distance metric (Jimenez et al. 2010, "Real-Time Realistic Skin Translucency"; Unity HDRP's thick-object mode).
+- **The wiring** (`babylon/skinMaterial.ts`, `MYCO_SSS_THICK`): a diffusion profile whose transmission is `thick`, with
+  translucency on and WebGPU, adds `skinThickTransmissionPerLight()` first at the `lightShadow` point (before the
+  cookie, VSM, cloud and many-lights statements). Per light it reads the map's depth (a cascade's layer, a spot's or
+  the sun's 2D map, a point's distance cube; under `MYCO_VSM_DIRECT` the sun's virtual map, `vsm/receiver.ts`'
+  `mycoVsmSunDepths`), adds Babylon's transmitted lighting at that thickness, scaled by the clouds' shadow for the sun,
+  and zeroes the light's thin transmission. WebGL2 keeps thin transmission (its comparison samplers can't read depth).
+  WGSL validated with naga (ten variants).
+- **Not built:** local lights' virtual maps (their thickness is thin), a GLSL path, a point light's depth cube without
+  the distance metric, Poisson-filtered 2D maps on WebGL-style samplers; cookies and contact shadows don't shade the
+  thick transmission.
+
+**Check on GPU:** an ear and fingers against the sun, a spot and a point light (light through thin parts, none through
+the head); the thickness's sign and scale per map kind; cascade seams.

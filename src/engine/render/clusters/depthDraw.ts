@@ -27,7 +27,8 @@
  * to the light; a spot's PCF map is then a plain (unclamped) target with its perspective matrix. A point light's Poisson
  * cube face is a `distance` target: a float colour attachment beside the depth, the fragment writing Babylon's distance
  * metric (`SM_USEDISTANCE`, `SM_FLOAT`: `(length(p − light) + depthValues.x) / depthValues.y + bias` in red) and the
- * rasterised depth keeping only the nearest, with no depth bias (`SM_DEPTHTEXTURE 0`).
+ * rasterised depth keeping only the nearest, with no depth bias (`SM_DEPTHTEXTURE 0`). A kept cube face's movers blend
+ * their distances by the minimum over the face restored from its cache (`minBlend`, ADR 0711 §2).
  *
  * References: Bevy's meshlet shadow views draw the same visible-cluster list depth-only
  * (`crates/bevy_pbr/src/meshlet/visibility_buffer_raster_node.rs`, shadow views, MIT/Apache-2.0, `79896718`); the
@@ -65,6 +66,11 @@ export interface ClusterDepthTarget {
    * or absent for a depth-only map.
    */
   readonly distance?: string;
+  /**
+   * With `distance`: the colour blends by the minimum (a point light's kept cube face, ADR 0711 §2: its movers drawn over
+   * the face restored from its cache, the nearer distance winning, as Babylon's `ALPHA_MIN` blends its own movers there).
+   */
+  readonly minBlend?: boolean;
 }
 
 /** A cascade's values, as Babylon's shadow generator binds them for its layer. */
@@ -182,7 +188,9 @@ interface Pipelines {
   done: boolean;
 }
 
-const keyOf = (t: ClusterDepthTarget): string => `${t.format}|${t.depthClamp ? 1 : 0}|${t.reverseDepth ? 1 : 0}|${t.distance ?? ""}`;
+const keyOf = (t: ClusterDepthTarget): string => `${t.format}|${t.depthClamp ? 1 : 0}|${t.reverseDepth ? 1 : 0}|${t.distance ?? ""}|${t.distance !== undefined && t.minBlend ? 1 : 0}`;
+/** The blend of a `minBlend` target's colour: the minimum of the two, factors one. */
+const MIN_BLEND = { color: { operation: "min", srcFactor: "one", dstFactor: "one" }, alpha: { operation: "min", srcFactor: "one", dstFactor: "one" } } as const;
 
 /** @internal The depth-only draw of cluster bins into shadow maps, on one device. */
 export class ClusterDepthDraw {
@@ -199,6 +207,8 @@ export class ClusterDepthDraw {
   private buffersGroup: unknown = null;
   private buffersVersion = -1;
   private readonly cutouts = new Map<object, { group: unknown; buffer: GpuBuffer; view: unknown; sampler: unknown; values: Float32Array }>();
+  /** Each target object's key as last made, and what it was made from: asked each frame, made again only when they change. */
+  private readonly keys = new WeakMap<ClusterDepthTarget, { format: string; depthClamp: boolean; reverseDepth: boolean; distance: string | undefined; minBlend: boolean; key: string }>();
   private disposed = false;
 
   /** `slots`: the cascades' values held at once (a slot per cascade of every map drawn). */
@@ -227,15 +237,19 @@ export class ClusterDepthDraw {
 
   /** Start making `target`'s pipelines (once); `ready` says when they're made. */
   prepare(target: ClusterDepthTarget): void {
-    const key = keyOf(target);
-    if (this.pipelines.has(key)) return;
+    const key = this.keyOf(target);
+    if (!this.pipelines.has(key)) this.make(target, key);
+  }
+
+  /** Make `target`'s pipelines, asynchronously (apart from `prepare`: its closures would make it allocate on every call). */
+  private make(target: ClusterDepthTarget, key: string): void {
     const made: Pipelines = { opaque: null, cutout: null, errors: [], done: false };
     this.pipelines.set(key, made);
     const pipeline = (cutout: boolean): Promise<unknown> => {
       const label = `cluster depth${cutout ? " cutout" : ""}`;
       const module = this.device.createShaderModule({ label, code: moduleCode(target, cutout) });
       const colour = target.distance !== undefined;
-      const fragment = cutout || target.depthClamp || colour ? { module, entryPoint: "fragmentMain", targets: colour ? [{ format: target.distance }] : [] } : undefined;
+      const fragment = cutout || target.depthClamp || colour ? { module, entryPoint: "fragmentMain", targets: colour ? [target.minBlend ? { format: target.distance, blend: MIN_BLEND } : { format: target.distance }] : [] } : undefined;
       return this.device.createRenderPipelineAsync({
         label,
         layout: cutout ? this.cutoutPipelineLayout : this.opaqueLayout,
@@ -260,7 +274,7 @@ export class ClusterDepthDraw {
 
   /** Whether `target`'s pipelines are made (false after an error: casters stay classic). */
   ready(target: ClusterDepthTarget): boolean {
-    const p = this.pipelines.get(keyOf(target));
+    const p = this.pipelines.get(this.keyOf(target));
     return !!p && p.done && p.errors.length === 0;
   }
 
@@ -285,16 +299,9 @@ export class ClusterDepthDraw {
    * they change). False when `target`'s pipelines aren't ready.
    */
   draw(pass: ClusterDepthPass, target: ClusterDepthTarget, slot: number, buffers: ClusterDrawBuffers, argsOffset: number, material: object | null = null, cutout: ClusterCutout | null = null): boolean {
-    const p = this.pipelines.get(keyOf(target));
+    const p = this.pipelines.get(this.keyOf(target));
     if (!p || !p.done || p.errors.length) return false;
-    if (this.buffersVersion !== buffers.version || !this.buffersGroup) {
-      this.buffersVersion = buffers.version;
-      this.buffersGroup = this.device.createBindGroup({
-        label: "cluster depth buffers",
-        layout: this.buffersLayout,
-        entries: CLUSTER_DRAW_BINDINGS.map((b) => ({ binding: b.binding, resource: { buffer: buffers[b.buffer] } })),
-      });
-    }
+    if (this.buffersVersion !== buffers.version || !this.buffersGroup) this.bindBuffers(buffers);
     const clip = material !== null && cutout !== null;
     pass.setPipeline(clip ? p.cutout : p.opaque);
     pass.setBindGroup(0, this.buffersGroup);
@@ -303,6 +310,16 @@ export class ClusterDepthDraw {
     if (clip) pass.setBindGroup(2, this.cutoutGroup(material, cutout));
     pass.drawIndirect(buffers.args, argsOffset);
     return true;
+  }
+
+  /** The buffers' group, made again (apart from `draw`: its closure would make it allocate on every call). */
+  private bindBuffers(buffers: ClusterDrawBuffers): void {
+    this.buffersVersion = buffers.version;
+    this.buffersGroup = this.device.createBindGroup({
+      label: "cluster depth buffers",
+      layout: this.buffersLayout,
+      entries: CLUSTER_DRAW_BINDINGS.map((b) => ({ binding: b.binding, resource: { buffer: buffers[b.buffer] } })),
+    });
   }
 
   /** Forget a cutout material's group (the material went). */
@@ -318,6 +335,17 @@ export class ClusterDepthDraw {
     this.slotBuffer.destroy();
     for (const c of this.cutouts.values()) c.buffer.destroy();
     this.cutouts.clear();
+  }
+
+  /** `target`'s pipelines' key, made again only when the target's values changed (the renderer asks each frame). */
+  private keyOf(target: ClusterDepthTarget): string {
+    let k = this.keys.get(target);
+    const minBlend = target.minBlend === true;
+    if (!k || k.format !== target.format || k.depthClamp !== target.depthClamp || k.reverseDepth !== target.reverseDepth || k.distance !== target.distance || k.minBlend !== minBlend) {
+      k = { format: target.format, depthClamp: target.depthClamp, reverseDepth: target.reverseDepth, distance: target.distance, minBlend, key: keyOf(target) };
+      this.keys.set(target, k);
+    }
+    return k.key;
   }
 
   /** `material`'s group, made when its texture or sampler is new; its values written when they changed. */

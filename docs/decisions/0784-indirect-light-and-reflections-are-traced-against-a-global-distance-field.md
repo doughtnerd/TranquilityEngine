@@ -928,6 +928,16 @@ cut (the bilateral hides the first frames' noise, no smearing across edges); hai
 environment highlight from a sky the gather doesn't see). Tune `NORMALISE_MAX`, `GI_BILATERAL_FRAMES`,
 `GI_BILATERAL_DEVIATION`.
 
+## As built: the cornea under the gather (render leftovers 2)
+
+- **A clear-coat point** (`babylon/pbrInjection.ts`' `clearcoatRadiance`, WGSL and GLSL): after Babylon's clear coat
+  reads its environment radiance. Under `MYCO_GI`, `giMaterial.ts` replaces it with the gather's specular, so clear coats
+  (the eye's cornea, car paint) reflect what GI traces instead of the cube. *Deviation:* the gather's specular lobe is
+  the base layer's roughness, not the coat's; a smooth coat over a rough base reflects too blurred.
+
+**Check on GPU:** an eye and a clear-coated car under GI at night and indoors (no sky in the cornea, the coat's
+highlight follows the room's lights).
+
 ## References
 
 - **Wright, Narkowicz, Kelly**, [Lumen: Real-time Global Illumination in Unreal Engine 5](https://advances.realtimerendering.com/s2022/SIGGRAPH2022-Advances-Lumen-Wright%20et%20al.pdf),

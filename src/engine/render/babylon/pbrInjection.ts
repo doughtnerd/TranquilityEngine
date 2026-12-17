@@ -77,6 +77,17 @@ export const PBR_POINTS = {
   /** Fragment: after Babylon computes the primary probe's reflection. */
   probeReflection: "fragment",
   /**
+   * Fragment (ADR 0784 §6): statements right after Babylon samples the environment for the clear coat, before the clear
+   * coat's reflectance scales it (`pbrBlockClearcoat`, inside `#if defined(REFLECTION)`). Code here may set
+   * `environmentClearCoatRadiance` (vec4, rgb the incoming radiance along the clear coat's reflection, before the
+   * material's environment intensity, which Babylon multiplies in after). It runs inside Babylon's `clearcoatBlock`
+   * function, not `main`: in scope are that function's parameters (`vPositionW`, `geometricNormalW`, `viewDirectionW`,
+   * `vLightingIntensity`, the reflection's infos and samplers) and locals (`clearCoatNormalW`, `clearCoatRoughness`,
+   * `clearCoatReflectionVector`), and module-scope names: WGSL's `fragmentInputs` and `uniforms` and declared textures,
+   * GLSL's `gl_FragCoord` and samplers. Babylon gives no other point for the clear coat's radiance.
+   */
+  clearcoatRadiance: "fragment",
+  /**
    * Fragment, once per light (ADR 0688): statements just after Babylon computes light `{X}`'s `shadow` (1 for a light
    * without a shadow map), before it adds it to its totals and multiplies the light's contribution by it.
    */
@@ -263,6 +274,14 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "after",
     wgsl: statement("!#define CUSTOM_REFLECTION\\s*#endif\\s*#endif", "#define CUSTOM_REFLECTION\n#endif\n#endif"),
     glsl: statement("!#define CUSTOM_REFLECTION\\s*#endif\\s*#endif", "#define CUSTOM_REFLECTION\n#endif\n#endif"),
+  },
+  // ADR 0784 §6: the clear coat's debug copy of its radiance, the statement right after `sampleReflectionTexture` filled
+  // it (the call itself is spelled differently in each language, its arguments behind preprocessor lines), restated
+  // whole with its `#if` line; the code goes before it.
+  clearcoatRadiance: {
+    kind: "statement",
+    wgsl: statement("!#if\\s+DEBUGMODE\\s*>\\s*0\\s*outParams\\.environmentClearCoatRadiance\\s*=\\s*environmentClearCoatRadiance\\s*;", "#if DEBUGMODE>0\noutParams.environmentClearCoatRadiance=environmentClearCoatRadiance;"),
+    glsl: statement("!#if\\s+DEBUGMODE\\s*>\\s*0\\s*outParams\\.environmentClearCoatRadiance\\s*=\\s*environmentClearCoatRadiance\\s*;", "#if DEBUGMODE>0\noutParams.environmentClearCoatRadiance=environmentClearCoatRadiance;"),
   },
   // Each light's `aggShadow` line, through to the next `#ifdef SHADOWCSMDEBUG<index>` (the same light's, a few lines
   // on), which carries the index: the code goes before the line, `{X}` becoming the captured index.
