@@ -65,16 +65,11 @@ export function shadowKernel(softness: number): ShadowKernel {
   return softness < 0.15 ? "low" : softness <= 0.6 ? "medium" : "high";
 }
 
-/** The `shadowSoftness` at which a PCSS penumbra matches the light's physical size. */
-const PHYSICAL_SOFTNESS = 0.3;
-
 /**
- * What a Light's `shadowSoftness` multiplies its physical source size by: 1 at 0.3 (the physical size), 0 hard, about
- * 3.3 at 1 (clamped to 0…1). PCSS's light size and a virtual shadow map's SMRT sphere (ADR 0782 §5) both scale by it.
+ * The `shadowSoftness` at which a PCSS penumbra matches the light's physical size; a virtual shadow map's SMRT sphere
+ * scales by it the same way (ADR 0782 §5, `virtualShadowRequest`).
  */
-export function shadowSoftnessScale(shadowSoftness: number): number {
-  return Math.max(0, Math.min(1, shadowSoftness)) / PHYSICAL_SOFTNESS;
-}
+export const PHYSICAL_SOFTNESS = 0.3;
 
 /** What `pcssLightSizeUV` reads of a Light. */
 export interface PcssLight {
@@ -100,7 +95,7 @@ export interface PcssLight {
  * `shadowSoftness` scales the result, 0.3 being the light's physical size (0 hard, 1 a little over three times).
  */
 export function pcssLightSizeUV(l: PcssLight): number {
-  const scale = shadowSoftnessScale(l.shadowSoftness);
+  const scale = Math.max(0, Math.min(1, l.shadowSoftness)) / PHYSICAL_SOFTNESS;
   if (l.type === "directional") {
     const half = (Math.max(0, Math.min(l.lightSize, 45)) * Math.PI) / 360;
     return 4 * Math.tan(half) * scale;

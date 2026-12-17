@@ -49,7 +49,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { CONTACT_SHADOW_FLOATS, contactShadowLights, packContactShadowView } from "../lights/contactShadowMarch";
-import { shadowFilterFor, shadowSoftnessScale } from "../lights/lightRules";
+import { PHYSICAL_SOFTNESS, shadowFilterFor } from "../lights/lightRules";
 import type { VirtualShadowRequest, VirtualShadowTier } from "../lights/virtualShadowRules";
 import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmLocalState, type VsmViewId, type VsmViewSlot } from "../vsm/index";
 import { LOCAL_MAX_RANGE, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "../vsm/locals";
@@ -96,7 +96,8 @@ export interface VirtualShadowLight {
  * rig keeps one per light and updates it each frame, W1-A: the owner's zero-allocation goal), else a new request.
  *
  * The sun's softness is its cone (`lightSize × shadowSoftness`, degrees). A local light's is SMRT's sphere radius,
- * `sourceRadius` scaled as PCSS scales it (`shadowSoftnessScale`: the physical size at 0.3), and 0 (the hard filter)
+ * `sourceRadius` scaled as PCSS scales it (`shadowSoftness` clamped to 0…1, the physical size at 0.3; worked out here, a
+ * call returning a fractional number boxes it), and 0 (the hard filter)
  * unless the Light asks for `pcss` and the tier has soft shadows; point lights too (SMRT has no cube-map limit, unlike
  * Babylon's PCSS, `shadowFilterFor`).
  */
@@ -104,7 +105,7 @@ export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["
   const kind = l.type === "spot" || l.type === "point" ? l.type : "directional";
   const sun = kind === "directional";
   const filter = sun ? shadowFilterFor(l.shadowQuality, l.type, softShadows) : l.shadowQuality === "pcss" && softShadows ? "pcss" : "pcf";
-  const softness = sun ? (l.lightSize ?? 0.53) * l.shadowSoftness : filter === "pcss" ? Math.max(0, l.sourceRadius ?? 0) * shadowSoftnessScale(l.shadowSoftness) : 0;
+  const softness = sun ? (l.lightSize ?? 0.53) * l.shadowSoftness : filter === "pcss" ? (Math.max(0, l.sourceRadius ?? 0) * Math.max(0, Math.min(1, l.shadowSoftness))) / PHYSICAL_SOFTNESS : 0;
   if (!into) return { babylonLight, light: babylonLight.uniqueId, kind, drawn, slot: -1, filter, normalBias: l.shadowNormalBias, softness };
   const r = into as { -readonly [K in keyof BabylonVirtualShadowRequest]: BabylonVirtualShadowRequest[K] };
   r.babylonLight = babylonLight;
@@ -113,8 +114,9 @@ export function virtualShadowRequest(babylonLight: BabylonVirtualShadowRequest["
   r.drawn = drawn;
   r.slot = -1;
   r.filter = filter;
-  r.normalBias = l.shadowNormalBias;
-  r.softness = softness;
+  // Numbers stored only when changed: storing a fractional number in a field can box it each frame (W1-A).
+  if (r.normalBias !== l.shadowNormalBias) r.normalBias = l.shadowNormalBias;
+  if (r.softness !== softness) r.softness = softness;
   return into;
 }
 
@@ -319,7 +321,8 @@ class SceneShadows {
       p[o + LOCAL_POSE.DY] = direction ? direction.y : -1;
       p[o + LOCAL_POSE.DZ] = direction ? direction.z : 0;
       p[o + LOCAL_POSE.ANGLE] = b.angle ?? Math.PI / 2;
-      p[o + LOCAL_POSE.RANGE] = b.range ?? LOCAL_MAX_RANGE;
+      // A Light with no range (Babylon's `Number.MAX_VALUE`) reaches as far as its map does.
+      p[o + LOCAL_POSE.RANGE] = Math.min(b.range ?? LOCAL_MAX_RANGE, LOCAL_MAX_RANGE);
       lights.softness[at] = q.softness;
       lights.normalBias[at] = q.normalBias;
     }

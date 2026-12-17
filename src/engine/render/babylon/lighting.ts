@@ -462,6 +462,7 @@ export class BabylonLighting implements LightingContributions {
     const vsmTier = virtualShadowsRun(this.scene.getEngine()) ? virtualShadowTier(tier.shadows, tier.virtualShadows ?? false) : null;
     const vsmRequests = this.vsmRequests;
     vsmRequests.begin();
+    this.virtualLocal = vsmTier !== null;
     this.selectAreaLights(world, camera, tier.areaLights);
     // ADR 0783 T23: under the pass the lit area lights are fed to it (and compiled out of opaque draws with it) only
     // while every one of them can be: one with a cookie or a restricted layer mask keeps them all forward lights.
@@ -488,10 +489,11 @@ export class BabylonLighting implements LightingContributions {
       // otherwise turning it on (a lantern lit at dusk, a station's lights) recompiled every material it lights.
       // ADR 0783: a clustered light has no shadow map (under the many-lights pass a shadow-casting one is traced instead).
       const casts = l.castShadows && l.type !== "ambient" && l.type !== "area" && !!mapSize && slotted && !entry.clustered;
-      if (casts && vsmTier && l.type === "directional" && l === sun) {
+      // ADR 0782 wave 4 (T24): spot and point lights too, through local maps; Babylon makes them no shadow map.
+      if (casts && vsmTier && ((l.type === "directional" && l === sun) || l.type === "spot" || l.type === "point")) {
         setShadowEnabled(entry.light, false);
         delete entry.shadow;
-        vsmRequests.push((entry.virtual = virtualShadowRequest(entry.light as DirectionalLight, l, on, tier.softShadows, entry.virtual)));
+        vsmRequests.push((entry.virtual = virtualShadowRequest(entry.light as DirectionalLight | SpotLight | PointLight, l, on, tier.softShadows, entry.virtual)));
         if (on) any = true;
         continue;
       }
@@ -553,7 +555,8 @@ export class BabylonLighting implements LightingContributions {
     for (let i = 0; i < this.parked.length; i++) {
       const e = this.parked[i]!;
       if (!e.shadow) continue;
-      if (!mapSize) {
+      // Under virtual shadow maps no spot or point light has a Babylon map to keep (T24).
+      if (!mapSize || (vsmTier && parksShadow(e.type))) {
         delete e.shadow;
         setShadowEnabled(e.light, false);
         continue;
@@ -973,8 +976,11 @@ export class BabylonLighting implements LightingContributions {
 
   /** Whether `l` is a point or spot light with a shadow map on this tier: what takes a parked light's map (ADR 0700 §4). */
   private castsLocal(l: Light): boolean {
-    return parksShadow(l.type) && l.castShadows && !!SHADOW_MAP_SIZE[Graphics.tier.shadows];
+    return parksShadow(l.type) && l.castShadows && !!SHADOW_MAP_SIZE[Graphics.tier.shadows] && !this.virtualLocal;
   }
+
+  /** This frame's spot and point lights cast through virtual shadow maps (ADR 0782 T24): none has a Babylon map. */
+  private virtualLocal = false;
 
   /**
    * A parked light of `l`'s type (clustered or not), renamed for it; null if there's none. One with a shadow map goes to a
