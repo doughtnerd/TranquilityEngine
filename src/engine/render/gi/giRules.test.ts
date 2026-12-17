@@ -16,9 +16,16 @@ describe("giRules", () => {
     expect(rows).toEqual([
       ["Low", null, null, null, null, null, null, null, null, null, null],
       ["Medium", 128, 32, 32, 48, [24, 12, 24], 1024, 32, null, null, null],
-      ["High", 192, 64, 64, 64, [32, 16, 32], 2048, 32, "screenProbes", 0.5, "quarter"],
-      ["Ultra", 256, 96, 64, 80, [32, 16, 32], 4096, 64, "adaptiveProbes", 1, "full"],
+      ["High", 192, 64, 64, 48, [32, 16, 32], 2048, 32, "screenProbes", 0.5, "quarter"],
+      ["Ultra", 256, 96, 64, 64, [32, 16, 32], 4096, 64, "adaptiveProbes", 1, "full"],
     ]);
+  });
+
+  it("nests the lighting voxels in the field's bricks, so they scroll with them (wave 3)", () => {
+    for (const gi of ["low", "medium", "high"] as const) {
+      const r = giRules(gi, "off", WEBGPU);
+      expect(r.world!.voxelSize).toBe((r.field!.fieldSize / 8) * r.world!.voxelsPerBrick);
+    }
   });
 
   it("turns baked lighting and SSGI off where the table says, and SSR with traced reflections", () => {
