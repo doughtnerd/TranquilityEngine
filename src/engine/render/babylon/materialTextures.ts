@@ -14,7 +14,7 @@ import { normalizeAssetPath } from "../../scene/assetPath";
 import { isRenderTexturePath } from "../renderTexture";
 import { imageBlob } from "../textures/coverageBuilder";
 import { cutoutTexture } from "./cutoutTextures";
-import { graphTextureUse, samplingOf, samplingSource, textureLoad, type MaterialWarning, type Sampling, type TextureUse } from "../materialResolution";
+import { graphTextureUse, samplingOf, samplingSource, textureLoad, type MaterialWarning, type Sampling, type TextureSurface, type TextureUse } from "../materialResolution";
 
 export interface MaterialTexturesOptions {
   /** A render texture asset's texture (ADR 0109), or null; without it render texture paths fail to load. */
@@ -48,15 +48,19 @@ export class MaterialTextures {
 
   /**
    * What graph materials load their texture properties with: a linear texture as data, else as colour, with
-   * coverage-preserving mips when the graph clips its alpha at `cutoff` (ADR 0760).
+   * coverage-preserving mips when the graph clips its alpha at `cutoff` (ADR 0760). Graph materials draw meshes, so
+   * they read as a 3D surface (ADR 0787).
    */
-  readonly graphLoader = (p: string, linear: boolean, cutoff?: number): Promise<Texture> => this.load(p, graphTextureUse(linear, cutoff));
+  readonly graphLoader = (p: string, linear: boolean, cutoff?: number): Promise<Texture> => this.load(p, graphTextureUse(linear, cutoff), "surface");
 
-  /** A loaded texture, else null while it starts loading (`onReady` runs once with it); a failed load warns once per path and use. */
-  texture(path: string, use: TextureUse = "color", onReady?: (texture: Texture) => void): Texture | null {
-    const have = this.loaded(path, use);
+  /**
+   * A loaded texture, else null while it starts loading (`onReady` runs once with it); a failed load warns once per path
+   * and use. `surface` says what reads it, which an `"auto"` wrap follows (ADR 0787): a quad unless said otherwise.
+   */
+  texture(path: string, use: TextureUse = "color", onReady?: (texture: Texture) => void, surface: TextureSurface = "quad"): Texture | null {
+    const have = this.loaded(path, use, surface);
     if (have) return have;
-    this.load(path, use).then(
+    this.load(path, use, surface).then(
       (t) => onReady?.(t),
       (err: unknown) => this.opts.warn({ key: `texture|${use}|${path}`, message: `failed to load texture "${path}": ${(err as Error).message}` }),
     );
@@ -64,8 +68,8 @@ export class MaterialTextures {
   }
 
   /** A texture asset for a use, loaded once per path and use. Rejects if it can't be read (a later call tries again). */
-  load(path: string, use: TextureUse = "color"): Promise<Texture> {
-    const load = textureLoad(path, use);
+  load(path: string, use: TextureUse = "color", surface: TextureSurface = "quad"): Promise<Texture> {
+    const load = textureLoad(path, use, surface);
     const have = this.textures.get(load.key);
     if (have) return Promise.resolve(have);
     let p = this.pending.get(load.key);
@@ -90,9 +94,9 @@ export class MaterialTextures {
       return Promise.reject(err);
     }
     p = new Promise<Texture>((resolve, reject) => {
-      const sampling = samplingOf(Assets.importSettings(path));
+      const sampling = samplingOf(Assets.importSettings(path), surface);
       const onLoad = () => {
-        this.sample(load.key, path, tex);
+        this.sample(load.key, path, tex, surface);
         this.textures.set(load.key, tex);
         this.pending.delete(load.key);
         resolve(tex);
@@ -116,10 +120,10 @@ export class MaterialTextures {
   }
 
   /** A texture already loaded for a use, sampled again if its import settings changed since, or null. */
-  loaded(path: string, use: TextureUse = "color"): Texture | null {
-    const key = textureLoad(path, use).key;
+  loaded(path: string, use: TextureUse = "color", surface: TextureSurface = "quad"): Texture | null {
+    const key = textureLoad(path, use, surface).key;
     const t = this.textures.get(key) ?? null;
-    if (t && !this.borrowed.has(t) && this.sampledFrom.get(key) !== samplingSource(path)) this.sample(key, path, t);
+    if (t && !this.borrowed.has(t) && this.sampledFrom.get(key) !== samplingSource(path)) this.sample(key, path, t, surface);
     return t;
   }
 
@@ -139,10 +143,10 @@ export class MaterialTextures {
     this.textures.clear();
   }
 
-  /** Filtering and wrapping from the image's import settings (ADR 0040). */
-  private sample(key: string, path: string, tex: Texture): void {
+  /** Filtering and wrapping from the image's import settings (ADR 0040), for what reads it (ADR 0787). */
+  private sample(key: string, path: string, tex: Texture, surface: TextureSurface): void {
     this.sampledFrom.set(key, samplingSource(path));
-    const s = samplingOf(Assets.importSettings(path));
+    const s = samplingOf(Assets.importSettings(path), surface);
     tex.updateSamplingMode(samplingMode(s));
     tex.wrapU = tex.wrapV = WRAP[s.wrap];
   }

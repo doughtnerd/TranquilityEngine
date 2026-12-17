@@ -103,7 +103,7 @@ export class SharedLooks<K extends string = string> {
       } else {
         // The built-in material waiting for its texture: take it if it has loaded since.
         if (!look.ready) {
-        const t = this.deps.materials.loadedTexture(recipe.texture);
+        const t = this.deps.materials.loadedTexture(recipe.texture, "color", "surface");
           if (t) applyTexture(look, look.material as PBRMaterial, t);
         }
         return;
@@ -137,7 +137,7 @@ export class SharedLooks<K extends string = string> {
       const apply = (t: Texture | null): void => {
         if (t && !gone) applyTexture(look, m, t);
       };
-      apply(this.deps.materials.texture(recipe.texture, "color", apply));
+      apply(this.deps.materials.texture(recipe.texture, "color", apply, "surface")); // a 3D surface (ADR 0787)
     }
   }
 }

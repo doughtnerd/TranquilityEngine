@@ -46,7 +46,7 @@ test("the Asset Inspector edits an image's import settings and applies them to i
   // Revert drops unapplied edits; the sidecar file isn't listed.
   await inspector(page).getByLabel("Wrap Mode", { exact: true }).selectOption("repeat");
   await inspector(page).getByRole("button", { name: "Revert" }).click();
-  await expect(inspector(page).getByLabel("Wrap Mode", { exact: true })).toHaveValue("clamp");
+  await expect(inspector(page).getByLabel("Wrap Mode", { exact: true })).toHaveValue("auto");
   await expect(tile(page, "flappyBird.png.meta.json")).toHaveCount(0);
 
   // Audio has its own settings.

@@ -250,6 +250,25 @@ describe("material resolution (ADR 0127)", () => {
       expect(samplingOf({ ...base, filter: "linear", mipmaps: true, wrap: "clamp" })).toEqual({ filter: "linear", mipmaps: "linear", wrap: "clamp" });
     });
 
+    it("repeats an image with no wrap set on a 3D surface and clamps it on a quad, as Unity's Default and Sprite textures (ADR 0787)", () => {
+      const base = defaultImportSettings();
+      expect(base.wrap).toBe("auto");
+      expect(samplingOf(base, "surface").wrap).toBe("repeat");
+      expect(samplingOf(base, "quad").wrap).toBe("clamp");
+      expect(samplingOf(base).wrap).toBe("clamp"); // a caller that says nothing draws a quad
+      // An explicit wrap wins for either.
+      for (const wrap of ["clamp", "repeat", "mirror"] as const) {
+        expect(samplingOf({ ...base, wrap }, "surface").wrap).toBe(wrap);
+        expect(samplingOf({ ...base, wrap }, "quad").wrap).toBe(wrap);
+      }
+    });
+
+    it("keys a 3D surface's load apart from a quad's, decoded the same (ADR 0787)", () => {
+      expect(textureLoad("a.png", "color", "surface")).toEqual({ key: "a.png|surface", decode: "shader" });
+      expect(textureLoad("a.png", "color", "quad")).toEqual(textureLoad("a.png", "color"));
+      expect(textureLoad("a.png", cutoutUse(0.5), "surface")).toEqual({ key: "a.png#cutout@0.5|surface", decode: "shader", cutoff: 0.5 });
+    });
+
     it("loads one copy per use: flipped colour, an unflipped sheet, graph colour decoded in hardware, linear data", () => {
       expect(textureLoad("a.png", "color")).toEqual({ key: "a.png", decode: "shader" });
       expect(textureLoad("a.png", "graphColor")).toEqual({ key: "a.png#graphColor", decode: "srgb" });

@@ -50,6 +50,14 @@ describe("parseImportSettings", () => {
     expect(parseImportSettings({ format: "myco.import@1" }).settings).toEqual(defaultImportSettings());
   });
 
+  it("wraps automatically unless the sidecar says otherwise, and writes an explicit clamp (ADR 0787)", () => {
+    expect(defaultImportSettings().wrap).toBe("auto");
+    expect(parseImportSettings({ format: "myco.import@1", wrap: "auto" }).settings.wrap).toBe("auto");
+    expect(parseImportSettings({ format: "myco.import@1", wrap: "clamp" }).settings.wrap).toBe("clamp");
+    expect(JSON.parse(formatImportSettings({ ...defaultImportSettings(), wrap: "clamp" }))).toEqual({ format: "myco.import@1", wrap: "clamp" });
+    expect(JSON.parse(formatImportSettings(defaultImportSettings()))).toEqual({ format: "myco.import@1" });
+  });
+
   it("reads every setting, with slice pivots defaulting to the image's", () => {
     const { settings, problems } = parseImportSettings({
       format: "myco.import@1",

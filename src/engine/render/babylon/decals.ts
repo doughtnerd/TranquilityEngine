@@ -724,7 +724,7 @@ function builtInSurface(m: PBRMaterial, look: DecalLook, materials: BabylonMater
     const apply = (t: Texture | null): void => {
       if (t) m.bumpTexture = t;
     };
-    apply(materials.texture(look.normalMap, "graphData", apply));
+    apply(materials.texture(look.normalMap, "graphData", apply, "surface"));
   }
   if (look.maskMap) {
     m.useAmbientOcclusionFromMetallicTextureRed = true;
@@ -734,7 +734,7 @@ function builtInSurface(m: PBRMaterial, look: DecalLook, materials: BabylonMater
     const apply = (t: Texture | null): void => {
       if (t) m.metallicTexture = t;
     };
-    apply(materials.texture(look.maskMap, "graphData", apply));
+    apply(materials.texture(look.maskMap, "graphData", apply, "surface"));
   }
 }
 

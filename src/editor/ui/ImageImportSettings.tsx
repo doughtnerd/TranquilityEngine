@@ -50,7 +50,7 @@ function PlatformOverridesEditor(props: { draft: ImportSettings; onChange: (s: I
           <fieldset key={platform} class="import-platform" aria-label={`${PLATFORM_LABELS[platform]} overrides`}>
             <legend>{PLATFORM_LABELS[platform]}</legend>
             {choice(platform, "filter", "Filter Mode", [["linear", "Linear"], ["point", "Point"]])}
-            {choice(platform, "wrap", "Wrap Mode", [["clamp", "Clamp"], ["repeat", "Repeat"], ["mirror", "Mirror"]])}
+            {choice(platform, "wrap", "Wrap Mode", [["auto", "Automatic"], ["clamp", "Clamp"], ["repeat", "Repeat"], ["mirror", "Mirror"]])}
             <label class="import-row import-override">
               <span>Mipmaps</span>
               <select
@@ -113,7 +113,13 @@ export function ImageImportSettings(props: ImportSettingsViewProps) {
         </label>
         <label class="import-row">
           <span>Wrap Mode</span>
-          <select aria-label="Wrap Mode" value={draft.wrap} onChange={(e) => set({ wrap: (e.currentTarget as HTMLSelectElement).value as ImportSettings["wrap"] })}>
+          <select
+            aria-label="Wrap Mode"
+            title="Automatic repeats on 3D surfaces and clamps on sprites, UI and tiles."
+            value={draft.wrap}
+            onChange={(e) => set({ wrap: (e.currentTarget as HTMLSelectElement).value as ImportSettings["wrap"] })}
+          >
+            <option value="auto">Automatic</option>
             <option value="clamp">Clamp</option>
             <option value="repeat">Repeat</option>
             <option value="mirror">Mirror</option>

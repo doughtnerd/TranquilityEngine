@@ -412,13 +412,23 @@ export interface Sampling {
   wrap: "clamp" | "repeat" | "mirror";
 }
 
-/** An image's import settings as sampling: point filtering picks the nearest texel and mip level. */
-export function samplingOf(settings: ImportSettings): Sampling {
+/**
+ * What reads an image (ADR 0787): a 3D `surface` (a mesh material's map, a shader graph on a mesh, a decal, a 3D line),
+ * whose UVs routinely leave 0–1, or a `quad` (a sprite, slice, tile, UI image, particle, 2D material), which never should.
+ */
+export type TextureSurface = "surface" | "quad";
+
+/**
+ * An image's import settings as sampling, for what reads it: point filtering picks the nearest texel and mip level; an
+ * `"auto"` wrap (the default) repeats on a 3D surface and clamps on a quad, as Unity's Default and Sprite textures do.
+ */
+export function samplingOf(settings: ImportSettings, surface: TextureSurface = "quad"): Sampling {
   const point = settings.filter === "point";
+  const wrap = settings.wrap;
   return {
     filter: point ? "nearest" : "linear",
     mipmaps: !settings.mipmaps ? "none" : point ? "nearest" : "linear",
-    wrap: settings.wrap === "repeat" ? "repeat" : settings.wrap === "mirror" ? "mirror" : "clamp",
+    wrap: wrap === "repeat" || wrap === "mirror" || wrap === "clamp" ? wrap : surface === "surface" ? "repeat" : "clamp",
   };
 }
 
@@ -449,9 +459,15 @@ export const graphTextureUse = (linear: boolean, cutoff?: number): TextureUse =>
 /**
  * What a use asks of a texture load, and the key its copy is cached under (one copy per path and use): how it decodes,
  * and, when its mips are built from the image with its transparent texels dilated (ADR 0760, 0766), the cutoff they keep
- * coverage at: a number for a cutout, null for a blended surface's colour (filtered only); absent, GPU-made mips.
+ * coverage at: a number for a cutout, null for a blended surface's colour (filtered only); absent, GPU-made mips. A 3D
+ * surface's load is keyed apart from a quad's (ADR 0787).
  */
-export function textureLoad(path: string, use: TextureUse): { key: string; decode: "shader" | "srgb" | "linear"; cutoff?: number | null } {
+export function textureLoad(path: string, use: TextureUse, surface: TextureSurface = "quad"): { key: string; decode: "shader" | "srgb" | "linear"; cutoff?: number | null } {
+  // A 3D surface's copy is a wrapper of its own (its wrap can differ from a quad's); the image itself is shared.
+  if (surface === "surface") {
+    const quad = textureLoad(path, use);
+    return { ...quad, key: `${quad.key}|surface` };
+  }
   if (use === "blend") return { key: `${path}#blend`, decode: "shader", cutoff: null };
   const at = use.indexOf("@");
   const cutout = use.startsWith("cutout@") || use.startsWith("graphCutout@") ? Number(use.slice(at + 1)) : undefined;

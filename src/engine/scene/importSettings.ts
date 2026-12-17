@@ -8,7 +8,7 @@
  *   "format": "myco.import@1",
  *   "pixelsPerUnit": 16,          // images: 0 or absent = the SpriteRenderer's, else the project's
  *   "filter": "point",            // "linear" (default) | "point"
- *   "wrap": "clamp",              // "clamp" (default) | "repeat" | "mirror"
+ *   "wrap": "clamp",              // "auto" (default: repeats on 3D surfaces, clamps on sprites, UI, tiles; ADR 0787) | "clamp" | "repeat" | "mirror"
  *   "mipmaps": false,             // default true
  *   "maxSize": 1024,              // images: largest side in pixels, 0 or absent = no limit (ADR 0115)
  *   "compression": "normal",      // images: "none" (default) | "low" | "normal" | "high" quality (ADR 0115)
@@ -90,7 +90,8 @@ export const IMPORT_FORMAT = "myco.import@1";
 export const SIDECAR_SUFFIX = ".meta.json";
 
 export type TextureFilter = "linear" | "point";
-export type TextureWrap = "clamp" | "repeat" | "mirror";
+/** How an image wraps past its edge; `"auto"` (the default, ADR 0787) repeats where a 3D surface reads it and clamps where a quad does. */
+export type TextureWrap = "auto" | "clamp" | "repeat" | "mirror";
 /** How hard a texture is compressed on its way to the GPU: `none` keeps it as authored; `high` is smallest and lowest quality (ADR 0115). */
 export type TextureCompression = "none" | "low" | "normal" | "high";
 export const TEXTURE_COMPRESSIONS: readonly TextureCompression[] = ["none", "low", "normal", "high"];
@@ -294,7 +295,7 @@ export interface ImportSettings {
 const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSettings>({
   pixelsPerUnit: 0,
   filter: "linear",
-  wrap: "clamp",
+  wrap: "auto",
   mipmaps: true,
   maxSize: 0,
   compression: "none",
@@ -416,8 +417,8 @@ export function parseImportSettings(input: unknown, where = "import settings"): 
     else bad("filter", '"linear" or "point"');
   }
   if (raw.wrap !== undefined) {
-    if (raw.wrap === "clamp" || raw.wrap === "repeat" || raw.wrap === "mirror") settings.wrap = raw.wrap;
-    else bad("wrap", '"clamp", "repeat" or "mirror"');
+    if (raw.wrap === "auto" || raw.wrap === "clamp" || raw.wrap === "repeat" || raw.wrap === "mirror") settings.wrap = raw.wrap;
+    else bad("wrap", '"auto", "clamp", "repeat" or "mirror"');
   }
   if (raw.mipmaps !== undefined) {
     if (typeof raw.mipmaps === "boolean") settings.mipmaps = raw.mipmaps;
@@ -452,7 +453,7 @@ export function parseImportSettings(input: unknown, where = "import settings"): 
         const badOverride = (key: string, expected: string) => problems.push(`${where}: platforms.${name}.${key} should be ${expected}; ignored.`);
         for (const [key, v] of Object.entries(value)) {
           if (key === "filter") (v === "linear" || v === "point" ? (o.filter = v) : badOverride(key, '"linear" or "point"'));
-          else if (key === "wrap") (v === "clamp" || v === "repeat" || v === "mirror" ? (o.wrap = v) : badOverride(key, '"clamp", "repeat" or "mirror"'));
+          else if (key === "wrap") (v === "auto" || v === "clamp" || v === "repeat" || v === "mirror" ? (o.wrap = v) : badOverride(key, '"auto", "clamp", "repeat" or "mirror"'));
           else if (key === "mipmaps") (typeof v === "boolean" ? (o.mipmaps = v) : badOverride(key, "true or false"));
           else if (key === "maxSize") (isMaxSize(v) ? (o.maxSize = v) : badOverride(key, "a whole number ≥ 0"));
           else if (key === "compression") (isCompression(v) ? (o.compression = v) : badOverride(key, '"none", "low", "normal" or "high"'));

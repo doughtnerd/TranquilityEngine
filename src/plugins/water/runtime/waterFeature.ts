@@ -16,4 +16,4 @@ export const createWaterFeature: BabylonFeatureFactory = (host) =>
     tierScale: () => PARTICLE_SCALE[Graphics.tier.particles] ?? 1,
     particleQuality: () => Graphics.tier.particles, // the bursts' effect type level (ADR 0671)
     warnOnce: (key, message) => host.warnOnce(key, message),
-  }, (reference) => host.materials.texture(normalizeAssetPath(reference), "graphData"));
+  }, (reference) => host.materials.texture(normalizeAssetPath(reference), "graphData", undefined, "surface"));

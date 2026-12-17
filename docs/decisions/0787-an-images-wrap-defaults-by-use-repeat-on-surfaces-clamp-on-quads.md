@@ -1,6 +1,6 @@
 # 0787. An image's wrap mode defaults by use: it repeats on 3D surfaces and clamps on sprites, UI, tiles and particles
 
-- **Status:** Proposed
+- **Status:** Proposed (built, awaiting acceptance)
 - **Date:** 2026-12-17
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
@@ -24,10 +24,11 @@ serves every caller, so a sprite and a material map that read the same image sha
 | Tilemaps (`plugins/tilemaps`) | the sidecar's (clamp) | clamp: tiles are atlas slices |
 | Particles (`effectPlayer.ts`) | the sidecar's (clamp) | clamp: billboard quads and sheet frames |
 | Material maps on meshes, colour and every other slot (`assetMaterials.ts`) | the sidecar's (clamp); a `tiling` other than 1×1 clones the texture and forces repeat (`tiledTexture`, `liveTextureTransforms.ts`) | repeat: authored mesh UVs routinely leave 0–1 |
-| Imported models' textures (`engine/models`) | the sidecar's (clamp); the glTF loader reads the file's sampler (`gltf.ts`, default REPEAT) but the wrap is not carried into the surface, only the image path | repeat, as the file says |
+| An imported model's own materials (`modelMaterials.ts`) | Babylon's default, repeat; the image's sidecar isn't read, and the file's sampler (`gltf.ts`) is read but dropped | unchanged; the file's clamp is an open question |
 | Shader graph textures (`graphLoader`) | the sidecar's (clamp) | repeat on a mesh material; clamp on a sprite target |
-| Decals (`plugins/decals`) | the sidecar's (clamp); `uvScale` above 1 then smears the edge texels | repeat for a whole image; clamp for a slice |
-| Line and trail renderers (`plugins/lines`, `textureMode`) | the sidecar's (clamp) | repeat for `"tile"`, clamp for `"stretch"` |
+| Decals (`render/babylon/decals.ts`, looks from `sharedLooks.ts`) | the sidecar's (clamp); `uvScale` above 1 then smears the edge texels | repeat |
+| 3D lines and trails (`plugins/lines`, dynamic meshes through `sharedLooks.ts`) | the sidecar's (clamp) | repeat (`textureMode: "tile"` needs it, as Unity's Line Renderer does) |
+| 2D lines (quad batches) | the sidecar's (clamp) | clamp, as sprites |
 | Terrain layers, parallax maps, light cookies (0785, wrapped in the shader inside their atlas), sky, LUTs, IES, lightmaps, probes, water internals | set in code, never from the sidecar | unchanged |
 
 **What broke.** A material map that clamps draws its edge texels stretched across every surface whose UVs leave 0–1,
@@ -49,21 +50,22 @@ sidecar winning over it everywhere.
 - **The setting.** `TextureWrap` gains `"auto"`, the new default in `DEFAULT_IMPORT_SETTINGS`. An absent `wrap` key means
   `"auto"`; `"clamp"`, `"repeat"` and `"mirror"` written in a sidecar are kept and win, per platform too (0115). The
   sidecar codec now writes an explicit `"clamp"` (it is no longer the default); format stays `myco.import@1`.
-- **The rule, one function.** `samplingOf(settings, use)` resolves `"auto"` by the use's surface: **repeat** for a 3D
-  surface (material maps in any slot, an imported model's textures, a shader graph on a mesh material, a decal drawing a
-  whole image, a line or trail in `"tile"` mode); **clamp** for a quad (sprites, slices, sprite lights, 2D and sprite-graph
-  materials, UI, tiles, particles, a decal drawing a slice, a line in `"stretch"` mode). `TextureUse` carries the surface
-  (`surface` / `quad`), set by the caller that already knows which it is; `samplingSource` keys on it, so a changed sidecar
-  still resamples.
-- **One image, two uses.** The cache key includes the resolved wrap. An image read as a sprite and as a material map gets
-  two `Texture` wrappers over one `InternalTexture` (as `tiledTexture` and `parallax.ts` already do): no second upload, no
-  extra GPU memory. Babylon re-applies the wrap at bind on WebGL2; WebGPU uses one sampler per wrap.
-- **Models.** An imported model's surface keeps the file's sampler wrap (glTF `wrapS`/`wrapT`; FBX and OBJ as three.js
-  reports them) and uses it as that model's `"auto"`; the image's explicit sidecar wrap still wins.
+- **The rule, one function.** `samplingOf(settings, surface)` in `materialResolution.ts` resolves `"auto"` by a
+  `TextureSurface`: **repeat** for `"surface"` (built-in and asset material maps in any slot, script Material and
+  override textures, shader graphs on meshes and their previews, decal looks and maps, 3D lines and trails, water);
+  **clamp** for `"quad"` (sprites, slices, sprite lights, 2D and sprite-graph materials, UI, tiles, particles, 2D lines,
+  post-process images). The library's `texture` / `loadTexture` / `loadedTexture` and `MaterialTextures` take the
+  surface as a last argument, `"quad"` when absent, so a caller that says nothing keeps today's clamp; the callers that
+  draw meshes (`materialLibrary.ts`'s asset materials and copy textures, `graphLoader`, `sharedLooks.ts`, `decals.ts`,
+  `MaterialPreview.ts`, the water feature) pass `"surface"`.
+- **One image, two uses.** `textureLoad` keys a surface load apart from a quad's (`<key>|surface`). An image read as a
+  sprite and as a material map gets two `Texture`s; Babylon shares the image between textures of one URL and options
+  (its internal-texture cache), so a plain colour texture isn't uploaded twice; a cut-out or blended copy (0760, 0766)
+  builds its mips per texture. The sidecar is re-read per key, so an edited wrap still resamples both.
 - **Editor.** The Wrap Mode selector (`ImageImportSettings.tsx`) offers **Automatic** (first, default), Clamp, Repeat,
-  Mirror, and under Automatic says "Repeats on 3D surfaces, clamps on sprites and UI."
-- **Tiling.** `tiledTexture` stops forcing repeat: the clone takes the resolved wrap, so a material with `tiling` set and
-  an explicit `"clamp"` clamps, as Unity's does.
+  Mirror; its tooltip says "Automatic repeats on 3D surfaces and clamps on sprites, UI and tiles." Platform overrides offer Automatic too.
+- **Tiling.** `tiledTexture` keeps forcing repeat on a material whose `tiling` isn't 1×1: with `"auto"` that is now what
+  the untiled map does too, so tiling no longer changes the wrap for an image that didn't choose one.
 - **Samples.** The tech demo's and night city's `wrap: "repeat"` sidecars stay (they now restate the default for those
   uses); their generators keep writing them.
 
@@ -86,7 +88,7 @@ sidecar winning over it everywhere.
 **Positive**
 - 3D surfaces tile the way Unity users and glTF files expect; the two sample breakages could not have happened.
 - 2D is unchanged: every quad use still clamps.
-- `tiling` no longer changes the wrap behind the user's back; imported models honour their own samplers.
+- `tiling` no longer changes the wrap of an image that didn't choose one.
 - An explicit choice in a sidecar still wins, so nothing a user set on purpose to repeat or mirror changes.
 
 **Negative / costs**
@@ -95,17 +97,19 @@ sidecar winning over it everywhere.
   mips; the fix is an explicit `"clamp"`, as in Unity. Sidecars that meant clamp were never written (clamp was the
   default, so the codec omitted it) and can't be told apart from untouched ones.
 - An image used both ways costs one extra `Texture` wrapper and, on WebGL2, a wrap re-set when draws alternate.
-- Every caller of `MaterialTextures` has to say which surface it draws; a missed caller defaults to a surface use.
+- Every mesh caller of the texture cache has to say `"surface"`; a missed one clamps as before (a quiet bug of today's
+  kind, not a 2D regression).
 - 0040 is amended (its default changes); golden captures of 3D samples with clamped-by-default maps may shift.
 
 ## Deprecates
 
 - `"clamp"` as the default image wrap (0040): replaced by `"auto"`. Sidecars are not migrated; absent means automatic.
-- `tiledTexture` forcing `WRAP_ADDRESSMODE` on every tiled clone: it takes the resolved wrap instead.
 
 ## Open questions
 
-- Whether FBX and OBJ give a usable per-texture wrap through three.js's loaders, or should just repeat.
+- Whether an imported model's own materials should honour the file's sampler (glTF `CLAMP_TO_EDGE`, read in `gltf.ts`
+  and dropped) and an explicit sidecar wrap on its images; today they always repeat.
+- Whether a material with `tiling` and an explicit `"clamp"` should clamp, as Unity's does (`tiledTexture` forces repeat).
 - Whether particles drawn as meshes (mesh particles with a material) count as a surface use; the rule above says yes,
   billboards stay clamp.
 - A later editor lint for an explicit `"clamp"` on a material map whose mesh UVs leave 0–1 (the warning of the rejected
@@ -115,6 +119,7 @@ sidecar winning over it everywhere.
 
 - `src/engine/scene/importSettings.ts` (`DEFAULT_IMPORT_SETTINGS`, codec), `src/engine/render/materialResolution.ts`
   (`samplingOf`, `TextureUse`), `src/engine/render/babylon/materialTextures.ts`, `liveTextureTransforms.ts`, `parallax.ts`
-- `src/engine/models/gltf.ts` (sampler wrap read and dropped), `src/engine/models/surfaces.ts`
+- `src/engine/models/gltf.ts` (sampler wrap read and dropped), `src/engine/render/babylon/modelMaterials.ts`
+- Tests: `src/engine/tests/materialLibrary.test.ts`, `materialResolution.test.ts`, `importSettings.test.ts`
 - `samples/techdemo/tools/village.mjs`; commit 472e7d7c8 (`samples/nightcity/tools/generate.mjs`)
 - Unity Manual, Texture Import Settings (Texture Type, Wrap Mode); Line Renderer (Texture Mode: Tile)

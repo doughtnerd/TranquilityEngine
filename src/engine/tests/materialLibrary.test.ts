@@ -259,13 +259,42 @@ describe("the Babylon material library (ADR 0127)", () => {
         "images/flags.png": "data:image/png;base64,iVBORw0KGgo=",
         "materials/flags.material.json": { format: "myco.material@1", texture: "asset:images/flags.png", alphaMode: "mask" },
       });
-      // A masked material's colour is its cut-out copy (ADR 0760): that is the one loaded already.
-      const loaded = await lib.loadTexture("images/flags.png", cutoutUse(0.5)).catch(() => null);
+      // A masked material's colour is its cut-out copy (ADR 0760), read as a 3D surface (ADR 0787): that is the one loaded already.
+      const loaded = await lib.loadTexture("images/flags.png", cutoutUse(0.5), "surface").catch(() => null);
       if (!loaded) return; // this engine couldn't decode it: nothing to test
       const copy = lib.copy("materials/flags.material.json", "line:flags")!;
       expect(lib.loading()).toBe(false); // what a line's or decal's look takes as "the copy is complete"
       expect((copy.material as PBRMaterial).albedoTexture?.name).toBe(loaded.name); // a clone copies its textures
       copy.dispose();
+    });
+
+    it("repeats a material's map when its image sets no wrap and clamps the same image drawn as a sprite; a sidecar's wrap wins (ADR 0787)", async () => {
+      const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+      const material = (image: string) => ({ format: "myco.material@1", texture: `asset:images/${image}` });
+      useProject({
+        "images/road.png": PNG,
+        "images/sign.png": PNG,
+        "images/sign.png.meta.json": { format: "myco.import@1", wrap: "clamp" },
+        "images/tile.png": PNG,
+        "images/tile.png.meta.json": { format: "myco.import@1", wrap: "repeat" },
+        "materials/road.material.json": material("road.png"),
+        "materials/sign.material.json": material("sign.png"),
+      });
+      const map = async (asset: string) => {
+        drawn(box(asset, `asset:materials/${asset}.material.json`));
+        await lib.settled();
+        return (drawn(box(`${asset}2`, `asset:materials/${asset}.material.json`)) as PBRMaterial).albedoTexture;
+      };
+      const road = await map("road");
+      if (!road) return; // this engine couldn't decode it: nothing to test
+      expect(road.wrapU).toBe(Texture.WRAP_ADDRESSMODE); // the night city's road, with no sidecar
+      expect(road.wrapV).toBe(Texture.WRAP_ADDRESSMODE);
+      expect((await map("sign"))!.wrapU).toBe(Texture.CLAMP_ADDRESSMODE); // chose clamp
+      // The same image as a sprite (what 2D draws, UI and particles ask for): clamped, a texture of its own.
+      const sprite = await lib.loadTexture("images/road.png");
+      expect(sprite).not.toBe(road);
+      expect(sprite.wrapU).toBe(Texture.CLAMP_ADDRESSMODE);
+      expect((await lib.loadTexture("images/tile.png")).wrapU).toBe(Texture.WRAP_ADDRESSMODE); // chose repeat
     });
 
     it("rejects a texture that isn't in the project without counting it as loading, so settled() resolves", async () => {

@@ -30,7 +30,7 @@ import type { GraphValue } from "../../scene/shaderGraph";
 import { onceWarner } from "../../core/onceWarnings";
 import { Material as EngineMaterial } from "../Material";
 import type { MeshRenderer } from "../components";
-import { instancingFor, pickSlot, readAsset, slotSources, warmVariantKeywords, type AssetRead, type MaterialWarning, type SlotRequest, type TextureUse } from "../materialResolution";
+import { instancingFor, pickSlot, readAsset, slotSources, warmVariantKeywords, type AssetRead, type MaterialWarning, type SlotRequest, type TextureSurface, type TextureUse } from "../materialResolution";
 import { AssetMaterials, type SpriteGraph } from "./assetMaterials";
 import { CopyTextures } from "./copyTextures";
 import type { BabylonGraphMaterial, GraphShared } from "./graphMaterial";
@@ -126,8 +126,9 @@ export class BabylonMaterialLibrary {
     const warn = (w: MaterialWarning) => this.warn(w);
     this.textures = new MaterialTextures(scene, { renderTexture: opts.renderTexture, warn, renderTextureGone: (image) => this.renderTextureGone(image) });
     this.copies = new MaterialCopies(scene, opts.shared ?? { time: 0, resolution: [1, 1] }, this.textures.graphLoader);
-    this.copyTextures = new CopyTextures(scene, (image) => this.textures.load(image));
-    this.assets = new AssetMaterials({ scene, read: opts.read ?? readAsset, copies: this.copies, loadTexture: (image, use) => this.textures.load(image, use), loadedTexture: (image, use) => this.textures.loaded(image, use), loadGraphTexture: this.textures.graphLoader, warn });
+    // Built-in and asset materials draw meshes: their maps read as a 3D surface (ADR 0787).
+    this.copyTextures = new CopyTextures(scene, (image) => this.textures.load(image, "color", "surface"));
+    this.assets = new AssetMaterials({ scene, read: opts.read ?? readAsset, copies: this.copies, loadTexture: (image, use) => this.textures.load(image, use, "surface"), loadedTexture: (image, use) => this.textures.loaded(image, use, "surface"), loadGraphTexture: this.textures.graphLoader, warn });
     this.scripts = new ScriptMaterials({
       copies: this.copies,
       textures: this.copyTextures,
@@ -368,23 +369,24 @@ export class BabylonMaterialLibrary {
   /**
    * A texture asset for a use (see {@link TextureUse}) if it has loaded (sampled again if its import settings changed
    * since), else null: it starts loading, and `onReady` runs once with it when it has. A load that fails warns once per
-   * path and use (a later call tries again). What 2D draws, decals, lines and the 2D lights ask each frame.
+   * path and use (a later call tries again). What 2D draws, decals, lines and the 2D lights ask each frame. `surface`
+   * says what reads it, which an `"auto"` wrap follows (ADR 0787): a quad unless said otherwise.
    */
-  texture(path: string, use: TextureUse = "color", onReady?: (texture: Texture) => void): Texture | null {
-    return this.textures.texture(path, use, onReady);
+  texture(path: string, use: TextureUse = "color", onReady?: (texture: Texture) => void, surface: TextureSurface = "quad"): Texture | null {
+    return this.textures.texture(path, use, onReady, surface);
   }
 
   /** A texture asset for a use (see {@link TextureUse}), loaded once per path and use. Rejects if it can't be read (a later call tries again). */
-  loadTexture(path: string, use: TextureUse = "color"): Promise<Texture> {
-    return this.textures.load(path, use);
+  loadTexture(path: string, use: TextureUse = "color", surface: TextureSurface = "quad"): Promise<Texture> {
+    return this.textures.load(path, use, surface);
   }
 
   /**
    * A texture already loaded for a use, sampled again if its import settings changed since (the editor's
    * import settings), or null (none yet: call {@link texture} or {@link loadTexture} to load it).
    */
-  loadedTexture(path: string, use: TextureUse = "color"): Texture | null {
-    return this.textures.loaded(path, use);
+  loadedTexture(path: string, use: TextureUse = "color", surface: TextureSurface = "quad"): Texture | null {
+    return this.textures.loaded(path, use, surface);
   }
 
   /** Whether textures are still loading (a material's texture changes its shader; a held first frame waits). */
