@@ -5,6 +5,7 @@ import { animationEditorPlugin } from "./animation/editor";
 import { audioEditorPlugin } from "./audio/editor";
 import { cameraShakeEditorPlugin } from "./camera-shake/editor";
 import type { FirstPartyPlugin } from "./catalogue";
+import { crowdsEditorPlugin } from "./crowds/editor";
 import { decalsEditorPlugin } from "./decals/editor";
 import { linesEditorPlugin } from "./lines/editor";
 import { materialsEditorPlugin } from "./materials/editor";
@@ -48,6 +49,7 @@ const EDITOR_HALVES: { readonly [K in FirstPartyPlugin]?: EditorPlugin } = {
   subtitles: subtitlesEditorPlugin,
   animation: animationEditorPlugin,
   ragdoll: ragdollEditorPlugin,
+  crowds: crowdsEditorPlugin,
   water: waterEditorPlugin,
   terrain: terrainEditorPlugin,
 };

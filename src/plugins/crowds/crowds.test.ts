@@ -8,6 +8,9 @@ import { crowdFramesOf } from "../../engine/render/crowds/frames";
 import { AGENT_FLAGS, readAgentRow, type AgentRowValues } from "../../engine/render/crowds/layout";
 import { allocationsIn } from "../../engine/tests/allocationProfile";
 import { CROWD_LANES_FORMAT, CROWD_SET_FORMAT } from "./runtime/types";
+import { crowdTableRows } from "./editor/crowdStats";
+import { crowdsOverlay } from "./editor/crowdsOverlay";
+import { theme } from "../../editor/theme";
 
 /** A 200 m square loop of 3 m sidewalk around the origin. */
 const LANES = {
@@ -148,6 +151,26 @@ describe("the Crowd component", () => {
     expect(Graphics.tier.crowdDensity).toBeLessThan(1);
     expect(people.stats!.target).toBe(Math.round(800 * 0.5 * Graphics.tier.crowdDensity));
     expect(people.stats!.target).toBeLessThan(high);
+  });
+
+  it("gives the Play Stats panel a Crowds table, which turns on step timing", async () => {
+    const { engine } = await setup();
+    expect(crowdTableRows(engine.world, 0)).toBeNull();
+    steps(engine, 120);
+    const rows = crowdTableRows(engine.world, 0)!;
+    expect(rows[0]).toEqual({ label: "agents", value: String(Math.round(800 * 0.5 * Graphics.tier.crowdDensity)), detail: expect.stringContaining("wanted") });
+    steps(engine, 2);
+    expect(crowdTableRows(engine.world, 1000)!.find((r) => r.label === "simulation")!.value).not.toBe("0.00 ms");
+  });
+
+  it("draws its lanes, and its agents by tier while running, in the scene view's overlay", async () => {
+    const { engine } = await setup();
+    expect(crowdsOverlay(engine.world, "none", theme.peek()).segments).toEqual([]);
+    const lanes = crowdsOverlay(engine.world, "lanes", theme.peek()).segments!;
+    expect(lanes[0]!.positions.length).toBe(4 * 6);
+    steps(engine, 120);
+    const tiers = crowdsOverlay(engine.world, "tiers", theme.peek()).segments!;
+    expect(tiers.reduce((n, s) => n + s.positions.length / 12, 0)).toBe(GameObject.findObjectOfType(Crowd)!.count);
   });
 
   it("stays empty, with a warning, when its lanes have no edges", async () => {
