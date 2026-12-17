@@ -107,12 +107,29 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     expect(row.mover).toBe(true);
     expect(raster.get(row.bin)!.pool).toBe("composite");
     expect(Array.from(row.world).slice(12, 15)).toEqual([3, 0, 0]);
-    for (let f = 1; f < CASCADE_SETTLE_FRAMES; f++) feed.update([box]);
+    // A first sight counts as settled, so moving from it is moving again: twice the settle frames (0741's rule).
+    for (let f = 1; f < 2 * CASCADE_SETTLE_FRAMES; f++) feed.update([box]);
     expect([...rows.values()][0]!.mover).toBe(true);
     feed.update([box]);
     row = [...rows.values()][0]!;
     expect(row.mover).toBe(false);
     expect(raster.get(row.bin)!.pool).toBe("static");
+  });
+
+  it("keeps a caster that fidgets a mover twice as long each time it moves again after settling (0741's rule)", () => {
+    const { scene, feed, rows } = setup();
+    const box = CreateBox("box", { size: 1 }, scene);
+    feed.update([box]);
+    const moverFor = (): number => {
+      box.position.x += 1;
+      let frames = 0;
+      do {
+        feed.update([box]);
+        frames++;
+      } while ([...rows.values()][0]!.mover && frames < 10000);
+      return frames - 1; // frames it was a mover
+    };
+    expect([moverFor(), moverFor(), moverFor()]).toEqual([2, 4, 8].map((k) => k * CASCADE_SETTLE_FRAMES));
   });
 
   it("feeds a skinned mesh (the skin kernel's 48-byte vertices) as a mover drawn by the opaque program at that stride", () => {
