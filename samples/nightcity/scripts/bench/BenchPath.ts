@@ -105,6 +105,9 @@ export class BenchPathSystem implements ISystem {
     claimed = true;
     this.camera = camera;
     if (f.tier !== null && f.tier !== Graphics.quality) Graphics.quality = f.tier;
+    // ADR 0782 §10, 0783 §11: the run's shadows and lights, same tier (the switches aren't saved).
+    if (f.shadows === "vsm" || f.shadows === "cascades") Graphics.virtualShadows = f.shadows === "vsm";
+    if (f.lights === "sampled" || f.lights === "clustered") Graphics.manyLights = f.lights === "sampled";
     if (f.size) applySize(f.size);
     this.points = pathPoints(state.world.sceneNodes);
     if (!this.points) {
@@ -211,6 +214,9 @@ export class BenchPathSystem implements ISystem {
       software: isSoftware(adapter, stats.backend),
       modes: this.results,
       skippedModes: this.skipped,
+      // Only when asked for, so reports from before the flags still compare with runs that don't give them.
+      ...(f.shadows === "vsm" || f.shadows === "cascades" ? { shadows: f.shadows } : null),
+      ...(f.lights === "sampled" || f.lights === "clustered" ? { lights: f.lights } : null),
     };
     const json = JSON.stringify(report);
     console.log(`${REPORT_PREFIX} ${json}`);

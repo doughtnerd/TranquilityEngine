@@ -9,8 +9,7 @@
 // and does so with clusters on and with them off, in pairs: the district's cluster models ("Clusters On", imported as
 // cluster meshes) draw every run, and a run sets the public switch `Graphics.clusters` (ADR 0788) for its side: on, they
 // draw through the GPU-culled cluster pipeline; off, their classic levels. Same models, same frames: only the switch
-// differs. ("Clusters Off", the district's twin built without the cluster import setting, stays inactive: it was the A/B
-// before the switch was public.) Pair k runs on then off when k is even, off then on when it is odd, so drift in the
+// differs. Pair k runs on then off when k is even, off then on when it is odd, so drift in the
 // machine doesn't favour one side. Each run warms up first, then each view holds `settle` frames before its samples (the
 // cluster counters, `Graphics.frameStats.clusterTriangles` and the rest, come back from the GPU a few frames late). The
 // report is one console line, `[nightcity-bench] {json}`, a `StationReport` (benchReport.ts);
@@ -63,8 +62,8 @@ export class ClusterStationSystem implements ISystem {
   private turn: FixedView | null = null;
   private station: GameObject | null = null;
   private city: GameObject | null = null;
-  /** The district's cluster models (both sides draw them) and their classic twin (kept inactive). */
-  private twins: Record<Side, GameObject | null> = { on: null, off: null };
+  /** The district's cluster models (both sides draw them). */
+  private models: GameObject | null = null;
   /** Every run of the plan, in order: which pair and which side. */
   private plan: { pair: number; side: Side }[] = [];
   private run = 0;
@@ -140,12 +139,12 @@ export class ClusterStationSystem implements ISystem {
     const roots = state.world.sceneNodes;
     this.station = findNode(roots, "Cluster Station");
     this.city = findNode(roots, "City");
-    this.twins = { on: findNode(roots, "Clusters On"), off: findNode(roots, "Clusters Off") };
+    this.models = findNode(roots, "Clusters On");
     const points = pathPoints(roots, "ClusterPath");
     const still = viewOf(findNode(roots, "ClusterStill")?.children[0]);
     const turn = viewOf(findNode(roots, "ClusterTurn")?.children[0]);
-    if (!this.station || !points || !still || !turn || !this.twins.on || !this.twins.off) {
-      console.warn(`${PREFIX} this scene has no cluster station (the night-city sample's station scene has: "Cluster Station", "ClusterPath", "ClusterStill", "ClusterTurn"). Nothing to measure.`);
+    if (!this.station || !points || !still || !turn || !this.models) {
+      console.warn(`${PREFIX} this scene has no cluster station (the night-city sample's station scene has: "Cluster Station", "ClusterPath", "ClusterStill", "ClusterTurn", "Clusters On"). Nothing to measure.`);
       this.phase = "done";
       return;
     }
@@ -179,8 +178,7 @@ export class ClusterStationSystem implements ISystem {
 
   private beginRun(f: BenchFlags): void {
     const { side } = this.plan[this.run]!;
-    this.twins.on!.setActive(true);
-    this.twins.off!.setActive(false);
+    this.models!.setActive(true);
     Graphics.clusters = side === "on";
     this.phase = "warmup";
     this.frame = 0;
@@ -196,7 +194,7 @@ export class ClusterStationSystem implements ISystem {
     this.fixStep();
     this.place("path", 0);
     // The first run waits for the scene's first drawn frame (loading and pipeline compiles); later runs only for their own
-    // switch-on (the twin's renderers appear), which the warm-up frames cover.
+    // switch (the other draw path's pipelines), which the warm-up frames cover.
     if (this.run === 0 && this.frame === 0 && !this.sceneDrawn()) {
       if (++this.waited % 300 === 0) this.status(`waiting for the scene to draw (${this.waited} frames)`, true);
       if (this.waited < MAX_WAIT) return;

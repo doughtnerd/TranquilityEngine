@@ -55,13 +55,11 @@ in its own scene, `scenes/station.scene.json`, which the bench loads for `?stati
   floors, 10 meshes) and 711 props (street lamps, cars, benches, bins, bollards, hydrants, rooftop AC units; 14 part
   meshes): about 400,000 source triangles in 800 instances. No lights beyond the moon: the station
   measures geometry.
-- **Two twins from one placement:** **Clusters On** and **Clusters Off**. Their model files are the same bytes under
-  `models/station/on/` and `models/station/off/`; only the sidecar differs: the *on* models' `.meta.json` has
-  `"clusters": { "maxError": 0, "attributes": true, "minTriangles": 0 }` (every mesh qualifies), both have the same
-  `lod` levels (the classic fallback). Nothing baked is committed: the editor builds the clusters at import and the
-  export bakes the `.mycoclusters` files beside the models, like every other baked output. The bench switches one twin
-  on per run. (The player has no setting for clusters yet; when ADR 0781's tier settings land, a run switches that and
-  the *off* twin goes.)
+- **Cluster models:** **Clusters On**, under `models/station/on/`: each model's `.meta.json` has
+  `"clusters": { "maxError": 0, "attributes": true, "minTriangles": 0 }` (every mesh qualifies) and `lod` levels (the
+  classic fallback). Nothing baked is committed: the editor builds the clusters at import and the export bakes the
+  `.mycoclusters` files beside the models, like every other baked output. The bench's A/B draws them with the public
+  switch `Graphics.clusters` on and off (ADR 0788); the twin built without clusters that it used before is gone.
 - **Views** (`ClusterPath`, `ClusterStill`, `ClusterTurn`): a camera path through the district's streets, then up over
   its rooftops; a still camera down the west street; and a fast turn, one full turn at the middle crossing in 90 frames
   (the worst case for occlusion).
@@ -91,6 +89,44 @@ over the pairs, then the gates, and a last line `[nightcity-bench] PASS` or `[ni
 On WebGL2 (clusters are WebGPU's) the last two are skipped with a printed reason, not failed. Useful flags: `--pairs N`,
 `--clusters on|off` (one side only), `--size WxH` (default 1920x1080), `--tier NAME`, `--headless`, `--software`,
 `--serve` (print an address to open in any browser). `tools/nightcity-bench/run.mjs --help` lists them all.
+
+## The shadow and many-lights stations
+
+The stations of [ADR 0782](../../docs/decisions/0782-shadows-are-virtual-shadow-maps-paged-into-one-cached-pool-on-webgpu.md)
+(§10) and [ADR 0783](../../docs/decisions/0783-local-lights-are-sampled-per-pixel-and-their-shadows-traced.md) (§11), in
+the city's own scene: the node **BenchStations** holds a node per view, each with the camera's pose ("From") or its
+start and end ("From", "To"). `scripts/bench/FeatureStation.ts` gives each its motion:
+
+| View | Motion | Station |
+|---|---|---|
+| `plaza` | still on the plaza | both |
+| `walk` | 1.5 m/s along the boulevard's sidewalk, through its walkers, 10 s | both |
+| `car` | 15 m/s up the boulevard, 10 s | both |
+| `turn` | 180° in half a second | both |
+| `cut` | held on the boulevard, then cut to the rooftops | shadows |
+| `moon` | still on the plaza, the moon turning 1°/s | shadows |
+| `spots` | still, the 16 shadowed floodlights in view | shadows |
+| `neon` | still on the sign wall, a third of its signs animated | lights |
+| `avenue` | still down the **Light Avenue**: 1,000 small point lights along one street, inactive until this view | lights |
+| `fog` | still in the street with the most steam vents | lights |
+
+Each runs in pairs with its feature on and off through a public switch, on the same tier: `Graphics.virtualShadows`
+(virtual shadow maps, or cascades) and `Graphics.manyLights` (the lights sampled with traced shadows, or clustered).
+Both are WebGPU's: on WebGL2 the two sides draw alike. The street lamps', signs' and avenue's lights don't cast
+shadows yet (`LOCAL_SHADOWS` in `tools/generate.mjs`): off the many-lights pass, every shadowed point light would be a
+light of its own with a cube map, so the switch waits for the rig to cap them.
+
+```
+npm run bench:nightcity -- --station shadows
+npm run bench:nightcity -- --station lights
+```
+
+It prints each view's times as mean ± spread over the pairs, then the gates (`tools/nightcity-bench/compare.mjs`,
+`compareFeatureStation`) and `PASS` or `FAIL`: frame time against `bench/nightcity/baseline-<station>-<machine>.json`;
+on a GPU, virtual shadows no worse than cascades at every view (GPU p95), or the sampled lights no slower than the
+clustered ones at the avenue and the avenue within 15 % of the plaza. Gates that need counters or per-pass GPU times
+the frame stats don't carry yet are skipped with their reason. `--shadows vsm|cascades` or `--lights
+sampled|clustered` runs one side; on the path (`--bench path`) they set the run's, with a baseline of their own.
 
 ## Regenerating
 

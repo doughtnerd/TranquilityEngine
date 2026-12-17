@@ -13,7 +13,11 @@
 // - the upscaling station, per mode, at a fixed scale (`dynamic` off in both): the internal size is the baseline's and
 //   the mode's ratio of the output (FSR 2's, ADR 0780 §1.2), and a mode the baseline has isn't skipped. Each fails as
 //   its own mode's regression. A mode that drew every pixel on a tier that doesn't upscale gets a note instead.
-// Reports of another bench, path, frame count, tier, backend, size or dynamic setting can't be compared.
+// Reports of another bench, path, frame count, tier, backend, size or dynamic setting can't be compared, nor a run with
+// `shadows=` or `lights=` (ADR 0782 §10, 0783 §11) against one with the other setting or without it.
+//
+// The shadow and many-lights stations (ADR 0782 §10, 0783 §11; `bench: "shadows"` or `"lights"`,
+// `compareFeatureStation`): seven views each with the feature on and off, in pairs; their gates are listed there.
 //
 // The cluster station (ADR 0781 §9; `bench: "clusters"`, `compareStation`) has three gates of its own, on a report whose
 // `pairs` hold the same three views (path, still, turn) with clusters on and off:
@@ -35,8 +39,8 @@ import { isMainModule } from "../isMainModule.mjs";
 /** The gate's limits. */
 export const THRESHOLDS = Object.freeze({ counts: 0.03, cpuP50: 1.25, gpuP95: 1.1, pairedFloor: 0.03, trianglesSpread: 1.5 });
 
-/** What must match for two reports to be compared. */
-const SAME = ["bench", "path", "frames", "tier", "backend", "size", "dynamic"];
+/** What must match for two reports to be compared (`shadows` and `lights`: a run that set them, ADR 0782 §10, 0783 §11). */
+const SAME = ["bench", "path", "frames", "tier", "backend", "size", "dynamic", "shadows", "lights"];
 
 /** Output ÷ internal per axis of each upscaling mode (ADR 0780 §1.2, FSR 2's ratios; `render/upscaling.ts`). */
 const RATIOS = Object.freeze({ native: 1, nativeAA: 1, quality: 1.5, balanced: 1.7, performance: 2, ultraPerformance: 3 });
@@ -299,6 +303,179 @@ export function formatStationComparison(result) {
   return lines.join("\n");
 }
 
+// --- The shadow and many-lights stations (ADR 0782 §10, 0783 §11) ------------------------------------------------------
+
+/** The benches that are feature stations (`FeatureStation.ts`): seven views, the feature on and off, in pairs. */
+export const FEATURE_BENCHES = Object.freeze(["shadows", "lights"]);
+/** What must match for two feature-station reports to be compared. */
+const FEATURE_SAME = ["bench", "path", "views", "tier", "upscaling", "backend", "size", "dynamic"];
+/**
+ * The owner-machine limits of the two records: the steps' GPU total at the first three stations (0782 §9 "walking"
+ * 2.2 ms; 0783 §9 opaque total before M6, 4.0 ms), read from the frame stats' per-pass GPU times whose names start with
+ * `passPrefix`; the avenue within `flatness` of the plaza (0783 §11).
+ */
+export const FEATURE_LIMITS = Object.freeze({
+  shadows: Object.freeze({ passPrefix: "virtualShadows", stepsMs: 2.2, stepViews: Object.freeze(["plaza", "walk", "car"]) }),
+  lights: Object.freeze({ passPrefix: "manyLights", stepsMs: 4.0, stepViews: Object.freeze(["plaza", "walk", "car"]), flatness: 0.15 }),
+});
+
+/** A feature station's views by name, in order (the report's `views`, or none). */
+const viewNames = (report) => (report.views ?? []).map((v) => v.name);
+
+/** Mean ± spread of `read` over one side's runs of a view; null without runs. */
+function sideStat(report, side, view, read) {
+  const runs = runsOf(report, side, view);
+  if (!runs.length || !runs.every((r) => read(r) !== null)) return null;
+  const xs = runs.map(read);
+  return { mean: mean(xs), spread: spreadOf(xs), pairs: xs.length };
+}
+
+/**
+ * Compare a shadow- or many-lights-station `report` with `baseline` (null: none), as `compareStation` does the cluster
+ * station's. Gates:
+ * - frame time against the baseline, per side and view (M2's limits, as the cluster station);
+ * - counters (container): pages requested and drawn (shadows) or table rows, grid indices and requested pages (lights)
+ *   within ±3 % at fixed poses: the frame stats carry none yet, so skipped with its reason until they do;
+ * - on a real GPU: shadows, `vsm` GPU p95 no worse than `cascades` at every view (paired, within the pairs' spread);
+ *   lights, `sampled` no slower than `clustered` at the avenue (paired, GPU p50), and the avenue's GPU p50 within 15 % of
+ *   the plaza's with the lights sampled; both, the feature's steps (per-pass GPU times) within the record's budget at
+ *   the first three views, skipped where the frame stats carry no per-pass times;
+ * - lights' frames to 90 % of the reference after the turn need reference mode (ADR 0783 §10): skipped until it exists.
+ * Both features are WebGPU's: on WebGL2 the two sides draw alike, so the A/B gates are skipped with that reason. Software
+ * rendering's times say nothing of GPU cost, so there the A/B gates are skipped too (the container's gates are the
+ * counters and CPU time).
+ */
+export function compareFeatureStation(report, baseline, { profile, thresholds = THRESHOLDS, limits = FEATURE_LIMITS } = {}) {
+  const which = profile ?? (report.software ? "software" : "hardware");
+  const feature = report.bench;
+  const label = report.labels ?? (feature === "shadows" ? { on: "vsm", off: "cascades" } : { on: "sampled", off: "clustered" });
+  const views = viewNames(report);
+  const checks = [];
+  const notes = [];
+  const skipped = [];
+  const mismatch = [];
+  if (!(report.pairs ?? []).length) mismatch.push("the report has no pairs");
+
+  // Gate 1: frame time against the baseline, per side and view.
+  if (!baseline) skipped.push({ gate: "frame time", reason: "no baseline to compare with (--update-baseline records this report as one)" });
+  else {
+    for (const key of FEATURE_SAME) if (JSON.stringify(report[key]) !== JSON.stringify(baseline[key])) mismatch.push(`${key}: ${JSON.stringify(baseline[key])} in the baseline, ${JSON.stringify(report[key])} now`);
+    if (!mismatch.length) {
+      for (const side of ["on", "off"])
+        for (const view of views) {
+          const now = runsOf(report, side, view), base = runsOf(baseline, side, view);
+          if (!now.length || !base.length) continue;
+          const name = `${label[side]} ${view}`;
+          if (which === "software") checks.push(atMost(name, "cpuMs p50", median(now.map((r) => r.cpuMs.p50)), median(base.map((r) => r.cpuMs.p50)), thresholds.cpuP50));
+          else if (now.every((r) => r.gpuMs) && base.every((r) => r.gpuMs)) checks.push(atMost(name, "gpuMs p95", median(now.map((r) => r.gpuMs.p95)), median(base.map((r) => r.gpuMs.p95)), thresholds.gpuP95));
+          else notes.push(`${name}: no GPU time in ${now.every((r) => r.gpuMs) ? "the baseline" : "the report"}, so GPU time isn't gated`);
+        }
+    }
+  }
+
+  // Gate 2 (container): the feature's counters at fixed poses. Not in the frame stats yet (ADR 0782 §8, 0783 §10).
+  skipped.push({ gate: "counters", reason: `the frame stats carry no ${feature === "shadows" ? "page" : "light table, grid or page"} counters yet (ADR ${feature === "shadows" ? "0782 §8" : "0783 §10"}), so they can't be held within ±${Math.round(thresholds.counts * 100)}%` });
+
+  // The owner's gates need both features able to run, and GPU time.
+  const blocked =
+    report.backend !== "webgpu"
+      ? `${feature === "shadows" ? "virtual shadow maps" : "the many-lights pass"} need WebGPU and this run drew with ${String(report.backend).toUpperCase()}: both sides drew alike`
+      : which === "software"
+        ? "software rendering: its times say nothing of GPU cost (the container's gates are the counters and CPU time)"
+        : null;
+  const both = report.sides === undefined || report.sides === "ab";
+  const all = (report.pairs ?? []).flatMap((p) => [p.on, p.off]).filter(Boolean).flatMap((r) => views.map((v) => r[v]).filter(Boolean));
+  let metric = "gpuMs";
+  if (!blocked && !all.every((r) => r.gpuMs)) {
+    metric = "frameMs";
+    notes.push("no GPU time on some run (an adapter without timestamp-query): the A/B gates compare frame time instead");
+  }
+  /** One paired gate: per view, the mean of (on − off) at most the pairs' spread (or the floor). */
+  const paired = (gate, gateViews, stat) => {
+    if (blocked) return skipped.push({ gate, reason: blocked });
+    if (!both) return skipped.push({ gate, reason: `only ${label[report.sides]} was measured: there is no other side to compare` });
+    const read = (r) => r[metric]?.[stat] ?? null;
+    for (const view of gateViews) {
+      const deltas = [], offs = [], ons = [];
+      for (const p of report.pairs) {
+        const on = p.on?.[view], off = p.off?.[view];
+        if (!on || !off || read(on) === null || read(off) === null) continue;
+        ons.push(read(on));
+        offs.push(read(off));
+        deltas.push(ons.at(-1) - offs.at(-1));
+      }
+      if (!deltas.length) {
+        skipped.push({ gate: `${gate} (${view})`, reason: "no pair has both sides" });
+        continue;
+      }
+      const delta = mean(deltas), spread = spreadOf(deltas), allowed = Math.max(spread, thresholds.pairedFloor * mean(offs));
+      checks.push({ mode: view, metric: `${label.on} vs ${label.off} ${metric} ${stat}`, now: mean(ons), base: mean(offs), ratio: mean(ons) / mean(offs), delta, spread, pairs: deltas.length, limit: `≤ ${label.off} + ${allowed.toFixed(2)} ms (spread ${spread.toFixed(2)}, floor ${Math.round(thresholds.pairedFloor * 100)}%)`, pass: delta <= allowed + 1e-9 });
+    }
+  };
+  const limit = limits[feature];
+  if (feature === "shadows") paired(`${label.on} no worse than ${label.off}`, views, "p95");
+  else {
+    paired(`${label.on} no slower than ${label.off}`, views.includes("avenue") ? ["avenue"] : [], "p50");
+    // Flatness: the avenue's cost with the lights sampled against the plaza's.
+    if (blocked) skipped.push({ gate: "avenue flat", reason: blocked });
+    else {
+      const avenue = sideStat(report, "on", "avenue", (r) => r[metric]?.p50 ?? null), plaza = sideStat(report, "on", "plaza", (r) => r[metric]?.p50 ?? null);
+      if (!avenue || !plaza) skipped.push({ gate: "avenue flat", reason: `no ${label.on} run of the avenue and the plaza` });
+      else checks.push({ mode: "avenue", metric: `${label.on} ${metric} p50 vs plaza`, now: avenue.mean, base: plaza.mean, ratio: avenue.mean / plaza.mean, limit: `≤×${1 + limit.flatness}`, pass: avenue.mean <= plaza.mean * (1 + limit.flatness) + 1e-9 });
+    }
+    skipped.push({ gate: "turn convergence", reason: "frames to 90 % of the reference's energy need reference mode (ADR 0783 §10), which isn't built yet" });
+  }
+  // The feature's steps within budget at the first three views.
+  if (blocked) skipped.push({ gate: "steps within budget", reason: blocked });
+  else {
+    let gated = 0;
+    for (const view of limit.stepViews) {
+      const runs = runsOf(report, "on", view).filter((r) => r.passMs && Object.keys(r.passMs).some((k) => k.startsWith(limit.passPrefix)));
+      if (!runs.length) continue;
+      const total = mean(runs.map((r) => Object.entries(r.passMs).reduce((s, [k, v]) => (k.startsWith(limit.passPrefix) ? s + v.p50 : s), 0)));
+      checks.push({ mode: view, metric: `${limit.passPrefix}* GPU ms p50`, now: total, base: limit.stepsMs, ratio: total / limit.stepsMs, limit: `≤ ${limit.stepsMs} ms`, pass: total <= limit.stepsMs + 1e-9 });
+      gated++;
+    }
+    if (!gated) skipped.push({ gate: "steps within budget", reason: `the frame stats carry no per-pass GPU times named ${limit.passPrefix}… (passMs)` });
+  }
+  return { profile: which, checks, regressions: checks.filter((c) => !c.pass), mismatch, notes, skipped, summary: summarizeFeatureStation(report) };
+}
+
+/** Each view's numbers per side as mean ± spread over the pairs: what a run is reported with. */
+export function summarizeFeatureStation(report) {
+  const out = {};
+  for (const view of viewNames(report)) {
+    const row = {};
+    for (const side of ["off", "on"]) {
+      const cpu = sideStat(report, side, view, (r) => r.cpuMs.p50);
+      if (!cpu) continue;
+      row[side] = { cpuMs: cpu, gpuMs: sideStat(report, side, view, (r) => r.gpuMs?.p50 ?? null), gpuP95: sideStat(report, side, view, (r) => r.gpuMs?.p95 ?? null), frameMs: sideStat(report, side, view, (r) => r.frameMs.p50), drawCalls: sideStat(report, side, view, (r) => r.drawCalls.p50) };
+    }
+    out[view] = row;
+  }
+  return out;
+}
+
+/** A feature station's report as a few lines for a terminal: per view and side, the times as mean ± spread over the pairs. */
+export function formatFeatureStationReport(report) {
+  const pm = (s) => (s ? `${s.mean.toFixed(2)} ± ${s.spread.toFixed(2)}` : "n/a");
+  const adapter = report.adapter?.description || [report.adapter?.vendor, report.adapter?.architecture].filter(Boolean).join(" ") || report.adapter?.webgl || "unknown";
+  const label = report.labels ?? { on: "on", off: "off" };
+  const lines = [`[nightcity-bench] ${report.bench} station (${report.pairs.length} pair(s), ${report.sides === "ab" || report.sides === undefined ? `${label.on} and ${label.off}` : label[report.sides]}), tier ${report.tier}, ${report.backend}${report.software ? " (SOFTWARE rendering)" : ""}, adapter ${adapter}`, "  view     side       cpu ms p50       gpu ms p50       gpu ms p95       frame ms p50     draws p50"];
+  const summary = summarizeFeatureStation(report);
+  for (const view of viewNames(report))
+    for (const side of ["off", "on"]) {
+      const r = summary[view][side];
+      if (r) lines.push(`  ${view.padEnd(8)} ${label[side].padEnd(10)} ${pm(r.cpuMs).padEnd(16)} ${pm(r.gpuMs).padEnd(16)} ${pm(r.gpuP95).padEnd(16)} ${pm(r.frameMs).padEnd(16)} ${Math.round(r.drawCalls.mean)}`);
+    }
+  return lines.join("\n");
+}
+
+/** A feature station's comparison as lines for a terminal, ending with `PASS` or `FAIL` (the cluster station's format). */
+export function formatFeatureStationComparison(result, bench) {
+  return formatStationComparison(result).replace("cluster station compared", `${bench} station compared`);
+}
+
 /** Read a saved report: a JSON file, or a log holding the `[nightcity-bench] {json}` line. */
 export function readReport(path) {
   const text = readFileSync(path, "utf8");
@@ -338,7 +515,12 @@ export function main(argv) {
   try {
     baseline = readReport(baselinePath);
   } catch {
-    // The station's A/B and triangle gates need no baseline: only its frame-time gate does (skipped, with its reason).
+    // The stations' A/B gates need no baseline: only their frame-time gate does (skipped, with its reason).
+    if (FEATURE_BENCHES.includes(report.bench)) {
+      const result = compareFeatureStation(report, null, { profile: profileArg });
+      console.log(formatFeatureStationComparison(result, report.bench));
+      return result.regressions.length ? 1 : 0;
+    }
     if (report.bench === "clusters") {
       const result = compareStation(report, null, { profile: profileArg });
       console.log(formatStationComparison(result));
@@ -346,6 +528,11 @@ export function main(argv) {
     }
     console.log(`[nightcity-bench] no baseline at ${baselinePath}: nothing to compare. --update-baseline records this report as the baseline.`);
     return 0;
+  }
+  if (FEATURE_BENCHES.includes(report.bench)) {
+    const result = compareFeatureStation(report, baseline, { profile: profileArg });
+    console.log(formatFeatureStationComparison(result, report.bench));
+    return result.mismatch.length ? 2 : result.regressions.length ? 1 : 0;
   }
   if (report.bench === "clusters") {
     const result = compareStation(report, baseline, { profile: profileArg });

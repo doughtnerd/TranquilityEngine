@@ -12,16 +12,27 @@
 //   settle=N, samples=N  bench=poses: frames held before a pose's samples, and samples per pose (default 5 and 15)
 //   station=clusters     the cluster station (ADR 0781 §9) instead of the path or the poses: the dense district's path, a still
 //                        camera and a fast turn, with clusters on and with them off, paired (ClusterStation.ts)
+//   station=shadows      the shadow station (ADR 0782 §10): the city's seven shadow views (BenchStations), with virtual
+//                        shadow maps and with cascades, paired (FeatureStation.ts)
+//   station=lights       the many-lights station (ADR 0783 §11): the city's seven lighting views, with the lights sampled
+//                        and clustered, paired (FeatureStation.ts)
 //   pairs=N              station: how many on/off pairs to run (default 3; each pair alternates which side goes first)
-//   clusters=ab|on|off   station: both sides (default), or only one (no A/B gate then)
-//   still=N, turn=N      station: sampled frames of the still camera (default 120) and of the fast turn (default 90: one
-//                        full turn in a second and a half); `frames` is the path's (default 600 in a station), `warmup`
-//                        and `settle` as for the path
+//   clusters=ab|on|off   station=clusters: both sides (default), or only one (no A/B gate then)
+//   shadows=vsm|cascades the sun's and the shadowed lights' maps (`Graphics.virtualShadows`): on the path and the poses, the
+//                        run's (absent: the tier's); station=shadows: one side only (both, paired, when absent or "ab")
+//   lights=sampled|clustered  the local lights (`Graphics.manyLights`): on the path and the poses, the run's (absent: the
+//                        tier's); station=lights: one side only (both, paired, when absent or "ab")
+//   still=N, turn=N      station=clusters: sampled frames of the still camera (default 120) and of the fast turn (default
+//                        90: one full turn in a second and a half); `frames` is the path's (default 600 in a station),
+//                        `warmup` and `settle` as for the path; station=shadows|lights: `still` is each still view's
+//                        sampled frames (default 120), the other views' come from their motion (FeatureStation.ts)
 //   report=post          also POST the report to the server that served the page (tools/nightcity-bench/run.mjs --serve)
 
 export type BenchKind = "path" | "poses";
-export type StationKind = "clusters";
+export type StationKind = "clusters" | "shadows" | "lights";
 export type ClustersSide = "ab" | "on" | "off";
+export type ShadowsFlag = "ab" | "vsm" | "cascades";
+export type LightsFlag = "ab" | "sampled" | "clustered";
 
 export interface BenchFlags {
   readonly bench: BenchKind;
@@ -38,6 +49,10 @@ export interface BenchFlags {
   readonly station: StationKind | null;
   readonly pairs: number;
   readonly clusters: ClustersSide;
+  /** `shadows=`, or null when absent. */
+  readonly shadows: ShadowsFlag | null;
+  /** `lights=`, or null when absent. */
+  readonly lights: LightsFlag | null;
   readonly still: number;
   readonly turn: number;
 }
@@ -51,7 +66,15 @@ export function readBenchFlags(search: string): BenchFlags | null {
   const kind = q.get("bench");
   if (kind === null) return null;
   const station = q.get("station");
-  if (station !== null && station !== "clusters") console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters.`);
+  const stationKind = station === "clusters" || station === "shadows" || station === "lights" ? station : null;
+  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows or lights.`);
+  const choice = <T extends string>(key: string, options: readonly T[]): T | null => {
+    const v = q.get(key);
+    if (v === null) return null;
+    if ((options as readonly string[]).includes(v)) return v as T;
+    console.warn(`[nightcity-bench] ${key}=${v} isn't one of ${options.join(", ")}: ignored.`);
+    return null;
+  };
   if (kind !== "path" && kind !== "poses") {
     console.warn(`[nightcity-bench] bench=${kind} isn't a bench: use bench=path or bench=poses.`);
     return null;
@@ -77,9 +100,11 @@ export function readBenchFlags(search: string): BenchFlags | null {
     settle: count("settle", 5, 0),
     samples: count("samples", 15, 1),
     post: q.get("report") === "post",
-    station: station === "clusters" ? "clusters" : null,
+    station: stationKind,
     pairs: count("pairs", 3, 1),
     clusters: ((c) => (c === "on" || c === "off" ? c : "ab"))(q.get("clusters")),
+    shadows: choice<ShadowsFlag>("shadows", ["ab", "vsm", "cascades"]),
+    lights: choice<LightsFlag>("lights", ["ab", "sampled", "clustered"]),
     still: count("still", 120, 2),
     turn: count("turn", 90, 2),
   };

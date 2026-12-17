@@ -83,6 +83,10 @@ export interface BenchReport {
   readonly modes: Readonly<Record<string, ModeReport>>;
   /** Modes asked for that this build can't run (no upscaler yet), left out of `modes`. */
   readonly skippedModes: readonly string[];
+  /** `shadows=` (ADR 0782 §10): absent when the run followed the tier. */
+  readonly shadows?: "vsm" | "cascades";
+  /** `lights=` (ADR 0783 §11): absent when the run followed the tier. */
+  readonly lights?: "sampled" | "clustered";
 }
 
 /** The adapter the page got (`GPUAdapterInfo` for WebGPU; the WebGL2 renderer string otherwise). */
@@ -294,4 +298,51 @@ export interface StationReport {
   readonly software: boolean;
   readonly clusters: "ab" | "on" | "off";
   readonly pairs: readonly StationPair[];
+}
+
+// --- The shadow and many-lights stations (ADR 0782 §10, 0783 §11) -----------------------------------------------------
+
+/** How a station's view moves the camera (FeatureStation.ts). */
+export type ViewMotion = "still" | "move" | "turn" | "cut" | "moon" | "avenue";
+
+/** One view of a feature station: its name (the BenchStations child it reads), its motion, and its sampled frames. */
+export interface FeatureView {
+  readonly name: string;
+  readonly motion: ViewMotion;
+  readonly frames: number;
+}
+
+/** One run of a feature station: a `ModeReport` per view, by name. */
+export type FeatureRun = Readonly<Record<string, ModeReport>>;
+
+/** A pair: the station with the feature on and off, in the order they ran (which alternates between pairs). */
+export interface FeaturePair {
+  readonly order: readonly ("on" | "off")[];
+  readonly on: FeatureRun | null;
+  readonly off: FeatureRun | null;
+}
+
+/**
+ * The shadow station's (`bench: "shadows"`: on is virtual shadow maps, off cascades) or the many-lights station's
+ * (`bench: "lights"`: on is the lights sampled, off clustered) whole report. `sides` is what was asked for ("ab" runs
+ * both, in pairs); `labels` names the two sides. Both features are WebGPU's: on WebGL2 the two sides draw alike.
+ */
+export interface FeatureStationReport {
+  readonly version: number;
+  readonly bench: "shadows" | "lights";
+  readonly path: "BenchStations";
+  readonly scene: string | null;
+  readonly views: readonly FeatureView[];
+  readonly warmup: number;
+  readonly settle: number;
+  readonly tier: string;
+  readonly upscaling: string;
+  readonly dynamic: boolean;
+  readonly size: readonly [number, number] | null;
+  readonly backend: string;
+  readonly adapter: AdapterReport;
+  readonly software: boolean;
+  readonly sides: "ab" | "on" | "off";
+  readonly labels: { readonly on: string; readonly off: string };
+  readonly pairs: readonly FeaturePair[];
 }
