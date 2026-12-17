@@ -42,9 +42,11 @@ export class CrowdHashGrid {
   rebuild(n: number, x: Float64Array, z: Float64Array, live: Uint8Array): void {
     const start = this.bucketStart;
     start.fill(0);
+    const size = this.cellSize;
     for (let i = 0; i < n; i++) {
       if (live[i] === 0) continue;
-      const b = this.bucketOfCell(this.cellOf(x[i]!), this.cellOf(z[i]!));
+      // Inline, not `cellOf`: a double passed to a call that isn't inlined is boxed.
+      const b = this.bucketOfCell(Math.floor(x[i]! / size), Math.floor(z[i]! / size));
       this.agentBucket[i] = b;
       start[b + 1]!++;
     }

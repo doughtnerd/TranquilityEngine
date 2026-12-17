@@ -63,7 +63,7 @@ export {
 export { PredictedSimulationSystemGroup } from "./net/predictedGroup";
 export { defineWorldService, worldService, type WorldServiceKey } from "./core/worldServices";
 export type { InputJoinPolicy, ProjectSettings, ProjectSettingsInput, ScaleMode } from "./core/settings";
-export type { AntialiasMode, GraphicsSettings, OcclusionBufferQuality, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality, UpscaleMode, WaterQuality, WaterQualityLimits } from "./core/graphics";
+export type { AntialiasMode, CrowdShadows, GraphicsSettings, OcclusionBufferQuality, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality, UpscaleMode, WaterQuality, WaterQualityLimits } from "./core/graphics";
 export { Graphics } from "./render/Graphics";
 
 export { GameObject, type InstantiateOptions } from "./core/GameObject";
@@ -71,6 +71,10 @@ export { LayerMask } from "./core/layers";
 export { Transform } from "./core/Transform";
 export { LocalToWorld } from "./core/LocalToWorld";
 export { SceneManager, type LoadSceneOptions } from "./scene/SceneManager";
+// World partition (ADR 0786 §1.7): the facade, the components that steer it, and its types.
+export { WorldPartition, type CellState, type LayerState, type PartitionBounds, type PartitionCell, type PartitionCellListener, type PartitionPoint, type PrepareOptions as PartitionPrepareOptions, type WorldPartitionStats } from "./scene/partition/WorldPartition";
+export { Streaming, StreamingSource } from "./scene/partition/components";
+export type { SourcePriority, StreamingMode } from "./scene/partition/types";
 export { SceneInstance, registerSceneMigration, type SceneFile } from "./scene/SceneLoader";
 export { scene, prefab, asset, setField, SceneBuilder, PrefabBuilder, NodeBuilder, type InstanceOptions, type NodeComponentOptions, type ComponentEntry, type NodeEntry, type OverrideEntry } from "./scene/sceneBuilder";
 export { Assets, type AssetSource } from "./scene/Assets";

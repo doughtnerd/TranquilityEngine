@@ -957,3 +957,51 @@ tasks.
     one phase against last frame's pyramid at this frame's position.
 - **To measure:** S1 the worker's fetch, inflate, parse and clone per cell; activation's colliders and nodes per
   frame against the 2 ms budget; S4 the palette pass and culling on GPU (0.15 ms and 0.1 ms targets).
+
+## As built: wave 3
+
+T28, T29, T30, T21, T23 and T26 on `claude/m8-wave3` (2026-12-17). T20, T22, T24, T25 and T27 are not built.
+
+- **T28, the facade.** `WorldPartition` (static, on `World.require()`): `enabled`, `isActive`, `stateAt`, `prepare(point
+  | bounds, { radius, hold })`, `setLayer`, `layer`, `onCellActivated`, `onCellDeactivating`, `stats`; `Streaming` and
+  `StreamingSource` are exported and in Add Component (category "Streaming"). `SceneManager.load` of a scene whose
+  partition is on and built loads the persistent scene, opens the manifest and archive (`runtime.ts`'s
+  `openPartition`) and starts a `PartitionRuntime` at the swap; it ticks after propagation (also in held frames, so a
+  held `prepare` streams), stops when its scene node goes or its World is destroyed. A scene with partition on but no
+  build loads whole, with one warning. The renderer and physics plug in through `scene/partition/ports.ts`
+  (`render/partitionPorts.ts`: main camera as default source, the tier's budgets and fade frames, HLOD selection;
+  the physics plugin's `partitionCells.ts`: cell colliders and the body freezer).
+  - One partition per World (a second partitioned load replaces the first). `WorldLifecycle.holdForStreaming()` is new.
+  - Fixed in `service.ts`: content layers other than the default didn't stream until `setLayer` (masks start all
+    active now).
+  - Not yet: the rows port (T14) is absent, so static rows don't draw; residency's model release is a no-op (the model
+    cache has no unload); scene-load readiness doesn't wait for the first cells (use `prepare` with `hold`).
+- **T29.** Tier fields `streamingBudgetMs`, `maxLoadingCells`, `collidersPerFrame`, `streamingMemory` (MB),
+  `hlodFadeFrames`, `crowdDensity`, `crowdTierDistances`, `crowdMaxVisible`, `crowdHeroes`, `crowdShadows`
+  (`near`|`all`), with their rows in Project Settings' tier inspector. Defaults are estimates until S1 and S4.
+- **T30.** `stats.ts` (cells by state, pending, streaming ms, over-budget frames, pool misses, bytes resident, assets in
+  use and idle, load failures, frozen bodies, HLOD proxies loaded and drawn) and the Play Stats table "World Partition";
+  `plugins/crowds/runtime/profiler.ts` (agents per tier, simulation ms, heroes, promotions a second; not registered
+  until a `Crowd` component exists).
+- **T21.** The service streams HLOD proxies by their layer's `loadRange` (an "always" layer at once), kept within half
+  their HLOD cell's edge, sharing `maxLoadingCells` with cells (cells first). `render/hlod/selection.ts`: coarse to
+  fine, a proxy draws when it is ready, no cell it stands for is shown, its parent isn't drawing, and not every child is
+  ready (then the children draw): the finest loaded layer, never over a shown cell, a coarser proxy kept while finer
+  ones load. Opacity steps over `hlodFadeFrames`. `hlodLoader.ts` range-reads `hlod.mycocells` and keeps the bytes;
+  decoding a proxy into a static block and drawing it waits for T14 and T20's proxy format.
+- **T23.** `heroes.ts`: a pool made up front behind `HeroPort` (poses as typed-array rows); promotion within 6 m of a
+  source or by gameplay (pinned until `demote`), demotion past 6.6 m with the hero's locomotion state copied back and
+  the agent projected onto its lane; refusals counted. `api.ts` (`CrowdApi`): `overlap`, `raycast` (vertical capsules,
+  a 2D DDA over the hash grid), `promote`, `demote`, `agentPosition`, `count`, `stats`, `react` (stop, or flee at the
+  fastest clip's speed, for 4 s). The grid is rebuilt at the end of each step (a lazy rebuild inside a query made the
+  optimised query allocate). The `Crowd` component and the crowds plugin's manifest have no task yet.
+- **T26.** `editor/partition/PartitionPanel.tsx` (on demand, beside Worlds): Build into `.myco/partition/<hash>/`,
+  served to `Assets` with the folder resolver so play streams it, read back from the cache in a later session; report,
+  problems, and an SVG map (content by bytes, streaming state in play, HLOD layers); a click selects a cell's nodes. The
+  debug views are a scene-toolbar popover ("Partition": cells by level or play state, HLOD borders by layer) drawn as
+  editor overlay lines, not new draw modes. Rebuild all (every partitioned scene) is not built.
+- **Steady frames:** the streaming glue, HLOD selection and the crowd's step, heroes and queries allocate nothing after
+  warm-up. Not counted: `performance.now()`'s boxed double in the partition clock and the service's own double
+  arithmetic at fractional positions (about 130 bytes a frame; the service's own test uses whole-number positions).
+- **To measure:** S1 (the defaults above), HLOD streaming bytes and selection cost at the night city's scale, crowd
+  queries' cost at 5,000 agents.

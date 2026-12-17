@@ -265,6 +265,17 @@ export class WorldLifecycle {
     return promise;
   }
 
+  /**
+   * @internal ADR 0786 §1.7: `WorldPartition.prepare(…, { hold: true })` holds a playing World (it stops stepping, keeps
+   * drawing and streaming) until the cells around a teleport are active; `activate()` then resumes it. True when it
+   * holds now; false for a server World (it can't hold) or one that isn't playing (paused, held, activating, unloading).
+   */
+  holdForStreaming(): boolean {
+    if (!this.alive || this.host.isServer || this.target !== "playing") return false;
+    this.transition("held");
+    return true;
+  }
+
   /** @internal The World: activation's `start()` calls ran and what they made is ready. */
   activated(): void {
     if (this.target !== "activating") return;

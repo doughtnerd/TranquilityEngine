@@ -13,6 +13,8 @@ import { sceneNodeName } from "./scenePath";
 import type { LoadPhase, LoadProgress, LoadProgressCallback } from "../core/loadProgress";
 import type { LoadTicket } from "../core/worldLifecycle";
 import { LOAD_DEADLINE_MS, phaseOf, type PhaseRunOptions } from "../core/phaseRun";
+import { partitionedSceneBuild } from "./partition/sceneLoad";
+import { openPartition, startPartition, type OpenedPartition } from "./partition/runtime";
 
 export interface LoadSceneOptions {
   /** Keep already-loaded scene nodes instead of replacing them (ADR 0016). */
@@ -145,21 +147,29 @@ export class SceneManager {
     let meter = new LoadMeter(DEFAULT_WEIGHTS, send);
     if (world.render) installReadiness(world);
     let file: ReturnType<typeof loadSceneFile>;
+    // ADR 0786 §1.3: a partitioned scene with a build loads its persistent part; its cells stream once it's in.
+    let partition: OpenedPartition | null = null;
     try {
       file = loadSceneFile(path);
+      const built = partitionedSceneBuild(path, file.settings);
+      const content = built?.persistent ?? path;
+      if (built) file = loadSceneFile(content);
       // World services (ADR 0135) the scene needs: by its settings, the World's tags, or its Components.
       await _startWorldServicesForScene(world, { path, settings: file.settings as Readonly<Record<string, unknown>> | undefined, componentTypes: () => sceneComponentTypes(path) });
       ticket.throwIfCancelled();
 
       // What the scene can show, warmed up before the swap (ADR 0080): its own content, the prefabs it
       // and the project's scripts name, and its `preload` list. Their assets load with the scene's.
-      const warm = world.render ? warmSet(path) : NOTHING_TO_WARM; // headless Worlds draw nothing
+      const warm = world.render ? warmSet(content) : NOTHING_TO_WARM; // headless Worlds draw nothing
       if (warm.phases) meter = new LoadMeter(phaseWeights(warm.phases), send); // the last playtest's phase times weigh the phases
       const m = meter;
       const phases: PhaseRunOptions = { what: `The load of "${path}"`, deadlineAt, report: (phase, done, total) => m.report(phase, done, total) };
-      deadlineAt = await prepareAssets(world, [path, ...warm.prefabs], warm, phases);
+      deadlineAt = await prepareAssets(world, [content, ...warm.prefabs], warm, phases);
+      ticket.throwIfCancelled();
+      if (built) partition = await openPartition(built);
       ticket.throwIfCancelled();
     } catch (err) {
+      partition?.dispose();
       life.settle(ticket, err);
       throw err;
     }
@@ -182,6 +192,7 @@ export class SceneManager {
             // The new scene is the active one before the old ones go: what their onDisable/onDestroy create without a
             // parent lands in it, not under the World root, where it would persist (ADR 0630).
             world.setSceneNode(made.entity);
+            if (partition) startPartition(world, made, path, partition);
             if (old) {
               for (const scene of old) world._destroyNode(scene.entity);
               world._flushDestroyed();
@@ -193,6 +204,7 @@ export class SceneManager {
         } catch (err) {
           // A scene that fails to load leaves nothing of itself behind (its nodes are already taken back).
           if (sceneNode?.isValid) world._destroyNodeNow(sceneNode.entity);
+          partition?.dispose(); // a runtime already started stops with its scene node
           life.settle(ticket, err);
           reject(err);
         }

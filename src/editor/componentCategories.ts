@@ -7,7 +7,7 @@ import { pluginOfComponent, runtimePluginManifest } from "../plugins/runtimeCont
 const OTHER_CATEGORY = "Other";
 
 /** Engine categories in menu order. Empty ones are left out of the menu; a plugin's own label comes after them, before Other. */
-const ENGINE_CATEGORIES = ["Rendering", "Physics 2D", "Physics 3D", "Navigation", "Audio", "UI", "Animation", "Networking", "Input"] as const;
+const ENGINE_CATEGORIES = ["Rendering", "Physics 2D", "Physics 3D", "Navigation", "Audio", "UI", "Animation", "Networking", "Input", "Streaming"] as const;
 
 /** The category of each Component the core registers (no plugin claims it), by type id. */
 const CORE: Readonly<Record<string, string>> = {
@@ -21,6 +21,8 @@ const CORE: Readonly<Record<string, string>> = {
   "engine.LensFlare": "Rendering", // ADR 0785 §4.2
   "engine.WindZone": "Rendering", // ADR 0761
   "engine.InputContext": "Input",
+  "engine.Streaming": "Streaming", // ADR 0786 §1.7
+  "engine.StreamingSource": "Streaming",
 };
 
 /** The category the manifest of the plugin that registers `id` gives it, if any. */

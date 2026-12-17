@@ -344,7 +344,37 @@ export interface QualityTier {
    * written before it reads 256.
    */
   clusterMemory: number;
+  /**
+   * World partition's streaming time on the game thread a frame, milliseconds (ADR 0786 §1.5, §1.11; 0.25–16): past it
+   * the service starts no new work until the next frame. Low 1, Medium 1.5, High and Ultra 2.
+   */
+  streamingBudgetMs: number;
+  /** Cells loading at once (ADR 0786 §1.5; a whole number, 1–16; Unreal's `MaxLoadingStreamingCells`). Low 2, others 4. */
+  maxLoadingCells: number;
+  /** Static colliders a streamed cell adds or removes a frame (ADR 0786 §1.5; a whole number, 16–4096). Low 128, others 256. */
+  collidersPerFrame: number;
+  /**
+   * Streamed cells' and their assets' memory in MB (ADR 0786 §1.5, §1.11; a whole number, 128–16384): past it, assets
+   * no loaded cell uses are released, oldest first. Low 256, Medium 512, High 1024, Ultra 2048.
+   */
+  streamingMemory: number;
+  /** Frames an HLOD proxy and its cells crossfade over (ADR 0786 §2.1; a whole number, 0–32; 0 switches at once). Low 0, others 8. */
+  hlodFadeFrames: number;
+  /** Scales crowds' agents per metre of lane (ADR 0786 §4.8; 0–4). Low 0.25, Medium 0.5, High 1, Ultra 1.5. */
+  crowdDensity: number;
+  /** Scales the crowd tier distances (ADR 0786 §4.4; 0.25–4). Low 0.5, Medium 0.75, High 1, Ultra 1.25. */
+  crowdTierDistances: number;
+  /** The most crowd agents drawn where the GPU can't cull them (WebGL2 and fallbacks; ADR 0786 §4.5; a whole number, 0–20000). Low 250, Medium 500, High 1000, Ultra 2000. */
+  crowdMaxVisible: number;
+  /** Pooled entities near agents are promoted to (ADR 0786 §4.4; a whole number, 0–64). Low 4, Medium 8, High 16, Ultra 32. */
+  crowdHeroes: number;
+  /** Which crowd tiers cast shadows (ADR 0786 §4.6): `near` promoted and near skinned agents, `all` the skinned far ones too. Ultra `all`, others `near`. */
+  crowdShadows: CrowdShadows;
 }
+
+/** Which crowd agents cast shadows (ADR 0786 §4.6). */
+export type CrowdShadows = "near" | "all";
+export const CROWD_SHADOWS: readonly CrowdShadows[] = ["near", "all"];
 
 /** The cookie atlas's side in texels (ADR 0785 §2.2); 0 is no atlas. */
 export type CookieAtlasSize = 0 | 1024 | 2048 | 4096;
@@ -399,10 +429,10 @@ export const defaultGraphics = (): GraphicsSettings => ({
   autoDetect: false,
   targetFrameRate: 60,
   tiers: [
-    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 0, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0.25, cookieAtlas: 1024, cookieLights: 4, screenSpaceLensFlare: false, manyLights: "off", virtualShadows: false, globalIllumination: "off", tracedReflections: "off", clusterPixelError: 2, clusterMemory: 256 },
-    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "low", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "low", ssgi: "off", softShadows: false, contactShadows: true, areaLights: 4, volumetricClouds: "low", terrainDetail: "medium", subsurface: "low", parallaxSteps: 8, hairQuality: "high", detailDensity: 0.5, detailDistance: 0.75, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 1, planarResolution: 0.25, cookieAtlas: 2048, cookieLights: 8, screenSpaceLensFlare: false, manyLights: "off", virtualShadows: true, globalIllumination: "low", tracedReflections: "off", clusterPixelError: 1.5, clusterMemory: 256 },
-    { name: "High", renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "quality", dynamicResolution: true, dynamicResolutionMin: 0.5, planarReflections: 2, planarResolution: 0.5, cookieAtlas: 2048, cookieLights: 16, screenSpaceLensFlare: true, manyLights: "medium", virtualShadows: true, globalIllumination: "medium", tracedReflections: "medium", clusterPixelError: 1, clusterMemory: 512 },
-    { name: "Ultra", renderScale: 1, antialias: "taa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 200, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", volumetricFog: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 32, hairQuality: "high", detailDensity: 1, detailDistance: 1.25, upscaling: "nativeAA", dynamicResolution: true, dynamicResolutionMin: 0.5, planarReflections: 4, planarResolution: 0.75, cookieAtlas: 4096, cookieLights: 32, screenSpaceLensFlare: true, manyLights: "high", virtualShadows: true, globalIllumination: "high", tracedReflections: "high", clusterPixelError: 1, clusterMemory: 1024 },
+    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 0, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0.25, cookieAtlas: 1024, cookieLights: 4, screenSpaceLensFlare: false, manyLights: "off", virtualShadows: false, globalIllumination: "off", tracedReflections: "off", clusterPixelError: 2, clusterMemory: 256, streamingBudgetMs: 1, maxLoadingCells: 2, collidersPerFrame: 128, streamingMemory: 256, hlodFadeFrames: 0, crowdDensity: 0.25, crowdTierDistances: 0.5, crowdMaxVisible: 250, crowdHeroes: 4, crowdShadows: "near" },
+    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "low", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "low", ssgi: "off", softShadows: false, contactShadows: true, areaLights: 4, volumetricClouds: "low", terrainDetail: "medium", subsurface: "low", parallaxSteps: 8, hairQuality: "high", detailDensity: 0.5, detailDistance: 0.75, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 1, planarResolution: 0.25, cookieAtlas: 2048, cookieLights: 8, screenSpaceLensFlare: false, manyLights: "off", virtualShadows: true, globalIllumination: "low", tracedReflections: "off", clusterPixelError: 1.5, clusterMemory: 256, streamingBudgetMs: 1.5, maxLoadingCells: 4, collidersPerFrame: 256, streamingMemory: 512, hlodFadeFrames: 8, crowdDensity: 0.5, crowdTierDistances: 0.75, crowdMaxVisible: 500, crowdHeroes: 8, crowdShadows: "near" },
+    { name: "High", renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "quality", dynamicResolution: true, dynamicResolutionMin: 0.5, planarReflections: 2, planarResolution: 0.5, cookieAtlas: 2048, cookieLights: 16, screenSpaceLensFlare: true, manyLights: "medium", virtualShadows: true, globalIllumination: "medium", tracedReflections: "medium", clusterPixelError: 1, clusterMemory: 512, streamingBudgetMs: 2, maxLoadingCells: 4, collidersPerFrame: 256, streamingMemory: 1024, hlodFadeFrames: 8, crowdDensity: 1, crowdTierDistances: 1, crowdMaxVisible: 1000, crowdHeroes: 16, crowdShadows: "near" },
+    { name: "Ultra", renderScale: 1, antialias: "taa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 200, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", volumetricFog: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 32, hairQuality: "high", detailDensity: 1, detailDistance: 1.25, upscaling: "nativeAA", dynamicResolution: true, dynamicResolutionMin: 0.5, planarReflections: 4, planarResolution: 0.75, cookieAtlas: 4096, cookieLights: 32, screenSpaceLensFlare: true, manyLights: "high", virtualShadows: true, globalIllumination: "high", tracedReflections: "high", clusterPixelError: 1, clusterMemory: 1024, streamingBudgetMs: 2, maxLoadingCells: 4, collidersPerFrame: 256, streamingMemory: 2048, hlodFadeFrames: 8, crowdDensity: 1.5, crowdTierDistances: 1.25, crowdMaxVisible: 2000, crowdHeroes: 32, crowdShadows: "all" },
   ],
 });
 
@@ -437,6 +467,12 @@ const MANY_LIGHTS_BEFORE: Pick<QualityTier, "manyLights"> = { manyLights: "off" 
  */
 const VIRTUAL_SHADOWS_BEFORE: Pick<QualityTier, "virtualShadows"> = { virtualShadows: false };
 
+/**
+ * ADR 0786 §1.11, §2.1, §4.8: world partition's and crowds' fields. Features new with them, so a tier written before
+ * them takes the same-named default tier's values (High's for any other name).
+ */
+const STREAMING_KEYS = ["streamingBudgetMs", "maxLoadingCells", "collidersPerFrame", "streamingMemory", "hlodFadeFrames", "crowdDensity", "crowdTierDistances", "crowdMaxVisible", "crowdHeroes", "crowdShadows"] as const;
+
 /** Tier settings besides `RENDERING_KEYS` that a tier may carry (`hairQuality`, the upscaling, HDRP-gap, virtual shadow, GI and cluster fields have their own default rules). */
 const OTHER_KEYS = ["hairQuality", "upscaling", "dynamicResolution", "dynamicResolutionMin", "planarReflections", "planarResolution", "cookieAtlas", "cookieLights", "screenSpaceLensFlare", "manyLights", "virtualShadows", "globalIllumination", "tracedReflections", "clusterPixelError", "clusterMemory"] as const;
 
@@ -464,7 +500,7 @@ export function pipelineTierKey(t: Readonly<QualityTier>): string {
 const VOLUMETRIC_FOG_BY_SHADER_LEVEL: Record<ShaderLevel, VolumetricFogQuality> = { low: "off", medium: "low", high: "medium" };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const TIER_KEYS = ["name", "renderScale", "antialias", "shadows", "shadowCascades", "cascadedLights", "shadowDistance", "anisotropy", "shaderLevel", "postProcessing", "bloom", "ambientOcclusion", "depthOfField", "reflectionProbes", "particles", "lights2D", "water", "volumetricFog", ...VISIBILITY_KEYS, "halfResParticles", ...RENDERING_KEYS, ...OTHER_KEYS];
+const TIER_KEYS = ["name", "renderScale", "antialias", "shadows", "shadowCascades", "cascadedLights", "shadowDistance", "anisotropy", "shaderLevel", "postProcessing", "bloom", "ambientOcclusion", "depthOfField", "reflectionProbes", "particles", "lights2D", "water", "volumetricFog", ...VISIBILITY_KEYS, "halfResParticles", ...RENDERING_KEYS, ...OTHER_KEYS, ...STREAMING_KEYS];
 
 /**
  * Read a `graphics` section leniently: bad values are reported and replaced by the default
@@ -505,6 +541,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       Object.assign(tier, VIRTUAL_SHADOWS_BEFORE);
       Object.assign(tier, GI_BEFORE); // ADR 0784 §9
       Object.assign(tier, CLUSTERS_BEFORE); // ADR 0781 §6: as before them unless written
+      if (sameNamed) Object.assign(tier, Object.fromEntries(STREAMING_KEYS.map((key) => [key, sameNamed[key]]))); // ADR 0786
       for (const key of Object.keys(t)) if (!TIER_KEYS.includes(key)) problems.push(`${at} ("${t.name}"): unknown setting "${key}".`);
       const bad = (key: string, expected: string) => problems.push(`${at} ("${t.name}"): ${key} should be ${expected}; using ${JSON.stringify(tier[key as keyof QualityTier])}.`);
       if (t.renderScale !== undefined) {
@@ -567,6 +604,32 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       if (t.clusterMemory !== undefined) {
         if (typeof t.clusterMemory === "number" && Number.isInteger(t.clusterMemory) && t.clusterMemory >= 64 && t.clusterMemory <= 4096) tier.clusterMemory = t.clusterMemory;
         else bad("clusterMemory", "a whole number from 64 to 4096");
+      }
+      // ADR 0786 §1.11, §2.1, §4.8: streaming budgets, the HLOD crossfade and crowds.
+      const between = (key: "streamingBudgetMs" | "crowdDensity" | "crowdTierDistances", min: number, max: number) => {
+        const v = t[key];
+        if (v === undefined) return;
+        if (typeof v === "number" && v >= min && v <= max) tier[key] = v;
+        else bad(key, `a number from ${min} to ${max}`);
+      };
+      const count = (key: "maxLoadingCells" | "collidersPerFrame" | "streamingMemory" | "hlodFadeFrames" | "crowdMaxVisible" | "crowdHeroes", min: number, max: number) => {
+        const v = t[key];
+        if (v === undefined) return;
+        if (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max) tier[key] = v;
+        else bad(key, `a whole number from ${min} to ${max}`);
+      };
+      between("streamingBudgetMs", 0.25, 16);
+      count("maxLoadingCells", 1, 16);
+      count("collidersPerFrame", 16, 4096);
+      count("streamingMemory", 128, 16384);
+      count("hlodFadeFrames", 0, 32);
+      between("crowdDensity", 0, 4);
+      between("crowdTierDistances", 0.25, 4);
+      count("crowdMaxVisible", 0, 20000);
+      count("crowdHeroes", 0, 64);
+      if (t.crowdShadows !== undefined) {
+        if (CROWD_SHADOWS.includes(t.crowdShadows as CrowdShadows)) tier.crowdShadows = t.crowdShadows as CrowdShadows;
+        else bad("crowdShadows", CROWD_SHADOWS.map((o) => `"${o}"`).join(", "));
       }
       if (t.dynamicResolutionMin !== undefined) {
         if (typeof t.dynamicResolutionMin === "number" && t.dynamicResolutionMin >= 0.33 && t.dynamicResolutionMin <= 1) tier.dynamicResolutionMin = t.dynamicResolutionMin;

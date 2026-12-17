@@ -75,7 +75,8 @@ const IDLE_BELOW = 0.15;
 export class CrowdSim {
   readonly agents: CrowdAgents;
   readonly stats: CrowdSimStats = { agents: 0, target: 0, byTier: new Uint32Array(6), spawned: 0, despawned: 0 };
-  private readonly grid: CrowdHashGrid;
+  /** The agents' hash grid (rebuilt each step; gameplay queries rebuild it after the step, `api.ts`). */
+  readonly grid: CrowdHashGrid;
   private readonly rng: Uint32Array;
   private readonly free: Uint16Array;
   private freeCount: number;

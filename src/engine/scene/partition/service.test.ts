@@ -1,9 +1,9 @@
 // ADR 0786 §1.4, §1.5: the streaming service: the wanted set by range and level, priorities, hysteresis, the load cap,
 // budgeted activation slices, content layers, prepare, failures, and a steady tick that allocates nothing.
 import { describe, expect, it } from "vitest";
-import { createPartitionService, type CellActivator, type CellLoader, type CellLoadSink, type PartitionService } from "./service";
+import { createPartitionService, type CellActivator, type CellLoader, type CellLoadSink, type HlodLoader, type HlodLoadSink, type PartitionService } from "./service";
 import { cellKey, cellKeyText } from "./grid";
-import { CellStateCode as S, DEFAULT_BUDGETS, DEFAULT_PARTITION, PARTITION_FORMAT, type CellKey, type CellRecord, type PartitionManifest, type StreamingBudgets } from "./types";
+import { CellStateCode as S, DEFAULT_BUDGETS, DEFAULT_PARTITION, PARTITION_FORMAT, type CellKey, type CellRecord, type HlodCellRecord, type PartitionManifest, type StreamingBudgets } from "./types";
 import { allocationsIn } from "../../tests/allocationProfile";
 
 const settings = { ...DEFAULT_PARTITION, enabled: true, levels: 2 };
@@ -256,6 +256,17 @@ describe("the streaming service (ADR 0786 §1.5)", () => {
     expect(() => service.setLayer("", "loaded")).toThrow(/always active/);
   });
 
+  it("streams every content layer from the start, before any setLayer (each starts active)", () => {
+    const key = cellKeyText(k0(1, 0), true);
+    const { service, loader } = setup(manifest(8, { [key]: [1] }, ["", "night"]));
+    const s = service.source(1);
+    s.x = 64;
+    s.z = 64;
+    settle(service, loader);
+    expect(service.stateOf(k0(1, 0))).toBe(S.ACTIVE);
+    expect(loader.log).toContain(`load ${k0(1, 0)} 2`);
+  });
+
   it("prepares a far point: resolves once its cells are active, with no budget when held", async () => {
     const { service, loader, clock } = setup(manifest(), { maxLoadingCells: 64 }, 2, 1);
     let ready = false;
@@ -313,6 +324,152 @@ describe("the streaming service (ADR 0786 §1.5)", () => {
     const runs: number[] = [];
     for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/partition\/(service|grid)\.ts/, run)).reduce((n, [, bytes]) => n + bytes, 0));
     // V8's tiering may show a few KB in one run; code that allocates each tick shows in every run.
+    expect(Math.min(...runs)).toBe(0);
+  });
+});
+
+/** HLOD proxies: "near" (one partition cell each, 600 m), "mid" (4 × 4 cells, 2,000 m), "far" (always). */
+class HlodLoads implements HlodLoader {
+  sink!: HlodLoadSink;
+  readonly loading = new Set<number>();
+  readonly log: string[] = [];
+  bind(sink: HlodLoadSink): void {
+    this.sink = sink;
+  }
+  load(h: number): void {
+    this.loading.add(h);
+    this.log.push(`load ${h}`);
+  }
+  cancel(h: number): void {
+    this.loading.delete(h);
+    this.log.push(`cancel ${h}`);
+  }
+  unload(h: number): void {
+    this.log.push(`unload ${h}`);
+  }
+  finish(): void {
+    for (const h of [...this.loading]) {
+      this.loading.delete(h);
+      this.sink.loaded(h);
+    }
+  }
+}
+
+function hlodSetup(maxLoadingCells = 4) {
+  const m = manifest(8);
+  const hlodCells: HlodCellRecord[] = [];
+  const add = (layer: number, cells: number, x: number, z: number) => {
+    const size = 128 * cells;
+    hlodCells.push({ layer, key: `${layer},${x},${z}`, bounds: [x * size, 0, z * size, (x + 1) * size, 10, (z + 1) * size], offset: 0, length: 0 });
+  };
+  for (let x = -8; x < 8; x++) for (let z = -8; z < 8; z++) add(0, 1, x, z);
+  for (let x = -2; x < 2; x++) for (let z = -2; z < 2; z++) add(1, 4, x, z);
+  add(2, 16, -1, -1);
+  const clock = new Clock();
+  const loader = new Loader();
+  const hlod = new HlodLoads();
+  const layers = [{ cells: 1, loadRange: 600 }, { cells: 4, loadRange: 2000 }, { cells: 16, loadRange: "always" as const }];
+  const service = createPartitionService({ manifest: { ...m, hlodCells }, budgets: { ...DEFAULT_BUDGETS, maxLoadingCells }, clock, loader, activator: new Activator(clock), hlod: { layers, loader: hlod } });
+  const settleBoth = (ticks = 400) => {
+    for (let i = 0; i < ticks; i++) {
+      service.tick(2);
+      loader.finish();
+      hlod.finish();
+    }
+  };
+  return { service, loader, hlod, hlodCells, settleBoth };
+}
+
+describe("the streaming service's HLOD proxies (ADR 0786 §2.1, §2.3, T21)", () => {
+  const near = (cells: readonly HlodCellRecord[], from: number) => cells.flatMap((c, h) => (c.layer === 0 && Math.hypot(Math.max(c.bounds[0] - from, 0, from - c.bounds[3]), Math.max(c.bounds[2], 0, -c.bounds[5])) <= 600 ? [h] : []));
+
+  it("loads each layer's proxies within its load range, an always layer with no source at all", () => {
+    const { service, hlodCells, settleBoth } = hlodSetup();
+    settleBoth(5);
+    // No source yet: only the far proxy is wanted.
+    expect(hlodCells.map((_, h) => service.hlodState(h)).filter((st) => st === S.LOADED)).toHaveLength(1);
+    expect(service.hlodState(hlodCells.length - 1)).toBe(S.LOADED);
+    const s = service.source(1);
+    s.x = 0;
+    s.z = 0;
+    s.predict = 0;
+    settleBoth();
+    const loaded = hlodCells.flatMap((_, h) => (service.hlodState(h) === S.LOADED ? [h] : []));
+    expect(loaded.filter((h) => hlodCells[h]!.layer === 0).sort((a, b) => a - b)).toEqual(near(hlodCells, 0).sort((a, b) => a - b));
+    expect(loaded.filter((h) => hlodCells[h]!.layer === 1)).toHaveLength(16); // every mid proxy is within 2,000 m
+    expect(service.hlodLoaded).toBe(loaded.length);
+  });
+
+  it("keeps a proxy inside its band, unloads it past it, and cancels loads no longer wanted", () => {
+    const { service, loader, hlod, hlodCells, settleBoth } = hlodSetup();
+    const s = service.source(1);
+    s.predict = 0;
+    settleBoth();
+    const edge = hlodCells.findIndex((c) => c.layer === 0 && c.key === "0,4,0"); // x 512–640: 512 m away
+    expect(service.hlodState(edge)).toBe(S.LOADED);
+    s.x = -100; // 612 m: past the range, inside the 64 m band
+    settleBoth(3);
+    expect(service.hlodState(edge)).toBe(S.LOADED);
+    s.x = -200; // 712 m: past the band
+    settleBoth(3);
+    expect(service.hlodState(edge)).toBe(S.UNLOADED);
+    expect(hlod.log).toContain(`unload ${edge}`);
+    // A load in flight is cancelled when its source moves away.
+    s.x = 0;
+    for (let i = 0; i < 100 && !hlod.loading.has(edge); i++) {
+      service.tick(2);
+      loader.finish();
+    }
+    expect(hlod.loading.has(edge)).toBe(true);
+    s.x = -2000;
+    service.tick(2);
+    expect(hlod.log).toContain(`cancel ${edge}`);
+    expect(service.hlodState(edge)).toBe(S.UNLOADED);
+  });
+
+  it("shares the load slots with cells, cells first", () => {
+    const { service, loader, hlod } = hlodSetup(2);
+    const s = service.source(1);
+    s.predict = 0;
+    service.tick(2);
+    expect(loader.loading.size).toBe(2); // the cells take both slots
+    expect(hlod.loading.size).toBe(0);
+    for (let i = 0; i < 200 && hlod.loading.size === 0; i++) {
+      loader.finish();
+      service.tick(2);
+    }
+    expect(hlod.loading.size).toBeGreaterThan(0);
+    expect(loader.loading.size + hlod.loading.size).toBeLessThanOrEqual(2);
+  });
+
+  it("counts a failed proxy load and tries again", () => {
+    const { service, hlod, hlodCells } = hlodSetup();
+    service.tick(2);
+    const far = hlodCells.length - 1;
+    expect(hlod.loading.has(far)).toBe(true);
+    hlod.loading.delete(far);
+    hlod.sink.failed(far, "gone");
+    expect(service.stats.loadFailures).toBe(1);
+    expect(service.hlodState(far)).toBe(S.UNLOADED);
+    service.tick(2);
+    expect(hlod.loading.has(far)).toBe(true);
+  });
+
+  it("allocates nothing in a steady tick with proxies loaded", async () => {
+    const { service, settleBoth } = hlodSetup();
+    const s = service.source(1);
+    s.x = 64;
+    s.z = 64;
+    settleBoth();
+    const run = () => {
+      for (let i = 0; i < 300; i++) {
+        s.x = 64 + (i % 10);
+        service.tick(2);
+      }
+    };
+    run();
+    const runs: number[] = [];
+    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/partition\/(service|grid)\.ts/, run)).reduce((n, [, bytes]) => n + bytes, 0));
     expect(Math.min(...runs)).toBe(0);
   });
 });
