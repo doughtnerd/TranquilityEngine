@@ -69,6 +69,11 @@
 // the world streamed; zero pool misses after the first lap; the content counts within ±3 % of
 // bench/nightcity/baseline-partition-<machine>.json; on a GPU, p99 within 1.25 × p50 and no streaming spike on the warm
 // laps, and GPU time at the rooftop and the corner (skipped with their reason in software rendering).
+// The crowd station (ADR 0786 §4.10): `--station crowds` runs scripts/bench/CrowdStation.ts on the city: the walkers as a
+// Crowd at 1,000, 2,500 and 5,000 agents at pose 3, 60 s at 5,000, the plaza from above, the street walk, then the 250
+// walker entities against 250 agents. It prints each view's times and agents, then the gates (compare.mjs,
+// `compareCrowdStation`): 5,000 agents against bench/nightcity/baseline-crowds-<machine>.json; on a GPU, 250 agents no
+// slower than the walkers; no pool misses or hero refusals in the 60 s.
 //
 // Capture mode (images for correctness, never timing; capture.mjs): `--capture DIR` writes PNGs of the path at fixed
 // frames, a pair each (frame F and F + 1), in a browser on this machine's GPU as --open does, with features turned off one
@@ -92,7 +97,7 @@ import { createServer } from "node:http";
 import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
-import { FEATURE_BENCHES, STREAMING_BENCHES, compare, compareCrowdStation, compareFeatureStation, comparePartitionStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatPartitionReport, formatStationComparison, formatStationReport, formatStreamingComparison, writeBaseline } from "./compare.mjs";
+import { FEATURE_BENCHES, STREAMING_BENCHES, compare, compareCrowdStation, compareFeatureStation, comparePartitionStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatCrowdReport, formatPartitionReport, formatStationComparison, formatStationReport, formatStreamingComparison, writeBaseline } from "./compare.mjs";
 import { DEFAULT_AT, TOGGLES, parseSet, patchProject, runCapture } from "./capture.mjs";
 import { PROFILE_ENV, builtPlayerKind, markPlayerKind, recordCpuProfile, wantedPlayerKind } from "./profile.mjs";
 import { countDirty, dirtyOptions } from "./dirtyCounts.mjs";
@@ -104,8 +109,8 @@ const PREFIX = "[nightcity-bench]";
 
 const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--max-define-work", "--stack", "--wait-warm", "--quiet"];
 const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights", "gi", "reflections", "laps"];
-/** The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10), many-lights (0783 §11), GI (0784 §12) and partition (0786 §1.10) ones. */
-const STATIONS = ["clusters", "shadows", "lights", "gi", "partition"];
+/** The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10), many-lights (0783 §11), GI (0784 §12), partition (0786 §1.10) and crowd (0786 §4.10) ones. */
+const STATIONS = ["clusters", "shadows", "lights", "gi", "partition", "crowds"];
 /** The partition station's world: districts a side (ADR 0786 §1.10). */
 const WORLD_SIZE = 6;
 /** Each feature station's side flag and its values (`ab`: both, on its station only). */
@@ -177,7 +182,7 @@ export function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
   if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
-  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows, lights, gi or partition");
+  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows, lights, gi, partition or crowds");
   if (o.world !== undefined && o.page.station !== "partition") throw new Error("--world belongs to --station partition");
   if (o.page.laps !== undefined && o.page.station !== "partition") throw new Error("--laps belongs to --station partition");
   if (o.page.station === "partition") {
@@ -185,6 +190,7 @@ export function parseArgs(argv) {
     if (!Number.isInteger(o.world) || o.world < 1 || o.world > 16) throw new Error("--world is a whole number of districts a side, 1 to 16");
     if (["pairs", "clusters", "turn"].some((k) => o.page[k] !== undefined)) throw new Error("--pairs, --clusters and --turn aren't the partition station's (it has --laps and --still)");
   }
+  if (o.page.station === "crowds" && ["pairs", "clusters", "turn"].some((k) => o.page[k] !== undefined)) throw new Error("--pairs, --clusters and --turn aren't the crowd station's (it has --still)");
   if (o.page.clusters !== undefined && !["ab", "on", "off"].includes(o.page.clusters)) throw new Error("--clusters is ab, on or off");
   if (o.page.shadows !== undefined && !["ab", "vsm", "cascades"].includes(o.page.shadows)) throw new Error("--shadows is vsm or cascades (ab: both, on --station shadows)");
   if (o.page.lights !== undefined && !["ab", "sampled", "clustered"].includes(o.page.lights)) throw new Error("--lights is sampled or clustered (ab: both, on --station lights)");
@@ -536,6 +542,7 @@ function waitForPosted(url, onReport, o) {
 export function formatReport(r) {
   if (r.bench === "clusters") return formatStationReport(r);
   if (r.bench === "partition") return formatPartitionReport(r);
+  if (r.bench === "crowds") return formatCrowdReport(r);
   if (FEATURE_BENCHES.includes(r.bench)) return formatFeatureStationReport(r);
   const ms = (p) => (p ? `${p.p50.toFixed(2)} / ${p.p95.toFixed(2)} / ${p.p99.toFixed(2)}` : "n/a");
   const adapter = r.adapter.description || [r.adapter.vendor, r.adapter.architecture].filter(Boolean).join(" ") || r.adapter.webgl || "unknown";

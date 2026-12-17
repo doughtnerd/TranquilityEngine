@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compare, compareCrowdStation, compareFeatureStation, comparePartitionStation, compareStation, formatComparison, formatPartitionReport, formatStreamingComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, framesToReference, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
+import { compare, compareCrowdStation, compareFeatureStation, comparePartitionStation, compareStation, formatComparison, formatCrowdReport, formatPartitionReport, formatStreamingComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, framesToReference, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
 
 /** A report with one mode, `over` replacing any of its numbers. */
 function report({ software = true, gpu = null, cpu = 10, draws = 400, tris = 100_000, modes, ...rest } = {}) {
@@ -700,6 +700,19 @@ test("crowd station: 5,000 agents against the baseline, 250 agents against 250 w
   const soft = compareCrowdStation(crowdReport({ software: true, crowd: { p50: 9, p95: 9, p99: 9 }, allocations: { seconds: 20, poolMisses: 5, heroRefusals: 0 } }), null);
   assert.deepEqual(soft.regressions, []);
   assert.deepEqual(soft.skipped.map((s) => s.gate), ["5,000 agents hold the frame-time gate", "250 agents no slower than 250 walkers", "zero allocations in 60 s"]);
+});
+
+test("crowd station: the report prints each view's agents and the 60 s run's counters", () => {
+  const counts = { agents: 5000, target: 5000, byTier: [3, 40, 900, 2000, 1500, 557], visible: 4443, simMs: { p50: 1.2, max: 2.5 }, promotions: 7, demotions: 6, refusals: 0 };
+  const r = crowdReport({ allocations: { seconds: 60, poolMisses: 0, heroRefusals: 0, agents: 5000 } });
+  r.views.crowd5000 = { ...r.views.crowd5000, mode: "crowd", asked: 5000, crowd: counts };
+  r.ab.walkers = { ...r.ab.walkers, mode: "walkers", asked: 250, crowd: null };
+  const text = formatCrowdReport(r);
+  assert.match(text, /crowd station, tier High, webgpu/);
+  assert.match(text, /crowd5000 .* 5000 \(4443\) +1\.20 \(2\.50\) +7 \/ 6 \/ 0/);
+  assert.match(text, /a\/b walkers .* 250 walkers/);
+  assert.match(text, /60 s at 5000 agents: 0 pool misses, 0 hero refusals/);
+  assert.match(formatCrowdReport({ ...r, crowdRan: false }), /THE CROWD NEVER RAN/);
 });
 
 test("the command gates a partition report without a baseline (its counter gates need none)", () => {

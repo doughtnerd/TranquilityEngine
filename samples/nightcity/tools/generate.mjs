@@ -59,6 +59,14 @@ const AC_PER_BUILDING = [3, 4], WATER_TANK_CHANCE = 0.4, ANTENNA_CHANCE = 0.3, P
 const PLAZA_BENCHES = 16, PLAZA_BOLLARDS = 40;
 // Crowds: walkers on the sidewalks, round their block.
 const WALKERS = 250;
+/**
+ * The same walkers as a Crowd (ADR 0786 §4.10): the agents' pool, with room over the crowd station's 5,000 (density 20)
+ * so a full city never asks for more than it holds, and its range, which takes in every lane from anywhere in the city
+ * (its diagonal is about 840 m), so a count is the same wherever the camera is.
+ */
+const CROWD_CAPACITY = 6000, CROWD_RANGE = 900;
+/** The walk clip's root speed at rate 1, m/s: the walkers' graph blends to it, and the crowd set gives it to its agents. */
+const WALK_CLIP_SPEED = 1.322;
 // Atmosphere.
 const STEAM_VENTS = 40, ALLEY_HAZE = 24;
 /** One reflection probe per PROBE_SPAN × PROBE_SPAN blocks (refreshed on load). */
@@ -233,7 +241,7 @@ write("graphs/walker.animgraph.json", {
     { id: "idle", family: "sources", kind: "clipPlayer", params: { clip: "asset:clips/idle.anim.json" } },
     { id: "walk", family: "sources", kind: "clipPlayer", params: { clip: "asset:clips/walk.anim.json" } },
     { id: "brisk", family: "sources", kind: "clipPlayer", params: { clip: "asset:clips/walk.anim.json", speed: 1.4 } },
-    { id: "move", family: "sources", kind: "blendSpace1D", name: "Locomotion by speed", inputs: ["idle", "walk", "brisk"], params: { x: "speed", coords: [0, 1.322, 1.851] } },
+    { id: "move", family: "sources", kind: "blendSpace1D", name: "Locomotion by speed", inputs: ["idle", "walk", "brisk"], params: { x: "speed", coords: [0, WALK_CLIP_SPEED, 1.851] } },
   ],
 }, "the walkers' graph: idle, walk and brisk walk blended by speed");
 for (const jacket of Object.keys(JACKETS))
@@ -588,6 +596,17 @@ for (let k = 0; k < SHADOW_SPOTS; k++) {
     counts.walkers++;
   }
 }
+// The walkers as a Crowd (ADR 0786 §4.10): the Rigged Figure in its four jackets on the sidewalk lanes, as typed-array
+// agents instead of entities. Inactive: the walkers above stay the city's crowd, and the crowd station (scripts/bench/
+// CrowdStation.ts) switches between the two for its A/B. No random draws, so the rest of the city's files stay as they were.
+if (!district)
+  add({
+    ...node("crowd-agents", "Crowd Agents", null, [
+      T(),
+      C("engine.Crowd", { set: "asset:crowd/walkers.crowdset.json", lanes: "asset:crowd/sidewalks.crowdlanes.json", capacity: CROWD_CAPACITY, seed: 1, density: 1, range: CROWD_RANGE }),
+    ]),
+    active: false,
+  });
 
 // --- Atmosphere: fog volumes (steam from the vents, haze in the back courts), reflection probes ------------------------
 
@@ -917,6 +936,18 @@ if (district) {
 
   // The crowd's lanes (ADR 0786 §4.10), from the blocks alone.
   write("crowd/sidewalks.crowdlanes.json", lanesText(sidewalkLanes({ blocks: BLOCKS, block: BLOCK, pitch: PITCH, sidewalk: SIDEWALK, curb: CURB, agents: WALKERS })), "the crowd's sidewalk lanes: a loop round each block and the crossings between them (lanes.mjs)");
+  // The crowd set: one archetype, the walkers' figure, its jackets as variants and their idle and walk clips.
+  write("crowd/walkers.crowdset.json", {
+    format: "myco.crowdset@1",
+    archetypes: [{
+      model: "asset:models/RiggedFigure.glb",
+      variants: Object.values(JACKETS).map((c) => [c]),
+      clips: [{ name: "idle", clip: "asset:clips/idle.anim.json", speed: 0 }, { name: "walk", clip: "asset:clips/walk.anim.json", speed: WALK_CLIP_SPEED }],
+      tierDistances: [6, 40, 120, 250],
+      weight: 1,
+      radius: 0.3,
+    }],
+  }, "the crowd set: the walkers' figure, its four jackets and its clips, for the Crowd Agents node (ADR 0786 §4.10)");
 }
 
 // Materials last (their files are listed with the rest).
