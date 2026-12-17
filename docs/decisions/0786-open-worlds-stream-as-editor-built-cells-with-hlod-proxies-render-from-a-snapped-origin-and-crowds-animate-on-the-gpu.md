@@ -1005,3 +1005,36 @@ T28, T29, T30, T21, T23 and T26 on `claude/m8-wave3` (2026-12-17). T20, T22, T24
   arithmetic at fractional positions (about 130 bytes a frame; the service's own test uses whole-number positions).
 - **To measure:** S1 (the defaults above), HLOD streaming bytes and selection cost at the night city's scale, crowd
   queries' cost at 5,000 agents.
+
+## As built: wave 4 (T31, T32, T33, T35)
+
+- **T31.** `generate.mjs --world N` (`world.mjs`) writes N × N districts outside the sample (`test-results/nightcity-world/`):
+  each is the city, built by the same generator with a seed of its own (the module is imported once per district with a
+  query), under a `District i,j` node at its centre, ids prefixed; eight 2,048² facade sets (`textures/sets/<k>/`, the
+  1,024² maps drawn at twice the size, nearest); the road's margin dropped so districts share border streets;
+  `settings.partition` at §1.11's 128 m cells and 256 m activation. A 2 × 2 world partitions headless in under a minute
+  (142 cells, 63,301 draw rows, 5,424 actor nodes). The world's corner at ±1,776 m can't hold (2,400, 1.7, 2,400); the
+  corner station is the last crossing, (1,702, 1.7, 1,702), 2.4 km out. The sample gains
+  `crowd/sidewalks.crowdlanes.json` (`lanes.mjs`: a loop down the middle of each sidewalk, two crossings per street
+  between blocks, density 1 = the 250 walkers) and two crowd views ("crowd", pose 3; "overhead"); its other files are
+  byte-identical. `PartitionStation.ts` (drive laps there and back at 30 m/s, teleport without then with hold, rooftop,
+  corner) reports streaming ms, cells pending, frames over budget, spikes (over 2 × the median and counted over budget
+  by the service) and pool misses per view. `compare.mjs`: `comparePartitionStation` (world streams, pool misses after
+  the first lap, counts ±3 % per station, and on a GPU p99 ≤ 1.25 × p50, no spike, GPU p95 at rooftop and corner) and
+  `compareCrowdStation` (5,000 agents against the baseline, 250 agents against 250 walkers, no pool miss or hero
+  refusal in 60 s); timing gates skip in software rendering. `run.mjs --station partition [--world N] [--laps N]`
+  generates, partitions, exports and serves (with range reads). Not built: the crowd station's page script and the
+  walker/crowd A/B mode, which wait for the `Crowd` component.
+- **T32.** `tiles.ts`: a tile's grid key in `Terrain.tile` ([ix, iz], packed to a small integer), `tileProblems` (duplicate
+  keys, origins off the grid, mismatched size or resolution), `weldTileSeams` (shared border samples averaged), and
+  `TileSet`, which places each visible tile's selection and re-selects with its neighbours' edge levels until they agree
+  (≤ 1 level across a seam, stitch bits set there). `quadtree.select` takes the neighbours' edge levels; `edgeLevels`
+  writes a selection's. Tiles are actors to the classifier, so each tile's `TerrainCollider` streams with its cell.
+  `weldTileSeams` is a tool function, not yet run on import. A navmesh per tile waits for navigation's thaw.
+- **T33.** `serve.mjs` streams from disk with byte ranges (206, 416, HEAD), so a multi-gigabyte archive isn't read
+  whole. The Node export runs a partition step (`export/partition.ts`, `partitionNode.ts`): a scene whose settings
+  partition it ships its build as `<scene>.partition/` (from the editor's cache when it is current, built otherwise),
+  replacing older copies, the manifest regenerated. The editor's Export isn't wired to it yet.
+- **T35.** `scene/partition/recycle.ts`: `Streaming.recycle` opts a prefab instance into a pool per prefab and overrides
+  (16 each by default); a recycled instance is parked inactive and comes back with its subtree's active flags, local
+  poses and components' declared fields as they were made, and its new pose. Data components keep their values.
