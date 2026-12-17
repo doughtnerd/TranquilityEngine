@@ -77,12 +77,13 @@ export function tileProblems(tiles: readonly TileFacts[], cellSize: number | nul
 }
 
 /**
- * Make the samples tiles `a` and `b` share along an edge equal (their mean), `b` being `a`'s neighbour on `side` of `a`
- * (`TileSide`; `b` at `a`'s key + 1 along x for `PosX`). Both must have the same resolution. Returns how many samples
- * differed. Call it on loaded heights before a seam is drawn or collided against; the heightfields and the drawn edges
- * then agree.
+ * Make the samples tiles `a` and `b` share along an edge equal, `b` being `a`'s neighbour on `side` of `a` (`TileSide`;
+ * `b` at `a`'s key + 1 along x for `PosX`): their mean (`keep` "both", for two tiles made apart, such as imports), or
+ * `a`'s (`keep` "a", when only `a` was edited: a brush stroke along the seam then moves both edges the whole way). Both
+ * must have the same resolution. Returns how many samples differed. The editor runs it whenever it writes a tile's
+ * heights (`terrainEditing.ts`'s `weldTerrainTile`), so the heightfields and the drawn edges agree.
  */
-export function weldTileSeams(a: Heightmap, b: Heightmap, side: TileSide): number {
+export function weldTileSeams(a: Heightmap, b: Heightmap, side: TileSide, keep: "both" | "a" = "both"): number {
   if (a.resolution !== b.resolution) throw new Error(`terrain tiles of ${a.resolution} and ${b.resolution} samples a side can't be welded`);
   const n = a.resolution, last = n - 1;
   let changed = 0;
@@ -94,9 +95,9 @@ export function weldTileSeams(a: Heightmap, b: Heightmap, side: TileSide): numbe
     else (ia = k), (ib = last * n + k);
     const ha = a.data[ia]!, hb = b.data[ib]!;
     if (ha === hb) continue;
-    const mean = Math.round((ha + hb) / 2);
-    a.data[ia] = mean;
-    b.data[ib] = mean;
+    const welded = keep === "a" ? ha : Math.round((ha + hb) / 2);
+    a.data[ia] = welded;
+    b.data[ib] = welded;
     changed++;
   }
   return changed;
