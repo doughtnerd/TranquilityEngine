@@ -25,6 +25,14 @@
  *
  * `mlPunctualTerms` returns the per-colour-channel factors (the colour multiplies them; `F` is per channel), so the shade
  * pass keeps diffuse and specular apart and demodulated (§1): `diffuse = colour × x`, `specular = colour × F(VdotH) × y`.
+ *
+ * **An area light's sample** (ADR 0783 §3, T23; the talk's p. 28–29): the shape is split into 4 cells (a rectangle's and
+ * a disc's quadrants, a tube's lengthwise quarters: `lights/areaShapes.ts`'s `sampleCell`), and a sample picks one by the
+ * 2 × 2 visibility bitmask its tile's visible list kept for the light (`mlAreaCellPick`: a cell seen lit weighs 1, one
+ * not seen `AREA_HIDDEN_SHARE`, all equal without a mask), then a point uniformly in it (`mlAreaCellUv` into the shape's
+ * square, `mlAreaPoint`, the KSL twin of `samplePoint`). The sample's weight is multiplied by `¼ / p(cell)`, so the
+ * visible share the samples estimate is the shape's (by area) whatever the steering, and the shade pass multiplies it
+ * by the shape's analytic LTC integral: shadowing apart from shading, as the talk's p. 32 (Heitz et al. 2018).
  */
 import { AREA_SHAPE_FUNCTIONS } from "../lights/areaShapes";
 import { shaderSource } from "../shaderSource/shaderSource";
@@ -32,6 +40,11 @@ import { shaderSource } from "../shaderSource/shaderSource";
 /** Babylon's `Epsilon` (`helperFunctions`) and `MINIMUMVARIANCE` (`pbrHelperFunctions`). */
 export const BABYLON_EPSILON = 0.0000001;
 export const BABYLON_MINIMUM_VARIANCE = 0.0005;
+/**
+ * How likely an area light's cell is to be picked, against 1 for a cell its visible list saw lit, where it saw none lit
+ * (`mlAreaCellPick`). Above 0 so every cell keeps a chance and the estimate stays unbiased.
+ */
+const AREA_HIDDEN_SHARE = 0.25;
 
 export const LIGHT_EVAL = shaderSource(
   AREA_SHAPE_FUNCTIONS,
@@ -39,6 +52,7 @@ export const LIGHT_EVAL = shaderSource(
 CONST(KF, ML_PI) = 3.14159265358979;
 CONST(KF, ML_EPSILON) = ${BABYLON_EPSILON.toExponential()};
 CONST(KF, ML_MINIMUM_VARIANCE) = ${BABYLON_MINIMUM_VARIANCE};
+CONST(KF, ML_AREA_HIDDEN_SHARE) = ${AREA_HIDDEN_SHARE};
 
 FN(KF, mlDistanceFalloff, KF distanceSquared, KF inverseSquaredRange) {
   VAR(KF, factor) = distanceSquared * inverseSquaredRange;
@@ -131,6 +145,91 @@ FN(KF, mlAreaSpecularChannel, KF lightColor, KF f0, KF f90, KV2 fresnel, KF form
 
 FN(KF, mlLuminance, KV3 c) {
   return dot(c, KV3(0.2126, 0.7152, 0.0722));
+}
+
+FN(KV2, mlAreaCellPick, KU mask, KF u) {
+  VAR(KF, w0) = 1.0;
+  VAR(KF, w1) = 1.0;
+  VAR(KF, w2) = 1.0;
+  VAR(KF, w3) = 1.0;
+  if (mask != 0u) {
+    w0 = select(ML_AREA_HIDDEN_SHARE, 1.0, (mask & 1u) != 0u);
+    w1 = select(ML_AREA_HIDDEN_SHARE, 1.0, (mask & 2u) != 0u);
+    w2 = select(ML_AREA_HIDDEN_SHARE, 1.0, (mask & 4u) != 0u);
+    w3 = select(ML_AREA_HIDDEN_SHARE, 1.0, (mask & 8u) != 0u);
+  }
+  VAR(KF, total) = w0 + w1 + w2 + w3;
+  VAR(KF, x) = u * total;
+  if (x < w0) {
+    return KV2(0.0, w0 / total);
+  }
+  if (x < w0 + w1) {
+    return KV2(1.0, w1 / total);
+  }
+  if (x < w0 + w1 + w2) {
+    return KV2(2.0, w2 / total);
+  }
+  return KV2(3.0, w3 / total);
+}
+
+FN(KV2, mlAreaCellUv, KF shape, KF cell, KF u1, KF u2) {
+  if (shape > 1.5) {
+    return KV2((cell + u1) * 0.25, u2);
+  }
+  VAR(KU, c) = KU(cell);
+  return KV2((KF(c % 2u) + u1) * 0.5, (KF(c / 2u) + u2) * 0.5);
+}
+
+FN(KV3, mlAreaPoint, KF shape, KV3 center, KV3 halfX, KV3 halfY, KV2 uv) {
+  VAR(KF, hw) = length(halfX);
+  VAR(KF, hh) = length(halfY);
+  VAR(KV3, x) = halfX * (1.0 / max(hw, 1e-9));
+  VAR(KV3, y) = halfY * (1.0 / max(hh, 1e-9));
+  VAR(KV3, z) = cross(x, y);
+  VAR(KF, a) = (2.0 * uv.x - 1.0) * hw;
+  VAR(KF, b) = (2.0 * uv.y - 1.0) * hh;
+  VAR(KF, along) = 0.0;
+  if (shape > 1.5) {
+    VAR(KF, r) = hh;
+    VAR(KF, cap) = r * 0.5;
+    VAR(KF, s) = uv.x * (2.0 * cap + 2.0 * hw);
+    VAR(KF, angle) = 2.0 * ML_PI * uv.y;
+    VAR(KF, ca) = cos(angle);
+    VAR(KF, sa) = sin(angle);
+    if (s < cap || s >= cap + 2.0 * hw) {
+      VAR(KF, rr) = r * sqrt(min(s / max(cap, 1e-9), 1.0));
+      a = -hw;
+      if (s >= cap) {
+        rr = r * sqrt(clamp((s - cap - 2.0 * hw) / max(cap, 1e-9), 0.0, 1.0));
+        a = hw;
+      }
+      b = rr * ca;
+      along = rr * sa;
+    } else {
+      a = s - cap - hw;
+      b = r * ca;
+      along = r * sa;
+    }
+  } else {
+    if (shape > 0.5) {
+      VAR(KF, sx) = 2.0 * uv.x - 1.0;
+      VAR(KF, sy) = 2.0 * uv.y - 1.0;
+      VAR(KF, rr) = 0.0;
+      VAR(KF, phi) = 0.0;
+      if (abs(sx) > abs(sy)) {
+        rr = sx;
+        phi = ML_PI * 0.25 * (sy / sx);
+      } else {
+        if (abs(sy) > 0.0) {
+          rr = sy;
+          phi = ML_PI * 0.5 - ML_PI * 0.25 * (sx / sy);
+        }
+      }
+      a = rr * cos(phi) * hw;
+      b = rr * sin(phi) * hh;
+    }
+  }
+  return center + x * a + y * b + z * along;
 }
 `,
 );
