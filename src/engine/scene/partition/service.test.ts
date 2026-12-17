@@ -256,6 +256,17 @@ describe("the streaming service (ADR 0786 §1.5)", () => {
     expect(() => service.setLayer("", "loaded")).toThrow(/always active/);
   });
 
+  it("streams every content layer from the start, before any setLayer (each starts active)", () => {
+    const key = cellKeyText(k0(1, 0), true);
+    const { service, loader } = setup(manifest(8, { [key]: [1] }, ["", "night"]));
+    const s = service.source(1);
+    s.x = 64;
+    s.z = 64;
+    settle(service, loader);
+    expect(service.stateOf(k0(1, 0))).toBe(S.ACTIVE);
+    expect(loader.log).toContain(`load ${k0(1, 0)} 2`);
+  });
+
   it("prepares a far point: resolves once its cells are active, with no budget when held", async () => {
     const { service, loader, clock } = setup(manifest(), { maxLoadingCells: 64 }, 2, 1);
     let ready = false;

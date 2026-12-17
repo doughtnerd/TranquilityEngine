@@ -1,0 +1,314 @@
+/**
+ * A streamed World (ADR 0786 §1.5, T28): the pieces of waves 1 and 2 put together for one partitioned scene in one
+ * World. `openPartition` runs while the scene loads (it reads the manifest and opens `cells.mycocells` in the cell
+ * loader worker); `PartitionRuntime` starts at the scene's swap and, once a frame after transform propagation
+ * (`World._afterPropagation`, which also runs in held and activating frames, so a held `prepare` keeps streaming):
+ * reads the sources, ticks the service within the tier's budget, ticks asset residency, the physics freezer and the
+ * HLOD selection, and refreshes the stats. Activation goes through `activation.ts` with the World's actors
+ * (`cellActors.ts`) and the ports the renderer and physics provide (`ports.ts`).
+ *
+ * The runtime stops when its scene node goes (a replacing load, an unload) or its World is torn down: active cells are
+ * deactivated at once (actors destroyed, cell bodies removed, rows hidden), loads cancelled, buffers returned, the
+ * worker stopped, held preparations released.
+ *
+ * Per World, `partitionWorld(world)` keeps what outlives a runtime: the public listeners and layer states set before the
+ * partition started, and the stats record. Renderer-free. Internal: `WorldPartition` is the public facade.
+ */
+import type { GameObject } from "../../core/GameObject";
+import type { World } from "../../core/World";
+import type { WorldChange } from "../../core/worldLifecycle";
+import { Assets, fetchAssetBytes } from "../Assets";
+import { splitSpriteRef } from "../importSettings";
+import { isModelPath, loadModel, type ModelData } from "../models";
+import { createCellActivator } from "./activation";
+import type { CellActivator } from "./service";
+import { AssetResidency, type AssetLoadPort } from "./assetResidency";
+import { BufferPool } from "./bufferPool";
+import { WorldCellActors } from "./cellActors";
+import { openCellLoader, type StreamedCellLoader } from "./cellLoader";
+import { serveCellLoader, type CellWorkerPort, type CellWorkerReply, type CellWorkerRequest } from "./cellLoaderCore";
+import type { PartitionBuildPaths } from "./files";
+import { parseCellKey } from "./grid";
+import { partitionPorts, type PartitionPhysics } from "./ports";
+import { createPartitionService, type PartitionService, type StreamingClock } from "./service";
+import { StreamingSources, type PointSource } from "./sources";
+import { createPartitionStats, refreshPartitionStats, type WorldPartitionStats } from "./stats";
+import { DEFAULT_BUDGETS, PARTITION_FORMAT, type CellKey, type LayerState, type PartitionManifest, type StreamingBudgets } from "./types";
+
+/** A cell as the public API reports it (`WorldPartition.onCellActivated`). One object per cell, made once. */
+export interface PartitionCell {
+  /** `"L,x,z"` (`"L,x,y,z"` when the partition isn't 2D). */
+  readonly key: string;
+  /** Its content's bounds, world space. */
+  readonly bounds: { readonly min: { readonly x: number; readonly y: number; readonly z: number }; readonly max: { readonly x: number; readonly y: number; readonly z: number } };
+}
+
+/** A public cell listener. */
+export type PartitionCellListener = (cell: PartitionCell) => void;
+
+/** What a World keeps of its partition across runtimes. */
+export interface PartitionWorldState {
+  runtime: PartitionRuntime | null;
+  readonly activated: Set<PartitionCellListener>;
+  readonly deactivating: Set<PartitionCellListener>;
+  /** Layer states set while no partition ran (or for layers the running one hasn't got), applied at its start. */
+  readonly layers: Map<string, LayerState>;
+  readonly stats: WorldPartitionStats;
+}
+
+const states = new WeakMap<World, PartitionWorldState>();
+
+/** @internal `world`'s partition state (made on first use). */
+export function partitionWorld(world: World): PartitionWorldState {
+  let s = states.get(world);
+  if (!s) states.set(world, (s = { runtime: null, activated: new Set(), deactivating: new Set(), layers: new Map(), stats: createPartitionStats() }));
+  return s;
+}
+
+const clock: StreamingClock = { now: () => performance.now() };
+
+/** Residency's loads through `Assets` and the model loader (0090). Textures and materials load as their rows draw. */
+const assetPort: AssetLoadPort = {
+  async load(ref: string): Promise<number> {
+    const path = splitSpriteRef(ref).path;
+    if (!isModelPath(path) || !Assets.has(path)) return 0;
+    return modelBytes(await loadModel(path));
+  },
+  // The model cache has no unload yet: a released model stays cached (an open gap of 0786's residency).
+  release(): void {},
+};
+
+function modelBytes(model: ModelData): number {
+  let n = 0;
+  for (const m of model.meshes) {
+    const d = m.data;
+    n += d.positions.byteLength + d.indices.byteLength + (d.normals?.byteLength ?? 0) + (d.uvs?.byteLength ?? 0) + (d.uvs2?.byteLength ?? 0) + (d.colors?.byteLength ?? 0) + (m.tangents?.byteLength ?? 0);
+  }
+  return n;
+}
+
+type LoaderPort = CellWorkerPort<CellWorkerReply, CellWorkerRequest> & { terminate?(): void };
+
+/**
+ * The cell loader's worker: a module Worker in a browser; in-thread elsewhere (a dedicated server, Node tests): the
+ * worker's own core on a MessageChannel, reading the archive once through `Assets`' URL.
+ */
+function cellWorker(): LoaderPort {
+  if (typeof Worker !== "undefined" && typeof window !== "undefined") return new Worker(new URL("./cellLoader.worker.ts", import.meta.url), { type: "module" }) as unknown as LoaderPort;
+  const channel = new MessageChannel();
+  let archive: Promise<Uint8Array> | null = null;
+  let at = "";
+  serveCellLoader(channel.port2 as unknown as CellWorkerPort<CellWorkerRequest, CellWorkerReply>, async (url, offset, length) => {
+    if (url !== at || !archive) (at = url), (archive = fetchAssetBytes(url));
+    const bytes = await archive;
+    if (offset + length > bytes.byteLength) throw new Error(`${url}: ${bytes.byteLength} bytes, wanted ${length} at ${offset}`);
+    return bytes.subarray(offset, offset + length);
+  });
+  const port = channel.port1 as unknown as LoaderPort;
+  port.terminate = () => {
+    channel.port1.close();
+    channel.port2.close();
+  };
+  return port;
+}
+
+/** A partition opened for a scene load: its manifest read and its archive open, before the swap. */
+export interface OpenedPartition {
+  readonly paths: PartitionBuildPaths;
+  readonly manifest: PartitionManifest;
+  readonly loader: StreamedCellLoader;
+  readonly pool: BufferPool;
+  readonly residency: AssetResidency;
+  readonly budgets: StreamingBudgets;
+  /** Stops the worker (the load was cancelled before its swap). */
+  dispose(): void;
+}
+
+/** Reads `paths`' manifest and opens its archive. Rejects for a manifest of another format or an archive that won't open. */
+export async function openPartition(paths: PartitionBuildPaths): Promise<OpenedPartition> {
+  const manifest = Assets.json<PartitionManifest>(paths.manifest);
+  if (manifest?.format !== PARTITION_FORMAT) throw new Error(`${paths.manifest} isn't a partition build (${PARTITION_FORMAT}); build the partition again.`);
+  // The tier's record (rewritten in place by its port when the tier changes), else a copy of the defaults.
+  const budgets = partitionPorts().budgets?.() ?? { ...DEFAULT_BUDGETS };
+  const pool = new BufferPool();
+  const residency = new AssetResidency(manifest.assets, assetPort, clock, { budgetBytes: budgets.streamingMemory });
+  const port = cellWorker();
+  try {
+    const loader = await openCellLoader({ port, url: Assets.url(paths.cells), manifest, pool, residency });
+    return { paths, manifest, loader, pool, residency, budgets, dispose: () => loader.dispose() };
+  } catch (err) {
+    port.terminate?.();
+    throw err;
+  }
+}
+
+/** A partitioned scene streaming in its World (made at the scene's swap by `startPartition`). */
+export class PartitionRuntime {
+  readonly service: PartitionService;
+  readonly manifest: PartitionManifest;
+  /** Public cell records by manifest index. */
+  readonly cells: readonly PartitionCell[];
+  private readonly byKey = new Map<CellKey, PartitionCell>();
+  private readonly sources: StreamingSources;
+  private readonly camera: PointSource | null;
+  private readonly physics: PartitionPhysics | null;
+  private readonly budgets: { -readonly [K in keyof StreamingBudgets]: StreamingBudgets[K] };
+  private readonly removeHook: () => void;
+  private readonly onWorldChange = (change: WorldChange): void => {
+    if (change.state === "destroyed") this.dispose();
+  };
+  private readonly activator: CellActivator;
+  private activeLayers = 0xffffffff;
+  private holds = 0;
+  private readonly waiting = new Set<() => void>();
+  private disposed = false;
+
+  constructor(
+    private readonly world: World,
+    private readonly sceneNode: GameObject,
+    scenePath: string,
+    private readonly opened: OpenedPartition,
+    private readonly state: PartitionWorldState,
+  ) {
+    const ports = partitionPorts();
+    this.manifest = opened.manifest;
+    const settings = this.manifest.settings;
+    this.budgets = opened.budgets;
+    this.camera = ports.camera?.(world) ?? null;
+    this.physics = ports.physics?.(world, settings) ?? null;
+    const activator = (this.activator = createCellActivator({
+      cells: opened.loader,
+      budgets: this.budgets,
+      clock,
+      rows: ports.rows?.(world) ?? null,
+      colliders: this.physics?.colliders ?? null,
+      actors: new WorldCellActors(world, scenePath, sceneNode),
+      layers: () => this.activeLayers,
+    }));
+    this.service = createPartitionService({ manifest: this.manifest, budgets: this.budgets, clock, loader: opened.loader, activator, view: ports.view?.(world) ?? null });
+    this.sources = new StreamingSources(this.service);
+    this.cells = this.manifest.cells.map((c) => {
+      const b = c.bounds;
+      const cell: PartitionCell = Object.freeze({ key: c.key, bounds: Object.freeze({ min: Object.freeze({ x: b[0], y: b[1], z: b[2] }), max: Object.freeze({ x: b[3], y: b[4], z: b[5] }) }) });
+      this.byKey.set(parseCellKey(c.key), cell);
+      return cell;
+    });
+    this.service.onCellActivated((key) => this.emit(this.state.activated, key));
+    this.service.onCellDeactivating((key) => this.emit(this.state.deactivating, key));
+    for (const [name, layerState] of state.layers) if (this.manifest.layers.includes(name)) this.setLayer(name, layerState);
+    this.removeHook = world._afterPropagation(() => this.tick());
+    world._lifecycleListeners.add(this.onWorldChange);
+    state.runtime = this;
+  }
+
+  /** The partition's content layers by name (index 0 is the default layer, ""). */
+  hasLayer(name: string): boolean {
+    return this.manifest.layers.includes(name) || (name === "" && this.manifest.layers.length === 0);
+  }
+
+  setLayer(name: string, layerState: LayerState): void {
+    this.service.setLayer(name, layerState);
+    let mask = 0;
+    const names = this.manifest.layers.length ? this.manifest.layers : [""];
+    for (let i = 0; i < names.length && i < 32; i++) if (this.service.layer(names[i]!) === "active") mask |= 1 << i;
+    this.activeLayers = mask >>> 0;
+  }
+
+  /**
+   * Loads and activates the cells within `radius` of a point; with `hold` the World holds (0615) until they are active
+   * and then activates again. Resolves once they are active, or when the partition stops.
+   */
+  prepare(x: number, y: number, z: number, radius: number | undefined, hold: boolean): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    const ready = this.service.prepare(x, y, z, { radius, hold });
+    const held = hold && this.world._lifecycle.holdForStreaming();
+    if (held) this.holds++;
+    return new Promise<void>((resolve) => {
+      const done = (): void => {
+        if (!this.waiting.delete(done)) return;
+        if (held && --this.holds === 0) this.release();
+        resolve();
+      };
+      this.waiting.add(done);
+      ready.then(done);
+    });
+  }
+
+  /** One frame's streaming. */
+  private tick(): void {
+    if (this.disposed) return;
+    if (!this.sceneNode.isValid) return this.dispose();
+    const start = clock.now();
+    const tierBudgets = partitionPorts().budgets?.(); // brings the tier's record up to date
+    if (tierBudgets && tierBudgets !== this.budgets) copyBudgets(tierBudgets, this.budgets);
+    this.sources.update(this.world, this.world.time.unscaledDeltaTime, this.camera);
+    this.service.tick(this.budgets.streamingBudgetMs);
+    this.opened.residency.tick();
+    this.physics?.tick(start, this.service);
+    refreshPartitionStats(this.state.stats, {
+      service: this.service.stats,
+      pool: this.opened.pool.stats,
+      residency: this.opened.residency.stats,
+      loader: this.opened.loader.stats,
+      frozenBodies: this.physics?.frozenBodies ?? 0,
+      frameMs: clock.now() - start,
+    });
+  }
+
+  /** Stops streaming: every active cell deactivated at once, loads ended, the worker stopped, holds released. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.removeHook();
+    this.world._lifecycleListeners.delete(this.onWorldChange);
+    for (let i = 0; i < this.manifest.cells.length; i++) {
+      const key = parseCellKey(this.manifest.cells[i]!.key);
+      if (this.service.stateOf(key) >= 3) this.deactivateNow(key);
+    }
+    this.physics?.dispose();
+    this.opened.dispose();
+    for (const done of [...this.waiting]) done();
+    if (this.state.runtime === this) this.state.runtime = null;
+  }
+
+  private deactivateNow(key: CellKey): void {
+    try {
+      this.activator.deactivate(key, Infinity); // no budget: an infinite deadline
+    } catch (err) {
+      console.error("[myco] partition: a cell failed to deactivate as its partition stopped:", err);
+    }
+  }
+
+  private release(): void {
+    if (!this.world._lifecycle.alive) return;
+    this.world._lifecycle.activate().catch(() => {});
+  }
+
+  private emit(listeners: ReadonlySet<PartitionCellListener>, key: CellKey): void {
+    const cell = this.byKey.get(key);
+    if (!cell) return;
+    for (const l of listeners) {
+      try {
+        l(cell);
+      } catch (err) {
+        console.error(`[myco] A WorldPartition cell listener threw (cell ${cell.key}):`, err);
+      }
+    }
+  }
+}
+
+function copyBudgets(from: StreamingBudgets, to: { -readonly [K in keyof StreamingBudgets]: StreamingBudgets[K] }): void {
+  to.streamingBudgetMs = from.streamingBudgetMs;
+  to.maxLoadingCells = from.maxLoadingCells;
+  to.collidersPerFrame = from.collidersPerFrame;
+  to.actorNodesPerFrame = from.actorNodesPerFrame;
+  to.rowsPerFrame = from.rowsPerFrame;
+  to.streamingMemory = from.streamingMemory;
+}
+
+/** Starts streaming `opened` under `sceneNode` (the partitioned scene's node), replacing the World's earlier partition. */
+export function startPartition(world: World, sceneNode: GameObject, scenePath: string, opened: OpenedPartition): PartitionRuntime {
+  const state = partitionWorld(world);
+  state.runtime?.dispose();
+  return new PartitionRuntime(world, sceneNode, scenePath, opened, state);
+}

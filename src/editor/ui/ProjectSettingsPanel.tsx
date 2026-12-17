@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { Panel } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useDraftText } from "../widgets/draftText";
-import { ANTIALIAS_MODES, COOKIE_ATLAS_SIZES, HAIR_QUALITIES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, SUBSURFACE_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
+import { ANTIALIAS_MODES, COOKIE_ATLAS_SIZES, CROWD_SHADOWS, HAIR_QUALITIES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SCREEN_EFFECT_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, SUBSURFACE_QUALITIES, TERRAIN_DETAILS, VOLUMETRIC_CLOUD_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
 import { UPSCALE_MODES, UPSCALE_RATIOS } from "../../engine/render/upscaling";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
@@ -952,6 +952,46 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label title="Cluster meshes' geometry memory on the GPU, in MB: past it the least recently drawn detail is dropped, and coarser clusters draw until it streams back (ADR 0781)">
               <span class="tier-label">Cluster memory (MB)</span>
               {tierNumber(i, "clusterMemory", "cluster memory", 64, 4096, 64)}
+            </label>
+            <label title="World partition's streaming time a frame on the game thread, in ms: past it no new loading or activation starts until the next frame (ADR 0786)">
+              <span class="tier-label">Streaming budget (ms)</span>
+              {tierNumber(i, "streamingBudgetMs", "streaming budget", 0.25, 16, 0.25)}
+            </label>
+            <label title="World partition cells loading at once (ADR 0786)">
+              <span class="tier-label">Cells loading at once</span>
+              {tierNumber(i, "maxLoadingCells", "cells loading at once", 1, 16, 1)}
+            </label>
+            <label title="Static colliders a streamed cell adds or removes a frame (ADR 0786)">
+              <span class="tier-label">Colliders a frame</span>
+              {tierNumber(i, "collidersPerFrame", "colliders a frame", 16, 4096, 16)}
+            </label>
+            <label title="Memory for streamed cells and their assets, in MB: past it, assets no loaded cell uses are released, oldest first (ADR 0786)">
+              <span class="tier-label">Streaming memory (MB)</span>
+              {tierNumber(i, "streamingMemory", "streaming memory", 128, 16384, 128)}
+            </label>
+            <label title="Frames an HLOD proxy and the cells it stands for crossfade over; 0 switches at once (ADR 0786)">
+              <span class="tier-label">HLOD fade frames</span>
+              {tierNumber(i, "hlodFadeFrames", "HLOD fade frames", 0, 32, 1)}
+            </label>
+            <label title="Scales crowds' agents per metre of lane (ADR 0786)">
+              <span class="tier-label">Crowd density</span>
+              {tierNumber(i, "crowdDensity", "crowd density", 0, 4, 0.25)}
+            </label>
+            <label title="Scales the distances crowd agents change how they are drawn at (ADR 0786)">
+              <span class="tier-label">Crowd tier distances</span>
+              {tierNumber(i, "crowdTierDistances", "crowd tier distances", 0.25, 4, 0.25)}
+            </label>
+            <label title="The most crowd agents drawn where the GPU can't cull them (WebGL2; ADR 0786)">
+              <span class="tier-label">Crowd max visible</span>
+              {tierNumber(i, "crowdMaxVisible", "crowd max visible", 0, 20000, 50)}
+            </label>
+            <label title="Pooled characters near crowd agents become, with full animation and physics (ADR 0786)">
+              <span class="tier-label">Crowd heroes</span>
+              {tierNumber(i, "crowdHeroes", "crowd heroes", 0, 64, 1)}
+            </label>
+            <label title="Which crowd agents cast shadows: near (promoted and near skinned ones) or all skinned ones (ADR 0786)">
+              <span class="tier-label">Crowd shadows</span>
+              {choice(i, "crowdShadows", "crowd shadows", CROWD_SHADOWS)}
             </label>
           </div>
         </div>

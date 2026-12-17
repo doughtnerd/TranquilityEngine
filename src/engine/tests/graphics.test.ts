@@ -9,7 +9,7 @@ import { MemoryStorage, Storage } from "../platform/Storage";
 // Graphics class that switches the active tier.
 
 const DEFAULT_NAMES = ["Low", "Medium", "High", "Ultra"];
-const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "off", virtualShadows: false, globalIllumination: "off", tracedReflections: "off", clusterPixelError: 1, clusterMemory: 256 };
+const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 120, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high", subsurface: "medium", parallaxSteps: 16, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "off", virtualShadows: false, globalIllumination: "off", tracedReflections: "off", clusterPixelError: 1, clusterMemory: 256, streamingBudgetMs: 2, maxLoadingCells: 4, collidersPerFrame: 256, streamingMemory: 1024, hlodFadeFrames: 8, crowdDensity: 1, crowdTierDistances: 1, crowdMaxVisible: 1000, crowdHeroes: 16, crowdShadows: "near" };
 // HIGH is what a stored tier without its fields reads: High's values, but every pixel and no dynamic resolution (ADR 0780 §1.7), not High's upscaling.
 
 afterEach(() => {
@@ -28,8 +28,8 @@ describe("parseGraphics", () => {
     const raw = {
       defaultTier: "Only",
       tiers: [
-        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 4, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "performance", dynamicResolution: true, dynamicResolutionMin: 0.33, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "low", virtualShadows: false, globalIllumination: "off", tracedReflections: "off", clusterPixelError: 4, clusterMemory: 64 },
-        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 64, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "ultraPerformance", dynamicResolution: false, dynamicResolutionMin: 1, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "high", virtualShadows: true, globalIllumination: "high", tracedReflections: "medium", clusterPixelError: 0.5, clusterMemory: 2048 },
+        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 4, hairQuality: "low", detailDensity: 0.25, detailDistance: 0.5, upscaling: "performance", dynamicResolution: true, dynamicResolutionMin: 0.33, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "low", virtualShadows: false, globalIllumination: "off", tracedReflections: "off", clusterPixelError: 4, clusterMemory: 64, streamingBudgetMs: 0.5, maxLoadingCells: 1, collidersPerFrame: 64, streamingMemory: 128, hlodFadeFrames: 0, crowdDensity: 0, crowdTierDistances: 0.25, crowdMaxVisible: 0, crowdHeroes: 0, crowdShadows: "near" },
+        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high", subsurface: "high", parallaxSteps: 64, hairQuality: "high", detailDensity: 1, detailDistance: 1, upscaling: "ultraPerformance", dynamicResolution: false, dynamicResolutionMin: 1, planarReflections: 0, planarResolution: 0, cookieAtlas: 0, cookieLights: 0, screenSpaceLensFlare: false, manyLights: "high", virtualShadows: true, globalIllumination: "high", tracedReflections: "medium", clusterPixelError: 0.5, clusterMemory: 2048, streamingBudgetMs: 16, maxLoadingCells: 16, collidersPerFrame: 4096, streamingMemory: 16384, hlodFadeFrames: 32, crowdDensity: 4, crowdTierDistances: 4, crowdMaxVisible: 20000, crowdHeroes: 64, crowdShadows: "all" },
       ],
     };
     const { graphics, problems } = parseGraphics(raw);
@@ -921,5 +921,59 @@ describe("the cluster tier fields (ADR 0781 §6, §9)", () => {
       [1, 512],
       [1, 1024],
     ]);
+  });
+});
+
+describe("the world partition and crowd tier fields (ADR 0786 §1.11, §2.1, §4.8)", () => {
+  const FIELDS = ["streamingBudgetMs", "maxLoadingCells", "collidersPerFrame", "streamingMemory", "hlodFadeFrames", "crowdDensity", "crowdTierDistances", "crowdMaxVisible", "crowdHeroes", "crowdShadows"] as const;
+  const values = (t: QualityTier) => FIELDS.map((k) => t[k]);
+  it("default to the record's budgets, scaled per tier", () => {
+    expect(defaultGraphics().tiers.map((t) => [t.name, ...values(t)])).toEqual([
+      ["Low", 1, 2, 128, 256, 0, 0.25, 0.5, 250, 4, "near"],
+      ["Medium", 1.5, 4, 256, 512, 8, 0.5, 0.75, 500, 8, "near"],
+      ["High", 2, 4, 256, 1024, 8, 1, 1, 1000, 16, "near"],
+      ["Ultra", 2, 4, 256, 2048, 8, 1.5, 1.25, 2000, 32, "all"],
+    ]);
+  });
+  it("a tier written before them takes the same-named default tier's values (High's for another name)", () => {
+    const { graphics, problems } = parseGraphics({ defaultTier: "Low", tiers: [{ name: "Low" }, { name: "Ultra" }, { name: "Mine" }] });
+    expect(problems).toEqual([]);
+    const d = defaultGraphics().tiers;
+    expect(graphics.tiers.map(values)).toEqual([values(d[0]!), values(d[3]!), values(d[2]!)]);
+  });
+  const one = (patch: Record<string, unknown>) => parseGraphics({ defaultTier: "A", tiers: [{ name: "A", ...patch }] });
+  it("reads every field at both ends of its range, and each crowd shadow choice", () => {
+    for (const patch of [
+      { streamingBudgetMs: 0.25, maxLoadingCells: 1, collidersPerFrame: 16, streamingMemory: 128, hlodFadeFrames: 0, crowdDensity: 0, crowdTierDistances: 0.25, crowdMaxVisible: 0, crowdHeroes: 0, crowdShadows: "near" },
+      { streamingBudgetMs: 16, maxLoadingCells: 16, collidersPerFrame: 4096, streamingMemory: 16384, hlodFadeFrames: 32, crowdDensity: 4, crowdTierDistances: 4, crowdMaxVisible: 20000, crowdHeroes: 64, crowdShadows: "all" },
+    ]) {
+      const { graphics, problems } = one(patch);
+      expect(problems).toEqual([]);
+      expect(values(graphics.tiers[0]!)).toEqual(FIELDS.map((k) => patch[k]));
+    }
+  });
+  it("reports values out of range or of the wrong kind and keeps High's", () => {
+    const cases: [string, unknown, string][] = [
+      ["streamingBudgetMs", 0.1, "a number from 0.25 to 16; using 2."],
+      ["maxLoadingCells", 2.5, "a whole number from 1 to 16; using 4."],
+      ["collidersPerFrame", 8, "a whole number from 16 to 4096; using 256."],
+      ["streamingMemory", 99999, "a whole number from 128 to 16384; using 1024."],
+      ["hlodFadeFrames", -1, "a whole number from 0 to 32; using 8."],
+      ["crowdDensity", "1", "a number from 0 to 4; using 1."],
+      ["crowdTierDistances", 5, "a number from 0.25 to 4; using 1."],
+      ["crowdMaxVisible", 30000, "a whole number from 0 to 20000; using 1000."],
+      ["crowdHeroes", 65, "a whole number from 0 to 64; using 16."],
+      ["crowdShadows", "some", '"near", "all"; using "near".'],
+    ];
+    for (const [key, v, expected] of cases) {
+      const { graphics, problems } = one({ [key]: v });
+      expect(problems).toEqual([`graphics.tiers[0] ("A"): ${key} should be ${expected}`]);
+      expect(graphics.tiers[0]![key as keyof QualityTier]).toEqual(defaultGraphics().tiers[2]![key as keyof QualityTier]);
+    }
+  });
+  it("round trip through a stored tier", () => {
+    const { graphics, problems } = parseGraphics(JSON.parse(JSON.stringify(defaultGraphics())));
+    expect(problems).toEqual([]);
+    expect(graphics.tiers.map(values)).toEqual(defaultGraphics().tiers.map(values));
   });
 });

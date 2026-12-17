@@ -25,14 +25,9 @@ import { PARTITION_FORMAT, type Bounds6, type CellKey, type CellRecord, type Par
 /** The build's own version: part of the hash, so a new build rebuilds every cache. */
 export const PARTITION_BUILD_VERSION = 1;
 
-/** The files the build writes, in its output folder. */
-export const PARTITION_FILES = { manifest: "partition.json", cells: "cells.mycocells", persistent: "persistent.scene.json" } as const;
-
-/** Where the editor caches a build (§1.3): `.myco/partition/<hash>/`. */
-export const partitionCacheFolder = (hash: string): string => `.myco/partition/${hash}`;
-
-/** Where an export ships a scene's build (§1.3): `<scene>.partition/` beside the scene. */
-export const partitionFolderOf = (scenePath: string): string => `${scenePath.replace(/\.scene\.json$|\.json$/, "")}.partition`;
+// The build's file names and folders are the player's too (`scene/partition/files.ts`).
+export { PARTITION_FILES, partitionCacheFolder, partitionFolderOf } from "../../engine/scene/partition/files";
+import { PARTITION_FILES } from "../../engine/scene/partition/files";
 
 /** What the build reads. */
 export interface PartitionBuildInput {

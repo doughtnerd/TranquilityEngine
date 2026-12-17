@@ -11,6 +11,7 @@ import type { RuntimePlugin } from "../../runtimeContext";
 import { physicsManifest } from "../manifest";
 import { Buoyancy, BUOYANCY_SYSTEM, BUOYANCY_WATER_SYSTEM } from "./Buoyancy";
 import { PHYSICS_2D_SERVICE, PHYSICS_3D_SERVICE, PHYSICS_DIMENSIONS, PHYSICS_SYSTEMS } from "./dimensions";
+import { providePartitionPhysics } from "./partitionCells";
 
 export * from "./public";
 export { PHYSICS_2D, physics2DOf } from "./systems2d";
@@ -31,5 +32,6 @@ export const physicsRuntimePlugin: RuntimePlugin = {
     context.registerEngineSystems([...PHYSICS_SYSTEMS, BUOYANCY_SYSTEM, BUOYANCY_WATER_SYSTEM]);
     context.registerWorldService(PHYSICS_2D_SERVICE);
     context.registerWorldService(PHYSICS_3D_SERVICE);
+    providePartitionPhysics(); // streamed cells' fixed bodies and the body freezer (ADR 0786 §1.6)
   },
 };

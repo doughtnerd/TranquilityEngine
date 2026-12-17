@@ -209,6 +209,7 @@ class StreamingService implements PartitionService {
     this.buildTables();
     this.layerNames = this.manifest.layers.length ? this.manifest.layers : [DEFAULT_LAYER];
     this.layerStates = this.layerNames.map(() => "active" as LayerState);
+    this.layerMasks(); // every layer starts active, not only the default one
     const byState = new Uint32Array(6);
     byState[S.UNLOADED] = n;
     this.stats = { cellsByState: byState, framesOverBudget: 0, cellsPending: 0, poolMisses: 0, bytesResident: 0, loadFailures: 0 };
@@ -276,6 +277,11 @@ class StreamingService implements PartitionService {
     if (i < 0) throw new Error(`partition service: no content layer "${name}" (layers: ${this.layerNames.filter((l) => l).join(", ") || "none"})`);
     if (i === 0 && name === DEFAULT_LAYER && state !== "active") throw new Error("partition service: the default layer is always active");
     this.layerStates[i] = state;
+    this.layerMasks();
+  }
+
+  /** The bit masks of the layers on and active, from their states. */
+  private layerMasks(): void {
     let on = 0, active = 0;
     this.layerStates.forEach((s, k) => {
       if (k >= 32) return;
