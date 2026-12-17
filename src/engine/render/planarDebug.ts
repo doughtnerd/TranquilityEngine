@@ -55,8 +55,14 @@ export function reservePlanarDebugBoxes(slot: PlanarDebugSlot, count: number): v
 /** Floats per vertex in `packPlanarDebug`'s output: world x, y, z, then the slot index. */
 export const PLANAR_DEBUG_VERTEX_FLOATS = 4;
 
-/** The vertices `packPlanarDebug` writes for `slots[0..count)` in `view`: the fills (triangles), then the lines. */
-export function planarDebugVertices(slots: readonly PlanarDebugSlot[], count: number, view: "planarVisibility" | "planarProbes"): { fill: number; lines: number } {
+/** How many vertices `packPlanarDebug` writes: the fills (triangles), then the lines. */
+export interface PlanarDebugCounts {
+  fill: number;
+  lines: number;
+}
+
+/** The vertices `packPlanarDebug` writes for `slots[0..count)` in `view`, into `out` (kept by the caller), which it returns. */
+export function planarDebugVertices(slots: readonly PlanarDebugSlot[], count: number, view: "planarVisibility" | "planarProbes", out: PlanarDebugCounts = { fill: 0, lines: 0 }): PlanarDebugCounts {
   let fill = 0, lines = 0;
   for (let k = 0; k < count; k++) {
     const s = slots[k]!;
@@ -65,7 +71,9 @@ export function planarDebugVertices(slots: readonly PlanarDebugSlot[], count: nu
     if (view === "planarProbes") fill += 6;
     else if (s.drew) lines += 24 * s.boxCount;
   }
-  return { fill, lines };
+  out.fill = fill;
+  out.lines = lines;
+  return out;
 }
 
 /** The rectangle's two triangles, by corner (corner k: ±x by bit 0, ±y by bit 1). */

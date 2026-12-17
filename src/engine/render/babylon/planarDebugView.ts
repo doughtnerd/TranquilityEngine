@@ -29,7 +29,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { ViewRect } from "../framePlan";
 import { BUFFER, type GpuBuffer } from "../gpuKernels/webgpu";
 import { Graphics } from "../Graphics";
-import { packPlanarDebug, PLANAR_DEBUG_COLORS, PLANAR_DEBUG_VERTEX_FLOATS, planarDebugVertices } from "../planarDebug";
+import { packPlanarDebug, PLANAR_DEBUG_COLORS, PLANAR_DEBUG_VERTEX_FLOATS, planarDebugVertices, type PlanarDebugCounts } from "../planarDebug";
 import { PLANAR_MAX_VIEWS } from "../planarSample";
 import { isPlanarDebugView, type DebugView } from "../renderPolicy";
 import { framePassProviders, type PlanarDebugCamera } from "./framePasses";
@@ -159,6 +159,7 @@ export class PlanarDebugView {
   private points: GpuBuffer | null = null;
   private pointsF32 = new Float32Array(0);
   private readonly source: PlanarDebugCamera = { slots: [], count: 0, atlas: null };
+  private readonly counts: PlanarDebugCounts = { fill: 0, lines: 0 };
   private group: unknown = null;
   private boundAtlas: unknown = null;
   private boundPoints: GpuBuffer | null = null;
@@ -227,7 +228,7 @@ export class PlanarDebugView {
     const width = e.getRenderWidth(), height = e.getRenderHeight();
     const x = Math.round(rect.x * width), w = Math.round((rect.x + rect.width) * width) - x;
     const top = Math.round((1 - rect.y - rect.height) * height), h = Math.round((1 - rect.y) * height) - top;
-    const counts = planarDebugVertices(s.slots, s.count, view);
+    const counts = planarDebugVertices(s.slots, s.count, view, this.counts);
     const total = counts.fill + counts.lines;
     if (w <= 0 || h <= 0 || total === 0) return false;
     this.reserve(total);
