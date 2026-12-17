@@ -38,12 +38,12 @@ import { LightProbeVolume, type LightProbeBakeRequest } from "../probeVolume/Lig
 import { encodeProbeVolume, type ProbeVolumeData } from "../probeVolume/lpvFile";
 import { loadProbeVolumeFile } from "../probeVolume/files";
 import { packProbeTexture, probeTextureSize } from "../probeVolume/pack";
-import { chooseProbeVolumes, PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW, writeVolumeUniforms, type VolumeBox } from "../probeVolume/selection";
+import { chooseProbeVolumes, PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW, writeVolumeUniforms, type ProbeVolumeSource, type VolumeBox } from "../probeVolume/selection";
 import { projectCubeToL1, SH_FLOATS } from "../probeVolume/sh";
 import { fillInvalidProbes, probeValidity } from "../probeVolume/validity";
 import type { BabylonFeature, FeatureSyncContext } from "./feature";
 import { CubeCopier, ProbeCapture } from "./probeCapture";
-import { attachProbeVolumes, setProbeVolumes } from "./probeVolumePlugin";
+import { attachProbeVolumes, probeVolumeSource, setProbeVolumes } from "./probeVolumePlugin";
 
 /** A probe's cube face size in pixels (ADR 0687). */
 export const PROBE_VOLUME_FACE = 16;
@@ -205,19 +205,19 @@ export class BabylonProbeVolumes implements BabylonFeature {
   private choose(): void {
     this.live.length = 0;
     this.boxes.length = 0;
+    // ADR 0784 §5 (T28): under dynamic GI its world-probe clipmaps are the volumes, the baked ones set aside.
+    const dynamic = probeVolumeSource(this.scene);
+    if (dynamic) {
+      this.chooseFrom(dynamic);
+      return;
+    }
     for (const e of this.entries.values()) {
       if (!e.data || !e.texture || !e.volume.isActiveAndEnabled) continue;
       for (let c = 0; c < 3; c++) e.box.size[c] = e.data.grid.size[c]!;
       this.live.push(e);
       this.boxes.push(e.box);
     }
-    const cam = this.camera ?? this.scene.activeCamera;
-    if (cam) {
-      const p = cam.globalPosition;
-      this.eye[0] = p.x;
-      this.eye[1] = p.y;
-      this.eye[2] = p.z;
-    }
+    this.viewEye();
     chooseProbeVolumes(this.eye, this.boxes, this.chosen);
     this.textures.length = 0;
     for (let slot = 0; slot < this.chosen.length; slot++) {
@@ -227,6 +227,31 @@ export class BabylonProbeVolumes implements BabylonFeature {
       this.textures.push(e.texture!);
     }
     setProbeVolumes(this.scene, this.chosen.length, this.uniforms, this.textures);
+  }
+
+  /** `choose` from a dynamic source's volumes: their boxes, lattices and lookup values as published. */
+  private chooseFrom(source: ProbeVolumeSource<BaseTexture>): void {
+    const volumes = source.volumes;
+    for (let i = 0; i < volumes.length; i++) this.boxes.push(volumes[i]!.box);
+    this.viewEye();
+    chooseProbeVolumes(this.eye, this.boxes, this.chosen);
+    this.textures.length = 0;
+    for (let slot = 0; slot < this.chosen.length; slot++) {
+      const v = volumes[this.chosen[slot]!]!;
+      writeVolumeUniforms(this.uniforms, slot, v.box, v.counts, v.blendDistance, v.normalBias, v.intensity);
+      this.textures.push(v.texture);
+    }
+    setProbeVolumes(this.scene, this.chosen.length, this.uniforms, this.textures);
+  }
+
+  /** The main view's eye into `eye` (kept as it was without a camera). */
+  private viewEye(): void {
+    const cam = this.camera ?? this.scene.activeCamera;
+    if (!cam) return;
+    const p = cam.globalPosition;
+    this.eye[0] = p.x;
+    this.eye[1] = p.y;
+    this.eye[2] = p.z;
   }
 
   private enqueue(e: Entry): void {

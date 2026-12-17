@@ -26,7 +26,7 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
+import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW, type ProbeVolumeSource } from "../probeVolume/selection";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
@@ -66,6 +66,24 @@ export function setProbeVolumes(scene: Scene, count: number, data: Float32Array,
  */
 export function sceneProbeVolumes(scene: Scene): Readonly<{ count: number; data: Float32Array; textures: readonly (BaseTexture | null)[] }> | null {
   return states.get(scene) ?? null;
+}
+
+const sources = new WeakMap<Scene, ProbeVolumeSource<BaseTexture>>();
+
+/**
+ * @internal ADR 0784 §5 (T28): where a scene's probe volumes come from. Null (the default): `baked`, the scene's
+ * `LightProbeVolume` components. Dynamic GI sets its world-probe clipmaps (`kind: "dynamic"`) while it runs and null
+ * when it stops; the light probe volume feature (`probeVolumes.ts`) chooses from the source in force each frame, so
+ * every reader of `sceneProbeVolumes` (materials, water, particles, fog) follows with no change of its own.
+ */
+export function setProbeVolumeSource(scene: Scene, source: ProbeVolumeSource<BaseTexture> | null): void {
+  if (source) sources.set(scene, source);
+  else sources.delete(scene);
+}
+
+/** @internal The scene's dynamic probe-volume source (`setProbeVolumeSource`), or null for its baked volumes. */
+export function probeVolumeSource(scene: Scene): ProbeVolumeSource<BaseTexture> | null {
+  return sources.get(scene) ?? null;
 }
 
 /** How many volumes the scene's materials sample now. */
