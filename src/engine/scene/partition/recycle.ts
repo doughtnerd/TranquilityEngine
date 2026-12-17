@@ -262,7 +262,7 @@ function writeBack(current: unknown, saved: unknown): unknown {
     if (current && typeof current === "object" && current.constructor === saved.constructor) {
       const c = current as Copyable & Record<string, number>;
       if (typeof c.copy === "function") c.copy(saved);
-      else for (const k of Object.keys(saved)) c[k] = (saved as Record<string, number>)[k]!;
+      else for (const k of Object.keys(saved)) c[k] = (saved as unknown as Record<string, number>)[k]!;
       return current;
     }
     return saved.clone();

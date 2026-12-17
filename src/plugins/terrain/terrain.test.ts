@@ -183,7 +183,7 @@ describe("Terrain tiles in the renderer (ADR 0786 §1.9)", () => {
       ta.tile = tiles ? [0, 0] : [];
       tb.tile = tiles ? [1, 0] : [];
       const { host } = fakeHost();
-      const selections = new Map<string, { count: number; level: Uint8Array; ix: Int32Array; iz: Int32Array }>();
+      const selections = new Map<string, { count: number; level: ArrayLike<number>; ix: ArrayLike<number>; iz: ArrayLike<number> }>();
       const create = host.create;
       host.create = (name) => ({ ...create(name), setPatches: (p) => void selections.set(name, p) });
       // The eye low over the shared edge, on the bumpy tile's side.
