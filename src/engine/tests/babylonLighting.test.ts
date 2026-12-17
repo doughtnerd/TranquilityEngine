@@ -25,6 +25,7 @@ import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { ShadowRequest } from "../render/babylon/shadowPasses";
 import { BabylonLighting, reclusterForNextCamera } from "../render/babylon/lighting";
 import { setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import { manyLightsFeed } from "../render/babylon/manyLightsFeed";
 import { resolveObjectURL } from "node:buffer";
 import { studioHdrUrl } from "../render/babylon/studioEnvironment";
 import { pbr } from "../render/babylon/enginePbr";
@@ -842,6 +843,20 @@ describe("clustered point and spot lights (ADR 0079)", () => {
     sync();
     expect(inContainer("light:torch")).toBe(false);
     expect(lit()).toEqual(expect.arrayContaining(["light:torch", "light:beam"]));
+  });
+
+  it("feeds the lit area lights to the many-lights pass only while every one of them can be (ADR 0783 T23)", () => {
+    Object.defineProperty(babylon, "isWebGPU", { get: () => true });
+    babylon.getCaps().supportComputeShaders = true;
+    Object.assign(babylon, { _device: {}, _storageBuffers: [], createStorageBuffer: () => ({}), updateStorageBuffer: () => {}, clearStorageBuffer: () => {} });
+    Graphics.quality = "High";
+    light({ type: "area", width: 2, height: 1 }, "panel");
+    const second = light({ type: "area", width: 1, height: 1 }, "sign", [5, 0, 0]);
+    sync();
+    expect(manyLightsFeed(scene).areas).toBe(2);
+    second.cullingMask = 1; // a restricted layer mask: the pass lights every layer, so all area lights stay forward
+    sync();
+    expect(manyLightsFeed(scene).areas).toBe(0);
   });
 
   it("keeps a point light with contact shadows a light of the scene's own where the tier has them (ADR 0688)", () => {

@@ -11,7 +11,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it } from "vitest";
 // The contact-shadow plugin owns the `lightShadow` point and carries the ratio's per-light statement (as in the engine).
 import "../render/babylon/contactShadowMaterial";
-import { manyLightsView, setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import { manyLightsView, setManyLightsAreas, setManyLightsView } from "../render/babylon/manyLightsMaterial";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 
 /** Lines holding nothing but ";" (a "!"-pattern replacement that stranded one; WebGL2's processing drops them). */
@@ -46,7 +46,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         expect(lights).toBeGreaterThanOrEqual(2); // every slot of the unrolled loop (`maxSimultaneousLights`)
         for (let i = 0; i < lights; i++) {
           // Light i's body sits in the `#else` of a condition that now holds the container's light under the pass.
-          expect(f).toMatch(new RegExp(`#ifdef LIGHT${i}\\s*#if defined\\(SHADOWONLY\\)[^\\n]*\\|\\| defined\\(CLUSTLIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS\\)\\s*#else\\s*(?:var|vec4)\\s+diffuse${i}\\b[^;]*(?:light${i}\\.vLightDiffuse|vLightDiffuse${i})`));
+          expect(f).toMatch(new RegExp(`#ifdef LIGHT${i}\\s*#if defined\\(SHADOWONLY\\)[^\\n]*\\|\\| defined\\(CLUSTLIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS\\)[^\\n]*\\s*#else\\s*(?:var|vec4)\\s+diffuse${i}\\b[^;]*(?:light${i}\\.vLightDiffuse|vLightDiffuse${i})`));
         }
         // The pass's lighting, once, after every light and before the final components read the totals.
         const load = language === "wgsl" ? "textureLoad" : "texelFetch";
@@ -86,7 +86,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
           const g = t.fragment;
           const slots = count(g, /aggShadow\s*\+=\s*shadow\s*;/g);
           for (let i = 0; i < slots; i++) {
-            expect(g, `${lobe}, light ${i}`).toMatch(new RegExp(`#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(CLUSTLIGHT${i}\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*aggShadow\\+=shadow;`));
+            expect(g, `${lobe}, light ${i}`).toMatch(new RegExp(`#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(CLUSTLIGHT${i}\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*(?:#if defined\\(MYCO_MANY_LIGHTS_RATIO\\) && defined\\(AREALIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS_AREAS\\)\\nshadow \\*= mycoManyRatio;\\n#endif\\s*)?aggShadow\\+=shadow;`));
           }
           const read = language === "wgsl" ? "let mycoManyRatio = textureLoad(mycoManyLightsDiffuse" : "float mycoManyRatio = texelFetch(mycoManyLightsDiffuse";
           expect(count(g, new RegExp(read.replace(/[()]/g, "\\$&"), "g")), lobe).toBe(1);
@@ -105,6 +105,43 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         setManyLightsView(scene, camera, null);
         expect(manyLightsView(scene, camera)).toBeNull();
         expect((await shaderText(new PBRMaterial("after", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+
+    it(`compiles area lights out too while the rig feeds them to the pass (T23) in ${language}${ubo ? " with uniform buffers" : ""}`, async () => {
+      const engine = nullEngine(language);
+      if (ubo) Object.defineProperty(engine, "supportsUniformBuffers", { get: () => true });
+      const scene = new Scene(engine);
+      try {
+        const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
+        scene.activeCamera = camera;
+        new PointLight("a", new Vector3(0, 2, 0), scene);
+        const box = CreateBox("box", { size: 1 }, scene);
+        const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setManyLightsView(scene, camera, { diffuse: t, specular: t });
+        // Not fed (a lit area light has a cookie, or the pass isn't running): area lights stay Babylon's.
+        expect((await shaderText(new PBRMaterial("forward areas", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS_AREAS");
+        setManyLightsAreas(scene, true);
+        const on = await shaderText(new PBRMaterial("fed areas", scene), box);
+        expect(on.defines).toContain("#define MYCO_MANY_LIGHTS_AREAS");
+        const f = on.fragment;
+        const lights = count(f, /aggShadow\s*\+=\s*shadow\s*;/g);
+        for (let i = 0; i < lights; i++) {
+          expect(f).toMatch(new RegExp(`#ifdef LIGHT${i}\\s*#if defined\\(SHADOWONLY\\)[^\\n]*\\|\\| defined\\(CLUSTLIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS\\) \\|\\| defined\\(AREALIGHT${i}\\) && defined\\(MYCO_MANY_LIGHTS\\) && defined\\(MYCO_MANY_LIGHTS_AREAS\\)\\s*#else`));
+        }
+        // An extra-lobe material keeps them, shadowed by the ratio like the container's light.
+        const coated = new PBRMaterial("coated", scene);
+        coated.clearCoat.isEnabled = true;
+        const c = await shaderText(coated, box);
+        expect(c.defines).toContain("#define MYCO_MANY_LIGHTS_AREAS");
+        expect(c.fragment).toMatch(/#if defined\(MYCO_MANY_LIGHTS_RATIO\) && defined\(AREALIGHT0\) && defined\(MYCO_MANY_LIGHTS_AREAS\)\nshadow \*= mycoManyRatio;\n#endif/);
+        // Without the pass the setting changes nothing.
+        setManyLightsView(scene, camera, null);
+        expect((await shaderText(new PBRMaterial("no pass", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
+        setManyLightsAreas(scene, false);
       } finally {
         scene.dispose();
         engine.dispose();

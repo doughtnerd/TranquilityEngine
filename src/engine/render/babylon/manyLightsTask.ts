@@ -45,6 +45,7 @@ import { createManyLights } from "../manyLights/create";
 import type { ManyLights, ManyLightsTexture, ManyLightsViewId } from "../manyLights/index";
 import type { ManyLightsPlan } from "../passPlan";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
+import { areaLightTableFloats } from "./areaLightTables";
 import type { CameraView } from "./cameraView";
 import { provideFramePasses, type FramePassContext, type FramePassTasks, type ManyLightsFramePasses } from "./framePasses";
 import type { GeometryHandles } from "./geometryPasses";
@@ -110,6 +111,8 @@ class ManyLightsHost {
   private maxHeight = 0;
   /** The feed's frame the table last took. */
   private fed = -1;
+  /** This module asked for the area lights' LTC tables. */
+  private tablesAsked = false;
   /** Each registered camera and the scene frame it last ran the pass in. */
   private readonly ran = new Map<Camera, number>();
   private swept = -1;
@@ -150,6 +153,7 @@ class ManyLightsHost {
     this.ready = false;
     this.fed = -1;
     const generation = ++this.generation;
+    this.tablesAsked = false;
     void this.module.compiled.then((errors) => {
       if (generation !== this.generation) return;
       if (errors.length > 0) {
@@ -164,9 +168,21 @@ class ManyLightsHost {
   /** This frame's lights, from the rig's feed, once a frame. */
   feedLights(): void {
     const feed = manyLightsFeed(this.scene);
-    if (!this.module || feed.frame === this.fed) return;
+    const module = this.module;
+    if (!module || feed.frame === this.fed) return;
     this.fed = feed.frame;
-    this.module.setLights(feed.lights, feed.count);
+    module.setLights(feed.lights, feed.count);
+    if (feed.areas > 0 && !this.tablesAsked) {
+      // T23: the first area light asks for Babylon's LTC tables, the materials' copy (area lights shade their diffuse
+      // only until they come).
+      this.tablesAsked = true;
+      const generation = this.generation;
+      void areaLightTableFloats()
+        .then(([ltc1, ltc2]) => {
+          if (generation === this.generation && !module.lost) module.setAreaTables(ltc1, ltc2);
+        })
+        .catch(() => {}); // `provideAreaLightTables` reports a failed load
+    }
   }
 
   /** `camera` ran the pass this frame, its draws reading `diffuse` and `specular`. */

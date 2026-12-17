@@ -11,11 +11,13 @@
  * pixel's samples that came from the visible list (they are this frame's likely lights, so a young history may follow
  * them); a pixel with no agreeing sample pixel writes confidence −1 and the filter keeps its history unclamped.
  *
- * Wave 2 shades points and spots without IES (`mlShadable`); values are linear and not pre-exposed (the scene's colour
- * isn't, ADR 0707), clamped to the half float's range as the colour target is.
+ * Points and spots without IES and area lights are shaded (`mlShadable`); values are linear and not pre-exposed (the
+ * scene's colour isn't, ADR 0707), clamped to the half float's range as the colour target is. An area light (T23) is the
+ * shape's LTC integral (Heitz et al. 2016; `lightEval.ts`'s `mlAreaTerms` with Babylon's tables, read bilinearly at
+ * Babylon's `LTCUv`), times the sample's weight, which holds its cell's ¼ / p (`sampling.ts`).
  *
- * **Bindings** (group 0): params, lights, samples (read), raw (read-write), and the depth, normal and reflectivity
- * textures.
+ * **Bindings** (group 0): params, lights, samples (read), raw (read-write), the depth, normal and reflectivity
+ * textures, and the LTC tables (read).
  *
  * References: Tatarchuk et al., "MegaLights", SIGGRAPH 2025 Advances, p. 24–25 (ideas only).
  */
@@ -28,6 +30,14 @@ import { manyLightsMathWgsl, MAX_SAMPLES, SURFACE_WGSL } from "./sampling";
 export const RAW_BYTES = 16;
 /** The largest value a half float stores (lighting is clamped to it, as the colour target clamps). */
 export const HALF_MAX = 65000;
+
+/** Babylon's LTC tables (ADR 0688): 64 × 64 texels each (`Lights/LTC/ltcTextureTool`, `babylon/areaLightTables.ts`). */
+export const LTC_SIZE = 64;
+const LTC_TEXELS = LTC_SIZE * LTC_SIZE;
+/** The vec4 after both tables whose x is 1 once they are loaded (area lights shade without specular before). */
+const LTC_READY = 2 * LTC_TEXELS;
+/** Floats of the shade pass's LTC buffer: LTC1's texels, LTC2's, then the loaded flag (`ManyLights.setAreaTables`). */
+export const LTC_WORDS = (2 * LTC_TEXELS + 1) * 4;
 
 /** The upsample's maths (KSL). */
 export const UPSAMPLE = shaderSource(/* KSL */ `
@@ -89,8 +99,21 @@ ${UPSAMPLE.text("wgsl")}
 @group(0) @binding(4) var depthTex: texture_2d<f32>;
 @group(0) @binding(5) var normalTex: texture_2d<f32>;
 @group(0) @binding(6) var reflectivityTex: texture_2d<f32>;
+@group(0) @binding(7) var<storage, read> ltc: array<vec4f>;
 
 ${SURFACE_WGSL}
+
+/** Babylon's LTC table \`base\` (LTC1 at 0, LTC2 after it) at \`LTCUv\`'s (roughness, √(1 − N·V)), bilinear and clamped. */
+fn ltcTexel(base: u32, s: MlSurface) -> vec4f {
+  let uv = vec2f(s.roughness, sqrt(1.0 - clamp(dot(s.normal, s.view), 0.0, 1.0)));
+  let p = clamp(uv * ${LTC_SIZE - 1}.0, vec2f(0.0), vec2f(${LTC_SIZE - 1}.0));
+  let i = vec2u(floor(p));
+  let j = min(i + vec2u(1u), vec2u(${LTC_SIZE - 1}u));
+  let f = p - floor(p);
+  let a = mix(ltc[base + i.y * ${LTC_SIZE}u + i.x], ltc[base + i.y * ${LTC_SIZE}u + j.x], f.x);
+  let b = mix(ltc[base + j.y * ${LTC_SIZE}u + i.x], ltc[base + j.y * ${LTC_SIZE}u + j.x], f.x);
+  return mix(a, b, f.y);
+}
 
 fn half3(v: vec3f) -> vec3f {
   return min(max(v, vec3f(0.0)), vec3f(${HALF_MAX}.0));
@@ -166,10 +189,28 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     if ((smp.light & ML_SAMPLE_LISTED) != 0u) {
       listed = listed + 1u;
     }
-    let t = mlLightTerms(light, s);
-    let f = vec3f(mlFresnel(t.z, s.f0.x, s.f90), mlFresnel(t.z, s.f0.y, s.f90), mlFresnel(t.z, s.f0.z, s.f90));
-    let d = light.color * (t.x * smp.weight);
-    let sp = light.color * f * (t.y * smp.weight);
+    var d = vec3f(0.0);
+    var sp = vec3f(0.0);
+    if (light.kind == ML_LIGHT_AREA) {
+      // T23: the shape's LTC integral, as Babylon's \`computeAreaPreLightingInfo\` and \`computeAreaSpecularLighting\`
+      // (\`lightEval.ts\`); the sample's weight carries its cell's ¼ / p, so blocked cells take their share of it.
+      var minv = mat3x3f(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+      var fresnel = vec2f(0.0);
+      if (ltc[${LTC_READY}u].x > 0.5) {
+        let t1 = ltcTexel(0u, s);
+        fresnel = ltcTexel(${LTC_TEXELS}u, s).xy;
+        minv = mat3x3f(t1.x, 0.0, t1.y, 0.0, 1.0, 0.0, t1.z, 0.0, t1.w);
+      }
+      let ff = mlAreaLightTerms(light, s, minv);
+      d = light.color * (ff.x * smp.weight);
+      let c = light.color;
+      sp = vec3f(mlAreaSpecularChannel(c.x, s.f0.x, s.f90, fresnel, ff.y), mlAreaSpecularChannel(c.y, s.f0.y, s.f90, fresnel, ff.y), mlAreaSpecularChannel(c.z, s.f0.z, s.f90, fresnel, ff.y)) * smp.weight;
+    } else {
+      let t = mlLightTerms(light, s);
+      let f = vec3f(mlFresnel(t.z, s.f0.x, s.f90), mlFresnel(t.z, s.f0.y, s.f90), mlFresnel(t.z, s.f0.z, s.f90));
+      d = light.color * (t.x * smp.weight);
+      sp = light.color * f * (t.y * smp.weight);
+    }
     let lum = mlLuminance(d + sp);
     unshadowed = unshadowed + lum;
     if ((smp.light & ML_SAMPLE_BLOCKED) == 0u) {
@@ -201,6 +242,7 @@ export const SHADE_KERNEL: GpuKernelSpec = {
     { binding: 4, kind: "texture" },
     { binding: 5, kind: "texture" },
     { binding: 6, kind: "texture" },
+    { binding: 7, kind: "read" },
   ],
   workgroup: WORKGROUP,
 };
@@ -213,6 +255,8 @@ export interface ShadeInputs {
   depth: unknown;
   normals: unknown;
   reflectivity: unknown;
+  /** Babylon's LTC tables for area lights (`LTC_WORDS` floats: LTC1, LTC2, then the loaded flag). */
+  ltc: GpuBuffer;
   version: number;
 }
 
@@ -233,6 +277,7 @@ export class Shade {
       { binding: 4, view: b.depth },
       { binding: 5, view: b.normals },
       { binding: 6, view: b.reflectivity },
+      { binding: 7, buffer: b.ltc },
     ];
   };
 

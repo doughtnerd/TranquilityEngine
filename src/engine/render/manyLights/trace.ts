@@ -21,9 +21,10 @@
  *
  * **The ray** (`trace` kernel, one thread per sample pixel, its samples in turn): from the sample pixel's view position,
  * offset off the surface along its normal by 1.5 pixel footprints, to a point on the light's source sphere
- * (`mlSpherePoint`, `SOURCE_RADIUS`; the light's centre for a hard light), stopped 5 cm short of it so the lamp's own
- * geometry doesn't block it. Two samples of a hard light at one pixel share the first one's ray (`RAYS_DUPLICATE`); a
- * light that casts no shadows is not traced (`UNTRACED`). The contract takes world space: the kernel moves the ends by
+ * (`mlSpherePoint`, `SOURCE_RADIUS`; the light's centre for a hard light), or for an area light a point in the cell of
+ * its shape sampling picked (`lightEval.ts`'s `mlAreaPoint`, T23), stopped 5 cm short of it so the lamp's own geometry
+ * doesn't block it. Two samples of a hard point or spot light at one pixel share the first one's ray (`RAYS_DUPLICATE`);
+ * a light that casts no shadows is not traced (`UNTRACED`). The contract takes world space: the kernel moves the ends by
  * `PARAMS.INVERSE_VIEW` and the screen source back by `PARAMS.VIEW`.
  *
  * **Bindings** (group 0): params, lights (read), samples (read-write), counters, the depth and normal textures, then the
@@ -244,7 +245,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       continue;
     }
     var answer = ML_NONE;
-    if (light.sourceRadius <= 0.0) {
+    let area = light.kind == ML_LIGHT_AREA;
+    if (light.sourceRadius <= 0.0 && !area) {
       for (var j = 0u; j < k; j = j + 1u) {
         if (traced[j] != ML_NONE && (traced[j] & ML_SAMPLE_INDEX_MASK) == index) {
           answer = traced[j];
@@ -255,8 +257,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       atomicAdd(&counters.raysDuplicate, 1u);
     } else {
       var goal = light.position;
-      if (light.sourceRadius > 0.0) {
-        goal = goal + mlSpherePoint(mlHashNumber(px.x, px.y, k + 16u, params.frame), mlHashNumber(px.x, px.y, k + 32u, params.frame)) * light.sourceRadius;
+      let u1 = mlHashNumber(px.x, px.y, k + 16u, params.frame);
+      let u2 = mlHashNumber(px.x, px.y, k + 32u, params.frame);
+      if (area) {
+        // T23: a point uniformly in the cell sampling picked (\`lightEval.ts\`'s \`mlAreaCellUv\`, \`mlAreaPoint\`).
+        let shape = f32((light.flags >> ML_LIGHT_FLAG_SHAPE_SHIFT) & ML_LIGHT_FLAG_SHAPE_MASK);
+        let cellOf = f32((s.light >> ML_SAMPLE_CELL_SHIFT) & ML_SAMPLE_CELL_MASK);
+        goal = mlAreaPoint(shape, light.position, light.axisX, light.axisY, mlAreaCellUv(shape, cellOf, u1, u2));
+      } else if (light.sourceRadius > 0.0) {
+        goal = goal + mlSpherePoint(u1, u2) * light.sourceRadius;
       }
       let v = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, origin, mlShortenGoal(origin, goal, ${GOAL_SHORTEN}), 0.0);
       let source = u32(v.y);

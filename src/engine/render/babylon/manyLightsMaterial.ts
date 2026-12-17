@@ -61,13 +61,15 @@ export interface ManyLightsViewTextures {
 interface SceneState {
   readonly cameras: Map<Camera, ManyLightsViewTextures>;
   placeholder: RawTexture | null;
+  /** The rig feeds the pass every lit area light (`setManyLightsAreas`). */
+  areas: boolean;
 }
 
 const states = new WeakMap<Scene, SceneState>();
 
 function stateOf(scene: Scene): SceneState {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { cameras: new Map(), placeholder: null }));
+  if (!s) states.set(scene, (s = { cameras: new Map(), placeholder: null, areas: false }));
   return s;
 }
 
@@ -81,6 +83,19 @@ export function setManyLightsView(scene: Scene, camera: Camera, textures: ManyLi
   if (textures) s.cameras.set(camera, textures);
   else s.cameras.delete(camera);
   if (!!was !== !!textures) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal The lighting rig (ADR 0783 T23): whether it feeds the pass every area light it lights this frame (it does
+ * unless one can't be fed: a cookie, a restricted layer mask). While it does, opaque draws with the pass compile the
+ * area lights out too, and extra-lobe draws shadow them by the ratio. A change marks the scene's materials dirty.
+ */
+export function setManyLightsAreas(scene: Scene, on: boolean): void {
+  if (!on && !states.has(scene)) return;
+  const s = stateOf(scene);
+  if (s.areas === on) return;
+  s.areas = on;
+  scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
 }
 
 /** @internal The textures `camera`'s draws read, or null: it has no pass. */
@@ -118,6 +133,8 @@ class ManyLightsDefines extends MaterialDefines {
   MYCO_MANY_LIGHTS = false;
   /** An extra-lobe material under the pass: the container's light keeps Babylon's loop, × the pass's shadow ratio. */
   MYCO_MANY_LIGHTS_RATIO = false;
+  /** Under the pass (either form), the rig feeds it the area lights too (`setManyLightsAreas`). */
+  MYCO_MANY_LIGHTS_AREAS = false;
 }
 
 const DIFFUSE = "mycoManyLightsDiffuse";
@@ -176,11 +193,21 @@ float mycoManyRatio = texelFetch(${DIFFUSE}, clamp(ivec2(gl_FragCoord.xy), ivec2
  * text in both languages.
  */
 export function manyLightsRatioPerLight(): string {
-  return "#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(CLUSTLIGHT{X})\nshadow *= mycoManyRatio;\n#endif";
+  return [
+    "#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(CLUSTLIGHT{X})",
+    "shadow *= mycoManyRatio;",
+    "#endif",
+    "#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(AREALIGHT{X}) && defined(MYCO_MANY_LIGHTS_AREAS)",
+    "shadow *= mycoManyRatio;",
+    "#endif",
+  ].join("\n");
 }
 
-/** The condition under which a light's body compiles out: the clustered container's, under the pass. */
-const SKIP = "defined(CLUSTLIGHT{X}) && defined(MYCO_MANY_LIGHTS)";
+/**
+ * The condition under which a light's body compiles out: the clustered container's under the pass, and an area light's
+ * while the rig feeds the pass every area light (T23).
+ */
+const SKIP = "defined(CLUSTLIGHT{X}) && defined(MYCO_MANY_LIGHTS) || defined(AREALIGHT{X}) && defined(MYCO_MANY_LIGHTS) && defined(MYCO_MANY_LIGHTS_AREAS)";
 
 /** @internal The many-lights pass on one PBR material (ADR 0783 §1). */
 export class MycoManyLightsPlugin extends MycoMaterialPlugin {
@@ -202,6 +229,7 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
     const lobes = pass && extraLobes(this._material);
     defines.MYCO_MANY_LIGHTS = pass && !lobes;
     defines.MYCO_MANY_LIGHTS_RATIO = lobes;
+    defines.MYCO_MANY_LIGHTS_AREAS = pass && (states.get(scene)?.areas ?? false);
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

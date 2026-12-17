@@ -29,7 +29,7 @@ import { gridSize, LIGHT_GRID_KERNEL, LightGrid } from "./lightGrid";
 import { LightTable } from "./lightTable";
 import { blueNoiseRanks } from "./noise";
 import { Sampling, sampleGrid, SAMPLING_KERNEL } from "./sampling";
-import { RAW_BYTES, Shade, SHADE_KERNEL } from "./shade";
+import { LTC_SIZE, LTC_WORDS, RAW_BYTES, Shade, SHADE_KERNEL } from "./shade";
 import { Trace, traceKernel } from "./trace";
 
 /** A light whose pre-exposed grey contribution at a pixel is under this isn't weighed (`PARAMS.THRESHOLD`). */
@@ -85,6 +85,7 @@ class View {
     options: ManyLightsOptions,
     noise: GpuBuffer,
     lights: GpuBuffer,
+    ltc: GpuBuffer,
     makeTexture: (w: number, h: number, label: string) => ManyLightsTexture,
   ) {
     const { maxWidth, maxHeight, quality } = options;
@@ -106,7 +107,7 @@ class View {
     this.gridInputs = { params: this.params, lights, chain: this.chain.buffer, samples: this.samples, version: 0 };
     this.samplingInputs = { params: this.params, lights, cells: g.cells, pool: g.pool, lists: g.lists, noise, samples: this.samples, counters: g.counters, depth: null, normals: null, reflectivity: null, version: 0 };
     this.traceInputs = { params: this.params, lights, samples: this.samples, counters: g.counters, depth: null, normals: null, chain: this.chain.buffer, version: 0 };
-    this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, version: 0 };
+    this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, ltc, version: 0 };
     this.denoiseInputs = { params: this.params, raw: this.raw, counters: g.counters, depth: null, normals: null, reflectivity: null, velocity: null, diffuse: this.textures[0].storage, specular: this.textures[1].storage, version: 0 };
   }
 
@@ -175,6 +176,9 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
   const table = new LightTable(device, commands, Math.max(64, tier.sizedForLights));
   const noise = device.createBuffer({ size: blueNoiseRanks().byteLength, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights blue noise" });
   commands.write(noise, 0, blueNoiseRanks());
+  // Area lights' LTC tables (T23): zeros, so area lights shade diffuse only, until `setAreaTables` writes them once.
+  const ltc = device.createBuffer({ size: LTC_WORDS * 4, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights LTC tables" });
+  let ltcSet = false;
   const makeTexture = options.textures ?? deviceTextures(device);
   const views: (View | null)[] = new Array(Math.max(1, options.views)).fill(null);
   let lost = false;
@@ -203,10 +207,24 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       for (const v of views) v?.readback.setLights(table.count);
     },
 
+    setAreaTables(ltc1: ArrayLike<number>, ltc2: ArrayLike<number>): void {
+      const texels = LTC_SIZE * LTC_SIZE * 4;
+      if (lost || ltcSet) return;
+      if (ltc1.length !== texels || ltc2.length !== texels) throw new Error(`many lights: LTC tables of ${ltc1.length} and ${ltc2.length} values, not ${texels}`);
+      const data = new Float32Array(LTC_WORDS);
+      for (let i = 0; i < texels; i++) {
+        data[i] = ltc1[i]!;
+        data[texels + i] = ltc2[i]!;
+      }
+      data[2 * texels] = 1;
+      commands.write(ltc, 0, data);
+      ltcSet = true;
+    },
+
     addView(): ManyLightsViewId | null {
       const id = views.indexOf(null);
       if (id < 0) return null;
-      views[id] = new View(device, commands, tier, options, noise, table.buffer, makeTexture);
+      views[id] = new View(device, commands, tier, options, noise, table.buffer, ltc, makeTexture);
       return id;
     },
 
@@ -305,6 +323,7 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       for (const k of probes) k.dispose();
       table.dispose();
       noise.destroy();
+      ltc.destroy();
     },
   };
 }

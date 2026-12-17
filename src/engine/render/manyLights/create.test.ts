@@ -58,6 +58,24 @@ describe("createManyLights", () => {
       ml.dispose();
     }
   });
+  it("copies the area lights' LTC tables once, as floats after one another, then marks them loaded (T23)", () => {
+    const { gpu, ml } = setup("medium", 1);
+    const ltc = () => gpu.commands.writes.filter((w) => w.buffer.label === "many lights LTC tables");
+    expect(ltc()).toHaveLength(0); // zeros until then: area lights shade their diffuse only
+    const texels = 64 * 64 * 4;
+    const ltc1 = Array.from({ length: texels }, (_, i) => i / texels);
+    const ltc2 = Array.from({ length: texels }, (_, i) => 2 + i / texels);
+    expect(() => ml.setAreaTables(ltc1.slice(1), ltc2)).toThrow(/LTC tables/);
+    ml.setAreaTables(ltc1, ltc2);
+    ml.setAreaTables(ltc2, ltc1); // once only
+    expect(ltc()).toHaveLength(1);
+    const f = new Float32Array(new Uint32Array(ltc()[0]!.words).buffer);
+    expect(f.length).toBe(2 * texels + 4);
+    expect(f[1]).toBeCloseTo(ltc1[1]!, 6);
+    expect(f[texels + 7]).toBeCloseTo(ltc2[7]!, 6);
+    expect(f[2 * texels]).toBe(1);
+    ml.dispose();
+  });
   it("hands out views until full", () => {
     const { ml } = setup("low", 2);
     expect([ml.addView(), ml.addView(), ml.addView()]).toEqual([0, 1, null]);

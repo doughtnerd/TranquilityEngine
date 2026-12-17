@@ -209,6 +209,12 @@ export interface ManyLights {
    */
   setLights(lights: ArrayLike<ManyLightDescription>, count: number): void;
 
+  /**
+   * Babylon's area-light LTC tables (ADR 0688, T23), 64 × 64 RGBA texels each as floats, row by row: copied once (later
+   * calls do nothing). Until then area lights shade their diffuse only.
+   */
+  setAreaTables(ltc1: ArrayLike<number>, ltc2: ArrayLike<number>): void;
+
   /** A view. Null when full. */
   addView(): ManyLightsViewId | null;
   /** Copies `state` for this frame. */

@@ -15,6 +15,7 @@ import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { fetchAssetBytes } from "../../scene/Assets";
+import { halvesToFloats } from "../probeVolume/halfFloat";
 
 /** The tables' size in texels on each side. */
 const SIZE = 64;
@@ -38,6 +39,14 @@ function tables(): Promise<[Uint16Array, Uint16Array]> {
       return DecodeLTCTextureDataAsync() as Promise<[Uint16Array, Uint16Array]>;
     });
   return decoding;
+}
+
+/**
+ * @internal The two tables as floats (64 × 64 RGBA texels each, row by row), for the many-lights pass's compute shading
+ * of area lights (ADR 0783 T23), which reads them from a buffer: the same copy the materials' textures hold.
+ */
+export function areaLightTableFloats(): Promise<[Float32Array, Float32Array]> {
+  return tables().then(([ltc1, ltc2]) => [halvesToFloats(ltc1), halvesToFloats(ltc2)]);
 }
 
 /** LTC1 and LTC2 from the file's interleaved texels. */

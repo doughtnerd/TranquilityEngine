@@ -295,7 +295,7 @@ describe("area light samples (ADR 0783 T23)", () => {
   for (const shape of ["rectangle", "disc", "tube"] as const) {
     it(`${shape}: a point in a cell is samplePoint's at the same numbers, in that cell`, () => {
       const r = rng(30 + AREA_SHAPE_IDS[shape]);
-      const out = new Float64Array(6);
+      const out: number[] = [0, 0, 0, 0, 0, 0];
       for (let i = 0; i < 300; i++) {
         const x = randomUnit(r);
         const y = norm(cross(randomUnit(r), x));
