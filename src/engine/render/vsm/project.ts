@@ -19,16 +19,34 @@
  *    composite page when this view composed it (checked against the compose list, so a stale index of an entry not
  *    requested this frame is never read), else its static page.
  *
- * **The filter** (`shadowQuality: "pcf"`, and every sun on wave 2): a 3 × 3 PCF of bilinear compares as 4 × 4 point
- * loads with separable weights (1 − f, 1, 1, f) / 3 (Sundial's ruling 3), clamped inside the page so it never reads a
- * neighbour's texels, skipped where the 4 × 4 blocks under the taps are wholly nearer or farther than the receiver.
+ * **The hard filter** (`shadowQuality: "pcf"`, or a tier without soft shadows): a 3 × 3 PCF of bilinear compares as
+ * 4 × 4 point loads with separable weights (1 − f, 1, 1, f) / 3 (Sundial's ruling 3), clamped inside the page so it
+ * never reads a neighbour's texels, skipped where the 4 × 4 blocks under the taps are wholly nearer or farther than
+ * the receiver.
  *
- * The mask is `rgba8unorm` (r: the sun; `r8unorm` has no storage form in WebGPU, ADR 0782 §5 names `vsmSun` `r8unorm`),
- * one per view at the view depth's size; pixels with no surface read 1.
+ * **SMRT** (`shadowQuality: "pcss"` where the tier has soft shadows; wave 3, T16; ADR 0782 §5): the tier's `sunRays`
+ * rays from the receiver toward points on the sun's disc (a cone of `lightSize × shadowSoftness` degrees, at most
+ * `VSM_MAX_CONE_DEGREES`; golden-angle spiral rotated by interleaved gradient noise that turns each frame, as 0688's
+ * contact shadows), each marched in `sunSteps` steps spaced geometrically from two texels above the receiver to the
+ * casters' nearest depth (`MAP.CASTERS_NEAR`), jittered per ray. A step reads one texel at the receiver's level, or
+ * the first coarser level with a page, and blocks the ray where it is behind the stored depth by more than one texel.
+ * Visibility is the share of rays not blocked. Pixels whose rays' reach lies in their page over blocks wholly behind
+ * them skip the rays (lit). Every decision is a KSL rule in `rules.ts` (`vsmNoise`, `vsmRayOffset`, `vsmRayStep`,
+ * `vsmRayBlocked`, …), tested as JavaScript. The ray and step counts are ADR 0782 §9's defaults: G0's spike S3 never
+ * ran, so they are to be tuned on a GPU.
+ *
+ * The mask is `rgba8unorm` (r: the sun; for the debug views (T18, `babylon/virtualShadowDebugView.ts`), g the share of
+ * SMRT rays that ran, b the level read (1 at the first, 0 for none), a the page's cache state and a hash of its physical
+ * page (`rules.ts`'s `vsmDebugCode`); `r8unorm` has no storage form in WebGPU, ADR 0782 §5 names `vsmSun` `r8unorm`),
+ * one per view at the view depth's size; pixels with no surface read 1 (r) and 0 (g, b, a).
  *
  * References: Sundial (MIT, `increasinglyHuman/poqpoq-sundial` at `124a4fd`) `src/core/minmax.ts:1-20`, ruling 3
- * (separable PCF); Unreal Engine's VSM documentation (normal bias in texels of the level read).
+ * (separable PCF); Unreal Engine's VSM documentation (normal bias in texels of the level read; SMRT's rays, samples per
+ * ray and clamps, `r.Shadow.Virtual.SMRT.*`; Unreal's source was not read); Blender EEVEE's shadow tracing
+ * (`eevee_shadow_tracing.bsl.hh`, GPL: the idea of rays and steps through the map only, nothing ported); Jimenez,
+ * "Next Generation Post Processing in Call of Duty: Advanced Warfare" (SIGGRAPH 2014): interleaved gradient noise.
  */
+import type { ShadowFilter } from "../lights/lightRules";
 import type { VirtualShadowTier } from "../lights/virtualShadowRules";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
@@ -61,9 +79,15 @@ export interface VsmProjectView {
 export interface VsmProjectSun {
   /** The Light's `shadowNormalBias`, metres. */
   readonly normalBias: number;
+  /** `pcss` traces SMRT rays (the tier's `sunRays` × `sunSteps`); `pcf` is the hard 3 × 3 filter. */
+  readonly filter: ShadowFilter;
+  /** The sun's cone in degrees (`lightSize × shadowSoftness`, ADR 0688); 0 is a hard shadow. */
+  readonly softness: number;
+  /** The frame's number: the rays' noise turns each frame, for the upscaler's accumulation to resolve. */
+  readonly frame: number;
 }
 
-/** A view's mask: `rgba8unorm`, r the sun. */
+/** A view's mask: `rgba8unorm`, r the sun; g, b and a for the debug views (the head of this file). */
 export interface VsmMask {
   readonly texture: unknown;
   readonly view: unknown;
@@ -92,6 +116,13 @@ const BLOCK = 4;
 const PAGE_BLOCKS = PAGE_TEXELS / BLOCK;
 /** Texels of normal offset per level texel (Unreal's `r.Shadow.Virtual.NormalBias`). */
 export const VSM_NORMAL_BIAS = 0.5;
+/**
+ * The widest sun cone SMRT traces, in degrees (Unreal clamps SMRT's ray angle too, `r.Shadow.Virtual.SMRT.*`): a
+ * Light's `shadowSoftness` past it would spread rays over more pages than a frame can afford. To tune on a GPU.
+ */
+export const VSM_MAX_CONE_DEGREES = 10;
+/** The rays' reach in texels past which the min/max skip isn't tried (it would read too many blocks). */
+const SKIP_REACH = 12;
 
 const PARAMS_WGSL = /* wgsl */ `
 struct VsmProjectParams {
@@ -112,6 +143,10 @@ struct VsmProjectParams {
   staticPages: u32,
   compositePages: u32,
   eye: vec4f,
+  rays: u32,
+  steps: u32,
+  tanHalf: f32,
+  frame: u32,
 }
 `;
 
@@ -221,51 +256,85 @@ struct VsmLookup {
   origin: vec2u,
   page: u32,
   composite: bool,
-  /** The receiver in the page: texels (x right, y down), and its depth. */
+  /** The point in the page: texels (x right, y down), and its depth (one texel of depth nearer: the bias). */
   texel: vec2f,
   depth: f32,
+  /** The level read and its map row. */
+  level: i32,
+  map: u32,
+  /** The entry's static word (its flags, for the debug views' cache state). */
+  word: u32,
 }
 
-/** The page the receiver reads at level k (walking coarser), or false past every level. */
-fn vsmSunLookup(world: vec3f, normal: vec3f, footprint: f32, found: ptr<function, bool>) -> VsmLookup {
+/** The first sun level and the last. */
+fn vsmFirstLevel() -> i32 {
+  return i32(maps[params.sunMap].level);
+}
+
+/** Level k's page under world point w (map row m), when allocated and valid: fills o. */
+fn vsmSunPageAt(k: i32, w: vec3f, o: ptr<function, VsmLookup>) -> bool {
+  let m = params.sunMap + u32(k - vsmFirstLevel());
+  let texel = vsmLevelTexel(k);
+  let p = maps[m].toLight * vec4f(w, 1.0);
+  let width = vsmLevelPageWidth(k);
+  let x = i32(floor(p.x / width));
+  let y = i32(floor(p.y / width));
+  if (!vsmInWindow(x, maps[m].originX) || !vsmInWindow(y, maps[m].originY)) { return false; }
+  let entry = maps[m].table + u32(vsmSunEntry(x, y));
+  let word = pageTable[entry].staticPage;
+  if ((word & (VSM_ALLOCATED | VSM_VALID)) != (VSM_ALLOCATED | VSM_VALID)) { return false; }
+  let c = pageTable[entry].composite;
+  let composite = c != VSM_NO_PAGE && c < lists[VSM_LIST_COMPOSE].count && items[lists[VSM_LIST_COMPOSE].first + c].entry == entry;
+  (*o).composite = composite;
+  if (composite) {
+    (*o).page = c;
+    (*o).origin = vsmPoolOrigin(c, params.compositeColumns);
+  } else {
+    (*o).page = word & VSM_PAGE_MASK;
+    (*o).origin = vsmPoolOrigin((*o).page, params.staticColumns);
+  }
+  let uv = p.xy / width - vec2f(f32(x), f32(y));
+  (*o).texel = vec2f(uv.x, 1.0 - uv.y) * ${PAGE_TEXELS}.0;
+  let range = maps[m].depthFar - maps[m].depthNear;
+  (*o).depth = (p.z - maps[m].depthNear) / range - texel / range;
+  (*o).level = k;
+  (*o).map = m;
+  (*o).word = word;
+  return true;
+}
+
+/**
+ * The page the receiver reads: from the footprint's level, walking coarser to the first page there is (the coarse
+ * pages are always resident), its world point moved along the normal by \`normalBias\` texels of that level plus the
+ * Light's \`shadowNormalBias\` metres (\`biased\`). False past every level (it reads lit).
+ */
+fn vsmSunLookup(world: vec3f, normal: vec3f, footprint: f32, biased: ptr<function, vec3f>, found: ptr<function, bool>) -> VsmLookup {
   var o: VsmLookup;
   *found = false;
   if (params.sunLevels == 0u) { return o; }
-  let first = i32(maps[params.sunMap].level);
+  let first = vsmFirstLevel();
   let last = first + i32(params.sunLevels) - 1;
   var k = vsmSunLevel(footprint, first, last, params.sunBias);
   loop {
     if (k > last) { return o; }
-    let m = params.sunMap + u32(k - first);
-    let texel = vsmLevelTexel(k);
-    let p = maps[m].toLight * vec4f(world + normal * (params.normalBias * texel + params.lightBias), 1.0);
-    let width = vsmLevelPageWidth(k);
-    let x = i32(floor(p.x / width));
-    let y = i32(floor(p.y / width));
-    if (vsmInWindow(x, maps[m].originX) && vsmInWindow(y, maps[m].originY)) {
-      let entry = maps[m].table + u32(vsmSunEntry(x, y));
-      let word = pageTable[entry].staticPage;
-      if ((word & (VSM_ALLOCATED | VSM_VALID)) == (VSM_ALLOCATED | VSM_VALID)) {
-        let c = pageTable[entry].composite;
-        o.composite = c != VSM_NO_PAGE && c < lists[VSM_LIST_COMPOSE].count && items[lists[VSM_LIST_COMPOSE].first + c].entry == entry;
-        if (o.composite) {
-          o.page = c;
-          o.origin = vsmPoolOrigin(c, params.compositeColumns);
-        } else {
-          o.page = word & VSM_PAGE_MASK;
-          o.origin = vsmPoolOrigin(o.page, params.staticColumns);
-        }
-        let uv = p.xy / width - vec2f(f32(x), f32(y));
-        o.texel = vec2f(uv.x, 1.0 - uv.y) * ${PAGE_TEXELS}.0;
-        let range = maps[m].depthFar - maps[m].depthNear;
-        o.depth = (p.z - maps[m].depthNear) / range - texel / range;
-        *found = true;
-        return o;
-      }
+    let w = world + normal * (params.normalBias * vsmLevelTexel(k) + params.lightBias);
+    if (vsmSunPageAt(k, w, &o)) {
+      *biased = w;
+      *found = true;
+      return o;
     }
     k += 1;
   }
   return o;
+}
+
+/** The stored depth under a ray point at level k or the first coarser level with a page; false past every level. */
+fn vsmRayLookup(k0: i32, w: vec3f, q: ptr<function, VsmLookup>) -> bool {
+  let last = vsmFirstLevel() + i32(params.sunLevels) - 1;
+  for (var k = k0; k <= last; k++) {
+    if (vsmSunPageAt(k, w, q)) { return true; }
+  }
+  return false;
 }
 
 fn vsmPoolDepth(o: VsmLookup, t: vec2i) -> f32 {
@@ -310,6 +379,48 @@ fn vsmPcf(o: VsmLookup) -> f32 {
   return sum / 9.0;
 }
 
+/**
+ * SMRT (ADR 0782 §5): \`params.rays\` rays from the receiver (at \`biased\`, read at \`o\`) toward points on the sun's
+ * disc, each marched in \`params.steps\` steps from two texels above the receiver to the casters' nearest depth, spaced
+ * geometrically and jittered; a ray is blocked where a step is behind the stored depth (by more than the one texel of
+ * \`depth\`'s bias). Each step reads the receiver's level, or the first coarser level with a page. Skipped (lit, no rays)
+ * where the 4 × 4 blocks under the rays' reach in the receiver's page are all behind the receiver. Returns the
+ * visibility and the rays that ran.
+ */
+fn vsmSmrt(o: VsmLookup, biased: vec3f, px: f32, py: f32) -> vec2f {
+  let m = o.map;
+  let texel = vsmLevelTexel(o.level);
+  let p = maps[m].toLight * vec4f(biased, 1.0);
+  let shortest = 2.0 * texel;
+  let longest = vsmRayLength(p.z - maps[m].castersNear, shortest);
+  let reach = i32(ceil(vsmRayReach(params.tanHalf, longest, texel)));
+  let c = vec2i(floor(o.texel));
+  if (reach <= ${SKIP_REACH} && all(c - vec2i(reach) >= vec2i(0)) && all(c + vec2i(reach) <= vec2i(${PAGE_TEXELS - 1}))) {
+    let range = vsmBlocksRange(o, c - vec2i(reach), c + vec2i(reach));
+    if (vsmRaysClear(o.depth, range.x)) { return vec2f(1.0, 0.0); }
+  }
+  // World directions from the receiver's level's basis: light x, y across, z along the light (toward it is −z).
+  let basis = mat3x3f(maps[m].toLight[0].xyz, maps[m].toLight[1].xyz, maps[m].toLight[2].xyz);
+  let toWorld = transpose(basis);
+  let noise = vsmNoise(px, py, params.frame);
+  let jitter = vsmNoise(py, px, params.frame + 17u);
+  var blocked = 0u;
+  for (var r = 0u; r < params.rays; r++) {
+    let offset = vsmRayOffset(r, params.rays, noise, params.tanHalf);
+    let direction = toWorld * vec3f(offset.x, offset.y, -1.0);
+    let j = fract(jitter + f32(r) * 0.618034);
+    for (var s = 0u; s < params.steps; s++) {
+      let w = biased + direction * vsmRayStep(s, params.steps, j, shortest, longest);
+      var q: VsmLookup;
+      if (vsmRayLookup(o.level, w, &q) && vsmRayBlocked(q.depth, vsmPoolDepth(q, vec2i(floor(q.texel))))) {
+        blocked += 1u;
+        break;
+      }
+    }
+  }
+  return vec2f(vsmRaysLit(blocked, params.rays), 1.0);
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.viewport.z || id.y >= params.viewport.w) { return; }
@@ -317,6 +428,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let py = i32(params.viewport.y + id.y);
   let z = textureLoad(depth, vec2i(px, py), 0).r;
   var sun = 1.0;
+  var ran = 0.0;
+  var level = 0.0;
+  var code = 0.0;
   if (vsmIsSurface(z, params.far)) {
     let c = vsmViewPosition(f32(px), f32(py), z);
     let world = (params.toWorld * vec4f(c, 1.0)).xyz;
@@ -328,10 +442,24 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       normal = select(n, -n, dot(n, params.eye.xyz - world) < 0.0);
     }
     var found = false;
-    let o = vsmSunLookup(world, normal, vsmFootprint(z, params.footprint, params.footprintBase), &found);
-    if (found) { sun = vsmPcf(o); }
+    var biased = world;
+    let o = vsmSunLookup(world, normal, vsmFootprint(z, params.footprint, params.footprintBase), &biased, &found);
+    if (found) {
+      if (vsmTraces(params.rays, params.tanHalf)) {
+        let traced = vsmSmrt(o, biased, f32(px), f32(py));
+        sun = traced.x;
+        ran = traced.y;
+      } else {
+        sun = vsmPcf(o);
+      }
+      level = f32(o.level - vsmFirstLevel() + 1) / 255.0;
+      code = f32(vsmDebugCode(vsmCacheState(o.word, o.composite), o.page)) / 255.0;
+    }
   }
-  textureStore(mask, vec2i(px, py), vec4f(sun, 1.0, 1.0, 1.0));
+  // g: the share of the rays that ran (the vsmRays debug view; 0 where the filter is hard or the min/max skipped them).
+  // b: the level read, from 1 at the first (0: no page); a: its cache state and page hash (vsmDebugCode). The debug
+  // views read them (virtualShadowDebugView.ts); the lit materials read only r.
+  textureStore(mask, vec2i(px, py), vec4f(sun, ran, level, code));
 }
 `,
 ].join("\n\n");
@@ -508,7 +636,7 @@ export class VsmProjection {
     f[28] = s.far;
     f[29] = s.footprint;
     f[30] = s.footprintBase;
-    f[31] = tier.lodBias;
+    f[31] = tier.lodBias + this.shadows.lodBias; // marking's bias, pool pressure included
     u[32] = 0; // The sun's levels are the map table's first rows (`maps.ts`).
     u[33] = tier.lastLevel - tier.firstLevel + 1;
     f[34] = VSM_NORMAL_BIAS;
@@ -522,6 +650,12 @@ export class VsmProjection {
     f[41] = s.toWorld[13]!;
     f[42] = s.toWorld[14]!;
     f[43] = 1;
+    // SMRT where the Light asks for soft shadows (`pcss` already folds in the tier's `softShadows`) and has a cone.
+    const cone = sun.filter === "pcss" ? Math.min(Math.max(sun.softness, 0), VSM_MAX_CONE_DEGREES) : 0;
+    u[44] = cone > 0 ? tier.sunRays : 0;
+    u[45] = tier.sunSteps;
+    f[46] = Math.tan((cone * Math.PI) / 360);
+    u[47] = sun.frame >>> 0;
     this.device.queue.writeBuffer(this.params, slot * SLOT_BYTES, this.words);
   }
 }

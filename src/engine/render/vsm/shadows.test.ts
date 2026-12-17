@@ -94,9 +94,8 @@ function fakeCommands(enc: GpuEncoder): GpuCommands {
 const CAPACITIES: VsmCapacities = { localLights: 2, casters: 100, dirty: 64, bins: 8, views: 2, tiles: 40 * 30 };
 const tier = VIRTUAL_SHADOW_TIERS.high;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-const TO_LIGHT = [1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
 const maps: VsmMapsState = {
-  sun: { toLight: TO_LIGHT, depthNear: -50, depthFar: 50, invalidate: false },
+  sun: { direction: [0, -1, 0], bounds: [-50, -50, -50, 50, 50, 50], invalidate: false },
   locals: [{ id: 42, kind: "spot", position: [1, 2, 3], range: 15, toClip: IDENTITY, texel: 0.0001, invalidate: false }],
   localCount: 1,
   shadowDistance: 200,
@@ -306,6 +305,44 @@ describe("createVirtualShadows (ADR 0782)", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect([counters.requested, counters.drawn, counters.pending, counters.failures]).toEqual([120, 64, 3, 0]);
     expect(shadows.counters()).toBe(counters);
+  });
+
+  it("raises the level bias it marks with under pool pressure, as its counters arrive, and reports it (ADR 0782 §3 step 4)", async () => {
+    const { shadows, enc, buffers, buffer } = setup();
+    shadows.setMaps(maps);
+    shadows.encodeFrame(enc);
+    // Every frame read back: 1,000 requests, 50 failures (5 %).
+    for (const b of buffers.filter((x) => x.label.startsWith("vsm counters "))) {
+      const words = new Uint32Array(b.bytes.buffer);
+      words[COUNTERS.REQUESTED] = 1000;
+      words[COUNTERS.FAILURES] = 50;
+    }
+    const params = () => new Float32Array(buffer("vsm params").bytes.buffer, 0, PARAMS.WORDS);
+    expect(params()[PARAMS.SUN_BIAS]).toBe(tier.lodBias);
+    for (let f = 0; f < 12 && shadows.lodBias === 0; f++) {
+      await new Promise((r) => setTimeout(r, 0));
+      shadows.setMaps(maps);
+      shadows.encodeFrame(enc);
+    }
+    expect(shadows.lodBias).toBe(0.5);
+    // The frame after the raise marks with it, and FINISH stores it in the counters.
+    shadows.setMaps(maps);
+    shadows.encodeFrame(enc);
+    expect([params()[PARAMS.SUN_BIAS], params()[PARAMS.LOCAL_BIAS], params()[PARAMS.PRESSURE_BIAS]]).toEqual([tier.lodBias + 0.5, tier.localLodBias + 0.5, 0.5]);
+    expect(manage.FINISH_KERNEL.code).toContain("counters[0].lodBias = params.pressureBias;");
+  });
+
+  it("leaves no entry an index into an old compose list: cleared each frame start and when its page is reclaimed", () => {
+    // The frame pass: after the entry's word is stepped, its composite page goes, for every live entry it keeps.
+    const frame = manage.FRAME_ENTRIES_KERNEL.code;
+    const step = frame.indexOf("vsmAfterFrame(word, invalidate)");
+    expect(step).toBeGreaterThan(0);
+    expect(frame.indexOf("pageTable[s.entry].composite = VSM_NO_PAGE", step)).toBeGreaterThan(step);
+    // Allocation from the reclaim list: the old owner loses its page and its composite page.
+    const allocate = manage.ALLOCATE_KERNEL.code;
+    const evicted = allocate.indexOf("vsmEvicted(atomicLoad(&pageTable[old].staticPage))");
+    expect(evicted).toBeGreaterThan(0);
+    expect(allocate.indexOf("pageTable[old].composite = VSM_NO_PAGE", evicted)).toBeGreaterThan(evicted);
   });
 
   it("does nothing once the device is lost", async () => {

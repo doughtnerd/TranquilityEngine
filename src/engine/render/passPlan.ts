@@ -312,8 +312,11 @@ export interface VolumetricLayout {
   readonly grid: FroxelGrid;
   /** Whether the grid keeps a history and blends it (the Fog's `temporal`). */
   readonly temporal: boolean;
-  /** How the sun's shadow is read: its cascades, a plain map, or not at all (no shadow-casting sun). */
-  readonly shadow: "cascades" | "map" | "none";
+  /**
+   * How the sun's shadow is read: its cascades, a plain map, its virtual shadow maps' coarse level (ADR 0782 §5, WebGPU),
+   * or not at all (no shadow-casting sun).
+   */
+  readonly shadow: "cascades" | "map" | "virtual" | "none";
   /** The key of the fog graphs its media pass runs (ADR 0676): another set is another shader. */
   readonly media: string;
 }

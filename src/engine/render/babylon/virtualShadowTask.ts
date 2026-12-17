@@ -12,15 +12,14 @@
  * lit materials bind (`virtualShadowMaterial.ts`).
  *
  * **Per view:** a task after the camera's geometry pass (`addVirtualShadowView`). The first view to run in a frame feeds
- * the casters, sets the maps (the sun's basis, its depth range, the camera as centre) and records the frame's work
- * (`encodeFrame`); then each view marks its depth, records its page work, draws its pages and projects its mask, all on
- * the renderer's encoder between the geometry pass and the render pass. A camera past the views' capacity reads the
- * maps through the lookup (its mask is null).
+ * the casters, sets the maps (the sun's direction, the casters' bounds, the camera as centre) and records the frame's
+ * work (`encodeFrame`); then each view marks its depth, records its page work, draws its pages and projects its mask,
+ * all on the renderer's encoder between the geometry pass and the render pass. A camera past the views' capacity reads
+ * the maps through the lookup (its mask is null).
  *
- * **The sun's light space:** a basis kept until the light turns past the finest level's band (0.05°, `bandAngle`), then
- * made again and every level drawn again (per-level bands are wave 3's T20); light z along the light from the world's
- * origin, so a still sun keeps every page. The depth range is the casters' world bounds along the light plus a margin,
- * made again (and every level drawn again) only when the casters grow past it (ADR 0782 §1 "Depth range").
+ * **The sun's light space** is the core's (`vsm/maps.ts`, wave 3's T20): each level keeps its basis until the light
+ * turns past that level's band, one level redrawn a frame, all at once on a jump; each level's depth range follows the
+ * casters' bounds. The receivers' level bias follows the core's pool pressure (`vsm/pressure.ts`) each frame.
  *
  * Relies on Babylon internals: `engine._device`, `_renderEncoder`, `_uploadEncoder`, `_endCurrentRenderPass`,
  * `wrapWebGPUTexture` and a wrapped texture's `_hardwareTexture.view`, a frame-graph texture's
@@ -41,9 +40,9 @@ import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { CONTACT_SHADOW_FLOATS, contactShadowLights, packContactShadowView } from "../lights/contactShadowMarch";
 import { shadowFilterFor } from "../lights/lightRules";
 import type { VirtualShadowRequest, VirtualShadowTier } from "../lights/virtualShadowRules";
-import { createVirtualShadows, type VirtualShadows, type VsmViewId } from "../vsm/index";
-import { bandAngle } from "../vsm/pageMath";
-import { VsmProjection, VSM_NORMAL_BIAS } from "../vsm/project";
+import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmViewId } from "../vsm/index";
+import { coarseLevel } from "../vsm/pageMath";
+import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster } from "../vsm/raster";
 import { VsmCasterFeed } from "./virtualShadowCasters";
 import { rawStorageBuffer } from "./rawStorageBuffer";
@@ -123,8 +122,6 @@ interface Internals {
 
 /** Views a frame (cameras with their own mask; more read the lookup). */
 const VIEWS = 4;
-/** Light-space metres past the casters' depth range before the range is made again. */
-const DEPTH_MARGIN = 64;
 
 /** One scene's virtual shadow maps (see the head of this file). */
 class SceneShadows {
@@ -135,12 +132,10 @@ class SceneShadows {
   readonly material: VsmMaterialState;
   private readonly views = new Map<TargetCamera, View>();
   private frame = -1;
-  private readonly basis = new Float64Array([0, 0, 0]);
-  private readonly toLight = new Float32Array(16);
-  private readonly depth = new Float64Array([0, 0]);
-  private boundsVersion = -1;
+  private readonly direction = new Float64Array(3);
   private readonly centre = new Float32Array(3);
-  private readonly sunState = { toLight: this.toLight as ArrayLike<number>, depthNear: 0, depthFar: 0, invalidate: true };
+  /** The sun as the core takes it: its direction, the casters' bounds (the feed's, set in the constructor). */
+  private readonly sunState: { direction: ArrayLike<number>; bounds: ArrayLike<number>; invalidate: boolean } = { direction: this.direction, bounds: [], invalidate: false };
   private readonly mapsState = { sun: null as typeof this.sunState | null, locals: [], localCount: 0, shadowDistance: 0, centre: this.centre as ArrayLike<number> };
   private readonly matrix = new Matrix();
 
@@ -155,6 +150,7 @@ class SceneShadows {
     this.raster = new VsmRaster(device, this.shadows, { tier, bins: 1024, clipDistances: !!device.features?.has("clip-distances") });
     this.projection = new VsmProjection(device, this.shadows, this.raster, { tier, views: VIEWS });
     this.feed = new VsmCasterFeed(this.shadows, this.raster, device);
+    this.sunState.bounds = this.feed.bounds;
     void Promise.all([this.shadows.compiled, this.raster.compiled, this.projection.compiled]).then((e) => {
       const errors = e.flat();
       if (errors.length) console.warn(`[myco] virtual shadow maps: their shaders didn't compile:\n${errors.join("\n")}`);
@@ -182,6 +178,7 @@ class SceneShadows {
       sunBias: tier.lodBias,
       normalBias: VSM_NORMAL_BIAS,
       lightBias: 0,
+      coarseLevel: tier.lastLevel,
       mask: (camera) => views.get(camera)?.mask ?? null,
       footprint: (camera, out) => {
         const v = views.get(camera);
@@ -223,9 +220,12 @@ class SceneShadows {
     this.mapsState.sun = this.sunState;
     this.mapsState.shadowDistance = shadowDistance;
     this.shadows.setMaps(this.mapsState);
-    this.sunState.invalidate = false;
     this.engine._endCurrentRenderPass();
     this.shadows.encodeFrame(this.engine._renderEncoder);
+    // The receivers look up at marking's level: the tier's bias plus this frame's pool pressure (`vsm/pressure.ts`).
+    (this.material as { sunBias: number }).sunBias = this.tier.lodBias + this.shadows.lodBias;
+    // Volumetric fog reads the coarse level, the one marking keeps resident (ADR 0782 §5, T17).
+    (this.material as { coarseLevel: number }).coarseLevel = coarseLevel(shadowDistance, this.tier.firstLevel, this.tier.lastLevel);
   }
 
   /** View `v`'s marking, page work, raster and projection, from its depth (`depth`, the geometry pass's). */
@@ -263,11 +263,15 @@ class SceneShadows {
     this.shadows.markView(encoder, v.id, state);
     this.shadows.encodeView(encoder, v.id);
     this.raster.encode(encoder);
-    this.sun.normalBias = sun.normalBias;
-    this.projection.encode(encoder, v.id, state, this.sun);
+    const s = this.sun;
+    s.normalBias = sun.normalBias;
+    s.filter = sun.filter;
+    s.softness = sun.softness;
+    s.frame = e.frameId;
+    this.projection.encode(encoder, v.id, state, s);
   }
 
-  private readonly sun = { normalBias: 0 };
+  private readonly sun: { -readonly [K in keyof VsmProjectSun]: VsmProjectSun[K] } = { normalBias: 0, filter: "pcf", softness: 0, frame: 0 };
   private readonly packed = new Float32Array(CONTACT_SHADOW_FLOATS);
   private readonly contactCamera = { view: [] as ArrayLike<number>, projection: [] as ArrayLike<number>, rightHanded: false, near: 0, far: 0, width: 0, height: 0 };
   private readonly viewState = {
@@ -327,31 +331,27 @@ class SceneShadows {
     v.footprintBase = perspective ? 0 : pixel;
   }
 
-  /** The sun's basis and depth range, made again when it turned past the finest band or the casters outgrew the range. */
+  /** The sun's direction this frame (its levels' bases and depth ranges are the core's, `vsm/maps.ts`). */
   private updateSun(sun: BabylonVirtualShadowRequest): void {
     const d = sun.babylonLight.direction;
-    const len = Math.hypot(d.x, d.y, d.z) || 1;
-    const fx = d.x / len, fy = d.y / len, fz = d.z / len;
-    const b = this.basis;
-    const cos = fx * b[0]! + fy * b[1]! + fz * b[2]!;
-    const turned = Math.acos(Math.min(1, Math.max(-1, cos))) > bandAngle(this.tier.firstLevel, this.tier.firstLevel);
-    if (turned) {
-      b[0] = fx;
-      b[1] = fy;
-      b[2] = fz;
-      lightBasis(fx, fy, fz, this.toLight);
-    }
-    if (turned || this.boundsVersion !== this.feed.boundsVersion) {
-      this.boundsVersion = this.feed.boundsVersion;
-      const range = depthRange(this.feed.bounds, this.toLight);
-      if (turned || range[0] < this.depth[0]! || range[1] > this.depth[1]!) {
-        this.depth[0] = range[0] - DEPTH_MARGIN;
-        this.depth[1] = range[1] + DEPTH_MARGIN;
-        this.sunState.depthNear = this.depth[0];
-        this.sunState.depthFar = this.depth[1];
-        this.sunState.invalidate = true;
-      }
-    }
+    this.direction[0] = d.x;
+    this.direction[1] = d.y;
+    this.direction[2] = d.z;
+  }
+
+  /** What the debug views read of `camera`'s view (`virtualShadowDebugSource`); false when it has no mask yet. */
+  debugSource(camera: TargetCamera, out: VsmDebugSource): boolean {
+    const v = this.views.get(camera);
+    if (!v?.mask) return false;
+    out.mask = this.projection.mask(v.id, v.mask.width, v.mask.height).view; // the view's own (same size: made before)
+    out.viewport = v.viewport;
+    out.staticPool = this.raster.staticPool.view;
+    out.compositePool = this.raster.compositePool.view;
+    out.pools[0] = this.tier.staticPool.width;
+    out.pools[1] = this.tier.staticPool.height;
+    out.pools[2] = this.tier.compositePool.width;
+    out.pools[3] = this.tier.compositePool.height;
+    return true;
   }
 
   dispose(): void {
@@ -362,54 +362,38 @@ class SceneShadows {
   }
 }
 
+/**
+ * @internal What the virtual shadow maps' debug views read (ADR 0782, T18; `virtualShadowDebugView.ts`): a camera's
+ * mask (its GPU texture view; r the sun, g the rays, b the level, a the page's cache state and hash: `vsm/project.ts`)
+ * and the sub-rectangle of it this frame drew (x, y, width, height in texels), the pools' GPU views and their sizes
+ * (static width and height, composite width and height, texels).
+ */
+export interface VsmDebugSource {
+  mask: unknown;
+  viewport: ArrayLike<number>;
+  staticPool: unknown;
+  compositePool: unknown;
+  readonly pools: Float32Array;
+}
+
+/**
+ * @internal Fills `out` with what the debug views read of `camera` in `scene` this frame; false when the scene has no
+ * virtual shadow maps (WebGL2, a tier without them, no sun) or the camera no mask yet. Allocates nothing.
+ */
+export function virtualShadowDebugSource(scene: Scene, camera: TargetCamera, out: VsmDebugSource): boolean {
+  return scenes.get(scene)?.debugSource(camera, out) ?? false;
+}
+
+/**
+ * @internal `scene`'s virtual shadow maps' counters (ADR 0782 §8: read back a few frames late, one object updated in
+ * place), or null without them: the Profiler's shadow pages row (`RenderStats`' `vsm…` fields).
+ */
+export function virtualShadowCounters(scene: Scene): VsmCounters | null {
+  return scenes.get(scene)?.shadows.counters() ?? null;
+}
+
 /** No contact lights: the view packing alone. */
 const NO_LIGHTS = contactShadowLights();
-
-/** World to light space for light direction f (unit): x and y across, z along the light, from the world's origin. */
-function lightBasis(fx: number, fy: number, fz: number, out: Float32Array): void {
-  // Up: world y, unless the light is near vertical-parallel to it.
-  let ux = 0, uy = 1, uz = 0;
-  if (Math.abs(fy) > 0.999) ((ux = 0), (uy = 0), (uz = 1));
-  // right = up × f, up' = f × right.
-  let rx = uy * fz - uz * fy, ry = uz * fx - ux * fz, rz = ux * fy - uy * fx;
-  const rl = Math.hypot(rx, ry, rz) || 1;
-  rx /= rl;
-  ry /= rl;
-  rz /= rl;
-  const vx = fy * rz - fz * ry, vy = fz * rx - fx * rz, vz = fx * ry - fy * rx;
-  out.fill(0);
-  out[0] = rx;
-  out[4] = ry;
-  out[8] = rz;
-  out[1] = vx;
-  out[5] = vy;
-  out[9] = vz;
-  out[2] = fx;
-  out[6] = fy;
-  out[10] = fz;
-  out[15] = 1;
-}
-
-const RANGE: [number, number] = [0, 0];
-
-/** The light-space z range of world box `b` (min, max; empty: around the origin). */
-function depthRange(b: Float64Array, toLight: Float32Array): [number, number] {
-  if (!(b[0]! <= b[3]!)) {
-    RANGE[0] = -1024;
-    RANGE[1] = 1024;
-    return RANGE;
-  }
-  let lo = Infinity, hi = -Infinity;
-  for (let c = 0; c < 8; c++) {
-    const x = c & 1 ? b[3]! : b[0]!, y = c & 2 ? b[4]! : b[1]!, z = c & 4 ? b[5]! : b[2]!;
-    const lz = toLight[2]! * x + toLight[6]! * y + toLight[10]! * z;
-    lo = Math.min(lo, lz);
-    hi = Math.max(hi, lz);
-  }
-  RANGE[0] = lo;
-  RANGE[1] = hi;
-  return RANGE;
-}
 
 const requests = new WeakMap<Scene, Requests>();
 const scenes = new WeakMap<Scene, SceneShadows>();

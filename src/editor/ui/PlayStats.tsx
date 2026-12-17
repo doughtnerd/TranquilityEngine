@@ -9,7 +9,7 @@ import type { PlaySession } from "../playMode";
 import { formatBytes } from "../../engine/core/byteSize";
 import { Graphics } from "../../engine/render/Graphics";
 import type { FrameStats } from "../../engine/render/frameStats";
-import { StatsCollector, clusterStatsRow, fieldStatsRow, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
+import { StatsCollector, clusterStatsRow, fieldStatsRow, shadowPagesRow, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
 import { persisted } from "../preferences";
 import { InputOverlay } from "./InputOverlay";
 import { usePopover } from "../widgets/popover";
@@ -206,6 +206,7 @@ function WorldRows(props: { w: WorldStats; ms: (v: number | null | undefined) =>
           </tr>
           <ClusterRow r={r} />
           <FieldRow r={r} />
+          <ShadowPagesRow r={r} />
           <tr>
             <th>GPU</th>
             <td colSpan={2} data-stat="gpu">
@@ -257,6 +258,23 @@ function FieldRow(props: { r: NonNullable<WorldStats["render"]> }) {
         {row.instances}
       </td>
       <td class="sub" data-stat="field-detail">
+        {row.detail}
+      </td>
+    </tr>
+  );
+}
+
+/** The sun's virtual shadow maps' pages (ADR 0782 §8), read back from the GPU a few frames late; no row without them. */
+function ShadowPagesRow(props: { r: NonNullable<WorldStats["render"]> }) {
+  const row = shadowPagesRow(props.r);
+  if (!row) return null;
+  return (
+    <tr>
+      <th>Shadow pages</th>
+      <td data-stat="shadow-pages" title="Virtual shadow map pages the sun's shadows asked for last frame, over every view (read back a few frames late)">
+        {row.pages}
+      </td>
+      <td class="sub" data-stat="shadow-pages-detail">
         {row.detail}
       </td>
     </tr>

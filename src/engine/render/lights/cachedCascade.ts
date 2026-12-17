@@ -12,10 +12,8 @@
 
 /** How much wider than it needs to be a cascade is drawn, as a share of its width. */
 export const CASCADE_GUARD = 0.1;
-/** Frames a caster counts as moving after it last moved. */
-export const CASCADE_SETTLE_FRAMES = 30;
-/** The same for one that moved again after it had settled: twice as long each time, so one that fidgets stays a mover. */
-export const settleAgain = (frames: number): number => Math.min(frames * 2, 16 * CASCADE_SETTLE_FRAMES);
+/** Frames a caster counts as moving after it last moved, and its doubling: the mover rule, `casterMotion.ts` (ADR 0782 §3). */
+export { CASTER_SETTLE_FRAMES as CASCADE_SETTLE_FRAMES, settleAgain } from "./casterMotion";
 /** The still casters are drawn again after this many frames whatever happened: some changes aren't seen (a cutout edited). */
 export const CASCADE_REFRESH_FRAMES = 240;
 /** More rectangles than this are restored as one. */

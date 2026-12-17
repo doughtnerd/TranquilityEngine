@@ -64,6 +64,8 @@ export const ENTRY_FLAGS = { ALLOCATED: 1 << 16, VALID: 1 << 17, RENDERED: 1 << 
  * - `MIPS`: 1 for a sun level, `LOCAL_MIPS` for a local map. `RANK_BASE`: the render order's rank of its mip 0 (`rankOf`).
  * - `DEPTH_NEAR`, `DEPTH_FAR` (f32): sun: the light-space z range the raster maps to depth 0…1 (the caster table's
  *   extent plus a margin, ADR 0782 §1); local: unused (the clip matrix has it).
+ * - `CASTERS_NEAR` (f32): sun: the casters' nearest light-space z this frame, without the margin: SMRT's rays stop
+ *   there (nothing nearer the light can block them; wave 3, T16). Local: unused.
  */
 export const MAP = {
   WORDS: 32,
@@ -82,7 +84,7 @@ export const MAP = {
   RANK_BASE: 27,
   DEPTH_NEAR: 28,
   DEPTH_FAR: 29,
-  PAD0: 30,
+  CASTERS_NEAR: 30,
   PAD1: 31,
 } as const;
 /** `MAP.KIND`. */
@@ -234,6 +236,8 @@ export const COUNTERS = {
  * - `PAGES_PER_FRAME`, `STATIC_PAGES`, `COMPOSITE_PAGES`, `EVICT_FRAMES`.
  * - `CASTERS`, `DIRTY`, `BINS`, `PAIR_CAPACITY`, `MIN_SIZE` (f32, ADR 0710's size rule, 0 for none), `ROW_ENTRIES`
  *   (the update pass's 2D dispatch: entries a map row covers).
+ * - `PRESSURE_BIAS` (f32): the pool-pressure offset already in `SUN_BIAS` and `LOCAL_BIAS` (ADR 0782 §3 step 4, T20);
+ *   `FINISH` stores it in the counters' `LOD_BIAS`, so a frame's counters say what bias it ran with.
  */
 export const PARAMS = {
   WORDS: 64,
@@ -272,7 +276,7 @@ export const PARAMS = {
   PAIR_CAPACITY: 58,
   MIN_SIZE: 59,
   ROW_ENTRIES: 60,
-  PAD0: 61,
+  PRESSURE_BIAS: 61,
   PAD1: 62,
   PAD2: 63,
 } as const;
@@ -313,7 +317,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("rankBase", MAP.RANK_BASE),
       f32("depthNear", MAP.DEPTH_NEAR),
       f32("depthFar", MAP.DEPTH_FAR),
-      u32("pad0", MAP.PAD0),
+      f32("castersNear", MAP.CASTERS_NEAR),
       u32("pad1", MAP.PAD1),
     ],
   },
@@ -434,7 +438,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("pairCapacity", PARAMS.PAIR_CAPACITY),
       f32("minSize", PARAMS.MIN_SIZE),
       u32("rowEntries", PARAMS.ROW_ENTRIES),
-      u32("pad0", PARAMS.PAD0),
+      f32("pressureBias", PARAMS.PRESSURE_BIAS),
       u32("pad1", PARAMS.PAD1),
       u32("pad2", PARAMS.PAD2),
     ],

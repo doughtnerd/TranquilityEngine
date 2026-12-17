@@ -7,7 +7,7 @@ import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL, PHYSICAL } from "./layout";
 import { EVICT_FRAMES, LOCAL_ENTRIES, LOCAL_RANK_BASE, MIP_START, PAGES, slotPage } from "./pageMath";
 import { initialPages, initialPhysical, poolLayout } from "./pool";
-import { VSM_RULES } from "./rules";
+import { VSM_CACHE, VSM_RULES } from "./rules";
 
 const ksl = VSM_RULES.js();
 const fn = (name: string) => ksl.fn(name) as (...a: unknown[]) => never;
@@ -244,5 +244,107 @@ describe("invalidation and culling rules (ADR 0782 §3–§4)", () => {
     expect(over([0, 0, 1, 1], [1, 0, 2, 1])).toBe(false);
     expect(over([0, 0, 4, 4], [1, 1, 2, 2])).toBe(true);
     expect(over([5, 5, 6, 6], [1, 1, 2, 2])).toBe(false);
+  });
+});
+
+describe("SMRT rules (ADR 0782 §5, wave 3 T16)", () => {
+  it("turns the noise each frame, repeats every 64 frames and stays in [0, 1)", () => {
+    const noise = fn("vsmNoise") as (x: number, y: number, frame: number) => number;
+    const seen = new Set<number>();
+    for (let y = 0; y < 8; y++)
+      for (let x = 0; x < 8; x++) {
+        const n = noise(x, y, 3);
+        expect(n).toBeGreaterThanOrEqual(0);
+        expect(n).toBeLessThan(1);
+        seen.add(Math.round(n * 16));
+      }
+    // Spread over the range, not one value.
+    expect(seen.size).toBeGreaterThan(10);
+    expect(noise(5, 7, 1)).not.toBeCloseTo(noise(5, 7, 2), 3);
+    expect(noise(5, 7, 1)).toBeCloseTo(noise(5, 7, 65), 6);
+  });
+
+  it("traces only with rays and a cone", () => {
+    const traces = fn("vsmTraces") as (rays: number, tanHalf: number) => boolean;
+    expect(traces(4, 0.01)).toBe(true);
+    expect(traces(0, 0.01)).toBe(false);
+    expect(traces(4, 0)).toBe(false);
+  });
+
+  it("spreads the rays over the sun's disc: every offset inside it, at distinct angles, turned by the noise", () => {
+    const offset = fn("vsmRayOffset") as (ray: number, rays: number, noise: number, tanHalf: number) => number[];
+    const tanHalf = Math.tan((2 * Math.PI) / 360);
+    const angles = new Set<number>();
+    for (let r = 0; r < 8; r++) {
+      const [x, y] = offset(r, 8, 0, tanHalf);
+      expect(Math.hypot(x!, y!)).toBeLessThanOrEqual(tanHalf + 1e-9);
+      expect(Math.hypot(x!, y!)).toBeGreaterThan(0);
+      angles.add(Math.round(Math.atan2(y!, x!) * 100));
+    }
+    expect(angles.size).toBe(8);
+    // Rays at equal areas: radius √((r + ½) / n).
+    expect(Math.hypot(...offset(3, 4, 0, 1))).toBeCloseTo(Math.sqrt(3.5 / 4), 5);
+    // The noise turns the spiral (a quarter turn), keeping the radius.
+    const a = offset(1, 4, 0, 1), b = offset(1, 4, 0.25, 1);
+    expect(Math.hypot(...b)).toBeCloseTo(Math.hypot(...a), 6);
+    expect(b[0]).toBeCloseTo(-a[1]!, 5);
+    expect(b[1]).toBeCloseTo(a[0]!, 5);
+  });
+
+  it("marches from the shortest step to the casters' nearest depth, geometrically, never shorter than the first step", () => {
+    const length = fn("vsmRayLength") as (height: number, shortest: number) => number;
+    const step = fn("vsmRayStep") as (k: number, steps: number, jitter: number, shortest: number, longest: number) => number;
+    expect(length(40, 0.1)).toBe(40);
+    expect(length(-3, 0.1)).toBe(0.1);
+    const at = [0, 1, 2, 3].map((k) => step(k, 4, 0, 0.1, 25.6));
+    expect(at[0]).toBeCloseTo(0.1, 6);
+    // Each step 4× the last: (25.6 / 0.1)^(1/4) = 4.
+    for (let k = 1; k < 4; k++) expect(at[k]! / at[k - 1]!).toBeCloseTo(4, 4);
+    // The jitter moves a step within its interval, the last never past the longest.
+    expect(step(0, 4, 0.5, 0.1, 25.6)).toBeCloseTo(0.2, 5);
+    expect(step(3, 4, 0.999, 0.1, 25.6)).toBeLessThan(25.6);
+  });
+
+  it("blocks a ray behind the stored depth; reaches tanHalf × length in texels; skips when every block is behind the receiver", () => {
+    const blocked = fn("vsmRayBlocked") as (rayDepth: number, stored: number) => boolean;
+    expect(blocked(0.5, 0.4)).toBe(true);
+    expect(blocked(0.4, 0.4)).toBe(false);
+    expect(blocked(0.3, 0.4)).toBe(false);
+    const reach = fn("vsmRayReach") as (tanHalf: number, longest: number, texel: number) => number;
+    expect(reach(0.02, 30, 0.05)).toBeCloseTo(12, 6);
+    const clear = fn("vsmRaysClear") as (receiver: number, nearest: number) => boolean;
+    expect(clear(0.3, 0.4)).toBe(true);
+    expect(clear(0.5, 0.4)).toBe(false);
+  });
+
+  it("lights a pixel by the share of rays not blocked", () => {
+    const lit = fn("vsmRaysLit") as (blocked: number, rays: number) => number;
+    expect(lit(0, 4)).toBe(1);
+    expect(lit(1, 4)).toBe(0.75);
+    expect(lit(4, 4)).toBe(0);
+    expect(lit(0, 0)).toBe(1);
+  });
+});
+
+describe("debug view rules (ADR 0782, wave 3 T18)", () => {
+  it("tells a composite page, a static page drawn this frame and one kept from earlier", () => {
+    const state = fn("vsmCacheState") as (word: number, composite: boolean) => number;
+    expect(state(ALLOCATED | VALID | 7, false)).toBe(VSM_CACHE.CACHED);
+    expect(state(ALLOCATED | VALID | RENDERED | 7, false)).toBe(VSM_CACHE.DRAWN);
+    expect(state(ALLOCATED | VALID | RENDERED | 7, true)).toBe(VSM_CACHE.COMPOSITE);
+    expect(state(ALLOCATED | VALID, true)).toBe(VSM_CACHE.COMPOSITE);
+  });
+
+  it("packs the state and a hash of the physical page in a byte; neighbouring pages hash apart", () => {
+    const code = fn("vsmDebugCode") as (state: number, page: number) => number;
+    for (const page of [0, 1, 2, 63, 64, 500, 4095])
+      for (const s of [1, 2, 3]) {
+        const c = code(s, page);
+        expect(c).toBeLessThan(256);
+        expect(c & 3).toBe(s);
+        expect(c >> 2).toBe((page * 37) % 64);
+      }
+    const hashes = new Set(Array.from({ length: 64 }, (_, p) => code(1, p) >> 2));
+    expect(hashes.size).toBe(64);
   });
 });

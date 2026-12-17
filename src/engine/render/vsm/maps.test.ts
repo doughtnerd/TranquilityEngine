@@ -6,18 +6,31 @@ import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import type { VsmLocalState, VsmMapsState } from "./index";
 import { MAP, MAP_FLAGS, MAP_KIND, NONE } from "./layout";
 import { VsmMapTable } from "./maps";
-import { coarseLevel, levelOrigin, LOCAL_ENTRIES, SUN_ENTRIES } from "./pageMath";
+import { coarseLevel, levelOrigin, LOCAL_ENTRIES, SUN_ENTRIES, SUN_JUMP_DEGREES } from "./pageMath";
 import { poolLayout } from "./pool";
 
 const tier = VIRTUAL_SHADOW_TIERS.high;
 const layout = poolLayout(tier, { localLights: 4, casters: 1, dirty: 1, bins: 1, views: 1, tiles: 1 });
 const LEVELS = tier.lastLevel - tier.firstLevel + 1;
-// Light space: x and y across the light (world x and z here), z along it.
-const TO_LIGHT = [1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
+// A sun straight down: light space x and y across the light are world x and z, z along it is −world y.
+const DOWN = [0, -1, 0];
+const BOUNDS = [-50, -10, -50, 50, 10, 50];
 
-function state(centre: number[], locals: VsmLocalState[] = [], invalidate = false): VsmMapsState {
-  return { sun: { toLight: TO_LIGHT, depthNear: -100, depthFar: 100, invalidate }, locals, localCount: locals.length, shadowDistance: 200, centre };
+function state(centre: number[], locals: VsmLocalState[] = [], invalidate = false, direction = DOWN, bounds = BOUNDS): VsmMapsState {
+  return { sun: { direction, bounds, invalidate }, locals, localCount: locals.length, shadowDistance: 200, centre };
 }
+/** The sun straight down turned by `degrees` about world x. */
+function turned(degrees: number): number[] {
+  const a = (degrees * Math.PI) / 180;
+  return [0, -Math.cos(a), Math.sin(a)];
+}
+const floats = (t: VsmMapTable, r: number, word: number, n = 1) => Array.from(new Float32Array(t.words.buffer, (r * MAP.WORDS + word) * 4, n));
+/** The rows whose flags have INVALIDATE this frame. */
+const invalidated = (t: VsmMapTable) => {
+  const out: number[] = [];
+  for (let i = 0; i < LEVELS; i++) if (row(t, i).flags & MAP_FLAGS.INVALIDATE) out.push(i);
+  return out;
+};
 function local(id: number, kind: "spot" | "point", invalidate = false): VsmLocalState {
   return { id, kind, position: [id, 2, 3], range: 10, toClip: new Array(kind === "point" ? 96 : 16).fill(id), texel: 0.001, invalidate };
 }
@@ -33,7 +46,8 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
     t.update(state([10, 0, -3]));
     for (let i = 0; i < LEVELS; i++) {
       const r = row(t, i), level = tier.firstLevel + i;
-      expect(r).toMatchObject({ kind: MAP_KIND.SUN, level, table: i * SUN_ENTRIES, flags: MAP_FLAGS.LIVE, ox: levelOrigin(10, level), oy: levelOrigin(-3, level), rank: level });
+      // The first frame draws every level in the light's basis.
+      expect(r).toMatchObject({ kind: MAP_KIND.SUN, level, table: i * SUN_ENTRIES, flags: MAP_FLAGS.LIVE | MAP_FLAGS.INVALIDATE, ox: levelOrigin(10, level), oy: levelOrigin(-3, level), rank: level });
       expect([r.px, r.py]).toEqual([r.ox, r.oy]);
     }
     expect(t.coarse).toBe(coarseLevel(200, tier.firstLevel, tier.lastLevel));
@@ -44,6 +58,71 @@ describe("the VSM map table (ADR 0782 §1, §3)", () => {
     expect(row(t, 8).flags).toBe(MAP_FLAGS.LIVE);
     t.update(state([10.5, 0, -3], [], true));
     expect(row(t, 8).flags).toBe(MAP_FLAGS.LIVE | MAP_FLAGS.INVALIDATE);
+  });
+
+  it("gives each level the light's basis (x, y across the light, z along it) and the casters' depth range plus a margin", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    t.update(state([0, 0, 0]));
+    // Column-major world to light: x = world x, y = world z, z = −world y.
+    expect(floats(t, 0, MAP.TO_LIGHT, 16).map((v) => v + 0)).toEqual([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
+    // The casters lie in world y −10…10: light z −10…10, and 64 m either side.
+    expect(floats(t, 3, MAP.DEPTH_NEAR, 2)).toEqual([-74, 74]);
+    // The casters' own nearest z, where SMRT's rays stop.
+    expect(floats(t, 3, MAP.CASTERS_NEAR)).toEqual([-10]);
+    // Casters growing within the margin keep the range; past it, every level gets a new one and is drawn again.
+    t.update(state([0, 0, 0], [], false, DOWN, [-50, -60, -50, 50, 10, 50]));
+    expect(invalidated(t)).toEqual([]);
+    t.update(state([0, 0, 0], [], false, DOWN, [-50, -80, -50, 50, 10, 50]));
+    expect(invalidated(t)).toHaveLength(LEVELS);
+    expect(floats(t, 0, MAP.DEPTH_NEAR, 2)).toEqual([-74, 144]);
+  });
+
+  it("redraws a level in a new basis once the light turns past its band (0.05° doubling a level), one level a frame", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    t.update(state([0, 0, 0]));
+    const before = floats(t, 1, MAP.TO_LIGHT, 16);
+    t.update(state([0, 0, 0], [], false, turned(0.04)));
+    expect(invalidated(t)).toEqual([]);
+    // 0.06°: past level 2's band (0.05°), inside level 3's (0.1°).
+    t.update(state([0, 0, 0], [], false, turned(0.06)));
+    expect(invalidated(t)).toEqual([0]);
+    expect(floats(t, 0, MAP.TO_LIGHT + 6, 1)[0]).toBeCloseTo(-Math.cos((0.06 * Math.PI) / 180), 6);
+    expect(floats(t, 1, MAP.TO_LIGHT, 16)).toEqual(before);
+    // At 0.5° (under a jump): levels 2…5 are past their bands (0.05, 0.1, 0.2, 0.4°). One a frame, furthest past first:
+    // level 2 is 0.44° from its basis (8.8× its band), level 3 0.5° (5×), 4 2.5×, 5 1.25×: so 2, 3, 4, 5, then none.
+    const order: number[][] = [];
+    for (let f = 0; f < 5; f++) {
+      t.update(state([0, 0, 0], [], false, turned(0.5)));
+      order.push(invalidated(t));
+    }
+    expect(order).toEqual([[0], [1], [2], [3], []]);
+  });
+
+  it("serves the coarser levels while the light keeps turning past the finest band every frame", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    t.update(state([0, 0, 0]));
+    // 0.08° a frame (4.8° a second at 60 fps): level 2 is past its band every frame, yet level 3 gets its turn.
+    const seen = new Set<number>();
+    for (let f = 1; f <= 40; f++) {
+      t.update(state([0, 0, 0], [], false, turned(0.08 * f)));
+      for (const r of invalidated(t)) seen.add(r);
+      expect(invalidated(t).length).toBeLessThanOrEqual(1);
+    }
+    // 3.2° in all: every level whose band is under it (levels 2…7, 0.05°…1.6°) was redrawn at least once.
+    expect([...seen].sort()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it("redraws every level at once when the light jumps past SUN_JUMP_DEGREES in a frame, or the caller says it changed", () => {
+    const t = new VsmMapTable(layout, tier.firstLevel);
+    t.update(state([0, 0, 0]));
+    t.update(state([0, 0, 0], [], false, turned(SUN_JUMP_DEGREES * 0.9)));
+    expect(invalidated(t).length).toBe(1);
+    t.update(state([0, 0, 0], [], false, turned(SUN_JUMP_DEGREES * 2)));
+    expect(invalidated(t)).toHaveLength(LEVELS);
+    t.update(state([0, 0, 0], [], false, turned(SUN_JUMP_DEGREES * 2)));
+    expect(invalidated(t)).toEqual([]);
+    t.update(state([0, 0, 0], [], true, turned(SUN_JUMP_DEGREES * 2)));
+    expect(invalidated(t)).toHaveLength(LEVELS);
   });
 
   it("gives a spot one row and a point six, each with a local table after the sun's, and keeps them while the light stays", () => {

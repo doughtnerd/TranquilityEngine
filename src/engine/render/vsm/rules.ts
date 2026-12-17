@@ -3,7 +3,12 @@
  * (`kernel.ts`'s `vsmKernel` includes `VSM_RULES.text("wgsl")`) and run as JavaScript by the tests
  * (`VSM_RULES.js()`): which pixels mark this frame, where a pixel is, which tiles a local light touches, what a page
  * table entry becomes at a frame's start, which list a requested entry goes to, where a page comes from, how a list's
- * dispatch is sized, what an invalidation box does to an entry, which casters a page takes. `PAGE_MATH` comes first.
+ * dispatch is sized, what an invalidation box does to an entry, which casters a page takes, and the projection's SMRT
+ * (wave 3, T16, ADR 0782 §5): the per-pixel noise that turns each frame (Jimenez's interleaved gradient noise, as
+ * 0688's contact shadows), whether a pixel traces, where a ray meets the sun's disc (a golden-angle spiral), how far a
+ * ray goes and where its steps fall (geometric spacing), when a step is blocked, how far the rays reach in texels, when
+ * the min/max blocks show every ray lit, and the visibility; and what the projection writes for the debug views (T18):
+ * the page's cache state and a hash of its physical page in one byte. `PAGE_MATH` comes first.
  * The kernels' WGSL (`marking.ts`, `manage.ts`, `invalidate.ts`, `cull.ts`) holds the plumbing (bindings, atomics,
  * loops over buffers) and calls these for every rule. Renderer-neutral. Internal: not public API.
  *
@@ -15,6 +20,13 @@ import { PAGE_MATH } from "./pageMath";
 
 const { ALLOCATED, VALID, RENDERED, MOVER, MOVER_LAST } = ENTRY_FLAGS;
 const MOVERS = MOVER | MOVER_LAST;
+
+/**
+ * What the page a pixel read holds, for the `vsmCache` debug view (wave 3, T18; Unreal's "cached pages" view):
+ * `CACHED` a static page kept from an earlier frame, `DRAWN` a static page drawn this frame, `COMPOSITE` a composite
+ * page (movers over the static page, made every frame). 0: no page (the mask's alpha holds `vsmDebugCode`).
+ */
+export const VSM_CACHE = { NONE: 0, CACHED: 1, COMPOSITE: 2, DRAWN: 3 } as const;
 
 /** Invocations a workgroup in every 1D kernel (`kernel.ts`'s `WORKGROUP`). */
 const WORKGROUP = 64;
@@ -145,6 +157,49 @@ FN(KB, vsmBigEnough, KV3 lo, KV3 hi, KV3 eye, KF minSize) {
 }
 FN(KB, vsmOverlaps, KV4 a, KV4 b) {
   return a.x < b.z && b.x < a.z && a.y < b.w && b.y < a.w;
+}
+FN(KF, vsmNoise, KF x, KF y, KU frame) {
+  VAR(KF, f) = KF(frame % 64u) * 5.588238;
+  return fract(52.9829189 * fract(0.06711056 * (x + f) + 0.00583715 * (y + f)));
+}
+FN(KB, vsmTraces, KU rays, KF tanHalf) {
+  return rays > 0u && tanHalf > 0.0;
+}
+FN(KV2, vsmRayOffset, KU ray, KU rays, KF noise, KF tanHalf) {
+  VAR(KF, r) = sqrt((KF(ray) + 0.5) / KF(rays)) * tanHalf;
+  VAR(KF, a) = 6.2831853 * noise + KF(ray) * 2.3999632;
+  return KV2(cos(a), sin(a)) * r;
+}
+FN(KF, vsmRayLength, KF height, KF shortest) {
+  return max(height, shortest);
+}
+FN(KF, vsmRayStep, KU k, KU steps, KF jitter, KF shortest, KF longest) {
+  VAR(KF, t) = (KF(k) + jitter) / KF(steps);
+  return shortest * pow(longest / shortest, t);
+}
+FN(KB, vsmRayBlocked, KF rayDepth, KF stored) {
+  return rayDepth > stored;
+}
+FN(KF, vsmRayReach, KF tanHalf, KF longest, KF texel) {
+  return tanHalf * longest / texel;
+}
+FN(KB, vsmRaysClear, KF receiver, KF nearest) {
+  return receiver <= nearest;
+}
+FN(KF, vsmRaysLit, KU blocked, KU rays) {
+  return 1.0 - KF(blocked) / KF(max(rays, 1u));
+}
+FN(KU, vsmCacheState, KU word, KB composite) {
+  if (composite) {
+    return ${VSM_CACHE.COMPOSITE}u;
+  }
+  if ((word & ${RENDERED}u) != 0u) {
+    return ${VSM_CACHE.DRAWN}u;
+  }
+  return ${VSM_CACHE.CACHED}u;
+}
+FN(KU, vsmDebugCode, KU state, KU page) {
+  return state | (((page * 37u) % 64u) << 2u);
 }
 `,
 );

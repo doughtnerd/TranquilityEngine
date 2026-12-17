@@ -15,7 +15,8 @@ import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/ren
 import type { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { EventState } from "@babylonjs/core/Misc/observable.js";
-import { CASCADE_GUARD, CASCADE_SETTLE_FRAMES, CachedCascade, settleAgain } from "../lights/cachedCascade";
+import { CASCADE_GUARD, CachedCascade } from "../lights/cachedCascade";
+import { resetCasterMotion, stepCasterMotion, type CasterMotion } from "../lights/casterMotion";
 import { skippedDraws } from "./asyncPipelines";
 import { CascadeCopy } from "./cascadeCopy";
 import { thinInstancesVersion } from "./localShadows";
@@ -45,18 +46,21 @@ interface Target {
 /** No movers, no casters. */
 const NONE: never[] = [];
 
-/** A caster with a mesh of its own, as last seen. */
-interface Seen {
+/** A caster with a mesh of its own, as last seen; its motion (`casterMotion.ts`'s rule) with it. */
+interface Seen extends CasterMotion {
   flag: number;
   thin: number;
   material: unknown;
-  movedAt: number;
-  /** Frames it has to stand still to count as still. */
-  settle: number;
   at: number;
-  still: boolean;
   /** Where it stood when it became still. */
   readonly box: number[];
+}
+
+/** A first sight of a caster on `frame`. */
+function seenAt(frame: number, flag: number, thin: number, material: unknown): Seen {
+  const s: Seen = { flag, thin, material, at: frame, box: [], movedAt: 0, settle: 0, still: false };
+  resetCasterMotion(s, frame);
+  return s;
 }
 
 /**
@@ -80,24 +84,20 @@ export class CasterWatch {
       mesh.computeWorldMatrix();
       const flag = mesh.getWorldMatrix().updateFlag, thin = thinInstancesVersion(mesh), material = mesh.material;
       let s = this.seen.get(mesh);
-      if (!s) this.seen.set(mesh, (s = { flag, thin, material, movedAt: frame - CASCADE_SETTLE_FRAMES, settle: CASCADE_SETTLE_FRAMES, at: frame, still: false, box: [] }));
+      if (!s) this.seen.set(mesh, (s = seenAt(frame, flag, thin, material)));
       s.at = frame;
-      if (s.flag !== flag || s.thin !== thin) {
-        s.flag = flag;
-        s.thin = thin;
-        s.movedAt = frame;
-      }
+      const moved = s.flag !== flag || s.thin !== thin;
+      s.flag = flag;
+      s.thin = thin;
       // A fade batch's instance changes its dither every frame (ADR 0542 §4, `lodFadeShadows.ts`).
       const source = (mesh as { sourceMesh?: AbstractMesh }).sourceMesh ?? mesh;
-      const still = !mesh.skeleton && !mesh.morphTargetManager && frame - s.movedAt >= s.settle && !shadowMoves(material) && !fadesIn(source);
-      if (s.still && (!still || s.material !== material)) {
-        pushAll(changed, s.box);
-        s.still = false;
-        if (s.movedAt === frame) s.settle = settleAgain(s.settle);
-      }
+      const always = !!mesh.skeleton || !!mesh.morphTargetManager || shadowMoves(material) || fadesIn(source);
+      const was = s.still;
+      const still = stepCasterMotion(s, frame, moved, always);
+      const newMaterial = s.material !== material;
+      if (was && (!still || newMaterial)) pushAll(changed, s.box);
       s.material = material;
-      if (!still || s.still) continue;
-      s.still = true;
+      if (!still || (was && !newMaterial)) continue;
       const { minimumWorld: lo, maximumWorld: hi } = mesh.getBoundingInfo().boundingBox;
       s.box.length = 0;
       s.box.push(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);

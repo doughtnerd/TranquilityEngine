@@ -12,10 +12,10 @@
  *   their last caster goes.
  * - **Casters:** one per (mesh or instance, submesh). A mesh with thin instances has one per thin instance and submesh:
  *   world = mesh world × instance (`_thinInstanceDataStorage.matrixData`), box = the local box through it.
- * - **Movers** (0741's rule, as `cascadeCache.ts`'s `CasterWatch`): a skinned mesh (its positions are the skin kernel's
- *   output, `SKIN_STRIDE` bytes a vertex: ADR 0370), a mesh with morph targets or a Babylon skeleton, a material whose
- *   vertices move with time (`shadowMoves`), a fading LOD (`fadesIn`), and one that moved (world matrix or thin
- *   instances) within its settle frames (`CASCADE_SETTLE_FRAMES`, doubled for one that fidgets: `settleAgain`).
+ * - **Movers** (0741's rule, `lights/casterMotion.ts`, shared with `cascadeCache.ts`'s `CasterWatch`): a skinned mesh
+ *   (its positions are the skin kernel's output, `SKIN_STRIDE` bytes a vertex: ADR 0370), a mesh with morph targets or a
+ *   Babylon skeleton, a material whose vertices move with time (`shadowMoves`), a fading LOD (`fadesIn`), and one that
+ *   moved (world matrix or thin instances) within its settle frames (doubled each time it moves again after settling).
  * - **Cutout:** a material that alpha-tests draws its albedo's (or opacity texture's) alpha against its cutoff; until
  *   the texture is on the GPU the caster is hidden.
  * - **Change detection:** a caster's row is set only when something it holds changed (world, thin instances, mover,
@@ -33,7 +33,7 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
-import { CASCADE_SETTLE_FRAMES, settleAgain } from "../lights/cachedCascade";
+import { casterMotion, stepCasterMotion, type CasterMotion } from "../lights/casterMotion";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import { SKIN_STRIDE } from "../skinning/skinKernel";
 import type { VirtualShadows, VsmBinId, VsmCasterId, VsmCasterState } from "../vsm/index";
@@ -93,8 +93,8 @@ interface Entry {
   instances: number;
   flag: number;
   thin: number;
-  movedAt: number;
-  settle: number;
+  /** 0741's mover rule (`casterMotion.ts`). */
+  readonly motion: CasterMotion;
   mover: boolean;
   at: number;
   /** Where it was in the live list. */
@@ -148,7 +148,7 @@ export class VsmCasterFeed {
       if (!mesh || !mesh.isEnabled() || !mesh.isVisible) continue;
       let e = this.entries.get(mesh);
       if (!e) {
-        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, movedAt: -Infinity, settle: CASCADE_SETTLE_FRAMES, mover: false, at: frame, index: this.live.length };
+        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, motion: casterMotion(frame), mover: false, at: frame, index: this.live.length };
         this.entries.set(mesh, e);
         this.live.push(e);
       }
@@ -196,14 +196,15 @@ export class VsmCasterFeed {
     }
     const flag = mesh.getWorldMatrix().updateFlag, thin = thinInstancesVersion(mesh);
     const moved = e.flag !== flag || e.thin !== thin;
+    // A first sight, or casters made again, isn't a move.
+    const known = e.flag !== -1;
     if (moved) {
-      if (e.flag !== -1) e.movedAt = frame;
       e.flag = flag;
       e.thin = thin;
     }
-    let mover = frame - e.movedAt < e.settle || !!mesh.skeleton || !!mesh.morphTargetManager || fadesIn(source) || shadowMoves(materials);
-    for (let p = 0; p < e.parts.length; p++) if (this.skinned(e.parts[p]!) || shadowMoves(e.parts[p]!.material)) mover = true;
-    if (e.mover && !mover && e.movedAt === frame) e.settle = settleAgain(e.settle);
+    let always = !!mesh.skeleton || !!mesh.morphTargetManager || fadesIn(source) || shadowMoves(materials);
+    for (let p = 0; p < e.parts.length; p++) if (this.skinned(e.parts[p]!) || shadowMoves(e.parts[p]!.material)) always = true;
+    const mover = !stepCasterMotion(e.motion, frame, moved && known, always);
     const turned = e.mover !== mover;
     e.mover = mover;
     if (!moved && !turned && !this.pending(e)) return;

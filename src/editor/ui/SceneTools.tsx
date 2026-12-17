@@ -301,7 +301,9 @@ function ViewMenu() {
   const clusterReason = world ? viewport(world).clusterViewsUnavailable() : "Open a scene to use the cluster views.";
   // ADR 0784 §11: the distance field views need WebGPU with r8unorm storage textures.
   const fieldReason = world ? viewport(world).fieldViewsUnavailable() : "Open a scene to use the distance field views.";
-  const modes = drawModeChoices(clusterReason, fieldReason);
+  // ADR 0782 (T18): the virtual shadow maps views need WebGPU and a tier whose shadows use them.
+  const vsmReason = world ? viewport(world).virtualShadowViewsUnavailable() : "Open a scene to use the shadow views.";
+  const modes = drawModeChoices(clusterReason, fieldReason, vsmReason);
   const check = (label: string, title: string, value: boolean, set: (on: boolean) => void) => (
     <label class="snap-row check" title={title}>
       <input type="checkbox" checked={value} aria-label={label} onChange={(e) => set((e.currentTarget as HTMLInputElement).checked)} />
@@ -320,6 +322,7 @@ function ViewMenu() {
         ))}
         {clusterReason && <p class="view-menu-note">{clusterReason}</p>}
         {fieldReason && fieldReason !== clusterReason && <p class="view-menu-note">{fieldReason}</p>}
+        {vsmReason && vsmReason !== clusterReason && vsmReason !== fieldReason && <p class="view-menu-note">{vsmReason}</p>}
       </fieldset>
       {check("Occlusion culling", "Hide what the scene view can't see behind occluders, as game cameras do", sceneOcclusion.value === true, (on) => (sceneOcclusion.value = on))}
       {check("Freeze culling", "Keep the scene view's current LOD levels and hidden objects while the camera moves", freezeCulling.value === true, (on) => (freezeCulling.value = on))}

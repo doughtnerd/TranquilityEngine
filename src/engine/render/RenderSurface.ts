@@ -64,6 +64,18 @@ export interface RenderStats {
   readonly fieldBricksMerged: number;
   readonly fieldBricksPending: number;
   readonly fieldAtlasBytes: number;
+  /**
+   * ADR 0782 §8 (wave 3, T19): the sun's virtual shadow maps' page counters, summed over the frame's views and read back
+   * a few frames late (0 without them: WebGL2, or a tier without virtual shadows): pages requested, resident, drawn into
+   * the static pool, composed with movers, and requests given no page (they read coarser); and the level bias the pool
+   * pressure adds (`vsm/pressure.ts`).
+   */
+  readonly vsmPagesRequested: number;
+  readonly vsmPagesResident: number;
+  readonly vsmPagesDrawn: number;
+  readonly vsmPagesComposed: number;
+  readonly vsmPageFailures: number;
+  readonly vsmLodBias: number;
 }
 
 /** @internal A material as a drawn mesh uses it, in the engine's material terms (ADR 0044, 0084). */
@@ -129,7 +141,7 @@ export function noRenderDiagnostics(): RenderDiagnostics {
     post: { composed: false, loaded: false, toneMapping: "none", effects: null, composedCameras: 0 },
     probes: { captured: 0, probes: 0, reflecting: 0 },
     renderTextures: {},
-    stats: { drawCalls: 0, triangles: 0, lines: 0, points: 0, geometries: 0, textures: 0, programs: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0 },
+    stats: { drawCalls: 0, triangles: 0, lines: 0, points: 0, geometries: 0, textures: 0, programs: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0, fieldInstances: 0, fieldInstancesWithoutField: 0, fieldBricksMerged: 0, fieldBricksPending: 0, fieldAtlasBytes: 0, vsmPagesRequested: 0, vsmPagesResident: 0, vsmPagesDrawn: 0, vsmPagesComposed: 0, vsmPageFailures: 0, vsmLodBias: 0 },
     cameras: [],
     drawn: [],
     features: {},

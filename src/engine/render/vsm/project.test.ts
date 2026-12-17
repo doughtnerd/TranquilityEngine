@@ -7,7 +7,7 @@ import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { createVirtualShadows } from "./index";
-import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectView } from "./project";
+import { VsmProjection, VSM_MAX_CONE_DEGREES, VSM_NORMAL_BIAS, type VsmProjectView } from "./project";
 import { VsmRaster } from "./raster";
 
 interface FakeBuffer extends GpuBuffer {
@@ -130,7 +130,7 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     const { projection } = setup();
     const { enc, log } = encoder();
     projection.mask(1, 330, 250);
-    projection.encode(enc, 1, view(), { normalBias: 0.02 });
+    projection.encode(enc, 1, view(), { normalBias: 0.02, filter: "pcf", softness: 0, frame: 0 });
     expect(log).toEqual([
       "pass",
       "  0 vsm min max @256",
@@ -146,7 +146,7 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     const { projection, buffers, raster } = setup();
     const { enc } = encoder();
     projection.mask(1, 330, 250);
-    projection.encode(enc, 1, view(), { normalBias: 0.02 });
+    projection.encode(enc, 1, view(), { normalBias: 0.02, filter: "pcf", softness: 0, frame: 0 });
     const bytes = buffers.find((b) => b.label === "vsm project")!.bytes.buffer;
     const f = new Float32Array(bytes, 256, 48);
     const u = new Uint32Array(bytes, 256, 48);
@@ -160,25 +160,36 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     expect([f[40], f[41], f[42]]).toEqual([4, 5, 6]);
   });
 
+  it("looks up at marking's level: the tier's bias plus the core's pool-pressure offset (ADR 0782 §3 step 4)", () => {
+    const { device, shadows, raster, buffers } = setup();
+    const pressed = Object.create(shadows, { lodBias: { value: 0.5 } }) as typeof shadows;
+    const projection = new VsmProjection(device, pressed, raster, { tier, views: 2 });
+    const { enc } = encoder();
+    projection.mask(0, 330, 250);
+    projection.encode(enc, 0, view(), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
+    const bytes = buffers.filter((b) => b.label === "vsm project").at(-1)!.bytes.buffer;
+    expect(new Float32Array(bytes, 0, 48)[31]).toBe(tier.lodBias + 0.5);
+  });
+
   it("makes nothing in a steady frame; a new depth texture or mask makes only the view's group again", () => {
     const { projection, made } = setup();
     const { enc } = encoder();
     projection.mask(0, 330, 250);
-    projection.encode(enc, 0, view(), { normalBias: 0 });
+    projection.encode(enc, 0, view(), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
     const after = { ...made };
-    for (let i = 0; i < 3; i++) projection.encode(enc, 0, view(), { normalBias: 0 });
+    for (let i = 0; i < 3; i++) projection.encode(enc, 0, view(), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
     expect(made).toEqual(after);
-    projection.encode(enc, 0, view({ depth: { label: "depth B" } }), { normalBias: 0 });
+    projection.encode(enc, 0, view({ depth: { label: "depth B" } }), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
     expect(made.groups).toBe(after.groups + 1);
     projection.mask(0, 100, 100);
-    projection.encode(enc, 0, view({ depth: { label: "depth B" }, viewport: [0, 0, 100, 100] }), { normalBias: 0 });
+    projection.encode(enc, 0, view({ depth: { label: "depth B" }, viewport: [0, 0, 100, 100] }), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
     expect(made.groups).toBe(after.groups + 2);
   });
 
   it("records nothing for a view without a mask", () => {
     const { projection } = setup();
     const { enc, log } = encoder();
-    projection.encode(enc, 0, view(), { normalBias: 0 });
+    projection.encode(enc, 0, view(), { normalBias: 0, filter: "pcf", softness: 0, frame: 0 });
     expect(log).toEqual([]);
   });
 
@@ -186,9 +197,50 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     const { modules } = setup();
     const code = modules.find((m) => m.label === "vsm project")!.code;
     expect(code).toContain("items[lists[VSM_LIST_COMPOSE].first + c].entry == entry");
-    expect(code).toContain("(word & (VSM_ALLOCATED | VSM_VALID)) == (VSM_ALLOCATED | VSM_VALID)");
+    expect(code).toContain("(word & (VSM_ALLOCATED | VSM_VALID)) != (VSM_ALLOCATED | VSM_VALID)");
     // PCF: the min/max skip before the 4 × 4 loads, and taps clamped inside the page.
     expect(code.indexOf("if (o.depth <= range.x) { return 1.0; }")).toBeLessThan(code.indexOf("vsmPoolDepth(o, base + vec2i(i, j))"));
     expect(code).toContain("clamp(t, vec2i(0), vec2i(127))");
+  });
+
+  const smrtWords = (sun: { filter: "pcf" | "pcss"; softness: number; frame: number }, t = tier) => {
+    const fake = fakeDevice();
+    const shadows = createVirtualShadows(fake.device, commands(), { tier: t, capacities: { localLights: 0, casters: 16, dirty: 8, bins: 4, views: 2, tiles: 100 } });
+    const raster = new VsmRaster(fake.device, shadows, { tier: t, bins: 4, clipDistances: false });
+    const projection = new VsmProjection(fake.device, shadows, raster, { tier: t, views: 2 });
+    projection.mask(0, 330, 250);
+    projection.encode(encoder().enc, 0, view(), { normalBias: 0, ...sun });
+    const bytes = fake.buffers.filter((b) => b.label === "vsm project").at(-1)!.bytes.buffer;
+    const u = new Uint32Array(bytes, 0, 48);
+    return { rays: u[44], steps: u[45], tanHalf: new Float32Array(bytes, 0, 48)[46], frame: u[47] };
+  };
+
+  it("traces the tier's SMRT rays and steps through the sun's cone for pcss; none for pcf or a hard sun (T16)", () => {
+    const soft = smrtWords({ filter: "pcss", softness: 2, frame: 77 });
+    expect(soft).toEqual({ rays: tier.sunRays, steps: tier.sunSteps, tanHalf: expect.closeTo(Math.tan(Math.PI / 180), 6), frame: 77 });
+    expect(smrtWords({ filter: "pcf", softness: 2, frame: 77 })).toMatchObject({ rays: 0, tanHalf: 0 });
+    expect(smrtWords({ filter: "pcss", softness: 0, frame: 1 })).toMatchObject({ rays: 0, tanHalf: 0 });
+    // The cone is clamped: a sun wider than VSM_MAX_CONE_DEGREES traces the widest cone.
+    expect(smrtWords({ filter: "pcss", softness: 90, frame: 1 }).tanHalf).toBeCloseTo(Math.tan((VSM_MAX_CONE_DEGREES * Math.PI) / 360), 6);
+    // Each tier's counts (ADR 0782 §9's defaults, to tune on a GPU).
+    const ultra = VIRTUAL_SHADOW_TIERS.ultra;
+    expect(smrtWords({ filter: "pcss", softness: 1, frame: 0 }, ultra)).toMatchObject({ rays: ultra.sunRays, steps: ultra.sunSteps });
+  });
+
+  it("chooses SMRT or the hard filter per frame from the rays, and writes the share of rays that ran to the mask's g", () => {
+    const { modules } = setup();
+    const code = modules.find((m) => m.label === "vsm project")!.code;
+    expect(code).toContain("if (vsmTraces(params.rays, params.tanHalf))");
+    expect(code).toContain("vsmSmrt(");
+    expect(code).toContain("vsmPcf(");
+    expect(code).toMatch(/textureStore\(mask, [^;]*vec4f\(sun, ran, level, code\)\)/);
+  });
+
+  it("writes the level read and the page's cache state and hash for the debug views (T18)", () => {
+    const { modules } = setup();
+    const code = modules.find((m) => m.label === "vsm project")!.code;
+    expect(code).toContain("level = f32(o.level - vsmFirstLevel() + 1) / 255.0;");
+    expect(code).toContain("code = f32(vsmDebugCode(vsmCacheState(o.word, o.composite), o.page)) / 255.0;");
+    expect(code).toContain("(*o).word = word;");
   });
 });

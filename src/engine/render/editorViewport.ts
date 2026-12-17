@@ -25,7 +25,7 @@ import type { World } from "../core/World";
 import { visibilityService, type OcclusionDebug } from "./visibility/service";
 import { DEFAULT_LIGHTMAP_SETTINGS } from "./lightmaps/settings";
 import type { LightmapDebugSettings } from "./lightmaps/debugView";
-import { isClusterDebugView, isFieldDebugView, lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
+import { isClusterDebugView, isFieldDebugView, isVirtualShadowDebugView, lightmapDebugMode, sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
 
 /** @internal Editor gizmo settings (ADR 0022). */
 export interface GizmoOptions {
@@ -150,8 +150,9 @@ export interface EditorViewport {
   /**
    * The scene view's draw mode (ADR 0674, 0690 §8): shaded ("none", the default), the transparent overdraw view, or a
    * lightmap debug view, which colours texel density against `lightmap.texelsPerUnit` (the open scene's Lightmapping
-   * target; default 20), a cluster debug view (ADR 0781 §5; see `clusterViewsUnavailable`) or a distance field view
-   * (ADR 0784 §11; see `fieldViewsUnavailable`). Game views ignore it.
+   * target; default 20), a cluster debug view (ADR 0781 §5; see `clusterViewsUnavailable`), a distance field view
+   * (ADR 0784 §11; see `fieldViewsUnavailable`) or a virtual shadow maps view (ADR 0782; see
+   * `virtualShadowViewsUnavailable`). Game views ignore it.
    */
   setDebugView(view: DebugView, lightmap?: { texelsPerUnit?: number }): void;
   /**
@@ -164,6 +165,12 @@ export interface EditorViewport {
    * can: the field runs on WebGPU with r8unorm storage textures. A reason until the renderer's editor tools have loaded.
    */
   fieldViewsUnavailable(): string | null;
+  /**
+   * Why the virtual shadow maps' debug views (ADR 0782, T18) can't be shown, as a sentence for the View menu, or null
+   * when they can: WebGPU, on a graphics tier whose shadows use virtual shadow maps. A reason until the renderer's
+   * editor tools have loaded.
+   */
+  virtualShadowViewsUnavailable(): string | null;
 
   // --- Queries (canvas CSS pixels, origin top-left) ------------------------------------------
   /** The grid as drawn, or null. */
@@ -243,6 +250,8 @@ export interface ViewportAdapter {
   clusterViewsUnavailable(): string | null;
   /** Why the distance field debug views can't be shown, or null (`EditorViewport.fieldViewsUnavailable`). */
   fieldViewsUnavailable(): string | null;
+  /** Why the virtual shadow maps' debug views can't be shown, or null (`EditorViewport.virtualShadowViewsUnavailable`). */
+  virtualShadowViewsUnavailable(): string | null;
 }
 
 /**
@@ -439,7 +448,8 @@ export class ViewportHandle implements EditorViewport {
     const was = this.lightmapDebug;
     // Kept when nothing changed (the editor sets it again on every edit, for the target).
     this.lightmapDebug = !mode ? null : was?.mode === mode && was.texelsPerUnit === texelsPerUnit ? was : Object.freeze({ mode, texelsPerUnit });
-    this.policy.setPolicy({ debugView: view === "overdraw" || mode || isClusterDebugView(view) || isFieldDebugView(view) ? view : "none", lightmapDebug: this.lightmapDebug });
+    const kept = view === "overdraw" || mode || isClusterDebugView(view) || isFieldDebugView(view) || isVirtualShadowDebugView(view);
+    this.policy.setPolicy({ debugView: kept ? view : "none", lightmapDebug: this.lightmapDebug });
   }
 
   clusterViewsUnavailable(): string | null {
@@ -450,6 +460,11 @@ export class ViewportHandle implements EditorViewport {
   fieldViewsUnavailable(): string | null {
     const a = this.live(false);
     return a ? a.fieldViewsUnavailable() : "The renderer hasn't started yet.";
+  }
+
+  virtualShadowViewsUnavailable(): string | null {
+    const a = this.live(false);
+    return a ? a.virtualShadowViewsUnavailable() : "The renderer hasn't started yet.";
   }
 
   // --- Queries -----------------------------------------------------------------------------------

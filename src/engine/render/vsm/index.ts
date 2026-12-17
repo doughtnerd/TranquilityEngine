@@ -101,14 +101,16 @@ export interface VsmBinDraw {
   readonly baseVertex: number;
 }
 
-/** The sun, as `setMaps` takes it each frame. */
+/**
+ * The sun, as `setMaps` takes it each frame. Each level keeps the light basis it was drawn with until the light turns
+ * past its band, or jumps (`maps.ts`, ADR 0782 §1 "A turning sun"), and its own depth range from `bounds`.
+ */
 export interface VsmSunState {
-  /** World to light space (16, column-major): x and y in metres across the light, z in metres along it. */
-  readonly toLight: ArrayLike<number>;
-  /** The light-space z range every caster lies in (ADR 0782 §1 "Depth range"). */
-  readonly depthNear: number;
-  readonly depthFar: number;
-  /** The light turned past a band, jumped, or its depth range changed: every level is drawn again. */
+  /** The way the light travels (3, world, unit). */
+  readonly direction: ArrayLike<number>;
+  /** The world box every caster lies in: min x, y, z, max x, y, z (empty when min > max). */
+  readonly bounds: ArrayLike<number>;
+  /** The light changed in a way a level can't keep (not a turn: those are the bands'): every level is drawn again. */
   readonly invalidate: boolean;
 }
 
@@ -276,6 +278,11 @@ export interface VirtualShadows {
   argsOffset(bin: VsmBinId): number;
   /** The frame's latest counters (one object, updated in place). */
   counters(): VsmCounters;
+  /**
+   * The pool-pressure offset this frame adds to the tier's `lodBias` and `localLodBias` (ADR 0782 §3 step 4,
+   * `pressure.ts`): what marking uses, and so what the projection and the receivers must use too.
+   */
+  readonly lodBias: number;
 
   dispose(): void;
 }

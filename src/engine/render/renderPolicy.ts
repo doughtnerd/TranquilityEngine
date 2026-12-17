@@ -59,9 +59,23 @@ export interface RenderPolicy {
 /**
  * @internal The scene view's draw modes: shaded, the transparent overdraw view (ADR 0674), a lightmap debug view
  * (ADR 0690 §8): texel density, atlas charts, or the baked lighting alone; or a cluster debug view (ADR 0781 §5, the id
- * pass, WebGPU only): a colour per cluster, per triangle of each cluster, or per cluster LOD level.
+ * pass, WebGPU only): a colour per cluster, per triangle of each cluster, or per cluster LOD level; a distance field
+ * debug view (ADR 0784 §11); or a virtual shadow maps debug view (ADR 0782, below).
  */
-export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate";
+export type DebugView = "none" | "overdraw" | "lightmapDensity" | "lightmapCharts" | "lightmapBaked" | "clusters" | "clusterTriangles" | "clusterLevels" | "fieldDistance" | "fieldMeshes" | "fieldUpdate" | VsmDebugView;
+
+/**
+ * @internal The virtual shadow maps' debug views (ADR 0782, wave 3 T18, after Unreal's VSM visualisation modes; WebGPU
+ * with the tier's virtual shadows only): `vsmLevel` the clipmap level each pixel reads, `vsmPage` its physical page,
+ * `vsmCache` whether that page was kept from an earlier frame, drawn this frame or composed with movers, `vsmPool` the
+ * static and composite pools themselves, `vsmRays` the share of SMRT rays each pixel traced.
+ */
+export type VsmDebugView = "vsmLevel" | "vsmPage" | "vsmCache" | "vsmPool" | "vsmRays";
+
+/** @internal Whether a draw mode is a virtual shadow maps debug view (ADR 0782, T18). */
+export function isVirtualShadowDebugView(view: DebugView): view is VsmDebugView {
+  return view === "vsmLevel" || view === "vsmPage" || view === "vsmCache" || view === "vsmPool" || view === "vsmRays";
+}
 
 /**
  * @internal Whether a draw mode is a distance field debug view (ADR 0784 §11, named after Unreal's): `fieldDistance` the

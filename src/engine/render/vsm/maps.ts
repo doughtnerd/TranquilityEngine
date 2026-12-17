@@ -4,9 +4,17 @@
  * rows after are local maps, one a spot light and six a point light (`cubeFace` order), each with a local table of
  * `LOCAL_ENTRIES` after the sun's. A local light keeps its rows (and so its cached pages) while it stays in `setMaps`.
  *
+ * **The sun's levels** (ADR 0782 §1 "A turning sun", "Depth range"; wave-3 task T20): each level keeps the light basis
+ * it was drawn with (light z along the light from the world's origin, so a still sun keeps every page) until the light
+ * has turned past its band (`bandAngle`: 0.05° at the first level, doubling a level); then it is drawn again in the new
+ * basis, at most one level a frame (`bandLevel`: the furthest past its band, finest first on a tie). A light that turns
+ * more than `SUN_JUMP_DEGREES` in a frame, a first frame, or the caller's `invalidate` re-bases every level at once. Each
+ * level's depth range is the casters' box along its light plus a margin, made again when the casters outgrow it.
+ * (Sundial `PagedShadowCore.ts:345, 1871`, MIT.)
+ *
  * Transient flags are rewritten every frame: `LIVE` on every map in use; `SCROLLED` on a sun level whose window moved
- * (the frame pass frees the pages that left it); `INVALIDATE` when the caller says the light changed, or on every map
- * when the frame's dirty boxes overflowed (`invalidateAll`). A light (or the sun) that leaves `setMaps` gets `RELEASE` for one frame, so the
+ * (the frame pass frees the pages that left it); `INVALIDATE` when the caller says the light changed, on a sun level
+ * drawn in a new basis or depth range, or on every map when the frame's dirty boxes overflowed (`invalidateAll`). A light (or the sun) that leaves `setMaps` gets `RELEASE` for one frame, so the
  * frame pass frees its pages and clears its entries, and its rows are reused from the frame after.
  *
  * Nothing is allocated in a frame whose lights are the ones of the frame before. Internal: not public API.
@@ -14,7 +22,7 @@
 import { RangeAllocator, type Range } from "../gpuKernels/rangeAllocator";
 import type { VsmLocalState, VsmMapsState } from "./index";
 import { MAP, MAP_FLAGS, MAP_KIND, NONE } from "./layout";
-import { coarseLevel, LOCAL_ENTRIES, LOCAL_MIPS, LOCAL_RANK_BASE, levelOrigin, levelTexel, POINT_FACES, SUN_ENTRIES } from "./pageMath";
+import { bandLevel, coarseLevel, LOCAL_ENTRIES, LOCAL_MIPS, LOCAL_RANK_BASE, levelOrigin, levelTexel, POINT_FACES, SUN_ENTRIES, SUN_JUMP_DEGREES } from "./pageMath";
 import type { VsmPoolLayout } from "./pool";
 
 /** A local light's rows. */
@@ -45,6 +53,11 @@ export class VsmMapTable {
   private sunReleasing = false;
   /** The sun's coarse level this frame (`coarseLevel`), or `NONE` without a sun. */
   coarse = NONE;
+  /** The light direction each sun level was drawn with (3 a level), last frame's, each level's turn, a depth range. */
+  private readonly levelDirection: Float64Array;
+  private readonly lastDirection = new Float64Array(3);
+  private readonly turned: Float64Array;
+  private readonly range = new Float64Array(2);
 
   constructor(
     layout: VsmPoolLayout,
@@ -55,6 +68,8 @@ export class VsmMapTable {
     this.floats = new Float32Array(this.words.buffer);
     this.sunLevels = layout.sunLevels;
     this.localRows = layout.maps - layout.sunLevels;
+    this.levelDirection = new Float64Array(this.sunLevels * 3);
+    this.turned = new Float64Array(this.sunLevels);
   }
 
   /** Every live map's pages are drawn again this frame (the dirty boxes overflowed); after `update`. */
@@ -119,25 +134,56 @@ export class VsmMapTable {
     const first = !this.sunLive;
     this.sunLive = true;
     this.sunReleasing = false;
-    const m = sun.toLight, c = state.centre;
-    const cx = m[0]! * c[0]! + m[4]! * c[1]! + m[8]! * c[2]! + m[12]!;
-    const cy = m[1]! * c[0]! + m[5]! * c[1]! + m[9]! * c[2]! + m[13]!;
-    const last = this.firstLevel + this.sunLevels - 1;
-    this.coarse = coarseLevel(state.shadowDistance, this.firstLevel, last);
+    const d = sun.direction;
+    const len = Math.hypot(d[0]!, d[1]!, d[2]!) || 1;
+    const dx = d[0]! / len, dy = d[1]! / len, dz = d[2]! / len;
+    // A jump, a first frame or a change the caller names: every level in the new basis at once.
+    const last = this.lastDirection;
+    const jumped = !first && angleBetween(dx, dy, dz, last[0]!, last[1]!, last[2]!) > JUMP;
+    last[0] = dx;
+    last[1] = dy;
+    last[2] = dz;
+    const everything = first || jumped || sun.invalidate;
+    const basis = this.levelDirection, turned = this.turned;
+    for (let i = 0; i < this.sunLevels; i++) turned[i] = everything ? 0 : angleBetween(dx, dy, dz, basis[i * 3]!, basis[i * 3 + 1]!, basis[i * 3 + 2]!);
+    const rebase = everything ? -1 : bandLevel(turned, this.sunLevels, this.firstLevel);
+    const c = state.centre;
+    const lastLevel = this.firstLevel + this.sunLevels - 1;
+    this.coarse = coarseLevel(state.shadowDistance, this.firstLevel, lastLevel);
     for (let i = 0; i < this.sunLevels; i++) {
       const at = i * MAP.WORDS;
       const level = this.firstLevel + i;
+      let invalidate = everything;
+      if (everything || i === rebase) {
+        basis[i * 3] = dx;
+        basis[i * 3 + 1] = dy;
+        basis[i * 3 + 2] = dz;
+        lightBasis(dx, dy, dz, this.floats, at + MAP.TO_LIGHT);
+        invalidate = true;
+      }
+      // The level's depth range: the casters' along its light, made again (and the level drawn again) when they
+      // outgrow it or the basis is new (ADR 0782 §1 "Depth range").
+      const m = at + MAP.TO_LIGHT;
+      depthRange(sun.bounds, this.floats, m, this.range);
+      if (invalidate || this.range[0]! < this.floats[at + MAP.DEPTH_NEAR]! || this.range[1]! > this.floats[at + MAP.DEPTH_FAR]!) {
+        this.floats[at + MAP.DEPTH_NEAR] = this.range[0]! - DEPTH_MARGIN;
+        this.floats[at + MAP.DEPTH_FAR] = this.range[1]! + DEPTH_MARGIN;
+        invalidate = true;
+      }
+      this.floats[at + MAP.CASTERS_NEAR] = this.range[0]!;
+      const f = this.floats;
+      const cx = f[m]! * c[0]! + f[m + 4]! * c[1]! + f[m + 8]! * c[2]! + f[m + 12]!;
+      const cy = f[m + 1]! * c[0]! + f[m + 5]! * c[1]! + f[m + 9]! * c[2]! + f[m + 13]!;
       const ox = levelOrigin(cx, level);
       const oy = levelOrigin(cy, level);
       const px = first ? ox : this.ints[at + MAP.ORIGIN_X]!;
       const py = first ? oy : this.ints[at + MAP.ORIGIN_Y]!;
-      for (let k = 0; k < 16; k++) this.floats[at + MAP.TO_LIGHT + k] = m[k]!;
       this.words[at + MAP.KIND] = MAP_KIND.SUN;
       this.words[at + MAP.LEVEL] = level;
       this.words[at + MAP.TABLE] = i * SUN_ENTRIES;
       let flags = MAP_FLAGS.LIVE;
       if (px !== ox || py !== oy) flags |= MAP_FLAGS.SCROLLED;
-      if (sun.invalidate) flags |= MAP_FLAGS.INVALIDATE;
+      if (invalidate) flags |= MAP_FLAGS.INVALIDATE;
       this.words[at + MAP.FLAGS] = flags;
       this.ints[at + MAP.ORIGIN_X] = ox;
       this.ints[at + MAP.ORIGIN_Y] = oy;
@@ -147,8 +193,6 @@ export class VsmMapTable {
       this.words[at + MAP.LIGHT] = NONE;
       this.words[at + MAP.MIPS] = 1;
       this.words[at + MAP.RANK_BASE] = level;
-      this.floats[at + MAP.DEPTH_NEAR] = sun.depthNear;
-      this.floats[at + MAP.DEPTH_FAR] = sun.depthFar;
     }
   }
 
@@ -209,4 +253,60 @@ export class VsmMapTable {
     const start = (this.sunLevels + row) * MAP.WORDS;
     this.words.fill(0, start, start + count * MAP.WORDS);
   }
+}
+
+/** `SUN_JUMP_DEGREES` in radians. */
+const JUMP = (SUN_JUMP_DEGREES * Math.PI) / 180;
+/** Light-space metres past the casters' depth range before a level's range is made again. */
+const DEPTH_MARGIN = 64;
+
+/** The angle in radians between unit vectors a and b. */
+function angleBetween(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
+  return Math.acos(Math.min(1, Math.max(-1, ax * bx + ay * by + az * bz)));
+}
+
+/**
+ * World to light space for light direction f (unit), written column-major into `out` from `at`: x and y across the
+ * light, z along it, from the world's origin (so a still sun keeps every page). Up is world y, or z when the light is
+ * near vertical.
+ */
+function lightBasis(fx: number, fy: number, fz: number, out: Float32Array, at: number): void {
+  let ux = 0, uy = 1, uz = 0;
+  if (Math.abs(fy) > 0.999) ((ux = 0), (uy = 0), (uz = 1));
+  // right = up × f, up' = f × right.
+  let rx = uy * fz - uz * fy, ry = uz * fx - ux * fz, rz = ux * fy - uy * fx;
+  const rl = Math.hypot(rx, ry, rz) || 1;
+  rx /= rl;
+  ry /= rl;
+  rz /= rl;
+  const vx = fy * rz - fz * ry, vy = fz * rx - fx * rz, vz = fx * ry - fy * rx;
+  out.fill(0, at, at + 16);
+  out[at] = rx;
+  out[at + 4] = ry;
+  out[at + 8] = rz;
+  out[at + 1] = vx;
+  out[at + 5] = vy;
+  out[at + 9] = vz;
+  out[at + 2] = fx;
+  out[at + 6] = fy;
+  out[at + 10] = fz;
+  out[at + 15] = 1;
+}
+
+/** The light-space z range (min, max) of world box `b` through the matrix at `m[at…]` into `out`; ±1024 m when empty. */
+function depthRange(b: ArrayLike<number>, m: Float32Array, at: number, out: Float64Array): void {
+  if (!(b[0]! <= b[3]!)) {
+    out[0] = -1024;
+    out[1] = 1024;
+    return;
+  }
+  let lo = Infinity, hi = -Infinity;
+  for (let c = 0; c < 8; c++) {
+    const x = c & 1 ? b[3]! : b[0]!, y = c & 2 ? b[4]! : b[1]!, z = c & 4 ? b[5]! : b[2]!;
+    const lz = m[at + 2]! * x + m[at + 6]! * y + m[at + 10]! * z + m[at + 14]!;
+    lo = Math.min(lo, lz);
+    hi = Math.max(hi, lz);
+  }
+  out[0] = lo;
+  out[1] = hi;
 }

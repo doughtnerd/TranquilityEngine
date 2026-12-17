@@ -186,6 +186,31 @@ export function bandExceeded(ax: number, ay: number, az: number, bx: number, by:
   return Math.acos(cos) > bandAngle(level, firstLevel);
 }
 
+/**
+ * A sun that turns more than this many degrees in one frame has jumped (a cut, a script): every level is redrawn in the
+ * new basis at once (ADR 0782 §1 "A turning sun"). A moon sweeping 1° a second turns 0.017° a frame at 60 fps.
+ */
+export const SUN_JUMP_DEGREES = 1;
+
+/**
+ * The sun level to redraw in a new basis this frame (ADR 0782 §1: at most one a frame, finest first), from each level's
+ * turn since it was drawn (`turned[i]` radians for level `firstLevel + i`, `levels` of them): of the levels past their
+ * band, the one furthest past it (its turn over its band), the finest on a tie, so a fast turn can't keep the finest
+ * level taking every frame while coarser ones fall ever further behind. Its index, or −1 when every level is in its band.
+ */
+export function bandLevel(turned: ArrayLike<number>, levels: number, firstLevel: number): number {
+  let pick = -1;
+  let most = 1;
+  for (let i = 0; i < levels; i++) {
+    const over = turned[i]! / bandAngle(firstLevel + i, firstLevel);
+    if (over > most) {
+      most = over;
+      pick = i;
+    }
+  }
+  return pick;
+}
+
 /** A page's render rank (0 finest … `RANK_COUNT − 1` coarsest): its map's rank base plus its mip, clamped. */
 export function rankOf(rankBase: number, mip: number): number {
   return Math.min(rankBase + mip, RANK_COUNT - 1);

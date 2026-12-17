@@ -137,3 +137,15 @@ export function fieldStatsRow(r: RenderStats): { readonly instances: string; rea
   const atlas = (r.fieldAtlasBytes / (1024 * 1024)).toFixed(1);
   return { instances: r.fieldInstances.toLocaleString(), detail: `bricks merged ${r.fieldBricksMerged.toLocaleString()} · pending ${r.fieldBricksPending.toLocaleString()} · atlas ${atlas} MB${without}` };
 }
+
+/**
+ * The Shadow pages row of a World's render stats (ADR 0782 §8, wave 3 T19): null without virtual shadow maps (the row is
+ * left out). Pages requested last frame over every view; resident, drawn into the static pool, composed with movers;
+ * requests given no page (they read coarser) and the level bias the pool pressure adds, only when there are any.
+ */
+export function shadowPagesRow(r: RenderStats): { readonly pages: string; readonly detail: string } | null {
+  if (r.vsmPagesRequested === 0 && r.vsmPagesResident === 0) return null;
+  const failed = r.vsmPageFailures ? ` · no page ${r.vsmPageFailures.toLocaleString()}` : "";
+  const bias = r.vsmLodBias ? ` · pool pressure +${r.vsmLodBias.toFixed(2)} levels` : "";
+  return { pages: r.vsmPagesRequested.toLocaleString(), detail: `resident ${r.vsmPagesResident.toLocaleString()} · drawn ${r.vsmPagesDrawn.toLocaleString()} · composed ${r.vsmPagesComposed.toLocaleString()}${failed}${bias}` };
+}
